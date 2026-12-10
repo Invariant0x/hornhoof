@@ -48,7 +48,11 @@ func showProjects(ps []project) {
 	fmt.Println("Hornhoof projects")
 	for i, p := range ps {
 		if p.percent > 0 {
-			fmt.Printf("  %d. %s  %s  %d%%  %.2f CPUs  %d MiB  %s\n", i+1, p.name, p.state, p.percent, p.cpu, p.memory, localURL(p.port))
+			storage := "no project disk"
+			if p.disk > 0 {
+				storage = fmt.Sprintf("%d GiB disk", p.disk)
+			}
+			fmt.Printf("  %d. %s  %s  %d%%  %.2f CPUs  %d MiB RAM  %s  %s\n", i+1, p.name, p.state, p.percent, p.cpu, p.memory, storage, localURL(p.port))
 		} else {
 			fmt.Printf("  %d. %s  %s  %s\n", i+1, p.name, p.state, localURL(p.port))
 		}
@@ -58,7 +62,7 @@ func showProjects(ps []project) {
 	}
 }
 func usage() {
-	fmt.Println("Hornhoof commands: list | create NAME [50|75|100] | open NAME | start NAME | stop NAME | restart NAME | resources NAME [50|75|100] | update NAME")
+	fmt.Println("Hornhoof commands: list | create NAME [50|75|100] [DISK_GiB] | open NAME | start NAME | stop NAME | restart NAME | resources NAME [50|75|100] | update NAME [DISK_GiB] | delete NAME")
 }
 func run(args []string) error {
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "help") {
@@ -74,70 +78,22 @@ func run(args []string) error {
 		return err
 	}
 	ps = append(ps, old...)
-	if len(args) == 0 {
-		showProjects(ps)
-		if len(ps) > 0 {
-			v, e := ask("Select a project, N for a new project, or Q to exit: ")
-			if e != nil {
-				return e
-			}
-			if strings.EqualFold(v, "q") {
-				return nil
-			}
-			if !strings.EqualFold(v, "n") {
-				i, e := strconv.Atoi(v)
-				if e != nil || i < 1 || i > len(ps) {
-					return fmt.Errorf("invalid project number")
-				}
-				p := ps[i-1]
-				actions := []string{"open", "start", "stop", "restart"}
-				if p.percent > 0 {
-					actions = append(actions, "resources", "update")
-				}
-				for n, a := range actions {
-					fmt.Printf("  %d. %s\n", n+1, a)
-				}
-				v, e = ask("Action (Q to exit): ")
-				if e != nil {
-					return e
-				}
-				if strings.EqualFold(v, "q") {
-					return nil
-				}
-				index, e := strconv.Atoi(v)
-				if e != nil || index < 1 || index > len(actions) {
-					return fmt.Errorf("invalid action")
-				}
-				args = []string{actions[index-1], p.name}
-			}
-		}
-		if len(args) == 0 {
-			name, e := ask("New project name [home]: ")
-			if e != nil {
-				return e
-			}
-			if name == "" {
-				name = "home"
-			}
-			args = []string{"create", name}
+	interactive := len(args) == 0
+	if interactive {
+		args, err = menuCommand(ps)
+		if err != nil || len(args) == 0 {
+			return err
 		}
 	}
 	if len(args) == 1 && args[0] == "list" {
 		showProjects(ps)
 		return nil
 	}
-	if len(args) < 2 || len(args) > 3 {
-		usage()
-		return fmt.Errorf("expected an action and project name")
+	options, err := parseCommand(args)
+	if err != nil {
+		return err
 	}
-	action, name := args[0], args[1]
-	choice := ""
-	if len(args) == 3 {
-		if action != "create" && action != "resources" {
-			return fmt.Errorf("unexpected resource profile")
-		}
-		choice = args[2]
-	}
+	action, name := options.action, options.name
 	var p *project
 	for i := range ps {
 		if ps[i].name == name {
@@ -152,36 +108,26 @@ func run(args []string) error {
 		if !validName(name) {
 			return fmt.Errorf("use 1 to 32 lowercase letters, digits or hyphens")
 		}
-		c, e := dockerCapacity()
-		if e != nil {
-			return e
+		return configure(options, interactive, nil, ps)
+	}
+	if p == nil && action == "delete" {
+		p, err = pendingDeletion(name)
+		if err != nil {
+			return err
 		}
-		pct, e := chooseProfile(c, choice)
-		if e != nil {
-			return e
-		}
-		return setProject(name, nil, ps, pct, c, false)
 	}
 	if p == nil {
 		return fmt.Errorf("unknown project %q", name)
+	}
+	if action == "delete" {
+		return deleteProject(*p)
 	}
 	if p.legacy != nil {
 		return legacyAction(*p, action)
 	}
 	switch action {
 	case "resources", "update":
-		c, e := dockerCapacity()
-		if e != nil {
-			return e
-		}
-		pct := p.percent
-		if action == "resources" {
-			pct, e = chooseProfile(c, choice)
-			if e != nil {
-				return e
-			}
-		}
-		return setProject(name, p, ps, pct, c, action == "update")
+		return configure(options, interactive, p, ps)
 	case "open":
 		if p.state != "running" {
 			return fmt.Errorf("project %s is %s; start it first", name, p.state)
@@ -205,6 +151,114 @@ func run(args []string) error {
 		return fmt.Errorf("unknown action %q", action)
 	}
 	return nil
+}
+func menuCommand(ps []project) (args []string, err error) {
+	showProjects(ps)
+	if len(ps) > 0 {
+		v, e := ask("Select a project, N for a new project, or Q to exit: ")
+		if e != nil {
+			return nil, e
+		}
+		if strings.EqualFold(v, "q") {
+			return nil, nil
+		}
+		if !strings.EqualFold(v, "n") {
+			i, e := strconv.Atoi(v)
+			if e != nil || i < 1 || i > len(ps) {
+				return nil, fmt.Errorf("invalid project number")
+			}
+			p := ps[i-1]
+			actions := []string{"open", "start", "stop", "restart"}
+			if p.percent > 0 {
+				actions = append(actions, "resources", "update")
+			}
+			actions = append(actions, "delete")
+			for n, a := range actions {
+				fmt.Printf("  %d. %s\n", n+1, a)
+			}
+			v, e = ask("Action (Q to exit): ")
+			if e != nil {
+				return nil, e
+			}
+			if strings.EqualFold(v, "q") {
+				return nil, nil
+			}
+			index, e := strconv.Atoi(v)
+			if e != nil || index < 1 || index > len(actions) {
+				return nil, fmt.Errorf("invalid action")
+			}
+			args = []string{actions[index-1], p.name}
+		}
+	}
+	if len(args) == 0 {
+		name, e := ask("New project name [home]: ")
+		if e != nil {
+			return nil, e
+		}
+		if name == "" {
+			name = "home"
+		}
+		args = []string{"create", name}
+	}
+	return args, nil
+}
+
+type commandOptions struct{ action, name, profile, disk string }
+
+func parseCommand(args []string) (o commandOptions, err error) {
+	if len(args) < 2 || len(args) > 4 {
+		usage()
+		return o, fmt.Errorf("expected an action and project name")
+	}
+	o.action, o.name = args[0], args[1]
+	if len(args) >= 3 {
+		switch o.action {
+		case "create", "resources":
+			o.profile = args[2]
+		case "update":
+			o.disk = args[2]
+		default:
+			return o, fmt.Errorf("unexpected argument for %s", o.action)
+		}
+	}
+	if len(args) == 4 {
+		if o.action != "create" {
+			return o, fmt.Errorf("unexpected argument for %s", o.action)
+		}
+		o.disk = args[3]
+	}
+	return o, nil
+}
+func configure(o commandOptions, interactive bool, p *project, ps []project) error {
+	c, e := dockerCapacity()
+	if e != nil {
+		return e
+	}
+	var percent, size int
+	if p != nil {
+		percent, size = p.percent, p.disk
+	}
+	if o.action != "update" {
+		percent, e = chooseProfile(c, o.profile)
+		if e != nil {
+			return e
+		}
+	}
+	if size == 0 && o.action != "resources" {
+		if o.disk == "" && (interactive || o.action == "create" && o.profile == "") {
+			o.disk, e = ask("Project disk capacity in GiB [20]: ")
+			if e != nil {
+				return e
+			}
+		}
+		size, e = diskSize(o.disk)
+		if e != nil {
+			return e
+		}
+	} else if o.disk != "" {
+		return fmt.Errorf("project disk already exists at %d GiB", size)
+	}
+	return setProject(o.name, p, ps, percent, size, c, o.action == "update")
 }
 func main() {
 	if err := run(os.Args[1:]); err != nil {

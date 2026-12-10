@@ -41,7 +41,7 @@ func legacyProjects() ([]project, error) {
 		if err != nil {
 			continue
 		}
-		found = append(found, project{name: "compose/" + group, port: port, state: row.State.Status, legacy: &legacyConfig{group, labels["com.docker.compose.project.config_files"], labels["com.docker.compose.project.working_dir"]}})
+		found = append(found, project{name: "compose/" + group, id: row.ID, port: port, state: row.State.Status, legacy: &legacyConfig{group, labels["com.docker.compose.project.config_files"], labels["com.docker.compose.project.working_dir"]}})
 	}
 	sort.Slice(found, func(i, j int) bool { return found[i].name < found[j].name })
 	return found, nil
@@ -58,19 +58,12 @@ func legacyAction(p project, action string) error {
 		return fmt.Errorf("supported Compose actions: open, start, stop, restart")
 	}
 	c := p.legacy
-	args := []string{"-p", c.project, "--project-directory", c.directory}
-	for _, file := range strings.Split(c.files, ",") {
-		if _, err := os.Stat(file); err != nil {
-			return fmt.Errorf("this machine cannot read the project's Compose file: %s", file)
-		}
-		args = append(args, "-f", file)
-	}
+	args := []string{action}
 	// Start only existing long-running services; a one-time database migration is outside this operation.
 	names, err := docker("ps", "-a", "--filter", "label=com.docker.compose.project="+c.project, "--format", `{{.Label "com.docker.compose.service"}}`)
 	if err != nil {
 		return err
 	}
-	args = append(args, action)
 	count := 0
 	for _, svc := range strings.Fields(names) {
 		switch svc {
@@ -82,13 +75,27 @@ func legacyAction(p project, action string) error {
 	if count == 0 {
 		return fmt.Errorf("no installed services for %s", p.name)
 	}
-	if os.Getenv("HORNHOOF_STANDALONE_COMPOSE") == "1" {
-		_, err = command("docker-compose", args...)
-	} else {
-		_, err = docker(append([]string{"compose"}, args...)...)
-	}
+	err = legacyCompose(c, args)
 	if err == nil {
 		fmt.Printf("%s: %s completed.\n", p.name, action)
 	}
+	return err
+}
+
+func legacyCompose(c *legacyConfig, actions []string) error {
+	args := []string{"-p", c.project, "--project-directory", c.directory}
+	for _, file := range strings.Split(c.files, ",") {
+		if _, err := os.Stat(file); err != nil {
+			return fmt.Errorf("this machine cannot read the project's Compose file: %s", file)
+		}
+		args = append(args, "-f", file)
+	}
+
+	args = append(args, actions...)
+	if os.Getenv("HORNHOOF_STANDALONE_COMPOSE") == "1" {
+		_, err := command("docker-compose", args...)
+		return err
+	}
+	_, err := docker(append([]string{"compose"}, args...)...)
 	return err
 }

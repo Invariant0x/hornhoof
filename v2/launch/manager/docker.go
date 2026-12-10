@@ -96,7 +96,7 @@ func makeLimits(cpus int, memory int64, percent int) (limits, error) {
 
 type project struct {
 	name, id, state, image string
-	percent, port          int
+	percent, port, disk    int
 	memory                 int64
 	cpu                    float64
 	legacy                 *legacyConfig
@@ -146,7 +146,14 @@ func projects() ([]project, error) {
 		if err != nil {
 			return nil, err
 		}
-		found = append(found, project{n, r.ID, r.State.Status, r.Config.Image, percent, port, r.HostConfig.Memory >> 20, float64(r.HostConfig.NanoCpus) / 1e9, nil})
+		size := 0
+		if v := r.Config.Labels[diskLabel]; v != "" {
+			size, err = diskSize(v)
+			if err != nil {
+				return nil, fmt.Errorf("invalid disk size on %s: %w", n, err)
+			}
+		}
+		found = append(found, project{name: n, id: r.ID, state: r.State.Status, image: r.Config.Image, percent: percent, port: port, disk: size, memory: r.HostConfig.Memory >> 20, cpu: float64(r.HostConfig.NanoCpus) / 1e9})
 	}
 	sort.Slice(found, func(i, j int) bool { return found[i].name < found[j].name })
 	return found, nil

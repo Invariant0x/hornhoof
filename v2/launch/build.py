@@ -17,13 +17,13 @@ files = out / "files"
 files.mkdir()
 
 stamp = hashlib.sha256()
-for item in sorted([*source.glob("*.go"), *source.joinpath("ui").rglob("*"), *source.joinpath("worlds").rglob("*")]):
-    if item.is_file():
+for item in sorted([*source.glob("*.go"), *source.glob("go.*"), *source.joinpath("licenses").glob("*.txt"), *source.joinpath("internal").rglob("*.go"), *source.joinpath("ui").rglob("*"), *source.joinpath("worlds").rglob("*")]):
+    if item.is_file() and not item.name.endswith("_test.go"):
         stamp.update(item.relative_to(source).as_posix().encode() + b"\0" + hashlib.sha256(item.read_bytes()).digest())
 revision = stamp.hexdigest()[:16]
 
 def compile_go(package, destination, system, arch, flags):
-    env = dict(os.environ, GOOS=system, GOARCH=arch, CGO_ENABLED="0", GO111MODULE="off")
+    env = dict(os.environ, GOOS=system, GOARCH=arch, CGO_ENABLED="0", GO111MODULE="on")
     subprocess.run(["go", "build", "-p=2", "-trimpath", "-buildvcs=false", "-ldflags=-s -w " + flags,
                     "-o", str(destination), "."], cwd=package, env=env, check=True)
 
@@ -38,6 +38,18 @@ def rootfs(arch):
     archive = out / (arch + ".tgz")
     with archive.open("wb") as raw, gzip.GzipFile(filename="", fileobj=raw, mode="wb", mtime=0) as compressed:
         with tarfile.open(fileobj=compressed, mode="w|") as tar, exe.open("rb") as data:
+            license_file = source / "licenses/littlefs.txt"
+            notice = tarfile.TarInfo("littlefs-LICENSE.txt")
+            notice.size, notice.mode = license_file.stat().st_size, 0o444
+            with license_file.open("rb") as terms:
+                tar.addfile(notice, terms)
+            directory = tarfile.TarInfo("data/")
+            directory.type, directory.mode = tarfile.DIRTYPE, 0o555
+            tar.addfile(directory)
+            disk = tarfile.TarInfo("data/project.disk")
+            disk.uid = disk.gid = 65532
+            disk.mode = 0o600
+            tar.addfile(disk)
             info = tarfile.TarInfo("hornhoof")
             info.size, info.mode = exe.stat().st_size, 0o555
             tar.addfile(info, data)

@@ -5,9 +5,11 @@ import (
 	"crypto/sha256"
 	_ "embed"
 	"fmt"
+	"github.com/Invariant0x/hornhoof/v2/launch/internal/projectdisk"
 	"io"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -59,7 +61,24 @@ func serve(w http.ResponseWriter, r *http.Request) {
 }
 
 func main() {
-	server := &http.Server{Addr: address, Handler: http.HandlerFunc(serve), ReadHeaderTimeout: 5 * time.Second}
+	size, err := strconv.ParseInt(os.Getenv("HORNHOOF_DISK_BYTES"), 10, 64)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "Invalid project disk capacity.")
+		os.Exit(1)
+	}
+	disk, err := projectdisk.Open("/data/project.disk", size)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	defer disk.Close()
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", serve)
+	mux.HandleFunc("/api/goal", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		serveGoal(disk, w, r)
+	})
+	server := &http.Server{Addr: address, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	if err := server.ListenAndServe(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

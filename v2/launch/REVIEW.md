@@ -1,0 +1,39 @@
+# Review each first-launch increment
+
+Start with one action a player or operator can repeat. Record the base commit, the intended effect, the risk, and the check that would fail without this change. Follow the repository's [TDD cycle](../../templates/skills/dev-tdd.md), [diff review](../../templates/skills/dev-review-diff.md) and [cleanup procedure](../../templates/skills/dev-cleanup.md).
+
+| Check | Evidence to collect |
+| --- | --- |
+| Scope and ownership | Trace the action from the published entry point to its effect. Name the module that owns each decision. Keep only operations a current caller needs. |
+| Module boundaries | OS bootstraps prepare Docker. The manager owns project lifecycle and Compose settings. The server validates requests. The data module owns the disk format, locking and writes. World packs own their art and theme tokens. Cross boundaries through a narrow input and result. |
+| Services and CRUD | Add a process only for a concrete lifecycle or isolation requirement. Map create, read, update and delete operations that the feature offers to their real caller, authorization and persistence. A utility function or visual theme can remain in the same process. |
+| Simplicity | Inspect new branches, dependencies, nested conditions and repeated literals with behavior attached. Give each function a single identifiable job. Extract shared behavior when callers need the same contract. Remove prototype paths, unused flags, duplicate validations at the same boundary and dead assets. |
+| Types and comments | Represent units in names and validate conversions at the boundary. Use concrete types by default and keep interfaces at their consumer. Comments explain invariants, failure behavior or platform constraints. Keep code, comments and terminal messages in English. |
+| Storage and ownership | Read actual Docker settings. Check CPU, RAM, disk size, volume ownership, file permissions and published address. Check default and custom limits with two projects. Fill a disposable disk and read acknowledged data after reopening it. |
+| Failures and compatibility | Exercise interrupted initialization, a second writer, a damaged disk, a missing or occupied resource, an older project and a retry. A failed operation must preserve prior data. Confirm destructive actions with the full project name and scope cleanup to owned resources. |
+| User experience | Use the public command and revisit the management menu. Verify cancellation, stop/start and update. Inspect the changed screen in both shipped languages, both approved worlds, mobile and desktop. Verify keyboard interaction and the existing Lighthouse budgets when the UI changes. |
+| Review record | Separate observed results from pending platform checks. Report each material finding, its correction and a reproducer. Commit with the owner's personal Git identity. Remove disposable projects and compare Docker resources with the starting inventory. |
+
+## Storage and lifecycle review, 10 December 2026
+
+The baseline for this slice is `e2cffd7`. The runtime has one application container per project. The manager exits after applying settings. The server accesses the project disk through [projectdisk](internal/projectdisk/disk.go). One pinned filesystem library has no transitive module dependencies.
+
+| Finding | Resolution and evidence |
+| --- | --- |
+| Native host disk mounts required OS-specific handlers and failed intermittently through Docker Desktop file sharing. | Removed the host mount implementations. Docker initializes one private named volume per project. The same application image initializes its sparse disk on each host. The Docker lifecycle test exercises the released manager. |
+| Compose could adopt an existing volume with the expected name. | Creation refuses an occupied disk name. Updates verify Docker ownership labels. The regression test creates an unrelated volume before invoking the real manager. |
+| An interrupted format or a second writer could destroy the last saved goal. | The disk has a durable initialization state, an exclusive writer lock and an atomic file replacement. A damaged ready image fails closed. Disk tests reopen a filled image, retry partial initialization and reject a second writer. |
+| The command dispatcher mixed terminal prompts, profile selection and Docker operations. | Menu selection, argument parsing, configuration and Compose apply/rollback have separate entry points. Shell and PowerShell use the same manager. |
+| Goal and project deletion have different lifetimes from a browser session. | The goal lives on the project disk. Confirming deletion removes only matching Docker resources. An incorrect name, blank line or EOF cancels. A recognized legacy installation retains its volumes. |
+| A sparse disk can have a large apparent size and a small allocated size. | The app runs as UID 65532 with a read-only root and all capabilities dropped. Its data directory is root-owned with mode 0555. Its single writable persistent file has a Linux hard file-size limit equal to the chosen capacity. Images, bounded Docker logs and transient kernel mounts are outside that budget. |
+
+The disk uses littlefs within the application. It supports files up to 2 GiB minus one byte and serializes operations per project. Future attachment storage or PostgreSQL needs a separate design and benchmark before adoption, including joint capacity accounting and recovery. The current disk serves the first-launch project state. CPU and RAM profiles are ceilings shared against available Docker capacity. Sparse disk capacities do not reserve physical free space across projects.
+
+Native Windows PowerShell and Docker Desktop verification is tracked in ARSpatially task 1526. Cross-compilation verifies the binary target. It does not exercise the Windows host.
+
+### Verification of this increment
+
+- macOS with Docker Desktop and a fresh ARM64 Ubuntu VM with rootless Docker passed the two-project lifecycle and occupied-volume regression tests. The lifecycle covered a default 20 GiB disk, a custom 40 GiB disk, isolated goals, the enforced CPU/RAM profile, stopped-project changes, restart, update and confirmed deletion. A separate macOS run upgraded a stopped project made with the previous published manager.
+- A 1 GiB QA disk occupied 12 KiB of allocated file blocks after saving a short goal. With the project's actual file-size limit, Linux refused a write past the final byte. The integration also inspected the root-owned volume directory and the non-root writable disk file.
+- Twelve Playwright cases passed across Chromium, Firefox and WebKit, at 390 and 1280 CSS pixels. Checks included both languages and worlds, form submission, reloading the saved goal, selection and horizontal overflow.
+- Lighthouse scored 100 in all four categories on the world picker and goal screen on mobile and desktop. The public install page kept the requested `noindex` and scored 100/100/100/60. Go tests with the race detector and Go vet passed on the build host.

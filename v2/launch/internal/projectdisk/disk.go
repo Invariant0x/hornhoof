@@ -1,0 +1,160 @@
+// Package projectdisk keeps project files in one fixed-capacity sparse image.
+package projectdisk
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"sync"
+	"syscall"
+
+	"github.com/soypat/lfs"
+)
+
+const page = 512
+const block = 4096
+const initializing = "Hornhoof disk 1 P"
+const ready = "Hornhoof disk 1 R"
+
+var erased = bytes.Repeat([]byte{0xff}, block)
+
+type device struct {
+	*os.File
+	size int64
+}
+
+func (d device) offset(p int64, n int) (int64, error) {
+	if p < 0 || p > (d.size-block)/page {
+		return 0, io.ErrShortWrite
+	}
+	off := block + p*page
+	if int64(n) > d.size-off {
+		return 0, io.ErrShortWrite
+	}
+	return off, nil
+}
+func (d device) ReadBlocks(b []byte, p int64) (int, error) {
+	at, e := d.offset(p, len(b))
+	if e != nil {
+		return 0, e
+	}
+	return d.ReadAt(b, at)
+}
+func (d device) WriteBlocks(b []byte, p int64) (int, error) {
+	at, e := d.offset(p, len(b))
+	if e != nil {
+		return 0, e
+	}
+	return d.WriteAt(b, at)
+}
+func (d device) EraseBlocks(p, n int64) error {
+	if n != block/page {
+		return fmt.Errorf("invalid erase size %d", n)
+	}
+	_, e := d.WriteBlocks(erased, p)
+	return e
+}
+
+type Disk struct {
+	file *os.File
+	fs   lfs.FS
+	mu   sync.Mutex
+}
+
+func Open(path string, size int64) (*Disk, error) {
+	if size < 4*block || size%block != 0 || (size-block)/block > 0x7fffffff {
+		return nil, fmt.Errorf("invalid disk capacity %d", size)
+	}
+	f, e := os.OpenFile(path, os.O_RDWR, 0)
+	if e != nil {
+		return nil, e
+	}
+	if e = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); e != nil {
+		f.Close()
+		return nil, fmt.Errorf("project disk is in use: %w", e)
+	}
+	d := &Disk{file: f}
+	dev := device{f, size}
+	if e = prepare(dev); e == nil {
+		e = d.fs.Mount(dev, page, block, lfs.ModeRW)
+	}
+	if e != nil {
+		f.Close()
+		return nil, e
+	}
+	return d, nil
+}
+
+func prepare(d device) error {
+	info, e := d.Stat()
+	if e != nil {
+		return e
+	}
+	header := make([]byte, len(ready))
+	if info.Size() == 0 {
+		if _, e = d.WriteAt([]byte(initializing), 0); e != nil {
+			return e
+		}
+		if e = d.Sync(); e != nil {
+			return e
+		}
+	} else {
+		if _, e = d.ReadAt(header, 0); e != nil {
+			return e
+		}
+		switch string(header) {
+		case ready:
+			if info.Size() != d.size {
+				return fmt.Errorf("project disk size differs from configuration")
+			}
+			return nil
+		case initializing:
+		default:
+			return errors.New("unrecognized project disk; existing data was preserved")
+		}
+	}
+	// Publish the ready byte only after the sparse image and filesystem are durable.
+	// An interrupted first format can be retried. An established disk is never reformatted.
+	if e = d.Truncate(d.size); e != nil {
+		return e
+	}
+	var format lfs.Formatter
+	if e = format.Format(d, page, block, int((d.size-block)/block), lfs.FormatParams{}); e != nil {
+		return e
+	}
+	if e = d.Sync(); e != nil {
+		return e
+	}
+	if _, e = d.WriteAt([]byte("R"), int64(len(ready)-1)); e != nil {
+		return e
+	}
+	return d.Sync()
+}
+func (d *Disk) Close() error { return errors.Join(d.fs.Unmount(), d.file.Close()) }
+func (d *Disk) ReadFile(name string) ([]byte, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var f lfs.File
+	if e := d.fs.OpenFile(&f, name, lfs.ReadOnly); e != nil {
+		return nil, e
+	}
+	data, e := io.ReadAll(&f)
+	return data, errors.Join(e, f.Close())
+}
+func (d *Disk) WriteFile(name string, data []byte) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var f lfs.File
+	tmp := name + ".new"
+	if e := d.fs.OpenFile(&f, tmp, lfs.Create|lfs.Truncate|lfs.WriteOnly); e != nil {
+		return e
+	}
+	_, e := f.Write(data)
+	if e = errors.Join(e, f.Close()); e != nil {
+		_ = d.fs.Remove(tmp)
+		return e
+	}
+	return d.fs.Rename(tmp, name)
+}

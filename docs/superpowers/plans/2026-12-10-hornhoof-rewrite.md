@@ -14,7 +14,7 @@ Review one complete experience at a time. Each review starts with something a pe
 | **4. Work with my first agent** | Write to a local agent and open its reply. | I can see the conversation and its result, including when my computer is disconnected from the company server and the model is available. |
 | **5. Work with my team** | Join the company through its shared address, send a team message, then disconnect. | Team connection status is visible and I can continue personal work on this device. |
 
-The [V2 install page](https://hornhoof.org/v2/) serves the first V2 slice. Its installer provisions Docker, discovers projects and opens the selected project in the browser once its detached container is ready. Each new project has its own loopback port, network and saved Docker CPU and memory profile. The [main site](https://hornhoof.org/) serves the existing release. A candidate review must identify its own installer and build. For Block 1, test with both Node.js and Docker absent, including an interrupted download. A developer launcher test or a simulated dependency install provides partial evidence. Mark the block ready for owner review once the candidate completes the website-to-browser path on a clean supported system.
+The [V2 install page](https://hornhoof.org/v2/) serves the first V2 slice. Its installer provisions Docker, discovers projects and opens the selected project in the browser once its detached container is ready. Each new project has its own loopback port, network, CPU and RAM ceilings, and a private sparse data disk. The terminal suggests 20 GiB and accepts a different capacity per project. The [main site](https://hornhoof.org/) serves the existing release. A candidate review must identify its own installer and build. For Block 1, test with both Node.js and Docker absent, including an interrupted download. A developer launcher test or a simulated dependency install provides partial evidence. Mark the block ready for owner review once the candidate completes the website-to-browser path on a clean supported system.
 
 ## Contents
 
@@ -97,7 +97,7 @@ Verify both against the same fixture on desktop and mobile. Include large and sm
 
 ## Delivery phases
 
-Each increment has one demonstrated user or operator outcome and checks sized to its risks. Commit each working increment on the rewrite branch using the owner’s personal Git identity (Invariant0x) for both author and committer. Keep the phase order where data and compatibility depend on it. Work on the two world prototypes can progress alongside runner and deployment work after agreeing on the shared projection.
+Use the [first-launch review checklist](../../../v2/launch/REVIEW.md) for every increment in Phase 1. Each increment has one demonstrated user or operator outcome and checks sized to its risks. Commit each working increment on the rewrite branch using the owner’s personal Git identity (Invariant0x) for both author and committer. Keep the phase order where data and compatibility depend on it. Work on the two world prototypes can progress alongside runner and deployment work after agreeing on the shared projection.
 
 ### Phase 0. Baseline and product decisions
 
@@ -112,14 +112,14 @@ Each increment has one demonstrated user or operator outcome and checks sized to
 - **1.1** Review the terminal on each operating system.
 - **1.2** Review a clean installation and recovery from interrupted downloads.
 - **1.3** Open the first browser screen and select the approved world.
-- **1.4** Choose a goal.
+- **1.4** Enter a goal in the selected world, save it, and reopen it after a restart.
 - **1.5** Choose a starting scenario and see its initial scene.
 
 **Acceptance.** The owner can repeat first launch from a clean slate on each supported platform. The browser opens after readiness and each successive screen has an accepted visual reference.
 
 #### Terminal review
 
-The [shell installer](../../../v2/launch/install.sh.in) and [PowerShell installer](../../../v2/launch/install.ps1.in) prepare Docker and open the same [project manager](../../../v2/launch/manager/menu.go). The first run asks for a project name and 50%, 75% or 100% of the Docker engine’s CPUs and memory. These are per-project ceilings. A later run lists local Hornhoof projects, including recognized older Compose installations. The selected project can be opened, started, stopped or restarted. Projects created by the new installer also support resource changes and release updates. Their generated Compose configuration is stored under the current user’s configuration directory. The manager exits after each operation. Containers use a per-project bridge network and a loopback publish, run as an unprivileged user with a read-only root, drop all Linux capabilities, and receive no host bind mount or Docker socket. The disposable Node launcher used for the visual review is recorded in commit `20fb66c`.
+The [shell installer](../../../v2/launch/install.sh.in) and [PowerShell installer](../../../v2/launch/install.ps1.in) prepare Docker and open the same [project manager](../../../v2/launch/manager/menu.go). The first run asks for a project name, 50%, 75% or 100% of Docker CPU and RAM, and the project disk size in GiB (default 20). Docker manages each disk on every host. These are per-project ceilings. A later run lists local Hornhoof projects, including recognized older Compose installations. The selected project can be opened, started, stopped or restarted. Projects created by the new installer also support CPU/RAM changes, release updates and deletion after typing the project name. Updating an older first-launch project attaches its disk. Disk capacity is selected at creation or first upgrade. Their generated Compose configuration is stored under the current user’s configuration directory. The manager exits after each operation. Containers use a per-project bridge network and a loopback publish, run as an unprivileged user with a read-only root, drop all Linux capabilities, and receive no host bind mount or Docker socket. The disposable Node launcher used for the visual review is recorded in commit `20fb66c`.
 
 | Review | Environment and evidence on 10 December 2026 |
 | --- | --- |

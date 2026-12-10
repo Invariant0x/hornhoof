@@ -21,6 +21,7 @@
   --pressed-frame:var(--kit-chip-on);
   --pressed-ink:var(--kit-color-chip-on-ink);
   --pressed-fill:transparent;
+  --btn-edge:transparent;
   --lang-border:transparent;
   --lang-surface:transparent;
   --selection:transparent;

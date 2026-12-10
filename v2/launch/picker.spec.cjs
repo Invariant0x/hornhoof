@@ -25,3 +25,24 @@ test('the papyrus selection and labels fit both languages', async ({ page }) => 
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-world', 'egypt');
 });
+
+test('save and reopen a goal in the selected world', async ({ page }) => {
+  await page.goto(process.env.HORNHOOF_PICKER_URL || 'http://127.0.0.1:18472/');
+  for (const world of ['cyberpunk', 'egypt']) {
+    await page.locator('label.card').filter({has: page.locator('input[value="' + world + '"]')}).click();
+    for (const lang of ['ru', 'en']) {
+      await page.locator('.languages button[value="' + lang + '"]').click();
+      await page.locator('#next').click();
+      const field = page.getByRole('textbox');
+      const goal = world + ' ' + lang + ' project goal';
+      await field.fill(goal);
+      await page.locator('#save-goal').click();
+      await expect(page.getByRole('status')).toHaveText(lang === 'en' ? 'Goal saved.' : 'Цель сохранена.');
+      await page.reload();
+      await expect(field).toHaveValue(goal);
+      await expect(page.locator('html')).toHaveAttribute('data-world', world);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+      await page.locator('#back').click();
+    }
+  }
+});

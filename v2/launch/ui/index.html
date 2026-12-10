@@ -25,7 +25,8 @@
           <button lang="ru" value="ru" aria-label="RU · Русский" aria-pressed="false">RU</button>
         </div>
       </header>
-      <h1 id="heading">Choose your world</h1>
+      <h1 id="heading" tabindex="-1">Choose your world</h1>
+      <section id="world-step">
       <input id="search" type="search" hidden>
       <fieldset id="world-grid" aria-labelledby="heading">
         {{range $i, $pack := .Packs}}
@@ -42,6 +43,13 @@
         </label>
         {{end}}
       </fieldset>
+      <div class="actions"><a class="primary" id="next" href="#goal">Continue</a></div>
+      </section>
+      <form id="goal-step" hidden>
+        <label for="goal-text" id="goal-label">What would you like your team to achieve?</label>
+        <textarea id="goal-text" rows="4" required maxlength="4000"></textarea>
+        <div class="actions"><a href="#world" id="back">Back</a><button class="primary" id="save-goal" type="submit">Save goal</button></div>
+      </form>
       <output id="notice" aria-live="polite"></output>
     </div>
   </main>

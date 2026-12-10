@@ -2,10 +2,13 @@ package main
 
 import (
 	"fmt"
+	"io"
+	"math"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -17,14 +20,17 @@ func TestPublishedDockerLifecycle(t *testing.T) {
 	if manager == "" {
 		t.Skip("set HORNHOOF_TEST_MANAGER for the Docker integration test")
 	}
-	run := func(args ...string) string {
+	runInput := func(input string, args ...string) string {
 		t.Helper()
-		out, err := exec.Command(manager, args...).CombinedOutput()
+		cmd := exec.Command(manager, args...)
+		cmd.Stdin = strings.NewReader(input)
+		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("%v: %v\n%s", args, err, out)
 		}
 		return string(out)
 	}
+	run := func(args ...string) string { t.Helper(); return runInput("", args...) }
 	prefix := fmt.Sprintf("qa-%x-", time.Now().UnixNano())
 	one, two := prefix+"a", prefix+"b"
 	for _, name := range []string{one, two} {
@@ -35,8 +41,10 @@ func TestPublishedDockerLifecycle(t *testing.T) {
 		}
 		t.Cleanup(func() {
 			if _, err := os.Stat(file); err == nil {
-				if err := compose(name, file, "down"); err != nil {
-					t.Errorf("cleanup %s: %v", name, err)
+				cmd := exec.Command(manager, "delete", name)
+				cmd.Stdin = strings.NewReader(name + "\n")
+				if out, e := cmd.CombinedOutput(); e != nil {
+					t.Errorf("cleanup %s: %s %v", name, out, e)
 					return
 				}
 			}
@@ -60,10 +68,55 @@ func TestPublishedDockerLifecycle(t *testing.T) {
 		return project{}
 	}
 	run("create", one, "50")
-	run("create", two, "75")
+	run("create", two, "75", "40")
 	a, b := find(one), find(two)
-	if a.port == b.port || a.percent != 50 || b.percent != 75 {
+	if a.port == b.port || a.percent != 50 || b.percent != 75 || a.disk != 20 || b.disk != 40 {
 		t.Fatal("invalid project configuration", a, b)
+	}
+	c, e := dockerCapacity()
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, p := range []project{a, b} {
+		cap, e := makeLimits(c.cpus, c.memory, p.percent)
+		if e != nil {
+			t.Fatal(e)
+		}
+		cpu, _ := strconv.ParseFloat(cap.cpu, 64)
+		if math.Abs(p.cpu-cpu) > 1e-5 || p.memory != cap.mib {
+			t.Fatal("Docker did not enforce selected profile", p)
+		}
+		security, e := docker("inspect", "-f", `{{.HostConfig.ReadonlyRootfs}} {{.Config.User}} {{.HostConfig.CapDrop}} {{.HostConfig.Privileged}} {{len .Mounts}} {{(index .Mounts 0).Destination}}`, p.id)
+		if e != nil || security != "true 65532:65532 [ALL] false 1 /data" {
+			t.Fatal("Unexpected isolation", security, e)
+		}
+	}
+	goal := func(method string, port int, body string) string {
+		t.Helper()
+		req, e := http.NewRequest(method, localURL(port)+"api/goal", strings.NewReader(body))
+		if e != nil {
+			t.Fatal(e)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, e := http.DefaultClient.Do(req)
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode != 200 {
+			t.Fatal(resp.Status, string(b))
+		}
+		return strings.TrimSpace(string(b))
+	}
+	const saved = `{"goal":"Launch our studio"}`
+	if goal("PUT", a.port, saved) != saved || goal("GET", b.port, "") != `{"goal":""}` {
+		t.Fatal("Project data not isolated")
+	}
+	for _, input := range []string{"\n", two + "\n", one} {
+		if !strings.Contains(runInput(input, "delete", one), "cancelled") || find(one).id != a.id {
+			t.Fatal("Deletion did not cancel")
+		}
 	}
 	run("stop", one)
 	run("resources", one, "100")
@@ -85,5 +138,52 @@ func TestPublishedDockerLifecycle(t *testing.T) {
 	r.Body.Close()
 	if r.StatusCode != 200 || !strings.Contains(run("list"), two) {
 		t.Fatal("project missing from browser or list")
+	}
+	if goal("GET", a.port, "") != saved {
+		t.Fatal("Goal did not survive resource change and restart")
+	}
+	run("update", one)
+	if goal("GET", a.port, "") != saved {
+		t.Fatal("Goal did not survive update")
+	}
+	runInput(one+"\n", "delete", one)
+	file, _ := configPath(one)
+	if _, e := os.Stat(filepath.Dir(file)); !os.IsNotExist(e) {
+		t.Fatal("Project files remain after delete", e)
+	}
+	if !healthy(b.port) || find(two).id != b.id {
+		t.Fatal("Deletion affected the other project")
+	}
+	run("stop", two)
+	runInput(two+"\n", "delete", two)
+
+}
+
+func TestCreatePreservesExistingDisk(t *testing.T) {
+	manager := os.Getenv("HORNHOOF_TEST_MANAGER")
+	if manager == "" {
+		t.Skip("requires Docker release manager")
+	}
+	name := fmt.Sprintf("qa-orphan-%x", time.Now().UnixNano())
+	volume := "hh-v2-" + name + "_data"
+	if _, err := docker("volume", "create", volume); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		file, _ := configPath(name)
+		if _, err := os.Stat(file); err == nil {
+			cmd := exec.Command(manager, "delete", name)
+			cmd.Stdin = strings.NewReader(name + "\n")
+			_, _ = cmd.CombinedOutput()
+		}
+		_, _ = docker("volume", "rm", volume)
+		_ = os.Remove(filepath.Dir(file))
+	})
+	out, err := exec.Command(manager, "create", name, "50").CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "already exists") {
+		t.Fatalf("unclaimed disk must be refused: %v %s", err, out)
+	}
+	if _, err := docker("volume", "inspect", volume); err != nil {
+		t.Fatal("existing disk was removed")
 	}
 }

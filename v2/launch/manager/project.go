@@ -21,7 +21,7 @@ const composeFile = `services:
     labels:
       org.hornhoof.launch.project: "%s"
       org.hornhoof.launch.percent: "%d"
-    ports: ["127.0.0.1:%d:8080"]
+%s    ports: ["127.0.0.1:%d:8080"]
     cpus: "%s"
     mem_limit: "%dm"
     memswap_limit: "%dm"
@@ -35,17 +35,26 @@ const composeFile = `services:
       options: {max-size: "1m", max-file: "2"}
 `
 
+const diskCompose = `      org.hornhoof.launch.disk-gib: "%d"
+    environment:
+      HORNHOOF_DISK_BYTES: "%d"
+    volumes: ["data:/data"]
+    ulimits:
+      fsize: {soft: %d, hard: %d}
+`
+
 func configPath(name string) (string, error) {
 	dir, err := os.UserConfigDir()
 	if err != nil {
 		return "", err
 	}
 	dir = filepath.Join(dir, "Hornhoof", "projects", name)
-	if err = os.MkdirAll(dir, 0700); err != nil {
-		return "", err
-	}
 	return filepath.Join(dir, "compose.yaml"), nil
 }
+func configLockPath(file string) string {
+	return filepath.Join(filepath.Dir(filepath.Dir(file)), ".projects.lock")
+}
+
 func localURL(port int) string { return fmt.Sprintf("http://127.0.0.1:%d/", port) }
 
 var localHTTP = &http.Client{Timeout: time.Second, Transport: &http.Transport{Proxy: nil}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -86,7 +95,7 @@ func openProject(port int) {
 		_ = cmd.Process.Release()
 	}
 }
-func setProject(name string, old *project, existing []project, percent int, c capacity, upgrade bool) error {
+func setProject(name string, old *project, existing []project, percent, diskGiB int, c capacity, upgrade bool) error {
 	limits, err := makeLimits(c.cpus, c.memory, percent)
 	if err != nil {
 		return err
@@ -98,7 +107,10 @@ func setProject(name string, old *project, existing []project, percent int, c ca
 	if err != nil {
 		return err
 	}
-	unlock, err := lockProject(file + ".lock")
+	if err = os.MkdirAll(filepath.Dir(configLockPath(file)), 0700); err != nil {
+		return err
+	}
+	unlock, err := lockProject(configLockPath(file))
 	if err != nil {
 		return fmt.Errorf("project %s is busy or its configuration is inaccessible: %w", name, err)
 	}
@@ -110,31 +122,12 @@ func setProject(name string, old *project, existing []project, percent int, c ca
 	if (old == nil && members != "") || (old != nil && members != old.id) {
 		return fmt.Errorf("project %s changed or its Compose name is in use; run list again", name)
 	}
-	port := 0
-	if old == nil {
-		hasManaged := false
-		for _, project := range existing {
-			if project.legacy == nil {
-				hasManaged = true
-				break
-			}
-		}
-		if !hasManaged && healthy(18472) {
-			return fmt.Errorf("an earlier Hornhoof is running directly. Press Ctrl+C in its terminal and run this command again")
-		}
-		port, err = availablePort(existing)
-		if err != nil {
-			return err
-		}
-	} else {
-		port = old.port
+	port, err := projectPort(old, existing)
+	if err != nil {
+		return err
 	}
-	tag := ""
-	if old != nil && !upgrade {
-		tag = old.image
-	} else {
-		tag, err = installImage(c.digest)
-		if err != nil {
+	if diskGiB > 0 {
+		if err := checkDiskVolume(name, old != nil && old.disk > 0); err != nil {
 			return err
 		}
 	}
@@ -145,45 +138,42 @@ func setProject(name string, old *project, existing []project, percent int, c ca
 	if old != nil && previous == nil {
 		return fmt.Errorf("missing project configuration: %s", file)
 	}
-	data := fmt.Sprintf(composeFile, tag, prefix+name, name, percent, port, limits.cpu, limits.mib, limits.mib)
+	if old == nil && previous != nil {
+		return fmt.Errorf("project configuration already exists; inspect %s before creating it again", file)
+	}
+	tag := ""
+	if old != nil && !upgrade {
+		tag = old.image
+	} else {
+		tag, err = installImage(c.digest)
+		if err != nil {
+			return err
+		}
+	}
+	if err = os.MkdirAll(filepath.Dir(file), 0700); err != nil {
+		cleanImage(tag)
+		return err
+	}
+	data := renderCompose(name, tag, port, percent, diskGiB, limits)
 	if err = writeFile(file, []byte(data)); err != nil {
 		return err
 	}
 	start := old == nil || old.state == "running" || old.state == "restarting"
-	apply := func() error {
-		if start {
-			if e := compose(name, file, "up", "-d"); e != nil {
-				return e
-			}
-			return waitReady(port)
-		}
-		return compose(name, file, "create")
-	}
-	if err = apply(); err != nil {
-		if old == nil {
-			if e := compose(name, file, "down"); e != nil {
-				return fmt.Errorf("%w; cleanup: %v", err, e)
-			}
-		}
-		if previous != nil {
-			if e := writeFile(file, previous); e != nil {
-				return fmt.Errorf("%w; could not restore configuration: %v", err, e)
-			}
-			if old != nil {
-				if e := apply(); e != nil {
-					return fmt.Errorf("%w; rollback: %v", err, e)
-				}
-			}
-		} else if e := os.Remove(file); e != nil && !os.IsNotExist(e) {
-			return fmt.Errorf("%w; cleanup: %v", err, e)
+	if err = applyProject(name, file, port, start); err != nil {
+		if e := rollbackProject(name, file, previous, port, start); e != nil {
+			return fmt.Errorf("%w; rollback: %v", err, e)
 		}
 		cleanImage(tag)
 		return err
 	}
+
 	if old != nil && old.image != tag {
 		cleanImage(old.image)
 	}
 	fmt.Printf("%s: %d%% of Docker capacity (%s CPUs, %d MiB).\n", name, percent, limits.cpu, limits.mib)
+	if diskGiB > 0 {
+		fmt.Printf("Project disk: %d GiB. Space is used as data is written.\n", diskGiB)
+	}
 	if old == nil {
 		openProject(port)
 	}
@@ -191,6 +181,60 @@ func setProject(name string, old *project, existing []project, percent int, c ca
 	fmt.Println("Restart:", dockerHint("restart", name))
 	return nil
 }
+func projectPort(old *project, existing []project) (int, error) {
+	if old != nil {
+		return old.port, nil
+	}
+	for _, p := range existing {
+		if p.legacy == nil {
+			return availablePort(existing)
+		}
+	}
+	if healthy(18472) {
+		return 0, fmt.Errorf("an earlier Hornhoof is running directly. Press Ctrl+C in its terminal and run this command again")
+	}
+	return availablePort(existing)
+}
+func renderCompose(name, tag string, port, percent, diskGiB int, limits limits) string {
+	diskSettings := ""
+	if diskGiB > 0 {
+		size := int64(diskGiB) << 30
+		diskSettings = fmt.Sprintf(diskCompose, diskGiB, size, size, size)
+	}
+	data := fmt.Sprintf(composeFile, tag, prefix+name, name, percent, diskSettings, port, limits.cpu, limits.mib, limits.mib)
+	if diskGiB > 0 {
+		data += "volumes:\n  data: {}\n"
+	}
+	return data
+}
+func applyProject(name, file string, port int, start bool) error {
+	if !start {
+		return compose(name, file, "create")
+	}
+	if err := compose(name, file, "up", "-d"); err != nil {
+		return err
+	}
+	return waitReady(port)
+}
+func rollbackProject(name, file string, previous []byte, port int, start bool) error {
+	if previous != nil {
+		if err := writeFile(file, previous); err != nil {
+			return err
+		}
+		return applyProject(name, file, port, start)
+	}
+	if err := compose(name, file, "down"); err != nil {
+		return err
+	}
+	if err := removeManaged(project{}, "hh-v2-"+name); err != nil {
+		return err
+	}
+	if err := os.Remove(file); err != nil {
+		return err
+	}
+	return os.Remove(filepath.Dir(file))
+}
+
 func dockerHint(action, name string) string {
 	bin := "docker"
 	if os.Getenv("HORNHOOF_DOCKER_SUDO") == "1" {
