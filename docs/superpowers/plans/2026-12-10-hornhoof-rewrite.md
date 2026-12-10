@@ -10,7 +10,7 @@ Review one complete experience at a time. Each review starts with something a pe
 | --- | --- | --- |
 | **1. Install and open Hornhoof** | On a clean supported computer, visit the install page, copy the command for my OS, paste it into the terminal, and approve any requested OS installation prompt. | The installer describes progress in English. Once the local server is ready, its first setup page opens in my browser. The terminal also gives me the address. If a download is interrupted, the same command lets me try again. |
 | **2. Pick my world** | Choose to create a company, then select Cyberpunk or Egypt. | I see the chosen world in its approved design. |
-| **3. Name and open my company** | Name my company, then choose a company template and preview its starting scene. | The named company opens in its selected world. Opening the project again resumes it. |
+| **3. Name and open my company** | Name my company and choose one illustrated template. Its preview shows the company on day one. | The named company opens in its selected world. Opening the project again resumes it. |
 | **4. Work with my first agent** | Write to a local agent and open its reply. | I can see the conversation and its result, including when my computer is disconnected from the company server and the model is available. |
 | **5. Work with my team** | Join the company through its shared address, send a team message, then disconnect. | Team connection status is visible and I can continue personal work on this device. |
 
@@ -67,7 +67,7 @@ Every installation can open the same game and work with its own agents at a loca
 
 ### One goal record per workspace
 
-The wizard creates the company. Its final submission assigns one stable company ID and persists the company name, world, optional company template key and starting scene on that project’s disk. Signing in to a company or following an invitation opens the existing company's server. The local wizard never handles its password or redeems its invitation.
+The wizard creates the company. Its final submission assigns one stable company ID and persists the company name, world and optional company template key on that project’s disk. A new company derives its opening map from that one template. A company saved with a separate scene keeps its original view. Signing in to a company or following an invitation opens the existing company's server. The local wizard never handles its password or redeems its invitation.
 
 The orchestrator’s first conversation after company creation asks for the main company goal. The tracker owns the resulting root goal, its children and task references. Designate that specific goal ID for the company. The wizard and scene keep no editable copy of the goal.
 
@@ -123,13 +123,13 @@ Use the [first-launch review checklist](../../../v2/launch/REVIEW.md) for every 
 - **1.2** Review a clean installation and recovery from interrupted downloads.
 - **1.3** Choose to create a company and select the approved world, or use the existing company sign-in or invitation.
 - **1.4** Name the company in the selected world.
-- **1.5** Choose a protocol company template or start empty, then open the company with its chosen scene.
+- **1.5** Choose one illustrated protocol company template or start with a single orchestrator. Open the same starting view that the selected card previewed.
 
 **Acceptance.** The owner can repeat first launch from a clean slate on each supported platform. The browser opens after readiness and each successive screen has an accepted visual reference.
 
 #### Terminal review
 
-The [shell installer](../../../v2/launch/install.sh.in) and [PowerShell installer](../../../v2/launch/install.ps1.in) prepare Docker and open the same [project manager](../../../v2/launch/manager/menu.go). The first run asks for a project name, 50%, 75% or 100% of Docker CPU and RAM, and the project disk size in GiB (default 20). Docker manages each disk on every host. These are per-project ceilings. A later run lists local Hornhoof projects, including recognized older Compose installations. The selected project can be opened, started, stopped or restarted. Projects created by the new installer also support CPU/RAM changes, release updates and deletion after typing the project name. Updating an older first-launch project attaches its disk. Disk capacity is selected at creation or first upgrade. Their generated Compose configuration is stored under the current user’s configuration directory. The manager exits after each operation. Containers use a per-project bridge network and a loopback publish, run as an unprivileged user with a read-only root, drop all Linux capabilities, and receive no host bind mount or Docker socket. The disposable Node launcher used for the visual review is recorded in commit `20fb66c`.
+The [shell installer](../../../v2/launch/install.sh.in) and [PowerShell installer](../../../v2/launch/install.ps1.in) prepare Docker and open the same [project manager](../../../v2/launch/manager/menu.go). The terminal accepts a new company name directly (including spaces and non-Latin letters), or a list number for an existing project. It prefills that name in the browser. A new project then asks for 50%, 75% or 100% of Docker CPU and RAM, and the project disk size in GiB (default 20). Docker manages each disk on every host. These are per-project ceilings. A later run lists local Hornhoof projects, including recognized older Compose installations. The selected project can be opened, started, stopped or restarted. Projects created by the new installer also support CPU/RAM changes, release updates and deletion after typing the project name. Updating an older first-launch project attaches its disk. Disk capacity is selected at creation or first upgrade. Their generated Compose configuration is stored under the current user’s configuration directory. The manager exits after each operation. Containers use a per-project bridge network and a loopback publish, run as an unprivileged user with a read-only root, drop all Linux capabilities, and receive no host bind mount or Docker socket. The disposable Node launcher used for the visual review is recorded in commit `20fb66c`.
 
 | Review | Environment and evidence on 10 December 2026 |
 | --- | --- |
@@ -146,10 +146,11 @@ For the real installer in 1.2, review each OS separately. Interrupt a download a
 
 ### Phase 2. One useful task
 
-- **2.1** Open a personal workspace and exchange one local inbox message and reply.
+- **2.1a** Open the orchestrator from the starting map and exchange one real local inbox message and reply. Reopen the conversation after a restart.
+- **2.1b** Have the orchestrator ask for the company's main goal, save the answer once in the owning tracker and reopen that same goal by ID.
 - **2.2** Disconnect the team server and verify personal work and the visible connection state.
 - **2.3** Join the designated company server and send one team-scoped message.
-- **2.4** Run and check one task end to end, including reconnect and duplicate delivery.
+- **2.4** Run and check one task end to end, including reconnect and duplicate delivery. In Egypt show one visible construction milestone for the first accepted result. The catalogue shows day one: the empty plot has only the pharaoh, a startup has a small district, and the future city grows through verified work.
 
 **Acceptance.** Both worlds open the same accepted result. Reconnect and restart preserve it. Duplicate or stale receipts, a worker disappearing, and an ambiguous external action leave a visible and recoverable state.
 

@@ -14,7 +14,7 @@
   <script type="module" src="/ui/picker.js"></script>
 </head>
 <body>
-  <main class="shell">
+  <main class="shell" hidden>
     <div class="panel">
       <header>
         <div class="brand">
@@ -65,27 +65,19 @@
         <div class="actions"><a href="#world" data-text="back">Back</a><button class="primary" type="submit" data-text="next">Continue</button></div>
       </form>
       <form id="types-step" hidden>
-        <fieldset id="template-grid" aria-labelledby="heading"></fieldset>
-        <p id="template-detail"></p>
-        <p id="template-departments" class="department-list"></p>
-        <details id="scene-options">
-          <summary data-text="startingScene">Starting scene</summary>
-          <fieldset class="options" id="scenario-grid" aria-label="Starting scene"></fieldset>
-        </details>
+        <p id="template-guide" hidden></p>
+        <fieldset class="options" id="template-grid" aria-labelledby="heading"></fieldset>
         <div class="actions"><a href="#name" data-text="back">Back</a><button class="primary" type="submit" data-text="newCompany">Create a company</button></div>
       </form>
       <section id="scene-step" hidden>
-        <p id="scene-type"><span id="scene-template"></span><span id="scene-name"></span></p>
+        <p id="scene-type"></p>
         <p id="company-departments" class="department-list" hidden></p>
         <picture><source media="(max-width:460px)"><img id="scene-art" fetchpriority="high" alt=""></picture>
       </section>
-      <template id="template-option"><label class="template-option">
-        <input type="radio" name="company-template" required><span></span>
-      </label></template>
-      <template id="scenario-card"><label class="card">
-        <input type="radio" name="scenario" required>
-        <img alt="">
-        <span class="caption"><span class="name"></span><span class="detail"></span></span>
+      <template id="template-option"><label class="card">
+        <input type="radio" name="company-template" required>
+        <img alt="" loading="lazy">
+        <span class="caption"><span class="name"></span><span class="detail"></span><span class="counts"></span></span>
       </label></template>
       <output id="notice" aria-live="polite"></output>
       <div class="actions" id="retry-row" hidden><button type="button" id="retry" data-text="retry">Try again</button></div>

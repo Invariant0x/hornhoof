@@ -5,15 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Invariant0x/hornhoof/v2/launch/internal/companyname"
 	"io"
 	"io/fs"
 	"net"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"sync"
-	"unicode"
-	"unicode/utf8"
 )
 
 type projectStore interface {
@@ -23,7 +23,7 @@ type projectStore interface {
 
 type startingScene struct {
 	World    string `json:"world"`
-	Scenario string `json:"scenario"`
+	Scenario string `json:"scenario,omitempty"`
 }
 type companySetup struct {
 	Name     string `json:"name"`
@@ -31,25 +31,33 @@ type companySetup struct {
 	startingScene
 }
 type company struct {
-	ID string `json:"id"`
+	ID        string   `json:"id"`
+	Buildings []string `json:"buildings"`
 	companySetup
 }
 type setupState struct {
-	Company  *company       `json:"company"`
-	Previous *startingScene `json:"previous,omitempty"`
+	SuggestedName string         `json:"suggestedName,omitempty"`
+	Company       *company       `json:"company"`
+	Previous      *startingScene `json:"previous,omitempty"`
 }
 
-func knownScene(scene startingScene) bool {
+// Earlier clients supplied a separate scene. New companies derive the complete start from their template.
+func buildingsFor(input companySetup) ([]string, bool) {
 	for _, pack := range packs {
-		if pack.ID == scene.World {
-			for _, s := range pack.Scenarios {
-				if s.ID == scene.Scenario {
-					return true
-				}
+		if pack.ID != input.World {
+			continue
+		}
+		if input.Scenario == "" {
+			start, ok := pack.Starts[input.Template]
+			return start.Buildings, ok
+		}
+		for _, scene := range pack.Scenarios {
+			if scene.ID == input.Scenario {
+				return scene.Buildings, true
 			}
 		}
 	}
-	return false
+	return nil, false
 }
 
 func localRequest(r *http.Request) bool {
@@ -68,8 +76,12 @@ func readState(store projectStore) (setupState, error) {
 		if err = json.Unmarshal(raw, &c); err != nil {
 			return setupState{}, err
 		}
-		if c.ID == "" || c.Name == "" || !knownScene(c.startingScene) {
+		buildings, ok := buildingsFor(c.companySetup)
+		if c.ID == "" || c.Name == "" || !ok {
 			return setupState{}, errors.New("invalid company record")
+		}
+		if c.Buildings == nil {
+			c.Buildings = append([]string{}, buildings...)
 		}
 		return setupState{Company: &c}, nil
 	}
@@ -86,9 +98,9 @@ func readState(store projectStore) (setupState, error) {
 	}
 	var previous startingScene
 	if err = json.Unmarshal(raw, &previous); err != nil {
-		return setupState{}, err
+		return setupState{}, nil
 	}
-	if knownScene(previous) {
+	if _, ok := buildingsFor(companySetup{startingScene: previous}); previous.Scenario != "" && ok {
 		return setupState{Previous: &previous}, nil
 	}
 	return setupState{}, nil
@@ -101,7 +113,8 @@ func createCompany(store projectStore, setup companySetup) (*company, error) {
 	}
 	id[6] = id[6]&0x0f | 0x40
 	id[8] = id[8]&0x3f | 0x80
-	c := company{fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:]), setup}
+	buildings, _ := buildingsFor(setup)
+	c := company{ID: fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:]), companySetup: setup, Buildings: append([]string{}, buildings...)}
 	data, err := json.Marshal(c)
 	if err == nil {
 		err = store.WriteFile("company.json", data)
@@ -123,7 +136,8 @@ func readSetup(w http.ResponseWriter, r *http.Request) (companySetup, bool) {
 		return input, false
 	}
 	input.Name = strings.TrimSpace(input.Name)
-	if input.Name == "" || utf8.RuneCountInString(input.Name) > 80 || strings.IndexFunc(input.Name, unicode.IsControl) >= 0 || !knownScene(input.startingScene) {
+	_, validStart := buildingsFor(input)
+	if !companyname.Valid(input.Name) || !validStart {
 		http.Error(w, "Enter a name and choose a company type for this world", 400)
 		return input, false
 	}
@@ -165,6 +179,9 @@ func routes(store projectStore) http.Handler {
 		if err != nil {
 			http.Error(w, "Could not read the company", 500)
 			return
+		}
+		if state.Company == nil && r.Method == http.MethodGet {
+			state.SuggestedName = os.Getenv("HORNHOOF_PROJECT_NAME")
 		}
 		status := 200
 		if r.Method == http.MethodPost {

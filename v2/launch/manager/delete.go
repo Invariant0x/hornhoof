@@ -114,20 +114,22 @@ func removeManaged(p project, group string) error {
 			return err
 		}
 	}
-	for _, r := range []struct{ kind, key string }{{"network", "default"}, {"volume", "data"}} {
-		names, err := docker(r.kind, "ls", "--filter", "label=com.docker.compose.project="+group, "--filter", "label=com.docker.compose."+r.kind+"="+r.key, "--format", "{{.Name}}")
-		if err != nil {
-			return err
-		}
-		for _, name := range strings.Fields(names) {
-			if name == group+"_"+r.key {
-				if _, err = docker(r.kind, "rm", name); err != nil {
-					return err
-				}
-			}
-		}
+	if err := removeOwnedResource(group, "network", "default"); err != nil {
+		return err
 	}
-	return nil
+	return removeOwnedResource(group, "volume", "data")
+}
+
+func removeOwnedResource(group, kind, key string) error {
+	names, err := docker(kind, "ls", "--filter", "label=com.docker.compose.project="+group, "--filter", "label=com.docker.compose."+kind+"="+key, "--format", "{{.Name}}")
+	if err != nil {
+		return err
+	}
+	expected := group + "_" + key
+	if slices.Contains(strings.Fields(names), expected) {
+		_, err = docker(kind, "rm", expected)
+	}
+	return err
 }
 
 // A failed teardown can leave the owned configuration after the container has gone.

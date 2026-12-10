@@ -13,20 +13,27 @@ import (
 //go:embed ui worlds/*/world.json worlds/*/art
 var assets embed.FS
 
+type templateStart struct {
+	Art       map[string]string `json:"art"`
+	Buildings []string          `json:"buildings"`
+}
 type starter struct {
-	ID     string            `json:"id"`
-	Name   map[string]string `json:"name"`
-	Detail map[string]string `json:"detail"`
-	Art    map[string]string `json:"art"`
+	Buildings []string          `json:"buildings,omitempty"`
+	ID        string            `json:"id"`
+	Name      map[string]string `json:"name"`
+	Detail    map[string]string `json:"detail"`
+	Art       map[string]string `json:"art"`
 }
 
 type worldPack struct {
-	Scenarios []starter         `json:"scenarios"`
-	ID        string            `json:"id"`
-	Order     int               `json:"order"`
-	Name      map[string]string `json:"name"`
-	Detail    map[string]string `json:"detail"`
-	Warm      []string          `json:"warm,omitempty"`
+	TemplateGuide map[string]string        `json:"templateGuide,omitempty"`
+	Starts        map[string]templateStart `json:"starts"`
+	Scenarios     []starter                `json:"scenarios"`
+	ID            string                   `json:"id"`
+	Order         int                      `json:"order"`
+	Name          map[string]string        `json:"name"`
+	Detail        map[string]string        `json:"detail"`
+	Warm          []string                 `json:"warm,omitempty"`
 }
 
 type templateText struct {
@@ -35,8 +42,9 @@ type templateText struct {
 	Departments []string `json:"departments"`
 }
 type companyTemplate struct {
-	Key    string                  `json:"key"`
-	Labels map[string]templateText `json:"labels"`
+	Products int                     `json:"products"`
+	Key      string                  `json:"key"`
+	Labels   map[string]templateText `json:"labels"`
 }
 
 func readTemplates() []companyTemplate {
@@ -53,7 +61,7 @@ func readTemplates() []companyTemplate {
 
 var companyTemplates = readTemplates()
 
-func readCatalog() ([]worldPack, []byte, string) {
+func readCatalog() ([]worldPack, string) {
 	paths, err := fs.Glob(assets, "worlds/*/world.json")
 	if err != nil || len(paths) == 0 {
 		panic("Missing world catalog")
@@ -71,6 +79,13 @@ func readCatalog() ([]worldPack, []byte, string) {
 		}
 		pack.ID = path.Base(path.Dir(file))
 		dir := path.Dir(file)
+		starts, err := assets.ReadFile(dir + "/art/templates.json")
+		if err != nil {
+			panic(err)
+		}
+		if err = json.Unmarshal(starts, &pack.Starts); err != nil {
+			panic(err)
+		}
 		css, err := assets.ReadFile(dir + "/art/look.css")
 		if err != nil {
 			panic(err)
@@ -118,5 +133,5 @@ func readCatalog() ([]worldPack, []byte, string) {
 	if err != nil {
 		panic(err)
 	}
-	return packs, data, html.String()
+	return packs, html.String()
 }

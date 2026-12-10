@@ -82,3 +82,17 @@ The red HTTP check rejected a valid video studio template before implementation.
 - **Possible obsolete route.** The wizard consumes the inline catalogue. Repository search found only the route and its own test referencing `/worlds.json`. Check external consumers before retiring this published endpoint.
 
 Implementation `5eff347` was verified through the public V2 shell installer on macOS. A Russian-language Egypt project showed all eleven entries and reopened with its video studio template after a reload. The public PowerShell file matched the built artifact. Full repository lint, web type checking, Go vet, the directly run Go race tests, and the protocol, existing setup and locale tests passed. The author selector passed lint and types and found zero duplicate candidates; it still does not map the changed Go/browser tests. Disposable Docker container, volume and image inventories returned to baseline.
+
+## Single illustrated starting choice and installer review fixes
+
+The fourth step now contains one radio group. The template owns the new company's initial composition. The card and opening screen use its matching thumbnail and full illustration. The empty template has only the orchestrator. The Egypt build uses one pharaoh, a building per template department and a small annex per product. The world card uses a small first-day settlement. Previously stored explicit scenes, including the empty plot and household estate, retain their saved art and building lists. Choosing a template does not award construction progress or launch agents.
+
+| Previous finding | Resolution |
+| --- | --- |
+| Shell x86 architecture mismatch | Normalize the host name before selecting the verified manager. The generated shell dispatch was exercised for arm64/aarch64 and x86_64 on Linux and Darwin, and each result matched the binary header and SHA-256. |
+| First-disk upgrade rollback | After a successful restore of the diskless configuration, remove the newly introduced, previously absent volume by exact Compose name and labels. A disposable Docker test checks that the next upgrade can retry. Existing disks and foreign volumes retain their ownership checks. |
+| Malformed optional starting hint | Ignore an unreadable JSON structure in the optional hint, preserve its bytes, and still surface real storage I/O failures. A test starts a company through the regular HTTP entry point with a damaged hint. |
+| Release churn | The revision advertised by an imported image comes from its verified archive hash. Manager binaries carry no image hashes. The installer supplies the two checked release pins together, and the manager stores the pair atomically beside its binary for direct offline use. |
+| Public world catalogue | Keep `/worlds.json` compatible using the same in-memory packs and drop the extra retained byte slice. |
+
+The terminal accepts a row number or a new display name in a single prompt. Names containing spaces and non-Latin letters have a safe Docker project key. The project carries the display name to the browser as an editable suggestion and reuses it on resource changes. Numeric selections never create a project when out of range.

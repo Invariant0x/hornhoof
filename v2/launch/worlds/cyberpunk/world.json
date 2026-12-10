@@ -16,13 +16,17 @@
         "ru": "Продуктовая студия"
       },
       "detail": {
-        "en": "Bring one idea to launch with design and development on the same map.",
-        "ru": "Доведи идею до запуска. На одной карте два отдела: дизайн и разработка."
+        "en": "For a small startup. Design and development work alongside each other from your first project.",
+        "ru": "Для небольшого стартапа. Дизайн и разработка работают рядом с первого проекта."
       },
       "art": {
         "en": "studio-en.webp",
         "ru": "studio-ru.webp"
-      }
+      },
+      "buildings": [
+        "design",
+        "development"
+      ]
     },
     {
       "id": "company",
@@ -31,13 +35,34 @@
         "ru": "Компания"
       },
       "detail": {
-        "en": "Coordinate four departments: operations, development, design and marketing.",
-        "ru": "Координируй четыре отдела: операции, разработку, дизайн и маркетинг."
+        "en": "For a large company. Operations, development, design and marketing each have a place on the map.",
+        "ru": "Для крупной компании. У операций, разработки, дизайна и маркетинга есть свои места на карте."
       },
       "art": {
         "en": "company-en.webp",
         "ru": "company-ru.webp"
-      }
+      },
+      "buildings": [
+        "operations",
+        "development",
+        "design",
+        "marketing"
+      ]
+    },
+    {
+      "id": "empty",
+      "name": {
+        "en": "Start from scratch",
+        "ru": "С нуля"
+      },
+      "detail": {
+        "en": "An empty map with no offices. Pick this space to place every department yourself.",
+        "ru": "Пустая карта без офисов. Выбери ее, если хочешь сам решить, где разместить отделы."
+      },
+      "art": {
+        "en": "empty.webp"
+      },
+      "buildings": []
     }
   ]
 }

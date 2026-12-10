@@ -5,8 +5,8 @@
     "ru": "Древний Египет"
   },
   "detail": {
-    "en": "Set a goal of your own. Grow your city on the Nile with every task your team completes.",
-    "ru": "Поставь свою цель и веди к ней команду. С каждым успехом растет твой город на Ниле."
+    "en": "Begin with a small settlement on the Nile. Give your team room to grow into a city.",
+    "ru": "Начни с небольшого поселения на Ниле, чтобы со временем вырастить свой город."
   },
   "scenarios": [
     {
@@ -16,12 +16,17 @@
         "ru": "Поселение у реки"
       },
       "detail": {
-        "en": "Start along the Nile with a few homes, a courtyard and a landing for boats.",
-        "ru": "Начни на берегу Нила: несколько домов, внутренний двор и лодочная пристань."
+        "en": "A riverside base for a small startup. Use the workshops and boat landing to organize your first projects.",
+        "ru": "Для небольшого стартапа. Мастерские и пристань у Нила подойдут для первых проектов команды."
       },
       "art": {
         "en": "village.webp"
-      }
+      },
+      "buildings": [
+        "workshop",
+        "house",
+        "landing"
+      ]
     },
     {
       "id": "city",
@@ -30,12 +35,56 @@
         "ru": "Храмовый город"
       },
       "detail": {
-        "en": "Take in a whole city, from the river port and gardens to the temple and pyramid.",
-        "ru": "Перед тобой целый город: речной порт, сады, большой храм и пирамида."
+        "en": "A large port city for a company with several teams. Coordinate work across the port, workshops, and temple.",
+        "ru": "Для крупной компании с несколькими командами. Распредели работу между портом, мастерскими и храмом."
       },
       "art": {
         "en": "city.webp"
-      }
+      },
+      "buildings": [
+        "port",
+        "workshop",
+        "warehouse",
+        "temple",
+        "pyramid",
+        "house"
+      ]
+    },
+    {
+      "id": "household",
+      "name": {
+        "en": "House and garden",
+        "ru": "Дом с садом"
+      },
+      "detail": {
+        "en": "For family plans, household bills and looking after your home. Begin with one estate and its garden.",
+        "ru": "Для семейных планов, счетов и домашних дел. На старте одна усадьба с садом."
+      },
+      "art": {
+        "en": "household.webp"
+      },
+      "buildings": [
+        "estate"
+      ]
+    },
+    {
+      "id": "empty",
+      "name": {
+        "en": "Start from scratch",
+        "ru": "С нуля"
+      },
+      "detail": {
+        "en": "An open bank of the Nile with no buildings. Pick this plot to build your own settlement from the ground up.",
+        "ru": "Свободный берег Нила без зданий. Подойдет, если хочешь сам выбрать, с чего начать строительство."
+      },
+      "art": {
+        "en": "empty.webp"
+      },
+      "buildings": []
     }
-  ]
+  ],
+  "templateGuide": {
+    "en": "Day one: the pharaoh is your orchestrator. Each department has a building and each product a small annex.",
+    "ru": "Первый день: фараон руководит командой. Каждому отделу соответствует здание, у каждого продукта своя небольшая пристройка."
+  }
 }

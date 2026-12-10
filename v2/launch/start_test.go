@@ -28,3 +28,30 @@ func TestStarterArtworkAndLabels(t *testing.T) {
 		}
 	}
 }
+
+func TestEachTemplateHasItsOwnPreviewAndStart(t *testing.T) {
+	for _, pack := range packs {
+		seen := map[string]bool{}
+		for _, template := range companyTemplates {
+			start, ok := pack.Starts[template.Key]
+			if !ok || (len(start.Buildings) == 0) != (template.Key == "") {
+				t.Errorf("%s/%s: inconsistent starting composition", pack.ID, template.Key)
+			}
+			if seen[start.Art["en"]] {
+				t.Errorf("repeated template illustration in %s: %s", pack.ID, start.Art["en"])
+			}
+			seen[start.Art["en"]] = true
+			for lang := range pack.Name {
+				file := start.Art[lang]
+				if file == "" {
+					file = start.Art["en"]
+				}
+				for _, prefix := range []string{"", "small-"} {
+					if _, err := assets.ReadFile("worlds/" + pack.ID + "/art/" + prefix + file); err != nil {
+						t.Error(err)
+					}
+				}
+			}
+		}
+	}
+}

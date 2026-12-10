@@ -2,7 +2,9 @@ package main
 
 import (
 	"bufio"
+	"crypto/sha256"
 	"fmt"
+	"github.com/Invariant0x/hornhoof/v2/launch/internal/companyname"
 	"os"
 	"strconv"
 	"strings"
@@ -47,12 +49,16 @@ func chooseProfile(c capacity, choice string) (int, error) {
 func showProjects(ps []project) {
 	fmt.Println("Hornhoof projects")
 	for i, p := range ps {
+		label := p.name
+		if p.display != "" {
+			label = p.display
+		}
 		if p.percent > 0 {
 			storage := "no project disk"
 			if p.disk > 0 {
 				storage = fmt.Sprintf("%d GiB disk", p.disk)
 			}
-			fmt.Printf("  %d. %s  %s  %d%%  %.2f CPUs  %d MiB RAM  %s  %s\n", i+1, p.name, p.state, p.percent, p.cpu, p.memory, storage, localURL(p.port))
+			fmt.Printf("  %d. %s  %s  %d%%  %.2f CPUs  %d MiB RAM  %s  %s\n", i+1, label, p.state, p.percent, p.cpu, p.memory, storage, localURL(p.port))
 		} else {
 			fmt.Printf("  %d. %s  %s  %s\n", i+1, p.name, p.state, localURL(p.port))
 		}
@@ -92,6 +98,13 @@ func run(args []string) error {
 	options, err := parseCommand(args)
 	if err != nil {
 		return err
+	}
+	if interactive && options.action == "create" {
+		if !companyname.Valid(options.name) {
+			return fmt.Errorf("enter a company name of 1 to 80 characters")
+		}
+		options.display = options.name
+		options.name = localProjectKey(options.display)
 	}
 	action, name := options.action, options.name
 	var p *project
@@ -152,58 +165,69 @@ func run(args []string) error {
 	}
 	return nil
 }
-func menuCommand(ps []project) (args []string, err error) {
+func menuCommand(ps []project) ([]string, error) {
 	showProjects(ps)
+	prompt := "New company name [home]: "
 	if len(ps) > 0 {
-		v, e := ask("Select a project, N for a new project, or Q to exit: ")
-		if e != nil {
-			return nil, e
-		}
-		if strings.EqualFold(v, "q") {
-			return nil, nil
-		}
-		if !strings.EqualFold(v, "n") {
-			i, e := strconv.Atoi(v)
-			if e != nil || i < 1 || i > len(ps) {
-				return nil, fmt.Errorf("invalid project number")
-			}
-			p := ps[i-1]
-			actions := []string{"open", "start", "stop", "restart"}
-			if p.percent > 0 {
-				actions = append(actions, "resources", "update")
-			}
-			actions = append(actions, "delete")
-			for n, a := range actions {
-				fmt.Printf("  %d. %s\n", n+1, a)
-			}
-			v, e = ask("Action (Q to exit): ")
-			if e != nil {
-				return nil, e
-			}
-			if strings.EqualFold(v, "q") {
-				return nil, nil
-			}
-			index, e := strconv.Atoi(v)
-			if e != nil || index < 1 || index > len(actions) {
-				return nil, fmt.Errorf("invalid action")
-			}
-			args = []string{actions[index-1], p.name}
-		}
+		prompt = "Enter a project number or a new company name (Q to exit): "
 	}
-	if len(args) == 0 {
-		name, e := ask("New project name [home]: ")
-		if e != nil {
-			return nil, e
-		}
-		if name == "" {
-			name = "home"
-		}
-		args = []string{"create", name}
+	v, err := ask(prompt)
+	if err != nil {
+		return nil, err
 	}
-	return args, nil
+	if len(ps) == 0 {
+		if v == "" {
+			v = "home"
+		}
+		return []string{"create", v}, nil
+	}
+	if strings.EqualFold(v, "q") {
+		return nil, nil
+	}
+	if v == "" {
+		return nil, fmt.Errorf("enter a project number or new project name")
+	}
+	digits := strings.TrimPrefix(strings.TrimPrefix(v, "+"), "-")
+	if digits == "" || strings.Trim(digits, "0123456789") != "" {
+		return []string{"create", v}, nil
+	}
+	i, err := strconv.Atoi(v)
+	if err != nil || i < 1 || i > len(ps) {
+		return nil, fmt.Errorf("choose a number between 1 and %d", len(ps))
+	}
+	p := ps[i-1]
+	actions := []string{"open", "start", "stop", "restart"}
+	if p.percent > 0 {
+		actions = append(actions, "resources", "update")
+	}
+	actions = append(actions, "delete")
+	for n, a := range actions {
+		fmt.Printf("  %d. %s\n", n+1, a)
+	}
+	v, err = ask("Action (Q to exit): ")
+	if err != nil {
+		return nil, err
+	}
+	if strings.EqualFold(v, "q") {
+		return nil, nil
+	}
+	i, err = strconv.Atoi(v)
+	if err != nil || i < 1 || i > len(actions) {
+		return nil, fmt.Errorf("invalid action")
+	}
+	return []string{actions[i-1], p.name}, nil
 }
 
-type commandOptions struct{ action, name, profile, disk string }
+func localProjectKey(display string) string {
+	key := strings.Join(strings.Fields(strings.ToLower(display)), "-")
+	if validName(key) {
+		return key
+	}
+	sum := sha256.Sum256([]byte(display))
+	return fmt.Sprintf("company-%x", sum[:8])
+}
+
+type commandOptions struct{ action, name, profile, disk, display string }
 
 func parseCommand(args []string) (o commandOptions, err error) {
 	if len(args) < 2 || len(args) > 4 {
@@ -236,6 +260,7 @@ func configure(o commandOptions, interactive bool, p *project, ps []project) err
 	}
 	var percent, size int
 	if p != nil {
+		o.display = p.display
 		percent, size = p.percent, p.disk
 	}
 	if o.action != "update" {
@@ -258,10 +283,14 @@ func configure(o commandOptions, interactive bool, p *project, ps []project) err
 	} else if o.disk != "" {
 		return fmt.Errorf("project disk already exists at %d GiB", size)
 	}
-	return setProject(o.name, p, ps, percent, size, c, o.action == "update")
+	return setProject(o.name, o.display, p, ps, percent, size, c, o.action == "update")
 }
 func main() {
-	if err := run(os.Args[1:]); err != nil {
+	err := cacheRelease()
+	if err == nil {
+		err = run(os.Args[1:])
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "Hornhoof:", err)
 		os.Exit(1)
 	}

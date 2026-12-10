@@ -1,8 +1,7 @@
 import { messages } from './messages.js';
 import { companyAddress } from './connection.js';
-import { renderTemplates, describeTemplate, showCompanyTemplate } from './company-templates.js';
+import { renderTemplates, renderCompany } from './company-templates.js';
 import { initWorlds, renderWorlds } from './world-picker.js';
-import { renderScenarios, renderScene } from './scenes.js';
 
 const {packs, key} = setupPrefs;
 const byId = id => document.getElementById(id);
@@ -59,22 +58,18 @@ function render() {
   let notice = labels[error] || '';
   if (step === 'world' && !renderWorlds(packs, world, language, labels)) notice = labels.empty;
   if (step === 'types') {
-    draft.template = renderTemplates(language, draft.template);
-    describeTemplate(language, draft.template || '', labels.departments);
-    byId('scenario-grid').setAttribute('aria-label',labels.startingScene);
-    if (!pack.scenarios.some(s => s.id === draft.scenario)) draft.scenario = pack.scenarios[0].id;
-    renderScenarios(pack, language, draft.scenario);
+    draft.template = renderTemplates(pack,language,draft.template,labels);
   }
   if (panel === 'existing') byId('address-label').textContent = step === 'invite' ? labels.invitationLink : labels.companyAddress;
   if (step === 'scene') {
     title = company.name;
-    renderScene(pack, pack.scenarios.find(s => s.id === company.scenario), language);
-    showCompanyTemplate(language, company.template, labels.departments);
+    renderCompany(pack,company,language,labels);
   }
   byId('heading').textContent = title;
   document.title = title + ' | Hornhoof';
   byId('notice').textContent = notice;
   byId('retry-row').hidden = error !== 'loadError';
+  document.querySelector('main.shell').hidden = false;
 }
 
 function navigate(focus = true) {
@@ -107,10 +102,10 @@ async function load() {
     const res = await fetch('/api/company');
     if (!res.ok) throw new Error();
     const state = await res.json();
+    if (state.suggestedName && typeof draft.name !== 'string') nameField.value = state.suggestedName;
     if (state.company) openCompany(state.company);
     else if (state.previous && !draft.started) {
       world = state.previous.world;
-      draft.scenario = state.previous.scenario;
     }
     ready = true;
     navigate(false);
@@ -124,7 +119,7 @@ async function create(event) {
   button.disabled = true;
   try {
     const res = await fetch('/api/company',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({name:nameField.value.trim(),world,scenario:draft.scenario,template:draft.template || undefined})});
+      body:JSON.stringify({name:nameField.value.trim(),world,template:draft.template || undefined})});
     if (res.status === 409) { await load(); return; }
     if (!res.ok) throw new Error();
     openCompany((await res.json()).company);
@@ -136,7 +131,6 @@ async function create(event) {
 
 byId('create').addEventListener('click', () => { draft.started = true; keepDraft(); });
 initWorlds(packs, selected => {
-  if (selected !== world) draft.scenario = '';
   world = selected;
   preferences(); keepDraft(); render();
 }, render);
@@ -155,10 +149,8 @@ byId('name-step').addEventListener('submit', event => {
 });
 byId('template-grid').addEventListener('change', event => {
   draft.template = event.target.value;
-  describeTemplate(language, draft.template, messages[language].departments);
   keepDraft();
 });
-byId('scenario-grid').addEventListener('change', event => { draft.scenario = event.target.value; keepDraft(); });
 byId('types-step').addEventListener('submit', create);
 address.addEventListener('input', () => address.setCustomValidity(''));
 byId('existing-step').addEventListener('submit', event => {

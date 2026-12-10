@@ -187,3 +187,45 @@ func TestCreatePreservesExistingDisk(t *testing.T) {
 		t.Fatal("existing disk was removed")
 	}
 }
+
+func TestRollbackOfFirstDiskAllowsRetry(t *testing.T) {
+	image := os.Getenv("HORNHOOF_TEST_IMAGE")
+	if image == "" {
+		t.Skip("requires a disposable release image")
+	}
+	name := fmt.Sprintf("qa-rollback-%x", time.Now().UnixNano())
+	file := filepath.Join(t.TempDir(), "compose.yaml")
+	lim := limits{"1", 128}
+	port, err := availablePort(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev := renderCompose(name, "", image, port, 50, 0, lim)
+	candidate := renderCompose(name, "", image, port, 50, 1, lim)
+	if err = checkDiskVolume(name, false); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if e := compose(name, file, "down"); e != nil {
+			t.Error(e)
+		}
+		if e := removeOwnedResource("hh-v2-"+name, "volume", "data"); e != nil {
+			t.Error(e)
+		}
+	})
+	if err = writeFile(file, []byte(candidate)); err != nil {
+		t.Fatal(err)
+	}
+	if err = compose(name, file, "create"); err != nil {
+		t.Fatal(err)
+	}
+	if err = checkDiskVolume(name, true); err != nil {
+		t.Fatal(err)
+	}
+	if err = rollbackProject(name, file, []byte(prev), port, false, true); err != nil {
+		t.Fatal(err)
+	}
+	if err = checkDiskVolume(name, false); err != nil {
+		t.Fatalf("upgrade cannot retry: %v", err)
+	}
+}

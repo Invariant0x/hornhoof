@@ -16,15 +16,9 @@ out.mkdir()
 files = out / "files"
 files.mkdir()
 
-stamp = hashlib.sha256()
-for item in sorted([*source.glob("*.go"), *source.glob("go.*"), *source.joinpath("licenses").glob("*.txt"), *source.joinpath("internal").rglob("*.go"), *source.joinpath("ui").rglob("*"), *source.joinpath("worlds").rglob("*")]):
-    if item.is_file() and not item.name.endswith("_test.go"):
-        stamp.update(item.relative_to(source).as_posix().encode() + b"\0" + hashlib.sha256(item.read_bytes()).digest())
-revision = stamp.hexdigest()[:16]
-
-def compile_go(package, destination, system, arch, flags):
+def compile_go(package, destination, system, arch):
     env = dict(os.environ, GOOS=system, GOARCH=arch, CGO_ENABLED="0", GO111MODULE="on")
-    subprocess.run(["go", "build", "-p=2", "-trimpath", "-buildvcs=false", "-ldflags=-s -w " + flags,
+    subprocess.run(["go", "build", "-p=2", "-trimpath", "-buildvcs=false", "-ldflags=-s -w",
                     "-o", str(destination), "."], cwd=package, env=env, check=True)
 
 def publish(file, extension):
@@ -34,7 +28,7 @@ def publish(file, extension):
 
 def rootfs(arch):
     exe = out / ("server-" + arch)
-    compile_go(source, exe, "linux", arch, "-X main.revision=" + revision)
+    compile_go(source, exe, "linux", arch)
     archive = out / (arch + ".tgz")
     with archive.open("wb") as raw, gzip.GzipFile(filename="", fileobj=raw, mode="wb", mtime=0) as compressed:
         with tarfile.open(fileobj=compressed, mode="w|") as tar, exe.open("rb") as data:
@@ -61,8 +55,7 @@ with ThreadPoolExecutor(max_workers=2) as pool:
     def manager(target):
         system, arch = target.split("-")
         exe = out / target
-        flags = "-X main.armDigest=" + images["arm64"] + " -X main.amdDigest=" + images["amd64"]
-        compile_go(source / "manager", exe, system, arch, flags)
+        compile_go(source / "manager", exe, system, arch)
         return target, publish(exe, ".bin")
     hosts = dict(pool.map(manager, [s + "-" + a for s in ("darwin","linux","windows") for a in ("arm64","amd64")]))
 
@@ -74,6 +67,8 @@ legacy = (source.parents[1] / "scripts/install.sh").read_text()
 win = (source.parents[1] / "scripts/install.ps1").read_text()
 banner = (source / "banner.txt").read_text().rstrip()
 sh = (source / "install.sh.in").read_text().replace("@BANNER@", banner)
+image_pins = images["arm64"] + " " + images["amd64"]
+sh = sh.replace("@IMAGE_PINS@", image_pins)
 sh = sh.replace("@DOCKER_PINS@", section(legacy, "DOCKER_SCRIPT_URL=", "\n\nLABEL="))
 sh = sh.replace("@DOCKER_SETUP@", section(legacy, "as_root() {", "# --- Nodes "))
 sh = sh.replace("@COMPOSE_SETUP@", section(legacy, "COMPOSE=()\nfind_compose()", "new_secret() {"))
@@ -82,6 +77,7 @@ sh = sh.replace("@DIGESTS@", "\n".join(f"    {target}) digest={digest} ;;" for t
 ps = (source / "install.ps1.in").read_text().replace("@BANNER@", banner)
 helpers = section(win, "  function Test-Docker {", "  # Beside the run of install.sh")
 helpers = helpers.replace('/v Hornhoof ', '/v HornhoofProjectManager ').replace('powershell -NoExit ', 'powershell ')
+ps = ps.replace("@IMAGE_PINS@", image_pins)
 ps = ps.replace("@WINDOWS_HELPERS@", helpers)
 ps = ps.replace("@WINDOWS_SETUP@", section(win, "  Say 'Checking Docker Desktop.'", '  Say "Getting the Hornhoof installer image'))
 ps = ps.replace("@WINDOWS_AMD64@",hosts["windows-amd64"]).replace("@WINDOWS_ARM64@",hosts["windows-arm64"])

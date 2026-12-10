@@ -5,6 +5,7 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { builtinSkin } from '../../apps/web/src/skins/registry.ts';
 
+import { prepareTemplateArt } from './template-art.mjs';
 import { COMPANY_TEMPLATES } from '../../packages/protocol/src/catalog.ts';
 import * as en from '../../apps/web/src/i18n/company-templates.en.ts';
 import * as ru from '../../apps/web/src/i18n/company-templates.ru.ts';
@@ -16,12 +17,13 @@ function source(ref) {
   return join(sources[scope], path);
 }
 const languages = Object.entries({en, ru});
-const templates = [{key:'', departments:[]}, ...COMPANY_TEMPLATES].map(({key, departments}) => {
+const starters = [{key:'', departments:[]}, ...COMPANY_TEMPLATES];
+const templates = starters.map(({key, departments}) => {
   const labels = Object.fromEntries(languages.map(([language, text]) => [language, {
     ...text.companyTemplateText[key || 'empty'],
     departments: departments.map(d => d.name || text.departmentText[d.template].name),
   }]));
-  return {key, labels};
+  return {key, labels, products:departments.reduce((n,d)=>n+(d.products?.length || 0),0)};
 });
 writeFileSync(join(root, 'ui/company-templates.json'), JSON.stringify(templates));
 copyFileSync(source('repo:.github/assets/logo.svg'), join(root, 'ui/favicon.svg'));
@@ -32,17 +34,6 @@ for (const entry of readdirSync(join(root,'worlds'), {withFileTypes:true}).filte
   mkdirSync(out,{recursive:true});
   const assets = JSON.parse(readFileSync(join(dir,'assets.json'),'utf8'));
   for (const [dest,ref] of Object.entries(assets.files)) copyFileSync(source(ref),join(out,dest));
-  const preview = join(out, 'preview.png');
-  try {
-    execFileSync('ffmpeg', ['-v', 'error', '-i', source(assets.preview.source), '-vf',
-      assets.preview.filter, '-frames:v', '1', preview]);
-    for (const width of [288, 576]) {
-      execFileSync('cwebp', ['-quiet', '-resize', String(width), '0', '-q', '82', preview, '-o',
-        join(out, 'preview-' + width + '.webp')]);
-    }
-  } finally {
-    rmSync(preview, {force: true});
-  }
   for (const [image, crop] of Object.entries(assets.preview.scenes || {})) {
     execFileSync('cwebp', ['-quiet', '-crop', ...crop.map(String), '-resize', '880', '0', '-q', '78',
       source(assets.preview.source), '-o', join(out, image)]);
@@ -54,6 +45,21 @@ for (const entry of readdirSync(join(root,'worlds'), {withFileTypes:true}).filte
         join(out, 'small-' + file)]);
     }
   }
+  const starts = prepareTemplateArt(assets.templateArt, starters, dir, out, sources.art, languages.map(([id]) => id));
+  writeFileSync(join(out,'templates.json'), JSON.stringify(starts));
+  const temp = join(out, 'preview.png');
+  try {
+    let preview;
+    if (assets.preview.template) {
+      preview = join(out, starts[assets.preview.template].art.en);
+    } else {
+      execFileSync('ffmpeg',['-v','error','-i',source(assets.preview.source),'-vf',assets.preview.filter,'-frames:v','1',temp]);
+      preview = temp;
+    }
+    for (const width of [288,576]) {
+      execFileSync('cwebp',['-quiet','-resize',String(width),'0','-q','82',preview,'-o',join(out,'preview-'+width+'.webp')]);
+    }
+  } finally { rmSync(temp,{force:true}); }
   const skin = assets.sourceSkin && builtinSkin(assets.sourceSkin);
   if (assets.sourceSkin && !skin) throw new Error('Missing approved skin: '+assets.sourceSkin);
   const style = readFileSync(join(dir, 'theme.css'), 'utf8').replaceAll('@art/', '/worlds/' + entry.name + '/art/');

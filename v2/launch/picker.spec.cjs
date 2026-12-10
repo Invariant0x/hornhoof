@@ -30,9 +30,9 @@ async function step(page,n) {
   expect(offset).toBeLessThan(2);
 }
 
-for (const [world, types] of Object.entries({cyberpunk:['studio','company'],egypt:['village','city']})) {
+for (const world of ['cyberpunk','egypt']) {
   for (const [i,lang] of ['en','ru'].entries()) {
-    test(world+' '+types[i]+' completes four steps and opens the same company again', async ({page,browser,request,companyURL})=>{
+    test(world+' '+lang+' completes four steps and opens the same company again', async ({page,browser,request,companyURL})=>{
       await page.goto(companyURL);
       await page.locator('#languages button[value="'+lang+'"]').click();
       await step(page,1);
@@ -65,38 +65,39 @@ for (const [world, types] of Object.entries({cyberpunk:['studio','company'],egyp
       await page.locator('#name-step button').click();
       await step(page,4);
       const templates=page.locator('#template-grid input');
-      expect(await templates.evaluateAll(nodes => nodes.map(n => n.value))).toEqual(['',...COMPANY_TEMPLATE_KEYS]);
+      expect(await templates.evaluateAll(nodes => nodes.map(n=>n.value))).toEqual(['',...COMPANY_TEMPLATE_KEYS]);
+      await expect(page.locator('#types-step input[type=radio]')).toHaveCount(COMPANY_TEMPLATE_KEYS.length+1);
       await expect(templates.first()).toBeChecked();
-      const kit = i===0 ? 'agency' : 'video_studio';
-      const kitCard = page.locator('#template-grid label').filter({has:page.locator('input[value="'+kit+'"]')});
-      await kitCard.click();
-      const kitName = await kitCard.innerText();
-      const departments = await page.locator('#template-departments').innerText();
-      expect(departments.length).toBeGreaterThan(12);
-      await page.locator('#scene-options summary').click();
-      const choices=page.locator('#scenario-grid label');
-      await choices.nth(i).click();
+      const kit = i===0 ? '' : 'startup';
+      const cards = page.locator('#template-grid .card');
+      const pictures = await cards.locator('img').evaluateAll(imgs=>imgs.map(img=>img.getAttribute('src')));
+      expect(new Set(pictures).size).toBe(COMPANY_TEMPLATE_KEYS.length+1);
+      const selectedCard = cards.filter({has:page.locator('input[value="'+kit+'"]')});
+      await selectedCard.click();
+      const title = await selectedCard.locator('.name').innerText();
+      const thumb = await selectedCard.locator('img').getAttribute('src');
       await page.locator('#types-step a').click();
       await expect(page.locator('#company-name')).toHaveValue(name);
       await page.locator('#name-step button').click();
       await page.reload();
-      await expect(page.locator('#scenario-grid input:checked')).toHaveValue(types[i]);
       await expect(page.locator('#template-grid input:checked')).toHaveValue(kit);
       expect((await (await request.get(companyURL+'api/company')).json()).company).toBeNull();
       await page.locator('#types-step button').click();
       await expect(page.getByRole('heading',{level:1})).toHaveText(name);
       await expect(page.getByRole('progressbar')).toHaveCount(0);
-      await expect(page.locator('#scene-type')).toContainText(kitName);
-      await expect(page.locator('#company-departments')).toHaveText(departments);
-      expect((await (await request.get(companyURL+'api/company')).json()).company.template).toBe(kit);
-      await expect(page.locator('#scene-art')).toBeVisible();
+      await expect(page.locator('#scene-type')).toHaveText(title);
+      await expect(page.locator('#scene-art')).toHaveAttribute('src',thumb.replace('/small-','/'));
+      const company=(await (await request.get(companyURL+'api/company')).json()).company;
+      expect(company.template || '').toBe(kit);
+      expect(company.scenario).toBeUndefined();
+      expect(company.buildings.length===0).toBe(kit==='');
       expect(await page.locator('#scene-art').evaluate(img=>img.decode().then(()=>img.naturalWidth))).toBeGreaterThan(0);
       expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
       const fresh=await browser.newPage();
       try{
         await fresh.goto(companyURL);
         await expect(fresh.getByRole('heading',{level:1})).toHaveText(name);
-        await expect(fresh.locator('#company-departments')).toBeVisible();
+        await expect(fresh.locator('#scene-art')).toHaveAttribute('src',thumb.replace('/small-','/').replace(/-ru\.webp$/, '-en.webp'));
         await expect(fresh.locator('html')).toHaveAttribute('data-world',world);
       } finally {await fresh.close();}
     });

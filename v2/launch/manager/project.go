@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -38,7 +39,7 @@ const composeFile = `services:
 const diskCompose = `      org.hornhoof.launch.disk-gib: "%d"
     environment:
       HORNHOOF_DISK_BYTES: "%d"
-    volumes: ["data:/data"]
+%s    volumes: ["data:/data"]
     ulimits:
       fsize: {soft: %d, hard: %d}
 `
@@ -95,7 +96,7 @@ func openProject(port int) {
 		_ = cmd.Process.Release()
 	}
 }
-func setProject(name string, old *project, existing []project, percent, diskGiB int, c capacity, upgrade bool) error {
+func setProject(name, display string, old *project, existing []project, percent, diskGiB int, c capacity, upgrade bool) error {
 	limits, err := makeLimits(c.cpus, c.memory, percent)
 	if err != nil {
 		return err
@@ -145,7 +146,11 @@ func setProject(name string, old *project, existing []project, percent, diskGiB 
 	if old != nil && !upgrade {
 		tag = old.image
 	} else {
-		tag, err = installImage(c.digest)
+		digest, e := releaseDigest(c.arch)
+		if e != nil {
+			return e
+		}
+		tag, err = installImage(digest)
 		if err != nil {
 			return err
 		}
@@ -154,13 +159,14 @@ func setProject(name string, old *project, existing []project, percent, diskGiB 
 		cleanImage(tag)
 		return err
 	}
-	data := renderCompose(name, tag, port, percent, diskGiB, limits)
+	data := renderCompose(name, display, tag, port, percent, diskGiB, limits)
 	if err = writeFile(file, []byte(data)); err != nil {
+		cleanImage(tag)
 		return err
 	}
 	start := old == nil || old.state == "running" || old.state == "restarting"
 	if err = applyProject(name, file, port, start); err != nil {
-		if e := rollbackProject(name, file, previous, port, start); e != nil {
+		if e := rollbackProject(name, file, previous, port, start, old != nil && old.disk == 0 && diskGiB > 0); e != nil {
 			return fmt.Errorf("%w; rollback: %v", err, e)
 		}
 		cleanImage(tag)
@@ -195,11 +201,16 @@ func projectPort(old *project, existing []project) (int, error) {
 	}
 	return availablePort(existing)
 }
-func renderCompose(name, tag string, port, percent, diskGiB int, limits limits) string {
+func renderCompose(name, display, tag string, port, percent, diskGiB int, limits limits) string {
 	diskSettings := ""
 	if diskGiB > 0 {
 		size := int64(diskGiB) << 30
-		diskSettings = fmt.Sprintf(diskCompose, diskGiB, size, size, size)
+		nameSetting := ""
+		if display != "" {
+			quoted, _ := json.Marshal(strings.ReplaceAll(display, "$", "$$"))
+			nameSetting = "      HORNHOOF_PROJECT_NAME: " + string(quoted) + "\n"
+		}
+		diskSettings = fmt.Sprintf(diskCompose, diskGiB, size, nameSetting, size, size)
 	}
 	data := fmt.Sprintf(composeFile, tag, prefix+name, name, percent, diskSettings, port, limits.cpu, limits.mib, limits.mib)
 	if diskGiB > 0 {
@@ -216,12 +227,18 @@ func applyProject(name, file string, port int, start bool) error {
 	}
 	return waitReady(port)
 }
-func rollbackProject(name, file string, previous []byte, port int, start bool) error {
+func rollbackProject(name, file string, previous []byte, port int, start, addedDisk bool) error {
 	if previous != nil {
 		if err := writeFile(file, previous); err != nil {
 			return err
 		}
-		return applyProject(name, file, port, start)
+		if err := applyProject(name, file, port, start); err != nil {
+			return err
+		}
+		if addedDisk {
+			return removeOwnedResource("hh-v2-"+name, "volume", "data")
+		}
+		return nil
 	}
 	if err := compose(name, file, "down"); err != nil {
 		return err

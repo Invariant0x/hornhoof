@@ -112,3 +112,29 @@ func TestCompanyTemplateIsSeparateFromWorldScene(t *testing.T) {
 		t.Fatal(res.Body.String())
 	}
 }
+
+func TestCreateFromTemplateAloneAndIgnoreMalformedLegacyHint(t *testing.T) {
+	d := testDisk(t)
+	if err := d.WriteFile("start.json", []byte("{")); err != nil {
+		t.Fatal(err)
+	}
+	h := routes(d)
+	if r := companyCall(h, "GET", "", ""); r.Code != 200 {
+		t.Fatalf("legacy hint blocked first launch: %d", r.Code)
+	}
+	for _, tc := range []struct {
+		body string
+		code int
+	}{
+		{`{"world":"cyberpunk","name":"North","template":"not-a-kit"}`, 400},
+		{`{"world":"cyberpunk","name":"North","template":"startup"}`, 201},
+		{`{"world":"cyberpunk","name":"North","template":"startup"}`, 200},
+	} {
+		if r := companyCall(h, "POST", tc.body, ""); r.Code != tc.code {
+			t.Fatalf("template-only create: %d, want %d: %s", r.Code, tc.code, r.Body.String())
+		}
+	}
+	if data, err := d.ReadFile("start.json"); err != nil || string(data) != "{" {
+		t.Fatal("legacy data changed")
+	}
+}

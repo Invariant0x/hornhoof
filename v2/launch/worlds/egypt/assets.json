@@ -1,7 +1,6 @@
 {
   "preview": {
     "source": "art:h2/resume-20261126/city-reference-preview.jpg",
-    "filter": "scale=880:-1",
     "scenes": {
       "village.webp": [
         500,
@@ -14,8 +13,15 @@
         0,
         1600,
         893
+      ],
+      "household.webp": [
+        190,
+        391,
+        449,
+        255
       ]
-    }
+    },
+    "template": "project"
   },
   "files": {
     "ART-LICENSE.md": "art:handoff/egypt-ui-kit-1.0/packs/egypt-papyrus/LICENSE.md",
@@ -24,7 +30,9 @@
     "golos-en.woff2": "repo:apps/web/src/fonts/golos-text/golos-text-latin-400-normal.woff2",
     "golos-ru.woff2": "repo:apps/web/src/fonts/golos-text/golos-text-cyrillic-400-normal.woff2",
     "Alegreya-OFL.txt": "repo:apps/web/src/fonts/alegreya/OFL.txt",
-    "Golos-OFL.txt": "repo:apps/web/src/fonts/golos-text/OFL.txt"
+    "Golos-OFL.txt": "repo:apps/web/src/fonts/golos-text/OFL.txt",
+    "empty.webp": "repo:v2/launch/worlds/egypt/scenes/empty.webp",
+    "MAP-LICENSE.md": "art:final/LICENSE.md"
   },
   "sourceSkin": "egypt",
   "kit": {
@@ -38,5 +46,22 @@
       "chip-on",
       "field"
     ]
+  },
+  "templateArt": {
+    "actor": "final/residents/people/egypt-pharaoh/tier_1/female_full/idle",
+    "lots": {
+      "operations": "department/shrine/complete",
+      "development": "stone_yard/fill_1",
+      "design": "house/painted/v06/complete",
+      "marketing": "house/painted/v07/complete",
+      "sales": "supply/granary/small_e1/fill_3",
+      "support": "house/mudbrick/v01/complete",
+      "finance": "department/temple/complete",
+      "business_development": "house/villa/v03/complete",
+      "home_devices": "house/hut/v01/complete",
+      "household": "house/villa/v01/complete",
+      "video_production": "house/painted/v13/complete",
+      "product": "house/hut/v02/complete"
+    }
   }
 }

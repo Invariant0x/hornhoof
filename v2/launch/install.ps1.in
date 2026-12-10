@@ -38,7 +38,11 @@ function Start-Hornhoof([string[]]$Words) {
       if (Test-Path -LiteralPath $target) { [IO.File]::Replace($tmp,$target,[System.Management.Automation.Language.NullString]::Value) } else { [IO.File]::Move($tmp,$target) }
     } finally { if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force } }
   }
-  & $target @Words
+  $previousPins = $env:HORNHOOF_IMAGE_PINS
+  try {
+    $env:HORNHOOF_IMAGE_PINS = '@IMAGE_PINS@'
+    & $target @Words
+  } finally { $env:HORNHOOF_IMAGE_PINS = $previousPins }
   if ($LASTEXITCODE -ne 0) { throw "Hornhoof exited with code $LASTEXITCODE." }
 }
 Start-Hornhoof $args

@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	_ "embed"
+	"encoding/json"
 	"fmt"
 	"github.com/Invariant0x/hornhoof/v2/launch/internal/projectdisk"
 	"io"
@@ -19,10 +21,9 @@ var fontLicense string
 
 const address = ":8080"
 
-var revision = "dev"
-var identity = "Hornhoof V2 " + revision + "\n"
+var identity = "Hornhoof V2 " + cmp.Or(os.Getenv("HORNHOOF_REVISION"), "dev") + "\n"
 
-var packs, catalog, page = readCatalog()
+var packs, page = readCatalog()
 
 func serve(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
@@ -42,7 +43,7 @@ func serve(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, fontLicense)
 	case "/worlds.json":
 		w.Header().Set("Content-Type", "application/json")
-		w.Write(catalog)
+		json.NewEncoder(w).Encode(packs)
 	case "/api/health":
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		io.WriteString(w, identity)

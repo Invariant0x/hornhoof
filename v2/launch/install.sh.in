@@ -24,7 +24,7 @@ BANNER
   detect_system
   ensure_docker
   find_compose
-  case "$OS-$ARCH" in
+  case "$OS-${ARCH/x86_64/amd64}" in
 @DIGESTS@
     *) fail 'Unsupported computer.' ;;
   esac
@@ -47,6 +47,7 @@ BANNER
   unset HORNHOOF_DOCKER_SUDO HORNHOOF_STANDALONE_COMPOSE
   if [ "${DOCKER[0]}" = sudo ]; then export HORNHOOF_DOCKER_SUDO=1; fi
   if [ "${COMPOSE[0]}" = docker-compose ]; then export HORNHOOF_STANDALONE_COMPOSE=1; fi
+  export HORNHOOF_IMAGE_PINS='@IMAGE_PINS@'
   exec "$target" "$@" < "$TTY"
 }
 main "$@"

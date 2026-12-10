@@ -9,7 +9,11 @@
     "company-en.webp": "repo:v2/launch/worlds/cyberpunk/scenes/company-en.webp",
     "company-ru.webp": "repo:v2/launch/worlds/cyberpunk/scenes/company-ru.webp",
     "studio-en.webp": "repo:v2/launch/worlds/cyberpunk/scenes/studio-en.webp",
-    "studio-ru.webp": "repo:v2/launch/worlds/cyberpunk/scenes/studio-ru.webp"
+    "studio-ru.webp": "repo:v2/launch/worlds/cyberpunk/scenes/studio-ru.webp",
+    "empty.webp": "repo:v2/launch/worlds/cyberpunk/scenes/empty.webp"
   },
-  "sourceSkin": "cyberpunk"
+  "sourceSkin": "cyberpunk",
+  "templateArt": {
+    "captures": "templates"
+  }
 }

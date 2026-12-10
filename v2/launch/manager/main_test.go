@@ -1,6 +1,11 @@
 package main
 
-import "testing"
+import (
+	"bufio"
+	"slices"
+	"strings"
+	"testing"
+)
 
 func TestDockerCapacityProfiles(t *testing.T) {
 	for _, c := range []struct {
@@ -26,6 +31,37 @@ func TestProjectNames(t *testing.T) {
 	for _, n := range []string{"", "A B", "../other", "--other"} {
 		if validName(n) {
 			t.Fatal(n)
+		}
+	}
+}
+
+func TestMenuAcceptsNewNameOrNumber(t *testing.T) {
+	ps := []project{{name: "existing", percent: 50}, {name: "other", percent: 75}}
+	for _, tc := range []struct {
+		keys    string
+		want    []string
+		invalid bool
+	}{
+		{"north-studio\n", []string{"create", "north-studio"}, false},
+		{"2\n1\n", []string{"open", "other"}, false},
+		{"Q\n", nil, false}, {"1\nQ\n", nil, false}, {"99\n", nil, true}, {"-1\n", nil, true},
+		{"9999999999999999999999999\n", nil, true},
+	} {
+		prev := input
+		input = bufio.NewReader(strings.NewReader(tc.keys))
+		got, err := menuCommand(ps)
+		input = prev
+		if (err != nil) != tc.invalid || !slices.Equal(got, tc.want) {
+			t.Errorf("%q: %v, %v", tc.keys, got, err)
+		}
+	}
+}
+
+func TestCompanyNamesProduceUsableLocalKeys(t *testing.T) {
+	for _, name := range []string{"North Studio", "Моя компания", "100% Studio $12", "home"} {
+		k := localProjectKey(name)
+		if !validName(k) || k != localProjectKey(name) {
+			t.Fatal(name, k)
 		}
 	}
 }

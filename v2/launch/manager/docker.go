@@ -23,7 +23,6 @@ const profileLabel = "org.hornhoof.launch.percent"
 const imageLabel = "org.hornhoof.launch.rootfs"
 const prefix = "hornhoof-v2-"
 
-var armDigest, amdDigest string
 var projectPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
 
 func validName(name string) bool { return projectPattern.MatchString(name) }
@@ -53,7 +52,7 @@ func compose(name, file string, args ...string) error {
 type capacity struct {
 	cpus   int
 	memory int64
-	digest string
+	arch   string
 }
 type limits struct {
 	cpu string
@@ -75,9 +74,9 @@ func dockerCapacity() (capacity, error) {
 	}
 	switch arch {
 	case "arm64", "aarch64":
-		c.digest = armDigest
+		c.arch = "arm64"
 	case "amd64", "x86_64":
-		c.digest = amdDigest
+		c.arch = "amd64"
 	default:
 		return c, fmt.Errorf("unsupported Docker architecture %s", arch)
 	}
@@ -95,17 +94,18 @@ func makeLimits(cpus int, memory int64, percent int) (limits, error) {
 }
 
 type project struct {
-	name, id, state, image string
-	percent, port, disk    int
-	memory                 int64
-	cpu                    float64
-	legacy                 *legacyConfig
+	name, id, state, image, display string
+	percent, port, disk             int
+	memory                          int64
+	cpu                             float64
+	legacy                          *legacyConfig
 }
 type inspected struct {
 	ID     string
 	Name   string
 	Config struct {
 		Image  string
+		Env    []string
 		Labels map[string]string
 	}
 	State      struct{ Status string }
@@ -153,7 +153,14 @@ func projects() ([]project, error) {
 				return nil, fmt.Errorf("invalid disk size on %s: %w", n, err)
 			}
 		}
-		found = append(found, project{name: n, id: r.ID, state: r.State.Status, image: r.Config.Image, percent: percent, port: port, disk: size, memory: r.HostConfig.Memory >> 20, cpu: float64(r.HostConfig.NanoCpus) / 1e9})
+		var display string
+		for _, setting := range r.Config.Env {
+			if v, ok := strings.CutPrefix(setting, "HORNHOOF_PROJECT_NAME="); ok {
+				display = v
+				break
+			}
+		}
+		found = append(found, project{display: display, name: n, id: r.ID, state: r.State.Status, image: r.Config.Image, percent: percent, port: port, disk: size, memory: r.HostConfig.Memory >> 20, cpu: float64(r.HostConfig.NanoCpus) / 1e9})
 	}
 	sort.Slice(found, func(i, j int) bool { return found[i].name < found[j].name })
 	return found, nil
@@ -240,7 +247,7 @@ func installImage(digest string) (string, error) {
 	if closeErr != nil {
 		return "", closeErr
 	}
-	_, err = docker("image", "import", "--change", `ENTRYPOINT ["/hornhoof"]`, "--change", "USER 65532:65532", "--change", "LABEL "+imageLabel+"="+digest, archive.Name(), tag)
+	_, err = docker("image", "import", "--change", `ENTRYPOINT ["/hornhoof"]`, "--change", "USER 65532:65532", "--change", "ENV HORNHOOF_REVISION="+digest[:16], "--change", "LABEL "+imageLabel+"="+digest, archive.Name(), tag)
 	return tag, err
 }
 
