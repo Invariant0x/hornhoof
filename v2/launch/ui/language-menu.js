@@ -20,6 +20,7 @@ export function initLanguages(saved, change) {
     active.scrollIntoView({block:'nearest'});
   }
   function open() {
+    trigger.focus({preventScroll:true});
     list.hidden=false;trigger.setAttribute('aria-expanded','true');highlight(selected);
   }
   function close() {

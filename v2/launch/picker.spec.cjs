@@ -269,6 +269,8 @@ test('a weekly limit keeps the account connected and offers a check without sign
 test('language options work with the keyboard and return focus to the trigger',async({page,companyURL})=>{
   await page.goto(companyURL);
   const menu=page.getByRole('combobox'), list=page.getByRole('listbox');
+  await menu.click();await page.keyboard.press('Escape');
+  await expect(list).toBeHidden();
   await menu.focus();await page.keyboard.press('Enter');
   await expect(list).toBeVisible();
   await page.keyboard.press('End');await page.keyboard.press('Escape');
