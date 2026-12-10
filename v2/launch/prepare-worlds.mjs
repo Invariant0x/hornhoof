@@ -5,6 +5,7 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { builtinSkin } from '../../apps/web/src/skins/registry.ts';
 
+import { PLAN_PROVIDERS, PLAN_NAMES } from '../../apps/web/src/personal-plans.ts';
 import { prepareTemplateArt } from './template-art.mjs';
 import { COMPANY_TEMPLATES } from '../../packages/protocol/src/catalog.ts';
 import * as en from '../../apps/web/src/i18n/company-templates.en.ts';
@@ -16,6 +17,7 @@ function source(ref) {
   const [scope, path] = ref.split(':');
   return join(sources[scope], path);
 }
+writeFileSync(join(root, 'internal/plan/providers.json'), JSON.stringify(PLAN_PROVIDERS.map(id => ({id, name:PLAN_NAMES[id]}))));
 const languages = Object.entries({en, ru});
 const starters = [{key:'', departments:[]}, ...COMPANY_TEMPLATES];
 const templates = starters.map(({key, departments}) => {
@@ -49,15 +51,9 @@ for (const entry of readdirSync(join(root,'worlds'), {withFileTypes:true}).filte
   writeFileSync(join(out,'templates.json'), JSON.stringify(starts));
   const temp = join(out, 'preview.png');
   try {
-    let preview;
-    if (assets.preview.template) {
-      preview = join(out, starts[assets.preview.template].art.en);
-    } else {
-      execFileSync('ffmpeg',['-v','error','-i',source(assets.preview.source),'-vf',assets.preview.filter,'-frames:v','1',temp]);
-      preview = temp;
-    }
+    execFileSync('ffmpeg',['-v','error','-i',source(assets.preview.source),'-vf',assets.preview.filter,'-frames:v','1',temp]);
     for (const width of [288,576]) {
-      execFileSync('cwebp',['-quiet','-resize',String(width),'0','-q','82',preview,'-o',join(out,'preview-'+width+'.webp')]);
+      execFileSync('cwebp',['-quiet','-resize',String(width),'0','-q','82',temp,'-o',join(out,'preview-'+width+'.webp')]);
     }
   } finally { rmSync(temp,{force:true}); }
   const skin = assets.sourceSkin && builtinSkin(assets.sourceSkin);

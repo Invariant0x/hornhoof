@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -27,12 +28,15 @@ var projectPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
 
 func validName(name string) bool { return projectPattern.MatchString(name) }
 
-func command(program string, args ...string) (string, error) {
+func engineCommand(ctx context.Context, program string, args ...string) *exec.Cmd {
 	if os.Getenv("HORNHOOF_DOCKER_SUDO") == "1" {
-		args = append([]string{program}, args...)
-		program = "sudo"
+		return exec.CommandContext(ctx, "sudo", append([]string{program}, args...)...)
 	}
-	out, err := exec.Command(program, args...).Output()
+	return exec.CommandContext(ctx, program, args...)
+}
+
+func command(program string, args ...string) (string, error) {
+	out, err := engineCommand(context.Background(), program, args...).Output()
 	if exit, ok := err.(*exec.ExitError); ok {
 		return "", fmt.Errorf("%s: %s", program, strings.TrimSpace(string(exit.Stderr)))
 	}

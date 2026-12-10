@@ -1,39 +1,30 @@
+import {showChoices} from './choices.js';
 const catalog = JSON.parse(document.getElementById('company-templates').textContent);
 const grid = document.getElementById('template-grid');
-const option = document.getElementById('template-option');
 
 function art(pack, start, lang, size = '') {
   return '/worlds/' + pack.id + '/art/' + size + (start.art[lang] || start.art.en);
 }
 
 export function renderTemplates(pack, lang, selected, labels) {
-  const guide = document.getElementById('template-guide');
+  const choice = catalog.find(t => t.key === selected) || catalog[0];
+  showChoices(grid,catalog.map(t => ({id:t.key,name:(t.labels[lang] || t.labels.en).name})), 'company-template',choice.key,labels.selected);
+  const text = choice.labels[lang] || choice.labels.en;
+  const start = pack.starts[choice.key];
+  const image = document.getElementById('preview-art');
+  image.srcset = art(pack,start,lang,'small-') + ' 432w, ' + art(pack,start,lang) + ' 880w';
+  image.sizes = '(max-width:600px) 90vw, (max-width:900px) 84vw, 800px';
+  image.src = art(pack,start,lang);
+  document.getElementById('preview-name').textContent = text.name;
+  document.getElementById('preview-description').textContent = choice.key ? text.description : labels.emptyStart;
+  const counts = document.getElementById('preview-composition');
+  counts.hidden = !choice.key;
+  counts.textContent = labels.composition(text.departments.length,choice.products);
+
+  const guide = document.getElementById('preview-guide');
   guide.hidden = !pack.templateGuide;
   guide.textContent = pack.templateGuide?.[lang] || pack.templateGuide?.en || '';
-  const choice = catalog.some(t => t.key === selected) ? selected : '';
-  if (!grid.childElementCount) {
-    for (const template of catalog) {
-      const card = option.content.firstElementChild.cloneNode(true);
-      card.querySelector('input').value = template.key;
-      grid.append(card);
-    }
-  }
-  for (const [i,template] of catalog.entries()) {
-    const text = template.labels[lang] || template.labels.en;
-    const card = grid.children[i], input = card.querySelector('input');
-    const detail = card.querySelector('.detail');
-    detail.id = 'template-detail-' + i;
-    detail.textContent = template.key ? text.description : labels.emptyStart;
-    const counts = card.querySelector('.counts');
-    counts.hidden = !template.key;
-    counts.textContent = template.key ? labels.composition(text.departments.length,template.products) : '';
-    card.querySelector('.name').textContent = text.name;
-    card.querySelector('img').src = art(pack,pack.starts[template.key],lang,'small-');
-    input.setAttribute('aria-label',text.name);
-    input.setAttribute('aria-describedby',detail.id);
-    input.checked = template.key === choice;
-  }
-  return choice;
+  return choice.key;
 }
 
 export function renderCompany(pack, company, lang, labels) {

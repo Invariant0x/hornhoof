@@ -17,6 +17,7 @@ import (
 )
 
 type projectStore interface {
+	Exists(string) (bool, error)
 	ReadFile(string) ([]byte, error)
 	WriteFile(string, []byte) error
 }
@@ -148,9 +149,10 @@ func readSetup(w http.ResponseWriter, r *http.Request) (companySetup, bool) {
 	return input, true
 }
 
-func routes(store projectStore) http.Handler {
+func routes(store projectStore, proof string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", serve)
+	planRoutes(mux, store, proof)
 	var creation sync.Mutex
 	mux.HandleFunc("/api/company", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")

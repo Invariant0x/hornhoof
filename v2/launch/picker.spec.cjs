@@ -4,7 +4,7 @@ const { COMPANY_TEMPLATE_KEYS } = require('@hornhoof/protocol/catalog');
 
 const docker = (...args) => execFileSync('docker',args,{encoding:'utf8'}).trim();
 const test = base.extend({
-  companyURL: async ({request},use) => {
+  project: async ({request},use) => {
     const image = process.env.HORNHOOF_TEST_IMAGE;
     if (!image) throw new Error('Set HORNHOOF_TEST_IMAGE to the release image on a disposable Docker engine.');
     const id = docker('run','-d','--pull=never','--read-only','--cap-drop','ALL','--security-opt','no-new-privileges',
@@ -13,13 +13,15 @@ const test = base.extend({
     try {
       const url = 'http://' + docker('port',id,'8080/tcp') + '/';
       await expect.poll(async () => (await request.get(url+'api/health').catch(() => null))?.status()).toBe(200);
-      await use(url);
+      await use({id,url});
     } finally { docker('rm','-fv',id); }
   },
+  companyURL: async ({project},use) => { await use(project.url); },
 });
 
 async function step(page,n) {
   const bar=page.getByRole('progressbar');
+  await expect(bar).toHaveAttribute('aria-valuemax','5');
   await expect(bar).toHaveAttribute('aria-valuenow',String(n));
   await expect(bar.locator('.passed')).toHaveCount(n);
   const actions=page.locator('main :is(section,form):visible .actions').first();
@@ -32,7 +34,7 @@ async function step(page,n) {
 
 for (const world of ['cyberpunk','egypt']) {
   for (const [i,lang] of ['en','ru'].entries()) {
-    test(world+' '+lang+' completes four steps and opens the same company again', async ({page,browser,request,companyURL})=>{
+    test(world+' '+lang+' completes five steps and opens the same company again', async ({page,browser,request,companyURL})=>{
       await page.goto(companyURL);
       await page.locator('#languages button[value="'+lang+'"]').click();
       await step(page,1);
@@ -69,13 +71,25 @@ for (const world of ['cyberpunk','egypt']) {
       await expect(page.locator('#types-step input[type=radio]')).toHaveCount(COMPANY_TEMPLATE_KEYS.length+1);
       await expect(templates.first()).toBeChecked();
       const kit = i===0 ? '' : 'startup';
-      const cards = page.locator('#template-grid .card');
-      const pictures = await cards.locator('img').evaluateAll(imgs=>imgs.map(img=>img.getAttribute('src')));
-      expect(new Set(pictures).size).toBe(COMPANY_TEMPLATE_KEYS.length+1);
-      const selectedCard = cards.filter({has:page.locator('input[value="'+kit+'"]')});
-      await selectedCard.click();
-      const title = await selectedCard.locator('.name').innerText();
-      const thumb = await selectedCard.locator('img').getAttribute('src');
+      const cards = page.locator('#template-grid .template-choice');
+      await expect(page.locator('#types-step img:visible')).toHaveCount(1);
+      let previousArt = await page.locator('#preview-art').getAttribute('src');
+      for (const key of ['project','startup',kit]) {
+        await cards.filter({has:page.locator('input[value="'+key+'"]')}).click();
+        const selected = cards.filter({has:page.locator('input:checked')});
+        const title = await selected.locator('.pick-name').innerText();
+        await expect(page.locator('#preview-name')).toHaveText(title);
+        await expect(selected.locator('.pick-state')).toBeVisible();
+        const nextArt = await page.locator('#preview-art').getAttribute('src');
+        if (key!=='startup' || !previousArt.includes('template-startup')) expect(nextArt).not.toBe(previousArt);
+        previousArt = nextArt;
+      }
+      const title = await page.locator('#preview-name').innerText();
+      const art = await page.locator('#preview-art').getAttribute('src');
+      expect(await page.locator('#preview-art').evaluate(img=>img.getBoundingClientRect().width)).toBeGreaterThan(240);
+      await page.locator('#types-step button').click();
+      await step(page,5);
+      await page.locator('#plan-back').click();
       await page.locator('#types-step a').click();
       await expect(page.locator('#company-name')).toHaveValue(name);
       await page.locator('#name-step button').click();
@@ -83,10 +97,20 @@ for (const world of ['cyberpunk','egypt']) {
       await expect(page.locator('#template-grid input:checked')).toHaveValue(kit);
       expect((await (await request.get(companyURL+'api/company')).json()).company).toBeNull();
       await page.locator('#types-step button').click();
+      await step(page,5);
+      await page.reload();
+      await step(page,5);
+      await expect(page.locator('#plan-providers input')).toHaveCount(5);
+      await page.locator('#plan-providers label').filter({has:page.locator('input[value="codex"]')}).click();
+      await expect(page.locator('#plan-command')).toContainText('connect '+new URL(companyURL).port+' codex ');
+      await page.reload();
+      await expect(page.locator('#plan-providers input:checked')).toHaveValue('codex');
+      await expect(page.locator('#finish')).toHaveText(['Skip for now','Пропустить'][i]);
+      await page.locator('#finish').click();
       await expect(page.getByRole('heading',{level:1})).toHaveText(name);
       await expect(page.getByRole('progressbar')).toHaveCount(0);
       await expect(page.locator('#scene-type')).toHaveText(title);
-      await expect(page.locator('#scene-art')).toHaveAttribute('src',thumb.replace('/small-','/'));
+      await expect(page.locator('#scene-art')).toHaveAttribute('src',art);
       const company=(await (await request.get(companyURL+'api/company')).json()).company;
       expect(company.template || '').toBe(kit);
       expect(company.scenario).toBeUndefined();
@@ -97,7 +121,7 @@ for (const world of ['cyberpunk','egypt']) {
       try{
         await fresh.goto(companyURL);
         await expect(fresh.getByRole('heading',{level:1})).toHaveText(name);
-        await expect(fresh.locator('#scene-art')).toHaveAttribute('src',thumb.replace('/small-','/').replace(/-ru\.webp$/, '-en.webp'));
+        await expect(fresh.locator('#scene-art')).toHaveAttribute('src',art.replace(/-ru\.webp$/, '-en.webp'));
         await expect(fresh.locator('html')).toHaveAttribute('data-world',world);
       } finally {await fresh.close();}
     });
@@ -118,4 +142,32 @@ test('sign-in and invitation open their own company without creating a local one
     await expect(page).toHaveURL(destination);
     expect((await (await request.get(companyURL+'api/company')).json()).company).toBeNull();
   }
+});
+
+test('skip remains available when the subscription service is unavailable',async({page,companyURL})=>{
+  await page.route('**/api/plans',route=>route.fulfill({status:503,body:''}));
+  await page.goto(companyURL);
+  await page.locator('#create').click();await page.locator('#next').click();
+  await page.locator('#company-name').fill('Offline Studio');await page.locator('#name-step button').click();
+  await page.locator('#types-step button').click();
+  await expect(page.locator('#plan-retry')).toBeVisible();
+  await page.locator('#finish').click();
+  await expect(page.getByRole('heading',{level:1})).toHaveText('Offline Studio');
+});
+
+test('a machine receipt is reflected in an existing company without repeating setup',async({page,request,project})=>{
+  await request.post(project.url+'api/company',{data:{name:'Existing studio',world:'cyberpunk',template:'studio'}});
+  await page.goto(project.url);await page.locator('#scene-step a[href="#plans"]').click();
+  await expect(page.getByRole('progressbar')).toHaveCount(0);
+  await page.locator('#plan-providers label:has(input[value="codex"])').click();
+  await expect(page.locator('#plan-command')).toBeVisible();
+  const {instance}=await (await request.get(project.url+'api/plans')).json();
+  const grant=docker('exec',project.id,'/hornhoof','plan-grant','codex',instance);
+  const response=await request.put(project.url+'api/plan-profile/codex',{
+    headers:{Authorization:'Bearer '+grant},data:Buffer.concat([Buffer.from([1]),Buffer.alloc(64)])
+  });
+  expect(response.status()).toBe(204);
+  await expect(page.locator('#plan-status')).toContainText('Codex');
+  await expect(page.locator('#plan-instructions')).toBeHidden();
+  await page.locator('#finish').click();await expect(page.locator('#heading')).toHaveText('Existing studio');
 });

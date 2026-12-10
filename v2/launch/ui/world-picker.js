@@ -25,6 +25,7 @@ export function renderWorlds(packs, current, language, labels) {
   let count = 0;
   for (const [i, pack] of packs.entries()) {
     const card = grid.children[i];
+    card.dataset.selected = labels.selected;
     card.querySelector('input').checked = pack.id === current;
     card.querySelector('.name').textContent = pack.name[language] || pack.name.en;
     card.querySelector('.detail').textContent = pack.detail[language] || pack.detail.en;

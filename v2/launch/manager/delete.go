@@ -63,6 +63,18 @@ func deleteProject(p project) error {
 			return fmt.Errorf("project configuration is busy: %w", e)
 		}
 		defer unlock()
+		// A sign-in holds this key until its temporary container has been removed.
+		// Holding the configuration lock here prevents a new sign-in racing deletion.
+		if _, e := os.Stat(planKeyFile(file)); e == nil {
+			release, e := lockProject(planKeyFile(file))
+			if e != nil {
+				return fmt.Errorf("finish or cancel the subscription sign-in first: %w", e)
+			}
+			release()
+		} else if !os.IsNotExist(e) {
+			return e
+		}
+
 	}
 	now, err := deleteMembers(group)
 	if err != nil {
@@ -91,7 +103,7 @@ func deleteProject(p project) error {
 
 func removeConfig(file string) error {
 	// Earlier releases kept the lock beside compose.yaml.
-	for _, p := range []string{file, file + ".lock"} {
+	for _, p := range []string{planKeyFile(file), file + ".lock", file} {
 		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
 			return err
 		}

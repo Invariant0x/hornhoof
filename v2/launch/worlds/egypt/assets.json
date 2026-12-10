@@ -21,7 +21,7 @@
         255
       ]
     },
-    "template": "project"
+    "filter": "scale=880:-1"
   },
   "files": {
     "ART-LICENSE.md": "art:handoff/egypt-ui-kit-1.0/packs/egypt-papyrus/LICENSE.md",

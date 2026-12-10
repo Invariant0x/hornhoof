@@ -1,9 +1,12 @@
 import { effortFor, effortsOf } from '@hornhoof/protocol/efforts';
 import type { ModelOption, ProviderId, SubView } from './types';
 
+import { PLAN_NAMES } from './personal-plans';
+export { PLAN_PROVIDERS, type PlanProvider } from './personal-plans';
+
 /* Product names stay as they are in every language. */
 export const PROVIDER_NAMES: Record<ProviderId, string> = {
-  claude: 'Claude', codex: 'Codex', kimi: 'Kimi', glm: 'GLM', antigravity: 'Antigravity', anthropic_api: 'Anthropic', openai_api: 'OpenAI',
+  ...PLAN_NAMES, anthropic_api: 'Anthropic', openai_api: 'OpenAI',
   openrouter: 'OpenRouter', custom_api: 'API',
 };
 
@@ -16,10 +19,6 @@ export const PROGRAM_NAMES: Record<ProviderId, string> = {
 /* An API connection runs in the program of its protocol: Claude Code for Anthropic's, Codex for OpenAI's. */
 const PROTOCOL_PROGRAMS = { anthropic: 'Claude', openai: 'Codex' } as const;
 export const programName = (s: Pick<SubView, 'provider' | 'api'>): string => (s.api ? PROTOCOL_PROGRAMS[s.api.protocol] : PROGRAM_NAMES[s.provider]);
-
-/* Plans a person connects on their own machine. */
-export const PLAN_PROVIDERS = ['claude', 'codex', 'kimi', 'glm', 'antigravity'] as const;
-export type PlanProvider = (typeof PLAN_PROVIDERS)[number];
 
 /* Default follows the role's fitted level, else the model's own default where Hornhoof knows it. */
 export function defaultEffort(provider: ProviderId, models: ModelOption[], model: string, roleEffort?: string): string | null {

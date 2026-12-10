@@ -1,3 +1,4 @@
+import { showPlans } from './plans.js';
 import { messages } from './messages.js';
 import { companyAddress } from './connection.js';
 import { renderTemplates, renderCompany } from './company-templates.js';
@@ -5,7 +6,7 @@ import { initWorlds, renderWorlds } from './world-picker.js';
 
 const {packs, key} = setupPrefs;
 const byId = id => document.getElementById(id);
-const steps = ['connect', 'world', 'name', 'types'];
+const steps = ['connect', 'world', 'name', 'types', 'plans'];
 const panels = [...steps, 'existing', 'scene'];
 const draftKey = key + '.company-draft';
 const nameField = byId('company-name');
@@ -34,7 +35,7 @@ function preferences() {
 function progress(labels) {
   const bar = byId('progress');
   const value = steps.indexOf(step) + 1;
-  bar.hidden = !value;
+  bar.hidden = !value || Boolean(company);
   if (!value) return;
   const text = labels.progress(value, steps.length);
   byId('step-count').textContent = text;
@@ -54,6 +55,7 @@ function render() {
   for (const el of document.querySelectorAll('[data-text]')) el.textContent = labels[el.dataset.text];
   for (const button of byId('languages').children) button.setAttribute('aria-pressed',String(button.value === language));
   progress(labels);
+  showPlans(step === 'plans', labels, company, draft.provider);
   let title = labels[step];
   let notice = labels[error] || '';
   if (step === 'world' && !renderWorlds(packs, world, language, labels)) notice = labels.empty;
@@ -76,12 +78,14 @@ function navigate(focus = true) {
   if (!ready) return;
   const requested = location.hash.slice(1);
   const external = requested === 'signin' || requested === 'invite';
-  if (company && !external) {
+  if (company && requested === 'plans') {world=company.world;step='plans';}
+  else if (company && !external) {
     world = company.world;
     step = 'scene';
   } else if (external || requested === 'connect') step = requested;
   else if (!draft.started) step = 'connect';
-  else if (requested === 'types' && !nameField.value.trim()) step = 'name';
+  else if (['types','plans'].includes(requested) && !nameField.value.trim()) step = 'name';
+  else if (requested === 'plans' && !draft.reviewedTemplate) step = 'types';
   else step = steps.includes(requested) ? requested : 'world';
   if (location.hash !== '#' + step) history.replaceState(null,'','#' + step);
   error = '';
@@ -114,8 +118,9 @@ async function load() {
 
 async function create(event) {
   event.preventDefault();
-  const button = event.currentTarget.querySelector('button');
-  if (button.disabled || company) return;
+  const button = event.currentTarget;
+  if (company) {location.hash='scene';return;}
+  if (button.disabled) return;
   button.disabled = true;
   try {
     const res = await fetch('/api/company',{method:'POST',headers:{'Content-Type':'application/json'},
@@ -131,6 +136,7 @@ async function create(event) {
 
 byId('create').addEventListener('click', () => { draft.started = true; keepDraft(); });
 initWorlds(packs, selected => {
+  if (world !== selected) draft.reviewedTemplate = false;
   world = selected;
   preferences(); keepDraft(); render();
 }, render);
@@ -148,10 +154,14 @@ byId('name-step').addEventListener('submit', event => {
   keepDraft(); location.hash = 'types';
 });
 byId('template-grid').addEventListener('change', event => {
-  draft.template = event.target.value;
-  keepDraft();
+  draft.template = event.target.value; draft.reviewedTemplate = false;
+  keepDraft(); render();
 });
-byId('types-step').addEventListener('submit', create);
+byId('types-step').addEventListener('submit', event => {event.preventDefault(); draft.reviewedTemplate = true; keepDraft(); location.hash='plans';});
+byId('plan-providers').addEventListener('change', event => {
+  if (!company) { draft.provider = event.target.value; keepDraft(); }
+});
+byId('finish').addEventListener('click', create);
 address.addEventListener('input', () => address.setCustomValidity(''));
 byId('existing-step').addEventListener('submit', event => {
   event.preventDefault();

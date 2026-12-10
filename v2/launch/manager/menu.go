@@ -79,6 +79,9 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
+	if len(args) > 0 && args[0] == "connect" {
+		return connectPlan(ps, args[1:])
+	}
 	old, err := legacyProjects()
 	if err != nil {
 		return err

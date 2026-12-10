@@ -39,6 +39,7 @@ const composeFile = `services:
 const diskCompose = `      org.hornhoof.launch.disk-gib: "%d"
     environment:
       HORNHOOF_DISK_BYTES: "%d"
+      HORNHOOF_MANAGER_OS: "%s"
 %s    volumes: ["data:/data"]
     ulimits:
       fsize: {soft: %d, hard: %d}
@@ -210,7 +211,7 @@ func renderCompose(name, display, tag string, port, percent, diskGiB int, limits
 			quoted, _ := json.Marshal(strings.ReplaceAll(display, "$", "$$"))
 			nameSetting = "      HORNHOOF_PROJECT_NAME: " + string(quoted) + "\n"
 		}
-		diskSettings = fmt.Sprintf(diskCompose, diskGiB, size, nameSetting, size, size)
+		diskSettings = fmt.Sprintf(diskCompose, diskGiB, size, runtime.GOOS, nameSetting, size, size)
 	}
 	data := fmt.Sprintf(composeFile, tag, prefix+name, name, percent, diskSettings, port, limits.cpu, limits.mib, limits.mib)
 	if diskGiB > 0 {

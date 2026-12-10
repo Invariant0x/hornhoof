@@ -1,0 +1,123 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"github.com/Invariant0x/hornhoof/v2/launch/internal/plan"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"time"
+)
+
+func planKeyFile(file string) string { return filepath.Join(filepath.Dir(file), "plan.key") }
+
+func profileKey(p project, provider string) ([]byte, func(), error) {
+	file, err := configPath(p.name)
+	if err != nil {
+		return nil, nil, err
+	}
+	unlock, err := lockProject(configLockPath(file))
+	if err != nil {
+		return nil, nil, err
+	}
+	defer unlock()
+	if _, err = os.Stat(file); err != nil {
+		return nil, nil, err
+	}
+	keyFile := planKeyFile(file)
+	key, err := os.ReadFile(keyFile)
+	if errors.Is(err, os.ErrNotExist) {
+		key = make([]byte, 32)
+		if _, err = rand.Read(key); err == nil {
+			err = writeFile(keyFile, key)
+		}
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(key) != 32 {
+		return nil, nil, fmt.Errorf("invalid machine profile key for %s", p.name)
+	}
+	release, err := lockProject(keyFile)
+	if err != nil {
+		return nil, nil, fmt.Errorf("another subscription sign-in is in progress: %w", err)
+	}
+	derived, _ := hex.DecodeString(plan.Grant(string(key), "profile/"+provider))
+	return derived, release, nil
+}
+
+type planVault struct {
+	url, grant string
+	key        []byte
+}
+
+func (v planVault) request(ctx context.Context, method string, data []byte) (*http.Response, error) {
+	r, err := http.NewRequestWithContext(ctx, method, v.url, bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	r.Header.Set("Authorization", "Bearer "+v.grant)
+	// A larger profile can take longer than a health probe on a busy disk.
+	client := http.Client{Timeout: 30 * time.Second, Transport: localHTTP.Transport, CheckRedirect: localHTTP.CheckRedirect}
+	return client.Do(r)
+}
+func (v planVault) cipher() (cipher.AEAD, error) {
+	block, err := aes.NewCipher(v.key)
+	if err != nil {
+		return nil, err
+	}
+	return cipher.NewGCMWithRandomNonce(block)
+}
+func (v planVault) load(ctx context.Context) ([]byte, error) {
+	res, err := v.request(ctx, http.MethodGet, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode == 404 {
+		return nil, nil
+	}
+	if res.StatusCode != 200 {
+		return nil, fmt.Errorf("project rejected the sign-in command (%d); reopen the subscription step", res.StatusCode)
+	}
+	b, err := io.ReadAll(io.LimitReader(res.Body, plan.MaxProfile+1))
+	if err != nil {
+		return nil, err
+	}
+	gcm, err := v.cipher()
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) > plan.MaxProfile || len(b) < plan.EnvelopeSize || b[0] != plan.EnvelopeVersion {
+		return nil, fmt.Errorf("invalid saved sign-in")
+	}
+	plain, err := gcm.Open(nil, nil, b[1:], nil)
+	if err != nil {
+		return nil, fmt.Errorf("could not unlock the saved sign-in on this machine")
+	}
+	return plain, nil
+}
+func (v planVault) save(ctx context.Context, data []byte) error {
+	gcm, err := v.cipher()
+	if err != nil {
+		return err
+	}
+	sealed := gcm.Seal([]byte{plan.EnvelopeVersion}, nil, data, nil)
+	res, err := v.request(ctx, http.MethodPut, sealed)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 204 {
+		return fmt.Errorf("project could not store the sign-in (%d)", res.StatusCode)
+	}
+	return nil
+}

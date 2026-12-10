@@ -3,10 +3,12 @@ package main
 import (
 	"bytes"
 	"cmp"
+	"crypto/rand"
 	"crypto/sha256"
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"github.com/Invariant0x/hornhoof/v2/launch/internal/plan"
 	"github.com/Invariant0x/hornhoof/v2/launch/internal/projectdisk"
 	"io"
 	"net/http"
@@ -62,6 +64,18 @@ func serve(w http.ResponseWriter, r *http.Request) {
 }
 
 func main() {
+	if len(os.Args) > 1 {
+		if len(os.Args) != 4 || os.Args[1] != "plan-grant" || !plan.Valid(os.Args[2]) {
+			os.Exit(2)
+		}
+		secret, err := os.ReadFile(planProofFile)
+		if err != nil || plan.Instance(string(secret)) != os.Args[3] {
+			fmt.Fprintln(os.Stderr, "This sign-in command has expired. Reopen the subscription step.")
+			os.Exit(1)
+		}
+		fmt.Print(plan.Grant(string(secret), os.Args[2]))
+		return
+	}
 	size, err := strconv.ParseInt(os.Getenv("HORNHOOF_DISK_BYTES"), 10, 64)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Invalid project disk capacity.")
@@ -73,7 +87,12 @@ func main() {
 		os.Exit(1)
 	}
 	defer disk.Close()
-	server := &http.Server{Addr: address, Handler: routes(disk), ReadHeaderTimeout: 5 * time.Second}
+	proof := rand.Text()
+	if err := os.WriteFile(planProofFile, []byte(proof), 0600); err != nil {
+		fmt.Fprintln(os.Stderr, "Could not initialize machine sign-in.")
+		os.Exit(1)
+	}
+	server := &http.Server{Addr: address, Handler: routes(disk, proof), ReadHeaderTimeout: 5 * time.Second}
 	if err := server.ListenAndServe(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

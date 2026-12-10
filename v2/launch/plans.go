@@ -1,0 +1,91 @@
+package main
+
+import (
+	"crypto/hmac"
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"net/http"
+	"os"
+	"strings"
+
+	"github.com/Invariant0x/hornhoof/v2/launch/internal/plan"
+)
+
+// This boot's proof is visible only to the local Docker owner via docker exec.
+const planProofFile = "/dev/shm/hornhoof-plan-proof"
+
+func planRoutes(mux *http.ServeMux, store projectStore, proof string) {
+	mux.HandleFunc("/api/plans", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if !localRequest(r) {
+			http.Error(w, "Forbidden", 403)
+			return
+		}
+		if r.Method != "GET" {
+			w.Header().Set("Allow", "GET")
+			http.Error(w, "Method not allowed", 405)
+			return
+		}
+		connected := []string{}
+		for _, p := range plan.Providers {
+			ok, err := store.Exists("plan-" + p.ID + ".sealed")
+			if err != nil {
+				http.Error(w, "Could not read subscriptions", 500)
+				return
+			}
+			if ok {
+				connected = append(connected, p.ID)
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(struct {
+			Providers []plan.Provider `json:"providers"`
+			Connected []string        `json:"connected"`
+			Instance  string          `json:"instance"`
+			HostOS    string          `json:"hostOS,omitempty"`
+		}{plan.Providers, connected, plan.Instance(proof), os.Getenv("HORNHOOF_MANAGER_OS")})
+	})
+	mux.HandleFunc("/api/plan-profile/", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		id := strings.TrimPrefix(r.URL.Path, "/api/plan-profile/")
+		if !localRequest(r) || r.Header.Get("Origin") != "" || !plan.Valid(id) || !hmac.Equal([]byte(r.Header.Get("Authorization")), []byte("Bearer "+plan.Grant(proof, id))) {
+			http.Error(w, "Forbidden", 403)
+			return
+		}
+		file := "plan-" + id + ".sealed"
+		switch r.Method {
+		case "GET":
+			data, err := store.ReadFile(file)
+			if errors.Is(err, fs.ErrNotExist) {
+				w.WriteHeader(404)
+				return
+			}
+			if err != nil {
+				http.Error(w, "Could not read profile", 500)
+				return
+			}
+			w.Header().Set("Content-Type", "application/octet-stream")
+			w.Write(data)
+		case "PUT":
+			body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, plan.MaxProfile))
+			if err != nil {
+				http.Error(w, "Profile exceeds limit", 413)
+				return
+			}
+			if len(body) <= plan.EnvelopeSize || body[0] != plan.EnvelopeVersion {
+				http.Error(w, "Invalid sealed profile", 400)
+				return
+			}
+			if err = store.WriteFile(file, body); err != nil {
+				http.Error(w, "Could not store profile", 500)
+				return
+			}
+			w.WriteHeader(204)
+		default:
+			w.Header().Set("Allow", "GET, PUT")
+			http.Error(w, "Method not allowed", 405)
+		}
+	})
+}

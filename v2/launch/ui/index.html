@@ -26,9 +26,9 @@
           <button lang="ru" value="ru" aria-label="RU · Русский" aria-pressed="false">RU</button>
         </div>
       </header>
-      <div id="progress" role="progressbar" aria-label="Company setup" aria-valuemin="0" aria-valuemax="4" aria-valuenow="1">
-        <span id="step-count">Step 1 of 4</span>
-        <div class="progress-track" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+      <div id="progress" role="progressbar" aria-label="Company setup" aria-valuemin="0" aria-valuemax="5" aria-valuenow="1">
+        <span id="step-count">Step 1 of 5</span>
+        <div class="progress-track" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
       </div>
       <h1 id="heading" tabindex="-1">Get started</h1>
       <section id="connect-step" hidden>
@@ -65,19 +65,39 @@
         <div class="actions"><a href="#world" data-text="back">Back</a><button class="primary" type="submit" data-text="next">Continue</button></div>
       </form>
       <form id="types-step" hidden>
-        <p id="template-guide" hidden></p>
-        <fieldset class="options" id="template-grid" aria-labelledby="heading"></fieldset>
-        <div class="actions"><a href="#name" data-text="back">Back</a><button class="primary" type="submit" data-text="newCompany">Create a company</button></div>
+        <figure class="template-preview">
+          <img id="preview-art" alt="" width="880" height="496" fetchpriority="high">
+          <figcaption aria-live="polite" aria-atomic="true">
+            <h2 id="preview-name"></h2>
+            <p id="preview-description"></p>
+            <p id="preview-composition" class="counts" hidden></p>
+            <p id="preview-guide" class="guide" hidden></p>
+          </figcaption>
+        </figure>
+        <fieldset class="choice-list" id="template-grid" aria-labelledby="heading"></fieldset>
+        <div class="actions"><a href="#name" data-text="back">Back</a><button class="primary" type="submit" data-text="next">Continue</button></div>
       </form>
+      <section id="plans-step" hidden>
+        <p data-text="planIntro">Connect a personal AI plan on this machine, or continue and add one later.</p>
+        <fieldset class="choice-list" id="plan-providers" aria-labelledby="heading"></fieldset>
+        <div class="actions" id="plan-retry-row" hidden><button id="plan-retry" type="button" data-text="retry">Try again</button></div>
+        <div id="plan-instructions" hidden>
+          <p id="plan-help" data-text="runPlan">Run this command in a terminal on this machine and follow the provider's sign-in instructions.</p>
+          <code id="plan-command" tabindex="0"></code>
+          <div class="actions"><button type="button" id="copy-plan" data-text="copy">Copy command</button></div>
+        </div>
+        <output id="plan-status" aria-live="polite"></output>
+        <div class="actions"><a id="plan-back" href="#types" data-text="back">Back</a><button id="finish" class="primary" type="button" data-text="skip">Skip for now</button></div>
+      </section>
       <section id="scene-step" hidden>
         <p id="scene-type"></p>
         <p id="company-departments" class="department-list" hidden></p>
         <picture><source media="(max-width:460px)"><img id="scene-art" fetchpriority="high" alt=""></picture>
+      <div class="actions"><a href="#plans" data-text="managePlans">Subscriptions</a></div>
       </section>
-      <template id="template-option"><label class="card">
-        <input type="radio" name="company-template" required>
-        <img alt="" loading="lazy">
-        <span class="caption"><span class="name"></span><span class="detail"></span><span class="counts"></span></span>
+      <template id="choice-option"><label class="template-choice">
+        <input type="radio">
+        <span class="pick-name"></span><span class="pick-state" aria-hidden="true"></span>
       </label></template>
       <output id="notice" aria-live="polite"></output>
       <div class="actions" id="retry-row" hidden><button type="button" id="retry" data-text="retry">Try again</button></div>

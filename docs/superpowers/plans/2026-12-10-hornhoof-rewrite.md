@@ -10,7 +10,7 @@ Review one complete experience at a time. Each review starts with something a pe
 | --- | --- | --- |
 | **1. Install and open Hornhoof** | On a clean supported computer, visit the install page, copy the command for my OS, paste it into the terminal, and approve any requested OS installation prompt. | The installer describes progress in English. Once the local server is ready, its first setup page opens in my browser. The terminal also gives me the address. If a download is interrupted, the same command lets me try again. |
 | **2. Pick my world** | Choose to create a company, then select Cyberpunk or Egypt. | I see the chosen world in its approved design. |
-| **3. Name and open my company** | Name my company and choose one illustrated template. Its preview shows the company on day one. | The named company opens in its selected world. Opening the project again resumes it. |
+| **3. Name and open my company** | Name my company and choose one illustrated template. Its preview shows the company on day one. | After connecting or skipping a plan, the named company opens in its selected world. Opening the project again resumes it. |
 | **4. Work with my first agent** | Write to a local agent and open its reply. | I can see the conversation and its result, including when my computer is disconnected from the company server and the model is available. |
 | **5. Work with my team** | Join the company through its shared address, send a team message, then disconnect. | Team connection status is visible and I can continue personal work on this device. |
 
@@ -94,7 +94,7 @@ Compare the current staged and turnkey paths with the new default on the same ta
 
 ## Two playable views in the first user journey
 
-First setup opens in the browser when the local service is ready. The four steps are **connect → choose a world → name the company → choose a company template**. Show the current step and total above the heading, center the actions, and preserve the draft on Back and reload. The last step opens the company in Cyberpunk or Egypt using the selected type. A returning browser opens the same company. Sign-in and invitation links open the owning server outside the creation flow.
+First setup opens in the browser when the local service is ready. The five steps are **connect → choose a world → name the company → preview a template → optionally connect a personal subscription**. Show the current step and total above the heading, center the actions, and preserve the draft on Back and reload. Choosing a template updates one central image and description. On the final step, connecting a plan uses the selected machine; skipping opens the company immediately. The company scene offers the same subscription entry point later. A returning browser opens the same company. Sign-in and invitation links open the owning server outside the creation flow.
 
 Both views render a shared, permission-filtered projection of departments, people, machines, work, and explicit relations. The initial game interaction is to open a task through the map and see its location visibly change when a real result is accepted. Give each accepted result a single progress award across retries and reconnects. Start with one milestone effect in each view and reuse the same task detail and navigation. Give task status an explicit label or accessible state. World rules are local to their game module, and a switch of view can rebuild visual progress from the same accepted work.
 
@@ -123,7 +123,8 @@ Use the [first-launch review checklist](../../../v2/launch/REVIEW.md) for every 
 - **1.2** Review a clean installation and recovery from interrupted downloads.
 - **1.3** Choose to create a company and select the approved world, or use the existing company sign-in or invitation.
 - **1.4** Name the company in the selected world.
-- **1.5** Choose one illustrated protocol company template or start with a single orchestrator. Open the same starting view that the selected card previewed.
+- **1.5** Choose one illustrated protocol company template or start with a single orchestrator. See its starting view in the large preview.
+- **1.6** Optionally connect a personal AI subscription on this project's machine, or skip to open the company. Keep sign-in with the provider and all credential material out of browser storage.
 
 **Acceptance.** The owner can repeat first launch from a clean slate on each supported platform. The browser opens after readiness and each successive screen has an accepted visual reference.
 

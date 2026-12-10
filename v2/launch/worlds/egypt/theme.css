@@ -25,7 +25,8 @@
   --progress-ink:var(--kit-color-tab-ink);
   --lang-border:transparent;
   --lang-surface:transparent;
-  --selection:transparent;
+  --choice-radius:9px;
+  --selection:var(--kit-color-tab-ink);
   --focus:var(--kit-color-tab-ink);
   --badge-fill:transparent;
   --badge-ink:var(--kit-color-chip-on-ink);
@@ -33,3 +34,5 @@
   --badge-frame:var(--kit-chip-on);
   --field-frame:var(--kit-field);
 }
+
+:root[data-world="egypt"] .card:has(:checked) { box-shadow:0 0 0 3px var(--selection); }

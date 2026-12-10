@@ -133,6 +133,16 @@ func prepare(d device) error {
 	return d.Sync()
 }
 func (d *Disk) Close() error { return errors.Join(d.fs.Unmount(), d.file.Close()) }
+func (d *Disk) Exists(name string) (bool, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var info lfs.FileInfo
+	err := d.fs.Stat(name, &info)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}
 func (d *Disk) ReadFile(name string) ([]byte, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
