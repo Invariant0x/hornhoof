@@ -1,3 +1,4 @@
+import type { PeerLimitEpisode } from '../../net/peer-server.js';
 import type { Target } from '../../net/proxy.js';
 import { keyPrint } from '../computer/owner-key.js';
 import type { HostOs } from '../network/ids.js';
@@ -42,6 +43,8 @@ export type IdentityOptions = {
   reportAs?: () => { addresses: string[]; peerPort: number; webPort: number };
   /* The machine's key for backups and the bundles it holds, once it has the key. */
   backups?: () => { ageKey: string; heldBackups: string[] } | null;
+  /* HTTP/2 stream, session or unread-byte limit episodes observed by the leading peer server. */
+  peerLimits?: () => PeerLimitEpisode[];
   /* The folder shared with the machine's updater, whose word on the services of the install goes with the report. */
   controlDir?: string;
 };
@@ -51,6 +54,22 @@ const portOf = (value: string | undefined): number | null => (/^[1-9]\d{0,4}$/.t
 
 /* The ports this machine publishes, from the names compose gives the keeper. */
 export const publishedFrom = (env: NodeJS.ProcessEnv): Published => ({ web: portOf(env.HORNHOOF_PORT), peer: portOf(env.HORNHOOF_PEER_PORT) });
+
+function reportPayloads(
+  body: Record<string, unknown>,
+  backups: { ageKey: string; heldBackups: string[] } | null,
+  network: Record<string, unknown>,
+  readPeerLimits: (() => PeerLimitEpisode[]) | undefined,
+): Array<Record<string, unknown>> {
+  const peerLimits = readPeerLimits ? readPeerLimits() : [];
+  const full = { ...body, ...backups, ...network };
+  const payloads: Array<Record<string, unknown>> = [];
+  if (peerLimits.length > 0) payloads.push({ ...full, peerLimits });
+  if (Object.keys(network).length > 0) payloads.push(full);
+  if (backups) payloads.push({ ...body, ...backups });
+  payloads.push(body);
+  return payloads;
+}
 
 
 /* What the machine is to the company's network, kept by its keeper: its key, the certificate the leading app gives for
@@ -162,11 +181,7 @@ export class MachineIdentity {
       /* An app of a build before, which runs for a while during an update, refuses words it does not know: the report
          goes again at once without the newest of them, then without any, so the machine's measures are not lost
          meanwhile. */
-      const tries = [
-        ...(Object.keys(network).length > 0 ? [{ ...body, ...backups, ...network }] : []),
-        ...(backups ? [{ ...body, ...backups }] : []),
-        body,
-      ];
+      const tries = reportPayloads(body, backups, network, this.opts.peerLimits);
       let res = await askApp(this.opts.app, 'POST', '/api/network/report', tries[0]!, this.stopping.signal);
       for (const words of tries.slice(1)) {
         if (res.status !== 400) break;

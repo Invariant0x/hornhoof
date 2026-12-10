@@ -8,6 +8,7 @@ import { agentEvents, agents, jobs, taskEvents, tasks, TASK_STATUSES } from '../
 import { idOnly, only } from '../../db/selections.js';
 import { routeOf, routeSnapshot } from './route-records.js';
 import { CLOSED, type Task, type Tx, type Wake } from './state.js';
+import { headIdOf } from '../routing/recipients.js';
 
 /* Kept in the wake's existing message JSON, so its purpose and phase survive a server restart. */
 const State = z.object({ why: z.string(), status: z.enum(TASK_STATUSES), stage: z.enum(ECHELON_STAGES).nullable(), candidateId: z.uuid().nullable(), version: z.number().int().nonnegative().optional(), to: z.string().optional() });
@@ -54,8 +55,7 @@ function recipient(task: Task, agentId: string, why = ''): boolean {
 /* Escalations reach the live department head even when a worker created the task. */
 async function wakeRecipient(db: Store, task: Task, agentId: string, why = ''): Promise<boolean> {
   if (why === 'blocked' && !recipient(task, agentId, why)) {
-    const [head] = await db.select(idOnly(agents)).from(agents).where(and(eq(agents.id, agentId), eq(agents.companyId, task.companyId), eq(agents.departmentId, task.departmentId!), eq(agents.kind, 'head'), isNull(agents.removedAt), isNull(agents.switchedOffAt)));
-    return head !== undefined;
+    return (await headIdOf({ db }, task.departmentId)) === agentId;
   }
   if (why !== 'after_cancelled') return recipient(task, agentId, why);
   if (task.createdByAgentId) return task.createdByAgentId === agentId;

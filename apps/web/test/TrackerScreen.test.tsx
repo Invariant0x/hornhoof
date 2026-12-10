@@ -191,6 +191,15 @@ describe('My tasks', () => {
     expect(await within(await main()).findAllByRole('listitem')).toHaveLength(2);
   });
 
+  /* Ivan's word of 08.12 (#2481): a person's own count is the count of their row among those who answer, all but the cancelled. */
+  it('counts My tasks as the row of what the person answers for counts them, leaving out the cancelled', async () => {
+    shell('/tasks', { 'GET /api/tasks?status=all': [200, { tasks: [...TASKS, line({ id: 'dropped', number: 43, title: 'Dropped idea', status: 'cancelled' })] }] });
+    const side = await screen.findByRole('navigation', { name: 'Task lists' });
+    await act(async () => {});
+    expect(within(side).getByRole('button', { name: 'Ivan 2' })).toBeInTheDocument();
+    expect(within(side).getByRole('button', { name: /^My tasks / })).toHaveAccessibleName('My tasks 2');
+  });
+
   it("keeps the delegate on their own tasks when opening an old viewer link", async () => {
     shell('/tasks?person=p2', {}, { ...ME, person: { ...ME.person, isOwner: false, isCeoDelegate: true } });
     const list = await main();

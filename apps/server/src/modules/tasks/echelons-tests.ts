@@ -7,7 +7,8 @@ import { currentCandidate, producedCandidate } from './echelons-candidates.js';
 import { AUTHOR_CHECK_PASSED, changeRoute, skippedAuthorReview, type Route } from './route-records.js';
 import { REVIEW_SKIP_ENABLED } from './author-check.js';
 import { reopenAuthorReview } from './echelons-handoff.js';
-import { checkingIdentity, departmentHead, heldCheckingIdentity } from './echelons-assign.js';
+import { checkingIdentity, heldCheckingIdentity } from './echelons-assign.js';
+import { headOfTask } from '../routing/recipients.js';
 import { sameChecker, type CheckerIdentity } from './echelons-policy.js';
 import { isTestPath, RepoPath, ReviewSha } from './review-schema.js';
 import { captureReview, exactComparison, type Review } from './review-context.js';
@@ -36,7 +37,7 @@ function fallbackCheckerRecord(route: Route, checker: CheckerIdentity) {
 
 /* A failed check goes to the head with the candidate: Tests checks it locally, and only the release runs the full suite. */
 async function failedTestsReport(ctx: Reader, task: Task, route: Route, agentId: string, summary: string, candidate: EchelonCandidate, checker: CheckerIdentity): Promise<Moved> {
-  const headId = await departmentHead(ctx.db, task);
+  const headId = await headOfTask(ctx, task);
   const wakes = [{ agentId: headId, taskId: task.id, why: 'blocked' as const, text: summary }];
   const state: Route['state'] = { ...route.state, phase: 'escalated', assignment: checker, stages: route.state.stages.map(step => step.stage === 'tests' ? { ...step, reason: 'tests_failed' } : step) };
   const row = await move(ctx, task, { status: 'blocked', assigneeAgentId: null, silent: 0 }, {
@@ -115,7 +116,7 @@ function returnedState(route: Route, executorId: string | null, candidateId: str
 
 async function returnWake(db: Reader['db'], task: Task, executorId: string | null, delta: string): Promise<Wake> {
   if (executorId) return { agentId: executorId, taskId: task.id, why: 'assigned', note: `Returned from Tests for source repair: ${delta}` };
-  return { agentId: await departmentHead(db, task), taskId: task.id, why: 'blocked', text: `Tests returned #${task.number} for source repair (${delta}), and Development needs an available executor.` };
+  return { agentId: await headOfTask({ db }, task), taskId: task.id, why: 'blocked', text: `Tests returned #${task.number} for source repair (${delta}), and Development needs an available executor.` };
 }
 
 async function returnCandidateToExecutor(ctx: Reader, task: Task, route: Route, agentId: string, summary: string, delta: string, candidate: EchelonCandidate, checker: CheckerIdentity): Promise<Moved> {
@@ -148,7 +149,7 @@ export async function testsReport(ctx: Reader, task: Task, route: Route, agentId
   if (!REVIEW_SKIP_ENABLED && skippedAuthorReview(route.state)) {
     return reopenAuthorReview(ctx, task, route, candidate, agentId, tx => heldCheckingIdentity(tx, task, route, candidate, checker));
   }
-  const headId = await departmentHead(ctx.db, task);
+  const headId = await headOfTask(ctx, task);
   const wakes = [{ agentId: headId, taskId: task.id, why: 'reviewed' as const }];
   const state: Route['state'] = { ...route.state, phase: 'ready', assignment: null, stages: route.state.stages.map(step => step.stage === 'tests' ? { ...step, status: 'complete', candidateId: candidate.id } : step) };
   const row = await move(ctx, task, { status: 'open', assigneeAgentId: headId, silent: 0 }, {

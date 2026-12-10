@@ -43,7 +43,6 @@ export function starterKitOrg(companyName: string): Org {
             name: stage.name, ownerRole: stage.ownerRole, owner: null, ownerTitle: templates.roles.get(stage.ownerRole)?.title,
             echelon: stage.echelon,
             ...(oneShot ? { oneShot: { fanOut: oneShot.fanOut, judge: oneShot.judge !== null } } : {}),
-            handoffs: targets.filter(department => stage.handoffTo?.includes(department.templateKey)),
           };
         }),
       };

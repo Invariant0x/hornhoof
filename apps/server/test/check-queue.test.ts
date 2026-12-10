@@ -1,5 +1,5 @@
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
-import { CheckCoordinator } from '../src/modules/nodes/check-slots-queue.js';
+import { CheckCoordinator, type LeaseEnd } from '../src/modules/nodes/check-slots-queue.js';
 import { LOAD_MS, type CheckQueueReply } from '@hornhoof/protocol';
 
 const a = '10000000-0000-4000-8000-000000000001';
@@ -316,5 +316,91 @@ describe('running check leases reported by a live node', () => {
     await tick();
     expect(holders()).toEqual([a]);
     expect(queue.inspect('one')!.queue.map(entry => entry.request.id)).toEqual([b]);
+  });
+});
+
+/* #2450: a check told "lease was lost" could not tell why, and two such losses in a day could not be traced. The
+   server's log names each lease it ends, its node and why: not heard for 90 s, claimed again but not held here, as after
+   a restart of this server, the node started again, or its run part ended. A lease its node gives back is not said. */
+describe('the server log says which lease it ended, on which node, and why (#2450)', () => {
+  const part = '20000000-0000-4000-8000-000000000001';
+  const setup = async () => {
+    vi.useFakeTimers({ now: 0 });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const heard = new Map<string, number>([['home', 0], ['quiet', 0]]);
+    const lines: { end: LeaseEnd; line: string }[] = [];
+    const sent: CheckQueueReply[] = [];
+    const queue = new CheckCoordinator({ warmupMs: 0, now: () => Date.now(), heard: node => heard.get(node) ?? null, send: (_node, reply) => { sent.push(reply); }, ended: (end, line) => { lines.push({ end, line }); } });
+    onTestFinished(() => { queue.close(); });
+    for (const [node, host] of [['home', 'host-A'], ['quiet', 'host-B']]) queue.node(node!, host!, { cpus: 10, load: 0, at: 0 });
+    return { heard, lines, queue, sent };
+  };
+
+  it('names a lease of a node not heard for 90 s, one claimed again that it does not hold, one of a restarted node and one of an ended run part', async () => {
+    const { heard, lines, queue } = await setup();
+    queue.acquire('quiet', { type: 'check.acquire', id: a, label: 'eslint' });
+    queue.acquire('home', { type: 'check.acquire', id: b, label: 'tsc' });
+    queue.acquire('home', { type: 'check.acquire', id: c, label: `Run part ${part}` });
+    await tick();
+    for (let at = 20_000; at <= 100_000; at += 20_000) { await vi.advanceTimersByTimeAsync(20_000); heard.set('home', Date.now()); queue.node('home', 'host-A', { cpus: 10, load: 0, at: Date.now() }); }
+    queue.endParts('home', claimed => claimed === part, false);
+    queue.restart('home');
+    queue.acquire('home', { type: 'check.acquire', id: '10000000-0000-4000-8000-000000000004', label: 'vitest', resume: true });
+    await tick();
+    expect(lines).toEqual([
+      { end: { lease: a, node: 'quiet', label: 'eslint', state: 'running', reason: 'not_heard' }, line: 'A machine check lease was ended: The node was not heard for 90 s.' },
+      { end: { lease: c, node: 'home', label: `Run part ${part}`, state: 'running', reason: 'part_ended' }, line: 'A machine check lease was ended: The run part it was for ended.' },
+      { end: { lease: b, node: 'home', label: 'tsc', state: 'running', reason: 'node_restarted' }, line: 'A machine check lease was ended: The node started again, so the leases of its process before end.' },
+      { end: { lease: '10000000-0000-4000-8000-000000000004', node: 'home', label: 'vitest', state: 'running', reason: 'not_held' }, line: 'A machine check lease was ended: The node claimed it again, but this server does not hold it, as one held before this server started.' },
+    ]);
+  });
+
+  it('says nothing of a lease its node gave back, and says a lease once however many ways it ends', async () => {
+    const { lines, queue } = await setup();
+    queue.acquire('home', { type: 'check.acquire', id: a, label: 'eslint' });
+    queue.acquire('home', { type: 'check.acquire', id: b, label: `Run part ${part}` });
+    await tick();
+    queue.release('home', a);
+    queue.endParts('home', claimed => claimed === part, false);
+    queue.endParts('home', claimed => claimed === part, true);
+    queue.restart('home');
+    await tick();
+    expect(lines.map(({ end }) => `${end.lease} ${end.reason}`)).toEqual([`${b} part_ended`]);
+  });
+
+  it("names a lease its node's report no longer lists, and one Operations freed that the node no longer held", async () => {
+    const { lines, queue } = await setup();
+    queue.acquire('home', { type: 'check.acquire', id: a, label: 'eslint' });
+    queue.acquire('home', { type: 'check.acquire', id: b, label: 'tsc' });
+    await tick();
+    await vi.advanceTimersByTimeAsync(LOAD_MS + 1);
+    queue.node('home', 'host-A', { cpus: 10, load: 0, at: Date.now(), checkLeases: { sequence: 1, ids: [b], receivedAt: Date.now() } });
+    expect(queue.dropUnheld('home', new Set(), Date.now())).toBe(1);
+    await tick();
+    expect(lines).toEqual([
+      { end: { lease: a, node: 'home', label: 'eslint', state: 'running', reason: 'not_listed' }, line: "A machine check lease was ended: The node's report of what it holds no longer listed it." },
+      { end: { lease: b, node: 'home', label: 'tsc', state: 'running', reason: 'swept' }, line: 'A machine check lease was ended: Operations freed the slots of the node, and the node no longer held it.' },
+    ]);
+  });
+
+  /* The acceptance of (3) within one live server: a lease whose node is heard keeps it for hours, through a drop of its
+     connection shorter than a lease. A restart of the server still ends it, as it is meant to, and its log now says so. */
+  it('keeps the lease of a check that runs for three hours while its node is heard, through a drop of a minute, and says nothing', async () => {
+    const { heard, lines, queue: live, sent } = await setup();
+    live.acquire('home', { type: 'check.acquire', id: a, label: 'vitest' });
+    await tick();
+    let sequence = 0;
+    for (let at = 20_000; at <= 3 * 3600_000; at += 20_000) {
+      await vi.advanceTimersByTimeAsync(20_000);
+      if (at === 3600_000) live.away('home');
+      if (at > 3600_000 && at <= 3660_000) continue;
+      heard.set('home', Date.now());
+      if (at === 3680_000) live.acquire('home', { type: 'check.acquire', id: a, label: 'vitest', resume: true });
+      live.node('home', 'host-A', { cpus: 10, load: 0, at: Date.now(), checkLeases: { sequence: ++sequence, ids: [a], receivedAt: Date.now() } });
+    }
+    await tick();
+    expect(sent.filter(reply => reply.state === 'ended')).toEqual([]);
+    expect(live.inspect('home')!.holders.map(entry => entry.request.id)).toEqual([a]);
+    expect(lines).toEqual([]);
   });
 });

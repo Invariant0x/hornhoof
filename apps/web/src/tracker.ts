@@ -113,11 +113,12 @@ export function filterTasks(tasks: TaskLine[], f: WorkFilter, goals: GoalView[],
   });
 }
 
-/* What a person answers for and is not over yet: their goals, and of the tasks only what they asked for and what waits for
-   their decision. Work that merely falls to them to decide, with nobody's request behind it, stays on its department's board. */
+/* A person's own work (Ivan's word of 08.12, #2481): their goals not over yet, and every task they answer for, done ones too,
+   with what they asked for and what waits for their decision on top, each once. By status it counts what the list of what
+   they answer for counts, and their requests and questions besides. */
 export function mine(tasks: TaskLine[], goals: GoalView[], personId: string): { goals: GoalView[]; tasks: TaskLine[] } {
   const waited = new Set(waitingOn(tasks, personId).map(t => t.id));
-  return { goals: goals.filter(g => g.status === 'active' && g.responsible.id === personId), tasks: tasks.filter(t => !isClosed(t) && (t.askedBy?.id === personId || waited.has(t.id))) };
+  return { goals: goals.filter(g => g.status === 'active' && g.responsible.id === personId), tasks: tasks.filter(t => t.responsible?.id === personId || t.askedBy?.id === personId || waited.has(t.id)) };
 }
 
 /* The tasks an employee works on at this moment. */

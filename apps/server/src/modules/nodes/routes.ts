@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { DISK_BUDGETS, HOST_RESERVE_MIN_BYTES, MACHINE_KINDS, type ServerMessage } from '@hornhoof/protocol';
+import { DiskBudgetBytes, HOST_RESERVE_MIN_BYTES, MACHINE_KINDS, type ServerMessage } from '@hornhoof/protocol';
 import { and, asc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
@@ -118,8 +118,9 @@ function assertDecidesDisk(me: { id: string; companyId: string; isOwner: boolean
   if (me.viaHead || (machine.personId !== me.id && !me.isOwner)) throw new ApiError(403, 'forbidden', "Only the machine's owner or the CEO does this, by themselves or through the orchestrator.", 'not_owner');
 }
 
-/* The budget and the reserve are kept once for the whole computer, for every company whose nodes run on it: only the one who
-   joined the computer sets them, by themselves or through the orchestrator, and not the CEO of a computer that is not theirs.
+/* The reserve is kept once for the whole computer, for every company whose nodes run on it, and each company's budget of its
+   share of the disk is its own (#2488): only the one who joined the computer sets either, by themselves or through the
+   orchestrator, and not the CEO of a computer that is not theirs.
    The server's own computer keeps the book of its built-in node, which runs every company of the server: no company's word
    sets its budget, through the built-in node or a plan node beside it on the same disk (#2374). */
 function assertSetsBudget(budget: boolean, me: { id: string; viaHead?: true }, machine: { id: string; personId: string }, server: { id: string } | null): void {
@@ -128,18 +129,20 @@ function assertSetsBudget(budget: boolean, me: { id: string; viaHead?: true }, m
   if (server?.id === machine.id) throw new ApiError(403, 'forbidden', "The server's own computer runs every company of the server, so no company sets its disk budget or reserve.", 'not_owner');
 }
 
-/* The budget of Hornhoof's share of a machine's disk, 10 or 20 GB, and the reserve its computer's own disk keeps (#2374). A
-   field left out stays as it is, so the machine card that saves the budget alone keeps a reserve set before; null puts the
-   default back (20 GB; a twentieth of the disk, at least 15 GB). */
+/* The budget of the company's share of a machine's disk, whole bytes from 10 GB (what the disk allows at most is for the
+   machine's node to judge, which knows its disk), and the reserve its computer's own disk keeps, which is one for every
+   company on it (#2374, #2488). A field left out stays as it is, so the machine card that saves the budget alone keeps a
+   reserve set before; null puts the default back (20 GB; a twentieth of the disk, at least 15 GB). */
 const DiskBudgetBody = z
   .object({
-    limitBytes: z.union([z.literal(DISK_BUDGETS[0]), z.literal(DISK_BUDGETS[1])]).nullable().optional(),
+    limitBytes: DiskBudgetBytes.nullable().optional(),
     hostReserveBytes: z.number().int().min(HOST_RESERVE_MIN_BYTES).max(Number.MAX_SAFE_INTEGER).nullable().optional(),
   })
   .refine(body => body.limitBytes !== undefined || body.hostReserveBytes !== undefined, 'Name the budget, the reserve or both.');
-/* The word to the machine's nodes, with only the fields the owner gave. */
-const budgetWord = ({ limitBytes, hostReserveBytes }: z.infer<typeof DiskBudgetBody>): ServerMessage => ({
+/* The word to the machine's nodes, with only the fields the owner gave, and the company whose budget it is. */
+const budgetWord = ({ limitBytes, hostReserveBytes }: z.infer<typeof DiskBudgetBody>, companyId: string): ServerMessage => ({
   type: 'disk.budget',
+  companyId,
   ...(limitBytes === undefined ? {} : { limitBytes }),
   ...(hostReserveBytes === undefined ? {} : { hostReserveBytes }),
 });
@@ -577,7 +580,7 @@ export function nodeRoutes(app: FastifyInstance, ctx: Ctx): void {
   app.patch('/api/machines/:id/disk-budget', async (req, reply) => {
     const me = await requirePerson(req, db);
     const { id } = IdParams.parse(req.params);
-    const word = budgetWord(DiskBudgetBody.parse(req.body));
+    const word = budgetWord(DiskBudgetBody.parse(req.body), me.companyId);
     return tellDisk(ctx, me, await ownMachine(me, id), reply, word);
   });
 

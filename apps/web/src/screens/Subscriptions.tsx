@@ -81,11 +81,18 @@ function accountEmail(s: SubView): string | null {
 /* The shares of a plan's limits tasks may be given. */
 const SHARES = [90, 80, 70, 60, 50];
 
-const STATUS_ORDER = ['offline', 'needs_login', 'needs_setup', 'waiting_machine', 'ready'];
+const STATUS_ORDER = ['offline', 'not_connected', 'needs_login', 'needs_setup', 'waiting_machine', 'ready'];
+
+/* A plan's state as this screen says it: an offline plan one of whose machines is on the line waits for its node there,
+   and says so in words of its own (#2161). */
+function planState(s: SubView) {
+  const state = stateOf(s);
+  return state === 'offline' && s.machines.some(m => m.hostOnline === true) ? 'not_connected' : state;
+}
 
 function SubscriptionStatus({ sub }: { sub: SubView }) {
   const t = useT();
-  const state = stateOf(sub);
+  const state = planState(sub);
   return <span className={`status ${state}`}>{t.subs.states[state]}</span>;
 }
 
@@ -121,7 +128,7 @@ function subscriptionColumns(t: Messages, now: number): TableColumn<SubView>[] {
   return [
     { key: 'name', label: t.subs.columns.subscription, direction: 1, value: s => [shortName(t, s), s.owner.name], cell: s => <SubscriptionName sub={s} /> },
     { key: 'owner', label: t.tables.owner, direction: 1, value: s => s.owner.name, cell: s => s.owner.name },
-    { key: 'status', label: t.tables.status, direction: 1, value: s => STATUS_ORDER.indexOf(stateOf(s)), className: 'k-status', cell: s => <SubscriptionStatus sub={s} /> },
+    { key: 'status', label: t.tables.status, direction: 1, value: s => STATUS_ORDER.indexOf(planState(s)), className: 'k-status', cell: s => <SubscriptionStatus sub={s} /> },
     { key: 'serves', label: t.tables.serves, direction: 1, value: s => [s.place.kind === 'company' ? 0 : 1, s.place.name], cell: s => s.place.kind === 'company' ? t.people.wholeCompany : s.place.name },
     { key: 'machines', label: t.subs.columns.machine, direction: -1, value: s => s.kind === 'api_key' ? null : s.machines.length, cell: s => <MachinesCell sub={s} /> },
     ...['five_hour', 'seven_day'].map(key => limitColumn(t, now, key)),
@@ -136,7 +143,7 @@ function MachinesCell({ sub: s }: { sub: SubView }) {
   if (!s.machines.length) return <span className="muted">{t.subs.noMachine}</span>;
   /* Only each machine's name with a dot for whether it is online; the plan's own state is in its status column. */
   return <ul className="where-list" aria-label={t.subs.machinesOf(subName(t, s))}>{s.machines.map(m => {
-    const online = m.online || m.hostOnline === true;
+    const online = m.hostOnline ?? m.online;
     const said = online ? t.machines.online : t.machines.noConnection;
     return <li key={m.id} className="where-machine"><i className={`dot ${online ? 'online' : 'offline'}`} role="img" aria-label={said} title={said} /><bdi>{m.hostname}</bdi></li>;
   })}</ul>;
@@ -160,13 +167,14 @@ function fixWords(t: Messages, s: SubView): string {
   if (s.status === 'waiting_machine') return t.cards.notes.waiting(s.owner.name);
   if (s.status === 'needs_setup') return setupWords(t, s);
   const online = s.machines.find(m => m.online);
-  return online ? t.cards.notes.login(online.hostname, s.owner.name) : t.cards.notes.loginOffline(s.machines[0]?.hostname ?? '');
+  const host = s.machines.find(m => m.hostOnline) ?? s.machines[0];
+  return online ? t.cards.notes.login(online.hostname, s.owner.name) : t.cards.notes.loginOffline(host?.hostname ?? '');
 }
 
 /* A plan signed in on its machine whose program asks its owner there to accept its terms, which nobody else may do. */
 function setupWords(t: Messages, s: SubView): string {
   const waiting = s.machines.filter(m => m.status === 'needs_setup');
-  const there = waiting.find(m => m.online) ?? waiting[0];
+  const there = waiting.find(m => m.online) ?? waiting.find(m => m.hostOnline) ?? waiting[0];
   if (!there?.online) return t.cards.notes.setupOffline(there?.hostname ?? '');
   return t.cards.notes.setup(there.hostname, s.owner.name, PROGRAM_NAMES[s.provider]);
 }
@@ -177,7 +185,7 @@ function subscriptionFilters(t: Messages, subs: SubView[]): FilterGroup<SubView>
     { key: 'pay', label: t.subs.payFilter, values: s => [s.kind], text: kind => t.subs.pay[kind as SubView['kind']] ?? kind, mark: kind => <PayIcon kind={kind as SubView['kind']} /> },
     providerFilter(t.tables.provider, s => [s.provider]),
     { key: 'owner', label: t.tables.owner, values: s => [s.owner.id], text: id => subs.find(s => s.owner.id === id)?.owner.name ?? id },
-    { key: 'status', label: t.tables.status, values: s => [stateOf(s)], text: value => labels[value] ?? value },
+    { key: 'status', label: t.tables.status, values: s => [planState(s)], text: value => labels[value] ?? value },
   ];
   /* Each group starts with All, as the Type one does. */
   return groups.map(group => ({ ...group, all: t.tables.all }));
@@ -545,7 +553,8 @@ function PlanFix(props: PlanProps) {
   const { language } = useLanguage();
   const { sub: s, me, controls: c } = props;
   const old = Boolean(c.note?.command);
-  const title = old || s.status === 'needs_login' ? t.cards.signInTitle : t.subs.states[stateOf(s)];
+  const state = planState(s);
+  const title = old || (s.status === 'needs_login' && state !== 'not_connected') ? t.cards.signInTitle : t.subs.states[state];
   const actions = those(signInAction(t, props), keyAction(t, props));
   return (
     <Block wide title={title} actions={actions.length ? actions.map((a, i) => <ActionButton key={a.key} action={a} className={i ? 'act' : 'btn'} />) : undefined}>
@@ -590,8 +599,8 @@ type PlanMachine = SubView['machines'][number];
 function MachineOfPlan({ sub: s, machine: m }: { sub: SubView; machine: PlanMachine }) {
   const t = useT();
   const { language } = useLanguage();
-  const online = m.online || m.hostOnline === true;
-  const state = m.online ? m.status : 'offline';
+  const online = m.hostOnline ?? m.online;
+  const state = m.online ? m.status : online ? 'not_connected' : 'offline';
   const heard = !online && m.hostLastSeenAt ? new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(m.hostLastSeenAt)) : null;
   return (
     <Block title={<bdi>{m.hostname}</bdi>}>

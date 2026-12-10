@@ -8,7 +8,7 @@ import { currentHanded } from './echelons-candidates.js';
 import { reviewEligibility, type CheckerIdentity } from './echelons-policy.js';
 import type { Route } from './route-records.js';
 import { refuse, type Task } from './state.js';
-import { stuckRecipient } from './stuck-route.js';
+import { recipientFor } from '../routing/recipients.js';
 
 type Reader = Pick<Ctx, 'db'>;
 type Agent = typeof agents.$inferSelect;
@@ -63,7 +63,7 @@ export async function replaceFutureOwners(ctx: Reader, task: Task, route: Route,
 /* One ordinary letter survives task wake filtering and lists all future stages left without an owner. */
 export async function notifyUnfilledStages(ctx: Ctx, leaving: Agent, missing: UnfilledStage[]): Promise<void> {
   if (!missing.length) return;
-  const recipient = await stuckRecipient(ctx.db, leaving, leaving);
+  const recipient = await recipientFor(ctx, { kind: 'notice', about: leaving });
   if (!recipient) return;
   const text = `${leaving.name} is no longer available. No eligible employee of the same role can take these future stages:\n${missing.map(item => `#${item.task.number}: ${item.stage}`).join('\n')}\nAssign each future stage with update_task, echelonStage and ownerAgentId.`;
   const tasks = [...new Map(missing.map(item => [item.task.id, { id: item.task.id, number: item.task.number }])).values()];

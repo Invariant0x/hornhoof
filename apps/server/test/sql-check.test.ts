@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
-import { checkAgentSql, ONLY_STATEMENTS, REFUSED_FUNCTIONS, SqlRefused } from '../src/db/sql-check.js';
+import { checkAgentSql, checkFencedWrite, ONLY_STATEMENTS, OWN_TRANSACTION, REFUSED_FUNCTIONS, SqlRefused } from '../src/db/sql-check.js';
 
 const refusedFor = (name: string) => expect.objectContaining({ kind: 'function', message: `This tool does not call ${name}.` });
 
@@ -254,5 +254,44 @@ describe("the check on the orchestrator's SQL", () => {
 
   it('finds a refused call at the bottom of a deep expression', async () => {
     await expect(checkAgentSql(`SELECT pg_reload_conf()::int${'+1'.repeat(1000)}`)).rejects.toEqual(refusedFor('pg_reload_conf'));
+  });
+});
+
+/* Where the app is fenced, only Hornhoof ends the orchestrator's transaction, right after the lease's own check (#2130). */
+describe("the check on the orchestrator's text where the app is fenced", () => {
+  it.each([
+    'COMMIT',
+    'END',
+    'COMMIT AND CHAIN',
+    'ROLLBACK',
+    'ABORT',
+    'BEGIN',
+    'START TRANSACTION',
+    "PREPARE TRANSACTION 'late'",
+    "COMMIT PREPARED 'late'",
+    "ROLLBACK PREPARED 'late'",
+    "UPDATE notebook_notes SET body = 'b'; COMMIT",
+    'SET CONSTRAINTS ALL IMMEDIATE; SELECT pg_sleep(4); commit',
+    "ROLLBACK; UPDATE notebook_notes SET body = 'b'",
+  ])('refuses what begins, ends or prepares a transaction: %s', async text => {
+    await expect(checkFencedWrite(text)).rejects.toMatchObject({ kind: 'statement', message: OWN_TRANSACTION });
+  });
+
+  /* Postgres stops what these may not do; this check only keeps the transaction Hornhoof's. */
+  it.each([
+    "UPDATE notebook_notes SET body = 'b'",
+    'SET CONSTRAINTS ALL IMMEDIATE; DELETE FROM notebook_notes WHERE id = 1',
+    'SAVEPOINT a; RELEASE SAVEPOINT a',
+    'SAVEPOINT a; ROLLBACK TO SAVEPOINT a',
+    "SELECT 'COMMIT'",
+    '-- COMMIT\nSELECT 1',
+    'DO $d$ BEGIN COMMIT; END $d$',
+  ])('lets through what keeps to it: %s', async text => {
+    await expect(checkFencedWrite(text)).resolves.toBeUndefined();
+  });
+
+  it('refuses a text the parser would read differently, or not at all', async () => {
+    await expect(checkFencedWrite('SELECT 1;\0 COMMIT')).rejects.toBeInstanceOf(SqlRefused);
+    await expect(checkFencedWrite('COMMIT WHAT')).rejects.toMatchObject({ kind: 'syntax' });
   });
 });

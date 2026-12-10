@@ -1,14 +1,14 @@
 import { randomUUID } from 'node:crypto';
-import { PhoneEndpoint, PhonePairing, type PhoneDevice } from '@hornhoof/protocol';
+import { PhoneEndpoint, PhonePairing, type PhoneDevice, type PhoneProblem } from '@hornhoof/protocol';
 import { and, asc, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Ctx } from '../../app.js';
 import { viaOrchestrator, type Person } from '../../auth/session.js';
 import { companies, companyPhones, machines, nodes, people, phoneSessions } from '../../db/schema.js';
-import { ApiError } from '../../errors.js';
+import { ApiError, type ErrorReason } from '../../errors.js';
 import { nodeIdentity } from '../nodes/hub.js';
 import { phoneCapable, phoneRequest } from './rpc.js';
-import { phoneConnection, type PhoneConnection } from './presence.js';
+import { phoneLink, type PhoneLink } from './presence.js';
 import { idOnly } from '../../db/selections.js';
 import { phoneReadiness } from './readiness.js';
 
@@ -18,7 +18,17 @@ export const phoneDenied = () => new ApiError(403, 'forbidden', 'This phone is n
 export const phoneMissing = () => new ApiError(404, 'not_found', 'There is no such phone.', 'phone_unknown');
 export const phoneOffline = () => new ApiError(503, 'unavailable', 'The phone does not answer. Check its connection and the approval on its screen.', 'phone_unavailable');
 export const phoneComputerUnavailable = () => new ApiError(503, 'unavailable', "The phone's computer is offline or did not answer. Try again in a moment.", 'phone_unavailable');
-export const phoneNotConnected = () => new ApiError(503, 'unavailable', 'The phone is not connected to its computer: adb there does not list it. Plug it in by USB, or turn on Wireless debugging on it and add it again with its address.', 'phone_not_connected');
+/* What an agent is told of a phone its computer does not list ready, by the reason its node gives. */
+const NOT_THERE: Record<PhoneProblem, { reason: ErrorReason; message: string }> = {
+  adb_down: { reason: 'phone_adb_down', message: "The phone's computer does not answer on its adb server right now. It looks for it again by itself, and the phone comes back once it answers. Try again in a moment." },
+  unauthorized: { reason: 'phone_unauthorized', message: 'The phone asks its owner to allow USB debugging. The owner needs to unlock the phone and tap Allow on its screen; it comes back by itself after that.' },
+  offline: { reason: 'phone_adb_offline', message: 'The computer lists the phone but it does not answer, and trying to reconnect it did not help. The owner needs to plug it in again and unlock it.' },
+  not_listed: { reason: 'phone_not_connected', message: 'The phone is not connected to its computer: adb there does not list it. Plug it in by USB, or turn on Wireless debugging on it and add it again with its address.' },
+};
+export const phoneNotConnected = (problem: PhoneProblem | null = null) => {
+  const { reason, message } = NOT_THERE[problem ?? 'not_listed'];
+  return new ApiError(503, 'unavailable', message, reason);
+};
 export const phoneGone = () => new ApiError(409, 'conflict', 'You do not hold an active session on this phone.', 'phone_session_gone');
 export const phoneInvalid = () => new ApiError(400, 'validation', 'Check the phone name, computer and address.', 'phone_invalid');
 /* A phone is borrowed for a task, whose recording it keeps: a turn with no task names one. */
@@ -60,14 +70,14 @@ export async function probePhone(ctx: Ctx, me: Person, input: z.infer<typeof Pro
 }
 
 /* connection: what the node's adb lists now, when the caller asked for many phones at once. */
-export async function phoneView(ctx: Ctx, phone: CompanyPhone, me?: Person, known?: PhoneConnection) {
-  const connection = known ?? await phoneConnection(ctx, phone);
+export async function phoneView(ctx: Ctx, phone: CompanyPhone, me?: Person, known?: PhoneLink) {
+  const { connection, problem } = known ?? await phoneLink(ctx, phone);
   const [owner] = await ctx.db.select({ id: people.id, name: people.name }).from(people).where(eq(people.id, phone.personId));
   const sessions = await ctx.db.select({ state: phoneSessions.status }).from(phoneSessions).where(and(eq(phoneSessions.phoneId, phone.id), isNull(phoneSessions.endedAt))).orderBy(asc(phoneSessions.order));
   const active = sessions.find(s => s.state !== 'queued');
   return {
     id: phone.id, name: phone.name, owner: owner!, machineId: phone.machineId, lending: phone.lending, stopping: active?.state === 'revoking',
-    online: connection === 'ready', state: connection !== 'ready' ? 'offline' : !phone.lending ? 'owner' : active ? 'busy' : 'available', connection,
+    online: connection === 'ready', state: connection !== 'ready' ? 'offline' : !phone.lending ? 'owner' : active ? 'busy' : 'available', connection, problem,
     queued: sessions.filter(s => s.state === 'queued').length,
     /* Settings are read only on a phone its computer lists now; one that is away has no reading to show. */
     ...(connection === 'ready' ? { readiness: phoneReadiness(ctx, phone) } : {}),

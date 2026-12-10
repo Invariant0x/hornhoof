@@ -71,6 +71,7 @@ export const en = {
   notices: {
     lowDisk: (machine: string) => `${machine}: low on disk space`,
     diskPressure: (machine: string) => `${machine}: turn ceiling lowered for disk load`,
+    peerLimit: (machine: string) => `${machine}: hit peer HTTP/2 limits`,
     serviceTrouble: (machine: string, service: string) => `${machine}: the ${service} service stopped working`,
     mergeHoldsPrune: (merge: string) => `The merge of ${merge} keeps the database's history from being cleaned`,
     journalGrown: "The database's history has grown too large while merges hold it",
@@ -80,6 +81,7 @@ export const en = {
     noTakeover: (machines: string) => `${machines}: connection too slow to take the server over`,
     nodeBehind: (machine: string, version: string) => `${machine}: a node is still on ${version}, and nothing moves it`,
     keptFolders: (machine: string) => `${machine}: employees' folders with work not pushed`,
+    phoneTrouble: (machine: string) => `${machine}: phones its computer does not list ready`,
     marked: { read: 'read', done: 'done' },
     machineNoName: 'a machine with no name',
     versionUnknown: 'a version it does not name',

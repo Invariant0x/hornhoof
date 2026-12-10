@@ -1,6 +1,6 @@
-import { execFile } from 'node:child_process';
 import { join } from 'node:path';
 import type { DiskPart, DiskReport } from '@hornhoof/protocol';
+import { folderBytes } from './du.js';
 import type { Leftovers } from './leftovers.js';
 import { emptyRuns, type RunsOptions } from './runs.js';
 
@@ -12,25 +12,6 @@ export type ListedCopy = NonNullable<DiskReport['copies']>[number];
    says how many bytes it freed; quick, where a part has it, the part of that cleaning that takes a moment and may run while a
    check waits; kept, where a part has it, what its last cleaning left because it cannot come back. */
 export type Cleaner = { part: DiskPart; size(): Promise<number>; clean(): Promise<number>; quick?(): Promise<number>; kept?(): Stay[]; copies?(): ListedCopy[] };
-
-/* How long du may count one folder before the node gives up on it. */
-export const DU_TIMEOUT_MS = 5 * 60_000;
-
-/* What a folder takes on its disk, in bytes, as du counts it: the blocks of its files, on that disk alone, never following
-   a link. A folder that is not there takes nothing. du runs apart, so a folder of a million files never holds the node up,
-   and one that does not finish in time fails, so the part stays unmeasured and the next pass still comes. */
-export function folderBytes(path: string, timeoutMs = DU_TIMEOUT_MS): Promise<number> {
-  return new Promise((resolve, reject) => {
-    execFile('du', ['-skx', '--', path], { encoding: 'utf8', maxBuffer: 1 << 20, timeout: timeoutMs, killSignal: 'SIGKILL' }, (err, stdout) => {
-      if (err?.killed) {
-        reject(new Error(`du did not finish in ${Math.ceil(timeoutMs / 1000)} s`));
-        return;
-      }
-      const kib = /^(\d+)\s/.exec(stdout)?.[1];
-      resolve(kib ? Number(kib) * 1024 : 0);
-    });
-  });
-}
 
 /* The temporary files of checks: the node's folder of runs, where each part, harness and author check works, and the folders
    the test helpers leave in the machine's temporary folder. One part runs on a node at a time and the node empties the folder

@@ -18,12 +18,12 @@ pipelines:
       - { name: "Draft several versions", ownerRole: "MKT-WRITE", echelon: "development", oneShot: {"fanOut": 3, "judge": "Choose a draft in the author’s voice that serves the series and uses supported facts."} }
       - { name: "Review voice and facts", ownerRole: "MKT-EDIT", echelon: "review", brief: "Read the draft in the author’s voice and check every factual claim against its source." }
       - { name: "Publish from the phone", ownerRole: "MKT-SOCIAL", brief: "Use the channel’s own app on a company phone. Sign in from the vault. Read before acting and space actions out at a human pace." }
-      - { name: "Measure the series", ownerRole: "MKT-PM", handoffTo: [sales] }
+      - { name: "Measure the series", ownerRole: "MKT-PM" }
   - key: marketing-news-videos
     name: "Short news videos"
     why: "For making short videos from verified news or product updates."
     stages:
-      - { name: "Plan the video", ownerRole: "MKT-HEAD", handoffTo: [video_production], brief: "Give Video production the verified facts, look, destination and brief when the company has that department. Marketing owns publication. For local production, the stage owner assigns each required check." }
+      - { name: "Plan the video", ownerRole: "MKT-HEAD", brief: "Give Video production the verified facts, look, destination and brief when the company has that department. Marketing owns publication. For local production, the stage owner assigns each required check." }
       - { name: "Write the script", ownerRole: "MKT-WRITE", echelon: "development", oneShot: {"fanOut": 3, "judge": "Pick the clearest short script that sticks to verified facts."} }
       - { name: "Record the voice", ownerRole: "MKT-WRITE", brief: "Plan sound with the first shots and record the narration." }
       - { name: "Prepare the shots", ownerRole: "MKT-SOCIAL", brief: "Give the operator the brief, the relevant references and the accepted probe. Send playable drafts to the keeper." }

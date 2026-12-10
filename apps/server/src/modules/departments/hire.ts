@@ -6,7 +6,7 @@ import { agentChanges, agents, companies, departments, subscriptions, teams } fr
 import { only } from '../../db/selections.js';
 import { modelOnPlan, tierIn } from '../agents/role-model.js';
 import type { Tx } from '../tasks/state.js';
-import type { Role } from '../templates/load.js';
+import type { ManagerRole, Role } from '../templates/load.js';
 import type { HireLine } from '../tools/staff.js';
 import { defaultWorldPacks, worldPackForTheme } from '../world/packs/index.js';
 
@@ -18,7 +18,7 @@ export type HiredBy = { personId: string | null; byOrchestrator: boolean; acting
 
 /* True when a hire line carries a generated default role title (or numbered/parenthesized variant)
    rather than a custom manual name typed by a person. */
-function isDefaultRoleName(name: string, role: Role): boolean {
+function isDefaultRoleName(name: string, role: Pick<Role, 'title'>): boolean {
   const clean = name.trim().toLowerCase();
   for (const title of Object.values(role.title).map(text => (text ?? '').trim().toLowerCase())) {
     if (!title) continue;
@@ -34,7 +34,7 @@ async function resolveHireName(
   ctx: Pick<Ctx, 'templates'> & Partial<Pick<Ctx, 'worldPacks'>>,
   tx: Tx,
   companyId: string,
-  role: Role,
+  role: Pick<Role, 'title'> & { kind: Role['kind'] | ManagerRole['kind'] },
   requestedName: string,
 ): Promise<string> {
   if (!isDefaultRoleName(requestedName, role)) return requestedName;
@@ -109,6 +109,39 @@ export async function hireEmployee(
       skills: line.skills,
       templateHashes: hashes,
       /* A role that watches the company wakes on its timer from the hire on. */
+      ...(role.timer ? { timerMinutes: role.timer.minutes, timerOrder: role.timer.order, timerForWork: role.timer.forWork, timerAt: new Date() } : {}),
+      createdBy: by.personId,
+    })
+    .returning();
+  await tx.insert(agentChanges).values({ companyId: place.companyId, agentId: agent!.id, ...by, field: 'hired', before: null, after: line });
+  return { id: agent!.id, name: line.name, role: role.id, title: role.title.en };
+}
+
+/* A division's project manager joins it, in no department, as an employee joins a department: with its role's template
+   hashes and timer, on the plan given or waiting for one, and a record of who hired it (#2470). */
+export async function hireManager(
+  ctx: Pick<Ctx, 'templates'> & Partial<Pick<Ctx, 'worldPacks'>>,
+  tx: Tx,
+  place: { companyId: string; divisionId: string },
+  asked: Omit<HireLine, 'product' | 'team'>,
+  by: HiredBy,
+): Promise<Hired> {
+  const role = ctx.templates.managers.get(asked.role)!;
+  const name = await resolveHireName(ctx, tx, place.companyId, role, asked.name);
+  const line = { ...asked, name, model: asked.model || await modelByRole(tx, role.tier, asked.subscription) };
+  const hashes = Object.fromEntries([[role.id, role.hash], ...line.skills.map(id => [id, ctx.templates.skills.get(id)!.hash])]);
+  const [agent] = await tx
+    .insert(agents)
+    .values({
+      companyId: place.companyId,
+      kind: 'manager',
+      name: line.name,
+      model: line.model,
+      divisionId: place.divisionId,
+      subscriptionId: line.subscription,
+      roleKey: role.id,
+      skills: line.skills,
+      templateHashes: hashes,
       ...(role.timer ? { timerMinutes: role.timer.minutes, timerOrder: role.timer.order, timerForWork: role.timer.forWork, timerAt: new Date() } : {}),
       createdBy: by.personId,
     })

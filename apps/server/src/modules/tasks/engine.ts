@@ -11,13 +11,13 @@ import { writeEdit, type TaskEdit } from '../tracker/edit.js';
 import { holdPlace } from '../tracker/pipelines.js';
 import { responsibleRoute } from '../tracker/responsible-requests.js';
 import { submitAtTests, testsReport, type Verification } from './echelons-tests.js';
-import { requireBaseOnLine } from './echelons-main.js';
+import { requireBaseOnLine, requireRepairHistory } from './echelons-main.js';
 import { maySubmitReadyTakeIn, submitReadyTakeIn } from './echelons-ready.js';
 import { acceptCandidate, type AcceptanceInput } from './echelons-accept.js';
 import { architectureReport, coordinationReport } from './echelons-report.js';
 import { replayedSubmission, submissionOperation, type Submission } from './echelons-operations.js';
 import { barredFromStage, checkerFor, checkingIdentity, hasChecker, heldCheckingIdentity, producerIdentity } from './echelons-assign.js';
-import { checkedProducer, producedCandidate, currentCandidate, currentHanded, requireRepairHistory } from './echelons-candidates.js';
+import { checkedProducer, producedCandidate, currentCandidate, currentHanded } from './echelons-candidates.js';
 import { acceptDocument, documentHandIn } from './echelons-document.js';
 import type { Recorded } from './recorded.js';
 import { submittedHandoff } from './echelons-handoff.js';
@@ -54,7 +54,7 @@ import { checkIndependent, currentIndependent, type IndependentDeclaration, type
 import type { WaitPlan } from '@hornhoof/protocol/waits';
 import { alertGoal, goalColumns, type NewGoal } from './wait-goals.js';
 import { bindAfter, bindRequest, endRequest, keepWaitsWithMove, rebindAfter, type AfterPlans } from './wait-producers.js';
-import { stuckRecipient } from './stuck-route.js';
+import { placeOf, recipientFor } from '../routing/recipients.js';
 import { removedEmployee, notifyUnfilledStages, replaceFutureOwners, type UnfilledStage } from './echelons-future.js';
 /* A task that still waits for what it comes after takes no work in for it. */
 async function refuseWaiting(db: Db | Tx, task: Task): Promise<void> {
@@ -507,7 +507,7 @@ function requireReporter(task: Task, agentId: string): void {
 async function reportToResolver(ctx: Live, agentId: string, task: Task, summary: string, n: Note): Promise<Moved> {
   /* A person gave it, so an internal resolver has to unblock it. */
   const [asker] = await ctx.db.select().from(agents).where(eq(agents.id, agentId));
-  const recipient = asker ? await stuckRecipient(ctx.db, asker, task) : null;
+  const recipient = asker ? await recipientFor(ctx, { kind: 'escalation', from: asker, ...placeOf(task) }) : null;
   let wakes: Wake[] = [];
   const row = await move(ctx, task, { status: 'waiting' }, n, async tx => {
     await letStuckGo(tx, task.id);
@@ -1094,7 +1094,7 @@ export async function brokeDown(ctx: Live, agentId: string, task: Task, text: st
 /* Hornhoof stops waking the agent on the task and asks its head, or the orchestrator about a head. */
 async function askAboutStill(ctx: Live, agentId: string, task: Task, silent: number, text: string): Promise<Moved> {
   const [asker] = await ctx.db.select().from(agents).where(eq(agents.id, agentId));
-  const recipient = asker ? await stuckRecipient(ctx.db, asker, task) : null;
+  const recipient = asker ? await recipientFor(ctx, { kind: 'escalation', from: asker, ...placeOf(task) }) : null;
   let wakes: Wake[] = [];
   const row = await move(ctx, task, { silent, status: 'waiting' }, { kind: 'stuck', actor: { agentId }, text }, async tx => {
     const [note] = await tx.insert(requests).values({
