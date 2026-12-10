@@ -6,11 +6,8 @@ import (
 	_ "embed"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
-	"os/exec"
-	"runtime"
 	"strings"
 	"time"
 )
@@ -18,7 +15,7 @@ import (
 //go:embed OFL.txt
 var fontLicense string
 
-const address = "127.0.0.1:18472"
+const address = ":8080"
 
 var revision = "dev"
 var identity = "Hornhoof V2 " + revision + "\n"
@@ -61,56 +58,9 @@ func serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func show(url string) {
-	fmt.Println("  " + url)
-	var cmd *exec.Cmd
-	switch {
-	case runtime.GOOS == "darwin":
-		cmd = exec.Command("open", url)
-	case runtime.GOOS == "windows" || os.Getenv("WSL_DISTRO_NAME") != "":
-		cmd = exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", url)
-	case os.Getenv("DISPLAY") != "" || os.Getenv("WAYLAND_DISPLAY") != "":
-		cmd = exec.Command("xdg-open", url)
-	default:
-		return
-	}
-	if err := cmd.Start(); err != nil {
-		fmt.Println("  Open the address above in your browser.")
-		return
-	}
-	go func() {
-		if err := cmd.Wait(); err != nil {
-			fmt.Println("  Open the address above in your browser.")
-		}
-	}()
-}
-
 func main() {
-	url := "http://" + address + "/"
-	listener, err := net.Listen("tcp4", address)
-	if err != nil {
-		client := &http.Client{Timeout: 2 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-		resp, checkErr := client.Get(url + "api/health")
-		if checkErr == nil {
-			body, _ := io.ReadAll(io.LimitReader(resp.Body, 80))
-			resp.Body.Close()
-			if strings.HasPrefix(string(body), "Hornhoof V2 ") && string(body) != identity {
-				fmt.Fprintln(os.Stderr, "An earlier version of Hornhoof is open. Press Ctrl+C in its terminal, then run the install command again.")
-				os.Exit(1)
-			}
-			if resp.StatusCode == 200 && string(body) == identity {
-				fmt.Println("  Hornhoof is already running.")
-				show(url)
-				return
-			}
-		}
-		fmt.Fprintln(os.Stderr, "Could not start Hornhoof:", err)
-		os.Exit(1)
-	}
-	server := &http.Server{Handler: http.HandlerFunc(serve), ReadHeaderTimeout: 5 * time.Second}
-	fmt.Println("  [OK] Hornhoof is ready. Press Ctrl+C to stop.")
-	show(url)
-	if err := server.Serve(listener); err != nil {
+	server := &http.Server{Addr: address, Handler: http.HandlerFunc(serve), ReadHeaderTimeout: 5 * time.Second}
+	if err := server.ListenAndServe(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

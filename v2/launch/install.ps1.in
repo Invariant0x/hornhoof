@@ -1,0 +1,44 @@
+# Native Windows entry point. Docker Desktop runs Linux containers.
+function Start-Hornhoof([string[]]$Words) {
+  $ErrorActionPreference = 'Stop'
+  $server = 'https://hornhoof.org/v2'
+  $runOnce = 'HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce'
+  function Say([string]$Text) { Write-Host $Text }
+  function Show-Line([string]$Text, [string]$Color) {
+    if ($env:NO_COLOR) { Write-Host $Text } else { Write-Host $Text -ForegroundColor $Color }
+  }
+  if ($Words -contains '--help' -or $Words -contains 'help') {
+    Say 'Hornhoof: run again for the project menu, or use list, create, open, start, stop, restart, resources or update.'
+    return
+  }
+  $width = 0
+  try { $width = $Host.UI.RawUI.WindowSize.Width } catch {}
+  if ($width -ge 58) {
+    $banner = @'
+@BANNER@
+'@
+    Show-Line $banner Cyan
+  } else { Say 'HORNHOOF' }
+@WINDOWS_HELPERS@
+@WINDOWS_SETUP@
+  $null = Invoke-Reg delete $runOnce /v HornhoofProjectManager /f
+  $digest = '@WINDOWS_AMD64@'
+  if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64' -or $env:PROCESSOR_ARCHITEW6432 -eq 'ARM64') { $digest = '@WINDOWS_ARM64@' }
+  $dir = Join-Path $env:LOCALAPPDATA 'Hornhoof\bin'
+  [IO.Directory]::CreateDirectory($dir) | Out-Null
+  $target = Join-Path $dir 'hornhoofctl.exe'
+  if (-not (Test-Path -LiteralPath $target) -or (Get-FileHash -Algorithm SHA256 -LiteralPath $target).Hash -ne $digest) {
+    $tmp = Join-Path $dir ('.download-' + [guid]::NewGuid().ToString('N'))
+    try {
+      for ($i = 0; $i -lt 3; $i++) {
+        try { Invoke-WebRequest -UseBasicParsing -Uri "$server/files/$digest.bin" -OutFile $tmp -TimeoutSec 120; break }
+        catch { if ($i -eq 2) { throw 'Download interrupted. Run the install command again.' }; Start-Sleep -Seconds 1 }
+      }
+      if ((Get-FileHash -Algorithm SHA256 -LiteralPath $tmp).Hash -ne $digest) { throw 'Download checksum mismatch.' }
+      if (Test-Path -LiteralPath $target) { [IO.File]::Replace($tmp,$target,[System.Management.Automation.Language.NullString]::Value) } else { [IO.File]::Move($tmp,$target) }
+    } finally { if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force } }
+  }
+  & $target @Words
+  if ($LASTEXITCODE -ne 0) { throw "Hornhoof exited with code $LASTEXITCODE." }
+}
+Start-Hornhoof $args

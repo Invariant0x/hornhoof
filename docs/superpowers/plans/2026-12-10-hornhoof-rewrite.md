@@ -14,7 +14,7 @@ Review one complete experience at a time. Each review starts with something a pe
 | **4. Work with my first agent** | Write to a local agent and open its reply. | I can see the conversation and its result, including when my computer is disconnected from the company server and the model is available. |
 | **5. Work with my team** | Join the company through its shared address, send a team message, then disconnect. | Team connection status is visible and I can continue personal work on this device. |
 
-The [V2 install page](https://hornhoof.org/v2/) serves the first V2 slice. Its per-user launcher opens a local world picker and needs neither a host Node runtime nor Docker. The [main site](https://hornhoof.org/) serves the existing release. A candidate review must identify its own installer and build. For Block 1, test with both Node.js and Docker absent, including an interrupted download. A developer launcher test or a simulated dependency install provides partial evidence. Mark the block ready for owner review once the candidate completes the website-to-browser path on a clean supported system.
+The [V2 install page](https://hornhoof.org/v2/) serves the first V2 slice. Its installer provisions Docker, discovers projects and opens the selected project in the browser once its detached container is ready. Each new project has its own loopback port, network and saved Docker CPU and memory profile. The [main site](https://hornhoof.org/) serves the existing release. A candidate review must identify its own installer and build. For Block 1, test with both Node.js and Docker absent, including an interrupted download. A developer launcher test or a simulated dependency install provides partial evidence. Mark the block ready for owner review once the candidate completes the website-to-browser path on a clean supported system.
 
 ## Contents
 
@@ -119,16 +119,18 @@ Each increment has one demonstrated user or operator outcome and checks sized to
 
 #### Terminal review
 
-The [V2 installer](../../../v2/launch/install.sh.in) prints the reviewed English terminal banner. Its [build script](../../../v2/launch/build.py) packages the first screen and pins each platform download by SHA-256. The disposable Node launcher used for the visual review is recorded in commit `20fb66c`.
+The [shell installer](../../../v2/launch/install.sh.in) and [PowerShell installer](../../../v2/launch/install.ps1.in) prepare Docker and open the same [project manager](../../../v2/launch/manager/menu.go). The first run asks for a project name and 50%, 75% or 100% of the Docker engine’s CPUs and memory. These are per-project ceilings. A later run lists local Hornhoof projects, including recognized older Compose installations. The selected project can be opened, started, stopped or restarted. Projects created by the new installer also support resource changes and release updates. Their generated Compose configuration is stored under the current user’s configuration directory. The manager exits after each operation. Containers use a per-project bridge network and a loopback publish, run as an unprivileged user with a read-only root, drop all Linux capabilities, and receive no host bind mount or Docker socket. The disposable Node launcher used for the visual review is recorded in commit `20fb66c`.
 
 | Review | Environment and evidence on 10 December 2026 |
 | --- | --- |
 | 1.1a macOS | Checked the normal and narrow terminal, English output, local HTTP, restart, and Ctrl+C. |
 | 1.1b Linux | Checked English startup and local HTTP in a read-only Node container with its external network disabled. |
-| 1.1c Windows | The Head of Marketing confirmed that the available runtime is a Linux container in WSL 2. Task 1525 closed with this access limitation. Verification in native Windows PowerShell remains open. [ARSpatially task 1525](https://arspatially.hornhoof.org/tasks/71e52a32-a82c-4d35-b603-e9520192a163) |
+| 1.1c Windows | The published PowerShell bootstrap and native Windows manager are assigned to the Head of Marketing for a native Docker Desktop run, in ARSpatially task 1526. The available agent session reported Linux inside WSL 2. Native verification is pending. |
 | 1.1d Browser launch | On macOS, the interactive command opened the printed loopback address in the default browser after the server was listening. The browser received HTTP 200 and the page showed “Local server ready”. Redirected output and headless Linux provide the address for manual use. An unavailable or failed opener leaves the local server accessible. |
 
 The game starts in English and offers Russian in its interface settings. Save the player’s selection for future game sessions. Repository documentation and code comments use English.
+
+The public Docker installer was exercised on a fresh Ubuntu 24.04 ARM64 VM. In a separate two-project run, all three enforced CPU and memory profiles, stopped-project resizing, stable loopback ports, restart and independent operation were checked. On macOS with Docker Desktop the interactive picker discovered both older company installations and a new isolated project. The detached app survived exit from its manager. Repeat the lifecycle integration test with `HORNHOOF_TEST_MANAGER` pointing at the release manager on a disposable engine.
 
 For the real installer in 1.2, review each OS separately. Interrupt a download and verify safe retry. Check the printed fallback address on headless Linux and opening the host browser from Windows.
 

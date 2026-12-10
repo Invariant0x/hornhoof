@@ -1,17 +1,24 @@
 <h1>Install Hornhoof</h1>
-<p>Copy the command into Terminal on macOS or Linux, or Bash in WSL 2 on Windows.</p>
+<p>Choose your system and run the command. Hornhoof starts your project in Docker.</p>
     <div class="cmd">
       <div class="cmd-head">
-        <span class="cmd-label">Run in a terminal</span>
+        <label class="cmd-label">Terminal <select id="platform"><option value="sh">macOS / Linux / WSL</option><option value="ps">Windows PowerShell</option></select></label>
         <button class="copy" type="button" id="copy"><span>Copy</span></button>
       </div>
       <code id="cmd">(set -o pipefail; curl -fsSL https://hornhoof.org/v2/install.sh | bash)</code>
     </div>
-    <p class="small">First launch opens the world picker on this computer.</p>
+    <p class="small">Run the same command again to manage your projects.</p>
     <script>
     (() => {
       const copy = document.getElementById('copy');
       const cmd = document.getElementById('cmd');
+      const platform = document.getElementById('platform');
+      const shell = cmd.textContent;
+      const windows = '& ([scriptblock]::Create((Invoke-RestMethod https://hornhoof.org/v2/install.ps1)))';
+      if (/Windows/i.test(navigator.userAgent)) platform.value = 'ps';
+      const updateCommand = () => { cmd.textContent = platform.value === 'ps' ? windows : shell; };
+      platform.addEventListener('change', updateCommand);
+      updateCommand();
       let timer;
       copy.addEventListener('click', async () => {
         try {

@@ -1,70 +1,52 @@
 #!/usr/bin/env bash
-set -eu
+set -euo pipefail
 
-install_v2() {
-  umask 077
-  local platform machine digest dir target tmp actual
-  case "$(uname -s)" in
-    Darwin) platform=darwin ;;
-    Linux) platform=linux ;;
-    *) echo 'Open a macOS, Linux, or WSL 2 terminal to install Hornhoof.' >&2; return 1 ;;
-  esac
-  case "$(uname -m)" in
-    arm64|aarch64) machine=arm64 ;;
-    x86_64|amd64) machine=amd64 ;;
-    *) echo 'Hornhoof requires an arm64 or x86_64 machine.' >&2; return 1 ;;
-  esac
-  case "$platform-$machine" in
+@DOCKER_PINS@
+DOCKER=(docker)
+SUDO_SAID=''
+TTY=/dev/null
+if ( : < /dev/tty ) 2>/dev/null; then TTY=/dev/tty; fi
+say() { printf '%s\n' "$*"; }
+fail() { printf '%s\n' "$*" >&2; exit 1; }
+@DOCKER_SETUP@
+@COMPOSE_SETUP@
+
+main() {
+  local digest target dir tmp
+  case "${1:-}" in -h|--help|help) say 'Hornhoof: run again for the project menu, or use list, create, open, start, stop, restart, resources or update.'; return;; esac
+  if [ -t 1 ] && [ "${TERM:-dumb}" != dumb ] && [ "$(tput cols 2>/dev/null || echo 0)" -ge 58 ]; then
+    if [ -z "${NO_COLOR:-}" ]; then printf '\033[1;36m'; fi
+    cat <<'BANNER'
+@BANNER@
+BANNER
+    if [ -z "${NO_COLOR:-}" ]; then printf '\033[0m'; fi
+  else say HORNHOOF; fi
+  detect_system
+  ensure_docker
+  find_compose
+  case "$OS-$ARCH" in
 @DIGESTS@
+    *) fail 'Unsupported computer.' ;;
   esac
+  umask 077
   dir="$HOME/.local/share/hornhoof-v2"
-  target="$dir/hornhoof"
-  server_banner
+  target="$dir/hornhoofctl"
   mkdir -p "$dir"
-  if [ -x "$target" ] && [ "$(checksum "$target")" = "$digest" ]; then
-    echo '  Installed on this computer.'
-  else
-    echo '  Installing Hornhoof...'
+  if [ ! -x "$target" ] || [ "$(sha256_of "$target")" != "$digest" ]; then
     tmp=$(mktemp "$dir/.download.XXXXXXXX")
     trap 'rm -f -- "$tmp"' EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
     curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 --connect-timeout 10 --max-time 120 \
-      "https://hornhoof.org/v2/files/$digest.bin" -o "$tmp" || {
-      echo 'Download interrupted. Run the same command again.' >&2; exit 1;
-    }
-    actual=$(checksum "$tmp")
-    if [ "$actual" != "$digest" ]; then
-      echo 'The download did not match this release. Run the same command again.' >&2; exit 1
-    fi
+      "https://hornhoof.org/v2/files/$digest.bin" -o "$tmp" || fail 'Download interrupted. Run the install command again.'
+    [ "$(sha256_of "$tmp")" = "$digest" ] || fail 'Download checksum mismatch. Run the install command again.'
     chmod 700 "$tmp"
     mv -f "$tmp" "$target"
     trap - EXIT INT TERM
   fi
-  exec "$target"
+  unset HORNHOOF_DOCKER_SUDO HORNHOOF_STANDALONE_COMPOSE
+  if [ "${DOCKER[0]}" = sudo ]; then export HORNHOOF_DOCKER_SUDO=1; fi
+  if [ "${COMPOSE[0]}" = docker-compose ]; then export HORNHOOF_STANDALONE_COMPOSE=1; fi
+  exec "$target" "$@" < "$TTY"
 }
-
-checksum() {
-  if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum < "$1" | cut -d' ' -f1
-  else
-    shasum -a 256 < "$1" | cut -d' ' -f1
-  fi
-}
-
-server_banner() {
-  if [ -t 1 ] && [ "${TERM:-dumb}" != dumb ] && [ "$(tput cols 2>/dev/null || echo 0)" -ge 58 ]; then
-    if [ -z "${NO_COLOR:-}" ]; then printf '\033[1;36m'; fi
-    printf '%s\n' \
-      '#   #   ###   ####   #   #   #   #   ###    ###   #####' \
-      '#   #  #   #  #   #  ##  #   #   #  #   #  #   #  #' \
-      '#####  #   #  ####   # # #   #####  #   #  #   #  ####' \
-      '#   #  #   #  #  #   #  ##   #   #  #   #  #   #  #' \
-      '#   #   ###   #   #  #   #   #   #   ###    ###   #'
-    if [ -z "${NO_COLOR:-}" ]; then printf '\033[0m'; fi
-  else
-    echo HORNHOOF
-  fi
-}
-
-install_v2
+main "$@"
