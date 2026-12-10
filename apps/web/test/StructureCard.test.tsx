@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { LANGUAGES, LanguageProvider } from '../src/i18n';
-import type { StructureItem } from '../src/types';
+import type { Department, OrgDivision, StructureItem } from '../src/types';
 import { StructureCard } from '../src/ui/StructureCard';
 import { mockApi } from './api-mock';
 
@@ -26,7 +26,7 @@ describe('StructureCard', () => {
     expect(screen.getByText('Company structure')).toBeInTheDocument();
     expect(screen.getByText('Mascot, Characters')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('checkbox', { name: /Design/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Create departments (4)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Apply (4)' }));
     await vi.waitFor(() => expect(calls).toHaveLength(1));
     expect(calls[0]!.body).toEqual({
       proposalId: 'pr1',
@@ -45,14 +45,14 @@ describe('StructureCard', () => {
     const withPeople = screen.getByRole('checkbox', { name: /Hire the people of each template/ }) as HTMLInputElement;
     expect(withPeople.checked).toBe(true);
     fireEvent.click(withPeople);
-    fireEvent.click(screen.getByRole('button', { name: 'Create departments (1)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Apply (1)' }));
     await vi.waitFor(() => expect(calls).toHaveLength(1));
     expect(calls[0]!.body).toEqual({ items: [{ template: 'development', note: '', staff: false }] });
   });
 
   it('starts at five and keeps Operations ticked', () => {
     render(<StructureCard proposal={PROPOSAL} departments={[]} onCorrect={noop} />);
-    expect(screen.getByRole('button', { name: 'Create departments (5)' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Apply (5)' })).toBeInTheDocument();
     const ops = screen.getByRole('checkbox', { name: /Operations/ });
     expect(ops).toBeChecked();
     expect(ops).toBeDisabled();
@@ -64,7 +64,7 @@ describe('StructureCard', () => {
     expect(screen.getAllByRole('checkbox').filter(b => b.hasAttribute('data-template'))).toHaveLength(9);
     const ticked = screen.getAllByRole('checkbox').filter(b => b.hasAttribute('data-template') && (b as HTMLInputElement).checked).map(b => b.getAttribute('data-template'));
     expect(ticked).toEqual(['development', 'marketing', 'business_development']);
-    fireEvent.click(screen.getByRole('button', { name: 'Create departments (3)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Apply (3)' }));
     await vi.waitFor(() => expect(calls).toHaveLength(1));
     expect(calls[0]!.body).toEqual({ items: [{ template: 'development', note: '', staff: true }, { template: 'marketing', note: '', staff: true }, { template: 'business_development', note: '', staff: true }] });
   });
@@ -74,13 +74,13 @@ describe('StructureCard', () => {
     render(<StructureCard proposal={{ id: 'pr2', brief: 'b', items: [{ department: 'd9', checked: true, note: 'Not yet', remove: true }] }} departments={departments} onCorrect={noop} />);
     expect(screen.getByText('Finance')).toBeInTheDocument();
     expect(screen.getByText('Remove')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Apply changes (1)' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Apply (1)' })).toBeInTheDocument();
   });
 
   it.each(LANGUAGES)('offers Video production by hand in $name and creates it with its people', async ({ id }) => {
     const labels = {
-      en: { department: 'Video production', create: 'Create departments (1)' },
-      ru: { department: 'Производство видео', create: 'Создать отделы (1)' },
+      en: { department: 'Video production', create: 'Apply (1)' },
+      ru: { department: 'Производство видео', create: 'Применить (1)' },
     }[id];
     localStorage.setItem('hh-lang', id);
     try {
@@ -100,10 +100,10 @@ describe('StructureCard', () => {
     mockApi({ 'POST /api/departments/build': [201, { created: ['a'], removed: [] }] });
     const onDone = vi.fn();
     render(<StructureCard proposal={PROPOSAL} departments={[]} onCorrect={noop} onDone={onDone} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Create departments (5)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Apply (5)' }));
     expect(await screen.findByText('Applied')).toBeInTheDocument();
     expect(onDone).toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: 'Create departments (5)' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Apply (5)' })).toBeDisabled();
     for (const box of screen.getAllByRole('checkbox')) expect(box).toBeDisabled();
     expect(screen.queryByRole('button', { name: 'Correct in words' })).not.toBeInTheDocument();
   });
@@ -121,7 +121,7 @@ describe('StructureCard', () => {
   it('says why the click did not work', async () => {
     mockApi({ 'POST /api/departments/build': [409, { error: { code: 'conflict', message: 'Already applied.', reason: 'proposal_closed' } }] });
     render(<StructureCard proposal={PROPOSAL} departments={[]} onCorrect={noop} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Create departments (5)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Apply (5)' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('This card was already applied or replaced by a newer one.');
   });
 
@@ -142,8 +142,10 @@ describe('StructureCard', () => {
       );
       expect(screen.getByText('Структура компании')).toBeInTheDocument();
       expect(screen.getByText('Разработка')).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Создать отделы (5)' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Применить (5)' })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Поправить словами' })).toBeInTheDocument();
+      /* A department on its own is an отдел in Russian. */
+      expect(screen.getByRole('checkbox', { name: /^Сразу нанять в каждый отдел / })).toBeChecked();
     } finally {
       localStorage.removeItem('hh-lang');
     }
@@ -188,7 +190,7 @@ describe('StructureCard', () => {
 
     const openBtn = await screen.findByRole('button', { name: /Open material: Company structure proposal\.txt/ });
     fireEvent.click(screen.getByRole('checkbox', { name: /Design/ }));
-    expect(screen.getByRole('button', { name: 'Create departments (4)' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Apply (4)' })).toBeInTheDocument();
 
     fireEvent.click(openBtn);
     const dialog = await screen.findByRole('dialog', { name: 'Company structure proposal.txt' });
@@ -199,10 +201,10 @@ describe('StructureCard', () => {
 
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Create departments (4)' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Apply (4)' })).toBeInTheDocument();
     expect(calls.filter(c => c.method === 'POST')).toEqual([]);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Create departments (4)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Apply (4)' }));
     await vi.waitFor(() =>
       expect(calls.find(c => c.method === 'POST')?.body).toMatchObject({
         proposalId: 'pr1',
@@ -221,6 +223,83 @@ describe('StructureCard', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('The original proposal document is not available right now. Try again later.');
     expect(container.querySelectorAll('.mat')).toHaveLength(0);
-    expect(screen.getByRole('button', { name: 'Create departments (5)' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Apply (5)' })).toBeEnabled();
+  });
+
+  describe('a division made, a department split and a move (#2470)', () => {
+    const department = (id: string, templateKey: 'finance' | 'design'): Department => ({ id, name: null, templateKey, roleCode: 'X', about: '', agents: { total: 0, working: 0 }, products: [], teams: [], people: [], employees: [], roles: [] });
+    const DEPARTMENTS = [department('d9', 'finance'), department('d8', 'design')];
+    const GROWTH: OrgDivision = { id: 'v1', name: 'Growth', about: '', templateKey: null, ownerPersonId: null, managerAgentId: null, manager: null, departmentIds: [], pipelines: [] };
+    const SHAPES: StructureItem[] = [
+      { division: { template: 'marketing' }, checked: true, note: '' },
+      { split: 'd9', name: 'Accounting', into: [{ name: 'Payroll', template: 'finance', agents: [] }], checked: true, note: 'By function' },
+      { move: 'd8', into: 'v1', checked: true, note: '' },
+      { division: { template: 'retail' }, checked: false, note: 'Shops later' },
+    ];
+    const card = (items = SHAPES) => <StructureCard proposal={{ id: 'pr3', brief: 'b', items }} departments={DEPARTMENTS} divisions={[GROWTH]} onCorrect={noop} />;
+
+    it('names each row by what it does: the division template, the department split with its parts, what moves where', () => {
+      render(card());
+      expect(screen.getByRole('checkbox', { name: /^Marketing\s*New division/ })).toBeChecked();
+      expect(screen.getByText(/one project manager who hands each campaign/)).toBeInTheDocument();
+      expect(screen.getByRole('checkbox', { name: /^Finance\s*Split\s*By function/ })).toBeChecked();
+      expect(screen.getByText('Accounting, Payroll')).toBeInTheDocument();
+      expect(screen.getByRole('checkbox', { name: /^Design into Growth/ })).toBeChecked();
+      /* A division template the page has no words for yet is named by its key. */
+      expect(screen.getByRole('checkbox', { name: /^retail\s*New division\s*Shops later/ })).not.toBeChecked();
+    });
+
+    it('names a division by the name it is given, and a move into a department, or of a division', () => {
+      render(card([
+        { division: { template: 'marketing', name: 'Marketing Europe' }, checked: true, note: '' },
+        { move: 'd8', into: 'd9', checked: true, note: '' },
+        { move: 'v1', into: 'd9', checked: true, note: '' },
+      ]));
+      expect(screen.getByRole('checkbox', { name: /^Marketing Europe/ })).toBeInTheDocument();
+      expect(screen.getByRole('checkbox', { name: /^Design into Finance/ })).toBeInTheDocument();
+      expect(screen.getByRole('checkbox', { name: /^Growth into Finance/ })).toBeInTheDocument();
+    });
+
+    it('applies the ticked rows as they came', async () => {
+      const calls = mockApi({ 'POST /api/departments/build': [201, { created: [], removed: [], divisions: ['v2'] }] });
+      render(card());
+      fireEvent.click(screen.getByRole('button', { name: 'Apply (3)' }));
+      await vi.waitFor(() => expect(calls).toHaveLength(1));
+      expect(calls[0]!.body).toEqual({
+        proposalId: 'pr3',
+        items: [
+          { division: { template: 'marketing' }, note: '' },
+          { split: 'd9', name: 'Accounting', into: [{ name: 'Payroll', template: 'finance', agents: [] }], note: 'By function' },
+          { move: 'd8', into: 'v1', note: '' },
+        ],
+      });
+    });
+
+    it('speaks Russian', () => {
+      localStorage.setItem('hh-lang', 'ru');
+      try {
+        render(<LanguageProvider>{card()}</LanguageProvider>);
+        expect(screen.getByRole('checkbox', { name: /^Маркетинг\s*Новый отдел/ })).toBeInTheDocument();
+        expect(screen.getByText(/с одним менеджером проекта/)).toBeInTheDocument();
+        expect(screen.getByRole('checkbox', { name: /^Финансы\s*Разделить/ })).toBeInTheDocument();
+        expect(screen.getByText(/^Части/)).toBeInTheDocument();
+        expect(screen.getByRole('checkbox', { name: /^Дизайн в Growth/ })).toBeInTheDocument();
+      } finally {
+        localStorage.removeItem('hh-lang');
+      }
+    });
+
+    it('calls a new department a департамент in a card that makes a division, in Russian, and hires its people', async () => {
+      const calls = mockApi({ 'POST /api/departments/build': [201, { created: ['d10'], removed: [] }] });
+      localStorage.setItem('hh-lang', 'ru');
+      try {
+        render(<LanguageProvider>{card([{ template: 'sales', division: 'v1', checked: true, note: '' }])}</LanguageProvider>);
+        expect(screen.getByRole('checkbox', { name: /^Сразу нанять в каждый департамент / })).toBeChecked();
+        fireEvent.click(screen.getByRole('button', { name: 'Применить (1)' }));
+        await vi.waitFor(() => expect(calls[0]?.body).toEqual({ proposalId: 'pr3', items: [{ template: 'sales', division: 'v1', note: '', staff: true }] }));
+      } finally {
+        localStorage.removeItem('hh-lang');
+      }
+    });
   });
 });

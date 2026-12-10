@@ -88,11 +88,14 @@ export function registerControlTools(server: McpServer, ctx: Ctx, app: FastifyIn
     'build_structure',
     'Applies requested changes to the company structure. Get the CEO\'s yes before an irreversible deletion. Use brief to describe the company when it changes. ' +
       'Each item is a new department { template, name?, note?, products?, teams?, staff? } (name only when a template is used a second time; staff defaults to true) or a change { department, note?, products?, teams?, remove? }: ' +
-      'products are added, teams creates sub-units by name or renames ({ id, name }) / removes ({ id, remove: true }) existing sub-units (moving their employees back to the pipeline), remove takes a department without employees away with its products. proposalId applies a card you proposed. ' +
+      'products are added, teams creates sub-units by name or renames ({ id, name }) / removes ({ id, remove: true }) existing sub-units (moving their employees back to the pipeline), remove takes a department without employees away with its products. ' +
+      'A department can be made in a division with division: its id. Divisions group departments: { division: { template, name? }, note? } makes one from a division template with its departments, pipeline and project manager; ' +
+      '{ split: department, name?, into: [{ name, template?, agents }] } splits a department by function into a division of parts, itself one of them (renamed by name), each named employee going to its part with its open tasks; ' +
+      '{ move, into } moves a department into a division, or next to a department in none, which makes them a division named after it, or moves a division into another. staff on these brings the people and the project manager. proposalId applies a card you proposed. ' +
       'You apply it as the company owner in any turn.',
     BuildBody.shape,
-    /* A department he creates comes with its people unless he says otherwise, as the card's box is ticked at first. */
-    body => ({ method: 'POST', url: '/api/departments/build', payload: { ...body, items: body.items.map(item => ('template' in item ? { ...item, staff: item.staff ?? true } : item)) } }),
+    /* What he makes comes with its people unless he says otherwise, as the card's box is ticked at first. */
+    body => ({ method: 'POST', url: '/api/departments/build', payload: { ...body, items: body.items.map(item => ('department' in item ? item : { ...item, staff: item.staff ?? true })) } }),
   );
 
   tool(

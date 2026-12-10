@@ -5,25 +5,23 @@ import { Text } from '../tasks/long-text.js';
 import type { Ctx } from '../../app.js';
 import { offlineMachine } from '../nodes/offline.js';
 import { worksIn } from '../departments/inside.js';
-import { ApiError, loggable } from '../../errors.js';
+import { ApiError } from '../../errors.js';
 import { agentEvents, agents, departments, jobs, requests, taskEvents, tasks } from '../../db/schema.js';
 import type { Db } from '../../db/client.js';
-import { notConfirmed } from '../../db/confirm.js';
-import { hasCode } from '../../db/errors.js';
 import { idOnly, only } from '../../db/selections.js';
 import { answerBy, wrote } from '../conversation/prompt.js';
+import { stateAfterFallback } from '../subscriptions/fallback.js';
 import { agentState } from '../conversation/state.js';
 import { carrierOf, enqueueTurn, reconnecting } from '../conversation/queue.js';
-import { orchestratorOf } from '../conversation/turn-records.js';
+import { recipientFor, writesTo } from '../routing/recipients.js';
+import { givingBack, sendOrQueueEmployeeMessage, type DeliveryAttempt } from '../conversation/pending-messages.js';
 import { GONE_ALONG } from '../conversation/constants.js';
 import { NO_FAILURE } from '../tasks/failure-records.js';
 import { keepUndelivered, NOT_DELIVERED, UndeliveredRecord, undeliveredLine } from '../conversation/undelivered.js';
 import { deptName } from '../departments/templates.js';
-import type { WithEvent } from '../events/store.js';
-import { returnAlongLine } from '../org/map-state.js';
 import { carriesFile, encodedHint } from '../tasks/attachments.js';
 import { programRestartStatus, restartProgram } from '../tasks/program-restarts.js';
-import { employeeLetter, sendTaskMessage, MESSAGE_TASK_HINT, TaskReference, type SentMessage } from '../tasks/external-wait.js';
+import { employeeLetter, MESSAGE_TASK_HINT, TaskReference, type SentMessage } from '../tasks/external-wait.js';
 import type { Grant } from '../templates/load.js';
 import { PROGRAM_OPERATOR_ROLE } from '@hornhoof/protocol/program-operator';
 import { cleanDiagnostic } from '@hornhoof/protocol/redaction';
@@ -34,6 +32,7 @@ import { authorizeAccess } from '../program-operator/access.js';
 import { OPERATIONS_ROLES } from '../program-operator/staff.js';
 import { registerOperatorTools, registerProgramAccessTools, registerStopTool } from '../program-operator/tools.js';
 import { registerReleaseTool } from '../program-operator/release.js';
+import { freeMachineChecks } from '../nodes/check-slots.js';
 import { nextSection } from './next-section.js';
 import { notebookReviews } from '../notebook/reviews.js';
 import { INSTALL_HINT, installsIn, MISSING_HINT, missingIn, type Missing } from './stumbles.js';
@@ -166,21 +165,6 @@ const UNDELIVERED_MAX = 50;
 const GROUPS_MAX = 30;
 
 const say = (text: string, isError = false) => ({ content: [{ type: 'text' as const, text }], ...(isError ? { isError } : {}) });
-
-/* A statement the limits ended, a lock not had and a transaction the database turned back pass like a lost session. */
-const BROKE_OFF_CODES = ['57014', '55P03', '40001', '40P01'];
-const brokeOff = (error: unknown) => notConfirmed(error) || BROKE_OFF_CODES.some(code => hasCode(error, code));
-
-/* A send the database broke off leaves nobody knowing whether the words went: it is kept where failures reads it, and the
-   sender hears that the same words sent again from this turn go once. */
-async function sendFailure(ctx: Ctx, job: ToolJob, employee: string, task: number | string | undefined, error: unknown) {
-  if (error instanceof ApiError) return say(error.message, true);
-  if (!brokeOff(error)) throw error;
-  ctx.log.warn({ error: loggable(error) }, 'The database broke off a message an agent sent.');
-  const undelivered = { reason: 'database_unconfirmed', recipient: employee, task: task ?? null };
-  const line = await keepUndelivered(ctx, { companyId: job.companyId, agentId: job.agentId, jobId: job.id }, undelivered).catch(() => undeliveredLine(undelivered));
-  return say(cleanDiagnostic(`The database broke off before Hornhoof could confirm that the message went. Send the same words again now, in this turn: they go once.\n${line}`), true);
-}
 const json = (value: unknown) => say(JSON.stringify(value));
 const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000);
 
@@ -202,19 +186,6 @@ function tally<T>(items: { key: string; value: T; agent: string; example?: strin
 /* The line of a tool result that says what was missing. */
 const lineOf = (text: string, what: string) => text.split('\n').find(l => l.includes(what))?.trim().slice(0, TAIL) ?? '';
 
-/* A message to the one above the sender on the map gives a result back along their line, kept with the message; one to
-   anybody else, a peer or an employee below, gives nothing back. It hands no task in, not even the one it is about: the
-   sender's turn may go on with that task, and a task is handed in by its own move. told lets the map know once the
-   message is in. */
-function givingBack(ctx: Ctx, companyId: string, me: string, to: string) {
-  const gave = { back: false };
-  const withMessage: WithEvent = async (tx, stored) => {
-    gave.back = await returnAlongLine(tx, { agentId: me, to, sourceKey: `message:${stored.seq}`, sourceTaskId: null, returnedAt: stored.createdAt });
-  };
-  const told = () => gave.back && ctx.bus.publish(companyId, { type: 'org' });
-  return { withMessage, told };
-}
-
 const seesPrograms = (job: ToolJob) => Boolean(job.roleKey) && OPERATIONS_ROLES[job.roleKey!] === job.agentKind;
 
 /* The watchdog restarts by its skill; Operations by their role, checked again as for the screen and named in the turn's log. */
@@ -235,8 +206,27 @@ function registerRoleTools(server: McpServer, ctx: Ctx, job: ToolJob): void {
     registerProgramAccessTools(server, ctx, job);
     registerStopTool(server, ctx, job);
     registerReleaseTool(server, ctx, job);
+    registerFreeChecksTool(server, ctx, job);
   }
   if (job.roleKey === PROGRAM_OPERATOR_ROLE) registerOperatorTools(server, ctx, job);
+}
+
+/* Operations free a machine's check slots whose processes are gone, with no restart of its node (#2450), by their role,
+   checked again on each call as for the screen; a slot whose processes live is never freed by it. */
+function registerFreeChecksTool(server: McpServer, ctx: Ctx, job: ToolJob): void {
+  server.registerTool('free_check_slots', {
+    description: "Frees the machine check slots on one of the company's machines whose processes are gone, as a slot a check kept after it ended: each node of the company there gives such slots back at once, and Hornhoof lets go of what it held for a node that the node holds no more. A slot whose processes live stays, whether or not they rest; its node frees one that rests by itself after ten minutes. Nothing restarts. Take the machine's id from machines.",
+    inputSchema: { machine: z.uuid().describe("The machine's id from machines.") },
+  }, async ({ machine }) => {
+    try {
+      await authorizeAccess(ctx, job);
+      const freed = await freeMachineChecks(ctx, job.companyId, machine);
+      return say(freed.text, !freed.ok);
+    } catch (error) {
+      if (error instanceof ApiError) return say(error.message, true);
+      throw error;
+    }
+  });
 }
 
 /* What a message that waits for a turn waits for: the update its machine gets ready for, its machine getting back on the
@@ -256,22 +246,16 @@ async function sentLine(ctx: Ctx, name: string, jobId: string, waits: Waits): Pr
   return `Sent to ${name}. ${WAITS[waits]}`;
 }
 
-/* What the sender of a message hears once it went: its line, after the map runs it between the two departments, or the card
-   between the two agents of one. A repeat of words that went before from the same turn goes nowhere and says so. went: the
-   message is the sender's and what its turn waits for. note: what else the sender hears of how it went. */
-async function messageSent(ctx: Ctx, companyId: string, { me, target }: { me: Agent; target: Agent }, sent: SentMessage, went: () => Waits, note: string) {
-  if (sent.repeated) return say(`Sent to ${target.name} already in this turn, so this repeat was not sent again.`);
-  const waits = went();
-  if (me.departmentId && target.kind === 'orchestrator') ctx.bus.publish(companyId, { type: 'pulse', from: { kind: 'department', id: me.departmentId }, to: { kind: 'orchestrator' } });
-  else if (me.departmentId && target.departmentId) {
-    const same = me.departmentId === target.departmentId;
-    ctx.bus.publish(companyId, {
-      type: 'pulse',
-      from: same ? { kind: 'agent', id: me.id, departmentId: me.departmentId } : { kind: 'department', id: me.departmentId },
-      to: same ? { kind: 'agent', id: target.id, departmentId: target.departmentId } : { kind: 'department', id: target.departmentId },
-    });
-  }
-  return say(`${await sentLine(ctx, target.name, sent.id, waits)}${note}`);
+/* What the sender of a message hears once it went or was queued for delivery. */
+async function messageSent(ctx: Ctx, targetName: string, sent: SentMessage, waits: Waits, note: string) {
+  if (sent.repeated) return say(`Sent to ${targetName} already in this turn, so this repeat was not sent again.`);
+  return say(`${await sentLine(ctx, targetName, sent.id, waits)}${note}`);
+}
+
+async function deliveryReply(ctx: Ctx, targetName: string, attempt: DeliveryAttempt, waits: Waits, note: string) {
+  if (attempt.status === 'refused') return say(attempt.text, true);
+  if (attempt.status === 'queued') return say(attempt.text);
+  return messageSent(ctx, targetName, attempt.sent, waits, note);
 }
 
 /* Why a message does not go, as a code a failure collector groups by and as words its sender reads. */
@@ -296,6 +280,10 @@ const checkerOf = (ctx: Pick<Ctx, 'db'>, companyId: string, ref: number | string
   return Boolean(task && agentSeesTask(me, task) && await checksTask(ctx.db, target, task));
 };
 
+/* The one an employee writes to about what is outside its department, as a refusal names it. */
+const nextUp = (up: Agent | null): string =>
+  !up || up.kind === 'orchestrator' ? 'the orchestrator' : up.kind === 'manager' ? `${up.name}, the project manager of your division` : `${up.name}, your head`;
+
 async function partiesOf(ctx: Pick<Ctx, 'db'>, job: ToolJob, employee: string, reachable: Reach): Promise<{ me: Agent; target: Agent } | Refusal> {
   const [me] = await ctx.db.select().from(agents).where(eq(agents.id, job.agentId));
   const [target] = await ctx.db.select().from(agents).where(and(eq(agents.id, employee), eq(agents.companyId, job.companyId), isNull(agents.removedAt)));
@@ -304,7 +292,7 @@ async function partiesOf(ctx: Pick<Ctx, 'db'>, job: ToolJob, employee: string, r
   if (!(await reachable(me, target)))
     return target.kind === 'assistant'
       ? { reason: 'personal_assistant', text: `${target.name} is a person's own assistant and works only for that person. Write to the orchestrator instead.` }
-      : { reason: 'other_department', text: `${target.name} works in another department. Do not send it again: write to the orchestrator, who passes it on, or put the words in a comment on a task ${target.name} sees.` };
+      : { reason: 'other_department', text: `${target.name} works in another department. Do not send it again: write to ${nextUp(await recipientFor(ctx, { kind: 'letter', from: me }))}, who passes it on, or put the words in a comment on a task ${target.name} sees.` };
   if (target.switchedOffAt) return { reason: 'switched_off', text: `${target.name} is switched off and takes no work until a person switches it on.` };
   return { me, target };
 }
@@ -555,12 +543,15 @@ export function registerWatchTools(server: McpServer, ctx: Ctx, job: ToolJob, gr
     );
   }
 
-  if (job.agentKind === 'head') {
+  /* A head tells the one above its department, a project manager the orchestrator: only what a department or a division did not
+     settle itself goes up, and a manager's daily summary (#2470). */
+  if (job.agentKind === 'head' || job.agentKind === 'manager') {
     server.registerTool(
       'tell_orchestrator',
       {
         description:
-          'Writes to the orchestrator, as you, into its window, which the CEO reads: what came of your work outside the tasks it gave you, such as a timer round, what you need decided beyond your department, what blocks it. ' +
+          'Writes to the one above you, as you, into its window: the project manager of your division, or the orchestrator, which the CEO reads, for a department in no division and for a project manager. ' +
+          'What came of your work outside the tasks it gave you, such as a timer round or a daily summary, what you need decided beyond your department or division, what blocks it. ' +
           'Not for your department\'s own staff, units, products, tasks, approval and wait policies: what a person who runs it decides, you do yourself. ' +
           'It decides with the CEO or the employee concerned.',
         inputSchema: { text: Text.trim().min(1) },
@@ -568,34 +559,29 @@ export function registerWatchTools(server: McpServer, ctx: Ctx, job: ToolJob, gr
       async ({ text }) => {
         if (carriesFile(text)) return say(encodedHint(), true);
         const [me] = await db.select().from(agents).where(eq(agents.id, job.agentId));
-        const orchestrator = await orchestratorOf(ctx, job.companyId);
-        if (!me || !orchestrator) return say('This company has no orchestrator.', true);
-        const back = givingBack(ctx, job.companyId, me.id, orchestrator.id);
+        const above = me ? await recipientFor(ctx, { kind: 'letter', from: me }) : null;
+        if (!me || !above) return say('This company has no orchestrator.', true);
+        const back = givingBack(ctx, job.companyId, me.id, above.id);
         await enqueueTurn(ctx, {
           companyId: job.companyId,
-          agentId: orchestrator.id,
+          agentId: above.id,
           prompt: `${wrote({ name: me.name, title: roleTitle(me.roleKey) ?? '' }, text)}\n\n${answerBy(me)}`,
           createdBy: null,
           message: { personId: null, text, from: 'agent', name: me.name, by: me.id },
           withMessage: back.withMessage,
         });
         back.told();
-        if (me.departmentId) ctx.bus.publish(job.companyId, { type: 'pulse', from: { kind: 'department', id: me.departmentId }, to: { kind: 'orchestrator' } });
-        return say('Told the orchestrator.');
+        if (me.departmentId && above.kind === 'orchestrator') ctx.bus.publish(job.companyId, { type: 'pulse', from: { kind: 'department', id: me.departmentId }, to: { kind: 'orchestrator' } });
+        return say(above.kind === 'orchestrator' ? 'Told the orchestrator.' : `Told ${above.name}, the project manager of your division.`);
       },
     );
   }
 
-  /* Everyone talks to the people of its own department directly; writing across departments is a skill's grant. */
+  /* Everyone talks to the people of its own department directly, a head and the project manager of its division to each
+     other, and everyone to the orchestrator, who helps everyone; writing across departments is a skill's grant. A person's
+     own assistant works only for that person. */
   const anywhere = grants.has('message_employee');
-  const topOf = async (departmentId: string | null) => {
-    if (!departmentId) return null;
-    const [d] = await db.select({ id: departments.id, parentId: departments.parentId }).from(departments).where(eq(departments.id, departmentId));
-    return d ? (d.parentId ?? d.id) : null;
-  };
-  /* The orchestrator helps everyone, so everyone writes to it; a person's own assistant works only for that person. */
-  const inReach = async (me: Agent, target: Agent) =>
-    target.kind === 'orchestrator' || (target.kind !== 'assistant' && (anywhere || (await topOf(target.departmentId)) === (await topOf(me.departmentId))));
+  const inReach = async (me: Agent, target: Agent) => target.kind !== 'assistant' && (anywhere || (await writesTo(ctx, me, target)));
   /* Whoever wrote to me last gets one answer wherever it works: an answer in my window reaches only people, so an agent's
      question is answered with a message or not at all. Notices Hornhoof passes on ask nothing. */
   const owesAnswer = async (me: Agent, target: Agent): Promise<boolean> => {
@@ -630,22 +616,13 @@ export function registerWatchTools(server: McpServer, ctx: Ctx, job: ToolJob, gr
       const parties = await partiesOf(ctx, job, employee, reachable(ref));
       if ('reason' in parties) return refused(ctx, job, parties, employee, ref);
       const { me, target } = parties;
-      const state = await agentState(ctx, target.id);
+      const state = await stateAfterFallback(ctx, target.id);
       const unable = await cannotTake(ctx, me, target, state);
       if (unable) return refused(ctx, job, unable, employee, ref);
-      const back = givingBack(ctx, job.companyId, me.id, target.id);
       const letter = await employeeLetter(ctx, me, target, ref, text);
-      return sendTaskMessage(ctx, { companyId: job.companyId, agentId: target.id, task: letter.task, actor: { agentId: me.id }, text: letter.text }, {
-          companyId: job.companyId,
-          agentId: target.id,
-          prompt: `${wrote({ name: me.name, title: roleTitle(me.roleKey) ?? '' }, letter.text)}\n\n${answerBy(me)}`,
-          createdBy: null,
-          message: { personId: null, text: letter.text, from: 'agent', name: me.name, by: me.id, byTurn: job.id },
-          withMessage: back.withMessage,
-        }).then(sent => messageSent(ctx, job.companyId, { me, target }, sent, () => {
-        back.told();
-        return waitsOf(state);
-      }, letter.note), (error: unknown) => sendFailure(ctx, job, employee, ref, error));
+      const prompt = `${wrote({ name: me.name, title: roleTitle(me.roleKey) ?? '' }, letter.text)}\n\n${answerBy(me)}`;
+      const attempt = await sendOrQueueEmployeeMessage(ctx, { companyId: job.companyId, senderJobId: job.id, me, target, ref, letter, prompt });
+      return deliveryReply(ctx, target.name, attempt, waitsOf(state), letter.note);
     },
   );
 }

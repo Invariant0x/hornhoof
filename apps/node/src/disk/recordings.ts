@@ -1,6 +1,7 @@
 import { lstat, readdir, readFile, rm } from 'node:fs/promises';
 import { basename, join } from 'node:path';
-import { folderBytes, type Cleaner } from './clean.js';
+import type { Cleaner } from './clean.js';
+import { folderBytes } from './du.js';
 
 /* How long a recording no register names stays before it goes: the node writes a recording's name into its register before
    any of its files, and takes it out only after them, so one with no name a day on is what a stopped node left. */

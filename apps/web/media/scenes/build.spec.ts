@@ -120,14 +120,14 @@ test('build.gif: CEO writes to orchestrator, ticks structure card, clicks Build,
 
   const card = page.locator('.t-card');
   await expect(card).toBeVisible();
-  await expect(card.getByRole('button', { name: 'Create departments (2)' })).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Apply (2)' })).toBeVisible();
   await page.waitForTimeout(500);
 
-  /* Visibly tick Design and Business development so all four are checked and button reads Create departments (4). */
+  /* Visibly tick Design and Business development so all four are checked and button reads Apply (4). */
   await card.locator('input[data-template="design"]').check();
   await page.waitForTimeout(420);
   await card.locator('input[data-template="business_development"]').check();
-  const buildBtn = card.getByRole('button', { name: 'Create departments (4)' });
+  const buildBtn = card.getByRole('button', { name: 'Apply (4)' });
   await expect(buildBtn).toBeVisible();
   await page.waitForTimeout(450);
 

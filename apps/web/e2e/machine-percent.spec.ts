@@ -389,7 +389,7 @@ for (const skin of SKINS) for (const language of LANGS) for (const [width, heigh
 /* The same host stays connected on Machines while its subscription waits for a socket. */
 const rankedContactLocales = LANGUAGES.map(({ id }) => {
   const t = WORDS[id];
-  const text = [t.subs.states.offline, t.cards.notes.hostConnected('build-a'), t.cards.notes.loginOffline('build-a'), t.machines.online, t.machines.noConnection, t.machines.notSeen];
+  const text = [t.subs.states.not_connected, t.cards.notes.hostConnected('build-a'), t.cards.notes.loginOffline('build-a'), t.machines.online, t.machines.noConnection, t.machines.notSeen];
   return { id, length: text.join('').length };
 }).sort((a, b) => a.length - b.length);
 const contactLocales = new Set([rankedContactLocales[0]!.id, rankedContactLocales.at(-1)!.id, ...LANGS.filter(id => READS[id] === 'right')]);
@@ -401,7 +401,7 @@ for (const language of contactLocales) for (const skin of SKINS) for (const [wid
     ] };
     await openScreen(page, language, skin, width, height, 'subscriptions', [plan]);
     const row = page.locator('tr.rm').first();
-    await expect(row).toContainText(t.subs.states.offline);
+    await expect(row).toContainText(t.subs.states.not_connected);
     await row.locator('button.rowbtn').click();
     await expect(page.getByText(t.cards.notes.hostConnected('build-a'), { exact: true })).toBeVisible();
     await expect(page.getByText(t.cards.notes.loginOffline('build-a'), { exact: true })).toBeVisible();

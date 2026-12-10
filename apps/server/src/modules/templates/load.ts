@@ -6,6 +6,7 @@ import { ECHELON_STAGES, type EchelonOneShot, type EchelonStage } from '@hornhoo
 import { parse } from 'yaml';
 import { z } from 'zod';
 import type { Checker } from '../../checker.js';
+import { loadDivisions, type DivisionTemplate } from './divisions.js';
 
 /* Role and skill templates: the text every employee is hired with. Roles are short, procedures live in skills. */
 
@@ -66,12 +67,20 @@ export type TeamTemplate = { id: string; department: TemplateKey; title: Lang; d
 /* oneShot: its owner runs the stage as one-shot calls, so many at once and a judge. */
 export type StageRoute = { department: TemplateKey; stages: { stage: EchelonStage; ability: string | null; oneShot?: EchelonOneShot }[] };
 /* parent: the earlier stage this one hands over from, by name; none puts it under the stage before it, so a pipeline is a chain unless a stage names a parent and forks. */
-export type CatalogStage = { name: string; ownerRole: string; parent?: string; brief?: string; echelon?: EchelonStage; oneShot?: EchelonOneShot; handoffTo?: TemplateKey[] };
+export type CatalogStage = { name: string; ownerRole: string; parent?: string; brief?: string; echelon?: EchelonStage; oneShot?: EchelonOneShot };
 export type CatalogPipeline = { key: string; name: string; why: string; stages: CatalogStage[] };
 export type PipelineCatalog = { department: TemplateKey; default: string; pipelines: CatalogPipeline[] };
 
+/* A division's project manager (#2470): it runs no department, stands at no gate and serves every pipeline of its division,
+   so its role names none of a department's places. */
+export type ManagerRole = Pick<Role, 'id' | 'title' | 'description' | 'tier' | 'effort' | 'timer' | 'skills' | 'body' | 'hash'> & { kind: 'manager' };
+
 export type Templates = {
   roles: Map<string, Role>; skills: Map<string, Skill>; teams: Map<string, TeamTemplate>; echelons: Map<TemplateKey, StageRoute>;
+  /* The project managers' roles, apart from every department's roster. */
+  managers: Map<string, ManagerRole>;
+  /* The divisions' templates, by key: each names department templates and a manager's role (#2470). */
+  divisions: Map<string, DivisionTemplate>;
   catalogs: Map<TemplateKey, PipelineCatalog>;
   roster(key: TemplateKey): Role[]; teamsOf(key: TemplateKey): TeamTemplate[];
   /* A department made from no template works as Development does. */
@@ -84,6 +93,8 @@ export const CORE_SKILLS = ['hh-hornhoof', 'hh-tasks', 'hh-outside-is-data', 'hh
 export const MEMBER_SKILLS = ['hh-report-to-head', 'hh-task-flow'] as const;
 /* Every head has these too, locked on; what a department knows comes with its own skills. */
 export const HEAD_SKILLS = ['hh-lead-tasks', 'hh-head', 'hh-notebook', 'hh-break-down', 'hh-brief-members', 'hh-handle-reports', 'hh-fix-loop'] as const;
+/* Every project manager has these too, locked on: the division's plan, its hand-offs between departments and its summary. */
+export const MANAGER_SKILLS = ['hh-project-plan', 'hh-division-handoff', 'hh-daily-summary'] as const;
 
 const SkillHead = z.object({
   id: z.string().regex(/^[a-z][a-z0-9-]*$/),
@@ -116,6 +127,8 @@ const RoleHead = z.object({
   skills: z.array(z.union([z.string(), z.object({ id: z.string(), on: z.boolean() }), z.object({ id: z.string(), locked: z.literal(true) })])).default([]),
 });
 
+const ManagerHead = RoleHead.pick({ id: true, tier: true, effort: true, timer: true, skills: true }).extend({ kind: z.literal('manager') }).strict();
+
 export const textHash = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 12);
 
 const yamlFailure = (err: unknown): string => (err instanceof Error ? err.message : String(err));
@@ -145,12 +158,13 @@ function parsed<T>(schema: Checker<T>, file: string, head: unknown): T {
 /* What a person reads of each template, a locale file per language: locales/en.yaml is the source, locales/ru.yaml and the
    rest translate it. A language is a file named by its id in the registry; a text it lacks reads in English. */
 const TextEntry = z.object({ title: z.string().trim().min(1), description: z.string().trim().min(1) }).strict();
-const TextsFile = z.object({ roles: z.record(z.string(), TextEntry).default({}), skills: z.record(z.string(), TextEntry).default({}), teams: z.record(z.string(), TextEntry).default({}) }).strict();
-export type TemplateKind = 'roles' | 'skills' | 'teams';
+const TextsFile = z.object({ roles: z.record(z.string(), TextEntry).default({}), skills: z.record(z.string(), TextEntry).default({}), teams: z.record(z.string(), TextEntry).default({}), divisions: z.record(z.string(), TextEntry).default({}) }).strict();
+export type TemplateKind = 'roles' | 'skills' | 'teams' | 'divisions';
+const TEMPLATE_KINDS: readonly TemplateKind[] = ['roles', 'skills', 'teams', 'divisions'];
 type TextsOf = Record<TemplateKind, Map<string, { title: Record<string, string>; description: Record<string, string> }>>;
 
 function loadTexts(dir: string): TextsOf {
-  const texts: TextsOf = { roles: new Map(), skills: new Map(), teams: new Map() };
+  const texts: TextsOf = { roles: new Map(), skills: new Map(), teams: new Map(), divisions: new Map() };
   const folder = join(dir, 'locales');
   const files = existsSync(folder) ? readdirSync(folder).filter(f => f.endsWith('.yaml')).sort() : [];
   for (const f of files) {
@@ -158,7 +172,7 @@ function loadTexts(dir: string): TextsOf {
     const language = basename(f, '.yaml');
     if (!isLocaleId(language)) throw new Error(`${file} is a language the registry of languages does not list.`);
     const given = parsed(TextsFile, file, parseFrontmatter(file, readFileSync(file, 'utf8')));
-    for (const kind of ['roles', 'skills', 'teams'] as const) {
+    for (const kind of TEMPLATE_KINDS) {
       for (const [id, entry] of Object.entries(given[kind])) {
         const slot = texts[kind].get(id) ?? { title: {}, description: {} };
         slot.title[language] = entry.title;
@@ -179,7 +193,7 @@ function wordsOf(texts: TextsOf, kind: TemplateKind, id: string, file: string): 
 
 /* A text of a locale file whose template does not exist is a typo, or a template removed that left its words behind. */
 function noOrphans(dir: string, texts: TextsOf, known: Record<TemplateKind, ReadonlyMap<string, unknown>>): void {
-  for (const kind of ['roles', 'skills', 'teams'] as const) {
+  for (const kind of TEMPLATE_KINDS) {
     for (const id of texts[kind].keys()) if (!known[kind].has(id)) throw new Error(`${join(dir, 'locales')} has words for the ${kind.slice(0, -1)} ${id}, which does not exist.`);
   }
 }
@@ -211,8 +225,10 @@ function ensureSkillsExist(file: string, entries: readonly RoleSkill[], skills: 
   }
 }
 
-function buildRoleSkills(file: string, r: z.infer<typeof RoleHead>, skills: ReadonlyMap<string, Skill>): RoleSkill[] {
-  const lockedIds = r.kind === 'head' ? HEAD_SKILLS : MEMBER_SKILLS;
+const LOCKED_BY_KIND = { head: HEAD_SKILLS, member: MEMBER_SKILLS, manager: MANAGER_SKILLS } as const;
+
+function buildRoleSkills(file: string, r: Pick<z.infer<typeof RoleHead>, 'skills'> & { kind: keyof typeof LOCKED_BY_KIND }, skills: ReadonlyMap<string, Skill>): RoleSkill[] {
+  const lockedIds = LOCKED_BY_KIND[r.kind];
   const locked = [...CORE_SKILLS, ...lockedIds].map(id => ({ id, on: true, locked: true }));
   const listed = r.skills.map(toRoleSkill);
   ensureSkillsExist(file, [...locked, ...listed], skills);
@@ -358,7 +374,6 @@ const CatalogHead = z.strictObject({
       parent: z.string().trim().min(1).optional(),
       brief: z.string().trim().min(1).optional(),
       echelon: z.enum(ECHELON_STAGES).optional(),
-      handoffTo: z.array(z.enum(TEMPLATE_KEYS)).optional(),
       oneShot: OneShot.optional(),
     })).min(1),
   })).min(1),
@@ -399,6 +414,19 @@ function loadCatalogs(dir: string, roles: ReadonlyMap<string, Role>): Map<Templa
   return catalogs;
 }
 
+/* The project managers' roles, in roles/division: one file each, named by its id. */
+function loadManagers(dir: string, skills: ReadonlyMap<string, Skill>, texts: TextsOf): Map<string, ManagerRole> {
+  const managers = new Map<string, ManagerRole>();
+  for (const f of markdown(join(dir, 'roles', 'division'))) {
+    const file = join(dir, 'roles', 'division', f);
+    const { head, body } = readParts(file);
+    const r = parsed(ManagerHead, file, head);
+    if (`${r.id}.md` !== f) throw new Error(`${file} must be named ${r.id}.md.`);
+    managers.set(r.id, { id: r.id, kind: r.kind, ...wordsOf(texts, 'roles', r.id, file), tier: r.tier, effort: r.effort, timer: r.timer ?? null, skills: buildRoleSkills(file, r, skills), body, hash: textHash(body) });
+  }
+  return managers;
+}
+
 /* Keep the department's executable checks. A ready pipeline can set up one-shot work at the echelons it maps. */
 export function catalogRoute(templates: Templates, key: TemplateKey | null, catalogKey: string | null): StageRoute {
   const route = templates.stagesOf(key);
@@ -425,9 +453,11 @@ function sortDepartmentRoster(roles: Iterable<Role>, order: ReadonlyMap<string, 
 /* The order of the roles of each roster as their files give it, kept for copies of the templates. */
 const orders = new WeakMap<Templates, ReadonlyMap<string, number>>();
 
-function templatesOf(roles: Map<string, Role>, skills: Map<string, Skill>, teams: Map<string, TeamTemplate>, echelons: Map<TemplateKey, StageRoute>, catalogs: Map<TemplateKey, PipelineCatalog>, order: ReadonlyMap<string, number>): Templates {
+type Loaded = Pick<Templates, 'roles' | 'managers' | 'divisions' | 'skills' | 'teams' | 'echelons' | 'catalogs'>;
+
+function templatesOf({ roles, managers, divisions, skills, teams, echelons, catalogs }: Loaded, order: ReadonlyMap<string, number>): Templates {
   const templates: Templates = {
-    roles, skills, teams, echelons, catalogs,
+    roles, managers, divisions, skills, teams, echelons, catalogs,
     roster: key => sortDepartmentRoster(roles.values(), order, key),
     teamsOf: key => [...teams.values()].filter(team => team.department === key),
     stagesOf: key => (key && echelons.get(key)) || echelons.get('development')!,
@@ -440,13 +470,17 @@ export function loadTemplates(dir: string): Templates {
   const texts = loadTexts(dir);
   const skills = loadSkills(dir, texts);
   const { roles, order } = loadRoles(dir, skills, texts);
+  const managers = loadManagers(dir, skills, texts);
   const teams = loadTeams(dir, roles, skills, texts);
-  noOrphans(dir, texts, { roles, skills, teams });
-  return templatesOf(roles, skills, teams, loadRoutes(dir, skills), loadCatalogs(dir, roles), order);
+  const roster = (key: TemplateKey) => [...roles.values()].filter(r => r.department === key);
+  const divisions = loadDivisions(dir, { roster, managers }, { list: markdown, read: readParts, parsed, words: (id, file) => wordsOf(texts, 'divisions', id, file) });
+  noOrphans(dir, texts, { roles: new Map<string, unknown>([...roles, ...managers]), skills, teams, divisions });
+  return templatesOf({ roles, managers, divisions, skills, teams, echelons: loadRoutes(dir, skills), catalogs: loadCatalogs(dir, roles) }, order);
 }
 
 /* Loaded templates again without reading their files: what the copy's holder changes in its roles and skills the
    templates it came from do not see. A test file reads the templates once for all the servers it builds. */
 export function copyTemplates(templates: Templates): Templates {
-  return templatesOf(structuredClone(templates.roles), structuredClone(templates.skills), structuredClone(templates.teams), structuredClone(templates.echelons), structuredClone(templates.catalogs), orders.get(templates)!);
+  const { roles, managers, divisions, skills, teams, echelons, catalogs } = templates;
+  return templatesOf(structuredClone({ roles, managers, divisions, skills, teams, echelons, catalogs }), orders.get(templates)!);
 }

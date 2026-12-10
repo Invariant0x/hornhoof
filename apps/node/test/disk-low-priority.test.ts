@@ -5,7 +5,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { checkTemp, folderBytes } from '../src/disk/clean.js';
+import { folderBytes } from '../src/disk/du.js';
 import { runDedupeForOwner } from '../src/disk/dedupe.js';
 import { LowPriority, lowPriority, removeLowly } from '../src/disk/low-priority.js';
 
@@ -49,15 +49,6 @@ describe('the commands of the disk care', () => {
     withTools(tools.bin);
     expect(await folderBytes(data)).toBeGreaterThanOrEqual(64 * 1024);
     expect(tools.calls()).toEqual([`ionice -c3 ${join(tools.bin, 'nice')} -n 19 du -skx -- ${data}`, `nice -n 19 du -skx -- ${data}`]);
-  });
-
-  it('remove what a check left with rm under ionice -c3 and nice -n 19', async () => {
-    const tools = fakeTools(), data = folder('data');
-    fill(join(data, 'runs', 'left', 'out.bin'), 4096);
-    withTools(tools.bin);
-    await checkTemp(data, () => false).clean();
-    expect(existsSync(join(data, 'runs', 'left'))).toBe(false);
-    expect(tools.calls()).toContain(`ionice -c3 ${join(tools.bin, 'nice')} -n 19 rm -rf --one-file-system -- ${join(data, 'runs', 'left')}`);
   });
 
   it("start dedupe's worker under ionice -c3 and nice -n 19", async () => {

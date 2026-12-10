@@ -3,7 +3,7 @@ import { lstat, readdir, readFile } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 import type { JobUser } from '../isolation.js';
 import { keepReason, treesOf, type CloneRun, type KeptWhy } from '../task-copies.js';
-import { folderBytes } from './clean.js';
+import { folderBytes } from './du.js';
 import { removeLowly } from './low-priority.js';
 import { DISK_GB } from './state.js';
 

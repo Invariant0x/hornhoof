@@ -61,12 +61,12 @@ async function company() {
   const turnsOf = (agentId: string) => db.select().from(jobs).where(eq(jobs.agentId, agentId)).orderBy(asc(jobs.createdAt));
   const jobOf = async (id: string) => (await db.select().from(jobs).where(eq(jobs.id, id)))[0]!;
   const notes = () => db.select().from(taskEvents).where(and(eq(taskEvents.taskId, task.id), eq(taskEvents.kind, 'interrupted'))).orderBy(asc(taskEvents.id));
-  /* The node starts again as said and greets Hornhoof with the turns it still runs: none. */
-  const restart = async (how: ReturnType<typeof boot>) => {
+  /* The node starts again as said, on the build named, and greets Hornhoof with the turns it still runs: none. */
+  const restart = async (how: ReturnType<typeof boot>, version = '0.5.0') => {
     node.close();
     await node.closed;
     node = await connectNode(url, NODE_KEY);
-    node.send({ type: 'hello', version: '0.5.0', loggedIn: true, running: [], boot: how });
+    node.send({ type: 'hello', version, loggedIn: true, running: [], boot: how });
     return node;
   };
   /* Bruno's turn on his task goes out to the node. */
@@ -205,6 +205,26 @@ describe('a turn cut off by a node restart', () => {
     expect(notes[1]!.text).toContain('Rob');
   });
 
+  /* 07.12: an update cut a turn that a restart of its node had cut before, and Hornhoof ran it no more. An update is the
+     release's doing, not the node's: the turn runs again, and its one retry stays for the node (#2426). */
+  it('runs again a retry an update cut, without counting it as its retry, and says so in the log (#2426)', async () => {
+    const c = await company();
+    await c.brunoAtWork();
+    const retry = await nextRun(await c.restart(boot('2026-11-03T00:11:00.000Z')));
+    const updated = await c.restart(boot('2026-11-03T00:20:00.000Z', 'c0ffee000002'), '0.5.1');
+    await until(async () => (await c.jobOf(retry.jobId)).status === 'failed');
+    expect((await c.jobOf(retry.jobId)).interruption).toMatchObject({ cause: 'update', task: c.task.number });
+    const again = await nextRun(updated);
+    expect(await c.jobOf(again.jobId)).toMatchObject({ agentId: c.bruno.id, taskId: c.task.id, retryOf: retry.jobId });
+    expect(again.prompt).toContain('Hornhoof runs it once more');
+    const notes = await c.notes();
+    expect(notes).toHaveLength(2);
+    expect(notes[1]).toMatchObject({ data: { job: retry.jobId, cause: 'update', retry: { job: again.jobId, n: 1, of: 3, release: true } } });
+    expect(notes[1]!.text).toContain('not counted as its retry: 1 of 3 such today');
+    expect(await c.turnsOf(c.rob.id)).toEqual([]);
+    expect(await c.turnsOf(c.olga.id)).toEqual([]);
+  });
+
   it("calls the head of Operations when its reliability engineer is off", async () => {
     const c = await company();
     await c.db.update(agents).set({ switchedOffAt: new Date() }).where(eq(agents.id, c.rob.id));
@@ -321,7 +341,7 @@ describe('a built-in turn cut off by a server restart', () => {
   it.each([
     { name: 'with boot information', how: boot('2026-11-03T00:11:00.000Z') },
     { name: 'without boot information', how: undefined },
-  ])('names the server restart and retries once, $name', async ({ how }) => {
+  ])('names the server restart and runs the turn again without counting it as its retry, $name (#2426)', async ({ how }) => {
     const c = await company();
     const first = await c.brunoAtWork();
     const next = await restartServer(c.app);
@@ -337,30 +357,38 @@ describe('a built-in turn cut off by a server restart', () => {
     ]);
     expect(retry.prompt).toContain('the Hornhoof server started again');
     const [note] = await c.notes();
-    expect(note).toMatchObject({ data: { job: first.jobId, cause: 'server', retry: { job: retry.jobId, n: 1, of: 1 } } });
-    for (const said of [first.jobId, `#${c.task.number}`, 'the Hornhoof server started again', 'retry 1 of 1']) expect(note!.text).toContain(said);
+    expect(note).toMatchObject({ data: { job: first.jobId, cause: 'server', retry: { job: retry.jobId, n: 1, of: 3, release: true } } });
+    for (const said of [first.jobId, `#${c.task.number}`, 'the Hornhoof server started again', '1 of 3 such today']) expect(note!.text).toContain(said);
     const card = (await next.app.inject({ url: `/api/agents/${c.bruno.id}`, ...as(c.ceo) })).json();
     expect(card.interrupted).toEqual([{ job: first.jobId, at: cut.interruption!.at, cause: 'server', node: null, task: { id: c.task.id, number: c.task.number }, retry: false }]);
     expect(await c.db.select().from(nodes)).toEqual([]);
   });
 
-  it('does not retry a second server restart and calls Operations with both turns', async () => {
+  /* An update or a server restart cuts a turn by no fault of its node, so it runs again without counting; but a loop of
+     them must not turn one turn round for ever: the fourth such cut within a day calls Operations (#2426). */
+  it('runs a turn server restarts cut again up to 3 times a day, and calls Operations at the fourth (#2426)', async () => {
     const c = await company();
     const first = await c.brunoAtWork();
-    const again = await restartServer(c.app);
-    const retry = await nextRun(await builtinHello(again.url));
-    const next = await restartServer(again.app);
+    let app = c.app;
+    const turns = [first.jobId];
+    for (let n = 1; n <= 3; n++) {
+      const again = await restartServer(app);
+      app = again.app;
+      turns.push((await nextRun(await builtinHello(again.url))).jobId);
+    }
+    const next = await restartServer(app);
     await builtinHello(next.url);
-    await until(async () => (await c.notes()).length === 2);
+    await until(async () => (await c.notes()).length === 4);
 
-    expect((await c.turnsOf(c.bruno.id)).map(j => ({ id: j.id, status: j.status, retryOf: j.retryOf }))).toEqual([
-      { id: first.jobId, status: 'failed', retryOf: null },
-      { id: retry.jobId, status: 'failed', retryOf: first.jobId },
-    ]);
+    expect((await c.turnsOf(c.bruno.id)).map(j => ({ id: j.id, status: j.status, retryOf: j.retryOf }))).toEqual(
+      turns.map((id, n) => ({ id, status: 'failed', retryOf: n === 0 ? null : turns[n - 1] })),
+    );
     const notes = await c.notes();
-    expect(notes[1]).toMatchObject({ data: { job: retry.jobId, cause: 'server', first: { job: first.jobId, cause: 'server' }, called: { id: c.rob.id, name: 'Rob' } } });
+    expect(notes.slice(0, 3).map(note => (note.data as { retry: { n: number } }).retry.n)).toEqual([1, 2, 3]);
+    expect(notes[3]).toMatchObject({ data: { job: turns[3], cause: 'server', first: { job: turns[2], cause: 'server' }, called: { id: c.rob.id, name: 'Rob' }, release: 4 } });
+    expect(notes[3]!.text).toContain('cut it 4 times within a day');
     const [call] = await c.turnsOf(c.rob.id);
-    for (const said of [first.jobId, retry.jobId, `#${c.task.number}`, 'the Hornhoof server started again', 'does not run the turn a third time']) expect(call!.prompt).toContain(said);
+    for (const said of [turns[2]!, turns[3]!, `#${c.task.number}`, 'the Hornhoof server started again', 'cut Bruno\'s turn 4 times within a day']) expect(call!.prompt).toContain(said);
     expect((await c.db.select().from(tasks).where(eq(tasks.id, c.task.id)))[0]).toMatchObject({ assigneeAgentId: c.bruno.id, executorAgentId: c.bruno.id });
   });
 

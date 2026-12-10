@@ -7,7 +7,7 @@ import { companyPhones } from '../../db/schema.js';
 import { refusal } from '../../errors.js';
 import { acquirePhone, finishPhoneSession, phoneAction, reconcilePhone, sessionFor, sessionView, type PhoneAgent } from './queue.js';
 import { phoneView } from './store.js';
-import { phoneConnections } from './presence.js';
+import { phoneLinks } from './presence.js';
 
 type ToolAnswer = { value: unknown; jpeg?: string | null };
 async function answer(work: () => Promise<ToolAnswer>) {
@@ -35,9 +35,9 @@ function actionAnswer({ status, capture, typing }: PhoneReply): ToolAnswer {
 }
 
 export function registerPhoneTools(server: McpServer, ctx: Ctx, me: PhoneAgent): void {
-  server.registerTool('phones', { description: 'The company Android phones you may borrow, their owners, whether each is busy and how many agents wait. state offline: its computer is offline or did not answer (connection computer_offline), or the computer does not see the phone (connection not_connected) and it cannot be borrowed until its owner connects it again.' }, () => answer(async () => {
+  server.registerTool('phones', { description: 'The company Android phones you may borrow, their owners, whether each is busy and how many agents wait. state offline: its computer is offline or did not answer (connection computer_offline), or the computer does not see the phone (connection not_connected) and it cannot be borrowed until its owner connects it again. problem, when it is not connected, says why: adb_down (the adb server of the computer did not answer, and it is looked for again by itself), unauthorized (the owner has to allow debugging on the phone), offline (the owner has to plug the cable in again) or not_listed.' }, () => answer(async () => {
     const phones = await ctx.db.select().from(companyPhones).where(and(eq(companyPhones.companyId, me.companyId), isNull(companyPhones.removedAt))).orderBy(asc(companyPhones.createdAt), asc(companyPhones.id));
-    const connections = await phoneConnections(ctx, phones);
+    const connections = await phoneLinks(ctx, phones);
     return { value: { phones: await Promise.all(phones.map(p => phoneView(ctx, p, undefined, connections.get(p.id)))) } };
   }));
   server.registerTool('phone_acquire', {

@@ -1,13 +1,14 @@
-import { chmod, mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { docsOnly, type AuthorCheckDone, type AuthorCheckRun } from '@hornhoof/protocol';
 import { z } from 'zod';
 import { currentCheckLease, withCheckSlot } from './check-queue.js';
-import { prepareFolder, type JobUser } from './isolation.js';
+import type { JobUser } from './isolation.js';
 import { runProgram } from './providers/process.js';
 import type { TestPartUser } from './test-environment.js';
 import { authorComparison, checkoutCommit } from './test-mirror.js';
-import { partBase, stopTestUser } from './tests.js';
+import { removeOne, removeOwned, type RunsOptions } from './disk/runs.js';
+import { handToUser, partBase, stopTestUser } from './tests.js';
 
 const CHECK_MS = 30 * 60_000;
 const STAGES = ['format', 'lint', 'types', 'tests', 'crapper', 'dryer'] as const;
@@ -67,26 +68,41 @@ async function scoreAt(run: AuthorCheckRun, dir: string, user: JobUser, root: st
   return result.code === 0 && !result.timedOut && !signal.aborted ? authorCrap(records, run.pin) : null;
 }
 
-async function runAuthorCheck(run: AuthorCheckRun, dir: string, user: JobUser, signal: AbortSignal) {
+/* Where the machine's processes are read, how the folder of an author check goes once it has ended, and where the node logs
+   what of it stays. */
+export type AuthorOptions = { proc?: string; runs?: RunsOptions; log?: (line: string) => void };
+
+async function runAuthorCheck(run: AuthorCheckRun, dir: string, user: JobUser, signal: AbortSignal, options: AuthorOptions) {
   const context = { cacheRoot: join(dir, 'cache'), deadline: Date.now() + CHECK_MS, signal, log: () => {} };
   const cherryPick = await authorComparison(run, context);
   if (run.verifyCherryPick && !cherryPick) return { crap: null, cherryPick };
   const runs = join(dir, 'runs');
   await mkdir(runs, { recursive: true });
+  return inAuthorFolder(runs, user, options, async root => {
+    const repo = join(root, 'repo');
+    await checkoutCommit(run.repo, run.repositoryScope, run.pin.commit, repo, context);
+    await handToUser([repo, join(root, 'home'), join(root, 'tmp')], user, options.proc);
+    const crap = await scoreAt(run, dir, user, root, repo, signal);
+    if (crap === null) return { crap, cherryPick };
+    await stopTestUser(user, options.proc);
+    return { crap: await stillPinned(run, dir, user, root, repo, signal) ? crap : null, cherryPick };
+  });
+}
+
+/* A folder of its own in the folder of runs for one author check, which its user works in; once the check has ended, its
+   user's programs are stopped and the folder goes. The stop looks for them once, and a program that forked past it could swap
+   a folder for a link while the node's removal, which is root's, went through it; so what that user owns goes with their
+   rights alone, once no program of theirs runs, and the node walks only its own folders that are still the ones it looked at
+   (#2428). What stays, and why, the node's log says. */
+export async function inAuthorFolder<T>(runs: string, user: JobUser, options: AuthorOptions, work: (root: string) => Promise<T>): Promise<T> {
   const root = await mkdtemp(join(runs, 'author-check-'));
   try {
     await chmod(root, 0o711);
-    const repo = join(root, 'repo');
-    await checkoutCommit(run.repo, run.repositoryScope, run.pin.commit, repo, context);
-    for (const folder of [repo, join(root, 'home'), join(root, 'tmp')]) prepareFolder(folder, user);
-    await stopTestUser(user);
-    const crap = await scoreAt(run, dir, user, root, repo, signal);
-    if (crap === null) return { crap, cherryPick };
-    await stopTestUser(user);
-    return { crap: await stillPinned(run, dir, user, root, repo, signal) ? crap : null, cherryPick };
+    return await work(root);
   } finally {
-    await stopTestUser(user);
-    await rm(root, { recursive: true, force: true });
+    await stopTestUser(user, options.proc);
+    const stays = await removeOne(root, { remove: removeOwned, proc: options.proc, ...options.runs });
+    if (stays.length) options.log?.(`The author check's folder could not be removed: ${stays.join('; ')}`);
   }
 }
 
@@ -94,7 +110,8 @@ export class AuthorChecks {
   private readonly running = new Map<string, AbortController>();
 
   constructor(private readonly dir: string, private readonly user: JobUser | null,
-    private readonly partUser: TestPartUser, private readonly emit: (result: AuthorCheckDone) => void) {}
+    private readonly partUser: TestPartUser, private readonly emit: (result: AuthorCheckDone) => void,
+    private readonly options: AuthorOptions = {}) {}
 
   start(run: AuthorCheckRun): void {
     if (this.running.has(run.requestId)) return;
@@ -102,7 +119,7 @@ export class AuthorChecks {
     this.running.set(run.requestId, controller);
     const user = this.user;
     const checked = user && user.uid !== 0 && user.uid !== process.getuid?.()
-      ? withCheckSlot(signal => this.partUser.run(signal, () => runAuthorCheck(run, this.dir, user, signal), () => {}),
+      ? withCheckSlot(signal => this.partUser.run(signal, () => runAuthorCheck(run, this.dir, user, signal, this.options), () => {}),
         { signal: controller.signal, label: 'check:author receipt' }) : Promise.reject(new Error('No isolated check user.'));
     void checked.catch(() => ({ crap: null, cherryPick: null })).then(result => this.emit({
       ...result, type: 'author_check.done', requestId: run.requestId, taskId: run.pin.taskId, commit: run.pin.commit,

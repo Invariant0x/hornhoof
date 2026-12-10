@@ -2,12 +2,13 @@ import { DEPARTMENT_TEMPLATES } from '@hornhoof/protocol';
 import { and, asc, eq, inArray, isNull, ne } from 'drizzle-orm';
 import { accessesOf } from '../../auth/access.js';
 import type { Db } from '../../db/client.js';
-import { agents, companies, departments, googleSheets, nodes, people, subscriptions, teams, type AgentOverrides } from '../../db/schema.js';
+import { agents, companies, departments, divisions, googleSheets, nodes, people, subscriptions, teams, type AgentOverrides } from '../../db/schema.js';
 import { idOnly } from '../../db/selections.js';
 import { liveNode } from '../nodes/nodes.js';
 import { agreed } from '../subscriptions/views.js';
 import { employeeOrder } from '../agents/order.js';
 import { deptName, TEMPLATE_TEXT } from '../departments/templates.js';
+import { splitHints } from '../divisions/split-hint.js';
 import type { Templates } from '../templates/load.js';
 import { servesWholeCompany } from './staff.js';
 
@@ -36,6 +37,15 @@ async function leadersOf(db: Db, companyId: string, depts: (typeof departments.$
 }
 
 /* What the company tool shows an agent: names and roles, never emails or keys. */
+/* Groups of departments, each with its project manager (#2470); a move or a split names them by id. */
+async function divisionsView(db: Db, companyId: string, depts: readonly { id: string; divisionId: string | null }[], staff: readonly { id: string; name: string; kind: string; divisionId: string | null }[]) {
+  const groups = await db.select().from(divisions).where(and(eq(divisions.companyId, companyId), isNull(divisions.removedAt))).orderBy(asc(divisions.position), asc(divisions.createdAt));
+  return groups.map(v => {
+    const manager = staff.find(a => a.kind === 'manager' && a.divisionId === v.id);
+    return { id: v.id, name: v.name, about: v.about, template: v.templateKey, departments: depts.filter(d => d.divisionId === v.id).map(d => d.id), manager: manager ? { id: manager.id, name: manager.name } : null };
+  });
+}
+
 export async function companyView(db: Db, templates: Templates, companyId: string) {
   const [company] = await db.select().from(companies).where(eq(companies.id, companyId));
   const depts = await db.select().from(departments).where(eq(departments.companyId, companyId)).orderBy(asc(departments.position), asc(departments.createdAt));
@@ -80,6 +90,8 @@ export async function companyView(db: Db, templates: Templates, companyId: strin
         id: d.id,
         name: deptName(d),
         template: d.templateKey,
+        /* The division it is in, by id, or none. */
+        division: d.divisionId,
         about: d.about,
         /* Where a task's code goes: its product's repository, else the department's own. Never a token. */
         repository: repositoryOf(d),
@@ -94,5 +106,9 @@ export async function companyView(db: Db, templates: Templates, companyId: strin
       tier: tierOf(s.id),
     })),
     templates: DEPARTMENT_TEMPLATES.map(t => ({ key: t.key, ...TEMPLATE_TEXT[t.key], alwaysOn: t.always })),
+    divisions: await divisionsView(db, companyId, depts, staff),
+    divisionTemplates: [...templates.divisions.values()].map(t => ({ key: t.key, name: t.title.en, description: t.description.en, departments: t.departments.map(d => d.name) })),
+    /* Departments that may be better split by function, for a structure card. */
+    splitHints: await splitHints(db, companyId),
   };
 }

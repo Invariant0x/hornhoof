@@ -61,6 +61,7 @@ export const ru: ServerWords = {
   notices: {
     lowDisk: machine => `${machine}: мало места на диске`,
     diskPressure: machine => `${machine}: потолок ходов снижен из-за нагрузки на диск`,
+    peerLimit: machine => `${machine}: достигнут предел потоков или сессий HTTP/2`,
     serviceTrouble: (machine, service) => `${machine}: служба ${service} не работает`,
     mergeHoldsPrune: merge => `Слияние (${merge}) не дает очищать историю базы`,
     journalGrown: 'История базы слишком выросла, пока слияния не дают ее очищать',
@@ -70,6 +71,7 @@ export const ru: ServerWords = {
     noTakeover: machines => `${machines}: связь слишком медленная, чтобы подхватить сервер`,
     nodeBehind: (machine, version) => `${machine}: узел еще на ${version}, и его никто не обновляет`,
     keptFolders: machine => `${machine}: папки сотрудников с незалитой работой`,
+    phoneTrouble: machine => `${machine}: телефоны, которые машина не видит готовыми`,
     marked: { read: 'прочитано', done: 'разобрано' },
     machineNoName: 'машина без имени',
     versionUnknown: 'версии, которую он не называет',
