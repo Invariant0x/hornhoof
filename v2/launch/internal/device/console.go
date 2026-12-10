@@ -1,11 +1,18 @@
 package device
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/Invariant0x/hornhoof/v2/launch/internal/plan"
@@ -19,40 +26,162 @@ func PrepareConsole(ctx context.Context, store Store, dir, id string) error {
 	_, err := executable(ctx, store, dir, id)
 	return err
 }
-func Console(ctx context.Context, dir, id string, public []byte) ([]byte, error) {
-	c := client{home: filepath.Join(dir, "home"), bin: filepath.Join(dir, id)}
-	if err := os.Mkdir(c.home, 0700); err != nil {
-		return nil, err
+
+func restoreConsole(home, id string, src io.Reader) error {
+	gz, err := gzip.NewReader(io.LimitReader(src, plan.MaxProfile))
+	if err != nil {
+		return err
 	}
-	var args []string
-	if id == "claude" {
-		args = []string{"auth", "login"}
-	} else {
-		fmt.Println("Choose your Google account in Antigravity. Finish setup, then use /quit to return to Hornhoof.")
+	defer gz.Close()
+	tr := tar.NewReader(io.LimitReader(gz, 2*plan.MaxProfile))
+	var total int64
+	var credential bool
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		rel := strings.TrimPrefix(h.Name, "./")
+		auth, keep := profileEntry(id, rel)
+		if !keep {
+			continue
+		}
+		total += h.Size
+		if !fs.ValidPath(rel) || !filepath.IsLocal(rel) || h.Typeflag != tar.TypeReg || total > plan.MaxProfile {
+			return errors.New("invalid credential archive")
+		}
+		dest := filepath.Join(home, rel)
+		if err = os.MkdirAll(filepath.Dir(dest), 0700); err != nil {
+			return err
+		}
+		f, err := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if err != nil {
+			return err
+		}
+		_, err = io.CopyN(f, tr, h.Size)
+		if err = errors.Join(err, f.Close()); err != nil {
+			return err
+		}
+		credential = credential || auth
 	}
-	cmd := c.command(ctx, args...)
-	cmd.Env = append(cmd.Env, "TERM=xterm-256color", "CLAUDE_CONFIG_DIR="+c.home, "DISABLE_AUTOUPDATER=1", "AGY_CLI_DISABLE_AUTO_UPDATE=true")
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	if err := cmd.Run(); err != nil {
-		return nil, errors.New("the provider did not complete sign-in")
+	if !credential {
+		return errors.New("the saved profile contains no credentials")
 	}
-	fmt.Println("Checking a short model reply...")
+	return nil
+}
+
+// Keep provider text in memory. Error output can contain sign-in links or account data.
+type probeOutput struct {
+	prefix   []byte
+	nonempty bool
+}
+
+func (out *probeOutput) Write(p []byte) (int, error) {
+	out.nonempty = out.nonempty || len(bytes.TrimSpace(p)) > 0
+	n := min(len(p), 8192-len(out.prefix))
+	out.prefix = append(out.prefix, p[:n]...)
+	return len(p), nil
+}
+func checkConsole(ctx context.Context, c client, id string, env []string) error {
 	check, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-	args = []string{"-p", "Reply OK.", "--tools", "", "--no-session-persistence"}
+	args := []string{"-p", "Reply OK.", "--tools", "", "--no-session-persistence"}
 	if id == "antigravity" {
 		args = []string{"--print", "Reply OK.", "--print-timeout", "90s"}
 	}
 	probe := c.command(check, args...)
-	probe.Env = cmd.Env
-	var reply confirmation
-	probe.Stdout = &reply
-	if err := probe.Run(); err != nil || !reply.nonempty {
-		return nil, errors.New("the provider did not answer the model check")
+	probe.Env = env
+	var out, diag probeOutput
+	probe.Stdout = &out
+	probe.Stderr = &diag
+	err := probe.Run()
+	if err == nil && out.nonempty {
+		return nil
 	}
-	archive, err := profile(c.home, id)
+	reason := "the provider did not return a model reply"
+	msg := strings.ToLower(string(out.prefix) + " " + string(diag.prefix))
+	switch {
+	case check.Err() != nil:
+		reason = "the model check timed out or was cancelled"
+	case strings.Contains(msg, "usage limit") || strings.Contains(msg, "rate limit") || strings.Contains(msg, "hit your limit") || strings.Contains(msg, "429"):
+		reason = "the provider reported a usage limit"
+	case strings.Contains(msg, "credit") || strings.Contains(msg, "billing"):
+		reason = "the provider reported a billing or credit limit"
+	case strings.Contains(msg, "not logged in") || strings.Contains(msg, "401") || strings.Contains(msg, "403") || strings.Contains(msg, "not authorized"):
+		reason = "the provider denied model access"
+	case strings.Contains(msg, "network") || strings.Contains(msg, "connection") || strings.Contains(msg, "certificate"):
+		reason = "the provider connection failed"
+	case strings.Contains(msg, "model") && (strings.Contains(msg, "not found") || strings.Contains(msg, "access")):
+		reason = "the account cannot use the requested model"
+	}
 	if err != nil {
-		return nil, err
+		return fmt.Errorf("%s (%w)", reason, err)
 	}
-	return plan.SealBrowser(public, archive)
+	return errors.New(reason)
+}
+func Console(ctx context.Context, dir, id string, public []byte, restored io.Reader, save func([]byte) error) error {
+	c := client{home: filepath.Join(dir, "home"), bin: filepath.Join(dir, id)}
+	if err := os.Mkdir(c.home, 0700); err != nil {
+		return err
+	}
+	var args []string
+	if id == "claude" {
+		args = []string{"auth", "login"}
+	}
+	cmd := c.command(ctx, args...)
+	cmd.Env = append(cmd.Env, "TERM=xterm-256color", "CLAUDE_CONFIG_DIR="+c.home, "DISABLE_AUTOUPDATER=1", "AGY_CLI_DISABLE_AUTO_UPDATE=true")
+	if restored != nil {
+		if err := restoreConsole(c.home, id, restored); err != nil {
+			return err
+		}
+	} else {
+		if id == "antigravity" {
+			fmt.Println("Choose your Google account in Antigravity. Finish setup, then exit to return to Hornhoof.")
+		}
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+		if err := cmd.Run(); err != nil {
+			return errors.New("the provider did not complete sign-in")
+		}
+	}
+	if id == "claude" {
+		status := c.command(ctx, "auth", "status", "--json")
+		status.Env = cmd.Env
+		raw, err := status.Output()
+		var account struct{ LoggedIn bool }
+		if err != nil || json.Unmarshal(raw, &account) != nil || !account.LoggedIn {
+			return errors.New("Claude did not confirm an active sign-in")
+		}
+	}
+	seal := func(kind byte) error {
+		archive, err := profile(c.home, id)
+		if err != nil {
+			return err
+		}
+		sealer := plan.SealBrowser
+		if kind == plan.PendingEnvelope {
+			sealer = plan.SealPending
+		}
+		blob, err := sealer(public, archive)
+		if err != nil {
+			return err
+		}
+		return save(blob)
+	}
+	if id == "claude" && restored == nil {
+		if err := seal(plan.PendingEnvelope); err != nil {
+			return err
+		}
+		fmt.Println("Claude sign-in confirmed. Any existing connection is preserved during verification.")
+	}
+	fmt.Println("Checking a short model reply...")
+	if err := checkConsole(ctx, c, id, cmd.Env); err != nil {
+		if id == "claude" {
+			return fmt.Errorf("%w. Run the verification command shown in the wizard to check the saved sign-in", err)
+		}
+		return err
+	}
+	return seal(plan.BrowserEnvelope)
 }

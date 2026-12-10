@@ -14,6 +14,7 @@ function draw() {
     showChoices(byId('plan-providers'),providers.filter(p => !isModel(p)),'plan-provider',selected);
     showChoices(byId('model-providers'),providers.filter(isModel),'plan-provider',selected);
   }
+  const pending = state?.pending?.includes(selected);
   const attempt = state?.activity?.[selected];
   if (rechecking && attempt?.stage === 'saved' && attempt.at !== lastSave) rechecking = false;
   byId('plan-retry-row').hidden = !failure;
@@ -23,7 +24,7 @@ function draw() {
   const busy = !failure && (!state || attempt?.stage === 'connecting');
   status.classList.toggle('busy',busy);
   status.textContent = failure ? labels.plansError : !state ? labels.loadingPlans :
-    busy ? labels.connecting : attempt?.stage === 'failed' ? labels.failedPlan :
+    busy ? labels.connecting : pending ? labels.checkSaved : attempt?.stage === 'failed' ? labels.failedPlan :
     connected.length ? labels.connected(providers.filter(p => connected.includes(p.id)).map(p => p.name).join(', ')) : '';
   const form = state?.browserLogin && ['custom_api','local_model','glm'].includes(selected) && !failure;
   modelSetup(form ? selected : null,labels,refresh);
@@ -34,7 +35,7 @@ function draw() {
   if (box.hidden) return;
   const windows = (state.hostOS || (/Windows/i.test(navigator.userAgent) ? 'windows' : '')) === 'windows';
   const args = ['connect',location.port,selected,state.instance, ...(rechecking ? ['--sign-in-again'] : [])].join(' ');
-  byId('plan-help').textContent = selected === 'custom_api' ? labels.modelHelp :
+  byId('plan-help').textContent = pending ? labels.checkAgain : selected === 'custom_api' ? labels.modelHelp :
     selected === 'local_model' ? labels.localHelp : rechecking ? labels.reconnectPlan : labels.runPlan;
   byId('plan-command').textContent = windows
     ? '& ([scriptblock]::Create((Invoke-RestMethod https://hornhoof.org/v2/install.ps1))) ' + args

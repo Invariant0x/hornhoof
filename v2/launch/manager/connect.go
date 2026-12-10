@@ -61,6 +61,7 @@ func connectPlan(ps []project, args []string) error {
 		var state struct {
 			BrowserLogin bool
 			Connected    []string
+			Pending      []string
 		}
 		if res.StatusCode != 200 || json.NewDecoder(res.Body).Decode(&state) != nil {
 			return fmt.Errorf("could not read model connections")
@@ -69,14 +70,22 @@ func connectPlan(ps []project, args []string) error {
 			if args[1] != "claude" && args[1] != "antigravity" {
 				return fmt.Errorf("connect this model in the wizard at %s", localURL(port))
 			}
-			if !fresh && slices.Contains(state.Connected, args[1]) {
-				fmt.Println("This connection is already saved. Open the wizard to sign in again.")
-				return nil
-			}
 			vault := planVault{url: localURL(port) + "api/plan-profile/" + args[1], grant: grant, key: key}
+			flag, mode := "-it", "console-login"
+			var stdin io.Reader = os.Stdin
+			if !fresh && (slices.Contains(state.Connected, args[1]) || slices.Contains(state.Pending, args[1])) {
+				archive, err := vault.load(context.Background())
+				if err != nil {
+					return err
+				}
+				if len(archive) == 0 {
+					return fmt.Errorf("saved sign-in is unavailable")
+				}
+				flag, mode, stdin = "-i", "console-check", bytes.NewReader(archive)
+			}
 			vault.progress("connecting")
-			cmd := engineCommand(context.Background(), "docker", "exec", "-it", p.id, "/hornhoof", "console-login", args[1], args[2])
-			cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+			cmd := engineCommand(context.Background(), "docker", "exec", flag, p.id, "/hornhoof", mode, args[1], args[2])
+			cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, os.Stdout, os.Stderr
 			if err := cmd.Run(); err != nil {
 				vault.progress("failed")
 				return err

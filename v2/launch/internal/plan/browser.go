@@ -1,6 +1,7 @@
 package plan
 
 import (
+	"bytes"
 	"crypto/ecdh"
 	"crypto/rand"
 	"encoding/hex"
@@ -9,6 +10,7 @@ import (
 )
 
 const BrowserEnvelope byte = 2
+const PendingEnvelope byte = 3
 
 func ScopedKey(machine []byte, id string) []byte {
 	key, _ := hex.DecodeString(Grant(string(machine), "profile/"+id))
@@ -29,14 +31,32 @@ func SealBrowser(public, data []byte) ([]byte, error) {
 	}
 	return box.SealAnonymous([]byte{BrowserEnvelope}, data, (*[32]byte)(public), rand.Reader)
 }
+
+const pendingTag = "Hornhoof pending model verification\x00"
+
+func SealPending(public, data []byte) ([]byte, error) {
+	blob, err := SealBrowser(public, append([]byte(pendingTag), data...))
+	if err == nil {
+		blob[0] = PendingEnvelope
+	}
+	return blob, err
+}
+
 func OpenBrowser(key, data []byte) ([]byte, error) {
 	public, err := PublicKey(key)
-	if err != nil || len(data) < 1 || data[0] != BrowserEnvelope {
+	if err != nil || len(data) < 1 || (data[0] != BrowserEnvelope && data[0] != PendingEnvelope) {
 		return nil, fmt.Errorf("invalid browser envelope")
 	}
 	out, ok := box.OpenAnonymous(nil, data[1:], (*[32]byte)(public), (*[32]byte)(key))
 	if !ok {
 		return nil, fmt.Errorf("could not unlock browser profile")
+	}
+	pending := bytes.HasPrefix(out, []byte(pendingTag))
+	if pending != (data[0] == PendingEnvelope) {
+		return nil, fmt.Errorf("invalid profile status")
+	}
+	if pending {
+		out = out[len(pendingTag):]
 	}
 	return out, nil
 }

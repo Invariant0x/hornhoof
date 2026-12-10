@@ -148,15 +148,22 @@ func (d *Disk) ReadFile(name string) ([]byte, error) {
 	err := d.CopyTo(name, &data)
 	return data.Bytes(), err
 }
+func (d *Disk) FirstByte(name string) (byte, error) {
+	var b [1]byte
+	err := d.read(name, func(f *lfs.File) error { _, err := io.ReadFull(f, b[:]); return err })
+	return b[0], err
+}
 func (d *Disk) CopyTo(name string, dst io.Writer) error {
+	return d.read(name, func(f *lfs.File) error { _, err := io.Copy(dst, f); return err })
+}
+func (d *Disk) read(name string, read func(*lfs.File) error) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	var f lfs.File
 	if err := d.fs.OpenFile(&f, name, lfs.ReadOnly); err != nil {
 		return err
 	}
-	_, err := io.Copy(dst, &f)
-	return errors.Join(err, f.Close())
+	return errors.Join(read(&f), f.Close())
 }
 func (d *Disk) WriteFile(name string, data []byte) error {
 	return d.CopyFrom(name, bytes.NewReader(data))

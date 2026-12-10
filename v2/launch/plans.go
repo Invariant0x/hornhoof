@@ -23,6 +23,7 @@ func planRoutes(mux *http.ServeMux, store projectStore, proof string) {
 		Stage string `json:"stage"`
 		At    int64  `json:"at"`
 	}
+	var writes sync.Mutex
 	var attempts sync.Map
 	record := func(id, stage string) { attempts.Store(id, attempt{stage, time.Now().UnixMilli()}) }
 	browserKeys := deviceRoutes(mux, store, record)
@@ -39,7 +40,7 @@ func planRoutes(mux *http.ServeMux, store projectStore, proof string) {
 			http.Error(w, "Method not allowed", 405)
 			return
 		}
-		connected := []string{}
+		connected, pending := []string{}, []string{}
 		activity := map[string]attempt{}
 		for _, p := range plan.Providers {
 			if v, ok := attempts.Load(p.ID); ok {
@@ -49,24 +50,34 @@ func planRoutes(mux *http.ServeMux, store projectStore, proof string) {
 				}
 				activity[p.ID] = a
 			}
-			ok, err := store.Exists(plan.ProfileFile(p.ID))
+			kind, err := store.FirstByte(plan.ProfileFile(p.ID))
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
 			if err != nil {
 				http.Error(w, "Could not read subscriptions", 500)
 				return
 			}
-			if ok {
+			switch kind {
+			case plan.PendingEnvelope:
+				pending = append(pending, p.ID)
+			case plan.BrowserEnvelope, plan.EnvelopeVersion:
 				connected = append(connected, p.ID)
+			default:
+				http.Error(w, "Invalid saved profile", 500)
+				return
 			}
 		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(struct {
+			Pending   []string           `json:"pending"`
 			Browser   bool               `json:"browserLogin"`
 			Activity  map[string]attempt `json:"activity"`
 			Providers []plan.Provider    `json:"providers"`
 			Connected []string           `json:"connected"`
 			Instance  string             `json:"instance"`
 			HostOS    string             `json:"hostOS,omitempty"`
-		}{len(browserKeys["codex"]) == 32, activity, plan.Providers, connected, plan.Instance(proof), os.Getenv("HORNHOOF_MANAGER_OS")})
+		}{pending, len(browserKeys["codex"]) == 32, activity, plan.Providers, connected, plan.Instance(proof), os.Getenv("HORNHOOF_MANAGER_OS")})
 	})
 	mux.HandleFunc("/api/plan-profile/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -104,15 +115,30 @@ func planRoutes(mux *http.ServeMux, store projectStore, proof string) {
 				http.Error(w, "Profile exceeds limit", 413)
 				return
 			}
-			if len(body) <= plan.EnvelopeSize || (body[0] != plan.EnvelopeVersion && body[0] != plan.BrowserEnvelope) {
+			if len(body) <= plan.EnvelopeSize || (body[0] != plan.EnvelopeVersion && body[0] != plan.BrowserEnvelope && body[0] != plan.PendingEnvelope) {
 				http.Error(w, "Invalid sealed profile", 400)
 				return
+			}
+			writes.Lock()
+			defer writes.Unlock()
+			if body[0] == plan.PendingEnvelope {
+				exists, e := store.Exists(file)
+				if e != nil {
+					http.Error(w, "Could not read profile", 500)
+					return
+				}
+				if exists {
+					w.WriteHeader(204)
+					return
+				}
 			}
 			if err = store.WriteFile(file, body); err != nil {
 				http.Error(w, "Could not store profile", 500)
 				return
 			}
-			record(id, "saved")
+			if body[0] != plan.PendingEnvelope {
+				record(id, "saved")
+			}
 			w.WriteHeader(204)
 		default:
 			w.Header().Set("Allow", "GET, POST, PUT")

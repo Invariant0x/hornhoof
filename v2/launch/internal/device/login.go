@@ -168,6 +168,18 @@ func (c client) kimi(ctx context.Context, show func(Step)) error {
 	return errors.Join(scan.Err(), err)
 }
 
+func profileEntry(id, rel string) (auth, keep bool) {
+	auth = id == "codex" && rel == "auth.json" || id == "kimi" && strings.HasPrefix(rel, "credentials/")
+	if id == "claude" {
+		auth = rel == ".credentials.json"
+	}
+	if id == "antigravity" && (strings.HasPrefix(rel, ".gemini/antigravity-cli/") || strings.HasPrefix(rel, ".config/antigravity/")) {
+		n := strings.ToLower(filepath.Base(rel))
+		auth = strings.Contains(n, "token") || strings.Contains(n, "oauth") || strings.Contains(n, "cred") || strings.Contains(n, "secret") || n == "jetski_state.pbtxt"
+	}
+	return auth, auth || (id == "kimi" && rel == "config.toml") || (id == "claude" && rel == ".claude.json")
+}
+
 // Only the native client's sign-in files travel to the machine vault.
 func profile(home, id string) ([]byte, error) {
 	var b bytes.Buffer
@@ -189,15 +201,8 @@ func profile(home, id string) ([]byte, error) {
 			}
 			return fs.SkipDir
 		}
-		auth := id == "codex" && rel == "auth.json" || id == "kimi" && strings.HasPrefix(rel, "credentials/")
-		if id == "claude" {
-			auth = rel == ".credentials.json"
-		}
-		if id == "antigravity" && (strings.HasPrefix(rel, ".gemini/antigravity-cli/") || strings.HasPrefix(rel, ".config/antigravity/")) {
-			n := strings.ToLower(d.Name())
-			auth = strings.Contains(n, "token") || strings.Contains(n, "oauth") || strings.Contains(n, "cred") || strings.Contains(n, "secret") || n == "jetski_state.pbtxt"
-		}
-		if !auth && !(id == "kimi" && rel == "config.toml") && !(id == "claude" && rel == ".claude.json") {
+		auth, keep := profileEntry(id, rel)
+		if !keep {
 			return nil
 		}
 		info, err := d.Info()

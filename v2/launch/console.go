@@ -45,7 +45,7 @@ func consoleRoutes(mux *http.ServeMux, store projectStore, proof string) {
 		w.WriteHeader(204)
 	})
 }
-func consoleLogin(id, grant string) error {
+func consoleLogin(id, grant string, restoring bool) error {
 	var keys map[string][]byte
 	if !device.ConsoleProvider(id) || json.Unmarshal([]byte(os.Getenv("HORNHOOF_PROFILE_PUBLIC_KEYS")), &keys) != nil || len(keys[id]) != 32 {
 		return fmt.Errorf("open the connection in the wizard")
@@ -79,11 +79,11 @@ func consoleLogin(id, grant string) error {
 	if err = send("POST", "console-client", []byte(filepath.Base(dir))); err != nil {
 		return err
 	}
-	sealed, err := device.Console(ctx, dir, id, keys[id])
-	if err != nil {
-		return err
+	var restored io.Reader
+	if restoring {
+		restored = os.Stdin
 	}
-	if err = send("PUT", "plan-profile", sealed); err != nil {
+	if err = device.Console(ctx, dir, id, keys[id], restored, func(blob []byte) error { return send("PUT", "plan-profile", blob) }); err != nil {
 		return err
 	}
 	fmt.Println("Connection verified and saved. Return to Hornhoof.")

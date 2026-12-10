@@ -26,6 +26,19 @@ func TestOptionalPlansAvailableBeforeCompanyCreation(t *testing.T) {
 		t.Fatal(r.Body.String())
 	}
 }
+func TestConfirmedLoginCanWaitForAnActualModelReply(t *testing.T) {
+	store := testDisk(t)
+	if err := store.WriteFile(plan.ProfileFile("claude"), append([]byte{3}, make([]byte, 96)...)); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest("GET", "http://localhost:8123/api/plans", nil)
+	w := httptest.NewRecorder()
+	routes(store, "boot").ServeHTTP(w, req)
+	if !strings.Contains(w.Body.String(), `"pending":["claude"]`) || !strings.Contains(w.Body.String(), `"connected":[]`) {
+		t.Fatal("saved authorization incorrectly reported as ready")
+	}
+}
+
 func TestSingleWizardPreview(t *testing.T) {
 	if !strings.Contains(page, `id="preview-art"`) || strings.Contains(page, `id="template-option"><label class="card">`) {
 		t.Fatal("template chooser still renders a grid of illustrations")

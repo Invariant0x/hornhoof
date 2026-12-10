@@ -65,7 +65,7 @@ func serve(w http.ResponseWriter, r *http.Request) {
 
 func main() {
 	if len(os.Args) > 1 {
-		if len(os.Args) != 4 || (os.Args[1] != "plan-grant" && os.Args[1] != "console-login") || !plan.Valid(os.Args[2]) {
+		if len(os.Args) != 4 || (os.Args[1] != "plan-grant" && os.Args[1] != "console-login" && os.Args[1] != "console-check") || !plan.Valid(os.Args[2]) {
 			os.Exit(2)
 		}
 		secret, err := os.ReadFile(planProofFile)
@@ -74,8 +74,8 @@ func main() {
 			os.Exit(1)
 		}
 		grant := plan.Grant(string(secret), os.Args[2])
-		if os.Args[1] == "console-login" {
-			if err := consoleLogin(os.Args[2], grant); err != nil {
+		if os.Args[1] != "plan-grant" {
+			if err := consoleLogin(os.Args[2], grant, os.Args[1] == "console-check"); err != nil {
 				fmt.Fprintln(os.Stderr, err)
 				os.Exit(1)
 			}

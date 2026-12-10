@@ -17,6 +17,7 @@ import (
 )
 
 type projectStore interface {
+	FirstByte(string) (byte, error)
 	CopyTo(string, io.Writer) error
 	CopyFrom(string, io.Reader) error
 	Exists(string) (bool, error)
