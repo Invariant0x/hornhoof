@@ -122,10 +122,10 @@ async function load() {
 
 async function create(event) {
   event.preventDefault();
-  const button = event.currentTarget;
   if (company) {location.hash='scene';return;}
-  if (button.disabled) return;
-  button.disabled = true;
+  const buttons = Array.from(event.currentTarget.elements);
+  if (buttons.some(button => button.disabled)) return;
+  for (const button of buttons) button.disabled = true;
   try {
     const res = await fetch('/api/company',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({name:nameField.value.trim(),world,template:draft.template || undefined})});
@@ -135,7 +135,7 @@ async function create(event) {
     history.replaceState(null,'','#scene');
     navigate();
   } catch { error = 'createError'; render(); }
-  finally { button.disabled = false; }
+  finally { for (const button of buttons) button.disabled = false; }
 }
 
 byId('create').addEventListener('click', () => { draft.started = true; keepDraft(); });
@@ -159,7 +159,7 @@ byId('types-step').addEventListener('submit', event => {event.preventDefault(); 
 byId('connection-choices').addEventListener('change', event => {
   if (!company) { draft.provider = event.target.value; keepDraft(); }
 });
-byId('finish').addEventListener('click', create);
+byId('plan-entry').addEventListener('submit', create);
 address.addEventListener('input', () => address.setCustomValidity(''));
 byId('existing-step').addEventListener('submit', event => {
   event.preventDefault();

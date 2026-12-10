@@ -37,9 +37,9 @@ async function step(page,n) {
   await expect(bar).toHaveAttribute('aria-valuemax','5');
   await expect(bar).toHaveAttribute('aria-valuenow',String(n));
   await expect(bar.locator('.passed')).toHaveCount(n);
-  const actions=page.locator('main :is(section,form):visible .actions').first();
+  const actions=n===5 ? page.locator('#plan-entry') : page.locator('main :is(section,form):visible .actions').first();
   const offset=await actions.evaluate(row=>{
-    const box=row.getBoundingClientRect(), buttons=[...row.children].map(el=>el.getBoundingClientRect());
+    const box=row.getBoundingClientRect(), buttons=[...row.children].filter(el=>!el.hidden).map(el=>el.getBoundingClientRect());
     return Math.abs((buttons[0].left+buttons.at(-1).right-box.left-box.right)/2);
   });
   expect(offset).toBeLessThan(2);
@@ -152,8 +152,9 @@ for (const world of ['cyberpunk','egypt']) {
       await expect(page.locator('#plan-command')).toBeHidden();
       await page.reload();
       await expect(page.locator('#plan-providers input:checked')).toHaveValue('codex');
-      await expect(page.locator('#finish')).toHaveText(['Skip for now','Пропустить'][i]);
-      await page.locator('#finish').click();
+      await expect(page.locator('#finish')).toBeHidden();
+      await expect(page.locator('#skip-plan')).toBeVisible();
+      await page.locator('#skip-plan').click();
       await expect(page.getByRole('heading',{level:1})).toHaveText(name);
       await expect(page.getByRole('progressbar')).toHaveCount(0);
       await expect(page.locator('#scene-type')).toHaveText(title);
@@ -198,7 +199,7 @@ test('skip remains available when the subscription service is unavailable',async
   await page.locator('#company-name').fill('Offline Studio');await page.locator('#name-step button').click();
   await page.locator('#types-step button').click();
   await expect(page.locator('#plan-retry')).toBeVisible();
-  await page.locator('#finish').click();
+  await page.locator('#skip-plan').click();
   await expect(page.getByRole('heading',{level:1})).toHaveText('Offline Studio');
 });
 
@@ -240,21 +241,21 @@ test('the device prompt keeps the code and its copy action aligned',async({page,
   const a=await page.locator('#device-code').boundingBox(), b=await page.locator('#copy-code').boundingBox();
   expect(Math.abs(a.y-b.y)).toBeLessThan(1);
   expect(Math.abs(a.height-b.height)).toBeLessThan(1);
-  const nav=await positionsOf(page.locator('.plan-navigation > *'));
-  expect(nav[0].slice(2)).toEqual(nav[1].slice(2));
-  await expect(page.locator('#device-code')).toHaveCSS('white-space','nowrap');
+  const footer=await page.locator('#finish').boundingBox();
+  expect(footer.y).toBeGreaterThan(b.y+b.height);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
   await page.locator('#device-cancel').click();
   await expect(page.locator('#device-code')).toBeHidden();
 });
 
-test('a weekly limit keeps the account connected and offers a check without sign-in',async({page,request,companyURL})=>{
-  await request.post(companyURL+'api/company',{data:{name:'Nile',world:'egypt'}});
+test('a weekly limit keeps the account connected and offers a check without sign-in',async({page,companyURL})=>{
   await page.route('**/api/plans',async route=>{
     const state=await (await route.fetch()).json();
     await route.fulfill({json:{...state,connected:['claude'],limits:{claude:{window:'seven_day',resetsAt:Math.floor(Date.now()/1000)+86400}}}});
   });
-  await page.goto(companyURL+'#plans');
+  await page.goto(companyURL);await page.locator('#create').click();await page.locator('#next').click();
+  await page.locator('#company-name').fill('Nile');await page.locator('#name-step button').click();
+  await page.locator('#types-step button').click();
   await expect(page.locator('#plan-status')).toContainText('Claude is connected. The weekly limit');
   await chooseLanguage(page,'ru');
   await expect(page.locator('#plan-status')).toContainText('Claude подключен. Недельный лимит исчерпан. Модель временно недоступна до');
@@ -264,6 +265,9 @@ test('a weekly limit keeps the account connected and offers a check without sign
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('lang','ru');
   await expect(page.locator('#plan-status')).toContainText('Недельный лимит исчерпан');
+  await expect(page.locator('#skip-plan')).toBeHidden();
+  await page.getByRole('button',{name:'Начать игру',exact:true}).click();
+  await expect(page.locator('#heading')).toHaveText('Nile');
 });
 
 test('language options work with the keyboard and return focus to the trigger',async({page,companyURL})=>{
@@ -289,6 +293,16 @@ test('only a deliberate world switch animates and reduced motion switches immedi
   const saw=()=>page.evaluate(()=>window.observedDepartures);
   await page.evaluate(()=>{
     window.observedDepartures=[];
+    window.worldDurations=[];
+    window.pieceDelays=[];
+    document.addEventListener('animationstart',event=>{
+      if(event.animationName==='world-enter') {
+        const animation=document.getAnimations().find(a=>a.animationName==='world-enter');
+        if(animation) window.worldDurations.push(animation.effect.getTiming().duration);
+        window.pieceDelays=document.getAnimations().filter(a=>a.animationName==='surface-release')
+          .map(a=>a.effect.getTiming().delay);
+      }
+    });
     new MutationObserver(()=>{const from=document.documentElement.dataset.leavingWorld;if(from)window.observedDepartures.push(from)})
       .observe(document.documentElement,{attributes:true,attributeFilter:['data-leaving-world']});
   });
@@ -298,6 +312,15 @@ test('only a deliberate world switch animates and reduced motion switches immedi
   await expect(root).not.toHaveAttribute('data-leaving-world',/.+/);
   await choose('cyberpunk');await expect(root).toHaveAttribute('data-world','cyberpunk');
   await expect(root).not.toHaveAttribute('data-leaving-world',/.+/);
+  if (await page.evaluate(()=>typeof document.startViewTransition==='function')) {
+    const durations=await page.evaluate(()=>window.worldDurations);
+    expect(durations.slice(0,2)).toEqual([1000,1000]);
+    if(await page.evaluate(()=>CSS.supports('view-transition-name','match-element') && CSS.supports('view-transition-class','world-piece'))) {
+      const delays=await page.evaluate(()=>window.pieceDelays);
+      expect(delays.length).toBeGreaterThan(3);
+      expect(new Set(delays).size).toBeGreaterThan(2);
+    }
+  }
   await page.emulateMedia({reducedMotion:'reduce'});const before=await saw();
   await choose('egypt');await expect(root).toHaveAttribute('data-world','egypt');expect(await saw()).toEqual(before);
   await page.emulateMedia({reducedMotion:'no-preference'});
@@ -309,4 +332,27 @@ test('only a deliberate world switch animates and reduced motion switches immedi
   await page.evaluate(()=>Object.defineProperty(document,'startViewTransition',{value:undefined}));
   const count=(await saw()).length;await choose('cyberpunk');
   await expect(root).toHaveAttribute('data-world','cyberpunk');expect((await saw()).length).toBe(count);
+});
+
+test('a confirmed model unlocks Start game at the foot of the last step',async({page,request,project})=>{
+  await page.goto(project.url);
+  await page.locator('#create').click();await page.locator('#next').click();
+  await page.locator('#company-name').fill('Delta');await page.locator('#name-step button').click();
+  await page.locator('#types-step button').click();
+  const start=page.getByRole('button',{name:'Start game',exact:true});
+  const skip=page.getByRole('button',{name:'Skip connection',exact:true});
+  await expect(skip).toBeVisible();await expect(start).toBeHidden();
+  await page.locator('#plan-providers label:has(input[value="claude"])').click();
+  await expect(start).toBeHidden();
+  const {instance}=await (await request.get(project.url+'api/plans')).json();
+  const grant=docker('exec',project.id,'/hornhoof','plan-grant','claude',instance);
+  const res=await request.put(project.url+'api/plan-profile/claude',{headers:{Authorization:'Bearer '+grant},data:Buffer.concat([Buffer.from([1]),Buffer.alloc(64)])});
+  expect(res.status()).toBe(204);await expect(start).toBeVisible();await expect(skip).toBeHidden();
+  const button=await start.boundingBox(), detail=await page.locator('.connection-detail').boundingBox();
+  expect(button.y).toBeGreaterThanOrEqual(detail.y+detail.height);
+  expect(button.width).toBeGreaterThanOrEqual(detail.width-1);
+  await start.click();await expect(page.locator('#heading')).toHaveText('Delta');
+  await page.locator('#scene-step a[href="#plans"]').click();
+  await expect(page.getByRole('button',{name:'Open company'})).toBeVisible();
+  await expect(skip).toBeHidden();
 });

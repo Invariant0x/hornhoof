@@ -32,8 +32,11 @@ function draw() {
   const attempt = state?.activity?.[selected];
   if (rechecking && attempt?.stage === 'saved' && attempt.at !== lastSave) rechecking = false;
   byId('plan-retry-row').hidden = !failure;
-  byId('finish').textContent = company ? labels.done : connected.length ? labels.finish : labels.skip;
-  byId('plan-back').href = company ? '#scene' : '#types';
+  byId('skip-plan').hidden = Boolean(company || connected.length);
+  byId('plan-back').hidden = Boolean(company);
+  const start = byId('finish');
+  start.hidden = !company && !connected.length;
+  start.textContent = company ? labels.openCompany : labels.startGame;
   const status = byId('plan-status');
   const busy = !failure && (!state || attempt?.stage === 'connecting');
   status.classList.toggle('busy',busy);

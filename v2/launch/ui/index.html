@@ -81,14 +81,16 @@
         <div class="actions"><a href="#name" data-text="back">Back</a><button class="primary" type="submit" data-text="next">Continue</button></div>
       </form>
       <section id="plans-step" hidden>
-        <p data-text="planIntro">Connect a personal AI plan on this machine, or continue and add one later.</p>
+        <div class="plan-intro">
+          <p data-text="planIntro">Connect now or add a model later from your company.</p>
+          <button type="submit" form="plan-entry" id="skip-plan" data-text="skip" hidden>Skip connection</button>
+        </div>
         <div id="connection-choices">
           <h2 id="subscriptions-title" data-text="personalPlans">Personal subscriptions</h2>
           <fieldset class="choice-list" id="plan-providers" aria-labelledby="subscriptions-title"></fieldset>
           <h2 id="models-title" data-text="ownModels">Your models</h2>
           <fieldset class="choice-list" id="model-providers" aria-labelledby="models-title"></fieldset>
         </div>
-        <div class="actions plan-navigation"><a id="plan-back" href="#types" data-text="back">Back</a><button id="finish" class="primary" type="button" data-text="skip">Skip for now</button></div>
         <div class="connection-detail">
         <output id="plan-status" role="status"></output>
         <div class="actions" id="plan-retry-row" hidden><button id="plan-retry" type="button" data-text="retry">Try again</button></div>
@@ -117,6 +119,10 @@
           <div class="actions"><button type="button" id="copy-plan" data-text="copy">Copy command</button></div>
         </div>
         </div>
+        <form id="plan-entry" class="actions plan-navigation">
+          <a id="plan-back" href="#types" data-text="back">Back</a>
+          <button id="finish" class="primary" type="submit" hidden>Start game</button>
+        </form>
       </section>
       <section id="scene-step" hidden>
         <p id="scene-type"></p>

@@ -38,10 +38,9 @@
 :root[data-world="egypt"] .card:has(:checked) { box-shadow:0 0 0 3px var(--selection); }
 
 :root[data-leaving-world="egypt"] {
-  --world-seam:
-    radial-gradient(ellipse at 45% 55%,#fff0b2 0 6%,#eba34c 19%,transparent 62%) 0 0 / 31px 13px,
-    radial-gradient(ellipse at 30% 65%,#ffcb73 0 12%,transparent 66%) 11px 3px / 43px 19px,
-    repeating-linear-gradient(8deg,#502704,#b76227 4px,#ed9d46 6px,#502704 11px);
-  --edge-from:-7% 100%,-4% 85%,-6% 73%,-2% 56%,-4% 45%,-1% 31%,-3% 19%,-1% 0;
-  --edge-to:104% 100%,107% 85%,105% 73%,109% 56%,107% 45%,110% 31%,108% 19%,110% 0;
+  --grain-sizes:9px 7px,13px 10px;
+  --shed-x:-3px;
+  --surface-flecks:
+    radial-gradient(2px 1.5px at 32% 48%,#ffe4a9,#df92458c 55%,transparent) 0 0 / 17px 13px,
+    radial-gradient(3px 1px at 78% 36%,#dca060b3,#75442966 55%,transparent) 2px 7px / 29px 19px;
 }

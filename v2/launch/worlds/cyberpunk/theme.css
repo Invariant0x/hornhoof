@@ -8,9 +8,10 @@
 }
 
 :root[data-leaving-world="cyberpunk"] {
-  --world-seam:
-    repeating-linear-gradient(90deg,transparent 0 19px,#1b232d99 19px 23px,transparent 23px 47px),
-    repeating-linear-gradient(0deg,#1b232d 0 2px,#46e0ef 2px 3px,#e3eaf1 3px 4px);
-  --edge-from:-2% 100%,-2% 82%,-7% 82%,-7% 65%,-1% 65%,-1% 53%,-10% 53%,-10% 40%,-3% 40%,-3% 22%,-6% 22%,-6% 0;
-  --edge-to:110% 100%,110% 82%,105% 82%,105% 65%,111% 65%,111% 53%,102% 53%,102% 40%,109% 40%,109% 22%,106% 22%,106% 0;
+  --grain-sizes:19px 3px,11px 5px;
+  --shed-x:5px;
+  --surface-flecks:
+    radial-gradient(4px 1px at 28% 40%,#b6faffc0,#46e0ef80 55%,transparent) 0 0 / 29px 13px,
+    radial-gradient(2px 1px at 68% 73%,#46e0efb0,transparent) 5px 2px / 17px 23px,
+    radial-gradient(4px 1px at 87% 18%,#46e0ef70,transparent) 1px 4px / 43px 17px;
 }
