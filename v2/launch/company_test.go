@@ -1,0 +1,99 @@
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+)
+
+func companyCall(h http.Handler, method, body, origin string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(method, "http://127.0.0.1:18472/api/company", strings.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Origin", origin)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w
+}
+
+func TestCreateCompanyOnceWithoutGoal(t *testing.T) {
+	disk := testDisk(t)
+	h := routes(disk)
+	const body = `{"name":"  Memphis  ","world":"egypt","scenario":"city"}`
+	if res := companyCall(h, "POST", body, "https://other.example"); res.Code != 403 {
+		t.Fatalf("foreign request returned %d", res.Code)
+	}
+	res := companyCall(h, "POST", body, "")
+	if res.Code != 201 {
+		t.Fatalf("creating the company without a goal: got %d, want 201", res.Code)
+	}
+	var state struct {
+		Company struct{ ID, Name, World, Scenario string }
+	}
+	if err := json.Unmarshal(res.Body.Bytes(), &state); err != nil {
+		t.Fatal(err)
+	}
+	if len(state.Company.ID) != 36 || state.Company.Name != "Memphis" || state.Company.World != "egypt" || state.Company.Scenario != "city" {
+		t.Fatal(state)
+	}
+	for _, r := range []*httptest.ResponseRecorder{companyCall(h, "POST", body, ""), companyCall(routes(disk), "GET", "", "")} {
+		if r.Code != 200 || r.Body.String() != res.Body.String() {
+			t.Fatalf("lost result after retry or reopen: %d %s", r.Code, r.Body.String())
+		}
+	}
+	if r := companyCall(h, "POST", strings.Replace(body, "Memphis", "Other", 1), ""); r.Code != 409 {
+		t.Fatal("overwrote an existing company")
+	}
+}
+
+func TestCompetingCompanyCreations(t *testing.T) {
+	h := routes(testDisk(t))
+	var wg sync.WaitGroup
+	codes := make(chan int, 2)
+	for _, name := range []string{"One", "Two"} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			codes <- companyCall(h, "POST", `{"name":"`+name+`","world":"cyberpunk","scenario":"studio"}`, "").Code
+		}()
+	}
+	wg.Wait()
+	close(codes)
+	counts := map[int]int{}
+	for code := range codes {
+		counts[code]++
+	}
+	if counts[201] != 1 || counts[409] != 1 {
+		t.Fatal(counts)
+	}
+}
+
+func TestExistingDraftIsPreserved(t *testing.T) {
+	d := testDisk(t)
+	old := `{"goal":"` + strings.Repeat("x", 4000) + `"}`
+	if err := d.WriteFile("goal.json", []byte(old)); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.WriteFile("start.json", []byte(`{"world":"egypt","scenario":"city"}`)); err != nil {
+		t.Fatal(err)
+	}
+	h := routes(d)
+	r := companyCall(h, "GET", "", "")
+	if r.Code != 200 || !strings.Contains(r.Body.String(), `"previous":{"world":"egypt","scenario":"city"}`) {
+		t.Fatal(r.Body.String())
+	}
+	for _, body := range []string{`{"name":" ","world":"egypt","scenario":"city"}`, `{"name":"City","world":"egypt","scenario":"studio"}`, `{"name":"City","world":"egypt","scenario":"city","goal":"extra"}`} {
+		if r := companyCall(h, "POST", body, ""); r.Code != 400 {
+			t.Fatal(r.Code)
+		}
+	}
+	if r := companyCall(h, "POST", `{"name":"City","world":"egypt","scenario":"city"}`, ""); r.Code != 201 {
+		t.Fatal(r.Body.String())
+	}
+	raw, err := d.ReadFile("goal.json")
+	if err != nil || string(raw) != old {
+		t.Fatal("lost previous goal")
+	}
+}

@@ -21,12 +21,13 @@ type starter struct {
 }
 
 type worldPack struct {
-	Scenarios []starter         `json:"scenarios"`
-	ID        string            `json:"id"`
-	Order     int               `json:"order"`
-	Name      map[string]string `json:"name"`
-	Detail    map[string]string `json:"detail"`
-	Warm      []string          `json:"warm,omitempty"`
+	Setup     map[string]map[string]string `json:"setup"`
+	Scenarios []starter                    `json:"scenarios"`
+	ID        string                       `json:"id"`
+	Order     int                          `json:"order"`
+	Name      map[string]string            `json:"name"`
+	Detail    map[string]string            `json:"detail"`
+	Warm      []string                     `json:"warm,omitempty"`
 }
 
 func readCatalog() ([]worldPack, []byte, string) {

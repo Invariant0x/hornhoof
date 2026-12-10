@@ -1,20 +1,20 @@
 export const messages = {
   en: {
-    world:'Choose your world', goal:'Set your goal', scenarios:'Choose a starting scenario',
-    goalLabel:'What would you like your team to achieve?', yourGoal:'Your goal',
-    next:'Continue', back:'Back', save:'Save and continue', open:'Open workspace',
-    change:'Change scenario', retry:'Try again', search:'Find a world', empty:'No matching worlds.',
-    loadError:'Could not load this project.', saveError:'Could not save your choice. Try again.',
-    invalidScene:'This scenario is unavailable. Choose another starting scenario.',
-    blank:'Enter a goal.', preferenceError:'Could not save preferences on this device.'
+    connect:'Get started', world:'Choose your world', newCompany:'Create a company',
+    signin:'Sign in', invite:'Use an invitation', companyAddress:'Company address', invitationLink:'Invitation link',
+    next:'Continue', back:'Back', retry:'Try again', search:'Find a world', empty:'No matching worlds.',
+    setup:'Company setup', progress:(step,total) => `Step ${step} of ${total}`,
+    loadError:'Could not load the company.', createError:'Could not create the company. Try again.',
+    blank:'Enter a name.', invalidAddress:'Enter the address of your company server.',
+    invalidInvite:'Paste the full invitation link from your company.'
   },
   ru: {
-    world:'Выбери свой мир', goal:'Поставь цель', scenarios:'Выбери стартовый сценарий',
-    goalLabel:'Чего ты хочешь достичь вместе с командой?', yourGoal:'Твоя цель',
-    next:'Дальше', back:'Назад', save:'Сохранить и продолжить', open:'Открыть проект',
-    change:'Сменить сценарий', retry:'Попробовать снова', search:'Найти мир', empty:'Миры не найдены.',
-    loadError:'Не удалось загрузить проект.', saveError:'Не удалось сохранить выбор. Попробуй еще раз.',
-    invalidScene:'Этот сценарий недоступен. Выбери другой.',
-    blank:'Введи цель.', preferenceError:'Не удалось сохранить настройки на этом устройстве.'
+    connect:'Начало работы', world:'Выбери свой мир', newCompany:'Создать компанию',
+    signin:'Войти', invite:'Войти по приглашению', companyAddress:'Адрес компании', invitationLink:'Ссылка-приглашение',
+    next:'Дальше', back:'Назад', retry:'Попробовать снова', search:'Найти мир', empty:'Миры не найдены.',
+    setup:'Создание компании', progress:(step,total) => `Шаг ${step} из ${total}`,
+    loadError:'Не удалось открыть компанию.', createError:'Не удалось создать компанию. Попробуй еще раз.',
+    blank:'Введи название.', invalidAddress:'Введи адрес сервера своей компании.',
+    invalidInvite:'Вставь полную ссылку из приглашения в компанию.'
   }
 };

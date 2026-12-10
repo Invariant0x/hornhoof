@@ -91,27 +91,27 @@ func TestPublishedDockerLifecycle(t *testing.T) {
 			t.Fatal("Unexpected isolation", security, e)
 		}
 	}
-	goal := func(method string, port int, body string) string {
+	company := func(method string, port int, body string) string {
 		t.Helper()
-		req, e := http.NewRequest(method, localURL(port)+"api/goal", strings.NewReader(body))
-		if e != nil {
-			t.Fatal(e)
+		req, err := http.NewRequest(method, localURL(port)+"api/company", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
 		}
 		req.Header.Set("Content-Type", "application/json")
-		resp, e := http.DefaultClient.Do(req)
-		if e != nil {
-			t.Fatal(e)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
 		}
 		defer resp.Body.Close()
-		b, _ := io.ReadAll(resp.Body)
-		if resp.StatusCode != 200 {
-			t.Fatal(resp.Status, string(b))
+		data, err := io.ReadAll(resp.Body)
+		if err != nil || resp.StatusCode != 200 && resp.StatusCode != 201 {
+			t.Fatal(resp.Status, string(data), err)
 		}
-		return strings.TrimSpace(string(b))
+		return strings.TrimSpace(string(data))
 	}
-	const saved = `{"goal":"Launch our studio"}`
-	if goal("PUT", a.port, saved) != saved || goal("GET", b.port, "") != `{"goal":""}` {
-		t.Fatal("Project data not isolated")
+	saved := company("POST", a.port, `{"name":"Studio One","world":"cyberpunk","scenario":"studio"}`)
+	if !strings.Contains(saved, "Studio One") || company("GET", b.port, "") != `{"company":null}` {
+		t.Fatal("Companies not isolated")
 	}
 	for _, input := range []string{"\n", two + "\n", one} {
 		if !strings.Contains(runInput(input, "delete", one), "cancelled") || find(one).id != a.id {
@@ -139,12 +139,12 @@ func TestPublishedDockerLifecycle(t *testing.T) {
 	if r.StatusCode != 200 || !strings.Contains(run("list"), two) {
 		t.Fatal("project missing from browser or list")
 	}
-	if goal("GET", a.port, "") != saved {
-		t.Fatal("Goal did not survive resource change and restart")
+	if company("GET", a.port, "") != saved {
+		t.Fatal("Company did not survive resource change and restart")
 	}
 	run("update", one)
-	if goal("GET", a.port, "") != saved {
-		t.Fatal("Goal did not survive update")
+	if company("GET", a.port, "") != saved {
+		t.Fatal("Company did not survive update")
 	}
 	runInput(one+"\n", "delete", one)
 	file, _ := configPath(one)

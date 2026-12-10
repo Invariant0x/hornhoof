@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Choose your world | Hornhoof</title>
-  <meta name="description" content="Choose the world for your Hornhoof team and open your personal workspace.">
+  <title>Get started | Hornhoof</title>
+  <meta name="description" content="Create your Hornhoof company or open an existing company.">
   <link rel="icon" type="image/svg+xml" href="/ui/favicon.svg">
   <script type="application/json" id="catalog">{{.Catalog}}</script>
   <script>{{.Preferences}}</script>
@@ -20,15 +20,29 @@
           <svg viewBox="0 0 30 30" width="34" height="34" aria-hidden="true"><path d="M5 20a10 10 0 0 1 20 0" fill="none" stroke="var(--accent)" stroke-width="2.4"/><path d="M2 24.5h26" stroke="currentColor" stroke-width="2.4"/><circle cx="15" cy="16" r="2.4" fill="currentColor"/></svg>
           Hornhoof
         </div>
-        <div class="languages" role="group" aria-label="Language">
+        <div id="languages" class="languages" role="group" aria-label="Language">
           <button lang="en" value="en" aria-label="EN · English" aria-pressed="true">EN</button>
           <button lang="ru" value="ru" aria-label="RU · Русский" aria-pressed="false">RU</button>
         </div>
       </header>
-      <h1 id="heading" tabindex="-1">Choose your world</h1>
-      <section id="world-step">
+      <div id="progress" role="progressbar" aria-label="Company setup" aria-valuemin="0" aria-valuemax="4" aria-valuenow="1">
+        <span id="step-count">Step 1 of 4</span>
+        <div class="progress-track" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+      </div>
+      <h1 id="heading" tabindex="-1">Get started</h1>
+      <section id="connect-step" hidden>
+        <div class="actions"><a class="primary" id="create" href="#world" data-text="newCompany">Create a company</a></div>
+        <div class="actions alternatives"><a href="#signin" data-text="signin">Sign in</a><a href="#invite" data-text="invite">Use an invitation</a></div>
+      </section>
+      <form id="existing-step" hidden>
+        <label id="address-label" for="address">Company address</label>
+        <input id="address" type="text" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+        <div class="actions"><a href="#connect" data-text="back">Back</a><button type="submit" class="primary" data-text="next">Continue</button></div>
+      </form>
+      <section id="world-step" hidden>
       <input id="search" type="search" hidden>
-      <fieldset class="options" id="world-grid" aria-labelledby="heading">
+      <fieldset class="options" id="world-grid" aria-labelledby="heading"></fieldset>
+      <template id="world-cards">
         {{range $i, $pack := .Packs}}
         <label class="card">
           <input type="radio" name="world" value="{{$pack.ID}}" aria-labelledby="name-{{$pack.ID}}" aria-describedby="detail-{{$pack.ID}}" {{if eq $i 0}}checked{{end}}>
@@ -42,23 +56,21 @@
           </span>
         </label>
         {{end}}
-      </fieldset>
-      <div class="actions"><a class="primary" data-text="next" id="next" href="#goal">Continue</a></div>
+      </template>
+      <div class="actions"><a href="#connect" data-text="back">Back</a><a class="primary" data-text="next" id="next" href="#name">Continue</a></div>
       </section>
-      <form id="goal-step" hidden>
-        <label for="goal-text" data-text="goalLabel" id="goal-label">What would you like your team to achieve?</label>
-        <textarea id="goal-text" rows="4" required maxlength="4000"></textarea>
-        <div class="actions"><a href="#world" data-text="back" id="back">Back</a><button class="primary" id="save-goal" data-text="save" type="submit">Save and continue</button></div>
+      <form id="name-step" hidden>
+        <label for="company-name" id="name-label">Company name</label>
+        <input id="company-name" type="text" maxlength="80" autocomplete="organization" required>
+        <div class="actions"><a href="#world" data-text="back">Back</a><button class="primary" type="submit" data-text="next">Continue</button></div>
       </form>
-      <form id="scenarios-step" hidden>
+      <form id="types-step" hidden>
         <fieldset class="options" id="scenario-grid" aria-labelledby="heading"></fieldset>
-        <div class="actions"><a href="#goal" data-text="back">Back</a><button class="primary" type="submit" data-text="open">Open workspace</button></div>
+        <div class="actions"><a href="#name" data-text="back">Back</a><button class="primary" type="submit" data-text="newCompany">Create a company</button></div>
       </form>
       <section id="scene-step" hidden>
+        <p id="scene-type"></p>
         <picture><source media="(max-width:460px)"><img id="scene-art" fetchpriority="high" alt=""></picture>
-        <h2 data-text="yourGoal">Your goal</h2>
-        <p id="scene-goal"></p>
-        <div class="actions"><a href="#scenarios" data-text="change">Change scenario</a></div>
       </section>
       <template id="scenario-card"><label class="card">
         <input type="radio" name="scenario" required>
@@ -66,7 +78,7 @@
         <span class="caption"><span class="name"></span><span class="detail"></span></span>
       </label></template>
       <output id="notice" aria-live="polite"></output>
-      <button type="button" id="retry" data-text="retry" hidden>Try again</button>
+      <div class="actions" id="retry-row" hidden><button type="button" id="retry" data-text="retry">Try again</button></div>
     </div>
   </main>
 </body>

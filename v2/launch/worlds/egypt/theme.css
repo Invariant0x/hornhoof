@@ -22,6 +22,7 @@
   --pressed-ink:var(--kit-color-chip-on-ink);
   --pressed-fill:transparent;
   --btn-edge:transparent;
+  --progress-ink:var(--kit-color-tab-ink);
   --lang-border:transparent;
   --lang-surface:transparent;
   --selection:transparent;

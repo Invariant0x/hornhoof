@@ -24,12 +24,11 @@ export function renderScenarios(pack, language, choice) {
   options.replaceChildren(...cards);
 }
 
-export function renderScene(pack, scenario, language, goal) {
+export function renderScene(pack, scenario, language) {
   const image = document.getElementById('scene-art');
   const full = artwork(pack, scenario, language);
   image.previousElementSibling.srcset = artwork(pack, scenario, language, 'small-');
   image.src = full;
   image.alt = scenario.detail[language] || scenario.detail.en;
-  document.getElementById('scene-goal').textContent = goal;
-  return scenario.name[language] || scenario.name.en;
+  document.getElementById('scene-type').textContent = scenario.name[language] || scenario.name.en;
 }

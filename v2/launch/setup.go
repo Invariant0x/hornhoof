@@ -1,13 +1,17 @@
 package main
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net"
 	"net/http"
 	"strings"
+	"sync"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -16,38 +20,21 @@ type projectStore interface {
 	WriteFile(string, []byte) error
 }
 
-type projectGoal struct {
-	Goal string `json:"goal"`
-}
 type startingScene struct {
 	World    string `json:"world"`
 	Scenario string `json:"scenario"`
 }
-
-func routes(store projectStore) http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc("/", serve)
-	mux.HandleFunc("/api/goal", savedRecord(store, "goal.json", func(goal *projectGoal) (int, string) {
-		goal.Goal = strings.TrimSpace(goal.Goal)
-		if goal.Goal == "" || utf8.RuneCountInString(goal.Goal) > 4000 {
-			return 400, "Enter a goal of up to 4000 characters"
-		}
-		return 0, ""
-	}))
-	mux.HandleFunc("/api/start", savedRecord(store, "start.json", func(scene *startingScene) (int, string) {
-		if !knownScene(*scene) {
-			return 400, "Choose a scenario in the selected world"
-		}
-		var goal projectGoal
-		if err := readRecord(store, "goal.json", &goal); err != nil {
-			return 500, "Could not read the project goal"
-		}
-		if goal.Goal == "" {
-			return 409, "Save the project goal first"
-		}
-		return 0, ""
-	}))
-	return mux
+type companySetup struct {
+	Name string `json:"name"`
+	startingScene
+}
+type company struct {
+	ID string `json:"id"`
+	companySetup
+}
+type setupState struct {
+	Company  *company       `json:"company"`
+	Previous *startingScene `json:"previous,omitempty"`
 }
 
 func knownScene(scene startingScene) bool {
@@ -63,17 +50,6 @@ func knownScene(scene startingScene) bool {
 	return false
 }
 
-func readRecord(store projectStore, name string, value any) error {
-	data, err := store.ReadFile(name)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	return json.Unmarshal(data, value)
-}
-
 func localRequest(r *http.Request) bool {
 	host := r.Host
 	if h, _, err := net.SplitHostPort(host); err == nil {
@@ -83,48 +59,126 @@ func localRequest(r *http.Request) bool {
 	return (host == "127.0.0.1" || host == "localhost" || host == "::1") && (origin == "" || origin == "http://"+r.Host)
 }
 
-func savedRecord[T any](store projectStore, file string, validate func(*T) (int, string)) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
+func readState(store projectStore) (setupState, error) {
+	var c company
+	raw, err := store.ReadFile("company.json")
+	if err == nil {
+		if err = json.Unmarshal(raw, &c); err != nil {
+			return setupState{}, err
+		}
+		if c.ID == "" || c.Name == "" || !knownScene(c.startingScene) {
+			return setupState{}, errors.New("invalid company record")
+		}
+		return setupState{Company: &c}, nil
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return setupState{}, err
+	}
+	// Earlier projects may have chosen a scene before companies had names.
+	raw, err = store.ReadFile("start.json")
+	if errors.Is(err, fs.ErrNotExist) {
+		return setupState{}, nil
+	}
+	if err != nil {
+		return setupState{}, err
+	}
+	var previous startingScene
+	if err = json.Unmarshal(raw, &previous); err != nil {
+		return setupState{}, err
+	}
+	if knownScene(previous) {
+		return setupState{Previous: &previous}, nil
+	}
+	return setupState{}, nil
+}
+
+func createCompany(store projectStore, setup companySetup) (*company, error) {
+	var id [16]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return nil, err
+	}
+	id[6] = id[6]&0x0f | 0x40
+	id[8] = id[8]&0x3f | 0x80
+	c := company{fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:]), setup}
+	data, err := json.Marshal(c)
+	if err == nil {
+		err = store.WriteFile("company.json", data)
+	}
+	return &c, err
+}
+
+func readSetup(w http.ResponseWriter, r *http.Request) (companySetup, bool) {
+	var input companySetup
+	kind, _, _ := strings.Cut(r.Header.Get("Content-Type"), ";")
+	if strings.TrimSpace(kind) != "application/json" {
+		http.Error(w, "Expected JSON", 415)
+		return input, false
+	}
+	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	d.DisallowUnknownFields()
+	if err := d.Decode(&input); err != nil || !errors.Is(d.Decode(&struct{}{}), io.EOF) {
+		http.Error(w, "Invalid company data", 400)
+		return input, false
+	}
+	input.Name = strings.TrimSpace(input.Name)
+	if input.Name == "" || utf8.RuneCountInString(input.Name) > 80 || strings.IndexFunc(input.Name, unicode.IsControl) >= 0 || !knownScene(input.startingScene) {
+		http.Error(w, "Enter a name and choose a company type for this world", 400)
+		return input, false
+	}
+	return input, true
+}
+
+func routes(store projectStore) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", serve)
+	var creation sync.Mutex
+	mux.HandleFunc("/api/company", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		if !localRequest(r) {
 			http.Error(w, "Forbidden", 403)
 			return
 		}
-		var value T
+		var input companySetup
 		switch r.Method {
 		case http.MethodGet:
-			if err := readRecord(store, file, &value); err != nil {
-				http.Error(w, "Could not read project data", 500)
+		case http.MethodPost:
+			var ok bool
+			if input, ok = readSetup(w, r); !ok {
 				return
 			}
-		case http.MethodPut:
-			kind, _, _ := strings.Cut(r.Header.Get("Content-Type"), ";")
-			if strings.TrimSpace(kind) != "application/json" {
-				http.Error(w, "Expected JSON", 415)
-				return
-			}
-			decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10))
-			decoder.DisallowUnknownFields()
-			if err := decoder.Decode(&value); err != nil || !errors.Is(decoder.Decode(&struct{}{}), io.EOF) {
-				http.Error(w, "Invalid project data", 400)
-				return
-			}
-			if code, message := validate(&value); code != 0 {
-				http.Error(w, message, code)
-				return
-			}
-			data, err := json.Marshal(value)
-			if err != nil || store.WriteFile(file, data) != nil {
-				http.Error(w, "Could not save project data", 500)
-				return
-			}
+			// One company owns the project even when two browser tabs finish together.
+			creation.Lock()
+			defer creation.Unlock()
 		default:
-			w.Header().Set("Allow", "GET, PUT")
+			w.Header().Set("Allow", "GET, POST")
 			http.Error(w, "Method not allowed", 405)
 			return
 		}
+		state, err := readState(store)
+		if err != nil {
+			http.Error(w, "Could not read the company", 500)
+			return
+		}
+		status := 200
+		if r.Method == http.MethodPost {
+			switch {
+			case state.Company == nil:
+				c, err := createCompany(store, input)
+				if err != nil {
+					http.Error(w, "Could not create the company", 500)
+					return
+				}
+				state = setupState{Company: c}
+				status = 201
+			case state.Company.companySetup != input:
+				http.Error(w, "This project already has a company", 409)
+				return
+			}
+		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(value)
-	}
+		w.WriteHeader(status)
+		json.NewEncoder(w).Encode(state)
+	})
+	return mux
 }

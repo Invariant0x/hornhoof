@@ -1,32 +1,24 @@
 const grid = document.getElementById('world-grid');
 const search = document.getElementById('search');
-const warmImages = new Map();
-function warm(pack) {
-  for (const url of pack.warm || []) {
-    if (warmImages.has(url)) continue;
-    const image = new Image();
-    warmImages.set(url, image);
-    image.src = url;
-    image.decode().catch(() => {});
+
+export function initWorlds(packs, choose, filter) {
+  const warmed = new Set();
+  function warm(event) {
+    const id = event.target.closest('.card')?.querySelector('input').value;
+    const pack = packs.find(p => p.id === id);
+    if (!pack || warmed.has(id)) return;
+    warmed.add(id);
+    for (const url of pack.warm || []) { const img = new Image(); img.src = url; }
   }
+  grid.addEventListener('pointerover', warm);
+  grid.addEventListener('focusin', warm);
+  grid.addEventListener('change', event => choose(event.target.value));
+  search.addEventListener('input', filter);
 }
 
-export function initWorlds(packs, choose, onSearch) {
-  for (const [i, card] of Array.from(grid.children).entries()) {
-    card.addEventListener('pointerenter', () => warm(packs[i]), {once:true});
-    card.addEventListener('focusin', () => warm(packs[i]), {once:true});
-  }
-  // Keep the first paint free of textures for worlds the person has not selected.
-  if (packs.length <= 4) window.addEventListener('load', () => {
-    const preload = () => { if (location.hash === '#world') packs.forEach(warm); };
-    if ('requestIdleCallback' in window) requestIdleCallback(preload);
-    else setTimeout(preload, 0);
-  }, {once:true});
-  search.hidden = packs.length < 9;
-  grid.addEventListener('change', event => choose(event.target.value));
-  search.addEventListener('input', onSearch);
-}
 export function renderWorlds(packs, current, language, labels) {
+  if (!grid.childElementCount) grid.append(document.getElementById('world-cards').content.cloneNode(true));
+  search.hidden = packs.length < 9;
   search.placeholder = labels.search;
   search.setAttribute('aria-label', labels.search);
   const query = search.value.trim().toLocaleLowerCase(language);
