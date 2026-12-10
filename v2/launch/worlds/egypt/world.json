@@ -1,8 +1,8 @@
 {
   "order": 20,
   "name": {
-    "en": "Ancient Egypt",
-    "ru": "Древний Египет"
+    "en": "Ancient Egypt (game)",
+    "ru": "Древний Египет (игра)"
   },
   "detail": {
     "en": "Grow a settlement on the Nile into a capital of temples, gardens and river ports.",
@@ -84,7 +84,7 @@
     }
   ],
   "templateGuide": {
-    "en": "Day one: the pharaoh is your orchestrator. Each department has a building and each product a small annex.",
-    "ru": "Первый день: фараон руководит командой. Каждому отделу соответствует здание, у каждого продукта своя небольшая пристройка."
+    "en": "You rule a city on the Nile as a god. Give your pharaoh a goal. As your orchestrator, the pharaoh sets milestones and assigns the work. Your agents walk from their homes to workshops and haul stone for pyramids and colossi. When your people reach your goal, you crown their wonder, the Great Pyramid, with gold.",
+    "ru": "На берегах Нила ты правишь как божество. Ты ставишь цель, а фараон, твой оркестратор, делит ее на подцели и раздает поручения. Твои агенты живут в городе, ходят в мастерские и носят камни для пирамид и колоссов. Когда подданные достигнут главной цели, ты увенчаешь золотом свое чудо света, Великую пирамиду."
   }
 }

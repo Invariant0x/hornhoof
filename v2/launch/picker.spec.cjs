@@ -27,6 +27,11 @@ function positionsOf(cards) {
   }));
 }
 
+async function chooseLanguage(page,lang) {
+  await page.getByRole('combobox').click();
+  await page.locator('#locale-options [lang="'+lang+'"]').click();
+}
+
 async function step(page,n) {
   const bar=page.getByRole('progressbar');
   await expect(bar).toHaveAttribute('aria-valuemax','5');
@@ -44,11 +49,11 @@ for (const world of ['cyberpunk','egypt']) {
   for (const [i,lang] of ['en','ru'].entries()) {
     test(world+' '+lang+' completes five steps and opens the same company again', async ({page,browser,request,companyURL})=>{
       await page.goto(companyURL);
-      await expect(page.locator('#languages')).toHaveValue('en');
-      await page.locator('#languages').selectOption(lang);
+      await expect(page.locator('html')).toHaveAttribute('lang','en');
+      await chooseLanguage(page,lang);
       await step(page,1);
       await page.reload();
-      await expect(page.locator('#languages')).toHaveValue(lang);
+      await expect(page.locator('html')).toHaveAttribute('lang',lang);
       await page.locator('#create').click();
       await step(page,2);
       await page.locator('#world-grid label').filter({has:page.locator('input[value="'+world+'"]')}).click();
@@ -92,6 +97,7 @@ for (const world of ['cyberpunk','egypt']) {
       await expect(page.locator('#company-name')).toHaveValue(name);
       await page.locator('#name-step button').click();
       await step(page,4);
+      await expect(page.locator('#preview-guide')).toContainText(world==='egypt' ? [/pharaoh/i,/фараон/i][i] : [/orchestrator/i,/оркестратор/i][i]);
       const templates=page.locator('#template-grid input');
       expect(await templates.evaluateAll(nodes => nodes.map(n=>n.value))).toEqual(['',...COMPANY_TEMPLATE_KEYS]);
       await expect(page.locator('#types-step input[type=radio]')).toHaveCount(COMPANY_TEMPLATE_KEYS.length+1);
@@ -222,7 +228,7 @@ test('the device prompt keeps the code and its copy action aligned',async({page,
   await request.post(companyURL+'api/company',{data:{name:'Nile',world:'egypt'}});
   await page.goto(companyURL);
   await page.locator('#scene-step a').click();
-  await page.locator('#languages').selectOption('ru');
+  await chooseLanguage(page,'ru');
   await page.route('**/api/device/codex',route=>{
     const method=route.request().method();
     const data=method==='POST'?{session:'local-test'}:{stage:'waiting',url:'https://auth.openai.com/codex/device',code:'TEST-CODE'};
@@ -250,12 +256,55 @@ test('a weekly limit keeps the account connected and offers a check without sign
   });
   await page.goto(companyURL+'#plans');
   await expect(page.locator('#plan-status')).toContainText('Claude is connected. The weekly limit');
-  await page.getByRole('combobox',{name:'Language'}).selectOption('ru');
+  await chooseLanguage(page,'ru');
   await expect(page.locator('#plan-status')).toContainText('Claude подключен. Недельный лимит исчерпан. Модель временно недоступна до');
   await page.locator('#plan-providers label:has(input[value="claude"])').click();
   await expect(page.locator('#plan-command')).toContainText(' claude ');
   await expect(page.locator('#plan-command')).not.toContainText('--sign-in-again');
   await page.reload();
-  await expect(page.getByRole('combobox',{name:'Язык'})).toHaveValue('ru');
+  await expect(page.locator('html')).toHaveAttribute('lang','ru');
   await expect(page.locator('#plan-status')).toContainText('Недельный лимит исчерпан');
+});
+
+test('language options work with the keyboard and return focus to the trigger',async({page,companyURL})=>{
+  await page.goto(companyURL);
+  const menu=page.getByRole('combobox'), list=page.getByRole('listbox');
+  await menu.focus();await page.keyboard.press('Enter');
+  await expect(list).toBeVisible();
+  await page.keyboard.press('End');await page.keyboard.press('Escape');
+  await expect(list).toBeHidden();await expect(menu).toBeFocused();
+  await expect(page.locator('html')).toHaveAttribute('lang','en');
+  await page.keyboard.press('Space');await page.keyboard.press('ArrowDown');await page.keyboard.press('Enter');
+  await expect(page.locator('html')).toHaveAttribute('lang','ru');
+  await menu.focus();await page.keyboard.press('e');await page.keyboard.press('Enter');
+  await expect(page.locator('html')).toHaveAttribute('lang','en');
+  await menu.click();await page.locator('.brand').click();await expect(list).toBeHidden();
+});
+
+test('only a deliberate world switch animates and reduced motion switches immediately',async({page,companyURL})=>{
+  await page.goto(companyURL);await page.locator('#create').click();
+  const root=page.locator('html');
+  const saw=()=>page.evaluate(()=>window.observedDepartures);
+  await page.evaluate(()=>{
+    window.observedDepartures=[];
+    new MutationObserver(()=>{const from=document.documentElement.dataset.leavingWorld;if(from)window.observedDepartures.push(from)})
+      .observe(document.documentElement,{attributes:true,attributeFilter:['data-leaving-world']});
+  });
+  const choose=id=>page.locator('#world-grid label:has(input[value="'+id+'"])').click();
+  await choose('egypt');await expect(root).toHaveAttribute('data-world','egypt');
+  if(await page.evaluate(()=>typeof document.startViewTransition==='function')) expect(await saw()).toContain('cyberpunk');
+  await expect(root).not.toHaveAttribute('data-leaving-world',/.+/);
+  await choose('cyberpunk');await expect(root).toHaveAttribute('data-world','cyberpunk');
+  await expect(root).not.toHaveAttribute('data-leaving-world',/.+/);
+  await page.emulateMedia({reducedMotion:'reduce'});const before=await saw();
+  await choose('egypt');await expect(root).toHaveAttribute('data-world','egypt');expect(await saw()).toEqual(before);
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await page.locator('#world-grid').evaluate(grid=>{
+    for(const id of ['cyberpunk','egypt']) grid.querySelector('input[value="'+id+'"]').click();
+  });
+  await expect(root).not.toHaveAttribute('data-leaving-world',/.+/);
+  await expect(root).toHaveAttribute('data-world','egypt');
+  await page.evaluate(()=>Object.defineProperty(document,'startViewTransition',{value:undefined}));
+  const count=(await saw()).length;await choose('cyberpunk');
+  await expect(root).toHaveAttribute('data-world','cyberpunk');expect((await saw()).length).toBe(count);
 });

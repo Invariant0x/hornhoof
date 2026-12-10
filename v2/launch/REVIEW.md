@@ -157,3 +157,13 @@ Base `861d04d`. The welcome heading and action group share one center line. The 
 The old Egyptian screen rendered its Russian secondary links at 81 and 208 CSS pixels in the desktop regression. The wizard walkthrough now compares their geometry after switching worlds and returning to the first step. Visual checks cover the Egyptian and cyberpunk themes at 390 and 1040 pixels and the Egyptian layout at 320 pixels. The invitation and sign-in navigation checks exercise their separate destinations.
 
 Implementation `59a2918` passed all 54 Chromium, Firefox and WebKit walkthrough cases, Go tests, Go vet and the repository lint check. The shared selector did not map these browser tests, so they ran directly. The start screen scored 97 to 100 in Lighthouse performance and 100 in accessibility, best practices and SEO across the four mobile and desktop theme audits. Both public installers matched the tested release. Updating the two local walkthrough projects preserved their disks, resource settings, company records and saved connections.
+
+### World introductions, language menu and theme transitions
+
+Base `3d72343`. Both packs supply a short guide below the template preview in each shipped language. Egypt describes its pharaoh, the residents' work and the completed goal pyramid's golden capstone. Cyberpunk describes the orchestrator, departments and handoffs. The previous guide check reproduced the missing Cyberpunk copy.
+
+The language control reads the existing locale registry. Its themed list uses a select-only combobox with one tab stop, a selected check, arrow navigation, type-ahead, Escape and outside dismissal. The keyboard focus indicator sits inside the trigger. Selection is still restored from the browser's preferences.
+
+Choosing a different world starts a native view transition between two snapshots. The departing pack supplies the edge geometry and paint. Reduced motion or a browser without the API applies the selection immediately. A newer selection supersedes an unfinished one. The effect uses CSS with no extra downloads or per-frame JavaScript.
+
+Eight Lighthouse runs covered the world and template steps in both themes on mobile and desktop. Performance scored 99 to 100. Accessibility, best practices and SEO each scored 100. Six touch-triggered switches in Chromium at 390 CSS pixels and 4x CPU throttling took 496 to 536 ms. Each run had a 17 ms 95th-percentile animation-frame interval, with one 50 ms interval on the cold switch. These are emulated measurements.

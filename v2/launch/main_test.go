@@ -14,7 +14,7 @@ func TestFirstScreen(t *testing.T) {
 		serve(w, httptest.NewRequest(http.MethodGet, path, nil))
 		switch path {
 		case "/":
-			for _, text := range []string{"Get started", `<select id="languages"`, `<option value="en"`, `<option value="ru"`, "world-grid", "progress-track", "company-name", `rel="icon"`, `name="description"`, `fetchpriority="high"`, `srcset="`} {
+			for _, text := range []string{"Get started", `role="combobox"`, `role="listbox"`, `role="option"`, "world-grid", "progress-track", "company-name", `rel="icon"`, `name="description"`, `fetchpriority="high"`, `srcset="`} {
 				if !strings.Contains(w.Body.String(), text) {
 					t.Errorf("missing %s", text)
 				}
@@ -66,5 +66,15 @@ func TestFavicon(t *testing.T) {
 	serve(w, httptest.NewRequest(http.MethodGet, "/ui/favicon.svg", nil))
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "<svg") {
 		t.Fatal("missing Hornhoof favicon")
+	}
+}
+
+func TestWorldIntroductionForEachTemplate(t *testing.T) {
+	for _, pack := range packs {
+		for lang := range pack.Name {
+			if pack.TemplateGuide[lang] == "" {
+				t.Errorf("%s needs a template guide for %s", pack.ID, lang)
+			}
+		}
 	}
 }

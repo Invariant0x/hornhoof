@@ -12,7 +12,20 @@ export function initWorlds(packs, choose, filter) {
   }
   grid.addEventListener('pointerover', warm);
   grid.addEventListener('focusin', warm);
-  grid.addEventListener('change', event => choose(event.target.value));
+  let transition;
+  grid.addEventListener('change',event=>{
+    const next=event.target.value, root=document.documentElement;
+    transition?.skipTransition();
+    transition=null;
+    if (!document.startViewTransition || document.hidden || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      delete root.dataset.leavingWorld;choose(next);return;
+    }
+    root.dataset.leavingWorld=root.dataset.world;
+    const current=document.startViewTransition(()=>{if (transition===current) choose(next);});
+    transition=current;
+    const clear=()=>{if(transition===current){transition=null;delete root.dataset.leavingWorld;}};
+    current.finished.then(clear,clear);
+  });
   search.addEventListener('input', filter);
 }
 

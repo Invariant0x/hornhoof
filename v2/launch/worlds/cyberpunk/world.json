@@ -64,5 +64,9 @@
       },
       "buildings": []
     }
-  ]
+  ],
+  "templateGuide": {
+    "en": "Run your team from a neon-lit command center. Give your orchestrator a goal. It sets milestones and assigns tasks to the right departments. Follow the lines on the map to see who has the work and who gets it next, whether you’re clearing today’s tasks or taking a product from idea to launch.",
+    "ru": "Ты за пультом команды в неоновом городе. Задай цель оркестратору. Он разделит ее на подцели и распределит задачи по отделам. Линии на схеме показывают, кто сейчас ведет задачу и кому передаст результат. Так можно разобрать дела на день или довести продукт от идеи до запуска."
+  }
 }
