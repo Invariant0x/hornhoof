@@ -294,13 +294,16 @@ test('only a deliberate world switch animates and reduced motion switches immedi
   await page.evaluate(()=>{
     window.observedDepartures=[];
     window.worldDurations=[];
-    window.pieceDelays=[];
+    window.peelFlights=[];
     document.addEventListener('animationstart',event=>{
       if(event.animationName==='world-enter') {
         const animation=document.getAnimations().find(a=>a.animationName==='world-enter');
         if(animation) window.worldDurations.push(animation.effect.getTiming().duration);
-        window.pieceDelays=document.getAnimations().filter(a=>a.animationName==='surface-release')
-          .map(a=>a.effect.getTiming().delay);
+        const animations=document.getAnimations();
+        const leaving=animations.filter(a=>a.animationName==='peel-away');
+        const arriving=animations.filter(a=>a.animationName==='peel-settle');
+        window.peelFlights.push({departures:leaving.length,arrivals:arriving.length,
+          delays:[...new Set(leaving.map(a=>a.effect.getTiming().delay))]});
       }
     });
     new MutationObserver(()=>{const from=document.documentElement.dataset.leavingWorld;if(from)window.observedDepartures.push(from)})
@@ -316,9 +319,12 @@ test('only a deliberate world switch animates and reduced motion switches immedi
     const durations=await page.evaluate(()=>window.worldDurations);
     expect(durations.slice(0,2)).toEqual([1000,1000]);
     if(await page.evaluate(()=>CSS.supports('view-transition-name','match-element') && CSS.supports('view-transition-class','world-piece'))) {
-      const delays=await page.evaluate(()=>window.pieceDelays);
-      expect(delays.length).toBeGreaterThan(3);
-      expect(new Set(delays).size).toBeGreaterThan(2);
+      const flights=await page.evaluate(()=>window.peelFlights);
+      for (const flight of flights.slice(0,2)) {
+        expect(flight.departures).toBeGreaterThan(3);
+        expect(flight.arrivals).toBe(flight.departures);
+        expect(flight.delays.length).toBeGreaterThan(1);
+      }
     }
   }
   await page.emulateMedia({reducedMotion:'reduce'});const before=await saw();
@@ -329,6 +335,8 @@ test('only a deliberate world switch animates and reduced motion switches immedi
   });
   await expect(root).not.toHaveAttribute('data-leaving-world',/.+/);
   await expect(root).toHaveAttribute('data-world','egypt');
+  await expect(page.locator('.world-skin')).toHaveCount(0);
+  await expect(page.locator('#world-grid input[type="radio"]')).toHaveCount(await page.locator('#world-grid > label').count());
   await page.evaluate(()=>Object.defineProperty(document,'startViewTransition',{value:undefined}));
   const count=(await saw()).length;await choose('cyberpunk');
   await expect(root).toHaveAttribute('data-world','cyberpunk');expect((await saw()).length).toBe(count);

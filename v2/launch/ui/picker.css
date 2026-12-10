@@ -44,7 +44,7 @@ button,input,textarea { font:inherit; color:inherit; }
 h1 { margin:clamp(24px,4vw,44px) 0 24px; font:600 clamp(30px,4.2vw,50px)/1.1 var(--f-display); }
 #search { width:min(100%,340px); padding:9px 12px; margin:0 0 16px; border:1px solid var(--line2); background:var(--surface2); }
 .options { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,205px),1fr)); gap:16px; border:0; padding:0; margin:0; min-width:0; }
-.card { position:relative; display:grid; grid-template-rows:auto 1fr; min-width:0; padding:var(--card-inset,0); background:var(--card-fill,var(--surface2)); border:1px solid var(--card-line,var(--line2)); border-image:var(--card-frame,none); cursor:pointer; }
+.card,.skin-print { position:relative; display:grid; grid-template-rows:auto 1fr; min-width:0; padding:var(--card-inset,0); background:var(--card-fill,var(--surface2)); border:1px solid var(--card-line,var(--line2)); border-image:var(--card-frame,none); cursor:pointer; }
 .card:hover { border-color:var(--focus,var(--accent-ink)); }
 .card:has(:checked) { border-color:var(--selection,var(--accent)); box-shadow:0 0 0 1px var(--selection,var(--accent)); }
 .card input { position:absolute; width:1px; height:1px; opacity:0; }
@@ -62,7 +62,7 @@ h1 { margin:clamp(24px,4vw,44px) 0 24px; font:600 clamp(30px,4.2vw,50px)/1.1 var
 }
 
 @media (max-width:460px) {
-  .card { grid-template-rows:1fr; grid-template-columns:minmax(92px,35%) 1fr; align-items:stretch; }
+  .card,.skin-print { grid-template-rows:1fr; grid-template-columns:minmax(92px,35%) 1fr; align-items:stretch; }
   .card img { height:100%; min-height:100px; aspect-ratio:auto; border:0; }
   .caption { align-content:center; padding:11px 12px; }
   .card:has(:checked)::after { inset-inline-end:auto; inset-inline-start:calc(6px + var(--card-inset,0px)); top:calc(6px + var(--card-inset,0px)); min-height:20px; padding:2px 6px; font-size:11px; }
@@ -120,7 +120,7 @@ h1 { overflow-wrap:anywhere; }
 #copy-plan,#plan-retry { min-height:44px; font:inherit; color:var(--ink); background:var(--lang-surface,var(--surface2)); border:1px solid var(--lang-border,var(--line2)); border-image:var(--switch-frame,none); cursor:pointer; }
 #plan-command { display:block; margin-block:8px; padding:14px; color:var(--ink); background:var(--surface2); border:1px solid var(--line2); border-image:var(--field-frame,none); font:14px/1.5 monospace; overflow-wrap:anywhere; user-select:all; }
 #plan-status:not(:empty) { display:block; margin-block:12px; }
-.card { border-radius:var(--choice-radius,0); }
+.card,.skin-print { border-radius:var(--choice-radius,0); }
 
 @media (min-width:601px) {
   body:has(#types-step:not([hidden])) { padding-block:clamp(16px,2vh,32px); }
@@ -163,55 +163,64 @@ body:has(#plans-step:not([hidden])) { align-items:start; }
 #device-steps { padding-inline-start:1.5em; }
 #device-start,#device-cancel { min-width:min(100%,8rem); }
 
-/* Only the world chooser breaks into pieces. The scenery stays behind the captured controls. */
-@property --grain-loss { syntax:"<percentage>"; inherits:false; initial-value:-40%; }
-:root[data-leaving-world] :where(.brand,#languages,#progress,#heading,#world-grid .card,#world-step .actions a) {
-  view-transition-name:match-element;
-  view-transition-class:world-piece;
-}
-:root[data-leaving-world] #heading { view-transition-class:world-piece after-header; }
-:root[data-leaving-world] #world-grid .card { view-transition-class:world-piece material-card after-header; }
-:root[data-leaving-world] #world-grid .card:nth-child(even) { view-transition-class:world-piece material-card after-card; }
-:root[data-leaving-world] #world-step .actions a { view-transition-class:world-piece after-controls; }
-:root[data-leaving-world] #world-grid .card img { view-transition-name:match-element; view-transition-class:world-preview; }
+/* The accessible cards and their artwork stay in place underneath the removable skin. */
+.world-skin { position:absolute; inset:-1px; pointer-events:none; }
+.skin-shard,.skin-print { position:absolute; }
+.skin-shard { display:block; overflow:hidden; }
+.skin-print::after { content:""; position:absolute; inset:0; background:var(--fold-sheen); pointer-events:none; }
 
+:root[data-leaving-world] :where(.brand,#languages,#progress,#heading,#world-grid .card,#world-step .actions a) {
+  view-transition-name:match-element; view-transition-class:world-piece;
+}
+:root[data-leaving-world] #world-grid .card > .caption { view-transition-name:match-element; view-transition-class:world-piece world-ink; }
+:root[data-leaving-world] #world-grid .card:has(> .world-skin) { view-transition-class:world-piece landing-surface; }
+:root[data-leaving-world] #world-grid .card > img { view-transition-name:match-element; view-transition-class:world-preview; }
 :root[data-leaving-world]::view-transition { pointer-events:none; }
 :root[data-leaving-world]::view-transition-group(root) { animation:none; }
 :root[data-leaving-world]::view-transition-old(root) { animation:none; mix-blend-mode:normal; }
 :root[data-leaving-world]::view-transition-new(root) { animation:world-enter 1000ms ease-in-out both; mix-blend-mode:normal; }
-@keyframes world-enter { 0%,8% { opacity:0; } 48% { opacity:.82; } 88%,100% { opacity:1; } }
+@keyframes world-enter { 0%,12% { opacity:0; } 56% { opacity:.92; } 100% { opacity:1; } }
 
-/* The artwork stays recognizable while the material around it changes. */
-:root::view-transition-group(.world-preview) { animation-duration:850ms; animation-timing-function:ease-in-out; }
+:root::view-transition-group(.world-piece), :root::view-transition-group(.world-preview) {
+  animation-duration:760ms; animation-timing-function:cubic-bezier(.32,0,.2,1);
+}
 :root::view-transition-old(.world-preview) { animation:none; opacity:0; }
 :root::view-transition-new(.world-preview) { animation:none; mix-blend-mode:normal; }
+:root::view-transition-old(.world-piece) { animation:ink-release 680ms ease-in-out both; mix-blend-mode:normal; }
+:root::view-transition-new(.world-piece) { animation:ink-settle 760ms ease-out both; mix-blend-mode:normal; }
+@keyframes ink-release { 0%,10% { opacity:1; } 38%,100% { opacity:0; } }
+:root::view-transition-group(.world-ink) { z-index:3; }
+:root::view-transition-new(.landing-surface) { animation:under-folds 960ms ease-out both; }
+@keyframes under-folds { 0%,24% { opacity:0; } 64% { opacity:.18; } 87% { opacity:.4; } 100% { opacity:1; } }
+@keyframes ink-settle { 0%,36% { opacity:0; } 76%,100% { opacity:1; } }
 
-:root::view-transition-group(.world-piece) { animation-duration:800ms; animation-timing-function:ease-in-out; }
-:root::view-transition-group(.after-header) { --piece-delay:80ms; }
-:root::view-transition-group(.after-card) { --piece-delay:155ms; }
-:root::view-transition-group(.after-controls) { --piece-delay:200ms; }
-:root::view-transition-old(.world-piece), :root::view-transition-new(.world-piece) {
-  transform-origin:center; mix-blend-mode:normal;
-  animation:surface-release 800ms ease-in-out var(--piece-delay,0ms) both;
+/* Matching names carry each shard from the old card to its seat on the chosen one. */
+:root::view-transition-group(.peel) {
+  z-index:2; animation-duration:820ms; animation-delay:var(--fold-delay,0ms);
+  animation-timing-function:cubic-bezier(.48,.02,.22,1); animation-fill-mode:both;
 }
-:root::view-transition-new(.world-piece) { animation-name:surface-form; }
-:root::view-transition-old(.material-card), :root::view-transition-new(.material-card) {
-  mask-image:
-    radial-gradient(ellipse at 32% 40%,transparent var(--grain-loss),#000 calc(var(--grain-loss) + 25%)),
-    radial-gradient(ellipse at 71% 62%,transparent calc(var(--grain-loss) - 10%),#000 calc(var(--grain-loss) + 21%));
-  mask-size:var(--grain-sizes,17px 8px,11px 13px);
-  mask-position:0 0,5px 3px; mask-composite:intersect;
+:root::view-transition-group(.beat-1) { --fold-delay:55ms; }
+:root::view-transition-group(.beat-2) { --fold-delay:110ms; }
+:root::view-transition-group(.beat-3) { --fold-delay:165ms; }
+:root::view-transition-group(.fan-left) { --fan-x:-24px; --bank:-76deg; --reverse-bank:104deg; --twist:-13deg; --hinge-x:85%; }
+:root::view-transition-group(.fan-right) { --fan-x:24px; --bank:76deg; --reverse-bank:-104deg; --twist:13deg; --hinge-x:15%; }
+:root::view-transition-group(.fan-up) { --fan-y:-38px; --pitch:37deg; --hinge-y:95%; }
+:root::view-transition-group(.fan-down) { --fan-y:22px; --pitch:-32deg; --hinge-y:10%; }
+:root::view-transition-old(.peel), :root::view-transition-new(.peel) {
+  inline-size:100%; block-size:100%; object-fit:fill; mix-blend-mode:normal; backface-visibility:hidden;
+  transform-origin:var(--hinge-x) var(--hinge-y);
+  animation:peel-away 820ms ease-in-out var(--fold-delay,0ms) both;
 }
-:root::view-transition-image-pair(.material-card) { background:var(--surface-flecks,transparent); }
-@keyframes surface-release {
-  0%,12% { opacity:1; transform:none; --grain-loss:-40%; }
-  34% { opacity:.8; --grain-loss:5%; }
-  55%,100% { opacity:0; transform:translate(var(--shed-x,0px),-5px) scale(.99); --grain-loss:80%; }
+:root::view-transition-new(.peel) { animation-name:peel-settle; }
+@keyframes peel-away {
+  0%,8% { opacity:1; transform:perspective(440px) translate3d(0,0,0) rotateZ(0deg) rotateY(0deg) rotateX(0deg); filter:brightness(1); }
+  39% { opacity:1; filter:brightness(1.18) drop-shadow(0 3px 1px #19171255); }
+  57%,100% { opacity:0; transform:perspective(440px) translate3d(var(--fan-x),var(--fan-y),46px) rotateZ(var(--twist)) rotateY(var(--bank)) rotateX(var(--pitch)); filter:brightness(.7); }
 }
-@keyframes surface-form {
-  0%,36% { opacity:0; transform:translate(0,4px) scale(.995); --grain-loss:48%; }
-  70% { opacity:.95; --grain-loss:2%; }
-  100% { opacity:1; transform:none; --grain-loss:-40%; }
+@keyframes peel-settle {
+  0%,38% { opacity:0; transform:perspective(440px) translate3d(var(--fan-x),var(--fan-y),46px) rotateZ(var(--twist)) rotateY(var(--reverse-bank)) rotateX(var(--pitch)); filter:brightness(.78); }
+  60% { opacity:1; filter:brightness(1.14) drop-shadow(0 3px 1px #19171255); }
+  94%,100% { opacity:1; transform:perspective(440px) translate3d(0,0,0) rotateZ(0deg) rotateY(0deg) rotateX(0deg); filter:brightness(1); }
 }
 @media (prefers-reduced-motion:reduce) {
   :root[data-leaving-world]::view-transition-group(*), :root[data-leaving-world]::view-transition-old(*), :root[data-leaving-world]::view-transition-new(*) { animation-duration:0s; animation-delay:0s; }

@@ -7,11 +7,6 @@
   --panel-shape: polygon(0 0,calc(100% - 16px) 0,100% 16px,100% 100%,16px 100%,0 calc(100% - 16px));
 }
 
-:root[data-leaving-world="cyberpunk"] {
-  --grain-sizes:19px 3px,11px 5px;
-  --shed-x:5px;
-  --surface-flecks:
-    radial-gradient(4px 1px at 28% 40%,#b6faffc0,#46e0ef80 55%,transparent) 0 0 / 29px 13px,
-    radial-gradient(2px 1px at 68% 73%,#46e0efb0,transparent) 5px 2px / 17px 23px,
-    radial-gradient(4px 1px at 87% 18%,#46e0ef70,transparent) 1px 4px / 43px 17px;
+:root[data-world="cyberpunk"] {
+  --fold-sheen:linear-gradient(122deg,transparent 25%,#46e0ef28 46%,#c9fcff38 48%,transparent 63%);
 }

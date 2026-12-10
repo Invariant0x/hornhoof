@@ -179,3 +179,11 @@ The world choice now captures the header controls, progress, heading, individual
 The previous screen failed the independent skip and game-entry check. The old theme switch reported two 440 ms polygon animations. Regression tests cover a new server receipt, immediate game entry after confirmation, a limited account, optional entry offline, returning to an existing company, component staggering and reduced motion. Browser screenshots cover both languages and visual themes at 390 and 1280 pixels.
 
 Implementation `84b2819` passed all 72 browser cases in Chromium, WebKit and Firefox, along with Go tests, vet and repository lint. The shared selector does not map the wizard tests, which ran directly. Eight Lighthouse audits of the published assets on the world and connection screens scored 99 to 100 for performance and 100 for accessibility, best practices and SEO. Six mobile-emulated switches at 390 CSS pixels, device pixel ratio 2 and 4x CPU throttling took 1.06 to 1.10 seconds from the change event to cleanup. Each run's 95th-percentile requestAnimationFrame interval was 17 ms. The longest individual interval was 50 ms. Both public installer manifests matched the build, and all three local projects kept their saved records and resource settings after updating.
+
+### Folding world surfaces
+
+Base `92de7af`. A switch takes twelve triangular prints from the departing card to the chosen card. Matching view-transition names animate each fragment between its actual bounds. Fixed clipping, staggered hinges, perspective, light and shadow give the moving material depth. The thumbnail stays visible beneath the flight, and the caption is drawn once outside the fragments.
+
+Only the two visible participants supply snapshots. An inert, pointer-transparent cover exists during capture and playback and is removed on completion or interruption. It reuses the card's loaded preview and theme frame. It contains no controls, duplicated IDs or copied text. The existing instant path covers reduced motion and unavailable view transitions. Browsers without fragment classes keep the simpler transition.
+
+The previous implementation produced zero departing fragments in the regression. Browser checks cover paired departures and arrivals, staggered motion, rapid reversal, cleanup, retained radio controls and reduced motion.
