@@ -1,3 +1,5 @@
+import {modelSetup} from './model-setup.js';
+import {deviceLogin} from './device-login.js';
 import {showChoices} from './choices.js';
 
 const byId = id => document.getElementById(id);
@@ -23,8 +25,12 @@ function draw() {
   status.textContent = failure ? labels.plansError : !state ? labels.loadingPlans :
     busy ? labels.connecting : attempt?.stage === 'failed' ? labels.failedPlan :
     connected.length ? labels.connected(providers.filter(p => connected.includes(p.id)).map(p => p.name).join(', ')) : '';
+  const form = state?.browserLogin && ['custom_api','local_model','glm'].includes(selected) && !failure;
+  modelSetup(form ? selected : null,labels,refresh);
+  const native = state?.browserLogin && ['codex','kimi'].includes(selected) && !failure;
+  deviceLogin(native ? selected : null, labels, refresh);
   const box = byId('plan-instructions');
-  box.hidden = !selected || !state || failure || (connected.includes(selected) && !rechecking);
+  box.hidden = form || native || !selected || !state || failure || (connected.includes(selected) && !rechecking);
   if (box.hidden) return;
   const windows = (state.hostOS || (/Windows/i.test(navigator.userAgent) ? 'windows' : '')) === 'windows';
   const args = ['connect',location.port,selected,state.instance, ...(rechecking ? ['--sign-in-again'] : [])].join(' ');
@@ -54,7 +60,7 @@ async function refresh() {
 export function showPlans(visible, text, currentCompany, previous) {
   labels = text; company = currentCompany;
   if (!visible) {
-    clearTimeout(timer); controller?.abort(); showing = false; return;
+    clearTimeout(timer); controller?.abort(); showing = false; deviceLogin(null,labels,refresh); modelSetup(null,labels,refresh); return;
   }
   if (!showing) {
     showing = true; state = null; selected = previous || null; failure = rechecking = false;

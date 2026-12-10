@@ -29,9 +29,17 @@ def publish(file, extension):
 def rootfs(arch):
     exe = out / ("server-" + arch)
     compile_go(source, exe, "linux", arch)
+    # The base supplies TLS roots and the shared libraries of official Linux clients.
+    base = out / ("base-" + arch + ".tar")
+    image = "gcr.io/distroless/cc-debian12@sha256:9dac0a79194e45a7da0158a9c6da57b217585af0786db3845d1f0ec1a0dd182f"
+    subprocess.run(["go", "run", "github.com/google/go-containerregistry/cmd/crane@v0.22.1",
+                    "export", "--platform", "linux/" + arch, image, str(base)], check=True)
     archive = out / (arch + ".tgz")
     with archive.open("wb") as raw, gzip.GzipFile(filename="", fileobj=raw, mode="wb", mtime=0) as compressed:
         with tarfile.open(fileobj=compressed, mode="w|") as tar, exe.open("rb") as data:
+            with tarfile.open(base) as support:
+                for entry in sorted(support, key=lambda e: (e.islnk(), e.name)):
+                    tar.addfile(entry, support.extractfile(entry) if entry.isfile() else None)
             license_file = source / "licenses/littlefs.txt"
             notice = tarfile.TarInfo("littlefs-LICENSE.txt")
             notice.size, notice.mode = license_file.stat().st_size, 0o444
@@ -48,6 +56,7 @@ def rootfs(arch):
             info.size, info.mode = exe.stat().st_size, 0o555
             tar.addfile(info, data)
     exe.unlink()
+    base.unlink()
     return arch, publish(archive, ".tgz")
 
 with ThreadPoolExecutor(max_workers=2) as pool:

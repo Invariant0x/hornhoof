@@ -4,13 +4,14 @@ import (
 	"bytes"
 	"context"
 	_ "embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/signal"
 	"regexp"
-	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -24,9 +25,6 @@ const planRunner = "ghcr.io/invariant0x/hornhoof-node@sha256:f6409d20e375990666c
 
 //go:embed plan-login.mjs
 var planLogin string
-
-//go:embed model-connection.mjs
-var modelLogin string
 
 var instanceID = regexp.MustCompile(`^[a-f0-9]{24}$`)
 
@@ -55,11 +53,37 @@ func connectPlan(ps []project, args []string) error {
 			return err
 		}
 		defer release()
-		script := planLogin
-		if args[1] == plan.CustomAPI || args[1] == plan.LocalModel {
-			script = modelLogin
+		res, err := localHTTP.Get(localURL(port) + "api/plans")
+		if err != nil {
+			return err
 		}
-		return runPlanLogin(p, args[1], key, grant, planRunner, script, true, fresh)
+		defer res.Body.Close()
+		var state struct {
+			BrowserLogin bool
+			Connected    []string
+		}
+		if res.StatusCode != 200 || json.NewDecoder(res.Body).Decode(&state) != nil {
+			return fmt.Errorf("could not read model connections")
+		}
+		if state.BrowserLogin {
+			if args[1] != "claude" && args[1] != "antigravity" {
+				return fmt.Errorf("connect this model in the wizard at %s", localURL(port))
+			}
+			if !fresh && slices.Contains(state.Connected, args[1]) {
+				fmt.Println("This connection is already saved. Open the wizard to sign in again.")
+				return nil
+			}
+			vault := planVault{url: localURL(port) + "api/plan-profile/" + args[1], grant: grant, key: key}
+			vault.progress("connecting")
+			cmd := engineCommand(context.Background(), "docker", "exec", "-it", p.id, "/hornhoof", "console-login", args[1], args[2])
+			cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+			if err := cmd.Run(); err != nil {
+				vault.progress("failed")
+				return err
+			}
+			return nil
+		}
+		return runPlanLogin(p, args[1], key, grant, planRunner, planLogin, true, fresh)
 	}
 	return fmt.Errorf("this Docker engine does not host the selected project")
 }
@@ -91,9 +115,6 @@ func runPlanLogin(p project, provider string, key []byte, grant, image, script s
 		"--memory", memory, "--memory-swap", memory, "--cpus", strconv.FormatFloat(min(p.cpu, 2), 'f', 3, 64),
 		"--tmpfs", "/data:rw,exec,nosuid,nodev,mode=0700,uid=1000,gid=1000,size=" + memory, "--tmpfs", "/tmp:rw,exec,nosuid,nodev,mode=1777,size=256m",
 		"--user", "1000:1000", "-e", "HOME=/data/home", "-e", "npm_config_cache=/tmp/npm-cache", "--entrypoint", "node", image, "-e", "setTimeout(()=>{},30*60*1000)"}
-	if provider == plan.LocalModel && runtime.GOOS == "linux" {
-		args = append([]string{"run", "--add-host", "host.docker.internal:host-gateway"}, args[1:]...)
-	}
 	var idBuf bytes.Buffer
 	start := engineCommand(ctx, "docker", args...)
 	start.Stdout = &idBuf

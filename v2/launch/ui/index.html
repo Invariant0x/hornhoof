@@ -87,6 +87,25 @@
         <div class="connection-detail">
         <output id="plan-status" role="status"></output>
         <div class="actions" id="plan-retry-row" hidden><button id="plan-retry" type="button" data-text="retry">Try again</button></div>
+        <form id="model-setup" hidden autocomplete="off">
+          <div id="model-address-fields">
+            <label><span data-text="wireFormat">API format</span><select name="protocol"><option value="openai">OpenAI Chat Completions</option><option value="anthropic">Anthropic Messages</option></select></label>
+            <label><span data-text="baseUrl">API base URL</span><input name="baseUrl" type="url" inputmode="url" spellcheck="false" required></label>
+            <label><span data-text="modelID">Model ID</span><input name="model" maxlength="256" spellcheck="false" required></label>
+          </div>
+          <label><span id="model-key-label"></span><input name="key" type="password" maxlength="8192" autocomplete="off" spellcheck="false"></label>
+          <button class="connection-button" type="submit" data-text="checkModel">Test and connect</button>
+          <output id="model-result" role="status"></output>
+        </form>
+        <section id="device-login" hidden>
+          <button type="button" id="device-start" class="connection-button" data-text="startLogin">Connect</button>
+          <p id="device-status" role="status"></p>
+          <ol id="device-steps" hidden>
+            <li><a id="verification-site" target="_blank" rel="noopener noreferrer"></a></li>
+            <li><span data-text="enterCode">Enter this one-time code</span><div class="code-actions"><strong id="device-code" dir="ltr"></strong><button class="connection-button" type="button" id="copy-code" data-text="copyCode">Copy code</button></div></li>
+          </ol>
+          <button type="button" id="device-cancel" class="connection-button" data-text="cancel" hidden>Cancel</button>
+        </section>
         <div id="plan-instructions" hidden>
           <p id="plan-help" data-text="runPlan">Run this command in a terminal on this machine and follow the provider's sign-in instructions.</p>
           <code id="plan-command" tabindex="0"></code>

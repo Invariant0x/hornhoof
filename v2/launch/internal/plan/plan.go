@@ -35,6 +35,8 @@ func init() {
 	Providers = append(Providers, Provider{CustomAPI, "API"}, Provider{LocalModel, "Local model"})
 }
 
+func ProfileFile(id string) string { return "plan-" + id + ".sealed" }
+
 func Valid(id string) bool {
 	for _, p := range Providers {
 		if p.ID == id {

@@ -47,6 +47,10 @@ The current product includes browser UI, an HTTP app and a front proxy, a keeper
 
 The December 10 incident exercised two separate failure paths. The public links lost their tunnels. Hornhoof Team also had PostgreSQL statements stalled on a stopped synchronous replica stream. Recovery required the original server to reclaim the public route, then reconnect its replica. Turn that sequence into a staging test for the new system.
 
+### Credential ownership
+
+The original company vault owns website sign-ins and TOTP secrets. Subscription API keys in the original server live in subscription records. Both use the server's encryption module. The first-launch rewrite currently keeps one encrypted profile per connection on the project disk. Its machine key stays in the owner's project configuration. Backing up a usable connection requires both. The future company vault should reference these records by ID and apply its permissions and access log to their use. Migrating website credentials or changing who may read a secret requires a separate, tested migration.
+
 ## One active server per company
 
 - The company owner selects the server from enrolled machines that can host it. The machine owner grants permission and the installer checks supported OS and architecture, disk, runtime, and backup destination. Any eligible machine can serve. A single machine can run several separate companies, including a server and a worker for the same company.

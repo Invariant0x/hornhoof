@@ -6,9 +6,10 @@ const docker = (...args) => execFileSync('docker',args,{encoding:'utf8'}).trim()
 const test = base.extend({
   project: async ({request},use) => {
     const image = process.env.HORNHOOF_TEST_IMAGE;
+    const testKeys = JSON.stringify(Object.fromEntries(['codex','kimi','custom_api','local_model','glm'].map(id=>[id,Buffer.alloc(32,42).toString('base64')])));
     if (!image) throw new Error('Set HORNHOOF_TEST_IMAGE to the release image on a disposable Docker engine.');
     const id = docker('run','-d','--pull=never','--read-only','--cap-drop','ALL','--security-opt','no-new-privileges',
-      '--memory','128m','--pids-limit','64','--ulimit','fsize=1073741824:1073741824','-e','HORNHOOF_DISK_BYTES=1073741824',
+      '-e','HORNHOOF_PROFILE_PUBLIC_KEYS='+testKeys,'--memory','128m','--pids-limit','64','--ulimit','fsize=1073741824:1073741824','-e','HORNHOOF_DISK_BYTES=1073741824',
       '--mount','type=volume,dst=/data','-p','127.0.0.1::8080',image);
     try {
       const url = 'http://' + docker('port',id,'8080/tcp') + '/';
@@ -118,11 +119,13 @@ for (const world of ['cyberpunk','egypt']) {
       for (const id of ['custom_api','local_model','antigravity']) {
         await access.filter({has:page.locator('input[value="'+id+'"]')}).click();
         expect(await positionsOf(access)).toEqual(initial);
-        await expect(page.locator('#plan-command')).toContainText(' '+id+' ');
+        if(id==='antigravity') await expect(page.locator('#plan-command')).toContainText(' '+id+' ');
+        else await expect(page.locator('#model-setup')).toBeVisible();
       }
       expect(await access.allTextContents()).not.toEqual(expect.arrayContaining([expect.stringMatching(/Selected|Выбрано/i)]));
       await page.locator('#plan-providers label').filter({has:page.locator('input[value="codex"]')}).click();
-      await expect(page.locator('#plan-command')).toContainText('connect '+new URL(companyURL).port+' codex ');
+      await expect(page.locator('#device-start')).toBeVisible();
+      await expect(page.locator('#plan-command')).toBeHidden();
       await page.reload();
       await expect(page.locator('#plan-providers input:checked')).toHaveValue('codex');
       await expect(page.locator('#finish')).toHaveText(['Skip for now','Пропустить'][i]);
@@ -179,11 +182,11 @@ test('a machine receipt is reflected in an existing company without repeating se
   await request.post(project.url+'api/company',{data:{name:'Existing studio',world:'cyberpunk',template:'studio'}});
   await page.goto(project.url);await page.locator('#scene-step a[href="#plans"]').click();
   await expect(page.getByRole('progressbar')).toHaveCount(0);
-  await page.locator('#plan-providers label:has(input[value="codex"])').click();
+  await page.locator('#plan-providers label:has(input[value="claude"])').click();
   await expect(page.locator('#plan-command')).toBeVisible();
   const {instance}=await (await request.get(project.url+'api/plans')).json();
-  const grant=docker('exec',project.id,'/hornhoof','plan-grant','codex',instance);
-  const endpoint = project.url+'api/plan-profile/codex', headers = {Authorization:'Bearer '+grant};
+  const grant=docker('exec',project.id,'/hornhoof','plan-grant','claude',instance);
+  const endpoint = project.url+'api/plan-profile/claude', headers = {Authorization:'Bearer '+grant};
   for (const [stage,text] of [['connecting','Connecting'],['failed','did not finish']]) {
     expect((await request.post(endpoint,{headers,data:stage})).status()).toBe(204);
     await expect(page.locator('#plan-status')).toContainText(text);
@@ -192,7 +195,31 @@ test('a machine receipt is reflected in an existing company without repeating se
     headers:{Authorization:'Bearer '+grant},data:Buffer.concat([Buffer.from([1]),Buffer.alloc(64)])
   });
   expect(response.status()).toBe(204);
-  await expect(page.locator('#plan-status')).toContainText('Codex');
+  await expect(page.locator('#plan-status')).toContainText('Claude');
   await expect(page.locator('#plan-instructions')).toBeHidden();
   await page.locator('#finish').click();await expect(page.locator('#heading')).toHaveText('Existing studio');
+});
+
+test('the device prompt keeps the code and its copy action aligned',async({page,companyURL,request})=>{
+  await request.post(companyURL+'api/company',{data:{name:'Nile',world:'egypt'}});
+  await page.goto(companyURL);
+  await page.locator('#scene-step a').click();
+  await page.locator('#languages button[value="ru"]').click();
+  await page.route('**/api/device/codex',route=>{
+    const method=route.request().method();
+    const data=method==='POST'?{session:'local-test'}:{stage:'waiting',url:'https://auth.openai.com/codex/device',code:'TEST-CODE'};
+    return route.fulfill({status:method==='DELETE'?204:200,contentType:'application/json',body:method==='DELETE'?'':JSON.stringify(data)});
+  });
+  await page.locator('#plan-providers label:has(input[value="codex"])').click();
+  await page.locator('#device-start').click();
+  await expect(page.locator('#device-code')).toHaveText('TEST-CODE');
+  const a=await page.locator('#device-code').boundingBox(), b=await page.locator('#copy-code').boundingBox();
+  expect(Math.abs(a.y-b.y)).toBeLessThan(1);
+  expect(Math.abs(a.height-b.height)).toBeLessThan(1);
+  const nav=await positionsOf(page.locator('.plan-navigation > *'));
+  expect(nav[0].slice(2)).toEqual(nav[1].slice(2));
+  await expect(page.locator('#device-code')).toHaveCSS('white-space','nowrap');
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
+  await page.locator('#device-cancel').click();
+  await expect(page.locator('#device-code')).toBeHidden();
 });

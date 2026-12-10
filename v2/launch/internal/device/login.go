@@ -1,0 +1,299 @@
+package device
+
+import (
+	"archive/tar"
+	"bufio"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/Invariant0x/hornhoof/v2/launch/internal/plan"
+)
+
+type Step struct {
+	Stage string `json:"stage"`
+	URL   string `json:"url,omitempty"`
+	Code  string `json:"code,omitempty"`
+}
+type confirmation struct{ nonempty bool }
+
+func (r *confirmation) Write(p []byte) (int, error) {
+	r.nonempty = r.nonempty || len(bytes.TrimSpace(p)) > 0
+	return len(p), nil
+}
+
+type client struct {
+	bin, home string
+	args      []string
+}
+
+func (c client) command(ctx context.Context, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, c.bin, append(append([]string{}, c.args...), args...)...)
+	cmd.Dir = c.home
+	cmd.Env = []string{"HOME=" + c.home, "CODEX_HOME=" + c.home, "KIMI_CODE_HOME=" + c.home, "TMPDIR=" + c.home, "TERM=dumb", "NO_COLOR=1", "PATH=/usr/bin:/bin", "LANG=C.UTF-8"}
+	cmd.WaitDelay = 2 * time.Second
+	return cmd
+}
+
+var codePattern = regexp.MustCompile(`^[A-Za-z0-9-]{4,16}$`)
+
+func challenge(id, link, code string) (Step, error) {
+	u, err := url.Parse(link)
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" || !codePattern.MatchString(code) {
+		return Step{}, errors.New("invalid device prompt")
+	}
+	host := u.Hostname()
+	ok := id == "codex" && host == "auth.openai.com" && u.Path == "/codex/device"
+	if id == "kimi" {
+		ok = host == "kimi.com" || strings.HasSuffix(host, ".kimi.com") || host == "kimi.ai" || strings.HasSuffix(host, ".kimi.ai")
+	}
+	if !ok {
+		return Step{}, errors.New("unexpected verification site")
+	}
+	return Step{"waiting", u.String(), code}, nil
+}
+
+func (c client) codex(ctx context.Context, show func(Step)) error {
+	ctx, stop := context.WithCancel(ctx)
+	cmd := c.command(ctx, "app-server", "-c", `cli_auth_credentials_store="file"`)
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		stop()
+		return err
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		stop()
+		return err
+	}
+	if err = cmd.Start(); err != nil {
+		stop()
+		return err
+	}
+	defer func() { stop(); in.Close(); cmd.Wait() }()
+	send := func(msg string) error { _, err := io.WriteString(in, msg+"\n"); return err }
+	if err = send(`{"id":1,"method":"initialize","params":{"clientInfo":{"name":"hornhoof","version":"2"}}}`); err != nil {
+		return err
+	}
+	lines := bufio.NewScanner(out)
+	lines.Buffer(make([]byte, 4096), 1<<20)
+	var loginID string
+	for lines.Scan() {
+		var msg struct {
+			ID     int
+			Method string
+			Error  json.RawMessage
+			Result struct{ LoginID, VerificationURL, UserCode string }
+			Params struct {
+				LoginID string
+				Success bool
+			}
+		}
+		if err = json.Unmarshal(lines.Bytes(), &msg); err != nil {
+			return err
+		}
+		if len(msg.Error) > 0 && string(msg.Error) != "null" {
+			return errors.New("Codex did not accept sign-in")
+		}
+		switch {
+		case msg.ID == 1:
+			if err = send(`{"method":"initialized"}`); err != nil {
+				return err
+			}
+			if err = send(`{"id":2,"method":"account/login/start","params":{"type":"chatgptDeviceCode"}}`); err != nil {
+				return err
+			}
+		case msg.ID == 2:
+			s, err := challenge("codex", msg.Result.VerificationURL, msg.Result.UserCode)
+			if err != nil || msg.Result.LoginID == "" {
+				return errors.New("missing Codex device code")
+			}
+			loginID = msg.Result.LoginID
+			show(s)
+		case msg.Method == "account/login/completed" && loginID != "" && msg.Params.LoginID == loginID:
+			if !msg.Params.Success {
+				return errors.New("Codex sign-in did not complete")
+			}
+			return nil
+		}
+	}
+	return errors.New("Codex ended before sign-in")
+}
+
+func (c client) kimi(ctx context.Context, show func(Step)) error {
+	ctx, stop := context.WithCancel(ctx)
+	cmd := c.command(ctx, "login", "--region", "global")
+	out, err := cmd.StderrPipe()
+	if err != nil {
+		stop()
+		return err
+	}
+	if err = cmd.Start(); err != nil {
+		stop()
+		return err
+	}
+	var link string
+	scan := bufio.NewScanner(out)
+	for scan.Scan() {
+		line := strings.TrimSpace(scan.Text())
+		if _, v, ok := strings.Cut(line, "Opening browser for Kimi device login: "); ok {
+			link = strings.TrimSpace(v)
+		}
+		if _, v, ok := strings.Cut(line, "enter code: "); ok {
+			s, e := challenge("kimi", link, strings.TrimSpace(v))
+			if e != nil {
+				stop()
+				cmd.Wait()
+				return e
+			}
+			show(s)
+		}
+	}
+	if scan.Err() != nil {
+		stop()
+	}
+	err = cmd.Wait()
+	stop()
+	return errors.Join(scan.Err(), err)
+}
+
+// Only the native client's sign-in files travel to the machine vault.
+func profile(home, id string) ([]byte, error) {
+	var b bytes.Buffer
+	gz := gzip.NewWriter(&b)
+	tw := tar.NewWriter(gz)
+	var total int64
+	var credentials bool
+	err := filepath.WalkDir(home, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(home, path)
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if rel == "." || (id == "kimi" && (rel == "credentials" || strings.HasPrefix(rel, "credentials/"))) || (id == "antigravity" && (rel == ".gemini" || rel == ".config" || rel == ".gemini/antigravity-cli" || rel == ".config/antigravity")) {
+				return nil
+			}
+			return fs.SkipDir
+		}
+		auth := id == "codex" && rel == "auth.json" || id == "kimi" && strings.HasPrefix(rel, "credentials/")
+		if id == "claude" {
+			auth = rel == ".credentials.json"
+		}
+		if id == "antigravity" && (strings.HasPrefix(rel, ".gemini/antigravity-cli/") || strings.HasPrefix(rel, ".config/antigravity/")) {
+			n := strings.ToLower(d.Name())
+			auth = strings.Contains(n, "token") || strings.Contains(n, "oauth") || strings.Contains(n, "cred") || strings.Contains(n, "secret") || n == "jetski_state.pbtxt"
+		}
+		if !auth && !(id == "kimi" && rel == "config.toml") && !(id == "claude" && rel == ".claude.json") {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		total += info.Size()
+		if !info.Mode().IsRegular() || total > plan.MaxProfile {
+			return errors.New("invalid profile file")
+		}
+		f, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		if err = tw.WriteHeader(&tar.Header{Name: rel, Mode: 0600, Size: info.Size()}); err != nil {
+			return err
+		}
+		_, err = io.CopyN(tw, f, info.Size())
+		credentials = credentials || auth
+		return err
+	})
+	if err = errors.Join(err, tw.Close(), gz.Close()); err != nil {
+		return nil, err
+	}
+	if !credentials {
+		return nil, errors.New("provider did not save credentials")
+	}
+	return b.Bytes(), nil
+}
+
+func Run(ctx context.Context, store Store, public []byte, id string, show func(Step)) (string, error) {
+	dir, err := os.MkdirTemp("", "hornhoof-login-")
+	if err != nil {
+		return "storage", err
+	}
+	defer os.RemoveAll(dir)
+	c := client{home: filepath.Join(dir, "home")}
+	if err = os.Mkdir(c.home, 0700); err != nil {
+		return "storage", err
+	}
+	name := "codex"
+	if id == "kimi" {
+		name = "node"
+	}
+	c.bin, err = executable(ctx, store, dir, name)
+	if err != nil {
+		return "download", err
+	}
+	if id == "kimi" {
+		path, err := executable(ctx, store, dir, "kimi")
+		if err != nil {
+			return "download", err
+		}
+		// Node uses the extension to choose the ES module loader.
+		if err = os.Rename(path, path+".mjs"); err != nil {
+			return "storage", err
+		}
+		if err = os.WriteFile(filepath.Join(dir, "package.json"), kimiPackage, 0600); err != nil {
+			return "storage", err
+		}
+		c.args = []string{path + ".mjs"}
+	}
+	show(Step{Stage: "requesting"})
+	if id == "codex" {
+		err = c.codex(ctx, show)
+	} else {
+		err = c.kimi(ctx, show)
+	}
+	if err != nil {
+		return "authorization", err
+	}
+	show(Step{Stage: "checking"})
+	verify, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
+	var check *exec.Cmd
+	if id == "codex" {
+		check = c.command(verify, "exec", "--skip-git-repo-check", "--ephemeral", "--sandbox", "read-only", "Reply OK.")
+	} else {
+		check = c.command(verify, "--print", "--prompt=Reply OK.", "--output-format", "text")
+	}
+	var reply confirmation
+	check.Stdout = &reply
+	if err = check.Run(); err != nil || !reply.nonempty {
+		return "verification", err
+	}
+	archive, err := profile(c.home, id)
+	if err != nil {
+		return "storage", err
+	}
+	sealed, err := plan.SealBrowser(public, archive)
+	if err != nil {
+		return "storage", err
+	}
+	if err = ctx.Err(); err != nil {
+		return "cancelled", err
+	}
+	return "saved", store.WriteFile(plan.ProfileFile(id), sealed)
+}

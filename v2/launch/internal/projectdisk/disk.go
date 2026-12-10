@@ -144,16 +144,24 @@ func (d *Disk) Exists(name string) (bool, error) {
 	return err == nil, err
 }
 func (d *Disk) ReadFile(name string) ([]byte, error) {
+	var data bytes.Buffer
+	err := d.CopyTo(name, &data)
+	return data.Bytes(), err
+}
+func (d *Disk) CopyTo(name string, dst io.Writer) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	var f lfs.File
-	if e := d.fs.OpenFile(&f, name, lfs.ReadOnly); e != nil {
-		return nil, e
+	if err := d.fs.OpenFile(&f, name, lfs.ReadOnly); err != nil {
+		return err
 	}
-	data, e := io.ReadAll(&f)
-	return data, errors.Join(e, f.Close())
+	_, err := io.Copy(dst, &f)
+	return errors.Join(err, f.Close())
 }
 func (d *Disk) WriteFile(name string, data []byte) error {
+	return d.CopyFrom(name, bytes.NewReader(data))
+}
+func (d *Disk) CopyFrom(name string, src io.Reader) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	var f lfs.File
@@ -161,7 +169,7 @@ func (d *Disk) WriteFile(name string, data []byte) error {
 	if e := d.fs.OpenFile(&f, tmp, lfs.Create|lfs.Truncate|lfs.WriteOnly); e != nil {
 		return e
 	}
-	_, e := f.Write(data)
+	_, e := io.Copy(&f, src)
 	if e = errors.Join(e, f.Close()); e != nil {
 		_ = d.fs.Remove(tmp)
 		return e

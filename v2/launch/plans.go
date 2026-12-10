@@ -25,6 +25,9 @@ func planRoutes(mux *http.ServeMux, store projectStore, proof string) {
 	}
 	var attempts sync.Map
 	record := func(id, stage string) { attempts.Store(id, attempt{stage, time.Now().UnixMilli()}) }
+	browserKeys := deviceRoutes(mux, store, record)
+	modelRoutes(mux, store, browserKeys, record)
+	consoleRoutes(mux, store, proof)
 	mux.HandleFunc("/api/plans", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if !localRequest(r) {
@@ -46,7 +49,7 @@ func planRoutes(mux *http.ServeMux, store projectStore, proof string) {
 				}
 				activity[p.ID] = a
 			}
-			ok, err := store.Exists("plan-" + p.ID + ".sealed")
+			ok, err := store.Exists(plan.ProfileFile(p.ID))
 			if err != nil {
 				http.Error(w, "Could not read subscriptions", 500)
 				return
@@ -57,12 +60,13 @@ func planRoutes(mux *http.ServeMux, store projectStore, proof string) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(struct {
+			Browser   bool               `json:"browserLogin"`
 			Activity  map[string]attempt `json:"activity"`
 			Providers []plan.Provider    `json:"providers"`
 			Connected []string           `json:"connected"`
 			Instance  string             `json:"instance"`
 			HostOS    string             `json:"hostOS,omitempty"`
-		}{activity, plan.Providers, connected, plan.Instance(proof), os.Getenv("HORNHOOF_MANAGER_OS")})
+		}{len(browserKeys["codex"]) == 32, activity, plan.Providers, connected, plan.Instance(proof), os.Getenv("HORNHOOF_MANAGER_OS")})
 	})
 	mux.HandleFunc("/api/plan-profile/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -71,7 +75,7 @@ func planRoutes(mux *http.ServeMux, store projectStore, proof string) {
 			http.Error(w, "Forbidden", 403)
 			return
 		}
-		file := "plan-" + id + ".sealed"
+		file := plan.ProfileFile(id)
 		switch r.Method {
 		case "GET":
 			data, err := store.ReadFile(file)
@@ -100,7 +104,7 @@ func planRoutes(mux *http.ServeMux, store projectStore, proof string) {
 				http.Error(w, "Profile exceeds limit", 413)
 				return
 			}
-			if len(body) <= plan.EnvelopeSize || body[0] != plan.EnvelopeVersion {
+			if len(body) <= plan.EnvelopeSize || (body[0] != plan.EnvelopeVersion && body[0] != plan.BrowserEnvelope) {
 				http.Error(w, "Invalid sealed profile", 400)
 				return
 			}

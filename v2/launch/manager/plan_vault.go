@@ -6,7 +6,7 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
-	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/Invariant0x/hornhoof/v2/launch/internal/plan"
@@ -33,6 +33,18 @@ func profileKey(p project, provider string) ([]byte, func(), error) {
 		return nil, nil, err
 	}
 	keyFile := planKeyFile(file)
+	key, err := machineProfileKey(keyFile)
+	if err != nil {
+		return nil, nil, err
+	}
+	release, err := lockProject(keyFile)
+	if err != nil {
+		return nil, nil, fmt.Errorf("another subscription sign-in is in progress: %w", err)
+	}
+	return plan.ScopedKey(key, provider), release, nil
+}
+
+func machineProfileKey(keyFile string) ([]byte, error) {
 	key, err := os.ReadFile(keyFile)
 	if errors.Is(err, os.ErrNotExist) {
 		key = make([]byte, 32)
@@ -41,17 +53,29 @@ func profileKey(p project, provider string) ([]byte, func(), error) {
 		}
 	}
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if len(key) != 32 {
-		return nil, nil, fmt.Errorf("invalid machine profile key for %s", p.name)
+		return nil, fmt.Errorf("invalid machine profile key")
 	}
-	release, err := lockProject(keyFile)
+	return key, nil
+}
+
+func browserPublicKeys(file string) (string, error) {
+	key, err := machineProfileKey(planKeyFile(file))
 	if err != nil {
-		return nil, nil, fmt.Errorf("another subscription sign-in is in progress: %w", err)
+		return "", err
 	}
-	derived, _ := hex.DecodeString(plan.Grant(string(key), "profile/"+provider))
-	return derived, release, nil
+	keys := map[string][]byte{}
+	for _, p := range plan.Providers {
+		public, err := plan.PublicKey(plan.ScopedKey(key, p.ID))
+		if err != nil {
+			return "", err
+		}
+		keys[p.ID] = public
+	}
+	data, err := json.Marshal(keys)
+	return string(data), err
 }
 
 type planVault struct {
@@ -91,6 +115,9 @@ func (v planVault) load(ctx context.Context) ([]byte, error) {
 	b, err := io.ReadAll(io.LimitReader(res.Body, plan.MaxProfile+1))
 	if err != nil {
 		return nil, err
+	}
+	if len(b) > 0 && int64(len(b)) <= plan.MaxProfile && b[0] == plan.BrowserEnvelope {
+		return plan.OpenBrowser(v.key, b)
 	}
 	gcm, err := v.cipher()
 	if err != nil {

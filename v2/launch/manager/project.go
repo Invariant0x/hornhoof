@@ -29,6 +29,8 @@ const composeFile = `services:
     pids_limit: 64
     user: "65532:65532"
     read_only: true
+    tmpfs: ["/tmp:rw,exec,nosuid,nodev,mode=1777,size=768m"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
@@ -160,7 +162,20 @@ func setProject(name, display string, old *project, existing []project, percent,
 		cleanImage(tag)
 		return err
 	}
-	data := renderCompose(name, display, tag, port, percent, diskGiB, limits)
+	_, keyErr := os.Stat(planKeyFile(file))
+	if old == nil && os.IsNotExist(keyErr) {
+		defer func() {
+			if _, e := os.Stat(file); os.IsNotExist(e) {
+				os.Remove(planKeyFile(file))
+			}
+		}()
+	}
+	keys, err := browserPublicKeys(file)
+	if err != nil {
+		cleanImage(tag)
+		return err
+	}
+	data := renderCompose(name, display, tag, port, percent, diskGiB, limits, keys)
 	if err = writeFile(file, []byte(data)); err != nil {
 		cleanImage(tag)
 		return err
@@ -202,7 +217,7 @@ func projectPort(old *project, existing []project) (int, error) {
 	}
 	return availablePort(existing)
 }
-func renderCompose(name, display, tag string, port, percent, diskGiB int, limits limits) string {
+func renderCompose(name, display, tag string, port, percent, diskGiB int, limits limits, browserKeys ...string) string {
 	diskSettings := ""
 	if diskGiB > 0 {
 		size := int64(diskGiB) << 30
@@ -210,6 +225,9 @@ func renderCompose(name, display, tag string, port, percent, diskGiB int, limits
 		if display != "" {
 			quoted, _ := json.Marshal(strings.ReplaceAll(display, "$", "$$"))
 			nameSetting = "      HORNHOOF_PROJECT_NAME: " + string(quoted) + "\n"
+		}
+		if len(browserKeys) > 0 {
+			nameSetting += "      HORNHOOF_PROFILE_PUBLIC_KEYS: '" + browserKeys[0] + "'\n"
 		}
 		diskSettings = fmt.Sprintf(diskCompose, diskGiB, size, runtime.GOOS, nameSetting, size, size)
 	}
@@ -250,7 +268,7 @@ func rollbackProject(name, file string, previous []byte, port int, start, addedD
 	if err := os.Remove(file); err != nil {
 		return err
 	}
-	return os.Remove(filepath.Dir(file))
+	return removeConfig(file)
 }
 
 func dockerHint(action, name string) string {

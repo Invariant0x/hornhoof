@@ -1,0 +1,56 @@
+{
+  "codex-arm64": {
+    "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.175.0-linux-arm64.tgz",
+    "member": "package/vendor/aarch64-unknown-linux-musl/bin/codex",
+    "sha256": "923388e6efdfe5aad451cbbbbbdb6942e4cb56d760f440a7c412ace24e77a752",
+    "bytes": 289943712
+  },
+  "node-arm64": {
+    "url": "https://registry.npmjs.org/node-linux-arm64/-/node-linux-arm64-24.15.0.tgz",
+    "member": "package/bin/node",
+    "sha256": "d0b9f94a9771bba3c30a54f0aee622fa0bee37be684cc1df6da2d3448606d98d",
+    "bytes": 120702160
+  },
+  "codex-amd64": {
+    "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.175.0-linux-x64.tgz",
+    "member": "package/vendor/x86_64-unknown-linux-musl/bin/codex",
+    "sha256": "fa832e9d70ff4dd36ae29ac1fa3bfa58f37d4a54e5c0ebfa7b05829bdadf28b0",
+    "bytes": 293550904
+  },
+  "node-amd64": {
+    "url": "https://registry.npmjs.org/node-linux-x64/-/node-linux-x64-24.15.0.tgz",
+    "member": "package/bin/node",
+    "sha256": "d1de76d8edf2fededf6f8b30d244e2c0529ac607923a018283b77e9c74bd932c",
+    "bytes": 122889056
+  },
+  "kimi": {
+    "url": "https://registry.npmjs.org/@moonshot-ai/kimi-code/-/kimi-code-2.10.0.tgz",
+    "member": "package/dist/main.mjs",
+    "sha256": "a557f23402c9157f24f868e543b8d8f8abf11fc68311ec2adbaefb7fc107f8c3",
+    "bytes": 26224819
+  },
+  "claude-arm64": {
+    "url": "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-arm64/-/claude-code-linux-arm64-2.1.341.tgz",
+    "member": "package/claude",
+    "sha256": "b406fb810df10643416b6699bcab0c64a4bb6c7a766b5c09a591ae0f7d3f6b91",
+    "bytes": 321906432
+  },
+  "claude-amd64": {
+    "url": "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.341.tgz",
+    "member": "package/claude",
+    "sha256": "7ed575937424744e244f16560d71438c1f4e77f3d1487b24d153d2750eb4baaa",
+    "bytes": 300528488
+  },
+  "antigravity-arm64": {
+    "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/linux-arm/cli_linux_arm64.tar.gz",
+    "member": "antigravity",
+    "sha256": "3939d744421f1dc2a201064330fc7b861d1647ea0ba6b76a8cb5641171b70932",
+    "bytes": 307516416
+  },
+  "antigravity-amd64": {
+    "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/linux-x64/cli_linux_x64.tar.gz",
+    "member": "antigravity",
+    "sha256": "ac7c7ffdd49aad6a38cf7c71177782c29d2e8d6d7c7508951ba8674cca3dfb16",
+    "bytes": 327418880
+  }
+}

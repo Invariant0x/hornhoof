@@ -1,0 +1,87 @@
+// The tab that starts a sign-in owns its short-lived status capability.
+const key = 'hornhoof.device-login';
+const el = id => document.getElementById(id);
+let job;
+try { job = JSON.parse(sessionStorage.getItem(key)); } catch {}
+let provider, labels, refresh, timer, action, step;
+const pending = () => ['downloading','requesting','waiting','checking'].includes(step?.stage);
+function remember(value) {
+  job = value;
+  try { if (job) sessionStorage.setItem(key,JSON.stringify(job)); else sessionStorage.removeItem(key); } catch {}
+}
+function display() {
+  el('device-login').hidden = !provider;
+  if (!provider) return;
+  const active = job?.id === provider && pending();
+  el('device-start').hidden = active;
+  el('device-start').disabled = Boolean(action);
+  el('device-cancel').hidden = !active;
+  const status = el('device-status');
+  status.textContent = labels[step?.stage] || '';
+  status.classList.toggle('busy', Boolean(active));
+  const waiting = active && step.stage === 'waiting';
+  el('device-steps').hidden = !waiting;
+  el('device-code').textContent = waiting ? step.code : '';
+  const site = el('verification-site');
+  if (waiting) {
+    site.href = step.url;
+    site.textContent = labels.visitSite + ' · ' + new URL(step.url).hostname;
+  } else site.removeAttribute('href');
+}
+async function poll() {
+  clearTimeout(timer);
+  const current = job;
+  if (!current || current.id !== provider) return;
+  try {
+    const r = await fetch('/api/device/'+current.id,{headers:{Authorization:'Bearer '+current.session}});
+    if (current !== job || current.id !== provider) return;
+    if (r.status === 403) { remember(null);step={stage:'expired'};display();return; }
+    if (!r.ok) throw Error();
+    const next = await r.json();
+    if (current !== job || current.id !== provider) return;
+    step = next;
+    if (!pending()) { remember(null); refresh(); }
+  } catch {
+    if (current !== job || current.id !== provider) return;
+    step = {stage:'plansError'};
+  }
+  display();
+  if (job === current && current.id === provider && !document.hidden) timer = setTimeout(poll,1500);
+}
+export function deviceLogin(id,text,reload) {
+  labels=text;refresh=reload;
+  if (provider!==id) {
+    provider=id;step=null;clearTimeout(timer);
+    if (id && job?.id===id) {step={stage:'requesting'};poll();}
+  }
+  display();
+}
+el('device-start').addEventListener('click',async () => {
+  if (!provider || action) return;
+  const id=provider;
+  action=true;display();
+  try {
+    const r=await fetch('/api/device/'+id,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+    if (!r.ok) { if(id===provider) step={stage:r.status===409?'loginBusy':'plansError'};return; }
+    const {session}=await r.json();
+    remember({id,session});
+    if(id===provider){step={stage:'downloading'};poll();}
+  } catch { if(id===provider) step={stage:'plansError'}; }
+  finally {action=false;display();}
+});
+el('device-cancel').addEventListener('click',async () => {
+  const current=job;
+  if (!current || current.id!==provider) return;
+  try {
+    const r=await fetch('/api/device/'+current.id,{method:'DELETE',headers:{Authorization:'Bearer '+current.session}});
+    if (!r.ok) throw Error();
+    if(job===current){remember(null);step=null;clearTimeout(timer);}
+  } catch {if(job===current) step={stage:'plansError'};}
+  display();
+});
+el('copy-code').addEventListener('click',async () => {
+  if (!step?.code) return;
+  try { await navigator.clipboard.writeText(step.code);el('copy-code').textContent=labels.copied; }
+  catch {const range=document.createRange();range.selectNodeContents(el('device-code'));getSelection().removeAllRanges();getSelection().addRange(range);}
+});
+document.addEventListener('visibilitychange',()=>{clearTimeout(timer);if(!document.hidden)poll();});
