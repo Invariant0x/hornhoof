@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 
 const banner = [
@@ -9,6 +10,31 @@ const banner = [
 ];
 const usage = 'Usage: node start.mjs';
 const host = '127.0.0.1';
+
+function openBrowser(url) {
+  let command;
+  let args = [url];
+  if (process.platform === 'darwin') {
+    command = 'open';
+  } else if (process.platform === 'win32' || process.env.WSL_DISTRO_NAME) {
+    command = 'rundll32.exe';
+    args = ['url.dll,FileProtocolHandler', url];
+  } else if (process.platform === 'linux' && (process.env.DISPLAY || process.env.WAYLAND_DISPLAY)) {
+    command = 'xdg-open';
+  }
+
+  if (!command || !process.stdout.isTTY) {
+    console.log('  Open in your browser:');
+  } else {
+    console.log('  Opening your browser...');
+    const child = spawn(command, args, { stdio: 'ignore', windowsHide: true });
+    const failed = () => console.error('  Could not open the browser. Open the address above.');
+    child.once('error', failed);
+    child.once('exit', code => { if (code !== 0) failed(); });
+    child.unref();
+  }
+  console.log('  ' + url + '\n');
+}
 
 function launch() {
   const tty = process.stdout.isTTY && process.env.TERM !== 'dumb';
@@ -35,7 +61,7 @@ function launch() {
   });
   server.listen(0, host, () => {
     console.log('  [OK] Local server ready');
-    console.log('  http://' + host + ':' + server.address().port + '/\n');
+    openBrowser('http://' + host + ':' + server.address().port + '/');
     console.log('  Ctrl+C to stop');
     process.once('SIGINT', () => {
       server.close(() => console.log('\n  Server stopped'));

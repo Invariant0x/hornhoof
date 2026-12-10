@@ -110,6 +110,7 @@ Use the [launcher](../../../prototypes/first-launch/start.mjs) with an installed
 | 1.1a macOS | Checked the normal and narrow terminal, English output, local HTTP, restart, and Ctrl+C. |
 | 1.1b Linux | Checked English startup and local HTTP in a read-only Node container with its external network disabled. |
 | 1.1c Windows | The Head of Marketing confirmed that the available runtime is a Linux container in WSL 2. Task 1525 closed with this access limitation. Verification in native Windows PowerShell remains open. [ARSpatially task 1525](https://arspatially.hornhoof.org/tasks/71e52a32-a82c-4d35-b603-e9520192a163) |
+| 1.1d Browser launch | On macOS, the interactive command opened the printed loopback address in the default browser after the server was listening. The browser received HTTP 200 and the page showed “Local server ready”. Redirected output and headless Linux provide the address for manual use. An unavailable or failed opener leaves the local server accessible. |
 
 The game starts in English and offers Russian in its interface settings. Save the player’s selection for future game sessions. Repository documentation and code comments use English.
 

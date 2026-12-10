@@ -31,6 +31,7 @@ test('starts in English under a Russian system locale', { timeout: 8000 }, async
   });
   assert.ok(output.includes('HORNHOOF'));
   assert.ok(output.includes('Local server ready'));
+  assert.ok(output.includes('Open in your browser:\n  ' + url));
   assert.ok(!output.includes('\x1b'));
   const response = await fetch(url);
   assert.equal(response.status, 200);
