@@ -5,12 +5,25 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { builtinSkin } from '../../apps/web/src/skins/registry.ts';
 
+import { COMPANY_TEMPLATES } from '../../packages/protocol/src/catalog.ts';
+import * as en from '../../apps/web/src/i18n/company-templates.en.ts';
+import * as ru from '../../apps/web/src/i18n/company-templates.ru.ts';
+
 const root = import.meta.dirname;
 const sources = {repo: resolve(root, '../..'), art: process.env.HORNHOOF_ARTWORK || join(homedir(), 'HornhoofArtWork')};
 function source(ref) {
   const [scope, path] = ref.split(':');
   return join(sources[scope], path);
 }
+const languages = Object.entries({en, ru});
+const templates = [{key:'', departments:[]}, ...COMPANY_TEMPLATES].map(({key, departments}) => {
+  const labels = Object.fromEntries(languages.map(([language, text]) => [language, {
+    ...text.companyTemplateText[key || 'empty'],
+    departments: departments.map(d => d.name || text.departmentText[d.template].name),
+  }]));
+  return {key, labels};
+});
+writeFileSync(join(root, 'ui/company-templates.json'), JSON.stringify(templates));
 copyFileSync(source('repo:.github/assets/logo.svg'), join(root, 'ui/favicon.svg'));
 const layout = readFileSync(join(root, 'ui/picker.css'), 'utf8');
 for (const entry of readdirSync(join(root,'worlds'), {withFileTypes:true}).filter(item => item.isDirectory())) {

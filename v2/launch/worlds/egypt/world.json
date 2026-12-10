@@ -37,19 +37,5 @@
         "en": "city.webp"
       }
     }
-  ],
-  "setup": {
-    "name": {
-      "en": "Name your city",
-      "ru": "Назови свой город"
-    },
-    "label": {
-      "en": "City name",
-      "ru": "Название города"
-    },
-    "types": {
-      "en": "Choose your settlement type",
-      "ru": "Выбери тип поселения"
-    }
-  }
+  ]
 }

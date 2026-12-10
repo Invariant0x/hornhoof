@@ -97,3 +97,18 @@ func TestExistingDraftIsPreserved(t *testing.T) {
 		t.Fatal("lost previous goal")
 	}
 }
+
+func TestCompanyTemplateIsSeparateFromWorldScene(t *testing.T) {
+	disk := testDisk(t)
+	h := routes(disk)
+	const body = `{"name":"Memphis","world":"egypt","scenario":"city","template":"video_studio"}`
+	if res := companyCall(h, "POST", strings.Replace(body, "video_studio", "unknown_kit", 1), ""); res.Code != 400 {
+		t.Fatalf("unknown template: %d", res.Code)
+	}
+	if res := companyCall(h, "POST", body, ""); res.Code != 201 {
+		t.Fatalf("company with a separate template: %d %s", res.Code, res.Body.String())
+	}
+	if res := companyCall(routes(disk), "GET", "", ""); !strings.Contains(res.Body.String(), `"template":"video_studio"`) || !strings.Contains(res.Body.String(), `"scenario":"city"`) {
+		t.Fatal(res.Body.String())
+	}
+}

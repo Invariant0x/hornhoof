@@ -4,13 +4,6 @@ import "testing"
 
 func TestStarterArtworkAndLabels(t *testing.T) {
 	for _, pack := range packs {
-		for lang := range pack.Name {
-			for _, key := range []string{"name", "label", "types"} {
-				if pack.Setup[key][lang] == "" {
-					t.Errorf("%s/%s missing %s prompt", pack.ID, lang, key)
-				}
-			}
-		}
 		ids := make(map[string]bool)
 		if len(pack.Scenarios) == 0 {
 			t.Errorf("%s has no starting scene", pack.ID)

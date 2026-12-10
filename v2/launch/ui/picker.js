@@ -1,5 +1,6 @@
 import { messages } from './messages.js';
 import { companyAddress } from './connection.js';
+import { renderTemplates, describeTemplate, showCompanyTemplate } from './company-templates.js';
 import { initWorlds, renderWorlds } from './world-picker.js';
 import { renderScenarios, renderScene } from './scenes.js';
 
@@ -47,7 +48,6 @@ function progress(labels) {
 function render() {
   const labels = messages[language];
   const pack = packs.find(p => p.id === world);
-  const phrase = key => pack.setup[key][language] || pack.setup[key].en;
   const panel = ['signin','invite'].includes(step) ? 'existing' : step;
   document.documentElement.lang = language;
   document.documentElement.dataset.world = world;
@@ -58,12 +58,10 @@ function render() {
   let title = labels[step];
   let notice = labels[error] || '';
   if (step === 'world' && !renderWorlds(packs, world, language, labels)) notice = labels.empty;
-  if (step === 'name') {
-    title = phrase('name');
-    byId('name-label').textContent = phrase('label');
-  }
   if (step === 'types') {
-    title = phrase('types');
+    draft.template = renderTemplates(language, draft.template);
+    describeTemplate(language, draft.template || '', labels.departments);
+    byId('scenario-grid').setAttribute('aria-label',labels.startingScene);
     if (!pack.scenarios.some(s => s.id === draft.scenario)) draft.scenario = pack.scenarios[0].id;
     renderScenarios(pack, language, draft.scenario);
   }
@@ -71,6 +69,7 @@ function render() {
   if (step === 'scene') {
     title = company.name;
     renderScene(pack, pack.scenarios.find(s => s.id === company.scenario), language);
+    showCompanyTemplate(language, company.template, labels.departments);
   }
   byId('heading').textContent = title;
   document.title = title + ' | Hornhoof';
@@ -125,7 +124,7 @@ async function create(event) {
   button.disabled = true;
   try {
     const res = await fetch('/api/company',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({name:nameField.value.trim(),world,scenario:draft.scenario})});
+      body:JSON.stringify({name:nameField.value.trim(),world,scenario:draft.scenario,template:draft.template || undefined})});
     if (res.status === 409) { await load(); return; }
     if (!res.ok) throw new Error();
     openCompany((await res.json()).company);
@@ -154,7 +153,12 @@ byId('name-step').addEventListener('submit', event => {
   if (!nameField.value) { nameField.setCustomValidity(messages[language].blank); nameField.reportValidity(); return; }
   keepDraft(); location.hash = 'types';
 });
-byId('types-step').addEventListener('change', event => {draft.scenario = event.target.value; keepDraft();});
+byId('template-grid').addEventListener('change', event => {
+  draft.template = event.target.value;
+  describeTemplate(language, draft.template, messages[language].departments);
+  keepDraft();
+});
+byId('scenario-grid').addEventListener('change', event => { draft.scenario = event.target.value; keepDraft(); });
 byId('types-step').addEventListener('submit', create);
 address.addEventListener('input', () => address.setCustomValidity(''));
 byId('existing-step').addEventListener('submit', event => {

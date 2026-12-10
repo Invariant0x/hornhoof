@@ -7,6 +7,7 @@
   <meta name="description" content="Create your Hornhoof company or open an existing company.">
   <link rel="icon" type="image/svg+xml" href="/ui/favicon.svg">
   <script type="application/json" id="catalog">{{.Catalog}}</script>
+  <script type="application/json" id="company-templates">{{.Templates}}</script>
   <script>{{.Preferences}}</script>
   <style>{{.Themes}}
 {{.Layout}}</style>
@@ -60,18 +61,27 @@
       <div class="actions"><a href="#connect" data-text="back">Back</a><a class="primary" data-text="next" id="next" href="#name">Continue</a></div>
       </section>
       <form id="name-step" hidden>
-        <label for="company-name" id="name-label">Company name</label>
-        <input id="company-name" type="text" maxlength="80" autocomplete="organization" required>
+        <input id="company-name" aria-labelledby="heading" type="text" maxlength="80" autocomplete="organization" required>
         <div class="actions"><a href="#world" data-text="back">Back</a><button class="primary" type="submit" data-text="next">Continue</button></div>
       </form>
       <form id="types-step" hidden>
-        <fieldset class="options" id="scenario-grid" aria-labelledby="heading"></fieldset>
+        <fieldset id="template-grid" aria-labelledby="heading"></fieldset>
+        <p id="template-detail"></p>
+        <p id="template-departments" class="department-list"></p>
+        <details id="scene-options">
+          <summary data-text="startingScene">Starting scene</summary>
+          <fieldset class="options" id="scenario-grid" aria-label="Starting scene"></fieldset>
+        </details>
         <div class="actions"><a href="#name" data-text="back">Back</a><button class="primary" type="submit" data-text="newCompany">Create a company</button></div>
       </form>
       <section id="scene-step" hidden>
-        <p id="scene-type"></p>
+        <p id="scene-type"><span id="scene-template"></span><span id="scene-name"></span></p>
+        <p id="company-departments" class="department-list" hidden></p>
         <picture><source media="(max-width:460px)"><img id="scene-art" fetchpriority="high" alt=""></picture>
       </section>
+      <template id="template-option"><label class="template-option">
+        <input type="radio" name="company-template" required><span></span>
+      </label></template>
       <template id="scenario-card"><label class="card">
         <input type="radio" name="scenario" required>
         <img alt="">

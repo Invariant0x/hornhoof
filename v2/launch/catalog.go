@@ -21,14 +21,37 @@ type starter struct {
 }
 
 type worldPack struct {
-	Setup     map[string]map[string]string `json:"setup"`
-	Scenarios []starter                    `json:"scenarios"`
-	ID        string                       `json:"id"`
-	Order     int                          `json:"order"`
-	Name      map[string]string            `json:"name"`
-	Detail    map[string]string            `json:"detail"`
-	Warm      []string                     `json:"warm,omitempty"`
+	Scenarios []starter         `json:"scenarios"`
+	ID        string            `json:"id"`
+	Order     int               `json:"order"`
+	Name      map[string]string `json:"name"`
+	Detail    map[string]string `json:"detail"`
+	Warm      []string          `json:"warm,omitempty"`
 }
+
+type templateText struct {
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+	Departments []string `json:"departments"`
+}
+type companyTemplate struct {
+	Key    string                  `json:"key"`
+	Labels map[string]templateText `json:"labels"`
+}
+
+func readTemplates() []companyTemplate {
+	data, err := assets.ReadFile("ui/company-templates.json")
+	if err != nil {
+		panic(err)
+	}
+	var templates []companyTemplate
+	if err := json.Unmarshal(data, &templates); err != nil {
+		panic(err)
+	}
+	return templates
+}
+
+var companyTemplates = readTemplates()
 
 func readCatalog() ([]worldPack, []byte, string) {
 	paths, err := fs.Glob(assets, "worlds/*/world.json")
@@ -67,6 +90,10 @@ func readCatalog() ([]worldPack, []byte, string) {
 	if err != nil {
 		panic(err)
 	}
+	templateData, err := json.Marshal(companyTemplates)
+	if err != nil {
+		panic(err)
+	}
 	doc, err := assets.ReadFile("ui/index.html")
 	if err != nil {
 		panic(err)
@@ -83,11 +110,11 @@ func readCatalog() ([]worldPack, []byte, string) {
 	view := template.Must(template.New("picker").Parse(string(doc)))
 	// Scripts and CSS come from the embedded build. json.Marshal escapes HTML in catalog strings.
 	err = view.Execute(&html, struct {
-		DefaultWorld         string
-		Packs                []worldPack
-		Catalog, Preferences template.JS
-		Themes, Layout       template.CSS
-	}{packs[0].ID, packs, template.JS(data), template.JS(prefs), template.CSS(styles.String()), template.CSS(layout)})
+		DefaultWorld                    string
+		Packs                           []worldPack
+		Catalog, Templates, Preferences template.JS
+		Themes, Layout                  template.CSS
+	}{packs[0].ID, packs, template.JS(data), template.JS(templateData), template.JS(prefs), template.CSS(styles.String()), template.CSS(layout)})
 	if err != nil {
 		panic(err)
 	}

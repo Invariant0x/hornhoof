@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"unicode"
@@ -25,7 +26,8 @@ type startingScene struct {
 	Scenario string `json:"scenario"`
 }
 type companySetup struct {
-	Name string `json:"name"`
+	Name     string `json:"name"`
+	Template string `json:"template,omitempty"`
 	startingScene
 }
 type company struct {
@@ -123,6 +125,10 @@ func readSetup(w http.ResponseWriter, r *http.Request) (companySetup, bool) {
 	input.Name = strings.TrimSpace(input.Name)
 	if input.Name == "" || utf8.RuneCountInString(input.Name) > 80 || strings.IndexFunc(input.Name, unicode.IsControl) >= 0 || !knownScene(input.startingScene) {
 		http.Error(w, "Enter a name and choose a company type for this world", 400)
+		return input, false
+	}
+	if !slices.ContainsFunc(companyTemplates, func(t companyTemplate) bool { return t.Key == input.Template }) {
+		http.Error(w, "Unknown company template", 400)
 		return input, false
 	}
 	return input, true

@@ -1,3 +1,4 @@
+import { departmentText, companyTemplateText } from './company-templates.en';
 import { NOTIFICATION_NAMES } from '@hornhoof/protocol';
 import type { BuiltinSkinId } from '../skins/registry';
 import type { SkinErrorCode } from '../skins/validate';
@@ -2262,19 +2263,7 @@ export const en = {
     closeCard: 'Nothing to hire, close',
     noServing: 'No subscription serves this department yet. Connect one in Subscriptions; those hired now will wait.',
   },
-  templates: {
-    operations: { name: 'Operations', description: 'Always there: sets up tools, accounts, registrations and integrations for the other departments, and fixes what breaks.' },
-    development: { name: 'Development', description: 'Builds and ships the products: code, tests, releases.' },
-    video_production: { name: 'Video production', description: 'Plans, makes, checks and delivers videos.' },
-    marketing: { name: 'Marketing', description: 'Tells the market about the products: positioning, content, campaigns, launches.' },
-    sales: { name: 'Sales', description: 'Finds customers and closes deals.' },
-    business_development: { name: 'Business development', description: 'Partnerships, new markets and new lines of business.' },
-    design: { name: 'Design', description: 'Interfaces, brand and visual materials.' },
-    support: { name: 'Support', description: 'Answers customers and passes what they report to the right department.' },
-    finance: { name: 'Finance', description: 'Budget, payments, invoices and reports.' },
-    home_devices: { name: 'Home devices', description: 'Looks after the home network and devices: Wi-Fi, routers, smart home, updates and tuning.' },
-    household: { name: 'Household', description: 'Shopping lists and supplies, bills and subscriptions, chores, the family calendar and reminders. Buying or paying waits for a person.' },
-  },
+  templates: departmentText,
   /* The division templates by key, for a division the orchestrator proposes to make (#2470). */
   divisionTemplates: {
     marketing: { name: 'Marketing', description: 'Content, video production and the management of campaigns, with one project manager who hands each campaign from department to department.' },
@@ -2284,17 +2273,7 @@ export const en = {
     hint: 'A template creates its departments and their employees right away. They start working as soon as you connect a subscription. You can change everything later. Pick one, or start empty.',
     employees: (n: number) => `${n} ${plural('en', n, { one: 'employee', other: 'employees' })}`,
     departments: (list: string) => `Departments: ${list}.`,
-    empty: { name: 'Start empty', description: 'No departments yet. The orchestrator asks about your company and builds them with you.' },
-    project: { name: 'Project team', description: 'A few people building one product.' },
-    startup: { name: 'Startup', description: 'Development, design, marketing and business development.' },
-    video_studio: { name: 'Video studio', description: 'Make videos from brief to delivery. Add a video generation API key to the vault and set its spending limit when you are ready to make shots.' },
-    studio: { name: 'Studio with products', description: 'One development department with several products under it.' },
-    corporation: { name: 'Full company', description: 'Every department, with products under development.' },
-    security: { name: 'Cybersecurity company', description: 'Development with security and a red team, plus operations, sales and support, to protect the company and its clients.' },
-    opensource: { name: 'Open-source project', description: 'Development and support for a project people build together.' },
-    agency: { name: 'Agency', description: 'Sales, delivery through operations, and support for client work.' },
-    lab: { name: 'Research lab', description: 'Development with an architect and documentation, for research work.' },
-    home: { name: 'Home', description: 'Helpers for the home network, devices, bills and everyday chores.' },
+    ...companyTemplateText,
   },
   tasks: {
     hideSecret: { vault: 'Save passwords in the company vault', action: 'Hide secret', value: 'Secret to hide', hint: 'Select the secret in the task or its log, or paste it here: at least 8 characters. All stored copies will be replaced with [hidden].', confirm: 'Hide everywhere', hiding: 'Hiding...', done: 'Secret hidden.', failed: 'The secret could not be hidden. Check your access and select the text again.' },

@@ -39,19 +39,5 @@
         "ru": "company-ru.webp"
       }
     }
-  ],
-  "setup": {
-    "name": {
-      "en": "Name your company",
-      "ru": "Назови свою компанию"
-    },
-    "label": {
-      "en": "Company name",
-      "ru": "Название компании"
-    },
-    "types": {
-      "en": "Choose your company type",
-      "ru": "Выбери тип компании"
-    }
-  }
+  ]
 }

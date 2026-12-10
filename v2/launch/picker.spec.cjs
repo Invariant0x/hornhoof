@@ -1,5 +1,6 @@
 const { test: base, expect } = require('@playwright/test');
 const { execFileSync } = require('node:child_process');
+const { COMPANY_TEMPLATE_KEYS } = require('@hornhoof/protocol/catalog');
 
 const docker = (...args) => execFileSync('docker',args,{encoding:'utf8'}).trim();
 const test = base.extend({
@@ -53,7 +54,8 @@ for (const [world, types] of Object.entries({cyberpunk:['studio','company'],egyp
       await page.locator('#next').click();
       await step(page,3);
       const name=world==='egypt'?'Memphis':'North Studio';
-      await expect(page.locator('#name-label')).toHaveText((world==='egypt'?['City name','Название города']:['Company name','Название компании'])[i]);
+      await expect(page.getByRole('heading',{level:1})).toHaveText(['Your company name','Название твоей компании'][i]);
+      await expect(page.locator('#company-name')).toHaveAccessibleName(['Your company name','Название твоей компании'][i]);
       await page.locator('#company-name').fill('   ');
       await page.locator('#name-step button').click();
       await expect(page.locator('#company-name')).toBeFocused();
@@ -62,6 +64,16 @@ for (const [world, types] of Object.entries({cyberpunk:['studio','company'],egyp
       await expect(page.locator('#company-name')).toHaveValue(name);
       await page.locator('#name-step button').click();
       await step(page,4);
+      const templates=page.locator('#template-grid input');
+      expect(await templates.evaluateAll(nodes => nodes.map(n => n.value))).toEqual(['',...COMPANY_TEMPLATE_KEYS]);
+      await expect(templates.first()).toBeChecked();
+      const kit = i===0 ? 'agency' : 'video_studio';
+      const kitCard = page.locator('#template-grid label').filter({has:page.locator('input[value="'+kit+'"]')});
+      await kitCard.click();
+      const kitName = await kitCard.innerText();
+      const departments = await page.locator('#template-departments').innerText();
+      expect(departments.length).toBeGreaterThan(12);
+      await page.locator('#scene-options summary').click();
       const choices=page.locator('#scenario-grid label');
       await choices.nth(i).click();
       await page.locator('#types-step a').click();
@@ -69,10 +81,14 @@ for (const [world, types] of Object.entries({cyberpunk:['studio','company'],egyp
       await page.locator('#name-step button').click();
       await page.reload();
       await expect(page.locator('#scenario-grid input:checked')).toHaveValue(types[i]);
+      await expect(page.locator('#template-grid input:checked')).toHaveValue(kit);
       expect((await (await request.get(companyURL+'api/company')).json()).company).toBeNull();
       await page.locator('#types-step button').click();
       await expect(page.getByRole('heading',{level:1})).toHaveText(name);
       await expect(page.getByRole('progressbar')).toHaveCount(0);
+      await expect(page.locator('#scene-type')).toContainText(kitName);
+      await expect(page.locator('#company-departments')).toHaveText(departments);
+      expect((await (await request.get(companyURL+'api/company')).json()).company.template).toBe(kit);
       await expect(page.locator('#scene-art')).toBeVisible();
       expect(await page.locator('#scene-art').evaluate(img=>img.decode().then(()=>img.naturalWidth))).toBeGreaterThan(0);
       expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
@@ -80,6 +96,7 @@ for (const [world, types] of Object.entries({cyberpunk:['studio','company'],egyp
       try{
         await fresh.goto(companyURL);
         await expect(fresh.getByRole('heading',{level:1})).toHaveText(name);
+        await expect(fresh.locator('#company-departments')).toBeVisible();
         await expect(fresh.locator('html')).toHaveAttribute('data-world',world);
       } finally {await fresh.close();}
     });
