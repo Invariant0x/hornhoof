@@ -5,7 +5,11 @@
   },
   "files": {
     "Onest.woff2": "repo:v2/launch/fonts/Onest.woff2",
-    "Tektur.woff2": "repo:v2/launch/fonts/Tektur.woff2"
+    "Tektur.woff2": "repo:v2/launch/fonts/Tektur.woff2",
+    "company-en.webp": "repo:v2/launch/worlds/cyberpunk/scenes/company-en.webp",
+    "company-ru.webp": "repo:v2/launch/worlds/cyberpunk/scenes/company-ru.webp",
+    "studio-en.webp": "repo:v2/launch/worlds/cyberpunk/scenes/studio-en.webp",
+    "studio-ru.webp": "repo:v2/launch/worlds/cyberpunk/scenes/studio-ru.webp"
   },
   "sourceSkin": "cyberpunk"
 }

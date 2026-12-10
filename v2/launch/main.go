@@ -22,7 +22,7 @@ const address = ":8080"
 var revision = "dev"
 var identity = "Hornhoof V2 " + revision + "\n"
 
-var catalog, page = readCatalog()
+var packs, catalog, page = readCatalog()
 
 func serve(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
@@ -72,13 +72,7 @@ func main() {
 		os.Exit(1)
 	}
 	defer disk.Close()
-	mux := http.NewServeMux()
-	mux.HandleFunc("/", serve)
-	mux.HandleFunc("/api/goal", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		serveGoal(disk, w, r)
-	})
-	server := &http.Server{Addr: address, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	server := &http.Server{Addr: address, Handler: routes(disk), ReadHeaderTimeout: 5 * time.Second}
 	if err := server.ListenAndServe(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

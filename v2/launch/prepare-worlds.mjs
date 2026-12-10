@@ -30,6 +30,17 @@ for (const entry of readdirSync(join(root,'worlds'), {withFileTypes:true}).filte
   } finally {
     rmSync(preview, {force: true});
   }
+  for (const [image, crop] of Object.entries(assets.preview.scenes || {})) {
+    execFileSync('cwebp', ['-quiet', '-crop', ...crop.map(String), '-resize', '880', '0', '-q', '78',
+      source(assets.preview.source), '-o', join(out, image)]);
+  }
+  const {scenarios} = JSON.parse(readFileSync(join(dir, 'world.json'), 'utf8'));
+  for (const scenario of scenarios) {
+    for (const file of new Set(Object.values(scenario.art))) {
+      execFileSync('cwebp', ['-quiet', '-resize', '432', '0', '-q', '78', join(out, file), '-o',
+        join(out, 'small-' + file)]);
+    }
+  }
   const skin = assets.sourceSkin && builtinSkin(assets.sourceSkin);
   if (assets.sourceSkin && !skin) throw new Error('Missing approved skin: '+assets.sourceSkin);
   const style = readFileSync(join(dir, 'theme.css'), 'utf8').replaceAll('@art/', '/worlds/' + entry.name + '/art/');

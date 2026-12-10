@@ -10,7 +10,7 @@
   <script>{{.Preferences}}</script>
   <style>{{.Themes}}
 {{.Layout}}</style>
-  <script defer src="/ui/picker.js"></script>
+  <script type="module" src="/ui/picker.js"></script>
 </head>
 <body>
   <main class="shell">
@@ -28,7 +28,7 @@
       <h1 id="heading" tabindex="-1">Choose your world</h1>
       <section id="world-step">
       <input id="search" type="search" hidden>
-      <fieldset id="world-grid" aria-labelledby="heading">
+      <fieldset class="options" id="world-grid" aria-labelledby="heading">
         {{range $i, $pack := .Packs}}
         <label class="card">
           <input type="radio" name="world" value="{{$pack.ID}}" aria-labelledby="name-{{$pack.ID}}" aria-describedby="detail-{{$pack.ID}}" {{if eq $i 0}}checked{{end}}>
@@ -43,14 +43,30 @@
         </label>
         {{end}}
       </fieldset>
-      <div class="actions"><a class="primary" id="next" href="#goal">Continue</a></div>
+      <div class="actions"><a class="primary" data-text="next" id="next" href="#goal">Continue</a></div>
       </section>
       <form id="goal-step" hidden>
-        <label for="goal-text" id="goal-label">What would you like your team to achieve?</label>
+        <label for="goal-text" data-text="goalLabel" id="goal-label">What would you like your team to achieve?</label>
         <textarea id="goal-text" rows="4" required maxlength="4000"></textarea>
-        <div class="actions"><a href="#world" id="back">Back</a><button class="primary" id="save-goal" type="submit">Save goal</button></div>
+        <div class="actions"><a href="#world" data-text="back" id="back">Back</a><button class="primary" id="save-goal" data-text="save" type="submit">Save and continue</button></div>
       </form>
+      <form id="scenarios-step" hidden>
+        <fieldset class="options" id="scenario-grid" aria-labelledby="heading"></fieldset>
+        <div class="actions"><a href="#goal" data-text="back">Back</a><button class="primary" type="submit" data-text="open">Open workspace</button></div>
+      </form>
+      <section id="scene-step" hidden>
+        <picture><source media="(max-width:460px)"><img id="scene-art" fetchpriority="high" alt=""></picture>
+        <h2 data-text="yourGoal">Your goal</h2>
+        <p id="scene-goal"></p>
+        <div class="actions"><a href="#scenarios" data-text="change">Change scenario</a></div>
+      </section>
+      <template id="scenario-card"><label class="card">
+        <input type="radio" name="scenario" required>
+        <img alt="">
+        <span class="caption"><span class="name"></span><span class="detail"></span></span>
+      </label></template>
       <output id="notice" aria-live="polite"></output>
+      <button type="button" id="retry" data-text="retry" hidden>Try again</button>
     </div>
   </main>
 </body>

@@ -7,5 +7,35 @@
   "detail": {
     "en": "Set a goal of your own. Grow your city on the Nile with every task your team completes.",
     "ru": "Поставь свою цель и веди к ней команду. С каждым успехом растет твой город на Ниле."
-  }
+  },
+  "scenarios": [
+    {
+      "id": "village",
+      "name": {
+        "en": "Riverside settlement",
+        "ru": "Поселение у реки"
+      },
+      "detail": {
+        "en": "Start along the Nile with a few homes, a courtyard and a landing for boats.",
+        "ru": "Начни на берегу Нила: несколько домов, внутренний двор и лодочная пристань."
+      },
+      "art": {
+        "en": "village.webp"
+      }
+    },
+    {
+      "id": "city",
+      "name": {
+        "en": "Temple city",
+        "ru": "Храмовый город"
+      },
+      "detail": {
+        "en": "Take in a whole city, from the river port and gardens to the temple and pyramid.",
+        "ru": "Перед тобой целый город: речной порт, сады, большой храм и пирамида."
+      },
+      "art": {
+        "en": "city.webp"
+      }
+    }
+  ]
 }

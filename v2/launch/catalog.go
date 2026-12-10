@@ -13,15 +13,23 @@ import (
 //go:embed ui worlds/*/world.json worlds/*/art
 var assets embed.FS
 
-type worldPack struct {
+type starter struct {
 	ID     string            `json:"id"`
-	Order  int               `json:"order"`
 	Name   map[string]string `json:"name"`
 	Detail map[string]string `json:"detail"`
-	Warm   []string          `json:"warm,omitempty"`
+	Art    map[string]string `json:"art"`
 }
 
-func readCatalog() ([]byte, string) {
+type worldPack struct {
+	Scenarios []starter         `json:"scenarios"`
+	ID        string            `json:"id"`
+	Order     int               `json:"order"`
+	Name      map[string]string `json:"name"`
+	Detail    map[string]string `json:"detail"`
+	Warm      []string          `json:"warm,omitempty"`
+}
+
+func readCatalog() ([]worldPack, []byte, string) {
 	paths, err := fs.Glob(assets, "worlds/*/world.json")
 	if err != nil || len(paths) == 0 {
 		panic("Missing world catalog")
@@ -82,5 +90,5 @@ func readCatalog() ([]byte, string) {
 	if err != nil {
 		panic(err)
 	}
-	return data, html.String()
+	return packs, data, html.String()
 }

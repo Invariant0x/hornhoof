@@ -7,5 +7,37 @@
   "detail": {
     "en": "Lead your team from one map. Speed up development and tackle everyday tasks.",
     "ru": "Управляй командой на одной схеме. Ускоряй разработку и решай повседневные задачи."
-  }
+  },
+  "scenarios": [
+    {
+      "id": "studio",
+      "name": {
+        "en": "Product studio",
+        "ru": "Продуктовая студия"
+      },
+      "detail": {
+        "en": "Bring one idea to launch with design and development on the same map.",
+        "ru": "Доведи идею до запуска. На одной карте два отдела: дизайн и разработка."
+      },
+      "art": {
+        "en": "studio-en.webp",
+        "ru": "studio-ru.webp"
+      }
+    },
+    {
+      "id": "company",
+      "name": {
+        "en": "Company",
+        "ru": "Компания"
+      },
+      "detail": {
+        "en": "Coordinate four departments: operations, development, design and marketing.",
+        "ru": "Координируй четыре отдела: операции, разработку, дизайн и маркетинг."
+      },
+      "art": {
+        "en": "company-en.webp",
+        "ru": "company-ru.webp"
+      }
+    }
+  ]
 }

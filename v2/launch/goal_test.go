@@ -9,7 +9,8 @@ import (
 	"testing"
 )
 
-func TestProjectGoal(t *testing.T) {
+func testDisk(t *testing.T) *projectdisk.Disk {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "project.disk")
 	if e := os.WriteFile(path, nil, 0600); e != nil {
 		t.Fatal(e)
@@ -18,13 +19,17 @@ func TestProjectGoal(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	defer file.Close()
+	t.Cleanup(func() { file.Close() })
+	return file
+}
+func TestProjectGoal(t *testing.T) {
+	handler := routes(testDisk(t))
 	call := func(method, body, origin string) (int, string) {
 		req := httptest.NewRequest(method, "http://127.0.0.1:18472/api/goal", strings.NewReader(body))
 		req.Header.Set("Origin", origin)
 		req.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()
-		serveGoal(file, w, req)
+		handler.ServeHTTP(w, req)
 		return w.Code, w.Body.String()
 	}
 	const origin = "http://127.0.0.1:18472"

@@ -1,7 +1,21 @@
 {
   "preview": {
     "source": "art:h2/resume-20261126/city-reference-preview.jpg",
-    "filter": "scale=880:-1"
+    "filter": "scale=880:-1",
+    "scenes": {
+      "village.webp": [
+        500,
+        550,
+        740,
+        340
+      ],
+      "city.webp": [
+        0,
+        0,
+        1600,
+        893
+      ]
+    }
   },
   "files": {
     "ART-LICENSE.md": "art:handoff/egypt-ui-kit-1.0/packs/egypt-papyrus/LICENSE.md",

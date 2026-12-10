@@ -65,6 +65,14 @@ Every installation can open the same game and work with its own agents at a loca
 - Personal tasks and messages among that device's agents use the local workspace. Team actions require a valid team connection. During the first offline increment, show a disconnected team view and leave sending shared messages disabled until reconnect. Add a durable outbox for explicitly addressed team messages only if a later user journey needs it. Keep local messages private when the connection returns.
 - Test the local workflow by blocking access to the team server while keeping model access available. Cloud-backed agents still need their provider connection. A fully offline model can be evaluated separately if that becomes a requirement.
 
+### One goal record per workspace
+
+The tracker that owns a workspace owns its goals. First launch and the map read and edit the designated root goal by stable ID. A scenario stores its world and scenario IDs. A goal title, hierarchy and progress belong to the tracker. Changing worlds or templates preserves that goal and its children. A company can have several top-level goals, so an installation needs an explicit root reference for its workspace.
+
+The existing tracker uses PostgreSQL `goals.id`, `goals.parent_goal_id` and `tasks.goal_id`. Company writes must use the authorized tracker operations, including version checks, to preserve history and access rules. Personal goals belong to the local workspace. Team disconnection must not create a second independently writable copy of a company goal. See the [schema](../../../apps/server/src/db/schema.ts) and [tracker routes](../../../apps/server/src/modules/tracker/routes.ts).
+
+The first V2 installer saved up to 4000 characters in `goal.json`. The current tracker accepts a title of 120 characters and a rationale of 300. The migration must preserve the complete text, be safe to retry, and switch all readers to the same goal ID. A title that exceeds the target's limit requires an explicit, lossless handling path before retiring the old record.
+
 ## One inbox delivery path
 
 The shipped agent inbox already records senders, task references and read state, and exposes it to agents. Today it can also attach letters to turns, while the terminal layer has its own input and prompt detection. Preserve the useful concepts as migration inputs. Use one inbox contract for personal and team scopes, with an independent store for each scope and one recipient queue in the relevant store. [Current inbox](../../../apps/server/src/modules/conversation/inbox.ts) · [Terminal prompt detection](../../../apps/node/src/terminal/input.ts)
