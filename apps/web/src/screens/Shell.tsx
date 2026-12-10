@@ -33,7 +33,7 @@ import { useFeedbackInbox } from './Feedback';
 import { FeedbackInbox } from './FeedbackInbox';
 import { Improvements } from './Improvements';
 import { Machines } from './Machines';
-import { MapScreen } from './Map';
+import { DivisionMap, MapScreen } from './Map';
 import { People } from './People';
 import { Settings } from './Settings';
 import { Subscriptions } from './Subscriptions';
@@ -285,7 +285,7 @@ type MapRouteProps = {
 function MapWorkspace({
   tab,
   me,
-  dept,
+  entered,
   deptId,
   denied,
   missingDepartment,
@@ -298,7 +298,8 @@ function MapWorkspace({
   navigate,
   openDecisions,
   onHire,
-}: MapRouteProps & {
+}: Omit<MapRouteProps, 'dept'> & {
+  entered: boolean;
   deptId: string | null;
   denied: boolean;
   panel: 'window' | 'task' | null;
@@ -311,7 +312,7 @@ function MapWorkspace({
   /* A world stays mounted behind the other tabs, hidden and paused, so coming back neither reloads nor rebuilds it
      (#1947 item 3); the plain map is drawn afresh each time. */
   const parked = tab !== 'map';
-  if ((parked && !isWorld) || denied || missingDepartment || (!isWorld && deptId && !dept)) return null;
+  if ((parked && !isWorld) || denied || missingDepartment || (!isWorld && deptId && !entered)) return null;
   return (
     <MapScreen
       parked={parked}
@@ -321,7 +322,7 @@ function MapWorkspace({
       leftPanelOpen={panel === 'task'}
       onOpenOrchestrator={() => openAgent('orchestrator')}
       onOpenAgent={openAgent}
-      inside={!isWorld && !!dept}
+      inside={!isWorld && entered}
       activeDepartmentId={isWorld ? deptId : null}
       onOpenDepartment={id => navigate({ kind: 'department', id })}
       onCloseDepartment={() => navigate({ kind: 'map' })}
@@ -456,7 +457,10 @@ export function Shell({ me, welcome = false, onSignOut }: { me: Me; welcome?: bo
   const trackerPlace: TrackerPlace = pageRoute.kind === 'tasks' ? placeOf(pageRoute) : {};
   const shownPanel = windows.shown ? 'window' : taskId ? 'task' : null;
   const dept = deptId ? org?.departments.find(d => d.id === deptId) : undefined;
-  const missingDepartment = departmentIsMissing({ deptId, org, orgFailure });
+  const division = !isWorld && deptId ? org?.divisions?.find(d => d.id === deptId) : undefined;
+  const parentDivision = !isWorld && dept ? org?.divisions?.find(d => d.departmentIds.includes(dept.id)) : undefined;
+  const missingDepartment = departmentIsMissing({ deptId: division && !unavailableFailure(orgFailure) ? null : deptId, org, orgFailure });
+  const openDepartment = (id: string) => navigate({ kind: 'department', id });
   const updates = useUpdates(company);
   useUpdateRoad(updates);
   const decisions = useDecisionsView(me.person.id);
@@ -534,7 +538,7 @@ export function Shell({ me, welcome = false, onSignOut }: { me: Me; welcome?: bo
           <MapWorkspace
             tab={tab}
             me={me}
-            dept={dept}
+            entered={!!(dept || division)}
             deptId={deptId}
             denied={denied}
             missingDepartment={missingDepartment}
@@ -554,10 +558,12 @@ export function Shell({ me, welcome = false, onSignOut }: { me: Me; welcome?: bo
         </GuardBoundary>
         {!isWorld && (
           <GuardBoundary block="department" reset={deptId}>
-            <DepartmentWorkspace tab={tab} me={me} dept={dept} deptId={deptId} denied={denied} missingDepartment={missingDepartment} org={org} orgFailure={orgFailure} loadOrg={loadOrg} shown={windows.shown} panel={shownPanel} goHome={goHome} openAgent={openAgent} openTask={openTask} openDecisions={openDecisions} openTracker={id => navigate({ kind: 'tasks', department: id })} openDepartment={id => navigate({ kind: 'department', id })} onPlate={setPlateRoom} onHire={dept => {
+            {org && division && !missingDepartment ? (
+              <DivisionMap key={division.id} org={org} division={division} personId={me.person.id} panel={shownPanel} onBack={goHome} onOpenAgent={openAgent} onOpenDepartment={openDepartment} onOpenDecisions={openDecisions} />
+            ) : <DepartmentWorkspace tab={tab} me={me} dept={dept} deptId={deptId} denied={denied} missingDepartment={missingDepartment} org={org} orgFailure={orgFailure} loadOrg={loadOrg} shown={windows.shown} panel={shownPanel} goHome={parentDivision ? () => openDepartment(parentDivision.id) : goHome} openAgent={openAgent} openTask={openTask} openDecisions={openDecisions} openTracker={id => navigate({ kind: 'tasks', department: id })} openDepartment={openDepartment} onPlate={setPlateRoom} onHire={dept => {
               setStaff({ id: dept.id, name: deptLabel(t, dept), at: Date.now() });
               openAgent('orchestrator');
-            }} />
+            }} />}
           </GuardBoundary>
         )}
         {tab === 'tasks' && (

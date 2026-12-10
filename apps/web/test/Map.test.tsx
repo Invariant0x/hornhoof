@@ -3,6 +3,7 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { en } from '../src/i18n/en';
 import { ru } from '../src/i18n/ru';
 import { orchestratorStatus, deptLayout, pulsePath, MapScreen, writtenIn } from '../src/screens/Map';
+import { Shell } from '../src/screens/Shell';
 import type { SubView } from '../src/types';
 import { LanguageProvider } from '../src/i18n';
 import type { Department, Employee, Me, Org, OrgDivision } from '../src/types';
@@ -1597,48 +1598,42 @@ describe('a division on the map (#2477)', () => {
     ...ORG,
     departments: [
       dept({ id: 'd2', name: 'Development' }),
-      dept({ id: 'd3', name: 'Content', divisionId: 'v1', ownerPersonId: 'p4', people: [dan] }),
+      dept({ id: 'd3', name: 'Content', divisionId: 'v1', ownerPersonId: 'p4', people: [dan], employees: [head('Nina')] }),
       dept({ id: 'd4', name: 'Video', divisionId: 'v1', ownerPersonId: ME.person.id }),
     ],
     divisions: [campaigns],
   };
 
-  it('frames the division with its name and count, its manager on top, its pipeline lines and the trace from the hub', async () => {
+  it('shows one card for a division and opens its map through the normal department route', async () => {
     mockApi({ 'GET /api/org': [200, COMPANY] });
-    const opened: string[] = [];
-    const { container } = render(<MapScreen {...PROPS} onOpenAgent={id => opened.push(id)} />);
-    const division = await screen.findByRole('group', { name: 'Campaigns: 2 departments' });
-    expect(within(division).getByText('Campaigns')).toBeInTheDocument();
-    expect(within(division).getByText('2 departments')).toBeInTheDocument();
-    const mira = within(division).getByRole('button', { name: /Mira/ });
-    /* A pan that starts on the manager's chip moves the map and opens nothing. */
-    fireEvent.pointerDown(mira, { clientX: 400, clientY: 300, pointerId: 1, button: 0 });
-    fireEvent.pointerMove(mira, { clientX: 440, clientY: 300, pointerId: 1 });
-    fireEvent.pointerUp(mira, { clientX: 440, clientY: 300, pointerId: 1 });
-    fireEvent.click(mira, { clientX: 440, clientY: 300 });
-    expect(opened).toEqual([]);
-    fireEvent.pointerDown(mira, { clientX: 440, clientY: 300, pointerId: 2, button: 0 });
-    fireEvent.pointerUp(mira, { clientX: 440, clientY: 300, pointerId: 2 });
-    fireEvent.click(mira, { clientX: 440, clientY: 300 });
-    expect(opened).toEqual(['mira']);
-    expect(container.querySelector('.wires [data-wire="v1"]')).toBeInTheDocument();
-    expect(container.querySelectorAll('.wires [data-flow="d3:d4"] .pl')).toHaveLength(1);
-    expect(container.querySelectorAll('.wires [data-flow="d3:d4"] .ah')).toHaveLength(1);
-    expect(container.querySelectorAll('.wires [data-flow="d4:d3"] .rl')).toHaveLength(1);
-    expect(container.querySelectorAll('.wires [data-flow="d4:d3"] .rah')).toHaveLength(1);
-    expect([...container.querySelectorAll('button.dept')].map(b => b.textContent)).toEqual([
-      expect.stringContaining('Development'), expect.stringContaining('Content'), expect.stringContaining('Video'),
-    ]);
-    expect(screen.getByRole('button', { name: 'Move Campaigns' })).toBeInTheDocument();
+    const { container } = render(<Shell me={ME} onSignOut={() => {}} />);
+    await screen.findByRole('button', { name: /^Development/ });
+    expect(screen.queryByRole('button', { name: /^Content/ })).not.toBeInTheDocument();
+    expect(screen.queryByText('Dan')).not.toBeInTheDocument();
+    expect(container.querySelector('[data-flow]')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: /^Campaigns/ }));
+    expect(await screen.findByRole('heading', { name: 'Campaigns' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Content/ })).toHaveTextContent('Nina');
+    expect(screen.getByRole('button', { name: /^Video/ })).toHaveClass('mine');
+    expect(container.querySelector('[data-flow="d3:d4"] .ah')).toBeInTheDocument();
+    expect(container.querySelector('.gate[data-person="p4"][data-department="d3"]')).toBeInTheDocument();
+    expect(container.querySelector(`.gate[data-person="${ME.person.id}"][data-department="d4"]`)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Mira/ })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back to the map' }));
+    expect(await screen.findByRole('button', { name: /^Campaigns/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Content/ })).not.toBeInTheDocument();
+    expect(container.querySelector('[data-flow]')).toBeNull();
   });
 
-  it("dashes the wire of the person who runs a department, and lights only the signed-in person's own cards", async () => {
+  it('draws a return arrow on the division map and keeps the responsible person highlight inside the card', async () => {
+    window.history.replaceState(null, '', '/departments/v1');
     mockApi({ 'GET /api/org': [200, COMPANY] });
-    const { container } = render(<MapScreen {...PROPS} />);
+    const { container } = render(<Shell me={ME} onSignOut={() => {}} />);
     await screen.findByRole('group', { name: 'Campaigns: 2 departments' });
-    expect(container.querySelector('.wires path.gate[data-person="p4"]')).toBeInTheDocument();
+    expect(container.querySelector('[data-flow="d4:d3"] .rah')).toBeInTheDocument();
     expect([...container.querySelectorAll('button.dept.mine')].map(b => b.textContent)).toEqual([expect.stringContaining('Video')]);
-    /* Inside the frame, so a card that works or waits, whose frame its state colors, still shows it is theirs. */
     expect(decl('button.dept.mine .edge-in', 'background')).toBe('linear-gradient(to right, var(--cyan) 3px, var(--surface2) 3px)');
     expect(decl('button.dept.mine .edge-in:dir(rtl)', 'background')).toBe('linear-gradient(to left, var(--cyan) 3px, var(--surface2) 3px)');
     expect(decl('button.dept.mine .edge-in', 'box-shadow')).toBeUndefined();
@@ -1647,7 +1642,7 @@ describe('a division on the map (#2477)', () => {
   it('names a department and a person on their grips with a division on the map', async () => {
     mockApi({ 'GET /api/org': [200, COMPANY] });
     render(<MapScreen {...PROPS} />);
-    await screen.findByRole('group', { name: 'Campaigns: 2 departments' });
+    await screen.findByRole('button', { name: /^Campaigns/ });
     expect(screen.getAllByRole('button', { name: /^Move / }).map(b => b.getAttribute('aria-label'))).toEqual(
       expect.arrayContaining(['Move Orchestrator', 'Move Development', 'Move Campaigns', 'Move Ivan']),
     );

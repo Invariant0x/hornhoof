@@ -5,12 +5,13 @@ import { deptLabel, errorText, useLanguage, useT, type Messages } from '../i18n'
 import { PROVIDER_NAMES } from '../providers';
 import { useStream, type LiveMessage } from '../live';
 import { arcD, dashLength, hubSectors, litSquares, sectorFill, sharePercent, TURN_CELLS, workingTurns, type WorkingTurn } from '../hub-turns';
-import { arrangedBounds, arrangeMap, bendAt, cardsOf, deptKey, GAP, H, HALO, HUB, HUB_KEY, PEOPLE_LINE, personKey, traceTo, W, type ChipNeed, type MapArrangement, type MapLine, type TopPerson } from '../map-arrange';
+import { arrangedBounds, arrangeMap, bendAt, cardsOf, DEPT_H, DEPT_W, deptKey, GAP, H, HALO, HUB, HUB_KEY, overviewId, PEOPLE_LINE, personKey, traceTo, W, type ChipNeed, type MapArrangement, type MapLine, type TopPerson } from '../map-arrange';
 import { useMapLayout } from '../map-layout';
 import { drawOnce } from '../map-roads';
-import type { PeopleLayout, PersonChip } from '../map-people';
-import { mapPeople, useOrg, wholeCompanyPeople, type MapPerson } from '../org';
-import type { Department, Employee, EmployeeStatus, Endpoint, Me, Org, SubView } from '../types';
+import { PH, PW, wirePeople, type PeopleLayout, type PersonChip } from '../map-people';
+import { divisionLayout } from '../map-divisions';
+import { departmentHead, departmentPeople, mapPeople, useOrg, wholeCompanyPeople, type MapPerson } from '../org';
+import type { Department, Employee, EmployeeStatus, Endpoint, Me, Org, OrgDivision, SubView } from '../types';
 import { accessText } from '../ui/AccessPicker';
 import { Bar, percent } from '../ui/Bar';
 import { CANVAS_NARROW, CANVAS_ZOOM_LIMITS, DRAG_PX, FLOAT_GAP, LEFT_PANEL_COVER, SIDE_GAP, canvasSpace, freeRoom, underShell, useFitMove, usePanZoom, worldTransition, ZoomBar, type Box, type Edges, type View } from '../ui/canvas';
@@ -18,7 +19,7 @@ import { Edge } from '../ui/Edge';
 import { useLoadFailure } from '../ui/LoadFailure';
 import { LoadState, useLoad, type Load } from '../ui/Loading';
 import { MapVersion } from '../ui/VersionMark';
-import { LogoMark, PersonIcon } from '../ui/icons';
+import { BackIcon, LogoMark, PersonIcon } from '../ui/icons';
 import { PersonButton } from '../ui/PersonButton';
 import { PeopleBridgeMasks, peopleMask } from '../ui/PeopleWires';
 import type { Rect } from '../ui/ortho';
@@ -31,7 +32,7 @@ import { guardedResizeObserver, useRenderGuard } from '../guard';
 import { useShellTop } from '../ui/shellBars';
 import { useWorld } from '../skins/use-skin';
 /* The world map, its packs and PixiJS load only for a theme with a world (#1973). */
-import { DivisionLines, MapDivisions } from './MapDivisions';
+import { DivisionFrame, DivisionLines } from './MapDivisions';
 
 const WorldMapScreen = lazy(() => import('./WorldMapScreen'));
 
@@ -185,10 +186,10 @@ function topDeptId(org: Org, deptId: string): string | undefined {
 /* The way from the hub up to a whole-company person's card. */
 const toTopPerson = (arr: MapArrangement, id: string): Point[] | null => arr.top.find(p => p.id === id)?.path ?? null;
 
-function deptDecisionRoutes(org: Org, placed: PeopleLayout, personId: string): Point[][] {
-  const routes = placed.routes.filter(r => r.personId === personId);
+function deptDecisionRoutes(org: Org, arr: MapArrangement, personId: string): Point[][] {
+  const routes = arr.people.routes.filter(r => r.personId === personId);
   if (!routes.length) return [];
-  const waitingIds = new Set(org.departments.filter(d => d.employees.some(e => e.status === 'waiting')).map(d => d.id));
+  const waitingIds = new Set(org.departments.filter(d => d.employees.some(e => e.status === 'waiting')).map(d => overviewId(arr, d.id)));
   const matched = routes.filter(r => waitingIds.has(r.deptId));
   return (matched.length ? matched : [routes[0]!]).map(r => r.pts);
 }
@@ -199,7 +200,7 @@ function decisionWays(org: Org, arr: MapArrangement): { key: string; id: string;
     if (!p.pendingDecisions) return [];
     const topPts = toTopPerson(arr, p.id);
     if (topPts) return [{ key: p.id, id: p.id, pts: topPts }];
-    return deptDecisionRoutes(org, arr.people, p.id).map((pts, i) => ({ key: `${p.id}:${i}`, id: p.id, pts }));
+    return deptDecisionRoutes(org, arr, p.id).map((pts, i) => ({ key: `${p.id}:${i}`, id: p.id, pts }));
   });
 }
 
@@ -207,7 +208,7 @@ const isDeptPerson = (org: Org, id: string) => !wholeCompanyPeople(org).some(p =
 
 function deptPersonRoute(org: Org, arr: MapArrangement, personId: string, deptEndpointId: string): Point[] | null {
   const deptId = topDeptId(org, deptEndpointId);
-  const route = deptId ? arr.people.routes.find(r => r.personId === personId && r.deptId === deptId) : undefined;
+  const route = deptId ? arr.people.routes.find(r => r.personId === personId && r.deptId === overviewId(arr, deptId)) : undefined;
   return route?.pts ?? null;
 }
 
@@ -325,6 +326,41 @@ const deptAnimates = (d: Department, flashing: boolean) =>
    with-turn: this department works in it. */
 const turnClass = (tall: boolean, works: boolean) => (works ? ' tall with-turn' : tall ? ' tall' : '');
 
+const cardStyle = (at: Rect) => ({ left: at.x, top: at.y, width: at.w, height: at.h });
+
+function DepartmentCard({ d, at, personId, flashing = false, tall = false, turn, showHead, onOpen, onPoint, onChange }: {
+  d: Department; at: Rect; personId: string; flashing?: boolean; tall?: boolean; turn?: WorkingTurn; showHead?: boolean;
+  onOpen(): void; onPoint?(on: boolean): void; onChange?(): void;
+}) {
+  const t = useT();
+  const head = showHead ? departmentHead(d) : undefined;
+  const detail = deptDetail(t, d);
+  return (
+    <button type="button" className={`${deptClass(d, flashing)}${turnClass(tall, !!turn)}${ownClass(d, personId)}`} style={cardStyle(at)} onClick={onOpen}
+      onMouseEnter={() => onPoint?.(true)} onMouseLeave={() => onPoint?.(false)} onFocus={() => onPoint?.(true)} onBlur={() => onPoint?.(false)}>
+      <Edge cut={12} corner halo>
+        <span className="row1">
+          <b className="dname">{deptLabel(t, d)}</b>
+          <span className="cnt" title={t.map.deptAgents}><b>{d.agents.working}</b>/{d.agents.total}</span>
+        </span>
+        <span className="row2">
+          <span className="role">{d.roleCode}</span>
+          {detail && <span className="detail">{detail}</span>}
+        </span>
+        {head && <span className="now"><span>{t.dept.head}: {head.name}</span></span>}
+        <Cells employees={d.employees} onChange={onChange} />
+        {d.current ? (
+          <span className="now task"><i /><span>#{d.current.number} {d.current.title}</span></span>
+        ) : d.agents.total === 0 && (
+          <span className="now"><i /><span>{t.map.noAgents}</span></span>
+        )}
+        {turn && <DeptTurn turn={turn} />}
+      </Edge>
+      {deptAnimates(d, flashing) && <FrameBreathe w={at.w} h={at.h} cut={12} corner />}
+    </button>
+  );
+}
+
 /* Whether the orchestrator works now, alike for everyone: from whether he has a plan and what his program does, which
    everyone is shown, and not from his plan itself, which only those who open him see. */
 const orchestratorWorks = (o: NonNullable<Org['orchestrator']>, limitAt: string | null) =>
@@ -361,7 +397,7 @@ function quietLines(arr: MapArrangement, runs: ReadonlyMap<string, string | null
   return [
     ...(arr.bus ? [...arr.bus.lines.map(pts => ({ key: toD(pts), pts, cls: 'tr', data: {} })), { key: 'people', pts: arr.bus.drop, cls: 'tr', data: { 'data-wire': 'people' } }] : []),
     ...arr.top.filter(p => p.apart).map(p => ({ key: p.id, pts: p.path, cls: 'tr', data: { 'data-wire': p.id } })),
-    ...[...arr.depts, ...arr.divisions].map(s => ({ key: s.id, pts: s.path, cls: 'tr', data: { 'data-wire': s.id } })),
+    ...arr.depts.map(s => ({ key: s.id, pts: s.path, cls: 'tr', data: { 'data-wire': s.id } })),
     ...arr.people.wires.map(w => ({ key: w.id, pts: w.pts, cls: runs.get(w.deptId) === w.personId ? 'gate' : 'tr', data: { 'data-person': w.personId, 'data-wire': w.id } })),
   ];
 }
@@ -372,7 +408,7 @@ function Roads({ arr, bends, runs }: { arr: MapArrangement; bends: Point[]; runs
   const lines = quietLines(arr, runs);
   const drawn = drawOnce(lines.map(l => l.pts));
   const dots = new Map<string, Point>();
-  for (const p of [...(arr.bus ? [arr.bus.via] : []), ...[...arr.depts, ...arr.divisions].flatMap(s => (s.via ? [s.via] : [])), ...arr.people.vias, ...arr.forks, ...bends]) dots.set(`${p[0]}:${p[1]}`, p);
+  for (const p of [...(arr.bus ? [arr.bus.via] : []), ...arr.depts.flatMap(s => (s.via ? [s.via] : [])), ...arr.people.vias, ...arr.forks, ...bends]) dots.set(`${p[0]}:${p[1]}`, p);
   return (
     <>
       {lines.map((l, i) => drawn[i]!.length > 0 && <path key={l.key} className={l.cls} {...l.data} d={drawn[i]!.map(toD).join(' ')} />)}
@@ -708,6 +744,96 @@ function mapStandIn(t: Messages, failure: unknown, load: Load, onHome?: () => vo
   return null;
 }
 
+function divisionView(org: Org, division: OrgDivision, need: number, chipNeed: number) {
+  const departments = org.departments.filter(d => division.departmentIds.includes(d.id));
+  const owners = new Map(departments.map(d => [d.id, d.ownerPersonId ?? null]));
+  const byId = new Map(mapPeople(org).map(p => [p.id, p]));
+  const access = new Map(departmentPeople(org).map(p => [p.id, p.departments]));
+  const people = [...byId.keys()].map(id => ({
+    id,
+    departments: departments.filter(d => owners.get(d.id) === id || access.get(id)?.includes(d.id)).map(d => d.id),
+  })).filter(p => p.departments.length > 0);
+  const layout = divisionLayout(
+    { departmentIds: division.departmentIds.filter(id => owners.has(id)), pipelines: division.pipelines, manager: !!division.manager },
+    { card: { w: DEPT_W, h: Math.max(DEPT_H, need) }, chip: { w: PW, h: Math.max(PH, chipNeed) }, towards: -1, people, owners },
+  );
+  const placed = { chips: layout.chips, routes: layout.routes, ...wirePeople(layout.routes, layout.chips) };
+  return { departments, byId, owners, layout, placed };
+}
+
+export function DivisionMap({ org, division, personId, panel, onBack, onOpenDepartment, onOpenAgent, onOpenDecisions }: {
+  org: Org; division: OrgDivision; personId: string; panel: 'window' | 'task' | null;
+  onBack(): void; onOpenDepartment(id: string): void; onOpenAgent(id: string): void; onOpenDecisions(id: string): void;
+}) {
+  const t = useT();
+  const { language } = useLanguage();
+  const shellTop = useShellTop();
+  const still = useReducedMotion();
+  const canvas = useRef<HTMLDivElement>(null);
+  const cardNeed = useCardNeed(canvas, org, language);
+  const chipNeed = useChipNeed(canvas, org, language).dept ?? 0;
+  const { departments, byId, owners, layout, placed } = useMemo(() => divisionView(org, division, cardNeed, chipNeed), [org, division, cardNeed, chipNeed]);
+  const bounds = useMemo(() => ({ x0: 0, y0: 0, x1: layout.w, y1: layout.h }), [layout.w, layout.h]);
+  const bars = ':scope > .crumbs, :scope > .zoom';
+  const edges = useCallback(() => {
+    const el = canvas.current;
+    if (!el?.clientWidth) return null;
+    const space = canvasSpace(el.clientWidth, panel === 'task' ? LEFT_PANEL_COVER : 0, panel === 'window' ? WINDOW_W : 0);
+    return { content: bounds, room: freeRoom(el, el.querySelectorAll(bars), space) };
+  }, [bounds, panel]);
+  const [min, setMin] = useState(MIN_K);
+  const { view, setView, zoomAt, handlers, dragged, touched } = usePanZoom(canvas, true, { min, max: MAX_K }, undefined, edges);
+  const fit = useCallback((whole: boolean) => {
+    const area = edges();
+    if (!area) return;
+    const { room, content } = area;
+    const readable = PHONE_MAP_READABLE_K;
+    const anchor = Math.min(content.x1 / 2, (room.x1 - room.x0) / (2 * readable));
+    const next = mapView(room, content, whole, readable, anchor);
+    setMin(Math.min(MIN_K, next.k));
+    setView({ ...next, smooth: whole });
+  }, [edges, setView]);
+  const fitted = useRef(false);
+  useLayoutEffect(() => {
+    const el = canvas.current;
+    if (!el) return;
+    const place = () => { if (!touched() && !fitted.current) fit(false); };
+    place();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = guardedResizeObserver(place, 'division-map');
+    observer.observe(el);
+    for (const bar of el.querySelectorAll(bars)) observer.observe(bar);
+    return () => observer.disconnect();
+  }, [fit, shellTop, touched]);
+  const cards = new Map(layout.cards.map(c => [c.id, c]));
+
+  return (
+    <div className="dview map" ref={canvas} {...handlers}>
+      <div className="map-room">
+        <div className="world" style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.k})`, transition: worldTransition(view.smooth, still) }}>
+          <DivisionFrame division={division} layout={layout} onOpenAgent={unlessDragged(dragged, onOpenAgent)} />
+          <svg className="wires" width={layout.w} height={layout.h} aria-hidden="true">
+            <DivisionLines lines={layout.lines} />
+            {placed.wires.map(w => (
+              <path key={w.id} className={owners.get(w.deptId) === w.personId ? 'gate' : 'tr'} data-person={w.personId} data-department={w.deptId} d={toD(w.pts)} />
+            ))}
+          </svg>
+          <DeptPeopleChips org={org} chips={layout.chips} byId={byId} onOpen={unlessDragged(dragged, onOpenDecisions)} />
+          {placedCards(departments, cards).map(({ d, at }) => (
+            <DepartmentCard key={d.id} d={d} at={at} personId={personId} showHead onOpen={() => { if (!dragged()) onOpenDepartment(d.id); }} />
+          ))}
+        </div>
+        <MapVersion />
+      </div>
+      <nav className="crumbs" aria-label={division.name} onPointerDown={e => e.stopPropagation()}>
+        <button className="hbtn glass ib" type="button" aria-label={t.dept.back} title={t.dept.back} onClick={onBack}><BackIcon /></button>
+        <div className="crumb glass"><h2>{division.name}</h2></div>
+      </nav>
+      <ZoomBar k={view.k} onZoom={zoomAt} onFit={() => { fitted.current = true; fit(true); }} />
+    </div>
+  );
+}
+
 /* onOpenDecisions: a person's card opens the decisions screen showing theirs. */
 type Props = {
   me: Me;
@@ -996,9 +1122,8 @@ export function MapScreen({
   const limitAt = limitUntil && Date.parse(limitUntil) > Date.now() ? clock(language, limitUntil) : null;
   const status = orchestratorStatus(t, sub, limitAt, org.orchestrator?.planned);
   const placed = arr.people, { hub } = arr;
-  /* Every department's card where it stands: on its own, or in its division. */
   const cardAt = cardsOf(arr);
-  const runs = new Map(depts.map(d => [d.id, d.ownerPersonId]));
+  const runs = new Map([...depts, ...(org.divisions ?? [])].map(d => [d.id, d.ownerPersonId]));
   const mx = hub.x + HUB, my = hub.y + HUB;
   const allPeople = mapPeople(org);
   const peopleById = new Map(allPeople.map(p => [p.id, p]));
@@ -1089,13 +1214,10 @@ export function MapScreen({
           }}
         >
           <div className="halo" style={{ left: mx - HALO, top: my - HALO, width: 2 * HALO, height: 2 * HALO }} />
-          {/* Under the lines and the cards, as a department's schema frames its roles. */}
-          <MapDivisions divisions={arr.divisions} org={org} onOpenAgent={unlessDragged(dragged, onOpenAgent)} />
           {/* --k: how far the map is zoomed, for what has to stay one size on the screen and take the pointer there. */}
           <svg className="wires" width={W} height={H} viewBox={`0 0 ${W} ${H}`} aria-hidden="true" style={{ '--k': view.k } as CSSProperties}>
             <PeopleBridgeMasks placed={placed} prefix={wirePrefix} />
             <Roads arr={arr} bends={bent.flatMap(l => bends[l.key]!)} runs={runs} />
-            <DivisionLines divisions={arr.divisions} />
             {workWays.map(w => (
               <path key={w.id} className={`tr live ${w.tone}`} d={toD(w.pts)} data-work={w.id} />
             ))}
@@ -1132,7 +1254,7 @@ export function MapScreen({
             </div>
           )}
 
-          {depts.length === 0 && (
+          {arr.depts.length === 0 && (
             <div className="start" style={{ left: mx - 260, top: hub.y + hub.h + GAP }}>
               <p>{t.map.emptyHint}</p>
               {company && (
@@ -1143,49 +1265,32 @@ export function MapScreen({
             </div>
           )}
 
+          {(org.divisions ?? []).map(division => {
+            const at = cardAt.get(division.id);
+            if (!at) return null;
+            return (
+              <button key={division.id} className="dept" type="button" style={cardStyle(at)} onClick={() => enter(at, division.id)}>
+                <Edge cut={12} corner halo>
+                  <span className="row1"><b className="dname">{division.name}</b></span>
+                  <span className="row2"><span className="detail">{t.map.departments(division.departmentIds.length)}</span></span>
+                </Edge>
+              </button>
+            );
+          })}
+
           {placedCards(depts, cardAt).map(({ d, at }) => (
-            <button
+            <DepartmentCard
               key={d.id}
-              type="button"
-              className={`${deptClass(d, flashing.has(d.id))}${turnClass(turns.length > 0, turnOf.has(d.id))}${ownClass(d, me.person.id)}`}
-              style={{ left: at.x, top: at.y, width: at.w, height: at.h }}
-              onClick={() => enter(at, d.id)}
-              onMouseEnter={() => setPointed(d.id)}
-              onMouseLeave={() => setPointed(p => (p === d.id ? null : p))}
-              onFocus={() => setPointed(d.id)}
-              onBlur={() => setPointed(p => (p === d.id ? null : p))}
-            >
-              <Edge cut={12} corner halo>
-                <span className="row1">
-                  <b className="dname">{deptLabel(t, d)}</b>
-                  <span className="cnt" title={t.map.deptAgents}>
-                    <b>{d.agents.working}</b>/{d.agents.total}
-                  </span>
-                </span>
-                <span className="row2">
-                  <span className="role">{d.roleCode}</span>
-                  {deptDetail(t, d) && <span className="detail">{deptDetail(t, d)}</span>}
-                </span>
-                <Cells employees={d.employees} onChange={() => flash(d.id)} />
-                {d.current ? (
-                  <span className="now task">
-                    <i />
-                    <span>
-                      #{d.current.number} {d.current.title}
-                    </span>
-                  </span>
-                ) : (
-                  d.agents.total === 0 && (
-                    <span className="now">
-                      <i />
-                      <span>{t.map.noAgents}</span>
-                    </span>
-                  )
-                )}
-                {turnOf.has(d.id) && <DeptTurn turn={turnOf.get(d.id)!} />}
-              </Edge>
-              {deptAnimates(d, flashing.has(d.id)) && <FrameBreathe w={at.w} h={at.h} cut={12} corner />}
-            </button>
+              d={d}
+              at={at}
+              personId={me.person.id}
+              flashing={flashing.has(d.id)}
+              tall={turns.length > 0}
+              turn={turnOf.get(d.id)}
+              onOpen={() => enter(at, d.id)}
+              onPoint={on => setPointed(p => on ? d.id : (p === d.id ? null : p))}
+              onChange={() => flash(d.id)}
+            />
           ))}
 
           {arr.blocks.map(b => (

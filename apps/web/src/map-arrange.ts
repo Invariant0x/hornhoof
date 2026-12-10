@@ -1,9 +1,8 @@
 import { workingTurns } from './hub-turns';
-import { divisionLayout, moveDivision, type DivisionInput, type DivisionLayout, type DivisionPersonInput } from './map-divisions';
-import { dockedRoom, peopleLayout, PH, PW, rowCenters, wirePeople, type DeptPersonInput, type DockRoom, type PeopleLayout, type PersonChip, type PersonRoute, type Spot } from './map-people';
+import { dockedRoom, peopleLayout, PH, rowCenters, wirePeople, type DockRoom, type PeopleLayout, type PersonChip, type PersonRoute } from './map-people';
 import { joinRoads, roadForks, type Way } from './map-roads';
 import { departmentPeople, wholeCompanyPeople } from './org';
-import type { Org, OrgDivision } from './types';
+import type { Org } from './types';
 import { along, orthoRoute, orthoThrough, type Rect } from './ui/ortho';
 import type { Point } from './ui/wires';
 
@@ -15,12 +14,13 @@ const CHIP_W = 160, CHIP_H = 56, CHIP_GAP = 20;
 /* A card grows by its turn strip while any department works in the turn, to what the card of the most words needs and to the
    stack of people docked beside one card, so every card of the map stays the same size and each docked chip's line runs
    straight into the side of its card. */
-const DEPT_W = 280, DEPT_H = 160, DEPT_H_TURN = 196;
+export const DEPT_W = 280, DEPT_H = 160;
+const DEPT_H_TURN = 196;
 /* Up to two rows sit at the four corners, further out when the cards grow taller; more rows stack evenly around the hub, this
    far apart. Cards never come closer than ROW_GAP, and a person between two cards of a column keeps clear of the people
    docked beside them. */
 const CORNER = 220, ROW = 220, ROW_GAP = 32;
-/* The tallest row that stands over the hub's corner: a single row taller than this, as a large division is, starts where
+/* The tallest row that stands over the hub's corner: a single row taller than this starts where
    such a row starts and grows down past the hub, so the hub stays beside its top. */
 const TALL = 2 * CORNER - ROW_GAP;
 /* Room between the people and the top row, and above whatever comes below the hub or the lowest row. */
@@ -52,7 +52,7 @@ function rowOffsets(heights: readonly number[], room = NO_ROOM): number[] {
    words of one need, as measured on the screen. */
 const cardHeight = (org: Org, need: number): number => Math.max(workingTurns(org.departments).length ? DEPT_H_TURN : DEPT_H, need);
 
-/* A block of the columns: a department's card, or a division with the people beside it. entry: how far down it the way from
+/* A card in the columns. entry: how far down it the way from
    the hub comes in; the middle when none. */
 export type ColumnBlock = { w: number; h: number; entry?: number };
 
@@ -107,8 +107,6 @@ export type ChipNeed = { top?: number; dept?: number };
 export type Block = { key: string; rect: Rect };
 /* via: the dot where the trace turns towards its card, on the trace the map draws itself. */
 type ArrangedDept = DeptSpot & { id: string; via: Point | null };
-/* A division with its trace from the hub and everything in it where it stands. */
-export type ArrangedDivision = ArrangedDept & { layout: DivisionLayout };
 /* A whole-company person's card and the way to it from the hub. apart: the person took the card out of the row, and it has a
    line of its own from the middle of the hub. */
 export type TopPerson = Rect & { id: string; path: Point[]; apart: boolean };
@@ -119,7 +117,7 @@ type Bus = { lines: Point[][]; drop: Point[]; via: Point };
 export type MapArrangement = {
   hub: Rect;
   depts: ArrangedDept[];
-  divisions: ArrangedDivision[];
+  divisionOf: ReadonlyMap<string, string>;
   top: TopPerson[];
   bus: Bus | null;
   people: PeopleLayout;
@@ -162,74 +160,25 @@ type Placing = { key: string; home: Rect; rect: Rect };
    and whether it leaves the hub along its middle line. */
 type Bendable = { key: string; from: Rect; to: Rect; ends: string[]; home: boolean; across?: boolean };
 
-/* A block of the columns around the hub: a department in no division as its card, or a division with its departments. */
-type ColumnItem = { kind: 'dept'; id: string } | { kind: 'division'; id: string; division: OrgDivision };
-
-/* The blocks of the columns in the company's order: a division stands where the first of its departments would, and one
-   with none yet comes last. */
-function columnItems(org: Org): ColumnItem[] {
-  const divisions = org.divisions ?? [];
-  const holder = new Map(divisions.flatMap(v => v.departmentIds.map(id => [id, v] as const)));
-  const shown = new Set<string>();
-  const items = org.departments.flatMap((d): ColumnItem[] => {
-    const v = holder.get(d.id);
-    if (!v) return [{ kind: 'dept', id: d.id }];
-    if (shown.has(v.id)) return [];
-    shown.add(v.id);
-    return [{ kind: 'division', id: v.id, division: v }];
-  });
-  return [...items, ...divisions.filter(v => !shown.has(v.id)).map((division): ColumnItem => ({ kind: 'division', id: division.id, division }))];
+/* A division takes the place of its first department. Empty divisions follow the other cards. */
+function overviewIds(org: Org, divisionOf: ReadonlyMap<string, string>): string[] {
+  return [...new Set([
+    ...org.departments.map(d => divisionOf.get(d.id) ?? d.id),
+    ...(org.divisions ?? []).map(v => v.id),
+  ])];
 }
 
-/* Where the department people stand. A person with a department that is a card of its own stays docked at the cards, as the
-   map docks people; one whose departments are all in divisions stands beside the division of the first of them. far: each
-   of their departments in another block, which their line reaches across the map. */
-type PeopleHomes = { cards: DeptPersonInput[]; beside: Map<string, DivisionPersonInput[]>; far: { personId: string; deptId: string }[] };
-
-function peopleHomes(people: readonly DeptPersonInput[], divisionOf: ReadonlyMap<string, string>): PeopleHomes {
-  const out: PeopleHomes = { cards: [], beside: new Map(), far: [] };
-  for (const p of people) {
-    const own = p.departments.filter(id => !divisionOf.has(id));
-    const home = own.length ? undefined : divisionOf.get(p.departments[0] ?? '');
-    const near = (id: string) => (home ? divisionOf.get(id) === home : !divisionOf.has(id));
-    if (home) out.beside.set(home, [...(out.beside.get(home) ?? []), { id: p.id, departments: p.departments.filter(near) }]);
-    else out.cards.push({ id: p.id, departments: own });
-    out.far.push(...p.departments.filter(id => !near(id)).map(deptId => ({ personId: p.id, deptId })));
-  }
-  return out;
-}
-
-/* What lays out the columns: their blocks in order, the people beside each division, who runs each department, and how tall
-   a department person's chip is. */
-type ColumnPlan = { items: ColumnItem[]; beside: ReadonlyMap<string, DivisionPersonInput[]>; owners: ReadonlyMap<string, string | null>; ph: number };
-/* A block of the columns where the map places it, a division with everything of it there. */
-type HomeBlock = { item: ColumnItem; key: string; spot: DeptSpot; division: DivisionLayout | null };
-
-const divisionInput = (v: OrgDivision): DivisionInput => ({ departmentIds: v.departmentIds, pipelines: v.pipelines, manager: v.manager !== null });
-
-/* The blocks of the columns with cards h tall: a division faces the hub from the side it stands on. */
-function columnBlocks(plan: ColumnPlan, h: number, room = NO_ROOM): HomeBlock[] {
-  const layouts = plan.items.map((it, i) =>
-    it.kind === 'division'
-      ? divisionLayout(divisionInput(it.division), { card: { w: DEPT_W, h }, chip: { w: PW, h: plan.ph }, towards: i % 2 ? -1 : 1, people: plan.beside.get(it.id) ?? [], owners: plan.owners })
-      : null,
-  );
-  const spots = blockLayout(layouts.map(l => (l ? { w: l.w, h: l.h, entry: l.entry[1] } : { w: DEPT_W, h })), room);
-  return plan.items.map((item, i) => {
-    const l = layouts[i] ?? null, spot = spots[i]!;
-    return { item, key: deptKey(item.id), spot, division: l && moveDivision(l, spot.x, spot.y) };
-  });
-}
-
-/* The blocks as the people's layout reads them: a card by its department, a division by its key, which no person docks at. */
-const peopleSpots = (blocks: readonly HomeBlock[]): Spot[] => blocks.map(({ item, key, spot }) => ({ id: item.kind === 'dept' ? item.id : key, x: spot.x, y: spot.y, w: spot.w, h: spot.h }));
-
-/* The columns at home: cards as tall as their words and as the people docked beside one need, and rows apart for a person
-   between two cards of a column. */
-function homeColumns(plan: ColumnPlan, words: number, people: DeptPersonInput[]): { h: number; room: DockRoom; blocks: HomeBlock[] } {
-  const room = dockedRoom(peopleSpots(columnBlocks(plan, words)), people, plan.ph);
-  const h = Math.max(words, room.stack);
-  return { h, room, blocks: columnBlocks(plan, h, room) };
+/* A person who works only within a division belongs on its map, unless they run the division itself. */
+function overviewPeople(org: Org, divisionOf: ReadonlyMap<string, string>) {
+  const owners = new Map((org.divisions ?? []).map(d => [d.id, d.ownerPersonId]));
+  return departmentPeople(org).map(p => {
+    const outside = p.departments.some(id => !divisionOf.has(id));
+    const places = p.departments.flatMap(id => {
+      const division = divisionOf.get(id);
+      return !division || outside || owners.get(division) === p.id ? [division ?? id] : [];
+    });
+    return { id: p.id, departments: [...new Set(places)] };
+  }).filter(p => p.departments.length > 0);
 }
 
 /* What a line between blocks knows of the map: every block where the person put it, the bends they put on lines, and the hub. */
@@ -242,28 +191,12 @@ function bent(s: Scene, line: Bendable | null, pts: Point[]): Point[] | null {
   return line && at?.length ? orthoThrough(line.from, at, line.to, others(s, ...line.ends), { pts, home: line.home, across: line.across }) : null;
 }
 
-/* A block of the columns where the person put it: a division moves as one. */
-type PlacedBlock = Placing & { block: HomeBlock; division: DivisionLayout | null };
-function placeBlock(placed: Placed, block: HomeBlock): PlacedBlock {
-  const home = { x: block.spot.x, y: block.spot.y, w: block.spot.w, h: block.spot.h };
-  const rect = placedAt(placed, block.key, home);
-  return { key: block.key, home, rect, block, division: block.division && moveDivision(block.division, rect.x - home.x, rect.y - home.y) };
-}
+type PlacedBlock = Placing & { id: string; path: Point[] };
 
-/* Where a trace from the hub ends: a card, or a division's project manager, else its frame. */
-const traceEnd = (b: PlacedBlock): Rect => (b.division ? (b.division.manager ?? b.division.frame) : b.rect);
-/* The trace at home: into the near side of its block, and on to the division's project manager. */
-const homeTrace = (b: HomeBlock): Point[] => (b.division?.managerWay.length ? tidy([...b.spot.path, ...b.division.managerWay.slice(1)]) : b.spot.path);
-/* What a line into a division goes around inside it: its cards, its manager and its people, but the end of the line. */
-const insideOf = (d: DivisionLayout | null, end: Rect): Rect[] => (d ? [...d.cards, ...(d.manager ? [d.manager] : []), ...d.chips].filter(r => r !== end) : []);
-
-/* A block's trace from the hub: as the map lays it out while the hub and the block stand there and nothing moved stands
-   across it, else routed again around the blocks. */
+/* A block's trace stays in place unless a block has moved across it or one of its ends has moved. */
 function hubTrace(s: Scene, b: PlacedBlock): Way {
-  const home = homeTrace(b.block);
-  const kept = !s.hubMoved && samePlace(b.rect, b.home) && !crossesAny(home, movedOthers(s, HUB_KEY, b.key));
-  const end = traceEnd(b);
-  return { pts: kept ? home : orthoRoute(pointAt(s.middle), end, [...others(s, HUB_KEY, b.key), ...insideOf(b.division, end)]), fixed: kept, ends: [null, b.rect] };
+  const kept = !s.hubMoved && samePlace(b.rect, b.home) && !crossesAny(b.path, movedOthers(s, HUB_KEY, b.key));
+  return { pts: kept ? b.path : orthoRoute(pointAt(s.middle), b.rect, others(s, HUB_KEY, b.key)), fixed: kept, ends: [null, b.rect] };
 }
 
 /* The whole-company people's chips over the top row, where the person put each. */
@@ -318,68 +251,38 @@ function dockedChips(base: PeopleLayout, placed: Placed, cardById: ReadonlyMap<s
   });
 }
 
-/* One end of a person's line across the map: the block that holds it, and the division it stands in. */
-type FarEnd = { rect: Rect; key: string; division: DivisionLayout | null };
-/* A person's line to a department in another block, from the department, around everything else on the map. */
-function farRoute(s: Scene, card: FarEnd, chip: FarEnd): Point[] {
-  return orthoRoute(card.rect, chip.rect, [...others(s, card.key, chip.key), ...insideOf(card.division, card.rect), ...insideOf(chip.division, chip.rect)]);
-}
-
-/* A person's line to a department in another block, with the card and the chip it joins. */
-type FarRoute = PersonRoute & { ends: [Rect, Rect] };
-function farRoutes(s: Scene, far: PeopleHomes['far'], ends: ReturnType<typeof endsOf>): FarRoute[] {
-  return far.flatMap(({ personId, deptId }) => {
-    const card = ends.card.get(deptId), chip = ends.chip.get(personId);
-    return card && chip ? [{ personId, deptId, pts: farRoute(s, card, chip), ends: [card.rect, chip.rect] as [Rect, Rect] }] : [];
-  });
-}
-
-/* Where each card and each chip of the people stands, with the block that holds it. */
-function endsOf(cards: readonly PlacedBlock[], divisions: readonly PlacedBlock[], chips: readonly (Placing & { id: string })[]): { card: Map<string, FarEnd>; chip: Map<string, FarEnd> } {
-  const card = new Map<string, FarEnd>(cards.map(c => [c.block.item.id, { rect: c.rect, key: c.key, division: null }]));
-  const chip = new Map<string, FarEnd>(chips.map(c => [c.id, { rect: c.rect, key: c.key, division: null }]));
-  for (const d of divisions) {
-    for (const c of d.division!.cards) card.set(c.id, { rect: c, key: d.key, division: d.division });
-    for (const c of d.division!.chips) chip.set(c.id, { rect: c, key: d.key, division: d.division });
-  }
-  return { card, chip };
-}
-
 /* What arrangeMap puts together: where everything stands and the ways between, before the ways join into roads. */
 type Laid = {
   scene: Scene;
   hub: Rect;
-  spots: { cards: PlacedBlock[]; divisions: PlacedBlock[] };
+  blocks: PlacedBlock[];
+  divisionOf: ReadonlyMap<string, string>;
   tops: (Placing & { id: string })[];
   bus: Bus | null;
   traces: Way[];
   topWays: { t: Placing & { id: string }; apart: boolean; way: Way }[];
   shown: PeopleLayout;
   routesHome: boolean[];
-  far: FarRoute[];
   cardById: Map<string, Placing>;
   chipById: Map<string, Placing>;
 };
 
 /* The ways in the order they join into roads, and what a person may bend of each. */
 function waysOf(l: Laid): { ways: Way[]; bendable: (Bendable | null)[]; busWays: Way[] } {
-  const { scene, spots, cardById, chipById } = l;
+  const { scene, blocks, cardById, chipById } = l;
   const middle = pointAt(scene.middle);
-  const blocks = [...spots.cards, ...spots.divisions];
   const busWays: Way[] = l.bus ? [...l.bus.lines, l.bus.drop].map(pts => ({ pts, fixed: true })) : [];
   const routeWays: Way[] = l.shown.routes.map(r => ({ pts: r.pts, ends: [cardById.get(r.deptId)!.rect, chipById.get(r.personId)!.rect] }));
-  const farWays: Way[] = l.far.map(r => ({ pts: r.pts, ends: r.ends }));
   const bendable: (Bendable | null)[] = [
-    ...blocks.map((b, i) => ({ key: b.key, from: middle, to: traceEnd(b), ends: [HUB_KEY, b.key], home: !!l.traces[i]!.fixed, across: true })),
+    ...blocks.map((b, i) => ({ key: b.key, from: middle, to: b.rect, ends: [HUB_KEY, b.key], home: !!l.traces[i]!.fixed, across: true })),
     ...l.topWays.map(({ t, apart }) => (apart ? { key: t.key, from: middle, to: t.rect, ends: [HUB_KEY, t.key], home: false } : null)),
     ...busWays.map(() => null),
     ...l.shown.routes.map((r, i) => {
       const dept = cardById.get(r.deptId)!, chip = chipById.get(r.personId)!;
       return { key: routeKey(r.personId, r.deptId), from: dept.rect, to: chip.rect, ends: [chip.key, dept.key], home: l.routesHome[i]! };
     }),
-    ...farWays.map(() => null),
   ];
-  return { ways: [...l.traces, ...l.topWays.map(w => w.way), ...busWays, ...routeWays, ...farWays], bendable, busWays };
+  return { ways: [...l.traces, ...l.topWays.map(w => w.way), ...busWays, ...routeWays], bendable, busWays };
 }
 
 /* Lines that run side by side join into roads: the traces from the hub and the people's row keep their place where the map
@@ -403,27 +306,28 @@ function roadsOf(scene: Scene, ways: Way[], bendable: (Bendable | null)[]): Poin
 /* Where every block of the map stands for this person, and the ways between them, before they join into roads. */
 function layOut(org: Org, placed: Placed, bends: Bends, need: number, chipNeed: ChipNeed): Laid {
   const ch = Math.max(CHIP_H, Math.ceil(chipNeed.top ?? 0)), ph = Math.max(PH, Math.ceil(chipNeed.dept ?? 0));
-  const items = columnItems(org);
-  const divisionOf = new Map(items.flatMap(it => (it.kind === 'division' ? it.division.departmentIds.map(id => [id, it.id] as const) : [])));
-  const homes = peopleHomes(departmentPeople(org), divisionOf);
-  const owners = new Map(org.departments.map(d => [d.id, d.ownerPersonId ?? null]));
-  const { h, blocks } = homeColumns({ items, beside: homes.beside, owners, ph }, cardHeight(org, need), homes.cards);
+  const divisionOf = new Map((org.divisions ?? []).flatMap(v => v.departmentIds.map(id => [id, v.id] as const)));
+  const ids = overviewIds(org, divisionOf);
+  const people = overviewPeople(org, divisionOf);
+  const words = cardHeight(org, need);
+  const spots = (h: number, room?: DockRoom) => deptLayout(ids.length, h, room).map((spot, i) => ({ ...spot, id: ids[i]! }));
+  const room = dockedRoom(spots(words), people, ph);
+  const h = Math.max(words, room.stack);
+  const homes = spots(h, room);
   const hubHome = { x: CX - HUB, y: CY - HUB, w: 2 * HUB, h: 2 * HUB };
   const hub = placedAt(placed, HUB_KEY, hubHome);
-  const columns = blocks.map(b => placeBlock(placed, b));
-  const spots = { cards: columns.filter(b => !b.division), divisions: columns.filter(b => b.division) };
-  const { tops, top, bus: busAt } = topRow(org, placed, blocks.map(b => b.spot), h, ch);
-  const base = peopleLayout(peopleSpots(blocks), homes.cards, ph);
-  const cardById = new Map<string, Placing>(spots.cards.map(c => [c.block.item.id, c]));
+  const blocks = homes.map(({ id, path, ...home }) => ({ id, path, home, key: deptKey(id), rect: placedAt(placed, deptKey(id), home) }));
+  const { tops, top, bus: busAt } = topRow(org, placed, homes, h, ch);
+  const base = peopleLayout(homes, people, ph);
+  const cardById = new Map<string, Placing>(blocks.map(b => [b.id, b]));
   const chips = dockedChips(base, placed, cardById);
   const chipById = new Map<string, Placing>(chips.map(c => [c.id, c]));
-  const scene: Scene = { all: [{ key: HUB_KEY, home: hubHome, rect: hub }, ...columns, ...tops, ...chips], bends, middle: [hub.x + HUB, hub.y + HUB], hubMoved: !samePlace(hub, hubHome) };
+  const scene: Scene = { all: [{ key: HUB_KEY, home: hubHome, rect: hub }, ...blocks, ...tops, ...chips], bends, middle: [hub.x + HUB, hub.y + HUB], hubMoved: !samePlace(hub, hubHome) };
   const bus = peopleBus(scene, tops, top, busAt, ch);
   const moved = Object.keys(placed).length ? movedPeople(base, chips, chipById, cardById, (...e) => others(scene, ...e), (...e) => movedOthers(scene, ...e)) : { people: base, home: base.routes.map(() => true) };
   return {
-    scene, hub, spots, tops, bus, cardById, chipById,
-    far: farRoutes(scene, homes.far, endsOf(spots.cards, spots.divisions, chips)),
-    traces: [...spots.cards, ...spots.divisions].map(b => hubTrace(scene, b)),
+    scene, hub, blocks, divisionOf, tops, bus, cardById, chipById,
+    traces: blocks.map(b => hubTrace(scene, b)),
     topWays: tops.map(t => ({ t, ...topWay(scene, t, { bus, top: top + ch, busY: busAt }) })),
     shown: moved.people,
     routesHome: moved.home,
@@ -433,7 +337,7 @@ function layOut(org: Org, placed: Placed, bends: Bends, need: number, chipNeed: 
 /* Where every block of the map stands for this person, and the lines between them. Nothing moved, it is the map as the map
    places it. A moved block keeps its lines at right angles: a line whose ends stand as placed keeps its way unless a moved
    block now stands across it; any other is routed again, around the blocks in its way. A person docked beside a department
-   goes with it, and a division moves with everything in it and its people. A line the person bent runs through its bends,
+   goes with it. A line the person bent runs through its bends,
    and the others join it where they run beside it. need: how tall the card of the most words needs to be; chipNeed: how
    tall the chips of the most words need to be. Every chip of a row takes that height, in whole pixels; the cards grow to
    the chips docked beside one, and the rows move apart for a chip between two cards of a column. */
@@ -441,20 +345,19 @@ export function arrangeMap(org: Org, placed: Placed = {}, bends: Bends = {}, nee
   const l = layOut(org, placed, bends, need, chipNeed);
   const { ways, bendable, busWays } = waysOf(l);
   const roads = roadsOf(l.scene, ways, bendable);
-  const blocks = [...l.spots.cards, ...l.spots.divisions];
   const traceRoads = roads.splice(0, l.traces.length), topRoads = roads.splice(0, l.topWays.length);
-  const routeRoads = roads.splice(busWays.length, l.shown.routes.length), farRoads = roads.slice(busWays.length);
-  const arranged = blocks.map((b, i) => {
+  const routeRoads = roads.slice(busWays.length);
+  const arranged = l.blocks.map((b, i) => {
     const path = traceRoads[i]!;
-    return { id: b.block.item.id, ...b.rect, path, via: l.traces[i]!.fixed && samePts(path, homeTrace(b.block)) && path.length > 2 ? path[2]! : null };
+    return { id: b.id, ...b.rect, path, via: l.traces[i]!.fixed && samePts(path, b.path) && path.length > 2 ? path[2]! : null };
   });
   const arrangedTop: TopPerson[] = l.topWays.map(({ t, apart }, i) => ({ id: t.id, ...t.rect, path: topRoads[i]!, apart }));
-  const people = peopleOf(l, routeRoads, farRoads);
+  const people = roadsForPeople(l.shown, routeRoads);
   const drawn = [...traceRoads, ...l.topWays.flatMap((w, i) => (w.apart ? [topRoads[i]!] : [])), ...busWays.map(w => w.pts), ...people.routes.map(r => r.pts)];
   return {
     hub: l.hub,
-    depts: arranged.slice(0, l.spots.cards.length),
-    divisions: arranged.slice(l.spots.cards.length).map((d, i) => ({ ...d, layout: l.spots.divisions[i]!.division! })),
+    depts: arranged,
+    divisionOf: l.divisionOf,
     top: arrangedTop,
     bus: l.bus,
     people,
@@ -469,25 +372,19 @@ export function arrangeMap(org: Org, placed: Placed = {}, bends: Bends = {}, nee
   };
 }
 
-/* The department people with their lines as the roads run them: those docked at the cards, those beside each division with
-   the lines laid out in it, and the lines across the map. */
-function peopleOf(l: Laid, routeRoads: Point[][], farRoads: Point[][]): PeopleLayout {
-  const joined = routeRoads.some((pts, i) => pts !== l.shown.routes[i]!.pts);
-  const divisions = l.spots.divisions.map(d => d.division!);
-  const extra: PersonRoute[] = [...divisions.flatMap(d => d.routes), ...l.far.map(({ personId, deptId }, i) => ({ personId, deptId, pts: farRoads[i]! }))];
-  if (!joined && !extra.length) return l.shown;
-  const chips = [...l.shown.chips, ...divisions.flatMap(d => d.chips)];
-  const routes = [...(joined ? l.shown.routes.map((r, i) => ({ ...r, pts: routeRoads[i]! })) : l.shown.routes), ...extra];
-  return { chips, routes, ...wirePeople(routes, chips) };
+function roadsForPeople(people: PeopleLayout, roads: Point[][]): PeopleLayout {
+  if (roads.every((pts, i) => pts === people.routes[i]!.pts)) return people;
+  const routes = people.routes.map((r, i) => ({ ...r, pts: roads[i]! }));
+  return { chips: people.chips, routes, ...wirePeople(routes, people.chips) };
 }
 
-/* Every department's card where it stands, on its own or in its division. */
-export const cardsOf = (arr: MapArrangement): Map<string, Rect> =>
-  new Map<string, Rect>([...arr.depts.map(d => [d.id, d] as const), ...arr.divisions.flatMap(v => v.layout.cards.map(c => [c.id, c] as const))]);
+export const cardsOf = (arr: MapArrangement): Map<string, Rect> => new Map(arr.depts.map(d => [d.id, d]));
 
-/* The trace from the hub to a department: to its own card, or into its division, whose project manager work goes to. */
+export const overviewId = (arr: MapArrangement, deptId: string): string => arr.divisionOf.get(deptId) ?? deptId;
+
+/* Messages from a nested department reach its division's card on the overview. */
 export const traceTo = (arr: MapArrangement, deptId: string): Point[] | null =>
-  (arr.depts.find(d => d.id === deptId) ?? arr.divisions.find(v => v.layout.cards.some(c => c.id === deptId)))?.path ?? null;
+  arr.depts.find(d => d.id === overviewId(arr, deptId))?.path ?? null;
 
 /* The bends of a line with one more where a click on it landed: on the nearest point of the line as drawn, on its corner when
    the click is within snap of one, in its place among the others along the line. */
@@ -535,7 +432,7 @@ function movedPeople(
    on an empty map, every block and every line. */
 export function arrangedBounds(arr: MapArrangement, org: Org): { x0: number; y0: number; x1: number; y1: number } {
   const mx = arr.hub.x + HUB;
-  const below = arr.hub.y + 2 * HUB + GAP + (org.departments.length ? 0 : START_H);
+  const below = arr.hub.y + 2 * HUB + GAP + (org.departments.length || arr.depts.length ? 0 : START_H);
   const b = { x0: mx - HALO, x1: mx + HALO, y0: arr.hub.y, y1: below };
   const grow = (x0: number, y0: number, x1: number, y1: number) => {
     b.x0 = Math.min(b.x0, x0);
@@ -544,6 +441,6 @@ export function arrangedBounds(arr: MapArrangement, org: Org): { x0: number; y0:
     b.y1 = Math.max(b.y1, y1);
   };
   for (const { rect: r } of arr.blocks) grow(r.x, r.y, r.x + r.w, r.y + r.h);
-  for (const pts of [...arr.depts.map(d => d.path), ...arr.divisions.map(d => d.path), ...arr.top.map(t => t.path), ...arr.people.wires.map(w => w.pts)]) for (const [x, y] of pts) grow(x, y, x, y);
+  for (const pts of [...arr.depts.map(d => d.path), ...arr.top.map(t => t.path), ...arr.people.wires.map(w => w.pts)]) for (const [x, y] of pts) grow(x, y, x, y);
   return b;
 }

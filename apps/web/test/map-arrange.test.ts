@@ -4,7 +4,7 @@ import { peopleLayout } from '../src/map-people';
 import { ROAD } from '../src/map-roads';
 import { departmentPeople } from '../src/org';
 import { pulsePath } from '../src/screens/Map';
-import type { Department, Employee, Org, OrgDivision } from '../src/types';
+import type { Department, Org, OrgDivision } from '../src/types';
 import type { Rect } from '../src/ui/ortho';
 import type { Point } from '../src/ui/wires';
 import { ORG, PEOPLE } from './api-mock';
@@ -424,123 +424,37 @@ describe('the map whose people chips grow with their words', () => {
   });
 });
 
-describe('a division on the map (#2477)', () => {
-  const uid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
-  const DEV = uid(100), MARKETING = uid(200), MIRA = uid(201), MAX = uid(202), ANA = uid(203);
-  const [CONTENT, VIDEO, MANAGEMENT] = [uid(301), uid(302), uid(303)];
-  const manager = { id: MIRA, name: 'Mira', kind: 'manager', on: true, status: 'idle', task: null } as unknown as Employee;
-  const person = (id: string, name: string, departments: string[]) => ({
-    ...PEOPLE[2]!, id, name, title: '', status: 'active' as const, deputy: true, departments,
-    access: { whole: false, departments: departments.map(d => ({ id: d, name: d })), teams: [] },
-  });
-  const division = (departmentIds: string[], links: [string, string, 'next' | 'return'][] = []): OrgDivision => ({
-    id: MARKETING, name: 'Marketing', about: '', templateKey: 'marketing', ownerPersonId: MAX, managerAgentId: MIRA, manager, departmentIds,
-    pipelines: [{ id: uid(400), name: 'Campaign', isDefault: true, stages: departmentIds.map(id => ({ id: `s-${id}`, departmentId: id, name: id })), links: links.map(([from, to, kind]) => ({ from: `s-${from}`, to: `s-${to}`, kind })) }],
-  });
-  /* Development on its own; Marketing's Management briefs Content, which hands to Video, which sends it back. Max runs all
-     three, Ana runs Content and also reaches Development. */
-  const THREE: Org = {
-    ...ORG,
-    people: [...ORG.people, person(MAX, 'Max', [CONTENT, VIDEO, MANAGEMENT]), person(ANA, 'Ana', [DEV, CONTENT])],
-    departments: [dept({ id: DEV, name: 'Development' }), ...[[CONTENT, 'Content'], [VIDEO, 'Video'], [MANAGEMENT, 'Management']].map(([id, name]) => dept({ id: id!, name, divisionId: MARKETING, ownerPersonId: id === CONTENT ? ANA : MAX }))],
-    divisions: [division([CONTENT, VIDEO, MANAGEMENT], [[MANAGEMENT, CONTENT, 'next'], [CONTENT, VIDEO, 'next'], [VIDEO, CONTENT, 'return']])],
+describe('division cards on the company map', () => {
+  const DEV = 'dev', MARKETING = 'marketing', CONTENT = 'content', VIDEO = 'video';
+  const division: OrgDivision = {
+    id: MARKETING, name: 'Marketing', about: '', templateKey: null, ownerPersonId: DAN,
+    managerAgentId: null, manager: null, departmentIds: [CONTENT, VIDEO], pipelines: [],
   };
-  /* Fifty marketing departments next to Development, ten people running five each. */
-  const FIFTY = Array.from({ length: 50 }, (_, i) => uid(1000 + i));
-  const BIG: Org = {
+  const company: Org = {
     ...ORG,
-    people: [...ORG.people, ...Array.from({ length: 10 }, (_, p) => person(uid(2000 + p), `Runner ${p + 1}`, FIFTY.slice(5 * p, 5 * p + 5)))],
-    departments: [dept({ id: DEV, name: 'Development' }), ...FIFTY.map((id, i) => dept({ id, name: `Function ${i + 1}`, divisionId: MARKETING, ownerPersonId: uid(2000 + Math.floor(i / 5)) }))],
-    divisions: [division(FIFTY, FIFTY.slice(0, 5).flatMap((id, i) => (i ? [[FIFTY[i - 1]!, id, 'next'] as [string, string, 'next']] : [])))],
+    departments: [dept({ id: DEV }), dept({ id: CONTENT, people: [dan] }), dept({ id: VIDEO })],
+    people: [...ORG.people, { ...oleg, departments: [CONTENT, VIDEO, DEV] }],
+    divisions: [division],
   };
-  /* Everything that stands on the map, the parts of each division too: in: the division a part stands in, whose frame holds it. */
-  type Standing = Rect & { id: string; in?: string; frame?: boolean };
-  const standing = (arr: MapArrangement): Standing[] => [
-    ...arr.blocks.filter(b => !arr.divisions.some(d => deptKey(d.id) === b.key)).map(b => ({ id: b.key, ...b.rect })),
-    ...arr.divisions.flatMap(d => [
-      { id: `${d.id} frame`, in: d.id, frame: true, ...d.layout.frame },
-      ...[...(d.layout.manager ? [{ id: `${d.id} manager`, ...d.layout.manager }] : []), ...d.layout.cards, ...d.layout.chips].map(r => ({ ...r, in: d.id })),
-    ]),
-  ];
-  /* Pairs that stand on each other, but a frame and what stands in it. */
-  const overlapping = (rects: Standing[]) => rects.flatMap((a, i) => rects.slice(i + 1).flatMap(b => (
-    !((a.frame || b.frame) && a.in === b.in) && a.x < right(b) && b.x < right(a) && a.y < bottom(b) && b.y < bottom(a) ? [`${a.id} over ${b.id}`] : []
-  )));
-  const cardIn = (arr: MapArrangement, id: string) => arr.divisions.flatMap(d => d.layout.cards).find(c => c.id === id)!;
 
-  it('stands a division as one block where its first department would, with its departments in it and the trace from the hub to its manager', () => {
-    const arr = arrangeMap(THREE);
-    expect(arr.depts.map(d => d.id)).toEqual([DEV]);
-    const [marketing, ...more] = arr.divisions;
-    expect(more).toEqual([]);
-    expect(marketing!.id).toBe(MARKETING);
-    expect(arr.blocks.map(b => b.key)).toContain(deptKey(MARKETING));
-    expect(marketing!.layout.cards.map(c => c.id).sort()).toEqual([CONTENT, VIDEO, MANAGEMENT].sort());
-    /* It stands in the right column, its project manager on the side of the hub, the trace coming into the manager. */
-    expect(marketing!.x).toBeGreaterThan(arr.hub.x + arr.hub.w);
-    const mira = marketing!.layout.manager!;
-    expect(marketing!.path[0]).toEqual([arr.hub.x + arr.hub.w / 2, arr.hub.y + arr.hub.h / 2]);
-    expect(onEdge(marketing!.path.at(-1)!, mira)).toBe(true);
-    expect(square(marketing!.path)).toBe(true);
-    expect(crossesOthers(arr, marketing!.path, [HUB_KEY, deptKey(MARKETING)])).toBe(false);
-    expect(overlapping(standing(arr))).toEqual([]);
+  it('takes one spot for the division and joins each person to it at most once', () => {
+    const arr = arrangeMap(company);
+    expect(arr.depts.map(d => d.id)).toEqual([DEV, MARKETING]);
+    const marketing = blockOf(arr, deptKey(MARKETING));
+    const routes = arr.people.routes.filter(r => r.deptId === MARKETING);
+    expect(routes.map(r => r.personId).sort()).toEqual([DAN, OLEG].sort());
+    for (const route of routes) expect(onEdge(route.pts[0]!, marketing)).toBe(true);
+    const trace = arr.depts.find(d => d.id === MARKETING)!.path;
+    expect(pulsePath({ kind: 'orchestrator' }, { kind: 'department', id: CONTENT }, company, arr)).toEqual(trace);
+    expect(pulsePath({ kind: 'orchestrator' }, { kind: 'department', id: VIDEO }, company, arr)).toEqual(trace);
   });
 
-  it('stands the people who run only its departments beside it, and a person with a department of its own at that card with a line across to the division', () => {
-    const arr = arrangeMap(THREE);
-    const marketing = arr.divisions[0]!;
-    expect(marketing.layout.chips.map(c => c.id)).toEqual([MAX]);
-    expect(arr.people.chips.map(c => c.id).sort()).toEqual([MAX, ANA].sort());
-    const ana = arr.people.routes.filter(r => r.personId === ANA);
-    expect(ana.map(r => r.deptId).sort()).toEqual([DEV, CONTENT].sort());
-    const across = ana.find(r => r.deptId === CONTENT)!;
-    expect(onEdge(across.pts[0]!, cardIn(arr, CONTENT))).toBe(true);
-    expect(onEdge(across.pts.at(-1)!, blockOf(arr, personKey(ANA)))).toBe(true);
-    expect(square(across.pts)).toBe(true);
-    const inside = [...marketing.layout.cards.filter(c => c.id !== CONTENT), marketing.layout.manager!, ...marketing.layout.chips];
-    expect(segments(across.pts).some(([p, q]) => inside.some(r => through(p, q, r)))).toBe(false);
-    expect(crossesOthers(arr, across.pts, [deptKey(MARKETING), personKey(ANA)])).toBe(false);
-    expect([...new Set(arr.people.wires.filter(w => w.personId === MAX).map(w => w.deptId))].sort()).toEqual([CONTENT, VIDEO, MANAGEMENT].sort());
-  });
-
-  it('reads at fifty departments: the division next to Development, its people beside it, and nothing on anything', () => {
-    const arr = arrangeMap(BIG);
-    const big = arr.divisions[0]!;
-    expect(big.layout.cards).toHaveLength(50);
-    expect(big.layout.chips).toHaveLength(10);
-    expect(new Set(big.layout.cards.map(c => c.x)).size).toBeLessThanOrEqual(8);
-    expect(overlapping(standing(arr))).toEqual([]);
-    for (const pts of lines(arr)) expect(square(pts)).toBe(true);
-    expect(arr.people.routes.filter(r => FIFTY.includes(r.deptId))).toHaveLength(50);
-    const { x0, y0, x1, y1 } = arrangedBounds(arr, BIG);
-    for (const r of standing(arr)) expect(r.x >= x0 && r.y >= y0 && right(r) <= x1 && bottom(r) <= y1, r.id).toBe(true);
-  });
-
-  it('grows a division taller than the rows over the hub down past it, so the hub stays beside its top', () => {
-    const arr = arrangeMap(BIG);
-    const division = blockOf(arr, deptKey(MARKETING));
-    expect(bottom(division)).toBeGreaterThan(arr.hub.y + arr.hub.h);
-    expect(division.y).toBe(arr.depts[0]!.y);
-    expect(division.y).toBeGreaterThanOrEqual(arrangeMap(THREE).depts[0]!.y - 2 * arr.depts[0]!.h);
-  });
-
-  it('moves a division as one, with everything in it and its people, and routes its trace to the manager again', () => {
-    const home = arrangeMap(THREE);
-    const at = blockOf(home, deptKey(MARKETING));
-    const moved = arrangeMap(THREE, { [deptKey(MARKETING)]: { x: at.x + 300, y: at.y + 500 } });
-    const [a, b] = [home.divisions[0]!.layout, moved.divisions[0]!.layout];
-    expect(b.frame).toEqual({ ...a.frame, x: a.frame.x + 300, y: a.frame.y + 500 });
-    expect(b.cards).toEqual(a.cards.map(c => ({ ...c, x: c.x + 300, y: c.y + 500 })));
-    expect(b.chips).toEqual(a.chips.map(c => ({ ...c, x: c.x + 300, y: c.y + 500 })));
-    const trace = moved.divisions[0]!.path;
+  it('moves a division card and keeps the hub trace attached to it', () => {
+    const at = blockOf(arrangeMap(company), deptKey(MARKETING));
+    const moved = arrangeMap(company, { [deptKey(MARKETING)]: { x: at.x + 300, y: at.y + 500 } });
+    const trace = moved.depts.find(d => d.id === MARKETING)!.path;
     expect(square(trace)).toBe(true);
-    expect(onEdge(trace.at(-1)!, b.manager!)).toBe(true);
+    expect(onEdge(trace.at(-1)!, blockOf(moved, deptKey(MARKETING)))).toBe(true);
     expect(crossesOthers(moved, trace, [HUB_KEY, deptKey(MARKETING)])).toBe(false);
-    expect(overlapping(standing(moved))).toEqual([]);
-  });
-
-  it('keeps the map of a company with no divisions as it was', () => {
-    expect(arrangeMap({ ...SIX_ORG, divisions: [] })).toEqual(arrangeMap(SIX_ORG));
-    expect(arrangeMap(SIX_ORG).divisions).toEqual([]);
   });
 });
