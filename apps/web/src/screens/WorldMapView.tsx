@@ -1,6 +1,6 @@
 /* Pack-agnostic live isometric world map embedded directly inside Hornhoof's MapScreen.
    Keeps every product chrome control (ZoomBar bottom-left, Orchestrator ticker bottom-center,
-   MapVersion bottom-right) in the exact same DOM structure and coordinates as the standard map,
+   shell-owned version) in the exact same DOM structure and coordinates as the standard map,
    while replacing the schematic canvas with the active world pack's interactive isometric city,
    all 6 entity side cards, and on-map Department Mode. Contains zero theme-specific words. */
 
@@ -13,7 +13,6 @@ import { AgentState } from '../ui/AgentState';
 import { Bar, percent } from '../ui/Bar';
 import { ZoomBar } from '../ui/canvas';
 import { takeEscape } from '../ui/escape';
-import { MapVersion } from '../ui/VersionMark';
 import { worldArtFiles } from '../world/art-files';
 import type { CityBuilding, CityState } from '../world/city-layout';
 import { createConstructionSimulation, type ConstructionSimulation } from '../world/construction';
@@ -565,7 +564,6 @@ export function WorldMapView({
       <div className="world-canvas-host" ref={hostRef} />
       {loading && <WorldLoadingScreen progress={loading} />}
       <div className="map-room" style={roomStyle}>
-        <MapVersion off={inside} />
       </div>
 
       {relocatingBuilding && (

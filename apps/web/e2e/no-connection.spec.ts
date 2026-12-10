@@ -436,7 +436,7 @@ test('the phone strip leaves the loaded map the same size', async ({ page }) => 
   expect(await map.boundingBox()).toEqual(before);
   const blocked = await strip(page).evaluate(node => {
     const stripBox = node.getBoundingClientRect();
-    return [...document.querySelectorAll('.map :is(.zoom, .ticker, .map-version)')].flatMap(control => {
+    return [...document.querySelectorAll('.map :is(.zoom, .ticker), .version-mark')].flatMap(control => {
       const box = control.getBoundingClientRect();
       const overlaps = box.width > 0 && box.height > 0 &&
         stripBox.left < box.right && stripBox.right > box.left &&

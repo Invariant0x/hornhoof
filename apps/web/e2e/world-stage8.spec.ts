@@ -318,7 +318,7 @@ async function openProductMap(
   } else {
     await expect(page.locator('.map .dept')).toHaveCount(3);
   }
-  await expect(page.locator('.map-version')).toBeVisible();
+  await expect(page.locator('.version-mark')).toBeVisible();
   await page.evaluate(async () => { await document.fonts.ready; });
   await page.evaluate(() => new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
 }
@@ -345,7 +345,7 @@ async function measureChrome(page: Page): Promise<ChromeBox> {
       banner: rectOf(document.querySelector('.banner')),
       zoom: rectOf(document.querySelector('.map > .zoom'))!,
       ticker: rectOf(document.querySelector('.map > .ticker'))!,
-      version: rectOf(document.querySelector('.map-version'))!,
+      version: rectOf(document.querySelector('.version-mark'))!,
       overflow: document.documentElement.scrollWidth > window.innerWidth,
     };
   });

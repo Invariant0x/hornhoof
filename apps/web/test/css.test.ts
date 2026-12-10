@@ -3,31 +3,15 @@ import { decl, parse, px, RULES, rulesFor } from './css';
 
 it('uses a corner label without reserving a footer row', () => {
   expect(decl('.app-layout', 'grid-template-rows')).toBe('minmax(0, 1fr)');
-  expect(decl('.version-mark', 'position')).toBe('absolute');
+  expect(decl('.version-mark', 'position')).toBe('fixed');
   expect(decl('.version-mark', 'border-block-start')).toBeUndefined();
   expect(decl('.version-mark', 'pointer-events')).toBe('none');
 });
 
-it('uses the map label on maps and leaves the corner free for department and phone controls', () => {
-  const hiding = RULES.filter(rule => rule.decls.display === 'none').flatMap(rule =>
-    rule.selectors.filter(selector => selector.endsWith('.version-mark')).map(selector => `${rule.media ?? 'any width'}: ${selector}`));
-  expect(hiding).toEqual([
-    'any width: .app-layout:has(.map-version) > .version-mark',
-    'any width: body:has(.dview) .version-mark',
-    '(max-width: 760px): .version-mark',
-  ]);
-});
-
-/* Over the map the version is small muted text in the bottom end corner of the room its bars leave free, mirrored right to
-   left, with nothing around it, and a tap goes through it to the map (#1590). The map's bars stand at the start and in the
-   middle in either direction, so none stands in that corner to raise it over (#1622). */
-it('floats the version over the end corner of the map, out of the way of taps', () => {
-  const rules = rulesFor('.map-version');
-  expect(rules.map(rule => rule.media)).toEqual([null]);
-  expect(rules[0]!.decls).toEqual({
-    position: 'absolute', 'inset-block-end': '4px', 'inset-inline-end': '12px', margin: '0', color: 'var(--muted)', 'font-size': '12px',
-    'pointer-events': 'none', 'user-select': 'none',
-  });
+it('keeps the application version visible above dialogs on every screen width', () => {
+  expect(Number(decl('.version-mark', 'z-index'))).toBeGreaterThan(Number(decl('.dialog-back.svc-back', 'z-index')));
+  expect(RULES.some(rule => rule.decls.display === 'none' && rule.selectors.some(s => s.includes('.version-mark')))).toBe(false);
+  expect(rulesFor('.map-version')).toEqual([]);
 });
 
 /* The zoom of the map, the department, its tree and the tracker's graph, and the map's Put back over it, stand at the start

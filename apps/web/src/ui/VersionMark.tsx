@@ -1,3 +1,4 @@
+import './version-mark.css';
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { version as builtVersion } from '../../package.json';
@@ -30,18 +31,8 @@ const shortCommit = (commit?: string) => commit?.slice(0, 7) || '?';
 export const versionText = ({ version, commit }: Version) => `${version} (${shortCommit(commit)})`;
 export const buildText = (build: Version & { tag: string }) => versionText({ version: build.version || build.tag, commit: build.commit });
 
-/* Outside the map, the version occupies the same small corner of the window. */
+/* Mounted once by the application shell, alongside its screen and modal layers. */
 export function VersionMark() {
   const version = useVersion();
-  return <p className="version-mark"><bdi dir="ltr">{version?.version ?? builtVersion}</bdi></p>;
-}
-
-/* The map positions its own label above its controls, including on a phone. */
-export function MapVersion({ off = false }: { off?: boolean }) {
-  return off ? null : <MapVersionText />;
-}
-
-function MapVersionText() {
-  const version = useVersion();
-  return <p className="map-version"><bdi dir="ltr">{version?.version ?? builtVersion}</bdi></p>;
+  return <bdi className="version-mark" dir="ltr">{version?.version ?? builtVersion}</bdi>;
 }

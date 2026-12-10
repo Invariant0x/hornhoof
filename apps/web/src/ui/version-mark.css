@@ -1,0 +1,13 @@
+/* The shell owns this viewport label, above application dialogs (50). */
+.version-mark {
+  position: fixed;
+  right: max(12px, env(safe-area-inset-right));
+  bottom: max(4px, env(safe-area-inset-bottom));
+  z-index: 60;
+  margin: 0;
+  color: var(--muted);
+  font: 12px/1 var(--f-body);
+  text-shadow: 0 1px 2px var(--surface);
+  pointer-events: none;
+  user-select: none;
+}

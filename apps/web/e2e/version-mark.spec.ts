@@ -9,10 +9,7 @@ import { createRequire } from 'node:module';
 
 const { version: builtVersion } = createRequire(import.meta.url)('../package.json') as { version: string };
 
-/* The version over the map (#1590, Ivan's word): the map has no row of its own under it and no line above one; it runs to the
-   bottom of the screen, and the version is small muted text in its bottom end corner, over the map, clear of every control
-   and of the bars along a phone's bottom, catching no taps. The other screens use the same plain corner label. A made-up company. Shots go to HH_SCREENSHOT_DIR when it is set. */
-
+/* The same pass-through label stays at the bottom right on maps, sections and modal windows. */
 const capture = captureWith('version-mark', process.env.HH_SCREENSHOT_DIR);
 const VERSION = { version: '0.39.1', commit: 'a276aa6c0ffee' };
 const TEXT = VERSION.version;
@@ -86,20 +83,13 @@ async function openMap(page: Page, look: Look, arranged = false) {
   await still(page);
 }
 
-/* What the version stands on. On a phone, the top of the highest bar along the bottom of the map, wherever it stands across,
-   as Put back at the start over the dock: the room #1554 measures ends over them all, and the version stands in the end
-   corner of that room. On a wide screen the room is the whole map and no bar stands in the end corner, the zoom and Put back
-   at the start and the orchestrator's line in the middle (#1622), so it is the bottom of the window. */
-const floorUnder = (page: Page, phone: boolean) => page.evaluate(({ selector, phone }) => {
-  const tops = [...document.querySelectorAll(selector)].map(e => e.getBoundingClientRect())
-    .filter(r => phone && r.width && r.height && r.top > innerHeight / 2).map(r => r.top);
-  return tops.length ? Math.min(...tops) : innerHeight;
-}, { selector: BARS, phone });
-
-async function standsOn(page: Page, at: Box, width: Width) {
-  const bottom = at.y + at.height, floor = await floorUnder(page, width === 375);
-  expect(bottom, 'over the bars along the bottom').toBeLessThanOrEqual(floor);
-  expect(floor - bottom, 'near what it stands on').toBeLessThanOrEqual(NEAR);
+function inViewportCorner(at: Box, width: Width) {
+  const right = width - (at.x + at.width);
+  const bottom = SIZES[width].height - (at.y + at.height);
+  expect(right).toBeGreaterThanOrEqual(0);
+  expect(right).toBeLessThanOrEqual(NEAR);
+  expect(bottom).toBeGreaterThanOrEqual(0);
+  expect(bottom).toBeLessThanOrEqual(NEAR);
 }
 
 /* What of the page a person can press or read as a control lies under the version. */
@@ -145,9 +135,9 @@ const LOOKS: Look[] = (['cyberpunk', 'light'] as const).flatMap(skin =>
   ([1440, 375] as const).flatMap(width => (['ltr', 'rtl'] as const).map(dir => ({ width, dir, skin }))));
 
 for (const look of LOOKS) {
-  test(`the map runs to the bottom with the version over its end corner: ${look.skin}, ${look.dir}, ${look.width}px`, async ({ page }, info) => {
+  test(`the map runs to the bottom with the version under the shared viewport corner: ${look.skin}, ${look.dir}, ${look.width}px`, async ({ page }, info) => {
     await openMap(page, look);
-    const { width, height } = SIZES[look.width];
+    const { height } = SIZES[look.width];
 
     /* No row of its own and no line: the screen and the map reach the bottom of the window. */
     expect(await page.getByRole('contentinfo').isVisible(), 'a footer row shows').toBe(false);
@@ -169,16 +159,8 @@ for (const look of LOOKS) {
       size: '12px', color: await tokenColor(page, '--muted'), ground: 'rgba(0, 0, 0, 0)', lines: ['0px', '0px', '0px', '0px'], taps: 'none', reads: 'ltr isolate',
     });
 
-    /* In the bottom end corner: right on a page left to right, left on one right to left. */
     const at = await box(version);
-    if (look.dir === 'ltr') expect(width - (at.x + at.width), 'gap to the right edge').toBeGreaterThanOrEqual(0);
-    if (look.dir === 'ltr') expect(width - (at.x + at.width), 'gap to the right edge').toBeLessThanOrEqual(NEAR);
-    if (look.dir === 'rtl') expect(at.x, 'gap to the left edge').toBeGreaterThanOrEqual(0);
-    if (look.dir === 'rtl') expect(at.x, 'gap to the left edge').toBeLessThanOrEqual(NEAR);
-    expect(look.dir === 'ltr' ? at.x > width / 2 : at.x + at.width < width / 2, 'on the end half of the screen').toBe(true);
-
-    /* At the bottom: right on the bars along the bottom on a phone, in the corner of the window on a wide screen. */
-    await standsOn(page, at, look.width);
+    inViewportCorner(at, look.width);
 
     /* It covers no control and no bar, and a tap at its middle goes to the map under it. */
     expect(await under(page, at)).toEqual([]);
@@ -193,10 +175,7 @@ for (const width of [1440, 375] as const) for (const dir of ['ltr', 'rtl'] as co
   test(`with Put back over the zoom the version still stands clear of the bars: ${dir}, ${width}px`, async ({ page }, info) => {
     await openMap(page, { width, dir, skin: 'cyberpunk' }, true);
     const at = await box(mark(page));
-    const end = dir === 'ltr' ? SIZES[width].width - (at.x + at.width) : at.x;
-    expect(end, 'gap to the end of the screen').toBeGreaterThanOrEqual(0);
-    expect(end, 'gap to the end of the screen').toBeLessThanOrEqual(NEAR);
-    await standsOn(page, at, width);
+    inViewportCorner(at, width);
     expect(await under(page, at)).toEqual([]);
     if (info.project.name.includes('chromium') || info.project.name === 'matrix') await capture(page, info, `map-arranged-${dir}-${width}`);
   });
@@ -249,4 +228,31 @@ test('a failed session request leaves the error screen full height with a plain 
     await expect(corner).toBeVisible();
     expect((await box(corner)).width).toBeLessThan(100);
   }
+});
+
+test('one application mark stays above a modal and ignores taps', async ({page}) => {
+  await openMap(page,{width:375,dir:'ltr',skin:'cyberpunk'});
+  const label=page.locator('.app-layout > .version-mark');
+  await expect(label).toHaveCount(1);
+  await expect(label).toBeVisible({timeout:2500});
+  await expect(label).toHaveCSS('position','fixed',{timeout:2500});
+  const original=await label.elementHandle();
+  await page.getByRole('button',{name:'Account',exact:true}).click();
+  await page.getByRole('button',{name:'About',exact:true}).click();
+  await expect(page.getByRole('dialog',{name:'About Hornhoof'})).toBeVisible({timeout:6000});
+  await expect(label).toBeVisible();
+  const above=await label.evaluate(el=>{
+    const r=el.getBoundingClientRect(), x=r.left+r.width/2, y=r.top+r.height/2;
+    const through=!el.contains(document.elementFromPoint(x,y));
+    const prev=el.style.pointerEvents;el.style.pointerEvents='auto';
+    const onTop=el.contains(document.elementFromPoint(x,y));el.style.pointerEvents=prev;
+    return through && onTop;
+  });
+  expect(above).toBe(true);
+  await page.keyboard.press('Escape');
+  await page.locator('.map .dept').first().click();
+  await expect(page.locator('.dview')).toBeVisible({timeout:6000});
+  await expect(label).toBeVisible();
+  await expect(page.locator('.version-mark')).toHaveCount(1);
+  expect(await original!.evaluate(el=>el.isConnected && el===document.querySelector('.version-mark'))).toBe(true);
 });

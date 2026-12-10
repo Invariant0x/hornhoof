@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 /* The stylesheet as rules, for what jsdom cannot lay out: which declarations a selector gets, outside any @media or @container, or
    inside one. A rule's selectors are split at the commas between them, not those inside :has() or :is(). Vitest hands
    CSS to tests empty, so the file is read as it is, from the app's folder the tests run in. */
-const css = readFileSync(resolve(process.cwd(), 'src/theme.css'), 'utf8');
+const css = ['src/theme.css', 'src/ui/version-mark.css'].map(file => readFileSync(resolve(process.cwd(), file), 'utf8')).join('\n');
 
 export type Rule = { media: string | null; selectors: string[]; decls: Record<string, string> };
 

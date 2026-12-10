@@ -17,7 +17,6 @@ import { CANVAS_NARROW, CANVAS_ZOOM_LIMITS, DRAG_PX, FLOAT_GAP, LEFT_PANEL_COVER
 import { Edge } from '../ui/Edge';
 import { useLoadFailure } from '../ui/LoadFailure';
 import { LoadState, useLoad, type Load } from '../ui/Loading';
-import { MapVersion } from '../ui/VersionMark';
 import { LogoMark, PersonIcon } from '../ui/icons';
 import { PersonButton } from '../ui/PersonButton';
 import { PeopleBridgeMasks, peopleMask } from '../ui/PeopleWires';
@@ -37,7 +36,7 @@ const WorldMapScreen = lazy(() => import('./WorldMapScreen'));
 
 /* While the world's chunk downloads: the busy map, or nothing behind another tab. */
 function MapBusy({ parked }: Readonly<{ parked: boolean }>) {
-  return parked ? null : <div className="map" aria-busy="true"><MapVersion /></div>;
+  return parked ? null : <div className="map" aria-busy="true" />;
 }
 
 export { deptLayout, type DeptSpot } from '../map-arrange';
@@ -703,7 +702,7 @@ function useMapLoad(org: Org | null, failure: unknown, loadOrg: () => void, layo
    null once there is a map to draw. It draws only once both came, so no block moves after the first frame. */
 function mapStandIn(t: Messages, failure: unknown, load: Load, onHome?: () => void) {
   if (unavailableFailure(failure)) return <RouteUnavailable onHome={onHome} />;
-  if (load.phase !== 'done') return <div className="map map-wait" aria-busy={load.phase !== 'failed'}><LoadState load={load} form="screen" /><MapVersion /></div>;
+  if (load.phase !== 'done') return <div className="map map-wait" aria-busy={load.phase !== 'failed'}><LoadState load={load} form="screen" /></div>;
   if (failure !== null) return <p className="alert" role="alert">{errorText(t, failure)}</p>;
   return null;
 }
@@ -964,7 +963,7 @@ export function MapScreen({
 
   const standIn = mapStandIn(t, failure, mapLoad, onHome);
   if (parked && world === 'standard') return null;
-  if (standIn || !org || !arr) return parked ? null : (standIn ?? <div className="map" aria-busy="true"><MapVersion /></div>);
+  if (standIn || !org || !arr) return parked ? null : (standIn ?? <div className="map" aria-busy="true" />);
 
   if (world !== 'standard') {
     return (
@@ -1225,7 +1224,6 @@ export function MapScreen({
             )),
           )}
         </div>
-        <MapVersion off={inside} />
       </div>
 
       <ZoomBar
