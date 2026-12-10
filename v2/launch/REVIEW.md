@@ -62,3 +62,7 @@ Base `9c92dda`. The wizard ends when the named company opens in its chosen world
 | Code checks | The behavior test first failed at the former API. Go race tests, vet, scoped ESLint, shell syntax and ShellCheck passed. The release manager exercised two isolated projects, resource changes, stop, start, restart, update and confirmed deletion. Both OS bootstrap templates differed from the preceding public scripts only in artifact digests. |
 
 Use `HORNHOOF_TEST_IMAGE` with `picker.spec.cjs` on the QA engine. Each test creates and removes one isolated release container and anonymous data volume. Existing user projects are outside the test fixture.
+
+The publisher served implementation `3cc1fd0` at the official V2 installer URLs. The macOS public shell command was run interactively for a fresh project using the default 20 GiB disk. Chromium used the URL handed to the browser opener, completed all four steps in Russian, and opened the named Egyptian city. Restarting the published container returned the same company ID and record. The Windows PowerShell script matched the tested release bytes. A native Windows execution remains unverified.
+
+The full repository lint passed. The author selector passed lint and found zero duplicate candidates. It still reports `changed_test_unmapped` for this slice, so the Go and Playwright tests were run directly. After confirmed QA deletion, this Mac's Docker container, volume and image inventories matched the initial inventories.
