@@ -119,7 +119,7 @@ Each increment has one demonstrated user or operator outcome and checks sized to
 
 #### Terminal review
 
-Use the [launcher](../../../prototypes/first-launch/start.mjs) with an installed Node.js 22 runtime. The terminal uses English on every OS. Start from a clean terminal, open the printed loopback address, stop with Ctrl+C, and repeat. Review this increment before advancing to installation or browser design.
+The [server installer](../../../scripts/install.sh) prints the reviewed English terminal banner. The disposable Node launcher used for the visual review is recorded in commit `20fb66c`.
 
 | Review | Environment and evidence on 10 December 2026 |
 | --- | --- |
