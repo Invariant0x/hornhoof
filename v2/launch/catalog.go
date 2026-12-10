@@ -3,6 +3,7 @@ package main
 import (
 	"embed"
 	"encoding/json"
+	"html/template"
 	"io/fs"
 	"path"
 	"sort"
@@ -61,5 +62,25 @@ func readCatalog() ([]byte, string) {
 	if err != nil {
 		panic(err)
 	}
-	return data, strings.NewReplacer("{{DEFAULT_WORLD}}", packs[0].ID, "{{THEMES}}", styles.String(), "{{CATALOG}}", string(data)).Replace(string(doc))
+	layout, err := assets.ReadFile("ui/picker.css")
+	if err != nil {
+		panic(err)
+	}
+	prefs, err := assets.ReadFile("ui/preferences.js")
+	if err != nil {
+		panic(err)
+	}
+	var html strings.Builder
+	view := template.Must(template.New("picker").Parse(string(doc)))
+	// Scripts and CSS come from the embedded build. json.Marshal escapes HTML in catalog strings.
+	err = view.Execute(&html, struct {
+		DefaultWorld         string
+		Packs                []worldPack
+		Catalog, Preferences template.JS
+		Themes, Layout       template.CSS
+	}{packs[0].ID, packs, template.JS(data), template.JS(prefs), template.CSS(styles.String()), template.CSS(layout)})
+	if err != nil {
+		panic(err)
+	}
+	return data, html.String()
 }

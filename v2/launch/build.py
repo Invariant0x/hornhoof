@@ -1,6 +1,7 @@
 """Build the files served at hornhoof.org/v2/ into a new directory."""
 import hashlib
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -36,3 +37,6 @@ script = (source / "install.sh.in").read_text().replace("@DIGESTS@", "\n".join(c
 frame = (source / "frame.html").read_text()
 (out / "index.html").write_text(frame.replace("<!-- CONTENT -->", (source / "install-page.html").read_text()))
 (out / "OFL.txt").write_bytes((source / "OFL.txt").read_bytes())
+
+shutil.copytree(source / "fonts", out / "fonts")
+shutil.copyfile(source / "ui/favicon.svg", out / "favicon.svg")

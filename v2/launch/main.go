@@ -35,6 +35,7 @@ func serve(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.URL.Path {
 	case "/":
+		w.Header().Set("Cache-Control", "private, no-cache")
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		io.WriteString(w, page)
 	case "/OFL.txt":
@@ -94,20 +95,20 @@ func main() {
 			body, _ := io.ReadAll(io.LimitReader(resp.Body, 80))
 			resp.Body.Close()
 			if strings.HasPrefix(string(body), "Hornhoof V2 ") && string(body) != identity {
-				fmt.Fprintln(os.Stderr, "An earlier Hornhoof V2 is open. Press Ctrl+C in its terminal, then run the install command again.")
+				fmt.Fprintln(os.Stderr, "An earlier version of Hornhoof is open. Press Ctrl+C in its terminal, then run the install command again.")
 				os.Exit(1)
 			}
 			if resp.StatusCode == 200 && string(body) == identity {
-				fmt.Println("  Hornhoof V2 is already running.")
+				fmt.Println("  Hornhoof is already running.")
 				show(url)
 				return
 			}
 		}
-		fmt.Fprintln(os.Stderr, "Could not start Hornhoof V2:", err)
+		fmt.Fprintln(os.Stderr, "Could not start Hornhoof:", err)
 		os.Exit(1)
 	}
 	server := &http.Server{Handler: http.HandlerFunc(serve), ReadHeaderTimeout: 5 * time.Second}
-	fmt.Println("  [OK] Hornhoof V2 is ready. Press Ctrl+C to stop.")
+	fmt.Println("  [OK] Hornhoof is ready. Press Ctrl+C to stop.")
 	show(url)
 	if err := server.Serve(listener); err != nil {
 		fmt.Fprintln(os.Stderr, err)

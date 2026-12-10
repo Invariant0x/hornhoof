@@ -23,8 +23,9 @@ header { justify-content:space-between; gap:16px; flex-wrap:wrap; }
 .languages { gap:2px; border:1px solid var(--lang-border,var(--line2)); padding:2px; background:var(--lang-surface,var(--surface2)); }
 button,input { font:inherit; color:inherit; }
 .languages button {
-  appearance:none; margin:0; border:0; padding:6px 10px; min-height:40px;
+  appearance:none; margin:0; border:0; padding:6px 10px; min-height:44px; min-width:44px;
   background:transparent; color:var(--muted); font:600 13px/1 var(--f-body); cursor:pointer;
+  border-image:var(--switch-frame,none);
 }
 .languages button[aria-pressed=true] { color:var(--pressed-ink,var(--on-button)); background:var(--pressed-fill,var(--button)); border-image:var(--pressed-frame,none); }
 h1 { margin:clamp(24px,4vw,44px) 0 24px; font:600 clamp(30px,4.2vw,50px)/1.1 var(--f-display); }
@@ -39,15 +40,12 @@ h1 { margin:clamp(24px,4vw,44px) 0 24px; font:600 clamp(30px,4.2vw,50px)/1.1 var
 .caption { padding:var(--caption-space,13px 17px 15px); display:grid; align-content:start; gap:3px; }
 .name { font:600 clamp(19px,2vw,25px)/1.2 var(--f-display); overflow-wrap:anywhere; }
 .detail { color:var(--muted); font-size:14px; line-height:1.4; overflow-wrap:anywhere; }
-.languages button { border-image:var(--switch-frame, none); }
-#search { border-image:var(--field-frame,none); }
 .card:has(:checked)::after { content:'✓'; position:absolute; top:calc(10px + var(--card-inset,0px)); inset-inline-end:calc(10px + var(--card-inset,0px)); display:grid; place-items:center; width:25px; height:25px; background:var(--badge-fill,var(--button)); color:var(--badge-ink,var(--on-button)); border:1px solid var(--badge-line,var(--surface)); border-image:var(--badge-frame,none); font:700 16px/1 system-ui; }
 #notice:not(:empty) { display:block; color:var(--muted); margin-block-start:12px; }
 @media (max-width:600px) {
   body { align-items:start; padding:16px 12px; }
   .panel { padding:20px 16px; }
   #world-grid { grid-template-columns:repeat(auto-fill,minmax(min(100%,194px),1fr)); }
-  .languages button { min-height:40px; }
 }
 
 @media (max-width:460px) {

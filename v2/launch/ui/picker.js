@@ -35,6 +35,7 @@ function filter() {
 }
 function translate() {
   root.lang = language;
+  document.title = words[language].title + ' | Hornhoof';
   document.getElementById('heading').textContent = words[language].title;
   search.placeholder = words[language].search;
   search.setAttribute('aria-label', words[language].search);
@@ -45,21 +46,19 @@ function translate() {
   }
   filter();
 }
-function makeCard(pack) {
-  const card = document.createElement('label');
-  card.className = 'card';
-  card.innerHTML = '<input type="radio" name="world"><img alt="" loading="lazy"><span class="caption"><span class="name"></span><span class="detail"></span></span>';
-  const input = card.querySelector('input');
-  input.value = pack.id;
-  input.checked = pack.id === current;
-  card.querySelector('img').src = '/worlds/' + pack.id + '/art/preview.jpg';
-  card.addEventListener('pointerenter', () => warm(pack), {once:true});
-  card.addEventListener('focusin', () => warm(pack), {once:true});
-  return card;
-}
 function start() {
-  grid.replaceChildren(...packs.map(makeCard));
-  if (packs.length <= 4) requestAnimationFrame(() => packs.forEach(warm));
+  for (const [i, card] of Array.from(grid.children).entries()) {
+    const input = card.querySelector('input');
+    input.checked = input.value === current;
+    card.addEventListener('pointerenter', () => warm(packs[i]), {once:true});
+    card.addEventListener('focusin', () => warm(packs[i]), {once:true});
+  }
+  // Keep the first paint free of textures for worlds the person has not selected.
+  if (packs.length <= 4) window.addEventListener('load', () => {
+    const preload = () => packs.forEach(warm);
+    if ('requestIdleCallback' in window) requestIdleCallback(preload);
+    else setTimeout(preload, 0);
+  }, {once:true});
   search.hidden = packs.length < 9;
   translate();
   grid.addEventListener('change', event => { current = event.target.value; root.dataset.world = current; save(); });

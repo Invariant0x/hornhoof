@@ -7,12 +7,12 @@ install_v2() {
   case "$(uname -s)" in
     Darwin) platform=darwin ;;
     Linux) platform=linux ;;
-    *) echo 'Open a macOS, Linux, or WSL 2 terminal to install Hornhoof V2.' >&2; return 1 ;;
+    *) echo 'Open a macOS, Linux, or WSL 2 terminal to install Hornhoof.' >&2; return 1 ;;
   esac
   case "$(uname -m)" in
     arm64|aarch64) machine=arm64 ;;
     x86_64|amd64) machine=amd64 ;;
-    *) echo 'Hornhoof V2 requires an arm64 or x86_64 machine.' >&2; return 1 ;;
+    *) echo 'Hornhoof requires an arm64 or x86_64 machine.' >&2; return 1 ;;
   esac
   case "$platform-$machine" in
 @DIGESTS@
@@ -24,7 +24,7 @@ install_v2() {
   if [ -x "$target" ] && [ "$(checksum "$target")" = "$digest" ]; then
     echo '  Installed on this computer.'
   else
-    echo '  Installing Hornhoof V2...'
+    echo '  Installing Hornhoof...'
     tmp=$(mktemp "$dir/.download.XXXXXXXX")
     trap 'rm -f -- "$tmp"' EXIT
     trap 'exit 130' INT

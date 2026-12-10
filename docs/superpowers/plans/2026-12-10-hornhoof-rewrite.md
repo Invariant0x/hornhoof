@@ -183,6 +183,8 @@ For the real installer in 1.2, review each OS separately. Interrupt a download a
 
 ## Migration and quality gates
 
+For the first-launch screens, run `npx --yes --package lighthouse@13.8.0 -c "node v2/launch/check-lighthouse.mjs"` with Chrome installed and Hornhoof running. Each of three cold mobile and desktop runs must reach 95 in Performance, Accessibility, Best Practices and SEO. The public install page intentionally uses `noindex`: report its actual SEO score and require every other scored SEO check to pass. The script stores the original reports under `.metrics/lighthouse/`.
+
 - Use stable company, person, machine, task and file IDs, a source version and integrity manifest, and an explicit importer for each supported legacy format. Map history and permissions with the records. Re-enroll provider or integration credentials when moving them would cross the owner's existing trust boundary. Keep import receipts and report every rejected or unmapped record.
 - Keep one writer during transition. Use disposable restores for shadow reads and comparisons. Before letting the first new write through, record the fallback point. After new writes are accepted, use a rehearsed reverse importer for those changes or a forward recovery on the new store. The fallback must carry every acknowledged post-switch write. Verify that dispatch credentials are active on only one side.
 - Build as a modular monolith plus the runner. Use explicit module interfaces and versioned wire contracts. Add queueing and persistence only with a user journey that needs them. Use transactions for state changes and their durable outbound records. Accept retried receipts idempotently and hold uncertain external effects for reconciliation.

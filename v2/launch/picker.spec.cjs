@@ -1,7 +1,7 @@
 const { test, expect } = require('@playwright/test');
 
 test('the papyrus selection and labels fit both languages', async ({ page }) => {
-  await page.goto('http://127.0.0.1:18472/');
+  await page.goto(process.env.HORNHOOF_PICKER_URL || 'http://127.0.0.1:18472/');
   await page.getByRole('radio', {name: /Ancient Egypt/}).locator('..').click();
   await expect(page.locator('html')).toHaveAttribute('data-world', 'egypt');
   for (const language of ['Русский', 'English']) {

@@ -3,10 +3,9 @@
     "source": "repo:.github/assets/map.gif",
     "filter": "crop=880:500:160:115,scale=880:-1"
   },
-  "siteFonts": [
-    "Onest",
-    "Tektur"
-  ],
-  "files": {},
+  "files": {
+    "Onest.woff2": "repo:v2/launch/fonts/Onest.woff2",
+    "Tektur.woff2": "repo:v2/launch/fonts/Tektur.woff2"
+  },
   "sourceSkin": "cyberpunk"
 }

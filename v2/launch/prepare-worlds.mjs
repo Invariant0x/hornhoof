@@ -11,27 +11,31 @@ function source(ref) {
   const [scope, path] = ref.split(':');
   return join(sources[scope], path);
 }
+copyFileSync(source('repo:.github/assets/logo.svg'), join(root, 'ui/favicon.svg'));
+const layout = readFileSync(join(root, 'ui/picker.css'), 'utf8');
 for (const entry of readdirSync(join(root,'worlds'), {withFileTypes:true}).filter(item => item.isDirectory())) {
   const dir = join(root,'worlds',entry.name), out = join(dir,'art');
   rmSync(out,{recursive:true,force:true});
   mkdirSync(out,{recursive:true});
   const assets = JSON.parse(readFileSync(join(dir,'assets.json'),'utf8'));
-  // The official site frame already contains the licensed Onest and Tektur files.
-  if (assets.siteFonts) {
-    const frame = readFileSync(join(root, 'frame.html'), 'utf8');
-    for (const family of assets.siteFonts) {
-      const face = frame.split("@font-face { font-family: '" + family + "';")[1];
-      const base64 = face?.match(/base64,([A-Za-z0-9+/=]+)\)/)?.[1];
-      if (!base64) throw new Error('Missing site font: ' + family);
-      writeFileSync(join(out, family + '.woff2'), Buffer.from(base64, 'base64'));
-    }
-  }
   for (const [dest,ref] of Object.entries(assets.files)) copyFileSync(source(ref),join(out,dest));
-  execFileSync('ffmpeg',['-y','-v','error','-i',source(assets.preview.source),'-vf',assets.preview.filter,'-frames:v','1','-q:v','2',join(out,'preview.jpg')]);
+  const preview = join(out, 'preview.png');
+  try {
+    execFileSync('ffmpeg', ['-v', 'error', '-i', source(assets.preview.source), '-vf',
+      assets.preview.filter, '-frames:v', '1', preview]);
+    for (const width of [288, 576]) {
+      execFileSync('cwebp', ['-quiet', '-resize', String(width), '0', '-q', '82', preview, '-o',
+        join(out, 'preview-' + width + '.webp')]);
+    }
+  } finally {
+    rmSync(preview, {force: true});
+  }
   const skin = assets.sourceSkin && builtinSkin(assets.sourceSkin);
   if (assets.sourceSkin && !skin) throw new Error('Missing approved skin: '+assets.sourceSkin);
-  const tokens = Object.entries(skin?.colors || {}).map(([key,value]) => '  --'+key.replaceAll('_','-')+': '+value+';');
-  for (const [role,families] of Object.entries(skin?.fonts || {})) tokens.push('  --f-'+role+': '+families.join(', ')+';');
+  const style = readFileSync(join(dir, 'theme.css'), 'utf8').replaceAll('@art/', '/worlds/' + entry.name + '/art/');
+  const used = new Set(Array.from((layout + style).matchAll(/var\(--([\w-]+)/g), match => match[1]));
+  const tokens = Object.entries(skin?.colors || {}).filter(([key]) => used.has(key.replaceAll('_','-'))).map(([key,value]) => '  --'+key.replaceAll('_','-')+': '+value+';');
+  for (const [role,families] of Object.entries(skin?.fonts || {})) if (used.has('f-'+role)) tokens.push('  --f-'+role+': '+families.join(', ')+';');
   if (assets.kit) {
     const manifest = source(assets.kit.manifest);
     const kit = JSON.parse(readFileSync(manifest, 'utf8'));
@@ -44,11 +48,10 @@ for (const entry of readdirSync(join(root,'worlds'), {withFileTypes:true}).filte
       tokens.push('  --kit-' + slot + ': ' + value + ';');
       if (art.size) tokens.push('  --kit-' + slot + '-size: ' + art.size + ';');
     }
-    for (const [key,value] of Object.entries(kit.colors)) tokens.push('  --kit-color-'+key+': '+value+';');
+    for (const [key,value] of Object.entries(kit.colors)) if (used.has('kit-color-'+key)) tokens.push('  --kit-color-'+key+': '+value+';');
   }
   const variables = ':root[data-world="' + entry.name + '"] {\n' +
     (skin ? '  color-scheme: '+skin.scheme+';\n' : '') + tokens.join('\n') + '\n}\n';
-  const style = readFileSync(join(dir, 'theme.css'), 'utf8').replaceAll('@art/', '/worlds/' + entry.name + '/art/');
   writeFileSync(join(out,'look.css'), variables + style);
   writeFileSync(join(out,'warm.json'), JSON.stringify((assets.kit?.slots || []).map(slot => '/worlds/' + entry.name + '/art/' + slot + '.webp')));
 }

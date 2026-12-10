@@ -1,13 +1,15 @@
 <!doctype html>
-<html lang="en" data-world="{{DEFAULT_WORLD}}">
+<html lang="en" data-world="{{.DefaultWorld}}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Hornhoof V2</title>
-  <script type="application/json" id="catalog">{{CATALOG}}</script>
-  <script src="/ui/preferences.js"></script>
-  <style>{{THEMES}}</style>
-  <link rel="stylesheet" href="/ui/picker.css">
+  <title>Choose your world | Hornhoof</title>
+  <meta name="description" content="Choose the world for your Hornhoof team and open your personal workspace.">
+  <link rel="icon" type="image/svg+xml" href="/ui/favicon.svg">
+  <script type="application/json" id="catalog">{{.Catalog}}</script>
+  <script>{{.Preferences}}</script>
+  <style>{{.Themes}}
+{{.Layout}}</style>
   <script defer src="/ui/picker.js"></script>
 </head>
 <body>
@@ -19,13 +21,27 @@
           Hornhoof
         </div>
         <div class="languages" role="group" aria-label="Language">
-          <button lang="en" value="en" aria-label="English" aria-pressed="true">EN</button>
-          <button lang="ru" value="ru" aria-label="Русский" aria-pressed="false">RU</button>
+          <button lang="en" value="en" aria-label="EN · English" aria-pressed="true">EN</button>
+          <button lang="ru" value="ru" aria-label="RU · Русский" aria-pressed="false">RU</button>
         </div>
       </header>
       <h1 id="heading">Choose your world</h1>
       <input id="search" type="search" hidden>
-      <fieldset id="world-grid" aria-labelledby="heading"></fieldset>
+      <fieldset id="world-grid" aria-labelledby="heading">
+        {{range $i, $pack := .Packs}}
+        <label class="card">
+          <input type="radio" name="world" value="{{$pack.ID}}" aria-labelledby="name-{{$pack.ID}}" aria-describedby="detail-{{$pack.ID}}" {{if eq $i 0}}checked{{end}}>
+          <img alt="" src="/worlds/{{$pack.ID}}/art/preview-288.webp"
+               srcset="/worlds/{{$pack.ID}}/art/preview-288.webp 288w, /worlds/{{$pack.ID}}/art/preview-576.webp 576w"
+               sizes="(max-width:460px) 33vw, (max-width:600px) 45vw, 280px"
+               {{if eq $i 0}}fetchpriority="high"{{else if gt $i 1}}loading="lazy"{{end}}>
+          <span class="caption">
+            <span class="name" id="name-{{$pack.ID}}">{{index $pack.Name "en"}}</span>
+            <span class="detail" id="detail-{{$pack.ID}}">{{index $pack.Detail "en"}}</span>
+          </span>
+        </label>
+        {{end}}
+      </fieldset>
       <output id="notice" aria-live="polite"></output>
     </div>
   </main>

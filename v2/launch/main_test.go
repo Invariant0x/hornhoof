@@ -14,7 +14,7 @@ func TestFirstScreen(t *testing.T) {
 		serve(w, httptest.NewRequest(http.MethodGet, path, nil))
 		switch path {
 		case "/":
-			for _, text := range []string{"Choose your world", "world-grid"} {
+			for _, text := range []string{"Choose your world", "world-grid", `rel="icon"`, `name="description"`, `fetchpriority="high"`, `srcset="`} {
 				if !strings.Contains(w.Body.String(), text) {
 					t.Errorf("missing %s", text)
 				}
@@ -51,12 +51,20 @@ func TestWorldCatalog(t *testing.T) {
 		if p.Name["en"] == "" || p.Name["ru"] == "" {
 			t.Fatalf("missing name for %s", p.ID)
 		}
-		for _, file := range []string{"art/look.css", "art/preview.jpg"} {
+		for _, file := range []string{"art/look.css", "art/preview-288.webp", "art/preview-576.webp"} {
 			a := httptest.NewRecorder()
 			serve(a, httptest.NewRequest(http.MethodGet, "/worlds/"+p.ID+"/"+file, nil))
 			if a.Code != 200 || a.Body.Len() == 0 {
 				t.Errorf("missing %s/%s", p.ID, file)
 			}
 		}
+	}
+}
+
+func TestFavicon(t *testing.T) {
+	w := httptest.NewRecorder()
+	serve(w, httptest.NewRequest(http.MethodGet, "/ui/favicon.svg", nil))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "<svg") {
+		t.Fatal("missing Hornhoof favicon")
 	}
 }
