@@ -19,6 +19,13 @@ const test = base.extend({
   companyURL: async ({project},use) => { await use(project.url); },
 });
 
+function positionsOf(cards) {
+  return cards.evaluateAll(els => els.map(el => {
+    const {x,y,width,height} = el.getBoundingClientRect();
+    return [x+scrollX,y+scrollY,width,height].map(Math.round);
+  }));
+}
+
 async function step(page,n) {
   const bar=page.getByRole('progressbar');
   await expect(bar).toHaveAttribute('aria-valuemax','5');
@@ -73,18 +80,22 @@ for (const world of ['cyberpunk','egypt']) {
       const kit = i===0 ? '' : 'startup';
       const cards = page.locator('#template-grid .template-choice');
       await expect(page.locator('#types-step img:visible')).toHaveCount(1);
+      await page.evaluate(() => document.fonts.ready);
+      const positions = () => positionsOf(cards);
+      const original = await positions();
       let previousArt = await page.locator('#preview-art').getAttribute('src');
-      for (const key of ['project','startup',kit]) {
+      for (const key of [...COMPANY_TEMPLATE_KEYS,kit]) {
         await cards.filter({has:page.locator('input[value="'+key+'"]')}).click();
+        expect(await positions()).toEqual(original);
         const selected = cards.filter({has:page.locator('input:checked')});
         const title = await selected.locator('.pick-name').innerText();
-        await expect(page.locator('#preview-name')).toHaveText(title);
+        await expect(page.locator('#template-details').getByRole('heading')).toHaveText(title);
         await expect(selected.locator('.pick-state')).toBeVisible();
         const nextArt = await page.locator('#preview-art').getAttribute('src');
         if (key!=='startup' || !previousArt.includes('template-startup')) expect(nextArt).not.toBe(previousArt);
         previousArt = nextArt;
       }
-      const title = await page.locator('#preview-name').innerText();
+      const title = await page.locator('#template-details').getByRole('heading').innerText();
       const art = await page.locator('#preview-art').getAttribute('src');
       expect(await page.locator('#preview-art').evaluate(img=>img.getBoundingClientRect().width)).toBeGreaterThan(240);
       await page.locator('#types-step button').click();
@@ -101,6 +112,15 @@ for (const world of ['cyberpunk','egypt']) {
       await page.reload();
       await step(page,5);
       await expect(page.locator('#plan-providers input')).toHaveCount(5);
+      const access = page.locator('#connection-choices label');
+      await expect(access).toHaveCount(7);
+      const initial = await positionsOf(access);
+      for (const id of ['custom_api','local_model','antigravity']) {
+        await access.filter({has:page.locator('input[value="'+id+'"]')}).click();
+        expect(await positionsOf(access)).toEqual(initial);
+        await expect(page.locator('#plan-command')).toContainText(' '+id+' ');
+      }
+      expect(await access.allTextContents()).not.toEqual(expect.arrayContaining([expect.stringMatching(/Selected|Выбрано/i)]));
       await page.locator('#plan-providers label').filter({has:page.locator('input[value="codex"]')}).click();
       await expect(page.locator('#plan-command')).toContainText('connect '+new URL(companyURL).port+' codex ');
       await page.reload();
@@ -163,7 +183,12 @@ test('a machine receipt is reflected in an existing company without repeating se
   await expect(page.locator('#plan-command')).toBeVisible();
   const {instance}=await (await request.get(project.url+'api/plans')).json();
   const grant=docker('exec',project.id,'/hornhoof','plan-grant','codex',instance);
-  const response=await request.put(project.url+'api/plan-profile/codex',{
+  const endpoint = project.url+'api/plan-profile/codex', headers = {Authorization:'Bearer '+grant};
+  for (const [stage,text] of [['connecting','Connecting'],['failed','did not finish']]) {
+    expect((await request.post(endpoint,{headers,data:stage})).status()).toBe(204);
+    await expect(page.locator('#plan-status')).toContainText(text);
+  }
+  const response=await request.put(endpoint,{
     headers:{Authorization:'Bearer '+grant},data:Buffer.concat([Buffer.from([1]),Buffer.alloc(64)])
   });
   expect(response.status()).toBe(204);

@@ -158,7 +158,7 @@ byId('template-grid').addEventListener('change', event => {
   keepDraft(); render();
 });
 byId('types-step').addEventListener('submit', event => {event.preventDefault(); draft.reviewedTemplate = true; keepDraft(); location.hash='plans';});
-byId('plan-providers').addEventListener('change', event => {
+byId('connection-choices').addEventListener('change', event => {
   if (!company) { draft.provider = event.target.value; keepDraft(); }
 });
 byId('finish').addEventListener('click', create);

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -23,6 +24,9 @@ const planRunner = "ghcr.io/invariant0x/hornhoof-node@sha256:f6409d20e375990666c
 
 //go:embed plan-login.mjs
 var planLogin string
+
+//go:embed model-connection.mjs
+var modelLogin string
 
 var instanceID = regexp.MustCompile(`^[a-f0-9]{24}$`)
 
@@ -51,7 +55,11 @@ func connectPlan(ps []project, args []string) error {
 			return err
 		}
 		defer release()
-		return runPlanLogin(p, args[1], key, grant, planRunner, planLogin, true, fresh)
+		script := planLogin
+		if args[1] == plan.CustomAPI || args[1] == plan.LocalModel {
+			script = modelLogin
+		}
+		return runPlanLogin(p, args[1], key, grant, planRunner, script, true, fresh)
 	}
 	return fmt.Errorf("this Docker engine does not host the selected project")
 }
@@ -63,6 +71,12 @@ func runPlanLogin(p project, provider string, key []byte, grant, image, script s
 	ctx, cancel := context.WithTimeout(session, 30*time.Minute)
 	defer cancel()
 	host := planVault{url: localURL(p.port) + "api/plan-profile/" + provider, grant: grant, key: key}
+	host.progress("connecting")
+	defer func() {
+		if result != nil {
+			host.progress("failed")
+		}
+	}()
 	var archive []byte
 	var err error
 	if !fresh {
@@ -77,6 +91,9 @@ func runPlanLogin(p project, provider string, key []byte, grant, image, script s
 		"--memory", memory, "--memory-swap", memory, "--cpus", strconv.FormatFloat(min(p.cpu, 2), 'f', 3, 64),
 		"--tmpfs", "/data:rw,exec,nosuid,nodev,mode=0700,uid=1000,gid=1000,size=" + memory, "--tmpfs", "/tmp:rw,exec,nosuid,nodev,mode=1777,size=256m",
 		"--user", "1000:1000", "-e", "HOME=/data/home", "-e", "npm_config_cache=/tmp/npm-cache", "--entrypoint", "node", image, "-e", "setTimeout(()=>{},30*60*1000)"}
+	if provider == plan.LocalModel && runtime.GOOS == "linux" {
+		args = append([]string{"run", "--add-host", "host.docker.internal:host-gateway"}, args[1:]...)
+	}
 	var idBuf bytes.Buffer
 	start := engineCommand(ctx, "docker", args...)
 	start.Stdout = &idBuf
@@ -119,7 +136,7 @@ func runPlanLogin(p project, provider string, key []byte, grant, image, script s
 	if err = host.save(ctx, archive); err != nil {
 		return err
 	}
-	fmt.Println("Subscription saved. Return to Hornhoof.")
+	fmt.Println("Connection verified and saved. Return to Hornhoof.")
 	return nil
 }
 

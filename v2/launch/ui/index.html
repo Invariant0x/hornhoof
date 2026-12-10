@@ -68,9 +68,7 @@
         <figure class="template-preview">
           <img id="preview-art" alt="" width="880" height="496" fetchpriority="high">
           <figcaption aria-live="polite" aria-atomic="true">
-            <h2 id="preview-name"></h2>
-            <p id="preview-description"></p>
-            <p id="preview-composition" class="counts" hidden></p>
+            <div id="template-details"></div>
             <p id="preview-guide" class="guide" hidden></p>
           </figcaption>
         </figure>
@@ -79,15 +77,22 @@
       </form>
       <section id="plans-step" hidden>
         <p data-text="planIntro">Connect a personal AI plan on this machine, or continue and add one later.</p>
-        <fieldset class="choice-list" id="plan-providers" aria-labelledby="heading"></fieldset>
+        <div id="connection-choices">
+          <h2 id="subscriptions-title" data-text="personalPlans">Personal subscriptions</h2>
+          <fieldset class="choice-list" id="plan-providers" aria-labelledby="subscriptions-title"></fieldset>
+          <h2 id="models-title" data-text="ownModels">Your models</h2>
+          <fieldset class="choice-list" id="model-providers" aria-labelledby="models-title"></fieldset>
+        </div>
+        <div class="actions plan-navigation"><a id="plan-back" href="#types" data-text="back">Back</a><button id="finish" class="primary" type="button" data-text="skip">Skip for now</button></div>
+        <div class="connection-detail">
+        <output id="plan-status" role="status"></output>
         <div class="actions" id="plan-retry-row" hidden><button id="plan-retry" type="button" data-text="retry">Try again</button></div>
         <div id="plan-instructions" hidden>
           <p id="plan-help" data-text="runPlan">Run this command in a terminal on this machine and follow the provider's sign-in instructions.</p>
           <code id="plan-command" tabindex="0"></code>
           <div class="actions"><button type="button" id="copy-plan" data-text="copy">Copy command</button></div>
         </div>
-        <output id="plan-status" aria-live="polite"></output>
-        <div class="actions"><a id="plan-back" href="#types" data-text="back">Back</a><button id="finish" class="primary" type="button" data-text="skip">Skip for now</button></div>
+        </div>
       </section>
       <section id="scene-step" hidden>
         <p id="scene-type"></p>
@@ -97,7 +102,7 @@
       </section>
       <template id="choice-option"><label class="template-choice">
         <input type="radio">
-        <span class="pick-name"></span><span class="pick-state" aria-hidden="true"></span>
+        <span class="pick-name"></span><span class="pick-state" aria-hidden="true">✓</span>
       </label></template>
       <output id="notice" aria-live="polite"></output>
       <div class="actions" id="retry-row" hidden><button type="button" id="retry" data-text="retry">Try again</button></div>

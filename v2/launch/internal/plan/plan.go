@@ -22,12 +22,17 @@ type Provider struct {
 
 //go:embed providers.json
 var catalogue []byte
+
+const LocalModel = "local_model"
+const CustomAPI = "custom_api"
+
 var Providers []Provider
 
 func init() {
 	if err := json.Unmarshal(catalogue, &Providers); err != nil {
 		panic(err)
 	}
+	Providers = append(Providers, Provider{CustomAPI, "API"}, Provider{LocalModel, "Local model"})
 }
 
 func Valid(id string) bool {

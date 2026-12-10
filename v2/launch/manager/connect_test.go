@@ -92,7 +92,7 @@ function adapterFor(provider,opts) {
  const real=originalAdapter(provider,opts);
  if(typeof real.login!=='function'||typeof real.install!=='function') throw Error();
  const file=opts.home+'/fixture-auth';
- return {install:async()=>{}, loggedIn:async()=>existsSync(file)&&readFileSync(file,'utf8')==='fixture-only',
+ return {install:async()=>{}, oneCall:async()=>({ok:true,result:'OK'}), loggedIn:async()=>existsSync(file)&&readFileSync(file,'utf8')==='fixture-only',
  login:async()=>{writeFileSync(file,'fixture-only',{mode:0o600})}};
 }`
 	script := strings.Replace(planLogin, original, fake, 1)

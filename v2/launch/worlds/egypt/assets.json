@@ -48,6 +48,7 @@
     ]
   },
   "templateArt": {
+    "tilesAcross": 22,
     "actor": "final/residents/people/egypt-pharaoh/tier_1/female_full/idle",
     "lots": {
       "operations": "department/shrine/complete",

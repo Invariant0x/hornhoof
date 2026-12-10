@@ -4,6 +4,7 @@
 
 import type { ResidentRoleClass, RoleArchetype } from '@hornhoof/protocol/world';
 import { validateArtCatalog, type WorldArtCatalog } from './art';
+import { MASTER_TILE_WIDTH } from './art-contract';
 import type { TileCoord } from './coords';
 import { text } from './pack-text';
 import type { ConstructionStageId } from './construction-stages';
@@ -528,7 +529,7 @@ export const DEFAULT_ISOMETRIC_PROJECTION: ProjectionSpec = {
   lods: [
     { id: '1x', tileW: 60, tileH: 30, humanHeightPx: 34, animationDetail: 'reduced' },
     { id: '2x', tileW: 120, tileH: 60, humanHeightPx: 68, animationDetail: 'standard' },
-    { id: '4x', tileW: 240, tileH: 120, humanHeightPx: 136, animationDetail: 'full' },
+    { id: '4x', tileW: MASTER_TILE_WIDTH, tileH: 120, humanHeightPx: 136, animationDetail: 'full' },
     { id: '8x', tileW: 480, tileH: 240, humanHeightPx: 272, rigSourceHumanHeightPx: 544, animationDetail: 'full' },
   ],
   buildingFootprintsMaster4x: {

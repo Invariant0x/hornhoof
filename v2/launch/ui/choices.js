@@ -1,6 +1,6 @@
 const option = document.getElementById('choice-option');
 
-export function showChoices(grid, options, group, selected, marker) {
+export function showChoices(grid, options, group, selected) {
   if (!grid.childElementCount) {
     for (const item of options) {
       const card = option.content.firstElementChild.cloneNode(true);
@@ -12,7 +12,6 @@ export function showChoices(grid, options, group, selected, marker) {
   for (const [index,item] of options.entries()) {
     const card = grid.children[index], input = card.querySelector('input');
     card.querySelector('.pick-name').textContent = item.name;
-    card.querySelector('.pick-state').textContent = '✓ ' + marker;
     input.checked = item.id === selected;
   }
 }

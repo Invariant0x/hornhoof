@@ -1,23 +1,35 @@
 import {showChoices} from './choices.js';
 
 const byId = id => document.getElementById(id);
-let state, selected, timer, controller, labels, company;
+let state, selected, timer, controller, labels, company, lastSave;
 let showing = false, failure = false, rechecking = false;
 
 function draw() {
   const connected = state?.connected || [];
-  if (state) showChoices(byId('plan-providers'),state.providers,'plan-provider',selected,labels.selected);
+  const providers = (state?.providers || []).map(p => ({...p,name:labels[p.id] || p.name}));
+  const isModel = p => p.id === 'custom_api' || p.id === 'local_model';
+  if (state) {
+    showChoices(byId('plan-providers'),providers.filter(p => !isModel(p)),'plan-provider',selected);
+    showChoices(byId('model-providers'),providers.filter(isModel),'plan-provider',selected);
+  }
+  const attempt = state?.activity?.[selected];
+  if (rechecking && attempt?.stage === 'saved' && attempt.at !== lastSave) rechecking = false;
   byId('plan-retry-row').hidden = !failure;
   byId('finish').textContent = company ? labels.done : connected.length ? labels.finish : labels.skip;
   byId('plan-back').href = company ? '#scene' : '#types';
-  byId('plan-status').textContent = failure ? labels.plansError : connected.length ?
-    labels.connected(state.providers.filter(p => connected.includes(p.id)).map(p => p.name).join(', ')) : '';
+  const status = byId('plan-status');
+  const busy = !failure && (!state || attempt?.stage === 'connecting');
+  status.classList.toggle('busy',busy);
+  status.textContent = failure ? labels.plansError : !state ? labels.loadingPlans :
+    busy ? labels.connecting : attempt?.stage === 'failed' ? labels.failedPlan :
+    connected.length ? labels.connected(providers.filter(p => connected.includes(p.id)).map(p => p.name).join(', ')) : '';
   const box = byId('plan-instructions');
   box.hidden = !selected || !state || failure || (connected.includes(selected) && !rechecking);
   if (box.hidden) return;
   const windows = (state.hostOS || (/Windows/i.test(navigator.userAgent) ? 'windows' : '')) === 'windows';
   const args = ['connect',location.port,selected,state.instance, ...(rechecking ? ['--sign-in-again'] : [])].join(' ');
-  byId('plan-help').textContent = rechecking ? labels.reconnectPlan : labels.runPlan;
+  byId('plan-help').textContent = selected === 'custom_api' ? labels.modelHelp :
+    selected === 'local_model' ? labels.localHelp : rechecking ? labels.reconnectPlan : labels.runPlan;
   byId('plan-command').textContent = windows
     ? '& ([scriptblock]::Create((Invoke-RestMethod https://hornhoof.org/v2/install.ps1))) ' + args
     : '(set -o pipefail; curl -fsSL https://hornhoof.org/v2/install.sh | bash -s -- ' + args + ')';
@@ -36,7 +48,7 @@ async function refresh() {
   } catch { if (active.signal.aborted) return; failure = true; }
   if (!showing) return;
   draw();
-  if (!document.hidden && !byId('plan-instructions').hidden && !state.connected.includes(selected)) timer = setTimeout(refresh,2500);
+  if (!document.hidden && !byId('plan-instructions').hidden) timer = setTimeout(refresh,2500);
 }
 
 export function showPlans(visible, text, currentCompany, previous) {
@@ -46,14 +58,14 @@ export function showPlans(visible, text, currentCompany, previous) {
   }
   if (!showing) {
     showing = true; state = null; selected = previous || null; failure = rechecking = false;
-    byId('plan-providers').replaceChildren();
+    for (const id of ['plan-providers','model-providers']) byId(id).replaceChildren();
     refresh();
   }
   draw();
 }
 
-byId('plan-providers').addEventListener('change', event => {
-  selected = event.target.value; rechecking = state?.connected.includes(selected); byId('copy-plan').textContent = labels.copy; draw(); refresh();
+byId('connection-choices').addEventListener('change', event => {
+  selected = event.target.value; lastSave = state?.activity?.[selected]?.at; rechecking = state?.connected.includes(selected); byId('copy-plan').textContent = labels.copy; draw(); refresh();
 });
 byId('plan-retry').addEventListener('click',refresh);
 byId('copy-plan').addEventListener('click', async () => {

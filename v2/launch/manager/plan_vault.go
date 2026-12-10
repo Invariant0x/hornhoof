@@ -121,3 +121,13 @@ func (v planVault) save(ctx context.Context, data []byte) error {
 	}
 	return nil
 }
+
+// Older projects still accept the profile even when they cannot display live progress.
+func (v planVault) progress(stage string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	res, err := v.request(ctx, http.MethodPost, []byte(stage))
+	if err == nil {
+		res.Body.Close()
+	}
+}

@@ -117,3 +117,11 @@ Base `b13e2a7`. One large preview shows the selected template on its first day. 
 The desktop/mobile Lighthouse walkthrough audits each of the five steps plus the opening scene for each world. The 24 cold-cache measurements of the final web assets scored 96 to 100 for performance and 100 in accessibility, best practices and SEO. Full repository lint and web type checking passed. The public installation page retains its requested noindex.
 
 Implementation `d6e14bb` was verified from the official V2 shell command through the named company and a restart. The published shell and PowerShell entry points matched the tested release. A project from the preceding public release retained the same company and scene after upgrade. The author check passed lint and types and found zero duplicate candidates. Its existing selector still skips the changed Go/browser suites, which were run directly. A native Windows sign-in was not exercised.
+
+## Template scale and model connections
+
+Base `f7781d8`. The template scale regression renders a resident and a three-tile building through the real WebP pipeline. The original empty scene returned a 148 px sprite frame where the shared world projection requires 32 px. The revised riverbank covers 22 tiles at one scale across all templates. The full city on the world picker is a separate illustration.
+
+The template walkthrough compares every control's document-space bounds across all eleven template selections. Caption variants share a grid cell so each locale reserves exactly the room its longest description needs. Radio state is conveyed by the native input, the themed surface and a check.
+
+The fifth step groups subscriptions, remote APIs and local models. The isolated runner verifies an actual model reply before replacing an encrypted profile. The project exposes only receipt and progress information to the wizard. Negative and cancellation paths retain the previous profile. A real OpenRouter completion and a local llama.cpp completion were verified using disposable project storage.

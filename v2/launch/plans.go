@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/Invariant0x/hornhoof/v2/launch/internal/plan"
 )
@@ -17,6 +19,12 @@ import (
 const planProofFile = "/dev/shm/hornhoof-plan-proof"
 
 func planRoutes(mux *http.ServeMux, store projectStore, proof string) {
+	type attempt struct {
+		Stage string `json:"stage"`
+		At    int64  `json:"at"`
+	}
+	var attempts sync.Map
+	record := func(id, stage string) { attempts.Store(id, attempt{stage, time.Now().UnixMilli()}) }
 	mux.HandleFunc("/api/plans", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if !localRequest(r) {
@@ -29,7 +37,15 @@ func planRoutes(mux *http.ServeMux, store projectStore, proof string) {
 			return
 		}
 		connected := []string{}
+		activity := map[string]attempt{}
 		for _, p := range plan.Providers {
+			if v, ok := attempts.Load(p.ID); ok {
+				a := v.(attempt)
+				if a.Stage == "connecting" && time.Since(time.UnixMilli(a.At)) > 30*time.Minute {
+					a.Stage = "failed"
+				}
+				activity[p.ID] = a
+			}
 			ok, err := store.Exists("plan-" + p.ID + ".sealed")
 			if err != nil {
 				http.Error(w, "Could not read subscriptions", 500)
@@ -41,11 +57,12 @@ func planRoutes(mux *http.ServeMux, store projectStore, proof string) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(struct {
-			Providers []plan.Provider `json:"providers"`
-			Connected []string        `json:"connected"`
-			Instance  string          `json:"instance"`
-			HostOS    string          `json:"hostOS,omitempty"`
-		}{plan.Providers, connected, plan.Instance(proof), os.Getenv("HORNHOOF_MANAGER_OS")})
+			Activity  map[string]attempt `json:"activity"`
+			Providers []plan.Provider    `json:"providers"`
+			Connected []string           `json:"connected"`
+			Instance  string             `json:"instance"`
+			HostOS    string             `json:"hostOS,omitempty"`
+		}{activity, plan.Providers, connected, plan.Instance(proof), os.Getenv("HORNHOOF_MANAGER_OS")})
 	})
 	mux.HandleFunc("/api/plan-profile/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -68,6 +85,15 @@ func planRoutes(mux *http.ServeMux, store projectStore, proof string) {
 			}
 			w.Header().Set("Content-Type", "application/octet-stream")
 			w.Write(data)
+		case "POST":
+			b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 16))
+			stage := string(b)
+			if err != nil || (stage != "connecting" && stage != "failed") {
+				http.Error(w, "Invalid progress", 400)
+				return
+			}
+			record(id, stage)
+			w.WriteHeader(204)
 		case "PUT":
 			body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, plan.MaxProfile))
 			if err != nil {
@@ -82,9 +108,10 @@ func planRoutes(mux *http.ServeMux, store projectStore, proof string) {
 				http.Error(w, "Could not store profile", 500)
 				return
 			}
+			record(id, "saved")
 			w.WriteHeader(204)
 		default:
-			w.Header().Set("Allow", "GET, PUT")
+			w.Header().Set("Allow", "GET, POST, PUT")
 			http.Error(w, "Method not allowed", 405)
 		}
 	})

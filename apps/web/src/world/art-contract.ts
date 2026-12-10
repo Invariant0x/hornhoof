@@ -2,3 +2,4 @@
    engine (world-art-index.config.ts, #1947). */
 export const ART_CONTRACT_VERSION = 2;
 export const ART_INDEX_FILE = 'art-index.json';
+export const MASTER_TILE_WIDTH = 240;

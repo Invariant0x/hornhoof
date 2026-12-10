@@ -16,6 +16,11 @@ func TestOptionalPlansAvailableBeforeCompanyCreation(t *testing.T) {
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"codex"`) {
 		t.Fatalf("missing provider choices before creating a company: %d", w.Code)
 	}
+	for _, id := range []string{"custom_api", "local_model"} {
+		if !strings.Contains(w.Body.String(), `"`+id+`"`) || !plan.Valid(id) {
+			t.Fatalf("model connection unavailable: %s", id)
+		}
+	}
 	r := companyCall(h, "GET", "", "")
 	if r.Code != 200 || strings.TrimSpace(r.Body.String()) != `{"company":null}` {
 		t.Fatal(r.Body.String())
@@ -51,6 +56,8 @@ func TestOnlyMachineCanStoreItsProviderProfile(t *testing.T) {
 	}{
 		{"GET", "codex", "", "", "", 403}, {"GET", "codex", proof, "", "", 404},
 		{"PUT", "codex", proof, "http://127.0.0.1:18472", blob, 403}, {"PUT", "claude", proof, "", blob, 403},
+		{"POST", "codex", proof, "", "connecting", 204}, {"POST", "codex", proof, "", "unrecognized", 400},
+		{"POST", "claude", proof, "", "failed", 403},
 		{"PUT", "codex", proof, "", "test", 400}, {"PUT", "codex", proof, "", blob, 204},
 	} {
 		if w := call(test.method, test.id, test.token, test.origin, test.body); w.Code != test.want {
