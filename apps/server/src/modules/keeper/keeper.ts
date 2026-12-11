@@ -449,7 +449,7 @@ export class Keeper {
           client: () => this.ownClient(),
           made: () => this.sync?.lastHeld() ?? null,
           tunnel: { start: () => void (this.entryTunnel = true), stop: () => void (this.entryTunnel = false), runs: () => this.entryTunnel },
-          flag: () => (this.sync ? this.sync.flag() !== null : true),
+          flag: () => this.sync?.entryReady() ?? true,
           clientOf: networkId => {
             const link = this.ownLink();
             return link ? linkClientId(link.name, networkId) : null;

@@ -242,6 +242,8 @@ describe('the sync controller', () => {
     s.state.oldestWaitMs = 10_000;
     await s.look();
     expect(s.controller.renew()).toBe(false);
+    expect(s.controller.flag()).toBe('copy');
+    expect(s.controller.entryReady()).toBe(false);
     /* The lease ended and took the waiting sessions with it: still not. */
     s.state.oldestWaitMs = null;
     await s.looks(3);
@@ -249,6 +251,7 @@ describe('the sync controller', () => {
     s.relay.down = false;
     await s.looks(2);
     expect(s.controller.renew()).toBe(true);
+    expect(s.controller.entryReady()).toBe(true);
   });
 
   it('starts from what it finds', async () => {

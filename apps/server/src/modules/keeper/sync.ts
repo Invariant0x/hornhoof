@@ -164,6 +164,11 @@ export class SyncController {
     return this.memory.flag;
   }
 
+  /* Re-entry can request a term only under a flag the lease holder may actually renew. */
+  entryReady(): boolean {
+    return this.flag() !== null && this.renew();
+  }
+
   /* False while a commit has waited long on a copy that cannot be dropped: the lease then ends by itself. */
   renew(): boolean {
     return !this.memory.blocked;
