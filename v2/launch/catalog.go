@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"embed"
 	"encoding/json"
+	"fmt"
 	"html/template"
 	"io/fs"
 	"os"
@@ -15,26 +16,38 @@ import (
 //go:embed ui worlds/*/world.json worlds/*/art
 var assets embed.FS
 
-//go:embed ui/version.txt
-var builtVersion string
+func embeddedFile(name string) []byte {
+	data, err := assets.ReadFile(name)
+	if err != nil {
+		panic(err)
+	}
+	return data
+}
 
-//go:embed ui/runtime/entry.json
-var entryManifest []byte
+func readEmbeddedJSON(name string, target any) {
+	if err := json.Unmarshal(embeddedFile(name), target); err != nil {
+		panic(fmt.Errorf("%s: %w", name, err))
+	}
+}
+
+// json.Marshal escapes markup in localized names before embedding them in a script element.
+func scriptJSON(value any) template.JS {
+	data, err := json.Marshal(value)
+	if err != nil {
+		panic(err)
+	}
+	return template.JS(data)
+}
 
 var entryLinks = func() []string {
 	var files []string
-	if err := json.Unmarshal(entryManifest, &files); err != nil {
-		panic(err)
-	}
+	readEmbeddedJSON("ui/runtime/entry.json", &files)
 	links := make([]string, 0, len(files))
 	for _, file := range files {
 		links = append(links, "</ui/runtime/"+file+">; rel=modulepreload")
 	}
 	return links
 }()
-
-//go:embed ui/version-mark.css
-var versionStyle string
 
 type templateStart struct {
 	Art       map[string]string `json:"art"`
@@ -63,31 +76,7 @@ type worldPack struct {
 	Warm          []string                 `json:"warm,omitempty"`
 }
 
-type templateText struct {
-	Name        string   `json:"name"`
-	Description string   `json:"description"`
-	Departments []string `json:"departments"`
-}
 type wizardLocale struct{ ID, Name, Dir string }
-type companyTemplate struct {
-	Products int                     `json:"products"`
-	Key      string                  `json:"key"`
-	Labels   map[string]templateText `json:"labels"`
-}
-
-func readTemplates() []companyTemplate {
-	data, err := assets.ReadFile("ui/company-templates.json")
-	if err != nil {
-		panic(err)
-	}
-	var templates []companyTemplate
-	if err := json.Unmarshal(data, &templates); err != nil {
-		panic(err)
-	}
-	return templates
-}
-
-var companyTemplates = readTemplates()
 
 func readCatalog() ([]worldPack, string) {
 	paths, err := fs.Glob(assets, "worlds/*/world.json")
@@ -97,14 +86,8 @@ func readCatalog() ([]worldPack, string) {
 	packs := make([]worldPack, 0, len(paths))
 	var styles strings.Builder
 	for _, file := range paths {
-		data, err := assets.ReadFile(file)
-		if err != nil {
-			panic(err)
-		}
 		var pack worldPack
-		if err = json.Unmarshal(data, &pack); err != nil {
-			panic(err)
-		}
+		readEmbeddedJSON(file, &pack)
 		pack.ID = path.Base(path.Dir(file))
 		if pack.Availability == "soon" {
 			packs = append(packs, pack)
@@ -113,67 +96,29 @@ func readCatalog() ([]worldPack, string) {
 		if pack.Availability == "preview" && os.Getenv("HORNHOOF_PREVIEW_WORLD") == pack.ID {
 			pack.Availability = ""
 		}
-		dir := path.Dir(file)
-		starts, err := assets.ReadFile(dir + "/art/templates.json")
-		if err != nil {
-			panic(err)
-		}
-		if err = json.Unmarshal(starts, &pack.Starts); err != nil {
-			panic(err)
-		}
-		css, err := assets.ReadFile(dir + "/art/look.css")
-		if err != nil {
-			panic(err)
-		}
-		styles.Write(css)
-		warm, err := assets.ReadFile(dir + "/art/warm.json")
-		if err != nil {
-			panic(err)
-		}
-		if err = json.Unmarshal(warm, &pack.Warm); err != nil {
-			panic(err)
-		}
+		dir := path.Dir(file) + "/art/"
+		readEmbeddedJSON(dir+"templates.json", &pack.Starts)
+		styles.Write(embeddedFile(dir + "look.css"))
+		readEmbeddedJSON(dir+"warm.json", &pack.Warm)
 		packs = append(packs, pack)
 	}
 	sort.SliceStable(packs, func(i, j int) bool { return packs[i].Order < packs[j].Order })
-	data, err := json.Marshal(packs)
-	if err != nil {
-		panic(err)
-	}
-	templateData, err := json.Marshal(companyTemplates)
-	if err != nil {
-		panic(err)
-	}
-	doc, err := assets.ReadFile("ui/index.html")
-	if err != nil {
-		panic(err)
-	}
-	layout, err := assets.ReadFile("ui/picker.css")
-	if err != nil {
-		panic(err)
-	}
-	prefs, err := assets.ReadFile("ui/preferences.js")
-	if err != nil {
-		panic(err)
-	}
 	var locales []wizardLocale
-	localeData, err := assets.ReadFile("ui/locales.json")
-	if err != nil {
-		panic(err)
-	}
-	if err = json.Unmarshal(localeData, &locales); err != nil {
-		panic(err)
-	}
+	readEmbeddedJSON("ui/locales.json", &locales)
 	var html strings.Builder
-	view := template.Must(template.New("picker").Parse(string(doc)))
-	// Scripts and CSS come from the embedded build. json.Marshal escapes HTML in catalog strings.
+	view := template.Must(template.New("picker").Parse(string(embeddedFile("ui/index.html"))))
 	err = view.Execute(&html, struct {
 		Locales                         []wizardLocale
 		DefaultWorld, Version           string
 		Packs                           []worldPack
 		Catalog, Templates, Preferences template.JS
 		Themes, Layout                  template.CSS
-	}{locales, packs[0].ID, cmp.Or(os.Getenv("HORNHOOF_VERSION"), builtVersion), packs, template.JS(data), template.JS(templateData), template.JS(prefs), template.CSS(styles.String()), template.CSS(string(layout) + "\n" + versionStyle)})
+	}{
+		Locales: locales, DefaultWorld: packs[0].ID, Version: cmp.Or(os.Getenv("HORNHOOF_VERSION"), string(embeddedFile("ui/version.txt"))), Packs: packs,
+		Catalog: scriptJSON(packs), Templates: scriptJSON(json.RawMessage(embeddedFile("ui/company-templates.json"))),
+		Preferences: template.JS(embeddedFile("ui/preferences.js")), Themes: template.CSS(styles.String()),
+		Layout: template.CSS(string(embeddedFile("ui/picker.css")) + "\n" + string(embeddedFile("ui/version-mark.css"))),
+	})
 	if err != nil {
 		panic(err)
 	}

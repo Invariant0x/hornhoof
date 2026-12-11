@@ -70,6 +70,47 @@ func serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func routes(store projectStore, proof string) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", serve)
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		if localRequest(r) {
+			state, err := readState(store)
+			if err == nil && state.Company != nil {
+				for _, p := range packs {
+					if p.ID != state.Company.World {
+						continue
+					}
+					resource := "/ui/runtime/schematic.js"
+					if p.Engine {
+						resource = "/worlds/" + p.ID + "/art/runtime/world.js"
+					}
+					w.Header().Add("Link", "<"+resource+">; rel=modulepreload")
+					break
+				}
+				w.Header().Add("Link", "</ui/runtime/chrome.css>; rel=preload; as=style")
+				w.Header().Add("Link", "</api/company>; rel=preload; as=fetch; crossorigin")
+				w.Header().Add("Link", "</api/orchestrator>; rel=preload; as=fetch; crossorigin")
+				for _, link := range entryLinks {
+					w.Header().Add("Link", link)
+				}
+			}
+		}
+		serve(w, r)
+	})
+	models := &agentModels{}
+	archives := &sessionArchives{store: store, rows: make(map[string][]agentTurn)}
+	sessions := &agentSessions{archives: archives, store: store, models: models, secret: proof}
+	mux.HandleFunc("/internal/model/", sessions.gateway)
+	models.onChange = sessions.discard
+	room := &agentRoom{store: store, models: models, sessions: sessions}
+	mux.HandleFunc("/api/orchestrator", room.serve)
+	mux.HandleFunc("/api/orchestrator/terminal", room.terminal)
+	planRoutes(mux, store, proof, models)
+	mux.HandleFunc("/api/company", companyHandler(store))
+	return mux
+}
+
 func main() {
 	if len(os.Args) > 1 {
 		unlock := os.Args[1] == "agent-unlock" && len(os.Args) == 5

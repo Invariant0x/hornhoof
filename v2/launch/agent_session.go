@@ -4,22 +4,23 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/Invariant0x/hornhoof/v2/launch/internal/plan"
 	"os"
 	"sync"
 	"time"
 
 	"github.com/Invariant0x/hornhoof/v2/launch/internal/device"
 	"github.com/Invariant0x/hornhoof/v2/launch/internal/opencode"
+	"github.com/Invariant0x/hornhoof/v2/launch/internal/plan"
 )
 
 type agentSessions struct {
-	secret string
-	mu     sync.Mutex
-	store  projectStore
-	models *agentModels
-	bin    string
-	live   map[string]*opencode.Session
+	archives *sessionArchives
+	secret   string
+	mu       sync.Mutex
+	store    projectStore
+	models   *agentModels
+	bin      string
+	live     map[string]*opencode.Session
 }
 
 func (s *agentSessions) open(ctx context.Context, id string) (*opencode.Session, error) {
@@ -50,7 +51,7 @@ func (s *agentSessions) open(ctx context.Context, id string) (*opencode.Session,
 	if m.Protocol == "anthropic" {
 		url += "/v1"
 	}
-	sess, err := opencode.Open(ctx, s.bin, id, opencode.Model{ID: m.Model, Protocol: m.Protocol, URL: url, Key: s.modelToken(id)}, s.store)
+	sess, err := opencode.Open(ctx, s.bin, id, opencode.Model{ID: m.Model, Protocol: m.Protocol, URL: url, Key: s.modelToken(id)}, s.archives)
 	if err != nil {
 		return nil, err
 	}

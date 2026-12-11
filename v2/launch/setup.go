@@ -145,51 +145,20 @@ func readSetup(w http.ResponseWriter, r *http.Request) (companySetup, bool) {
 		http.Error(w, "Enter a name and choose a company type for this world", 400)
 		return input, false
 	}
-	if !slices.ContainsFunc(companyTemplates, func(t companyTemplate) bool { return t.Key == input.Template }) {
-		http.Error(w, "Unknown company template", 400)
-		return input, false
+	if input.Scenario != "" {
+		templateOnly := input
+		templateOnly.Scenario = ""
+		if _, known := buildingsFor(templateOnly); !known {
+			http.Error(w, "Unknown company template", 400)
+			return input, false
+		}
 	}
 	return input, true
 }
 
-func routes(store projectStore, proof string) http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc("/", serve)
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		if localRequest(r) {
-			state, err := readState(store)
-			if err == nil && state.Company != nil {
-				for _, p := range packs {
-					if p.ID != state.Company.World {
-						continue
-					}
-					resource := "/ui/runtime/schematic.js"
-					if p.Engine {
-						resource = "/worlds/" + p.ID + "/art/runtime/world.js"
-					}
-					w.Header().Add("Link", "<"+resource+">; rel=modulepreload")
-					break
-				}
-				w.Header().Add("Link", "</ui/runtime/chrome.css>; rel=preload; as=style")
-				w.Header().Add("Link", "</api/company>; rel=preload; as=fetch; crossorigin")
-				w.Header().Add("Link", "</api/orchestrator>; rel=preload; as=fetch; crossorigin")
-				for _, link := range entryLinks {
-					w.Header().Add("Link", link)
-				}
-			}
-		}
-		serve(w, r)
-	})
-	models := &agentModels{}
-	sessions := &agentSessions{store: store, models: models, secret: proof}
-	mux.HandleFunc("/internal/model/", sessions.gateway)
-	models.onChange = sessions.discard
-	room := &agentRoom{store: store, models: models, sessions: sessions}
-	mux.HandleFunc("/api/orchestrator", room.serve)
-	mux.HandleFunc("/api/orchestrator/terminal", room.terminal)
-	planRoutes(mux, store, proof, models)
+func companyHandler(store projectStore) http.HandlerFunc {
 	var creation sync.Mutex
-	mux.HandleFunc("/api/company", func(w http.ResponseWriter, r *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		if !localRequest(r) {
@@ -243,6 +212,5 @@ func routes(store projectStore, proof string) http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)
 		json.NewEncoder(w).Encode(state)
-	})
-	return mux
+	}
 }

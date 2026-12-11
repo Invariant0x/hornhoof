@@ -23,9 +23,9 @@ import (
 	"time"
 )
 
-type Disk interface {
-	ReadFile(string) ([]byte, error)
-	WriteFile(string, []byte) error
+type Archives interface {
+	Read(provider string) ([]byte, error)
+	Write(provider string, data []byte) error
 }
 type Model struct{ ID, Protocol, URL, Key string }
 type Message struct {
@@ -43,22 +43,21 @@ type Message struct {
 
 func (m Message) Failed() bool { return len(m.Info.Error) > 0 && string(m.Info.Error) != "null" }
 
-type Archive struct {
+type archive struct {
 	Info     json.RawMessage `json:"info"`
 	Messages json.RawMessage `json:"messages"`
 }
 type Session struct {
 	ID, URL, Password, Bin, Dir, Provider string
 	env                                   []string
-	disk                                  Disk
+	archives                              Archives
 	ended                                 chan struct{}
 	process                               *os.Process
 	lastSaved                             [32]byte
 	snapshot                              sync.Mutex
 }
 
-func Filename(provider string) string { return "session-" + provider + ".json" }
-func (s *Session) Command(ctx context.Context, args ...string) *exec.Cmd {
+func (s *Session) command(ctx context.Context, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, s.Bin, args...)
 	cmd.Dir = s.Dir
 	cmd.Env = s.env
@@ -103,6 +102,10 @@ func (s *Session) Exited() bool {
 func (s *Session) Stop() {
 	if s.process != nil {
 		s.process.Kill()
+		<-s.ended
+		// A replacement session must not race a checkpoint still committing to disk.
+		s.snapshot.Lock()
+		s.snapshot.Unlock()
 	}
 }
 func (s *Session) start(ctx context.Context) error {
@@ -113,7 +116,7 @@ func (s *Session) start(ctx context.Context) error {
 	port := listener.Addr().(*net.TCPAddr).Port
 	listener.Close()
 	s.URL = "http://127.0.0.1:" + strconv.Itoa(port)
-	cmd := s.Command(context.Background(), "serve", "--hostname", "127.0.0.1", "--port", strconv.Itoa(port))
+	cmd := s.command(context.Background(), "serve", "--hostname", "127.0.0.1", "--port", strconv.Itoa(port))
 	if err = cmd.Start(); err != nil {
 		return err
 	}
@@ -140,12 +143,12 @@ func (s *Session) start(ctx context.Context) error {
 		}
 	}
 }
-func Open(ctx context.Context, bin, provider string, m Model, disk Disk) (*Session, error) {
+func Open(ctx context.Context, bin, provider string, m Model, archives Archives) (*Session, error) {
 	dir, err := os.MkdirTemp("", "hornhoof-agent-"+provider+"-")
 	if err != nil {
 		return nil, err
 	}
-	s := &Session{Bin: bin, Dir: dir, Provider: provider, Password: rand.Text(), disk: disk}
+	s := &Session{Bin: bin, Dir: dir, Provider: provider, Password: rand.Text(), archives: archives}
 	ok := false
 	defer func() {
 		if !ok {
@@ -166,7 +169,7 @@ func Open(ctx context.Context, bin, provider string, m Model, disk Disk) (*Sessi
 		return nil, err
 	}
 	s.env = []string{"HOME=" + dir, "TMPDIR=" + dir, "PATH=/usr/bin:/bin", "TERM=xterm-256color", "COLORTERM=truecolor", "LANG=C.UTF-8", "OPENCODE_SERVER_PASSWORD=" + s.Password, "OPENCODE_CONFIG_CONTENT=" + string(data), "OPENCODE_DISABLE_MODELS_FETCH=1", "OPENCODE_DISABLE_AUTOUPDATE=1", "OPENCODE_DISABLE_DEFAULT_PLUGINS=1", "OPENCODE_DISABLE_LSP_DOWNLOAD=1"}
-	previous, err := disk.ReadFile(Filename(provider))
+	previous, err := archives.Read(provider)
 	if err == nil {
 		var a struct{ Info struct{ ID string } }
 		if json.Unmarshal(previous, &a) != nil || !strings.HasPrefix(a.Info.ID, "ses_") {
@@ -176,7 +179,7 @@ func Open(ctx context.Context, bin, provider string, m Model, disk Disk) (*Sessi
 		if err = os.WriteFile(file, previous, 0600); err != nil {
 			return nil, err
 		}
-		if err = s.Command(ctx, "import", file).Run(); err != nil {
+		if err = s.command(ctx, "import", file).Run(); err != nil {
 			return nil, errors.New("OpenCode could not restore its session")
 		}
 		os.Remove(file)
@@ -197,7 +200,7 @@ func Open(ctx context.Context, bin, provider string, m Model, disk Disk) (*Sessi
 	if !strings.HasPrefix(s.ID, "ses_") {
 		return nil, errors.New("OpenCode did not return a session")
 	}
-	if err = s.Save(ctx); err != nil {
+	if err = s.save(ctx); err != nil {
 		return nil, err
 	}
 	ok = true
@@ -211,7 +214,7 @@ func (s *Session) Prompt(ctx context.Context, id, text string) error {
 	if err != nil {
 		return err
 	}
-	if saveErr := s.Save(ctx); saveErr != nil {
+	if saveErr := s.save(ctx); saveErr != nil {
 		return saveErr
 	}
 	if msg.Failed() {
@@ -219,10 +222,13 @@ func (s *Session) Prompt(ctx context.Context, id, text string) error {
 	}
 	return nil
 }
-func (s *Session) Save(ctx context.Context) error {
+func (s *Session) save(ctx context.Context) error {
 	s.snapshot.Lock()
 	defer s.snapshot.Unlock()
-	var a Archive
+	if s.Exited() {
+		return errors.New("OpenCode has exited")
+	}
+	var a archive
 	if err := s.call(ctx, "GET", "/session/"+s.ID, nil, &a.Info); err != nil {
 		return err
 	}
@@ -237,7 +243,7 @@ func (s *Session) Save(ctx context.Context) error {
 	if sum == s.lastSaved {
 		return nil
 	}
-	if err = s.disk.WriteFile(Filename(s.Provider), data); err != nil {
+	if err = s.archives.Write(s.Provider, data); err != nil {
 		return err
 	}
 	s.lastSaved = sum
@@ -245,34 +251,49 @@ func (s *Session) Save(ctx context.Context) error {
 }
 
 func (s *Session) watch() {
-	for {
-		req, _ := http.NewRequest("GET", s.URL+"/event", nil)
-		req.SetBasicAuth("opencode", s.Password)
-		res, err := http.DefaultClient.Do(req)
-		if err == nil {
-			scan := bufio.NewScanner(res.Body)
-			scan.Buffer(make([]byte, 4096), 2<<20)
-			for scan.Scan() {
-				line, ok := strings.CutPrefix(scan.Text(), "data: ")
-				if !ok {
-					continue
-				}
-				var ev struct {
-					Type       string
-					Properties struct{ SessionID string }
-				}
-				if json.Unmarshal([]byte(line), &ev) == nil && ev.Type == "session.idle" && ev.Properties.SessionID == s.ID {
-					ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-					s.Save(ctx)
-					cancel()
-				}
-			}
-			res.Body.Close()
-		}
+	for !s.Exited() {
+		s.watchStream()
 		select {
 		case <-s.ended:
 			return
 		case <-time.After(time.Second):
 		}
 	}
+}
+
+func (s *Session) watchStream() {
+	req, _ := http.NewRequest("GET", s.URL+"/event", nil)
+	req.SetBasicAuth("opencode", s.Password)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return
+	}
+	defer res.Body.Close()
+	// Reconcile once after attaching: an idle event can have occurred while the stream was down.
+	if res.StatusCode != http.StatusOK || !s.checkpoint() {
+		return
+	}
+	scan := bufio.NewScanner(res.Body)
+	scan.Buffer(make([]byte, 4096), 2<<20)
+	for scan.Scan() {
+		line, ok := strings.CutPrefix(scan.Text(), "data: ")
+		if !ok {
+			continue
+		}
+		var ev struct {
+			Type       string
+			Properties struct{ SessionID string }
+		}
+		if json.Unmarshal([]byte(line), &ev) == nil && ev.Type == "session.idle" && ev.Properties.SessionID == s.ID {
+			if !s.checkpoint() {
+				return
+			}
+		}
+	}
+}
+
+func (s *Session) checkpoint() bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	return s.save(ctx) == nil
 }

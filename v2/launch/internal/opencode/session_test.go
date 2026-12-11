@@ -2,9 +2,14 @@ package opencode
 
 import (
 	"context"
+	"errors"
+	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestHealthReadHasNoJSONBodyAndAuthenticates(t *testing.T) {
@@ -23,5 +28,58 @@ func TestHealthReadHasNoJSONBodyAndAuthenticates(t *testing.T) {
 	var health struct{ Healthy bool }
 	if err := s.call(context.Background(), "GET", "/global/health", nil, &health); err != nil || !health.Healthy {
 		t.Fatal("health read failed", err)
+	}
+}
+
+type retryArchive struct {
+	attempts atomic.Int32
+	saved    chan struct{}
+}
+
+func (*retryArchive) Read(string) ([]byte, error) { return nil, fs.ErrNotExist }
+func (a *retryArchive) Write(_ string, _ []byte) error {
+	if a.attempts.Add(1) == 1 {
+		return errors.New("temporary write failure")
+	}
+	select {
+	case a.saved <- struct{}{}:
+	default:
+	}
+	return nil
+}
+func TestTerminalCheckpointRecoversWithoutAnotherModelTurn(t *testing.T) {
+	ended := make(chan struct{})
+	archive := &retryArchive{saved: make(chan struct{}, 1)}
+	var streams atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/event":
+			w.Header().Set("Content-Type", "text/event-stream")
+			if streams.Add(1) == 1 {
+				io.WriteString(w, "data: {\"type\":\"session.idle\",\"properties\":{\"sessionID\":\"ses_one\"}}\n\n")
+			} else {
+				w.WriteHeader(200)
+			}
+			w.(http.Flusher).Flush()
+			select {
+			case <-r.Context().Done():
+			case <-ended:
+			}
+		case "/session/ses_one":
+			io.WriteString(w, `{"id":"ses_one"}`)
+		case "/session/ses_one/message":
+			io.WriteString(w, "[]")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	defer close(ended)
+	sess := Session{ID: "ses_one", URL: server.URL, Provider: "local_model", archives: archive, ended: ended}
+	go sess.watch()
+	select {
+	case <-archive.saved:
+	case <-time.After(4 * time.Second):
+		t.Fatal("checkpoint was lost after a temporary disk failure")
 	}
 }

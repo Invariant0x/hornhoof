@@ -443,10 +443,11 @@ test('a newly registered plain world uses the same entry and keeps the terminal 
 test('a failed world download can retry without recreating the company',async({page,request,project})=>{
   await request.post(project.url+'api/company',{data:{name:'Acacia',world:'cyberpunk'}});
   const path='**/runtime/schematic.js';
-  await page.route(path,route=>route.abort(),{times:1});
+  await page.route(path,route=>route.abort());
   await page.goto(project.url);
   await expect(page.locator('#world-retry')).toBeVisible();
   await expect(page.locator('#agent-window')).toBeHidden();
+  await page.unroute(path);
   await page.locator('#world-retry').click();
   await expect(page.locator('#agent-window')).toBeVisible();
 });

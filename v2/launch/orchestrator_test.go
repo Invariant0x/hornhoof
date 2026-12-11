@@ -117,13 +117,62 @@ func TestTerminalAndChatReadTheProviderSessionAfterRestart(t *testing.T) {
 }
 
 func TestCompletedProviderErrorKeepsPartialReplyAndFailure(t *testing.T) {
-	store := testDisk(t)
 	raw := []byte(`{"messages":[{"info":{"role":"user","id":"msg_one"},"parts":[{"type":"text","text":"Hello"}]},{"info":{"role":"assistant","parentID":"msg_one","time":{"completed":20},"error":{"name":"APIError"}},"parts":[{"type":"text","text":"Part of a reply"}]}]}`)
-	if err := store.WriteFile("session-custom_api.json", raw); err != nil {
-		t.Fatal(err)
-	}
-	turns, err := history(store, "custom_api")
+	turns, err := archiveTurns(raw, "custom_api")
 	if err != nil || len(turns) != 1 || turns[0].State != "failed" || turns[0].Reply != "Part of a reply" {
 		t.Fatalf("native failure lost: %+v, %v", turns, err)
+	}
+}
+
+type archiveReadCounter struct {
+	projectStore
+	reads int
+}
+
+func (s *archiveReadCounter) ReadFile(name string) ([]byte, error) {
+	if strings.HasPrefix(name, "session-") {
+		s.reads++
+	}
+	return s.projectStore.ReadFile(name)
+}
+
+func TestPollingAnUnchangedConversationDoesNotRereadSessionFiles(t *testing.T) {
+	store := &archiveReadCounter{projectStore: testDisk(t)}
+	if _, err := createCompany(store, companySetup{Name: "Atlas", startingScene: startingScene{World: "cyberpunk"}}); err != nil {
+		t.Fatal(err)
+	}
+	h := routes(store, "boot")
+	if r := roomCall(h, "GET", "/api/orchestrator", ""); r.Code != 200 {
+		t.Fatal(r.Code)
+	}
+	reads := store.reads
+	if r := roomCall(h, "GET", "/api/orchestrator", ""); r.Code != 200 {
+		t.Fatal(r.Code)
+	}
+	if store.reads != reads {
+		t.Fatalf("one idle poll reopened %d native archives", store.reads-reads)
+	}
+}
+
+func TestTerminalCheckpointReplacesOnlyItsOwnCachedHistory(t *testing.T) {
+	store := &archiveReadCounter{projectStore: testDisk(t)}
+	archives := sessionArchives{store: store, rows: make(map[string][]agentTurn)}
+	for _, id := range []string{"local_model", "custom_api"} {
+		if rows, err := archives.history(id); err != nil || len(rows) != 0 {
+			t.Fatal("unexpected initial history", err)
+		}
+	}
+	const entry = `{"messages":[{"info":{"role":"user","id":"msg_tui"},"parts":[{"type":"text","text":"From the terminal"}]}]}`
+	if err := archives.Write("custom_api", []byte(entry)); err != nil {
+		t.Fatal(err)
+	}
+	before := store.reads
+	local, err := archives.history("local_model")
+	if err != nil || len(local) != 0 || before != store.reads {
+		t.Fatal("another provider was invalidated", err)
+	}
+	api, err := archives.history("custom_api")
+	if err != nil || len(api) != 1 || api[0].Text != "From the terminal" {
+		t.Fatal("checkpoint not visible", err)
 	}
 }

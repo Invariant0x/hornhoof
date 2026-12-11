@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,7 +13,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Invariant0x/hornhoof/v2/launch/internal/opencode"
 	"github.com/Invariant0x/hornhoof/v2/launch/internal/plan"
 )
 
@@ -90,68 +90,21 @@ func (room *agentRoom) load() error {
 	return nil
 }
 
-// OpenCode's own session is the durable conversation. The inbox holds only outstanding deliveries.
-func history(store projectStore, id string) ([]agentTurn, error) {
-	b, err := store.ReadFile(opencode.Filename(id))
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var archive struct{ Messages []opencode.Message }
-	if err = json.Unmarshal(b, &archive); err != nil {
-		return nil, err
-	}
-	turns := []agentTurn{}
-	index := map[string]int{}
-	for _, msg := range archive.Messages {
-		var parts []string
-		for _, p := range msg.Parts {
-			if p.Type == "text" && !p.Synthetic && !p.Ignored && p.Text != "" {
-				parts = append(parts, p.Text)
-			}
-		}
-		text := strings.Join(parts, "\n")
-		if msg.Info.Role == "user" {
-			if text == "" {
-				continue
-			}
-			index[msg.Info.ID] = len(turns)
-			turns = append(turns, agentTurn{agentInput: agentInput{msg.Info.ID, id, text}, State: "running", At: msg.Info.Time.Created})
-			continue
-		}
-		i, ok := index[msg.Info.ParentID]
-		if !ok {
-			continue
-		}
-		turns[i].Reply += text
-		switch {
-		case msg.Failed():
-			turns[i].State = "failed"
-		case text != "" && msg.Info.Time.Completed > 0:
-			turns[i].State = "done"
-		}
-	}
-	return turns, nil
-}
-func (room *agentRoom) view(companyID string, input *agentInput) (roomView, int) {
-	room.mu.Lock()
-	defer room.mu.Unlock()
-	if err := room.load(); err != nil {
-		return roomView{}, 500
-	}
+func (room *agentRoom) turns() ([]agentTurn, error) {
 	all := []agentTurn{}
-	positions := map[string]int{}
 	for _, p := range plan.Providers {
-		turns, err := history(room.store, p.ID)
+		turns, err := room.sessions.archives.history(p.ID)
 		if err != nil {
-			return roomView{}, 500
+			return nil, err
 		}
-		for _, t := range turns {
-			positions[t.ID] = len(all)
-			all = append(all, t)
-		}
+		all = append(all, turns...)
+	}
+	if len(room.pending) == 0 {
+		return all, nil
+	}
+	positions := make(map[string]int, len(all))
+	for i, t := range all {
+		positions[t.ID] = i
 	}
 	for _, t := range room.pending {
 		if i, ok := positions[t.ID]; ok {
@@ -163,12 +116,25 @@ func (room *agentRoom) view(companyID string, input *agentInput) (roomView, int)
 			all = append(all, t)
 		}
 	}
+	return all, nil
+}
+
+func (room *agentRoom) view(companyID string, input *agentInput) (roomView, int) {
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	if err := room.load(); err != nil {
+		return roomView{}, 500
+	}
+	all, err := room.turns()
+	if err != nil {
+		return roomView{}, 500
+	}
 	if input != nil {
 		input.Text = strings.TrimSpace(input.Text)
 		if !messageID.MatchString(input.ID) || input.Text == "" || len(input.Text) > 16384 || !plan.Valid(input.Provider) {
 			return roomView{}, 400
 		}
-		if i, ok := positions[input.ID]; ok {
+		if i := slices.IndexFunc(all, func(t agentTurn) bool { return t.ID == input.ID }); i >= 0 {
 			if all[i].agentInput != *input {
 				return roomView{}, 409
 			}
@@ -187,15 +153,7 @@ func (room *agentRoom) view(companyID string, input *agentInput) (roomView, int)
 		room.busy = true
 		go room.deliver()
 	}
-	slices.SortStableFunc(all, func(a, b agentTurn) int {
-		if a.At < b.At {
-			return -1
-		}
-		if a.At > b.At {
-			return 1
-		}
-		return 0
-	})
+	slices.SortStableFunc(all, func(a, b agentTurn) int { return cmp.Compare(a.At, b.At) })
 	return roomView{opening{companyID + "/welcome", "orchestrator"}, all, room.models.providers()}, 200
 }
 func (room *agentRoom) next() int {

@@ -33,12 +33,14 @@ func TestStarterArtworkAndLabels(t *testing.T) {
 }
 
 func TestEachTemplateHasItsOwnPreviewAndStart(t *testing.T) {
+	var templates []struct{ Key string }
+	readEmbeddedJSON("ui/company-templates.json", &templates)
 	for _, pack := range packs {
 		if pack.Availability == "soon" {
 			continue
 		}
 		seen := map[string]bool{}
-		for _, template := range companyTemplates {
+		for _, template := range templates {
 			start, ok := pack.Starts[template.Key]
 			if !ok || (len(start.Buildings) == 0) != (template.Key == "") {
 				t.Errorf("%s/%s: inconsistent starting composition", pack.ID, template.Key)
