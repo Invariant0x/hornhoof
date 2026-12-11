@@ -81,6 +81,9 @@ The first V2 installer saved up to 4000 characters in `goal.json`. The current t
 
 ## One inbox delivery path
 
+**Communication budget.** One actionable assignment or revision goes to its executor. Work evidence belongs in the tracker. Progress and routine acceptance generate zero automatic letters up the reporting chain. Agents send direct mail for a handoff, a missing input or a decision the recipient can make. A pull reads up to 16 pending letters, and one processing receipt can acknowledge a batch. The next runner increment needs a recoverable claim, an inexpensive per-recipient idle check and one wakeup per batch. Measure upward traffic, accepted outcomes, cost and latency on the same work. [Foundation review and evaluated routing example](../reviews/2026-12-11-foundation-and-agent-communications.md#a-quiet-communication-path)
+
+
 **Current increment.** V2 now has addressed mail, native pull and acknowledgement, and the original Inbox panel beside Terminal. The public wizard creates a personal login, department invitations and private agent access. Tracker assignments use this mailbox. Bounded idle wakeup and interrupted work recovery remain the next runner increment. See the [verification record](../../../v2/launch/REVIEW.md#public-company-access-and-addressed-agent-mail).
 
 
