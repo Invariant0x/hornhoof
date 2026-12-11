@@ -5,27 +5,35 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"os"
 	"strings"
 
 	"github.com/Invariant0x/hornhoof/v2/launch/internal/plan"
 )
 
-// Decryption stays with the Docker owner. Only the opened connection travels over the container's stdin.
-func restoreAgentModels(p project) error {
-	res, err := localHTTP.Get(localURL(p.port) + "api/plans")
+type connectionStatus struct {
+	BrowserLogin, AgentModels bool
+	Connected, Pending        []string
+	Instance                  string
+}
+
+func projectConnections(port int) (connectionStatus, error) {
+	var state connectionStatus
+	res, err := localHTTP.Get(localURL(port) + "api/plans")
 	if err != nil {
-		return err
+		return state, err
 	}
 	defer res.Body.Close()
-	var state struct {
-		AgentModels bool
-		Connected   []string
-		Instance    string
-	}
 	if res.StatusCode != 200 || json.NewDecoder(res.Body).Decode(&state) != nil {
-		return fmt.Errorf("could not read saved connections")
+		return state, fmt.Errorf("could not read model connections")
+	}
+	return state, nil
+}
+
+func restoreAgentModels(p project) error {
+	state, err := projectConnections(p.port)
+	if err != nil {
+		return err
 	}
 	if !state.AgentModels {
 		return nil
@@ -40,6 +48,8 @@ func restoreAgentModels(p project) error {
 	}
 	return nil
 }
+
+// Only the opened connection travels over the container's stdin.
 func restoreAgentModel(p project, id, instance string) error {
 	if !instanceID.MatchString(instance) {
 		return fmt.Errorf("invalid project instance")
@@ -58,12 +68,7 @@ func restoreAgentModel(p project, id, instance string) error {
 	}
 	v := planVault{localURL(p.port) + "api/plan-profile/" + id, strings.TrimSpace(grant), plan.ScopedKey(key, id)}
 	ctx := context.Background()
-	response, err := v.request(ctx, http.MethodGet, nil)
-	if err != nil {
-		return err
-	}
-	defer response.Body.Close()
-	archive, digest, err := v.openResponse(response)
+	archive, digest, err := v.load(ctx)
 	if err != nil {
 		return err
 	}

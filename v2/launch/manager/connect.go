@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	_ "embed"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -53,18 +52,9 @@ func connectPlan(ps []project, args []string) error {
 			return err
 		}
 		defer release()
-		res, err := localHTTP.Get(localURL(port) + "api/plans")
+		state, err := projectConnections(port)
 		if err != nil {
 			return err
-		}
-		defer res.Body.Close()
-		var state struct {
-			BrowserLogin bool
-			Connected    []string
-			Pending      []string
-		}
-		if res.StatusCode != 200 || json.NewDecoder(res.Body).Decode(&state) != nil {
-			return fmt.Errorf("could not read model connections")
 		}
 		if state.BrowserLogin {
 			if plan.LoginMethod(args[1]) != plan.ConsoleLogin {
@@ -74,7 +64,7 @@ func connectPlan(ps []project, args []string) error {
 			flag, mode := "-it", "console-login"
 			var stdin io.Reader = os.Stdin
 			if !fresh && (slices.Contains(state.Connected, args[1]) || slices.Contains(state.Pending, args[1])) {
-				archive, err := vault.load(context.Background())
+				archive, _, err := vault.load(context.Background())
 				if err != nil {
 					return err
 				}
@@ -113,7 +103,7 @@ func runPlanLogin(p project, provider string, key []byte, grant, image, script s
 	var archive []byte
 	var err error
 	if !fresh {
-		archive, err = host.load(ctx)
+		archive, _, err = host.load(ctx)
 		if err != nil {
 			return err
 		}

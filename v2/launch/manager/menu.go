@@ -109,6 +109,11 @@ func run(args []string) error {
 		options.display = options.name
 		options.name = localProjectKey(options.display)
 	}
+	return manageProject(options, interactive, ps)
+}
+
+func manageProject(options commandOptions, interactive bool, ps []project) error {
+	var err error
 	action, name := options.action, options.name
 	var p *project
 	for i := range ps {
@@ -162,10 +167,7 @@ func run(args []string) error {
 		if p.state != "running" {
 			return fmt.Errorf("project %s is %s; start it first", name, p.state)
 		}
-		if e := waitReady(p.port); e != nil {
-			return e
-		}
-		if err := restoreAgentModels(*p); err != nil {
+		if err := readyProject(*p); err != nil {
 			return err
 		}
 		openProject(p.port)
@@ -174,10 +176,7 @@ func run(args []string) error {
 			return e
 		}
 		if action != "stop" {
-			if e := waitReady(p.port); e != nil {
-				return e
-			}
-			if err := restoreAgentModels(*p); err != nil {
+			if err := readyProject(*p); err != nil {
 				return err
 			}
 		}
@@ -188,6 +187,13 @@ func run(args []string) error {
 	}
 	return nil
 }
+func readyProject(p project) error {
+	if err := waitReady(p.port); err != nil {
+		return err
+	}
+	return restoreAgentModels(p)
+}
+
 func menuCommand(ps []project) ([]string, error) {
 	showProjects(ps)
 	prompt := "New company name [home]: "

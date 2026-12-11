@@ -85,7 +85,7 @@ func (a *agentModels) unlock(store projectStore, id string, r *http.Request) int
 			return 400
 		}
 		m.Key = string(b)
-	case (id == plan.CustomAPI || id == plan.LocalModel) && entry.Name == "model-connection.json":
+	case id != "glm" && plan.LoginMethod(id) == plan.ModelLogin && entry.Name == "model-connection.json":
 		if json.NewDecoder(ar).Decode(&m) != nil {
 			return 400
 		}

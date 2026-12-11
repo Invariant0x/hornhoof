@@ -107,13 +107,13 @@ function adapterFor(provider,opts) {
 		t.Fatal(connected)
 	}
 	v := planVault{localURL(p.port) + "api/plan-profile/codex", grant, key}
-	archive, e := v.load(context.Background())
+	archive, _, e := v.load(context.Background())
 	if e != nil || len(archive) == 0 {
 		t.Fatal("profile could not reopen", e)
 	}
 	bad := v
 	bad.key = bytes.Repeat([]byte{0}, 32)
-	if _, e := bad.load(context.Background()); e == nil {
+	if _, _, e := bad.load(context.Background()); e == nil {
 		t.Fatal("profile opened with another machine key")
 	}
 	file, _ := configPath(name)
@@ -125,14 +125,14 @@ function adapterFor(provider,opts) {
 	if e = runPlanLogin(p, provider, key, grant, planRunner, recheck, false, false); e != nil {
 		t.Fatal(e)
 	}
-	before, e := v.load(context.Background())
+	before, _, e := v.load(context.Background())
 	if e != nil {
 		t.Fatal(e)
 	}
 	if e = runPlanLogin(p, provider, key, grant, planRunner, "process.exit(1)", false, true); e == nil {
 		t.Fatal("failed sign-in reported success")
 	}
-	after, e := v.load(context.Background())
+	after, _, e := v.load(context.Background())
 	if e != nil || !bytes.Equal(before, after) {
 		t.Fatal("failed attempt changed previous profile")
 	}

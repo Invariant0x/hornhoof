@@ -95,13 +95,19 @@ func (m modelConnection) headers(req *http.Request) {
 	}
 }
 
-func (m modelConnection) check(ctx context.Context, client *http.Client) int {
-	path := "/chat/completions"
-	if m.Protocol == "anthropic" {
-		path = "/v1/messages"
+func (m modelConnection) completionPath() string {
+	switch m.Protocol {
+	case "anthropic":
+		return "v1/messages"
+	case "openai":
+		return "chat/completions"
 	}
+	return ""
+}
+
+func (m modelConnection) check(ctx context.Context, client *http.Client) int {
 	data, _ := json.Marshal(map[string]any{"model": m.Model, "max_tokens": 16, "messages": []map[string]string{{"role": "user", "content": "Reply OK."}}})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, m.BaseURL+path, bytes.NewReader(data))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, m.BaseURL+"/"+m.completionPath(), bytes.NewReader(data))
 	if err != nil {
 		return 400
 	}

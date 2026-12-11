@@ -101,16 +101,12 @@ func (v planVault) cipher() (cipher.AEAD, error) {
 	}
 	return cipher.NewGCMWithRandomNonce(block)
 }
-func (v planVault) load(ctx context.Context) ([]byte, error) {
+func (v planVault) load(ctx context.Context) ([]byte, [32]byte, error) {
 	res, err := v.request(ctx, http.MethodGet, nil)
 	if err != nil {
-		return nil, err
+		return nil, [32]byte{}, err
 	}
 	defer res.Body.Close()
-	plain, _, err := v.openResponse(res)
-	return plain, err
-}
-func (v planVault) openResponse(res *http.Response) ([]byte, [32]byte, error) {
 	if res.StatusCode == 404 {
 		return nil, [32]byte{}, nil
 	}

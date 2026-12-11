@@ -78,6 +78,9 @@ func TestOnlyMachineCanStoreItsProviderProfile(t *testing.T) {
 	}
 	blob := "\x01" + strings.Repeat("sealed", 9)
 	proof := plan.Grant("test-boot-proof", "codex")
+	if w := call("DELETE", "codex", proof, "", ""); w.Code != 405 || !strings.Contains(w.Header().Get("Allow"), "PATCH") {
+		t.Fatalf("profile response omits restore method: %d %q", w.Code, w.Header().Get("Allow"))
+	}
 	for _, test := range []struct {
 		method, id, token, origin, body string
 		want                            int
@@ -88,6 +91,7 @@ func TestOnlyMachineCanStoreItsProviderProfile(t *testing.T) {
 		{"POST", "claude", proof, "", "failed", 403},
 		{"PUT", "codex", proof, "", "test", 400}, {"PUT", "codex", proof, "", blob, 204},
 	} {
+
 		if w := call(test.method, test.id, test.token, test.origin, test.body); w.Code != test.want {
 			t.Errorf("%s %s got %d, want %d", test.method, test.id, w.Code, test.want)
 		}

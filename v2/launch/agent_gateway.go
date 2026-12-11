@@ -25,7 +25,7 @@ func (s *agentSessions) gateway(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Forbidden", 403)
 		return
 	}
-	if !(m.Protocol == "openai" && path == "chat/completions" || m.Protocol == "anthropic" && path == "v1/messages") {
+	if path == "" || path != m.completionPath() {
 		http.NotFound(w, r)
 		return
 	}
