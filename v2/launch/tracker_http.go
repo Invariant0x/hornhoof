@@ -39,7 +39,7 @@ func trackerError(w http.ResponseWriter, e error) { result(w, trackerStatus(e), 
 func (t *companyService) deliverGoals(agent teamAgent) error {
 	return t.goals.Deliver(agent.ID, func(g tracker.Goal) bool {
 		title := []rune(g.Title)
-		text := "Goal " + g.ID + " · " + string(title[:min(120, len(title))]) + "\nRead the assignment and latest feedback with tracker_assigned_goals. Use its round when submitting the result with tracker_report_goal."
+		text := "Goal " + g.ID + " · round " + g.Round() + " · " + string(title[:min(120, len(title))]) + "\nCheck tracker_assigned_goals for work still needed in this round. Use its round when submitting the result with tracker_report_goal."
 		_, status := t.room(agent).mail.send("goal/"+g.ID+"/"+g.Round(), text, mailParty{Kind: "hornhoof", ID: "tracker", Name: "Hornhoof"})
 		return status < 300
 	})

@@ -25,7 +25,7 @@ func (t *companyService) goalTool(a teamAgent, name string, args toolArgs) (any,
 		}
 		assigned := []assignment{}
 		for _, g := range b.Goals {
-			if g.Assignee == a.ID && !g.Accepted {
+			if g.Assignee == a.ID && !g.Accepted && g.Result == "" {
 				assigned = append(assigned, assignment{g, g.Round()})
 			}
 		}

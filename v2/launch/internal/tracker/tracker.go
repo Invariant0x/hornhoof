@@ -97,6 +97,12 @@ func (s *Store) readDisk() (Board, error) {
 		if err := json.Unmarshal(data, &b); err != nil {
 			return Board{}, err
 		}
+		// A report retires any older, undelivered assignment notice from that round.
+		for i, g := range b.Goals {
+			if g.Result != "" || g.Accepted {
+				b.Goals[i].Pending = false
+			}
+		}
 		if err := b.validateTree(); err != nil {
 			return Board{}, err
 		}
@@ -230,6 +236,7 @@ func (b *Board) change(c Change) error {
 		if !validText(c.Result, 4000) || g.Criterion == "" {
 			return Invalid
 		}
+		g.Pending = false
 		g.Result = strings.TrimSpace(c.Result)
 	case "accept", "reopen":
 		if g.Result == "" {

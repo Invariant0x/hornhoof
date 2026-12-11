@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/Invariant0x/hornhoof/v2/launch/internal/plan"
+	"github.com/Invariant0x/hornhoof/v2/launch/internal/tracker"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -297,5 +298,34 @@ func TestEightIndependentOutcomesHaveEightDirectNoticesAndNoUpwardMail(t *testin
 	orch, _ := app.team.room(teamAgent{ID: "orchestrator"}).mail.page("", 16)
 	if p.Total != 8 || p.UnreadCount != 0 || orch.Total != 0 {
 		t.Fatal("unexpected coordination traffic", p.Total, p.UnreadCount, orch.Total)
+	}
+}
+
+func TestCompletedWorkDoesNotGenerateALateAssignment(t *testing.T) {
+	_, app := trackerProject(t)
+	c := app.team
+	cs, _ := readState(c.disk)
+	d, _ := c.access.directory(cs.Company)
+	worker, _ := d.agent("head-operations")
+	v := 0
+	b, e := c.goals.Apply(tracker.Change{Action: "create", Version: &v, Step: tracker.Step{Title: "Release", Criterion: "Receipt"}}, "")
+	if e != nil {
+		t.Fatal(e)
+	}
+	id := b.Goals[0].ID
+	for _, ch := range []tracker.Change{{Action: "assign", Assignee: worker.ID}, {Action: "report", Result: "Receipt confirmed"}, {Action: "accept"}} {
+		ch.Version = &b.Version
+		ch.Goal = id
+		b, e = c.goals.Apply(ch, "")
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
+	if _, status := c.callMail(worker, d, "inbox", toolArgs{}); status != 200 {
+		t.Fatal(status)
+	}
+	page, _ := c.room(worker).mail.page("", 16)
+	if page.Total != 0 {
+		t.Fatal("sent obsolete work", page.Total)
 	}
 }
