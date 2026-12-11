@@ -36,12 +36,8 @@ func trackerStatus(e error) int {
 	return status
 }
 func trackerError(w http.ResponseWriter, e error) { result(w, trackerStatus(e), nil) }
-func (t *companyService) deliverGoals(d directory) error {
-	return t.goals.Deliver(func(g tracker.Goal) bool {
-		agent, ok := d.agent(g.Assignee)
-		if !ok {
-			return false
-		}
+func (t *companyService) deliverGoals(agent teamAgent) error {
+	return t.goals.Deliver(agent.ID, func(g tracker.Goal) bool {
 		title := []rune(g.Title)
 		text := "Goal " + g.ID + " · " + string(title[:min(120, len(title))]) + "\nRead the assignment and latest feedback with tracker_assigned_goals. Use its round when submitting the result with tracker_report_goal."
 		_, status := t.room(agent).mail.send("goal/"+g.ID+"/"+g.Round(), text, mailParty{Kind: "hornhoof", ID: "tracker", Name: "Hornhoof"})
@@ -122,6 +118,13 @@ func (t *companyService) trackerRequest(w http.ResponseWriter, r *http.Request, 
 			}
 		}
 		b, err = t.goals.Apply(c, "")
+		if err == nil {
+			if g := b.Find(c.Goal); g != nil && g.Pending {
+				if agent, ok := d.agent(g.Assignee); ok && t.deliverGoals(agent) == nil {
+					b, err = t.goals.Read()
+				}
+			}
+		}
 	default:
 		result(w, 405, nil)
 		return
@@ -130,17 +133,6 @@ func (t *companyService) trackerRequest(w http.ResponseWriter, r *http.Request, 
 		trackerError(w, err)
 		return
 	}
-	for _, g := range b.Goals {
-		if g.Pending {
-			if t.deliverGoals(d) == nil {
-				b, err = t.goals.Read()
-				if err != nil {
-					trackerError(w, err)
-					return
-				}
-			}
-			break
-		}
-	}
+
 	result(w, 200, t.boardView(b, who, d))
 }

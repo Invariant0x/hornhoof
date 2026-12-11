@@ -281,22 +281,35 @@ func (s *Store) Apply(c Change, agent string) (Board, error) {
 	return b, s.save(b)
 }
 
-// Persist the assignment before sending its notice. The mailbox deduplicates deliveries by goal ID.
-func (s *Store) Deliver(send func(Goal) bool) error {
+// Mail writes run outside the tracker lock. Duplicate attempts use the same delivery ID.
+func (s *Store) Deliver(to string, send func(Goal) bool) error {
+	b, e := s.Read()
+	if e != nil {
+		return e
+	}
+	sent := map[string]string{}
+	for _, g := range b.Goals {
+		if g.Pending && g.Assignee == to && send(g) {
+			sent[g.ID] = g.Round()
+		}
+	}
+	if len(sent) == 0 {
+		return nil
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	b, e := s.load()
+	b, e = s.load()
 	if e != nil {
 		return e
 	}
 	changed := false
 	for i, g := range b.Goals {
-		if g.Pending && send(g) {
+		if g.Pending && g.Assignee == to && sent[g.ID] == g.Round() {
 			if !changed {
 				b.Goals = slices.Clone(b.Goals)
+				changed = true
 			}
 			b.Goals[i].Pending = false
-			changed = true
 		}
 	}
 	if changed {

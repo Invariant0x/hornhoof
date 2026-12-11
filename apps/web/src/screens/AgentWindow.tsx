@@ -8,7 +8,7 @@ import { liveOf } from '../org';
 import { PROGRAM_NAMES, PROVIDER_NAMES, programName } from '../providers';
 import { useWorld } from '../skins/use-skin';
 import type { AgentCardView, DecidedBy, Decisions, EventView, Me, OrchestratorState, Org, ProviderId, ShownCommand, StaffLine, StructureItem, SubView, TemplateKey, TurnRefusal, WaitingRequest } from '../types';
-import { ChatEntry, ChatState, ChatSteps, chatItems, useAgentView } from '../ui/AgentChat';
+import { ChatEntry, ChatState, ChatSteps, ChatFooter, stepCount, chatItems, useAgentView } from '../ui/AgentChat';
 import { EventMessage, isMessage, messageKey, partyName, useFolding } from '../ui/AgentMessage';
 import { AgentCard } from '../ui/AgentCard';
 import { ChatComposer } from '../ui/ChatComposer';
@@ -897,7 +897,7 @@ export function AgentWindow({ me, org, agentId, staff = null, onClose, place, re
           {ready && !shown.length && <p className="chat-empty">{t.window.chat.empty}</p>}
           {chatItems(shown).map(item =>
             item.kind === 'steps' ? (
-              <ChatSteps key={`steps-${messageKey(item.events[0]!.event)}`} events={item.events}>
+              <ChatSteps key={`steps-${messageKey(item.events[0]!.event)}`} count={stepCount(item.events)}>
                 {item.events.map(({ event, index }) => (
                   <div key={messageKey(event)} className="t-line">
                     {step(event, index)}
@@ -940,10 +940,7 @@ export function AgentWindow({ me, org, agentId, staff = null, onClose, place, re
           <PictureTray drafts={pictures.drafts} sending={pictures.sending} onRemove={d => { pictures.remove(d); input.current?.focus(); }} onBroken={pictures.asFile} />
         </ChatComposer>
       )}
-      <div className="t-st">
-        {known && <span>{where}</span>}
-        {chat && <span>{t.window.hint}</span>}
-      </div>
+      <ChatFooter where={known ? where : undefined} chat={chat} />
     </AgentWindowLayout>
   );
 }

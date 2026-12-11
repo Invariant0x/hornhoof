@@ -610,3 +610,36 @@ for (const [world,language] of [['cyberpunk','en'],['egypt','ru']]) {
     expect(await tracker.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
   });
 }
+
+test('Cyberpunk uses the classic chat chrome for actual messages and actions',async({page,request,project})=>{
+  await request.post(project.url+'api/company',{headers:{Origin:new URL(project.url).origin},data:{name:'Review',world:'cyberpunk',template:'startup'}});
+  await page.route('**/api/orchestrator',r=>r.fulfill({json:{
+    models:[{id:'local_model',name:'Local model'}],turns:[{id:'msg_example',provider:'local_model',text:'Review this change',at:1720000000000,state:'done',reply:'**Checked** the receipt.',replyAt:1720000010000,steps:['tracker_report_goal']}]
+  }}));
+  await page.goto(project.url);const w=page.locator('#agent-window');await expect(w).toBeVisible();
+  const colors=await w.evaluate(el=>[el.querySelector('.window-close'),el.querySelector('.window-minimize'),el.querySelector('.window-full')].map(b=>getComputedStyle(b).color));
+  expect(new Set(colors).size).toBe(3);
+  await expect(w).toHaveCSS('border-top-width','2px');
+  await expect(w.locator('.t-bar > button.bar-word').first()).toBeVisible();
+  await expect(w.locator('.t-st')).toContainText('Shift+Enter');
+  expect(await w.locator('.chat-in').evaluate(el=>parseFloat(getComputedStyle(el).marginLeft))).toBeGreaterThan(0);
+  await expect(w.locator('.chat-body strong').filter({hasText:'Checked'})).toBeVisible();
+  await expect(w.locator('.chat-msg time')).toHaveCount(2);
+  const steps=w.locator('.chat-steps button');await steps.click();await expect(w.locator('.chat-steps-list')).toContainText('tracker_report_goal');
+});
+
+test('a stalled conversation read releases the UI and retries the read',async({page,request,project})=>{
+  await request.post(project.url+'api/company',{headers:{Origin:new URL(project.url).origin},data:{name:'Review',world:'cyberpunk',template:'startup'}});
+  await page.addInitScript(()=>{
+    const timeout=AbortSignal.timeout.bind(AbortSignal);
+    AbortSignal.timeout=ms=>timeout(ms===15000?200:ms);
+  });
+  let reads=0;
+  await page.route('**/api/orchestrator',async route=>{
+    if(++reads===1)return;
+    await route.fulfill({json:{models:[],turns:[],companyGoal:{id:'goal',title:'Connection recovered'}}});
+  });
+  await page.goto(project.url,{waitUntil:'domcontentloaded'});
+  await expect(page.locator('#conversation-log')).toContainText('Connection recovered',{timeout:9000});
+  expect(reads).toBeGreaterThan(1);
+});

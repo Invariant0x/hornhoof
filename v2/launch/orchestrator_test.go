@@ -176,3 +176,19 @@ func TestTerminalCheckpointReplacesOnlyItsOwnCachedHistory(t *testing.T) {
 		t.Fatal("checkpoint not visible", err)
 	}
 }
+
+func TestNativeChatProjectionKeepsToolNamesAndReplyTime(t *testing.T) {
+	archive := []byte(`{"messages":[{"info":{"id":"msg_a","role":"user","time":{"created":10}},"parts":[{"type":"text","text":"check"}]},{"info":{"role":"assistant","parentID":"msg_a","time":{"created":15,"completed":20}},"parts":[{"type":"tool","tool":"tracker_report_goal","state":{"input":{"private":"sensitive example"}}},{"type":"text","text":"**Done**"}]}]}`)
+	turns, err := archiveTurns(archive, "local_model")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(turns)
+	var v []struct {
+		ReplyAt int64
+		Steps   []string
+	}
+	if json.Unmarshal(raw, &v) != nil || len(v) != 1 || v[0].ReplyAt != 20 || len(v[0].Steps) != 1 || v[0].Steps[0] != "tracker_report_goal" || strings.Contains(string(raw), "sensitive example") {
+		t.Fatalf("wrong native projection: %s", raw)
+	}
+}

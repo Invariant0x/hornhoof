@@ -23,6 +23,8 @@ type agentInput struct {
 	Text     string `json:"text"`
 }
 type agentTurn struct {
+	ReplyAt int64    `json:"replyAt,omitempty"`
+	Steps   []string `json:"steps,omitempty"`
 	agentInput
 	State string `json:"state"`
 	Reply string `json:"reply,omitempty"`
@@ -38,6 +40,7 @@ type agentRoom struct {
 	mu           sync.Mutex
 	pending      []agentTurn
 	loaded, busy bool
+	retryFinal   bool
 }
 type opening struct {
 	ID     string `json:"id"`
@@ -49,7 +52,7 @@ type goalReference struct {
 }
 type roomView struct {
 	CompanyGoal *goalReference  `json:"companyGoal,omitempty"`
-	Inbox       mailCounts      `json:"inbox"`
+	Inbox       *mailCounts     `json:"inbox,omitempty"`
 	Welcome     opening         `json:"welcome"`
 	Turns       []agentTurn     `json:"turns"`
 	Models      []plan.Provider `json:"models"`
@@ -76,6 +79,13 @@ func (room *agentRoom) save(q []agentTurn) error {
 	return err
 }
 func (room *agentRoom) load() error {
+	if room.retryFinal {
+		if err := room.save(room.pending); err != nil {
+			return err
+		}
+		room.retryFinal = false
+	}
+
 	if room.loaded {
 		return nil
 	}
@@ -170,11 +180,11 @@ func (room *agentRoom) view(companyID string, input *agentInput) (roomView, int)
 		go room.deliver()
 	}
 	slices.SortStableFunc(all, func(a, b agentTurn) int { return cmp.Compare(a.At, b.At) })
-	counts, err := room.mail.summary()
-	if err != nil {
-		return roomView{}, 500
+	view := roomView{Welcome: opening{companyID + "/welcome", room.agent}, Turns: all, Models: room.models.providers()}
+	if counts, err := room.mail.summary(); err == nil {
+		view.Inbox = &counts
 	}
-	return roomView{Welcome: opening{companyID + "/welcome", room.agent}, Turns: all, Models: room.models.providers(), Inbox: counts}, 200
+	return view, 200
 }
 func (room *agentRoom) next() int {
 	return slices.IndexFunc(room.pending, func(t agentTurn) bool { return t.State == "queued" && room.models.available(t.Provider) })
@@ -208,6 +218,9 @@ func (room *agentRoom) deliver() {
 			q[i].State = "failed"
 		}
 		if room.save(q) != nil {
+			// Retain the known outcome. Retry only its journal commit when the project can write again.
+			room.pending = q
+			room.retryFinal = true
 			return
 		}
 	}

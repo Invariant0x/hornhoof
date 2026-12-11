@@ -46,16 +46,16 @@ export function chatItems<E extends EventView>(events: E[]): ChatItem<E>[] {
 }
 
 /* A call or a plan is a step; a call's result belongs to its call. */
-const stepCount = (events: { event: EventView }[]) => Math.max(1, events.filter(({ event }) => event.kind !== 'tool_result').length);
+export const stepCount = (events: { event: EventView }[]) => Math.max(1, events.filter(({ event }) => event.kind !== 'tool_result').length);
 
-export function ChatSteps({ events, children }: { events: { event: EventView }[]; children: ReactNode }) {
+export function ChatSteps({ count, children }: { count: number; children: ReactNode }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   return (
     <div className="chat-steps">
       <button type="button" aria-expanded={open} onClick={() => setOpen(v => !v)}>
         <i aria-hidden="true">{open ? '▾' : '▸'}</i>
-        <span>{t.window.chat.steps(stepCount(events))}</span>
+        <span>{t.window.chat.steps(count)}</span>
       </button>
       {open && <div className="chat-steps-list">{children}</div>}
     </div>
@@ -78,20 +78,25 @@ export function ChatEntry({ side, who, at, children }: { side: 'person' | 'agent
 }
 
 /* What the agent does now, in plain words, right above where one writes to it. */
-export function ChatState({ state, onStop }: { state: OrchestratorState; onStop(): void }) {
+export function ChatState({ state, onStop, idle }: { state: Pick<OrchestratorState,'busy'|'queued'>; onStop?(): void; idle?: string }) {
   const t = useT();
   const say = t.window.chat;
-  const words = state.busy ? say.working : state.queued > 0 ? say.starting : say.asleep;
+  const words = state.busy ? say.working : state.queued > 0 ? say.starting : (idle ?? say.asleep);
   return (
     <div className={`chat-state${state.busy ? ' working' : ''}`} role="status" aria-label={say.state}>
       {state.busy && <span className="spinner" aria-hidden="true" />}
       <span>{words}</span>
       {state.busy && state.queued > 0 && <span>{say.queued(state.queued)}</span>}
-      {state.busy && (
+      {state.busy && onStop && (
         <button className="btn small ghost" type="button" onClick={onStop}>
           {t.window.stop}
         </button>
       )}
     </div>
   );
+}
+
+export function ChatFooter({ where, chat }: {where?: string; chat: boolean}) {
+  const t = useT();
+  return <div className="t-st">{where && <span>{where}</span>}{chat && <span>{t.window.hint}</span>}</div>;
 }

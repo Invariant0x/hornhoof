@@ -80,6 +80,17 @@ func archiveTurns(b []byte, id string) ([]agentTurn, error) {
 		if !ok {
 			continue
 		}
+		for _, part := range msg.Parts {
+			if part.Type == "tool" && part.Tool != "" && !part.Ignored {
+				turns[i].Steps = append(turns[i].Steps, part.Tool)
+			}
+		}
+		if text != "" {
+			turns[i].ReplyAt = msg.Info.Time.Completed
+			if turns[i].ReplyAt == 0 {
+				turns[i].ReplyAt = msg.Info.Time.Created
+			}
+		}
 		turns[i].Reply += text
 		switch {
 		case msg.Failed():

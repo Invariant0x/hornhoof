@@ -1,7 +1,7 @@
 export const messages = {
   en: {
     personalAgent:"Your personal assistant’s name", createPersonal:"Create personal assistant",
-    pullMail: "Agents check their inbox when they work. Letters stay unread until acknowledged.",
+    pullMail: "Agents check mail during a turn. Marking a letter read here keeps it available to its agent.",
     onlineAccess: "Online access",
     onlineHelp: "Sign in to your game from another device over the internet or invite people to your company.",
     shareCompany: "Create a company link",
@@ -57,7 +57,7 @@ export const messages = {
   },
   ru: {
     personalAgent:"Имя вашего личного помощника", createPersonal:"Создать личного помощника",
-    pullMail: "Агент проверяет почту во время работы. Письмо остается непрочитанным до подтверждения.",
+    pullMail: "Агент проверяет почту во время работы. Можно отметить письмо прочитанным здесь, и агент все равно его получит.",
     onlineAccess: "Онлайн-доступ",
     onlineHelp: "Заходи в игру через интернет с другого устройства или приглашай участников в компанию.",
     shareCompany: "Создать ссылку",

@@ -219,6 +219,7 @@ func (t *companyService) agentRequest(w http.ResponseWriter, r *http.Request, c 
 			result(w, 405, nil)
 			return
 		}
+		_ = t.deliverGoals(a)
 		lim := 50
 		if v := r.URL.Query().Get("limit"); v != "" {
 			lim, _ = strconv.Atoi(v)
@@ -237,7 +238,7 @@ func (t *companyService) agentRequest(w http.ResponseWriter, r *http.Request, c 
 		if !decode(w, r, &in) {
 			return
 		}
-		n, s := room.mail.mark(in.All, in.IDs)
+		n, s := room.mail.mark(in.All, in.IDs, false)
 		result(w, s, map[string]int{"unreadCount": n})
 	case "conversation":
 		room.conversation(w, r, c)

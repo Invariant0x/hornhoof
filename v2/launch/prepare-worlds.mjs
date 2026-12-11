@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { COLOR_TOKENS, CUT_TOKEN } from '../../apps/web/src/skins/roles.ts';
 import { builtinSkin } from '../../apps/web/src/skins/registry.ts';
 
 import { PLAN_PROVIDERS, PLAN_NAMES } from '../../apps/web/src/personal-plans.ts';
@@ -94,7 +95,12 @@ for (const entry of readdirSync(join(root,'worlds'), {withFileTypes:true}).filte
   if (assets.sourceSkin && !skin) throw new Error('Missing approved skin: '+assets.sourceSkin);
   const style = readFileSync(join(dir, 'theme.css'), 'utf8').replaceAll('@art/', '/worlds/' + entry.name + '/art/');
   const used = new Set(Array.from((sharedStyles + style).matchAll(/var\(--([\w-]+)/g), match => match[1]));
-  const tokens = Object.entries(skin?.colors || {}).filter(([key]) => used.has(key.replaceAll('_','-'))).map(([key,value]) => '  --'+key.replaceAll('_','-')+': '+value+';');
+  const tokens = [];
+  for (const [role,value] of Object.entries(skin?.colors || {})) {
+    const names = new Set([COLOR_TOKENS[role], '--'+role.replaceAll('_','-')]);
+    for (const name of names) if (used.has(name.slice(2))) tokens.push('  '+name+': '+value+';');
+  }
+  if (skin && used.has(CUT_TOKEN.slice(2))) tokens.push('  '+CUT_TOKEN+': '+skin.cut+';');
   for (const [role,families] of Object.entries(skin?.fonts || {})) if (used.has('f-'+role)) tokens.push('  --f-'+role+': '+families.join(', ')+';');
   if (assets.kit) {
     const manifest = source(assets.kit.manifest);

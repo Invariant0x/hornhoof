@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"github.com/Invariant0x/hornhoof/v2/launch/internal/plan"
+	"github.com/Invariant0x/hornhoof/v2/launch/internal/tracker"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -183,5 +184,66 @@ func TestPersonalAgentBelongsToItsCreatorEvenWithinOneDepartment(t *testing.T) {
 		if (visible && got != 200) || (!visible && got != 403) {
 			t.Fatal("conversation privacy", p.ID, got)
 		}
+	}
+}
+
+func TestAgentCanAcknowledgeAWholeBatchWithoutSendingReplyLetters(t *testing.T) {
+	_, a := trackerProject(t)
+	c := a.team
+	agent := teamAgent{ID: "head-operations"}
+	box := c.room(agent).mail
+	for _, text := range []string{"first", "second"} {
+		if _, s := box.send(text, text, mailParty{Kind: "person", ID: "owner"}); s != 201 {
+			t.Fatal(s)
+		}
+	}
+	letters, _ := box.pull()
+	ids := []string{letters[0].ID, letters[1].ID}
+	args := map[string]any{"name": "read", "arguments": map[string]any{"ids": ids}}
+	body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": args})
+	for range 2 {
+		r := httptest.NewRequest("POST", "http://localhost/internal/agent-mail/"+agent.ID, strings.NewReader(string(body)))
+		// The project's grant binds this tool call to its recipient.
+		r.Header.Set("Authorization", "Bearer "+plan.Grant(c.proof, "mail/"+agent.ID))
+		w := httptest.NewRecorder()
+		a.local.ServeHTTP(w, r)
+		if w.Code != 200 || !strings.Contains(w.Body.String(), `"isError":false`) {
+			t.Fatal("batch receipt", w.Code, w.Body.String())
+		}
+	}
+	if remaining, _ := box.pull(); len(remaining) != 0 {
+		t.Fatal("batch acknowledged only partly")
+	}
+	p, _ := c.room(teamAgent{ID: "orchestrator"}).mail.page("", 1)
+	if p.Total != 0 {
+		t.Fatal("receipt created upward mail")
+	}
+}
+
+func TestMailboxPullRetriesOnlyItsOwnAssignments(t *testing.T) {
+	_, a := trackerProject(t)
+	c := a.team
+	company, _ := readState(c.disk)
+	d, _ := c.access.directory(company.Company)
+	version := 0
+	b, e := c.goals.Apply(tracker.Change{Action: "create", Version: &version, Step: tracker.Step{Title: "Launch", Criterion: "Booked"}}, "")
+	if e != nil {
+		t.Fatal(e)
+	}
+	b, e = c.goals.Apply(tracker.Change{Action: "assign", Goal: b.Goals[0].ID, Version: &b.Version, Assignee: "head-operations"}, "")
+	if e != nil {
+		t.Fatal(e)
+	}
+	orch, _ := d.agent("orchestrator")
+	ops, _ := d.agent("head-operations")
+	c.callMail(orch, d, "inbox", toolArgs{})
+	page, _ := c.room(ops).mail.page("", 1)
+	if page.Total != 0 {
+		t.Fatal("one agent's poll delivered another agent's pending work")
+	}
+	c.callMail(ops, d, "inbox", toolArgs{})
+	page, _ = c.room(ops).mail.page("", 1)
+	if page.Total != 1 {
+		t.Fatal("offline assignment lost")
 	}
 }

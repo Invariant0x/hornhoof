@@ -40,7 +40,7 @@ type Message struct {
 		Time     struct{ Created, Completed int64 }
 	}
 	Parts []struct {
-		Type, Text         string
+		Type, Text, Tool   string
 		Synthetic, Ignored bool
 	}
 }
@@ -166,7 +166,7 @@ func clientConfig(m Model, sdk string) (map[string]any, []map[string]string) {
 			servers[server.Name] = map[string]any{"type": "remote", "url": server.URL, "headers": map[string]string{"Authorization": "Bearer " + server.Key}, "oauth": false}
 		}
 		config["mcp"] = servers
-		prompt += " Your company role is " + m.Agent + ". Check mail_inbox when a turn starts and mail_read after processing a letter. Use mail_directory and mail_send for company letters. Read tracker_assigned_goals for assignments and use tracker_report_goal to submit the result and round for review. When you are the orchestrator, consult tracker_company_plan for the current goal, clarify success with the owner and save their first goal using tracker_company_goal."
+		prompt += " Your company role is " + m.Agent + ". Own the assigned outcome and choose how to reach its acceptance criterion. Catch up on mail when resuming or when work is waiting. Process the batch and acknowledge handled IDs together with mail_read. Submit results once through tracker_report_goal. Send direct mail only when a specific recipient can unblock a decision, supply missing input or take an independent handoff. The tracker already shows progress to the owner. When you are the orchestrator, consult tracker_company_plan for the current goal, clarify success with the owner and save their first goal using tracker_company_goal."
 	}
 	config["agent"] = map[string]any{"orchestrator": map[string]any{"mode": "primary", "prompt": prompt, "tools": tools, "permission": allow}}
 	return config, rules

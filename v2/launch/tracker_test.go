@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"github.com/Invariant0x/hornhoof/v2/launch/internal/plan"
 	"net/http"
 	"net/http/httptest"
@@ -245,5 +246,56 @@ func TestInvalidSavedGoalHierarchyFailsClosed(t *testing.T) {
 	stored, _ := d.ReadFile("tracker.json")
 	if string(stored) != bad {
 		t.Fatal("overwrote corrupt data")
+	}
+}
+
+func TestEightIndependentOutcomesHaveEightDirectNoticesAndNoUpwardMail(t *testing.T) {
+	_, app := trackerProject(t)
+	b := boardCall(t, app.local, "POST", `{"action":"create","version":0,"title":"Prepare the release","criterion":"Eight receipts"}`, 200)
+	steps := make([]map[string]string, 8)
+	for i := range steps {
+		steps[i] = map[string]string{"title": fmt.Sprintf("Outcome %d", i+1), "criterion": "A verifiable receipt"}
+	}
+	update := func(action, id string, fields map[string]any) {
+		t.Helper()
+		fields["action"] = action
+		fields["goal"] = id
+		fields["version"] = b.Version
+		raw, _ := json.Marshal(fields)
+		b = boardCall(t, app.local, "POST", string(raw), 200)
+	}
+	update("expand", b.Goals[0].ID, map[string]any{"steps": steps})
+	worker := teamAgent{ID: "head-operations"}
+	var ids []string
+	for _, g := range b.Goals[1:] {
+		ids = append(ids, g.ID)
+		update("assign", g.ID, map[string]any{"assignee": worker.ID})
+	}
+	box := app.team.room(worker).mail
+	letters, s := box.pull()
+	if s != 200 || len(letters) != 8 {
+		t.Fatalf("batch %d, %d", s, len(letters))
+	}
+	var receipts []string
+	for _, l := range letters {
+		receipts = append(receipts, l.ID)
+	}
+	if _, s := app.team.callMail(worker, directory{}, "read", toolArgs{IDs: receipts}); s != 200 {
+		t.Fatal(s)
+	}
+	for _, id := range ids {
+		args := toolArgs{ID: id, Round: "1", Text: "Recorded evidence"}
+		for range 2 {
+			if _, s := app.team.goalTool(worker, "report_goal", args); s != 200 {
+				t.Fatal(s)
+			}
+		}
+		b = boardCall(t, app.local, "GET", "", 200)
+		update("accept", id, map[string]any{})
+	}
+	p, _ := box.page("", 16)
+	orch, _ := app.team.room(teamAgent{ID: "orchestrator"}).mail.page("", 16)
+	if p.Total != 8 || p.UnreadCount != 0 || orch.Total != 0 {
+		t.Fatal("unexpected coordination traffic", p.Total, p.UnreadCount, orch.Total)
 	}
 }

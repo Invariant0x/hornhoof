@@ -7,7 +7,8 @@ import { AgentWindowLayout, WordButton } from '../../../apps/web/src/screens/Age
 import { Navigation, type Camera } from './navigation';
 import { PanelFrame } from '../../../apps/web/src/ui/SidePanels';
 import { ChatComposer } from '../../../apps/web/src/ui/ChatComposer';
-import { ChatEntry } from '../../../apps/web/src/ui/AgentChat';
+import { Markdown } from '../../../apps/web/src/ui/Markdown';
+import { ChatEntry, ChatSteps, ChatFooter, ChatState } from '../../../apps/web/src/ui/AgentChat';
 import { useChatScroll } from '../../../apps/web/src/ui/chat-scroll';
 import {
   CARD_ICON,
@@ -65,7 +66,10 @@ function Conversation({
     [failed, fail] = useState(false);
   const base = '/api/agents/' + encodeURIComponent(agent.id);
   const path = !options.remote && agent.id === 'orchestrator' ? '/api/orchestrator' : base + '/conversation';
-  const { view, unavailable, submit, refresh } = useConversation(mode === 'open' && options.page === workspaceRoutes.map, path);
+  const { view, unavailable, submit, refresh } = useConversation(
+    mode === 'open' && options.page === workspaceRoutes.map,
+    path,
+  );
   const unread = view?.inbox?.unread ?? 0;
   const retry = useRef<{ id: string; text: string; provider: string } | null>(null);
   const model = view?.models.find((m) => m.id === selected) || view?.models[0];
@@ -169,8 +173,9 @@ function Conversation({
         onRestore: () => setMode('open'),
       }}
       toolbar={
-        <span hidden={options.remote} id={terminal ? 'chat-tab' : 'terminal-tab'}>
+        !options.remote && (
           <WordButton
+            id={terminal ? 'chat-tab' : 'terminal-tab'}
             label={action}
             icon={terminal ? CHAT_ICON : TERMINAL_ICON}
             both
@@ -180,7 +185,7 @@ function Conversation({
               refresh();
             }}
           />
-        </span>
+        )
       }
       panels={[
         {
@@ -238,28 +243,77 @@ function Conversation({
             ref={log}
             onScroll={onScroll}
           >
-            <ChatEntry side="agent" who={title}>
-              {agent.id === 'orchestrator' ? <>{view?.companyGoal ? <><b>{t.goalWorkspace.company}</b> · {view.companyGoal.title}</> : welcome} <a className="t-link" href={'#'+workspaceRoutes.tasks}>{t.goalWorkspace.openTracker}</a></> : title}
-            </ChatEntry>
+            <div className="t-line">
+              <ChatEntry side="agent" who={title}>
+                {agent.id === 'orchestrator' ? (
+                  <>
+                    {view?.companyGoal ? (
+                      <>
+                        <b>{t.goalWorkspace.company}</b> · {view.companyGoal.title}
+                      </>
+                    ) : (
+                      welcome
+                    )}{' '}
+                    <a className="t-link" href={'#' + workspaceRoutes.tasks}>
+                      {t.goalWorkspace.openTracker}
+                    </a>
+                  </>
+                ) : (
+                  title
+                )}
+              </ChatEntry>
+            </div>
             {turns.map((turn) => (
               <Fragment key={turn.id}>
-                <ChatEntry side="person" who={labels.you} at={turn.at ? new Date(turn.at).toISOString() : undefined}>
-                  {turn.text}
-                </ChatEntry>
-                <ChatEntry side="agent" who={title}>
-                  {turn.reply || (awaitingReply(turn) ? labels.waitingReply : labels.agentError)}
-                  {turn.reply && (turn.state === 'failed' || turn.state === 'interrupted') && (
-                    <p>{labels.agentError}</p>
-                  )}
-                </ChatEntry>
+                <div className="t-line">
+                  <ChatEntry side="person" who={labels.you} at={turn.at ? new Date(turn.at).toISOString() : undefined}>
+                    <div className="chat-text">{turn.text}</div>
+                  </ChatEntry>
+                </div>
+                {turn.steps?.length ? (
+                  <ChatSteps count={turn.steps.length}>
+                    {turn.steps.map((name, i) => (
+                      <div className="t-line" key={i}>
+                        {name}
+                      </div>
+                    ))}
+                  </ChatSteps>
+                ) : null}
+                <div className="t-line">
+                  <ChatEntry
+                    side="agent"
+                    who={title}
+                    at={turn.replyAt ? new Date(turn.replyAt).toISOString() : undefined}
+                  >
+                    {turn.reply ? (
+                      <Markdown text={turn.reply} />
+                    ) : awaitingReply(turn) ? (
+                      labels.waitingReply
+                    ) : (
+                      labels.agentError
+                    )}
+                    {turn.reply && (turn.state === 'failed' || turn.state === 'interrupted') && (
+                      <p>{labels.agentError}</p>
+                    )}
+                  </ChatEntry>
+                </div>
               </Fragment>
             ))}
             {!model && view && connectAction}
           </div>
+          {model && (
+            <ChatState
+              state={{
+                busy: turns.some((turn) => turn.state === 'running'),
+                queued: turns.filter((turn) => turn.state === 'queued').length,
+              }}
+              idle={t.window.chat.readyForMessage}
+            />
+          )}
           <ChatComposer
             id="agent-compose"
             pictureId="agent-picture"
-            canSend={Boolean(model && text.trim() && !sending)}
+            canSend={Boolean(model && !sending)}
             send={send}
             field={{
               id: 'agent-text',
@@ -272,6 +326,7 @@ function Conversation({
           />
         </>
       )}
+      <ChatFooter where={model ? labels[model.id] || model.name : undefined} chat={!terminal} />
       {(failed || unavailable) && (
         <p role="status" className="agent-note">
           {labels.agentError}
@@ -332,9 +387,17 @@ export async function mountWindow(options: Options, signal: AbortSignal, camera:
         }}
       >
         <Navigation options={opts} camera={camera} scale={scale} />
-        {opts.page===workspaceRoutes.tasks && <Suspense fallback={<p className="workspace-sheet" role="status">{words.goalWorkspace.loading}</p>}>
-          <TrackerScreen remote={Boolean(opts.remote)} providerNames={opts.labels}/>
-        </Suspense>}
+        {opts.page === workspaceRoutes.tasks && (
+          <Suspense
+            fallback={
+              <p className="workspace-sheet" role="status">
+                {words.goalWorkspace.loading}
+              </p>
+            }
+          >
+            <TrackerScreen remote={Boolean(opts.remote)} providerNames={opts.labels} />
+          </Suspense>
+        )}
         {teamFailed && (
           <button className="workspace-agent-picker hud" onClick={() => retry((n) => n + 1)}>
             {opts.labels.retry}

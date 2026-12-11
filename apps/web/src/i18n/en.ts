@@ -1810,6 +1810,7 @@ export const en = {
       working: 'Working on it',
       queued: (n: number) => `${n} more ${plural('en', n, { one: 'message waits its', other: 'messages wait their' })} turn`,
       starting: 'Starting on the next message',
+      readyForMessage: 'Ready for a message.',
       asleep: 'Asleep until the next task. A new message wakes it up.',
       empty: 'No messages yet. Write below, and the answer comes here.',
       send: 'Send',

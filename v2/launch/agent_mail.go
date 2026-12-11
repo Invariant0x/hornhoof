@@ -30,6 +30,7 @@ type letter struct {
 	Unread     bool      `json:"unread"`
 }
 type delivery struct {
+	State   string `json:"state,omitempty"`
 	Request string
 	Letter  letter
 }
@@ -66,13 +67,19 @@ func (m *mailbox) load() error {
 			return e
 		}
 	}
+	// Older releases used the visible unread bit as the processing receipt.
+	for i := range m.rows {
+		if m.rows[i].State == "" && m.rows[i].Letter.Unread {
+			m.rows[i].State = "pending"
+		}
+	}
 	m.index(m.rows)
 	m.loaded = true
 	return nil
 }
 func (m *mailbox) save(rows []delivery) bool {
 	b, e := json.Marshal(rows)
-	if e != nil || len(b) > 16<<20 || m.disk.WriteFile("letters-"+m.agent+".json", b) != nil {
+	if e != nil || (len(rows) > len(m.rows) && len(b) > 16<<20) || m.disk.WriteFile("letters-"+m.agent+".json", b) != nil {
 		return false
 	}
 	m.rows = rows
@@ -98,7 +105,7 @@ func (m *mailbox) send(req, text string, from mailParty) (letter, int) {
 		}
 	}
 	l := letter{ID: rand.Text(), Kind: "message", Text: text, Sender: from, ReceivedAt: time.Now().UTC(), Unread: true}
-	if !m.save(append(slices.Clone(m.rows), delivery{Request: req, Letter: l})) {
+	if !m.save(append(slices.Clone(m.rows), delivery{Request: req, Letter: l, State: "pending"})) {
 		return letter{}, 507
 	}
 	return l, 201
@@ -113,13 +120,11 @@ func (m *mailbox) page(before string, limit int) (mailPage, int) {
 	if m.load() != nil {
 		return p, 500
 	}
+	p.Total = m.counts.Total
+	p.UnreadCount = m.counts.Unread
 	found := before == ""
 	for i := len(m.rows) - 1; i >= 0; i-- {
 		x := m.rows[i]
-		p.Total++
-		if x.Letter.Unread {
-			p.UnreadCount++
-		}
 		if !found {
 			found = before == x.Letter.ID
 			continue
@@ -128,6 +133,7 @@ func (m *mailbox) page(before string, limit int) (mailPage, int) {
 			p.Letters = append(p.Letters, x.Letter)
 		} else {
 			p.More = true
+			break
 		}
 	}
 	if !found {
@@ -145,7 +151,7 @@ func (m *mailbox) pull() ([]letter, int) {
 	}
 	batch := []letter{}
 	for _, row := range m.rows {
-		if row.Letter.Unread {
+		if row.State == "pending" {
 			batch = append(batch, row.Letter)
 			if len(batch) == 16 {
 				break
@@ -174,7 +180,7 @@ func (m *mailbox) summary() (mailCounts, error) {
 	err := m.load()
 	return m.counts, err
 }
-func (m *mailbox) mark(all bool, ids []string) (int, int) {
+func (m *mailbox) mark(all bool, ids []string, agentReceipt bool) (int, int) {
 	if all == (len(ids) > 0) || len(ids) > 200 {
 		return 0, 400
 	}
@@ -194,6 +200,10 @@ func (m *mailbox) mark(all bool, ids []string) (int, int) {
 		if all || wanted[x.Letter.ID] {
 			changed = changed || x.Letter.Unread
 			x.Letter.Unread = false
+			if agentReceipt && x.State == "pending" {
+				x.State = "done"
+				changed = true
+			}
 			delete(wanted, x.Letter.ID)
 		}
 		if x.Letter.Unread {

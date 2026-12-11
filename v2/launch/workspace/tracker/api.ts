@@ -1,3 +1,4 @@
+import { fetchWithDeadline } from '../request';
 import { useCallback, useEffect, useRef, useState } from 'react';
 export type Step = { title: string; criterion: string };
 export type Goal = Step & {
@@ -26,18 +27,19 @@ export class Failure extends Error {
     super(String(status));
   }
 }
-export async function query<T>(body?: object, signal?: AbortSignal, path = endpoint): Promise<T> {
-  const response = await fetch(
+export async function query<T>(body?: object, signal?: AbortSignal, path = endpoint, timeoutMs?: number): Promise<T> {
+  const response = await fetchWithDeadline(
     path,
     body
       ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal }
       : { signal },
+    timeoutMs,
   );
   if (!response.ok) throw new Failure(response.status);
   return response.json();
 }
 export function propose(body: object, signal: AbortSignal) {
-  return query<{ version: number; proposal: Proposal }>(body, signal, endpoint + '/plan');
+  return query<{ version: number; proposal: Proposal }>(body, signal, endpoint + '/plan', 100000);
 }
 export function useBoard() {
   const [board, set] = useState<Board | null>(null),

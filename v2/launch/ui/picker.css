@@ -17,8 +17,8 @@ body {
   clip-path:var(--panel-shape,none);
 }
 .shell:not(:has(#types-step:not([hidden]))):not(:has(#world-step:not([hidden]) .card:nth-child(3))) { width:min(100%,650px); }
-header,.brand { display:flex; align-items:center; }
-header { justify-content:space-between; gap:16px; flex-wrap:wrap; }
+.panel > header,.brand { display:flex; align-items:center; }
+.panel > header { justify-content:space-between; gap:16px; flex-wrap:wrap; }
 .brand { gap:10px; font:600 21px/1 var(--f-display); }
 .language-picker { position:relative; max-inline-size:100%; }
 #languages {
@@ -253,12 +253,7 @@ body:has(#scene-step:not([hidden])) {padding:0;overflow:hidden}
 #account-menu .mi {text-decoration:none}
 #agent-window {background-color:var(--surface);background-image:var(--panel-paint,none);background-size:var(--panel-size,auto);border-image:var(--window-frame,none)}
 #agent-window .agent-note {margin:0;padding:4px 12px;font:13px var(--f-body)}
-#agent-window .t-log.chat {font-family:var(--f-body)}
-#agent-window .chat-body {white-space:pre-wrap}
 #agent-window .t-bar button:disabled {opacity:.62}
-#agent-window .t-bar .bar-word svg {flex:none}
-#agent-window .chat-in {margin:0}
-#agent-window .chat-in textarea {resize:none}
 #settings-pane,#company-sheet {overscroll-behavior:contain}
 .model-card {display:grid;gap:12px;padding:14px}
 .model-card label {display:grid;gap:4px}

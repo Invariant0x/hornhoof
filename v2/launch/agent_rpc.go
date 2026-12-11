@@ -5,7 +5,10 @@ import (
 	"net/http"
 )
 
-type toolArgs struct{ To, ID, Text, Title, Criterion, Round string }
+type toolArgs struct {
+	To, ID, Text, Title, Criterion, Round string
+	IDs                                   []string
+}
 
 type rpcRequest struct {
 	JSONRPC string
@@ -65,6 +68,9 @@ func toolSchema(name, description string, fields ...string) any {
 	for _, k := range fields {
 		props[k] = map[string]string{"type": "string"}
 	}
+	return inputTool(name, description, props, fields...)
+}
+func inputTool(name, description string, props map[string]any, fields ...string) any {
 	schema := map[string]any{"type": "object", "properties": props, "additionalProperties": false}
 	if len(fields) > 0 {
 		schema["required"] = fields
