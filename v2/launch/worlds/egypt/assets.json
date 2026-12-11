@@ -45,6 +45,18 @@
       "chip",
       "chip-on",
       "field"
+    ],
+    "workspace": [
+      "plaque",
+      "plaque-frame",
+      "tab-on",
+      "window",
+      "drawer",
+      "menu",
+      "iconbtn",
+      "track",
+      "fill",
+      "tile"
     ]
   },
   "templateArt": {
@@ -64,5 +76,29 @@
       "video_production": "house/painted/v13/complete",
       "product": "house/hut/v02/complete"
     }
+  },
+  "runtimeArt": {
+    "ground": "ground/deliver_v2/textures",
+    "ground/edges": "ground/deliver_v2/edges",
+    "ground/cleared.png": "houses/deliver/ground/textures/cleared.png",
+    "roads": "final/ground/roads",
+    "decals": "final/ground/decals",
+    "veg": "final/plants",
+    "people/egypt-pharaoh/tier_1": "final/residents/people/egypt-pharaoh/tier_1",
+    "buildings/department/shrine": "final/buildings/department/shrine"
+  },
+  "textureSamples": {
+    "ground": [
+      "plain.png",
+      "cleared.png",
+      "bank.png",
+      "dune.png",
+      "fertile.png",
+      "quarry.png",
+      "ridge.png",
+      "river.png",
+      "river_bed.png",
+      "river_ripples.png"
+    ]
   }
 }

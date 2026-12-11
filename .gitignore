@@ -30,3 +30,6 @@ target/
 
 # Licensed world pack art is served from here locally and never committed (ARTIST_CONTRACT.md).
 /apps/web/public/world-art/
+
+/v2/launch/ui/runtime/
+/v2/launch/ui/entry.js

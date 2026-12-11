@@ -23,7 +23,7 @@ func PrepareConsole(ctx context.Context, store Store, dir, id string) error {
 	if !ConsoleProvider(id) {
 		return errors.New("unknown terminal client")
 	}
-	_, err := executable(ctx, store, dir, id)
+	_, err := Executable(ctx, store, dir, id)
 	return err
 }
 

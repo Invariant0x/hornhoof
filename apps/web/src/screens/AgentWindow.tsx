@@ -26,6 +26,7 @@ import { StructureCard } from '../ui/StructureCard';
 import { WindowFoot, type WindowNote } from '../ui/WindowNotes';
 import { orchestratorStatus } from './Map';
 import { clock } from './Subscriptions';
+import { TaskPanel } from '../ui/TaskPanel';
 import { AgentWindowLayout, WordButton, type WindowPlace } from './AgentWindowLayout';
 import { everyVisible, useRenderGuard } from '../guard';
 import { sayIf } from '@hornhoof/protocol';
@@ -40,13 +41,7 @@ const EARLIER = 200;
 const POLL_MS = 15_000;
 /* Many lines can arrive in a second while he works; one catch-up covers them. */
 const CATCH_UP_MS = 300;
-const NOTEBOOK_ICON = 'M6 4h11v16H6zM9 4v16M12 9h3M12 13h3';
-const TERMINAL_ICON = 'M5 7l5 5-5 5M12 17h7';
-const CHAT_ICON = 'M4 5h16v11H10l-5 4v-4H4z';
-const SEND_ICON = 'M5 12h13M13 6l6 6-6 6';
-const CARD_ICON = 'M4 7h10M18 7h2M4 17h4M12 17h8M14 4v6M8 14v6';
-const INBOX_ICON = 'M4 13l3-8h10l3 8v6H4zM4 13h5l1 2h4l1-2h5';
-const STOP_ICON = 'M7 7h10v10H7z';
+import {NOTEBOOK_ICON,TERMINAL_ICON,CHAT_ICON,SEND_ICON,CARD_ICON,INBOX_ICON,STOP_ICON} from '../ui/agent-window-icons';
 
 const dismissedCommandKey = (personId: string, id: string): string => `hh-command-dismissed:${personId}:${id}`;
 
@@ -879,7 +874,7 @@ export function AgentWindow({ me, org, agentId, staff = null, onClose, place, re
   const worldDeptName = card?.department?.name ?? (worldAgent?.departmentId ? org.departments.find(d => d.id === worldAgent.departmentId)?.name ?? null : null);
 
   return (
-    <AgentWindowLayout currentTask={card?.currentTask} box={box} terminal={terminal} title={title} onClose={onClose} agentState={card?.state} place={place} requests={requests} viewerId={me.person.id} onRequestsChanged={onRequestsChanged} panels={sidePanels} toolbar={<WindowToolbar t={t} terminal={terminal} isWorld={isWorld} state={state} stop={stop} onToggle={toggleView} />}>
+    <AgentWindowLayout taskPanel={TaskPanel} currentTask={card?.currentTask} box={box} terminal={terminal} title={title} onClose={onClose} agentState={card?.state} place={place} requests={requests} viewerId={me.person.id} onRequestsChanged={onRequestsChanged} panels={sidePanels} toolbar={<WindowToolbar t={t} terminal={terminal} isWorld={isWorld} state={state} stop={stop} onToggle={toggleView} />}>
       {isWorld && !orchestrator && worldAgent && <WorldAgentLevelStrip t={t} agent={worldAgent} departmentName={worldDeptName} />}
       {windowLoad.phase !== 'done' && <WindowWait load={windowLoad} terminal={terminal} program={program} />}
       {opens && hasTerminal && <AgentTerminal path={`/api/agents/${agentId}/terminal`} program={program} onGone={() => setNoTerminal(true)} onNotes={setTermNotes} />}

@@ -151,7 +151,7 @@ For the real installer in 1.2, review each OS separately. Interrupt a download a
 
 ### Phase 2. One useful task
 
-- **2.1a** Open the orchestrator from the starting map and exchange one real local inbox message and reply. Reopen the conversation after a restart.
+- **2.1a** Load the selected world behind a themed logo and progress bar. Show the full-screen canvas, the shared navigation and the orchestrator's opening chat. A game can frame its ruler in the space beside the window. Plain themes use the schematic directly. Mirror the actual agent terminal in the same window and reopen one real conversation after a restart. API and local endpoints without a CLI use OpenCode. Personal plans use their own verified CLI as their workspace adapters become available.
 - **2.1b** Have the orchestrator ask for the company's main goal, save the answer once in the owning tracker and reopen that same goal by ID.
 - **2.2** Disconnect the team server and verify personal work and the visible connection state.
 - **2.3** Join the designated company server and send one team-scoped message.

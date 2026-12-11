@@ -9,9 +9,11 @@ import sys
 import tarfile
 from concurrent.futures import ThreadPoolExecutor
 
+from workspace.terminal_files import add_terminal_files
+
 source = Path(__file__).resolve().parent
 out = Path(sys.argv[1]).resolve()
-subprocess.run(["node", "--experimental-strip-types", "prepare-worlds.mjs"], cwd=source, check=True)
+subprocess.run(["node", "--import", "tsx", "prepare-worlds.mjs"], cwd=source, check=True)
 out.mkdir()
 files = out / "files"
 files.mkdir()
@@ -40,6 +42,7 @@ def rootfs(arch):
             with tarfile.open(base) as support:
                 for entry in sorted(support, key=lambda e: (e.islnk(), e.name)):
                     tar.addfile(entry, support.extractfile(entry) if entry.isfile() else None)
+            add_terminal_files(tar, arch, out)
             license_file = source / "licenses/littlefs.txt"
             notice = tarfile.TarInfo("littlefs-LICENSE.txt")
             notice.size, notice.mode = license_file.stat().st_size, 0o444

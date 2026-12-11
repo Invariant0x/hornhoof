@@ -38,8 +38,9 @@ func TestWorldCatalog(t *testing.T) {
 		t.Fatalf("catalog status %d", w.Code)
 	}
 	var packs []struct {
-		ID   string
-		Name map[string]string
+		ID           string
+		Availability string
+		Name         map[string]string
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &packs); err != nil {
 		t.Fatal(err)
@@ -51,7 +52,11 @@ func TestWorldCatalog(t *testing.T) {
 		if p.Name["en"] == "" || p.Name["ru"] == "" {
 			t.Fatalf("missing name for %s", p.ID)
 		}
-		for _, file := range []string{"art/look.css", "art/preview-288.webp", "art/preview-576.webp"} {
+		files := []string{"art/preview-288.webp", "art/preview-576.webp"}
+		if p.Availability != "soon" {
+			files = append(files, "art/look.css")
+		}
+		for _, file := range files {
 			a := httptest.NewRecorder()
 			serve(a, httptest.NewRequest(http.MethodGet, "/worlds/"+p.ID+"/"+file, nil))
 			if a.Code != 200 || a.Body.Len() == 0 {
@@ -71,10 +76,25 @@ func TestFavicon(t *testing.T) {
 
 func TestWorldIntroductionForEachTemplate(t *testing.T) {
 	for _, pack := range packs {
+		if pack.Availability == "soon" {
+			continue
+		}
 		for lang := range pack.Name {
 			if pack.TemplateGuide[lang] == "" {
 				t.Errorf("%s needs a template guide for %s", pack.ID, lang)
 			}
+		}
+	}
+}
+
+func TestWorkspaceBundleNegotiatesGzip(t *testing.T) {
+	for _, tc := range []struct{ accept, want string }{{"br, gzip", "gzip"}, {"gzip;q=0", ""}, {"identity", ""}} {
+		r := httptest.NewRequest("GET", "/ui/runtime/window.js", nil)
+		r.Header.Set("Accept-Encoding", tc.accept)
+		w := httptest.NewRecorder()
+		serve(w, r)
+		if w.Code != 200 || w.Header().Get("Content-Encoding") != tc.want || w.Header().Get("Vary") != "Accept-Encoding" {
+			t.Fatalf("bundle with %q: status %d, encoding %q", tc.accept, w.Code, w.Header().Get("Content-Encoding"))
 		}
 	}
 }

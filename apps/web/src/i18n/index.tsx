@@ -1,5 +1,5 @@
 import { createContext, Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { isLocaleId, isPseudoLocaleId, LOCALES, localeInfo, matchLocale, say, SOURCE_LOCALE, type Direction, type Texts } from '@hornhoof/protocol';
+import { isLocaleId, isPseudoLocaleId, LOCALES, localeInfo, matchLocale, say, SOURCE_LOCALE, type Direction, type Texts } from '@hornhoof/protocol/locales';
 import { ApiFailure } from '../api';
 import { en, type Messages } from './en';
 import type { Language, ShippedLanguage } from './plural';
@@ -68,7 +68,7 @@ export const preloadLanguages = (): Promise<Messages[]> => Promise.all(LANGUAGES
 type LanguageState = { language: Language; setLanguage: (l: Language) => void; t: Messages; dir: Direction };
 
 /* English without a provider, so a component renders on its own in tests. */
-const LanguageContext = createContext<LanguageState>({ language: 'en', setLanguage: () => {}, t: en, dir: 'ltr' });
+export const LanguageContext = createContext<LanguageState>({ language: 'en', setLanguage: () => {}, t: en, dir: 'ltr' });
 
 type Shown = { wanted: Language; language: Language; t: Messages };
 

@@ -55,6 +55,7 @@ export class WorldArtLibrary {
   readonly index: ArtIndex | null;
   readonly stats: WorldArtStats;
   private readonly baseUrl: string;
+  private readonly loadingTextures = new Map<string, Promise<void>>();
   private readonly textures = new Map<string, Texture | 'loading' | 'failed'>();
   private readonly frames = new Map<string, Texture>();
   private readonly cloths = new Map<string, Float32Array | 'loading' | 'failed'>();
@@ -106,7 +107,7 @@ export class WorldArtLibrary {
     if (known instanceof Texture) return known;
     if (known) return null;
     this.textures.set(path, 'loading');
-    (this.files ? this.files.blob(path) : Promise.resolve(null)).then(textureOfBlob).then(
+    const job = (this.files ? this.files.blob(path) : Promise.resolve(null)).then(textureOfBlob).then(
       tex => {
         if (this.destroyed) {
           tex.destroy(true);
@@ -120,7 +121,17 @@ export class WorldArtLibrary {
         if (!this.destroyed) this.textures.set(path, 'failed');
       },
     );
+    this.loadingTextures.set(path, job);
+    void job.finally(() => this.loadingTextures.delete(path));
     return null;
+  }
+
+  async prepare(paths: readonly string[]): Promise<boolean> {
+    await Promise.all(paths.map(path => {
+      this.texture(path);
+      return this.loadingTextures.get(path) ?? Promise.resolve();
+    }));
+    return paths.every(path => this.textures.get(path) instanceof Texture);
   }
 
   /* The cloth mesh's vertex weights from a cloth mask (cloth.ts), or null while it loads or after it failed. */

@@ -6,6 +6,7 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -106,31 +107,36 @@ func (v planVault) load(ctx context.Context) ([]byte, error) {
 		return nil, err
 	}
 	defer res.Body.Close()
+	plain, _, err := v.openResponse(res)
+	return plain, err
+}
+func (v planVault) openResponse(res *http.Response) ([]byte, [32]byte, error) {
 	if res.StatusCode == 404 {
-		return nil, nil
+		return nil, [32]byte{}, nil
 	}
 	if res.StatusCode != 200 {
-		return nil, fmt.Errorf("project rejected the sign-in command (%d); reopen the subscription step", res.StatusCode)
+		return nil, [32]byte{}, fmt.Errorf("project rejected the sign-in command (%d); reopen the subscription step", res.StatusCode)
 	}
 	b, err := io.ReadAll(io.LimitReader(res.Body, plan.MaxProfile+1))
 	if err != nil {
-		return nil, err
+		return nil, [32]byte{}, err
 	}
 	if len(b) > 0 && int64(len(b)) <= plan.MaxProfile && (b[0] == plan.BrowserEnvelope || b[0] == plan.PendingEnvelope || b[0] == plan.LimitedEnvelope) {
-		return plan.OpenBrowser(v.key, b)
+		plain, e := plan.OpenBrowser(v.key, b)
+		return plain, sha256.Sum256(b), e
 	}
 	gcm, err := v.cipher()
 	if err != nil {
-		return nil, err
+		return nil, [32]byte{}, err
 	}
 	if int64(len(b)) > plan.MaxProfile || len(b) < plan.EnvelopeSize || b[0] != plan.EnvelopeVersion {
-		return nil, fmt.Errorf("invalid saved sign-in")
+		return nil, [32]byte{}, fmt.Errorf("invalid saved sign-in")
 	}
 	plain, err := gcm.Open(nil, nil, b[1:], nil)
 	if err != nil {
-		return nil, fmt.Errorf("could not unlock the saved sign-in on this machine")
+		return nil, [32]byte{}, fmt.Errorf("could not unlock the saved sign-in on this machine")
 	}
-	return plain, nil
+	return plain, sha256.Sum256(b), nil
 }
 func (v planVault) save(ctx context.Context, data []byte) error {
 	gcm, err := v.cipher()

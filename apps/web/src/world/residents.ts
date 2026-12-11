@@ -433,6 +433,7 @@ export function createResidentSimulation(
   pack: WorldPackManifest,
   city: CityState,
   snapshot: WorldLiveSnapshot,
+  options: { rulerOnEmptyLot?: boolean } = {},
 ): ResidentSimulation {
   const roadSet = new Set<string>(city.roads.keys());
   const roadTiles: TileCoord[] = [...city.roads.values()].map(r => ({ col: r.col, row: r.row }));
@@ -786,8 +787,7 @@ export function createResidentSimulation(
     return entity;
   };
 
-  /* Spawn ruler (orchestrator) when company has a residence. */
-  if (snapshot.orchestrator && snapshot.company.worldMode !== 'empty_lot') {
+  if (snapshot.orchestrator && (options.rulerOnEmptyLot || snapshot.company.worldMode !== 'empty_lot')) {
     sim.residents.push(buildResident(snapshot.orchestrator, 0));
   }
 

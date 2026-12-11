@@ -4,12 +4,13 @@ const { COMPANY_TEMPLATE_KEYS } = require('@hornhoof/protocol/catalog');
 
 const docker = (...args) => execFileSync('docker',args,{encoding:'utf8'}).trim();
 const test = base.extend({
-  project: async ({request},use) => {
+  previewWorld: ['egypt',{option:true}],
+  project: async ({request,previewWorld},use) => {
     const image = process.env.HORNHOOF_TEST_IMAGE;
     const testKeys = JSON.stringify(Object.fromEntries(['codex','kimi','custom_api','local_model','glm'].map(id=>[id,Buffer.alloc(32,42).toString('base64')])));
     if (!image) throw new Error('Set HORNHOOF_TEST_IMAGE to the release image on a disposable Docker engine.');
     const id = docker('run','-d','--pull=never','--read-only','--cap-drop','ALL','--security-opt','no-new-privileges',
-      '-e','HORNHOOF_PROFILE_PUBLIC_KEYS='+testKeys,'--memory','128m','--pids-limit','64','--ulimit','fsize=1073741824:1073741824','-e','HORNHOOF_DISK_BYTES=1073741824',
+      '-e','HORNHOOF_PREVIEW_WORLD='+previewWorld,'-e','HORNHOOF_PROFILE_PUBLIC_KEYS='+testKeys,'--memory','128m','--pids-limit','64','--ulimit','fsize=1073741824:1073741824','-e','HORNHOOF_DISK_BYTES=1073741824',
       '--mount','type=volume,dst=/data','-p','127.0.0.1::8080',image);
     try {
       const url = 'http://' + docker('port',id,'8080/tcp') + '/';
@@ -28,8 +29,18 @@ function positionsOf(cards) {
 }
 
 async function chooseLanguage(page,lang) {
-  await page.getByRole('combobox').click();
+  await page.locator('main:not([hidden])').first().waitFor();
+  const company=await page.locator('#scene-step').isVisible();
+  const back=new URL(page.url()).hash;
+  if(company && back!=='#settings'){
+    await page.locator('#workspace-account').click();
+    await page.locator('#account-menu [href="#settings"]').click();
+  }
+  await page.locator('#languages').click();
   await page.locator('#locale-options [lang="'+lang+'"]').click();
+  if(company && back!=='#settings'){
+    await page.locator(back==='#plans'?'#game-sections [href="#plans"]':'#map-home').click();
+  }
 }
 
 async function step(page,n) {
@@ -122,7 +133,6 @@ for (const world of ['cyberpunk','egypt']) {
         previousArt = nextArt;
       }
       const title = await page.locator('#template-details').getByRole('heading').innerText();
-      const art = await page.locator('#preview-art').getAttribute('src');
       expect(await page.locator('#preview-art').evaluate(img=>img.getBoundingClientRect().width)).toBeGreaterThan(240);
       await page.locator('#types-step button').click();
       await step(page,5);
@@ -156,7 +166,8 @@ for (const world of ['cyberpunk','egypt']) {
       await expect(page.locator('#finish')).toBeEnabled();
       await expect(page.locator('#skip-plan')).toBeVisible();
       await page.locator(i===0?'#finish':'#skip-plan').click();
-      await expect(page.getByRole('heading',{level:1})).toHaveText(name);
+      await expect(page.locator('#workspace')).toBeVisible({timeout:40000});
+      await expect(page.locator('#company-title')).toHaveText(name);
       const stamp=page.locator('body > .version-mark');
       await expect(stamp).toHaveCount(1);
       await expect(stamp).toHaveCSS('position','fixed');
@@ -166,18 +177,18 @@ for (const world of ['cyberpunk','egypt']) {
       expect(viewport.height-corner.y-corner.height).toBeCloseTo(4,0);
       await expect(page.getByRole('progressbar')).toHaveCount(0);
       await expect(page.locator('#scene-type')).toHaveText(title);
-      await expect(page.locator('#scene-art')).toHaveAttribute('src',art);
+      await expect(page.locator('#workspace')).toBeVisible({timeout:30000});
       const company=(await (await request.get(companyURL+'api/company')).json()).company;
       expect(company.template || '').toBe(kit);
       expect(company.scenario).toBeUndefined();
       expect(company.buildings.length===0).toBe(kit==='');
-      expect(await page.locator('#scene-art').evaluate(img=>img.decode().then(()=>img.naturalWidth))).toBeGreaterThan(0);
+      await expect(page.locator('.world-viewport > canvas,.world-viewport > svg')).toBeVisible();
       expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
       const fresh=await browser.newPage();
       try{
         await fresh.goto(companyURL);
-        await expect(fresh.getByRole('heading',{level:1})).toHaveText(name);
-        await expect(fresh.locator('#scene-art')).toHaveAttribute('src',art.replace(/-ru\.webp$/, '-en.webp'));
+        await expect(fresh.locator('#company-title')).toHaveText(name);
+        await expect(fresh.locator('#agent-window')).toBeVisible({timeout:90000});
         await expect(fresh.locator('html')).toHaveAttribute('data-world',world);
       } finally {await fresh.close();}
     });
@@ -208,12 +219,12 @@ test('skip remains available when the subscription service is unavailable',async
   await page.locator('#types-step button').click();
   await expect(page.locator('#plan-retry')).toBeVisible();
   await page.locator('#skip-plan').click();
-  await expect(page.getByRole('heading',{level:1})).toHaveText('Offline Studio');
+  await expect(page.locator('#company-title')).toHaveText('Offline Studio');
 });
 
 test('a machine receipt is reflected in an existing company without repeating setup',async({page,request,project})=>{
   await request.post(project.url+'api/company',{data:{name:'Existing studio',world:'cyberpunk',template:'studio'}});
-  await page.goto(project.url);await page.locator('#scene-step a[href="#plans"]').click();
+  await page.goto(project.url);await page.locator('#game-sections [data-section="subscriptions"]').click();
   await expect(page.getByRole('progressbar')).toHaveCount(0);
   await page.locator('#plan-providers label:has(input[value="claude"])').click();
   await expect(page.locator('#plan-command')).toBeVisible();
@@ -236,7 +247,7 @@ test('a machine receipt is reflected in an existing company without repeating se
 test('the device prompt keeps the code and its copy action aligned',async({page,companyURL,request})=>{
   await request.post(companyURL+'api/company',{data:{name:'Nile',world:'egypt'}});
   await page.goto(companyURL);
-  await page.locator('#scene-step a').click();
+  await page.locator('#game-sections a').click();
   await chooseLanguage(page,'ru');
   await page.route('**/api/device/codex',route=>{
     const method=route.request().method();
@@ -379,8 +390,138 @@ test('Start game stays available before and after a confirmed model',async({page
   expect(button.width).toBeGreaterThan(back.width);
   expect(button.x).toBeGreaterThanOrEqual(back.x+back.width);
   expect(Math.abs(back.y-button.y)).toBeLessThan(1);
-  await start.click();await expect(page.locator('#heading')).toHaveText('Delta');
-  await page.locator('#scene-step a[href="#plans"]').click();
+  await start.click();await expect(page.locator('#company-title')).toHaveText('Delta');
+  await page.locator('#game-sections [data-section="subscriptions"]').click();
   await expect(page.getByRole('button',{name:'Open company'})).toBeVisible();
   await expect(skip).toBeHidden();
+});
+
+for (const world of ['cyberpunk', 'egypt']) {
+  test('only the loading screen is visible until the ' + world + ' map is ready', async ({page, request, project}) => {
+    await request.post(project.url+'api/company', {data:{name:'First light',world}});
+    let resume;
+    const gate = new Promise(resolve => { resume = resolve; });
+    const resources = [];
+    page.on('request', req => resources.push(new URL(req.url()).pathname));
+    await page.route(world==='egypt'?'**/runtime/world.js':'**/runtime/schematic.js', async route => {
+      await gate;
+      await route.continue().catch(() => {});
+    });
+    try {
+      await page.goto(project.url, {waitUntil:'domcontentloaded'});
+      await expect(page.locator('#world-loading')).toBeVisible({timeout:2500});
+      await expect(page.locator('#workspace')).toBeHidden();
+      await expect(page.locator('#version-mark')).toBeVisible();
+    } finally { resume(); }
+    await expect(page.locator('#world-loading')).toBeHidden();
+    await expect(page.locator('#workspace')).toBeVisible();
+    expect(resources.some(path => path.startsWith('/worlds/egypt/art/runtime'))).toBe(world === 'egypt');
+  });
+}
+
+test('a newly registered plain world uses the same entry and keeps the terminal out of the loading screen', async ({page,project})=>{
+  await page.route(project.url,async route=>{
+    const res=await route.fetch(),template=await res.text();
+    const body=template.replace(/(<script type="application\/json" id="catalog">)(.*?)(<\/script>)/s,(_,open,data,end)=>{
+      const packs=JSON.parse(data),plain=packs.find(p=>!p.engine);
+      return open+JSON.stringify([...packs,{...plain,id:'new-world',name:{en:'New world'}}])+end;
+    });
+    await route.fulfill({response:res,body});
+  });
+  await page.request.post(project.url+'api/company',{data:{world:'cyberpunk',name:'Atlas'}});
+  await page.route('**/api/company',async route=>{
+    const res=await route.fetch(),state=await res.json();state.company.world='new-world';
+    await route.fulfill({json:state});
+  });
+  await page.goto(project.url);
+  await expect(page.locator('html')).toHaveAttribute('data-world','new-world');
+  await expect(page.locator('#conversation-log')).toContainText('I’m your orchestrator');
+  await expect(page.locator('#terminal-tab')).toBeVisible();
+  await expect(page.locator('#conversation-log article')).toHaveCount(1);
+});
+
+test('a failed world download can retry without recreating the company',async({page,request,project})=>{
+  await request.post(project.url+'api/company',{data:{name:'Acacia',world:'cyberpunk'}});
+  const path='**/runtime/schematic.js';
+  await page.route(path,route=>route.abort(),{times:1});
+  await page.goto(project.url);
+  await expect(page.locator('#world-retry')).toBeVisible();
+  await expect(page.locator('#agent-window')).toBeHidden();
+  await page.locator('#world-retry').click();
+  await expect(page.locator('#agent-window')).toBeVisible();
+});
+
+test('the company canvas fills the viewport and the chat opens above it',async({page,request,project})=>{
+  await request.post(project.url+'api/company',{data:{world:'cyberpunk',name:'Atlas'}});
+  await page.goto(project.url);
+  await expect(page.locator('#conversation-log')).toContainText('I’m your orchestrator');
+  const map=page.locator('#map-host');
+  const full=await page.evaluate(()=>({x:0,y:0,width:innerWidth,height:innerHeight}));
+  expect(await map.boundingBox()).toEqual(full);
+  await page.locator('.window-close').click();
+  expect(await map.boundingBox()).toEqual(full);
+  await page.locator('#open-agent').click();
+  expect(await map.boundingBox()).toEqual(full);
+});
+
+test.describe('public catalogue',()=>{
+  test.use({previewWorld:''});
+  test('only Cyberpunk can create a new company; game previews cannot change selection',async({page,request,project})=>{
+    await page.goto(project.url);await page.locator('#create').click();
+    const grid=page.locator('#world-grid');
+    await expect(grid.locator('input:enabled')).toHaveCount(1,{timeout:2500});
+    await expect(grid.locator('input:disabled')).toHaveCount(5);
+    await expect(grid.locator('input:checked')).toHaveValue('cyberpunk');
+    await expect(grid.getByText('Coming soon',{exact:true})).toHaveCount(5);
+    const preview=await request.post(project.url+'api/company',{data:{world:'egypt',name:'Preview'}});
+    expect(preview.ok()).toBe(false);
+    expect((await(await request.get(project.url+'api/company')).json()).company).toBeNull();
+  });
+});
+
+test('Egypt keeps the same canvas and camera while the subscriptions scroll is open',async({page,request,project})=>{
+  await request.post(project.url+'api/company',{data:{name:'Thebes',world:'egypt'}});
+  await page.goto(project.url);
+  const canvas=page.locator('#map-host canvas'),nav=page.locator('#game-sections');
+  await expect(page.locator('#agent-window')).toBeVisible({timeout:90000});
+  await canvas.evaluate(node=>{window.firstWorldCanvas=node;});
+  await page.locator('.zoom .zbtn').nth(1).click();
+  const zoom=await page.locator('.zoom .zv').innerText();
+  for(let i=0;i<2;i++){
+    await nav.locator('a').click();
+    await expect(page.locator('#company-sheet')).toBeVisible({timeout:2500});
+    await expect(nav).toBeVisible();
+    await expect(page.locator('#company-sheet')).toHaveCSS('border-image-source',/drawer\.webp/);
+    await expect(nav).toHaveCSS('border-image-source',/drawer\.webp/);
+    expect(await canvas.evaluate(node=>node===window.firstWorldCanvas)).toBe(true);
+    await page.locator('#map-home').click();
+    expect(await page.locator('.zoom .zv').innerText()).toBe(zoom);
+    await expect(page.locator('#world-loading')).toBeHidden();
+  }
+});
+
+test('the legacy section order and account menu are preserved over the map',async({page,request,project})=>{
+  await request.post(project.url+'api/company',{data:{world:'cyberpunk',name:'Atlas'}});
+  await page.goto(project.url);
+  const nav=page.locator('#game-sections');
+  await expect(nav.locator('[data-section]')).toHaveCount(5,{timeout:3500});
+  expect(await nav.locator('[data-section]').evaluateAll(nodes=>nodes.map(n=>n.dataset.section))).toEqual(['map','tasks','people','subscriptions','machines']);
+  await page.locator('#workspace-account').click();
+  await expect(page.locator('#account-menu')).toBeVisible();
+  await page.locator('#account-menu a[href="#settings"]').click();
+  await expect(page.locator('#settings-pane')).toBeVisible();
+  await expect(page.locator('#settings-pane #languages')).toBeVisible();
+  await page.locator('#map-home').click();
+  await expect(page.locator('#settings-pane')).toBeHidden();
+});
+
+test('the Egypt navigation unrolls across the top and the empty chat has one centered connection action',async({page,request,project})=>{
+  await request.post(project.url+'api/company',{data:{world:'egypt',name:'Nile'}});
+  await page.goto(project.url);await expect(page.locator('#agent-window')).toBeVisible({timeout:90000});
+  await expect(page.locator('#game-sections')).toHaveCSS('border-image-source',/drawer\.webp/,{timeout:3000});
+  await expect(page.locator('.game-brand')).toHaveCSS('border-image-source',/tile\.webp/);
+  await expect(page.locator('.zoom')).toHaveCSS('border-image-source',/plaque-frame\.webp/);
+  const log=page.locator('#conversation-log'),button=log.getByRole('link',{name:'Connect a model'});
+  await expect(button).toBeVisible();const region=await log.boundingBox(),action=await button.boundingBox();
+  expect(Math.abs((region.x+region.width/2)-(action.x+action.width/2))).toBeLessThan(12);
 });

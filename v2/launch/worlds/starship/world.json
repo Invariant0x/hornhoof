@@ -1,0 +1,12 @@
+{
+  "order": 30,
+  "availability": "soon",
+  "name": {
+    "en": "Starship (game)",
+    "ru": "Звездолет (игра)"
+  },
+  "detail": {
+    "en": "Explore an isometric starship deck by deck, from the bridge to the engine room.",
+    "ru": "Исследуй звездолет в разрезе: от капитанского мостика до машинного отделения."
+  }
+}

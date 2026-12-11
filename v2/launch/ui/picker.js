@@ -1,3 +1,5 @@
+import {showWorkspaceHeader} from './workspace-header.js';
+import { enterWorkspace, leaveWorkspace } from './workspace.js';
 import { showPlans } from './plans.js';
 import { messages } from './messages.js';
 import { initLanguages } from './language-menu.js';
@@ -15,7 +17,7 @@ const address = byId('address');
 let draft;
 try { draft = JSON.parse(sessionStorage.getItem(draftKey)); } catch {}
 if (!draft || typeof draft !== 'object') draft = {};
-let world = packs.find(p => p.id === draft.world)?.id || setupPrefs.world;
+let world = setupPrefs.available.find(p => p.id === draft.world)?.id || setupPrefs.world;
 let language = initLanguages(setupPrefs.language, id => {
   language = id;
   address.setCustomValidity(''); nameField.setCustomValidity('');
@@ -56,6 +58,7 @@ function render() {
   const panel = ['signin','invite'].includes(step) ? 'existing' : step;
   document.documentElement.lang = language;
   document.documentElement.dataset.world = world;
+  document.documentElement.dataset.surface = pack.surface || '';
   for (const id of panels) byId(id + '-step').hidden = id !== panel || !ready;
   for (const el of document.querySelectorAll('[data-text]')) el.textContent = labels[el.dataset.text];
   progress(labels);
@@ -67,22 +70,30 @@ function render() {
     draft.template = renderTemplates(pack,language,draft.template,labels);
   }
   if (panel === 'existing') byId('address-label').textContent = step === 'invite' ? labels.invitationLink : labels.companyAddress;
-  if (step === 'scene') {
+  const inCompany=Boolean(company && ['scene','plans','settings'].includes(step));
+  const sheet=byId('company-sheet'), plans=byId('plans-step'), holder=inCompany?sheet:byId('wizard-plans');
+  if(plans.parentNode!==holder)holder.append(plans);
+  sheet.hidden=!inCompany || step!=='plans';
+  byId('settings-pane').hidden=!inCompany || step!=='settings';
+  byId('scene-step').hidden=!inCompany || !ready;
+  showWorkspaceHeader(inCompany?company:null,labels);
+  if (inCompany) {
     title = company.name;
-    renderCompany(pack,company,language,labels);
-  }
+    const departments = renderCompany(pack,company,language,labels);
+    enterWorkspace({pack,company,language,labels,departments});
+  } else leaveWorkspace();
   byId('heading').textContent = title;
   document.title = title + ' | Hornhoof';
   byId('notice').textContent = notice;
   byId('retry-row').hidden = error !== 'loadError';
-  document.querySelector('main.shell').hidden = false;
+  document.querySelector('main.shell').hidden = inCompany;
 }
 
 function navigate(focus = true) {
   if (!ready) return;
   const requested = location.hash.slice(1);
   const external = requested === 'signin' || requested === 'invite';
-  if (company && requested === 'plans') {world=company.world;step='plans';}
+  if (company && ['plans','settings'].includes(requested)) {world=company.world;step=requested;}
   else if (company && !external) {
     world = company.world;
     step = 'scene';
@@ -97,7 +108,7 @@ function navigate(focus = true) {
   address.setCustomValidity('');
   nameField.setCustomValidity('');
   render();
-  if (focus) byId('heading').focus();
+  if (focus && step!=='scene') byId(company && step==='plans'?'connections-heading':step==='settings'?'settings-heading':'heading').focus();
 }
 
 function openCompany(value) {
@@ -112,7 +123,7 @@ async function load() {
     const state = await res.json();
     if (state.suggestedName && typeof draft.name !== 'string') nameField.value = state.suggestedName;
     if (state.company) openCompany(state.company);
-    else if (state.previous && !draft.started) {
+    else if (state.previous && !draft.started && setupPrefs.available.some(p=>p.id===state.previous.world)) {
       world = state.previous.world;
     }
     ready = true;

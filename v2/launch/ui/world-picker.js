@@ -8,7 +8,7 @@ export function initWorlds(packs, choose, filter) {
   function warm(event) {
     const id = event.target.closest('.card')?.querySelector('input').value;
     const pack = packs.find(p => p.id === id);
-    if (!pack || warmed.has(id)) return;
+    if (!pack || pack.availability || warmed.has(id)) return;
     warmed.add(id);
     for (const url of pack.warm || []) { const img = new Image(); img.src = url; }
   }
@@ -16,6 +16,7 @@ export function initWorlds(packs, choose, filter) {
   grid.addEventListener('focusin', warm);
   let transition, flight;
   grid.addEventListener('change',event=>{
+    if(event.target.disabled)return;
     const next=event.target.value, root=document.documentElement;
     transition?.skipTransition();
     transition=null;
@@ -56,6 +57,7 @@ export function renderWorlds(packs, current, language, labels) {
   for (const [i, pack] of packs.entries()) {
     const card = grid.children[i];
     card.querySelector('input').checked = pack.id === current;
+    const badge=card.querySelector('.coming-soon');if(badge)badge.textContent=labels.comingSoon;
     card.querySelector('.name').textContent = pack.name[language] || pack.name.en;
     card.querySelector('.detail').textContent = pack.detail[language] || pack.detail.en;
     card.hidden = !card.textContent.toLocaleLowerCase(language).includes(query);

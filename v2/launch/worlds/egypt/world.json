@@ -1,5 +1,12 @@
 {
   "order": 20,
+  "engine": true,
+  "availability": "preview",
+  "surface": "papyrus",
+  "opening": {
+    "en": "I am your pharaoh. What shall we build together on the Nile? Tell me your first goal.",
+    "ru": "Я твой фараон. Что мы построим вместе на берегах Нила? Назови свою первую цель."
+  },
   "name": {
     "en": "Ancient Egypt (game)",
     "ru": "Древний Египет (игра)"

@@ -64,13 +64,13 @@ export function ChatSteps({ events, children }: { events: { event: EventView }[]
 
 /* One entry of the chat: a person's words on one side, the agent's on the other, and words to the agent from Hornhoof or
    another agent quietly on the agent's side. Each says who wrote and when. */
-export function ChatEntry({ side, who, at, children }: { side: 'person' | 'agent' | 'quiet'; who: string; at: string; children: ReactNode }) {
+export function ChatEntry({ side, who, at, children }: { side: 'person' | 'agent' | 'quiet'; who: string; at?: string; children: ReactNode }) {
   const { language } = useLanguage();
   return (
     <article className={`chat-msg ${side}`}>
       <header className="chat-who">
         <span>{who}</span>
-        <time dateTime={at}>{clock(language, at)}</time>
+        {at && <time dateTime={at}>{clock(language, at)}</time>}
       </header>
       <div className="chat-body">{children}</div>
     </article>

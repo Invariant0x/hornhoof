@@ -45,8 +45,7 @@ import { departmentIsMissing, RouteUnavailable, unavailableFailure } from './Rou
 import { GuardBoundary, LightNotice } from '../ui/GuardBoundary';
 import { guardedResizeObserver } from '../guard';
 
-type Tab = 'map' | 'tasks' | 'people' | 'subscriptions' | 'machines' | 'improvements' | 'inbox';
-const TABS: Exclude<Tab, 'improvements' | 'inbox'>[] = ['map', 'tasks', 'people', 'subscriptions', 'machines'];
+import {SHELL_SECTIONS as TABS} from '../ui/shell-glyphs';
 const TAB_ICONS: Record<(typeof TABS)[number], ComponentType> = { map: MapIcon, tasks: ListIcon, people: PeopleIcon, subscriptions: PlugIcon, machines: MachineIcon };
 const ACCOUNT_DIALOGS = ['about', 'versions', 'settings'] as const;
 type AccountDialogName = (typeof ACCOUNT_DIALOGS)[number];

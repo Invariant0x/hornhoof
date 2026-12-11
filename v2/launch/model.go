@@ -13,7 +13,7 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
-	"time"
+	"sync"
 
 	"github.com/Invariant0x/hornhoof/v2/launch/internal/plan"
 )
@@ -81,16 +81,7 @@ func modelTransport(local bool) *http.Transport {
 	}}
 }
 
-func (m modelConnection) check(ctx context.Context, client *http.Client) int {
-	path := "/chat/completions"
-	if m.Protocol == "anthropic" {
-		path = "/v1/messages"
-	}
-	data, _ := json.Marshal(map[string]any{"model": m.Model, "max_tokens": 16, "messages": []map[string]string{{"role": "user", "content": "Reply OK."}}})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, m.BaseURL+path, bytes.NewReader(data))
-	if err != nil {
-		return 400
-	}
+func (m modelConnection) headers(req *http.Request) {
 	req.Header.Set("Content-Type", "application/json")
 	if m.Protocol == "anthropic" {
 		req.Header.Set("anthropic-version", "2023-06-01")
@@ -102,6 +93,19 @@ func (m modelConnection) check(ctx context.Context, client *http.Client) int {
 			req.Header.Set("Authorization", "Bearer "+m.Key)
 		}
 	}
+}
+
+func (m modelConnection) check(ctx context.Context, client *http.Client) int {
+	path := "/chat/completions"
+	if m.Protocol == "anthropic" {
+		path = "/v1/messages"
+	}
+	data, _ := json.Marshal(map[string]any{"model": m.Model, "max_tokens": 16, "messages": []map[string]string{{"role": "user", "content": "Reply OK."}}})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, m.BaseURL+path, bytes.NewReader(data))
+	if err != nil {
+		return 400
+	}
+	m.headers(req)
 	res, err := client.Do(req)
 	if err != nil {
 		return 502
@@ -163,7 +167,7 @@ func (m modelConnection) sealed(id string, public []byte) ([]byte, error) {
 	return plan.SealBrowser(public, b.Bytes())
 }
 
-func modelRoutes(mux *http.ServeMux, store projectStore, keys map[string][]byte, saved func(string, string)) {
+func modelRoutes(mux *http.ServeMux, store projectStore, keys map[string][]byte, saved func(string, string), models *agentModels, writes *sync.Mutex) {
 	slot := make(chan struct{}, 1)
 	mux.HandleFunc("/api/model/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -197,17 +201,19 @@ func modelRoutes(mux *http.ServeMux, store projectStore, keys map[string][]byte,
 			http.Error(w, "Another check is running", 409)
 			return
 		}
-		client := http.Client{Transport: modelTransport(id == plan.LocalModel), Timeout: 90 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-		status := m.check(r.Context(), &client)
+		status := m.check(r.Context(), agentClient(id))
 		if status != 200 {
 			http.Error(w, "Model check failed", status)
 			return
 		}
 		sealed, err := m.sealed(id, keys[id])
+		writes.Lock()
+		defer writes.Unlock()
 		if err != nil || store.WriteFile(plan.ProfileFile(id), sealed) != nil {
 			http.Error(w, "Could not save connection", 500)
 			return
 		}
+		models.set(id, m)
 		saved(id, "saved")
 		w.WriteHeader(204)
 	})

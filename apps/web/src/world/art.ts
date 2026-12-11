@@ -1362,7 +1362,7 @@ function sheetArt(index: ArtIndex, found: FoundSheet, resident: ResidentEntity, 
 }
 
 /* Chooses a resident's sheet (look, outfit tier, animation, body) and the frame to show, falling back to lower
-   outfit tiers, then to walking or standing, then to the placeholder; a missing body takes the male_slim sheet. */
+   outfit tiers, then to walking or standing, then to the placeholder; a missing body takes the default, then the next available sheet. */
 export function resolveResidentArt(
   pack: WorldPackManifest,
   index: ArtIndex | null,
@@ -1394,7 +1394,7 @@ function foundSheet(
   const anims: ResidentAnimationId[] = [wanted];
   if (MOVING_ANIMATIONS.has(wanted) && wanted !== 'walk') anims.push('walk');
   if (wanted !== 'idle') anims.push('idle');
-  const bodies = [...new Set<ResidentBody>([residentBody(resident.agentId), 'male_slim'])];
+  const bodies = [...new Set<ResidentBody>([residentBody(resident.agentId), ...RESIDENT_BODIES])];
 
   const topTier = Math.max(1, Math.min(people.tiers, resident.outfitTier));
   for (const look of looks) {

@@ -6,6 +6,9 @@ import { join, resolve } from 'node:path';
 import { builtinSkin } from '../../apps/web/src/skins/registry.ts';
 
 import { PLAN_PROVIDERS, PLAN_NAMES } from '../../apps/web/src/personal-plans.ts';
+import {buildWindow} from './workspace/build-window.mjs';
+import {prepareChrome} from './workspace/chrome-css.mjs';
+import { bundle, prepareRuntimeArt } from './workspace/build.mjs';
 import { prepareTemplateArt } from './template-art.mjs';
 import { COMPANY_TEMPLATES } from '../../packages/protocol/src/catalog.ts';
 import { LOCALES } from '../../packages/protocol/src/locales.ts';
@@ -36,17 +39,35 @@ const templates = starters.map(({key, departments}) => {
 writeFileSync(join(root, 'ui/company-templates.json'), JSON.stringify(templates));
 copyFileSync(source('repo:.github/assets/logo.svg'), join(root, 'ui/favicon.svg'));
 const layout = readFileSync(join(root, 'ui/picker.css'), 'utf8');
+rmSync(join(root,'ui/runtime'),{recursive:true,force:true});
+await bundle(join(root,'workspace/schematic.js'),join(root,'ui/runtime/schematic.js'));
+await buildWindow(root);
+await bundle(join(root,'ui/picker.js'),join(root,'ui/entry.js'),['./runtime/*','/ui/runtime/*']);
+prepareChrome(root,sources.repo);
+copyFileSync(join(sources.repo,'node_modules/@xterm/xterm/LICENSE'),join(root,'ui/runtime/xterm-LICENSE.txt'));
 for (const entry of readdirSync(join(root,'worlds'), {withFileTypes:true}).filter(item => item.isDirectory())) {
   const dir = join(root,'worlds',entry.name), out = join(dir,'art');
   rmSync(out,{recursive:true,force:true});
   mkdirSync(out,{recursive:true});
+  const world=JSON.parse(readFileSync(join(dir,'world.json'),'utf8'));
+  if(world.availability==='soon'){
+    const image=join(dir,'preview.webp');
+    copyFileSync(image,join(out,'preview-576.webp'));
+    execFileSync('cwebp',['-quiet','-resize','288','0','-q','78',image,'-o',join(out,'preview-288.webp')]);
+    continue;
+  }
   const assets = JSON.parse(readFileSync(join(dir,'assets.json'),'utf8'));
   for (const [dest,ref] of Object.entries(assets.files)) copyFileSync(source(ref),join(out,dest));
   for (const [image, crop] of Object.entries(assets.preview.scenes || {})) {
     execFileSync('cwebp', ['-quiet', '-crop', ...crop.map(String), '-resize', '880', '0', '-q', '78',
       source(assets.preview.source), '-o', join(out, image)]);
   }
-  const {scenarios} = JSON.parse(readFileSync(join(dir, 'world.json'), 'utf8'));
+  const {scenarios,engine}=world;
+  if (engine) {
+    const runtime = join(out,'runtime');
+    prepareRuntimeArt(runtime,assets.runtimeArt || {},sources.art,entry.name,assets.textureSamples);
+    await bundle(join(dir,'runtime.js'),join(runtime,'world.js'));
+  }
   for (const scenario of scenarios) {
     for (const file of new Set(Object.values(scenario.art))) {
       execFileSync('cwebp', ['-quiet', '-resize', '432', '0', '-q', '78', join(out, file), '-o',
@@ -65,13 +86,13 @@ for (const entry of readdirSync(join(root,'worlds'), {withFileTypes:true}).filte
   const skin = assets.sourceSkin && builtinSkin(assets.sourceSkin);
   if (assets.sourceSkin && !skin) throw new Error('Missing approved skin: '+assets.sourceSkin);
   const style = readFileSync(join(dir, 'theme.css'), 'utf8').replaceAll('@art/', '/worlds/' + entry.name + '/art/');
-  const used = new Set(Array.from((layout + style).matchAll(/var\(--([\w-]+)/g), match => match[1]));
+  const used = new Set(Array.from((layout + style + readFileSync(join(root,'ui/runtime/chrome.css'),'utf8')).matchAll(/var\(--([\w-]+)/g), match => match[1]));
   const tokens = Object.entries(skin?.colors || {}).filter(([key]) => used.has(key.replaceAll('_','-'))).map(([key,value]) => '  --'+key.replaceAll('_','-')+': '+value+';');
   for (const [role,families] of Object.entries(skin?.fonts || {})) if (used.has('f-'+role)) tokens.push('  --f-'+role+': '+families.join(', ')+';');
   if (assets.kit) {
     const manifest = source(assets.kit.manifest);
     const kit = JSON.parse(readFileSync(manifest, 'utf8'));
-    for (const slot of assets.kit.slots) {
+    for (const slot of [...assets.kit.slots,...(assets.kit.workspace || [])]) {
       const art = kit.slots[slot];
       const dest = slot + '.webp';
       copyFileSync(resolve(manifest, '..', art.file), join(out, dest));

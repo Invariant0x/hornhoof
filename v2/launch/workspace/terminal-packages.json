@@ -1,0 +1,62 @@
+{
+  "arm64": {
+    "dash": [
+      "pool/main/d/dash/dash_0.5.12-2_arm64.deb",
+      "c1358e2a8054eb93efd460adf480224a16ea9e0b4d7b4c6cbcf8c8c91902a1d7"
+    ],
+    "libc-bin": [
+      "pool/main/g/glibc/libc-bin_2.36-9+deb12u14_arm64.deb",
+      "65166ea54c05213c4f48d889138179f1b7345edd05031a9af276aa5fb4a45c05"
+    ],
+    "libevent-core-2.1-7": [
+      "pool/main/libe/libevent/libevent-core-2.1-7_2.1.12-stable-8_arm64.deb",
+      "b2ffdb6e02105a89fb1f306a6736be3cd302cdb225dc6d48f2e623baaf123efe"
+    ],
+    "libutempter0": [
+      "pool/main/libu/libutempter/libutempter0_1.2.1-3_arm64.deb",
+      "7e637ec93daa487f5729640da48a059f4c960dbf6d56d53a711e3200e0b8b4b7"
+    ],
+    "libtinfo6": [
+      "pool/main/n/ncurses/libtinfo6_6.4-4_arm64.deb",
+      "baef0f6776f84c7eed4f1146d6e5774689567dad43216894d41da02e6608e4b3"
+    ],
+    "ncurses-base": [
+      "pool/main/n/ncurses/ncurses-base_6.4-4_all.deb",
+      "bfd1d89f833c09a28b062ee916495cf69649ca2bf529532476c7b69d75d24909"
+    ],
+    "tmux": [
+      "pool/main/t/tmux/tmux_3.3a-3_arm64.deb",
+      "bbf91233312841253fb0c79c28d28d08680d23056674b4499aac14bd4831ac28"
+    ]
+  },
+  "amd64": {
+    "dash": [
+      "pool/main/d/dash/dash_0.5.12-2_amd64.deb",
+      "33ea40061da2f1a861ec46212b2b6a34f0776a049b1a3f0abce2fb8cb994258f"
+    ],
+    "libc-bin": [
+      "pool/main/g/glibc/libc-bin_2.36-9+deb12u14_amd64.deb",
+      "e667401af91fad95f15b3ebd25d1abd8373fd18b00dc32219678413170544e84"
+    ],
+    "libevent-core-2.1-7": [
+      "pool/main/libe/libevent/libevent-core-2.1-7_2.1.12-stable-8_amd64.deb",
+      "4cebf4a24fb222ddbc5569df9960c5ff2da8b7ed71a02e13c79a59dcaf3b518a"
+    ],
+    "libutempter0": [
+      "pool/main/libu/libutempter/libutempter0_1.2.1-3_amd64.deb",
+      "e2bf3c7fb0ebd7d7966166d98320767adcd35a6d1eabc32220d8219c9efb1c0f"
+    ],
+    "libtinfo6": [
+      "pool/main/n/ncurses/libtinfo6_6.4-4_amd64.deb",
+      "072d908f38f51090ca28ca5afa3b46b2957dc61fe35094c0b851426859a49a51"
+    ],
+    "ncurses-base": [
+      "pool/main/n/ncurses/ncurses-base_6.4-4_all.deb",
+      "bfd1d89f833c09a28b062ee916495cf69649ca2bf529532476c7b69d75d24909"
+    ],
+    "tmux": [
+      "pool/main/t/tmux/tmux_3.3a-3_amd64.deb",
+      "6bd1558face5e145d66d72c9557cbc7ff5ad66701e94dcd568e6daf081269018"
+    ]
+  }
+}

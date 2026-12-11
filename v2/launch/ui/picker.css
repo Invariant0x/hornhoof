@@ -74,7 +74,6 @@ h1 { margin:clamp(24px,4vw,44px) 0 24px; font:600 clamp(30px,4.2vw,50px)/1.1 var
 .actions button:disabled { opacity:.65; cursor:wait; }
 #company-name,#address { display:block; box-sizing:border-box; width:100%; min-height:46px; margin-block-start:8px; padding:10px 14px; color:var(--ink); background:var(--surface2); border:1px solid var(--line2); border-image:var(--field-frame,none); }
 
-#scene-art { display:block; width:100%; height:auto; border-radius:var(--image-radius,0); }
 #scene-type { margin:0 0 14px; color:var(--muted); }
 h1 { overflow-wrap:anywhere; }
 #retry { margin-block-start:12px; cursor:pointer; background:var(--surface2); border:1px solid var(--line2); }
@@ -216,3 +215,92 @@ body:has(#plans-step:not([hidden])) { align-items:start; }
 :root::view-transition-old(project-version) { display:none; }
 :root::view-transition-new(project-version) { animation:none; mix-blend-mode:normal; }
 @media (max-width:600px) { body { padding-block-end:calc(24px + env(safe-area-inset-bottom,0px)); } }
+
+.visually-hidden {position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+body:has(#scene-step:not([hidden])) {padding:0;overflow:hidden}
+#scene-step,#world-loading,#workspace,#map-host,.world-viewport {position:fixed;inset:0}
+#world-loading {z-index:8;display:grid;align-content:center;justify-items:center;gap:16px;color:var(--ink);background-color:var(--surface);background-image:var(--panel-paint,var(--page-paint));background-size:var(--panel-size,var(--page-size))}
+.loading-mark {width:64px;height:64px}
+#world-progress {appearance:none;display:block;border:0;border-radius:4px;overflow:hidden;width:min(240px,64vw);height:5px;background:var(--line2);accent-color:var(--selection,var(--accent))}
+#world-progress::-webkit-progress-bar {background:var(--line2)}
+#world-progress::-webkit-progress-value {background:var(--selection,var(--accent))}
+#world-progress::-moz-progress-bar {background:var(--selection,var(--accent))}
+#scene-step[data-state=loading] #workspace {visibility:hidden}
+.world-viewport {overflow:hidden;isolation:isolate}
+.world-viewport canvas,.map-diagram {display:block;width:100%;height:100%;touch-action:none}
+.map-diagram {background:var(--bg);color:var(--ink)}
+.hud {color:var(--ink);background:var(--hud,var(--surface));border:1px solid var(--line)}
+.game-topbar {position:absolute;z-index:10;inset-block-start:12px;inset-inline:16px;display:grid;grid-template-columns:1fr auto 1fr;align-items:start;gap:8px;pointer-events:none}
+.game-topbar>* {pointer-events:auto}
+.game-brand,#workspace-account {display:grid;place-items:center;width:44px;height:44px}
+.game-brand svg {width:24px;height:24px}
+#game-sections {display:flex;align-items:center}
+.workspace-account {position:relative;justify-self:end}
+#account-menu {position:absolute;inset-inline-end:0;top:100%;margin-block-start:6px;padding:12px;min-inline-size:12rem}
+#account-menu h1 {margin:0;font-size:1.1rem}
+#scene-type {color:var(--muted);margin:4px 0 12px}
+#open-agent {position:absolute;bottom:16px;left:50%;transform:translateX(-50%)}
+.map-wire {fill:none;stroke:var(--line2);stroke-width:1.6;vector-effect:non-scaling-stroke;stroke-linejoin:round}
+.map-block,.map-hub {fill:var(--surface);stroke:var(--line2);stroke-width:2}
+.map-hub {stroke:var(--accent);cursor:pointer}
+.map-diagram strong {font:600 25px/1.2 var(--f-display);overflow-wrap:anywhere}
+#workspace {--bar-size:44px;--shell-top:68px;--under-menu:68px;--bar-edge:16px;--bar-top:12px;--bar-gap:8px;--float-gap:8px;--bar-glass:var(--hud,var(--surface))}
+#game-sections [data-section] {display:inline-flex;align-items:center;justify-content:center;padding:0 14px;height:44px;border:0;background:transparent;color:var(--muted);text-decoration:none;font:600 14px var(--f-display);white-space:nowrap;cursor:pointer}
+#game-sections [data-section]+[data-section] {border-inline-start:1px solid var(--line)}
+#game-sections [aria-current] {color:var(--focus,var(--accent-ink));box-shadow:inset 0 -2px var(--accent)}
+#game-sections [data-section]:disabled {cursor:default}
+#game-sections [data-section] svg {display:none}
+#workspace-account,#open-agent {appearance:none;font:inherit;color:var(--ink);cursor:pointer;border:1px solid var(--line);background:var(--hud,var(--surface))}
+#open-agent {min-height:44px;padding:6px 16px}
+#account-menu {z-index:12;max-height:calc(100dvh - 72px);overflow:auto}
+#account-menu .mi {text-decoration:none}
+#agent-window {background-color:var(--surface);background-image:var(--panel-paint,none);background-size:var(--panel-size,auto);border-image:var(--window-frame,none)}
+#agent-window .agent-note {margin:0;padding:4px 12px;font:13px var(--f-body)}
+#agent-window .t-log.chat {font-family:var(--f-body)}
+#agent-window .chat-body {white-space:pre-wrap}
+#agent-window .t-bar button:disabled {opacity:.62}
+#agent-window .t-bar .bar-word svg {flex:none}
+#agent-window .chat-in {margin:0}
+#agent-window .chat-in textarea {resize:none}
+#settings-pane,#company-sheet {overscroll-behavior:contain}
+.model-card {display:grid;gap:12px;padding:14px}
+.model-card label {display:grid;gap:4px}
+.model-card select {max-width:100%;min-height:40px;color:var(--ink);background:var(--surface);font:inherit}
+@media(max-width:800px){#game-sections [data-section] svg {display:block}#game-sections [data-section] span {display:none}#game-sections [data-section] {min-width:44px;padding:0}}
+@media(max-width:740px) {
+  .game-topbar {inset-block-start:6px;inset-inline:8px;gap:4px}
+  #game-sections {justify-self:start}
+  #workspace #game-sections :is(a,button) {padding-inline:8px}
+  #workspace {--shell-top:60px;--under-menu:60px}
+  #agent-window:not(.fullscreen) {inset-inline:8px;inset-block:auto 64px;width:auto;height:min(52dvh,33rem)}
+  #workspace .zoom {bottom:12px;inset-inline-start:8px}
+  #open-agent {inset-inline:auto 8px;left:auto;bottom:12px;transform:none}
+}
+
+
+.map-corner,.hub-logo {fill:none;stroke:var(--accent);stroke-width:3}
+.map-junction,.hub-face {fill:var(--bg);stroke:var(--line2)}
+.hub-ring,.hub-gauge {fill:none;stroke:var(--line2);stroke-width:1.2;stroke-dasharray:3 9}
+.hub-gauge {stroke:var(--muted);stroke-width:10;stroke-dasharray:8 3}
+.hub-inner {fill:var(--surface);stroke:var(--line2);stroke-width:1}
+.hub-dot {fill:var(--accent);stroke:none}
+.hub-total,.map-caption {fill:var(--muted);stroke:none;font:600 25px var(--f-display)}
+.map-caption {font:16px var(--f-body)}
+.card:has(:disabled) {cursor:default;border-color:var(--card-line,var(--line2))}
+.card:has(:disabled) img {filter:grayscale(1)}
+.card .coming-soon {display:block;width:fit-content;margin-block:4px 6px;padding:1px 7px;border:1px solid var(--line2);color:var(--muted);font:600 12px/1.5 var(--f-body)}
+
+#company-sheet,#settings-pane {position:absolute;z-index:4;inset-block:76px 68px;inset-inline-start:50%;transform:translateX(-50%);width:min(47rem,calc(100% - 48px));overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:clamp(18px,3vw,34px);background:var(--surface) var(--panel-paint,none);background-size:var(--panel-size,auto);border:1px solid var(--line);border-image:var(--drawer-frame,none);box-shadow:0 12px 40px var(--shadow)}
+#connections-heading,#settings-pane h2 {margin:0 0 16px;font:600 clamp(1.4rem,3vw,2.2rem)/1.2 var(--f-display)}
+#workspace:has(:is(#company-sheet,#settings-pane):not([hidden])) :is(#agent-window,#agent-dock,#open-agent,.zoom) {visibility:hidden;pointer-events:none}
+#workspace #company-sheet :is(button,a) {font:inherit}
+#workspace #company-sheet #skip-plan {border:0;background:transparent}
+@media(max-width:600px){#company-sheet,#settings-pane {inset-block:64px 30px;width:calc(100% - 28px);padding:18px}}
+
+#settings-pane {inset-inline: auto 16px;right:16px;width:min(25rem,calc(100% - 32px));transform:none}
+
+.chat-connect {flex:1 0 auto;min-block-size:56px;display:flex;align-items:center;justify-content:center;padding:10px}
+.chat-connect .btn {display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:8px 18px;text-align:center;text-decoration:none}
+.chat-connect svg {width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round}
+
+@media(max-width:420px){.game-brand {display:none}.game-topbar {grid-template-columns:minmax(0,1fr) auto}}

@@ -4,6 +4,9 @@ import "testing"
 
 func TestStarterArtworkAndLabels(t *testing.T) {
 	for _, pack := range packs {
+		if pack.Availability == "soon" {
+			continue
+		}
 		ids := make(map[string]bool)
 		if len(pack.Scenarios) == 0 {
 			t.Errorf("%s has no starting scene", pack.ID)
@@ -31,6 +34,9 @@ func TestStarterArtworkAndLabels(t *testing.T) {
 
 func TestEachTemplateHasItsOwnPreviewAndStart(t *testing.T) {
 	for _, pack := range packs {
+		if pack.Availability == "soon" {
+			continue
+		}
 		seen := map[string]bool{}
 		for _, template := range companyTemplates {
 			start, ok := pack.Starts[template.Key]

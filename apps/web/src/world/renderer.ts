@@ -17,7 +17,7 @@ import {
   type ViewportSize,
 } from './camera';
 import { DisplayRunPool, WorldArtLibrary, type WorldArtStats } from './art-runtime';
-import { residentStandsStill, residentWalkSpeed } from './art';
+import { residentStandsStill, residentWalkSpeed, resolveResidentArt } from './art';
 import { bakeChunkCanvas, buildTileLookup, type BakedChunk } from './chunk-baker';
 import { buildChunkGrid, ChunkLruCache, cullVisibleChunks, type ChunkCoord, type ChunkGrid } from './chunks';
 import { FrameQuality, QUALITY_STEPS, type QualityStep } from './frame-quality';
@@ -529,11 +529,12 @@ export class IsometricWorldEngine {
         this.cityDirty = true;
       }
       this.drawMapBorderPixi();
-      this.loadArt();
     } catch {
       this.mountFallbackCanvas();
     }
 
+    await this.loadArt();
+    if (this.destroyed) return;
     if (this.qualityLevel !== 0) this.applyQuality(this.qualityLevel);
     this.attachEvents();
     this.lastFrameTs = performance.now();
@@ -542,9 +543,9 @@ export class IsometricWorldEngine {
   }
 
   /* Reads the pack's art index once; every texture that finishes loading redraws the city. */
-  private loadArt(): void {
+  private async loadArt(): Promise<void> {
     if (!this.pack.art) return;
-    void WorldArtLibrary.load(this.pack).then(library => {
+    await WorldArtLibrary.load(this.pack).then(library => {
       if (this.destroyed) {
         library.destroy();
         return;
@@ -1055,6 +1056,13 @@ export class IsometricWorldEngine {
 
   setResidentPickingEnabled(enabled: boolean): void {
     this.residentPickingEnabled = enabled;
+  }
+
+  async prepareResident(id: string): Promise<boolean> {
+    const resident = this.residentSim?.residents.find(r => r.agentId === id);
+    if (!resident) return false;
+    const art = resolveResidentArt(this.pack, this.artLibrary.index, resident, 0);
+    return !!art && this.artLibrary.prepare(art.layers.map(layer => layer.path));
   }
 
   centerOnResident(residentId: string, zoom?: number): boolean {
@@ -2004,6 +2012,7 @@ export class IsometricWorldEngine {
         this.tileW,
         this.tileH,
         this.selectedResidentId,
+        this.artLibrary,
       );
     }
     if (this.departmentFocus && this.cityRenderState) {

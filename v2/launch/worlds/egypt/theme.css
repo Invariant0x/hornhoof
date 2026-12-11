@@ -38,3 +38,22 @@
 }
 
 :root[data-world="egypt"] .card:has(:checked) { box-shadow:0 0 0 3px var(--selection); }
+
+:root[data-world="egypt"] {--drawer-frame:var(--kit-drawer)}
+:root[data-world="egypt"] #game-sections {
+  height:44px;padding-inline:15px;border:1px solid transparent;border-image:var(--kit-drawer);
+  border-image-width:8px 17px;border-image-outset:2px 5px;background:transparent;box-shadow:none;outline:0
+}
+:root[data-world="egypt"] #game-sections [data-section] {border:0;background:transparent;color:var(--kit-color-tab-ink)}
+:root[data-world="egypt"] #game-sections [aria-current] {background:var(--kit-tab-on) center bottom / var(--kit-tab-on-size) no-repeat;box-shadow:none;color:var(--kit-color-tab-on-ink)}
+:root[data-world="egypt"] #workspace :is(.game-brand,#workspace-account) {border:1px solid transparent;border-image:var(--kit-tile);background:transparent;box-shadow:none}
+:root[data-world="egypt"] .game-brand .mk-dome {stroke:var(--kit-color-tab-ink)}
+:root[data-world="egypt"] #workspace :is(.zoom,#open-agent) {background:transparent;border:1px solid transparent;border-image:var(--kit-plaque-frame);box-shadow:none}
+:root[data-world="egypt"] .zoom {padding-inline:7px}
+:root[data-world="egypt"] .zoom .zbtn {color:var(--kit-color-tab-ink)}
+:root[data-world="egypt"] .zoom .zbtn:hover {background:transparent;border-image:var(--kit-iconbtn)}
+:root[data-world="egypt"] #account-menu {border-image:var(--kit-menu)}
+:root[data-world="egypt"] #agent-window {border-image:var(--kit-window)}
+:root[data-world="egypt"] .chat-connect .btn {border:1px solid transparent;border-image:var(--kit-chip-on);background:transparent;color:var(--kit-color-chip-on-ink)}
+:root[data-world="egypt"] #world-progress::-webkit-progress-bar {background:var(--kit-track) center / 100% 100%}
+:root[data-world="egypt"] #world-progress::-webkit-progress-value {background:var(--kit-fill) center / 100% 100%}

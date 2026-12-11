@@ -1,0 +1,80 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"github.com/Invariant0x/hornhoof/v2/launch/internal/plan"
+	"os"
+	"sync"
+	"time"
+
+	"github.com/Invariant0x/hornhoof/v2/launch/internal/device"
+	"github.com/Invariant0x/hornhoof/v2/launch/internal/opencode"
+)
+
+type agentSessions struct {
+	secret string
+	mu     sync.Mutex
+	store  projectStore
+	models *agentModels
+	bin    string
+	live   map[string]*opencode.Session
+}
+
+func (s *agentSessions) open(ctx context.Context, id string) (*opencode.Session, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, ok := s.models.get(id)
+	if !ok {
+		return nil, errors.New("model unavailable")
+	}
+	if sess := s.live[id]; sess != nil {
+		if !sess.Exited() {
+			return sess, nil
+		}
+		s.remove(id, sess)
+	}
+	if s.bin == "" {
+		dir, err := os.MkdirTemp("", "verified-agent-")
+		if err != nil {
+			return nil, err
+		}
+		s.bin, err = device.Executable(ctx, s.store, dir, "opencode")
+		if err != nil {
+			os.RemoveAll(dir)
+			return nil, fmt.Errorf("could not prepare OpenCode: %w", err)
+		}
+	}
+	url := "http://127.0.0.1:8080/internal/model/" + id
+	if m.Protocol == "anthropic" {
+		url += "/v1"
+	}
+	sess, err := opencode.Open(ctx, s.bin, id, opencode.Model{ID: m.Model, Protocol: m.Protocol, URL: url, Key: s.modelToken(id)}, s.store)
+	if err != nil {
+		return nil, err
+	}
+	if s.live == nil {
+		s.live = make(map[string]*opencode.Session)
+	}
+	s.live[id] = sess
+	return sess, nil
+}
+func (s *agentSessions) discard(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if sess := s.live[id]; sess != nil {
+		s.remove(id, sess)
+	}
+}
+
+func (s *agentSessions) modelToken(id string) string { return plan.Grant(s.secret, "agent-model/"+id) }
+
+func (s *agentSessions) remove(id string, sess *opencode.Session) {
+	ctx, stop := context.WithTimeout(context.Background(), 2*time.Second)
+	defer stop()
+	muxCommand(ctx, sess, "kill-server").Run()
+	sess.Stop()
+	os.RemoveAll(sess.Dir)
+	delete(s.live, id)
+}

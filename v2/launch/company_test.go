@@ -19,6 +19,7 @@ func companyCall(h http.Handler, method, body, origin string) *httptest.Response
 }
 
 func TestCreateCompanyOnceWithoutGoal(t *testing.T) {
+	allowPreviewCompany(t)
 	disk := testDisk(t)
 	h := routes(disk, "test-boot-proof")
 	const body = `{"name":"  Memphis  ","world":"egypt","scenario":"city"}`
@@ -49,6 +50,7 @@ func TestCreateCompanyOnceWithoutGoal(t *testing.T) {
 }
 
 func TestCompetingCompanyCreations(t *testing.T) {
+	allowPreviewCompany(t)
 	h := routes(testDisk(t), "test-boot-proof")
 	var wg sync.WaitGroup
 	codes := make(chan int, 2)
@@ -71,6 +73,7 @@ func TestCompetingCompanyCreations(t *testing.T) {
 }
 
 func TestExistingDraftIsPreserved(t *testing.T) {
+	allowPreviewCompany(t)
 	d := testDisk(t)
 	old := `{"goal":"` + strings.Repeat("x", 4000) + `"}`
 	if err := d.WriteFile("goal.json", []byte(old)); err != nil {
@@ -99,6 +102,7 @@ func TestExistingDraftIsPreserved(t *testing.T) {
 }
 
 func TestCompanyTemplateIsSeparateFromWorldScene(t *testing.T) {
+	allowPreviewCompany(t)
 	disk := testDisk(t)
 	h := routes(disk, "test-boot-proof")
 	const body = `{"name":"Memphis","world":"egypt","scenario":"city","template":"video_studio"}`
@@ -137,4 +141,16 @@ func TestCreateFromTemplateAloneAndIgnoreMalformedLegacyHint(t *testing.T) {
 	if data, err := d.ReadFile("start.json"); err != nil || string(data) != "{" {
 		t.Fatal("legacy data changed")
 	}
+}
+
+func allowPreviewCompany(t *testing.T) {
+	t.Helper()
+	old := packs
+	packs = append([]worldPack(nil), packs...)
+	for i := range packs {
+		if packs[i].Availability == "preview" {
+			packs[i].Availability = ""
+		}
+	}
+	t.Cleanup(func() { packs = old })
 }

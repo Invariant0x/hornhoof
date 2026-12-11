@@ -52,5 +52,17 @@
     "member": "antigravity",
     "sha256": "ac7c7ffdd49aad6a38cf7c71177782c29d2e8d6d7c7508951ba8674cca3dfb16",
     "bytes": 327418880
+  },
+  "opencode-arm64": {
+    "url": "https://registry.npmjs.org/opencode-linux-arm64/-/opencode-linux-arm64-1.19.6.tgz",
+    "member": "package/bin/opencode",
+    "sha256": "0dc19cfbfaa07fbde5a8b574aab2319e898e2215a138618d7a7bd41ae7dee567",
+    "bytes": 212651000
+  },
+  "opencode-amd64": {
+    "url": "https://registry.npmjs.org/opencode-linux-x64-baseline/-/opencode-linux-x64-baseline-1.19.6.tgz",
+    "member": "package/bin/opencode",
+    "sha256": "aab0a58cd7fc5a1f17495b76c08e79989d331653d8b63156aca2f6e9e36d1173",
+    "bytes": 215845040
   }
 }

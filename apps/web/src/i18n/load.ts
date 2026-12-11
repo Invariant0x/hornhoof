@@ -1,4 +1,4 @@
-import { isPseudoLocaleId } from '@hornhoof/protocol';
+import { isPseudoLocaleId } from '@hornhoof/protocol/locales';
 import type { Messages } from './en';
 import { extraPaths, withFallback } from './fallback';
 import type { Language } from './plural';

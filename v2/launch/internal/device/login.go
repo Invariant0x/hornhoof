@@ -248,12 +248,12 @@ func Run(ctx context.Context, store Store, public []byte, id string, show func(S
 	if id == "kimi" {
 		name = "node"
 	}
-	c.bin, err = executable(ctx, store, dir, name)
+	c.bin, err = Executable(ctx, store, dir, name)
 	if err != nil {
 		return "download", err
 	}
 	if id == "kimi" {
-		path, err := executable(ctx, store, dir, "kimi")
+		path, err := Executable(ctx, store, dir, "kimi")
 		if err != nil {
 			return "download", err
 		}

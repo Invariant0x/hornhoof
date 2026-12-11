@@ -18,7 +18,7 @@ import (
 // This boot's proof is visible only to the local Docker owner via docker exec.
 const planProofFile = "/dev/shm/hornhoof-plan-proof"
 
-func planRoutes(mux *http.ServeMux, store projectStore, proof string) {
+func planRoutes(mux *http.ServeMux, store projectStore, proof string, models *agentModels) {
 	type attempt struct {
 		Stage string `json:"stage"`
 		At    int64  `json:"at"`
@@ -27,7 +27,7 @@ func planRoutes(mux *http.ServeMux, store projectStore, proof string) {
 	var attempts sync.Map
 	record := func(id, stage string) { attempts.Store(id, attempt{stage, time.Now().UnixMilli()}) }
 	browserKeys := deviceRoutes(mux, store, record)
-	modelRoutes(mux, store, browserKeys, record)
+	modelRoutes(mux, store, browserKeys, record, models, &writes)
 	consoleRoutes(mux, store, proof)
 	mux.HandleFunc("/api/plans", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -79,15 +79,16 @@ func planRoutes(mux *http.ServeMux, store projectStore, proof string) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(struct {
-			Limits    map[string]plan.UsageLimit `json:"limits,omitempty"`
-			Pending   []string                   `json:"pending"`
-			Browser   bool                       `json:"browserLogin"`
-			Activity  map[string]attempt         `json:"activity"`
-			Providers []plan.Provider            `json:"providers"`
-			Connected []string                   `json:"connected"`
-			Instance  string                     `json:"instance"`
-			HostOS    string                     `json:"hostOS,omitempty"`
-		}{limits, pending, len(browserKeys["codex"]) == 32, activity, plan.Providers, connected, plan.Instance(proof), os.Getenv("HORNHOOF_MANAGER_OS")})
+			Limits      map[string]plan.UsageLimit `json:"limits,omitempty"`
+			Pending     []string                   `json:"pending"`
+			Browser     bool                       `json:"browserLogin"`
+			Activity    map[string]attempt         `json:"activity"`
+			Providers   []plan.Provider            `json:"providers"`
+			Connected   []string                   `json:"connected"`
+			Instance    string                     `json:"instance"`
+			AgentModels bool                       `json:"agentModels"`
+			HostOS      string                     `json:"hostOS,omitempty"`
+		}{limits, pending, len(browserKeys["codex"]) == 32, activity, plan.Providers, connected, plan.Instance(proof), true, os.Getenv("HORNHOOF_MANAGER_OS")})
 	})
 	mux.HandleFunc("/api/plan-profile/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -98,6 +99,10 @@ func planRoutes(mux *http.ServeMux, store projectStore, proof string) {
 		}
 		file := plan.ProfileFile(id)
 		switch r.Method {
+		case "PATCH":
+			writes.Lock()
+			defer writes.Unlock()
+			w.WriteHeader(models.unlock(store, id, r))
 		case "GET":
 			data, err := store.ReadFile(file)
 			if errors.Is(err, fs.ErrNotExist) {
@@ -152,6 +157,7 @@ func planRoutes(mux *http.ServeMux, store projectStore, proof string) {
 				http.Error(w, "Could not store profile", 500)
 				return
 			}
+			models.forget(id)
 			if body[0] != plan.PendingEnvelope {
 				record(id, "saved")
 			}

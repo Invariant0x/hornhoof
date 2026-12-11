@@ -41,7 +41,7 @@ func init() {
 }
 
 // Verify the executable itself, including after restoring a project backup.
-func executable(ctx context.Context, store Store, dir, name string) (string, error) {
+func Executable(ctx context.Context, store Store, dir, name string) (string, error) {
 	id := name
 	if name != "kimi" {
 		id += "-" + runtime.GOARCH

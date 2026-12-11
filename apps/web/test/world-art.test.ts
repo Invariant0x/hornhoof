@@ -402,6 +402,14 @@ describe('Stage 9 art contract: declared files, index validation and art resolut
     expect(art?.artPxPerTile).toBe(240);
   });
 
+  it('draws the orchestrator from the available body sheet in a first-day pack', () => {
+    const path = 'people/look-a/tier_1/female_full/idle.png';
+    const files = index({ [path]: sheet(4, 2) });
+    for (const agentId of ['company1/ruler', 'company2/ruler', 'company3/ruler']) {
+      expect(resolveResidentArt(PACK, files, resident({ agentId, pose: 'idle' }), 0)?.layers[0]?.path).toBe(path);
+    }
+  });
+
   it('draws residents from layered sheets: direction rows, mirrored west faces, frame by time, tinted cloak and tier fallback', () => {
     const files = index({
       'people/look-a/tier_1/walk.png': sheet(8, 5),

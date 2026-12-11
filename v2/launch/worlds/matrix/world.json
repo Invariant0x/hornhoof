@@ -1,0 +1,12 @@
+{
+  "order": 40,
+  "availability": "soon",
+  "name": {
+    "en": "Matrix (game)",
+    "ru": "Матрица (игра)"
+  },
+  "detail": {
+    "en": "Command a resistance ship beneath a city held inside the simulation.",
+    "ru": "Веди корабль сопротивления под улицами города, заключенного в симуляцию."
+  }
+}

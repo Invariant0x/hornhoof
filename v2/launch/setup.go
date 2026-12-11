@@ -155,7 +155,25 @@ func readSetup(w http.ResponseWriter, r *http.Request) (companySetup, bool) {
 func routes(store projectStore, proof string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", serve)
-	planRoutes(mux, store, proof)
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		if localRequest(r) {
+			exists, err := store.Exists("company.json")
+			if err == nil && exists {
+				for _, link := range entryLinks {
+					w.Header().Add("Link", link)
+				}
+			}
+		}
+		serve(w, r)
+	})
+	models := &agentModels{}
+	sessions := &agentSessions{store: store, models: models, secret: proof}
+	mux.HandleFunc("/internal/model/", sessions.gateway)
+	models.onChange = sessions.discard
+	room := &agentRoom{store: store, models: models, sessions: sessions}
+	mux.HandleFunc("/api/orchestrator", room.serve)
+	mux.HandleFunc("/api/orchestrator/terminal", room.terminal)
+	planRoutes(mux, store, proof, models)
 	var creation sync.Mutex
 	mux.HandleFunc("/api/company", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -192,6 +210,10 @@ func routes(store projectStore, proof string) http.Handler {
 		if r.Method == http.MethodPost {
 			switch {
 			case state.Company == nil:
+				if !slices.ContainsFunc(packs, func(p worldPack) bool { return p.ID == input.World && p.Availability == "" }) {
+					http.Error(w, "This world is coming soon", 409)
+					return
+				}
 				c, err := createCompany(store, input)
 				if err != nil {
 					http.Error(w, "Could not create the company", 500)

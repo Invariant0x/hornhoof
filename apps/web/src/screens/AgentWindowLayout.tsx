@@ -3,11 +3,12 @@ import { createPortal } from 'react-dom';
 import { useT } from '../i18n';
 import type { AgentCardView, WaitingRequest } from '../types';
 import { SidePanelRow, usePanelsCover, useSidePanels, type SidePanel, type WindowPanel } from '../ui/SidePanels';
-import { TaskPanel } from '../ui/TaskPanel';
+import type { TaskPanel } from '../ui/TaskPanel';
 import { useOpenAgent, WindowTaskContext } from './AgentWindowContext';
 
-type Waiting = { requests: WaitingRequest[]; onRequestsChanged(): void; viewerId?: string };
+type Waiting = { taskPanel?: typeof TaskPanel; requests: WaitingRequest[]; onRequestsChanged(): void; viewerId?: string };
 type Props = Waiting & {
+  id?: string;
   currentTask: AgentCardView['currentTask'] | undefined;
   title: string;
   terminal: boolean;
@@ -41,7 +42,7 @@ function PanelToggle({ panel, open, onToggle, panelsId }: { panel: WindowPanel; 
   const n = panel.count?.n ?? 0;
   const label = panel.count?.label ?? panel.label;
   return (
-    <button type="button" className={panel.count ? 'counts' : undefined} data-panel={panel.id} aria-label={label} title={label} aria-expanded={open} aria-controls={panelsId} onClick={e => onToggle(e.currentTarget)}>
+    <button type="button" disabled={panel.disabled} className={panel.count ? 'counts' : undefined} data-panel={panel.id} aria-label={label} title={label} aria-expanded={open} aria-controls={panelsId} onClick={e => onToggle(e.currentTarget)}>
       <svg viewBox="0 0 24 24" aria-hidden="true">
         <path d={panel.icon} />
       </svg>
@@ -70,12 +71,12 @@ export function WordButton({ label, icon, onClick, both = false }: { label: stri
 }
 
 /* The agent's task as a panel of its window. Links in it open others in its place. Escape is the panels' own here. */
-function useTaskPanel(currentId: string | null, { requests, onRequestsChanged, viewerId }: Waiting) {
+function useTaskPanel(currentId: string | null, { taskPanel: Task, requests, onRequestsChanged, viewerId }: Waiting) {
   const openAgent = useOpenAgent();
   const [taskId, setTaskId] = useState<string | null>(null);
   useEffect(() => { setTaskId(null); }, [currentId]);
-  const panels: SidePanel[] = taskId
-    ? [{ id: TASK_PANEL, render: close => <TaskPanel key={taskId} taskId={taskId} active={false} onClose={close} onOpen={setTaskId} requests={requests.filter(r => r.task.id === taskId)} viewerId={viewerId} onRequestsChanged={onRequestsChanged} onOpenAgent={openAgent} /> }]
+  const panels: SidePanel[] = taskId && Task
+    ? [{ id: TASK_PANEL, render: close => <Task key={taskId} taskId={taskId} active={false} onClose={close} onOpen={setTaskId} requests={requests.filter(r => r.task.id === taskId)} viewerId={viewerId} onRequestsChanged={onRequestsChanged} onOpenAgent={openAgent} /> }]
     : [];
   return { panels, showCurrent: () => setTaskId(currentId), show: setTaskId };
 }
@@ -109,7 +110,7 @@ function AgentStrip({ title, state, button, onRestore, onClose }: { title: strin
 }
 
 /* Hiding keeps the live terminal, drafts, panels and previous size until the window is restored. */
-export function AgentWindowLayout({ currentTask, title, terminal, box, toolbar, panels = [], agentState, place = ALONE, children, onClose, ...waiting }: Props) {
+export function AgentWindowLayout({ id, currentTask, title, terminal, box, toolbar, panels = [], agentState, place = ALONE, children, onClose, ...waiting }: Props) {
   const t = useT();
   const currentId = currentTask?.id ?? null;
   const task = useTaskPanel(currentId, waiting);
@@ -129,7 +130,7 @@ export function AgentWindowLayout({ currentTask, title, terminal, box, toolbar, 
   };
   const classes = windowClasses(terminal, newest !== undefined, full);
   return <>
-    <aside ref={box} className={classes} aria-label={title} tabIndex={-1} hidden={minimized}>
+    <aside id={id} ref={box} className={classes} aria-label={title} tabIndex={-1} hidden={minimized}>
       <div className="t-bar">
         <WindowControls full={full} onFull={() => setFull(v => !v)} onMinimize={() => { toStrip.current = true; place.onMinimize(); }} onClose={onClose} />
         <span className="agent-window-title">{title}</span>

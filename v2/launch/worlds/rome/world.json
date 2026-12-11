@@ -1,0 +1,12 @@
+{
+  "order": 50,
+  "availability": "soon",
+  "name": {
+    "en": "Ancient Rome (game)",
+    "ru": "Древний Рим (игра)"
+  },
+  "detail": {
+    "en": "Build a Roman city around its forum, workshops and aqueducts.",
+    "ru": "Построй римский город с форумом, мастерскими и акведуками."
+  }
+}

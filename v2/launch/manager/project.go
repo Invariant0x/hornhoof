@@ -200,7 +200,13 @@ func setProject(name, display string, old *project, existing []project, percent,
 		openProject(port)
 	}
 	fmt.Println("Stop:", dockerHint("stop", name))
-	fmt.Println("Restart:", dockerHint("restart", name))
+	if manager, err := os.Executable(); err == nil {
+		quoted := "'" + strings.ReplaceAll(manager, "'", "'\\''") + "'"
+		if runtime.GOOS == "windows" {
+			quoted = "& '" + strings.ReplaceAll(manager, "'", "''") + "'"
+		}
+		fmt.Println("Restart:", quoted, "restart", name)
+	}
 	return nil
 }
 func projectPort(old *project, existing []project) (int, error) {

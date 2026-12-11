@@ -143,13 +143,30 @@ func run(args []string) error {
 	}
 	switch action {
 	case "resources", "update":
-		return configure(options, interactive, p, ps)
+		if err := configure(options, interactive, p, ps); err != nil {
+			return err
+		}
+		if p.state == "running" {
+			latest, err := projects()
+			if err != nil {
+				return err
+			}
+			for _, current := range latest {
+				if current.name == name {
+					return restoreAgentModels(current)
+				}
+			}
+		}
+		return nil
 	case "open":
 		if p.state != "running" {
 			return fmt.Errorf("project %s is %s; start it first", name, p.state)
 		}
 		if e := waitReady(p.port); e != nil {
 			return e
+		}
+		if err := restoreAgentModels(*p); err != nil {
+			return err
 		}
 		openProject(p.port)
 	case "start", "stop", "restart":
@@ -159,6 +176,9 @@ func run(args []string) error {
 		if action != "stop" {
 			if e := waitReady(p.port); e != nil {
 				return e
+			}
+			if err := restoreAgentModels(*p); err != nil {
+				return err
 			}
 		}
 		fmt.Printf("%s: %s completed.\n", p.name, action)

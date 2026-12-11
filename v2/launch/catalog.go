@@ -18,6 +18,21 @@ var assets embed.FS
 //go:embed ui/version.txt
 var builtVersion string
 
+//go:embed ui/runtime/entry.json
+var entryManifest []byte
+
+var entryLinks = func() []string {
+	var files []string
+	if err := json.Unmarshal(entryManifest, &files); err != nil {
+		panic(err)
+	}
+	links := make([]string, 0, len(files))
+	for _, file := range files {
+		links = append(links, "</ui/runtime/"+file+">; rel=modulepreload")
+	}
+	return links
+}()
+
 //go:embed ui/version-mark.css
 var versionStyle string
 
@@ -34,6 +49,10 @@ type starter struct {
 }
 
 type worldPack struct {
+	Surface       string                   `json:"surface,omitempty"`
+	Availability  string                   `json:"availability,omitempty"`
+	Opening       map[string]string        `json:"opening,omitempty"`
+	Engine        bool                     `json:"engine,omitempty"`
 	TemplateGuide map[string]string        `json:"templateGuide,omitempty"`
 	Starts        map[string]templateStart `json:"starts"`
 	Scenarios     []starter                `json:"scenarios"`
@@ -87,6 +106,13 @@ func readCatalog() ([]worldPack, string) {
 			panic(err)
 		}
 		pack.ID = path.Base(path.Dir(file))
+		if pack.Availability == "soon" {
+			packs = append(packs, pack)
+			continue
+		}
+		if pack.Availability == "preview" && os.Getenv("HORNHOOF_PREVIEW_WORLD") == pack.ID {
+			pack.Availability = ""
+		}
 		dir := path.Dir(file)
 		starts, err := assets.ReadFile(dir + "/art/templates.json")
 		if err != nil {

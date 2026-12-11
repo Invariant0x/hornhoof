@@ -11,8 +11,10 @@ import (
 	"github.com/Invariant0x/hornhoof/v2/launch/internal/plan"
 	"github.com/Invariant0x/hornhoof/v2/launch/internal/projectdisk"
 	"io"
+	"mime"
 	"net/http"
 	"os"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -39,7 +41,7 @@ func serve(w http.ResponseWriter, r *http.Request) {
 	case "/":
 		w.Header().Set("Cache-Control", "private, no-cache")
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		io.WriteString(w, page)
+		w.Write(negotiateText(w, r, "/", []byte(page)))
 	case "/OFL.txt":
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		io.WriteString(w, fontLicense)
@@ -53,6 +55,11 @@ func serve(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/ui/") || strings.HasPrefix(r.URL.Path, "/worlds/") {
 			data, err := assets.ReadFile(strings.TrimPrefix(r.URL.Path, "/"))
 			if err == nil {
+				ext := path.Ext(r.URL.Path)
+				if ext == ".js" || ext == ".css" {
+					w.Header().Set("Content-Type", mime.TypeByExtension(ext))
+					data = negotiateText(w, r, r.URL.Path, data)
+				}
 				w.Header().Set("Cache-Control", "private, no-cache")
 				w.Header().Set("ETag", fmt.Sprintf(`"%x"`, sha256.Sum256(data)))
 				http.ServeContent(w, r, r.URL.Path, time.Time{}, bytes.NewReader(data))
@@ -65,7 +72,8 @@ func serve(w http.ResponseWriter, r *http.Request) {
 
 func main() {
 	if len(os.Args) > 1 {
-		if len(os.Args) != 4 || (os.Args[1] != "plan-grant" && os.Args[1] != "console-login" && os.Args[1] != "console-check") || !plan.Valid(os.Args[2]) {
+		unlock := os.Args[1] == "agent-unlock" && len(os.Args) == 5
+		if (!unlock && (len(os.Args) != 4 || (os.Args[1] != "plan-grant" && os.Args[1] != "console-login" && os.Args[1] != "console-check"))) || !plan.Valid(os.Args[2]) {
 			os.Exit(2)
 		}
 		secret, err := os.ReadFile(planProofFile)
@@ -74,6 +82,13 @@ func main() {
 			os.Exit(1)
 		}
 		grant := plan.Grant(string(secret), os.Args[2])
+		if unlock {
+			if err := unlockAgent(os.Args[2], os.Args[4], grant); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			return
+		}
 		if os.Args[1] != "plan-grant" {
 			if err := consoleLogin(os.Args[2], grant, os.Args[1] == "console-check"); err != nil {
 				fmt.Fprintln(os.Stderr, err)

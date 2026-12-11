@@ -343,6 +343,7 @@ export function renderResidentsFallback2D(
   tileW: number,
   tileH: number,
   selectedResidentId: string | null,
+  library?: WorldArtLibrary,
 ): void {
   if (city && city.buildings.length > 0) {
     const altar = tileCenterToWorld(sim.altarTile.col, sim.altarTile.row, tileW, tileH);
@@ -358,7 +359,24 @@ export function renderResidentsFallback2D(
     })
     .sort((a, b) => a.col + a.row - (b.col + b.row));
 
+  if (library) library.stats.residentsDrawn = 0;
   for (const r of vis) {
+    const art = library && resolveResidentArt(pack, library.index, r, sim.timeSec);
+    if (art && library) {
+      const pos = tileCenterToWorld(r.col, r.row, tileW, tileH);
+      const scale = tileW / masterTileW(pack);
+      let drew = false;
+      for (const layer of art.layers) {
+        const image = library.texture(layer.path)?.source.resource as CanvasImageSource | undefined;
+        if (!image) continue;
+        const place = residentLayerPlacement(layer, art.mirror, scale, pos.x, pos.y);
+        const f = layer.frame;
+        ctx.save(); ctx.translate(place.x, place.y); ctx.scale(place.scaleX, scale);
+        ctx.drawImage(image, f.x, f.y, f.w, f.h, -layer.anchor.x, -layer.anchor.y, f.w, f.h);
+        ctx.restore(); drew = true;
+      }
+      if (drew) { library.stats.residentsDrawn++; continue; }
+    }
     const p = residentPlaceholder(r, pack, tileW, tileH, r.id === selectedResidentId);
     fillDiamond2D(ctx, p.diamond, p.color, PLACEHOLDER_ALPHA);
   }
