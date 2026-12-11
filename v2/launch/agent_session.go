@@ -45,7 +45,11 @@ func (s *agentSessions) open(ctx context.Context, id string) (*opencode.Session,
 	if m.Protocol == "anthropic" {
 		url += "/v1"
 	}
-	sess, err := opencode.Open(ctx, bin, id, opencode.Model{ID: m.Model, Protocol: m.Protocol, URL: url, Key: s.modelToken(id), Agent: s.agent.Name, MailURL: "http://127.0.0.1:8080/internal/agent-mail/" + s.agent.ID, MailKey: plan.Grant(s.secret, "mail/"+s.agent.ID)}, s.archives)
+	model := opencode.Model{ID: m.Model, Protocol: m.Protocol, URL: url, Key: s.modelToken(id), Agent: s.agent.Name}
+	for _, scope := range []string{"mail", "tracker"} {
+		model.Tools = append(model.Tools, opencode.ToolServer{Name: scope, URL: "http://127.0.0.1:8080/internal/agent-" + scope + "/" + s.agent.ID, Key: plan.Grant(s.secret, scope+"/"+s.agent.ID)})
+	}
+	sess, err := opencode.Open(ctx, bin, id, model, s.archives)
 	if err != nil {
 		return nil, err
 	}

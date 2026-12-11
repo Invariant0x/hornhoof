@@ -258,3 +258,16 @@ The V1 incident was independent of the V2 browser work. A keeper could select re
 | Performance and remaining work | The active chat poll returns two mailbox counters from memory. The panel fetches letters when those counters change. A write replaces only the recipient's mailbox. Large mailbox writes still scale with that mailbox's size. Mobile and desktop Lighthouse navigation of the company name step scored 100 in all four categories. The expanded form's accessibility score was 100 on both profiles. Native Windows execution and a V1 versus V2 latency benchmark were outside this run. |
 
 Agents can pull during a turn. Automatically starting an idle agent, recovering a partially handled letter and enforcing a work budget for repeated wakeups are the next communication increment before Task Tracker.
+
+## Shared goal tracker
+
+The first tracker increment goes from a company outcome to one accepted result. The project owns one versioned tracker record on its existing disk. Every theme uses the same navigation target, lazy-loaded screen, goal IDs and read model. The engine, world packs and map simulation keep their existing contracts.
+
+| Acceptance | Implementation and checks |
+| --- | --- |
+| Keep the company's first goal | The owner can enter it on the tracker, or the orchestrator can create it with its scoped tracker tool. The opening chat reads the same ID and title. A legacy goal is imported once, preserving the complete original text. Restore validates parent order and IDs. A stale edit or failed disk write preserves the acknowledged tree. |
+| Review a goal before splitting it | A dedicated, tool-free planning skill uses the selected connected model. It can ask a clarifying question, suggest a criterion for an indivisible goal, or propose independently verifiable outcomes. A revision-bound owner action applies the suggestion. The server validates provider responses. Manual planning also works offline. |
+| Track actual work | A durable assignment queues one mailbox notice per reporting round. The assigned agent can read its work and submit evidence. The owner can accept it or send it back with feedback. Previous submissions survive revision. The count is the number of accepted leaves across the subtree. |
+| Keep access scoped | The company tree is shared with signed-in members. Company edits, planning and acceptance belong to the owner. Members can report for agents they control. Submission details are limited to the owner and the assigned department. Personal agents are excluded from company assignments. Mail and tracker capabilities use distinct credentials and the same internal RPC transport. |
+| Keep one interface | Tests open the Tasks tab in Cyberpunk and the existing Egypt preview, create the same tree, submit and accept a result, reload it and check the narrow layout. Agent terminals and the map stay mounted when a section opens. |
+| Remaining scope | Idle agent wakeup, dependency scheduling and pipeline/board projections remain separate increments. Rewriting the subscription management screen follows this tracker slice. |

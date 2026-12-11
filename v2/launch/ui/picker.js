@@ -116,7 +116,7 @@ function navigate(focus = true) {
   address.setCustomValidity('');
   nameField.setCustomValidity('');
   render();
-  if (focus && step!=='scene') byId(company && step==='plans'?'connections-heading':step==='settings'?'settings-heading':'heading').focus();
+  if (focus && step!=='scene' && step!==workspaceRoutes.tasks) byId(company && step==='plans'?'connections-heading':step==='settings'?'settings-heading':'heading').focus();
 }
 
 function openCompany(value) {

@@ -23,6 +23,25 @@ type SkinErrorWords = Record<SkinErrorCode | 'read_failed', (key: string, value:
 /* English is the source. Every other language has to match this shape. */
 
 export const en = {
+  goalWorkspace: {
+    company: 'Company goal', milestone: 'Milestone', empty: 'What do you want to achieve?',
+    outcome: 'Goal', stepTitle: 'Milestone', check: 'Success looks like', optionalCheck: 'Success looks like (optional)',
+    goalExample: 'Open our design studio for bookings', checkExample: 'A customer can book a session and receive a confirmation',
+    steps: 'Milestones', progress: 'Accepted outcomes', verified: (done: number, total: number) => `${done} / ${total} accepted`,
+    states: { ready: 'Ready', assigned: 'Assigned', review: 'Needs review', done: 'Achieved', plan: 'Planned', revision:'Needs revision' },
+    add: 'Add milestone', plan: 'Plan with agent', planner: 'Planning review', planHelp: 'The planner checks your goal and suggests outcomes you can verify.',
+    generate: 'Review goal', apply: 'Use this plan', reviewing: 'Reviewing goal…', reply: 'Send clarification', model: 'Planning model',
+    edit: 'Edit goal', assign: 'Assign to agent', assignee: 'Assigned agent', report: 'Submit result', result: 'Result', accept: 'Accept result', returnWork: 'Return for revision',
+    feedback:'What needs to change?',reviewHistory:'Previous submissions',
+    evidence: 'What was delivered?', evidenceExample: 'Describe the result and how to verify it.', cancel: 'Cancel',
+    submit: { create: 'Set company goal', edit: 'Save changes', expand: 'Add milestone', report: 'Send for review', assign: 'Send assignment',reopen:'Send feedback' },
+    connections: 'Model connections', modelHelp: 'Connect a model to review this goal with the planner.',
+    loading: 'Loading goals…', waitOwner: 'The company owner can set the first goal.', openTracker: 'Open goals',
+    offline: 'Could not refresh the tracker.', retry: 'Try again', invalid: 'Check the title and acceptance criterion. Each milestone needs a distinct title.',
+    denied: 'Your account cannot make this change.', busy: 'The planner is busy. Try again shortly.', failed: 'Could not finish this request. Check the connection and try again.',
+    conflict: 'The goal or connection changed. Review the latest information and try again.', latest: 'Use latest version',
+    deliveryPending: 'Assignment saved. Mail delivery is pending.',
+  },
   phones: {
     heading: 'Company phones', intro: 'Let your company assistants work on your Android phone, one at a time. Stop puts it back in your hands.',
     add: 'Add phone', find: 'Find phone', cancel: 'Cancel', name: 'Phone name', computer: 'Computer', chooseComputer: 'Choose a computer', address: 'Phone address',

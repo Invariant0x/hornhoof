@@ -1,5 +1,6 @@
 {
   "map": "scene",
+  "tasks": "tasks",
   "subscriptions": "plans",
   "settings": "settings"
 }

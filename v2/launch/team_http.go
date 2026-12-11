@@ -10,13 +10,16 @@ import (
 	"sync"
 
 	"github.com/Invariant0x/hornhoof/v2/launch/internal/plan"
+	"github.com/Invariant0x/hornhoof/v2/launch/internal/tracker"
 )
 
 type companyService struct {
-	disk   projectStore
-	proof  string
-	models *agentModels
-	access teamAccess
+	goals    tracker.Store
+	planning chan struct{}
+	disk     projectStore
+	proof    string
+	models   *agentModels
+	access   teamAccess
 
 	link   publicLink
 	mu     sync.Mutex
@@ -35,6 +38,9 @@ func (t *companyService) room(agent teamAgent) *agentRoom {
 		return r
 	}
 	r := &agentRoom{mail: &mailbox{disk: t.disk, agent: agent.ID}, store: t.disk, models: t.models, agent: agent.ID}
+	if agent.ID == "orchestrator" {
+		r.goals = &t.goals
+	}
 	prefix := ""
 	if agent.ID != "orchestrator" {
 		prefix = agent.ID + "-"
@@ -94,6 +100,10 @@ func (t *companyService) teamRequest(w http.ResponseWriter, r *http.Request, who
 	d, e := t.access.directory(c)
 	if e != nil {
 		result(w, 500, nil)
+		return
+	}
+	if r.URL.Path == "/api/team/tracker" || r.URL.Path == "/api/team/tracker/plan" {
+		t.trackerRequest(w, r, who, d)
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/agents/") {
@@ -242,30 +252,36 @@ func (t *companyService) agentRequest(w http.ResponseWriter, r *http.Request, c 
 	}
 }
 
-func (t *companyService) mailTool(w http.ResponseWriter, r *http.Request) {
-	id := strings.TrimPrefix(r.URL.Path, "/internal/agent-mail/")
-	if !localRequest(r) || r.Header.Get("Origin") != "" || !hmac.Equal([]byte(r.Header.Get("Authorization")), []byte("Bearer "+plan.Grant(t.proof, "mail/"+id))) {
-		result(w, 403, nil)
-		return
+func (t *companyService) agentTools(scope string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id := strings.TrimPrefix(r.URL.Path, "/internal/agent-"+scope+"/")
+		if !localRequest(r) || r.Header.Get("Origin") != "" || !hmac.Equal([]byte(r.Header.Get("Authorization")), []byte("Bearer "+plan.Grant(t.proof, scope+"/"+id))) {
+			result(w, 403, nil)
+			return
+		}
+		if r.Method != "POST" {
+			w.Header().Set("Allow", "POST")
+			w.WriteHeader(405)
+			return
+		}
+		c, ok := t.company(w)
+		if !ok {
+			return
+		}
+		d, e := t.access.directory(c)
+		if e != nil {
+			result(w, 500, nil)
+			return
+		}
+		agent, ok := d.agent(id)
+		if !ok {
+			result(w, 403, nil)
+			return
+		}
+		if scope == "tracker" {
+			serveTools(w, r, scope, goalTools(agent), func(name string, args toolArgs) (any, int) { return t.goalTool(agent, name, args) })
+			return
+		}
+		serveTools(w, r, scope, mailTools(), func(name string, args toolArgs) (any, int) { return t.callMail(agent, d, name, args) })
 	}
-	if r.Method != "POST" {
-		w.Header().Set("Allow", "POST")
-		w.WriteHeader(405)
-		return
-	}
-	c, ok := t.company(w)
-	if !ok {
-		return
-	}
-	d, e := t.access.directory(c)
-	if e != nil {
-		result(w, 500, nil)
-		return
-	}
-	agent, ok := d.agent(id)
-	if !ok {
-		result(w, 403, nil)
-		return
-	}
-	t.mailRPC(w, r, agent, d)
 }

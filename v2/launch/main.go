@@ -90,10 +90,14 @@ func newApplication(store projectStore, proof string) *application {
 	})
 	models := &agentModels{}
 	team := &companyService{disk: store, proof: proof, models: models, rooms: map[string]*agentRoom{}, access: teamAccess{disk: store}}
+	team.goals.Disk = store
+	team.planning = make(chan struct{}, 1)
 	team.link.init(store)
 	room := team.room(teamAgent{ID: "orchestrator", Name: "Orchestrator"})
 	mux.HandleFunc("/internal/model/", room.sessions.gateway)
-	mux.HandleFunc("/internal/agent-mail/", team.mailTool)
+	for _, scope := range []string{"mail", "tracker"} {
+		mux.HandleFunc("/internal/agent-"+scope+"/", team.agentTools(scope))
+	}
 	models.onChange = team.discard
 	mux.HandleFunc("/api/orchestrator", room.serve)
 	mux.HandleFunc("/api/orchestrator/terminal", room.terminal)

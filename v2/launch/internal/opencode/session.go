@@ -27,7 +27,11 @@ type Archives interface {
 	Read(provider string) ([]byte, error)
 	Write(provider string, data []byte) error
 }
-type Model struct{ ID, Protocol, URL, Key, Agent, MailURL, MailKey string }
+type ToolServer struct{ Name, URL, Key string }
+type Model struct {
+	ID, Protocol, URL, Key, Agent string
+	Tools                         []ToolServer
+}
 type Message struct {
 	Info struct {
 		ID, Role string
@@ -152,12 +156,17 @@ func clientConfig(m Model, sdk string) (map[string]any, []map[string]string) {
 	prompt := "Help the owner define their aim and plan work. Reply in their language."
 	config := map[string]any{"model": "project/" + m.ID, "small_model": "project/" + m.ID, "enabled_providers": []string{"project"}, "default_agent": "orchestrator", "share": "disabled", "autoupdate": false, "permission": allow,
 		"provider": map[string]any{"project": map[string]any{"npm": sdk, "name": "Project", "options": map[string]string{"baseURL": m.URL, "apiKey": m.Key}, "models": map[string]any{m.ID: map[string]any{"name": m.ID}}}}}
-	if m.MailURL != "" {
-		allow["mail_*"] = "allow"
-		tools["mail_*"] = true
-		rules = append(rules, map[string]string{"permission": "mail_*", "pattern": "*", "action": "allow"})
-		prompt += " Your company role is " + m.Agent + ". Check mail_inbox at the start of each turn. Use mail_directory and mail_send for company letters. Call mail_read after processing a letter."
-		config["mcp"] = map[string]any{"mail": map[string]any{"type": "remote", "url": m.MailURL, "headers": map[string]string{"Authorization": "Bearer " + m.MailKey}, "oauth": false}}
+	if len(m.Tools) > 0 {
+		servers := map[string]any{}
+		for _, server := range m.Tools {
+			permission := server.Name + "_*"
+			allow[permission] = "allow"
+			tools[permission] = true
+			rules = append(rules, map[string]string{"permission": permission, "pattern": "*", "action": "allow"})
+			servers[server.Name] = map[string]any{"type": "remote", "url": server.URL, "headers": map[string]string{"Authorization": "Bearer " + server.Key}, "oauth": false}
+		}
+		config["mcp"] = servers
+		prompt += " Your company role is " + m.Agent + ". Check mail_inbox when a turn starts and mail_read after processing a letter. Use mail_directory and mail_send for company letters. Read tracker_assigned_goals for assignments and use tracker_report_goal to submit the result and round for review. When you are the orchestrator, consult tracker_company_plan for the current goal, clarify success with the owner and save their first goal using tracker_company_goal."
 	}
 	config["agent"] = map[string]any{"orchestrator": map[string]any{"mode": "primary", "prompt": prompt, "tools": tools, "permission": allow}}
 	return config, rules

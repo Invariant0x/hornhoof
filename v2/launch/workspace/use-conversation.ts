@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 
 type Message = { id: string; provider: string; text: string };
 type Turn = Message & { state: string; reply?: string; at?: number };
-type View = { inbox?: { total: number; unread: number }; turns: Turn[]; models: { id: string; name: string }[] };
+type View = { companyGoal?: {id:string; title:string}; inbox?: { total: number; unread: number }; turns: Turn[]; models: { id: string; name: string }[] };
 type Reader = { refresh(): void; accept(view: View): void };
 
 export const awaitingReply = (turn: Turn) => turn.state === 'queued' || turn.state === 'running';

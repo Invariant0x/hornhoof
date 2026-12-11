@@ -21,6 +21,7 @@ import { LanguageContext, loadMessages, useT } from '../../../apps/web/src/i18n'
 import type { Language } from '../../../apps/web/src/i18n/plural';
 import type { Messages } from '../../../apps/web/src/i18n/en';
 
+const TrackerScreen = lazy(() => import('./tracker/Screen'));
 const Inbox = lazy(() => import('../../../apps/web/src/ui/Inbox').then((m) => ({ default: m.Inbox })));
 type Agent = { id: string; name: string; department?: string };
 const orchestrator = { id: 'orchestrator', name: 'Orchestrator' };
@@ -64,7 +65,7 @@ function Conversation({
     [failed, fail] = useState(false);
   const base = '/api/agents/' + encodeURIComponent(agent.id);
   const path = !options.remote && agent.id === 'orchestrator' ? '/api/orchestrator' : base + '/conversation';
-  const { view, unavailable, submit, refresh } = useConversation(mode === 'open', path);
+  const { view, unavailable, submit, refresh } = useConversation(mode === 'open' && options.page === workspaceRoutes.map, path);
   const unread = view?.inbox?.unread ?? 0;
   const retry = useRef<{ id: string; text: string; provider: string } | null>(null);
   const model = view?.models.find((m) => m.id === selected) || view?.models[0];
@@ -238,7 +239,7 @@ function Conversation({
             onScroll={onScroll}
           >
             <ChatEntry side="agent" who={title}>
-              {agent.id === 'orchestrator' ? welcome : title}
+              {agent.id === 'orchestrator' ? <>{view?.companyGoal ? <><b>{t.goalWorkspace.company}</b> · {view.companyGoal.title}</> : welcome} <a className="t-link" href={'#'+workspaceRoutes.tasks}>{t.goalWorkspace.openTracker}</a></> : title}
             </ChatEntry>
             {turns.map((turn) => (
               <Fragment key={turn.id}>
@@ -331,6 +332,9 @@ export async function mountWindow(options: Options, signal: AbortSignal, camera:
         }}
       >
         <Navigation options={opts} camera={camera} scale={scale} />
+        {opts.page===workspaceRoutes.tasks && <Suspense fallback={<p className="workspace-sheet" role="status">{words.goalWorkspace.loading}</p>}>
+          <TrackerScreen remote={Boolean(opts.remote)} providerNames={opts.labels}/>
+        </Suspense>}
         {teamFailed && (
           <button className="workspace-agent-picker hud" onClick={() => retry((n) => n + 1)}>
             {opts.labels.retry}

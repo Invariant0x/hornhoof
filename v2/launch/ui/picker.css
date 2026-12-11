@@ -287,12 +287,12 @@ body:has(#scene-step:not([hidden])) {padding:0;overflow:hidden}
 .card:has(:disabled) img {filter:grayscale(1)}
 .card .coming-soon {display:block;width:fit-content;margin-block:4px 6px;padding:1px 7px;border:1px solid var(--line2);color:var(--muted);font:600 12px/1.5 var(--f-body)}
 
-#company-sheet,#settings-pane {position:absolute;z-index:4;inset-block:76px 68px;inset-inline-start:50%;transform:translateX(-50%);width:min(47rem,calc(100% - 48px));overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:clamp(18px,3vw,34px);background:var(--surface) var(--panel-paint,none);background-size:var(--panel-size,auto);border:1px solid var(--line);border-image:var(--drawer-frame,none);box-shadow:0 12px 40px var(--shadow)}
+.workspace-sheet {position:absolute;z-index:4;inset-block:76px 68px;inset-inline-start:50%;transform:translateX(-50%);width:min(47rem,calc(100% - 48px));overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:clamp(18px,3vw,34px);background:var(--surface) var(--panel-paint,none);background-size:var(--panel-size,auto);border:1px solid var(--line);border-image:var(--drawer-frame,none);box-shadow:0 12px 40px var(--shadow)}
 #connections-heading,#settings-pane h2 {margin:0 0 16px;font:600 clamp(1.4rem,3vw,2.2rem)/1.2 var(--f-display)}
-#workspace:has(:is(#company-sheet,#settings-pane):not([hidden])) :is(#agent-window,#agent-dock,#open-agent,.zoom) {visibility:hidden;pointer-events:none}
+#workspace:has(.workspace-sheet:not([hidden])) :is(#agent-window,#agent-dock,#open-agent,.zoom) {visibility:hidden;pointer-events:none}
 #workspace #company-sheet :is(button,a) {font:inherit}
 #workspace #company-sheet #skip-plan {border:0;background:transparent}
-@media(max-width:600px){#company-sheet,#settings-pane {inset-block:64px 30px;width:calc(100% - 28px);padding:18px}}
+@media(max-width:600px){.workspace-sheet {inset-block:64px 30px;width:calc(100% - 28px);padding:18px}}
 
 #settings-pane {inset-inline: auto 16px;right:16px;width:min(25rem,calc(100% - 32px));transform:none}
 

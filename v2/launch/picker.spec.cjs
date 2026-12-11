@@ -580,3 +580,33 @@ for (const world of ['cyberpunk','egypt']) {
     expect(await page.locator('#share-fields').evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
   });
 }
+
+for (const [world,language] of [['cyberpunk','en'],['egypt','ru']]) {
+  test(world+' uses the shared tracker from goal to accepted result',async({page,request,project})=>{
+    await request.post(project.url+'api/company',{headers:{Origin:new URL(project.url).origin},data:{name:'Studio',world,template:'startup'}});
+    await page.goto(project.url);await page.locator('#agent-window').waitFor();
+    await chooseLanguage(page,language);
+    await expect(page.locator('[data-section="tasks"]')).toBeEnabled();
+    await page.locator('[data-section="tasks"]').click();
+    const tracker=page.locator('#goal-tracker');
+    await expect(page.locator('#agent-window')).toHaveCSS('display','none');
+    await tracker.locator('[name="title"]').fill('Open a studio');
+    await tracker.locator('[name="criterion"]').fill('First booking received');
+    await tracker.locator('form button[type="submit"]').click();
+    await tracker.locator('[data-action="expand"]').click();
+    await tracker.locator('[name="title"]').fill('Publish booking page');
+    await tracker.locator('[name="criterion"]').fill('Page accepts bookings');
+    await tracker.locator('form button[type="submit"]').click();
+    await tracker.getByRole('button',{name:/Publish booking page/}).click();
+    await tracker.locator('[data-action="report"]').click();
+    await tracker.locator('[name="result"]').fill('A test booking produced receipt 42.');
+    await tracker.locator('form button[type="submit"]').click();
+    await tracker.locator('[data-action="accept"]').click();
+    await expect(tracker.locator('progress')).toHaveAttribute('value','1');
+    await page.reload();
+    await expect(page.locator('#scene-step[data-state="ready"]')).toBeVisible({timeout:90000});
+    await expect(tracker.getByRole('heading',{name:'Open a studio'})).toBeVisible();
+    await expect(tracker.locator('progress')).toHaveAttribute('value','1');
+    expect(await tracker.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+  });
+}

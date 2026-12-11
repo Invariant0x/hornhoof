@@ -81,7 +81,7 @@ The first V2 installer saved up to 4000 characters in `goal.json`. The current t
 
 ## One inbox delivery path
 
-**Current increment.** V2 now has addressed mail, native pull and acknowledgement, and the original Inbox panel beside Terminal. The public wizard creates a personal login, department invitations and private agent access. Next, demonstrate one bounded idle wakeup through the same mailbox before connecting Task Tracker. See the [verification record](../../../v2/launch/REVIEW.md#public-company-access-and-addressed-agent-mail).
+**Current increment.** V2 now has addressed mail, native pull and acknowledgement, and the original Inbox panel beside Terminal. The public wizard creates a personal login, department invitations and private agent access. Tracker assignments use this mailbox. Bounded idle wakeup and interrupted work recovery remain the next runner increment. See the [verification record](../../../v2/launch/REVIEW.md#public-company-access-and-addressed-agent-mail).
 
 
 The shipped agent inbox already records senders, task references and read state, and exposes it to agents. Today it can also attach letters to turns, while the terminal layer has its own input and prompt detection. Preserve the useful concepts as migration inputs. Use one inbox contract for personal and team scopes, with an independent store for each scope and one recipient queue in the relevant store. [Current inbox](../../../apps/server/src/modules/conversation/inbox.ts) · [Terminal prompt detection](../../../apps/node/src/terminal/input.ts)
@@ -111,6 +111,19 @@ Both views render a shared, permission-filtered projection of departments, peopl
 | Egypt | Use the Egypt design and art supplied by the existing design team, including its 2:1 isometric scene. Open a task through its building or resident, and show one construction milestone on acceptance. Start with a single district and the licensed workshop wherever its use is authorized. Lazy-load scene assets, use a simple 2D list on unsupported hardware, and follow the existing passport, anchor and layering rules. |
 
 Verify both against the same fixture on desktop and mobile. Include large and small companies, direct links, permissions, keyboard navigation, text contrast, actual shipped language extremes, and reduced motion. Measure the map time to first usable interaction and input responsiveness. Egypt's assets must stay out of the Cyberpunk loading path. See the [current world loader](../../../apps/web/src/screens/WorldMapScreen.tsx), [map routing](../../../apps/web/src/map-roads.ts), [division layout](../../../apps/web/src/map-divisions.ts), and [world reward calculation](../../../apps/server/src/modules/world/rewards-compute.ts).
+
+## Current foundation modules
+
+Cyberpunk is the baseline. Every theme opens the same tracker screen, backed by the same project goal IDs, acceptance criteria, assignments and accepted results. The theme owns paint, type and frames. A future game can consume the read model and its stable IDs. The current work does not require any changes to the game engine.
+
+| Order | Module | Next visible outcome |
+| --- | --- | --- |
+| 1 | Shared Task Tracker | Set the company goal in the tracker or with the orchestrator. Review a planning skill's questions and proposed milestones. Assign a leaf through the inbox, submit actual evidence, request a revision or accept it, then see the same progress after reopening the project. |
+| 2 | Subscriptions and model connections | Bring the approved management screen to the shared shell. Reuse the existing verification and vault paths for personal plans, remote APIs and local models. |
+| 3 | Agent runner and inbox | Wake an idle assigned agent once, checkpoint its work, recover after interruption and enforce the work budget. Extend native terminal parity provider by provider. |
+| 4 | People, machines and settings | Replace the remaining navigation placeholders with scoped people, agents, invitations, machine inventory and server selection. |
+| 5 | Work coordination | Add dependencies, responsible people, deadlines and pipelines when the corresponding workflow exists. Keep list, board or graph projections on the same underlying records. |
+| 6 | Offline work and recovery | Reopen personal work while disconnected, show the connection state, and rehearse backup, restore and migration before cutover. |
 
 ## Delivery phases
 

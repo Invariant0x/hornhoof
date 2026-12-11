@@ -106,23 +106,37 @@ func (m modelConnection) completionPath() string {
 }
 
 func (m modelConnection) check(ctx context.Context, client *http.Client) int {
-	data, _ := json.Marshal(map[string]any{"model": m.Model, "max_tokens": 16, "messages": []map[string]string{{"role": "user", "content": "Reply OK."}}})
+	_, status := m.complete(ctx, client, "", "Reply OK.", 16)
+	return status
+}
+func (m modelConnection) complete(ctx context.Context, client *http.Client, system, prompt string, limit int) (string, int) {
+	messages := []map[string]string{{"role": "user", "content": prompt}}
+	payload := map[string]any{"model": m.Model, "max_tokens": limit}
+	if system != "" {
+		if m.Protocol == "anthropic" {
+			payload["system"] = system
+		} else {
+			messages = append([]map[string]string{{"role": "system", "content": system}}, messages...)
+		}
+	}
+	payload["messages"] = messages
+	data, _ := json.Marshal(payload)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, m.BaseURL+"/"+m.completionPath(), bytes.NewReader(data))
 	if err != nil {
-		return 400
+		return "", 400
 	}
 	m.headers(req)
 	res, err := client.Do(req)
 	if err != nil {
-		return 502
+		return "", 502
 	}
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		switch res.StatusCode {
 		case 401, 403, 404, 429:
-			return res.StatusCode
+			return "", res.StatusCode
 		}
-		return 502
+		return "", 502
 	}
 	var result struct {
 		Choices []struct{ Message struct{ Content string } }
@@ -130,19 +144,19 @@ func (m modelConnection) check(ctx context.Context, client *http.Client) int {
 	}
 	b, err := io.ReadAll(io.LimitReader(res.Body, 131073))
 	if err != nil || len(b) > 131072 || json.Unmarshal(b, &result) != nil {
-		return 502
+		return "", 502
 	}
 	if m.Protocol == "openai" && len(result.Choices) > 0 && strings.TrimSpace(result.Choices[0].Message.Content) != "" {
-		return 200
+		return result.Choices[0].Message.Content, 200
 	}
 	if m.Protocol == "anthropic" {
 		for _, c := range result.Content {
 			if c.Type == "text" && strings.TrimSpace(c.Text) != "" {
-				return 200
+				return c.Text, 200
 			}
 		}
 	}
-	return 502
+	return "", 502
 }
 
 func (m modelConnection) sealed(id string, public []byte) ([]byte, error) {

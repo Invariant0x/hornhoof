@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Invariant0x/hornhoof/v2/launch/internal/plan"
+	"github.com/Invariant0x/hornhoof/v2/launch/internal/tracker"
 )
 
 type agentInput struct {
@@ -28,6 +29,7 @@ type agentTurn struct {
 	At    int64  `json:"at,omitempty"`
 }
 type agentRoom struct {
+	goals        *tracker.Store
 	mail         *mailbox
 	agent        string
 	store        projectStore
@@ -41,11 +43,16 @@ type opening struct {
 	ID     string `json:"id"`
 	Author string `json:"author"`
 }
+type goalReference struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+}
 type roomView struct {
-	Inbox   mailCounts      `json:"inbox"`
-	Welcome opening         `json:"welcome"`
-	Turns   []agentTurn     `json:"turns"`
-	Models  []plan.Provider `json:"models"`
+	CompanyGoal *goalReference  `json:"companyGoal,omitempty"`
+	Inbox       mailCounts      `json:"inbox"`
+	Welcome     opening         `json:"welcome"`
+	Turns       []agentTurn     `json:"turns"`
+	Models      []plan.Provider `json:"models"`
 }
 
 const transcript = "orchestrator-inbox.json"
@@ -253,6 +260,12 @@ func (room *agentRoom) conversation(w http.ResponseWriter, r *http.Request, c *c
 	if status != 200 {
 		http.Error(w, http.StatusText(status), status)
 		return
+	}
+	if room.goals != nil {
+		if b, err := room.goals.Read(); err == nil && len(b.Goals) > 0 {
+			root := b.Goals[0]
+			view.CompanyGoal = &goalReference{ID: root.ID, Title: root.Title}
+		}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(view)
