@@ -1,3 +1,4 @@
+import {gzipSync} from 'node:zlib';
 // Prepare licensed thumbnails and theme tokens on the build machine.
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -107,4 +108,12 @@ for (const entry of readdirSync(join(root,'worlds'), {withFileTypes:true}).filte
     (skin ? '  color-scheme: '+skin.scheme+';\n' : '') + tokens.join('\n') + '\n}\n';
   writeFileSync(join(out,'look.css'), variables + style);
   writeFileSync(join(out,'warm.json'), JSON.stringify((assets.kit?.slots || []).map(slot => '/worlds/' + entry.name + '/art/' + slot + '.webp')));
+}
+
+
+// Static text is compressed once on the build machine so the first player pays no compression cost.
+for (const name of ['entry.js',...readdirSync(join(root,'ui/runtime'),{recursive:true}).map(path=>'runtime/'+path)]) {
+  if (!/\.(js|css)$/.test(name)) continue;
+  const path=join(root,'ui',name),data=readFileSync(path);
+  if(data.length>=1024)writeFileSync(path+'.gz',gzipSync(data,{level:9}));
 }

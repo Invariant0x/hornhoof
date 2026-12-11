@@ -4,7 +4,7 @@ import { flushSync } from 'react-dom';
 import { AgentWindowLayout, WordButton } from '../../../apps/web/src/screens/AgentWindowLayout';
 import { Navigation, type Camera } from './navigation';
 import { PanelFrame } from '../../../apps/web/src/ui/SidePanels';
-import { AddPicture } from '../../../apps/web/src/ui/MessagePictures';
+import { AddPicture } from '../../../apps/web/src/ui/AddPicture';
 import { ChatEntry } from '../../../apps/web/src/ui/AgentChat';
 import { useChatScroll } from '../../../apps/web/src/ui/chat-scroll';
 import {
@@ -35,17 +35,28 @@ type Options = {
 };
 type Mode = 'open' | 'minimized' | 'closed';
 
-function Conversation({ options, mode, setMode }: { options: Options; mode: Mode; setMode: (m: Mode) => void }) {
+function Conversation({
+  options,
+  mode,
+  setMode,
+  initial,
+}: {
+  options: Options;
+  mode: Mode;
+  setMode: (m: Mode) => void;
+  initial: View | null;
+}) {
   const { labels } = options,
     t = useT(),
     box = useRef<HTMLElement>(null);
   const [terminal, setTerminal] = useState(false),
-    [view, setView] = useState<View | null>(null),
+    [view, setView] = useState<View | null>(initial),
     [selected, select] = useState(''),
     [text, edit] = useState(''),
     [sending, setSending] = useState(false),
     [failed, fail] = useState(false),
     [revision, bump] = useState(0);
+  const firstRead = useRef(Boolean(initial));
   const retry = useRef<{ id: string; text: string; provider: string } | null>(null);
   const model = view?.models.find((m) => m.id === selected) || view?.models[0];
   useEffect(() => {
@@ -70,7 +81,13 @@ function Conversation({ options, mode, setMode }: { options: Options; mode: Mode
       }
       timer = setTimeout(refresh, delay);
     }
-    refresh();
+    if (firstRead.current) {
+      firstRead.current = false;
+      timer = setTimeout(
+        refresh,
+        initial?.turns.some((turn) => ['queued', 'running'].includes(turn.state)) ? 650 : 4500,
+      );
+    } else refresh();
     document.addEventListener('visibilitychange', refresh);
     return () => {
       controller.abort();
@@ -277,7 +294,13 @@ function Conversation({ options, mode, setMode }: { options: Options; mode: Mode
   );
 }
 
-export async function mountWindow(options: Options, signal: AbortSignal, camera: Camera, initialScale: number) {
+export async function mountWindow(
+  options: Options,
+  signal: AbortSignal,
+  camera: Camera,
+  initialScale: number,
+  initial: View | null,
+) {
   let t = await loadMessages(options.language);
   signal.throwIfAborted();
   const root = createRoot(el('agent-mount'));
@@ -298,7 +321,7 @@ export async function mountWindow(options: Options, signal: AbortSignal, camera:
         }}
       >
         <Navigation options={opts} camera={camera} scale={scale} />
-        <Conversation options={opts} mode={mode} setMode={setMode} />
+        <Conversation options={opts} mode={mode} setMode={setMode} initial={initial} />
       </LanguageContext.Provider>
     );
   }

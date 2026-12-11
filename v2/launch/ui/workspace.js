@@ -42,9 +42,12 @@ export function enterWorkspace(options) {
   el('map-host').replaceChildren(host);
   async function mount() {
     const artRoot = '/worlds/' + pack.id + '/art/';
-    const [runtime, { mountWindow }] = await Promise.all([
+    const [runtime, { mountWindow }, opening] = await Promise.all([
       import(pack.engine ? artRoot + 'runtime/world.js' : '/ui/runtime/schematic.js'),
       import('./runtime/window.js'),
+      fetch('/api/orchestrator', { signal })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
       workspaceStyles(),
     ]);
     signal.throwIfAborted();
@@ -76,7 +79,7 @@ export function enterWorkspace(options) {
     map.translate?.(visit.options);
     el('open-agent').addEventListener('click', openAgent, { signal });
     signal.throwIfAborted();
-    visit.conversation = await mountWindow(visit.options, signal, map, scale);
+    visit.conversation = await mountWindow(visit.options, signal, map, scale, opening);
     signal.throwIfAborted();
     progress(1);
     section.dataset.state = 'ready';
@@ -97,18 +100,13 @@ export function enterWorkspace(options) {
 let stylesLoaded;
 function workspaceStyles() {
   if (!stylesLoaded)
-    stylesLoaded = Promise.all(
-      ['chrome', 'xterm'].map(
-        (name) =>
-          new Promise((resolve, reject) => {
-            const link = document.createElement('link');
-            link.rel = 'stylesheet';
-            link.href = '/ui/runtime/' + name + '.css';
-            link.onload = resolve;
-            link.onerror = reject;
-            document.head.append(link);
-          }),
-      ),
-    );
+    stylesLoaded = new Promise((resolve, reject) => {
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = '/ui/runtime/chrome.css';
+      link.onload = resolve;
+      link.onerror = reject;
+      document.head.append(link);
+    });
   return stylesLoaded;
 }

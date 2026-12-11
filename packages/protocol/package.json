@@ -23,6 +23,10 @@
       "types": "./dist/catalog.d.ts",
       "default": "./dist/catalog.js"
     },
+    "./notification-names": {
+      "types": "./dist/notification-names.d.ts",
+      "default": "./dist/notification-names.js"
+    },
     "./locales": {
       "types": "./dist/locales.d.ts",
       "default": "./dist/locales.js"

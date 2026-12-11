@@ -6,11 +6,15 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"sync"
 )
 
-// The build embeds immutable scripts and styles. Keep one negotiated representation per resource.
-var compressedAssets sync.Map
+var compressedPage = func() []byte {
+	var b bytes.Buffer
+	z := gzip.NewWriter(&b)
+	z.Write([]byte(page))
+	z.Close()
+	return b.Bytes()
+}()
 
 func negotiateText(w http.ResponseWriter, r *http.Request, key string, data []byte) []byte {
 	w.Header().Add("Vary", "Accept-Encoding")
@@ -25,16 +29,17 @@ func negotiateText(w http.ResponseWriter, r *http.Request, key string, data []by
 				return data
 			}
 		}
-		w.Header().Set("Content-Encoding", "gzip")
-		if hit, ok := compressedAssets.Load(key); ok {
-			return hit.([]byte)
+		var encoded []byte
+		if key == "/" {
+			encoded = compressedPage
+		} else {
+			encoded, _ = assets.ReadFile(strings.TrimPrefix(key, "/") + ".gz")
 		}
-		var b bytes.Buffer
-		z, _ := gzip.NewWriterLevel(&b, gzip.BestCompression)
-		z.Write(data)
-		z.Close()
-		result, _ := compressedAssets.LoadOrStore(key, b.Bytes())
-		return result.([]byte)
+		if len(encoded) > 0 {
+			w.Header().Set("Content-Encoding", "gzip")
+			return encoded
+		}
+		return data
 	}
 	return data
 }

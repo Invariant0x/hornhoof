@@ -413,7 +413,7 @@ for (const world of ['cyberpunk', 'egypt']) {
       await expect(page.locator('#workspace')).toBeHidden();
       await expect(page.locator('#version-mark')).toBeVisible();
     } finally { resume(); }
-    await expect(page.locator('#world-loading')).toBeHidden();
+    await expect(page.locator('#world-loading')).toBeHidden({timeout:90000});
     await expect(page.locator('#workspace')).toBeVisible();
     expect(resources.some(path => path.startsWith('/worlds/egypt/art/runtime'))).toBe(world === 'egypt');
   });

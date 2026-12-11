@@ -157,8 +157,22 @@ func routes(store projectStore, proof string) http.Handler {
 	mux.HandleFunc("/", serve)
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		if localRequest(r) {
-			exists, err := store.Exists("company.json")
-			if err == nil && exists {
+			state, err := readState(store)
+			if err == nil && state.Company != nil {
+				for _, p := range packs {
+					if p.ID != state.Company.World {
+						continue
+					}
+					resource := "/ui/runtime/schematic.js"
+					if p.Engine {
+						resource = "/worlds/" + p.ID + "/art/runtime/world.js"
+					}
+					w.Header().Add("Link", "<"+resource+">; rel=modulepreload")
+					break
+				}
+				w.Header().Add("Link", "</ui/runtime/chrome.css>; rel=preload; as=style")
+				w.Header().Add("Link", "</api/company>; rel=preload; as=fetch; crossorigin")
+				w.Header().Add("Link", "</api/orchestrator>; rel=preload; as=fetch; crossorigin")
 				for _, link := range entryLinks {
 					w.Header().Add("Link", link)
 				}

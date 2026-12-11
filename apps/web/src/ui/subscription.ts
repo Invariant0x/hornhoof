@@ -1,3 +1,4 @@
+import { clock } from './clock';
 import { limitsStale, limitState, type LimitGroup, type PlanLimit } from '@hornhoof/protocol';
 import type { Language, Messages } from '../i18n';
 import { PROVIDER_NAMES } from '../providers';
@@ -38,13 +39,7 @@ export function windowUsage(s: SubView, name: string, now: number): number | nul
   return windows?.find(w => w.name === name)?.utilization ?? null;
 }
 
-export function clock(language: Language, iso: string | null): string | null {
-  if (!iso) return null;
-  const at = new Date(iso);
-  const today = at.toDateString() === new Date().toDateString();
-  const parts: Intl.DateTimeFormatOptions = today ? { hour: '2-digit', minute: '2-digit' } : { weekday: 'short', hour: '2-digit', minute: '2-digit' };
-  return new Intl.DateTimeFormat(language, parts).format(at);
-}
+export { clock };
 
 /* Words about a plan's limit, under the name of the model group they are about where the plan keeps its limits by group. */
 const ofGroup = (t: Messages, group: LimitGroup | null, words: string): string => (group ? t.subs.groupShare(group.name, words) : words);

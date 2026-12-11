@@ -1,5 +1,5 @@
 import { departmentText, companyTemplateText } from './company-templates.en';
-import { NOTIFICATION_NAMES } from '@hornhoof/protocol';
+import { NOTIFICATION_NAMES } from '@hornhoof/protocol/notification-names';
 import type { BuiltinSkinId } from '../skins/registry';
 import type { SkinErrorCode } from '../skins/validate';
 import type { EmployeeStatus, FailureKind, LetterKind } from '../types';

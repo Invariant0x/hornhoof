@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { useLanguage, useT } from '../i18n';
 import type { EventView, OrchestratorState } from '../types';
-import { clock } from './subscription';
+import { clock } from './clock';
 
 /* How an agent's window shows it: a chat anyone reads, or its live terminal for those who want the program itself. */
 type AgentView = 'chat' | 'terminal';

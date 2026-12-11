@@ -33,3 +33,4 @@ target/
 
 /v2/launch/ui/runtime/
 /v2/launch/ui/entry.js
+/v2/launch/ui/entry.js.gz

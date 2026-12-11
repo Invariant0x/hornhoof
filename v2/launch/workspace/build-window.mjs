@@ -28,15 +28,14 @@ export function buildWindow(root) {
       outDir: join(root, 'ui/runtime'),
       emptyOutDir: false,
       reportCompressedSize: false,
-      cssCodeSplit: false,
+      cssCodeSplit: true,
       rollupOptions: {
         input: join(root, 'workspace/window.tsx'),
         preserveEntrySignatures: 'strict',
         output: {
           entryFileNames: 'window.js',
           chunkFileNames: 'chunks/[name]-[hash].js',
-          assetFileNames: (asset) =>
-            asset.names?.some((name) => name.endsWith('.css')) ? 'xterm.css' : '[name]-[hash][extname]',
+          assetFileNames: 'chunks/[name]-[hash][extname]',
         },
       },
     },
