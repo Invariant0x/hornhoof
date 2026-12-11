@@ -525,3 +525,35 @@ test('the Egypt navigation unrolls across the top and the empty chat has one cen
   await expect(button).toBeVisible();const region=await log.boundingBox(),action=await button.boundingBox();
   expect(Math.abs((region.x+region.width/2)-(action.x+action.width/2))).toBeLessThan(12);
 });
+
+test('the map and agent window open while the inbox is waiting for its first response', async ({page,request,project})=>{
+  await request.post(project.url+'api/company',{data:{name:'Atlas',world:'cyberpunk'}});
+  let resume;
+  const pending=new Promise(resolve=>{resume=resolve;});
+  await page.route('**/api/orchestrator',async route=>{await pending;await route.continue().catch(()=>{});});
+  try{
+    await page.goto(project.url,{waitUntil:'domcontentloaded'});
+    await expect(page.locator('#agent-window')).toBeVisible({timeout:4000});
+    await expect(page.locator('#world-loading')).toBeHidden();
+    await expect(page.locator('#conversation-log')).toContainText('I’m your orchestrator');
+  }finally{resume();}
+  await expect(page.locator('.chat-connect a')).toBeVisible();
+});
+
+test('the acknowledged turn appears without erasing the next draft',async({page,request,project})=>{
+  await request.post(project.url+'api/company',{data:{name:'Atlas',world:'cyberpunk'}});
+  const view={models:[{id:'local_model',name:'Local model'}],turns:[]};
+  let release;
+  const gate=new Promise(resolve=>{release=resolve;});
+  await page.route('**/api/orchestrator',async route=>{
+    if(route.request().method()==='GET')return route.fulfill({json:view});
+    await gate;
+    await route.fulfill({json:{...view,turns:[{...route.request().postDataJSON(),state:'done',reply:'Received.'}]}});
+  });
+  await page.goto(project.url);const text=page.locator('#agent-text');
+  await expect(text).toBeEnabled();await text.fill('First draft');
+  const sent=page.waitForRequest(r=>r.url().endsWith('/api/orchestrator') && r.method()==='POST');
+  await text.press('Enter');await sent;await text.fill('Next draft');release();
+  await expect(page.getByRole('log')).toContainText('Received.',{timeout:2500});
+  await expect(text).toHaveValue('Next draft');
+});

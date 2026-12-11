@@ -42,12 +42,9 @@ export function enterWorkspace(options) {
   el('map-host').replaceChildren(host);
   async function mount() {
     const artRoot = '/worlds/' + pack.id + '/art/';
-    const [runtime, { mountWindow }, opening] = await Promise.all([
+    const [runtime, { mountWindow }] = await Promise.all([
       import(pack.engine ? artRoot + 'runtime/world.js' : '/ui/runtime/schematic.js'),
       import('./runtime/window.js'),
-      fetch('/api/orchestrator', { signal })
-        .then((r) => (r.ok ? r.json() : null))
-        .catch(() => null),
       workspaceStyles(),
     ]);
     signal.throwIfAborted();
@@ -79,7 +76,7 @@ export function enterWorkspace(options) {
     map.translate?.(visit.options);
     el('open-agent').addEventListener('click', openAgent, { signal });
     signal.throwIfAborted();
-    visit.conversation = await mountWindow(visit.options, signal, map, scale, opening);
+    visit.conversation = await mountWindow(visit.options, signal, map, scale);
     signal.throwIfAborted();
     progress(1);
     section.dataset.state = 'ready';

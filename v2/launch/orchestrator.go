@@ -125,14 +125,12 @@ func history(store projectStore, id string) ([]agentTurn, error) {
 		if !ok {
 			continue
 		}
-		if len(msg.Info.Error) > 0 && string(msg.Info.Error) != "null" {
+		turns[i].Reply += text
+		switch {
+		case msg.Failed():
 			turns[i].State = "failed"
-		}
-		if text != "" {
-			turns[i].Reply += text
-			if msg.Info.Time.Completed > 0 {
-				turns[i].State = "done"
-			}
+		case text != "" && msg.Info.Time.Completed > 0:
+			turns[i].State = "done"
 		}
 	}
 	return turns, nil

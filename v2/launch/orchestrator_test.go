@@ -115,3 +115,15 @@ func TestTerminalAndChatReadTheProviderSessionAfterRestart(t *testing.T) {
 		}
 	}
 }
+
+func TestCompletedProviderErrorKeepsPartialReplyAndFailure(t *testing.T) {
+	store := testDisk(t)
+	raw := []byte(`{"messages":[{"info":{"role":"user","id":"msg_one"},"parts":[{"type":"text","text":"Hello"}]},{"info":{"role":"assistant","parentID":"msg_one","time":{"completed":20},"error":{"name":"APIError"}},"parts":[{"type":"text","text":"Part of a reply"}]}]}`)
+	if err := store.WriteFile("session-custom_api.json", raw); err != nil {
+		t.Fatal(err)
+	}
+	turns, err := history(store, "custom_api")
+	if err != nil || len(turns) != 1 || turns[0].State != "failed" || turns[0].Reply != "Part of a reply" {
+		t.Fatalf("native failure lost: %+v, %v", turns, err)
+	}
+}

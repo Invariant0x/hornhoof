@@ -34,13 +34,15 @@ type Message struct {
 		ParentID string `json:"parentID"`
 		Error    json.RawMessage
 		Time     struct{ Created, Completed int64 }
-		Finish   string
 	}
 	Parts []struct {
 		Type, Text         string
 		Synthetic, Ignored bool
 	}
 }
+
+func (m Message) Failed() bool { return len(m.Info.Error) > 0 && string(m.Info.Error) != "null" }
+
 type Archive struct {
 	Info     json.RawMessage `json:"info"`
 	Messages json.RawMessage `json:"messages"`
@@ -212,7 +214,7 @@ func (s *Session) Prompt(ctx context.Context, id, text string) error {
 	if saveErr := s.Save(ctx); saveErr != nil {
 		return saveErr
 	}
-	if len(msg.Info.Error) > 0 && string(msg.Info.Error) != "null" {
+	if msg.Failed() {
 		return errors.New("the connected model could not complete the message")
 	}
 	return nil

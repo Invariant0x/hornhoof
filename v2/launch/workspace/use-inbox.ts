@@ -1,0 +1,65 @@
+import { useEffect, useRef, useState } from 'react';
+
+type Message = { id: string; provider: string; text: string };
+type Turn = Message & { state: string; reply?: string; at?: number };
+type View = { turns: Turn[]; models: { id: string; name: string }[] };
+type Reader = { refresh(): void; accept(view: View): void };
+
+export const awaitingReply = (turn: Turn) => turn.state === 'queued' || turn.state === 'running';
+
+async function conversation(init: RequestInit): Promise<View> {
+  const response = await fetch('/api/orchestrator', init);
+  if (!response.ok) throw Error('Could not read the conversation');
+  return response.json();
+}
+
+export function useInbox(visible: boolean) {
+  const [view, setView] = useState<View | null>(null);
+  const [unavailable, setUnavailable] = useState(false);
+  const reader = useRef<Reader | null>(null);
+  useEffect(() => {
+    if (!visible) return;
+    let timer: ReturnType<typeof setTimeout>;
+    let pending: AbortController | undefined;
+    function stop() {
+      clearTimeout(timer);
+      pending?.abort();
+    }
+    function accept(next: View) {
+      stop();
+      setView(next);
+      setUnavailable(false);
+      if (!document.hidden) timer = setTimeout(refresh, next.turns.some(awaitingReply) ? 650 : 4500);
+    }
+    async function refresh() {
+      stop();
+      if (document.hidden) return;
+      const request = new AbortController();
+      pending = request;
+      try {
+        const next = await conversation({ signal: request.signal });
+        if (!request.signal.aborted) accept(next);
+      } catch {
+        if (request.signal.aborted) return;
+        setUnavailable(true);
+        timer = setTimeout(refresh, 4500);
+      }
+    }
+    reader.current = { refresh, accept };
+    void refresh();
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      reader.current = null;
+      stop();
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [visible]);
+
+  async function submit(message: Message) {
+    const next = await conversation({
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(message),
+    });
+    reader.current?.accept(next);
+  }
+  return { view, unavailable, submit, refresh: () => reader.current?.refresh() };
+}

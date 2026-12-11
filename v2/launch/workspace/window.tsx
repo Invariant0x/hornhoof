@@ -1,4 +1,5 @@
-import { Fragment, lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { awaitingReply, useInbox } from './use-inbox';
+import { Fragment, lazy, Suspense, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import { AgentWindowLayout, WordButton } from '../../../apps/web/src/screens/AgentWindowLayout';
@@ -24,9 +25,6 @@ const Terminal = lazy(() =>
   import('../../../apps/web/src/ui/AgentTerminal').then((m) => ({ default: m.AgentTerminal })),
 );
 const el = (id: string) => document.getElementById(id)!;
-type Turn = { id: string; text: string; reply?: string; state: string; at?: number };
-type Model = { id: string; name: string };
-type View = { welcome: { id: string }; turns: Turn[]; models: Model[] };
 type Options = {
   company: { name: string };
   pack: { id: string; surface?: string; opening?: Record<string, string> };
@@ -39,62 +37,22 @@ function Conversation({
   options,
   mode,
   setMode,
-  initial,
 }: {
   options: Options;
   mode: Mode;
   setMode: (m: Mode) => void;
-  initial: View | null;
 }) {
   const { labels } = options,
     t = useT(),
     box = useRef<HTMLElement>(null);
   const [terminal, setTerminal] = useState(false),
-    [view, setView] = useState<View | null>(initial),
     [selected, select] = useState(''),
     [text, edit] = useState(''),
     [sending, setSending] = useState(false),
-    [failed, fail] = useState(false),
-    [revision, bump] = useState(0);
-  const firstRead = useRef(Boolean(initial));
+    [failed, fail] = useState(false);
+  const { view, unavailable, submit, refresh } = useInbox(mode === 'open');
   const retry = useRef<{ id: string; text: string; provider: string } | null>(null);
   const model = view?.models.find((m) => m.id === selected) || view?.models[0];
-  useEffect(() => {
-    if (mode === 'closed') return;
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
-    async function refresh() {
-      clearTimeout(timer);
-      if (controller.signal.aborted || document.hidden) return;
-      let delay = 4500;
-      try {
-        const res = await fetch('/api/orchestrator', { signal: controller.signal });
-        if (!res.ok) throw Error();
-        const data: View = await res.json();
-        if (controller.signal.aborted) return;
-        setView(data);
-        fail(false);
-        if (data.turns.some((m) => ['running', 'queued'].includes(m.state))) delay = 650;
-      } catch {
-        if (controller.signal.aborted) return;
-        fail(true);
-      }
-      timer = setTimeout(refresh, delay);
-    }
-    if (firstRead.current) {
-      firstRead.current = false;
-      timer = setTimeout(
-        refresh,
-        initial?.turns.some((turn) => ['queued', 'running'].includes(turn.state)) ? 650 : 4500,
-      );
-    } else refresh();
-    document.addEventListener('visibilitychange', refresh);
-    return () => {
-      controller.abort();
-      clearTimeout(timer);
-      document.removeEventListener('visibilitychange', refresh);
-    };
-  }, [mode, revision]);
   const turns = view?.turns || [];
   const { log, onScroll } = useChatScroll(
     !terminal && mode === 'open',
@@ -111,15 +69,10 @@ function Conversation({
       };
     setSending(true);
     try {
-      const res = await fetch('/api/orchestrator', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(retry.current),
-      });
-      if (!res.ok) throw Error();
+      await submit(retry.current);
       retry.current = null;
-      edit('');
-      bump((v) => v + 1);
+      edit((draft) => draft.trim() === message ? '' : draft);
+      fail(false);
     } catch {
       fail(true);
     } finally {
@@ -192,7 +145,8 @@ function Conversation({
             both
             onClick={() => {
               setTerminal(!terminal);
-              bump((v) => v + 1);
+              fail(false);
+              refresh();
             }}
           />
         </span>
@@ -238,7 +192,8 @@ function Conversation({
                   {turn.text}
                 </ChatEntry>
                 <ChatEntry side="agent" who={title}>
-                  {turn.reply || (['queued', 'running'].includes(turn.state) ? labels.waitingReply : labels.agentError)}
+                  {turn.reply || (awaitingReply(turn) ? labels.waitingReply : '')}
+                  {(turn.state === 'failed' || turn.state === 'interrupted') && <p>{labels.agentError}</p>}
                 </ChatEntry>
               </Fragment>
             ))}
@@ -285,7 +240,7 @@ function Conversation({
           </form>
         </>
       )}
-      {failed && (
+      {(failed || unavailable) && (
         <p role="status" className="agent-note">
           {labels.agentError}
         </p>
@@ -299,7 +254,6 @@ export async function mountWindow(
   signal: AbortSignal,
   camera: Camera,
   initialScale: number,
-  initial: View | null,
 ) {
   let t = await loadMessages(options.language);
   signal.throwIfAborted();
@@ -321,7 +275,7 @@ export async function mountWindow(
         }}
       >
         <Navigation options={opts} camera={camera} scale={scale} />
-        <Conversation options={opts} mode={mode} setMode={setMode} initial={initial} />
+        <Conversation options={opts} mode={mode} setMode={setMode} />
       </LanguageContext.Provider>
     );
   }
