@@ -57,7 +57,9 @@ export function useInbox(visible: boolean) {
 
   async function submit(message: Message) {
     const next = await conversation({
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(message),
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(message),
     });
     reader.current?.accept(next);
   }

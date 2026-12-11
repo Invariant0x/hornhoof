@@ -1,6 +1,6 @@
 import { nextLevelProgress, type WorldLiveAgent, type WorldLiveSnapshot } from '@hornhoof/protocol/world';
 import { commandBlockOpen } from '../ui/CommandBox';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { api, ApiFailure, interruptedRead, isAway, newRequestId } from '../api';
 import { deptLabel, errorText, useLanguage, useT, type Language, type Messages } from '../i18n';
 import { useStream } from '../live';
@@ -11,7 +11,8 @@ import type { AgentCardView, DecidedBy, Decisions, EventView, Me, OrchestratorSt
 import { ChatEntry, ChatState, ChatSteps, chatItems, useAgentView } from '../ui/AgentChat';
 import { EventMessage, isMessage, messageKey, partyName, useFolding } from '../ui/AgentMessage';
 import { AgentCard } from '../ui/AgentCard';
-import { AddPicture, PictureTray, SentPictures, useDraftPictures, usePictureDrop } from '../ui/MessagePictures';
+import { ChatComposer } from '../ui/ChatComposer';
+import { PictureTray, SentPictures, useDraftPictures, usePictureDrop } from '../ui/MessagePictures';
 import { AgentTerminal } from '../ui/AgentTerminal';
 import { useChatScroll } from '../ui/chat-scroll';
 import { CommandCard } from '../ui/CommandCard';
@@ -41,7 +42,7 @@ const EARLIER = 200;
 const POLL_MS = 15_000;
 /* Many lines can arrive in a second while he works; one catch-up covers them. */
 const CATCH_UP_MS = 300;
-import {NOTEBOOK_ICON,TERMINAL_ICON,CHAT_ICON,SEND_ICON,CARD_ICON,INBOX_ICON,STOP_ICON} from '../ui/agent-window-icons';
+import {NOTEBOOK_ICON,TERMINAL_ICON,CHAT_ICON,CARD_ICON,INBOX_ICON,STOP_ICON} from '../ui/agent-window-icons';
 
 const dismissedCommandKey = (personId: string, id: string): string => `hh-command-dismissed:${personId}:${id}`;
 
@@ -390,12 +391,6 @@ function readyEvents<T>(mounted: boolean, res: T | null, signal: AbortSignal): r
 function loadRecentEvents(path: string, after: number, signal: AbortSignal) {
   const query = after === 0 ? `last=${KEEP}` : `after=${after}`;
   return api.get<{ events: EventView[]; state: OrchestratorState }>(`${path}/events?${query}`, signal);
-}
-
-function submitChatOnEnter(e: KeyboardEvent<HTMLTextAreaElement>, send: () => Promise<void>) {
-  if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
-  e.preventDefault();
-  void send();
 }
 
 const deliveryUnknown = (err: ApiFailure) => err.status === 0 || err.reason === 'not_confirmed' || err.reason === 'already_done';
@@ -874,7 +869,7 @@ export function AgentWindow({ me, org, agentId, staff = null, onClose, place, re
   const worldDeptName = card?.department?.name ?? (worldAgent?.departmentId ? org.departments.find(d => d.id === worldAgent.departmentId)?.name ?? null : null);
 
   return (
-    <AgentWindowLayout taskPanel={TaskPanel} currentTask={card?.currentTask} box={box} terminal={terminal} title={title} onClose={onClose} agentState={card?.state} place={place} requests={requests} viewerId={me.person.id} onRequestsChanged={onRequestsChanged} panels={sidePanels} toolbar={<WindowToolbar t={t} terminal={terminal} isWorld={isWorld} state={state} stop={stop} onToggle={toggleView} />}>
+    <AgentWindowLayout tasks={{ panel:TaskPanel, current:card?.currentTask, requests, viewerId:me.person.id, onRequestsChanged }} box={box} terminal={terminal} title={title} onClose={onClose} agentState={card?.state} place={place} panels={sidePanels} toolbar={<WindowToolbar t={t} terminal={terminal} isWorld={isWorld} state={state} stop={stop} onToggle={toggleView} />}>
       {isWorld && !orchestrator && worldAgent && <WorldAgentLevelStrip t={t} agent={worldAgent} departmentName={worldDeptName} />}
       {windowLoad.phase !== 'done' && <WindowWait load={windowLoad} terminal={terminal} program={program} />}
       {opens && hasTerminal && <AgentTerminal path={`/api/agents/${agentId}/terminal`} program={program} onGone={() => setNoTerminal(true)} onNotes={setTermNotes} />}
@@ -938,25 +933,12 @@ export function AgentWindow({ me, org, agentId, staff = null, onClose, place, re
         </p>
       )}
       {chat && (
-        <form
-          className="t-in chat-in"
-          onSubmit={e => {
-            e.preventDefault();
-            void send();
-          }}
+        <ChatComposer
+          field={{ id: `input-${agentId}`, ref: input, value: text, placeholder, disabled: !ready, onChange: e => setText(e.target.value) }}
+          pictureId={`picture-${agentId}`} onFiles={pictures.add} canSend={ready && !pictures.sending} send={send}
         >
           <PictureTray drafts={pictures.drafts} sending={pictures.sending} onRemove={d => { pictures.remove(d); input.current?.focus(); }} onBroken={pictures.asFile} />
-          <label className="sr" htmlFor={`input-${agentId}`}>
-            {placeholder}
-          </label>
-          <textarea id={`input-${agentId}`} ref={input} rows={1} value={text} placeholder={placeholder} disabled={!ready} onChange={e => setText(e.target.value)} onKeyDown={e => submitChatOnEnter(e, send)} />
-          <AddPicture id={`picture-${agentId}`} disabled={!ready} onFiles={pictures.add} />
-          <button className="chat-send" type="submit" aria-label={t.window.chat.send} title={t.window.chat.send} disabled={!ready || pictures.sending}>
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d={SEND_ICON} />
-            </svg>
-          </button>
-        </form>
+        </ChatComposer>
       )}
       <div className="t-st">
         {known && <span>{where}</span>}

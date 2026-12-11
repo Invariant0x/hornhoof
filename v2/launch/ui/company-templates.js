@@ -39,7 +39,7 @@ export function renderTemplates(pack, lang, selected, labels) {
   return choice.key;
 }
 
-export function renderCompany(pack, company, lang, labels) {
+export function renderCompany(pack, company, lang) {
   const template = catalog.find(t => t.key === (company.template || ''));
   const text = template && (template.labels[lang] || template.labels.en);
   const previous = pack.scenarios.find(s => s.id === company.scenario);

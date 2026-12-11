@@ -1,7 +1,7 @@
 import { useT } from '../i18n';
 
 /* Choosing pictures and other files with a button, for a phone or a keyboard, where nothing is dragged. */
-export function AddPicture({ id, disabled, onFiles }: { id: string; disabled: boolean; onFiles(files: File[]): void }) {
+export function AddPicture({ id, disabled, onFiles }: { id: string; disabled?: boolean; onFiles?(files: File[]): void }) {
   const t = useT();
   return (
     <label className="t-add" htmlFor={id} title={t.window.addPicture}>
@@ -14,9 +14,9 @@ export function AddPicture({ id, disabled, onFiles }: { id: string; disabled: bo
         className="sr"
         type="file"
         multiple
-        disabled={disabled}
+        disabled={disabled || !onFiles}
         onChange={e => {
-          onFiles(Array.from(e.target.files ?? []));
+          onFiles?.(Array.from(e.target.files ?? []));
           e.target.value = '';
         }}
       />

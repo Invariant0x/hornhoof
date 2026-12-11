@@ -1,4 +1,5 @@
-import { Fragment, useEffect, useState } from 'react';
+import workspaceRoutes from '../ui/workspace-routes.json';
+import { Fragment } from 'react';
 import { createPortal } from 'react-dom';
 import { ZoomBar } from '../../../apps/web/src/ui/canvas';
 import { LogoMark } from '../../../apps/web/src/ui/icons';
@@ -6,25 +7,18 @@ import { SHELL_SECTIONS, SectionGlyph } from '../../../apps/web/src/ui/shell-gly
 import { useT } from '../../../apps/web/src/i18n';
 
 const el = (id: string) => document.getElementById(id)!;
+const destinations: Readonly<Partial<Record<(typeof SHELL_SECTIONS)[number], string>>> = workspaceRoutes;
 export type Camera = { zoom: (factor: number) => void; fit: () => void };
 export function Navigation({
   options,
   camera,
   scale,
 }: {
-  options: { company: { name: string }; pack: { surface?: string } };
+  options: { page: string; company: { name: string }; pack: { surface?: string } };
   camera: Camera;
   scale: number;
 }) {
-  const t = useT(),
-    [hash, setHash] = useState(location.hash);
-  useEffect(() => {
-    const change = () => setHash(location.hash);
-    window.addEventListener('hashchange', change);
-    return () => window.removeEventListener('hashchange', change);
-  }, []);
-  const ready = (key: string) => key === 'map' || key === 'subscriptions';
-  const current = hash === '#plans' ? 'subscriptions' : hash === '#settings' ? null : 'map';
+  const t = useT();
   const rows = [
     [
       ['contact', t.firstContact.title],
@@ -51,15 +45,17 @@ export function Navigation({
               <span>{t.shell.tabs[key]}</span>
             </>
           );
+          const target = destinations[key];
+          const active = target === options.page;
           const props = {
             'data-section': key,
             'aria-label': t.shell.tabs[key],
             title: t.shell.tabs[key],
-            className: current === key ? 'on' : '',
-            'aria-current': current === key ? ('page' as const) : undefined,
+            className: active ? 'on' : '',
+            'aria-current': active ? ('page' as const) : undefined,
           };
           return key === 'subscriptions' ? (
-            <a key={key} {...props} href="#plans">
+            <a key={key} {...props} href={'#' + target}>
               {content}
             </a>
           ) : (
@@ -68,9 +64,9 @@ export function Navigation({
               {...props}
               id={key === 'map' ? 'map-home' : undefined}
               type="button"
-              disabled={!ready(key)}
+              disabled={!target}
               onClick={() => {
-                location.hash = 'scene';
+                if (target) location.hash = target;
               }}
             >
               {content}
@@ -90,7 +86,7 @@ export function Navigation({
               <hr className="am-sep" />
               {group.map(([key, label]) =>
                 key === 'settings' ? (
-                  <a className="mi" key={key} href="#settings">
+                  <a className="mi" key={key} href={'#' + workspaceRoutes.settings}>
                     {label}
                   </a>
                 ) : (

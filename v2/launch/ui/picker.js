@@ -1,3 +1,4 @@
+import workspaceRoutes from './workspace-routes.json' with {type:'json'};
 import {showWorkspaceHeader} from './workspace-header.js';
 import { enterWorkspace, leaveWorkspace } from './workspace.js';
 import { showPlans } from './plans.js';
@@ -8,6 +9,7 @@ import { renderTemplates, renderCompany } from './company-templates.js';
 import { initWorlds, renderWorlds } from './world-picker.js';
 
 const {packs, key} = setupPrefs;
+const workspacePages = new Set(Object.values(workspaceRoutes));
 const byId = id => document.getElementById(id);
 const steps = ['connect', 'world', 'name', 'types', 'plans'];
 const panels = [...steps, 'existing', 'scene'];
@@ -70,7 +72,7 @@ function render() {
     draft.template = renderTemplates(pack,language,draft.template,labels);
   }
   if (panel === 'existing') byId('address-label').textContent = step === 'invite' ? labels.invitationLink : labels.companyAddress;
-  const inCompany=Boolean(company && ['scene','plans','settings'].includes(step));
+  const inCompany=Boolean(company && workspacePages.has(step));
   const sheet=byId('company-sheet'), plans=byId('plans-step'), holder=inCompany?sheet:byId('wizard-plans');
   if(plans.parentNode!==holder)holder.append(plans);
   sheet.hidden=!inCompany || step!=='plans';
@@ -79,8 +81,8 @@ function render() {
   showWorkspaceHeader(inCompany?company:null,labels);
   if (inCompany) {
     title = company.name;
-    const departments = renderCompany(pack,company,language,labels);
-    enterWorkspace({pack,company,language,labels,departments});
+    const departments = renderCompany(pack,company,language);
+    enterWorkspace({pack,company,language,labels,departments,page:step});
   } else leaveWorkspace();
   byId('heading').textContent = title;
   document.title = title + ' | Hornhoof';
@@ -93,10 +95,9 @@ function navigate(focus = true) {
   if (!ready) return;
   const requested = location.hash.slice(1);
   const external = requested === 'signin' || requested === 'invite';
-  if (company && ['plans','settings'].includes(requested)) {world=company.world;step=requested;}
-  else if (company && !external) {
+  if (company && !external) {
     world = company.world;
-    step = 'scene';
+    step = workspacePages.has(requested) ? requested : workspaceRoutes.map;
   } else if (external || requested === 'connect') step = requested;
   else if (!draft.started) step = 'connect';
   else if (['types','plans'].includes(requested) && !nameField.value.trim()) step = 'name';

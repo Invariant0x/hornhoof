@@ -6,10 +6,10 @@ import { SidePanelRow, usePanelsCover, useSidePanels, type SidePanel, type Windo
 import type { TaskPanel } from '../ui/TaskPanel';
 import { useOpenAgent, WindowTaskContext } from './AgentWindowContext';
 
-type Waiting = { taskPanel?: typeof TaskPanel; requests: WaitingRequest[]; onRequestsChanged(): void; viewerId?: string };
-type Props = Waiting & {
+type WindowTasks = { panel: typeof TaskPanel; current: AgentCardView['currentTask'] | undefined; requests: WaitingRequest[]; onRequestsChanged(): void; viewerId?: string };
+type Props = {
   id?: string;
-  currentTask: AgentCardView['currentTask'] | undefined;
+  tasks?: WindowTasks;
   title: string;
   terminal: boolean;
   box: RefObject<HTMLElement | null>;
@@ -71,12 +71,13 @@ export function WordButton({ label, icon, onClick, both = false }: { label: stri
 }
 
 /* The agent's task as a panel of its window. Links in it open others in its place. Escape is the panels' own here. */
-function useTaskPanel(currentId: string | null, { taskPanel: Task, requests, onRequestsChanged, viewerId }: Waiting) {
+function useTaskPanel(currentId: string | null, tasks?: WindowTasks) {
   const openAgent = useOpenAgent();
   const [taskId, setTaskId] = useState<string | null>(null);
   useEffect(() => { setTaskId(null); }, [currentId]);
-  const panels: SidePanel[] = taskId && Task
-    ? [{ id: TASK_PANEL, render: close => <Task key={taskId} taskId={taskId} active={false} onClose={close} onOpen={setTaskId} requests={requests.filter(r => r.task.id === taskId)} viewerId={viewerId} onRequestsChanged={onRequestsChanged} onOpenAgent={openAgent} /> }]
+  const Task = tasks?.panel;
+  const panels: SidePanel[] = taskId && tasks && Task
+    ? [{ id: TASK_PANEL, render: close => <Task key={taskId} taskId={taskId} active={false} onClose={close} onOpen={setTaskId} requests={tasks.requests.filter(r => r.task.id === taskId)} viewerId={tasks.viewerId} onRequestsChanged={tasks.onRequestsChanged} onOpenAgent={openAgent} /> }]
     : [];
   return { panels, showCurrent: () => setTaskId(currentId), show: setTaskId };
 }
@@ -110,10 +111,10 @@ function AgentStrip({ title, state, button, onRestore, onClose }: { title: strin
 }
 
 /* Hiding keeps the live terminal, drafts, panels and previous size until the window is restored. */
-export function AgentWindowLayout({ id, currentTask, title, terminal, box, toolbar, panels = [], agentState, place = ALONE, children, onClose, ...waiting }: Props) {
+export function AgentWindowLayout({ id, tasks, title, terminal, box, toolbar, panels = [], agentState, place = ALONE, children, onClose }: Props) {
   const t = useT();
-  const currentId = currentTask?.id ?? null;
-  const task = useTaskPanel(currentId, waiting);
+  const currentId = tasks?.current?.id ?? null;
+  const task = useTaskPanel(currentId, tasks);
   const { minimized, dock } = place;
   const [full, setFull] = useState(false);
   const restoreButton = useRef<HTMLButtonElement>(null);

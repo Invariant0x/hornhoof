@@ -1,11 +1,11 @@
 export const messages = {
   en: {
-    settingsLabel:'Settings',comingSoon:'Coming soon',minimize:'Minimize',fullScreen:'Full screen',restoreSize:'Restore size',openingAgent:'Opening the agent terminal…',sections:'Sections',account:'Account',mapTab:'Map',subscriptionsTab:'Subscriptions & API',noTasks:'No tasks yet',loadingWorld:'Loading your world…',worldFailed:'The world could not load.',map:'Company map',fitMap:'Fit map',orchestrator:'Orchestrator',closeAgent:'Close',chat:'Chat',terminal:'Terminal',replyModel:'Reply with',yourMessage:'Your message',sendMessage:'Send',you:'You',welcome:'I’m your orchestrator. What would you like your company to achieve first?',waitingReply:'Waiting for a reply…',noAgentModel:'Connect an API or local model in model connections to start a conversation.',agentError:'Could not complete this message. Your conversation is saved.',zoomIn:'Zoom in',zoomOut:'Zoom out',
+    settingsLabel:'Settings',comingSoon:'Coming soon',openingAgent:'Opening the agent terminal…',sections:'Sections',account:'Account',noTasks:'No tasks yet',loadingWorld:'Loading your world…',worldFailed:'The world could not load.',map:'Company map',orchestrator:'Orchestrator',replyModel:'Reply with',you:'You',welcome:'I’m your orchestrator. What would you like your company to achieve first?',waitingReply:'Waiting for a reply…',noAgentModel:'Connect an API or local model in model connections to start a conversation.',agentError:'Could not complete the request.',
     language:'Language',
     limited:(name,reason) => name+' is connected. '+reason,
     limitWindows:{usage:'The usage limit has been reached.',five_hour:'The five-hour limit has been reached.',seven_day:'The weekly limit has been reached.',model:'The selected model has reached its usage limit.'},
     limitReset:time => 'Temporarily unavailable until '+time+'.',checkAfterReset:'The reset time has passed. Check model access again.',
-    connect:'Get started', world:'Choose your world', name:'Your company name', types:'Choose a company template', emptyStart:'One orchestrator on the map. You choose the departments as you go.', departments:'Template departments', newCompany:'Create a company',
+    connect:'Get started', world:'Choose your world', name:'Your company name', types:'Choose a company template', emptyStart:'One orchestrator on the map. You choose the departments as you go.',  newCompany:'Create a company',
     signin:'Sign in', invite:'Use an invitation', companyAddress:'Company address', invitationLink:'Invitation link',
     next:'Continue', back:'Back', retry:'Try again', search:'Find a world', empty:'No matching worlds.',
     composition:(departments,products) => `Departments: ${departments} · Products: ${products}`,
@@ -29,12 +29,12 @@ export const messages = {
     invalidInvite:'Paste the full invitation link from your company.'
   },
   ru: {
-    settingsLabel:'Настройки',comingSoon:'Скоро',minimize:'Свернуть',fullScreen:'На весь экран',restoreSize:'Вернуть размер',openingAgent:'Открываем терминал агента…',sections:'Разделы',account:'Учетная запись',mapTab:'Карта',subscriptionsTab:'Подписки и API',noTasks:'Пока без задач',loadingWorld:'Мир загружается…',worldFailed:'Не удалось загрузить мир.',map:'Карта компании',fitMap:'Вся карта',orchestrator:'Оркестратор',closeAgent:'Закрыть',chat:'Чат',terminal:'Терминал',replyModel:'Модель для ответа',yourMessage:'Твое сообщение',sendMessage:'Отправить',you:'Ты',welcome:'Я твой оркестратор. Чего ты хочешь добиться с командой в первую очередь?',waitingReply:'Ждем ответа…',noAgentModel:'Чтобы начать разговор, добавь API или локальную модель в подключениях.',agentError:'Не удалось завершить обмен. Переписка сохранена.',zoomIn:'Приблизить',zoomOut:'Отдалить',
+    settingsLabel:'Настройки',comingSoon:'Скоро',openingAgent:'Открываем терминал агента…',sections:'Разделы',account:'Учетная запись',noTasks:'Пока без задач',loadingWorld:'Мир загружается…',worldFailed:'Не удалось загрузить мир.',map:'Карта компании',orchestrator:'Оркестратор',replyModel:'Модель для ответа',you:'Ты',welcome:'Я твой оркестратор. Чего ты хочешь добиться с командой в первую очередь?',waitingReply:'Ждем ответа…',noAgentModel:'Чтобы начать разговор, добавь API или локальную модель в подключениях.',agentError:'Не удалось завершить запрос.',
     language:'Язык',
     limited:(name,reason) => name+' подключен. '+reason,
     limitWindows:{usage:'Лимит запросов исчерпан.',five_hour:'Исчерпан пятичасовой лимит.',seven_day:'Недельный лимит исчерпан.',model:'Исчерпан лимит выбранной модели.'},
     limitReset:time => 'Модель временно недоступна до '+time+'.',checkAfterReset:'Время сброса уже наступило. Проверь доступ к модели еще раз.',
-    connect:'Начало работы', world:'Выбери свой мир', name:'Название твоей компании', types:'Выбери шаблон компании', emptyStart:'На карте один оркестратор. Дальше ты сам выбираешь отделы.', departments:'Отделы шаблона', newCompany:'Создать компанию',
+    connect:'Начало работы', world:'Выбери свой мир', name:'Название твоей компании', types:'Выбери шаблон компании', emptyStart:'На карте один оркестратор. Дальше ты сам выбираешь отделы.',  newCompany:'Создать компанию',
     signin:'Войти', invite:'Войти по приглашению', companyAddress:'Адрес компании', invitationLink:'Ссылка-приглашение',
     next:'Дальше', back:'Назад', retry:'Попробовать снова', search:'Найти мир', empty:'Миры не найдены.',
     composition:(departments,products) => `Отделы: ${departments} · Продукты: ${products}`,

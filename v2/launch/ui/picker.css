@@ -74,7 +74,6 @@ h1 { margin:clamp(24px,4vw,44px) 0 24px; font:600 clamp(30px,4.2vw,50px)/1.1 var
 .actions button:disabled { opacity:.65; cursor:wait; }
 #company-name,#address { display:block; box-sizing:border-box; width:100%; min-height:46px; margin-block-start:8px; padding:10px 14px; color:var(--ink); background:var(--surface2); border:1px solid var(--line2); border-image:var(--field-frame,none); }
 
-#scene-type { margin:0 0 14px; color:var(--muted); }
 h1 { overflow-wrap:anywhere; }
 #retry { margin-block-start:12px; cursor:pointer; background:var(--surface2); border:1px solid var(--line2); }
 
@@ -106,10 +105,9 @@ h1 { overflow-wrap:anywhere; }
 #template-details > [inert] { visibility:hidden; }
 .template-preview h2 { margin:0; font:600 clamp(19px,2vw,25px)/1.2 var(--f-display); }
 .template-preview p { margin:5px 0 0; font-size:14px; line-height:1.45; }
-.template-preview small,.template-preview .guide,.department-list { color:var(--muted); }
+.template-preview small,.template-preview .guide { color:var(--muted); }
 .template-preview small { display:block; margin-block-start:4px; }
 .template-preview .guide { border-block-start:1px solid var(--line); margin-block-start:10px; padding-block-start:8px; font-size:13px; }
-.department-list { margin:6px 0 12px; overflow-wrap:anywhere; }
 .template-choice { position:relative; min-width:0; display:grid; grid-template-columns:minmax(0,1fr) 1em; align-items:center; gap:6px; min-height:44px; padding:8px 12px; font:600 14px/1.35 var(--f-body); overflow-wrap:anywhere; background:var(--card-fill,var(--surface2)); border:1px solid var(--card-line,var(--line2)); border-image:var(--switch-frame,none); border-radius:var(--choice-radius,0); cursor:pointer; }
 .template-choice input { position:absolute; width:1px; height:1px; opacity:0; }
 .template-choice:has(:checked) { color:var(--pressed-ink,var(--on-button)); background:var(--pressed-fill,var(--button)); border-color:var(--selection,var(--accent)); border-image:var(--pressed-frame,none); box-shadow:0 0 0 2px var(--selection,var(--accent)); }
@@ -237,8 +235,6 @@ body:has(#scene-step:not([hidden])) {padding:0;overflow:hidden}
 #game-sections {display:flex;align-items:center}
 .workspace-account {position:relative;justify-self:end}
 #account-menu {position:absolute;inset-inline-end:0;top:100%;margin-block-start:6px;padding:12px;min-inline-size:12rem}
-#account-menu h1 {margin:0;font-size:1.1rem}
-#scene-type {color:var(--muted);margin:4px 0 12px}
 #open-agent {position:absolute;bottom:16px;left:50%;transform:translateX(-50%)}
 .map-wire {fill:none;stroke:var(--line2);stroke-width:1.6;vector-effect:non-scaling-stroke;stroke-linejoin:round}
 .map-block,.map-hub {fill:var(--surface);stroke:var(--line2);stroke-width:2}

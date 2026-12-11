@@ -45,12 +45,12 @@ const templates = starters.map(({key, departments}) => {
 });
 writeFileSync(join(root, 'ui/company-templates.json'), JSON.stringify(templates));
 copyFileSync(source('repo:.github/assets/logo.svg'), join(root, 'ui/favicon.svg'));
-const layout = readFileSync(join(root, 'ui/picker.css'), 'utf8');
 rmSync(join(root,'ui/runtime'),{recursive:true,force:true});
 await bundle(join(root,'workspace/schematic.js'),join(root,'ui/runtime/schematic.js'));
 await buildWindow(root);
 await bundle(join(root,'ui/picker.js'),join(root,'ui/entry.js'),['./runtime/*','/ui/runtime/*']);
 prepareChrome(root,sources.repo);
+const sharedStyles=readFileSync(join(root,'ui/picker.css'),'utf8')+readFileSync(join(root,'ui/runtime/chrome.css'),'utf8');
 copyFileSync(join(sources.repo,'node_modules/@xterm/xterm/LICENSE'),join(root,'ui/runtime/xterm-LICENSE.txt'));
 for (const entry of readdirSync(join(root,'worlds'), {withFileTypes:true}).filter(item => item.isDirectory())) {
   const dir = join(root,'worlds',entry.name), out = join(dir,'art');
@@ -93,7 +93,7 @@ for (const entry of readdirSync(join(root,'worlds'), {withFileTypes:true}).filte
   const skin = assets.sourceSkin && builtinSkin(assets.sourceSkin);
   if (assets.sourceSkin && !skin) throw new Error('Missing approved skin: '+assets.sourceSkin);
   const style = readFileSync(join(dir, 'theme.css'), 'utf8').replaceAll('@art/', '/worlds/' + entry.name + '/art/');
-  const used = new Set(Array.from((layout + style + readFileSync(join(root,'ui/runtime/chrome.css'),'utf8')).matchAll(/var\(--([\w-]+)/g), match => match[1]));
+  const used = new Set(Array.from((sharedStyles + style).matchAll(/var\(--([\w-]+)/g), match => match[1]));
   const tokens = Object.entries(skin?.colors || {}).filter(([key]) => used.has(key.replaceAll('_','-'))).map(([key,value]) => '  --'+key.replaceAll('_','-')+': '+value+';');
   for (const [role,families] of Object.entries(skin?.fonts || {})) if (used.has('f-'+role)) tokens.push('  --f-'+role+': '+families.join(', ')+';');
   if (assets.kit) {

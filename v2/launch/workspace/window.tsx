@@ -1,3 +1,4 @@
+import workspaceRoutes from '../ui/workspace-routes.json';
 import { awaitingReply, useInbox } from './use-inbox';
 import { Fragment, lazy, Suspense, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -5,7 +6,7 @@ import { flushSync } from 'react-dom';
 import { AgentWindowLayout, WordButton } from '../../../apps/web/src/screens/AgentWindowLayout';
 import { Navigation, type Camera } from './navigation';
 import { PanelFrame } from '../../../apps/web/src/ui/SidePanels';
-import { AddPicture } from '../../../apps/web/src/ui/AddPicture';
+import { ChatComposer } from '../../../apps/web/src/ui/ChatComposer';
 import { ChatEntry } from '../../../apps/web/src/ui/AgentChat';
 import { useChatScroll } from '../../../apps/web/src/ui/chat-scroll';
 import {
@@ -13,7 +14,6 @@ import {
   CHAT_ICON,
   INBOX_ICON,
   NOTEBOOK_ICON,
-  SEND_ICON,
   TERMINAL_ICON,
 } from '../../../apps/web/src/ui/agent-window-icons';
 import { SectionGlyph } from '../../../apps/web/src/ui/shell-glyphs';
@@ -26,6 +26,7 @@ const Terminal = lazy(() =>
 );
 const el = (id: string) => document.getElementById(id)!;
 type Options = {
+  page: string;
   company: { name: string };
   pack: { id: string; surface?: string; opening?: Record<string, string> };
   language: Language;
@@ -33,15 +34,7 @@ type Options = {
 };
 type Mode = 'open' | 'minimized' | 'closed';
 
-function Conversation({
-  options,
-  mode,
-  setMode,
-}: {
-  options: Options;
-  mode: Mode;
-  setMode: (m: Mode) => void;
-}) {
+function Conversation({ options, mode, setMode }: { options: Options; mode: Mode; setMode: (m: Mode) => void }) {
   const { labels } = options,
     t = useT(),
     box = useRef<HTMLElement>(null);
@@ -71,7 +64,7 @@ function Conversation({
     try {
       await submit(retry.current);
       retry.current = null;
-      edit((draft) => draft.trim() === message ? '' : draft);
+      edit((draft) => (draft.trim() === message ? '' : draft));
       fail(false);
     } catch {
       fail(true);
@@ -83,13 +76,13 @@ function Conversation({
   const welcome = options.pack.opening?.[options.language] || options.pack.opening?.en || labels.welcome;
   const action = terminal ? t.window.showChat : t.window.showTerminal;
   const connect = (
-    <a href="#plans" className="btn small ghost">
+    <a href={'#' + workspaceRoutes.subscriptions} className="btn small ghost">
       {t.shell.tabs.subscriptions}
     </a>
   );
   const connectAction = (
     <div className="chat-connect">
-      <a href="#plans" className="btn">
+      <a href={'#' + workspaceRoutes.subscriptions} className="btn">
         <SectionGlyph section="subscriptions" egypt={options.pack.surface === 'papyrus'} />
         {labels.plans}
       </a>
@@ -127,9 +120,6 @@ function Conversation({
       title={title}
       terminal={terminal}
       box={box}
-      currentTask={undefined}
-      requests={[]}
-      onRequestsChanged={() => {}}
       onClose={() => setMode('closed')}
       place={{
         minimized: mode === 'minimized',
@@ -192,52 +182,29 @@ function Conversation({
                   {turn.text}
                 </ChatEntry>
                 <ChatEntry side="agent" who={title}>
-                  {turn.reply || (awaitingReply(turn) ? labels.waitingReply : '')}
-                  {(turn.state === 'failed' || turn.state === 'interrupted') && <p>{labels.agentError}</p>}
+                  {turn.reply || (awaitingReply(turn) ? labels.waitingReply : labels.agentError)}
+                  {turn.reply && (turn.state === 'failed' || turn.state === 'interrupted') && (
+                    <p>{labels.agentError}</p>
+                  )}
                 </ChatEntry>
               </Fragment>
             ))}
             {!model && view && connectAction}
           </div>
-          <form
+          <ChatComposer
             id="agent-compose"
-            className="t-in chat-in"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void send();
+            pictureId="agent-picture"
+            canSend={Boolean(model && text.trim() && !sending)}
+            send={send}
+            field={{
+              id: 'agent-text',
+              value: text,
+              maxLength: 4096,
+              placeholder: t.window.placeholder,
+              disabled: !model,
+              onChange: (e) => edit(e.target.value),
             }}
-          >
-            <label className="sr" htmlFor="agent-text">
-              {t.window.placeholder}
-            </label>
-            <textarea
-              id="agent-text"
-              rows={1}
-              disabled={!model}
-              placeholder={t.window.placeholder}
-              value={text}
-              maxLength={4096}
-              onChange={(e) => edit(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                  e.preventDefault();
-                  void send();
-                }
-              }}
-            />
-            <AddPicture id="agent-picture" disabled onFiles={() => {}} />
-            <button
-              className="chat-send"
-              type="submit"
-              aria-label={t.window.chat.send}
-              title={t.window.chat.send}
-              disabled={!model || !text.trim() || sending}
-            >
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d={SEND_ICON} />
-              </svg>
-            </button>
-          </form>
+          />
         </>
       )}
       {(failed || unavailable) && (
@@ -249,12 +216,7 @@ function Conversation({
   );
 }
 
-export async function mountWindow(
-  options: Options,
-  signal: AbortSignal,
-  camera: Camera,
-  initialScale: number,
-) {
+export async function mountWindow(options: Options, signal: AbortSignal, camera: Camera, initialScale: number) {
   let t = await loadMessages(options.language);
   signal.throwIfAborted();
   const root = createRoot(el('agent-mount'));
@@ -285,7 +247,7 @@ export async function mountWindow(
   return {
     zoom: (value: number) => setScale(value),
     show: () => flushSync(() => open()),
-    async translate(next: Options) {
+    async update(next: Options) {
       options = next;
       const loaded = await loadMessages(next.language);
       if (signal.aborted || options !== next) return;

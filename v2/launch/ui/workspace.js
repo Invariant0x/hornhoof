@@ -12,10 +12,11 @@ export function leaveWorkspace() {
 export function enterWorkspace(options) {
   const { company, pack, language, labels } = options;
   if (active?.company === company) {
-    if (active.options.language !== language) {
+    if (active.options.language !== language || active.options.page !== options.page) {
+      const changedLanguage = active.options.language !== language;
       active.options = options;
-      active.map?.translate?.(options);
-      active.conversation?.translate(options);
+      if (changedLanguage) active.map?.translate?.(options);
+      active.conversation?.update(options);
       el('world-status').textContent = el('world-retry').hidden ? labels.loadingWorld : labels.worldFailed;
     }
     return;
@@ -76,7 +77,9 @@ export function enterWorkspace(options) {
     map.translate?.(visit.options);
     el('open-agent').addEventListener('click', openAgent, { signal });
     signal.throwIfAborted();
-    visit.conversation = await mountWindow(visit.options, signal, map, scale);
+    const openingOptions = visit.options;
+    visit.conversation = await mountWindow(openingOptions, signal, map, scale);
+    if (openingOptions !== visit.options && !signal.aborted) await visit.conversation.update(visit.options);
     signal.throwIfAborted();
     progress(1);
     section.dataset.state = 'ready';
