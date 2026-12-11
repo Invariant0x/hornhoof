@@ -14,7 +14,7 @@ export function Navigation({
   camera,
   scale,
 }: {
-  options: { page: string; company: { name: string }; pack: { surface?: string } };
+  options: { page: string; remote?: boolean; company: { name: string }; pack: { surface?: string } };
   camera: Camera;
   scale: number;
 }) {
@@ -54,7 +54,7 @@ export function Navigation({
             className: active ? 'on' : '',
             'aria-current': active ? ('page' as const) : undefined,
           };
-          return key === 'subscriptions' ? (
+          return key === 'subscriptions' && !options.remote ? (
             <a key={key} {...props} href={'#' + target}>
               {content}
             </a>
@@ -64,7 +64,7 @@ export function Navigation({
               {...props}
               id={key === 'map' ? 'map-home' : undefined}
               type="button"
-              disabled={!target}
+              disabled={!target || (key === 'subscriptions' && options.remote)}
               onClick={() => {
                 if (target) location.hash = target;
               }}
@@ -89,6 +89,17 @@ export function Navigation({
                   <a className="mi" key={key} href={'#' + workspaceRoutes.settings}>
                     {label}
                   </a>
+                ) : key === 'logout' && options.remote ? (
+                  <button
+                    className="mi"
+                    key={key}
+                    type="button"
+                    onClick={async () => {
+                      if ((await fetch('/auth/logout', { method: 'POST' })).ok) location.replace('/');
+                    }}
+                  >
+                    {label}
+                  </button>
                 ) : (
                   <button type="button" key={key} className="mi" disabled>
                     {label}

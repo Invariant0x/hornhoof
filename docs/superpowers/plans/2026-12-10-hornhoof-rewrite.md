@@ -81,6 +81,9 @@ The first V2 installer saved up to 4000 characters in `goal.json`. The current t
 
 ## One inbox delivery path
 
+**Current increment.** V2 now has addressed mail, native pull and acknowledgement, and the original Inbox panel beside Terminal. The public wizard creates a personal login, department invitations and private agent access. Next, demonstrate one bounded idle wakeup through the same mailbox before connecting Task Tracker. See the [verification record](../../../v2/launch/REVIEW.md#public-company-access-and-addressed-agent-mail).
+
+
 The shipped agent inbox already records senders, task references and read state, and exposes it to agents. Today it can also attach letters to turns, while the terminal layer has its own input and prompt detection. Preserve the useful concepts as migration inputs. Use one inbox contract for personal and team scopes, with an independent store for each scope and one recipient queue in the relevant store. [Current inbox](../../../apps/server/src/modules/conversation/inbox.ts) · [Terminal prompt detection](../../../apps/node/src/terminal/input.ts)
 
 1. Persist human requests sent through the app, agent messages and task wakeups as addressed inbox entries. Give each entry an ID, source, scope, recipient and optional task or session reference. The browser and agents can show the same delivery state. Manual typing in a live terminal remains a direct human action.

@@ -1,4 +1,5 @@
 """Build the files served at hornhoof.org/v2/ into a new directory."""
+import re
 import gzip
 import hashlib
 import os
@@ -28,26 +29,41 @@ def publish(file, extension):
     file.rename(files / (digest + extension))
     return digest
 
+def export(image, arch, target):
+    subprocess.run(["go", "run", "github.com/google/go-containerregistry/cmd/crane@v0.22.1",
+                    "export", "--platform", "linux/" + arch, image, str(target)], check=True)
+
+def add_link_client(tar, arch):
+    reference = re.search(r"COPY --from=(fatedier/frpc:[^ ]+@sha256:[a-f0-9]{64}) ", (source.parents[1] / "Dockerfile").read_text())[1]
+    archive = out / ("frpc-" + arch + ".tar")
+    export(reference, arch, archive)
+    with tarfile.open(archive) as image:
+        entry = image.getmember("usr/bin/frpc")
+        data = image.extractfile(entry)
+        entry.name, entry.mode = "usr/local/bin/frpc", 0o555
+        tar.addfile(entry, data)
+    archive.unlink()
+
 def rootfs(arch):
     exe = out / ("server-" + arch)
     compile_go(source, exe, "linux", arch)
     # The base supplies TLS roots and the shared libraries of official Linux clients.
     base = out / ("base-" + arch + ".tar")
     image = "gcr.io/distroless/cc-debian12@sha256:9dac0a79194e45a7da0158a9c6da57b217585af0786db3845d1f0ec1a0dd182f"
-    subprocess.run(["go", "run", "github.com/google/go-containerregistry/cmd/crane@v0.22.1",
-                    "export", "--platform", "linux/" + arch, image, str(base)], check=True)
+    export(image, arch, base)
     archive = out / (arch + ".tgz")
     with archive.open("wb") as raw, gzip.GzipFile(filename="", fileobj=raw, mode="wb", mtime=0) as compressed:
         with tarfile.open(fileobj=compressed, mode="w|") as tar, exe.open("rb") as data:
             with tarfile.open(base) as support:
                 for entry in sorted(support, key=lambda e: (e.islnk(), e.name)):
                     tar.addfile(entry, support.extractfile(entry) if entry.isfile() else None)
+            add_link_client(tar, arch)
             add_terminal_files(tar, arch, out)
-            license_file = source / "licenses/littlefs.txt"
-            notice = tarfile.TarInfo("littlefs-LICENSE.txt")
-            notice.size, notice.mode = license_file.stat().st_size, 0o444
-            with license_file.open("rb") as terms:
-                tar.addfile(notice, terms)
+            for license_file in sorted((source / "licenses").glob("*.txt")):
+                notice = tarfile.TarInfo(license_file.stem + "-LICENSE.txt")
+                notice.size, notice.mode = license_file.stat().st_size, 0o444
+                with license_file.open("rb") as terms:
+                    tar.addfile(notice, terms)
             directory = tarfile.TarInfo("data/")
             directory.type, directory.mode = tarfile.DIRTYPE, 0o555
             tar.addfile(directory)

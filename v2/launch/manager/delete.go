@@ -86,6 +86,9 @@ func deleteProject(p project) error {
 	if p.legacy != nil {
 		err = legacyCompose(p.legacy, []string{"down"})
 	} else {
+		if err = releasePublicAddress(p); err != nil {
+			return err
+		}
 		err = removeManaged(p, group)
 
 		if err == nil {
@@ -101,6 +104,23 @@ func deleteProject(p project) error {
 	return err
 }
 
+// Release the name before deleting its only saved credential, including on a stopped project.
+func releasePublicAddress(p project) error {
+	if !p.publicAccess {
+		return nil
+	}
+	if p.state != "running" {
+		if _, err := docker("start", p.id); err != nil {
+			return err
+		}
+		defer docker("stop", p.id)
+	}
+	if err := waitReady(p.port); err != nil {
+		return err
+	}
+	_, err := docker("exec", p.id, "/hornhoof", "release-link")
+	return err
+}
 func removeConfig(file string) error {
 	// Earlier releases kept the lock beside compose.yaml.
 	for _, p := range []string{planKeyFile(file), file + ".lock", file} {

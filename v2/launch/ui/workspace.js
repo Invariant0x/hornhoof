@@ -51,6 +51,7 @@ export function enterWorkspace(options) {
     signal.throwIfAborted();
     const openAgent = () => {
       visit.conversation?.show();
+      if (!el('agent-window')) return;
       const cover = el('agent-window').getBoundingClientRect(),
         view = host.getBoundingClientRect();
       const middle =

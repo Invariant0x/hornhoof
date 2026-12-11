@@ -38,7 +38,7 @@ export function useInboxCount(agentId: string, liveId: string | undefined, fromC
 
 /* The newest letters, as many as the person asked to see, read again whenever the inbox changes. What was shown stays while
    it is read again. Answers can come back out of order; one older than the one shown is dropped. */
-function useLetters(agentId: string, liveId: string | undefined) {
+function useLetters(agentId: string, liveId: string | undefined, revision?: string) {
   const path = inboxPath(agentId);
   const [wanted, setWanted] = useState(LETTER_PAGE);
   const [view, setView] = useState<InboxView | undefined>(undefined);
@@ -78,7 +78,12 @@ function useLetters(agentId: string, liveId: string | undefined) {
   }, [read]);
   useStream(m => {
     if (m.type === 'reconnected' || (m.type === 'inbox' && m.agentId === liveId)) void read(wanted);
-  });
+  }, revision === undefined);
+  const lastRevision = useRef(revision);
+  useEffect(() => {
+    if (lastRevision.current !== revision) void read(wanted);
+    lastRevision.current = revision;
+  }, [read, revision, wanted]);
 
   /* What a person's mark did, as its answer says, until the inbox is read again; a read asked before it is dropped. */
   const marked = (ids: string[] | 'all', unreadCount: number) => {
@@ -274,9 +279,9 @@ function ListHead({ children }: { children?: ReactNode }) {
 /* The employee's inbox, a panel of its window: how its letters come, then every letter, newest first, with the unread ones
    marked. The CEO, the CEO delegate and whoever runs its department change how they come and mark them read. onUnread hears
    how many are unread, each time the panel learns it. */
-export function Inbox({ agentId, liveId, hasDepartment, onClose, onUnread }: { agentId: string; liveId: string | undefined; hasDepartment: boolean; onClose(): void; onUnread?(n: number): void }) {
+export function Inbox({ agentId, liveId, hasDepartment, onClose, onUnread, revision, deliveryNote }: { revision?: string; deliveryNote?: string; agentId: string; liveId: string | undefined; hasDepartment: boolean; onClose(): void; onUnread?(n: number): void }) {
   const t = useT();
-  const { view, failure, reading, again, more, marked } = useLetters(agentId, liveId);
+  const { view, failure, reading, again, more, marked } = useLetters(agentId, liveId, revision);
   const heading = useRef<HTMLHeadingElement>(null);
   const [failed, setFailed] = useState<string | 'all' | null>(null);
   const unread = view?.unreadCount;
@@ -360,7 +365,7 @@ export function Inbox({ agentId, liveId, hasDepartment, onClose, onUnread }: { a
   }
   return (
     <PanelFrame label={t.agentInbox.panel} busy={loading} kind="inbox" onClose={onClose}>
-      {view && <DeliveryMode agentId={agentId} view={view} hasDepartment={hasDepartment} onSaved={again} />}
+      {deliveryNote ? <p className="inbox-what">{deliveryNote}</p> : view && <DeliveryMode agentId={agentId} view={view} hasDepartment={hasDepartment} onSaved={again} />}
       {list}
     </PanelFrame>
   );

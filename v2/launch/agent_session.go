@@ -19,7 +19,8 @@ type agentSessions struct {
 	mu       sync.Mutex
 	store    projectStore
 	models   *agentModels
-	bin      string
+	verified *agentBinary
+	agent    teamAgent
 	live     map[string]*opencode.Session
 }
 
@@ -36,22 +37,15 @@ func (s *agentSessions) open(ctx context.Context, id string) (*opencode.Session,
 		}
 		s.remove(id, sess)
 	}
-	if s.bin == "" {
-		dir, err := os.MkdirTemp("", "verified-agent-")
-		if err != nil {
-			return nil, err
-		}
-		s.bin, err = device.Executable(ctx, s.store, dir, "opencode")
-		if err != nil {
-			os.RemoveAll(dir)
-			return nil, fmt.Errorf("could not prepare OpenCode: %w", err)
-		}
+	bin, err := s.verified.get(ctx, s.store)
+	if err != nil {
+		return nil, err
 	}
 	url := "http://127.0.0.1:8080/internal/model/" + id
 	if m.Protocol == "anthropic" {
 		url += "/v1"
 	}
-	sess, err := opencode.Open(ctx, s.bin, id, opencode.Model{ID: m.Model, Protocol: m.Protocol, URL: url, Key: s.modelToken(id)}, s.archives)
+	sess, err := opencode.Open(ctx, bin, id, opencode.Model{ID: m.Model, Protocol: m.Protocol, URL: url, Key: s.modelToken(id), Agent: s.agent.Name, MailURL: "http://127.0.0.1:8080/internal/agent-mail/" + s.agent.ID, MailKey: plan.Grant(s.secret, "mail/"+s.agent.ID)}, s.archives)
 	if err != nil {
 		return nil, err
 	}
@@ -78,4 +72,27 @@ func (s *agentSessions) remove(id string, sess *opencode.Session) {
 	sess.Stop()
 	os.RemoveAll(sess.Dir)
 	delete(s.live, id)
+}
+
+type agentBinary struct {
+	mu   sync.Mutex
+	path string
+}
+
+func (b *agentBinary) get(ctx context.Context, store projectStore) (string, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.path != "" {
+		return b.path, nil
+	}
+	dir, err := os.MkdirTemp("", "verified-agent-")
+	if err != nil {
+		return "", err
+	}
+	b.path, err = device.Executable(ctx, store, dir, "opencode")
+	if err != nil {
+		os.RemoveAll(dir)
+		return "", fmt.Errorf("could not prepare OpenCode: %w", err)
+	}
+	return b.path, nil
 }

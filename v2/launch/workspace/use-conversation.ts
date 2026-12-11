@@ -2,18 +2,18 @@ import { useEffect, useRef, useState } from 'react';
 
 type Message = { id: string; provider: string; text: string };
 type Turn = Message & { state: string; reply?: string; at?: number };
-type View = { turns: Turn[]; models: { id: string; name: string }[] };
+type View = { inbox?: { total: number; unread: number }; turns: Turn[]; models: { id: string; name: string }[] };
 type Reader = { refresh(): void; accept(view: View): void };
 
 export const awaitingReply = (turn: Turn) => turn.state === 'queued' || turn.state === 'running';
 
-async function conversation(init: RequestInit): Promise<View> {
-  const response = await fetch('/api/orchestrator', init);
+async function conversation(path: string, init: RequestInit): Promise<View> {
+  const response = await fetch(path, init);
   if (!response.ok) throw Error('Could not read the conversation');
   return response.json();
 }
 
-export function useInbox(visible: boolean) {
+export function useConversation(visible: boolean, path: string) {
   const [view, setView] = useState<View | null>(null);
   const [unavailable, setUnavailable] = useState(false);
   const reader = useRef<Reader | null>(null);
@@ -37,7 +37,7 @@ export function useInbox(visible: boolean) {
       const request = new AbortController();
       pending = request;
       try {
-        const next = await conversation({ signal: request.signal });
+        const next = await conversation(path, { signal: request.signal });
         if (!request.signal.aborted) accept(next);
       } catch {
         if (request.signal.aborted) return;
@@ -53,10 +53,10 @@ export function useInbox(visible: boolean) {
       stop();
       document.removeEventListener('visibilitychange', refresh);
     };
-  }, [visible]);
+  }, [visible, path]);
 
   async function submit(message: Message) {
-    const next = await conversation({
+    const next = await conversation(path, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(message),

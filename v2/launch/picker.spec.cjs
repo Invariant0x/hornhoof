@@ -558,3 +558,25 @@ test('the acknowledged turn appears without erasing the next draft',async({page,
   await expect(page.getByRole('log')).toContainText('Received.',{timeout:2500});
   await expect(text).toHaveValue('Next draft');
 });
+
+for (const world of ['cyberpunk','egypt']) {
+  test(world+' shares the company field design with public access controls',async({page,companyURL})=>{
+    await page.goto(companyURL);
+    await page.locator('#create').click();
+    await page.locator('#world-grid label').filter({has:page.locator('input[value="'+world+'"]')}).click();
+    await page.locator('#next').click();
+    await expect(page.locator('#name-step')).toBeVisible();
+    const share=page.locator('#share-company');
+    await share.press('Space');
+    await expect(share).toBeChecked();
+    const style=async selector=>page.locator(selector).evaluate(el=>{
+      const css=getComputedStyle(el);
+      return [css.backgroundColor,css.borderTopColor,css.borderImageSource,css.minHeight];
+    });
+    for (const selector of ['.address-input','#owner-email','#owner-password']) {
+      expect(await style(selector)).toEqual(await style('#company-name'));
+    }
+    expect(await share.evaluate(el=>getComputedStyle(el).appearance)).toBe('none');
+    expect(await page.locator('#share-fields').evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+  });
+}

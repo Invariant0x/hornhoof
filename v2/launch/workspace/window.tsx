@@ -1,6 +1,6 @@
 import workspaceRoutes from '../ui/workspace-routes.json';
-import { awaitingReply, useInbox } from './use-inbox';
-import { Fragment, lazy, Suspense, useRef, useState } from 'react';
+import { awaitingReply, useConversation } from './use-conversation';
+import { Fragment, lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import { AgentWindowLayout, WordButton } from '../../../apps/web/src/screens/AgentWindowLayout';
@@ -21,20 +21,39 @@ import { LanguageContext, loadMessages, useT } from '../../../apps/web/src/i18n'
 import type { Language } from '../../../apps/web/src/i18n/plural';
 import type { Messages } from '../../../apps/web/src/i18n/en';
 
+const Inbox = lazy(() => import('../../../apps/web/src/ui/Inbox').then((m) => ({ default: m.Inbox })));
+type Agent = { id: string; name: string; department?: string };
+const orchestrator = { id: 'orchestrator', name: 'Orchestrator' };
 const Terminal = lazy(() =>
   import('../../../apps/web/src/ui/AgentTerminal').then((m) => ({ default: m.AgentTerminal })),
 );
 const el = (id: string) => document.getElementById(id)!;
 type Options = {
   page: string;
-  company: { name: string };
+  remote?: boolean;
+  departments: string[];
+  company: { name: string; buildings?: string[] };
   pack: { id: string; surface?: string; opening?: Record<string, string> };
   language: Language;
   labels: Record<string, string>;
 };
 type Mode = 'open' | 'minimized' | 'closed';
 
-function Conversation({ options, mode, setMode }: { options: Options; mode: Mode; setMode: (m: Mode) => void }) {
+function Conversation({
+  agent,
+  agents,
+  changeAgent,
+  options,
+  mode,
+  setMode,
+}: {
+  agent: Agent;
+  agents: Agent[];
+  changeAgent: (id: string) => void;
+  options: Options;
+  mode: Mode;
+  setMode: (m: Mode) => void;
+}) {
   const { labels } = options,
     t = useT(),
     box = useRef<HTMLElement>(null);
@@ -43,7 +62,10 @@ function Conversation({ options, mode, setMode }: { options: Options; mode: Mode
     [text, edit] = useState(''),
     [sending, setSending] = useState(false),
     [failed, fail] = useState(false);
-  const { view, unavailable, submit, refresh } = useInbox(mode === 'open');
+  const base = '/api/agents/' + encodeURIComponent(agent.id);
+  const path = !options.remote && agent.id === 'orchestrator' ? '/api/orchestrator' : base + '/conversation';
+  const { view, unavailable, submit, refresh } = useConversation(mode === 'open', path);
+  const unread = view?.inbox?.unread ?? 0;
   const retry = useRef<{ id: string; text: string; provider: string } | null>(null);
   const model = view?.models.find((m) => m.id === selected) || view?.models[0];
   const turns = view?.turns || [];
@@ -80,7 +102,9 @@ function Conversation({ options, mode, setMode }: { options: Options; mode: Mode
       {t.shell.tabs.subscriptions}
     </a>
   );
-  const connectAction = (
+  const connectAction = options.remote ? (
+    <p className="agent-note">{labels.askOwner}</p>
+  ) : (
     <div className="chat-connect">
       <a href={'#' + workspaceRoutes.subscriptions} className="btn">
         <SectionGlyph section="subscriptions" egypt={options.pack.surface === 'papyrus'} />
@@ -91,6 +115,18 @@ function Conversation({ options, mode, setMode }: { options: Options; mode: Mode
   const settings = (close: () => void) => (
     <PanelFrame label={t.window.card} onClose={close}>
       <div className="model-card">
+        {agents.length > 1 && (
+          <label>
+            {labels.agentName}
+            <select value={agent.id} onChange={(e) => changeAgent(e.target.value)}>
+              {agents.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {nameOf(a)}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <label>
           {labels.replyModel}
           <select
@@ -109,11 +145,15 @@ function Conversation({ options, mode, setMode }: { options: Options; mode: Mode
             ))}
           </select>
         </label>
-        {connect}
+        {!options.remote && connect}
       </div>
     </PanelFrame>
   );
-  const title = labels.orchestrator;
+  const nameOf = (a: Agent) =>
+    a.id === 'orchestrator'
+      ? labels.orchestrator
+      : options.departments[options.company.buildings?.indexOf(a.department || '') ?? -1] || a.name;
+  const title = nameOf(agent);
   return (
     <AgentWindowLayout
       id="agent-window"
@@ -128,7 +168,7 @@ function Conversation({ options, mode, setMode }: { options: Options; mode: Mode
         onRestore: () => setMode('open'),
       }}
       toolbar={
-        <span id={terminal ? 'chat-tab' : 'terminal-tab'}>
+        <span hidden={options.remote} id={terminal ? 'chat-tab' : 'terminal-tab'}>
           <WordButton
             label={action}
             icon={terminal ? CHAT_ICON : TERMINAL_ICON}
@@ -142,7 +182,27 @@ function Conversation({ options, mode, setMode }: { options: Options; mode: Mode
         </span>
       }
       panels={[
-        { id: 'inbox', label: t.agentInbox.panel, icon: INBOX_ICON, disabled: true, render: () => null },
+        {
+          id: 'inbox',
+          label: t.agentInbox.panel,
+          icon: INBOX_ICON,
+          count: { n: unread, label: t.agentInbox.button(unread) },
+          render: (close) => (
+            <Suspense fallback={null}>
+              <Inbox
+                agentId={agent.id}
+                liveId={agent.id}
+                hasDepartment={Boolean(agent.department)}
+                deliveryNote={labels.pullMail}
+                revision={(view?.inbox?.total ?? 0) + '/' + unread}
+                onClose={close}
+                onUnread={(n) => {
+                  if (n !== unread) refresh();
+                }}
+              />
+            </Suspense>
+          ),
+        },
         { id: 'notebook', label: t.window.notebook, icon: NOTEBOOK_ICON, disabled: true, render: () => null },
         { id: 'card', label: t.window.card, icon: CARD_ICON, render: settings },
       ]}
@@ -152,7 +212,11 @@ function Conversation({ options, mode, setMode }: { options: Options; mode: Mode
           <Suspense fallback={<div className="t-load">{labels.openingAgent}</div>}>
             <Terminal
               key={model.id}
-              path={'/api/orchestrator/terminal?provider=' + encodeURIComponent(model.id)}
+              path={
+                (agent.id === 'orchestrator' ? '/api/orchestrator' : base) +
+                '/terminal?provider=' +
+                encodeURIComponent(model.id)
+              }
               program="OpenCode"
               onGone={() => fail(true)}
             />
@@ -174,7 +238,7 @@ function Conversation({ options, mode, setMode }: { options: Options; mode: Mode
             onScroll={onScroll}
           >
             <ChatEntry side="agent" who={title}>
-              {welcome}
+              {agent.id === 'orchestrator' ? welcome : title}
             </ChatEntry>
             {turns.map((turn) => (
               <Fragment key={turn.id}>
@@ -225,6 +289,36 @@ export async function mountWindow(options: Options, signal: AbortSignal, camera:
   function App({ opts, words }: { opts: Options; words: Messages }) {
     const [mode, setMode] = useState<Mode>('open');
     const [scale, report] = useState(initialScale);
+    const [agents, setAgents] = useState<Agent[]>(opts.remote ? [] : [orchestrator]);
+    const [selected, select] = useState('');
+    const [teamFailed, setTeamFailed] = useState(false);
+    const [attempt, retry] = useState(0);
+    useEffect(() => {
+      const controller = new AbortController();
+      fetch('/api/team', { signal: controller.signal })
+        .then(async (r) => {
+          if (!r.ok) throw Error();
+          const team = await r.json();
+          if (!controller.signal.aborted) {
+            setAgents(team.agents);
+            setTeamFailed(false);
+          }
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setTeamFailed(true);
+        });
+      return () => controller.abort();
+    }, [opts.page, attempt]);
+    const current = agents.find((a) => a.id === selected) || agents[0];
+    useEffect(() => {
+      const button = el('open-agent');
+      button.hidden = !current;
+      if (current)
+        button.textContent =
+          current.id === 'orchestrator'
+            ? opts.labels.orchestrator
+            : opts.departments[opts.company.buildings?.indexOf(current.department || '') ?? -1] || current.name;
+    }, [current, opts]);
     setScale = report;
     open = () => setMode('open');
     return (
@@ -237,7 +331,22 @@ export async function mountWindow(options: Options, signal: AbortSignal, camera:
         }}
       >
         <Navigation options={opts} camera={camera} scale={scale} />
-        <Conversation options={opts} mode={mode} setMode={setMode} />
+        {teamFailed && (
+          <button className="workspace-agent-picker hud" onClick={() => retry((n) => n + 1)}>
+            {opts.labels.retry}
+          </button>
+        )}
+        {current && (
+          <Conversation
+            key={current.id}
+            agent={current}
+            agents={agents}
+            changeAgent={select}
+            options={opts}
+            mode={mode}
+            setMode={setMode}
+          />
+        )}
       </LanguageContext.Provider>
     );
   }

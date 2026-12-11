@@ -170,7 +170,7 @@ func setProject(name, display string, old *project, existing []project, percent,
 			}
 		}()
 	}
-	keys, err := browserPublicKeys(file)
+	keys, err := projectLaunchKeys(file)
 	if err != nil {
 		cleanImage(tag)
 		return err
@@ -223,7 +223,7 @@ func projectPort(old *project, existing []project) (int, error) {
 	}
 	return availablePort(existing)
 }
-func renderCompose(name, display, tag string, port, percent, diskGiB int, limits limits, browserKeys ...string) string {
+func renderCompose(name, display, tag string, port, percent, diskGiB int, limits limits, browserKeys ...launchKeys) string {
 	diskSettings := ""
 	if diskGiB > 0 {
 		size := int64(diskGiB) << 30
@@ -233,7 +233,8 @@ func renderCompose(name, display, tag string, port, percent, diskGiB int, limits
 			nameSetting = "      HORNHOOF_PROJECT_NAME: " + string(quoted) + "\n"
 		}
 		if len(browserKeys) > 0 {
-			nameSetting += "      HORNHOOF_PROFILE_PUBLIC_KEYS: '" + browserKeys[0] + "'\n"
+			nameSetting += "      HORNHOOF_LINK_WRAP_KEY: " + browserKeys[0].link + "\n"
+			nameSetting += "      HORNHOOF_PROFILE_PUBLIC_KEYS: '" + browserKeys[0].profiles + "'\n"
 		}
 		diskSettings = fmt.Sprintf(diskCompose, diskGiB, size, runtime.GOOS, nameSetting, size, size)
 	}

@@ -98,6 +98,7 @@ func makeLimits(cpus int, memory int64, percent int) (limits, error) {
 }
 
 type project struct {
+	publicAccess                    bool
 	name, id, state, image, display string
 	percent, port, disk             int
 	memory                          int64
@@ -158,13 +159,16 @@ func projects() ([]project, error) {
 			}
 		}
 		var display string
+		var publicAccess bool
 		for _, setting := range r.Config.Env {
+			if strings.HasPrefix(setting, "HORNHOOF_LINK_WRAP_KEY=") {
+				publicAccess = true
+			}
 			if v, ok := strings.CutPrefix(setting, "HORNHOOF_PROJECT_NAME="); ok {
 				display = v
-				break
 			}
 		}
-		found = append(found, project{display: display, name: n, id: r.ID, state: r.State.Status, image: r.Config.Image, percent: percent, port: port, disk: size, memory: r.HostConfig.Memory >> 20, cpu: float64(r.HostConfig.NanoCpus) / 1e9})
+		found = append(found, project{publicAccess: publicAccess, display: display, name: n, id: r.ID, state: r.State.Status, image: r.Config.Image, percent: percent, port: port, disk: size, memory: r.HostConfig.Memory >> 20, cpu: float64(r.HostConfig.NanoCpus) / 1e9})
 	}
 	sort.Slice(found, func(i, j int) bool { return found[i].name < found[j].name })
 	return found, nil

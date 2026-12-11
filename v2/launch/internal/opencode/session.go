@@ -27,7 +27,7 @@ type Archives interface {
 	Read(provider string) ([]byte, error)
 	Write(provider string, data []byte) error
 }
-type Model struct{ ID, Protocol, URL, Key string }
+type Model struct{ ID, Protocol, URL, Key, Agent, MailURL, MailKey string }
 type Message struct {
 	Info struct {
 		ID, Role string
@@ -143,6 +143,38 @@ func (s *Session) start(ctx context.Context) error {
 		}
 	}
 }
+
+// The native session and the CLI share the same capability list after creation and restore.
+func clientConfig(m Model, sdk string) (map[string]any, []map[string]string) {
+	allow := map[string]string{"*": "deny"}
+	rules := []map[string]string{{"permission": "*", "pattern": "*", "action": "deny"}}
+	tools := map[string]bool{"*": false}
+	prompt := "Help the owner define their aim and plan work. Reply in their language."
+	config := map[string]any{"model": "project/" + m.ID, "small_model": "project/" + m.ID, "enabled_providers": []string{"project"}, "default_agent": "orchestrator", "share": "disabled", "autoupdate": false, "permission": allow,
+		"provider": map[string]any{"project": map[string]any{"npm": sdk, "name": "Project", "options": map[string]string{"baseURL": m.URL, "apiKey": m.Key}, "models": map[string]any{m.ID: map[string]any{"name": m.ID}}}}}
+	if m.MailURL != "" {
+		allow["mail_*"] = "allow"
+		tools["mail_*"] = true
+		rules = append(rules, map[string]string{"permission": "mail_*", "pattern": "*", "action": "allow"})
+		prompt += " Your company role is " + m.Agent + ". Check mail_inbox at the start of each turn. Use mail_directory and mail_send for company letters. Call mail_read after processing a letter."
+		config["mcp"] = map[string]any{"mail": map[string]any{"type": "remote", "url": m.MailURL, "headers": map[string]string{"Authorization": "Bearer " + m.MailKey}, "oauth": false}}
+	}
+	config["agent"] = map[string]any{"orchestrator": map[string]any{"mode": "primary", "prompt": prompt, "tools": tools, "permission": allow}}
+	return config, rules
+}
+func restorePermissions(previous []byte, rules []map[string]string) ([]byte, error) {
+	var a archive
+	if err := json.Unmarshal(previous, &a); err != nil {
+		return nil, err
+	}
+	var info map[string]json.RawMessage
+	if err := json.Unmarshal(a.Info, &info); err != nil || info == nil {
+		return nil, errors.New("invalid native session")
+	}
+	info["permission"], _ = json.Marshal(rules)
+	a.Info, _ = json.Marshal(info)
+	return json.Marshal(a)
+}
 func Open(ctx context.Context, bin, provider string, m Model, archives Archives) (*Session, error) {
 	dir, err := os.MkdirTemp("", "hornhoof-agent-"+provider+"-")
 	if err != nil {
@@ -160,10 +192,7 @@ func Open(ctx context.Context, bin, provider string, m Model, archives Archives)
 	if m.Protocol == "anthropic" {
 		sdk = "@ai-sdk/anthropic"
 	}
-	config := map[string]any{"model": "project/" + m.ID, "small_model": "project/" + m.ID, "enabled_providers": []string{"project"}, "default_agent": "orchestrator",
-		"agent":      map[string]any{"orchestrator": map[string]any{"mode": "primary", "prompt": "You are the company orchestrator. Help the owner define their aim and plan work. Reply in their language.", "tools": map[string]bool{"*": false}, "permission": map[string]string{"*": "deny"}}},
-		"provider":   map[string]any{"project": map[string]any{"npm": sdk, "name": "Project", "options": map[string]string{"baseURL": m.URL, "apiKey": m.Key}, "models": map[string]any{m.ID: map[string]any{"name": m.ID}}}},
-		"permission": map[string]string{"*": "deny"}, "share": "disabled", "autoupdate": false}
+	config, permission := clientConfig(m, sdk)
 	data, err := json.Marshal(config)
 	if err != nil {
 		return nil, err
@@ -174,6 +203,10 @@ func Open(ctx context.Context, bin, provider string, m Model, archives Archives)
 		var a struct{ Info struct{ ID string } }
 		if json.Unmarshal(previous, &a) != nil || !strings.HasPrefix(a.Info.ID, "ses_") {
 			return nil, errors.New("invalid saved session")
+		}
+		previous, err = restorePermissions(previous, permission)
+		if err != nil {
+			return nil, err
 		}
 		file := filepath.Join(dir, "restore.json")
 		if err = os.WriteFile(file, previous, 0600); err != nil {
@@ -192,7 +225,7 @@ func Open(ctx context.Context, bin, provider string, m Model, archives Archives)
 	}
 	if s.ID == "" {
 		var info struct{ ID string }
-		if err = s.call(ctx, "POST", "/session", map[string]any{"title": "Orchestrator", "permission": []map[string]string{{"permission": "*", "pattern": "*", "action": "deny"}}}, &info); err != nil {
+		if err = s.call(ctx, "POST", "/session", map[string]any{"title": m.Agent, "permission": permission}, &info); err != nil {
 			return nil, err
 		}
 		s.ID = info.ID

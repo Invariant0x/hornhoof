@@ -173,11 +173,11 @@ export function listen(fn: Listener): () => void {
 }
 
 /* Calls onMessage for everything the server says live, for as long as the component is on screen. */
-export function useStream(onMessage: Listener): void {
+export function useStream(onMessage: Listener, enabled = true): void {
   const latest = useRef(onMessage);
   /* At commit, not after paint: a message that comes right after a render must reach that render's handler. */
   useLayoutEffect(() => {
     latest.current = onMessage;
   });
-  useEffect(() => listen(m => latest.current(m)), []);
+  useEffect(() => enabled ? listen(m => latest.current(m)) : undefined, [enabled]);
 }

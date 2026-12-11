@@ -1,0 +1,187 @@
+package main
+
+import (
+	"encoding/json"
+	"github.com/Invariant0x/hornhoof/v2/launch/internal/plan"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func TestAddressedMailHasItsOwnRecipientAndReadReceipt(t *testing.T) {
+	disk := testDisk(t)
+	h := routes(disk, "boot")
+	roomCall(h, "POST", "/api/company", `{"name":"Orbit","world":"cyberpunk","template":"startup"}`)
+	offer := roomCall(h, "POST", "/api/agents/orchestrator/inbox", `{"id":"letter_one","text":"Review the launch."}`)
+	if offer.Code != 201 {
+		t.Fatalf("mail creation: %d", offer.Code)
+	}
+	var page struct {
+		UnreadCount int
+		Letters     []struct {
+			ID, Text string
+			Unread   bool
+		}
+	}
+	r := roomCall(routes(disk, "next"), "GET", "/api/agents/orchestrator/inbox", "")
+	if r.Code != 200 || json.Unmarshal(r.Body.Bytes(), &page) != nil || page.UnreadCount != 1 || len(page.Letters) != 1 || page.Letters[0].Text != "Review the launch." {
+		t.Fatal("addressed letter not restored")
+	}
+	if r := roomCall(h, "POST", "/api/agents/orchestrator/inbox/read", `{"all":true}`); r.Code != 200 {
+		t.Fatal(r.Code)
+	}
+	if r := roomCall(h, "POST", "/api/agents/orchestrator/inbox", `{"id":"letter_one","text":"Review the launch."}`); r.Code != 200 {
+		t.Fatal("redelivery was not idempotent", r.Code)
+	}
+	r = roomCall(h, "GET", "/api/agents/orchestrator/inbox", "")
+	json.Unmarshal(r.Body.Bytes(), &page)
+	if page.UnreadCount != 0 || len(page.Letters) != 1 {
+		t.Fatal("read state changed")
+	}
+}
+func TestSharingRequiresOwnerCredentialsAndDoesNotExposeManagement(t *testing.T) {
+	h := routes(testDisk(t), "boot")
+	roomCall(h, "POST", "/api/company", `{"name":"Orbit","world":"cyberpunk","template":"startup"}`)
+	res := roomCall(h, "POST", "/api/company/access", `{"name":"orbit"}`)
+	if res.Code != 400 {
+		t.Fatalf("invalid owner setup %d", res.Code)
+	}
+	for _, path := range []string{"/api/company", "/api/plans", "/api/orchestrator/terminal"} {
+		req := httptest.NewRequest(http.MethodGet, "https://orbit.hornhoof.org"+path, strings.NewReader(""))
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code == 200 || w.Code == 101 {
+			t.Fatal("unexpected access", path)
+		}
+	}
+}
+
+func TestGuestSessionFollowsInvitedDepartmentAndStopsOnLogout(t *testing.T) {
+	app := newApplication(testDisk(t), "boot")
+	roomCall(app.local, "POST", "/api/company", `{"name":"Orbit","world":"cyberpunk","template":"startup"}`)
+	if app.team.access.owner("owner@example.test", "test-password-123", "Owner") != 201 {
+		t.Fatal("owner setup")
+	}
+	actual, _ := readState(app.team.disk)
+	directory, _ := app.team.access.directory(actual.Company)
+	department := directory.Departments[0].ID
+	code, status := app.team.access.invite("member@example.test", department, true)
+	if status != 201 {
+		t.Fatal(status)
+	}
+	guest := app.team.public("orbit.hornhoof.org")
+	origin := "https://orbit.hornhoof.org"
+	var cookie *http.Cookie
+	call := func(method, path, originHeader string, body map[string]string) *httptest.ResponseRecorder {
+		data, _ := json.Marshal(body)
+		r := httptest.NewRequest(method, origin+path, strings.NewReader(string(data)))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Origin", originHeader)
+		if cookie != nil {
+			r.AddCookie(cookie)
+		}
+		w := httptest.NewRecorder()
+		guest.ServeHTTP(w, r)
+		return w
+	}
+	creds := map[string]string{"token": code, "email": "another@example.test", "password": "member-password-123", "name": "Pilot"}
+	if got := call("POST", "/auth/accept", origin, creds).Code; got != 403 {
+		t.Fatal("wrong invite identity", got)
+	}
+	creds["email"] = "member@example.test"
+	if got := call("POST", "/auth/accept", "https://other.example", creds).Code; got != 403 {
+		t.Fatal("unexpected origin", got)
+	}
+	accepted := call("POST", "/auth/accept", origin, creds)
+	if accepted.Code != 204 {
+		t.Fatal(accepted.Code)
+	}
+	cookie = accepted.Result().Cookies()[0]
+	if !cookie.Secure || !cookie.HttpOnly || cookie.SameSite != http.SameSiteStrictMode || cookie.Path != "/" {
+		t.Fatal("cookie scope")
+	}
+	if call("POST", "/auth/accept", origin, creds).Code != 403 {
+		t.Fatal("invitation used twice")
+	}
+	for _, path := range []string{"/api/orchestrator", "/api/agents/orchestrator/conversation", "/api/agents/orchestrator/inbox", "/api/plans", "/internal/model/local_model", "/api/agents/head-" + department + "/terminal"} {
+		if got := call("GET", path, origin, nil).Code; got != 403 {
+			t.Error(path, got)
+		}
+	}
+	if got := call("POST", "/api/agents/orchestrator/inbox", origin, map[string]string{"id": "wrong", "text": "outside department"}).Code; got != 403 {
+		t.Fatal(got)
+	}
+	for _, path := range []string{"/api/team", "/api/company", "/api/agents/head-" + department + "/conversation", "/api/agents/head-" + department + "/inbox"} {
+		if got := call("GET", path, origin, nil).Code; got != 200 {
+			t.Error(path, got)
+		}
+	}
+	if call("POST", "/auth/logout", origin, nil).Code != 204 || call("GET", "/api/team", origin, nil).Code != 401 {
+		t.Fatal("session survived logout")
+	}
+	r := httptest.NewRequest("GET", "http://localhost/api/team", nil)
+	r.Header.Set("X-Forwarded-Host", "orbit.hornhoof.org")
+	w := httptest.NewRecorder()
+	guest.ServeHTTP(w, r)
+	if w.Code != 403 {
+		t.Fatal("unexpected host")
+	}
+}
+
+func TestAgentMailGrantCannotReadAnotherAgent(t *testing.T) {
+	app := newApplication(testDisk(t), "boot")
+	roomCall(app.local, "POST", "/api/company", `{"name":"Orbit","world":"cyberpunk","template":"startup"}`)
+	state, _ := readState(app.team.disk)
+	d, _ := app.team.access.directory(state.Company)
+	head := d.Agents[1].ID
+	call := func(target, sender, method, args string) (int, string) {
+		body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"` + method + `","arguments":` + args + `}}`
+		r := httptest.NewRequest("POST", "http://localhost/internal/agent-mail/"+target, strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer "+plan.Grant("boot", "mail/"+sender))
+		w := httptest.NewRecorder()
+		app.local.ServeHTTP(w, r)
+		return w.Code, w.Body.String()
+	}
+	if s, _ := call(head, "orchestrator", "inbox", "{}"); s != 403 {
+		t.Fatal("scope", s)
+	}
+	if s, body := call("orchestrator", "orchestrator", "send", `{"to":"`+head+`","id":"dispatch","text":"Review the launch"}`); s != 200 || strings.Contains(body, `"isError":true`) {
+		t.Fatal("send", s, body)
+	}
+	if _, body := call("orchestrator", "orchestrator", "inbox", "{}"); strings.Contains(body, "Review the launch") {
+		t.Fatal("wrong recipient")
+	}
+	if _, body := call(head, head, "inbox", "{}"); !strings.Contains(body, "Review the launch") {
+		t.Fatal("lost delivery")
+	}
+}
+
+func TestPersonalAgentBelongsToItsCreatorEvenWithinOneDepartment(t *testing.T) {
+	app := newApplication(testDisk(t), "boot")
+	roomCall(app.local, "POST", "/api/company", `{"name":"Orbit","world":"cyberpunk","template":"startup"}`)
+	first := person{ID: "first", Name: "First", Department: "operations"}
+	second := person{ID: "second", Name: "Second", Department: "operations"}
+	call := func(who person, method, path, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, "https://orbit.hornhoof.org"+path, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		app.team.teamRequest(w, r, who, false)
+		return w
+	}
+	created := call(first, "POST", "/api/team/agents", `{"name":"My editor"}`)
+	var a teamAgent
+	if created.Code != 201 || json.Unmarshal(created.Body.Bytes(), &a) != nil || a.ID == "" {
+		t.Fatal("create personal agent", created.Code)
+	}
+	for _, p := range []person{first, second, {ID: "owner", Owner: true}} {
+		visible := p.ID == first.ID
+		if strings.Contains(call(p, "GET", "/api/team", "").Body.String(), a.ID) != visible {
+			t.Fatal("directory privacy", p.ID)
+		}
+		got := call(p, "GET", "/api/agents/"+a.ID+"/conversation", "").Code
+		if (visible && got != 200) || (!visible && got != 403) {
+			t.Fatal("conversation privacy", p.ID, got)
+		}
+	}
+}

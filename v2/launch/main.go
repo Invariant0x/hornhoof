@@ -70,7 +70,8 @@ func serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func routes(store projectStore, proof string) http.Handler {
+func routes(store projectStore, proof string) http.Handler { return newApplication(store, proof).local }
+func newApplication(store projectStore, proof string) *application {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", serve)
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
@@ -88,19 +89,32 @@ func routes(store projectStore, proof string) http.Handler {
 		serve(w, r)
 	})
 	models := &agentModels{}
-	archives := &sessionArchives{store: store, rows: make(map[string][]agentTurn)}
-	sessions := &agentSessions{archives: archives, store: store, models: models, secret: proof}
-	mux.HandleFunc("/internal/model/", sessions.gateway)
-	models.onChange = sessions.discard
-	room := &agentRoom{store: store, models: models, sessions: sessions}
+	team := &companyService{disk: store, proof: proof, models: models, rooms: map[string]*agentRoom{}, access: teamAccess{disk: store}}
+	team.link.init(store)
+	room := team.room(teamAgent{ID: "orchestrator", Name: "Orchestrator"})
+	mux.HandleFunc("/internal/model/", room.sessions.gateway)
+	mux.HandleFunc("/internal/agent-mail/", team.mailTool)
+	models.onChange = team.discard
 	mux.HandleFunc("/api/orchestrator", room.serve)
 	mux.HandleFunc("/api/orchestrator/terminal", room.terminal)
+	for _, path := range []string{"/api/team", "/api/team/", "/api/agents/", "/api/company/access"} {
+		mux.HandleFunc(path, team.local)
+	}
+
+	mux.HandleFunc("/api/link-name", team.link.checkName)
 	planRoutes(mux, store, proof, models)
 	mux.HandleFunc("/api/company", companyHandler(store))
-	return mux
+	return &application{local: mux, team: team}
 }
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "release-link" {
+		if err := releaseLocalLink(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) > 1 {
 		unlock := os.Args[1] == "agent-unlock" && len(os.Args) == 5
 		if (!unlock && (len(os.Args) != 4 || (os.Args[1] != "plan-grant" && os.Args[1] != "console-login" && os.Args[1] != "console-check"))) || !plan.Valid(os.Args[2]) {
@@ -145,7 +159,9 @@ func main() {
 		fmt.Fprintln(os.Stderr, "Could not initialize machine sign-in.")
 		os.Exit(1)
 	}
-	server := &http.Server{Addr: address, Handler: routes(disk, proof), ReadHeaderTimeout: 5 * time.Second}
+	app := newApplication(disk, proof)
+	app.team.resumeLink()
+	server := &http.Server{Addr: address, Handler: app.local, ReadHeaderTimeout: 5 * time.Second}
 	if err := server.ListenAndServe(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

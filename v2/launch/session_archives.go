@@ -13,21 +13,22 @@ import (
 // The native archive is authoritative. Idle browser polls share its immutable display rows
 // until a successful checkpoint replaces the file. Project storage has one exclusive writer.
 type sessionArchives struct {
-	store projectStore
-	mu    sync.Mutex
-	rows  map[string][]agentTurn
+	prefix string
+	store  projectStore
+	mu     sync.Mutex
+	rows   map[string][]agentTurn
 }
 
 func archiveName(id string) string { return "session-" + id + ".json" }
 
 func (a *sessionArchives) Read(id string) ([]byte, error) {
-	return a.store.ReadFile(archiveName(id))
+	return a.store.ReadFile(archiveName(a.prefix + id))
 }
 
 func (a *sessionArchives) Write(id string, data []byte) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if err := a.store.WriteFile(archiveName(id), data); err != nil {
+	if err := a.store.WriteFile(archiveName(a.prefix+id), data); err != nil {
 		return err
 	}
 	delete(a.rows, id)

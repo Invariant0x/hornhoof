@@ -41,9 +41,27 @@
           <a href="#invite" data-text="invite">Use an invitation</a>
         </div>
       </section>
+<form id="guest-entry" class="access-fields" hidden>
+        <label id="guest-name-label">
+          <span data-text="yourName"></span>
+          <input class="setup-field" id="guest-name" name="name" type="text" required autocomplete="name" maxlength="80">
+        </label>
+        <label>
+          <span data-text="accountEmail"></span>
+          <input class="setup-field" id="guest-email" name="email" type="email" required autocomplete="username">
+        </label>
+        <label>
+          <span data-text="password"></span>
+          <input class="setup-field" id="guest-password" name="password" type="password" required maxlength="72" autocomplete="current-password">
+        </label>
+        <button id="guest-submit" class="primary" type="submit">
+        </button>
+        <output id="guest-status" role="status">
+        </output>
+      </form>
       <form id="existing-step" hidden>
         <label id="address-label" for="address">Company address</label>
-        <input id="address" type="text" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+        <input class="setup-field" id="address" type="text" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" required>
         <div class="actions"><a href="#connect" data-text="back">Back</a><button type="submit" class="primary" data-text="next">Continue</button></div>
       </form>
       <section id="world-step" hidden>
@@ -68,7 +86,34 @@
       <div class="actions"><a href="#connect" data-text="back">Back</a><a class="primary" data-text="next" id="next" href="#name">Continue</a></div>
       </section>
       <form id="name-step" hidden>
-        <input id="company-name" aria-labelledby="heading" type="text" maxlength="80" autocomplete="organization" required>
+        <input class="setup-field" id="company-name" aria-labelledby="heading" type="text" maxlength="80" autocomplete="organization" required>
+        <section id="share-options" class="access-fields" aria-labelledby="online-heading">
+          <div>
+            <h2 id="online-heading" data-text="onlineAccess"></h2>
+            <p id="online-help" data-text="onlineHelp"></p>
+          </div>
+          <label class="share-switch">
+            <input type="checkbox" id="share-company" aria-describedby="online-help" aria-controls="share-fields">
+            <span data-text="shareCompany"></span>
+          </label>
+          <fieldset id="share-fields" class="access-fields" aria-labelledby="online-heading" hidden disabled>
+            <label>
+              <span data-text="publicAddress"></span>
+              <span class="address-input setup-field" dir="ltr">
+                <input id="share-name" type="text" pattern="[a-z0-9]+(-[a-z0-9]+)*" maxlength="63" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+                <span>.hornhoof.org</span>
+              </span>
+            </label>
+            <label>
+              <span data-text="ownerEmail"></span>
+              <input class="setup-field" id="owner-email" type="email" required autocomplete="username">
+            </label>
+            <label>
+              <span data-text="newPassword"></span>
+              <input class="setup-field" id="owner-password" type="password" minlength="12" maxlength="72" required autocomplete="new-password">
+            </label>
+          </fieldset>
+        </section>
         <div class="actions"><a href="#world" data-text="back">Back</a><button class="primary" type="submit" data-text="next">Continue</button></div>
       </form>
       <form id="types-step" hidden>
@@ -158,7 +203,51 @@
           <section id="company-sheet" aria-labelledby="connections-heading" hidden>
             <h2 id="connections-heading" tabindex="-1" data-text="managePlans"></h2>
           </section>
-          <section id="settings-pane" class="settings-sheet" hidden><h2 id="settings-heading" tabindex="-1" data-text="settingsLabel"></h2></section>
+          <section id="settings-pane" class="settings-sheet" hidden>
+            <h2 id="settings-heading" tabindex="-1" data-text="settingsLabel">
+            </h2>
+            <form id="personal-agent" class="access-fields" hidden>
+              <label><span data-text="personalAgent"></span><input class="setup-field" name="name" maxlength="80" required></label>
+              <button type="submit" data-text="createPersonal"></button>
+              <output id="personal-status" role="status"></output>
+            </form>
+            <section id="team-access" class="access-fields" hidden>
+              <h3 data-text="teamAccess">
+              </h3>
+              <a id="company-link" hidden target="_blank" rel="noreferrer">
+              </a>
+              <button type="button" id="remove-link" data-text="disableLink" hidden>
+              </button>
+              <form id="share-config" class="access-fields" hidden>
+                <button type="submit" data-text="publishAddress">
+                </button>
+              </form>
+              <form id="add-department" class="access-fields">
+                <label>
+                  <span data-text="department"></span>
+                  <input class="setup-field" id="new-department" name="name" type="text" required maxlength="80">
+                </label>
+                <button type="submit" data-text="addDepartment">
+                </button>
+              </form>
+              <form id="invite-person" class="access-fields" hidden>
+                <label>
+                  <span data-text="memberEmail"></span>
+                  <input class="setup-field" id="invite-email" name="email" type="email" required autocomplete="off">
+                </label>
+                <label>
+                  <span data-text="department"></span>
+                  <select class="setup-field" id="invite-department" name="department" required>
+                  </select>
+                </label>
+                <button type="submit" data-text="createInvite">
+                </button>
+              </form>
+              <input class="setup-field" id="invite-result" type="text" aria-label="Invitation link" readonly hidden>
+              <output role="status" id="share-status">
+              </output>
+            </section>
+          </section>
           <div id="agent-mount"></div><div class="agent-strips" id="agent-dock"></div>
         </div>
       </main>

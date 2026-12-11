@@ -28,6 +28,8 @@ type agentTurn struct {
 	At    int64  `json:"at,omitempty"`
 }
 type agentRoom struct {
+	mail         *mailbox
+	agent        string
 	store        projectStore
 	models       *agentModels
 	sessions     *agentSessions
@@ -40,6 +42,7 @@ type opening struct {
 	Author string `json:"author"`
 }
 type roomView struct {
+	Inbox   mailCounts      `json:"inbox"`
 	Welcome opening         `json:"welcome"`
 	Turns   []agentTurn     `json:"turns"`
 	Models  []plan.Provider `json:"models"`
@@ -49,10 +52,16 @@ const transcript = "orchestrator-inbox.json"
 
 var messageID = regexp.MustCompile(`^msg_[a-zA-Z0-9]{1,56}$`)
 
+func (room *agentRoom) queueFile() string {
+	if room.agent == "" || room.agent == "orchestrator" {
+		return transcript
+	}
+	return "agent-" + room.agent + "-queue.json"
+}
 func (room *agentRoom) save(q []agentTurn) error {
 	data, err := json.Marshal(q)
 	if err == nil {
-		err = room.store.WriteFile(transcript, data)
+		err = room.store.WriteFile(room.queueFile(), data)
 	}
 	if err == nil {
 		room.pending = q
@@ -63,7 +72,7 @@ func (room *agentRoom) load() error {
 	if room.loaded {
 		return nil
 	}
-	b, err := room.store.ReadFile(transcript)
+	b, err := room.store.ReadFile(room.queueFile())
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
@@ -154,7 +163,11 @@ func (room *agentRoom) view(companyID string, input *agentInput) (roomView, int)
 		go room.deliver()
 	}
 	slices.SortStableFunc(all, func(a, b agentTurn) int { return cmp.Compare(a.At, b.At) })
-	return roomView{opening{companyID + "/welcome", "orchestrator"}, all, room.models.providers()}, 200
+	counts, err := room.mail.summary()
+	if err != nil {
+		return roomView{}, 500
+	}
+	return roomView{Welcome: opening{companyID + "/welcome", room.agent}, Turns: all, Models: room.models.providers(), Inbox: counts}, 200
 }
 func (room *agentRoom) next() int {
 	return slices.IndexFunc(room.pending, func(t agentTurn) bool { return t.State == "queued" && room.models.available(t.Provider) })
@@ -215,14 +228,17 @@ func (room *agentRoom) serve(w http.ResponseWriter, r *http.Request) {
 	if c == nil {
 		return
 	}
+	if r.Method == "POST" && r.Header.Get("Origin") != "http://"+r.Host {
+		http.Error(w, "Forbidden", 403)
+		return
+	}
+	room.conversation(w, r, c)
+}
+func (room *agentRoom) conversation(w http.ResponseWriter, r *http.Request, c *company) {
 	var input *agentInput
 	switch r.Method {
 	case "GET":
 	case "POST":
-		if r.Header.Get("Origin") != "http://"+r.Host {
-			http.Error(w, "Forbidden", 403)
-			return
-		}
 		input = new(agentInput)
 		if r.Header.Get("Content-Type") != "application/json" || json.NewDecoder(http.MaxBytesReader(w, r.Body, 24576)).Decode(input) != nil {
 			http.Error(w, "Invalid message", 400)

@@ -1,3 +1,4 @@
+import {companyAccess} from './company-access.js';
 import workspaceRoutes from './workspace-routes.json' with {type:'json'};
 import {showWorkspaceHeader} from './workspace-header.js';
 import { enterWorkspace, leaveWorkspace } from './workspace.js';
@@ -25,6 +26,8 @@ let language = initLanguages(setupPrefs.language, id => {
   address.setCustomValidity(''); nameField.setCustomValidity('');
   preferences(); render();
 });
+const access = companyAccess(() => messages[language]);
+let guest = false, remote = false;
 let company;
 let ready = false;
 let step = 'connect';
@@ -63,9 +66,11 @@ function render() {
   document.documentElement.dataset.surface = pack.surface || '';
   for (const id of panels) byId(id + '-step').hidden = id !== panel || !ready;
   for (const el of document.querySelectorAll('[data-text]')) el.textContent = labels[el.dataset.text];
+  byId('guest-entry').hidden = !guest;
+  if (guest) access.guest();
   progress(labels);
   showPlans(step === 'plans', labels, company, draft.provider);
-  let title = labels[step];
+  let title = guest ? labels[location.pathname.startsWith('/invite/') ? 'joinCompany' : 'signin'] : labels[step];
   let notice = labels[error] || '';
   if (step === 'world' && !renderWorlds(packs, world, language, labels)) notice = labels.empty;
   if (step === 'types') {
@@ -80,9 +85,10 @@ function render() {
   byId('scene-step').hidden=!inCompany || !ready;
   showWorkspaceHeader(inCompany?company:null,labels);
   if (inCompany) {
+    if (step === workspaceRoutes.settings) access.settings();
     title = company.name;
     const departments = renderCompany(pack,company,language);
-    enterWorkspace({pack,company,language,labels,departments,page:step});
+    enterWorkspace({pack,company,language,labels,departments,page:step,remote});
   } else leaveWorkspace();
   byId('heading').textContent = title;
   document.title = title + ' | Hornhoof';
@@ -94,10 +100,11 @@ function render() {
 function navigate(focus = true) {
   if (!ready) return;
   const requested = location.hash.slice(1);
+  if (guest) {step='guest';render();return;}
   const external = requested === 'signin' || requested === 'invite';
   if (company && !external) {
     world = company.world;
-    step = workspacePages.has(requested) ? requested : workspaceRoutes.map;
+    step = workspacePages.has(requested) && !(remote && requested==='plans') ? requested : workspaceRoutes.map;
   } else if (external || requested === 'connect') step = requested;
   else if (!draft.started) step = 'connect';
   else if (['types','plans'].includes(requested) && !nameField.value.trim()) step = 'name';
@@ -120,8 +127,10 @@ function openCompany(value) {
 async function load() {
   try {
     const res = await fetch('/api/company');
+    if (res.status === 401) {guest=true;ready=true;navigate(false);return;}
     if (!res.ok) throw new Error();
     const state = await res.json();
+    remote = Boolean(state.remote);
     if (state.suggestedName && typeof draft.name !== 'string') nameField.value = state.suggestedName;
     if (state.company) openCompany(state.company);
     else if (state.previous && !draft.started && setupPrefs.available.some(p=>p.id===state.previous.world)) {
@@ -144,6 +153,8 @@ async function create(event) {
     if (res.status === 409) { await load(); return; }
     if (!res.ok) throw new Error();
     openCompany((await res.json()).company);
+    try {await access.finish();}
+    catch (err) {history.replaceState(null,'','#settings');navigate();byId('share-status').textContent=messages[language][err.status===409?'addressConflict':'shareIncomplete'];return;}
     history.replaceState(null,'','#scene');
     navigate();
   } catch { error = 'createError'; render(); }
@@ -157,10 +168,11 @@ initWorlds(packs, selected => {
   preferences(); keepDraft(); render();
 }, render);
 nameField.addEventListener('input', () => { nameField.setCustomValidity(''); keepDraft(); });
-byId('name-step').addEventListener('submit', event => {
+byId('name-step').addEventListener('submit', async event => {
   event.preventDefault();
   nameField.value = nameField.value.trim();
   if (!nameField.value) { nameField.setCustomValidity(messages[language].blank); nameField.reportValidity(); return; }
+  if (!await access.check()) return;
   keepDraft(); location.hash = 'types';
 });
 byId('template-grid').addEventListener('change', event => {

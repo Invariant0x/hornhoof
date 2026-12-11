@@ -7,6 +7,7 @@ import (
 	"crypto/cipher"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -62,21 +63,23 @@ func machineProfileKey(keyFile string) ([]byte, error) {
 	return key, nil
 }
 
-func browserPublicKeys(file string) (string, error) {
+type launchKeys struct{ profiles, link string }
+
+func projectLaunchKeys(file string) (launchKeys, error) {
 	key, err := machineProfileKey(planKeyFile(file))
 	if err != nil {
-		return "", err
+		return launchKeys{}, err
 	}
 	keys := map[string][]byte{}
 	for _, p := range plan.Providers {
 		public, err := plan.PublicKey(plan.ScopedKey(key, p.ID))
 		if err != nil {
-			return "", err
+			return launchKeys{}, err
 		}
 		keys[p.ID] = public
 	}
 	data, err := json.Marshal(keys)
-	return string(data), err
+	return launchKeys{string(data), base64.StdEncoding.EncodeToString(plan.ScopedKey(key, "public-link"))}, err
 }
 
 type planVault struct {
