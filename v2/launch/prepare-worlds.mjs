@@ -24,7 +24,13 @@ function source(ref) {
 const {version} = JSON.parse(readFileSync(join(sources.repo,'package.json'),'utf8'));
 writeFileSync(join(root,'ui/version.txt'),version);
 copyFileSync(join(sources.repo,'apps/web/src/ui/version-mark.css'),join(root,'ui/version-mark.css'));
-writeFileSync(join(root, 'internal/plan/providers.json'), JSON.stringify(PLAN_PROVIDERS.map(id => ({id, name:PLAN_NAMES[id]}))));
+const personalLogin = {claude:'console', codex:'device', kimi:'device', glm:'model', antigravity:'console'};
+const providers = PLAN_PROVIDERS.map(id => {
+  if (!personalLogin[id]) throw Error('Missing connection method for ' + id);
+  return {id, name:PLAN_NAMES[id], method:personalLogin[id]};
+});
+providers.push({id:'custom_api', name:'API', method:'model', custom:true}, {id:'local_model', name:'Local model', method:'model', custom:true});
+writeFileSync(join(root, 'internal/plan/providers.json'), JSON.stringify(providers));
 const locales = LOCALES.filter(locale => Object.hasOwn(messages,locale.id));
 writeFileSync(join(root,'ui/locales.json'),JSON.stringify(locales.map(({id,name,dir}) => ({id,name,dir}))));
 const languages = await Promise.all(locales.map(async ({id}) =>

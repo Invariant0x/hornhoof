@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Invariant0x/hornhoof/v2/launch/internal/device"
+	"github.com/Invariant0x/hornhoof/v2/launch/internal/plan"
 )
 
 type deviceAttempt struct {
@@ -36,7 +37,7 @@ func deviceRoutes(mux *http.ServeMux, store projectStore, saved func(string, str
 			http.Error(w, "Forbidden", 403)
 			return
 		}
-		if id != "codex" && id != "kimi" {
+		if plan.LoginMethod(id) != plan.DeviceLogin {
 			http.NotFound(w, r)
 			return
 		}

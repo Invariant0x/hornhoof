@@ -16,12 +16,20 @@ const EnvelopeSize = 29
 const MaxProfile int64 = 4 << 20
 
 type Provider struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Method string `json:"method"`
+	Custom bool   `json:"custom,omitempty"`
 }
 
 //go:embed providers.json
 var catalogue []byte
+
+const (
+	DeviceLogin  = "device"
+	ConsoleLogin = "console"
+	ModelLogin   = "model"
+)
 
 const LocalModel = "local_model"
 const CustomAPI = "custom_api"
@@ -32,19 +40,19 @@ func init() {
 	if err := json.Unmarshal(catalogue, &Providers); err != nil {
 		panic(err)
 	}
-	Providers = append(Providers, Provider{CustomAPI, "API"}, Provider{LocalModel, "Local model"})
 }
 
 func ProfileFile(id string) string { return "plan-" + id + ".sealed" }
 
-func Valid(id string) bool {
+func LoginMethod(id string) string {
 	for _, p := range Providers {
 		if p.ID == id {
-			return true
+			return p.Method
 		}
 	}
-	return false
+	return ""
 }
+func Valid(id string) bool { return LoginMethod(id) != "" }
 func Grant(secret, scope string) string {
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write([]byte(scope))

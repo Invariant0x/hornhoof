@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"github.com/Invariant0x/hornhoof/v2/launch/internal/plan"
 	"net/http"
 	"net/http/httptest"
@@ -16,10 +17,24 @@ func TestOptionalPlansAvailableBeforeCompanyCreation(t *testing.T) {
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"codex"`) {
 		t.Fatalf("missing provider choices before creating a company: %d", w.Code)
 	}
-	for _, id := range []string{"custom_api", "local_model"} {
-		if !strings.Contains(w.Body.String(), `"`+id+`"`) || !plan.Valid(id) {
-			t.Fatalf("model connection unavailable: %s", id)
+	var state struct {
+		Providers []struct {
+			ID, Method string
+			Custom     bool
 		}
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &state); err != nil {
+		t.Fatal(err)
+	}
+	methods := map[string]string{"claude": "console", "codex": "device", "kimi": "device", "glm": "model", "antigravity": "console", "custom_api": "model", "local_model": "model"}
+	for _, p := range state.Providers {
+		if methods[p.ID] != p.Method || p.Custom != (p.ID == "custom_api" || p.ID == "local_model") || !plan.Valid(p.ID) {
+			t.Errorf("wrong connection for %s: %q, custom=%t", p.ID, p.Method, p.Custom)
+		}
+		delete(methods, p.ID)
+	}
+	if len(methods) != 0 {
+		t.Fatalf("missing providers: %v", methods)
 	}
 	r := companyCall(h, "GET", "", "")
 	if r.Code != 200 || strings.TrimSpace(r.Body.String()) != `{"company":null}` {

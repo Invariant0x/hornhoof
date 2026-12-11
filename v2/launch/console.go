@@ -23,7 +23,7 @@ var consoleDir = regexp.MustCompile(`^hornhoof-console-[0-9]+$`)
 func consoleRoutes(mux *http.ServeMux, store projectStore, proof string) {
 	mux.HandleFunc("/api/console-client/", func(w http.ResponseWriter, r *http.Request) {
 		id := strings.TrimPrefix(r.URL.Path, "/api/console-client/")
-		if !localRequest(r) || r.Method != "POST" || r.Header.Get("Origin") != "" || !device.ConsoleProvider(id) || !hmac.Equal([]byte(r.Header.Get("Authorization")), []byte("Bearer "+plan.Grant(proof, id))) {
+		if !localRequest(r) || r.Method != "POST" || r.Header.Get("Origin") != "" || plan.LoginMethod(id) != plan.ConsoleLogin || !hmac.Equal([]byte(r.Header.Get("Authorization")), []byte("Bearer "+plan.Grant(proof, id))) {
 			http.Error(w, "Forbidden", 403)
 			return
 		}
@@ -47,7 +47,7 @@ func consoleRoutes(mux *http.ServeMux, store projectStore, proof string) {
 }
 func consoleLogin(id, grant string, restoring bool) error {
 	var keys map[string][]byte
-	if !device.ConsoleProvider(id) || json.Unmarshal([]byte(os.Getenv("HORNHOOF_PROFILE_PUBLIC_KEYS")), &keys) != nil || len(keys[id]) != 32 {
+	if plan.LoginMethod(id) != plan.ConsoleLogin || json.Unmarshal([]byte(os.Getenv("HORNHOOF_PROFILE_PUBLIC_KEYS")), &keys) != nil || len(keys[id]) != 32 {
 		return fmt.Errorf("open the connection in the wizard")
 	}
 	dir, err := os.MkdirTemp("", "hornhoof-console-")

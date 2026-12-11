@@ -22,10 +22,9 @@ function savedConnections(providers,connected,limits) {
 function draw() {
   const connected = state?.connected || [];
   const providers = (state?.providers || []).map(p => ({...p,name:labels[p.id] || p.name}));
-  const isModel = p => p.id === 'custom_api' || p.id === 'local_model';
   if (state) {
-    showChoices(byId('plan-providers'),providers.filter(p => !isModel(p)),'plan-provider',selected);
-    showChoices(byId('model-providers'),providers.filter(isModel),'plan-provider',selected);
+    showChoices(byId('plan-providers'),providers.filter(p => !p.custom),'plan-provider',selected);
+    showChoices(byId('model-providers'),providers.filter(p => p.custom),'plan-provider',selected);
   }
   const pending = state?.pending?.includes(selected);
   const limited = state?.limits?.[selected];
@@ -42,9 +41,10 @@ function draw() {
   status.textContent = failure ? labels.plansError : !state ? labels.loadingPlans :
     busy ? labels.connecting : pending ? labels.checkSaved : attempt?.stage === 'failed' ? labels.failedPlan :
     savedConnections(providers,connected,state?.limits);
-  const form = state?.browserLogin && ['custom_api','local_model','glm'].includes(selected) && !failure;
+  const method = !failure && state?.browserLogin && providers.find(p=>p.id===selected)?.method;
+  const form = method==='model';
   modelSetup(form ? selected : null,labels,refresh);
-  const native = state?.browserLogin && ['codex','kimi'].includes(selected) && !failure;
+  const native = method==='device';
   deviceLogin(native ? selected : null, labels, refresh);
   const box = byId('plan-instructions');
   box.hidden = form || native || !selected || !state || failure || (connected.includes(selected) && !rechecking && !limited);

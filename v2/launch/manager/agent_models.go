@@ -31,7 +31,7 @@ func restoreAgentModels(p project) error {
 		return nil
 	}
 	for _, id := range state.Connected {
-		if id != plan.LocalModel && id != plan.CustomAPI && id != "glm" {
+		if plan.LoginMethod(id) != plan.ModelLogin {
 			continue
 		}
 		if err := restoreAgentModel(p, id, state.Instance); err != nil {

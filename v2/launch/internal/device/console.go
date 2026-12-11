@@ -18,9 +18,8 @@ import (
 	"github.com/Invariant0x/hornhoof/v2/launch/internal/plan"
 )
 
-func ConsoleProvider(id string) bool { return id == "claude" || id == "antigravity" }
 func PrepareConsole(ctx context.Context, store Store, dir, id string) error {
-	if !ConsoleProvider(id) {
+	if plan.LoginMethod(id) != plan.ConsoleLogin {
 		return errors.New("unknown terminal client")
 	}
 	_, err := Executable(ctx, store, dir, id)

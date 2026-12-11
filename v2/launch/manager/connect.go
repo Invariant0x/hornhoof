@@ -67,7 +67,7 @@ func connectPlan(ps []project, args []string) error {
 			return fmt.Errorf("could not read model connections")
 		}
 		if state.BrowserLogin {
-			if args[1] != "claude" && args[1] != "antigravity" {
+			if plan.LoginMethod(args[1]) != plan.ConsoleLogin {
 				return fmt.Errorf("connect this model in the wizard at %s", localURL(port))
 			}
 			vault := planVault{url: localURL(port) + "api/plan-profile/" + args[1], grant: grant, key: key}

@@ -181,7 +181,7 @@ func modelRoutes(mux *http.ServeMux, store projectStore, keys map[string][]byte,
 			return
 		}
 		id := strings.TrimPrefix(r.URL.Path, "/api/model/")
-		if id != plan.CustomAPI && id != plan.LocalModel && id != "glm" {
+		if plan.LoginMethod(id) != plan.ModelLogin {
 			http.NotFound(w, r)
 			return
 		}
