@@ -53,12 +53,17 @@ func (t *nativeTokens) amount() (int64, bool, error) {
 }
 
 func UsageBoundsWithin(data []byte, sinceMs, untilMs int64) (*UsageBounds, error) {
+	return VisitUsageWithin(data, sinceMs, untilMs, nil)
+}
+
+func VisitUsageWithin(data []byte, sinceMs, untilMs int64, visit func(at int64, model string, tokens int64)) (*UsageBounds, error) {
 	var archive struct {
 		Messages []struct {
 			Info struct {
-				ID   string `json:"id"`
-				Role string `json:"role"`
-				Time struct {
+				ID      string `json:"id"`
+				Role    string `json:"role"`
+				ModelID string `json:"modelID"`
+				Time    struct {
 					Completed int64 `json:"completed"`
 				} `json:"time"`
 				Tokens *nativeTokens `json:"tokens"`
@@ -105,6 +110,9 @@ func UsageBoundsWithin(data []byte, sinceMs, untilMs int64) (*UsageBounds, error
 		}
 		total += count
 		found = true
+		if visit != nil {
+			visit(msg.Info.Time.Completed, msg.Info.ModelID, count)
+		}
 		if earliest == 0 || msg.Info.Time.Completed < earliest {
 			earliest = msg.Info.Time.Completed
 		}

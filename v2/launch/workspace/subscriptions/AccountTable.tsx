@@ -1,12 +1,20 @@
+import { useState } from 'react';
 import { useT } from '../../../../apps/web/src/i18n';
 import { SortTable, type TableColumn } from '../../../../apps/web/src/ui/SortTable';
-import { NameWithSign } from '../../../../apps/web/src/ui/Cards';
+import { CardFrame, NameWithSign } from '../../../../apps/web/src/ui/Cards';
 import { ProviderMark, PayIcon } from '../../../../apps/web/src/ui/icons';
 import { TokenCount } from '../../../../apps/web/src/ui/Tokens';
 import { Bar } from '../../../../apps/web/src/ui/Bar';
 import { PLAN_PROVIDERS } from '../../../../apps/web/src/providers';
 import { resetDurationAt, useNow } from '../../../../apps/web/src/ui/reset';
 import { windowName } from '../../../../apps/web/src/ui/subscription';
+import { CardTop, Blocks, Block, Rows } from '../../../../apps/web/src/ui/CardBlocks';
+import { CardTabs } from '../../../../apps/web/src/ui/CardTabs';
+import UsageDetails from './UsageDetails';
+
+function isElapsed(w: { used: number; resetsAt?: number }, now: number): boolean {
+  return w.used >= 1 && w.resetsAt != null && w.resetsAt > 0 && w.resetsAt * 1000 <= now;
+}
 
 export type AccountRow = {
   id: string;
@@ -32,24 +40,33 @@ type Props = {
   onManage: (id: string) => void;
   onAssign: (id: string) => void;
   assigning: boolean;
+  checkAfterReset: string;
 };
 
 function reading(r: AccountRow, window: string) {
   return r.windows?.[window] ?? (r.limit?.window === window ? {used: 1, resetsAt: r.limit.resetsAt} : undefined);
 }
 
-function limitColumn(t: ReturnType<typeof useT>, window: 'five_hour' | 'seven_day', now: number): TableColumn<AccountRow> {
+function limitColumn(t: ReturnType<typeof useT>, window: 'five_hour' | 'seven_day', now: number, checkAfterReset: string): TableColumn<AccountRow> {
   return {
     key: window,
     label: windowName(t, window),
     direction: -1,
-    value: r => reading(r, window)?.used ?? null,
+    value: r => {
+      const w = reading(r, window);
+      if (!w) return null;
+      if (isElapsed(w, now)) return null;
+      return w.used;
+    },
     className: 'k-opt',
     cell: r => {
       const w = reading(r, window);
       if (!w) return '\u2013';
       const used = w.used;
-      const iso = w.resetsAt != null ? new Date(w.resetsAt * 1000).toISOString() : null;
+      if (isElapsed(w, now)) {
+        return <span className="muted">{checkAfterReset}</span>;
+      }
+      const iso = w.resetsAt != null && w.resetsAt > 0 ? new Date(w.resetsAt * 1000).toISOString() : null;
       const duration = resetDurationAt(t, iso, now);
       return (
         <span className="cell-lim">
@@ -61,7 +78,7 @@ function limitColumn(t: ReturnType<typeof useT>, window: 'five_hour' | 'seven_da
   };
 }
 
-function buildColumns(t: ReturnType<typeof useT>, now: number): TableColumn<AccountRow>[] {
+function buildColumns(t: ReturnType<typeof useT>, now: number, checkAfterReset: string): TableColumn<AccountRow>[] {
   return [
     {
       key: 'name',
@@ -123,8 +140,8 @@ function buildColumns(t: ReturnType<typeof useT>, now: number): TableColumn<Acco
           '\u2013'
         ),
     },
-    limitColumn(t, 'five_hour', now),
-    limitColumn(t, 'seven_day', now),
+    limitColumn(t, 'five_hour', now, checkAfterReset),
+    limitColumn(t, 'seven_day', now, checkAfterReset),
     {
       key: 'tokens',
       label: t.subs.tokensColumn,
@@ -143,11 +160,62 @@ function buildColumns(t: ReturnType<typeof useT>, now: number): TableColumn<Acco
   ];
 }
 
-export default function AccountTable({ rows, onManage, onAssign, assigning }: Props) {
+type DetailTab = 'people' | 'usage' | 'machines' | 'settings';
+
+function AccountDetails({ row, onManage, onAssign, assigning }: Pick<Props,'onManage' | 'onAssign' | 'assigning'> & {row: AccountRow}) {
+  const t = useT();
+  const [open, setOpen] = useState<DetailTab>('people');
+  const tabs: { key: DetailTab; name: string; count?: number }[] = [
+    { key: 'people', name: t.cards.tabs.employees, count: row.agents?.length },
+    { key: 'usage', name: t.cards.tabs.usage },
+    { key: 'machines', name: t.cards.tabs.machines, count: row.machines.length },
+    { key: 'settings', name: t.tables.settings },
+  ];
+  return (
+    <CardFrame label={row.name} accent={row.orchestrator}
+      head={<CardTop mark={<ProviderMark provider={PLAN_PROVIDERS.find(id => id === row.providerId) ?? null} />} name={row.name} under={<>{row.owner} &middot; {row.status === 'ready' ? t.subs.states.ready : row.statusLabel}</>} />}>
+      <CardTabs label={row.name} tabs={tabs} open={open} onOpen={setOpen} marked={t.cards.tabs.marked}>
+        {open === 'people' && (
+          <Blocks>
+            <Block title={t.cards.tabs.employees}>
+              {row.agents != null && row.agents.length > 0
+                ? row.agents.join(', ')
+                : row.agents != null
+                  ? t.cards.noAgents
+                  : t.subs.noReading}
+              <div className="entry-actions">
+                <button type="button" className="btn ghost" disabled={assigning || !row.canAssign || row.orchestrator} onClick={() => onAssign(row.id)}>{row.assignLabel}</button>
+              </div>
+            </Block>
+          </Blocks>
+        )}
+        {open === 'usage' && <UsageDetails id={row.id} />}
+        {open === 'machines' && (
+          <Blocks>
+            <Block title={t.cards.tabs.machines}>
+              {row.machines.length > 0
+                ? row.machines.map(host => <div key={host}><bdi>{host}</bdi></div>)
+                : t.subs.noMachine}
+            </Block>
+          </Blocks>
+        )}
+        {open === 'settings' && (
+          <Blocks>
+            <Block title={t.cards.account} actions={<button type="button" className="btn" onClick={() => onManage(row.id)} aria-label={t.subs.editApiLabel(row.name)}>{t.subs.editApi}</button>}>
+              <Rows rows={[[t.tables.provider, t.tables.provider, row.providerName], [t.tables.owner, t.tables.owner, row.owner]]} />
+            </Block>
+          </Blocks>
+        )}
+      </CardTabs>
+    </CardFrame>
+  );
+}
+
+export default function AccountTable({ rows, onManage, onAssign, assigning, checkAfterReset }: Props) {
   const t = useT();
   const now = useNow();
 
-  const columns = buildColumns(t, now);
+  const columns = buildColumns(t, now, checkAfterReset);
 
   const search = {
     placeholder: t.tables.searchSubscriptions,
@@ -175,13 +243,7 @@ export default function AccountTable({ rows, onManage, onAssign, assigning }: Pr
   ];
 
   const card = (row: AccountRow) => (
-    <div className="entry">
-      <span className="entry-main">{row.agents?.join(', ') ?? ''}</span>
-      <div className="entry-actions">
-        <button type="button" className="btn ghost" disabled={assigning || !row.canAssign || row.orchestrator} onClick={() => onAssign(row.id)}>{row.assignLabel}</button>
-        <button type="button" className="btn" onClick={() => onManage(row.id)}>{t.tables.settings}</button>
-      </div>
-    </div>
+    <AccountDetails key={row.id} row={row} onManage={onManage} onAssign={onAssign} assigning={assigning} />
   );
 
   return (

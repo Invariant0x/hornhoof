@@ -9,6 +9,8 @@ import (
 	"github.com/Invariant0x/hornhoof/v2/launch/internal/opencode"
 )
 
+const usageWindow = 30 * 24 * time.Hour
+
 type usageReading struct {
 	Tokens int64 `json:"tokens"`
 }
@@ -21,17 +23,48 @@ type usageCacheEntry struct {
 }
 
 type usageCache struct {
-	mu      sync.Mutex
-	entries map[string]usageCacheEntry
+	mu       sync.Mutex
+	entries  map[string]usageCacheEntry
+	revision uint64
+}
+
+func usageArchiveID(f string) string {
+	if !strings.HasPrefix(f, "session-") {
+		return ""
+	}
+	if !strings.HasSuffix(f, ".json") {
+		return ""
+	}
+	name := strings.TrimSuffix(f, ".json")
+	if strings.HasSuffix(name, ".new") {
+		return ""
+	}
+	idx := strings.LastIndex(name, "-")
+	if idx < 0 || idx == len(name)-1 {
+		return ""
+	}
+	return name[idx+1:]
+}
+
+func (c *usageCache) invalidate(filename string) {
+	c.mu.Lock()
+	c.revision++
+	delete(c.entries, filename)
+	c.mu.Unlock()
 }
 
 func (c *usageCache) readArchive(store projectStore, f string, since, until int64) (usageCacheEntry, bool, error) {
+	c.mu.Lock()
 	if e, ok := c.entries[f]; ok {
 		if e.measuredAtMs <= until && e.earliestMs >= since && (e.futureMs == 0 || e.futureMs > until) {
+			c.mu.Unlock()
 			return e, true, nil
 		}
 		delete(c.entries, f)
 	}
+	rev := c.revision
+	c.mu.Unlock()
+
 	data, err := store.ReadFile(f)
 	if err != nil {
 		return usageCacheEntry{}, false, err
@@ -49,9 +82,17 @@ func (c *usageCache) readArchive(store projectStore, f string, since, until int6
 		futureMs:     bounds.FutureMs,
 		measuredAtMs: until,
 	}
-	if len(c.entries) < 2048 {
+
+	c.mu.Lock()
+	if c.revision == rev && len(c.entries) < 2048 {
+		// revision guard: a concurrent invalidate bumps revision, preventing a stale read from overwriting a newer checkpoint
+		if c.entries == nil {
+			c.entries = make(map[string]usageCacheEntry)
+		}
 		c.entries[f] = e
 	}
+	c.mu.Unlock()
+
 	return e, true, nil
 }
 
@@ -63,32 +104,17 @@ func (t *companyService) connectionUsage(now time.Time) map[string]usageReading 
 	if err != nil {
 		return nil
 	}
-	since := now.Add(-30 * 24 * time.Hour).UnixMilli()
+	since := now.Add(-usageWindow).UnixMilli()
 	until := now.UnixMilli()
-
-	t.usageCache.mu.Lock()
-	defer t.usageCache.mu.Unlock()
-
-	if t.usageCache.entries == nil {
-		t.usageCache.entries = make(map[string]usageCacheEntry)
-	}
 
 	totals := map[string]int64{}
 	invalid := map[string]bool{}
 
 	for _, f := range files {
-		if !strings.HasSuffix(f, ".json") {
+		id := usageArchiveID(f)
+		if id == "" {
 			continue
 		}
-		name := strings.TrimSuffix(f, ".json")
-		if strings.HasSuffix(name, ".new") {
-			continue
-		}
-		idx := strings.LastIndex(name, "-")
-		if idx < 0 || idx == len(name)-1 {
-			continue
-		}
-		id := name[idx+1:]
 		if _, ok := t.models.catalog.Lookup(id); !ok {
 			continue
 		}

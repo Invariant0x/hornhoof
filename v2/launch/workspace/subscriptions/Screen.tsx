@@ -170,7 +170,7 @@ export default function Subscriptions({ editor, labels }: Props) {
           <button className="btn ghost" onClick={cancelEdit}>{t.common.cancel}</button>
         </div>
         {!failed && state && rows.length > 0 && (
-          <AccountTable rows={rows} onManage={(id) => {
+          <AccountTable checkAfterReset={labels.checkAfterReset} rows={rows} onManage={(id) => {
             const conn = rows.find((r) => r.id === id);
             const group: 'plan' | 'api' = conn?.providerId === 'custom_api' || conn?.providerId === 'local_model' ? 'api' : 'plan';
             begin(group, id);

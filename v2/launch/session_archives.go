@@ -35,11 +35,7 @@ func (a *sessionArchives) Write(id string, data []byte) error {
 	delete(a.rows, id)
 	// Invalidate only the written archive from the shared usage cache.
 	if a.usage != nil {
-		a.usage.mu.Lock()
-		if a.usage.entries != nil {
-			delete(a.usage.entries, archiveName(a.prefix+id))
-		}
-		a.usage.mu.Unlock()
+		a.usage.invalidate(archiveName(a.prefix + id))
 	}
 	return nil
 }

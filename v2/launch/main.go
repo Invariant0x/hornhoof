@@ -80,7 +80,6 @@ func newApplication(store projectStore, proof string) *application {
 			if err == nil && exists {
 				w.Header().Add("Link", "</ui/runtime/chrome.css>; rel=preload; as=style")
 				w.Header().Add("Link", "</api/company>; rel=preload; as=fetch; crossorigin")
-				w.Header().Add("Link", "</api/orchestrator>; rel=preload; as=fetch; crossorigin")
 				for _, link := range entryLinks {
 					w.Header().Add("Link", link)
 				}

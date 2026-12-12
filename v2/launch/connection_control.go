@@ -29,12 +29,17 @@ func (t *companyService) controlConnection(w http.ResponseWriter, r *http.Reques
 		result(w, 200, map[string]any{"assignments": byConnection, "accounts": t.connectionUsage(time.Now()), "host": os.Getenv("HORNHOOF_MANAGER_HOST"), "owner": owner})
 		return
 	}
-	if r.Method != "GET" && r.Method != "DELETE" {
+	trimmed := strings.TrimPrefix(r.URL.Path, "/api/team/connections/")
+	id, usage := strings.CutSuffix(trimmed, "/usage")
+	if r.Method != "GET" && (usage || r.Method != "DELETE") {
 		result(w, 405, nil)
 		return
 	}
-	id := strings.TrimPrefix(r.URL.Path, "/api/team/connections/")
 	if !registeredConnection(w, r, t.models.catalog, id) {
+		return
+	}
+	if usage {
+		t.usageDetail(w, r, id)
 		return
 	}
 	var confirmation string
