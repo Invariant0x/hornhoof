@@ -305,3 +305,17 @@ Starting at `57a89f5`, three failing examples were reproduced independently in t
 - B01.2, project identity. The name validator rejects incomplete UTF-8 input before key generation. Tests preserve valid 80-code-point names and reject 81 characters.
 - B02.3, invitation navigation. A literal encoded slash passed the old path check. Validate one unreserved token and preserve ordinary sign-in. The browser invitation case and the Node table passed.
 - Verification isolation. Inherited candidate variables caused source tests to launch real Docker lifecycle tests. Last-project deletion could reclaim the image before the rollback test. The source stage now clears those test variables. The candidate stage retains a stopped reference during the run. A repeat with candidate variables exported passed the source checks and the isolated manager suite, including rollback. The QA image was removed after verification.
+
+### B02 and B03 request recovery
+
+Base `56a1621`. Four browser failures covered a stalled startup read, a lost company creation response, a stalled login and a delayed address check. Reuse the existing request deadline, keep the draft, unlock the controls on failure, never retry a write automatically and reject an obsolete result before navigation. The reviewer condensed three copies of the same stale-address guard to one decision after the asynchronous work.
+
+The original developer batch stopped because the isolated test fixture reused the previous test's request list. Its first candidate was preserved at `dfed3aea` in the lab. Resetting only that list per case yielded both expected failures on the old code and both passes on the candidate. The independent Docker browser checks remain the acceptance criteria.
+
+### Architecture checks before integration
+
+`bash v2/launch/verify.sh source` includes [architecture.test.mjs](architecture.test.mjs) via the Node test suite. The Go test reads resolved package imports. The manager shares the company-name and subscription contracts. Domain packages stay independent of process, filesystem and HTTP implementations. The browser test follows the startup dependency graph and keeps the game engine, heavy terminal, Inbox and tracker screen out of shared startup. The reviewer controls these checks and applies them to the combined tree before acceptance.
+
+In a disposable copy the checks rejected a direct dependency from the manager to the project disk, HTTP in the tracker, a cycle between the picker and subscription code, eager loading of the tracker, and an Egypt renderer import in the schematic. The unmodified dependency graph passed. These tests do not detect poor responsibility boundaries inside a package, redundant abstractions, long functions or runtime imports assembled from strings. Inspect each changed function and actual network requests. Use the author check for duplicate candidates and record any missing coverage or complexity results explicitly.
+
+All six Node checks, the PowerShell argument test, Go race tests and Go vet passed. The combined branch passed 72 targeted Playwright cases covering the wizard and request recovery in three browsers and two widths. A positive retry after losing a real creation response reopened the original company ID.

@@ -201,7 +201,7 @@ test('sign-in and invitation open their own company without creating a local one
     await page.locator('a[href="#'+mode+'"]').click();
     await expect(page.getByRole('progressbar')).toHaveCount(0);
     const invalid = mode==='invite'
-      ? ['https://existing.example/', 'https://existing.example/invite/a/b', companyURL+'invite/token']
+      ? ['https://existing.example/', 'https://existing.example/invite/a/b', 'https://existing.example/invite/a%2Fb', companyURL+'invite/token']
       : ['javascript:alert(1)', 'https://who@example.test/', companyURL];
     for (const address of invalid) {
       await page.locator('#address').fill(address);
@@ -634,12 +634,99 @@ test('Cyberpunk uses the classic chat chrome for actual messages and actions',as
   const steps=w.locator('.chat-steps button');await steps.click();await expect(w.locator('.chat-steps-list')).toContainText('tracker_report_goal');
 });
 
-test('a stalled conversation read releases the UI and retries the read',async({page,request,project})=>{
-  await request.post(project.url+'api/company',{headers:{Origin:new URL(project.url).origin},data:{name:'Review',world:'cyberpunk',template:'startup'}});
+async function shortenDeadlines(page) {
   await page.addInitScript(()=>{
     const timeout=AbortSignal.timeout.bind(AbortSignal);
-    AbortSignal.timeout=ms=>timeout(ms===15000?200:ms);
+    AbortSignal.timeout=ms=>timeout(ms===15000?250:ms);
   });
+}
+
+test('a stalled company read offers retry without losing the draft',async({page,companyURL})=>{
+  await shortenDeadlines(page);
+  await page.goto(companyURL);
+  await page.locator('#create').click();
+  await page.locator('#next').click();
+  await page.locator('#company-name').fill('North Studio');
+  let reads=0;
+  await page.route('**/api/company',route=>{if (++reads>1) return route.continue();});
+  await page.reload({waitUntil:'domcontentloaded'});
+  await page.locator('#retry').click({timeout:4000});
+  await expect(page.locator('#company-name')).toHaveValue('North Studio');
+  await expect(page.locator('#retry-row')).toBeHidden();
+  expect(reads).toBe(2);
+});
+
+test('a lost creation reply allows a manual retry without duplicating the company',async({page,request,companyURL})=>{
+  await shortenDeadlines(page);
+  await page.goto(companyURL);
+  await page.locator('#create').click();
+  await page.locator('#next').click();
+  await page.locator('#company-name').fill('Retry Studio');
+  await page.locator('#name-step button').click();
+  await page.locator('#types-step button').click();
+  const url=companyURL+'api/company';
+  let writes=0;
+  await page.route(url,async route=>{
+    if (route.request().method()!=='POST' || ++writes>1) return route.continue();
+    await route.fetch();
+  });
+  const finish=page.locator('#finish');
+  await finish.click();
+  await expect(page.locator('#notice')).toContainText('Could not create');
+  await expect(finish).toBeEnabled();
+  expect(writes).toBe(1);
+  const before=(await (await request.get(url)).json()).company;
+  expect(before.name).toBe('Retry Studio');
+  await finish.click();
+  await expect(page.locator('#scene-step')).toBeVisible();
+  expect((await (await request.get(url)).json()).company.id).toBe(before.id);
+  expect(writes).toBe(2);
+});
+
+test('a stalled login releases the form without resubmitting credentials',async({page,companyURL})=>{
+  await shortenDeadlines(page);
+  await page.route('**/api/company',route=>route.fulfill({status:401}));
+  let attempts=0;
+  await page.route('**/auth/login',()=>{attempts++;});
+  await page.goto(companyURL);
+  await page.locator('#guest-email').fill('member@example.test');
+  await page.locator('#guest-password').fill('fixture-password');
+  await page.locator('#guest-submit').click();
+  await expect(page.locator('#guest-status')).not.toBeEmpty();
+  await expect(page.locator('#guest-submit')).toBeEnabled();
+  expect(attempts).toBe(1);
+});
+
+test('a stale address check cannot approve a different company address',async({page,companyURL})=>{
+  await page.goto(companyURL);
+  await page.locator('#create').click();
+  await page.locator('#next').click();
+  await page.locator('#company-name').fill('North Studio');
+  await page.locator('#share-company').check();
+  const field=page.locator('#share-name');
+  await field.fill('original');
+  await page.locator('#owner-email').fill('owner@example.test');
+  await page.locator('#owner-password').fill('fixture-password');
+  const pending=Promise.withResolvers();
+  await page.route('**/api/link-name?*',route=>{
+    if (route.request().url().endsWith('=original')) pending.resolve(route);
+    else return route.fulfill({json:{free:false}});
+  });
+  const next=page.locator('#name-step button');
+  await next.click();
+  const route=await pending.promise;
+  await field.fill('changed');
+  await route.fulfill({json:{free:true}});
+  await page.waitForFunction(()=>document.querySelector('#name-step').hidden || !document.querySelector('#name-step button').disabled);
+  await expect(field).toHaveValue('changed');
+  await next.click({timeout:3000});
+  await expect(field).toBeFocused();
+  await expect(page.locator('#name-step')).toBeVisible();
+});
+
+test('a stalled conversation read releases the UI and retries the read',async({page,request,project})=>{
+  await request.post(project.url+'api/company',{headers:{Origin:new URL(project.url).origin},data:{name:'Review',world:'cyberpunk',template:'startup'}});
+  await shortenDeadlines(page);
   let reads=0;
   await page.route('**/api/orchestrator',async route=>{
     if(++reads===1)return;

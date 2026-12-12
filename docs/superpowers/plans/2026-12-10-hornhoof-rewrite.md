@@ -33,7 +33,7 @@ This table owns the block IDs, order and scope. It follows the user's path. The 
 1. The owner describes a user outcome or corrects one product decision. The lead writes the goal, constraints, approved reference, data owner, failure cases and acceptance examples.
 2. The lead turns one reviewable part of that block into a short, pinned task plan. A task such as `B04_READY` belongs to B04. Plans for a particular run are derived from this table and expire with their source revision.
 3. The local developer edits only the named files in an isolated copy. A separate runner verifies the result. A reviewer checks the diff, unexpected behavior, design, data isolation and a clean restart. See the [review checklist](../../../v2/launch/REVIEW.md).
-4. The owner receives a working link, a short test path and the outstanding limitations. A review stop holds further automated dispatch. A change to a future block updates its row here. A technical detail changes only that block's acceptance notes.
+4. The lead reviews each completed batch, tests its integration against the actual shared revision and dispatches the next prepared batch. Technical review belongs to the lead. The owner can inspect the result at any time. Escalate a product ambiguity with a recommendation and keep independent work moving. Ask the owner before public cutover or live data migration.
 
 ### Delivery and recovery
 
@@ -73,7 +73,7 @@ Run from the repository root with the locked dependencies and the referenced wor
 | Slice | User action and acceptance | Negative case and proof |
 | --- | --- | --- |
 | B02.1 | A new project opens in English. The language menu works with touch and keyboard. Escape restores focus. Persist an explicit selection across reloads. | At phone and desktop widths verify focus, readable labels, no clipping and five-step progress only during setup. An unavailable company read offers retry without creating a duplicate. |
-| B02.2 | Choose Create and return to the first screen. Preserve the draft. Opening a completed project goes to its workspace. | Open a later step without its prerequisites. Keep the user at the first missing field. A refresh or second tab must never create another company. |
+| B02.2 | Choose Create and return to the first screen. Preserve the draft. Opening a completed project goes to its workspace. | Open a later step without its prerequisites. Keep the user at the first missing field. After a stalled read, Retry must recover the saved name. A stalled login must unlock the form and send no automatic second credential request. A refresh or second tab must never create another company. |
 | B02.3 | Sign in by company address or follow a valid invitation. Verify the destination URL and an unchanged local project. | Block unsupported schemes, embedded credentials, self-links and invalid invitation paths. Use a test destination for navigation. Test the real guest handler separately. |
 | B02.4 | Accept an email-bound invitation once. See only the granted department and personal assistants. Sign out and require a fresh session. | Check wrong email, expiry, reuse, origin mismatch, another member in the same department, unauthorized agent access and session revocation. Verify a failed request leaves valid access intact. |
 
@@ -82,11 +82,20 @@ Run from the repository root with the locked dependencies and the referenced wor
 ## B03. Set up a company
 
 - **B03.1** Select the approved Cyberpunk world. Preview-only cards remain disabled. Returning to this step preserves the selection. Loading the picker must not start an optional game engine.
-- **B03.2** Prefill the company name from the manager. Reject whitespace and invalid lengths. Public access is opt-in. Validate the address and owner credentials separately and preserve the local company if publishing fails. Avoid storing passwords in the draft.
-- **B03.3** Display one template preview, localized explanation and department counts from the same catalogue. Test every template, Back, reload, concurrent creation and optional provider setup. Create one company with no placeholder goal. The first goal belongs to B07.
-
+- **B03.2** Prefill the company name from the manager. Reject whitespace and invalid lengths. Public access is opt-in. Validate the address and owner credentials separately and preserve the local company if publishing fails. Keep passwords out of the draft. While a check is pending, prevent a duplicate submission. If the address or name changes, sharing is turned off or the user goes Back, discard the old response.
+- **B03.3** Display one template preview, localized explanation and department counts from the same catalogue. Test every template, Back, reload, concurrent creation and optional provider setup. Create one company with no placeholder goal. When the creation response is lost, allow manual retry and reopen the existing company by ID. The first goal belongs to B07.
 
 ## B04. Connection readiness
+
+The wizard and workspace use the same provider catalogue. The profile store owns saved credentials, the runtime owns current availability, and the UI derives one status for both views.
+
+| Case | Required result | Evidence |
+| --- | --- | --- |
+| Skip, Back, or switch providers | The company opens without billing or sign-in. An old response cannot change the newly selected card. | Test both surfaces at phone and desktop widths with a failed catalogue request. |
+| Device setup | Starting, reading or cancelling a device login must have a bounded request lifetime. Preserve the independent provider session expiry. Allow an explicit retry. | Simulate each stalled request and a successful retry. Retain provider-specific live verification as a separate check. |
+| Local model and API | Follow the default endpoint when switching protocols. Preserve a custom endpoint even when its prefix matches a default. A stalled check releases the form after the server's 90-second budget. | Test both protocol directions, an edited address, cancellation and exactly one write per submission. |
+| Connection recovery | A weekly limit retains the account. Reopening an encrypted model restores chat availability. One damaged profile leaves others visible. | Exercise restart, malformed record, interrupted replacement, expired verification and instance changes. Never put credentials in a report. |
+| Management | Only authorized users see their connection controls. Closing the sheet returns to the same conversation, map and camera. | Match the approved Cyberpunk reference, verify both locales and repeat after restart. |
 
 - **B04.1** Save and verify an account. Record the actual quota window and reset time. Keep a working account during a failed replacement. Recover device sign-in after interrupted verification.
 - **B04.2** Distinguish a saved login, a connection ready for chat, a pending verification, a confirmed quota and a model awaiting manager restore. One damaged record should leave other valid providers visible. Test mixed accounts and a cold restart.

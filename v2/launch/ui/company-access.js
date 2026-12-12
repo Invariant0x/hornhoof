@@ -1,7 +1,9 @@
+import { fetchWithDeadline } from '../workspace/request.ts';
+
 const el = (id) => document.getElementById(id);
 
 async function request(path, data, method = 'POST') {
-  const response = await fetch(path, {
+  const response = await fetchWithDeadline(path, {
     method,
     headers: { 'Content-Type': 'application/json' },
     body: data && JSON.stringify(data),
@@ -48,7 +50,7 @@ export function companyAccess(words) {
   }
   async function refresh() {
     const id = ++requestID;
-    const response = await fetch('/api/team');
+    const response = await fetchWithDeadline('/api/team');
     if (!response.ok) throw Error();
     const value = await response.json();
     if (requestID !== id) return;
@@ -134,14 +136,18 @@ export function companyAccess(words) {
     async check() {
       if (!share.checked) return true;
       const name = el('share-name');
+      const address = name.value;
+      let message;
       try {
-        const response = await fetch('/api/link-name?name=' + encodeURIComponent(name.value));
+        const response = await fetchWithDeadline('/api/link-name?name=' + encodeURIComponent(address));
         if (!response.ok) throw Error();
-        if ((await response.json()).free) return true;
-        name.setCustomValidity(words().addressConflict);
+        if (!(await response.json()).free) message = words().addressConflict;
       } catch {
-        name.setCustomValidity(words().accessError);
+        message = words().accessError;
       }
+      if (name.value !== address || !share.checked) return false;
+      if (!message) return true;
+      name.setCustomValidity(message);
       name.reportValidity();
       name.setCustomValidity('');
       return false;

@@ -8,6 +8,7 @@ import { initLanguages } from './language-menu.js';
 import { companyAddress } from './connection.js';
 import { renderTemplates, renderCompany } from './company-templates.js';
 import { initWorlds, renderWorlds } from './world-picker.js';
+import { fetchWithDeadline } from '../workspace/request.ts';
 
 const {packs, key} = setupPrefs;
 const workspacePages = new Set(Object.values(workspaceRoutes));
@@ -126,7 +127,7 @@ function openCompany(value) {
 
 async function load() {
   try {
-    const res = await fetch('/api/company');
+    const res = await fetchWithDeadline('/api/company');
     if (res.status === 401) {guest=true;ready=true;navigate(false);return;}
     if (!res.ok) throw new Error();
     const state = await res.json();
@@ -148,7 +149,7 @@ async function create(event) {
   if (buttons.some(button => button.disabled)) return;
   for (const button of buttons) button.disabled = true;
   try {
-    const res = await fetch('/api/company',{method:'POST',headers:{'Content-Type':'application/json'},
+    const res = await fetchWithDeadline('/api/company',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({name:nameField.value.trim(),world,template:draft.template || undefined})});
     if (res.status === 409) { await load(); return; }
     if (!res.ok) throw new Error();
@@ -170,10 +171,19 @@ initWorlds(packs, selected => {
 nameField.addEventListener('input', () => { nameField.setCustomValidity(''); keepDraft(); });
 byId('name-step').addEventListener('submit', async event => {
   event.preventDefault();
+  const button = event.currentTarget.querySelector('button[type="submit"]');
+  if (button.disabled) return;
   nameField.value = nameField.value.trim();
   if (!nameField.value) { nameField.setCustomValidity(messages[language].blank); nameField.reportValidity(); return; }
-  if (!await access.check()) return;
-  keepDraft(); location.hash = 'types';
+  const name = nameField.value;
+  button.disabled = true;
+  try {
+    if (!await access.check()) return;
+    if (step !== 'name' || nameField.value !== name) return;
+    keepDraft(); location.hash = 'types';
+  } finally {
+    button.disabled = false;
+  }
 });
 byId('template-grid').addEventListener('change', event => {
   draft.template = event.target.value; draft.reviewedTemplate = false;
