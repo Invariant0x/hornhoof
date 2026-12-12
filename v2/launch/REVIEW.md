@@ -296,3 +296,12 @@ Base `af879d0`. The [delivery plan](../../docs/superpowers/plans/2026-12-10-horn
 The source check prepared generated assets and passed Node tests, Go race tests and Go vet. The ARM64 macOS candidate `cc5e686ec7d43c48` passed all 186 Chromium, Firefox and WebKit cases at 390 and 1280 pixels and the Docker manager suite. Browser opening was suppressed for the manager exercise. Two projects used independent 20 and 40 GiB limits. The container, image, volume and network inventories matched after cleanup.
 
 Three cold Lighthouse runs per profile on the local Cyberpunk connections page scored 95/100/100/100 on mobile and 100/100/100/100 on desktop. The built installer scored 100/100/100/60 on both profiles with the intentional noindex. This is local candidate evidence. Production publication and full repository release CI remain pending.
+
+### B01 and B02 entry checks
+
+Starting at `57a89f5`, three failing examples were reproduced independently in the reviewer checkout and on the local developer machine. The isolated runner completed all three on their first attempts in 81.8 seconds. The reviewer applied the original three one-line changes after checking the pinned base and the file list.
+
+- B01.1, argument dispatch. Windows used to show help for `create help 50`. PowerShell now checks for exactly one help argument and supports `-h`. The test stops before provisioning Docker. PowerShell 7.7.1 on macOS passed. Native Windows with Docker Desktop remains pending.
+- B01.2, project identity. The name validator rejects incomplete UTF-8 input before key generation. Tests preserve valid 80-code-point names and reject 81 characters.
+- B02.3, invitation navigation. A literal encoded slash passed the old path check. Validate one unreserved token and preserve ordinary sign-in. The browser invitation case and the Node table passed.
+- Verification isolation. Inherited candidate variables caused source tests to launch real Docker lifecycle tests. Last-project deletion could reclaim the image before the rollback test. The source stage now clears those test variables. The candidate stage retains a stopped reference during the run. A repeat with candidate variables exported passed the source checks and the isolated manager suite, including rollback. The QA image was removed after verification.

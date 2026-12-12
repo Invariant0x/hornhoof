@@ -7,7 +7,7 @@ function Start-Hornhoof([string[]]$Words) {
   function Show-Line([string]$Text, [string]$Color) {
     if ($env:NO_COLOR) { Write-Host $Text } else { Write-Host $Text -ForegroundColor $Color }
   }
-  if ($Words -contains '--help' -or $Words -contains 'help') {
+  if ($Words.Count -eq 1 -and ($Words[0] -in @('-h', '--help', 'help'))) {
     Say 'Hornhoof: run again for the project menu, or use list, create, open, start, stop, restart, resources, update or delete.'
     return
   }

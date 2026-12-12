@@ -5,8 +5,14 @@ cd "$(dirname "$0")"
 
 case "${1:-source}" in
   source)
+    unset HORNHOOF_TEST_MANAGER HORNHOOF_TEST_IMAGE HORNHOOF_TEST_RELEASE_DIR HORNHOOF_TEST_PLAN_LOGIN
     node --import tsx prepare-worlds.mjs
     node --test ./*.test.mjs
+    if command -v pwsh >/dev/null; then
+      pwsh -NoProfile -NonInteractive -File ./install.test.ps1
+    else
+      echo "SKIP Windows argument dispatch (pwsh unavailable)"
+    fi
     go test -count=1 -race ./...
     go vet ./...
     ;;
@@ -17,7 +23,9 @@ case "${1:-source}" in
     : "${HORNHOOF_IMAGE_PINS:?Set both image digests from install.sh}"
     bash -n "$HORNHOOF_TEST_RELEASE_DIR/install.sh"
     grep -Fq "HORNHOOF_IMAGE_PINS='$HORNHOOF_IMAGE_PINS'" "$HORNHOOF_TEST_RELEASE_DIR/install.sh"
-    docker image inspect "$HORNHOOF_TEST_IMAGE" >/dev/null
+    # Project deletion reclaims unreferenced images. Keep this candidate through rollback checks.
+    holder=$(docker create --pull=never "$HORNHOOF_TEST_IMAGE")
+    trap 'docker rm -v "$holder" >/dev/null' EXIT
     ../../node_modules/.bin/playwright test -c playwright.config.cjs
     go test -count=1 -race ./manager
     ;;

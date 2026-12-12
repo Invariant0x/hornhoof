@@ -6,7 +6,7 @@ export function companyAddress(value, invitation) {
     const url = new URL(input.includes('://') ? input : 'https://' + input);
     if (!['https:', 'http:'].includes(url.protocol) || !url.hostname || url.username || url.password ||
         url.origin === location.origin) return null;
-    if (invitation) return /^\/invite\/[^/]+\/?$/.test(url.pathname) ? url.href : null;
+    if (invitation) return /^\/invite\/[A-Za-z0-9._~-]+\/?$/.test(url.pathname) ? url.href : null;
     return url.origin + '/';
   } catch { return null; }
 }

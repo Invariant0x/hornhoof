@@ -8,5 +8,5 @@ import (
 )
 
 func Valid(name string) bool {
-	return strings.TrimSpace(name) != "" && utf8.RuneCountInString(name) <= 80 && strings.IndexFunc(name, unicode.IsControl) < 0
+	return utf8.ValidString(name) && strings.TrimSpace(name) != "" && utf8.RuneCountInString(name) <= 80 && strings.IndexFunc(name, unicode.IsControl) < 0
 }
