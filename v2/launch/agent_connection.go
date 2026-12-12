@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"net/http"
+	"slices"
 
 	"github.com/Invariant0x/hornhoof/v2/launch/internal/plan"
 )
@@ -58,12 +59,30 @@ func (room *agentRoom) connection(w http.ResponseWriter, r *http.Request, who pe
 }
 
 func (room *agentRoom) connectionAllowed(id string) bool {
-	room.mu.Lock()
-	defer room.mu.Unlock()
-	if err := room.load(); err != nil {
-		return false
+	chosen, err := readConnection(room.store, room.agent)
+	return err == nil && (chosen == "" || chosen == id)
+}
+
+func (t *companyService) planningProviders() []plan.Provider {
+	if t.models.catalog == nil {
+		return nil
 	}
-	return room.selectedProvider == "" || room.selectedProvider == id
+	chosen, err := readConnection(t.disk, "orchestrator")
+	if err != nil {
+		return nil
+	}
+	if chosen == "" {
+		return t.models.providers()
+	}
+	provider, ok := t.models.catalog.Lookup(chosen)
+	if !ok || !t.models.available(chosen) {
+		return nil
+	}
+	return []plan.Provider{provider}
+}
+
+func (t *companyService) planningModelAllowed(id string) bool {
+	return slices.ContainsFunc(t.planningProviders(), func(p plan.Provider) bool { return p.ID == id })
 }
 
 func (room *agentRoom) chooseConnection(id string) int {

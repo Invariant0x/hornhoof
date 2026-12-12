@@ -53,12 +53,7 @@ func (t *companyService) boardView(b tracker.Board, who person, d directory) tra
 				v.Agents = append(v.Agents, a)
 			}
 		}
-		room := t.room(teamAgent{ID: "orchestrator"})
-		for _, p := range t.models.providers() {
-			if room.connectionAllowed(p.ID) {
-				v.Providers = append(v.Providers, p)
-			}
-		}
+		v.Providers = t.planningProviders()
 	}
 	progress := b.Progress()
 	for _, g := range b.Goals {
