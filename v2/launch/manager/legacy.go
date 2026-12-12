@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"sort"
 	"strconv"
 	"strings"
 )
@@ -41,9 +40,8 @@ func legacyProjects() ([]project, error) {
 		if err != nil {
 			continue
 		}
-		found = append(found, project{name: "compose/" + group, id: row.ID, port: port, state: row.State.Status, legacy: &legacyConfig{group, labels["com.docker.compose.project.config_files"], labels["com.docker.compose.project.working_dir"]}})
+		found = append(found, project{name: "compose/" + group, id: row.ID, port: port, state: row.State.Status, legacy: &legacyConfig{group, labels["com.docker.compose.project.config_files"], labels["com.docker.compose.project.working_dir"]}, added: row.Created})
 	}
-	sort.Slice(found, func(i, j int) bool { return found[i].name < found[j].name })
 	return found, nil
 }
 func legacyAction(p project, action string) error {

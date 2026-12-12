@@ -13,7 +13,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -104,11 +103,13 @@ type project struct {
 	memory                          int64
 	cpu                             float64
 	legacy                          *legacyConfig
+	added                           time.Time
 }
 type inspected struct {
-	ID     string
-	Name   string
-	Config struct {
+	ID      string
+	Name    string
+	Created time.Time
+	Config  struct {
 		Image  string
 		Env    []string
 		Labels map[string]string
@@ -168,9 +169,8 @@ func projects() ([]project, error) {
 				display = v
 			}
 		}
-		found = append(found, project{publicAccess: publicAccess, display: display, name: n, id: r.ID, state: r.State.Status, image: r.Config.Image, percent: percent, port: port, disk: size, memory: r.HostConfig.Memory >> 20, cpu: float64(r.HostConfig.NanoCpus) / 1e9})
+		found = append(found, project{publicAccess: publicAccess, display: display, name: n, id: r.ID, state: r.State.Status, image: r.Config.Image, percent: percent, port: port, disk: size, memory: r.HostConfig.Memory >> 20, cpu: float64(r.HostConfig.NanoCpus) / 1e9, added: r.Created})
 	}
-	sort.Slice(found, func(i, j int) bool { return found[i].name < found[j].name })
 	return found, nil
 }
 func availablePort(existing []project) (int, error) {

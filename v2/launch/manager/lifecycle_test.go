@@ -69,6 +69,9 @@ func TestPublishedDockerLifecycle(t *testing.T) {
 	}
 	run("create", one, "50")
 	run("create", two, "75", "40")
+	if output := runInput("999999999\nQ\n"); strings.Count(output, "Hornhoof projects") != 2 {
+		t.Fatal("a rejected choice should return to the project menu")
+	}
 	a, b := find(one), find(two)
 	if a.port == b.port || a.percent != 50 || b.percent != 75 || a.disk != 20 || b.disk != 40 {
 		t.Fatal("invalid project configuration", a, b)

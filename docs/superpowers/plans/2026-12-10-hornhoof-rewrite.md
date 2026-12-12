@@ -50,13 +50,13 @@ Deliver in order. The owner approved a Mac handoff for B01 followed by B02 while
 | Module | What the user can do | Technical check | Owner test |
 | --- | --- | --- | --- |
 | B01 | Install or reopen Hornhoof | ✓ Mac package and recovery checks, plus isolated Linux recovery cases. Native Windows and verification of the final official download remain release gates. | Ready on Mac |
-| B01 | Type a company name or select a project and set resource limits | ◐ Resource limits verified. Refresh and order the project table in the same session. | Changes requested |
-| B01 | Start, stop, restart, update or delete one of two projects | ◐ Docker lifecycle verified. Check returning to the menu and closing the terminal. | Changes requested |
-| B02 | Choose a language and return to a draft or an existing company | ✓ Phone and desktop, keyboard, retry and refresh | ☐ |
-| B02 | Enter a company address or invitation link | ✓ Destination checks and a local HTTPS company | ☐ |
-| B02 | Retry an invitation, see the assigned department and sign back in | ✓ Temporary refusal, failed disk write, membership, permissions and logout | ☐ |
-| B02 | Use an invitation on another device | ✓ External HTTPS from a second Mac, link release, plus a separate expiry and reissue check | ☐ |
-| B02 | Recover when sign-out fails from the workspace header | ◐ Current access feature. Check failure and retry from the account menu. | ☐ |
+| B01 | Type a company name or select a project and set resource limits | ✓ Newest-first table and refreshed project numbers after each action | Ready on Mac |
+| B01 | Start, stop, restart, update or delete one of two projects | ✓ Two running projects survived terminal closure. Restart, resource changes, cancellation and deletion passed. | Ready on Mac |
+| B02 | Choose a language and return to a draft or an existing company | ✓ Phone and desktop, keyboard, retry and refresh | Ready on Mac |
+| B02 | Enter a company address or invitation link | ✓ Destination checks and a local HTTPS company | Ready on Mac |
+| B02 | Retry an invitation, see the assigned department and sign back in | ✓ Temporary refusal, failed disk write, membership, permissions and logout | Ready on Mac |
+| B02 | Use an invitation on another device | ✓ External HTTPS from a second Mac, link release, plus a separate expiry and reissue check | Ready on Mac |
+| B02 | Recover when sign-out fails from the workspace header | ◐ Current access feature. Check failure and retry from the account menu. | Ready on Mac |
 
 A module is **ready for owner testing** when its full agreed journey passes on an identified candidate and the owner has a working entry point. At that point send a separate handoff in the project conversation with the module, revision, verified link or command, prerequisites, short steps, expected results and cleanup. Record the owner's outcome separately. Keep independent work moving while the owner tests. A worker task or individual green row never triggers a module completion notice.
 
@@ -108,9 +108,9 @@ Run from the repository root with the locked dependencies and the referenced wor
 | B01.3 | Inspect the actual container limits, per-project disk and loopback URL. Open once healthy. Keep the address usable on a headless host. | On an occupied port or volume, protect the original owner. Exercise first-disk rollback and disk recovery. Test separate 20 and 40 GiB projects under the three resource profiles. |
 | B01.4 | Reopen, stop, start, restart, change limits and update. Confirm the same company and port after restart. Delete only after typing the exact project name. | Blank input, wrong name and truncated confirmation preserve data. Keep the second project running. Verify legacy volume retention and compare the Docker inventory after cleanup. |
 
-**Requested revision.** Launching the interactive manager keeps the menu available after an action. Refresh the list before each choice, support Q and terminal closure without stopping projects, and keep explicit commands single-use. Order the combined list by the project disk creation date, newest first. Fall back to container creation when the original disk date is unavailable. Show a compact English table. Confirm the displayed index always targets that project.
+**Interactive menu.** Launching the interactive manager keeps the menu available after an action. Refresh the list before each choice, support Q and terminal closure without stopping projects, and keep explicit commands single-use. Order the combined list by the project disk creation date, newest first. Fall back to container creation when the original disk date is unavailable. Show a compact English table. Confirm the displayed index always targets that project.
 
-**Mac handoff, 12 December.** Run `~/Downloads/Hornhoof-B01/Hornhoof.command` on the review Mac. The bundle uses the manager and image built at `42bbd7e` with local archive verification. The public installer still serves an earlier build. Create a new disposable project, choose 75% and the 20 GiB default, verify Get Started, reopen the menu and test stop, start and restart. Cancel one deletion with Enter, then confirm with the exact project name. The owner's personal result is pending. [Platform evidence](#terminal-review) records the outstanding Windows check.
+**Mac handoff, 12 December.** Run `~/Downloads/Hornhoof-B01/Hornhoof.command` on the review Mac. The updated bundle uses manager `15eda87d6439cf08` and image `de814d3d8420addd` (SHA-256 prefixes) with local verification. The public installer still serves an earlier build. Create a new disposable project, choose 75% and the 20 GiB default, verify Get Started, reopen the menu and test stop, start and restart. Cancel one deletion with Enter, then confirm with the exact project name. The owner's personal result is pending. [Platform evidence](#terminal-review) records the outstanding Windows check.
 
 ## B02. Get started
 
@@ -124,6 +124,8 @@ Run from the repository root with the locked dependencies and the referenced wor
 | B02.4 | Accept an email-bound invitation once. See only the granted department and personal assistants. Sign out and require a fresh session. | Check wrong email, expiry, reuse, origin mismatch, another member in the same department, unauthorized agent access and session revocation. Verify a failed request leaves valid access intact. |
 
 **Owner check.** Change the language and reload. Try Create and Back. Follow an invitation on a second device, verify the granted department, then sign out. A simulated destination cannot establish that an external route works.
+
+The same Mac package supports B02. Use a fresh disposable project so the wizard opens from the beginning. A previously running container keeps its installed image until its owner explicitly updates it. Sign-out appears for a remote participant with a personal session. The local project owner has no remote session to close.
 
 ## B03. Set up a company
 
@@ -273,7 +275,7 @@ Compare the current staged and turnkey paths with the new default on the same ta
 
 ## Terminal review
 
-The [shell installer](../../../v2/launch/install.sh.in) and [PowerShell installer](../../../v2/launch/install.ps1.in) prepare Docker and open the same [project manager](../../../v2/launch/manager/menu.go). The terminal accepts a new company name directly (including spaces and non-Latin letters), or a list number for an existing project. It prefills that name in the browser. A new project then asks for 50%, 75% or 100% of Docker CPU and RAM, and the project disk size in GiB (default 20). Docker manages each disk on every host. These are per-project ceilings. A later run lists local Hornhoof projects, including recognized older Compose installations. The selected project can be opened, started, stopped or restarted. Projects created by the new installer also support CPU/RAM changes, release updates and deletion after typing the project name. Updating an older first-launch project attaches its disk. Disk capacity is selected at creation or first upgrade. Their generated Compose configuration is stored under the current user’s configuration directory. The manager exits after each operation. Containers use a per-project bridge network and a loopback publish, run as an unprivileged user with a read-only root, drop all Linux capabilities, and receive no host bind mount or Docker socket. The disposable Node launcher used for the visual review is recorded in commit `20fb66c`.
+The [shell installer](../../../v2/launch/install.sh.in) and [PowerShell installer](../../../v2/launch/install.ps1.in) prepare Docker and open the same [project manager](../../../v2/launch/manager/menu.go). The terminal accepts a new company name directly (including spaces and non-Latin letters), or a list number for an existing project. It prefills that name in the browser. A new project then asks for 50%, 75% or 100% of Docker CPU and RAM, and the project disk size in GiB (default 20). Docker manages each disk on every host. These are per-project ceilings. A later run lists local Hornhoof projects, including recognized older Compose installations. The selected project can be opened, started, stopped or restarted. Projects created by the new installer also support CPU/RAM changes, release updates and deletion after typing the project name. Updating an older first-launch project attaches its disk. Disk capacity is selected at creation or first upgrade. Their generated Compose configuration is stored under the current user’s configuration directory. A menu session refreshes the table after each operation. Q or closing the terminal ends the session without stopping running projects. Explicit commands still exit after one operation. Containers use a per-project bridge network and a loopback publish, run as an unprivileged user with a read-only root, drop all Linux capabilities, and receive no host bind mount or Docker socket. The disposable Node launcher used for the visual review is recorded in commit `20fb66c`.
 
 | Review | Environment and evidence on 10 December 2026 |
 | --- | --- |

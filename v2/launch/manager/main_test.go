@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestDockerCapacityProfiles(t *testing.T) {
@@ -84,6 +85,35 @@ func TestMenuResourceProfiles(t *testing.T) {
 		got, err := chooseProfile(c, "")
 		if got != tc.want || (err == nil) != (tc.want != 0) {
 			t.Errorf("resource choice %q: got %d, %v, want %d", tc.keys, got, err, tc.want)
+		}
+	}
+}
+
+func TestEmptyProjectMenu(t *testing.T) {
+	previous := input
+	defer func() { input = previous }()
+	for keys, want := range map[string][]string{"Q\n": nil, "q\n": nil, "\n": {"create", "home"}} {
+		input = bufio.NewReader(strings.NewReader(keys))
+		cmd, err := menuCommand(nil)
+		if err != nil || !slices.Equal(cmd, want) {
+			t.Errorf("%q: got %v, %v", keys, cmd, err)
+		}
+	}
+}
+
+func TestProjectOrderIncludesLegacyAndBreaksTies(t *testing.T) {
+	base := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+	ps := []project{
+		{name: "alpha", added: base},
+		{name: "delta", added: base.Add(48 * time.Hour)},
+		{name: "charlie", added: base.Add(24 * time.Hour), state: "exited"},
+		{name: "bravo", added: base.Add(48 * time.Hour)},
+		{name: "compose/legacy", added: base.Add(72 * time.Hour), legacy: &legacyConfig{}},
+	}
+	sortNewestFirst(ps)
+	for i, want := range []string{"compose/legacy", "bravo", "delta", "charlie", "alpha"} {
+		if ps[i].name != want {
+			t.Fatalf("row %d: got %s, want %s", i+1, ps[i].name, want)
 		}
 	}
 }

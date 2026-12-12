@@ -3,20 +3,25 @@ package main
 import (
 	"bufio"
 	"crypto/sha256"
+	"errors"
 	"fmt"
-	"github.com/Invariant0x/hornhoof/v2/launch/internal/companyname"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
+
+	"github.com/Invariant0x/hornhoof/v2/launch/internal/companyname"
 )
 
 var input = bufio.NewReader(os.Stdin)
+var errNoInput = errors.New("no terminal input; use an explicit command (help lists commands)")
 
 func ask(prompt string) (string, error) {
 	fmt.Print(prompt)
 	value, err := input.ReadString('\n')
 	if err != nil {
-		return "", fmt.Errorf("no terminal input; use an explicit command (help lists commands)")
+		return "", errNoInput
 	}
 	return strings.TrimSpace(value), nil
 }
@@ -46,58 +51,101 @@ func chooseProfile(c capacity, choice string) (int, error) {
 	}
 	return 0, fmt.Errorf("choose 50, 75 or 100 percent")
 }
+
 func showProjects(ps []project) {
-	fmt.Println("Hornhoof projects")
+	fmt.Println("\nHornhoof projects")
+	if len(ps) == 0 {
+		fmt.Println("  No projects yet.")
+		return
+	}
+	const row = "  %-4s%-26s  %-11s  %s\n"
+	fmt.Printf(row, "#", "Project", "Status", "Added")
 	for i, p := range ps {
-		label := p.name
-		if p.display != "" {
-			label = p.display
+		fmt.Println("  " + strings.Repeat("-", 68))
+		label := p.display
+		if label == "" {
+			label = p.name
 		}
+		index := strconv.Itoa(i+1) + "."
+		if utf8.RuneCountInString(label) > 26 {
+			fmt.Printf("  %-4s%s\n", index, label)
+			index, label = "", ""
+		}
+		date := "-"
+		if !p.added.IsZero() {
+			date = p.added.Local().Format("2006-01-02 15:04")
+		}
+		fmt.Printf(row, index, label, p.state, date)
+		fmt.Printf("      %s", localURL(p.port))
 		if p.percent > 0 {
-			storage := "no project disk"
+			storage := "no disk"
 			if p.disk > 0 {
 				storage = fmt.Sprintf("%d GiB disk", p.disk)
 			}
-			fmt.Printf("  %d. %s  %s  %d%%  %.2f CPUs  %d MiB RAM  %s  %s\n", i+1, label, p.state, p.percent, p.cpu, p.memory, storage, localURL(p.port))
-		} else {
-			fmt.Printf("  %d. %s  %s  %s\n", i+1, p.name, p.state, localURL(p.port))
+			fmt.Printf("  |  %d%%  %.2f CPU  %d MiB RAM  %s", p.percent, p.cpu, p.memory, storage)
 		}
-	}
-	if len(ps) == 0 {
-		fmt.Println("  No projects yet.")
+		fmt.Println()
 	}
 }
+
+func sortNewestFirst(ps []project) {
+	sort.Slice(ps, func(i, j int) bool {
+		if ps[i].added.Equal(ps[j].added) {
+			return ps[i].name < ps[j].name
+		}
+		return ps[i].added.After(ps[j].added)
+	})
+}
+
 func usage() {
 	fmt.Println("Hornhoof commands: list | create NAME [50|75|100] [DISK_GiB] | open NAME | start NAME | stop NAME | restart NAME | resources NAME [50|75|100] | update NAME [DISK_GiB] | delete NAME")
 }
+
 func run(args []string) error {
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "help") {
 		usage()
 		return nil
 	}
-	ps, err := projects()
-	if err != nil {
-		return err
-	}
-	if len(args) > 0 && args[0] == "connect" {
-		return connectPlan(ps, args[1:])
-	}
-	old, err := legacyProjects()
-	if err != nil {
-		return err
-	}
-	ps = append(ps, old...)
 	interactive := len(args) == 0
-	if interactive {
-		args, err = menuCommand(ps)
-		if err != nil || len(args) == 0 {
+	for {
+		ps, err := projects()
+		if err != nil {
 			return err
 		}
+		if !interactive && args[0] == "connect" {
+			return connectPlan(ps, args[1:])
+		}
+		old, err := legacyProjects()
+		if err != nil {
+			return err
+		}
+		ps = append(ps, old...)
+		if !interactive && (len(args) != 1 || args[0] != "list") {
+			return dispatch(args, false, ps)
+		}
+		readDiskDates(ps)
+		sortNewestFirst(ps)
+		if !interactive {
+			showProjects(ps)
+			return nil
+		}
+		cmd, err := menuCommand(ps)
+		if err == nil {
+			if cmd == nil {
+				return nil
+			}
+			err = dispatch(cmd, true, ps)
+		}
+		if err == errNoInput {
+			return nil
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Hornhoof:", err)
+		}
 	}
-	if len(args) == 1 && args[0] == "list" {
-		showProjects(ps)
-		return nil
-	}
+}
+
+func dispatch(args []string, interactive bool, ps []project) error {
 	options, err := parseCommand(args)
 	if err != nil {
 		return err
@@ -196,22 +244,23 @@ func readyProject(p project) error {
 
 func menuCommand(ps []project) ([]string, error) {
 	showProjects(ps)
+	fmt.Println("\nQ closes the menu and leaves projects running.")
 	prompt := "New company name [home]: "
 	if len(ps) > 0 {
-		prompt = "Enter a project number or a new company name (Q to exit): "
+		prompt = "Enter a project number or a new company name: "
 	}
 	v, err := ask(prompt)
 	if err != nil {
 		return nil, err
+	}
+	if strings.EqualFold(v, "q") {
+		return nil, nil
 	}
 	if len(ps) == 0 {
 		if v == "" {
 			v = "home"
 		}
 		return []string{"create", v}, nil
-	}
-	if strings.EqualFold(v, "q") {
-		return nil, nil
 	}
 	if v == "" {
 		return nil, fmt.Errorf("enter a project number or new project name")

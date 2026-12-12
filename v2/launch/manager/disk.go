@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const diskLabel = "org.hornhoof.launch.disk-gib"
@@ -19,9 +20,39 @@ func diskSize(choice string) (int, error) {
 	return n, nil
 }
 
+func diskVolume(name string) string { return "hh-v2-" + name + "_data" }
+
+// Recreating a container changes its timestamp. Its project disk survives updates.
+func readDiskDates(ps []project) {
+	volumes := make(map[string]*project)
+	args := []string{"volume", "inspect", "--format", "{{.Name}} {{.CreatedAt}}"}
+	for i := range ps {
+		if ps[i].disk > 0 {
+			name := diskVolume(ps[i].name)
+			volumes[name] = &ps[i]
+			args = append(args, name)
+		}
+	}
+	if len(volumes) == 0 {
+		return
+	}
+	out, err := docker(args...)
+	if err != nil {
+		return
+	}
+	for _, line := range strings.Split(out, "\n") {
+		name, stamp, _ := strings.Cut(line, " ")
+		if p := volumes[name]; p != nil {
+			if created, err := time.Parse(time.RFC3339, stamp); err == nil {
+				p.added = created
+			}
+		}
+	}
+}
+
 func checkDiskVolume(name string, existing bool) error {
 	group := "hh-v2-" + name
-	volume := group + "_data"
+	volume := diskVolume(name)
 	found, e := docker("volume", "ls", "--filter", "name=^"+volume+"$", "--format", "{{.Name}}")
 	if e != nil {
 		return e
