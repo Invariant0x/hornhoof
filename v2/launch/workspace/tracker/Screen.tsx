@@ -100,7 +100,7 @@ export default function TrackerScreen({
       </header>
       {unavailable && (
         <div role="alert">
-          {w.offline} <button onClick={refresh}>{w.retry}</button>
+          {w.offline} <button onClick={() => void refresh()}>{w.retry}</button>
         </div>
       )}
       {error && (
@@ -197,7 +197,7 @@ export default function TrackerScreen({
                     className="primary"
                     data-action="accept"
                     disabled={busy}
-                    onClick={() => commit({ action: 'accept', goal: goal.id }, board.version)}
+                    onClick={() => void commit({ action: 'accept', goal: goal.id }, board.version)}
                   >
                     {w.accept}
                   </button>

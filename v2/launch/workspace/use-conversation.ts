@@ -44,7 +44,7 @@ export function useConversation(visible: boolean, path: string) {
       setUnavailable(false);
       if (!document.hidden) timer = setTimeout(refresh, next.turns.some(awaitingReply) ? 650 : 4500);
     }
-    async function refresh() {
+    async function read() {
       stop();
       if (document.hidden) return;
       const request = new AbortController();
@@ -58,8 +58,9 @@ export function useConversation(visible: boolean, path: string) {
         timer = setTimeout(refresh, 4500);
       }
     }
+    const refresh = () => void read();
     reader.current = { refresh, accept };
-    void refresh();
+    refresh();
     document.addEventListener('visibilitychange', refresh);
     return () => {
       reader.current = null;

@@ -65,15 +65,16 @@ export function useBoard() {
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {
       await refresh();
-      if (!controller.signal.aborted) timer = setTimeout(poll, 8000);
+      if (!controller.signal.aborted) timer = setTimeout(() => void poll(), 8000);
     }
     void poll();
-    document.addEventListener('visibilitychange', refresh);
+    const onVisibility = () => void refresh();
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       clearTimeout(timer);
       controller.abort();
       lifetime.current = null;
-      document.removeEventListener('visibilitychange', refresh);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [refresh]);
   return { board, receive, refresh, unavailable };

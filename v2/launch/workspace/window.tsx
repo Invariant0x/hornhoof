@@ -118,6 +118,18 @@ function Conversation({
       </a>
     </div>
   );
+  async function switchProvider(id: string, close: () => void) {
+    setSwitching(true);
+    try {
+      await chooseProvider(base, id);
+      fail(false);
+      close();
+    } catch {
+      fail(true);
+    } finally {
+      setSwitching(false);
+    }
+  }
   const settings = (close: () => void) => (
     <PanelFrame label={t.window.card} onClose={close}>
       <div className="model-card">
@@ -139,18 +151,7 @@ function Conversation({
             id="agent-model"
             value={model?.id || ''}
             disabled={options.remote || sending || switching || !view?.models.length}
-            onChange={async (e) => {
-              setSwitching(true);
-              try {
-                await chooseProvider(base, e.target.value);
-                fail(false);
-                close();
-              } catch {
-                fail(true);
-              } finally {
-                setSwitching(false);
-              }
-            }}
+            onChange={(e) => void switchProvider(e.currentTarget.value, close)}
           >
             {!model && <option value="" disabled>{labels.replyModel}</option>}
             {view?.models.map((m) => (

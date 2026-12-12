@@ -11,6 +11,7 @@ const tsconfigs = {
   'apps/node': 'tsconfig.eslint.json',
   'apps/server': 'tsconfig.eslint.json',
   'apps/web': 'tsconfig.json',
+  'v2/launch': 'tsconfig.json',
 };
 
 const typedFiles = [
@@ -19,6 +20,7 @@ const typedFiles = [
   'apps/*/{src,test}/**/*.{ts,tsx}',
   'apps/web/e2e/**/*.{ts,tsx}',
   'apps/web/scripts/**/*.ts',
+  'v2/launch/workspace/**/*.{ts,tsx}',
   'apps/*/*.config.ts',
 ];
 

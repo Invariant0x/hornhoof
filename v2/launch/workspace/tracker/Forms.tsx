@@ -35,7 +35,7 @@ export function GoalForm({
     }
   }
   return (
-    <form className="goal-form" onSubmit={submit}>
+    <form className="goal-form" onSubmit={(e) => void submit(e)}>
       {(mode === 'create' || edit || mode === 'expand') && (
         <>
           <label>
@@ -156,12 +156,19 @@ export function Planner({
       if (!controller.signal.aborted) work(false);
     }
   }
+  async function apply() {
+    if (!proposal) return;
+    const change = proposal.steps
+      ? { action: 'expand', steps: proposal.steps }
+      : { action: 'edit', title: goal.title, criterion: proposal.criterion };
+    if (await commit({ ...change, goal: goal.id }, version)) cancel();
+  }
   const offered = proposal?.steps || proposal?.criterion;
   return (
     <section className="goal-planner" aria-label={w.planner}>
       <h3>{w.planner}</h3>
       {!offered && (
-        <form className="goal-form" onSubmit={plan}>
+        <form className="goal-form" onSubmit={(e) => void plan(e)}>
           {(board.providers?.length || 0) > 1 && (
             <label>
               {w.model}
@@ -220,12 +227,7 @@ export function Planner({
           <button
             className="primary"
             disabled={busy}
-            onClick={async () => {
-              const change = proposal.steps
-                ? { action: 'expand', steps: proposal.steps }
-                : { action: 'edit', title: goal.title, criterion: proposal.criterion };
-              if (await commit({ ...change, goal: goal.id }, version)) cancel();
-            }}
+            onClick={() => void apply()}
           >
             {w.apply}
           </button>
