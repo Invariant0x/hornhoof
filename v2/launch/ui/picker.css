@@ -151,6 +151,8 @@ body:has(#plans-step:not([hidden])) { align-items:start; }
 #device-code { display:inline-flex; align-items:center; min-height:44px; padding:6px 8px; white-space:nowrap; font:700 clamp(14px,4vw,18px)/1.4 monospace; letter-spacing:.04em; border:1px solid var(--line2); background:var(--surface2); user-select:all; }
 #login-terminal { box-sizing:border-box; block-size:13rem; inline-size:100%; min-inline-size:0; contain:inline-size; padding:8px; background:#15191f; border:1px solid var(--line2); overflow:hidden; }
 #login-terminal-link { overflow-wrap:anywhere; min-height:44px; }
+#login-terminal-panel > .actions { margin-block:16px; }
+#login-terminal-panel > .actions:has(> a[hidden]) {display:none}
 
 #model-setup label { display:grid; gap:4px; margin-block-end:12px; font:600 14px/1.5 var(--f-body); }
 #model-setup input,#model-setup select { width:100%; min-width:0; min-height:44px; padding:8px 12px; font:inherit; color:var(--ink); background:var(--surface2); border:1px solid var(--line2); border-image:var(--field-frame,none); }

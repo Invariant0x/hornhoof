@@ -151,6 +151,12 @@ test('login terminal link and cancel',async({page,request,companyURL})=>{
   await page.locator('.connect-form button[type=submit]').click();
   await expect(page.locator('#login-terminal-start')).toBeHidden();
   await expect(page.locator('#login-terminal-link')).toHaveAttribute('href',/https:\/\/accounts\.google\.com\/test\?demo=1/);
+  const gap=await page.evaluate(()=>{
+    const link=document.querySelector('#login-terminal-link').getBoundingClientRect();
+    const term=document.querySelector('#login-terminal').getBoundingClientRect();
+    return term.top-link.bottom;
+  });
+  expect(gap).toBeGreaterThanOrEqual(12);
   await expect(page.locator('#plan-instructions')).toBeHidden();
   await expect.poll(()=>page.locator('#company-sheet').evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
   await page.locator('#provider-actions .ghost').click();
