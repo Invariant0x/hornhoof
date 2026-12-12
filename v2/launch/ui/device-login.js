@@ -1,4 +1,5 @@
 // The tab that starts a sign-in owns its short-lived status capability.
+import {fetchWithDeadline} from '../workspace/request.ts';
 const key = 'hornhoof.device-login';
 const el = id => document.getElementById(id);
 let job;
@@ -33,7 +34,7 @@ async function poll() {
   const current = job;
   if (!current || current.id !== provider) return;
   try {
-    const r = await fetch('/api/device/'+current.id,{headers:{Authorization:'Bearer '+current.session}});
+    const r = await fetchWithDeadline('/api/device/'+current.id,{headers:{Authorization:'Bearer '+current.session}});
     if (current !== job || current.id !== provider) return;
     if (r.status === 403) { remember(null);step={stage:'expired'};display();return; }
     if (!r.ok) throw Error();
@@ -61,7 +62,7 @@ el('device-start').addEventListener('click',async () => {
   const id=provider;
   action=true;display();
   try {
-    const r=await fetch('/api/device/'+id,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+    const r=await fetchWithDeadline('/api/device/'+id,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
     if (!r.ok) { if(id===provider) step={stage:r.status===409?'loginBusy':'plansError'};return; }
     const {session}=await r.json();
     remember({id,session});
@@ -73,7 +74,7 @@ el('device-cancel').addEventListener('click',async () => {
   const current=job;
   if (!current || current.id!==provider) return;
   try {
-    const r=await fetch('/api/device/'+current.id,{method:'DELETE',headers:{Authorization:'Bearer '+current.session}});
+    const r=await fetchWithDeadline('/api/device/'+current.id,{method:'DELETE',headers:{Authorization:'Bearer '+current.session}});
     if (!r.ok) throw Error();
     if(job===current){remember(null);step=null;clearTimeout(timer);}
   } catch {if(job===current) step={stage:'plansError'};}

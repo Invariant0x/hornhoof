@@ -30,6 +30,18 @@ This table owns the block IDs, order and scope. It follows the user's path. The 
 
 ## How one block is delivered
 
+A block groups related user outcomes. **One vertical slice is the unit of acceptance.** Give it one observable action, its result, the data owner, the failure and recovery path and an independent scenario that demonstrates the result. Change only the layers the action needs. Keep contracts in their owning modules and reuse the existing UI, storage and adapters. Preserve the approved Cyberpunk layout. Additional renderers use the same contracts.
+
+A file edit, helper, schema change or worker task is an implementation step. Several such steps can serve the same slice. A worker's green check moves a change to review. Acceptance requires reviewing responsibilities and dependencies, exercising the combined revision through the real entry point and checking the failure path. Record simulated services and missing checks. Keep the slice open if an essential part of that journey is unverified.
+
+| Slice | What the user can prove | Boundary to check |
+| --- | --- | --- |
+| B02.4 Join after a failed attempt | A temporary refusal or a failed disk write leaves the invitation usable. A retry creates membership and the session together. | Guest entry, department access and the project disk. Verify one committed membership, the assigned department and logout. |
+| B03.3 Recover creation | After the server saves a company but the response is lost, retry once and open the same company ID. | Wizard, company handler and project disk. Compare IDs in the Docker browser test. |
+| B04.1 Keep a connection | Connect a model once, restart the project from the manager and use the same model without entering the key again. | Form, provider check, encrypted profile, machine key and active runtime. Confirm a reply after restart. |
+| B04.1 Replace a connection | Enter a replacement that fails validation and use the previously working model again. | The provider check precedes replacement. Verify the old profile and runtime survive restart. |
+| B04.2 Recover a stalled check | A stalled connection check releases the controls. Correct the settings and retry once. | One deadline per request, no automatic write replay, explicit success or failure on the same screen. |
+
 1. The owner describes a user outcome or corrects one product decision. The lead writes the goal, constraints, approved reference, data owner, failure cases and acceptance examples.
 2. The lead turns one reviewable part of that block into a short, pinned task plan. A task such as `B04_READY` belongs to B04. Plans for a particular run are derived from this table and expire with their source revision.
 3. The local developer edits only the named files in an isolated copy. A separate runner verifies the result. A reviewer checks the diff, unexpected behavior, design, data isolation and a clean restart. See the [review checklist](../../../v2/launch/REVIEW.md).
@@ -114,6 +126,14 @@ The wizard and workspace use the same provider catalogue. The profile store owns
 - B08 through B11 exercise a real handoff with two users in different departments. Check private access, disconnected delivery, retries, revision history and a retrievable result. Inspect owner attention and time to acceptance.
 - B12 through B15 exercise a disconnected user, a lost route and a restored company. Establish the last accepted work included in the backup. Restart the retired source and confirm that only the designated server accepts new writes.
 - Every block uses the [approved visual reference](../../style-book.md). Present one visible change at a time on desktop and phone. A theme changes appearance through tokens and approved assets. Keep navigation, access controls, actions and data consistent.
+
+### Async callback review by journey
+
+The launch TypeScript check is part of the source gate. A separate run of the repository's type-aware ESLint rules on the workspace found 14 promise callbacks where the caller expects no return value. Review ownership and failure handling when exercising these paths. Avoid suppressing the warnings without handling rejection and cancellation.
+
+- **B05** Check navigation on logout success and failure (one site).
+- **B06** Switch, close and reopen chat during a slow read. Verify only the active conversation updates and stops polling after disposal (five sites).
+- **B07** Exercise tracker forms, actions and refresh during errors and navigation. Preserve drafts and prevent duplicate submissions (eight sites).
 
 ## Release evidence
 

@@ -1,9 +1,12 @@
+import {fetchWithDeadline} from '../workspace/request.ts';
+// The server allows 90 seconds for a model reply. Leave time for the final response.
+const modelCheckTimeoutMs = 100_000;
 const form=document.getElementById('model-setup');
 const fields=form.elements, result=document.getElementById('model-result');
 let provider,labels,refresh,request,stage;
-function example() {
-  if (provider==='local_model') return fields.protocol.value==='openai'?'http://localhost:11434/v1':'http://localhost:8080';
-  return fields.protocol.value==='openai'?'https://openrouter.ai/api/v1':'https://openrouter.ai/api';
+function example(protocol=fields.protocol.value) {
+  if (provider==='local_model') return protocol==='openai'?'http://localhost:11434/v1':'http://localhost:8080';
+  return protocol==='openai'?'https://openrouter.ai/api/v1':'https://openrouter.ai/api';
 }
 export function modelSetup(id,text,reload) {
   labels=text; refresh=reload;
@@ -24,7 +27,8 @@ export function modelSetup(id,text,reload) {
   result.textContent=labels[stage] || '';
 }
 fields.protocol.addEventListener('change',()=>{
-  if (fields.baseUrl.value.startsWith('https://openrouter.ai/api')) fields.baseUrl.value=example();
+  const current=fields.baseUrl.value;
+  if (current===example('openai')||current===example('anthropic')) fields.baseUrl.value=example();
 });
 form.addEventListener('submit',async event=>{
   event.preventDefault();
@@ -32,7 +36,7 @@ form.addEventListener('submit',async event=>{
   const id=provider, data=Object.fromEntries(new FormData(form));
   const active=new AbortController();request=active;stage='checking';modelSetup(id,labels,refresh);
   try{
-    const r=await fetch('/api/model/'+id,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal:active.signal});
+    const r=await fetchWithDeadline('/api/model/'+id,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),signal:active.signal},modelCheckTimeoutMs);
     if (active.signal.aborted)return;
     if(r.ok){stage='saved';fields.key.value='';refresh();}
     else stage=({400:'settingsError',401:'keyError',403:'keyError',404:'missingModel',409:'loginBusy',429:'quotaError',500:'storage'})[r.status] || 'endpointError';

@@ -773,3 +773,69 @@ for (const lang of ['en','ru']) {
     expect(assets.filter(path=>path.includes('/art/runtime/'))).toEqual([]);
   });
 }
+
+test('changing the model format keeps custom addresses and follows untouched defaults',async({page,companyURL,request})=>{
+  await request.post(companyURL+'api/company',{data:{name:'Studio',world:'cyberpunk'}});
+  await page.goto(companyURL+'#plans');
+  const select=page.locator('#model-setup select');
+  const address=page.locator('#model-setup input[name=baseUrl]');
+  await page.locator('#model-providers label:has(input[value="local_model"])').click();
+  await expect(address).toHaveValue('http://localhost:11434/v1');
+  await select.selectOption('anthropic');
+  await expect(address).toHaveValue('http://localhost:8080');
+  await page.locator('#model-providers label:has(input[value="custom_api"])').click();
+  const custom='https://openrouter.ai/api/private';
+  await address.fill(custom);
+  await select.selectOption('anthropic');
+  await expect(address).toHaveValue(custom);
+});
+
+test('a stalled model check allows editing without a second automatic request',async({page,companyURL,request})=>{
+  await request.post(companyURL+'api/company',{data:{name:'Studio',world:'cyberpunk'}});
+  await page.addInitScript(()=>{
+    const timeout=AbortSignal.timeout.bind(AbortSignal);
+    AbortSignal.timeout=ms=>timeout(ms>90000?250:ms);
+  });
+  let writes=0;
+  await page.route('**/api/model/local_model',route=>{
+    if (++writes>1) return route.fulfill({status:204});
+  });
+  await page.goto(companyURL+'#plans');
+  await page.locator('#model-providers label:has(input[value="local_model"])').click();
+  const model=page.locator('#model-setup input[name=model]');
+  await model.fill('local-fixture');
+  await page.locator('#model-setup button').click();
+  await expect.poll(()=>writes).toBe(1);
+  await expect(model).toBeEnabled();
+  await expect(model).toHaveValue('local-fixture');
+  await expect(page.locator('#model-result')).not.toHaveClass(/busy/);
+  expect(writes).toBe(1);
+  await model.fill('corrected-fixture');
+  await page.locator('#model-setup button').click();
+  await expect(page.locator('#model-result')).toHaveText('Connection saved.');
+  expect(writes).toBe(2);
+});
+
+test('a stalled device request unlocks Connect and keeps manual retry',async({page,companyURL,request})=>{
+  await request.post(companyURL+'api/company',{data:{name:'Studio',world:'cyberpunk'}});
+  await shortenDeadlines(page);
+  let starts=0;
+  await page.route('**/api/device/codex',route=>{
+    if (route.request().method()==='POST') {
+      if (++starts===1) return;
+      return route.fulfill({json:{session:'fixture'}});
+    }
+    return route.fulfill({json:{stage:'waiting',url:'https://example.test/device',code:'TEST-CODE'}});
+  });
+  await page.goto(companyURL+'#plans');
+  await page.locator('#plan-providers label:has(input[value="codex"])').click();
+  const start=page.locator('#device-start');
+  await start.click();
+  await expect.poll(()=>starts).toBe(1);
+  await expect(start).toBeEnabled();
+  await expect(page.locator('#device-status')).not.toBeEmpty();
+  expect(starts).toBe(1);
+  await start.click();
+  await expect(page.locator('#device-code')).toHaveText('TEST-CODE');
+  expect(starts).toBe(2);
+});

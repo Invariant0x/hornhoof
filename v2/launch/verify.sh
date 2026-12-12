@@ -7,6 +7,7 @@ case "${1:-source}" in
   source)
     unset HORNHOOF_TEST_MANAGER HORNHOOF_TEST_IMAGE HORNHOOF_TEST_RELEASE_DIR HORNHOOF_TEST_PLAN_LOGIN
     node --import tsx prepare-worlds.mjs
+    ../../node_modules/.bin/tsc -p tsconfig.json
     node --test ./*.test.mjs
     if command -v pwsh >/dev/null; then
       pwsh -NoProfile -NonInteractive -File ./install.test.ps1

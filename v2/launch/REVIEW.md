@@ -319,3 +319,11 @@ The original developer batch stopped because the isolated test fixture reused th
 In a disposable copy the checks rejected a direct dependency from the manager to the project disk, HTTP in the tracker, a cycle between the picker and subscription code, eager loading of the tracker, and an Egypt renderer import in the schematic. The unmodified dependency graph passed. These tests do not detect poor responsibility boundaries inside a package, redundant abstractions, long functions or runtime imports assembled from strings. Inspect each changed function and actual network requests. Use the author check for duplicate candidates and record any missing coverage or complexity results explicitly.
 
 All six Node checks, the PowerShell argument test, Go race tests and Go vet passed. The combined branch passed 72 targeted Playwright cases covering the wizard and request recovery in three browsers and two widths. A positive retry after losing a real creation response reopened the original company ID.
+
+### B04.2 Change model format and retry a stalled connection
+
+Base `6e5fe83`. The local worker changed the two provider forms. The original local endpoint did not follow the chosen protocol, a custom address could be overwritten, and a stalled request left controls disabled. The approved behavior retains a custom endpoint, changes only the exact built-in defaults, waits longer than the server's model timeout, and releases the form before an explicit retry.
+
+The first integrated run failed two WebKit cases even though the worker's tests passed. The reviewer reproduced the failure with a combined user cancellation and timeout signal. Keeping that signal through the shared response check and testing cancellation before returning fixed both cases. All 90 selected browser checks passed on the rebuilt image. The model and device replies were simulated. Native account login, job completion and credential restoration across restart require their own evidence.
+
+The source gate now type-checks the launch workspace under the repository's strict base configuration. Running the repository's additional type-aware lint rules directly also identified 14 existing promise callback findings. They are tracked under B05 through B07 in the delivery plan.
