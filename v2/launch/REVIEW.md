@@ -337,3 +337,9 @@ The first worker patch passed the behavior test but duplicated the budget and se
 ### B04.1 Restore a working local model after a rejected replacement
 
 On `ffd38e7`, a temporary manager project connected a local model through the browser. A deterministic HTTP provider accepted the first key and rejected a replacement with 401. After a real Docker restart, the manager restored the original encrypted profile and a fresh OpenCode session returned the fixture's streamed reply in the browser. The project and image were removed. No personal cloud sign-in was involved.
+
+### B02.4 Verify external entry and expiry
+
+The launch files in `42bbd7e` match `75fbe3f`. A disposable Docker project published a random temporary company address using the existing relay. From a separate Mac over HTTPS, an anonymous read returned 401, a one-use invitation established the correct department, owner connections returned 403, and logout revoked the session. Reusing the invitation failed. Normal password sign-in restored the same member ID. The address was released, checked for availability and the project deleted. This exercise used synthetic identities and a second-machine HTTP client. The earlier six browser checks ran on a local HTTPS fixture.
+
+An independent Go race test advanced just the stored test invitation past expiry. The expired token was rejected without a new account or session. Only the newly issued invitation succeeded, exactly once. Failed sign-out recovery is still pending. The experimental navigation change was kept outside the branch.

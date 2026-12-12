@@ -28,6 +28,19 @@ This table owns the block IDs, order and scope. It follows the user's path. The 
 | B14 | Back up, restore or move the company | I verify a backup, select a destination, reopen the same records, test permissions and recover from an interrupted move. | Rehearsal required |
 | B15 | Move an existing company to Hornhoof 1.0.0 | I compare the imported company, run a real task and verify rollback. Each company and the eventual beta retirement require owner approval. | [Migration and quality gates](#migration-and-quality-gates) |
 
+## Module ownership and sequence
+
+B01 to B15 identify delivery milestones in the user journey. Each feature belongs to the module that owns its behavior and records. A control may appear on another screen. Keep the interaction in that screen and the business decision in the owning module. A public operation or an explicit read model can be shared. No caller may update another module’s records or depend on its private implementation. Avoid circular dependencies. Inside a module, features may reuse the same policy, state and private helpers.
+
+| Responsibility | Features owned together | Public boundary |
+| --- | --- | --- |
+| Project management | Install, open, stop, update and delete a project | The installer invokes the manager. The manager reports the ready workspace address. |
+| Account access | Sign in, accept or renew an invitation, check membership and sign out | The header invokes sign-out and displays its result. The access module owns the session and knows the HTTP route. |
+| Workspace | Display and navigate the map, open a section, preserve the camera | The shell consumes authorized data and invokes actions exposed by feature owners. |
+| Connections | Save, verify, restore and replace a model connection | Chat consumes available model IDs. The connections module owns the encrypted profiles and runtime state. |
+
+Deliver in order. Close open work in B01 before starting more implementation in later milestones. Prepare later requirements and tests in parallel. If an external dependency blocks a milestone, report the gap and recommend a course of action before changing order. Keep previously completed work and record unfinished experiments separately.
+
 ## Module acceptance
 
 [Checks and evidence](../../../v2/launch/REVIEW.md) · [Installer details](#b01-install-or-reopen-hornhoof) · [Sign-in details](#b02-get-started)
@@ -42,8 +55,8 @@ This table owns the block IDs, order and scope. It follows the user's path. The 
 | B02 | Choose a language and return to a draft or an existing company | ✓ Phone and desktop, keyboard, retry and refresh | ☐ |
 | B02 | Enter a company address or invitation link | ✓ Destination checks and a local HTTPS company | ☐ |
 | B02 | Retry an invitation, see the assigned department and sign back in | ✓ Temporary refusal, failed disk write, membership, permissions and logout | ☐ |
-| B02 | Use an invitation on another device | ◐ Check expiry and the external route with a disposable company | ☐ |
-| B05 | Recover when sign-out fails | ◐ In development | ☐ |
+| B02 | Use an invitation on another device | ✓ External HTTPS from a second Mac, link release, plus a separate expiry and reissue check | ☐ |
+| B02 | Recover when sign-out fails from the workspace header | ◐ Access feature. Initial candidate held for review after B01. | ☐ |
 
 A module is **ready for owner testing** when its full agreed journey passes on an identified candidate and the owner has a working entry point. At that point send a separate handoff in the project conversation with the module, revision, verified link or command, prerequisites, short steps, expected results and cleanup. Record the owner's outcome separately. Keep independent work moving while the owner tests. A worker task or individual green row never triggers a module completion notice.
 
@@ -64,7 +77,7 @@ A file edit, helper, schema change or worker task is an implementation step. Sev
 1. The owner describes a user outcome or corrects one product decision. The lead writes the goal, constraints, approved reference, data owner, failure cases and acceptance examples.
 2. The lead turns one reviewable part of that block into a short, pinned task plan. A task such as `B04_READY` belongs to B04. Plans for a particular run are derived from this table and expire with their source revision.
 3. The local developer edits only the named files in an isolated copy. A separate runner verifies the result. A reviewer checks the diff, unexpected behavior, design, data isolation and a clean restart. See the [review checklist](../../../v2/launch/REVIEW.md).
-4. The lead reviews each completed batch, tests its integration against the actual shared revision and dispatches the next prepared batch. Technical review belongs to the lead. The owner can inspect the result at any time. Escalate a product ambiguity with a recommendation and keep independent work moving. Ask the owner before public cutover or live data migration.
+4. The lead reviews each completed batch, tests its integration against the actual shared revision and dispatches the next prepared batch in the active milestone. Technical review belongs to the lead. The owner can inspect the result at any time. Escalate a product ambiguity with a recommendation and keep independent work moving. Ask the owner before public cutover or live data migration.
 
 ### Delivery and recovery
 
@@ -150,7 +163,7 @@ The wizard and workspace use the same provider catalogue. The profile store owns
 
 The launch TypeScript check is part of the source gate. A separate run of the repository's type-aware ESLint rules on the workspace found 14 promise callbacks where the caller expects no return value. Review ownership and failure handling when exercising these paths. Avoid suppressing the warnings without handling rejection and cancellation.
 
-- **B05** Check navigation on logout success and failure (one site).
+- **B02** Check sign-out from the B05 navigation surface on success and failure (one site).
 - **B06** Switch, close and reopen chat during a slow read. Verify only the active conversation updates and stops polling after disposal (five sites).
 - **B07** Exercise tracker forms, actions and refresh during errors and navigation. Preserve drafts and prevent duplicate submissions (eight sites).
 
