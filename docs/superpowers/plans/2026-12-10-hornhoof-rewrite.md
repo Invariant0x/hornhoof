@@ -28,6 +28,25 @@ This table owns the block IDs, order and scope. It follows the user's path. The 
 | B14 | Back up, restore or move the company | I verify a backup, select a destination, reopen the same records, test permissions and recover from an interrupted move. | Rehearsal required |
 | B15 | Move an existing company to Hornhoof 1.0.0 | I compare the imported company, run a real task and verify rollback. Each company and the eventual beta retirement require owner approval. | [Migration and quality gates](#migration-and-quality-gates) |
 
+## Module acceptance
+
+[Checks and evidence](../../../v2/launch/REVIEW.md) · [Installer details](#b01-install-or-reopen-hornhoof) · [Sign-in details](#b02-get-started)
+
+✓ verified in the stated environment · ◐ work or verification remains · ☐ waiting for a test.
+
+| Module | What the user can do | Technical check | Owner test |
+| --- | --- | --- | --- |
+| B01 | Install from the official command | ◐ macOS and Linux baseline checked. Verify the current build on native Windows, interrupted setup and recovery. | ☐ |
+| B01 | Type a company name or select a project and set resource limits | ✓ Project picker, invalid input and CPU/RAM profiles | ☐ |
+| B01 | Start, stop, restart, update or delete one of two projects | ✓ Docker lifecycle, separate 20 and 40 GiB limits, exact-name confirmation | ☐ |
+| B02 | Choose a language and return to a draft or an existing company | ✓ Phone and desktop, keyboard, retry and refresh | ☐ |
+| B02 | Enter a company address or invitation link | ✓ Destination checks and a local HTTPS company | ☐ |
+| B02 | Retry an invitation, see the assigned department and sign back in | ✓ Temporary refusal, failed disk write, membership, permissions and logout | ☐ |
+| B02 | Use an invitation on another device | ◐ Check expiry and the external route with a disposable company | ☐ |
+| B05 | Recover when sign-out fails | ◐ In development | ☐ |
+
+A module is **ready for owner testing** when its full agreed journey passes on an identified candidate and the owner has a working entry point. At that point send a separate handoff in the project conversation with the module, revision, verified link or command, prerequisites, short steps, expected results and cleanup. Record the owner's outcome separately. Keep independent work moving while the owner tests. A worker task or individual green row never triggers a module completion notice.
+
 ## How one block is delivered
 
 A block groups related user outcomes. **One vertical slice is the unit of acceptance.** Give it one observable action, its result, the data owner, the failure and recovery path and an independent scenario that demonstrates the result. Change only the layers the action needs. Keep contracts in their owning modules and reuse the existing UI, storage and adapters. Preserve the approved Cyberpunk layout. Additional renderers use the same contracts.
