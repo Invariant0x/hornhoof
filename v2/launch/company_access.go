@@ -137,36 +137,70 @@ func (a *teamAccess) invite(email, dep string, allowed bool) (string, int) {
 	}
 	return token, 201
 }
-func (a *teamAccess) register(token, email, password, name string) int {
+
+// Both entry paths reserve an attempt under loginMu before changing membership.
+func (a *teamAccess) checkLoginBudget(email string) int {
+	if time.Since(a.window) > time.Minute {
+		a.window = time.Now()
+		a.failures = map[string]int{}
+		a.attempts = 0
+	}
+	if a.attempts >= 60 || a.failures[email] >= 6 {
+		return 429
+	}
+	a.attempts++
+	return 0
+}
+
+// With loginMu and mu held, commit the membership and its first session together.
+func (a *teamAccess) openSession(t teamRecords, email string) (string, int) {
+	token := rand.Text()
+	now := time.Now()
+	for key, s := range t.Sessions {
+		if !s.Expires.After(now) {
+			delete(t.Sessions, key)
+		}
+	}
+	t.Sessions[digestToken(token)] = loginSession{t.Accounts[email].Person.ID, now.Add(24 * time.Hour)}
+	if a.save(t) != nil {
+		return "", 507
+	}
+	delete(a.failures, email)
+	return token, 200
+}
+
+func (a *teamAccess) acceptInvitation(token, email, password, name string) (string, int) {
 	email = strings.ToLower(strings.TrimSpace(email))
 	name = strings.TrimSpace(name)
 	if !goodPassword(password) || name == "" || len(name) > 160 || len(token) > 128 {
-		return 400
+		return "", 400
+	}
+	a.loginMu.Lock()
+	defer a.loginMu.Unlock()
+	if code := a.checkLoginBudget(email); code != 0 {
+		return "", code
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	t, e := a.read()
 	if e != nil {
-		return 500
+		return "", 500
 	}
 	k := digestToken(token)
 	i, ok := t.Invites[k]
 	if !ok || i.Email != email || !i.Expires.After(time.Now()) {
-		return 403
+		return "", 403
 	}
 	if _, exists := t.Accounts[email]; exists {
-		return 409
+		return "", 409
 	}
 	hash, e := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if e != nil {
-		return 500
+		return "", 500
 	}
 	t.Accounts[email] = account{person{ID: rand.Text(), Name: name, Email: email, Department: i.Department}, hash}
 	delete(t.Invites, k)
-	if a.save(t) != nil {
-		return 507
-	}
-	return 201
+	return a.openSession(t, email)
 }
 
 const sessionCookie = "__Host-hornhoof"
@@ -178,15 +212,9 @@ func (a *teamAccess) login(email, password string) (string, int) {
 	}
 	a.loginMu.Lock()
 	defer a.loginMu.Unlock()
-	if time.Since(a.window) > time.Minute {
-		a.window = time.Now()
-		a.failures = map[string]int{}
-		a.attempts = 0
+	if code := a.checkLoginBudget(email); code != 0 {
+		return "", code
 	}
-	if a.attempts >= 60 || a.failures[email] >= 6 {
-		return "", 429
-	}
-	a.attempts++
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	t, e := a.read()
@@ -202,20 +230,9 @@ func (a *teamAccess) login(email, password string) (string, int) {
 		a.failures[email]++
 		return "", 401
 	}
-	delete(a.failures, email)
-	token := rand.Text()
-	now := time.Now()
-	for k, s := range t.Sessions {
-		if !s.Expires.After(now) {
-			delete(t.Sessions, k)
-		}
-	}
-	t.Sessions[digestToken(token)] = loginSession{x.Person.ID, now.Add(24 * time.Hour)}
-	if a.save(t) != nil {
-		return "", 507
-	}
-	return token, 200
+	return a.openSession(t, email)
 }
+
 func (a *teamAccess) viewer(r *http.Request) (person, bool) {
 	cookie, e := r.Cookie(sessionCookie)
 	if e != nil || len(cookie.Value) > 128 {

@@ -4,10 +4,12 @@ import (
 	"encoding/json"
 	"github.com/Invariant0x/hornhoof/v2/launch/internal/plan"
 	"github.com/Invariant0x/hornhoof/v2/launch/internal/tracker"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestAddressedMailHasItsOwnRecipientAndReadReceipt(t *testing.T) {
@@ -58,8 +60,53 @@ func TestSharingRequiresOwnerCredentialsAndDoesNotExposeManagement(t *testing.T)
 	}
 }
 
+type accessStore struct {
+	projectStore
+	writes int
+	fail   bool
+}
+
+func (d *accessStore) WriteFile(file string, b []byte) error {
+	if file == "company-access.json" {
+		d.writes++
+		if d.fail {
+			return io.ErrShortWrite
+		}
+	}
+	return d.projectStore.WriteFile(file, b)
+}
+
+func acceptAfterRetry(t *testing.T, access *teamAccess, disk *accessStore, accept func() *httptest.ResponseRecorder) *http.Cookie {
+	t.Helper()
+	access.window, access.attempts = time.Now(), 60
+	limited := accept()
+	if limited.Code != 429 || len(limited.Result().Cookies()) != 0 {
+		t.Fatal("sign-in budget must apply before creating the account", limited.Code)
+	}
+	records, err := access.read()
+	if err != nil || len(records.Invites) != 1 || len(records.Accounts) != 1 || len(records.Sessions) != 0 {
+		t.Fatal("limited request consumed the invitation or created an account")
+	}
+	access.window = time.Now().Add(-2 * time.Minute)
+	disk.fail = true
+	failed := accept()
+	if failed.Code != 507 || len(failed.Result().Cookies()) != 0 {
+		t.Fatal("storage failure must not issue a session", failed.Code)
+	}
+	disk.fail, disk.writes = false, 0
+	accepted := accept()
+	if accepted.Code != 204 || len(accepted.Result().Cookies()) != 1 {
+		t.Fatal(accepted.Code)
+	}
+	if disk.writes != 1 {
+		t.Fatal("membership and session must commit together", disk.writes)
+	}
+	return accepted.Result().Cookies()[0]
+}
+
 func TestGuestSessionFollowsInvitedDepartmentAndStopsOnLogout(t *testing.T) {
-	app := newApplication(testDisk(t), "boot")
+	disk := &accessStore{projectStore: testDisk(t)}
+	app := newApplication(disk, "boot")
 	roomCall(app.local, "POST", "/api/company", `{"name":"Orbit","world":"cyberpunk","template":"startup"}`)
 	if app.team.access.owner("owner@example.test", "test-password-123", "Owner") != 201 {
 		t.Fatal("owner setup")
@@ -94,11 +141,9 @@ func TestGuestSessionFollowsInvitedDepartmentAndStopsOnLogout(t *testing.T) {
 	if got := call("POST", "/auth/accept", "https://other.example", creds).Code; got != 403 {
 		t.Fatal("unexpected origin", got)
 	}
-	accepted := call("POST", "/auth/accept", origin, creds)
-	if accepted.Code != 204 {
-		t.Fatal(accepted.Code)
-	}
-	cookie = accepted.Result().Cookies()[0]
+	cookie = acceptAfterRetry(t, &app.team.access, disk, func() *httptest.ResponseRecorder {
+		return call("POST", "/auth/accept", origin, creds)
+	})
 	if !cookie.Secure || !cookie.HttpOnly || cookie.SameSite != http.SameSiteStrictMode || cookie.Path != "/" {
 		t.Fatal("cookie scope")
 	}
@@ -120,6 +165,25 @@ func TestGuestSessionFollowsInvitedDepartmentAndStopsOnLogout(t *testing.T) {
 	}
 	if call("POST", "/auth/logout", origin, nil).Code != 204 || call("GET", "/api/team", origin, nil).Code != 401 {
 		t.Fatal("session survived logout")
+	}
+	cookie = nil
+	delete(creds, "token")
+	if w := call("POST", "/auth/accept", origin, creds); w.Code != 403 || len(w.Result().Cookies()) != 0 {
+		t.Fatal("an empty invitation must not sign in an existing user", w.Code)
+	}
+	password := creds["password"]
+	creds["password"] = "wrong-test-password"
+	if w := call("POST", "/auth/login", origin, creds); w.Code != 401 || len(w.Result().Cookies()) != 0 {
+		t.Fatal("login did not reject the wrong password", w.Code)
+	}
+	creds["password"] = password
+	signedIn := call("POST", "/auth/login", origin, creds)
+	if signedIn.Code != 204 || len(signedIn.Result().Cookies()) != 1 {
+		t.Fatal("the new member could not sign back in", signedIn.Code)
+	}
+	cookie = signedIn.Result().Cookies()[0]
+	if call("GET", "/api/agents/head-"+department+"/conversation", origin, nil).Code != 200 {
+		t.Fatal("membership did not survive a new session")
 	}
 	r := httptest.NewRequest("GET", "http://localhost/api/team", nil)
 	r.Header.Set("X-Forwarded-Host", "orbit.hornhoof.org")

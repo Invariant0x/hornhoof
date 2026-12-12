@@ -327,3 +327,13 @@ Base `6e5fe83`. The local worker changed the two provider forms. The original lo
 The first integrated run failed two WebKit cases even though the worker's tests passed. The reviewer reproduced the failure with a combined user cancellation and timeout signal. Keeping that signal through the shared response check and testing cancellation before returning fixed both cases. All 90 selected browser checks passed on the rebuilt image. The model and device replies were simulated. Native account login, job completion and credential restoration across restart require their own evidence.
 
 The source gate now type-checks the launch workspace under the repository's strict base configuration. Running the repository's additional type-aware lint rules directly also identified 14 existing promise callback findings. They are tracked under B05 through B07 in the delivery plan.
+
+### B02.4 Accept an invitation after a temporary refusal
+
+Base `ffd38e7`. The old handler persisted a member and consumed the invitation before login could refuse a session. The regression test failed after the 429 response because the record changed. The new handler uses the same login budget and session creation as password sign-in. It persists membership, invitation consumption and the session in one write. The reviewer retained the HTTP cookie boundary and resets failed-attempt bookkeeping only after the write succeeds.
+
+The first worker patch passed the behavior test but duplicated the budget and session code. The review fixture detected both duplicate implementations. The worker then extracted the shared decisions. The integration branch passed the Go race suite, vet, TypeScript, Node and the PowerShell argument checks. A local TLS fixture used the real public handler and project disk. At 390 and 1280 pixels, Chromium, Firefox and WebKit each received 429, then a simulated 507 write failure, then 204 on the same link. Each saw the assigned department, denied access to owner connections, signed out and signed back in as the same person. This does not exercise public DNS or the external tunnel.
+
+### B04.1 Restore a working local model after a rejected replacement
+
+On `ffd38e7`, a temporary manager project connected a local model through the browser. A deterministic HTTP provider accepted the first key and rejected a replacement with 401. After a real Docker restart, the manager restored the original encrypted profile and a fresh OpenCode session returned the fixture's streamed reply in the browser. The project and image were removed. No personal cloud sign-in was involved.

@@ -75,13 +75,13 @@ func (t *companyService) authenticate(w http.ResponseWriter, r *http.Request) {
 		if !decode(w, r, &in) {
 			return
 		}
+		var token string
+		var s int
 		if r.URL.Path == "/auth/accept" {
-			if s := t.access.register(in.Token, in.Email, in.Password, in.Name); s != 201 {
-				result(w, s, nil)
-				return
-			}
+			token, s = t.access.acceptInvitation(in.Token, in.Email, in.Password, in.Name)
+		} else {
+			token, s = t.access.login(in.Email, in.Password)
 		}
-		token, s := t.access.login(in.Email, in.Password)
 		if s != 200 {
 			result(w, s, nil)
 			return
