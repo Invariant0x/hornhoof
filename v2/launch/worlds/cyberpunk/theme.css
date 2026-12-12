@@ -7,4 +7,6 @@
   --page-size: auto, 22px 22px;
   --panel-edge: 1px solid var(--line2);
   --panel-shape: polygon(0 0,calc(100% - 16px) 0,100% 16px,100% 100%,16px 100%,0 calc(100% - 16px));
+  --agent-portraits: url("@art/portraits.webp");
+  --employee-face-display: block;
 }

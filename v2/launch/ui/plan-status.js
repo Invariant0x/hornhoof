@@ -16,7 +16,7 @@ export function accountRows(state, assignments) {
     const status = connectionState(p, state);
     const named = p.providerId;
     const agents = assignments ? (assignments[p.id] || []) : null;
-    if (status === 'disconnected' && !named && !agents?.length) return rows;
+    if (status === 'disconnected' && !agents?.length) return rows;
     rows.push({ id: p.id, providerId: named || p.id, name: p.name, status, agents, limit: state.limits?.[p.id], canAssign: status === 'ready' });
     return rows;
   }, []);

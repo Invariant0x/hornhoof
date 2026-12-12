@@ -22,7 +22,7 @@ export function modelSetup(id,text,reload,providerId=id) {
   fields.key.required=base!=='local_model';
   fields.key.disabled=Boolean(request);
   document.getElementById('model-key-label').textContent=text[fixed?'glmKey':fields.key.required?'modelKey':'optionalKey'];
-  form.querySelector('button').disabled=Boolean(request);
+  document.getElementById('model-submit').disabled=Boolean(request);
   result.classList.toggle('busy',Boolean(request));
   result.textContent=labels[stage] || '';
 }

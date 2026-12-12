@@ -45,7 +45,9 @@ function draw() {
   const connected = state?.connected || [];
   const providers = (state?.providers || []).map(provider => {
     const status = connectionState(provider,state);
-    return {...provider, name:labels[provider.id] || provider.name, status,
+    const base = provider.providerId ? (labels[provider.providerId] || provider.providerId) : labels[provider.id] || provider.name;
+    const name = provider.providerId ? base + ' · ' + provider.name : base;
+    return {...provider, name, status,
       detail:failure ? labels.connectionStates.unknown : labels.connectionStates[status]};
   });
   const current = providers.find(p=>p.id===selected);
@@ -57,7 +59,9 @@ function draw() {
   byId('models-title').hidden = group === 'plan';
   byId('plan-providers').hidden = group === 'api';
   byId('model-providers').hidden = group === 'plan';
-  byId('connection-add').hidden = !manage || !current || failure;
+  const canAdd = manage && current && !failure && connected.includes(selected) && state?.activity?.[selected]?.stage !== 'connecting';
+  byId('connection-add').hidden = !canAdd;
+  if (canAdd) byId('connection-add').querySelector('summary').textContent = labels.addConnection + ' · ' + (labels[current.providerId] || current.providerId || current.name || selected);
   const pending = state?.pending?.includes(selected);
   const limited = state?.limits?.[selected];
   const attempt = state?.activity?.[selected];
@@ -70,11 +74,15 @@ function draw() {
   const method = !failure && state?.browserLogin && current?.method;
   const form = method==='model';
   const base = current?.providerId || selected;
+
   modelSetup(form ? selected : null,labels,refresh,base);
   const native = method==='device';
   deviceLogin(native ? selected : null, labels, refresh);
   const box = byId('plan-instructions');
   box.hidden = form || native || !selected || !state || failure || (connected.includes(selected) && !rechecking && !limited);
+  byId('copy-plan').hidden = box.hidden;
+  byId('model-submit').hidden = !form;
+  if (!native) byId('device-start').hidden = true;
   const saved = connected.includes(selected) || pending || state?.unreadable?.includes(selected);
   showDisconnect(manage && !failure && !busy && saved ? selected : null, labels, disconnected, current?.name);
   changed?.(state, failure, selected);
@@ -120,6 +128,7 @@ function resetCreation() {
 
 export const connectionEditor = {
   accountRows,
+  footer: byId('provider-actions'),
   mount(host, text, options) {
     if (activeHost === host) {
       labels = text; manage = Boolean(options.manage); changed = options.changed;
@@ -153,6 +162,7 @@ export const connectionEditor = {
     rechecking = id ? (state?.connected?.includes(id) || false) : false;
     lastSave = id ? state?.activity?.[id]?.at : undefined;
     draw();
+    if (manage && id) refresh();
   }
 };
 

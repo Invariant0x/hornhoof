@@ -148,6 +148,7 @@
         <details id="connection-add" hidden>
           <summary data-text="addConnection"></summary>
           <form id="new-connection">
+            <p class="muted" data-text="accountLabelHint"></p>
             <label><span data-text="connectionName"></span><input id="connection-name" maxlength="60" required class="setup-field" autocomplete="off"></label>
             <button type="submit" class="connection-button" data-text="createConnection"></button>
             <output role="status" id="connection-result"></output>
@@ -163,11 +164,9 @@
             <label><span data-text="modelID">Model ID</span><input name="model" maxlength="256" spellcheck="false" required></label>
           </div>
           <label><span id="model-key-label"></span><input name="key" type="password" maxlength="8192" autocomplete="off" spellcheck="false"></label>
-          <button class="connection-button" type="submit" data-text="checkModel">Test and connect</button>
           <output id="model-result" role="status"></output>
         </form>
         <section id="device-login" hidden>
-          <button type="button" id="device-start" class="connection-button" data-text="startLogin">Connect</button>
           <p id="device-status" role="status"></p>
           <ol id="device-steps" hidden>
             <li><a id="verification-site" target="_blank" rel="noopener noreferrer"></a></li>
@@ -178,7 +177,7 @@
         <div id="plan-instructions" hidden>
           <p id="plan-help" data-text="runPlan">Run this command in a terminal on this machine and follow the provider's sign-in instructions.</p>
           <code id="plan-command" tabindex="0"></code>
-          <div class="actions"><button type="button" id="copy-plan" data-text="copy">Copy command</button></div>
+
         </div>
         <section id="disconnect" hidden>
           <button type="button" id="disconnect-open" class="connection-button" data-text="disconnect"></button>
@@ -193,6 +192,11 @@
             </div>
           </div>
         </section>
+        </div>
+        <div id="provider-actions" class="form-foot">
+          <button id="model-submit" class="btn connection-button" type="submit" form="model-setup" data-text="checkModel" hidden>Test and connect</button>
+          <button type="button" id="device-start" class="btn connection-button" data-text="startLogin" hidden>Connect</button>
+          <button type="button" id="copy-plan" class="btn connection-button" data-text="copy" hidden>Copy command</button>
         </div>
       </div>
       <template id="choice-option"><label class="template-choice">

@@ -4,8 +4,18 @@ test('local model connection flow',async({page,request,companyURL})=>{
   await page.goto(companyURL+'#plans');
   await page.locator('#company-sheet .head-actions .ghost').click();
   await page.locator('#model-providers label:has(input[value="local_model"])').click();
+  await expect(page.locator('#connection-add')).toBeHidden();
+  await page.route('**/api/plans',async route=>{
+    const resp=await route.fetch();
+    const json=await resp.json();
+    json.connected=['local_model'];
+    json.ready=['local_model'];
+    await route.fulfill({response:resp,json});
+  });
+  await page.reload();
+  await page.locator('#company-sheet .head-actions .ghost').click();
+  await page.locator('#model-providers label:has(input[value="local_model"])').click();
   await page.locator('#connection-add summary').click();
-  await expect(page.locator('#model-setup')).toBeHidden();
   await page.locator('#connection-name').fill('my-local');
   await page.locator('#new-connection button').click();
   await expect(page.locator('#model-providers input:checked')).toHaveValue(/^local_model[.][0-9a-f]{24}$/);
@@ -23,7 +33,8 @@ test('local model connection flow',async({page,request,companyURL})=>{
   await expect(keyInput).toHaveJSProperty('required',true);
   await expect(page.locator('#connection-add')).toHaveJSProperty('open',false);
   await page.reload();
-  await expect(page.locator('#company-sheet tr.rm')).toContainText('my-local');
+  const rows=page.locator('#company-sheet tr.rm').filter({hasText:'my-local'});
+  await expect(rows).toHaveCount(0);
   await page.locator('#company-sheet .head-actions .ghost').click();
   await page.locator('#model-providers label:has(input[value="local_model"])').click();
   await expect(page.locator('#model-providers input[value="'+fullId+'"]')).toHaveCount(1);

@@ -11,6 +11,7 @@ import { windowName } from '../../../../apps/web/src/ui/subscription';
 import { CardTop, Blocks, Block, Rows } from '../../../../apps/web/src/ui/CardBlocks';
 import { CardTabs } from '../../../../apps/web/src/ui/CardTabs';
 import UsageDetails from './UsageDetails';
+import Employees from './Employees';
 
 function isElapsed(w: { used: number; resetsAt?: number }, now: number): boolean {
   return w.used >= 1 && w.resetsAt != null && w.resetsAt > 0 && w.resetsAt * 1000 <= now;
@@ -26,7 +27,7 @@ export type AccountRow = {
   owner: string;
   host: string;
   machines: string[];
-  agents: string[] | null;
+  agents: { id: string; name: string }[] | null;
   orchestrator: boolean;
   canAssign: boolean;
   assignLabel: string;
@@ -41,9 +42,11 @@ type Props = {
   onAssign: (id: string) => void;
   assigning: boolean;
   checkAfterReset: string;
+  weeklyLimitLabel: string;
 };
 
 function reading(r: AccountRow, window: string) {
+  if (r.providerId === 'local_model') return undefined;
   return r.windows?.[window] ?? (r.limit?.window === window ? {used: 1, resetsAt: r.limit.resetsAt} : undefined);
 }
 
@@ -78,7 +81,7 @@ function limitColumn(t: ReturnType<typeof useT>, window: 'five_hour' | 'seven_da
   };
 }
 
-function buildColumns(t: ReturnType<typeof useT>, now: number, checkAfterReset: string): TableColumn<AccountRow>[] {
+function buildColumns(t: ReturnType<typeof useT>, now: number, checkAfterReset: string, weeklyLimitLabel: string): TableColumn<AccountRow>[] {
   return [
     {
       key: 'name',
@@ -140,8 +143,7 @@ function buildColumns(t: ReturnType<typeof useT>, now: number, checkAfterReset: 
           '\u2013'
         ),
     },
-    limitColumn(t, 'five_hour', now, checkAfterReset),
-    limitColumn(t, 'seven_day', now, checkAfterReset),
+    { ...limitColumn(t, 'seven_day', now, checkAfterReset), label: weeklyLimitLabel },
     {
       key: 'tokens',
       label: t.subs.tokensColumn,
@@ -162,7 +164,7 @@ function buildColumns(t: ReturnType<typeof useT>, now: number, checkAfterReset: 
 
 type DetailTab = 'people' | 'usage' | 'machines' | 'settings';
 
-function AccountDetails({ row, onManage, onAssign, assigning }: Pick<Props,'onManage' | 'onAssign' | 'assigning'> & {row: AccountRow}) {
+function AccountDetails({ row, onManage, onAssign, assigning, now, checkAfterReset }: Pick<Props,'onManage' | 'onAssign' | 'assigning' | 'checkAfterReset'> & {row: AccountRow; now: number}) {
   const t = useT();
   const [open, setOpen] = useState<DetailTab>('people');
   const tabs: { key: DetailTab; name: string; count?: number }[] = [
@@ -178,18 +180,30 @@ function AccountDetails({ row, onManage, onAssign, assigning }: Pick<Props,'onMa
         {open === 'people' && (
           <Blocks>
             <Block title={t.cards.tabs.employees}>
-              {row.agents != null && row.agents.length > 0
-                ? row.agents.join(', ')
-                : row.agents != null
-                  ? t.cards.noAgents
-                  : t.subs.noReading}
+              <Employees agents={row.agents} />
               <div className="entry-actions">
                 <button type="button" className="btn ghost" disabled={assigning || !row.canAssign || row.orchestrator} onClick={() => onAssign(row.id)}>{row.assignLabel}</button>
               </div>
             </Block>
           </Blocks>
         )}
-        {open === 'usage' && <UsageDetails id={row.id} />}
+        {open === 'usage' && (
+          <>
+            {row.providerId !== 'local_model' && (reading(row, 'five_hour') || reading(row, 'seven_day')) && (
+              <Blocks>
+                <Block title={t.cards.tabs.usage}>
+                  {(['five_hour', 'seven_day'] as const).map(key => {
+                    const w = reading(row, key);
+                    if (!w) return null;
+                    const col = limitColumn(t, key, now, checkAfterReset);
+                    return <div key={key}><b>{windowName(t, key)}</b> {col.cell!(row)}</div>;
+                  })}
+                </Block>
+              </Blocks>
+            )}
+            <UsageDetails id={row.id} />
+          </>
+        )}
         {open === 'machines' && (
           <Blocks>
             <Block title={t.cards.tabs.machines}>
@@ -211,16 +225,16 @@ function AccountDetails({ row, onManage, onAssign, assigning }: Pick<Props,'onMa
   );
 }
 
-export default function AccountTable({ rows, onManage, onAssign, assigning, checkAfterReset }: Props) {
+export default function AccountTable({ rows, onManage, onAssign, assigning, checkAfterReset, weeklyLimitLabel }: Props) {
   const t = useT();
   const now = useNow();
 
-  const columns = buildColumns(t, now, checkAfterReset);
+  const columns = buildColumns(t, now, checkAfterReset, weeklyLimitLabel);
 
   const search = {
     placeholder: t.tables.searchSubscriptions,
     short: t.tables.searchSubscriptionsShort,
-    text: (r: AccountRow) => [r.name, r.host, r.providerName, r.owner, r.agents?.join(' ') ?? ''].join(' '),
+    text: (r: AccountRow) => [r.name, r.host, r.providerName, r.owner, r.agents?.map(a => a.name).join(' ') ?? ''].join(' '),
     count: t.tables.subscriptionCount,
   };
 
@@ -243,7 +257,7 @@ export default function AccountTable({ rows, onManage, onAssign, assigning, chec
   ];
 
   const card = (row: AccountRow) => (
-    <AccountDetails key={row.id} row={row} onManage={onManage} onAssign={onAssign} assigning={assigning} />
+    <AccountDetails key={row.id} row={row} onManage={onManage} onAssign={onAssign} assigning={assigning} now={now} checkAfterReset={checkAfterReset} />
   );
 
   return (

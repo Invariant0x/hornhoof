@@ -10,7 +10,8 @@
     "company-ru.webp": "repo:v2/launch/worlds/cyberpunk/scenes/company-ru.webp",
     "studio-en.webp": "repo:v2/launch/worlds/cyberpunk/scenes/studio-en.webp",
     "studio-ru.webp": "repo:v2/launch/worlds/cyberpunk/scenes/studio-ru.webp",
-    "empty.webp": "repo:v2/launch/worlds/cyberpunk/scenes/empty.webp"
+    "empty.webp": "repo:v2/launch/worlds/cyberpunk/scenes/empty.webp",
+    "portraits.webp": "repo:v2/launch/worlds/cyberpunk/portraits.webp"
   },
   "sourceSkin": "cyberpunk",
   "templateArt": {
