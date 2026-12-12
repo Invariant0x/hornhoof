@@ -92,13 +92,9 @@ func (p *planProfiles) list(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
-		if err != nil {
-			http.Error(w, "Could not read subscriptions", 500)
-			return
-		}
 		limit, valid := plan.InspectProfile(header)
 		switch {
-		case !valid:
+		case err != nil || !valid:
 			unreadable = append(unreadable, provider.ID)
 		case header[0] == plan.PendingEnvelope:
 			pending = append(pending, provider.ID)

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"github.com/Invariant0x/hornhoof/v2/launch/internal/plan"
 	"net/http"
 	"net/http/httptest"
@@ -145,6 +146,45 @@ func TestChatReadinessFollowsActivationAndRestart(t *testing.T) {
 	app.team.models.set("local_model", modelConnection{Model: "private-fixture", BaseURL: "http://private-fixture"})
 	check(app, `["local_model"]`)
 	check(newApplication(d, "restart"), "[]")
+}
+
+type ioFaultStore struct {
+	projectStore
+	failing bool
+}
+
+func (s *ioFaultStore) ReadPrefix(name string, max int64) ([]byte, error) {
+	if s.failing && name == plan.ProfileFile("codex") {
+		return nil, fmt.Errorf("io fault")
+	}
+	return s.projectStore.ReadPrefix(name, max)
+}
+
+func TestIOErrorLeavesHealthyPlans(t *testing.T) {
+	d := &ioFaultStore{projectStore: testDisk(t), failing: true}
+	for _, id := range []string{"codex", "custom_api"} {
+		if e := d.WriteFile(plan.ProfileFile(id), append([]byte{plan.EnvelopeVersion}, make([]byte, 64)...)); e != nil {
+			t.Fatal(e)
+		}
+	}
+	a := newApplication(d, "io-test")
+	a.team.models.set("custom_api", modelConnection{Model: "good"})
+	r := roomCall(a.local, "GET", "/api/plans", "")
+	var state struct {
+		Connected, Unreadable, Ready []string
+	}
+	if r.Code != 200 || json.Unmarshal(r.Body.Bytes(), &state) != nil {
+		t.Fatalf("io fault broke plans endpoint: %d", r.Code)
+	}
+	if len(state.Unreadable) != 1 || state.Unreadable[0] != "codex" {
+		t.Fatalf("expected codex unreadable, got %v", state.Unreadable)
+	}
+	if len(state.Connected) != 1 || state.Connected[0] != "custom_api" {
+		t.Fatalf("expected custom_api connected, got %v", state.Connected)
+	}
+	if len(state.Ready) != 1 || state.Ready[0] != "custom_api" {
+		t.Fatalf("expected custom_api ready, got %v", state.Ready)
+	}
 }
 
 func TestInvalidProfileIsIsolatedFromHealthyPlans(t *testing.T) {
