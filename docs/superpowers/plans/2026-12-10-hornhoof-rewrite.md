@@ -194,9 +194,9 @@ Use the provider's native interactive client where available, including Claude C
 
 ### Async callback review by journey
 
-The launch TypeScript check is part of the source gate. A separate run of the repository's type-aware ESLint rules on the workspace found 14 promise callbacks where the caller expects no return value. Review ownership and failure handling when exercising these paths. Avoid suppressing the warnings without handling rejection and cancellation.
+The launch TypeScript check is part of the source gate. A separate run of the repository's type-aware ESLint rules on the workspace initially found 14 promise callbacks where the caller expects no return value. Review ownership and failure handling when exercising these paths. Avoid suppressing the warnings without handling rejection and cancellation.
 
-- **B02** Check sign-out from the B05 navigation surface on success and failure (one site).
+- **B02** Sign-out now has a synchronous menu handler and a tested access operation. The navigation file passes the type-aware lint rules. The remaining 13 sites are in B06 and B07.
 - **B06** Switch, close and reopen chat during a slow read. Verify only the active conversation updates and stops polling after disposal (five sites).
 - **B07** Exercise tracker forms, actions and refresh during errors and navigation. Preserve drafts and prevent duplicate submissions (eight sites).
 

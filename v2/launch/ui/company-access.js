@@ -168,5 +168,8 @@ export function companyAccess(words) {
       el('guest-password').autocomplete = invited ? 'new-password' : 'current-password';
       el('guest-submit').textContent = words()[invited ? 'joinCompany' : 'signin'];
     },
+    async logout() {
+      await request('/auth/logout', {});
+    },
   };
 }

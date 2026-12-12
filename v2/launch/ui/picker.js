@@ -89,7 +89,7 @@ function render() {
     if (step === workspaceRoutes.settings) access.settings();
     title = company.name;
     const departments = renderCompany(pack,company,language);
-    enterWorkspace({pack,company,language,labels,departments,page:step,remote});
+    enterWorkspace({pack,company,language,labels,departments,page:step,remote,logout: access.logout});
   } else leaveWorkspace();
   byId('heading').textContent = title;
   document.title = title + ' | Hornhoof';

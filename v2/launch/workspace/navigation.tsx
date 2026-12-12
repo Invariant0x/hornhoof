@@ -1,5 +1,5 @@
 import workspaceRoutes from '../ui/workspace-routes.json';
-import { Fragment } from 'react';
+import { Fragment, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ZoomBar } from '../../../apps/web/src/ui/canvas';
 import { LogoMark } from '../../../apps/web/src/ui/icons';
@@ -14,11 +14,20 @@ export function Navigation({
   camera,
   scale,
 }: {
-  options: { page: string; remote?: boolean; company: { name: string }; pack: { surface?: string } };
+  options: {
+    page: string;
+    remote?: boolean;
+    company: { name: string };
+    pack: { surface?: string };
+    labels: Record<string, string>;
+    logout: () => Promise<void>;
+  };
   camera: Camera;
   scale: number;
 }) {
   const t = useT();
+  const [pending, setPending] = useState(false);
+  const [failed, setFailed] = useState(false);
   const rows = [
     [
       ['contact', t.firstContact.title],
@@ -81,6 +90,11 @@ export function Navigation({
             <b>{options.company.name}</b>
             <span className="menu-version">{el('version-mark').textContent}</span>
           </div>
+          {failed && (
+            <div className="alert" role="alert">
+              {options.labels.logoutError}
+            </div>
+          )}
           {rows.map((group, i) => (
             <Fragment key={i}>
               <hr className="am-sep" />
@@ -94,8 +108,16 @@ export function Navigation({
                     className="mi"
                     key={key}
                     type="button"
-                    onClick={async () => {
-                      if ((await fetch('/auth/logout', { method: 'POST' })).ok) location.replace('/');
+                    disabled={pending}
+                    onClick={() => {
+                      if (pending) return;
+                      setPending(true);
+                      setFailed(false);
+                      void options
+                        .logout()
+                        .then(() => location.replace('/'))
+                        .catch(() => setFailed(true))
+                        .finally(() => setPending(false));
                     }}
                   >
                     {label}

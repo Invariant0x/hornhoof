@@ -38,6 +38,7 @@ type Options = {
   pack: { id: string; surface?: string; opening?: Record<string, string> };
   language: Language;
   labels: Record<string, string>;
+  logout: () => Promise<void>;
 };
 type Mode = 'open' | 'minimized' | 'closed';
 

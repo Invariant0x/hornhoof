@@ -2,7 +2,7 @@ const { defineConfig } = require('@playwright/test');
 
 module.exports = defineConfig({
   testDir: __dirname,
-  testMatch: 'picker.spec.cjs',
+  testMatch: '*.spec.cjs',
   outputDir: __dirname + '/../../.metrics/launch-browser',
   workers: 2,
   timeout: 90_000,
