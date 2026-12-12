@@ -57,6 +57,9 @@ Deliver in order. The owner approved a Mac handoff for B01 followed by B02 while
 | B02 | Retry an invitation, see the assigned department and sign back in | ✓ Temporary refusal, failed disk write, membership, permissions and logout | Ready on Mac |
 | B02 | Use an invitation on another device | ✓ External HTTPS from a second Mac, link release, plus a separate expiry and reissue check | Ready on Mac |
 | B02 | Recover when sign-out fails from the workspace header | ◐ Current access feature. Check failure and retry from the account menu. | Ready on Mac |
+| B03 | Choose Cyberpunk and a starting team | ✓ Preview-only worlds stay disabled. One preview follows the selected template. | Ready on Mac |
+| B03 | Edit the prefilled company name and continue a draft | ✓ Up to 80 Unicode code points. Share choice, address and template survive a reload. Credentials stay outside browser storage. | Ready on Mac |
+| B03 | Start locally or publish a company link | ✓ One creation after retry. Public and local paths, failed publication and access from a second machine verified. | Ready on Mac |
 
 A module is **ready for owner testing** when its full agreed journey passes on an identified candidate and the owner has a working entry point. At that point send a separate handoff in the project conversation with the module, revision, verified link or command, prerequisites, short steps, expected results and cleanup. Record the owner's outcome separately. Keep independent work moving while the owner tests. A worker task or individual green row never triggers a module completion notice.
 
@@ -110,7 +113,7 @@ Run from the repository root with the locked dependencies and the referenced wor
 
 **Interactive menu.** Launching the interactive manager keeps the menu available after an action. Refresh the list before each choice, support Q and terminal closure without stopping projects, and keep explicit commands single-use. Order the combined list by the project disk creation date, newest first. Fall back to container creation when the original disk date is unavailable. Show a compact English table. Confirm the displayed index always targets that project.
 
-**Mac handoff, 12 December.** Run `~/Downloads/Hornhoof-B01/Hornhoof.command` on the review Mac. The updated bundle uses manager `15eda87d6439cf08` and image `de814d3d8420addd` (SHA-256 prefixes) with local verification. The public installer still serves an earlier build. Create a new disposable project, choose 75% and the 20 GiB default, verify Get Started, reopen the menu and test stop, start and restart. Cancel one deletion with Enter, then confirm with the exact project name. The owner's personal result is pending. [Platform evidence](#terminal-review) records the outstanding Windows check.
+**Mac handoff, 12 December.** Run `~/Downloads/Hornhoof-B01/Hornhoof.command` on the review Mac. The review bundle uses manager `15eda87d6439cf08` and the latest verified image listed in the [review record](../../../v2/launch/REVIEW.md) with local hash checks. The public installer still serves an earlier build. Create a new disposable project, choose 75% and the 20 GiB default, verify Get Started, reopen the menu and test stop, start and restart. Cancel one deletion with Enter, then confirm with the exact project name. The owner's personal result is pending. [Platform evidence](#terminal-review) records the outstanding Windows check.
 
 ## B02. Get started
 
@@ -132,6 +135,8 @@ The same Mac package supports B02. Use a fresh disposable project so the wizard 
 - **B03.1** Select the approved Cyberpunk world. Preview-only cards remain disabled. Returning to this step preserves the selection. Loading the picker must not start an optional game engine.
 - **B03.2** Prefill the company name from the manager. Reject whitespace and invalid lengths. Public access is opt-in. Validate the address and owner credentials separately and preserve the local company if publishing fails. Keep passwords out of the draft. While a check is pending, prevent a duplicate submission. If the address or name changes, sharing is turned off or the user goes Back, discard the old response.
 - **B03.3** Display one template preview, localized explanation and department counts from the same catalogue. Test every template, Back, reload, concurrent creation and optional provider setup. Create one company with no placeholder goal. When the creation response is lost, allow manual retry and reopen the existing company by ID. The first goal belongs to B07.
+
+**Owner check.** Use the same Mac launcher and create a fresh review project. Confirm the name carried over from the terminal. Pick Cyberpunk, edit the name, enable sharing with a test address, choose Startup and reload before pressing Start. The wizard should request the owner credentials again, with the same address and team template. Turn off sharing and finish locally. The map should open once, with no public link. Remove only the disposable project by exact name.
 
 ## B04. Connection readiness
 

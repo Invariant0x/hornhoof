@@ -27,7 +27,9 @@ let language = initLanguages(setupPrefs.language, id => {
   address.setCustomValidity(''); nameField.setCustomValidity('');
   preferences(); render();
 });
-const access = companyAccess(() => messages[language]);
+const access = companyAccess(() => messages[language], () => {
+  if (!company && draft.started) keepDraft();
+});
 let guest = false, remote = false;
 let company;
 let ready = false;
@@ -35,9 +37,15 @@ let step = 'connect';
 let error = '';
 nameField.value = typeof draft.name === 'string' ? draft.name : '';
 
+function validName(value) {
+  const name = value.trim();
+  return name.length > 0 && [...name].length <= 80 && !/\p{Cc}/u.test(name);
+}
+
 function keepDraft() {
   draft.name = nameField.value;
   draft.world = world;
+  draft.shareName = access.shareName();
   try { sessionStorage.setItem(draftKey, JSON.stringify(draft)); } catch {}
 }
 
@@ -108,7 +116,7 @@ function navigate(focus = true) {
     step = workspacePages.has(requested) && !(remote && requested==='plans') ? requested : workspaceRoutes.map;
   } else if (external || requested === 'connect') step = requested;
   else if (!draft.started) step = 'connect';
-  else if (['types','plans'].includes(requested) && !nameField.value.trim()) step = 'name';
+  else if (['types','plans'].includes(requested) && (!validName(nameField.value) || !access.canContinue())) step = 'name';
   else if (requested === 'plans' && !draft.reviewedTemplate) step = 'types';
   else step = steps.includes(requested) ? requested : 'world';
   if (location.hash !== '#' + step) history.replaceState(null,'','#' + step);
@@ -123,6 +131,7 @@ function navigate(focus = true) {
 function openCompany(value) {
   company = value;
   try { sessionStorage.removeItem(draftKey); } catch {}
+  draft = {};
 }
 
 async function load() {
@@ -134,8 +143,11 @@ async function load() {
     remote = Boolean(state.remote);
     if (state.suggestedName && typeof draft.name !== 'string') nameField.value = state.suggestedName;
     if (state.company) openCompany(state.company);
-    else if (state.previous && !draft.started && setupPrefs.available.some(p=>p.id===state.previous.world)) {
-      world = state.previous.world;
+    else {
+      if (state.previous && !draft.started && setupPrefs.available.some(p=>p.id===state.previous.world)) {
+        world = state.previous.world;
+      }
+      access.restore(draft.shareName);
     }
     ready = true;
     navigate(false);
@@ -174,8 +186,13 @@ byId('name-step').addEventListener('submit', async event => {
   const button = event.currentTarget.querySelector('button[type="submit"]');
   if (button.disabled) return;
   nameField.value = nameField.value.trim();
-  if (!nameField.value) { nameField.setCustomValidity(messages[language].blank); nameField.reportValidity(); return; }
   const name = nameField.value;
+  if (!validName(name)) {
+    const labels = messages[language];
+    nameField.setCustomValidity(name ? labels.invalidName : labels.blank);
+    nameField.reportValidity();
+    return;
+  }
   button.disabled = true;
   try {
     if (!await access.check()) return;

@@ -57,7 +57,8 @@ export const messages = {
     plansError:'Could not check subscriptions. Retry or skip this step.',
     setup:'Company setup', progress:(step,total) => `Step ${step} of ${total}`,
     loadError:'Could not load the company.', createError:'Could not create the company. Try again.',
-    blank:'Enter a name.', invalidAddress:'Enter the address of your company server.',
+    passwordSize:'Password must be at least 12 characters and at most 72 bytes.',
+    blank:'Enter a name.', invalidName:'Name must be 1–80 characters with no control characters.', invalidAddress:'Enter the address of your company server.',
     invalidInvite:'Paste the full invitation link from your company.'
   },
   ru: {
@@ -118,7 +119,8 @@ export const messages = {
     plansError:'Не удалось проверить подписки. Можно повторить или пропустить этот шаг.',
     setup:'Создание компании', progress:(step,total) => `Шаг ${step} из ${total}`,
     loadError:'Не удалось открыть компанию.', createError:'Не удалось создать компанию. Попробуй еще раз.',
-    blank:'Введи название.', invalidAddress:'Введи адрес сервера своей компании.',
+    passwordSize:'Пароль должен быть не менее 12 символов и не более 72 байт.',
+    blank:'Введи название.', invalidName:'Название должно быть от 1 до 80 символов без управляющих символов.', invalidAddress:'Введи адрес сервера своей компании.',
     invalidInvite:'Вставь полную ссылку из приглашения в компанию.'
   }
 };

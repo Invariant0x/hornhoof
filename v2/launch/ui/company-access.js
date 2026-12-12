@@ -12,26 +12,51 @@ async function request(path, data, method = 'POST') {
   return response.status === 204 ? null : response.json();
 }
 
-export function companyAccess(words) {
+export function companyAccess(words, onDraftChange = () => {}) {
   const share = el('share-company'),
     fields = el('share-fields'),
-    details = el('share-options');
+    details = el('share-options'),
+    address = el('share-name'),
+    password = el('owner-password');
+  let approved = false;
+  let addressRevision = 0;
   function toggle() {
     fields.disabled = !share.checked;
     fields.hidden = !share.checked;
   }
-  share.onchange = toggle;
+  function invalidateAddressCheck() {
+    approved = false;
+    ++addressRevision;
+    password.setCustomValidity('');
+  }
+  share.onchange = () => {
+    toggle();
+    password.value = '';
+    invalidateAddressCheck();
+    onDraftChange();
+  };
   toggle();
   let requestID = 0;
   const notice = (id, key) => {
     el(id).textContent = words()[key] || '';
   };
+  function validatePassword() {
+    const value = password.value;
+    if ([...value].length >= 12 && new TextEncoder().encode(value).length <= 72) return true;
+    password.setCustomValidity(words().passwordSize);
+    password.reportValidity();
+    return false;
+  }
+  fields.addEventListener('input', (event) => {
+    invalidateAddressCheck();
+    if (event.target === address) onDraftChange();
+  });
   async function publish() {
-    const name = el('share-name').value.trim();
+    if (!validatePassword()) throw Error();
     return request('/api/company/access', {
-      name,
+      name: address.value.trim(),
       email: el('owner-email').value.trim(),
-      password: el('owner-password').value,
+      password: password.value,
     });
   }
   function showOwner(value) {
@@ -94,7 +119,7 @@ export function companyAccess(words) {
     async () => {
       if (!share.checked) return;
       await publish();
-      el('owner-password').value = '';
+      password.value = '';
       await refresh();
     },
     'share-status',
@@ -133,29 +158,46 @@ export function companyAccess(words) {
     }
   };
   return {
+    shareName() {
+      return share.checked ? address.value.trim() : undefined;
+    },
+    restore(name) {
+      if (typeof name === 'string') {
+        share.checked = true;
+        toggle();
+        address.value = name;
+      }
+    },
+    canContinue() {
+      return !share.checked || approved;
+    },
     async check() {
       if (!share.checked) return true;
-      const name = el('share-name');
-      const address = name.value;
+      if (!validatePassword()) return false;
+      approved = false;
+      const rev = ++addressRevision;
       let message;
       try {
-        const response = await fetchWithDeadline('/api/link-name?name=' + encodeURIComponent(address));
+        const response = await fetchWithDeadline('/api/link-name?name=' + encodeURIComponent(address.value));
         if (!response.ok) throw Error();
         if (!(await response.json()).free) message = words().addressConflict;
       } catch {
         message = words().accessError;
       }
-      if (name.value !== address || !share.checked) return false;
-      if (!message) return true;
-      name.setCustomValidity(message);
-      name.reportValidity();
-      name.setCustomValidity('');
+      if (addressRevision !== rev) return false;
+      if (!message) {
+        approved = true;
+        return true;
+      }
+      address.setCustomValidity(message);
+      address.reportValidity();
+      address.setCustomValidity('');
       return false;
     },
     async finish() {
       if (share.checked) {
         await publish();
-        el('owner-password').value = '';
+        password.value = '';
       }
     },
     settings() {
