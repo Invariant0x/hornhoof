@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -38,15 +39,16 @@ func restoreAgentModels(p project) error {
 	if !state.AgentModels {
 		return nil
 	}
+	var errs []error
 	for _, id := range state.Connected {
 		if plan.LoginMethod(id) != plan.ModelLogin {
 			continue
 		}
 		if err := restoreAgentModel(p, id, state.Instance); err != nil {
-			return err
+			errs = append(errs, fmt.Errorf("%s: %w", id, err))
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // Only the opened connection travels over the container's stdin.
@@ -66,7 +68,7 @@ func restoreAgentModel(p project, id, instance string) error {
 	if err != nil {
 		return err
 	}
-	v := planVault{localURL(p.port) + "api/plan-profile/" + id, strings.TrimSpace(grant), plan.ScopedKey(key, id)}
+	v := planVault{localURL(p.port) + "api/plan-profile/" + id, strings.TrimSpace(grant), plan.ScopedKey(key, plan.ProviderID(id))}
 	ctx := context.Background()
 	archive, digest, err := v.load(ctx)
 	if err != nil {

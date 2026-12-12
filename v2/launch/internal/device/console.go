@@ -18,11 +18,11 @@ import (
 	"github.com/Invariant0x/hornhoof/v2/launch/internal/plan"
 )
 
-func PrepareConsole(ctx context.Context, store Store, dir, id string) error {
-	if plan.LoginMethod(id) != plan.ConsoleLogin {
+func PrepareConsole(ctx context.Context, store Store, dir, connectionID string) error {
+	if plan.LoginMethod(connectionID) != plan.ConsoleLogin {
 		return errors.New("unknown terminal client")
 	}
-	_, err := Executable(ctx, store, dir, id)
+	_, err := Executable(ctx, store, dir, plan.ProviderID(connectionID))
 	return err
 }
 
@@ -130,7 +130,11 @@ func checkConsole(ctx context.Context, c client, id string, env []string) error 
 	}
 	return errors.New(reason)
 }
-func Console(ctx context.Context, dir, id string, public []byte, restored io.Reader, save func([]byte) error) error {
+func Console(ctx context.Context, dir, connectionID string, public []byte, restored io.Reader, save func([]byte) error) error {
+	if plan.LoginMethod(connectionID) != plan.ConsoleLogin {
+		return errors.New("unknown terminal client")
+	}
+	id := plan.ProviderID(connectionID)
 	c := client{home: filepath.Join(dir, "home"), bin: filepath.Join(dir, id)}
 	if err := os.Mkdir(c.home, 0700); err != nil {
 		return err
@@ -168,7 +172,7 @@ func Console(ctx context.Context, dir, id string, public []byte, restored io.Rea
 		if err != nil {
 			return err
 		}
-		blob, err := sealer(public, archive)
+		blob, err := sealer(public, plan.BindProfile(connectionID, archive))
 		if err != nil {
 			return err
 		}

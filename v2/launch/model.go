@@ -26,6 +26,7 @@ type modelConnection struct {
 }
 
 func (m *modelConnection) normalize(id string) bool {
+	id = plan.ProviderID(id)
 	if id == "glm" {
 		m.BaseURL = "https://api.z.ai/api/anthropic"
 		m.Protocol = "anthropic"
@@ -162,7 +163,7 @@ func (m modelConnection) complete(ctx context.Context, client *http.Client, syst
 func (m modelConnection) sealed(id string, public []byte) ([]byte, error) {
 	filename := "model-connection.json"
 	data, err := json.Marshal(m)
-	if id == "glm" {
+	if plan.ProviderID(id) == "glm" {
 		filename = "glm-key"
 		data = []byte(m.Key + "\n")
 	}
@@ -184,7 +185,7 @@ func (m modelConnection) sealed(id string, public []byte) ([]byte, error) {
 	if err = gz.Close(); err != nil {
 		return nil, err
 	}
-	return plan.SealBrowser(public, b.Bytes())
+	return plan.SealBrowser(public, plan.BindProfile(id, b.Bytes()))
 }
 
 func modelRoutes(mux *http.ServeMux, store projectStore, keys map[string][]byte, saved func(string, string), models *agentModels, writes *sync.Mutex) {
@@ -205,12 +206,15 @@ func modelRoutes(mux *http.ServeMux, store projectStore, keys map[string][]byte,
 			http.NotFound(w, r)
 			return
 		}
+		if !registeredConnection(w, r, models.catalog, id) {
+			return
+		}
 		var m modelConnection
 		if r.Header.Get("Content-Type") != "application/json" || json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384)).Decode(&m) != nil || !m.normalize(id) {
 			http.Error(w, "Check the model settings", 400)
 			return
 		}
-		if len(keys[id]) != 32 {
+		if len(keys[plan.ProviderID(id)]) != 32 {
 			http.Error(w, "Update the local project", 409)
 			return
 		}
@@ -226,7 +230,7 @@ func modelRoutes(mux *http.ServeMux, store projectStore, keys map[string][]byte,
 			http.Error(w, "Model check failed", status)
 			return
 		}
-		sealed, err := m.sealed(id, keys[id])
+		sealed, err := m.sealed(id, keys[plan.ProviderID(id)])
 		writes.Lock()
 		defer writes.Unlock()
 		if err != nil || store.WriteFile(plan.ProfileFile(id), sealed) != nil {

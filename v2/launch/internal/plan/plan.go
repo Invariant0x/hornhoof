@@ -7,6 +7,7 @@ import (
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
+	"strings"
 )
 
 const EnvelopeVersion = 1
@@ -16,10 +17,11 @@ const EnvelopeSize = 29
 const MaxProfile int64 = 4 << 20
 
 type Provider struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Method string `json:"method"`
-	Custom bool   `json:"custom,omitempty"`
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Method     string `json:"method"`
+	Custom     bool   `json:"custom,omitempty"`
+	ProviderID string `json:"providerId,omitempty"`
 }
 
 //go:embed providers.json
@@ -44,15 +46,23 @@ func init() {
 
 func ProfileFile(id string) string { return "plan-" + id + ".sealed" }
 
-func LoginMethod(id string) string {
+func baseProvider(id string) Provider {
+	base, suffix, named := strings.Cut(id, ".")
+	if named && (len(suffix) != 24 || strings.Trim(suffix, "0123456789abcdef") != "") {
+		return Provider{}
+	}
 	for _, p := range Providers {
-		if p.ID == id {
-			return p.Method
+		if p.ID == base {
+			return p
 		}
 	}
-	return ""
+	return Provider{}
 }
-func Valid(id string) bool { return LoginMethod(id) != "" }
+
+func LoginMethod(id string) string { return baseProvider(id).Method }
+func Valid(id string) bool         { return LoginMethod(id) != "" }
+func ProviderID(id string) string  { return baseProvider(id).ID }
+
 func Grant(secret, scope string) string {
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write([]byte(scope))

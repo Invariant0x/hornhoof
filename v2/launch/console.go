@@ -19,11 +19,14 @@ import (
 
 var consoleDir = regexp.MustCompile(`^hornhoof-console-[0-9]+$`)
 
-func consoleRoutes(mux *http.ServeMux, store projectStore, proof string) {
+func consoleRoutes(mux *http.ServeMux, store projectStore, proof string, catalog *plan.Catalog) {
 	mux.HandleFunc("/api/console-client/", func(w http.ResponseWriter, r *http.Request) {
 		id := strings.TrimPrefix(r.URL.Path, "/api/console-client/")
 		if r.Method != "POST" || plan.LoginMethod(id) != plan.ConsoleLogin || !machineGrant(r, proof, id) {
 			http.Error(w, "Forbidden", 403)
+			return
+		}
+		if !registeredConnection(w, r, catalog, id) {
 			return
 		}
 		base, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64))
@@ -46,7 +49,7 @@ func consoleRoutes(mux *http.ServeMux, store projectStore, proof string) {
 }
 func consoleLogin(id, grant string, restoring bool) error {
 	var keys map[string][]byte
-	if plan.LoginMethod(id) != plan.ConsoleLogin || json.Unmarshal([]byte(os.Getenv("HORNHOOF_PROFILE_PUBLIC_KEYS")), &keys) != nil || len(keys[id]) != 32 {
+	if plan.LoginMethod(id) != plan.ConsoleLogin || json.Unmarshal([]byte(os.Getenv("HORNHOOF_PROFILE_PUBLIC_KEYS")), &keys) != nil || len(keys[plan.ProviderID(id)]) != 32 {
 		return fmt.Errorf("open the connection in the wizard")
 	}
 	dir, err := os.MkdirTemp("", "hornhoof-console-")
@@ -82,7 +85,7 @@ func consoleLogin(id, grant string, restoring bool) error {
 	if restoring {
 		restored = os.Stdin
 	}
-	if err = device.Console(ctx, dir, id, keys[id], restored, func(blob []byte) error { return send("PUT", "plan-profile", blob) }); err != nil {
+	if err = device.Console(ctx, dir, id, keys[plan.ProviderID(id)], restored, func(blob []byte) error { return send("PUT", "plan-profile", blob) }); err != nil {
 		return err
 	}
 	return nil

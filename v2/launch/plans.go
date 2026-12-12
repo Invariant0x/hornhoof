@@ -34,12 +34,15 @@ type planProfiles struct {
 
 func planRoutes(mux *http.ServeMux, store projectStore, proof string, models *agentModels) {
 	p := &planProfiles{store: store, proof: proof, models: models}
-	keys := deviceRoutes(mux, store, p.record)
+	catalog, _ := plan.OpenCatalog(store)
+	models.catalog = catalog
+	keys := deviceRoutes(mux, store, catalog, p.record)
 	p.browserLogin = len(keys["codex"]) == 32
 	modelRoutes(mux, store, keys, p.record, models, &p.writes)
-	consoleRoutes(mux, store, proof)
+	consoleRoutes(mux, store, proof, catalog)
 	mux.HandleFunc("/api/plans", p.list)
 	mux.HandleFunc("/api/plan-profile/", p.profile)
+	mux.HandleFunc("/api/connections", p.connections)
 }
 
 func (p *planProfiles) record(id, stage string) {
@@ -57,11 +60,16 @@ func (p *planProfiles) list(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Method not allowed", 405)
 		return
 	}
+	if p.models.catalog == nil {
+		http.Error(w, "Internal error", 500)
+		return
+	}
 	connected, pending := []string{}, []string{}
 	ready, unreadable := []string{}, []string{}
 	limits := map[string]plan.UsageLimit{}
 	activity := map[string]attempt{}
-	for _, provider := range plan.Providers {
+	providers := p.models.allProviders()
+	for _, provider := range providers {
 		if v, ok := p.attempts.Load(provider.ID); ok {
 			a := v.(attempt)
 			if a.Stage == "connecting" && time.Since(time.UnixMilli(a.At)) > 30*time.Minute {
@@ -105,17 +113,32 @@ func (p *planProfiles) list(w http.ResponseWriter, r *http.Request) {
 		Instance    string                     `json:"instance"`
 		AgentModels bool                       `json:"agentModels"`
 		HostOS      string                     `json:"hostOS,omitempty"`
-	}{limits, pending, p.browserLogin, activity, plan.Providers, connected, ready, unreadable, plan.Instance(p.proof), true, os.Getenv("HORNHOOF_MANAGER_OS")})
+	}{limits, pending, p.browserLogin, activity, providers, connected, ready, unreadable, plan.Instance(p.proof), true, os.Getenv("HORNHOOF_MANAGER_OS")})
 }
 
 func machineGrant(r *http.Request, proof, id string) bool {
 	return localRequest(r) && r.Header.Get("Origin") == "" && plan.Valid(id) && hmac.Equal([]byte(r.Header.Get("Authorization")), []byte("Bearer "+plan.Grant(proof, id)))
+}
+
+func registeredConnection(w http.ResponseWriter, r *http.Request, catalog *plan.Catalog, id string) bool {
+	if catalog == nil {
+		http.Error(w, "Internal error", 500)
+		return false
+	}
+	if _, ok := catalog.Lookup(id); !ok {
+		http.NotFound(w, r)
+		return false
+	}
+	return true
 }
 func (p *planProfiles) profile(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	id := strings.TrimPrefix(r.URL.Path, "/api/plan-profile/")
 	if !machineGrant(r, p.proof, id) {
 		http.Error(w, "Forbidden", 403)
+		return
+	}
+	if !registeredConnection(w, r, p.models.catalog, id) {
 		return
 	}
 	file := plan.ProfileFile(id)
@@ -151,6 +174,43 @@ func (p *planProfiles) profile(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Allow", "GET, POST, PUT, PATCH")
 		http.Error(w, "Method not allowed", 405)
 	}
+}
+
+func (p *planProfiles) connections(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if !localRequest(r) || r.Header.Get("Origin") != "http://"+r.Host {
+		http.Error(w, "Forbidden", 403)
+		return
+	}
+	if r.Method != "POST" {
+		w.Header().Set("Allow", "POST")
+		http.Error(w, "Method not allowed", 405)
+		return
+	}
+	if p.models.catalog == nil {
+		http.Error(w, "Internal error", 500)
+		return
+	}
+	var body struct {
+		Provider string
+		Name     string
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	added, err := p.models.catalog.Add(body.Provider, body.Name)
+	if err != nil {
+		switch {
+		case errors.Is(err, plan.ErrInvalidConnection):
+			http.Error(w, "Invalid connection", 400)
+		case errors.Is(err, plan.ErrDuplicateName):
+			http.Error(w, "Duplicate name", 409)
+		default:
+			http.Error(w, "Storage error", 507)
+		}
+		return
+	}
+	result(w, 201, added)
 }
 
 func (p *planProfiles) save(w http.ResponseWriter, r *http.Request, id string) {

@@ -62,7 +62,8 @@ function draw() {
   status.textContent = planNotice(providers,current);
   const method = !failure && state?.browserLogin && current?.method;
   const form = method==='model';
-  modelSetup(form ? selected : null,labels,refresh);
+  const base = current?.providerId || selected;
+  modelSetup(form ? selected : null,labels,refresh,base);
   const native = method==='device';
   deviceLogin(native ? selected : null, labels, refresh);
   const box = byId('plan-instructions');
@@ -70,8 +71,8 @@ function draw() {
   if (box.hidden) return;
   const windows = (state.hostOS || (/Windows/i.test(navigator.userAgent) ? 'windows' : '')) === 'windows';
   const args = ['connect',location.port,selected,state.instance, ...(rechecking && !limited ? ['--sign-in-again'] : [])].join(' ');
-  byId('plan-help').textContent = (pending || limited) ? labels.checkAgain : selected === 'custom_api' ? labels.modelHelp :
-    selected === 'local_model' ? labels.localHelp : rechecking ? labels.reconnectPlan : labels.runPlan;
+  byId('plan-help').textContent = (pending || limited) ? labels.checkAgain : base === 'custom_api' ? labels.modelHelp :
+    base === 'local_model' ? labels.localHelp : rechecking ? labels.reconnectPlan : labels.runPlan;
   byId('plan-command').textContent = windows
     ? '& ([scriptblock]::Create((Invoke-RestMethod https://hornhoof.org/v2/install.ps1))) ' + args
     : '(set -o pipefail; curl -fsSL https://hornhoof.org/v2/install.sh | bash -s -- ' + args + ')';

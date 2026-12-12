@@ -234,7 +234,11 @@ func profile(home, id string) ([]byte, error) {
 	return b.Bytes(), nil
 }
 
-func Run(ctx context.Context, store Store, public []byte, id string, show func(Step)) (string, error) {
+func Run(ctx context.Context, store Store, public []byte, connectionID string, show func(Step)) (string, error) {
+	id := plan.ProviderID(connectionID)
+	if plan.LoginMethod(connectionID) != plan.DeviceLogin {
+		return "storage", errors.New("not a device login")
+	}
 	dir, err := os.MkdirTemp("", "hornhoof-login-")
 	if err != nil {
 		return "storage", err
@@ -293,12 +297,12 @@ func Run(ctx context.Context, store Store, public []byte, id string, show func(S
 	if err != nil {
 		return "storage", err
 	}
-	sealed, err := plan.SealBrowser(public, archive)
+	sealed, err := plan.SealBrowser(public, plan.BindProfile(connectionID, archive))
 	if err != nil {
 		return "storage", err
 	}
 	if err = ctx.Err(); err != nil {
 		return "cancelled", err
 	}
-	return "saved", store.WriteFile(plan.ProfileFile(id), sealed)
+	return "saved", store.WriteFile(plan.ProfileFile(connectionID), sealed)
 }

@@ -19,6 +19,14 @@ type agentModels struct {
 	onChange func(string)
 	mu       sync.RWMutex
 	active   map[string]modelConnection
+	catalog  *plan.Catalog
+}
+
+func (a *agentModels) allProviders() []plan.Provider {
+	if a.catalog != nil {
+		return a.catalog.Providers()
+	}
+	return plan.Providers
 }
 
 func (a *agentModels) forget(id string) {
@@ -50,7 +58,7 @@ func (a *agentModels) get(id string) (modelConnection, bool) {
 func (a *agentModels) available(id string) bool { _, ok := a.get(id); return ok }
 func (a *agentModels) providers() []plan.Provider {
 	result := []plan.Provider{}
-	for _, p := range plan.Providers {
+	for _, p := range a.allProviders() {
 		if a.available(p.ID) {
 			result = append(result, p)
 		}
@@ -58,7 +66,7 @@ func (a *agentModels) providers() []plan.Provider {
 	return result
 }
 func agentClient(id string) *http.Client {
-	return &http.Client{Transport: modelTransport(id == plan.LocalModel), Timeout: 90 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	return &http.Client{Transport: modelTransport(plan.ProviderID(id) == plan.LocalModel), Timeout: 90 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
 
 // Only the Docker owner can restore a connection. Bind it to the exact sealed record opened on the host.
@@ -79,13 +87,13 @@ func (a *agentModels) unlock(store projectStore, id string, r *http.Request) int
 	}
 	var m modelConnection
 	switch {
-	case id == "glm" && entry.Name == "glm-key":
+	case plan.ProviderID(id) == "glm" && entry.Name == "glm-key":
 		b, e := io.ReadAll(ar)
 		if e != nil {
 			return 400
 		}
 		m.Key = string(b)
-	case id != "glm" && plan.LoginMethod(id) == plan.ModelLogin && entry.Name == "model-connection.json":
+	case plan.ProviderID(id) != "glm" && plan.LoginMethod(id) == plan.ModelLogin && entry.Name == "model-connection.json":
 		if json.NewDecoder(ar).Decode(&m) != nil {
 			return 400
 		}

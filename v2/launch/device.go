@@ -22,7 +22,7 @@ type deviceAttempt struct {
 	running   bool
 }
 
-func deviceRoutes(mux *http.ServeMux, store projectStore, saved func(string, string)) map[string][]byte {
+func deviceRoutes(mux *http.ServeMux, store projectStore, catalog *plan.Catalog, saved func(string, string)) map[string][]byte {
 	keys := map[string][]byte{}
 	if err := json.Unmarshal([]byte(os.Getenv("HORNHOOF_PROFILE_PUBLIC_KEYS")), &keys); err != nil {
 		keys = nil
@@ -41,11 +41,14 @@ func deviceRoutes(mux *http.ServeMux, store projectStore, saved func(string, str
 			http.NotFound(w, r)
 			return
 		}
+		if !registeredConnection(w, r, catalog, id) {
+			return
+		}
 		mu.Lock()
 		defer mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		if r.Method == http.MethodPost {
-			public := keys[id]
+			public := keys[plan.ProviderID(id)]
 			if len(public) != 32 {
 				http.Error(w, "Update this project to enable browser sign-in", 409)
 				return

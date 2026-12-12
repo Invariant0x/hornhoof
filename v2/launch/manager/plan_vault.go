@@ -15,6 +15,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"time"
 )
@@ -43,7 +44,7 @@ func profileKey(p project, provider string) ([]byte, func(), error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("another subscription sign-in is in progress: %w", err)
 	}
-	return plan.ScopedKey(key, provider), release, nil
+	return plan.ScopedKey(key, plan.ProviderID(provider)), release, nil
 }
 
 func machineProfileKey(keyFile string) ([]byte, error) {
@@ -122,6 +123,10 @@ func (v planVault) load(ctx context.Context) ([]byte, [32]byte, error) {
 	}
 	if len(b) > 0 && int64(len(b)) <= plan.MaxProfile && (b[0] == plan.BrowserEnvelope || b[0] == plan.PendingEnvelope || b[0] == plan.LimitedEnvelope) {
 		plain, e := plan.OpenBrowser(v.key, b)
+		if e != nil {
+			return nil, [32]byte{}, e
+		}
+		plain, e = plan.UnbindProfile(path.Base(v.url), plain)
 		return plain, sha256.Sum256(b), e
 	}
 	gcm, err := v.cipher()
@@ -135,14 +140,15 @@ func (v planVault) load(ctx context.Context) ([]byte, [32]byte, error) {
 	if err != nil {
 		return nil, [32]byte{}, fmt.Errorf("could not unlock the saved sign-in on this machine")
 	}
-	return plain, sha256.Sum256(b), nil
+	plain, err = plan.UnbindProfile(path.Base(v.url), plain)
+	return plain, sha256.Sum256(b), err
 }
 func (v planVault) save(ctx context.Context, data []byte) error {
 	gcm, err := v.cipher()
 	if err != nil {
 		return err
 	}
-	sealed := gcm.Seal([]byte{plan.EnvelopeVersion}, nil, data, nil)
+	sealed := gcm.Seal([]byte{plan.EnvelopeVersion}, nil, plan.BindProfile(path.Base(v.url), data), nil)
 	res, err := v.request(ctx, http.MethodPut, sealed)
 	if err != nil {
 		return err

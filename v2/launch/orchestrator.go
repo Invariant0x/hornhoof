@@ -118,7 +118,7 @@ func (room *agentRoom) load() error {
 
 func (room *agentRoom) turns() ([]agentTurn, error) {
 	all := []agentTurn{}
-	for _, p := range plan.Providers {
+	for _, p := range room.models.allProviders() {
 		turns, err := room.sessions.archives.history(p.ID)
 		if err != nil {
 			return nil, err

@@ -1,7 +1,11 @@
 const option = document.getElementById('choice-option');
 
 export function showChoices(grid, options, group, selected) {
-  if (!grid.childElementCount) {
+  const needsRebuild =
+    grid.childElementCount !== options.length ||
+    options.some((item, i) => grid.children[i].querySelector('input').value !== item.id);
+  if (needsRebuild) {
+    grid.replaceChildren();
     for (const item of options) {
       const card = option.content.firstElementChild.cloneNode(true);
       const input = card.querySelector('input');
