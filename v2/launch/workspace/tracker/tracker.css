@@ -3,7 +3,6 @@
   background-size: var(--page-size, auto);
 }
 #workspace:has(#goal-tracker) #map-host { visibility:hidden; }
-#workspace:has(#goal-tracker) :is(#agent-window,#agent-dock,#open-agent,#game-camera) { display:none; }
 #goal-tracker {
   inset-block-end:auto;
   max-block-size:calc(100dvh - 116px);

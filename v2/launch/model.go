@@ -13,7 +13,6 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
-	"sync"
 
 	"github.com/Invariant0x/hornhoof/v2/launch/internal/plan"
 )
@@ -188,7 +187,7 @@ func (m modelConnection) sealed(id string, public []byte) ([]byte, error) {
 	return plan.SealBrowser(public, plan.BindProfile(id, b.Bytes()))
 }
 
-func modelRoutes(mux *http.ServeMux, store projectStore, keys map[string][]byte, saved func(string, string), models *agentModels, writes *sync.Mutex) {
+func modelRoutes(mux *http.ServeMux, store projectStore, keys map[string][]byte, models *agentModels) {
 	slot := make(chan struct{}, 1)
 	mux.HandleFunc("/api/model/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -225,20 +224,23 @@ func modelRoutes(mux *http.ServeMux, store projectStore, keys map[string][]byte,
 			http.Error(w, "Another check is running", 409)
 			return
 		}
+		models.beginLogin(id)
 		status := m.check(r.Context(), agentClient(id))
 		if status != 200 {
+			models.attempts.Delete(id)
 			http.Error(w, "Model check failed", status)
 			return
 		}
 		sealed, err := m.sealed(id, keys[plan.ProviderID(id)])
-		writes.Lock()
-		defer writes.Unlock()
+		models.writes.Lock()
+		defer models.writes.Unlock()
 		if err != nil || store.WriteFile(plan.ProfileFile(id), sealed) != nil {
+			models.attempts.Delete(id)
 			http.Error(w, "Could not save connection", 500)
 			return
 		}
 		models.set(id, m)
-		saved(id, "saved")
+		models.record(id, "saved")
 		w.WriteHeader(204)
 	})
 }

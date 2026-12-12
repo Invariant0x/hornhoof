@@ -18,8 +18,10 @@ import (
 type agentModels struct {
 	onChange func(string)
 	mu       sync.RWMutex
+	writes   sync.Mutex
 	active   map[string]modelConnection
 	catalog  *plan.Catalog
+	attempts sync.Map
 }
 
 func (a *agentModels) allProviders() []plan.Provider {

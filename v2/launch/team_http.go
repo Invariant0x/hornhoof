@@ -106,6 +106,14 @@ func (t *companyService) teamRequest(w http.ResponseWriter, r *http.Request, who
 		t.trackerRequest(w, r, who, d)
 		return
 	}
+	if strings.HasPrefix(r.URL.Path, "/api/team/connections/") {
+		if !local || !who.Owner {
+			result(w, 403, nil)
+			return
+		}
+		t.controlConnection(w, r, d)
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, "/api/agents/") {
 		t.agentRequest(w, r, c, d, who, local)
 		return
@@ -187,6 +195,7 @@ func (t *companyService) teamRequest(w http.ResponseWriter, r *http.Request, who
 	}
 	http.NotFound(w, r)
 }
+
 func (t *companyService) agentRequest(w http.ResponseWriter, r *http.Request, c *company, d directory, who person, local bool) {
 	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/agents/"), "/")
 	if len(parts) < 2 {

@@ -3,6 +3,7 @@ import {deviceLogin} from './device-login.js';
 import {showChoices} from './choices.js';
 import {connectionState} from './plan-status.js';
 import {fetchWithDeadline} from '../workspace/request.ts';
+import {showDisconnect} from './disconnect.js';
 
 const byId = id => document.getElementById(id);
 let state, selected, timer, controller, labels, company, lastSave;
@@ -72,6 +73,8 @@ function draw() {
   deviceLogin(native ? selected : null, labels, refresh);
   const box = byId('plan-instructions');
   box.hidden = form || native || !selected || !state || failure || (connected.includes(selected) && !rechecking && !limited);
+  const saved = connected.includes(selected) || pending || state?.unreadable?.includes(selected);
+  showDisconnect(company && !failure && !busy && saved ? selected : null, labels, disconnected, current?.name);
   if (box.hidden) return;
   const windows = (state.hostOS || (/Windows/i.test(navigator.userAgent) ? 'windows' : '')) === 'windows';
   const args = ['connect',location.port,selected,state.instance, ...(rechecking && !limited ? ['--sign-in-again'] : [])].join(' ');
@@ -80,6 +83,13 @@ function draw() {
   byId('plan-command').textContent = windows
     ? '& ([scriptblock]::Create((Invoke-RestMethod https://hornhoof.org/v2/install.ps1))) ' + args
     : '(set -o pipefail; curl -fsSL https://hornhoof.org/v2/install.sh | bash -s -- ' + args + ')';
+}
+
+function disconnected() {
+  selected = null;
+  rechecking = false;
+  draw();
+  refresh();
 }
 
 async function refresh() {
@@ -101,6 +111,7 @@ async function refresh() {
 export function showPlans(visible, text, currentCompany, previous) {
   labels = text; company = currentCompany;
   if (!visible) {
+    showDisconnect(null,labels,refresh);
     resetCreation();
     clearTimeout(timer); controller?.abort(); showing = false; deviceLogin(null,labels,refresh); modelSetup(null,labels,refresh); return;
   }

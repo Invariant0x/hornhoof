@@ -23,6 +23,7 @@ type projectStore interface {
 	Exists(string) (bool, error)
 	ReadFile(string) ([]byte, error)
 	WriteFile(string, []byte) error
+	RemoveFile(string) error
 }
 
 type startingScene struct {

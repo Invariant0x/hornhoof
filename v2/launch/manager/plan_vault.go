@@ -160,12 +160,34 @@ func (v planVault) save(ctx context.Context, data []byte) error {
 	return nil
 }
 
-// Older projects still accept the profile even when they cannot display live progress.
-func (v planVault) progress(stage string) {
+func (v planVault) progress(stage string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	res, err := v.request(ctx, http.MethodPost, []byte(stage))
-	if err == nil {
-		res.Body.Close()
+	if err != nil {
+		return err
 	}
+	defer res.Body.Close()
+	if res.StatusCode != 204 {
+		return fmt.Errorf("project rejected the progress update (%d)", res.StatusCode)
+	}
+	return nil
+}
+
+// Mark the account busy before reading it so a disconnect cannot race a restore.
+func (v planVault) startConsole(restore bool) ([]byte, error) {
+	if err := v.progress("connecting"); err != nil {
+		return nil, err
+	}
+	if !restore {
+		return nil, nil
+	}
+	archive, _, err := v.load(context.Background())
+	if err == nil && len(archive) == 0 {
+		err = fmt.Errorf("saved sign-in is unavailable")
+	}
+	if err != nil {
+		v.progress("failed")
+	}
+	return archive, err
 }

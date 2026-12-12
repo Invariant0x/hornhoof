@@ -173,6 +173,19 @@
           <code id="plan-command" tabindex="0"></code>
           <div class="actions"><button type="button" id="copy-plan" data-text="copy">Copy command</button></div>
         </div>
+        <section id="disconnect" hidden>
+          <button type="button" id="disconnect-open" class="connection-button" data-text="disconnect"></button>
+          <output role="status" id="disconnect-message"></output>
+          <div id="disconnect-review" hidden>
+            <strong id="disconnect-target" dir="auto"></strong>
+            <p data-text="disconnectReview"></p>
+            <p id="disconnect-list"></p>
+            <div class="actions">
+              <button type="button" id="disconnect-cancel" class="connection-button" data-text="cancel"></button>
+              <button type="button" id="disconnect-confirm" class="connection-button" data-text="disconnectConfirm"></button>
+            </div>
+          </div>
+        </section>
         </div>
         <form id="plan-entry" class="actions plan-navigation">
           <a id="plan-back" href="#types" data-text="back">Back</a>

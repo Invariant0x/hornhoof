@@ -34,6 +34,7 @@ export const messages = {
 
     settingsLabel:'Settings',comingSoon:'Coming soon',openingAgent:'Opening the agent terminal…',sections:'Sections',account:'Account',noTasks:'No tasks yet',loadingWorld:'Loading your world…',worldFailed:'The world could not load.',map:'Company map',orchestrator:'Orchestrator',replyModel:'Reply with',you:'You',welcome:'I’m your orchestrator. What would you like your company to achieve first?',waitingReply:'Waiting for a reply…',noAgentModel:'Connect an API or local model in model connections to start a conversation.',agentError:'Could not complete the request.',
     addConnection:'Add another connection', connectionName:'Connection name', createConnection:'Add connection', duplicateConnection:'That name is in use. Choose another.', invalidConnection:'Enter a name of up to 60 characters.', creatingConnection:'Adding connection…',
+    disconnect:'Disconnect', disconnectReview:'Disconnect this account? Chat history is kept. Assigned agents will wait for a connection.', disconnectAgents:'Assigned agents', disconnectNone:'No agents assigned', disconnectConfirm:'Confirm disconnect', disconnectChanged:'The connection changed. Review it again.', disconnectFailed:'Could not disconnect. Try again.',
     language:'Language',
     limited:(name,reason) => name+' is connected. '+reason,
     limitWindows:{usage:'The usage limit has been reached.',five_hour:'The five-hour limit has been reached.',seven_day:'The weekly limit has been reached.',model:'The selected model has reached its usage limit.'},
@@ -97,6 +98,7 @@ export const messages = {
 
     settingsLabel:'Настройки',comingSoon:'Скоро',openingAgent:'Открываем терминал агента…',sections:'Разделы',account:'Учетная запись',noTasks:'Пока без задач',loadingWorld:'Мир загружается…',worldFailed:'Не удалось загрузить мир.',map:'Карта компании',orchestrator:'Оркестратор',replyModel:'Модель для ответа',you:'Ты',welcome:'Я твой оркестратор. Чего ты хочешь добиться с командой в первую очередь?',waitingReply:'Ждем ответа…',noAgentModel:'Чтобы начать разговор, добавь API или локальную модель в подключениях.',agentError:'Не удалось завершить запрос.',
     addConnection:'Добавить еще одно подключение', connectionName:'Название подключения', createConnection:'Добавить подключение', duplicateConnection:'Это название уже занято. Выбери другое.', invalidConnection:'Введи название до 60 символов.', creatingConnection:'Добавляем подключение…',
+    disconnect:'Отключить', disconnectReview:'Отключить этот аккаунт? История чата сохранится. Назначенные агенты будут ждать подключения.', disconnectAgents:'Назначенные агенты', disconnectNone:'Агенты не назначены', disconnectConfirm:'Подтвердить отключение', disconnectChanged:'Подключение изменилось. Проверь его еще раз.', disconnectFailed:'Не удалось отключить. Попробуй еще раз.',
     language:'Язык',
     limited:(name,reason) => name+' подключен. '+reason,
     limitWindows:{usage:'Лимит запросов исчерпан.',five_hour:'Исчерпан пятичасовой лимит.',seven_day:'Недельный лимит исчерпан.',model:'Исчерпан лимит выбранной модели.'},

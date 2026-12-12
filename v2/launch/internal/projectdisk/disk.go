@@ -167,6 +167,11 @@ func (d *Disk) read(name string, read func(*lfs.File) error) error {
 func (d *Disk) WriteFile(name string, data []byte) error {
 	return d.CopyFrom(name, bytes.NewReader(data))
 }
+func (d *Disk) RemoveFile(name string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.fs.Remove(name)
+}
 func (d *Disk) CopyFrom(name string, src io.Reader) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()

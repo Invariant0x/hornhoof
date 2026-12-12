@@ -22,7 +22,7 @@ type deviceAttempt struct {
 	running   bool
 }
 
-func deviceRoutes(mux *http.ServeMux, store projectStore, catalog *plan.Catalog, saved func(string, string)) map[string][]byte {
+func deviceRoutes(mux *http.ServeMux, store projectStore, models *agentModels) map[string][]byte {
 	keys := map[string][]byte{}
 	if err := json.Unmarshal([]byte(os.Getenv("HORNHOOF_PROFILE_PUBLIC_KEYS")), &keys); err != nil {
 		keys = nil
@@ -41,7 +41,7 @@ func deviceRoutes(mux *http.ServeMux, store projectStore, catalog *plan.Catalog,
 			http.NotFound(w, r)
 			return
 		}
-		if !registeredConnection(w, r, catalog, id) {
+		if !registeredConnection(w, r, models.catalog, id) {
 			return
 		}
 		mu.Lock()
@@ -59,6 +59,7 @@ func deviceRoutes(mux *http.ServeMux, store projectStore, catalog *plan.Catalog,
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 			job := &deviceAttempt{id: id, token: rand.Text(), step: device.Step{Stage: "downloading"}, cancel: cancel, running: true}
+			models.beginLogin(id)
 			active = job
 			go func() {
 				stage, err := device.Run(ctx, store, public, id, func(s device.Step) { mu.Lock(); job.step = s; mu.Unlock() })
@@ -74,7 +75,9 @@ func deviceRoutes(mux *http.ServeMux, store projectStore, catalog *plan.Catalog,
 				job.running = false
 				cancel()
 				if err == nil {
-					saved(id, "saved")
+					models.record(id, "saved")
+				} else {
+					models.attempts.Delete(id)
 				}
 			}()
 			w.WriteHeader(http.StatusAccepted)

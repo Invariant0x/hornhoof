@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"os"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/Invariant0x/hornhoof/v2/launch/internal/plan"
@@ -28,25 +27,41 @@ type planProfiles struct {
 	proof        string
 	models       *agentModels
 	browserLogin bool
-	writes       sync.Mutex
-	attempts     sync.Map
 }
 
 func planRoutes(mux *http.ServeMux, store projectStore, proof string, models *agentModels) {
 	p := &planProfiles{store: store, proof: proof, models: models}
 	catalog, _ := plan.OpenCatalog(store)
 	models.catalog = catalog
-	keys := deviceRoutes(mux, store, catalog, p.record)
+	keys := deviceRoutes(mux, store, models)
 	p.browserLogin = len(keys["codex"]) == 32
-	modelRoutes(mux, store, keys, p.record, models, &p.writes)
+	modelRoutes(mux, store, keys, models)
 	consoleRoutes(mux, store, proof, catalog)
 	mux.HandleFunc("/api/plans", p.list)
 	mux.HandleFunc("/api/plan-profile/", p.profile)
 	mux.HandleFunc("/api/connections", p.connections)
 }
 
-func (p *planProfiles) record(id, stage string) {
-	p.attempts.Store(id, attempt{stage, time.Now().UnixMilli()})
+func (m *agentModels) beginLogin(id string) {
+	m.writes.Lock()
+	m.record(id, "connecting")
+	m.writes.Unlock()
+}
+
+func (m *agentModels) record(id, stage string) {
+	m.attempts.Store(id, attempt{stage, time.Now().UnixMilli()})
+}
+
+func (m *agentModels) activity(id string) (attempt, bool) {
+	v, ok := m.attempts.Load(id)
+	if !ok {
+		return attempt{}, false
+	}
+	a := v.(attempt)
+	if a.Stage == "connecting" && time.Since(time.UnixMilli(a.At)) > 30*time.Minute {
+		a.Stage = "failed"
+	}
+	return a, true
 }
 
 func (p *planProfiles) list(w http.ResponseWriter, r *http.Request) {
@@ -70,11 +85,7 @@ func (p *planProfiles) list(w http.ResponseWriter, r *http.Request) {
 	activity := map[string]attempt{}
 	providers := p.models.allProviders()
 	for _, provider := range providers {
-		if v, ok := p.attempts.Load(provider.ID); ok {
-			a := v.(attempt)
-			if a.Stage == "connecting" && time.Since(time.UnixMilli(a.At)) > 30*time.Minute {
-				a.Stage = "failed"
-			}
+		if a, ok := p.models.activity(provider.ID); ok {
 			activity[provider.ID] = a
 		}
 		header, err := p.store.ReadPrefix(plan.ProfileFile(provider.ID), int64(plan.ProfilePrefixSize))
@@ -144,8 +155,8 @@ func (p *planProfiles) profile(w http.ResponseWriter, r *http.Request) {
 	file := plan.ProfileFile(id)
 	switch r.Method {
 	case "PATCH":
-		p.writes.Lock()
-		defer p.writes.Unlock()
+		p.models.writes.Lock()
+		defer p.models.writes.Unlock()
 		w.WriteHeader(p.models.unlock(p.store, id, r))
 	case "GET":
 		data, err := p.store.ReadFile(file)
@@ -166,7 +177,9 @@ func (p *planProfiles) profile(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Invalid progress", 400)
 			return
 		}
-		p.record(id, stage)
+		p.models.writes.Lock()
+		p.models.record(id, stage)
+		p.models.writes.Unlock()
 		w.WriteHeader(204)
 	case "PUT":
 		p.save(w, r, id)
@@ -224,8 +237,8 @@ func (p *planProfiles) save(w http.ResponseWriter, r *http.Request, id string) {
 		http.Error(w, "Invalid sealed profile", 400)
 		return
 	}
-	p.writes.Lock()
-	defer p.writes.Unlock()
+	p.models.writes.Lock()
+	defer p.models.writes.Unlock()
 	if body[0] == plan.PendingEnvelope {
 		exists, e := p.store.Exists(file)
 		if e != nil {
@@ -243,7 +256,7 @@ func (p *planProfiles) save(w http.ResponseWriter, r *http.Request, id string) {
 	}
 	p.models.forget(id)
 	if body[0] != plan.PendingEnvelope {
-		p.record(id, "saved")
+		p.models.record(id, "saved")
 	}
 	w.WriteHeader(204)
 }

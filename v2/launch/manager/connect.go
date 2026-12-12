@@ -63,17 +63,14 @@ func connectPlan(ps []project, args []string) error {
 			vault := planVault{url: localURL(port) + "api/plan-profile/" + args[1], grant: grant, key: key}
 			flag, mode := "-it", "console-login"
 			var stdin io.Reader = os.Stdin
-			if !fresh && (slices.Contains(state.Connected, args[1]) || slices.Contains(state.Pending, args[1])) {
-				archive, _, err := vault.load(context.Background())
-				if err != nil {
-					return err
-				}
-				if len(archive) == 0 {
-					return fmt.Errorf("saved sign-in is unavailable")
-				}
+			restore := !fresh && (slices.Contains(state.Connected, args[1]) || slices.Contains(state.Pending, args[1]))
+			archive, err := vault.startConsole(restore)
+			if err != nil {
+				return err
+			}
+			if restore {
 				flag, mode, stdin = "-i", "console-check", bytes.NewReader(archive)
 			}
-			vault.progress("connecting")
 			cmd := engineCommand(context.Background(), "docker", "exec", flag, p.id, "/hornhoof", mode, args[1], args[2])
 			cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, os.Stdout, os.Stderr
 			if err := cmd.Run(); err != nil {

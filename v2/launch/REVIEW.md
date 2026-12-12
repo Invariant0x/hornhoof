@@ -400,3 +400,16 @@ Base `d257546`. High-risk routing and credential isolation. A local owner can ad
 The ARM64 candidate `405ff1d0a59b0d4c` passed 78 selected browser cases in Chromium, Firefox and WebKit at phone and desktop widths. The source pipeline, manager suite and the separate race checks passed. Lighthouse on the connection page scored 95/100/100/100 on mobile and 100/100/100/100 on desktop.
 
 The end-to-end check used the real Docker manager, OpenCode, browser terminal and two local model fixtures with separate credentials. A Node client saw a failed read at the restart boundary. A fresh HTTP connection after restart confirmed the saved choices and planner. Direct terminal input appeared in chat, both agents used their selected endpoints and manager deletion succeeded. Personal provider approvals, the remaining management controls and native Windows verification are still pending.
+
+## Confirming a disconnect, 12 December 2026
+
+Base `556f630`. A local owner can disconnect the selected saved credential from Subscriptions & API. The name, agent preferences and history remain available for deliberate reconnection. No remote account or subscription is cancelled.
+
+- The initial check accepted a stale confirmation after another agent chose the account. A fresh receipt now covers the full account ID, the sealed record digest and the ordered agent IDs. Only the local owner can preview and confirm. The server checks the receipt and removes one file under the same write lock as assignment changes. A failed disk operation leaves the existing runtime available.
+- Preview used to construct a chat room for every agent. Reading the saved preference directly avoids this work and leaves the transcript untouched. A malformed choice prevents an incomplete preview.
+- During a new sign-in a disconnect could remove the old profile before a late write restored it. Device and model checks register the active account. The native manager announces a sign-in before it reads any existing archive. Separate tests exercised refusal, cancellation, disk failure, interrupted verification and repeated concurrent assignment and removal.
+- The first WebKit fixture fetched the catalog during teardown. Moving the read before navigation eliminated its connection reset. The mobile task label could override inherited visibility. One shared rule now hides the chat controls behind every sheet while keeping the scene mounted. Keyboard focus lands on Cancel and returns to the opener.
+
+The ARM64 candidate `b5029d7e94dce041` passed the source pipeline, eight Go packages with the additional review checks under the race detector, the Docker manager tests and 84 selected browser scenarios. Six further Russian keyboard and long-label cases ran on Chromium, WebKit and Firefox at 390 and 1280 pixels. Subscription page Lighthouse results were 95/100/100/100 mobile and 100/100/100/100 desktop.
+
+Two local HTTP fixtures with distinct credentials exercised the real app, Docker manager and OpenCode. Disconnecting during a check, after credential replacement or after reassignment returned a conflict. Cancellation retained both connections. Confirmed removal and a cold restart kept the other connection ready, preserved conversation history and rejected a silent provider switch. Personal sign-in approvals and native Windows testing remain separate.
