@@ -15,13 +15,13 @@ This table owns the block IDs, order and scope. It follows the user's path. The 
 | B01 | Install or reopen Hornhoof | I run one command, choose a project or type a new name, set CPU, RAM and a disk limit, then open the browser. I can start, stop, restart, update or confirm deletion. | [Acceptance](#b01-install-or-reopen-hornhoof). Native Windows evidence outstanding. |
 | B02 | Get started | I choose a language, create a company, sign in or accept an invitation. Returning users open the right company. | [Acceptance](#b02-get-started). Browser and membership checks. |
 | B03 | Set up my company | I select a world, name my company, optionally reserve a public address and choose one illustrated team template. I can go back without losing the draft. | [Acceptance](#b03-set-up-a-company). Cyberpunk available. Other worlds have preview or catalogue status. |
-| B04 | Connect and manage AI | I can skip this step, connect a subscription, API or local model, see what is usable, resolve limits and return to the same controls later. | **Active review.** [Connection readiness](#b04-connection-readiness) |
+| B04 | Connect and manage AI | I choose a subscription, remote API or local model in Subscriptions & API, or skip setup. I can see readiness, limits and [local execution choices](#local-models-and-task-execution). | **Active review.** [Connection readiness](#b04-connection-readiness) |
 | B05 | Open and navigate my workspace | I see a loader, a full-screen map, controls and the first agent. I can zoom, open a department and return from another section without losing my place. | Map and shell available. The optional renderer belongs to [B05.2](#b05-workspace-details). |
 | B06 | Talk to an agent | I can switch between chat and the same live terminal, close the window and reopen the conversation. I can see who is working and which model is used. | OpenCode available for compatible connections. Personal CLI adapters remain. |
 | B07 | Set the goal and review the plan | The orchestrator clarifies success. I can approve or edit a hierarchy of outcomes in the shared tracker, assign work and see progress. | [Initial tracker](#one-goal-record-per-workspace) |
-| B08 | Organize people and agents | I invite team members, organize departments, products and responsibilities, and control who sees each assistant and result. | Invitations, department access and personal assistants available. People management remains. |
-| B09 | Delegate and stay informed | I hand over work once. Agents collect their mail, work independently and request help when a decision or input is needed. | [Inbox and delivery](#one-inbox-delivery-path) available. Exclusive claims and idle wakeup remain. |
-| B10 | Check and accept work | I see dependencies, obstacles, ownership and evidence. I request a revision or accept a result once. List, board and graph read the same records. | Result review available. Dependencies, pipelines and additional views remain. |
+| B08 | Organize people and agents | I invite teammates, organize departments and products, assign [execution and review roles](#local-models-and-task-execution) and control access to assistants and results. | Invitations, department access and personal assistants available. People management remains. |
+| B09 | Delegate and stay informed | I assign work once. Agents [start on demand](#local-models-and-task-execution) and ask for help only when a decision or input is needed. | [Inbox and delivery](#one-inbox-delivery-path) available. Exclusive claims and idle wakeup remain. |
+| B10 | Check and accept work | I see owners, dependencies, obstacles and [review evidence](#local-models-and-task-execution). I request a revision or accept a result once. List, board and graph read the same records. | Result review available. Dependencies, pipelines and additional views remain. |
 | B11 | Use files, knowledge and integrations | I attach a file, consult a notebook, manage skills, connect authorized services and find the source of a result. | Planned. Protect access to files and credentials. |
 | B12 | Connect machines and work offline | I select the company server, connect workers, see connection status and keep using my private workspace if it goes offline. | Local projects available. [Server selection](#one-active-server-per-company) and [disconnected work](#personal-workspace-and-team-connection) remain. |
 | B13 | Manage preferences and operations | I manage language, appearance, access, notifications, usage, budgets, diagnostics, feedback and versions in the existing shell. | Partial settings and version display |
@@ -39,7 +39,7 @@ B01 to B15 identify delivery milestones in the user journey. Each feature belong
 | Workspace | Display and navigate the map, open a section, preserve the camera | The shell consumes authorized data and invokes actions exposed by feature owners. |
 | Connections | Save, verify, restore and replace a model connection | Chat consumes available model IDs. The connections module owns the encrypted profiles and runtime state. |
 
-Deliver in order. Close open work in B01 before starting more implementation in later milestones. Prepare later requirements and tests in parallel. If an external dependency blocks a milestone, report the gap and recommend a course of action before changing order. Keep previously completed work and record unfinished experiments separately.
+Deliver in order. The owner approved a Mac handoff for B01 followed by B02 while native Windows remains a required release check. Prepare later requirements and tests in parallel. If an external dependency blocks a milestone, report the gap and recommend a course of action before changing order. Keep previously completed work and record unfinished experiments separately.
 
 ## Module acceptance
 
@@ -49,14 +49,14 @@ Deliver in order. Close open work in B01 before starting more implementation in 
 
 | Module | What the user can do | Technical check | Owner test |
 | --- | --- | --- | --- |
-| B01 | Install from the official command | ◐ macOS and Linux baseline checked. Verify the current build on native Windows, interrupted setup and recovery. | ☐ |
-| B01 | Type a company name or select a project and set resource limits | ✓ Project picker, invalid input and CPU/RAM profiles | ☐ |
-| B01 | Start, stop, restart, update or delete one of two projects | ✓ Docker lifecycle, separate 20 and 40 GiB limits, exact-name confirmation | ☐ |
+| B01 | Install or reopen Hornhoof | ✓ Mac package and recovery checks, plus isolated Linux recovery cases. Native Windows and verification of the final official download remain release gates. | Ready on Mac |
+| B01 | Type a company name or select a project and set resource limits | ✓ Project picker, invalid input and CPU/RAM profiles | Ready on Mac |
+| B01 | Start, stop, restart, update or delete one of two projects | ✓ Docker lifecycle, separate 20 and 40 GiB limits, exact-name confirmation | Ready on Mac |
 | B02 | Choose a language and return to a draft or an existing company | ✓ Phone and desktop, keyboard, retry and refresh | ☐ |
 | B02 | Enter a company address or invitation link | ✓ Destination checks and a local HTTPS company | ☐ |
 | B02 | Retry an invitation, see the assigned department and sign back in | ✓ Temporary refusal, failed disk write, membership, permissions and logout | ☐ |
 | B02 | Use an invitation on another device | ✓ External HTTPS from a second Mac, link release, plus a separate expiry and reissue check | ☐ |
-| B02 | Recover when sign-out fails from the workspace header | ◐ Access feature. Initial candidate held for review after B01. | ☐ |
+| B02 | Recover when sign-out fails from the workspace header | ◐ Current access feature. Check failure and retry from the account menu. | ☐ |
 
 A module is **ready for owner testing** when its full agreed journey passes on an identified candidate and the owner has a working entry point. At that point send a separate handoff in the project conversation with the module, revision, verified link or command, prerequisites, short steps, expected results and cleanup. Record the owner's outcome separately. Keep independent work moving while the owner tests. A worker task or individual green row never triggers a module completion notice.
 
@@ -108,7 +108,7 @@ Run from the repository root with the locked dependencies and the referenced wor
 | B01.3 | Inspect the actual container limits, per-project disk and loopback URL. Open once healthy. Keep the address usable on a headless host. | On an occupied port or volume, protect the original owner. Exercise first-disk rollback and disk recovery. Test separate 20 and 40 GiB projects under the three resource profiles. |
 | B01.4 | Reopen, stop, start, restart, change limits and update. Confirm the same company and port after restart. Delete only after typing the exact project name. | Blank input, wrong name and truncated confirmation preserve data. Keep the second project running. Verify legacy volume retention and compare the Docker inventory after cleanup. |
 
-**Owner check.** Create a disposable company. Reopen the command, change its resource limit, then start it again. Verify the same company, cancel one deletion and confirm the next. [Platform evidence](#terminal-review) records the outstanding Windows check.
+**Mac handoff, 12 December.** Run `~/Downloads/Hornhoof-B01/Hornhoof.command` on the review Mac. The bundle uses the manager and image built at `42bbd7e` with local archive verification. The public installer still serves an earlier build. Create a new disposable project, choose 75% and the 20 GiB default, verify Get Started, reopen the menu and test stop, start and restart. Cancel one deletion with Enter, then confirm with the exact project name. The owner's personal result is pending. [Platform evidence](#terminal-review) records the outstanding Windows check.
 
 ## B02. Get started
 
@@ -144,6 +144,22 @@ The wizard and workspace use the same provider catalogue. The profile store owns
 - **B04.1** Save and verify an account. Record the actual quota window and reset time. Keep a working account during a failed replacement. Recover device sign-in after interrupted verification.
 - **B04.2** Distinguish a saved login, a connection ready for chat, a pending verification, a confirmed quota and a model awaiting manager restore. One damaged record should leave other valid providers visible. Test mixed accounts and a cold restart.
 - **B04.3** Apply the approved subscriptions management layout, account controls, usage and permissions. Share the same status rules with the optional setup step. B06 owns the native terminal operation behind those statuses.
+
+### Local models and task execution
+
+**Current scope.** The setup wizard and Subscriptions & API already share the local endpoint, protocol, model ID and optional key. A disposable project preserved a working local connection when a replacement failed and used it for a streamed reply after restart. The provider in that check was a deterministic fixture. The separate Qwen4 development lab is a reference workflow. Automatic local task execution inside the product still needs the following work.
+
+| Owner | User outcome | Acceptance and failure cases |
+| --- | --- | --- |
+| B04 Connections | I can test a local model, choose which enrolled machine runs it, and see whether it supports the task's tools. | Keep the same connection ID across setup, settings and assignments. Show unavailable hosts and unsupported capabilities. Keep secrets with the authorized machine. Do not silently send local work to a paid or remote model. |
+| B08 People and permissions | I can name a department lead as reviewer and choose a local executor for that department or a single task. | The lead defines the outcome and acceptance checks. The executor can use only granted tools and files. A small team can work with one agent. A role on the chart does not start a process. |
+| B09 Runner and Inbox | An assigned worker starts when work arrives, collects its batch, executes within the host budget and releases the task process after saving evidence. | Idle checks use no model calls. Respect memory and concurrency limits. Queue excess work. Deduplicate retries, survive a restart and resume from a durable receipt. Preserve an open human terminal and leave externally managed model servers under their owner's control. |
+| B10 Tracker and review | The executor attaches the result, tests and remaining risks to the task. The reviewer accepts or returns one actionable revision. | Use deterministic checks first. In supervised mode the named lead reviews the evidence. An unchanged failure or exhausted budget produces one decision request to the responsible person. Escalate to the orchestrator only for a decision beyond that person's authority. |
+| B12 Machines | I can keep using my own local model when the team server is offline. | A private task stays on its machine. A shared assignment waits for an authorized runner or explicit reassignment. Reconnection must not run it twice. |
+
+**Acceptance example.** Give a department lead one small feature with a failing test and authorize a local worker. Force a revision, disconnect and reconnect the worker, then accept the result. The tracker must contain one assignment, one revision and one final result. The existing [inbox rules](#one-inbox-delivery-path) apply. No routine progress, receipt, completion or review message reaches the orchestrator. Repeat with many configured roles and check that unused roles make zero inference calls.
+
+**Design rationale.** Start with one capable executor. Add parallel workers for independent outputs when measured time to acceptance warrants the extra coordination. Compare one executor, a lead with a local worker and optional parallel workers on the same tasks. Record accepted results, wall time, inference calls, memory, retries, review time and messages requiring human attention. Revisit the trade-off before implementation. See [Anthropic on agent harnesses](https://claude.dev/blog/unhobbling-agent-harnesses/) and [its multi-agent research case study](https://www.anthropic.com/research/multi-agent-research-system).
 
 ## B05. Workspace details
 
