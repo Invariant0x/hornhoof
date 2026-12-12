@@ -23,10 +23,11 @@ type attempt struct {
 }
 
 type planProfiles struct {
-	store        projectStore
-	proof        string
-	models       *agentModels
-	browserLogin bool
+	store         projectStore
+	proof         string
+	models        *agentModels
+	browserLogin  bool
+	terminalLogin []string
 }
 
 func planRoutes(mux *http.ServeMux, store projectStore, proof string, models *agentModels) {
@@ -37,9 +38,15 @@ func planRoutes(mux *http.ServeMux, store projectStore, proof string, models *ag
 	p.browserLogin = len(keys["codex"]) == 32
 	modelRoutes(mux, store, keys, models)
 	consoleRoutes(mux, store, proof, catalog)
+	for _, prov := range plan.Providers {
+		if prov.Method == plan.ConsoleLogin && len(keys[prov.ID]) == 32 {
+			p.terminalLogin = append(p.terminalLogin, prov.ID)
+		}
+	}
 	mux.HandleFunc("/api/plans", p.list)
 	mux.HandleFunc("/api/plan-profile/", p.profile)
 	mux.HandleFunc("/api/connections", p.connections)
+	mux.HandleFunc("/api/login-terminal/", p.loginTerminal(keys))
 }
 
 func (m *agentModels) beginLogin(id string) {
@@ -109,18 +116,19 @@ func (p *planProfiles) list(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(struct {
-		Limits      map[string]plan.UsageLimit `json:"limits,omitempty"`
-		Pending     []string                   `json:"pending"`
-		Browser     bool                       `json:"browserLogin"`
-		Activity    map[string]attempt         `json:"activity"`
-		Providers   []plan.Provider            `json:"providers"`
-		Connected   []string                   `json:"connected"`
-		Ready       []string                   `json:"ready"`
-		Unreadable  []string                   `json:"unreadable"`
-		Instance    string                     `json:"instance"`
-		AgentModels bool                       `json:"agentModels"`
-		HostOS      string                     `json:"hostOS,omitempty"`
-	}{limits, pending, p.browserLogin, activity, providers, connected, ready, unreadable, plan.Instance(p.proof), true, os.Getenv("HORNHOOF_MANAGER_OS")})
+		Limits        map[string]plan.UsageLimit `json:"limits,omitempty"`
+		Pending       []string                   `json:"pending"`
+		Browser       bool                       `json:"browserLogin"`
+		Activity      map[string]attempt         `json:"activity"`
+		Providers     []plan.Provider            `json:"providers"`
+		Connected     []string                   `json:"connected"`
+		Ready         []string                   `json:"ready"`
+		Unreadable    []string                   `json:"unreadable"`
+		Instance      string                     `json:"instance"`
+		AgentModels   bool                       `json:"agentModels"`
+		HostOS        string                     `json:"hostOS,omitempty"`
+		TerminalLogin []string                   `json:"terminalLogin,omitempty"`
+	}{limits, pending, p.browserLogin, activity, providers, connected, ready, unreadable, plan.Instance(p.proof), true, os.Getenv("HORNHOOF_MANAGER_OS"), p.terminalLogin})
 }
 
 func machineGrant(r *http.Request, proof, id string) bool {
@@ -223,36 +231,48 @@ func (p *planProfiles) connections(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *planProfiles) save(w http.ResponseWriter, r *http.Request, id string) {
-	file := plan.ProfileFile(id)
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, plan.MaxProfile))
 	if err != nil {
 		http.Error(w, "Profile exceeds limit", 413)
 		return
 	}
-	if _, valid := plan.InspectProfile(body); !valid {
+	switch p.saveProfile(id, body) {
+	case 400:
 		http.Error(w, "Invalid sealed profile", 400)
-		return
+	case 413:
+		http.Error(w, "Profile exceeds limit", 413)
+	case 500:
+		http.Error(w, "Could not store profile", 500)
+	default:
+		w.WriteHeader(204)
 	}
+}
+
+func (p *planProfiles) saveProfile(id string, body []byte) int {
+	if int64(len(body)) > plan.MaxProfile {
+		return 413
+	}
+	if _, valid := plan.InspectProfile(body); !valid {
+		return 400
+	}
+	file := plan.ProfileFile(id)
 	p.models.writes.Lock()
 	defer p.models.writes.Unlock()
 	if body[0] == plan.PendingEnvelope {
 		exists, e := p.store.Exists(file)
 		if e != nil {
-			http.Error(w, "Could not read profile", 500)
-			return
+			return 500
 		}
 		if exists {
-			w.WriteHeader(204)
-			return
+			return 204
 		}
 	}
-	if err = p.store.WriteFile(file, body); err != nil {
-		http.Error(w, "Could not store profile", 500)
-		return
+	if err := p.store.WriteFile(file, body); err != nil {
+		return 500
 	}
 	p.models.forget(id)
 	if body[0] != plan.PendingEnvelope {
 		p.models.record(id, "saved")
 	}
-	w.WriteHeader(204)
+	return 204
 }

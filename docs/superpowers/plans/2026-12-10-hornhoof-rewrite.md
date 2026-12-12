@@ -384,6 +384,14 @@ Every visible slice defines resting, entering, active, interrupted, exiting and 
 
 The lead verifies phone and desktop recordings, repeated clicks, Back during an effect, keyboard input, slow assets, hidden tabs, no layout jump and reduced motion. Compare frame times, peak memory, retained DOM nodes, active listeners, timers and network requests before and after repeated entry. Dispose subscriptions and temporary surfaces on close, preserve the intended scene and session, cancel stale work and keep controls usable when animation is unavailable.
 
+## B08. Employee identity and configuration
+
+**Boundary with B04 and B06.** Keep one employee ID, one assignment and one conversation. A subscription expands directly to Employees, Usage, Machines and Settings. Preserve the original department grid, active or idle indicator, job title, selected model, effort and current work when available. The first column is a portrait close to the full tile height. Name and title share a line where space allows. A small screen may wrap without hiding text. Opening a tile selects that exact employee in the existing conversation, with the same identity. Opening the list creates no sessions or paid turns.
+
+- Default names come from the selected world. Derive a stable portrait and name from the agent ID. A change of language chooses the matching transliteration. Keep the role separate and localize the title. A user-supplied name takes priority. The same identity must be recognizable across the map, conversation and lists.
+- **Deferred to B08.** Add explicit rename inside the existing agent settings and review the beta's individual skill toggles there. Preserve the role, task history, model choices and mailbox through rename. The optional themed voice is a separate skill. Check permissions, invalid names, duplicate display names, inheritance, disabling and restoring a skill and returning after restart. No duplicate settings page inside subscriptions.
+- Acceptance covers a single orchestrator, several departments, long names, missing telemetry, idle and active roles, a removed assignment and a personal assistant. Verify stable identities and usable names at 390 and 1440 pixels, in both launch languages, with keyboard and pointer. Model or effort unavailable from the client must remain unknown.
+
 ## Shared acceptance rules
 
 - B01 through B03 cover the public entry points, including clean install, a temporary network failure, a returning project, accessibility, the language menu and a login or invitation from another device. The English terminal and the localized browser share one setup path.

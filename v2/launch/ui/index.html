@@ -166,6 +166,13 @@
           <label><span id="model-key-label"></span><input name="key" type="password" maxlength="8192" autocomplete="off" spellcheck="false"></label>
           <output id="model-result" role="status"></output>
         </form>
+        <section id="login-terminal-panel" hidden>
+          <button type="button" id="login-terminal-start" class="btn connection-button" data-text="openLogin"></button>
+          <p role="status" id="login-terminal-status"></p>
+          <div class="actions"><a class="primary" id="login-terminal-link" target="_blank" rel="noopener noreferrer" hidden></a></div>
+          <div id="login-terminal" dir="ltr" hidden></div>
+          <button id="login-terminal-cancel" class="connection-button" type="button" data-text="cancel" hidden></button>
+        </section>
         <section id="device-login" hidden>
           <p id="device-status" role="status"></p>
           <ol id="device-steps" hidden>
@@ -182,15 +189,7 @@
         <section id="disconnect" hidden>
           <button type="button" id="disconnect-open" class="connection-button" data-text="disconnect"></button>
           <output role="status" id="disconnect-message"></output>
-          <div id="disconnect-review" hidden>
-            <strong id="disconnect-target" dir="auto"></strong>
-            <p data-text="disconnectReview"></p>
-            <p id="disconnect-list"></p>
-            <div class="actions">
-              <button type="button" id="disconnect-cancel" class="connection-button" data-text="cancel"></button>
-              <button type="button" id="disconnect-confirm" class="connection-button" data-text="disconnectConfirm"></button>
-            </div>
-          </div>
+
         </section>
         </div>
         <div id="provider-actions" class="form-foot">
@@ -276,6 +275,16 @@
           <div id="agent-mount"></div><div class="agent-strips" id="agent-dock"></div>
         </div>
       </main>
+  <dialog id="disconnect-review" class="connection-confirm" aria-labelledby="disconnect-target">
+    <strong id="disconnect-target" dir="auto"></strong>
+    <p data-text="disconnectReview"></p>
+    <p id="disconnect-list"></p>
+    <output role="alert" id="disconnect-error"></output>
+    <div class="actions">
+      <button type="button" id="disconnect-cancel" class="connection-button" data-text="cancel"></button>
+      <button type="button" id="disconnect-confirm" class="connection-button" data-text="disconnectConfirm"></button>
+    </div>
+  </dialog>
   <bdi id="version-mark" class="version-mark" dir="ltr">{{.Version}}</bdi>
 </body>
 </html>

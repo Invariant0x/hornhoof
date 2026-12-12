@@ -56,6 +56,52 @@ esac
 	}
 }
 
+func TestAntigravityLoginOnly(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the provider client runs in the Linux project")
+	}
+	key := plan.ScopedKey([]byte("fixture"), "antigravity")
+	public, err := plan.PublicKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	script := `#!/bin/sh
+case "$*" in
+  'login --no-browser') echo 'https://accounts.google.com/o/oauth2/auth?state=test'; read answer; test "$answer" = input-test || exit 5; mkdir -p .gemini/antigravity-cli; echo fixture > .gemini/antigravity-cli/oauth.json;;
+  'login --status') test -f .gemini/antigravity-cli/oauth.json || exit 3; echo '{"loggedIn":true}';;
+  --print*|-p*) echo '{"type":"result","is_error":false,"result":"OK"}';;
+  *) echo INTERACTIVE; exit 9;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(dir, "antigravity"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	var sealed []byte
+	err = ConsoleSession(context.Background(), dir, "antigravity", public, nil,
+		func(b []byte) error { sealed = b; return nil },
+		strings.NewReader("input-test\n"), &out)
+	if err != nil {
+		t.Fatal("login-only session failed:", err)
+	}
+	if strings.Contains(out.String(), "INTERACTIVE") {
+		t.Fatal("TUI was invoked")
+	}
+	if strings.Contains(out.String(), "input-test") {
+		t.Fatal("sanitized input leaked")
+	}
+	if len(sealed) == 0 {
+		t.Fatal("no envelope saved")
+	}
+	if sealed[0] != plan.BrowserEnvelope {
+		t.Fatal("envelope not verified")
+	}
+	if _, err := plan.OpenBrowser(key, sealed); err != nil {
+		t.Fatal("envelope not decryptable:", err)
+	}
+}
+
 func TestRejectedWeeklyLimitKeepsAConfirmedConnection(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("runs inside the Linux project")

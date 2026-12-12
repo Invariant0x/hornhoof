@@ -9,24 +9,27 @@ import { PlanPicker } from '../../../../apps/web/src/ui/PlanPicker';
 import { Edge } from '../../../../apps/web/src/ui/Edge';
 import ConnectionAccess from './ConnectionAccess';
 import type { Audience, Department } from './ConnectionAccess';
+import type { Employee } from './Employees';
 
 export type ConnectionEditor = {
   mount(host: HTMLElement, labels: Record<string, string>, options: { manage: boolean; changed: (state: Catalog | null, failed: boolean, selectedId?: string | null, completed?: boolean) => void }): void;
   unmount(host: HTMLElement): void;
   edit(group: 'plan' | 'api', id?: string): void;
+  remove(id: string, name: string): void;
   startDevice(): Promise<void>;
+  startTerminal(): Promise<void>;
   cancelDevice(): Promise<void>;
   accountRows(state: Catalog, assignments: Record<string, Agent[]> | null): Connection[];
   footer: HTMLElement;
 };
 
-type Agent = { id: string; name: string };
+type Agent = { id: string; name: string; department?: string; busy?: boolean; model?: string; effort?: string };
 type Connection = { id: string; name: string; status: string; providerId: string; agents: Agent[] | null; limit?: { window: string; resetsAt?: number }; canAssign: boolean };
-type Catalog = { providers: { id: string; name: string; providerId?: string; method?: string; custom?: boolean }[]; hostOS?: string; ready?: string[]; connected?: string[] };
+type Catalog = { providers: { id: string; name: string; providerId?: string; method?: string; custom?: boolean }[]; hostOS?: string; ready?: string[]; connected?: string[]; terminalLogin?: string[] };
 type Summary = { owner?: string; host?: string; assignments?: Record<string, Agent[]>; audiences?: Record<string, Audience>; departments?: Department[]; accounts?: Record<string, { owner?: string; machines?: string[]; tokens?: number; windows?: Record<string, { used: number; resetsAt?: number }> }> };
-type Props = { editor: ConnectionEditor; labels: Record<string, string> & { connectionStates?: Record<string, string> } };
+type Props = { editor: ConnectionEditor; labels: Record<string, string> & { connectionStates?: Record<string, string> }; onAgent: (id: string) => void; describeAgent: (agent: Agent) => Employee };
 
-export default function Subscriptions({ editor, labels }: Props) {
+export default function Subscriptions({ editor, labels, onAgent, describeAgent }: Props) {
   const t = useT();
   const hostRef = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<Catalog | null>(null);
@@ -125,11 +128,12 @@ export default function Subscriptions({ editor, labels }: Props) {
           host: machines.join(' '),
           machines: machines,
           activeHost: summary?.host,
+          localLabel: labels.local_model,
           status,
           statusLabel: states?.[status] ?? status,
           tokens: detail?.tokens,
           windows: detail?.windows,
-          agents: c.agents,
+          agents: c.agents?.map(describeAgent) ?? null,
           orchestrator,
           limit: c.limit,
           canAssign: c.canAssign && Boolean(summary?.assignments) && !summaryFailed,
@@ -139,6 +143,9 @@ export default function Subscriptions({ editor, labels }: Props) {
               ? labels.assignedOrchestrator
               : labels.useForOrchestrator,
           serves: resolveServes(c.id),
+          removeLabel: labels.disconnect,
+          manageLabel: c.providerId === 'custom_api' || c.providerId === 'local_model' || c.providerId === 'glm' ? labels.editEndpoint : labels.reconnectAccount,
+          removable: ['signedIn','ready','pending','restore','unreadable','limited'].includes(c.status),
         };
       })
     : [];
@@ -237,12 +244,15 @@ export default function Subscriptions({ editor, labels }: Props) {
               editor.edit('plan', first);
               if (state?.providers.find(p => p.id === first)?.method === 'device') {
                 void editor.startDevice();
+              } else if (state?.terminalLogin?.includes(first) && !state?.connected?.includes(first)) {
+                void editor.startTerminal();
               }
             }}
             actionText={(providers) => {
-              if (providers.length === 0) return t.subs.getCommand;
+              if (providers.length === 0) return t.subs.connect;
               const method = state?.providers.find(p => p.id === providers[0])?.method;
               if (method === 'device') return labels.startLogin;
+              if (state?.terminalLogin?.includes(providers[0])) return labels.openLogin;
               if (method === 'console') return t.subs.getCommand;
               return t.common.next;
             }}
@@ -267,7 +277,7 @@ export default function Subscriptions({ editor, labels }: Props) {
             const conn = rows.find((r) => r.id === id);
             const group: 'plan' | 'api' = conn?.providerId === 'custom_api' || conn?.providerId === 'local_model' ? 'api' : 'plan';
             begin(group, id);
-          }} onAssign={(id) => void assign(id)} assigning={Boolean(assigning)} renderAccess={renderAccess} />
+          }} onRemove={(id, name) => editor.remove(id, name)} onAssign={(id) => void assign(id)} assigning={Boolean(assigning)} renderAccess={renderAccess} onAgent={onAgent} />
         )}
       </div>
     </section>

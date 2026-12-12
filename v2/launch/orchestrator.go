@@ -23,8 +23,8 @@ type agentInput struct {
 	Text     string `json:"text"`
 }
 type agentTurn struct {
-	ReplyAt     int64    `json:"replyAt,omitempty"`
-	Steps       []string `json:"steps,omitempty"`
+	ReplyAt int64    `json:"replyAt,omitempty"`
+	Steps   []string `json:"steps,omitempty"`
 	agentInput
 	State       string `json:"state"`
 	Reply       string `json:"reply,omitempty"`

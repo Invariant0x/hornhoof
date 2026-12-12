@@ -3,16 +3,25 @@ import {deviceLogin, startDevice, cancelDevice} from './device-login.js';
 import {showChoices} from './choices.js';
 import {connectionState, accountRows} from './plan-status.js';
 import {fetchWithDeadline} from '../workspace/request.ts';
-import {showDisconnect} from './disconnect.js';
+import {showDisconnect, requestDisconnect} from './disconnect.js';
 
 const byId = id => document.getElementById(id);
 let state, selected, timer, controller, labels, manage, lastSave;
 let showing = false, failure = false, rechecking = false;
 let createAbort, activeHost, group, changed;
+let loginAbort;
 const controls=byId('connection-controls');
 const home=controls.parentNode;
 const createButton=byId('new-connection').querySelector('button');
 const createResult=byId('connection-result');
+
+function stopLogin() {
+  loginAbort?.abort(); loginAbort = undefined;
+  byId('login-terminal-status').textContent = '';
+  byId('login-terminal').hidden = true;
+  byId('login-terminal-panel').hidden = true;
+  byId('login-terminal-status').classList.remove('busy');
+}
 
 function connectionNotice(provider) {
   const {name, status} = provider;
@@ -73,14 +82,19 @@ function draw() {
   const native = method==='device';
   const completed = !failure && manage && selected && connected.includes(selected) && attempt?.stage === 'saved' && attempt.at !== lastSave;
   const busy = !failure && (!state || attempt?.stage === 'connecting');
-  status.classList.toggle('busy',busy && !native);
-  status.textContent = (native && attempt?.stage === 'connecting') ? '' : planNotice(providers,current);
   const base = current?.providerId || selected;
+  const terminalEnabled = method==='console' && state?.terminalLogin?.includes(base) && (!connected.includes(selected)||rechecking);
+  byId('login-terminal-panel').hidden = !terminalEnabled;
+  byId('login-terminal').hidden = !terminalEnabled || !loginAbort;
+  byId('login-terminal-start').hidden = Boolean(loginAbort);
+  byId('login-terminal-cancel').hidden = manage || !loginAbort;
+  status.classList.toggle('busy',busy && !native && !terminalEnabled);
+  status.textContent = (native && attempt?.stage === 'connecting') ? '' : (terminalEnabled ? '' : planNotice(providers,current));
 
   modelSetup(form ? selected : null,labels,refresh,base);
   deviceLogin(native ? selected : null, labels, refresh);
   const box = byId('plan-instructions');
-  box.hidden = form || native || !selected || !state || failure || (connected.includes(selected) && !rechecking && !limited);
+  box.hidden = form || native || terminalEnabled || !selected || !state || failure || (connected.includes(selected) && !rechecking && !limited);
   byId('copy-plan').hidden = box.hidden;
   byId('model-submit').hidden = !form;
   if (!native) byId('device-start').hidden = true;
@@ -133,6 +147,8 @@ export const connectionEditor = {
   accountRows,
   cancelDevice,
   startDevice,
+  startTerminal,
+  remove(id, name) { requestDisconnect(id, labels, disconnected, name); },
   footer: byId('provider-actions'),
   mount(host, text, options) {
     if (activeHost === host) {
@@ -152,6 +168,7 @@ export const connectionEditor = {
   },
   unmount(host) {
     if (activeHost !== host) return;
+    stopLogin();
     showDisconnect(null,labels,refresh);
     resetCreation();
     clearTimeout(timer); controller?.abort();
@@ -161,6 +178,7 @@ export const connectionEditor = {
     home?.appendChild(controls);
   },
   edit(newGroup, id) {
+    if (id !== selected || !id) stopLogin();
     group = newGroup;
     resetCreation();
     selected = id || null;
@@ -172,8 +190,38 @@ export const connectionEditor = {
 };
 
 byId('connection-choices').addEventListener('change', event => {
+  stopLogin();
   resetCreation();
   selected = event.target.value; lastSave = state?.activity?.[selected]?.at; rechecking = state?.connected.includes(selected); byId('copy-plan').textContent = labels.copy; draw(); refresh();
+});
+
+async function startTerminal() {
+  if (byId('login-terminal-panel').hidden || byId('login-terminal-start').hidden) return;
+  if (loginAbort) { loginAbort.abort(); loginAbort = undefined; }
+  const active = new AbortController(); loginAbort = active;
+  const pinned = selected;
+  byId('login-terminal').hidden = false;
+  byId('login-terminal-start').hidden = true;
+  byId('login-terminal-cancel').hidden = manage;
+  byId('login-terminal-status').classList.add('busy');
+  byId('login-terminal-status').textContent = labels.downloading;
+  try {
+    const module = await import('./runtime/window.js');
+    if (active.signal.aborted) return;
+    await module.mountLoginTerminal(pinned, active.signal, labels, () => { stopLogin(); refresh(); });
+  } catch {
+    if (active.signal.aborted) return;
+    stopLogin();
+    draw();
+    byId('login-terminal-status').textContent = labels.authorization;
+  }
+}
+
+byId('login-terminal-start').addEventListener('click', startTerminal);
+
+byId('login-terminal-cancel').addEventListener('click', () => {
+  stopLogin();
+  draw();
 });
 
 byId('new-connection').addEventListener('submit', async event => {

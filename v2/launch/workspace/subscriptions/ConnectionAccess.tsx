@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { Block } from '../../../../apps/web/src/ui/CardBlocks';
 import { fetchWithDeadline } from '../request';
 import { useT } from '../../../../apps/web/src/i18n';
+import { ConfirmAction } from './ConfirmAction';
 
 export type Audience = { mode: 'owner' | 'departments' | 'company'; departments?: string[] };
 export type Department = { id: string; name: string };
@@ -73,7 +74,7 @@ export default function ConnectionAccess({ id, audience, departments, labels, on
 
   return (
     <Block title={labels.accessAudience}>
-      <form className="connection-access" onSubmit={e => { e.preventDefault(); void save(); }}>
+      <div className="connection-access">
         <p>{labels.accessUseOnly}</p>
         <fieldset disabled={saving} aria-label={labels.accessAudience}>
           {MODES.map(m => (
@@ -90,10 +91,13 @@ export default function ConnectionAccess({ id, audience, departments, labels, on
           ))}
         </fieldset>
         {error && <p role="alert">{t.common.somethingWrong}</p>}
-        <button type="submit" className="btn" disabled={!canSave}>
-          {saving ? t.common.saving : t.common.save}
-        </button>
-      </form>
+        <ConfirmAction
+          label={saving ? t.common.saving : t.common.save}
+          disabled={!canSave}
+          detail={labels.accessAudience + ' · ' + (mode === 'owner' ? labels.accessPrivate : mode === 'company' ? labels.accessCompany : departments.filter(d => selected.has(d.id)).map(d => d.name).join(', '))}
+          onConfirm={() => void save()}
+        />
+      </div>
     </Block>
   );
 }

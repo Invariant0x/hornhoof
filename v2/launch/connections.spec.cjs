@@ -132,3 +132,29 @@ test('Codex waits for a person and returns to the table',async({page,request,com
   await expect(rows).toHaveCount(1);
   await expect(rows.first()).toContainText('Signed in');
 });
+
+test('login terminal link and cancel',async({page,request,companyURL})=>{
+  await request.post(companyURL+'api/company',{data:{name:'Studio',world:'cyberpunk',template:'startup'}});
+  await page.route('**/api/plans',async route=>{
+    const resp=await route.fetch();
+    const json=await resp.json();
+    json.terminalLogin=['claude','antigravity'];
+    await route.fulfill({response:resp,json});
+  });
+  await page.routeWebSocket('**/api/login-terminal/antigravity',ws=>{
+    ws.send(JSON.stringify({type:'ready'}));
+    ws.send(JSON.stringify({type:'data',data:'Open https://accounts.google.com/test?demo=1\n'}));
+  });
+  await page.goto(companyURL+'#plans');
+  await page.locator('#company-sheet .head-actions .btn:not(.ghost)').click();
+  await page.locator('.connect-form input[value="antigravity"]').check();
+  await page.locator('.connect-form button[type=submit]').click();
+  await expect(page.locator('#login-terminal-start')).toBeHidden();
+  await expect(page.locator('#login-terminal-link')).toHaveAttribute('href',/https:\/\/accounts\.google\.com\/test\?demo=1/);
+  await expect(page.locator('#plan-instructions')).toBeHidden();
+  await expect.poll(()=>page.locator('#company-sheet').evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
+  await page.locator('#provider-actions .ghost').click();
+  await expect(page.locator('.connection-editor')).toBeHidden();
+  await expect(page.locator('#login-terminal-link')).toBeHidden();
+  await expect(page.locator('#login-terminal-link')).not.toHaveAttribute('href',/./);
+});

@@ -1,14 +1,15 @@
 import { useState, type ReactNode } from 'react';
+import { ConfirmAction } from './ConfirmAction';
 import { useT } from '../../../../apps/web/src/i18n';
 import { SortTable, type TableColumn } from '../../../../apps/web/src/ui/SortTable';
-import { CardFrame, NameWithSign } from '../../../../apps/web/src/ui/Cards';
-import { ProviderMark, PayIcon } from '../../../../apps/web/src/ui/icons';
+import { CardFrame } from '../../../../apps/web/src/ui/Cards';
+import { ProviderMark, MachineIcon, KeyIcon } from '../../../../apps/web/src/ui/icons';
 import { TokenCount } from '../../../../apps/web/src/ui/Tokens';
 import { Bar } from '../../../../apps/web/src/ui/Bar';
 import { PLAN_PROVIDERS } from '../../../../apps/web/src/providers';
 import { resetDurationAt, useNow } from '../../../../apps/web/src/ui/reset';
 import { windowName } from '../../../../apps/web/src/ui/subscription';
-import { CardTop, Blocks, Block, Rows } from '../../../../apps/web/src/ui/CardBlocks';
+import { Blocks, Block, Rows } from '../../../../apps/web/src/ui/CardBlocks';
 import { CardTabs } from '../../../../apps/web/src/ui/CardTabs';
 import { SectionGlyph } from '../../../../apps/web/src/ui/shell-glyphs';
 import UsageDetails from './UsageDetails';
@@ -37,12 +38,18 @@ export type AccountRow = {
   windows?: Record<string, { used: number; resetsAt?: number }>;
   tokens?: number;
   serves: string | null;
+  localLabel: string;
+  removeLabel: string;
+  manageLabel: string;
+  removable: boolean;
 };
 
 type Props = {
   rows: AccountRow[];
   onManage: (id: string) => void;
+  onRemove: (id: string, name: string) => void;
   onAssign: (id: string) => void;
+  onAgent: (id: string) => void;
   assigning: boolean;
   checkAfterReset: string;
   weeklyLimitLabel: string;
@@ -56,7 +63,7 @@ function reading(r: AccountRow, window: string) {
 
 function MachineList({ row }: { row: AccountRow }) {
   const t = useT();
-  if (row.machines.length === 0) return <>\u2013</>;
+  if (row.machines.length === 0) return <>{'\u2013'}</>;
   return (
     <ul className="where-list">
       {row.machines.map(host => (
@@ -112,18 +119,7 @@ function buildColumns(t: ReturnType<typeof useT>, now: number, checkAfterReset: 
           <ProviderMark provider={PLAN_PROVIDERS.find(id => id === r.providerId) ?? null} />
           <span className="nm">
             <span className="nm-l">
-              <b>
-                <NameWithSign
-                  name={r.name}
-                  sign={
-                    r.providerId !== 'local_model' ? (
-                      <span className="pay-sign">
-                        <PayIcon kind={r.providerId === 'custom_api' ? 'api_key' : 'personal'} />
-                      </span>
-                    ) : undefined
-                  }
-                />
-              </b>
+              <b>{r.name}</b>
             </span>
             {r.orchestrator && <small>{t.subs.orchestrator}</small>}
           </span>
@@ -137,11 +133,28 @@ function buildColumns(t: ReturnType<typeof useT>, now: number, checkAfterReset: 
       direction: 1,
       value: r => r.status,
       className: 'k-status',
-      cell: r => (
-        <span className={`status ${r.status}`}>
-          {r.status === 'ready' ? t.subs.states.ready : r.statusLabel}
-        </span>
-      ),
+      cell: r => {
+        const kindHint = r.providerId === 'local_model'
+          ? r.localLabel
+          : r.providerId === 'custom_api'
+            ? t.subs.kindHint.api_key
+            : t.subs.kindHint.personal;
+        return (
+          <span className="status-pair">
+            <span className="status-kind" role="img" tabIndex={0} title={kindHint} aria-label={kindHint}>
+              {r.providerId === 'local_model' ? <MachineIcon /> : r.providerId === 'custom_api' ? <KeyIcon /> : (
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <rect x="2" y="3" width="12" height="10" rx="1.5" stroke="currentColor" strokeWidth="1.2" />
+                  <line x1="2" y1="7" x2="14" y2="7" stroke="currentColor" strokeWidth="1.2" />
+                </svg>
+              )}
+            </span>
+            <span className={`status ${r.status}`}>
+              {r.status === 'ready' ? t.subs.states.ready : r.statusLabel}
+            </span>
+          </span>
+        );
+      },
     },
     { key: 'serves', label: t.tables.serves, direction: 1, value: r => r.serves, cell: r => r.serves ?? '\u2013' },
     {
@@ -172,7 +185,7 @@ function buildColumns(t: ReturnType<typeof useT>, now: number, checkAfterReset: 
 
 type DetailTab = 'people' | 'usage' | 'machines' | 'settings';
 
-function AccountDetails({ row, onManage, onAssign, assigning, now, checkAfterReset, renderAccess }: Pick<Props,'onManage' | 'onAssign' | 'assigning' | 'checkAfterReset' | 'renderAccess'> & {row: AccountRow; now: number}) {
+function AccountDetails({ row, onManage, onRemove, onAssign, onAgent, assigning, now, checkAfterReset, renderAccess }: Pick<Props,'onManage' | 'onRemove' | 'onAssign' | 'onAgent' | 'assigning' | 'checkAfterReset' | 'renderAccess'> & {row: AccountRow; now: number}) {
   const t = useT();
   const [open, setOpen] = useState<DetailTab>('people');
   const tabs: { key: DetailTab; name: string; count?: number }[] = [
@@ -182,18 +195,15 @@ function AccountDetails({ row, onManage, onAssign, assigning, now, checkAfterRes
     { key: 'settings', name: t.tables.settings },
   ];
   return (
-    <CardFrame label={row.name} accent={row.orchestrator}
-      head={<CardTop mark={<ProviderMark provider={PLAN_PROVIDERS.find(id => id === row.providerId) ?? null} />} name={row.name} under={<>{row.owner} &middot; {row.status === 'ready' ? t.subs.states.ready : row.statusLabel}</>} />}>
+    <CardFrame label={row.name} accent={row.orchestrator} head={null}>
       <CardTabs label={row.name} tabs={tabs} open={open} onOpen={setOpen} marked={t.cards.tabs.marked}>
         {open === 'people' && (
-          <Blocks>
-            <Block title={t.cards.tabs.employees}>
-              <Employees agents={row.agents} />
-              <div className="entry-actions">
-                <button type="button" className="btn ghost" disabled={assigning || !row.canAssign || row.orchestrator} onClick={() => onAssign(row.id)}>{row.assignLabel}</button>
-              </div>
-            </Block>
-          </Blocks>
+          <div className="employee-panel">
+            <Employees agents={row.agents} onAgent={onAgent} />
+            <div className="entry-actions">
+              <ConfirmAction label={row.assignLabel} detail={row.name + ' · ' + row.providerName} disabled={assigning || !row.canAssign || row.orchestrator} onConfirm={() => onAssign(row.id)} />
+            </div>
+          </div>
         )}
         {open === 'usage' && (
           <>
@@ -223,7 +233,7 @@ function AccountDetails({ row, onManage, onAssign, assigning, now, checkAfterRes
         )}
         {open === 'settings' && (
           <Blocks>
-            <Block title={t.cards.account} actions={<button type="button" className="btn" onClick={() => onManage(row.id)} aria-label={t.subs.editApiLabel(row.name)}>{t.subs.editApi}</button>}>
+            <Block title={t.cards.account} actions={<div className="entry-actions"><button type="button" className="btn" onClick={() => onManage(row.id)}>{row.manageLabel}</button>{row.removable && <button type="button" className="btn ghost danger" onClick={() => onRemove(row.id, row.name)}>{row.removeLabel}</button>}</div>}>
               <Rows rows={[[t.tables.provider, t.tables.provider, row.providerName], [t.tables.owner, t.tables.owner, row.owner]]} />
             </Block>
             {renderAccess(row.id)}
@@ -234,7 +244,7 @@ function AccountDetails({ row, onManage, onAssign, assigning, now, checkAfterRes
   );
 }
 
-export default function AccountTable({ rows, onManage, onAssign, assigning, checkAfterReset, weeklyLimitLabel, renderAccess }: Props) {
+export default function AccountTable({ rows, onManage, onRemove, onAssign, onAgent, assigning, checkAfterReset, weeklyLimitLabel, renderAccess }: Props) {
   const t = useT();
   const now = useNow();
 
@@ -266,7 +276,7 @@ export default function AccountTable({ rows, onManage, onAssign, assigning, chec
   ];
 
   const card = (row: AccountRow) => (
-    <AccountDetails key={row.id} row={row} onManage={onManage} onAssign={onAssign} assigning={assigning} now={now} checkAfterReset={checkAfterReset} renderAccess={renderAccess} />
+    <AccountDetails key={row.id} row={row} onManage={onManage} onRemove={onRemove} onAssign={onAssign} onAgent={onAgent} assigning={assigning} now={now} checkAfterReset={checkAfterReset} renderAccess={renderAccess} />
   );
 
   return (

@@ -136,9 +136,9 @@ body:has(#plans-step:not([hidden])) { align-items:start; }
 .connection-detail:has(#plan-status:not(:empty),#plan-instructions:not([hidden]),#plan-retry-row:not([hidden]),#device-login:not([hidden]),#model-setup:not([hidden])) { margin-block-start:18px; padding:14px; border:1px solid var(--card-line,var(--line2)); border-image:var(--card-frame,none); background:var(--card-fill,var(--surface2)); }
 #plan-help { margin:0; }
 #plan-command { white-space:pre-wrap; }
-.busy::before { content:''; display:inline-block; vertical-align:middle; width:1em; height:1em; margin-inline-end:8px; border:2px solid var(--line); border-block-start-color:var(--ink); border-radius:50%; animation:spin 1s linear infinite; }
+[role="status"].busy::before { content:''; display:inline-block; vertical-align:middle; width:1em; height:1em; margin-inline-end:8px; border:2px solid var(--line); border-block-start-color:var(--ink); border-radius:50%; animation:spin 1s linear infinite; }
 @keyframes spin { to { transform:rotate(1turn); } }
-@media (prefers-reduced-motion:reduce) { .busy::before { animation:none; } }
+@media (prefers-reduced-motion:reduce) { [role="status"].busy::before { animation:none; } }
 
 .shell .connection-button,.connection-button:not(.btn) { min-height:44px; padding:7px 14px; font:inherit; color:var(--ink); border:1px solid var(--lang-border,var(--line2)); border-image:var(--switch-frame,none); background:var(--lang-surface,var(--surface2)); cursor:pointer; clip-path:none; }
 #device-status:empty { display:none; }
@@ -149,6 +149,8 @@ body:has(#plans-step:not([hidden])) { align-items:start; }
 #verification-site { overflow-wrap:anywhere; min-height:44px; flex-wrap:wrap; }
 #verification-site:focus-visible { outline:3px solid var(--focus,var(--accent-ink)); outline-offset:3px; }
 #device-code { display:inline-flex; align-items:center; min-height:44px; padding:6px 8px; white-space:nowrap; font:700 clamp(14px,4vw,18px)/1.4 monospace; letter-spacing:.04em; border:1px solid var(--line2); background:var(--surface2); user-select:all; }
+#login-terminal { box-sizing:border-box; block-size:13rem; inline-size:100%; min-inline-size:0; contain:inline-size; padding:8px; background:#15191f; border:1px solid var(--line2); overflow:hidden; }
+#login-terminal-link { overflow-wrap:anywhere; min-height:44px; }
 
 #model-setup label { display:grid; gap:4px; margin-block-end:12px; font:600 14px/1.5 var(--f-body); }
 #model-setup input,#model-setup select { width:100%; min-width:0; min-height:44px; padding:8px 12px; font:inherit; color:var(--ink); background:var(--surface2); border:1px solid var(--line2); border-image:var(--field-frame,none); }
@@ -181,14 +183,20 @@ body:has(#plans-step:not([hidden])) { align-items:start; }
 @media(max-width:390px){#device-code { padding:6px 4px; }}
 #device-start,#device-cancel { min-width:min(100%,8rem); }
 .subscriptions-page #device-cancel { display:none; }
-.connection-detail:has(#disconnect-review:not([hidden])) > :not(#disconnect) { display:none; }
+body:has(#disconnect-review[open]) .connection-detail > :not(#disconnect) { display:none; }
 #disconnect { overflow-wrap:anywhere; }
-#disconnect:has(#disconnect-review[hidden]) { border-block-start:1px solid var(--line); margin-block-start:14px; padding-block-start:14px; }
+#disconnect { border-block-start:1px solid var(--line); margin-block-start:14px; padding-block-start:14px; }
 #disconnect-target { font:600 20px/1.3 var(--f-display); }
 #disconnect-list { color:var(--muted); font-size:14px; }
 #disconnect .actions { display:flex; flex-wrap:wrap; gap:8px; margin-block-start:8px; }
 #disconnect-message:empty { display:none; }
 #disconnect-open:focus-visible,#disconnect-cancel:focus-visible,#disconnect-confirm:focus-visible { outline:3px solid var(--focus,var(--accent-ink)); outline-offset:3px; }
+.connection-confirm { width:min(calc(100% - 32px),30rem); max-height:80dvh; padding:24px; color:var(--ink); background:var(--surface); border:1px solid var(--line2); border-image:var(--card-frame,none); overflow:auto; overscroll-behavior:contain; min-inline-size:0; overflow-wrap:anywhere; }
+.connection-confirm::backdrop { background:rgba(0,0,0,.55); }
+.connection-confirm .actions { gap:8px; }
+#disconnect-error { display:none; color:var(--pink-ink); margin-block-start:8px; }
+#disconnect-error:not(:empty) { display:block; }
+@media(max-width:420px){.connection-confirm { padding:16px; }}
 
 /* Only the two participating cards and their flight path need a drawing surface. */
 .world-particles { position:fixed; pointer-events:none; view-transition-name:world-dust; }
@@ -320,8 +328,15 @@ body:has(#scene-step:not([hidden])) {padding:0;overflow:hidden}
 .subscriptions-page {position:absolute;z-index:4;inset:var(--shell-top) 0 0;overflow:auto;overscroll-behavior:contain;background:var(--bg);padding:3px 0 0;font:14px/1.45 var(--f-body);text-rendering:geometricPrecision}
 .subscriptions-page .result {margin:0;font-synthesis:none}
 .subscriptions-page .entry-actions {display:flex;flex-wrap:wrap;gap:10px;align-items:center}
-.subscriptions-page .account-employees {display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,10rem),1fr));gap:8px;list-style:none;margin:0;padding:0}
-.subscriptions-page .account-employees li {display:flex;align-items:center;gap:8px;min-width:0}
+.subscriptions-page .emp-tile > .edge-in:has(.employee-face) {grid-template-columns:auto minmax(0,1fr);column-gap:10px;align-content:start}
+.subscriptions-page .emp-tile > .edge-in:has(.employee-face) .employee-face {grid-row:1 / span 3;width:60px;height:60px;aspect-ratio:1;background-image:var(--agent-portraits,none);background-size:1000% 1000%;background-repeat:no-repeat;align-self:center;display:var(--employee-face-display,none)}
+.subscriptions-page .emp-tile > .edge-in:has(.employee-face) .emp-r1,
+.subscriptions-page .emp-tile > .edge-in:has(.employee-face) .emp-r2,
+.subscriptions-page .emp-tile > .edge-in:has(.employee-face) .emp-r3 {grid-column:2;min-inline-size:0;overflow-wrap:anywhere}
+.subscriptions-page .status-pair {display:inline-flex;align-items:center;gap:6px;max-width:100%}
+.subscriptions-page .status-kind {display:inline-flex;inline-size:16px;color:var(--muted);cursor:help}
+.subscriptions-page .status-kind svg {display:block;inline-size:16px;block-size:16px;stroke:currentColor;fill:none;stroke-width:1.5}
+.subscriptions-page .status-kind:focus-visible {outline:2px solid var(--focus,var(--accent-ink));outline-offset:2px}
 .subscriptions-page .employee-face {display:var(--employee-face-display,none);flex:none;width:40px;height:40px;background-image:var(--agent-portraits,none);background-size:1000% 1000%;background-repeat:no-repeat;border-radius:4px;box-shadow:0 0 0 1px var(--line2)}
 @media(max-width:600px){.subscriptions-page .entry-actions {inline-size:100%;flex-direction:column}.subscriptions-page .entry-actions .btn {inline-size:100%;box-sizing:border-box;min-height:44px;overflow-wrap:anywhere}}
 #workspace:has(.subscriptions-page) {background:var(--bg)}
@@ -330,12 +345,16 @@ body:has(#scene-step:not([hidden])) {padding:0;overflow:hidden}
 .subscriptions-page .form-head h2 {margin:0;font:600 18px/1.25 var(--f-display)}
 .subscriptions-page .form-head p {margin:0}
 .subscriptions-page .form-foot {display:flex;flex-wrap:wrap;align-items:end;justify-content:end;gap:10px;padding-block-start:12px;border-block-start:1px solid var(--line)}
+.subscriptions-page .emp-r1 b {display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px}
+.subscriptions-page .employee-role {color:var(--muted);font:400 12.5px/1.4 var(--f-body);overflow-wrap:anywhere}
+.subscriptions-page .employee-panel {display:grid;gap:18px;min-inline-size:0}
+.subscriptions-page .employee-panel .actions {justify-content:end}
 
 .subscriptions-page #new-connection > p {flex:1 0 100%;margin:0}
 .subscriptions-page .form-foot {padding-inline:8px}
 #provider-actions {margin-block-start:16px}
 .shell #provider-actions {display:flex;flex-wrap:wrap;justify-content:center}
-#connection-controls:is(:has(#connection-add[open]),:has(#disconnect-review:not([hidden]))) #provider-actions :is(#model-submit,#copy-plan,#device-start) {display:none}
+#connection-controls:has(#connection-add[open]) #provider-actions :is(#model-submit,#copy-plan,#device-start) {display:none}
 .shell #provider-actions:not(:has(#model-submit:not([hidden]),#copy-plan:not([hidden]),#device-start:not([hidden]))) {display:none}
 .subscriptions-page .connection-detail:not([hidden]) {border:0;margin:0;background:none}
 .subscriptions-page .people-head h1 {margin:0;font:600 26px/1.15 var(--f-display)}
@@ -381,3 +400,4 @@ body:has(#scene-step:not([hidden])) {padding:0;overflow:hidden}
 .subscriptions-page .connection-access input { accent-color:var(--cyan-ink); inline-size:16px; block-size:16px; }
 .subscriptions-page .connection-access input:focus-visible { outline:3px solid var(--focus,var(--accent-ink)); outline-offset:3px; }
 .subscriptions-page .connection-access button[type=submit] { justify-self:end; }
+.connection-editor .form-grid > div { min-inline-size:0; }

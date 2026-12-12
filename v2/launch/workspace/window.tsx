@@ -22,11 +22,18 @@ import { SectionGlyph } from '../../../apps/web/src/ui/shell-glyphs';
 import { LanguageContext, loadMessages, useT } from '../../../apps/web/src/i18n';
 import type { Language } from '../../../apps/web/src/i18n/plural';
 import type { Messages } from '../../../apps/web/src/i18n/en';
+import { agentIdentity } from './agent-identity';
+
+export async function mountLoginTerminal(id: string, signal: AbortSignal, labels: Record<string, string>, done: () => void) {
+  if (signal.aborted) return;
+  const mod = await import('./login-terminal');
+  if (!signal.aborted) mod.mountLoginTerminal(id, signal, labels, done);
+}
 
 const TrackerScreen = lazy(() => import('./tracker/Screen'));
 const Subscriptions = lazy(() => import('./subscriptions/Screen'));
 const Inbox = lazy(() => import('../../../apps/web/src/ui/Inbox').then((m) => ({ default: m.Inbox })));
-type Agent = { id: string; name: string; department?: string };
+type Agent = { id: string; name: string; department?: string; model?: string; effort?: string; busy?: boolean };
 const orchestrator = { id: 'orchestrator', name: 'Orchestrator' };
 const Terminal = lazy(() =>
   import('../../../apps/web/src/ui/AgentTerminal').then((m) => ({ default: m.AgentTerminal })),
@@ -37,13 +44,31 @@ type Options = {
   remote?: boolean;
   departments: string[];
   company: { name: string; buildings?: string[] };
-  pack: { id: string; surface?: string; opening?: Record<string, string> };
+  pack: { id: string; surface?: string; opening?: Record<string, string>; agentNames?: Record<string, string[]> };
   language: Language;
   labels: Record<string, string>;
   logout: () => Promise<void>;
   connectionEditor: ConnectionEditor;
 };
 type Mode = 'open' | 'minimized' | 'closed';
+
+function describe(agent: Agent, opts: Options) {
+  const identity = agentIdentity(agent, opts.pack, opts.language);
+  const group = opts.company.buildings
+    ? opts.departments[opts.company.buildings.indexOf(agent.department || '')] || agent.department || undefined
+    : agent.department || undefined;
+  const role = agent.id === 'orchestrator'
+    ? opts.labels.orchestrator
+    : agent.department && agent.id === 'head-' + agent.department && group && opts.labels.headOf
+      ? opts.labels.headOf.replace('{department}', group)
+      : undefined;
+  return { ...agent, ...identity, group, role };
+}
+
+function agentTitle(a: Agent, opts: Options) {
+  const d = describe(a, opts);
+  return d.role && d.role !== d.name ? d.name + ' ' + d.role : d.name;
+}
 
 function Conversation({
   agent,
@@ -168,10 +193,7 @@ function Conversation({
       </div>
     </PanelFrame>
   );
-  const nameOf = (a: Agent) =>
-    a.id === 'orchestrator'
-      ? labels.orchestrator
-      : options.departments[options.company.buildings?.indexOf(a.department || '') ?? -1] || a.name;
+  const nameOf = (a: Agent) => agentTitle(a, options);
   const title = nameOf(agent);
   return (
     <AgentWindowLayout
@@ -383,11 +405,7 @@ export async function mountWindow(options: Options, signal: AbortSignal, camera:
     useEffect(() => {
       const button = el('open-agent');
       button.hidden = !current;
-      if (current)
-        button.textContent =
-          current.id === 'orchestrator'
-            ? opts.labels.orchestrator
-            : opts.departments[opts.company.buildings?.indexOf(current.department || '') ?? -1] || current.name;
+      button.textContent = current ? agentTitle(current, opts) : '';
     }, [current, opts]);
     setScale = report;
     open = () => setMode('open');
@@ -403,7 +421,7 @@ export async function mountWindow(options: Options, signal: AbortSignal, camera:
         <Navigation options={opts} camera={camera} scale={scale} />
         {opts.page === workspaceRoutes.subscriptions && !opts.remote && (
           <Suspense fallback={null}>
-            <Subscriptions editor={opts.connectionEditor} labels={opts.labels} />
+            <Subscriptions editor={opts.connectionEditor} labels={opts.labels} onAgent={(id) => { setSelected(id); setMode('open'); location.hash = workspaceRoutes.map; }} describeAgent={(a) => describe(a, opts)} />
           </Suspense>
         )}
         {opts.page === workspaceRoutes.tasks && (

@@ -15,6 +15,13 @@ import (
 	"github.com/Invariant0x/hornhoof/v2/launch/internal/plan"
 )
 
+// connectionAgentResponse embeds teamAgent and adds busy/model fields for the GET /api/team/connections response.
+type connectionAgentResponse struct {
+	teamAgent
+	Busy  bool   `json:"busy"`
+	Model string `json:"model,omitempty"`
+}
+
 func (t *companyService) controlConnection(w http.ResponseWriter, r *http.Request, d directory, owner string) {
 	if r.URL.Path == "/api/team/connections" {
 		if r.Method != "GET" {
@@ -26,12 +33,13 @@ func (t *companyService) controlConnection(w http.ResponseWriter, r *http.Reques
 			result(w, 500, nil)
 			return
 		}
+		enriched := t.assignedEmployees(byConnection)
 		audiences, err := t.access.allAudiences(d)
 		if err != nil {
 			result(w, 500, nil)
 			return
 		}
-		result(w, 200, map[string]any{"assignments": byConnection, "accounts": t.connectionUsage(time.Now()), "host": os.Getenv("HORNHOOF_MANAGER_HOST"), "owner": owner, "departments": d.Departments, "audiences": audiences})
+		result(w, 200, map[string]any{"assignments": enriched, "accounts": t.connectionUsage(time.Now()), "host": os.Getenv("HORNHOOF_MANAGER_HOST"), "owner": owner, "departments": d.Departments, "audiences": audiences})
 		return
 	}
 	trimmed := strings.TrimPrefix(r.URL.Path, "/api/team/connections/")
@@ -72,6 +80,43 @@ func (t *companyService) controlConnection(w http.ResponseWriter, r *http.Reques
 	}
 	status, value := t.connectionResult(d, id, r.Method, confirmation)
 	result(w, status, value)
+}
+
+// assignedEmployees enriches agent lists with busy and model status.
+func (t *companyService) assignedEmployees(byConnection map[string][]teamAgent) map[string][]connectionAgentResponse {
+	enriched := make(map[string][]connectionAgentResponse, len(byConnection))
+	for conn, agents := range byConnection {
+		mc, hasModel := t.models.get(conn)
+		list := make([]connectionAgentResponse, len(agents))
+		for i, a := range agents {
+			list[i] = connectionAgentResponse{teamAgent: a}
+			if room := t.roomForRead(a.ID); room != nil {
+				room.mu.Lock()
+				if room.busy {
+					for _, turn := range room.pending {
+						if turn.State == "running" && turn.Provider == conn {
+							list[i].Busy = true
+							break
+						}
+					}
+				}
+				room.mu.Unlock()
+			}
+			if hasModel {
+				list[i].Model = mc.Model
+			}
+		}
+		enriched[conn] = list
+	}
+	return enriched
+}
+
+// roomForRead returns the existing room pointer for an agent without creating one.
+func (t *companyService) roomForRead(agentID string) *agentRoom {
+	t.mu.Lock()
+	r := t.rooms[agentID]
+	t.mu.Unlock()
+	return r
 }
 
 func (t *companyService) accessAction(w http.ResponseWriter, r *http.Request, d directory, id string) {

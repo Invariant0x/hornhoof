@@ -1,18 +1,16 @@
 import {fetchWithDeadline} from '../workspace/request.ts';
 
 const byId = id => document.getElementById(id);
-let id, text, refresh, abort, receipt, agents, busy, name;
+let id, text, refresh, abort, receipt, agents, busy, name, invoker;
 
 function drawReview() {
   if (receipt) {
     byId('disconnect-open').hidden = true;
-    byId('disconnect-review').hidden = false;
     byId('disconnect-target').textContent = name || '';
     byId('disconnect-list').textContent = agents.length
       ? text.disconnectAgents + ' · ' + agents.map(a => a.id === 'orchestrator' ? text.orchestrator : a.name).join(', ')
       : text.disconnectNone;
   } else {
-    byId('disconnect-review').hidden = true;
     byId('disconnect-open').hidden = false;
   }
 }
@@ -29,14 +27,18 @@ function reset() {
   abort?.abort(); abort = undefined;
   receipt = null; agents = null; busy = false;
   byId('disconnect-message').textContent = '';
+  byId('disconnect-error').textContent = '';
   byId('disconnect-open').disabled = false;
   byId('disconnect-cancel').disabled = false;
   byId('disconnect-confirm').disabled = false;
+  const dlg = byId('disconnect-review');
+  if (dlg.open) dlg.close();
   drawReview();
 }
 
 async function open() {
   if (busy || !id) return;
+  invoker = document.activeElement;
   reset();
   byId('disconnect-open').disabled = true;
   const active = begin();
@@ -51,6 +53,8 @@ async function open() {
     agents = result.agents;
     byId('disconnect-message').textContent = '';
     drawReview();
+    const dlg = byId('disconnect-review');
+    if (!dlg.open) dlg.showModal();
     byId('disconnect-cancel').focus();
   } catch {
     if (active.signal.aborted) return;
@@ -80,7 +84,8 @@ async function confirm() {
     if (response.status === 409) {
       reset();
       byId('disconnect-message').textContent = text.disconnectChanged;
-      byId('disconnect-open').focus();
+      if (invoker) { invoker.focus(); invoker = null; }
+      else byId('disconnect-open').focus();
       return;
     }
     if (!response.ok) throw new Error();
@@ -88,11 +93,18 @@ async function confirm() {
     refresh();
   } catch {
     if (active.signal.aborted) return;
-    byId('disconnect-message').textContent = text.disconnectFailed;
+    byId('disconnect-error').textContent = text.disconnectFailed;
     busy = false;
     byId('disconnect-cancel').disabled = false;
     byId('disconnect-confirm').disabled = false;
   }
+}
+
+function cancel() {
+  if (busy) return;
+  reset();
+  if (invoker) { invoker.focus(); invoker = null; }
+  else byId('disconnect-open').focus();
 }
 
 export function showDisconnect(newId, newText, newRefresh, newName) {
@@ -103,10 +115,17 @@ export function showDisconnect(newId, newText, newRefresh, newName) {
   drawReview();
 }
 
-byId('disconnect-open').addEventListener('click', open);
-byId('disconnect-cancel').addEventListener('click', () => {
-  if (busy) return;
-  reset();
-  byId('disconnect-open').focus();
+export function requestDisconnect(newId, newText, newRefresh, newName) {
+  showDisconnect(newId, newText, newRefresh, newName);
+  open();
+}
+
+byId('disconnect-open').addEventListener('click', () => {
+  open();
 });
+byId('disconnect-cancel').addEventListener('click', cancel);
 byId('disconnect-confirm').addEventListener('click', confirm);
+byId('disconnect-review').addEventListener('cancel', e => {
+  e.preventDefault();
+  cancel();
+});

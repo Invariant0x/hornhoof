@@ -74,6 +74,7 @@ type worldPack struct {
 	Name          map[string]string        `json:"name"`
 	Detail        map[string]string        `json:"detail"`
 	Warm          []string                 `json:"warm,omitempty"`
+	AgentNames    map[string][]string      `json:"agentNames,omitempty"`
 }
 
 type wizardLocale struct{ ID, Name, Dir string }
