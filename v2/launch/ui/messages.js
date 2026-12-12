@@ -1,5 +1,9 @@
 export const messages = {
   en: {
+    connectionStates: {disconnected:'Not connected',ready:'Chat ready',signedIn:'Signed in',limited:'Limit reached',pending:'Check needed',connecting:'Connecting…',restore:'Reopen project',unreadable:'Reconnect',failed:'Sign-in failed',unknown:'Unavailable'},
+    reopenForChat:name => name+' is saved. Reopen this project in the Hornhoof project manager to use it in chat.',
+    accountOnly:name => name+' sign-in is saved. Chat and terminal access are unavailable for this account.',
+    unreadablePlan:name => 'Unable to read the saved connection for '+name+'. Connect it again.',
     personalAgent:"Your personal assistant’s name", createPersonal:"Create personal assistant",
     pullMail: "Agents check mail during a turn. Marking a letter read here keeps it available to its agent.",
     onlineAccess: "Online access",
@@ -49,13 +53,17 @@ export const messages = {
     localHelp:'Start your model server, then run the command on this machine. Enter its address and model ID. A key is optional.',
     reconnectPlan:'Run this command to sign in again. The saved account changes only after the new sign-in succeeds.', runPlan:'Run this command in a terminal on this machine and complete the provider’s sign-in.',
     skip:'Skip connection', managePlans:'Model connections', copy:'Copy command', copied:'Copied', openCompany:'Open company', startGame:'Start game',
-    connected:names => 'Saved connections: ' + names, plansError:'Could not check subscriptions. Retry or skip this step.',
+    plansError:'Could not check subscriptions. Retry or skip this step.',
     setup:'Company setup', progress:(step,total) => `Step ${step} of ${total}`,
     loadError:'Could not load the company.', createError:'Could not create the company. Try again.',
     blank:'Enter a name.', invalidAddress:'Enter the address of your company server.',
     invalidInvite:'Paste the full invitation link from your company.'
   },
   ru: {
+    connectionStates: {disconnected:'Нет подключения',ready:'Чат доступен',signedIn:'Вход выполнен',limited:'Лимит исчерпан',pending:'Нужна проверка',connecting:'Подключаем…',restore:'Открой проект',unreadable:'Подключи заново',failed:'Ошибка входа',unknown:'Нет данных'},
+    reopenForChat:name => 'Подключение '+name+' сохранено. Открой проект заново через менеджер проектов Hornhoof, чтобы пользоваться чатом.',
+    accountOnly:name => 'Вход в '+name+' сохранен. Чат и терминал пока недоступны для этого аккаунта.',
+    unreadablePlan:name => 'Не удалось прочитать подключение '+name+'. Подключи его заново.',
     personalAgent:"Имя вашего личного помощника", createPersonal:"Создать личного помощника",
     pullMail: "Агент проверяет почту во время работы. Можно отметить письмо прочитанным здесь, и агент все равно его получит.",
     onlineAccess: "Онлайн-доступ",
@@ -105,7 +113,7 @@ export const messages = {
     localHelp:'Запусти сервер модели, затем выполни команду на этой машине. Введи адрес и название модели. Если ключ не требуется, нажми Enter.',
     reconnectPlan:'Запусти команду для повторного входа. Сохраненный аккаунт сменится только после успешного входа.', runPlan:'Запусти команду в терминале на этой машине и пройди вход у провайдера.',
     skip:'Пропустить подключение', managePlans:'Подключения моделей', copy:'Скопировать команду', copied:'Скопировано', openCompany:'Открыть компанию', startGame:'Начать игру',
-    connected:names => 'Сохраненные подключения: ' + names, plansError:'Не удалось проверить подписки. Можно повторить или пропустить этот шаг.',
+    plansError:'Не удалось проверить подписки. Можно повторить или пропустить этот шаг.',
     setup:'Создание компании', progress:(step,total) => `Шаг ${step} из ${total}`,
     loadError:'Не удалось открыть компанию.', createError:'Не удалось создать компанию. Попробуй еще раз.',
     blank:'Введи название.', invalidAddress:'Введи адрес сервера своей компании.',

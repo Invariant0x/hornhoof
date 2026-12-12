@@ -130,6 +130,9 @@ h1 { overflow-wrap:anywhere; }
 body:has(#plans-step:not([hidden])) { align-items:start; }
 #connection-choices h2 { margin:16px 0 8px; font:600 18px/1.25 var(--f-display); }
 #connection-choices .choice-list { margin:0; }
+#connection-choices .pick-name small {display:block; margin-block-start:3px; font:400 12.5px/1.4 var(--f-body); color:var(--muted)}
+#connection-choices .template-choice:has(:checked) small {color:inherit}
+#connection-choices .template-choice {min-block-size:64px}
 .connection-detail:has(#plan-status:not(:empty),#plan-instructions:not([hidden]),#plan-retry-row:not([hidden]),#device-login:not([hidden]),#model-setup:not([hidden])) { margin-block-start:18px; padding:14px; border:1px solid var(--card-line,var(--line2)); border-image:var(--card-frame,none); background:var(--card-fill,var(--surface2)); }
 #plan-help { margin:0; }
 #plan-command { white-space:pre-wrap; }

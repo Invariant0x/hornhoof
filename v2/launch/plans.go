@@ -58,6 +58,7 @@ func (p *planProfiles) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	connected, pending := []string{}, []string{}
+	ready, unreadable := []string{}, []string{}
 	limits := map[string]plan.UsageLimit{}
 	activity := map[string]attempt{}
 	for _, provider := range plan.Providers {
@@ -68,30 +69,27 @@ func (p *planProfiles) list(w http.ResponseWriter, r *http.Request) {
 			}
 			activity[provider.ID] = a
 		}
-		header, err := p.store.ReadPrefix(plan.ProfileFile(provider.ID), plan.HeaderSize)
+		header, err := p.store.ReadPrefix(plan.ProfileFile(provider.ID), int64(plan.ProfilePrefixSize))
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
-		if err != nil || len(header) == 0 {
+		if err != nil {
 			http.Error(w, "Could not read subscriptions", 500)
 			return
 		}
-		switch header[0] {
-		case plan.LimitedEnvelope:
-			l, e := plan.ReadLimit(header)
-			if e != nil {
-				http.Error(w, "Invalid saved limit", 500)
-				return
-			}
-			limits[provider.ID] = l
-			connected = append(connected, provider.ID)
-		case plan.PendingEnvelope:
+		limit, valid := plan.InspectProfile(header)
+		switch {
+		case !valid:
+			unreadable = append(unreadable, provider.ID)
+		case header[0] == plan.PendingEnvelope:
 			pending = append(pending, provider.ID)
-		case plan.BrowserEnvelope, plan.EnvelopeVersion:
-			connected = append(connected, provider.ID)
 		default:
-			http.Error(w, "Invalid saved profile", 500)
-			return
+			connected = append(connected, provider.ID)
+			if header[0] == plan.LimitedEnvelope {
+				limits[provider.ID] = limit
+			} else if p.models.available(provider.ID) {
+				ready = append(ready, provider.ID)
+			}
 		}
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -102,10 +100,12 @@ func (p *planProfiles) list(w http.ResponseWriter, r *http.Request) {
 		Activity    map[string]attempt         `json:"activity"`
 		Providers   []plan.Provider            `json:"providers"`
 		Connected   []string                   `json:"connected"`
+		Ready       []string                   `json:"ready"`
+		Unreadable  []string                   `json:"unreadable"`
 		Instance    string                     `json:"instance"`
 		AgentModels bool                       `json:"agentModels"`
 		HostOS      string                     `json:"hostOS,omitempty"`
-	}{limits, pending, p.browserLogin, activity, plan.Providers, connected, plan.Instance(p.proof), true, os.Getenv("HORNHOOF_MANAGER_OS")})
+	}{limits, pending, p.browserLogin, activity, plan.Providers, connected, ready, unreadable, plan.Instance(p.proof), true, os.Getenv("HORNHOOF_MANAGER_OS")})
 }
 
 func machineGrant(r *http.Request, proof, id string) bool {
@@ -160,15 +160,9 @@ func (p *planProfiles) save(w http.ResponseWriter, r *http.Request, id string) {
 		http.Error(w, "Profile exceeds limit", 413)
 		return
 	}
-	if len(body) <= plan.EnvelopeSize || (body[0] != plan.EnvelopeVersion && body[0] != plan.BrowserEnvelope && body[0] != plan.PendingEnvelope && body[0] != plan.LimitedEnvelope) {
+	if _, valid := plan.InspectProfile(body); !valid {
 		http.Error(w, "Invalid sealed profile", 400)
 		return
-	}
-	if body[0] == plan.LimitedEnvelope {
-		if _, e := plan.ReadLimit(body); e != nil || len(body) < plan.HeaderSize+49 {
-			http.Error(w, "Invalid limit record", 400)
-			return
-		}
 	}
 	p.writes.Lock()
 	defer p.writes.Unlock()

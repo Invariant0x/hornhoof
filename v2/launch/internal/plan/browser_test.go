@@ -60,3 +60,62 @@ func TestLimitTravelsWithTheSavedProfile(t *testing.T) {
 		t.Fatal("changed reset time accepted")
 	}
 }
+
+func TestSealLimitedRejectsUnknownWindow(t *testing.T) {
+	public, err := PublicKey(ScopedKey([]byte("fixture"), "claude"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, window := range []string{"", "unknown", "seven_day ", "WEEKLY"} {
+		if sealed, err := SealLimited(public, []byte("profile"), UsageLimit{Window: window}); err == nil || len(sealed) != 0 {
+			t.Fatalf("unsupported usage window %q was silently saved", window)
+		}
+	}
+	for _, window := range []string{"usage", "five_hour", "seven_day", "model"} {
+		b, err := SealLimited(public, []byte("profile"), UsageLimit{Window: window})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := ReadLimit(b); err != nil || got.Window != window {
+			t.Fatalf("window %q did not round-trip", window)
+		}
+	}
+}
+
+func TestInspectProfileNeedsACompletePrefix(t *testing.T) {
+	public, err := PublicKey(ScopedKey([]byte("fixture"), "claude"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := []byte{1}
+	ordinary, err := SealBrowser(public, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending, err := SealPending(public, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := UsageLimit{Window: "model"}
+	limited, err := SealLimited(public, data, want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ProfilePrefixSize != len(limited) {
+		t.Fatal("wrong prefix bound")
+	}
+	for _, b := range [][]byte{append([]byte{EnvelopeVersion}, make([]byte, EnvelopeSize)...), ordinary, pending, limited} {
+		if _, ok := InspectProfile(b[:len(b)-1]); ok {
+			t.Fatalf("accepted truncated version %d", b[0])
+		}
+		if l, ok := InspectProfile(b); !ok || (b[0] == LimitedEnvelope) != (l == want) {
+			t.Fatalf("invalid metadata for version %d", b[0])
+		}
+	}
+	limited[1] = 255
+	for _, b := range [][]byte{nil, {255}, limited} {
+		if _, ok := InspectProfile(b); ok {
+			t.Fatal("accepted malformed profile")
+		}
+	}
+}

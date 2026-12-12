@@ -1,27 +1,48 @@
 import {modelSetup} from './model-setup.js';
 import {deviceLogin} from './device-login.js';
 import {showChoices} from './choices.js';
+import {connectionState} from './plan-status.js';
+import {fetchWithDeadline} from '../workspace/request.ts';
 
 const byId = id => document.getElementById(id);
 let state, selected, timer, controller, labels, company, lastSave;
 let showing = false, failure = false, rechecking = false;
 
-function savedConnections(providers,connected,limits) {
-  const ready = [], notices = [];
-  for (const p of providers.filter(p => connected.includes(p.id))) {
-    const limit = limits?.[p.id];
-    if (!limit) {ready.push(p.name);continue;}
+function connectionNotice(provider) {
+  const {name, status} = provider;
+  if (status === 'limited') {
+    const limit = state.limits[provider.id];
     const reset = limit.resetsAt * 1000;
     const when = reset > Date.now() ? labels.limitReset(new Intl.DateTimeFormat(document.documentElement.lang,
       {dateStyle:'medium',timeStyle:'short'}).format(reset)) : reset ? labels.checkAfterReset : '';
-    notices.push([labels.limited(p.name,labels.limitWindows[limit.window]),when].filter(Boolean).join(' '));
+    return [labels.limited(name,labels.limitWindows[limit.window]),when].filter(Boolean).join(' ');
   }
-  if (ready.length) notices.unshift(labels.connected(ready.join(', ')));
-  return notices.join(' ');
+  if (status === 'restore') return labels.reopenForChat(name);
+  if (status === 'signedIn') return labels.accountOnly(name);
+  if (status === 'unreadable') return labels.unreadablePlan(name);
+  if (status === 'pending') return labels.checkSaved;
+  return '';
 }
+
+function planNotice(providers, current) {
+  if (failure) return labels.plansError;
+  if (!state) return labels.loadingPlans;
+  if (current?.status === 'connecting') return labels.connecting;
+  if (current?.status === 'limited') return connectionNotice(current);
+  if (state.activity?.[selected]?.stage === 'failed') return labels.failedPlan;
+  if (current) return connectionNotice(current);
+  const issue = providers.find(p=>['unreadable','restore','limited'].includes(p.status));
+  return issue ? connectionNotice(issue) : '';
+}
+
 function draw() {
   const connected = state?.connected || [];
-  const providers = (state?.providers || []).map(p => ({...p,name:labels[p.id] || p.name}));
+  const providers = (state?.providers || []).map(provider => {
+    const status = connectionState(provider,state);
+    return {...provider, name:labels[provider.id] || provider.name, status,
+      detail:failure ? labels.connectionStates.unknown : labels.connectionStates[status]};
+  });
+  const current = providers.find(p=>p.id===selected);
   if (state) {
     showChoices(byId('plan-providers'),providers.filter(p => !p.custom),'plan-provider',selected);
     showChoices(byId('model-providers'),providers.filter(p => p.custom),'plan-provider',selected);
@@ -38,10 +59,8 @@ function draw() {
   const status = byId('plan-status');
   const busy = !failure && (!state || attempt?.stage === 'connecting');
   status.classList.toggle('busy',busy);
-  status.textContent = failure ? labels.plansError : !state ? labels.loadingPlans :
-    busy ? labels.connecting : pending ? labels.checkSaved : attempt?.stage === 'failed' ? labels.failedPlan :
-    savedConnections(providers,connected,state?.limits);
-  const method = !failure && state?.browserLogin && providers.find(p=>p.id===selected)?.method;
+  status.textContent = planNotice(providers,current);
+  const method = !failure && state?.browserLogin && current?.method;
   const form = method==='model';
   modelSetup(form ? selected : null,labels,refresh);
   const native = method==='device';
@@ -62,7 +81,7 @@ async function refresh() {
   clearTimeout(timer); controller?.abort();
   const active = new AbortController(); controller = active;
   try {
-    const response = await fetch('/api/plans',{signal:active.signal});
+    const response = await fetchWithDeadline('/api/plans',{signal:active.signal});
     if (!response.ok) throw new Error();
     const result = await response.json();
     if (active.signal.aborted) return;

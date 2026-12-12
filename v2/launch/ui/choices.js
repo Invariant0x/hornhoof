@@ -11,7 +11,13 @@ export function showChoices(grid, options, group, selected) {
   }
   for (const [index,item] of options.entries()) {
     const card = grid.children[index], input = card.querySelector('input');
-    card.querySelector('.pick-name').textContent = item.name;
+    const name = card.querySelector('.pick-name');
+    name.textContent = item.name;
+    if (item.detail) {
+      const detail = document.createElement('small');
+      detail.textContent = item.detail;
+      name.append(detail);
+    }
     input.checked = item.id === selected;
   }
 }

@@ -200,9 +200,15 @@ test('sign-in and invitation open their own company without creating a local one
     await page.goto(companyURL);
     await page.locator('a[href="#'+mode+'"]').click();
     await expect(page.getByRole('progressbar')).toHaveCount(0);
-    await page.locator('#address').fill(mode==='invite'?'https://existing.example/':'javascript:alert(1)');
-    await page.locator('#existing-step button').click();
-    await expect(page.locator('#address')).toBeFocused();
+    const invalid = mode==='invite'
+      ? ['https://existing.example/', 'https://existing.example/invite/a/b', companyURL+'invite/token']
+      : ['javascript:alert(1)', 'https://who@example.test/', companyURL];
+    for (const address of invalid) {
+      await page.locator('#address').fill(address);
+      await page.locator('#existing-step button').click();
+      await expect(page.locator('#address')).toBeFocused();
+      await expect(page).toHaveURL(companyURL+'#'+mode);
+    }
     await page.route(destination,route=>route.fulfill({contentType:'text/html',body:'<title>Existing company</title>'}));
     await page.locator('#address').fill(destination);
     await page.locator('#existing-step button').click();
@@ -643,3 +649,40 @@ test('a stalled conversation read releases the UI and retries the read',async({p
   await expect(page.locator('#conversation-log')).toContainText('Connection recovered',{timeout:9000});
   expect(reads).toBeGreaterThan(1);
 });
+
+for (const lang of ['en','ru']) {
+  test('provider readiness survives navigation and preserves the map in '+lang, async({page,request,companyURL})=>{
+    const world='cyberpunk';
+    await request.post(companyURL+'api/company',{data:{name:'Studio',world,template:'startup'}});
+    const assets=[];
+    page.on('request',r=>assets.push(new URL(r.url()).pathname));
+    let unlocked=false;
+    await page.route('**/api/plans',async route=>{
+      const original=await (await route.fetch()).json();
+      await route.fulfill({json:{...original,connected:['codex','custom_api','local_model','claude'],
+        ready:unlocked?['custom_api','local_model']:['custom_api'],pending:['kimi'],unreadable:['glm'],limits:{claude:{window:'seven_day'}}}});
+    });
+    await page.goto(companyURL);
+    await expect(page.locator('#agent-window')).toBeVisible();
+    await chooseLanguage(page,lang);
+    const original=await page.locator('#map-host .world-viewport').elementHandle();
+    await page.locator('[data-section="subscriptions"]').click();
+    const card=id=>page.locator('#connection-choices label:has(input[value="'+id+'"])');
+    await expect(card('codex')).toContainText(lang==='en'?'Signed in':'Вход выполнен');
+    await expect(card('custom_api')).toContainText(lang==='en'?'Chat ready':'Чат доступен');
+    await expect(card('local_model')).toContainText(lang==='en'?'Reopen project':'Открой проект');
+    await expect(card('kimi')).toContainText(lang==='en'?'Check needed':'Нужна проверка');
+    await expect(card('claude')).toContainText(lang==='en'?'Limit reached':'Лимит исчерпан');
+    await expect(card('glm')).toContainText(lang==='en'?'Reconnect':'Подключи заново');
+    await card('local_model').click();
+    await expect(page.locator('#plan-status')).toContainText(lang==='en'?'project manager':'менеджер проектов');
+    expect(await page.locator('#company-sheet').evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+    await page.locator('#map-home').click();
+    unlocked=true;
+    await page.locator('[data-section="subscriptions"]').click();
+    await expect(card('local_model')).toContainText(lang==='en'?'Chat ready':'Чат доступен');
+    await page.locator('#map-home').click();
+    expect(await original.evaluate(el=>el===document.querySelector('#map-host .world-viewport'))).toBe(true);
+    expect(assets.filter(path=>path.includes('/art/runtime/'))).toEqual([]);
+  });
+}

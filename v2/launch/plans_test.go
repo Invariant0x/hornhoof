@@ -89,7 +89,9 @@ func TestOnlyMachineCanStoreItsProviderProfile(t *testing.T) {
 		{"PUT", "codex", proof, "http://127.0.0.1:18472", blob, 403}, {"PUT", "claude", proof, "", blob, 403},
 		{"POST", "codex", proof, "", "connecting", 204}, {"POST", "codex", proof, "", "unrecognized", 400},
 		{"POST", "claude", proof, "", "failed", 403},
-		{"PUT", "codex", proof, "", "test", 400}, {"PUT", "codex", proof, "", blob, 204},
+		{"PUT", "codex", proof, "", "test", 400},
+		{"PUT", "codex", proof, "", "\x02" + strings.Repeat("x", 31), 400},
+		{"PUT", "codex", proof, "", blob, 204},
 	} {
 
 		if w := call(test.method, test.id, test.token, test.origin, test.body); w.Code != test.want {
@@ -104,5 +106,61 @@ func TestOnlyMachineCanStoreItsProviderProfile(t *testing.T) {
 	}
 	if w := call("GET", "codex", proof, "", ""); w.Code != 200 || w.Body.String() != blob {
 		t.Fatal("sealed profile did not round trip")
+	}
+}
+
+func TestChatReadinessFollowsActivationAndRestart(t *testing.T) {
+	d := testDisk(t)
+	app := newApplication(d, "boot")
+	for _, id := range []string{"codex", "local_model", "custom_api"} {
+		if err := d.WriteFile(plan.ProfileFile(id), append([]byte{plan.BrowserEnvelope}, []byte(strings.Repeat("private-fixture", 6))...)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	public, _ := plan.PublicKey(plan.ScopedKey([]byte("fixture"), "claude"))
+	limited, _ := plan.SealLimited(public, []byte("test"), plan.UsageLimit{Window: "seven_day"})
+	if err := d.WriteFile(plan.ProfileFile("claude"), limited); err != nil {
+		t.Fatal(err)
+	}
+	pending, _ := plan.SealPending(public, []byte("test"))
+	if err := d.WriteFile(plan.ProfileFile("kimi"), pending); err != nil {
+		t.Fatal(err)
+	}
+	check := func(a *application, expected string) {
+		t.Helper()
+		r := roomCall(a.local, "GET", "/api/plans", "")
+		var state struct {
+			Ready              json.RawMessage
+			Connected, Pending []string
+			Limits             map[string]plan.UsageLimit
+		}
+		if r.Code != 200 || json.Unmarshal(r.Body.Bytes(), &state) != nil || string(state.Ready) != expected || len(state.Connected) != 4 || len(state.Pending) != 1 || state.Limits["claude"].Window != "seven_day" {
+			t.Fatalf("expected ready %s, got %s HTTP %d", expected, state.Ready, r.Code)
+		}
+		if strings.Contains(r.Body.String(), "private-fixture") {
+			t.Fatal("private model data escaped")
+		}
+	}
+	check(app, "[]")
+	app.team.models.set("local_model", modelConnection{Model: "private-fixture", BaseURL: "http://private-fixture"})
+	check(app, `["local_model"]`)
+	check(newApplication(d, "restart"), "[]")
+}
+
+func TestInvalidProfileIsIsolatedFromHealthyPlans(t *testing.T) {
+	d := testDisk(t)
+	h := routes(d, "boot")
+	if e := d.WriteFile(plan.ProfileFile("custom_api"), append([]byte{plan.EnvelopeVersion}, make([]byte, 64)...)); e != nil {
+		t.Fatal(e)
+	}
+	for _, malformed := range [][]byte{{}, {255}, {plan.LimitedEnvelope, 255}, {plan.BrowserEnvelope}} {
+		if e := d.WriteFile(plan.ProfileFile("codex"), malformed); e != nil {
+			t.Fatal(e)
+		}
+		r := roomCall(h, "GET", "/api/plans", "")
+		var state struct{ Unreadable, Connected []string }
+		if r.Code != 200 || json.Unmarshal(r.Body.Bytes(), &state) != nil || len(state.Unreadable) != 1 || state.Unreadable[0] != "codex" || len(state.Connected) != 1 || state.Connected[0] != "custom_api" {
+			t.Fatalf("one damaged profile broke the status list: %d %v", r.Code, state)
+		}
 	}
 }

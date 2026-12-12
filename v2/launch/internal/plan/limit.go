@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"slices"
 )
 
 const LimitedEnvelope byte = 4
@@ -32,14 +33,13 @@ func ReadLimit(header []byte) (UsageLimit, error) {
 
 // The visible status and its encrypted copy travel in one atomic profile record.
 func SealLimited(public, data []byte, l UsageLimit) ([]byte, error) {
+	index := slices.Index(windows[:], l.Window)
+	if index < 0 {
+		return nil, fmt.Errorf("unsupported usage window")
+	}
 	header := make([]byte, HeaderSize)
 	header[0] = LimitedEnvelope
-	for i, w := range windows {
-		if w == l.Window {
-			header[1] = byte(i)
-			break
-		}
-	}
+	header[1] = byte(index)
 	binary.BigEndian.PutUint64(header[2:], uint64(l.ResetsAt))
 	if _, err := ReadLimit(header); err != nil {
 		return nil, err

@@ -12,6 +12,27 @@ import (
 const BrowserEnvelope byte = 2
 const PendingEnvelope byte = 3
 
+// The largest minimum prefix covers a limited profile with a nonempty payload.
+const ProfilePrefixSize = HeaderSize + box.AnonymousOverhead + len(limitTag) + HeaderSize + 1
+
+// InspectProfile checks the envelope shape. Only the machine can authenticate the ciphertext.
+func InspectProfile(b []byte) (UsageLimit, bool) {
+	if len(b) > 0 {
+		switch b[0] {
+		case EnvelopeVersion:
+			return UsageLimit{}, len(b) > EnvelopeSize
+		case BrowserEnvelope:
+			return UsageLimit{}, len(b) > 1+box.AnonymousOverhead
+		case PendingEnvelope:
+			return UsageLimit{}, len(b) > 1+box.AnonymousOverhead+len(pendingTag)
+		case LimitedEnvelope:
+			limit, err := ReadLimit(b)
+			return limit, err == nil && len(b) >= ProfilePrefixSize
+		}
+	}
+	return UsageLimit{}, false
+}
+
 func ScopedKey(machine []byte, id string) []byte {
 	key, _ := hex.DecodeString(Grant(string(machine), "profile/"+id))
 	return key
