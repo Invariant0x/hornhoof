@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import { AgentWindowLayout, WordButton } from '../../../apps/web/src/screens/AgentWindowLayout';
 import { Navigation, type Camera } from './navigation';
+import type { ConnectionEditor } from './subscriptions/Screen';
 import { PanelFrame } from '../../../apps/web/src/ui/SidePanels';
 import { ChatComposer } from '../../../apps/web/src/ui/ChatComposer';
 import { Markdown } from '../../../apps/web/src/ui/Markdown';
@@ -23,6 +24,7 @@ import type { Language } from '../../../apps/web/src/i18n/plural';
 import type { Messages } from '../../../apps/web/src/i18n/en';
 
 const TrackerScreen = lazy(() => import('./tracker/Screen'));
+const Subscriptions = lazy(() => import('./subscriptions/Screen'));
 const Inbox = lazy(() => import('../../../apps/web/src/ui/Inbox').then((m) => ({ default: m.Inbox })));
 type Agent = { id: string; name: string; department?: string };
 const orchestrator = { id: 'orchestrator', name: 'Orchestrator' };
@@ -39,6 +41,7 @@ type Options = {
   language: Language;
   labels: Record<string, string>;
   logout: () => Promise<void>;
+  connectionEditor: ConnectionEditor;
 };
 type Mode = 'open' | 'minimized' | 'closed';
 
@@ -398,6 +401,11 @@ export async function mountWindow(options: Options, signal: AbortSignal, camera:
         }}
       >
         <Navigation options={opts} camera={camera} scale={scale} />
+        {opts.page === workspaceRoutes.subscriptions && !opts.remote && (
+          <Suspense fallback={null}>
+            <Subscriptions editor={opts.connectionEditor} labels={opts.labels} />
+          </Suspense>
+        )}
         {opts.page === workspaceRoutes.tasks && (
           <Suspense
             fallback={

@@ -212,6 +212,7 @@ test('a machine receipt is reflected in an existing company without repeating se
   await request.post(project.url+'api/company',{data:{name:'Existing studio',world:'cyberpunk',template:'studio'}});
   await page.goto(project.url);await page.locator('#game-sections [data-section="subscriptions"]').click();
   await expect(page.getByRole('progressbar')).toHaveCount(0);
+  await page.locator('#company-sheet .head-actions .btn:not(.ghost)').click();
   await page.locator('#plan-providers label:has(input[value="claude"])').click();
   await expect(page.locator('#plan-command')).toBeVisible();
   const {instance}=await (await request.get(project.url+'api/plans')).json();
@@ -227,7 +228,7 @@ test('a machine receipt is reflected in an existing company without repeating se
   expect(response.status()).toBe(204);
   await expect(page.locator('#plan-status')).toContainText('Claude');
   await expect(page.locator('#plan-instructions')).toBeHidden();
-  await page.locator('#finish').click();await expect(page.locator('#heading')).toHaveText('Existing studio');
+  await page.locator('#map-home').click();await expect(page.locator('#company-title')).toHaveText('Existing studio');
 });
 
 test('the device prompt keeps the code and its copy action aligned',async({page,companyURL,request})=>{
@@ -240,13 +241,14 @@ test('the device prompt keeps the code and its copy action aligned',async({page,
     const data=method==='POST'?{session:'local-test'}:{stage:'waiting',url:'https://auth.openai.com/codex/device',code:'TEST-CODE'};
     return route.fulfill({status:method==='DELETE'?204:200,contentType:'application/json',body:method==='DELETE'?'':JSON.stringify(data)});
   });
+  await page.locator('#company-sheet .head-actions .btn:not(.ghost)').click();
   await page.locator('#plan-providers label:has(input[value="codex"])').click();
   await page.locator('#device-start').click();
   await expect(page.locator('#device-code')).toHaveText('TEST-CODE');
   const a=await page.locator('#device-code').boundingBox(), b=await page.locator('#copy-code').boundingBox();
   expect(Math.abs(a.y-b.y)).toBeLessThan(1);
   expect(Math.abs(a.height-b.height)).toBeLessThan(1);
-  const footer=await page.locator('#finish').boundingBox();
+  const footer=await page.locator('.connection-editor > button').boundingBox();
   expect(footer.y).toBeGreaterThan(b.y+b.height);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
   await page.locator('#device-cancel').click();
@@ -378,7 +380,9 @@ test('Start game stays available before and after a confirmed model',async({page
   expect(Math.abs(back.y-button.y)).toBeLessThan(1);
   await start.click();await expect(page.locator('#company-title')).toHaveText('Delta');
   await page.locator('#game-sections [data-section="subscriptions"]').click();
-  await expect(page.getByRole('button',{name:'Open company'})).toBeVisible();
+  await expect(page.locator('#company-sheet h1')).toHaveText('Subscriptions & API');
+  await expect(page.locator('#company-sheet #plan-entry, #company-sheet #plans-step')).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Open company'})).toHaveCount(0);
   await expect(skip).toBeHidden();
 });
 
@@ -478,7 +482,8 @@ test('Egypt keeps the same canvas and camera while the subscriptions scroll is o
     await nav.locator('a').click();
     await expect(page.locator('#company-sheet')).toBeVisible({timeout:2500});
     await expect(nav).toBeVisible();
-    await expect(page.locator('#company-sheet')).toHaveCSS('border-image-source',/drawer\.webp/);
+    await expect(page.locator('#company-sheet')).toHaveClass(/subscriptions-page/);
+    await expect(page.locator('#company-sheet .people-head')).toBeVisible();
     await expect(nav).toHaveCSS('border-image-source',/drawer\.webp/);
     expect(await canvas.evaluate(node=>node===window.firstWorldCanvas)).toBe(true);
     await page.locator('#map-home').click();
@@ -734,6 +739,7 @@ for (const lang of ['en','ru']) {
     await chooseLanguage(page,lang);
     const original=await page.locator('#map-host .world-viewport').elementHandle();
     await page.locator('[data-section="subscriptions"]').click();
+    await page.locator('#company-sheet .head-actions .btn:not(.ghost)').click();
     const card=id=>page.locator('#connection-choices label:has(input[value="'+id+'"])');
     await expect(card('codex')).toContainText(lang==='en'?'Signed in':'Вход выполнен');
     await expect(card('custom_api')).toContainText(lang==='en'?'Chat ready':'Чат доступен');
@@ -741,12 +747,14 @@ for (const lang of ['en','ru']) {
     await expect(card('kimi')).toContainText(lang==='en'?'Check needed':'Нужна проверка');
     await expect(card('claude')).toContainText(lang==='en'?'Limit reached':'Лимит исчерпан');
     await expect(card('glm')).toContainText(lang==='en'?'Reconnect':'Подключи заново');
+    await page.locator('#company-sheet .head-actions .ghost').click();
     await card('local_model').click();
     await expect(page.locator('#plan-status')).toContainText(lang==='en'?'project manager':'менеджер проектов');
     expect(await page.locator('#company-sheet').evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
     await page.locator('#map-home').click();
     unlocked=true;
     await page.locator('[data-section="subscriptions"]').click();
+    await page.locator('#company-sheet .head-actions .ghost').click();
     await expect(card('local_model')).toContainText(lang==='en'?'Chat ready':'Чат доступен');
     await page.locator('#map-home').click();
     expect(await original.evaluate(el=>el===document.querySelector('#map-host .world-viewport'))).toBe(true);
@@ -757,6 +765,7 @@ for (const lang of ['en','ru']) {
 test('changing the model format keeps custom addresses and follows untouched defaults',async({page,companyURL,request})=>{
   await request.post(companyURL+'api/company',{data:{name:'Studio',world:'cyberpunk'}});
   await page.goto(companyURL+'#plans');
+  await page.locator('#company-sheet .head-actions .ghost').click();
   const select=page.locator('#model-setup select');
   const address=page.locator('#model-setup input[name=baseUrl]');
   await page.locator('#model-providers label:has(input[value="local_model"])').click();
@@ -781,6 +790,7 @@ test('a stalled model check allows editing without a second automatic request',a
     if (++writes>1) return route.fulfill({status:204});
   });
   await page.goto(companyURL+'#plans');
+  await page.locator('#company-sheet .head-actions .ghost').click();
   await page.locator('#model-providers label:has(input[value="local_model"])').click();
   const model=page.locator('#model-setup input[name=model]');
   await model.fill('local-fixture');
@@ -808,6 +818,7 @@ test('a stalled device request unlocks Connect and keeps manual retry',async({pa
     return route.fulfill({json:{stage:'waiting',url:'https://example.test/device',code:'TEST-CODE'}});
   });
   await page.goto(companyURL+'#plans');
+  await page.locator('#company-sheet .head-actions .btn:not(.ghost)').click();
   await page.locator('#plan-providers label:has(input[value="codex"])').click();
   const start=page.locator('#device-start');
   await start.click();

@@ -1,14 +1,16 @@
 import {modelSetup} from './model-setup.js';
 import {deviceLogin} from './device-login.js';
 import {showChoices} from './choices.js';
-import {connectionState} from './plan-status.js';
+import {connectionState, accountRows} from './plan-status.js';
 import {fetchWithDeadline} from '../workspace/request.ts';
 import {showDisconnect} from './disconnect.js';
 
 const byId = id => document.getElementById(id);
-let state, selected, timer, controller, labels, company, lastSave;
+let state, selected, timer, controller, labels, manage, lastSave;
 let showing = false, failure = false, rechecking = false;
-let createAbort;
+let createAbort, activeHost, group, changed;
+const controls=byId('connection-controls');
+const home=controls.parentNode;
 const createButton=byId('new-connection').querySelector('button');
 const createResult=byId('connection-result');
 
@@ -51,16 +53,16 @@ function draw() {
     showChoices(byId('plan-providers'),providers.filter(p => !p.custom),'plan-provider',selected);
     showChoices(byId('model-providers'),providers.filter(p => p.custom),'plan-provider',selected);
   }
-  byId('connection-add').hidden = !company || !current || failure;
+  byId('subscriptions-title').hidden = group === 'api';
+  byId('models-title').hidden = group === 'plan';
+  byId('plan-providers').hidden = group === 'api';
+  byId('model-providers').hidden = group === 'plan';
+  byId('connection-add').hidden = !manage || !current || failure;
   const pending = state?.pending?.includes(selected);
   const limited = state?.limits?.[selected];
   const attempt = state?.activity?.[selected];
   if (rechecking && attempt?.stage === 'saved' && attempt.at !== lastSave) rechecking = false;
   byId('plan-retry-row').hidden = !failure;
-  byId('skip-plan').hidden = Boolean(company || connected.length);
-  byId('plan-back').hidden = Boolean(company);
-  const start = byId('finish');
-  start.textContent = company ? labels.openCompany : labels.startGame;
   const status = byId('plan-status');
   const busy = !failure && (!state || attempt?.stage === 'connecting');
   status.classList.toggle('busy',busy);
@@ -74,7 +76,8 @@ function draw() {
   const box = byId('plan-instructions');
   box.hidden = form || native || !selected || !state || failure || (connected.includes(selected) && !rechecking && !limited);
   const saved = connected.includes(selected) || pending || state?.unreadable?.includes(selected);
-  showDisconnect(company && !failure && !busy && saved ? selected : null, labels, disconnected, current?.name);
+  showDisconnect(manage && !failure && !busy && saved ? selected : null, labels, disconnected, current?.name);
+  changed?.(state, failure, selected);
   if (box.hidden) return;
   const windows = (state.hostOS || (/Windows/i.test(navigator.userAgent) ? 'windows' : '')) === 'windows';
   const args = ['connect',location.port,selected,state.instance, ...(rechecking && !limited ? ['--sign-in-again'] : [])].join(' ');
@@ -108,27 +111,50 @@ async function refresh() {
   if (!document.hidden && !byId('plan-instructions').hidden) timer = setTimeout(refresh,2500);
 }
 
-export function showPlans(visible, text, currentCompany, previous) {
-  labels = text; company = currentCompany;
-  if (!visible) {
-    showDisconnect(null,labels,refresh);
-    resetCreation();
-    clearTimeout(timer); controller?.abort(); showing = false; deviceLogin(null,labels,refresh); modelSetup(null,labels,refresh); return;
-  }
-  if (!showing) {
-    showing = true; state = null; selected = previous || null; failure = rechecking = false;
-    for (const id of ['plan-providers','model-providers']) byId(id).replaceChildren();
-    refresh();
-  }
-  draw();
-}
-
 function resetCreation() {
   createAbort?.abort(); createAbort = undefined;
   byId('connection-add').open = false; byId('connection-name').value = '';
   createResult.textContent = '';
   createButton.disabled = false;
 }
+
+export const connectionEditor = {
+  accountRows,
+  mount(host, text, options) {
+    if (activeHost === host) {
+      labels = text; manage = Boolean(options.manage); changed = options.changed;
+      draw();
+      return;
+    }
+    activeHost = host; labels = text;
+    manage = Boolean(options.manage); changed = options.changed;
+    showing = true; state = null; failure = rechecking = false;
+    selected = options.previous || null;
+    group = manage ? 'all' : null;
+    for (const id of ['plan-providers','model-providers']) byId(id).replaceChildren();
+    controls.hidden = false;
+    host.appendChild(controls);
+    refresh();
+  },
+  unmount(host) {
+    if (activeHost !== host) return;
+    showDisconnect(null,labels,refresh);
+    resetCreation();
+    clearTimeout(timer); controller?.abort();
+    showing = false; activeHost = undefined; changed = undefined; state = null;
+    deviceLogin(null,labels,refresh); modelSetup(null,labels,refresh);
+    controls.hidden = true;
+    home?.appendChild(controls);
+  },
+  edit(newGroup, id) {
+    group = newGroup;
+    resetCreation();
+    selected = id || null;
+    rechecking = id ? (state?.connected?.includes(id) || false) : false;
+    lastSave = id ? state?.activity?.[id]?.at : undefined;
+    draw();
+  }
+};
 
 byId('connection-choices').addEventListener('change', event => {
   resetCreation();

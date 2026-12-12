@@ -127,11 +127,18 @@
         <fieldset class="choice-list" id="template-grid" aria-labelledby="heading"></fieldset>
         <div class="actions"><a href="#name" data-text="back">Back</a><button class="primary" type="submit" data-text="next">Continue</button></div>
       </form>
-      <div id="wizard-plans"><section id="plans-step" hidden>
+      <section id="plans-step" hidden>
         <div class="plan-intro">
           <p data-text="planIntro">Connect now or add a model later from your company.</p>
           <button type="submit" form="plan-entry" id="skip-plan" data-text="skip" hidden>Skip connection</button>
         </div>
+        <div id="setup-connection-slot"></div>
+        <form id="plan-entry" class="actions plan-navigation">
+          <a id="plan-back" href="#types" data-text="back">Back</a>
+          <button id="finish" class="primary" type="submit">Start game</button>
+        </form>
+      </section>
+      <div id="connection-controls" hidden>
         <div id="connection-choices">
           <h2 id="subscriptions-title" data-text="personalPlans">Personal subscriptions</h2>
           <fieldset class="choice-list" id="plan-providers" aria-labelledby="subscriptions-title"></fieldset>
@@ -187,11 +194,6 @@
           </div>
         </section>
         </div>
-        <form id="plan-entry" class="actions plan-navigation">
-          <a id="plan-back" href="#types" data-text="back">Back</a>
-          <button id="finish" class="primary" type="submit">Start game</button>
-        </form>
-      </section>
       </div>
       <template id="choice-option"><label class="template-choice">
         <input type="radio">
@@ -221,9 +223,7 @@
           </header>
           <div id="game-camera"></div>
           <button id="open-agent" class="hud" type="button" data-text="orchestrator"></button>
-          <section id="company-sheet" class="workspace-sheet" aria-labelledby="connections-heading" hidden>
-            <h2 id="connections-heading" tabindex="-1" data-text="managePlans"></h2>
-          </section>
+
           <section id="settings-pane" class="settings-sheet workspace-sheet" hidden>
             <h2 id="settings-heading" tabindex="-1" data-text="settingsLabel">
             </h2>

@@ -17,6 +17,7 @@ test('review assigned agents before disconnect',async({page,request,companyURL})
   });
   await page.goto(companyURL+'#plans');
   await expect(page.locator('#agent-window')).toHaveCSS('display','none');
+  await page.locator('#company-sheet .head-actions .btn:not(.ghost)').click();
   await page.click('#plan-providers label:has(input[value="claude"])');
   await page.click('#disconnect-open');
   await expect(page.locator('#disconnect-target')).toHaveText('Claude');

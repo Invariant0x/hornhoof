@@ -1,5 +1,10 @@
 import {messages} from './messages.js';
 
+export function placeLanguage(host) {
+  const languages = document.querySelector('.language-picker');
+  if (languages.parentNode !== host) host.append(languages);
+}
+
 export function initLanguages(saved, change) {
   const trigger=document.getElementById('languages'), list=document.getElementById('locale-options');
   const options=Array.from(list.children);

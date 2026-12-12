@@ -2,6 +2,7 @@ const {test,expect}=require('./launch-fixture.cjs');
 test('local model connection flow',async({page,request,companyURL})=>{
   await request.post(companyURL+'api/company',{data:{name:'Studio',world:'cyberpunk',template:'startup'}});
   await page.goto(companyURL+'#plans');
+  await page.locator('#company-sheet .head-actions .ghost').click();
   await page.locator('#model-providers label:has(input[value="local_model"])').click();
   await page.locator('#connection-add summary').click();
   await expect(page.locator('#model-setup')).toBeHidden();
@@ -22,6 +23,8 @@ test('local model connection flow',async({page,request,companyURL})=>{
   await expect(keyInput).toHaveJSProperty('required',true);
   await expect(page.locator('#connection-add')).toHaveJSProperty('open',false);
   await page.reload();
+  await expect(page.locator('#company-sheet tr.rm')).toContainText('my-local');
+  await page.locator('#company-sheet .head-actions .ghost').click();
   await page.locator('#model-providers label:has(input[value="local_model"])').click();
   await expect(page.locator('#model-providers input[value="'+fullId+'"]')).toHaveCount(1);
   await expect(page.locator('#model-providers input:checked')).toHaveValue('local_model');

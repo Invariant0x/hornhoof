@@ -7,13 +7,27 @@ import (
 	"errors"
 	"io/fs"
 	"net/http"
+	"os"
 	"sort"
 	"strings"
 
 	"github.com/Invariant0x/hornhoof/v2/launch/internal/plan"
 )
 
-func (t *companyService) controlConnection(w http.ResponseWriter, r *http.Request, d directory) {
+func (t *companyService) controlConnection(w http.ResponseWriter, r *http.Request, d directory, owner string) {
+	if r.URL.Path == "/api/team/connections" {
+		if r.Method != "GET" {
+			result(w, 405, nil)
+			return
+		}
+		byConnection, err := t.assignments(d)
+		if err != nil {
+			result(w, 500, nil)
+			return
+		}
+		result(w, 200, map[string]any{"assignments": byConnection, "host": os.Getenv("HORNHOOF_MANAGER_HOST"), "owner": owner})
+		return
+	}
 	if r.Method != "GET" && r.Method != "DELETE" {
 		result(w, 405, nil)
 		return
@@ -36,18 +50,18 @@ func (t *companyService) controlConnection(w http.ResponseWriter, r *http.Reques
 	result(w, status, value)
 }
 
-func (t *companyService) assignedAgents(d directory, id string) ([]teamAgent, error) {
-	list := []teamAgent{}
+func (t *companyService) assignments(d directory) (map[string][]teamAgent, error) {
+	byConnection := map[string][]teamAgent{}
 	for _, a := range d.Agents {
 		chosen, err := readConnection(t.disk, a.ID)
 		if err != nil {
 			return nil, err
 		}
-		if chosen == id {
-			list = append(list, a)
+		if chosen != "" {
+			byConnection[chosen] = append(byConnection[chosen], a)
 		}
 	}
-	return list, nil
+	return byConnection, nil
 }
 
 func connectionToken(proof, id string, agents []teamAgent, sealed []byte) string {
@@ -65,9 +79,13 @@ func (t *companyService) connectionResult(d directory, id, method, confirmation 
 		t.models.writes.Lock()
 		defer t.models.writes.Unlock()
 	}
-	agents, err := t.assignedAgents(d, id)
+	byConnection, err := t.assignments(d)
 	if err != nil {
 		return 500, nil
+	}
+	agents := byConnection[id]
+	if agents == nil {
+		agents = []teamAgent{}
 	}
 	sealed, err := t.disk.ReadFile(plan.ProfileFile(id))
 	if errors.Is(err, fs.ErrNotExist) {

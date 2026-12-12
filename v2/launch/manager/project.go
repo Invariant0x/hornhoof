@@ -224,14 +224,21 @@ func projectPort(old *project, existing []project) (int, error) {
 	}
 	return availablePort(existing)
 }
+func composeValue(s string) string {
+	quoted, _ := json.Marshal(strings.ReplaceAll(s, "$", "$$"))
+	return string(quoted)
+}
+
 func renderCompose(name, display, tag string, port, percent, diskGiB int, limits limits, browserKeys ...launchKeys) string {
 	diskSettings := ""
 	if diskGiB > 0 {
 		size := int64(diskGiB) << 30
 		nameSetting := ""
 		if display != "" {
-			quoted, _ := json.Marshal(strings.ReplaceAll(display, "$", "$$"))
-			nameSetting = "      HORNHOOF_PROJECT_NAME: " + string(quoted) + "\n"
+			nameSetting = "      HORNHOOF_PROJECT_NAME: " + composeValue(display) + "\n"
+		}
+		if host, err := os.Hostname(); err == nil {
+			nameSetting += "      HORNHOOF_MANAGER_HOST: " + composeValue(host) + "\n"
 		}
 		if len(browserKeys) > 0 {
 			nameSetting += "      HORNHOOF_LINK_WRAP_KEY: " + browserKeys[0].link + "\n"

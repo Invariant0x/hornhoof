@@ -2,9 +2,9 @@ import {companyAccess} from './company-access.js';
 import workspaceRoutes from './workspace-routes.json' with {type:'json'};
 import {showWorkspaceHeader} from './workspace-header.js';
 import { enterWorkspace, leaveWorkspace } from './workspace.js';
-import { showPlans } from './plans.js';
+import { connectionEditor } from './plans.js';
 import { messages } from './messages.js';
-import { initLanguages } from './language-menu.js';
+import { initLanguages, placeLanguage } from './language-menu.js';
 import { companyAddress } from './connection.js';
 import { renderTemplates, renderCompany } from './company-templates.js';
 import { initWorlds, renderWorlds } from './world-picker.js';
@@ -73,12 +73,12 @@ function render() {
   document.documentElement.lang = language;
   document.documentElement.dataset.world = world;
   document.documentElement.dataset.surface = pack.surface || '';
-  for (const id of panels) byId(id + '-step').hidden = id !== panel || !ready;
+  const inCompany = Boolean(company && workspacePages.has(step));
+  for (const id of panels) byId(id + '-step').hidden = id !== panel || !ready || (id === 'plans' && inCompany);
   for (const el of document.querySelectorAll('[data-text]')) el.textContent = labels[el.dataset.text];
   byId('guest-entry').hidden = !guest;
   if (guest) access.guest();
   progress(labels);
-  showPlans(step === 'plans', labels, company, draft.provider);
   let title = guest ? labels[location.pathname.startsWith('/invite/') ? 'joinCompany' : 'signin'] : labels[step];
   let notice = labels[error] || '';
   if (step === 'world' && !renderWorlds(packs, world, language, labels)) notice = labels.empty;
@@ -86,19 +86,28 @@ function render() {
     draft.template = renderTemplates(pack,language,draft.template,labels);
   }
   if (panel === 'existing') byId('address-label').textContent = step === 'invite' ? labels.invitationLink : labels.companyAddress;
-  const inCompany=Boolean(company && workspacePages.has(step));
-  const sheet=byId('company-sheet'), plans=byId('plans-step'), holder=inCompany?sheet:byId('wizard-plans');
-  if(plans.parentNode!==holder)holder.append(plans);
-  sheet.hidden=!inCompany || step!=='plans';
   byId('settings-pane').hidden=!inCompany || step!=='settings';
   byId('scene-step').hidden=!inCompany || !ready;
+  placeLanguage(inCompany ? byId('settings-pane') : document.querySelector('.shell header'));
   showWorkspaceHeader(inCompany?company:null,labels);
   if (inCompany) {
     if (step === workspaceRoutes.settings) access.settings();
     title = company.name;
     const departments = renderCompany(pack,company,language);
-    enterWorkspace({pack,company,language,labels,departments,page:step,remote,logout: access.logout});
+    enterWorkspace({pack,company,language,labels,departments,page:step,remote,logout: access.logout,connectionEditor});
   } else leaveWorkspace();
+  const slot = byId('setup-connection-slot');
+  if (step === 'plans' && !company) {
+    byId('finish').textContent = labels.startGame;
+    connectionEditor.mount(slot, labels, {
+      previous: draft.provider,
+      changed: state => {
+        byId('skip-plan').hidden = Boolean(state?.connected?.length);
+      }
+    });
+  } else {
+    connectionEditor.unmount(slot);
+  }
   byId('heading').textContent = title;
   document.title = title + ' | Hornhoof';
   byId('notice').textContent = notice;
@@ -125,7 +134,7 @@ function navigate(focus = true) {
   address.setCustomValidity('');
   nameField.setCustomValidity('');
   render();
-  if (focus && step!=='scene' && step!==workspaceRoutes.tasks) byId(company && step==='plans'?'connections-heading':step==='settings'?'settings-heading':'heading').focus();
+  if (focus && step!=='scene' && step!==workspaceRoutes.tasks && !(company && step==='plans')) byId(step==='settings'?'settings-heading':'heading').focus();
 }
 
 function openCompany(value) {
@@ -156,7 +165,7 @@ async function load() {
 
 async function create(event) {
   event.preventDefault();
-  if (company) {location.hash='scene';return;}
+  if (company) return;
   const buttons = Array.from(event.currentTarget.elements);
   if (buttons.some(button => button.disabled)) return;
   for (const button of buttons) button.disabled = true;

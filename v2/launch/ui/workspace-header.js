@@ -1,7 +1,6 @@
 const account = document.getElementById('workspace-account');
 const menu = document.getElementById('account-menu');
-const languages = document.querySelector('.language-picker');
-const wizardHeader = document.querySelector('.shell header');
+
 
 function closeMenu() {
   menu.hidden = true;
@@ -29,8 +28,6 @@ document.addEventListener('keydown', (e) => {
 });
 
 export function showWorkspaceHeader(company, labels) {
-  const holder = company ? document.getElementById('settings-pane') : wizardHeader;
-  if (languages.parentNode !== holder) holder.append(languages);
   if (!company) {
     closeMenu();
     return;

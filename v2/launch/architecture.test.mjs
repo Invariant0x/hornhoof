@@ -50,3 +50,24 @@ test('the setup, shared workspace and schematic stay independent of game packs',
     assert.doesNotMatch(path, /(^worlds\/|\/src\/world(-packs)?\/|^workspace\/(isometric|opening-city)\.)/);
   }
 });
+
+test('only the shell owns navigation and the wizard owns setup progression', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const read = path => readFile(new URL(path, import.meta.url), 'utf8');
+  const html = await read('ui/index.html');
+  for (const id of ['game-brand', 'game-sections', 'workspace-account', 'version-mark', 'plans-step', 'plan-entry']) {
+    assert.equal(html.split('id="' + id + '"').length - 1, 1, id);
+  }
+  assert.doesNotMatch(await read('ui/picker.js'), /\.append(?:Child)?\(plans\)|company-sheet/);
+  assert.doesNotMatch(await read('ui/plans.js'), /wizard-plans|plans-step|openCompany|plan-back|skip-plan|plan-entry|company-sheet/);
+  const {metafile:{inputs}} = await build({
+    absWorkingDir:cwd, entryPoints:['workspace/subscriptions/Screen.tsx'], bundle:true,
+    packages:'external', format:'esm', outdir:'out', write:false, metafile:true,
+  });
+  for (const path of Object.keys(inputs)) {
+    assert.doesNotMatch(path, /^(workspace\/(navigation|window)\.tsx|ui\/(picker|plans|workspace-header)\.js|worlds\/)/);
+    if (path.startsWith('workspace/subscriptions/')) {
+      assert.doesNotMatch(await read(path), /<Navigation\b|<nav\b|game-topbar|game-sections|workspace-account|plans-step|plan-entry/);
+    }
+  }
+});

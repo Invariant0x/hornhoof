@@ -10,3 +10,14 @@ export function connectionState({id, method}, state) {
   }
   return stage === 'failed' ? 'failed' : 'disconnected';
 }
+
+export function accountRows(state, assignments) {
+  return (state.providers || []).reduce((rows, p) => {
+    const status = connectionState(p, state);
+    const named = p.providerId;
+    const agents = assignments ? (assignments[p.id] || []) : null;
+    if (status === 'disconnected' && !named && !agents?.length) return rows;
+    rows.push({ id: p.id, providerId: named || p.id, name: p.name, status, agents, limit: state.limits?.[p.id] });
+    return rows;
+  }, []);
+}
