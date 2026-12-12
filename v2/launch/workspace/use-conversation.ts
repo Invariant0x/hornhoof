@@ -29,9 +29,10 @@ async function conversation(path: string, init: RequestInit): Promise<View> {
 export function useConversation(visible: boolean, path: string) {
   const [view, setView] = useState<View | null>(null);
   const [unavailable, setUnavailable] = useState(false);
+  const [confirmed, setConfirmed] = useState(false);
   const reader = useRef<Reader | null>(null);
   useEffect(() => {
-    if (!visible) return;
+    if (!visible) { setConfirmed(false); return; }
     let timer: ReturnType<typeof setTimeout>;
     let pending: AbortController | undefined;
     function stop() {
@@ -42,6 +43,7 @@ export function useConversation(visible: boolean, path: string) {
       stop();
       setView(next);
       setUnavailable(false);
+      setConfirmed(true);
       if (!document.hidden) timer = setTimeout(refresh, next.turns.some(awaitingReply) ? 650 : 4500);
     }
     async function read() {
@@ -55,6 +57,7 @@ export function useConversation(visible: boolean, path: string) {
       } catch {
         if (request.signal.aborted) return;
         setUnavailable(true);
+        setConfirmed(false);
         timer = setTimeout(refresh, 4500);
       }
     }
@@ -64,6 +67,7 @@ export function useConversation(visible: boolean, path: string) {
     document.addEventListener('visibilitychange', refresh);
     return () => {
       reader.current = null;
+      setConfirmed(false);
       stop();
       document.removeEventListener('visibilitychange', refresh);
     };
@@ -93,5 +97,5 @@ export function useConversation(visible: boolean, path: string) {
     }
   }
 
-  return { view, unavailable, submit, chooseProvider, refresh: () => reader.current?.refresh() };
+  return { view, unavailable, confirmed, submit, chooseProvider, refresh: () => reader.current?.refresh() };
 }

@@ -245,7 +245,6 @@ test('the device prompt keeps the code and its copy action aligned',async({page,
   await page.locator('#company-sheet .head-actions .btn:not(.ghost)').click();
   await page.locator('.connect-form input[value="codex"]').click();
   await page.locator('.connect-form button[type="submit"]').click();
-  await page.locator('#device-start').click();
   await expect(page.locator('#device-code')).toHaveText('TEST-CODE');
   const a=await page.locator('#device-code').boundingBox(), b=await page.locator('#copy-code').boundingBox();
   expect(Math.abs(a.y-b.y)).toBeLessThan(1);
@@ -253,7 +252,7 @@ test('the device prompt keeps the code and its copy action aligned',async({page,
   const footer=await page.locator('#provider-actions .ghost').boundingBox();
   expect(footer.y).toBeGreaterThan(b.y+b.height);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
-  await page.locator('#device-cancel').click();
+  await page.locator('#provider-actions .ghost').click();
   await expect(page.locator('#device-code')).toBeHidden();
 });
 
@@ -825,7 +824,6 @@ test('a stalled device request unlocks Connect and keeps manual retry',async({pa
   await page.locator('.connect-form input[value="codex"]').click();
   await page.locator('.connect-form button[type="submit"]').click();
   const start=page.locator('#device-start');
-  await start.click();
   await expect.poll(()=>starts).toBe(1);
   await expect(start).toBeEnabled();
   await expect(page.locator('#device-status')).not.toBeEmpty();

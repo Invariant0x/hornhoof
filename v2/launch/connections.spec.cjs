@@ -42,3 +42,28 @@ test('local model connection flow',async({page,request,companyURL})=>{
   const overflow=await page.locator('#company-sheet').evaluate(el=>el.scrollWidth-el.clientWidth);
   expect(overflow).toBeLessThanOrEqual(1);
 });
+
+test('Kimi starts once and preserves empty subscription table',async({page,request,companyURL})=>{
+  await request.post(companyURL+'api/company',{data:{name:'Studio',world:'cyberpunk',template:'startup'}});
+  await page.goto(companyURL+'#plans');
+  await expect(page.locator('#company-sheet .empty-row')).toBeVisible();
+  let postCount=0;
+  await page.route('**/api/device/kimi',route=>{
+    if(route.request().method()==='POST'){postCount++;return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({stage:'waiting',url:'https://www.kimi.ai/activate',code:'QA-CODE'})});}
+    if(route.request().method()==='GET'){return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({stage:'waiting',url:'https://www.kimi.ai/activate',code:'QA-CODE'})});}
+    if(route.request().method()==='DELETE'){return route.fulfill({status:204});}
+    route.abort();
+  });
+  await page.locator('#company-sheet .head-actions .btn:not(.ghost)').click();
+  await expect(page.locator('.connect-form input[type=radio]')).toHaveCount(5);
+  await page.locator('.connect-form input[value="codex"]').check();
+  await page.locator('.connect-form input[value="kimi"]').check();
+  await expect(page.locator('.connect-form input:checked')).toHaveCount(1);
+  await expect(page.locator('.connect-form input[value="kimi"]')).toBeChecked();
+  await expect(page.locator('.connect-form input[value="codex"]')).not.toBeChecked();
+  await page.locator('.connect-form button[type=submit]').click();
+  await expect(page.locator('#device-code')).toBeVisible();
+  await expect(page.locator('#verification-site')).toHaveAttribute('href','https://www.kimi.ai/activate');
+  expect(postCount).toBe(1);
+  await expect(page.locator('#provider-actions .ghost')).toBeVisible();
+});

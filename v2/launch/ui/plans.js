@@ -1,5 +1,5 @@
 import {modelSetup} from './model-setup.js';
-import {deviceLogin} from './device-login.js';
+import {deviceLogin, startDevice, cancelDevice} from './device-login.js';
 import {showChoices} from './choices.js';
 import {connectionState, accountRows} from './plan-status.js';
 import {fetchWithDeadline} from '../workspace/request.ts';
@@ -128,6 +128,8 @@ function resetCreation() {
 
 export const connectionEditor = {
   accountRows,
+  cancelDevice,
+  startDevice,
   footer: byId('provider-actions'),
   mount(host, text, options) {
     if (activeHost === host) {

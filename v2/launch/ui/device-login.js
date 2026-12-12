@@ -18,7 +18,7 @@ function display() {
   el('device-start').disabled = Boolean(action);
   el('device-cancel').hidden = !active;
   const status = el('device-status');
-  status.textContent = labels[step?.stage] || '';
+  status.textContent = labels[step?.stage] || labels.deviceHint || '';
   status.classList.toggle('busy', Boolean(active));
   const waiting = active && step.stage === 'waiting';
   el('device-steps').hidden = !waiting;
@@ -28,6 +28,16 @@ function display() {
     site.href = step.url;
     site.textContent = labels.visitSite + ' · ' + new URL(step.url).hostname;
   } else site.removeAttribute('href');
+}
+async function cancelJob(id, session) {
+  try {
+    const r = await fetchWithDeadline('/api/device/'+id,{method:'DELETE',headers:{Authorization:'Bearer '+session}});
+    if (!r.ok) throw Error();
+    if (job?.id === id && job.session === session) { remember(null); step = null; clearTimeout(timer); }
+  } catch {
+    if (job?.id === id && job.session === session) step = {stage:'plansError'};
+  }
+  if (provider === id) display();
 }
 async function poll() {
   clearTimeout(timer);
@@ -57,29 +67,34 @@ export function deviceLogin(id,text,reload) {
   }
   display();
 }
-el('device-start').addEventListener('click',async () => {
+export async function startDevice() {
   if (!provider || action) return;
-  const id=provider;
-  action=true;display();
-  try {
-    const r=await fetchWithDeadline('/api/device/'+id,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
-    if (!r.ok) { if(id===provider) step={stage:r.status===409?'loginBusy':'plansError'};return; }
-    const {session}=await r.json();
-    remember({id,session});
-    if(id===provider){step={stage:'downloading'};poll();}
-  } catch { if(id===provider) step={stage:'plansError'}; }
-  finally {action=false;display();}
-});
-el('device-cancel').addEventListener('click',async () => {
-  const current=job;
-  if (!current || current.id!==provider) return;
-  try {
-    const r=await fetchWithDeadline('/api/device/'+current.id,{method:'DELETE',headers:{Authorization:'Bearer '+current.session}});
-    if (!r.ok) throw Error();
-    if(job===current){remember(null);step=null;clearTimeout(timer);}
-  } catch {if(job===current) step={stage:'plansError'};}
+  if (job?.id === provider && pending()) return;
+  const id = provider;
+  step = {stage:'requesting'};
+  action = true;
   display();
-});
+  try {
+    const r = await fetchWithDeadline('/api/device/'+id,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+    if (!r.ok) { if(id===provider) step={stage:r.status===409?'loginBusy':'plansError'}; return; }
+    const {session} = await r.json();
+    if (id !== provider) {
+      await cancelJob(id, session);
+      return;
+    }
+    remember({id,session});
+    step = {stage:'downloading'};
+    poll();
+  } catch { if(id===provider) step={stage:'plansError'}; }
+  finally { action=false; display(); }
+}
+export async function cancelDevice() {
+  const current=job;
+  if (!current || current.id!==provider || !pending()) return;
+  await cancelJob(current.id, current.session);
+}
+el('device-start').addEventListener('click', startDevice);
+el('device-cancel').addEventListener('click', cancelDevice);
 el('copy-code').addEventListener('click',async () => {
   if (!step?.code) return;
   try { await navigator.clipboard.writeText(step.code);el('copy-code').textContent=labels.copied; }

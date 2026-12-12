@@ -70,7 +70,7 @@ function Conversation({
     [failed, fail] = useState(false);
   const base = '/api/agents/' + encodeURIComponent(agent.id);
   const path = !options.remote && agent.id === 'orchestrator' ? '/api/orchestrator' : base + '/conversation';
-  const { view, unavailable, submit, refresh, chooseProvider } = useConversation(
+  const { view, unavailable, confirmed, submit, refresh, chooseProvider } = useConversation(
     mode === 'open' && options.page === workspaceRoutes.map,
     path,
   );
@@ -84,7 +84,7 @@ function Conversation({
   );
   async function send() {
     const message = text.trim();
-    if (sending || switching || !message || !model) return;
+    if (sending || switching || !confirmed || !message || !model) return;
     if (retry.current?.text !== message || retry.current?.provider !== model.id)
       retry.current = {
         id: 'msg_' + Date.now().toString(16) + crypto.randomUUID().replaceAll('-', ''),
@@ -327,14 +327,14 @@ function Conversation({
           <ChatComposer
             id="agent-compose"
             pictureId="agent-picture"
-            canSend={Boolean(model && !sending && !switching)}
+            canSend={Boolean(model && confirmed && !sending && !switching)}
             send={send}
             field={{
               id: 'agent-text',
               value: text,
               maxLength: 4096,
               placeholder: t.window.placeholder,
-              disabled: !model,
+              disabled: !confirmed || !model,
               onChange: (e) => edit(e.target.value),
             }}
           />

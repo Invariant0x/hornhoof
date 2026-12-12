@@ -115,7 +115,7 @@ h1 { overflow-wrap:anywhere; }
 .template-choice:has(:focus-visible) { outline:3px solid var(--focus,var(--accent-ink)); outline-offset:3px; }
 .pick-state { visibility:hidden; }
 .template-choice:has(:checked) .pick-state { visibility:visible; }
-#copy-plan,#plan-retry { min-height:44px; font:inherit; color:var(--ink); background:var(--lang-surface,var(--surface2)); border:1px solid var(--lang-border,var(--line2)); border-image:var(--switch-frame,none); cursor:pointer; }
+.shell #copy-plan,.shell #plan-retry { min-height:44px; font:inherit; color:var(--ink); background:var(--lang-surface,var(--surface2)); border:1px solid var(--lang-border,var(--line2)); border-image:var(--switch-frame,none); cursor:pointer; }
 #plan-command { display:block; margin-block:8px; padding:14px; color:var(--ink); background:var(--surface2); border:1px solid var(--line2); border-image:var(--field-frame,none); font:14px/1.5 monospace; overflow-wrap:anywhere; user-select:all; }
 #plan-status:not(:empty) { display:block; margin-block:12px; }
 .card { border-radius:var(--choice-radius,0); }
@@ -141,7 +141,7 @@ body:has(#plans-step:not([hidden])) { align-items:start; }
 @keyframes spin { to { transform:rotate(1turn); } }
 @media (prefers-reduced-motion:reduce) { .busy::before { animation:none; } }
 
-.connection-button { min-height:44px; padding:7px 14px; font:inherit; color:var(--ink); border:1px solid var(--lang-border,var(--line2)); border-image:var(--switch-frame,none); background:var(--lang-surface,var(--surface2)); cursor:pointer; }
+.shell .connection-button,.connection-button:not(.btn) { min-height:44px; padding:7px 14px; font:inherit; color:var(--ink); border:1px solid var(--lang-border,var(--line2)); border-image:var(--switch-frame,none); background:var(--lang-surface,var(--surface2)); cursor:pointer; }
 #device-status:empty { display:none; }
 #device-steps { padding-inline-start:1.6em; }
 #device-steps li { margin-block:8px; }
@@ -150,6 +150,9 @@ body:has(#plans-step:not([hidden])) { align-items:start; }
 
 #model-setup label { display:grid; gap:4px; margin-block-end:12px; font:600 14px/1.5 var(--f-body); }
 #model-setup input,#model-setup select { width:100%; min-width:0; min-height:44px; padding:8px 12px; font:inherit; color:var(--ink); background:var(--surface2); border:1px solid var(--line2); border-image:var(--field-frame,none); }
+#model-setup .select-wrap { position:relative; display:block; inline-size:100%; min-inline-size:0; }
+#model-setup .select-wrap::after { content:''; position:absolute; inset-inline-end:14px; inset-block-start:50%; inline-size:7px; block-size:7px; border-right:2px solid var(--muted); border-bottom:2px solid var(--muted); transform:translateY(-70%) rotate(45deg); pointer-events:none; }
+#model-setup select { appearance:none; height:44px; padding-inline-end:36px; cursor:pointer; }
 #model-result:not(:empty) { display:block; margin-block-start:8px; }
 #connection-add { margin-block:12px 0; }
 #connection-add summary { display:list-item; min-height:44px; padding:8px 14px; cursor:pointer; overflow-wrap:anywhere; width:fit-content; max-inline-size:100%; font:600 15px/1.5 var(--f-body); color:var(--ink); background:var(--surface2); border:1px solid var(--line2); border-image:var(--switch-frame,none); }
@@ -175,6 +178,7 @@ body:has(#plans-step:not([hidden])) { align-items:start; }
 #copy-code { flex:1 1 7rem; font-size:14px; }
 #device-steps { padding-inline-start:1.5em; }
 #device-start,#device-cancel { min-width:min(100%,8rem); }
+.subscriptions-page #device-cancel { display:none; }
 .connection-detail:has(#disconnect-review:not([hidden])) > :not(#disconnect) { display:none; }
 #disconnect { overflow-wrap:anywhere; }
 #disconnect:has(#disconnect-review[hidden]) { border-block-start:1px solid var(--line); margin-block-start:14px; padding-block-start:14px; }
@@ -306,7 +310,10 @@ body:has(#scene-step:not([hidden])) {padding:0;overflow:hidden}
 .workspace-sheet {position:absolute;z-index:4;inset-block:76px 68px;inset-inline-start:50%;transform:translateX(-50%);width:min(47rem,calc(100% - 48px));overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:clamp(18px,3vw,34px);background:var(--surface) var(--panel-paint,none);background-size:var(--panel-size,auto);border:1px solid var(--line);border-image:var(--drawer-frame,none);box-shadow:0 12px 40px var(--shadow)}
 #settings-pane h2 {margin:0 0 16px;font:600 clamp(1.4rem,3vw,2.2rem)/1.2 var(--f-display)}
 #workspace:is(:has(.workspace-sheet:not([hidden])),:has(.subscriptions-page)) :is(#agent-window,#agent-dock,#open-agent,#game-camera) {display:none}
-.subscriptions-page #model-address-fields:not([hidden]) {display:grid;gap:12px}
+.subscriptions-page #model-address-fields:not([hidden]) {display:grid;align-items:end;gap:12px}
+.subscriptions-page #model-address-fields:not([hidden]) input,.subscriptions-page #model-address-fields:not([hidden]) select {box-sizing:border-box;min-height:44px;margin:0}
+.subscriptions-page .empty-connections {display:flex;flex-direction:column;align-items:center;gap:10px;padding:28px 16px;text-align:center}
+.subscriptions-page .empty-connections svg {width:32px;height:32px;fill:none;stroke:var(--cyan);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 @media(min-width:601px){.subscriptions-page #model-address-fields:not([hidden]) {grid-template-columns:repeat(2,1fr)}.subscriptions-page #model-address-fields:not([hidden]) > :last-child {grid-column:1/-1}}
 .subscriptions-page {position:absolute;z-index:4;inset:var(--shell-top) 0 0;overflow:auto;overscroll-behavior:contain;background:var(--bg);padding:3px 0 0;font:14px/1.45 var(--f-body);text-rendering:geometricPrecision}
 .subscriptions-page .result {margin:0;font-synthesis:none}
@@ -321,7 +328,7 @@ body:has(#scene-step:not([hidden])) {padding:0;overflow:hidden}
 .subscriptions-page .form-head h2 {margin:0;font:600 18px/1.25 var(--f-display)}
 .subscriptions-page .form-head p {margin:0}
 .subscriptions-page .form-foot {display:flex;flex-wrap:wrap;align-items:end;justify-content:end;gap:10px;padding-block-start:12px;border-block-start:1px solid var(--line)}
-.subscriptions-page .resume-list {display:flex;flex-wrap:wrap;gap:8px;margin-block-start:12px}
+
 .subscriptions-page #new-connection > p {flex:1 0 100%;margin:0}
 .subscriptions-page .form-foot {padding-inline:8px}
 #provider-actions {margin-block-start:16px}

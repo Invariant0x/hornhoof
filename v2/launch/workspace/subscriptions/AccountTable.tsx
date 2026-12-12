@@ -10,6 +10,7 @@ import { resetDurationAt, useNow } from '../../../../apps/web/src/ui/reset';
 import { windowName } from '../../../../apps/web/src/ui/subscription';
 import { CardTop, Blocks, Block, Rows } from '../../../../apps/web/src/ui/CardBlocks';
 import { CardTabs } from '../../../../apps/web/src/ui/CardTabs';
+import { SectionGlyph } from '../../../../apps/web/src/ui/shell-glyphs';
 import UsageDetails from './UsageDetails';
 import Employees from './Employees';
 
@@ -269,6 +270,7 @@ export default function AccountTable({ rows, onManage, onAssign, assigning, chec
       card={card}
       search={search}
       filters={filters}
+      empty={<div className="empty-connections"><SectionGlyph section="subscriptions" egypt={false} /><span>{t.subs.empty}</span></div>}
     />
   );
 }

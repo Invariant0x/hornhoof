@@ -13,13 +13,16 @@ type Props = {
   failure?: string;
   intro?: string;
   actionText?: (providers: PlanProvider[]) => string;
+  single?: boolean;
 };
 
-export function PlanPicker({ onPick, onSkip, skipLabel, busy = false, failure = '', intro, actionText }: Props) {
+export function PlanPicker({ onPick, onSkip, skipLabel, busy = false, failure = '', intro, actionText, single = false }: Props) {
   const t = useT();
   const [picked, setPicked] = useState<PlanProvider[]>([]);
 
   const toggle = (p: PlanProvider) => setPicked(list => (list.includes(p) ? list.filter(x => x !== p) : [...list, p]));
+
+  const selectSingle = (p: PlanProvider) => setPicked([p]);
 
   const selected = PLAN_PROVIDERS.filter(p => picked.includes(p));
 
@@ -39,7 +42,7 @@ export function PlanPicker({ onPick, onSkip, skipLabel, busy = false, failure = 
           <legend className="sr">{t.subs.connectHeading}</legend>
           {PLAN_PROVIDERS.map(p => (
             <label key={p} className={picked.includes(p) ? 'plan on' : 'plan'}>
-              <input type="checkbox" value={p} checked={picked.includes(p)} onChange={() => toggle(p)} aria-label={PROVIDER_NAMES[p]} aria-describedby={`plan-${p}`} />
+              <input type={single ? 'radio' : 'checkbox'} name={single ? 'plan-provider' : undefined} value={p} checked={picked.includes(p)} onChange={() => single ? selectSingle(p) : toggle(p)} aria-label={PROVIDER_NAMES[p]} aria-describedby={`plan-${p}`} />
               <ProviderMark provider={p} />
               <b>{PROVIDER_NAMES[p]}</b>
               <span id={`plan-${p}`} className="muted">{t.subs.plans[p]}</span>

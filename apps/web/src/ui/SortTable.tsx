@@ -23,6 +23,7 @@ type Props<T> = {
   openIds?: readonly string[];
   selectedId?: string | null;
   onSelect?: (id: string | null) => void;
+  empty?: ReactNode;
 };
 type SortControls<T> = { columns: TableColumn<T>[]; sort: Sort; choose: (column: TableColumn<T>) => void };
 
@@ -138,7 +139,7 @@ function visibleRows<T extends { id: string }>(rows: readonly T[], selectedId: s
   return rows.filter(row => row.id === selectedId || ((!needle || search?.text(row).toLocaleLowerCase(language).includes(needle)) && matchesFilters(row, filters, selected)));
 }
 
-export function SortTable<T extends { id: string }>({ rows, columns, name, initialSort, card, search, filters = [], openIds, selectedId, onSelect }: Props<T>) {
+export function SortTable<T extends { id: string }>({ rows, columns, name, initialSort, card, search, filters = [], openIds, selectedId, onSelect, empty }: Props<T>) {
   const t = useT();
   const { language } = useLanguage();
   const [query, setQuery] = useState('');
@@ -193,12 +194,12 @@ export function SortTable<T extends { id: string }>({ rows, columns, name, initi
       <TableTools rows={rows} groups={filters} selected={selected} toggle={toggleFilter} clear={key => setSelected(previous => ({ ...previous, [key]: [] }))} query={query} setQuery={setQuery} placeholder={search.placeholder} short={search.short} room={search.room} />
       <ResultLine filtered={filtered} count={search.count(rows.length)} shown={visible.length} all={rows.length} clear={() => { setQuery(''); setSelected({}); }} />
     </>}
-    {search && visible.length === 0 && <p className="nothing">{t.tables.noMatch}</p>}
+    {search && visible.length === 0 && (!empty || rows.length > 0) && <p className="nothing">{t.tables.noMatch}</p>}
     <Edge className="tbl-frame"><div className="tbl" ref={frame}>
       <SortBar columns={columns} sort={sort} choose={choose} />
       <table className="dt">
         <TableHead columns={columns} sort={sort} choose={choose} />
-        <tbody>{visible.map(row => <Fragment key={row.id}>
+        <tbody>{empty && rows.length === 0 && <tr className="empty-row"><td colSpan={columns.length}>{empty}</td></tr>}{visible.map(row => <Fragment key={row.id}>
           <TableRow row={row} columns={columns} name={name(row)} expanded={open.has(row.id)} toggle={() => toggle(row.id)} />
           {open.has(row.id) && <tr className="det"><td colSpan={columns.length}>{card(row)}</td></tr>}
         </Fragment>)}</tbody>

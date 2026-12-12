@@ -12,6 +12,8 @@ export type ConnectionEditor = {
   mount(host: HTMLElement, labels: Record<string, string>, options: { manage: boolean; changed: (state: Catalog | null, failed: boolean, selectedId?: string | null) => void }): void;
   unmount(host: HTMLElement): void;
   edit(group: 'plan' | 'api', id?: string): void;
+  startDevice(): Promise<void>;
+  cancelDevice(): Promise<void>;
   accountRows(state: Catalog, assignments: Record<string, Agent[]> | null): Connection[];
   footer: HTMLElement;
 };
@@ -30,7 +32,6 @@ export default function Subscriptions({ editor, labels }: Props) {
   const [summary, setSummary] = useState<Summary | null>(null);
   const [editing, setEditing] = useState<'plan' | 'api' | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [pendingIds, setPendingIds] = useState<string[]>([]);
   const [revision, setRevision] = useState(0);
   const [assigning, setAssigning] = useState('');
   const [assignError, setAssignError] = useState(false);
@@ -111,16 +112,14 @@ export default function Subscriptions({ editor, labels }: Props) {
     : [];
 
   const begin = (group: 'plan' | 'api', id?: string) => {
-    setPendingIds([]);
     editor.edit(group, id);
     setEditing(group);
     requestAnimationFrame(() => hostRef.current?.scrollIntoView({ block: 'nearest' }));
   };
 
   const cancelEdit = () => {
-    if (editing) editor.edit(editing);
+    if (editing) { void editor.cancelDevice(); editor.edit(editing); }
     setEditing(null);
-    setPendingIds([]);
   };
 
   async function assign(id: string) {
@@ -146,7 +145,6 @@ export default function Subscriptions({ editor, labels }: Props) {
   const displayName = (p: { id: string; name: string; providerId?: string }) =>
     p.providerId ? (labels[p.providerId] || state?.providers.find(item => item.id === p.providerId)?.name || p.providerId) + ' · ' + p.name : (labels[p.id] || p.name);
   const activeName = activeProvider ? displayName(activeProvider) : '';
-  const resumeProfiles = state?.providers.filter((p) => p.providerId && !p.custom && !state.connected?.includes(p.id)) ?? [];
 
   return (
     <section id="company-sheet" className="subscriptions-page" aria-labelledby="connections-heading">
@@ -179,33 +177,28 @@ export default function Subscriptions({ editor, labels }: Props) {
           </div>
         )}
         {!failed && !state && <p>{t.common.loading}</p>}
-        {!failed && state && rows.length === 0 && !editing && <p>{t.subs.empty}</p>}
         {showPicker && (
           <PlanPicker
+            single
             intro={labels.pickPlanHint}
             skipLabel={t.common.cancel}
             onSkip={cancelEdit}
             onPick={(providers) => {
               if (providers.length === 0) return;
-              const [first, ...rest] = providers;
-              setPendingIds(rest);
+              const first = providers[0];
               editor.edit('plan', first);
+              if (state?.providers.find(p => p.id === first)?.method === 'device') {
+                void editor.startDevice();
+              }
             }}
             actionText={(providers) => {
               if (providers.length === 0) return t.subs.getCommand;
-              if (providers.length === 1 && state?.providers.find(p => p.id === providers[0])?.method === 'console') return t.subs.getCommand;
+              const method = state?.providers.find(p => p.id === providers[0])?.method;
+              if (method === 'device') return labels.startLogin;
+              if (method === 'console') return t.subs.getCommand;
               return t.common.next;
             }}
           />
-        )}
-        {showPicker && resumeProfiles.length > 0 && (
-          <div className="resume-list">
-            {resumeProfiles.map((p) => (
-              <button key={p.id} className="btn ghost" onClick={() => editor.edit('plan', p.id)}>
-                {labels.resumeSetup} {displayName(p)}
-              </button>
-            ))}
-          </div>
         )}
         <div className="connection-editor" hidden={!editing || showPicker}>
           <Edge className="panel form-card" cut={12}>
@@ -216,18 +209,12 @@ export default function Subscriptions({ editor, labels }: Props) {
             <div className="form-grid">
               <div ref={hostRef} />
             </div>
-            {createPortal(<>{pendingIds.length > 0 && (
-              <button className="btn" type="button" onClick={() => {
-                const [next, ...rest] = pendingIds;
-                setPendingIds(rest);
-                editor.edit('plan', next);
-              }}>{t.common.next}</button>
-            )}
-            <button className="btn ghost" type="button" onClick={cancelEdit}>{t.common.cancel}</button>
-            </>, editor.footer)}
+            {createPortal(
+              <button className="btn ghost" type="button" onClick={cancelEdit}>{t.common.cancel}</button>,
+              editor.footer)}
           </Edge>
         </div>
-        {!failed && state && rows.length > 0 && (
+        {!failed && state && (
           <AccountTable checkAfterReset={labels.checkAfterReset} weeklyLimitLabel={labels.weeklyLimitLabel} rows={rows} onManage={(id) => {
             const conn = rows.find((r) => r.id === id);
             const group: 'plan' | 'api' = conn?.providerId === 'custom_api' || conn?.providerId === 'local_model' ? 'api' : 'plan';
