@@ -23,12 +23,13 @@ type agentInput struct {
 	Text     string `json:"text"`
 }
 type agentTurn struct {
-	ReplyAt int64    `json:"replyAt,omitempty"`
-	Steps   []string `json:"steps,omitempty"`
+	ReplyAt     int64    `json:"replyAt,omitempty"`
+	Steps       []string `json:"steps,omitempty"`
 	agentInput
-	State string `json:"state"`
-	Reply string `json:"reply,omitempty"`
-	At    int64  `json:"at,omitempty"`
+	State       string `json:"state"`
+	Reply       string `json:"reply,omitempty"`
+	At          int64  `json:"at,omitempty"`
+	RequestedBy string `json:"requestedBy,omitempty"`
 }
 type agentRoom struct {
 	goals            *tracker.Store
@@ -37,6 +38,7 @@ type agentRoom struct {
 	store            projectStore
 	models           *agentModels
 	sessions         *agentSessions
+	access           *teamAccess
 	mu               sync.Mutex
 	pending          []agentTurn
 	loaded, busy     bool
@@ -150,7 +152,7 @@ func (room *agentRoom) turns() ([]agentTurn, error) {
 	return all, nil
 }
 
-func (room *agentRoom) view(companyID string, input *agentInput) (roomView, int) {
+func (room *agentRoom) view(companyID string, input *agentInput, actor string) (roomView, int) {
 	room.mu.Lock()
 	defer room.mu.Unlock()
 	if err := room.load(); err != nil {
@@ -160,6 +162,7 @@ func (room *agentRoom) view(companyID string, input *agentInput) (roomView, int)
 	if err != nil {
 		return roomView{}, 500
 	}
+	allowed := room.access.authorizer(actor, room.sessions.agent)
 	if input != nil {
 		input.Text = strings.TrimSpace(input.Text)
 		if !messageID.MatchString(input.ID) || input.Text == "" || len(input.Text) > 16384 || !plan.Valid(input.Provider) {
@@ -170,10 +173,13 @@ func (room *agentRoom) view(companyID string, input *agentInput) (roomView, int)
 				return roomView{}, 409
 			}
 		} else {
+			if !allowed(input.Provider) {
+				return roomView{}, 403
+			}
 			if (room.selectedProvider != "" && room.selectedProvider != input.Provider) || !room.models.available(input.Provider) {
 				return roomView{}, 409
 			}
-			t := agentTurn{agentInput: *input, At: time.Now().UnixMilli(), State: "queued"}
+			t := agentTurn{agentInput: *input, At: time.Now().UnixMilli(), State: "queued", RequestedBy: actor}
 			if err := room.save(append(slices.Clone(room.pending), t)); err != nil {
 				return roomView{}, 507
 			}
@@ -185,7 +191,21 @@ func (room *agentRoom) view(companyID string, input *agentInput) (roomView, int)
 		go room.deliver()
 	}
 	slices.SortStableFunc(all, func(a, b agentTurn) int { return cmp.Compare(a.At, b.At) })
-	view := roomView{Welcome: opening{companyID + "/welcome", room.agent}, Turns: all, Models: room.models.providers(), SelectedProvider: room.selectedProvider}
+	for i := range all {
+		all[i].RequestedBy = ""
+	}
+	models := []plan.Provider{}
+	for _, p := range room.models.providers() {
+		if allowed(p.ID) {
+			models = append(models, p)
+		}
+	}
+	selected := room.selectedProvider
+	if selected != "" && !allowed(selected) {
+		selected = ""
+		models = []plan.Provider{}
+	}
+	view := roomView{Welcome: opening{companyID + "/welcome", room.agent}, Turns: all, Models: models, SelectedProvider: selected}
 	if counts, err := room.mail.summary(); err == nil {
 		view.Inbox = &counts
 	}
@@ -193,6 +213,9 @@ func (room *agentRoom) view(companyID string, input *agentInput) (roomView, int)
 }
 func (room *agentRoom) next() int {
 	return slices.IndexFunc(room.pending, func(t agentTurn) bool { return t.State == "queued" && room.models.available(t.Provider) })
+}
+func (room *agentRoom) canDeliver(t agentTurn) bool {
+	return t.RequestedBy != "" && room.access.authorizer(t.RequestedBy, room.sessions.agent)(t.Provider)
 }
 func (room *agentRoom) deliver() {
 	room.mu.Lock()
@@ -203,21 +226,33 @@ func (room *agentRoom) deliver() {
 			return
 		}
 		q := slices.Clone(room.pending)
-		q[i].State = "running"
 		t := q[i]
+		if !room.canDeliver(t) {
+			q[i].State = "interrupted"
+			if room.save(q) != nil {
+				room.pending = q
+				room.retryFinal = true
+				return
+			}
+			continue
+		}
+		q[i].State = "running"
 		if room.save(q) != nil {
 			return
 		}
 		room.mu.Unlock()
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 		s, err := room.sessions.open(ctx, t.Provider)
-		if err == nil {
+		allowed := room.canDeliver(t)
+		if allowed && err == nil {
 			err = s.Prompt(ctx, t.ID, t.Text)
 		}
 		cancel()
 		room.mu.Lock()
 		q = slices.Clone(room.pending)
-		if err == nil {
+		if !allowed {
+			q[i].State = "interrupted"
+		} else if err == nil {
 			q = slices.Delete(q, i, i+1)
 		} else {
 			q[i].State = "failed"
@@ -257,9 +292,9 @@ func (room *agentRoom) serve(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Forbidden", 403)
 		return
 	}
-	room.conversation(w, r, c)
+	room.conversation(w, r, c, "owner")
 }
-func (room *agentRoom) conversation(w http.ResponseWriter, r *http.Request, c *company) {
+func (room *agentRoom) conversation(w http.ResponseWriter, r *http.Request, c *company, actor string) {
 	var input *agentInput
 	switch r.Method {
 	case "GET":
@@ -274,7 +309,7 @@ func (room *agentRoom) conversation(w http.ResponseWriter, r *http.Request, c *c
 		w.WriteHeader(405)
 		return
 	}
-	view, status := room.view(c.ID, input)
+	view, status := room.view(c.ID, input, actor)
 	if status != 200 {
 		http.Error(w, http.StatusText(status), status)
 		return

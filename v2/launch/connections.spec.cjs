@@ -67,3 +67,68 @@ test('Kimi starts once and preserves empty subscription table',async({page,reque
   expect(postCount).toBe(1);
   await expect(page.locator('#provider-actions .ghost')).toBeVisible();
 });
+
+test('terminal copy action has a complete frame',async({page,request,companyURL})=>{
+  await request.post(companyURL+'api/company',{data:{name:'Studio',world:'cyberpunk',template:'startup'}});
+  await page.goto(companyURL+'#plans');
+  await page.locator('#company-sheet .head-actions .btn:not(.ghost)').click();
+  await expect(page.locator('.connect-form input[value="antigravity"]')).toBeVisible();
+  await page.locator('.connect-form input[value="antigravity"]').check();
+  await page.locator('.connect-form button[type=submit]').click();
+  await expect(page.locator('#copy-plan')).toBeVisible();
+  await expect(page.locator('#provider-actions .ghost')).toBeVisible();
+  const gap=await page.evaluate(()=>{
+    const a=document.querySelector('#copy-plan').getBoundingClientRect();
+    const b=document.querySelector('#provider-actions .ghost').getBoundingClientRect();
+    const gx=Math.max(b.left-a.right,a.left-b.right);
+    const gy=Math.max(b.top-a.bottom,a.top-b.bottom);
+    return Math.max(gx,gy);
+  });
+  expect(gap).toBeGreaterThan(0);
+  const check=async()=>page.evaluate(()=>{
+    const s=getComputedStyle(document.querySelector('#copy-plan'));
+    return s.clipPath==='none'||s.borderTopWidth==='0px';
+  });
+  expect(await check()).toBe(true);
+  await page.locator('#copy-plan').hover();
+  expect(await check()).toBe(true);
+  await page.keyboard.press('Tab');
+  await page.locator('#copy-plan').focus();
+  expect(await check()).toBe(true);
+  const outline=await page.evaluate(()=>getComputedStyle(document.querySelector('#copy-plan')).outlineStyle);
+  expect(outline).not.toBe('none');
+});
+
+test('Codex waits for a person and returns to the table',async({page,request,companyURL})=>{
+  await request.post(companyURL+'api/company',{data:{name:'Studio',world:'cyberpunk',template:'startup'}});
+  await page.goto(companyURL+'#plans');
+  let saved=false;
+  await page.route('**/api/plans',async route=>{
+    const resp=await route.fetch();
+    const json=await resp.json();
+    if(saved){json.connected=['codex'];json.activity={codex:{stage:'saved',at:123}};}
+    else{json.connected=[];json.activity={codex:{stage:'connecting'}};}
+    await route.fulfill({response:resp,json});
+  });
+  await page.route('**/api/device/codex',route=>{
+    if(route.request().method()==='POST'){return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({session:'fixture'})});}
+    if(route.request().method()==='GET'){
+      if(saved){return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({stage:'saved'})});}
+      return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({stage:'waiting',url:'https://example.com/auth',code:'FAKE-CODE'})});
+    }
+    route.abort();
+  });
+  await page.locator('#company-sheet .head-actions .btn:not(.ghost)').click();
+  await page.locator('.connect-form input[value="codex"]').check();
+  await page.locator('.connect-form button[type=submit]').click();
+  await expect(page.locator('#device-code')).toBeVisible();
+  await expect(page.locator('#verification-site')).toBeVisible();
+  await expect(page.locator('#plan-status')).toBeEmpty();
+  await expect(page.locator('.connection-detail .busy:visible')).toHaveCount(0);
+  saved=true;
+  await expect(page.locator('#device-status')).not.toBeEmpty();
+  await expect(page.locator('.connection-editor')).toBeHidden({timeout:8000});
+  const rows=page.locator('#company-sheet tr.rm').filter({hasText:'Codex'});
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText('Signed in');
+});

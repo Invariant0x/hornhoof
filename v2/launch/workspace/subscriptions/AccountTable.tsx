@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useT } from '../../../../apps/web/src/i18n';
 import { SortTable, type TableColumn } from '../../../../apps/web/src/ui/SortTable';
 import { CardFrame, NameWithSign } from '../../../../apps/web/src/ui/Cards';
@@ -27,6 +27,7 @@ export type AccountRow = {
   statusLabel: string;
   owner: string;
   host: string;
+  activeHost?: string;
   machines: string[];
   agents: { id: string; name: string }[] | null;
   orchestrator: boolean;
@@ -35,6 +36,7 @@ export type AccountRow = {
   limit?: { window: string; resetsAt?: number };
   windows?: Record<string, { used: number; resetsAt?: number }>;
   tokens?: number;
+  serves: string | null;
 };
 
 type Props = {
@@ -44,11 +46,27 @@ type Props = {
   assigning: boolean;
   checkAfterReset: string;
   weeklyLimitLabel: string;
+  renderAccess: (id: string) => ReactNode;
 };
 
 function reading(r: AccountRow, window: string) {
   if (r.providerId === 'local_model') return undefined;
   return r.windows?.[window] ?? (r.limit?.window === window ? {used: 1, resetsAt: r.limit.resetsAt} : undefined);
+}
+
+function MachineList({ row }: { row: AccountRow }) {
+  const t = useT();
+  if (row.machines.length === 0) return <>\u2013</>;
+  return (
+    <ul className="where-list">
+      {row.machines.map(host => (
+        <li key={host} className="where-machine">
+          {host === row.activeHost && <i className="dot online" role="img" aria-label={t.machines.online} title={t.machines.online} />}
+          <bdi>{host}</bdi>
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 function limitColumn(t: ReturnType<typeof useT>, window: 'five_hour' | 'seven_day', now: number, checkAfterReset: string): TableColumn<AccountRow> {
@@ -125,24 +143,13 @@ function buildColumns(t: ReturnType<typeof useT>, now: number, checkAfterReset: 
         </span>
       ),
     },
-    { key: 'serves', label: t.tables.serves, direction: 1, value: () => null, cell: () => '\u2013' },
+    { key: 'serves', label: t.tables.serves, direction: 1, value: r => r.serves, cell: r => r.serves ?? '\u2013' },
     {
       key: 'machines',
       label: t.subs.columns.machine,
       direction: -1,
       value: r => r.host,
-      cell: r =>
-        r.machines.length > 0 ? (
-          <ul className="where-list">
-            {r.machines.map(host => (
-              <li key={host} className="where-machine">
-                <bdi>{host}</bdi>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          '\u2013'
-        ),
+      cell: r => <MachineList row={r} />,
     },
     { ...limitColumn(t, 'seven_day', now, checkAfterReset), label: weeklyLimitLabel },
     {
@@ -165,7 +172,7 @@ function buildColumns(t: ReturnType<typeof useT>, now: number, checkAfterReset: 
 
 type DetailTab = 'people' | 'usage' | 'machines' | 'settings';
 
-function AccountDetails({ row, onManage, onAssign, assigning, now, checkAfterReset }: Pick<Props,'onManage' | 'onAssign' | 'assigning' | 'checkAfterReset'> & {row: AccountRow; now: number}) {
+function AccountDetails({ row, onManage, onAssign, assigning, now, checkAfterReset, renderAccess }: Pick<Props,'onManage' | 'onAssign' | 'assigning' | 'checkAfterReset' | 'renderAccess'> & {row: AccountRow; now: number}) {
   const t = useT();
   const [open, setOpen] = useState<DetailTab>('people');
   const tabs: { key: DetailTab; name: string; count?: number }[] = [
@@ -209,7 +216,7 @@ function AccountDetails({ row, onManage, onAssign, assigning, now, checkAfterRes
           <Blocks>
             <Block title={t.cards.tabs.machines}>
               {row.machines.length > 0
-                ? row.machines.map(host => <div key={host}><bdi>{host}</bdi></div>)
+                ? <MachineList row={row} />
                 : t.subs.noMachine}
             </Block>
           </Blocks>
@@ -219,6 +226,7 @@ function AccountDetails({ row, onManage, onAssign, assigning, now, checkAfterRes
             <Block title={t.cards.account} actions={<button type="button" className="btn" onClick={() => onManage(row.id)} aria-label={t.subs.editApiLabel(row.name)}>{t.subs.editApi}</button>}>
               <Rows rows={[[t.tables.provider, t.tables.provider, row.providerName], [t.tables.owner, t.tables.owner, row.owner]]} />
             </Block>
+            {renderAccess(row.id)}
           </Blocks>
         )}
       </CardTabs>
@@ -226,7 +234,7 @@ function AccountDetails({ row, onManage, onAssign, assigning, now, checkAfterRes
   );
 }
 
-export default function AccountTable({ rows, onManage, onAssign, assigning, checkAfterReset, weeklyLimitLabel }: Props) {
+export default function AccountTable({ rows, onManage, onAssign, assigning, checkAfterReset, weeklyLimitLabel, renderAccess }: Props) {
   const t = useT();
   const now = useNow();
 
@@ -258,7 +266,7 @@ export default function AccountTable({ rows, onManage, onAssign, assigning, chec
   ];
 
   const card = (row: AccountRow) => (
-    <AccountDetails key={row.id} row={row} onManage={onManage} onAssign={onAssign} assigning={assigning} now={now} checkAfterReset={checkAfterReset} />
+    <AccountDetails key={row.id} row={row} onManage={onManage} onAssign={onAssign} assigning={assigning} now={now} checkAfterReset={checkAfterReset} renderAccess={renderAccess} />
   );
 
   return (

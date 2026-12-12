@@ -156,7 +156,7 @@
         </details>
         <div class="connection-detail">
         <output id="plan-status" role="status"></output>
-        <div class="actions" id="plan-retry-row" hidden><button id="plan-retry" type="button" data-text="retry">Try again</button></div>
+        <div class="actions" id="plan-retry-row" hidden><button id="plan-retry" class="connection-button" type="button" data-text="retry">Try again</button></div>
         <form id="model-setup" hidden autocomplete="off">
           <div id="model-address-fields">
             <label><span data-text="wireFormat">API format</span><span class="select-wrap"><select name="protocol"><option value="openai">OpenAI Chat Completions</option><option value="anthropic">Anthropic Messages</option></select></span></label>
@@ -169,8 +169,8 @@
         <section id="device-login" hidden>
           <p id="device-status" role="status"></p>
           <ol id="device-steps" hidden>
-            <li><a id="verification-site" target="_blank" rel="noopener noreferrer"></a></li>
-            <li><span data-text="enterCode">Enter this one-time code</span><div class="code-actions"><strong id="device-code" dir="ltr"></strong><button class="connection-button" type="button" id="copy-code" data-text="copyCode">Copy code</button></div></li>
+            <li><span data-text="enterCode">Copy your one-time code</span><div class="code-actions"><strong id="device-code" dir="ltr"></strong><button class="connection-button" type="button" id="copy-code" data-text="copyCode">Copy code</button></div></li>
+            <li><span data-text="approveCode">Enter the code on the sign-in page and approve access.</span><div class="actions"><a id="verification-site" class="primary" target="_blank" rel="noopener noreferrer"></a></div></li>
           </ol>
           <button type="button" id="device-cancel" class="connection-button" data-text="cancel" hidden>Cancel</button>
         </section>

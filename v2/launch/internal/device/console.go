@@ -131,6 +131,10 @@ func checkConsole(ctx context.Context, c client, id string, env []string) error 
 	return errors.New(reason)
 }
 func Console(ctx context.Context, dir, connectionID string, public []byte, restored io.Reader, save func([]byte) error) error {
+	return ConsoleSession(ctx, dir, connectionID, public, restored, save, os.Stdin, os.Stdout)
+}
+
+func ConsoleSession(ctx context.Context, dir, connectionID string, public []byte, restored io.Reader, save func([]byte) error, input io.Reader, output io.Writer) error {
 	if plan.LoginMethod(connectionID) != plan.ConsoleLogin {
 		return errors.New("unknown terminal client")
 	}
@@ -142,6 +146,8 @@ func Console(ctx context.Context, dir, connectionID string, public []byte, resto
 	var args []string
 	if id == "claude" {
 		args = []string{"auth", "login"}
+	} else if id == "antigravity" {
+		args = []string{"login", "--no-browser"}
 	}
 	cmd := c.command(ctx, args...)
 	cmd.Env = append(cmd.Env, "TERM=xterm-256color", "CLAUDE_CONFIG_DIR="+c.home, "DISABLE_AUTOUPDATER=1", "AGY_CLI_DISABLE_AUTO_UPDATE=true")
@@ -150,12 +156,16 @@ func Console(ctx context.Context, dir, connectionID string, public []byte, resto
 			return err
 		}
 	} else {
-		if id == "antigravity" {
-			fmt.Println("Choose your Google account in Antigravity. Finish setup, then exit to return to Hornhoof.")
-		}
-		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = input, output, output
 		if err := cmd.Run(); err != nil {
 			return errors.New("the provider did not complete sign-in")
+		}
+	}
+	if id == "antigravity" {
+		status := c.command(ctx, "login", "--status")
+		status.Env = cmd.Env
+		if err := status.Run(); err != nil {
+			return errors.New("the provider did not confirm an active sign-in")
 		}
 	}
 	if id == "claude" {
@@ -182,18 +192,18 @@ func Console(ctx context.Context, dir, connectionID string, public []byte, resto
 		if err := seal(plan.SealPending); err != nil {
 			return err
 		}
-		fmt.Println("Claude sign-in confirmed. Any existing connection is preserved during verification.")
+		fmt.Fprintln(output, "Claude sign-in confirmed. Any existing connection is preserved during verification.")
 	}
-	fmt.Println("Checking a short model reply...")
+	fmt.Fprintln(output, "Checking a short model reply...")
 	if err := checkConsole(ctx, c, id, cmd.Env); err != nil {
 		var limit *plan.UsageLimit
 		if errors.As(err, &limit) {
 			if err := seal(func(public, archive []byte) ([]byte, error) { return plan.SealLimited(public, archive, *limit) }); err != nil {
 				return err
 			}
-			fmt.Println("Claude connected. Model access is temporarily limited.")
+			fmt.Fprintln(output, "Claude connected. Model access is temporarily limited.")
 			if limit.ResetsAt > 0 {
-				fmt.Println("Provider reset:", time.Unix(limit.ResetsAt, 0).UTC().Format(time.RFC1123))
+				fmt.Fprintln(output, "Provider reset:", time.Unix(limit.ResetsAt, 0).UTC().Format(time.RFC1123))
 			}
 			return nil
 		}
@@ -205,6 +215,6 @@ func Console(ctx context.Context, dir, connectionID string, public []byte, resto
 	if err := seal(plan.SealBrowser); err != nil {
 		return err
 	}
-	fmt.Println("Connection verified and saved. Return to Hornhoof.")
+	fmt.Fprintln(output, "Connection verified and saved. Return to Hornhoof.")
 	return nil
 }

@@ -14,20 +14,27 @@ function display() {
   el('device-login').hidden = !provider;
   if (!provider) return;
   const active = job?.id === provider && pending();
-  el('device-start').hidden = active;
+  const busy = Boolean(action) || (active && ['requesting','downloading','checking'].includes(step?.stage));
+  el('device-start').hidden = active || step?.stage === 'saved';
   el('device-start').disabled = Boolean(action);
   el('device-cancel').hidden = !active;
   const status = el('device-status');
-  status.textContent = labels[step?.stage] || labels.deviceHint || '';
-  status.classList.toggle('busy', Boolean(active));
+  const nextText = labels[step?.stage] || labels.deviceHint || '';
+  if (status.textContent !== nextText) status.textContent = nextText;
+  status.classList.toggle('busy', busy);
   const waiting = active && step.stage === 'waiting';
   el('device-steps').hidden = !waiting;
-  el('device-code').textContent = waiting ? step.code : '';
+  const codeEl = el('device-code');
+  const nextCode = waiting ? step.code : '';
+  if (codeEl.textContent !== nextCode) {
+    codeEl.textContent = nextCode;
+    el('copy-code').textContent = labels.copyCode;
+  }
   const site = el('verification-site');
   if (waiting) {
     site.href = step.url;
-    site.textContent = labels.visitSite + ' · ' + new URL(step.url).hostname;
-  } else site.removeAttribute('href');
+    site.textContent = labels.visitSite + ' \u00b7 ' + new URL(step.url).hostname;
+  } else { site.removeAttribute('href'); site.textContent = ''; }
 }
 async function cancelJob(id, session) {
   try {

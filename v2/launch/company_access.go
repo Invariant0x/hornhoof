@@ -41,6 +41,7 @@ type teamRecords struct {
 	Invites     map[string]invitation
 	Sessions    map[string]loginSession
 	Departments []department
+	Shares      map[string]connectionGrant `json:"shares,omitempty"`
 }
 type teamAccess struct {
 	disk projectStore

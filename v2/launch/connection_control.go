@@ -26,20 +26,38 @@ func (t *companyService) controlConnection(w http.ResponseWriter, r *http.Reques
 			result(w, 500, nil)
 			return
 		}
-		result(w, 200, map[string]any{"assignments": byConnection, "accounts": t.connectionUsage(time.Now()), "host": os.Getenv("HORNHOOF_MANAGER_HOST"), "owner": owner})
+		audiences, err := t.access.allAudiences(d)
+		if err != nil {
+			result(w, 500, nil)
+			return
+		}
+		result(w, 200, map[string]any{"assignments": byConnection, "accounts": t.connectionUsage(time.Now()), "host": os.Getenv("HORNHOOF_MANAGER_HOST"), "owner": owner, "departments": d.Departments, "audiences": audiences})
 		return
 	}
 	trimmed := strings.TrimPrefix(r.URL.Path, "/api/team/connections/")
-	id, usage := strings.CutSuffix(trimmed, "/usage")
-	if r.Method != "GET" && (usage || r.Method != "DELETE") {
+	id, rest, _ := strings.Cut(trimmed, "/")
+	action := strings.TrimSuffix(rest, "/")
+	if action != "" && action != "usage" && action != "access" {
+		result(w, 404, nil)
+		return
+	}
+	if action != "" && rest != action {
+		result(w, 404, nil)
+		return
+	}
+	if r.Method != "GET" && (action == "usage" || (action != "access" && r.Method != "DELETE")) {
 		result(w, 405, nil)
 		return
 	}
 	if !registeredConnection(w, r, t.models.catalog, id) {
 		return
 	}
-	if usage {
+	if action == "usage" {
 		t.usageDetail(w, r, id)
+		return
+	}
+	if action == "access" {
+		t.accessAction(w, r, d, id)
 		return
 	}
 	var confirmation string
@@ -54,6 +72,28 @@ func (t *companyService) controlConnection(w http.ResponseWriter, r *http.Reques
 	}
 	status, value := t.connectionResult(d, id, r.Method, confirmation)
 	result(w, status, value)
+}
+
+func (t *companyService) accessAction(w http.ResponseWriter, r *http.Request, d directory, id string) {
+	switch r.Method {
+	case "GET":
+		audience, err := t.access.connectionAudience(id)
+		if err != nil {
+			result(w, 500, nil)
+			return
+		}
+		result(w, 200, audience)
+	case "PUT":
+		var desired connectionAudience
+		if !decode(w, r, &desired) {
+			return
+		}
+		t.models.writes.Lock()
+		defer t.models.writes.Unlock()
+		result(w, t.access.setConnectionAudience(id, desired, d), nil)
+	default:
+		result(w, 405, nil)
+	}
 }
 
 func (t *companyService) assignments(d directory) (map[string][]teamAgent, error) {

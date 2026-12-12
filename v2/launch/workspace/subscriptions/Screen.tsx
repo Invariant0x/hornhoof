@@ -7,9 +7,11 @@ import type { AccountRow } from './AccountTable';
 import { assignOrchestrator } from './assign';
 import { PlanPicker } from '../../../../apps/web/src/ui/PlanPicker';
 import { Edge } from '../../../../apps/web/src/ui/Edge';
+import ConnectionAccess from './ConnectionAccess';
+import type { Audience, Department } from './ConnectionAccess';
 
 export type ConnectionEditor = {
-  mount(host: HTMLElement, labels: Record<string, string>, options: { manage: boolean; changed: (state: Catalog | null, failed: boolean, selectedId?: string | null) => void }): void;
+  mount(host: HTMLElement, labels: Record<string, string>, options: { manage: boolean; changed: (state: Catalog | null, failed: boolean, selectedId?: string | null, completed?: boolean) => void }): void;
   unmount(host: HTMLElement): void;
   edit(group: 'plan' | 'api', id?: string): void;
   startDevice(): Promise<void>;
@@ -21,7 +23,7 @@ export type ConnectionEditor = {
 type Agent = { id: string; name: string };
 type Connection = { id: string; name: string; status: string; providerId: string; agents: Agent[] | null; limit?: { window: string; resetsAt?: number }; canAssign: boolean };
 type Catalog = { providers: { id: string; name: string; providerId?: string; method?: string; custom?: boolean }[]; hostOS?: string; ready?: string[]; connected?: string[] };
-type Summary = { owner?: string; host?: string; assignments?: Record<string, Agent[]>; accounts?: Record<string, { owner?: string; machines?: string[]; tokens?: number; windows?: Record<string, { used: number; resetsAt?: number }> }> };
+type Summary = { owner?: string; host?: string; assignments?: Record<string, Agent[]>; audiences?: Record<string, Audience>; departments?: Department[]; accounts?: Record<string, { owner?: string; machines?: string[]; tokens?: number; windows?: Record<string, { used: number; resetsAt?: number }> }> };
 type Props = { editor: ConnectionEditor; labels: Record<string, string> & { connectionStates?: Record<string, string> } };
 
 export default function Subscriptions({ editor, labels }: Props) {
@@ -37,6 +39,7 @@ export default function Subscriptions({ editor, labels }: Props) {
   const [assignError, setAssignError] = useState(false);
   const [summaryRevision, setSummaryRevision] = useState(0);
   const [summaryFailed, setSummaryFailed] = useState(false);
+  const [summaryLoading, setSummaryLoading] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
 
   useLayoutEffect(() => {
@@ -44,13 +47,20 @@ export default function Subscriptions({ editor, labels }: Props) {
     if (!host) return;
     editor.mount(host, labels, {
       manage: true,
-      changed: (s, f, id) => { setState(s); setFailed(f); setSelectedId(id ?? null); },
+      changed: (s, f, id, completed) => {
+        setState(s); setFailed(f); setSelectedId(id ?? null);
+        if (completed && !f) {
+          setEditing(null);
+          setSummaryRevision((r) => r + 1);
+        }
+      },
     });
     return () => editor.unmount(host);
   }, [editor, labels, revision]);
 
   useEffect(() => {
     const ctrl = new AbortController();
+    setSummaryLoading(true);
     fetchWithDeadline('/api/team/connections', { signal: ctrl.signal })
       .then((r) => {
         if (!r.ok) throw new Error();
@@ -70,6 +80,7 @@ export default function Subscriptions({ editor, labels }: Props) {
       .finally(() => {
         if (!ctrl.signal.aborted) {
           setAssigning('');
+          setSummaryLoading(false);
         }
       });
     return () => ctrl.abort();
@@ -79,6 +90,25 @@ export default function Subscriptions({ editor, labels }: Props) {
 
   const states = labels.connectionStates;
   const providerMap = new Map(state?.providers.map((p) => [p.id, p.name]) ?? []);
+
+  const resolveAccess = (id: string): { audience: Audience; departments: Department[] } | null => {
+    if (!summary?.audiences || !summary?.departments) return null;
+    if (!state?.connected?.includes(id)) return null;
+    const audience = summary.audiences[id] ?? { mode: 'owner' as const };
+    return { audience, departments: summary.departments };
+  };
+
+  const resolveServes = (id: string): string | null => {
+    const resolved = resolveAccess(id);
+    if (!resolved) return null;
+    const { audience, departments } = resolved;
+    if (audience.mode === 'owner') return labels.accessPrivate;
+    if (audience.mode === 'company') return labels.accessCompany;
+    const names = (audience.departments ?? []).map(
+      (d) => departments.find((dep) => dep.id === d)?.name ?? labels.accessDepartments
+    );
+    return names.join(', ');
+  };
 
   const rows: AccountRow[] = state
     ? editor.accountRows(state, summary?.assignments ?? null).map((c) => {
@@ -94,6 +124,7 @@ export default function Subscriptions({ editor, labels }: Props) {
           owner: detail?.owner || summary?.owner || t.tables.owner,
           host: machines.join(' '),
           machines: machines,
+          activeHost: summary?.host,
           status,
           statusLabel: states?.[status] ?? status,
           tokens: detail?.tokens,
@@ -107,6 +138,7 @@ export default function Subscriptions({ editor, labels }: Props) {
             : orchestrator
               ? labels.assignedOrchestrator
               : labels.useForOrchestrator,
+          serves: resolveServes(c.id),
         };
       })
     : [];
@@ -139,6 +171,21 @@ export default function Subscriptions({ editor, labels }: Props) {
       }
     }
   }
+
+  const renderAccess = (id: string) => {
+    const resolved = resolveAccess(id);
+    if (!resolved) return null;
+    return (
+      <ConnectionAccess
+        key={id + JSON.stringify(resolved.audience)}
+        id={id}
+        labels={labels}
+        departments={resolved.departments}
+        audience={resolved.audience}
+        onSaved={() => setSummaryRevision((r) => r + 1)}
+      />
+    );
+  };
 
   const showPicker = editing === 'plan' && !selectedId;
   const activeProvider = selectedId ? state?.providers.find((p) => p.id === selectedId) : null;
@@ -176,7 +223,8 @@ export default function Subscriptions({ editor, labels }: Props) {
             <button className="btn" onClick={() => setSummaryRevision((r) => r + 1)}>{t.common.retry}</button>
           </div>
         )}
-        {!failed && !state && <p>{t.common.loading}</p>}
+        {!failed && !state && !summaryLoading && <p>{t.common.loading}</p>}
+        {summaryLoading && <p className="busy" role="status">{t.common.loading}</p>}
         {showPicker && (
           <PlanPicker
             single
@@ -219,7 +267,7 @@ export default function Subscriptions({ editor, labels }: Props) {
             const conn = rows.find((r) => r.id === id);
             const group: 'plan' | 'api' = conn?.providerId === 'custom_api' || conn?.providerId === 'local_model' ? 'api' : 'plan';
             begin(group, id);
-          }} onAssign={(id) => void assign(id)} assigning={Boolean(assigning)} />
+          }} onAssign={(id) => void assign(id)} assigning={Boolean(assigning)} renderAccess={renderAccess} />
         )}
       </div>
     </section>

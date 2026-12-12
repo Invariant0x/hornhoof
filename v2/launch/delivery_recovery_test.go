@@ -33,12 +33,12 @@ func TestRoomReconcilesFailedFinalWriteWithoutResending(t *testing.T) {
 	a.team.models.set("local_model", modelConnection{Model: "qa", Protocol: "openai"})
 	r.loaded = true
 	r.busy = true
-	r.pending = []agentTurn{{agentInput: agentInput{ID: "msg_recover", Provider: "local_model", Text: "hello"}, State: "queued"}}
+	r.pending = []agentTurn{{agentInput: agentInput{ID: "msg_recover", Provider: "local_model", Text: "hello"}, State: "queued", RequestedBy: "owner"}}
 	r.deliver()
 	if !d.failed {
 		t.Fatal("did not exercise storage recovery")
 	}
-	view, status := r.view("qa", nil)
+	view, status := r.view("qa", nil, "owner")
 	if status != 200 || len(view.Turns) != 1 || view.Turns[0].State != "failed" || d.attempts != 1 {
 		t.Fatalf("failed to reconcile: %d %+v starts=%d", status, view.Turns, d.attempts)
 	}

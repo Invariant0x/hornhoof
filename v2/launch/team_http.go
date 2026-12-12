@@ -39,7 +39,7 @@ func (t *companyService) room(agent teamAgent) *agentRoom {
 	if r := t.rooms[agent.ID]; r != nil {
 		return r
 	}
-	r := &agentRoom{mail: &mailbox{disk: t.disk, agent: agent.ID}, store: t.disk, models: t.models, agent: agent.ID}
+	r := &agentRoom{mail: &mailbox{disk: t.disk, agent: agent.ID}, store: t.disk, models: t.models, agent: agent.ID, access: &t.access}
 	if agent.ID == "orchestrator" {
 		r.goals = &t.goals
 	}
@@ -262,7 +262,7 @@ func (t *companyService) agentRequest(w http.ResponseWriter, r *http.Request, c 
 		n, s := room.mail.mark(in.All, in.IDs, false)
 		result(w, s, map[string]int{"unreadCount": n})
 	case "conversation":
-		room.conversation(w, r, c)
+		room.conversation(w, r, c, who.ID)
 	case "terminal":
 		if !local {
 			result(w, 403, nil)

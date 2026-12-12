@@ -106,7 +106,8 @@ func (m modelConnection) completionPath() string {
 }
 
 func (m modelConnection) check(ctx context.Context, client *http.Client) int {
-	_, status := m.complete(ctx, client, "", "Reply OK.", 16)
+	// Reasoning models spend output tokens on internal reasoning before producing content.
+	_, status := m.complete(ctx, client, "", "Reply OK.", 256)
 	return status
 }
 func (m modelConnection) complete(ctx context.Context, client *http.Client, system, prompt string, limit int) (string, int) {

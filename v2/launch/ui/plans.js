@@ -68,15 +68,16 @@ function draw() {
   if (rechecking && attempt?.stage === 'saved' && attempt.at !== lastSave) rechecking = false;
   byId('plan-retry-row').hidden = !failure;
   const status = byId('plan-status');
-  const busy = !failure && (!state || attempt?.stage === 'connecting');
-  status.classList.toggle('busy',busy);
-  status.textContent = planNotice(providers,current);
   const method = !failure && state?.browserLogin && current?.method;
   const form = method==='model';
+  const native = method==='device';
+  const completed = !failure && manage && selected && connected.includes(selected) && attempt?.stage === 'saved' && attempt.at !== lastSave;
+  const busy = !failure && (!state || attempt?.stage === 'connecting');
+  status.classList.toggle('busy',busy && !native);
+  status.textContent = (native && attempt?.stage === 'connecting') ? '' : planNotice(providers,current);
   const base = current?.providerId || selected;
 
   modelSetup(form ? selected : null,labels,refresh,base);
-  const native = method==='device';
   deviceLogin(native ? selected : null, labels, refresh);
   const box = byId('plan-instructions');
   box.hidden = form || native || !selected || !state || failure || (connected.includes(selected) && !rechecking && !limited);
@@ -85,7 +86,9 @@ function draw() {
   if (!native) byId('device-start').hidden = true;
   const saved = connected.includes(selected) || pending || state?.unreadable?.includes(selected);
   showDisconnect(manage && !failure && !busy && saved ? selected : null, labels, disconnected, current?.name);
-  changed?.(state, failure, selected);
+  if (completed) { lastSave = attempt.at; box.hidden = true; byId('copy-plan').hidden = true; clearTimeout(timer); }
+  changed?.(state, failure, selected, Boolean(completed));
+  if (completed) return;
   if (box.hidden) return;
   const windows = (state.hostOS || (/Windows/i.test(navigator.userAgent) ? 'windows' : '')) === 'windows';
   const args = ['connect',location.port,selected,state.instance, ...(rechecking && !limited ? ['--sign-in-again'] : [])].join(' ');
@@ -199,6 +202,7 @@ byId('new-connection').addEventListener('submit', async event => {
     if (!state.providers.some(p => p.id === descriptor.id)) state.providers.push(descriptor);
     selected = descriptor.id;
     rechecking = false;
+    lastSave = undefined;
     resetCreation();
     draw();
     await refresh();
