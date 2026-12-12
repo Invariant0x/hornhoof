@@ -10,6 +10,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/Invariant0x/hornhoof/v2/launch/internal/plan"
 )
@@ -25,7 +26,7 @@ func (t *companyService) controlConnection(w http.ResponseWriter, r *http.Reques
 			result(w, 500, nil)
 			return
 		}
-		result(w, 200, map[string]any{"assignments": byConnection, "host": os.Getenv("HORNHOOF_MANAGER_HOST"), "owner": owner})
+		result(w, 200, map[string]any{"assignments": byConnection, "accounts": t.connectionUsage(time.Now()), "host": os.Getenv("HORNHOOF_MANAGER_HOST"), "owner": owner})
 		return
 	}
 	if r.Method != "GET" && r.Method != "DELETE" {

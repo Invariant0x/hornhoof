@@ -30,6 +30,10 @@ export function buildWindow(root) {
       reportCompressedSize: false,
       cssCodeSplit: true,
       rollupOptions: {
+        treeshake: {
+          // Pure protocol barrel: exports and schemas only, safe to skip side-effect marking
+          moduleSideEffects: (id) => !id.replace(/\\/g, '/').endsWith('/packages/protocol/dist/index.js'),
+        },
         input: join(root, 'workspace/window.tsx'),
         preserveEntrySignatures: 'strict',
         output: {

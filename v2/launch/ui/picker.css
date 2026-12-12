@@ -305,16 +305,19 @@ body:has(#scene-step:not([hidden])) {padding:0;overflow:hidden}
 #settings-pane h2 {margin:0 0 16px;font:600 clamp(1.4rem,3vw,2.2rem)/1.2 var(--f-display)}
 #workspace:is(:has(.workspace-sheet:not([hidden])),:has(.subscriptions-page)) :is(#agent-window,#agent-dock,#open-agent,#game-camera) {display:none}
 .subscriptions-page {position:absolute;z-index:4;inset:0;overflow:auto;overscroll-behavior:contain;background:var(--bg);padding:calc(var(--shell-top) + 3px) 0 0;font:14px/1.45 var(--f-body);text-rendering:geometricPrecision}
-.subscriptions-page .result {margin:0}
+.subscriptions-page .result {margin:0;font-synthesis:none}
+.subscriptions-page .entry {display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.subscriptions-page .entry > * {min-width:0}
+.subscriptions-page .entry-main {overflow-wrap:anywhere}
+.subscriptions-page .entry-actions {display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+@media(max-width:600px){.subscriptions-page .entry-actions {inline-size:100%;flex-direction:column}.subscriptions-page .entry-actions .btn {inline-size:100%;box-sizing:border-box;min-height:44px;overflow-wrap:anywhere}}
 #workspace:has(.subscriptions-page) .world-viewport {visibility:hidden}
 :where(.subscriptions-page) :where(button:not(.btn,.connection-button),input[type=search]) {font:inherit;color:inherit}
 .subscriptions-page .connection-editor {padding:14px;border:1px solid var(--line)}
 .subscriptions-page .people-head h1 {margin:0;font:600 26px/1.15 var(--f-display)}
 .subscriptions-page .people-head p {margin:0}
-@media(max-width:600px){.subscriptions-page {padding-inline:0}}
 :where(.subscriptions-page .sorth,.subscriptions-page .rowbtn) {border:0;background:none;cursor:pointer}
 :where(.subscriptions-page .search input) {border:0;background:none}
-.subscriptions-page .result {font-synthesis:none}
 @media(max-width:600px){.workspace-sheet {inset-block:64px 30px;width:calc(100% - 28px);padding:18px}}
 
 #settings-pane {inset-inline: auto 16px;right:16px;width:min(25rem,calc(100% - 32px));transform:none}

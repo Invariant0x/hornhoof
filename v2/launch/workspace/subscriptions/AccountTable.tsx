@@ -20,6 +20,8 @@ export type AccountRow = {
   machines: string[];
   agents: string[] | null;
   orchestrator: boolean;
+  canAssign: boolean;
+  assignLabel: string;
   limit?: { window: string; resetsAt?: number };
   windows?: Record<string, { used: number; resetsAt?: number }>;
   tokens?: number;
@@ -28,6 +30,8 @@ export type AccountRow = {
 type Props = {
   rows: AccountRow[];
   onManage: (id: string) => void;
+  onAssign: (id: string) => void;
+  assigning: boolean;
 };
 
 function reading(r: AccountRow, window: string) {
@@ -100,7 +104,7 @@ function buildColumns(t: ReturnType<typeof useT>, now: number): TableColumn<Acco
         </span>
       ),
     },
-    { key: 'serves', label: t.tables.serves, direction: 1, value: () => t.people.wholeCompany, cell: () => t.people.wholeCompany },
+    { key: 'serves', label: t.tables.serves, direction: 1, value: () => null, cell: () => '\u2013' },
     {
       key: 'machines',
       label: t.subs.columns.machine,
@@ -111,7 +115,6 @@ function buildColumns(t: ReturnType<typeof useT>, now: number): TableColumn<Acco
           <ul className="where-list">
             {r.machines.map(host => (
               <li key={host} className="where-machine">
-                <i className="dot online" />
                 <bdi>{host}</bdi>
               </li>
             ))}
@@ -140,7 +143,7 @@ function buildColumns(t: ReturnType<typeof useT>, now: number): TableColumn<Acco
   ];
 }
 
-export default function AccountTable({ rows, onManage }: Props) {
+export default function AccountTable({ rows, onManage, onAssign, assigning }: Props) {
   const t = useT();
   const now = useNow();
 
@@ -172,10 +175,13 @@ export default function AccountTable({ rows, onManage }: Props) {
   ];
 
   const card = (row: AccountRow) => (
-    <>
-      <span>{row.agents?.join(', ') ?? ''}</span>
-      <button className="btn" onClick={() => onManage(row.id)}>{t.tables.settings}</button>
-    </>
+    <div className="entry">
+      <span className="entry-main">{row.agents?.join(', ') ?? ''}</span>
+      <div className="entry-actions">
+        <button type="button" className="btn ghost" disabled={assigning || !row.canAssign || row.orchestrator} onClick={() => onAssign(row.id)}>{row.assignLabel}</button>
+        <button type="button" className="btn" onClick={() => onManage(row.id)}>{t.tables.settings}</button>
+      </div>
+    </div>
   );
 
   return (

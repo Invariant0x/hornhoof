@@ -24,6 +24,7 @@ type projectStore interface {
 	ReadFile(string) ([]byte, error)
 	WriteFile(string, []byte) error
 	RemoveFile(string) error
+	ListFiles(string) ([]string, error)
 }
 
 type startingScene struct {

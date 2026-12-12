@@ -42,7 +42,7 @@ func (room *agentRoom) loadConnection() error {
 	return nil
 }
 
-func (room *agentRoom) connection(w http.ResponseWriter, r *http.Request, who person, local bool) {
+func (t *companyService) connectionRequest(w http.ResponseWriter, r *http.Request, a teamAgent, who person, local bool) {
 	if !local || !who.Owner {
 		result(w, 403, nil)
 		return
@@ -55,6 +55,7 @@ func (room *agentRoom) connection(w http.ResponseWriter, r *http.Request, who pe
 	if !decode(w, r, &in) {
 		return
 	}
+	room := t.room(a)
 	result(w, room.chooseConnection(in.Provider), nil)
 }
 

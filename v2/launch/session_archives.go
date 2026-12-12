@@ -17,6 +17,7 @@ type sessionArchives struct {
 	store  projectStore
 	mu     sync.Mutex
 	rows   map[string][]agentTurn
+	usage  *usageCache // shared per-company cache; invalidated on Write
 }
 
 func archiveName(id string) string { return "session-" + id + ".json" }
@@ -32,6 +33,14 @@ func (a *sessionArchives) Write(id string, data []byte) error {
 		return err
 	}
 	delete(a.rows, id)
+	// Invalidate only the written archive from the shared usage cache.
+	if a.usage != nil {
+		a.usage.mu.Lock()
+		if a.usage.entries != nil {
+			delete(a.usage.entries, archiveName(a.prefix+id))
+		}
+		a.usage.mu.Unlock()
+	}
 	return nil
 }
 

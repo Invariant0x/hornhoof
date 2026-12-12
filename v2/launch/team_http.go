@@ -14,18 +14,20 @@ import (
 )
 
 type companyService struct {
-	goals    tracker.Store
-	planning chan struct{}
-	disk     projectStore
-	proof    string
-	models   *agentModels
-	access   teamAccess
+	goals      tracker.Store
+	planning   chan struct{}
+	disk       projectStore
+	proof      string
+	models     *agentModels
+	access     teamAccess
+	usageCache usageCache
 
 	link   publicLink
 	mu     sync.Mutex
 	rooms  map[string]*agentRoom
 	binary agentBinary
 }
+
 type application struct {
 	local *http.ServeMux
 	team  *companyService
@@ -45,10 +47,11 @@ func (t *companyService) room(agent teamAgent) *agentRoom {
 	if agent.ID != "orchestrator" {
 		prefix = agent.ID + "-"
 	}
-	r.sessions = &agentSessions{store: t.disk, models: t.models, secret: t.proof, agent: agent, verified: &t.binary, archives: &sessionArchives{store: t.disk, prefix: prefix, rows: make(map[string][]agentTurn)}}
+	r.sessions = &agentSessions{store: t.disk, models: t.models, secret: t.proof, agent: agent, verified: &t.binary, archives: &sessionArchives{store: t.disk, prefix: prefix, rows: make(map[string][]agentTurn), usage: &t.usageCache}}
 	t.rooms[agent.ID] = r
 	return r
 }
+
 func (t *companyService) discard(provider string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -56,6 +59,7 @@ func (t *companyService) discard(provider string) {
 		r.sessions.discard(provider)
 	}
 }
+
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 	if r.Header.Get("Content-Type") != "application/json" {
 		result(w, 415, nil)
@@ -69,6 +73,7 @@ func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 	}
 	return true
 }
+
 func (t *companyService) company(w http.ResponseWriter) (*company, bool) {
 	state, e := readState(t.disk)
 	if e != nil {
@@ -81,6 +86,7 @@ func (t *companyService) company(w http.ResponseWriter) (*company, bool) {
 	}
 	return state.Company, true
 }
+
 func (t *companyService) local(w http.ResponseWriter, r *http.Request) {
 	if !localRequest(r) || (r.Method != "GET" && r.Header.Get("Origin") != "http://"+r.Host) {
 		result(w, 403, nil)
@@ -92,6 +98,7 @@ func (t *companyService) local(w http.ResponseWriter, r *http.Request) {
 	}
 	t.teamRequest(w, r, person{ID: "owner", Name: "Owner", Owner: true}, true)
 }
+
 func (t *companyService) teamRequest(w http.ResponseWriter, r *http.Request, who person, local bool) {
 	c, ok := t.company(w)
 	if !ok {
@@ -211,9 +218,14 @@ func (t *companyService) agentRequest(w http.ResponseWriter, r *http.Request, c 
 		result(w, 403, nil)
 		return
 	}
+	action := strings.Join(parts[1:], "/")
+	if action == "connection" {
+		t.connectionRequest(w, r, a, who, local)
+		return
+	}
 	room := t.room(a)
 	from := mailParty{Kind: "person", ID: who.ID, Name: who.Name}
-	switch strings.Join(parts[1:], "/") {
+	switch action {
 	case "inbox":
 		if r.Method == "POST" {
 			var in struct{ ID, Text string }
@@ -249,8 +261,6 @@ func (t *companyService) agentRequest(w http.ResponseWriter, r *http.Request, c 
 		}
 		n, s := room.mail.mark(in.All, in.IDs, false)
 		result(w, s, map[string]int{"unreadCount": n})
-	case "connection":
-		room.connection(w, r, who, local)
 	case "conversation":
 		room.conversation(w, r, c)
 	case "terminal":

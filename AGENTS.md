@@ -11,7 +11,7 @@ These rules are for anyone who changes this repository, people and agents alike.
 ## Code
 
 * Write the failing test first, watch it fail, then make it pass.
-* For each first-launch increment under `v2/launch`, apply the [architecture and review checklist](v2/launch/REVIEW.md) and record the evidence for the changed behavior.
+* For each first-launch increment under `v2/launch`, start with the [product goal and decision test](docs/superpowers/plans/2026-12-10-hornhoof-rewrite.md#product-goal-and-decision-test). Follow the [feature delivery loop](docs/superpowers/plans/2026-12-10-hornhoof-rewrite.md#frontend-ownership-and-review-checkpoints) and record evidence against the [review checklist](v2/launch/REVIEW.md). Qwen implements product changes, regressions and fixes in isolation. The lead plans the work, owns independent acceptance checks, reviews the combined revision and returns defects with a reproducer.
 * Follow the coding cycle for four task kinds in [`dev-tdd`](templates/skills/dev-tdd.md): Bug, Known behaviour, Unknown path or Legacy code. Each task names acceptance, risk class and its requirement -> test evidence.
 * Match the code around you: its naming, comment density and idioms.
 * Run the tests of what you changed before you push your branch. The whole suite, `npm test` from the repository root (including `npm run typecheck:tests` for server, node and protocol tests) and `npx tsc -p <app>/tsconfig.json --noEmit` for each app the turn touched, runs in the repository's CI, on the exact commit of a release, before it goes into main.

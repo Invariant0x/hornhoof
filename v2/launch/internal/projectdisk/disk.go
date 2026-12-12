@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"sync"
 	"syscall"
 
@@ -172,6 +173,23 @@ func (d *Disk) RemoveFile(name string) error {
 	defer d.mu.Unlock()
 	return d.fs.Remove(name)
 }
+func (d *Disk) ListFiles(prefix string) ([]string, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var dir lfs.Dir
+	if err := d.fs.OpenDir(&dir, "/"); err != nil {
+		return nil, err
+	}
+	var names []string
+	err := dir.ForEachFile(func(info *lfs.FileInfo) error {
+		if !info.IsDir() && strings.HasPrefix(info.Name(), prefix) {
+			names = append(names, info.Name())
+		}
+		return nil
+	})
+	return names, errors.Join(err, dir.Close())
+}
+
 func (d *Disk) CopyFrom(name string, src io.Reader) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
