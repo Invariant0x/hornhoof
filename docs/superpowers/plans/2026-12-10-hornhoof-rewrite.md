@@ -155,6 +155,18 @@ The wizard and workspace use the same provider catalogue. The profile store owns
 - **B04.2** Distinguish a saved login, a connection ready for chat, a pending verification, a confirmed quota and a model awaiting manager restore. One damaged record should leave other valid providers visible. Test mixed accounts and a cold restart.
 - **B04.3** Apply the approved subscriptions management layout, account controls, usage and permissions. Share the same status rules with the optional setup step. B06 owns the native terminal operation behind those statuses.
 
+### Multiple connections and agent choice
+
+**Owner decision.** Keep every named connection. A project can hold two Claude accounts, two local models and several API endpoints at the same time. Users pick one connection per agent. Adding a connection, replacing credentials on an existing connection and switching an agent are distinct actions.
+
+| User journey | Acceptance |
+| --- | --- |
+| Add a second connection | Preserve the first one, the old profile path and any prior agent choices. Each new connection gets a stable opaque ID and its own name. A duplicate label should offer correction without replacing credentials. |
+| Reopen a project | Preserve every ID, label and assignment. The catalogue owns non-secret identity, the vault owns credentials, and the runtime reports readiness. A failed write changes neither the previous file nor the visible list. |
+| Pick a connection for one agent | Select a different connection for two agents, switch tabs and restart. Verify independent chat replies, session history, tracker routing and the corresponding terminal. Never silently switch a pinned agent to another account. |
+| Change or remove | Target one connection by ID, including two accounts with the same provider. Confirm removal with the affected agent list. Cancel leaves everything intact. On failure retain the old connection. Removing an assignment cannot delete a sibling or its history. |
+| Control access | Use the existing project owner checks. A viewer may use only authorized agents. Never return keys, sign-in files or private configuration to the browser. |
+
 ### Local models and task execution
 
 **Current scope.** The setup wizard and Subscriptions & API already share the local endpoint, protocol, model ID and optional key. A disposable project preserved a working local connection when a replacement failed and used it for a streamed reply after restart. The provider in that check was a deterministic fixture. The separate Qwen4 development lab is a reference workflow. Automatic local task execution inside the product still needs the following work.
