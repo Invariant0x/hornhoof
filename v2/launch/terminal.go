@@ -54,6 +54,10 @@ func (room *agentRoom) terminal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	provider := r.URL.Query().Get("provider")
+	if !room.connectionAllowed(provider) {
+		http.Error(w, "Conflict", 409)
+		return
+	}
 	upgrader := websocket.Upgrader{}
 	ws, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {

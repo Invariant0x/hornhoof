@@ -40,7 +40,7 @@ func (t *companyService) proposeGoal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m, ok := t.models.get(in.Provider)
-	if !ok {
+	if !ok || !t.room(teamAgent{ID: "orchestrator"}).connectionAllowed(in.Provider) {
 		result(w, 409, nil)
 		return
 	}

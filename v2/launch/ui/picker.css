@@ -150,6 +150,14 @@ body:has(#plans-step:not([hidden])) { align-items:start; }
 #model-setup label { display:grid; gap:4px; margin-block-end:12px; font:600 14px/1.5 var(--f-body); }
 #model-setup input,#model-setup select { width:100%; min-width:0; min-height:44px; padding:8px 12px; font:inherit; color:var(--ink); background:var(--surface2); border:1px solid var(--line2); border-image:var(--field-frame,none); }
 #model-result:not(:empty) { display:block; margin-block-start:8px; }
+#connection-add { margin-block:12px 0; }
+#connection-add summary { display:list-item; min-height:44px; padding:8px 14px; cursor:pointer; overflow-wrap:anywhere; width:fit-content; max-inline-size:100%; font:600 15px/1.5 var(--f-body); color:var(--ink); background:var(--surface2); border:1px solid var(--line2); border-image:var(--switch-frame,none); }
+#connection-add[open] + .connection-detail { display:none; }
+#connection-add summary:focus-visible { outline:3px solid var(--focus,var(--accent-ink)); outline-offset:3px; }
+#new-connection { display:flex; flex-wrap:wrap; align-items:end; gap:8px; margin-block-start:8px; }
+#new-connection label { display:grid; gap:4px; flex:1 1 12rem; min-inline-size:0; font:600 14px/1.5 var(--f-body); }
+#new-connection .connection-button { max-inline-size:100%; min-inline-size:0; overflow-wrap:anywhere; }
+#connection-result:not(:empty) { flex:1 0 100%; }
 
 #connection-choices .choice-list { grid-template-columns:repeat(2,minmax(0,1fr)); }
 .plan-intro { display:flex; align-items:baseline; flex-wrap:wrap; gap:0 16px; margin-block:12px 16px; }

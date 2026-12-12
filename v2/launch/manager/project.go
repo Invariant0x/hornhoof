@@ -14,6 +14,7 @@ import (
 )
 
 // Values interpolated here are validated project names, release hashes and numeric limits.
+// The PID budget includes native client threads and concurrent manager commands.
 const composeFile = `services:
   app:
     image: "%s"
@@ -26,7 +27,7 @@ const composeFile = `services:
     cpus: "%s"
     mem_limit: "%dm"
     memswap_limit: "%dm"
-    pids_limit: 64
+    pids_limit: 256
     user: "65532:65532"
     read_only: true
     tmpfs: ["/tmp:rw,exec,nosuid,nodev,mode=1777,size=768m"]

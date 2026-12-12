@@ -31,16 +31,17 @@ type agentTurn struct {
 	At    int64  `json:"at,omitempty"`
 }
 type agentRoom struct {
-	goals        *tracker.Store
-	mail         *mailbox
-	agent        string
-	store        projectStore
-	models       *agentModels
-	sessions     *agentSessions
-	mu           sync.Mutex
-	pending      []agentTurn
-	loaded, busy bool
-	retryFinal   bool
+	goals            *tracker.Store
+	mail             *mailbox
+	agent            string
+	store            projectStore
+	models           *agentModels
+	sessions         *agentSessions
+	mu               sync.Mutex
+	pending          []agentTurn
+	loaded, busy     bool
+	retryFinal       bool
+	selectedProvider string
 }
 type opening struct {
 	ID     string `json:"id"`
@@ -51,11 +52,12 @@ type goalReference struct {
 	Title string `json:"title"`
 }
 type roomView struct {
-	CompanyGoal *goalReference  `json:"companyGoal,omitempty"`
-	Inbox       *mailCounts     `json:"inbox,omitempty"`
-	Welcome     opening         `json:"welcome"`
-	Turns       []agentTurn     `json:"turns"`
-	Models      []plan.Provider `json:"models"`
+	CompanyGoal      *goalReference  `json:"companyGoal,omitempty"`
+	Inbox            *mailCounts     `json:"inbox,omitempty"`
+	Welcome          opening         `json:"welcome"`
+	Turns            []agentTurn     `json:"turns"`
+	Models           []plan.Provider `json:"models"`
+	SelectedProvider string          `json:"selectedProvider,omitempty"`
 }
 
 const transcript = "orchestrator-inbox.json"
@@ -112,6 +114,9 @@ func (room *agentRoom) load() error {
 		}
 	}
 	room.pending = q
+	if err := room.loadConnection(); err != nil {
+		return err
+	}
 	room.loaded = true
 	return nil
 }
@@ -165,7 +170,7 @@ func (room *agentRoom) view(companyID string, input *agentInput) (roomView, int)
 				return roomView{}, 409
 			}
 		} else {
-			if !room.models.available(input.Provider) {
+			if (room.selectedProvider != "" && room.selectedProvider != input.Provider) || !room.models.available(input.Provider) {
 				return roomView{}, 409
 			}
 			t := agentTurn{agentInput: *input, At: time.Now().UnixMilli(), State: "queued"}
@@ -180,7 +185,7 @@ func (room *agentRoom) view(companyID string, input *agentInput) (roomView, int)
 		go room.deliver()
 	}
 	slices.SortStableFunc(all, func(a, b agentTurn) int { return cmp.Compare(a.At, b.At) })
-	view := roomView{Welcome: opening{companyID + "/welcome", room.agent}, Turns: all, Models: room.models.providers()}
+	view := roomView{Welcome: opening{companyID + "/welcome", room.agent}, Turns: all, Models: room.models.providers(), SelectedProvider: room.selectedProvider}
 	if counts, err := room.mail.summary(); err == nil {
 		view.Inbox = &counts
 	}

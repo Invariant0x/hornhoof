@@ -18,7 +18,7 @@ export type Board = {
   goals: Goal[];
   canManage: boolean;
   agents?: { id: string; name: string }[];
-  providers?: string[];
+  providers?: { id: string; name: string }[];
 };
 export type Proposal = { question?: string; criterion?: string; steps?: Step[] };
 const endpoint = '/api/team/tracker';

@@ -89,8 +89,8 @@ func TestPublishedDockerLifecycle(t *testing.T) {
 		if math.Abs(p.cpu-cpu) > 1e-5 || p.memory != cap.mib {
 			t.Fatal("Docker did not enforce selected profile", p)
 		}
-		security, e := docker("inspect", "-f", `{{.HostConfig.ReadonlyRootfs}} {{.Config.User}} {{.HostConfig.CapDrop}} {{.HostConfig.Privileged}} {{len .Mounts}} {{(index .Mounts 0).Destination}}`, p.id)
-		if e != nil || security != "true 65532:65532 [ALL] false 1 /data" {
+		security, e := docker("inspect", "-f", `{{.HostConfig.PidsLimit}} {{.HostConfig.ReadonlyRootfs}} {{.Config.User}} {{.HostConfig.CapDrop}} {{.HostConfig.Privileged}} {{len .Mounts}} {{(index .Mounts 0).Destination}}`, p.id)
+		if e != nil || security != "256 true 65532:65532 [ALL] false 1 /data" {
 			t.Fatal("Unexpected isolation", security, e)
 		}
 	}

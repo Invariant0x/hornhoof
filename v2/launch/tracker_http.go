@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/Invariant0x/hornhoof/v2/launch/internal/plan"
 	"github.com/Invariant0x/hornhoof/v2/launch/internal/tracker"
 )
 
@@ -14,11 +15,11 @@ type goalRow struct {
 	CanReport bool `json:"canReport"`
 }
 type trackerView struct {
-	Version   int         `json:"version"`
-	Goals     []goalRow   `json:"goals"`
-	CanManage bool        `json:"canManage"`
-	Agents    []teamAgent `json:"agents,omitempty"`
-	Providers []string    `json:"providers,omitempty"`
+	Version   int             `json:"version"`
+	Goals     []goalRow       `json:"goals"`
+	CanManage bool            `json:"canManage"`
+	Agents    []teamAgent     `json:"agents,omitempty"`
+	Providers []plan.Provider `json:"providers,omitempty"`
 }
 
 func trackerStatus(e error) int {
@@ -52,8 +53,11 @@ func (t *companyService) boardView(b tracker.Board, who person, d directory) tra
 				v.Agents = append(v.Agents, a)
 			}
 		}
+		room := t.room(teamAgent{ID: "orchestrator"})
 		for _, p := range t.models.providers() {
-			v.Providers = append(v.Providers, p.ID)
+			if room.connectionAllowed(p.ID) {
+				v.Providers = append(v.Providers, p)
+			}
 		}
 	}
 	progress := b.Progress()

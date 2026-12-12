@@ -167,6 +167,8 @@ The wizard and workspace use the same provider catalogue. The profile store owns
 | Change or remove | Target one connection by ID, including two accounts with the same provider. Confirm removal with the affected agent list. Cancel leaves everything intact. On failure retain the old connection. Removing an assignment cannot delete a sibling or its history. |
 | Control access | Use the existing project owner checks. A viewer may use only authorized agents. Never return keys, sign-in files or private configuration to the browser. |
 
+**Verified on the Mac candidate, 12 December.** The local owner can add a separate named profile from Subscriptions & API and select a ready connection in each agent card. Two local endpoints retained independent choices after restart. Chat, direct OpenCode terminal input and the planner used the chosen account. The [review record](../../../v2/launch/REVIEW.md#choosing-a-connection-per-agent-12-december-2026) distinguishes provider fixtures from live approvals. Next, show affected agents before disconnecting a profile, preserve history and require fresh confirmation if the account or assignments change. Management layout, usage, permissions and provider-specific live checks remain open.
+
 ### Local models and task execution
 
 **Current scope.** The setup wizard and Subscriptions & API already share the local endpoint, protocol, model ID and optional key. A disposable project preserved a working local connection when a replacement failed and used it for a streamed reply after restart. The provider in that check was a deterministic fixture. The separate Qwen4 development lab is a reference workflow. Automatic local task execution inside the product still needs the following work.

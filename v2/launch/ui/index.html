@@ -138,6 +138,14 @@
           <h2 id="models-title" data-text="ownModels">Your models</h2>
           <fieldset class="choice-list" id="model-providers" aria-labelledby="models-title"></fieldset>
         </div>
+        <details id="connection-add" hidden>
+          <summary data-text="addConnection"></summary>
+          <form id="new-connection">
+            <label><span data-text="connectionName"></span><input id="connection-name" maxlength="60" required class="setup-field" autocomplete="off"></label>
+            <button type="submit" class="connection-button" data-text="createConnection"></button>
+            <output role="status" id="connection-result"></output>
+          </form>
+        </details>
         <div class="connection-detail">
         <output id="plan-status" role="status"></output>
         <div class="actions" id="plan-retry-row" hidden><button id="plan-retry" type="button" data-text="retry">Try again</button></div>

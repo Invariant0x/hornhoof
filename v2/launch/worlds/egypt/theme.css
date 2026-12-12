@@ -37,6 +37,7 @@
   --field-frame:var(--kit-field);
 }
 
+:root[data-world="egypt"] #heading { font-family:Alegreya,serif; }
 :root[data-world="egypt"] .card:has(:checked) { box-shadow:0 0 0 3px var(--selection); }
 
 :root[data-world="egypt"] {--drawer-frame:var(--kit-drawer)}

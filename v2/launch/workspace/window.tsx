@@ -1,5 +1,5 @@
 import workspaceRoutes from '../ui/workspace-routes.json';
-import { awaitingReply, useConversation } from './use-conversation';
+import { awaitingReply, conversationModel, useConversation } from './use-conversation';
 import { Fragment, lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
@@ -61,19 +61,19 @@ function Conversation({
     t = useT(),
     box = useRef<HTMLElement>(null);
   const [terminal, setTerminal] = useState(false),
-    [selected, select] = useState(''),
+    [switching, setSwitching] = useState(false),
     [text, edit] = useState(''),
     [sending, setSending] = useState(false),
     [failed, fail] = useState(false);
   const base = '/api/agents/' + encodeURIComponent(agent.id);
   const path = !options.remote && agent.id === 'orchestrator' ? '/api/orchestrator' : base + '/conversation';
-  const { view, unavailable, submit, refresh } = useConversation(
+  const { view, unavailable, submit, refresh, chooseProvider } = useConversation(
     mode === 'open' && options.page === workspaceRoutes.map,
     path,
   );
   const unread = view?.inbox?.unread ?? 0;
   const retry = useRef<{ id: string; text: string; provider: string } | null>(null);
-  const model = view?.models.find((m) => m.id === selected) || view?.models[0];
+  const model = conversationModel(view);
   const turns = view?.turns || [];
   const { log, onScroll } = useChatScroll(
     !terminal && mode === 'open',
@@ -81,7 +81,7 @@ function Conversation({
   );
   async function send() {
     const message = text.trim();
-    if (sending || !message || !model) return;
+    if (sending || switching || !message || !model) return;
     if (retry.current?.text !== message || retry.current?.provider !== model.id)
       retry.current = {
         id: 'msg_' + Date.now().toString(16) + crypto.randomUUID().replaceAll('-', ''),
@@ -138,12 +138,21 @@ function Conversation({
           <select
             id="agent-model"
             value={model?.id || ''}
-            disabled={!model}
-            onChange={(e) => {
-              select(e.target.value);
-              close();
+            disabled={options.remote || sending || switching || !view?.models.length}
+            onChange={async (e) => {
+              setSwitching(true);
+              try {
+                await chooseProvider(base, e.target.value);
+                fail(false);
+                close();
+              } catch {
+                fail(true);
+              } finally {
+                setSwitching(false);
+              }
             }}
           >
+            {!model && <option value="" disabled>{labels.replyModel}</option>}
             {view?.models.map((m) => (
               <option key={m.id} value={m.id}>
                 {labels[m.id] || m.name}
@@ -314,7 +323,7 @@ function Conversation({
           <ChatComposer
             id="agent-compose"
             pictureId="agent-picture"
-            canSend={Boolean(model && !sending)}
+            canSend={Boolean(model && !sending && !switching)}
             send={send}
             field={{
               id: 'agent-text',
@@ -347,7 +356,7 @@ export async function mountWindow(options: Options, signal: AbortSignal, camera:
     const [mode, setMode] = useState<Mode>('open');
     const [scale, report] = useState(initialScale);
     const [agents, setAgents] = useState<Agent[]>(opts.remote ? [] : [orchestrator]);
-    const [selected, select] = useState('');
+    const [selected, setSelected] = useState('');
     const [teamFailed, setTeamFailed] = useState(false);
     const [attempt, retry] = useState(0);
     useEffect(() => {
@@ -409,7 +418,7 @@ export async function mountWindow(options: Options, signal: AbortSignal, camera:
             key={current.id}
             agent={current}
             agents={agents}
-            changeAgent={select}
+            changeAgent={setSelected}
             options={opts}
             mode={mode}
             setMode={setMode}

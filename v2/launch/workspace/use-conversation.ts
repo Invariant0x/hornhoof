@@ -8,10 +8,17 @@ type View = {
   inbox?: { total: number; unread: number };
   turns: Turn[];
   models: { id: string; name: string }[];
+  selectedProvider?: string;
 };
 type Reader = { refresh(): void; accept(view: View): void };
 
 export const awaitingReply = (turn: Turn) => turn.state === 'queued' || turn.state === 'running';
+
+export function conversationModel(view: View | null) {
+  if (!view) return undefined;
+  if (view.selectedProvider) return view.models.find(m => m.id === view.selectedProvider);
+  return view.models[0];
+}
 
 async function conversation(path: string, init: RequestInit): Promise<View> {
   const response = await fetchWithDeadline(path, init);
@@ -62,12 +69,28 @@ export function useConversation(visible: boolean, path: string) {
   }, [visible, path]);
 
   async function submit(message: Message) {
+    const currentReader = reader.current;
     const next = await conversation(path, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(message),
     });
-    reader.current?.accept(next);
+    if (reader.current === currentReader) currentReader?.accept(next);
   }
-  return { view, unavailable, submit, refresh: () => reader.current?.refresh() };
+
+  async function chooseProvider(base: string, provider: string): Promise<void> {
+    const currentReader = reader.current;
+    const response = await fetchWithDeadline(base + '/connection', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ provider }),
+    });
+    if (!response.ok) throw Error('Could not set provider');
+    if (currentReader && reader.current === currentReader) {
+      setView(previous => previous ? { ...previous, selectedProvider: provider } : previous);
+      currentReader.refresh();
+    }
+  }
+
+  return { view, unavailable, submit, chooseProvider, refresh: () => reader.current?.refresh() };
 }

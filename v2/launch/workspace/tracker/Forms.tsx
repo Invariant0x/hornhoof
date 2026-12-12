@@ -130,7 +130,7 @@ export function Planner({
     [working, work] = useState(false),
     [error, fail] = useState('');
   const [version] = useState(board.version),
-    [provider, setProvider] = useState(board.providers?.[0] || '');
+    [provider, setProvider] = useState(board.providers?.[0]?.id || '');
   const [conversation, setConversation] = useState(''),
     [answer, setAnswer] = useState('');
   const [controller] = useState(() => new AbortController());
@@ -172,8 +172,8 @@ export function Planner({
                 onChange={(e) => setProvider(e.target.value)}
               >
                 {board.providers?.map((p) => (
-                  <option key={p} value={p}>
-                    {providerNames[p] || p}
+                  <option key={p.id} value={p.id}>
+                    {providerNames[p.id] || p.name}
                   </option>
                 ))}
               </select>

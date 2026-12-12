@@ -7,6 +7,9 @@ import {fetchWithDeadline} from '../workspace/request.ts';
 const byId = id => document.getElementById(id);
 let state, selected, timer, controller, labels, company, lastSave;
 let showing = false, failure = false, rechecking = false;
+let createAbort;
+const createButton=byId('new-connection').querySelector('button');
+const createResult=byId('connection-result');
 
 function connectionNotice(provider) {
   const {name, status} = provider;
@@ -47,6 +50,7 @@ function draw() {
     showChoices(byId('plan-providers'),providers.filter(p => !p.custom),'plan-provider',selected);
     showChoices(byId('model-providers'),providers.filter(p => p.custom),'plan-provider',selected);
   }
+  byId('connection-add').hidden = !company || !current || failure;
   const pending = state?.pending?.includes(selected);
   const limited = state?.limits?.[selected];
   const attempt = state?.activity?.[selected];
@@ -97,6 +101,7 @@ async function refresh() {
 export function showPlans(visible, text, currentCompany, previous) {
   labels = text; company = currentCompany;
   if (!visible) {
+    resetCreation();
     clearTimeout(timer); controller?.abort(); showing = false; deviceLogin(null,labels,refresh); modelSetup(null,labels,refresh); return;
   }
   if (!showing) {
@@ -107,8 +112,53 @@ export function showPlans(visible, text, currentCompany, previous) {
   draw();
 }
 
+function resetCreation() {
+  createAbort?.abort(); createAbort = undefined;
+  byId('connection-add').open = false; byId('connection-name').value = '';
+  createResult.textContent = '';
+  createButton.disabled = false;
+}
+
 byId('connection-choices').addEventListener('change', event => {
+  resetCreation();
   selected = event.target.value; lastSave = state?.activity?.[selected]?.at; rechecking = state?.connected.includes(selected); byId('copy-plan').textContent = labels.copy; draw(); refresh();
+});
+
+byId('new-connection').addEventListener('submit', async event => {
+  event.preventDefault();
+  if (createAbort) return;
+  const name = byId('connection-name').value.trim();
+  if (!name) { createResult.textContent = labels.invalidConnection; return; }
+  const provider = state?.providers?.find(p => p.id === selected);
+  if (!provider) return;
+  const base = provider.providerId || provider.id;
+  createButton.disabled = true;
+  createResult.textContent = labels.creatingConnection;
+  const active = new AbortController(); createAbort = active;
+  try {
+    const response = await fetchWithDeadline('/api/connections', {
+      method: 'POST', signal: active.signal,
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({provider: base, name})
+    });
+    if (active.signal.aborted) return;
+    if (response.status === 409) { createResult.textContent = labels.duplicateConnection; return; }
+    if (response.status === 400) { createResult.textContent = labels.invalidConnection; return; }
+    if (!response.ok) { createResult.textContent = labels.storage; return; }
+    const descriptor = await response.json();
+    if (active.signal.aborted || !showing) return;
+    if (!state.providers.some(p => p.id === descriptor.id)) state.providers.push(descriptor);
+    selected = descriptor.id;
+    rechecking = false;
+    resetCreation();
+    draw();
+    await refresh();
+  } catch {
+    if (active.signal.aborted) return;
+    createResult.textContent = labels.storage;
+  } finally {
+    if (!active.signal.aborted) { createAbort = undefined; createButton.disabled = false; }
+  }
 });
 byId('plan-retry').addEventListener('click',refresh);
 byId('copy-plan').addEventListener('click', async () => {
