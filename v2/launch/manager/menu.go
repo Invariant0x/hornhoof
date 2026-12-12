@@ -15,7 +15,7 @@ var input = bufio.NewReader(os.Stdin)
 func ask(prompt string) (string, error) {
 	fmt.Print(prompt)
 	value, err := input.ReadString('\n')
-	if err != nil && strings.TrimSpace(value) == "" {
+	if err != nil {
 		return "", fmt.Errorf("no terminal input; use an explicit command (help lists commands)")
 	}
 	return strings.TrimSpace(value), nil
@@ -36,12 +36,12 @@ func chooseProfile(c capacity, choice string) (int, error) {
 		}
 		choice = v
 	}
-	switch strings.TrimSuffix(choice, "%") {
-	case "", "1", "50":
+	switch choice {
+	case "", "1", "50", "50%":
 		return 50, nil
-	case "2", "75":
+	case "2", "75", "75%":
 		return 75, nil
-	case "3", "100":
+	case "3", "100", "100%":
 		return 100, nil
 	}
 	return 0, fmt.Errorf("choose 50, 75 or 100 percent")

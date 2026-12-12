@@ -65,3 +65,25 @@ func TestCompanyNamesProduceUsableLocalKeys(t *testing.T) {
 		}
 	}
 }
+
+func TestMenuResourceProfiles(t *testing.T) {
+	prev := input
+	defer func() { input = prev }()
+	c := capacity{cpus: 4, memory: 4 << 30}
+	for _, tc := range []struct {
+		keys string
+		want int
+	}{
+		{"\n", 50}, {"1\n", 50}, {"2\n", 75}, {"3\n", 100},
+		{"50%\n", 50}, {"75%\r\n", 75}, {" 100% \n", 100},
+		{"50\n", 50}, {"75\n", 75}, {"100\n", 100},
+		{"%\n", 0}, {"1%\n", 0}, {"2%\n", 0}, {"3%\n", 0},
+		{"50%%\n", 0}, {"0\n", 0}, {"", 0}, {"100", 0},
+	} {
+		input = bufio.NewReader(strings.NewReader(tc.keys))
+		got, err := chooseProfile(c, "")
+		if got != tc.want || (err == nil) != (tc.want != 0) {
+			t.Errorf("resource choice %q: got %d, %v, want %d", tc.keys, got, err, tc.want)
+		}
+	}
+}
