@@ -343,6 +343,8 @@ body:has(#scene-step:not([hidden])) {padding:0;overflow:hidden}
 .subscriptions-page .token-kind {display:inline-flex;inline-size:16px;color:var(--muted);cursor:help}
 .subscriptions-page .token-kind svg {display:block;inline-size:16px;block-size:16px;stroke:currentColor;fill:none;stroke-width:1.5}
 .subscriptions-page .token-kind:focus-visible {outline:2px solid var(--focus,var(--accent-ink));outline-offset:2px}
+.subscriptions-page .connection-mark {display:inline-flex;align-items:center;justify-content:center;flex:none}
+.subscriptions-page .connection-mark > svg {display:block;inline-size:100%;block-size:100%;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 .subscriptions-page .dt td[data-label] > .cell-lim,.subscriptions-page .dt[data-fit="entries"] td[data-label] > .cell-lim {grid-template-columns:minmax(0,1fr);gap:4px;align-items:start}
 .subscriptions-page .cell-lim .quota-meter {display:inline-flex;align-items:center;gap:8px;flex-wrap:nowrap;width:fit-content;max-width:100%}
 .subscriptions-page .cell-lim .quota-meter .bar {width:80px;flex:none}

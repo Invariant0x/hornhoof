@@ -18,6 +18,12 @@ import UsageDetails from './UsageDetails';
 import Employees from './Employees';
 import PlanModels from './PlanModels';
 
+function ConnectionMark({provider}:{provider?:string}) {
+  if (provider === 'custom_api') return <span className="pm connection-mark" aria-hidden="true"><KeyIcon /></span>;
+  if (provider === 'local_model') return <span className="pm connection-mark" aria-hidden="true"><MachineIcon /></span>;
+  return <ProviderMark provider={PLAN_PROVIDERS.find(id => id === provider) ?? null} />;
+}
+
 function isElapsed(w: { used: number; resetsAt?: number }, now: number): boolean {
   return w.used >= 1 && w.resetsAt != null && w.resetsAt > 0 && w.resetsAt * 1000 <= now;
 }
@@ -170,7 +176,7 @@ function buildColumns(t: ReturnType<typeof useT>, now: number, checkAfterReset: 
       value: r => [r.name, r.owner],
       cell: r => (
         <span className="nmg">
-          <ProviderMark provider={PLAN_PROVIDERS.find(id => id === r.providerId) ?? null} />
+          <ConnectionMark provider={r.providerId} />
           <span className="nm">
             <span className="nm-l">
               <b>{r.name}</b>
@@ -340,7 +346,7 @@ export default function AccountTable({ rows, onManage, onRemove, onAssign, onAge
       values: (r: AccountRow) => [r.providerName],
       text: (s: string) => s,
       all: t.tables.all,
-      mark: (s: string) => <ProviderMark provider={PLAN_PROVIDERS.find(id => id === rows.find(r => r.providerName === s)?.providerId) ?? null} />,
+      mark: (s: string) => <ConnectionMark provider={rows.find(r => r.providerName === s)?.providerId} />,
     },
     {
       key: 'owner',
