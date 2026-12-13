@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -217,4 +218,142 @@ func ConsoleSession(ctx context.Context, dir, connectionID string, public []byte
 	}
 	fmt.Fprintln(output, "Connection verified and saved. Return to Hornhoof.")
 	return nil
+}
+
+// ReadRates reads quota information from a provider profile archive.
+// It uses a private temporary directory, restores only credentials,
+// queries rate limits, and cleans up. No model turns or session are created.
+func ReadRates(ctx context.Context, store Store, id string, archive io.Reader) (RateSnapshot, error) {
+	switch id {
+	case "codex", "claude", "antigravity":
+	default:
+		return RateSnapshot{}, errors.New("unknown provider")
+	}
+	dir, err := os.MkdirTemp("", "hornhoof-rates-")
+	if err != nil {
+		return RateSnapshot{}, err
+	}
+	defer os.RemoveAll(dir)
+
+	home := filepath.Join(dir, "home")
+	if err := os.Mkdir(home, 0700); err != nil {
+		return RateSnapshot{}, err
+	}
+
+	if err := restoreConsole(home, id, archive); err != nil {
+		return RateSnapshot{}, err
+	}
+
+	c := client{home: home}
+	if id != "claude" {
+		bin, err := Executable(ctx, store, dir, id)
+		if err != nil {
+			return RateSnapshot{}, err
+		}
+		c.bin = bin
+	}
+
+	var snap RateSnapshot
+	switch id {
+	case "codex":
+		snap, err = c.codexRates(ctx)
+	case "antigravity", "claude":
+		snap, err = c.consoleRates(ctx, id)
+	}
+	if err != nil {
+		return RateSnapshot{}, err
+	}
+	if len(snap.Windows) == 0 {
+		return RateSnapshot{}, errors.New("rate limits unavailable")
+	}
+	return snap, nil
+}
+
+// SessionRates reads quota information from an already prepared client.
+// It returns the rate snapshot and a temporary profile archive for sealing.
+func SessionRates(ctx context.Context, dir, id string) (RateSnapshot, []byte, error) {
+	if id != "claude" && id != "antigravity" {
+		return RateSnapshot{}, nil, errors.New("unknown provider")
+	}
+	c := client{home: filepath.Join(dir, "home"), bin: filepath.Join(dir, id)}
+	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	snap, err := c.consoleRates(ctx, id)
+	if err != nil {
+		return RateSnapshot{}, nil, err
+	}
+	archive, err := profile(c.home, id)
+	if err != nil {
+		return RateSnapshot{}, nil, err
+	}
+	return snap, archive, nil
+}
+
+func (c client) consoleRates(ctx context.Context, id string) (RateSnapshot, error) {
+	if id == "claude" {
+		return c.claudeRates(ctx)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	cmd := c.command(ctx, "--print=/usage", "--output-format", "json")
+	cmd.Env = append(cmd.Env, "DISABLE_AUTOUPDATER=1", "AGY_CLI_DISABLE_AUTO_UPDATE=true")
+	out, err := cmd.Output()
+	if err != nil {
+		return RateSnapshot{}, errors.New("antigravity usage query failed")
+	}
+	return antigravityWindows(out), nil
+}
+
+func (c client) claudeRates(ctx context.Context) (RateSnapshot, error) {
+	credPath := filepath.Join(c.home, ".credentials.json")
+	data, err := os.ReadFile(credPath)
+	if err != nil {
+		return RateSnapshot{}, errors.New("claude credentials unavailable")
+	}
+	var creds struct {
+		ClaudeAiOauth *struct {
+			AccessToken string `json:"accessToken"`
+			ExpiresAt   int64  `json:"expiresAt"`
+		} `json:"claudeAiOauth"`
+	}
+	if err := json.Unmarshal(data, &creds); err != nil || creds.ClaudeAiOauth == nil {
+		return RateSnapshot{}, errors.New("claude credentials unavailable")
+	}
+	token := creds.ClaudeAiOauth.AccessToken
+	if token == "" {
+		return RateSnapshot{}, errors.New("claude credentials unavailable")
+	}
+	if creds.ClaudeAiOauth.ExpiresAt <= time.Now().UnixMilli() {
+		return RateSnapshot{}, errors.New("claude credentials expired")
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.anthropic.com/api/oauth/usage", nil)
+	if err != nil {
+		return RateSnapshot{}, errors.New("claude usage request failed")
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("anthropic-beta", "oauth-2025-04-20")
+	req.Header.Set("Accept", "application/json")
+
+	hc := &http.Client{
+		Timeout: 5 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		return RateSnapshot{}, errors.New("claude usage request failed")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return RateSnapshot{}, errors.New("claude usage request failed")
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return RateSnapshot{}, errors.New("claude usage response failed")
+	}
+	return claudeWindows(body), nil
 }

@@ -39,7 +39,17 @@ func (t *companyService) controlConnection(w http.ResponseWriter, r *http.Reques
 			result(w, 500, nil)
 			return
 		}
-		result(w, 200, map[string]any{"assignments": enriched, "accounts": t.connectionUsage(time.Now()), "host": os.Getenv("HORNHOOF_MANAGER_HOST"), "owner": owner, "departments": d.Departments, "audiences": audiences})
+		now := time.Now()
+		result(w, 200, map[string]any{"assignments": enriched, "accounts": t.connectionUsage(now), "rates": t.models.rateReadings(now), "host": os.Getenv("HORNHOOF_MANAGER_HOST"), "owner": owner, "departments": d.Departments, "audiences": audiences})
+		return
+	}
+	if r.URL.Path == "/api/team/connections/rates" {
+		if r.Method != "GET" {
+			result(w, 405, nil)
+			return
+		}
+		now := time.Now()
+		result(w, 200, map[string]any{"rates": t.models.rateReadings(now), "pending": t.models.refreshDue(now)})
 		return
 	}
 	trimmed := strings.TrimPrefix(r.URL.Path, "/api/team/connections/")

@@ -1,9 +1,13 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
@@ -11,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Invariant0x/hornhoof/v2/launch/internal/device"
 	"github.com/Invariant0x/hornhoof/v2/launch/internal/plan"
 )
 
@@ -34,7 +39,7 @@ func planRoutes(mux *http.ServeMux, store projectStore, proof string, models *ag
 	p := &planProfiles{store: store, proof: proof, models: models}
 	catalog, _ := plan.OpenCatalog(store)
 	models.catalog = catalog
-	keys := deviceRoutes(mux, store, models)
+	keys := deviceRoutes(mux, p)
 	p.browserLogin = len(keys["codex"]) == 32
 	modelRoutes(mux, store, keys, models)
 	consoleRoutes(mux, store, proof, catalog)
@@ -146,6 +151,11 @@ func registeredConnection(w http.ResponseWriter, r *http.Request, catalog *plan.
 	}
 	return true
 }
+
+func profileMatches(digest string, sealed []byte) bool {
+	return digest == fmt.Sprintf("%x", sha256.Sum256(sealed))
+}
+
 func (p *planProfiles) profile(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	id := strings.TrimPrefix(r.URL.Path, "/api/plan-profile/")
@@ -159,6 +169,10 @@ func (p *planProfiles) profile(w http.ResponseWriter, r *http.Request) {
 	file := plan.ProfileFile(id)
 	switch r.Method {
 	case "PATCH":
+		if plan.ProviderID(id) == "codex" || plan.LoginMethod(id) == plan.ConsoleLogin {
+			p.refreshRates(w, r, id)
+			return
+		}
 		p.models.writes.Lock()
 		defer p.models.writes.Unlock()
 		w.WriteHeader(p.models.unlock(p.store, id, r))
@@ -191,6 +205,66 @@ func (p *planProfiles) profile(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Allow", "GET, POST, PUT, PATCH")
 		http.Error(w, "Method not allowed", 405)
 	}
+}
+
+func (p *planProfiles) refreshRates(w http.ResponseWriter, r *http.Request, id string) {
+	archive, err := io.ReadAll(io.LimitReader(r.Body, plan.MaxProfile+1))
+	if err != nil || len(archive) == 0 || int64(len(archive)) > plan.MaxProfile {
+		http.Error(w, "Conflict", 409)
+		return
+	}
+	defer clear(archive)
+	digest := r.Header.Get("If-Match")
+	sealed, err := p.store.ReadFile(plan.ProfileFile(id))
+	if err != nil || !profileMatches(digest, sealed) {
+		http.Error(w, "Conflict", 409)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	snapshot, err := device.ReadRates(ctx, p.store, plan.ProviderID(id), bytes.NewReader(archive))
+	if err != nil {
+		http.Error(w, "Service unavailable", 503)
+		return
+	}
+	w.WriteHeader(p.publishRates(id, digest, snapshot, archive))
+}
+
+func (p *planProfiles) publishRates(id, digest string, snapshot device.RateSnapshot, archive []byte) int {
+	public, err := plan.PublicKey(plan.ScopedKey([]byte(p.proof), "rates/"+id+"/"+digest))
+	if err != nil {
+		return 503
+	}
+	sealedArchive, err := plan.SealBrowser(public, archive)
+	if err != nil {
+		return 503
+	}
+	p.models.writes.Lock()
+	defer p.models.writes.Unlock()
+	again, err := p.store.ReadFile(plan.ProfileFile(id))
+	if err != nil || !profileMatches(digest, again) {
+		return 409
+	}
+	p.models.rememberRates(id, snapshot, time.Now())
+	p.registerRateWatch(id, digest, sealedArchive)
+	return 204
+}
+
+func (p *planProfiles) registerRateWatch(id, digest string, sealedArchive []byte) {
+	read := func(ctx context.Context) (device.RateSnapshot, error) {
+		disk, err := p.store.ReadFile(plan.ProfileFile(id))
+		if err != nil || !profileMatches(digest, disk) {
+			return device.RateSnapshot{}, errors.New("profile changed")
+		}
+		key := plan.ScopedKey([]byte(p.proof), "rates/"+id+"/"+digest)
+		plain, err := plan.OpenBrowser(key, sealedArchive)
+		if err != nil {
+			return device.RateSnapshot{}, errors.New("open error")
+		}
+		defer clear(plain)
+		return device.ReadRates(ctx, p.store, plan.ProviderID(id), bytes.NewReader(plain))
+	}
+	p.models.watchRates(id, read)
 }
 
 func (p *planProfiles) connections(w http.ResponseWriter, r *http.Request) {

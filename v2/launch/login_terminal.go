@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -102,6 +104,7 @@ func (p *planProfiles) loginSession(ctx context.Context, cancel context.CancelFu
 
 	writeLoginMsg(conn, "ready")
 
+	var digest string
 	save := func(blob []byte) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -109,6 +112,7 @@ func (p *planProfiles) loginSession(ctx context.Context, cancel context.CancelFu
 		if p.saveProfile(id, blob) != 204 {
 			return io.ErrClosedPipe
 		}
+		digest = fmt.Sprintf("%x", sha256.Sum256(blob))
 		return nil
 	}
 
@@ -117,6 +121,16 @@ func (p *planProfiles) loginSession(ctx context.Context, cancel context.CancelFu
 	if err := device.ConsoleSession(ctx, tmpDir, id, keys[plan.ProviderID(id)], nil, save, pr, out); err != nil {
 		writeLoginMsg(conn, "failed")
 		return
+	}
+
+	if digest != "" && ctx.Err() == nil {
+		snapshot, archive, err := device.SessionRates(ctx, tmpDir, plan.ProviderID(id))
+		if err == nil {
+			defer clear(archive)
+			if len(snapshot.Windows) > 0 && ctx.Err() == nil {
+				p.publishRates(id, digest, snapshot, archive)
+			}
+		}
 	}
 
 	writeLoginMsg(conn, "saved")

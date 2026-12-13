@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react';
+import { modelGroup } from '@hornhoof/protocol';
 import { ConfirmAction } from './ConfirmAction';
 import { useT } from '../../../../apps/web/src/i18n';
 import { SortTable, type TableColumn } from '../../../../apps/web/src/ui/SortTable';
@@ -19,6 +20,12 @@ function isElapsed(w: { used: number; resetsAt?: number }, now: number): boolean
   return w.used >= 1 && w.resetsAt != null && w.resetsAt > 0 && w.resetsAt * 1000 <= now;
 }
 
+export type RateGroup = {
+  name: string;
+  windows: Record<string, { used: number; resetsAt?: number }>;
+  blocked?: boolean;
+};
+
 export type AccountRow = {
   id: string;
   name: string;
@@ -26,16 +33,18 @@ export type AccountRow = {
   providerName: string;
   status: string;
   statusLabel: string;
+  online: boolean;
   owner: string;
   host: string;
   activeHost?: string;
   machines: string[];
-  agents: { id: string; name: string }[] | null;
+  agents: { id: string; name: string; model?: string }[] | null;
   orchestrator: boolean;
   canAssign: boolean;
   assignLabel: string;
   limit?: { window: string; resetsAt?: number };
   windows?: Record<string, { used: number; resetsAt?: number }>;
+  groups?: RateGroup[];
   tokens?: number;
   serves: string | null;
   localLabel: string;
@@ -58,7 +67,20 @@ type Props = {
 
 function reading(r: AccountRow, window: string) {
   if (r.providerId === 'local_model') return undefined;
+  if (r.groups?.length) return preferredGroup(r)?.windows[window];
   return r.windows?.[window] ?? (r.limit?.window === window ? {used: 1, resetsAt: r.limit.resetsAt} : undefined);
+}
+
+function preferredGroup(row: AccountRow): RateGroup | null {
+  if (!row.groups || row.groups.length === 0) return null;
+  const assignedModel = row.agents?.find(a => a.model)?.model;
+  const matched = modelGroup(row.groups, assignedModel ?? null);
+  if (matched) return matched;
+  const open = row.groups.filter(g => !g.blocked);
+  const gemini = modelGroup(open, 'gemini');
+  if (gemini) return gemini;
+  if (open.length > 0) return open[0];
+  return row.groups[0];
 }
 
 function MachineList({ row }: { row: AccountRow }) {
@@ -76,7 +98,7 @@ function MachineList({ row }: { row: AccountRow }) {
   );
 }
 
-function limitColumn(t: ReturnType<typeof useT>, window: 'five_hour' | 'seven_day', now: number, checkAfterReset: string): TableColumn<AccountRow> {
+function limitColumn(t: ReturnType<typeof useT>, window: string, now: number, checkAfterReset: string): TableColumn<AccountRow> {
   return {
     key: window,
     label: windowName(t, window),
@@ -97,10 +119,11 @@ function limitColumn(t: ReturnType<typeof useT>, window: 'five_hour' | 'seven_da
       }
       const iso = w.resetsAt != null && w.resetsAt > 0 ? new Date(w.resetsAt * 1000).toISOString() : null;
       const duration = resetDurationAt(t, iso, now);
+      const group = preferredGroup(r);
       return (
         <span className="cell-lim">
           <Bar used={used} />
-          <span><b>{Math.round(used * 100)}%</b>{used >= 1 ? <span className="limit-held">{', ' + t.subs.limitReached(duration)}</span> : duration ? ', ' + t.subs.resetsIn(duration) : null}</span>
+          <span>{group && <bdi>{group.name} </bdi>}<b>{Math.round(used * 100)}%</b>{used >= 1 ? <span className="limit-held">{', ' + t.subs.limitReached(duration)}</span> : duration ? ', ' + t.subs.resetsIn(duration) : null}</span>
         </span>
       );
     },
@@ -131,7 +154,7 @@ function buildColumns(t: ReturnType<typeof useT>, now: number, checkAfterReset: 
       key: 'status',
       label: t.tables.status,
       direction: 1,
-      value: r => r.status,
+      value: r => r.online ? 'ready' : r.status,
       className: 'k-status',
       cell: r => {
         const kindHint = r.providerId === 'local_model'
@@ -149,8 +172,8 @@ function buildColumns(t: ReturnType<typeof useT>, now: number, checkAfterReset: 
                 </svg>
               )}
             </span>
-            <span className={`status ${r.status}`}>
-              {r.status === 'ready' ? t.subs.states.ready : r.statusLabel}
+            <span className={`status ${r.online ? 'ready' : r.status}`}>
+              {r.online ? t.subs.states.ready : r.statusLabel}
             </span>
           </span>
         );
@@ -194,6 +217,9 @@ function AccountDetails({ row, onManage, onRemove, onAssign, onAgent, assigning,
     { key: 'machines', name: t.cards.tabs.machines, count: row.machines.length },
     { key: 'settings', name: t.tables.settings },
   ];
+  const reports = row.groups?.length
+    ? row.groups.map(group => ({ label: group.name, source: { ...row, groups: undefined, limit: undefined, windows: group.windows } }))
+    : [{ label: t.cards.tabs.usage, source: row }];
   return (
     <CardFrame label={row.name} accent={row.orchestrator} head={null}>
       <CardTabs label={row.name} tabs={tabs} open={open} onOpen={setOpen} marked={t.cards.tabs.marked}>
@@ -207,18 +233,24 @@ function AccountDetails({ row, onManage, onRemove, onAssign, onAgent, assigning,
         )}
         {open === 'usage' && (
           <>
-            {row.providerId !== 'local_model' && (reading(row, 'five_hour') || reading(row, 'seven_day')) && (
-              <Blocks>
-                <Block title={t.cards.tabs.usage}>
-                  {(['five_hour', 'seven_day'] as const).map(key => {
-                    const w = reading(row, key);
-                    if (!w) return null;
-                    const col = limitColumn(t, key, now, checkAfterReset);
-                    return <div key={key}><b>{windowName(t, key)}</b> {col.cell!(row)}</div>;
-                  })}
-                </Block>
-              </Blocks>
-            )}
+            {row.providerId !== 'local_model' && reports.map(report => {
+              const keys = new Set<string>([
+                ...Object.keys(report.source.windows ?? {}),
+                ...(report.source.limit?.window ? [report.source.limit.window] : []),
+              ]);
+              const available = [...keys].filter(key => reading(report.source, key));
+              if (available.length === 0) return null;
+              return (
+                <Blocks key={report.label}>
+                  <Block title={report.label}>
+                    {available.map(key => {
+                      const col = limitColumn(t, key, now, checkAfterReset);
+                      return <div key={key}><b>{windowName(t, key)}</b> {col.cell!(report.source)}</div>;
+                    })}
+                  </Block>
+                </Blocks>
+              );
+            })}
             <UsageDetails id={row.id} />
           </>
         )}

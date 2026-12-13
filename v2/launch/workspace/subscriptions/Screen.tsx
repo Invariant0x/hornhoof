@@ -27,7 +27,8 @@ export type ConnectionEditor = {
 type Agent = { id: string; name: string; department?: string; busy?: boolean; model?: string; effort?: string };
 type Connection = { id: string; name: string; status: string; providerId: string; agents: Agent[] | null; limit?: { window: string; resetsAt?: number }; canAssign: boolean };
 type Catalog = { providers: { id: string; name: string; providerId?: string; method?: string; custom?: boolean }[]; hostOS?: string; ready?: string[]; connected?: string[]; terminalLogin?: string[] };
-type Summary = { owner?: string; host?: string; assignments?: Record<string, Agent[]>; audiences?: Record<string, Audience>; departments?: Department[]; accounts?: Record<string, { owner?: string; machines?: string[]; tokens?: number; windows?: Record<string, { used: number; resetsAt?: number }> }> };
+type Windows = Record<string, { used: number; resetsAt?: number }>;
+type Summary = { owner?: string; host?: string; assignments?: Record<string, Agent[]>; audiences?: Record<string, Audience>; departments?: Department[]; rates?: Record<string, { windows?: Windows; blocked?: boolean; groups?: {name:string;windows:Windows;blocked?:boolean}[] }>; accounts?: Record<string, { owner?: string; machines?: string[]; tokens?: number; windows?: Windows }> };
 type Props = { editor: ConnectionEditor; labels: Record<string, string> & { connectionStates?: Record<string, string> }; onAgent: (id: string) => void; describeAgent: (agent: Agent) => Employee };
 
 export default function Subscriptions({ editor, labels, onAgent, describeAgent }: Props) {
@@ -92,6 +93,52 @@ export default function Subscriptions({ editor, labels, onAgent, describeAgent }
 
   useEffect(() => () => { abortRef.current?.abort(); }, []);
 
+  const hasSummary = Boolean(summary);
+
+  useEffect(() => {
+    if (!hasSummary) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let current: AbortController | undefined;
+
+    const stop = () => {
+      if (timer !== undefined) { clearTimeout(timer); timer = undefined; }
+      if (current) { current.abort(); current = undefined; }
+    };
+
+    const poll = async () => {
+      stop();
+      if (document.hidden) return;
+      const ctrl = new AbortController();
+      current = ctrl;
+      let delay = 60000;
+      try {
+        const r = await fetchWithDeadline('/api/team/connections/rates', { signal: ctrl.signal });
+        if (!r.ok) return;
+        const data = await r.json() as { rates?: Summary['rates']; pending?: boolean };
+        if (!ctrl.signal.aborted && data.rates) {
+          setSummary(prev => prev ? { ...prev, rates: data.rates } : prev);
+        }
+        if (data.pending) delay = 2500;
+      } catch {
+        // offline keeps previous rates
+      } finally {
+        if (!ctrl.signal.aborted) {
+          timer = setTimeout(poll, delay);
+        }
+      }
+    };
+
+    const onVisibility = () => { void poll(); };
+
+    onVisibility();
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      stop();
+    };
+  }, [hasSummary, summaryRevision, revision]);
+
   const states = labels.connectionStates;
   const providerMap = new Map(state?.providers.map((p) => [p.id, p.name]) ?? []);
 
@@ -120,6 +167,8 @@ export default function Subscriptions({ editor, labels, onAgent, describeAgent }
         const machines = detail?.machines ?? (summary?.host ? [summary.host] : []);
         const status = c.status;
         const orchestrator = c.agents?.some((a) => a.id === 'orchestrator') ?? false;
+        const rates = summary?.rates?.[c.id];
+        const online = status === 'ready' || ((status === 'signedIn' || status === 'limited') && Boolean(rates?.windows && Object.keys(rates.windows).length));
         return {
           id: c.id,
           name: labels[c.id] || c.name,
@@ -132,8 +181,10 @@ export default function Subscriptions({ editor, labels, onAgent, describeAgent }
           localLabel: labels.local_model,
           status,
           statusLabel: states?.[status] ?? status,
+          online,
           tokens: detail?.tokens,
-          windows: detail?.windows,
+          windows: rates?.windows ?? detail?.windows,
+          groups: rates?.groups,
           agents: c.agents?.map(describeAgent) ?? null,
           orchestrator,
           limit: c.limit,

@@ -3,17 +3,33 @@ package main
 import (
 	"archive/tar"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
+	"github.com/Invariant0x/hornhoof/v2/launch/internal/device"
 	"github.com/Invariant0x/hornhoof/v2/launch/internal/plan"
 )
+
+const rateRefreshAfter = 3 * time.Minute
+
+type rateReading struct {
+	snapshot device.RateSnapshot
+	at       time.Time
+}
+
+type rateWatch struct {
+	read func(context.Context) (device.RateSnapshot, error)
+	next time.Time
+}
 
 type agentModels struct {
 	onChange func(string)
@@ -22,6 +38,9 @@ type agentModels struct {
 	active   map[string]modelConnection
 	catalog  *plan.Catalog
 	attempts sync.Map
+	rates    map[string]rateReading
+	watches  map[string]*rateWatch
+	busy     bool
 }
 
 func (a *agentModels) allProviders() []plan.Provider {
@@ -34,6 +53,8 @@ func (a *agentModels) allProviders() []plan.Provider {
 func (a *agentModels) forget(id string) {
 	a.mu.Lock()
 	delete(a.active, id)
+	delete(a.rates, id)
+	delete(a.watches, id)
 	a.mu.Unlock()
 	if a.onChange != nil {
 		a.onChange(id)
@@ -46,6 +67,8 @@ func (a *agentModels) set(id string, m modelConnection) {
 	}
 	old, had := a.active[id]
 	a.active[id] = m
+	delete(a.rates, id)
+	delete(a.watches, id)
 	a.mu.Unlock()
 	if had && old != m && a.onChange != nil {
 		a.onChange(id)
@@ -69,6 +92,106 @@ func (a *agentModels) providers() []plan.Provider {
 }
 func agentClient(id string) *http.Client {
 	return &http.Client{Transport: modelTransport(plan.ProviderID(id) == plan.LocalModel), Timeout: 90 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+}
+
+func cloneRates(s device.RateSnapshot) device.RateSnapshot {
+	out := s
+	out.Windows = maps.Clone(s.Windows)
+	out.Groups = slices.Clone(s.Groups)
+	for i := range out.Groups {
+		out.Groups[i].Windows = maps.Clone(s.Groups[i].Windows)
+	}
+	return out
+}
+
+func (a *agentModels) rememberRates(id string, snapshot device.RateSnapshot, at time.Time) {
+	if len(snapshot.Windows) == 0 {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.rates == nil {
+		a.rates = map[string]rateReading{}
+	}
+	a.rates[id] = rateReading{
+		snapshot: cloneRates(snapshot),
+		at:       at,
+	}
+}
+
+func (a *agentModels) rateReadings(now time.Time) map[string]device.RateSnapshot {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	result := map[string]device.RateSnapshot{}
+	for id, r := range a.rates {
+		if now.Sub(r.at) > 5*time.Minute {
+			continue
+		}
+		result[id] = cloneRates(r.snapshot)
+	}
+	return result
+}
+
+func (a *agentModels) watchRates(id string, read func(context.Context) (device.RateSnapshot, error)) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.watches == nil {
+		a.watches = map[string]*rateWatch{}
+	}
+	var next time.Time
+	if r, ok := a.rates[id]; ok {
+		next = r.at.Add(rateRefreshAfter)
+	} else {
+		next = time.Now()
+	}
+	a.watches[id] = &rateWatch{read: read, next: next}
+}
+
+func (a *agentModels) refreshDue(now time.Time) bool {
+	a.mu.Lock()
+	if a.busy {
+		a.mu.Unlock()
+		return true
+	}
+	var foundID string
+	var foundWatch *rateWatch
+	for id, w := range a.watches {
+		if !now.Before(w.next) {
+			foundID = id
+			foundWatch = w
+			break
+		}
+	}
+	if foundWatch == nil {
+		a.mu.Unlock()
+		return false
+	}
+	a.busy = true
+	foundWatch.next = now.Add(time.Minute)
+	read := foundWatch.read
+	a.mu.Unlock()
+
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		snapshot, err := read(ctx)
+
+		a.mu.Lock()
+		if err == nil && len(snapshot.Windows) > 0 {
+			if w, ok := a.watches[foundID]; ok && w == foundWatch {
+				pub := time.Now()
+				if a.rates == nil {
+					a.rates = map[string]rateReading{}
+				}
+				a.rates[foundID] = rateReading{snapshot: cloneRates(snapshot), at: pub}
+				w.next = pub.Add(rateRefreshAfter)
+			}
+		}
+		a.busy = false
+		a.mu.Unlock()
+	}()
+
+	return true
 }
 
 // Only the Docker owner can restore a connection. Bind it to the exact sealed record opened on the host.

@@ -64,30 +64,67 @@ func challenge(id, link, code string) (Step, error) {
 	return Step{"waiting", u.String(), code}, nil
 }
 
-func (c client) codex(ctx context.Context, show func(Step)) error {
-	ctx, stop := context.WithCancel(ctx)
-	cmd := c.command(ctx, "app-server", "-c", `cli_auth_credentials_store="file"`)
-	in, err := cmd.StdinPipe()
+const rawInitialize = `{"id":1,"method":"initialize","params":{"clientInfo":{"name":"hornhoof","version":"2"}}}`
+
+func (c client) codexRates(ctx context.Context) (RateSnapshot, error) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	in, out, cmd, err := c.startAppServer(ctx)
 	if err != nil {
-		stop()
-		return err
+		return RateSnapshot{}, err
 	}
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		stop()
-		return err
-	}
-	if err = cmd.Start(); err != nil {
-		stop()
-		return err
-	}
-	defer func() { stop(); in.Close(); cmd.Wait() }()
+	defer func() { cancel(); in.Close(); cmd.Wait() }()
 	send := func(msg string) error { _, err := io.WriteString(in, msg+"\n"); return err }
-	if err = send(`{"id":1,"method":"initialize","params":{"clientInfo":{"name":"hornhoof","version":"2"}}}`); err != nil {
+	if err = send(rawInitialize); err != nil {
+		return RateSnapshot{}, err
+	}
+	lines := newJSONLines(out)
+	for lines.Scan() {
+		var msg struct {
+			ID     int
+			Result json.RawMessage
+			Error  json.RawMessage
+		}
+		if err = json.Unmarshal(lines.Bytes(), &msg); err != nil {
+			return RateSnapshot{}, err
+		}
+		if len(msg.Error) > 0 && string(msg.Error) != "null" {
+			return RateSnapshot{}, errors.New("Codex returned an error")
+		}
+		if msg.ID == 1 {
+			if err = send(`{"method":"initialized"}`); err != nil {
+				return RateSnapshot{}, err
+			}
+			if err = send(`{"id":2,"method":"account/rateLimits/read"}`); err != nil {
+				return RateSnapshot{}, err
+			}
+		} else if msg.ID == 2 {
+			if len(msg.Result) == 0 || string(msg.Result) == "null" {
+				return RateSnapshot{}, errors.New("rate limits unavailable")
+			}
+			snap := codexWindows(msg.Result)
+			if len(snap.Windows) == 0 {
+				return RateSnapshot{}, errors.New("rate limits unavailable")
+			}
+			return snap, nil
+		}
+	}
+	return RateSnapshot{}, errors.New("Codex ended before rate limits")
+}
+
+func (c client) codex(ctx context.Context, show func(Step)) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	in, out, cmd, err := c.startAppServer(ctx)
+	if err != nil {
 		return err
 	}
-	lines := bufio.NewScanner(out)
-	lines.Buffer(make([]byte, 4096), 1<<20)
+	defer func() { cancel(); in.Close(); cmd.Wait() }()
+	send := func(msg string) error { _, err := io.WriteString(in, msg+"\n"); return err }
+	if err = send(rawInitialize); err != nil {
+		return err
+	}
+	lines := newJSONLines(out)
 	var loginID string
 	for lines.Scan() {
 		var msg struct {
@@ -129,6 +166,28 @@ func (c client) codex(ctx context.Context, show func(Step)) error {
 		}
 	}
 	return errors.New("Codex ended before sign-in")
+}
+
+func (c client) startAppServer(ctx context.Context) (io.WriteCloser, io.Reader, *exec.Cmd, error) {
+	cmd := c.command(ctx, "app-server", "-c", `cli_auth_credentials_store="file"`)
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if err = cmd.Start(); err != nil {
+		return nil, nil, nil, err
+	}
+	return in, out, cmd, nil
+}
+
+func newJSONLines(r io.Reader) *bufio.Scanner {
+	s := bufio.NewScanner(r)
+	s.Buffer(make([]byte, 4096), 1<<20)
+	return s
 }
 
 func (c client) kimi(ctx context.Context, show func(Step)) error {
@@ -234,7 +293,7 @@ func profile(home, id string) ([]byte, error) {
 	return b.Bytes(), nil
 }
 
-func Run(ctx context.Context, store Store, public []byte, connectionID string, show func(Step)) (string, error) {
+func Run(ctx context.Context, store Store, public []byte, connectionID string, show func(Step), report func(RateSnapshot, []byte, []byte)) (string, error) {
 	id := plan.ProviderID(connectionID)
 	if plan.LoginMethod(connectionID) != plan.DeviceLogin {
 		return "storage", errors.New("not a device login")
@@ -290,13 +349,21 @@ func Run(ctx context.Context, store Store, public []byte, connectionID string, s
 	}
 	var reply confirmation
 	check.Stdout = &reply
-	if err = check.Run(); err != nil || !reply.nonempty {
+	if err = check.Run(); err != nil {
 		return "verification", err
+	}
+	if !reply.nonempty {
+		return "verification", errors.New("provider returned no reply")
+	}
+	var snapshot RateSnapshot
+	if id == "codex" {
+		snapshot, _ = c.codexRates(ctx)
 	}
 	archive, err := profile(c.home, id)
 	if err != nil {
 		return "storage", err
 	}
+	defer clear(archive)
 	sealed, err := plan.SealBrowser(public, plan.BindProfile(connectionID, archive))
 	if err != nil {
 		return "storage", err
@@ -304,5 +371,11 @@ func Run(ctx context.Context, store Store, public []byte, connectionID string, s
 	if err = ctx.Err(); err != nil {
 		return "cancelled", err
 	}
-	return "saved", store.WriteFile(plan.ProfileFile(connectionID), sealed)
+	if err = store.WriteFile(plan.ProfileFile(connectionID), sealed); err != nil {
+		return "saved", err
+	}
+	if report != nil {
+		report(snapshot, archive, sealed)
+	}
+	return "saved", nil
 }

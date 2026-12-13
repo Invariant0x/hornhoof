@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"strings"
@@ -22,7 +24,8 @@ type deviceAttempt struct {
 	running   bool
 }
 
-func deviceRoutes(mux *http.ServeMux, store projectStore, models *agentModels) map[string][]byte {
+func deviceRoutes(mux *http.ServeMux, p *planProfiles) map[string][]byte {
+	store, models := p.store, p.models
 	keys := map[string][]byte{}
 	if err := json.Unmarshal([]byte(os.Getenv("HORNHOOF_PROFILE_PUBLIC_KEYS")), &keys); err != nil {
 		keys = nil
@@ -62,7 +65,13 @@ func deviceRoutes(mux *http.ServeMux, store projectStore, models *agentModels) m
 			models.beginLogin(id)
 			active = job
 			go func() {
-				stage, err := device.Run(ctx, store, public, id, func(s device.Step) { mu.Lock(); job.step = s; mu.Unlock() })
+				callback := func(snapshot device.RateSnapshot, archive, sealed []byte) {
+					models.forget(id)
+					if len(snapshot.Windows) > 0 {
+						p.publishRates(id, fmt.Sprintf("%x", sha256.Sum256(sealed)), snapshot, archive)
+					}
+				}
+				stage, err := device.Run(ctx, store, public, id, func(s device.Step) { mu.Lock(); job.step = s; mu.Unlock() }, callback)
 				mu.Lock()
 				defer mu.Unlock()
 				if err != nil && ctx.Err() != nil {
