@@ -61,9 +61,27 @@ type Session struct {
 	snapshot                              sync.Mutex
 }
 
+// ClientEnv returns a fresh allowlist slice for the OpenCode process environment.
+// Background plugin dependency fetching blocks an idle session for ~40s with CPU
+// and memory growth; npm_config_offline=true prevents implicit npm installs.
+func (s *Session) ClientEnv() []string {
+	return []string{
+		"HOME=" + s.Dir,
+		"TMPDIR=" + s.Dir,
+		"PATH=/usr/bin:/bin",
+		"TERM=xterm-256color",
+		"LANG=C.UTF-8",
+		"COLORTERM=truecolor",
+		"OPENCODE_SERVER_PASSWORD=" + s.Password,
+		"npm_config_offline=true",
+	}
+}
+
+func (s *Session) Workspace() string { return filepath.Join(s.Dir, "workspace") }
+
 func (s *Session) command(ctx context.Context, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, s.Bin, args...)
-	cmd.Dir = s.Dir
+	cmd.Dir = s.Workspace()
 	cmd.Env = s.env
 	return cmd
 }
@@ -197,6 +215,9 @@ func Open(ctx context.Context, bin, provider string, m Model, archives Archives)
 			os.RemoveAll(dir)
 		}
 	}()
+	if err = os.Mkdir(s.Workspace(), 0700); err != nil {
+		return nil, err
+	}
 	sdk := "@ai-sdk/openai-compatible"
 	if m.Protocol == "anthropic" {
 		sdk = "@ai-sdk/anthropic"
@@ -206,7 +227,7 @@ func Open(ctx context.Context, bin, provider string, m Model, archives Archives)
 	if err != nil {
 		return nil, err
 	}
-	s.env = []string{"HOME=" + dir, "TMPDIR=" + dir, "PATH=/usr/bin:/bin", "TERM=xterm-256color", "COLORTERM=truecolor", "LANG=C.UTF-8", "OPENCODE_SERVER_PASSWORD=" + s.Password, "OPENCODE_CONFIG_CONTENT=" + string(data), "OPENCODE_DISABLE_MODELS_FETCH=1", "OPENCODE_DISABLE_AUTOUPDATE=1", "OPENCODE_DISABLE_DEFAULT_PLUGINS=1", "OPENCODE_DISABLE_LSP_DOWNLOAD=1"}
+	s.env = append(s.ClientEnv(), "OPENCODE_CONFIG_CONTENT="+string(data), "OPENCODE_DISABLE_MODELS_FETCH=1", "OPENCODE_DISABLE_AUTOUPDATE=1", "OPENCODE_DISABLE_DEFAULT_PLUGINS=1", "OPENCODE_DISABLE_LSP_DOWNLOAD=1")
 	previous, err := archives.Read(provider)
 	if err == nil {
 		var a struct{ Info struct{ ID string } }

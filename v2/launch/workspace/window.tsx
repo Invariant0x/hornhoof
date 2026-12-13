@@ -23,6 +23,7 @@ import { LanguageContext, loadMessages, useT } from '../../../apps/web/src/i18n'
 import type { Language } from '../../../apps/web/src/i18n/plural';
 import type { Messages } from '../../../apps/web/src/i18n/en';
 import { agentIdentity } from './agent-identity';
+import { ConfirmDialog } from './subscriptions/ConfirmAction';
 
 export async function mountLoginTerminal(id: string, signal: AbortSignal, labels: Record<string, string>, done: () => void) {
   if (signal.aborted) return;
@@ -51,6 +52,64 @@ type Options = {
   connectionEditor: ConnectionEditor;
 };
 type Mode = 'initial' | 'open' | 'minimized' | 'closed';
+
+function ModelChoice({
+  labels,
+  models,
+  current,
+  disabled,
+  onPick,
+  agentName,
+}: {
+  labels: Record<string, string>;
+  models: { id: string; name: string }[];
+  current: string;
+  disabled: boolean;
+  onPick: (id: string) => void;
+  agentName: string;
+}) {
+  const t = useT();
+  const [pending, setPending] = useState<string | null>(null);
+  const target = pending ? models.find((m) => m.id === pending) : undefined;
+  const previous = models.find((m) => m.id === current);
+  useEffect(() => {
+    if (pending && (!target || disabled)) setPending(null);
+  }, [pending, target, disabled]);
+  return (
+    <>
+      <label>
+        {labels.replyModel}
+        <select
+          id="agent-model"
+          value={current}
+          disabled={disabled}
+          onChange={(e) => setPending(e.currentTarget.value)}
+        >
+          {!current && <option value="" disabled>{labels.replyModel}</option>}
+          {models.map((m) => (
+            <option key={m.id} value={m.id}>
+              {labels[m.id] || m.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      {target && target.id !== current && (
+        <ConfirmDialog
+          portal
+          heading={agentName + ' \u00b7 ' + labels.replyModel}
+          label={t.common.save}
+          detail={(previous ? (labels[previous.id] || previous.name) : '') + (previous ? ' \u2192 ' : '') + (labels[target.id] || target.name)}
+          disabled={disabled}
+          onCancel={() => setPending(null)}
+          onConfirm={() => {
+            setPending(null);
+            if (!disabled) onPick(target.id);
+          }}
+        />
+      )}
+    </>
+  );
+}
 
 function describe(agent: Agent, opts: Options) {
   const identity = agentIdentity(agent, opts.pack, opts.language);
@@ -175,22 +234,15 @@ function Conversation({
             </select>
           </label>
         )}
-        <label>
-          {labels.replyModel}
-          <select
-            id="agent-model"
-            value={model?.id || ''}
-            disabled={options.remote || sending || switching || !view?.models.length}
-            onChange={(e) => void switchProvider(e.currentTarget.value, close)}
-          >
-            {!model && <option value="" disabled>{labels.replyModel}</option>}
-            {view?.models.map((m) => (
-              <option key={m.id} value={m.id}>
-                {labels[m.id] || m.name}
-              </option>
-            ))}
-          </select>
-        </label>
+        <ModelChoice
+          key={JSON.stringify([agent.id, view?.selectedProvider, model?.id])}
+          labels={labels}
+          models={view?.models ?? []}
+          current={model?.id || ''}
+          disabled={Boolean(options.remote || sending || switching || !confirmed || !view?.models.length)}
+          onPick={(id) => void switchProvider(id, close)}
+          agentName={title}
+        />
         {!options.remote && connect}
       </div>
     </PanelFrame>

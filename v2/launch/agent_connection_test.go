@@ -68,6 +68,50 @@ func TestRejectStaleAccount(t *testing.T) {
 	}
 }
 
+func TestViewerLifetime(t *testing.T) {
+	_, a := trackerProject(t)
+	p1, err := a.team.models.catalog.Add("local_model", "ViewerLocal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.team.models.set(p1.ID, modelConnection{Model: "local_model"})
+	p2, err := a.team.models.catalog.Add("custom_api", "ViewerCustom")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.team.models.set(p2.ID, modelConnection{Model: "custom_api"})
+
+	r := a.team.room(teamAgent{ID: "orchestrator"})
+
+	if w := roomCall(a.local, "PUT", "/api/agents/orchestrator/connection", `{"provider":"`+p1.ID+`"}`); w.Code != 204 {
+		t.Fatal("initial choice", w.Code)
+	}
+
+	changed, release, ok := r.watchConnection(p1.ID)
+	if !ok {
+		t.Fatal("watchConnection not ok")
+	}
+	defer release()
+
+	if w := roomCall(a.local, "PUT", "/api/agents/orchestrator/connection", `{"provider":"`+p1.ID+`"}`); w.Code != 204 {
+		t.Fatal("same id choice", w.Code)
+	}
+	select {
+	case <-changed:
+		t.Fatal("same id should not close channel")
+	default:
+	}
+
+	if w := roomCall(a.local, "PUT", "/api/agents/orchestrator/connection", `{"provider":"`+p2.ID+`"}`); w.Code != 204 {
+		t.Fatal("different provider choice", w.Code)
+	}
+	select {
+	case <-changed:
+	default:
+		t.Fatal("different provider should close channel")
+	}
+}
+
 func TestStaleAssignment(t *testing.T) {
 	d, a := trackerProject(t)
 	p1, err := a.team.models.catalog.Add("local_model", "First")

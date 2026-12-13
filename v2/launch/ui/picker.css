@@ -293,9 +293,10 @@ body:has(#scene-step:not([hidden])) {padding:0;overflow:hidden}
 #agent-window .agent-note {margin:0;padding:4px 12px;font:13px var(--f-body)}
 #agent-window .t-bar button:disabled {opacity:.62}
 #settings-pane {overscroll-behavior:contain}
-.model-card {display:grid;gap:12px;padding:14px}
-.model-card label {display:grid;gap:4px}
-.model-card select {max-width:100%;min-height:40px;color:var(--ink);background:var(--surface);font:inherit}
+.model-card {display:grid;grid-template-columns:minmax(0,1fr);gap:12px;padding:14px;min-inline-size:0;box-sizing:border-box}
+.model-card label {display:grid;grid-template-columns:minmax(0,1fr);gap:4px;min-inline-size:0;box-sizing:border-box}
+.model-card select {max-width:100%;min-inline-size:0;inline-size:100%;box-sizing:border-box;min-height:44px;color:var(--ink);background:var(--surface);font:inherit}
+.model-card > a.btn {min-inline-size:0;white-space:normal;overflow-wrap:anywhere;box-sizing:border-box;min-height:44px}
 @media(max-width:800px){#game-sections [data-section] svg {display:block}#game-sections [data-section] span {display:none}#game-sections [data-section] {min-width:44px;padding:0}}
 @media(max-width:740px) {
   .game-topbar {inset-block-start:6px;inset-inline:8px;gap:4px}

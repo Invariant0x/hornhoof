@@ -69,6 +69,24 @@ func (room *agentRoom) connectionAllowed(id string) bool {
 	return err == nil && (chosen == "" || chosen == id)
 }
 
+func (room *agentRoom) watchConnection(id string) (<-chan struct{}, func(), bool) {
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	if !room.connectionAllowed(id) {
+		return nil, nil, false
+	}
+	if room.connectionWatchers == nil {
+		room.connectionWatchers = make(map[chan struct{}]string)
+	}
+	ch := make(chan struct{})
+	room.connectionWatchers[ch] = id
+	return ch, func() {
+		room.mu.Lock()
+		delete(room.connectionWatchers, ch)
+		room.mu.Unlock()
+	}, true
+}
+
 func (t *companyService) planningProviders() []plan.Provider {
 	if t.models.catalog == nil {
 		return nil
@@ -119,5 +137,11 @@ func (room *agentRoom) chooseConnection(id string, expected *string) int {
 		return 507
 	}
 	room.selectedProvider = id
+	for ch, watched := range room.connectionWatchers {
+		if watched != id {
+			close(ch)
+			delete(room.connectionWatchers, ch)
+		}
+	}
 	return 204
 }

@@ -32,18 +32,19 @@ type agentTurn struct {
 	RequestedBy string `json:"requestedBy,omitempty"`
 }
 type agentRoom struct {
-	goals            *tracker.Store
-	mail             *mailbox
-	agent            string
-	store            projectStore
-	models           *agentModels
-	sessions         *agentSessions
-	access           *teamAccess
-	mu               sync.Mutex
-	pending          []agentTurn
-	loaded, busy     bool
-	retryFinal       bool
-	selectedProvider string
+	goals              *tracker.Store
+	mail               *mailbox
+	agent              string
+	store              projectStore
+	models             *agentModels
+	sessions           *agentSessions
+	access             *teamAccess
+	mu                 sync.Mutex
+	pending            []agentTurn
+	loaded, busy       bool
+	retryFinal         bool
+	selectedProvider   string
+	connectionWatchers map[chan struct{}]string
 }
 type opening struct {
 	ID     string `json:"id"`

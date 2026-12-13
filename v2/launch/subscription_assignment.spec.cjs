@@ -328,3 +328,80 @@ test('Confirm the selected audience', async ({ page, request, companyURL }) => {
   expect(Math.abs(restored.scrollTop - atSave.scrollTop)).toBeLessThanOrEqual(2);
   expect(Math.abs(restored.inputTop - atSave.inputTop)).toBeLessThanOrEqual(2);
 });
+
+test('chat profile confirmation', async ({ page, request, companyURL }) => {
+  await setupCompanyAndPlans(request, companyURL);
+
+  let chosen = 'custom_api';
+  let putCount = 0;
+
+  await page.route('**/api/orchestrator', (route) => {
+    if (route.request().method() === 'GET') {
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          turns: [],
+          models: [{ id: 'custom_api', name: 'API' }, { id: 'local_model', name: 'Local model' }],
+          selectedProvider: chosen,
+        }),
+      });
+    }
+    return route.continue();
+  });
+
+  await page.route('**/api/agents/orchestrator/connection', (route) => {
+    if (route.request().method() === 'PUT') {
+      const body = route.request().postDataJSON();
+      expect(body.provider).toBe('local_model');
+      expect(body.expectedProvider).toBe('custom_api');
+      chosen = 'local_model';
+      putCount++;
+      return route.fulfill({ status: 204, body: '' });
+    }
+    return route.continue();
+  });
+
+  await page.goto(companyURL);
+
+  const card = page.locator('#agent-window [data-panel="card"]');
+  await card.click();
+
+  await page.setViewportSize({ width: 320, height: 900 });
+  await page.evaluate(() => document.fonts.ready);
+  const modelCard = page.locator('.model-card');
+  await expect(modelCard).toBeVisible();
+  const overflow = await modelCard.evaluate(el => el.scrollWidth - el.clientWidth);
+  expect(overflow).toBeLessThanOrEqual(1);
+
+  const modelSelect = page.locator('#agent-model');
+  await modelSelect.selectOption('local_model');
+
+  const dialog = page.locator('dialog.connection-confirm[open]');
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator('[data-cancel]')).toBeFocused();
+
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(modelSelect).toBeVisible();
+  expect(putCount).toBe(0);
+
+  await modelSelect.selectOption('local_model');
+  await expect(dialog).toBeVisible();
+  await dialog.locator('[data-cancel]').click();
+  await expect(dialog).toBeHidden();
+  expect(putCount).toBe(0);
+
+  await modelSelect.selectOption('local_model');
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText('Local model');
+  await expect(dialog).toContainText('API key');
+  await expect(dialog).toContainText('Orchestrator');
+  await dialog.locator('button:not([data-cancel])').click();
+  await expect(modelSelect).toBeHidden();
+  expect(putCount).toBe(1);
+
+  await card.click();
+  await expect(modelSelect).toBeVisible();
+  await expect(modelSelect).toHaveValue('local_model');
+});

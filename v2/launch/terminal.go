@@ -23,8 +23,8 @@ func terminalSize(cols, rows int) *pty.Winsize {
 func muxCommand(ctx context.Context, s *opencode.Session, args ...string) *exec.Cmd {
 	base := []string{"-u", "-S", filepath.Join(s.Dir, "terminal.sock"), "-f", filepath.Join(s.Dir, "tmux.conf")}
 	cmd := exec.CommandContext(ctx, "/usr/bin/tmux", append(base, args...)...)
-	cmd.Dir = s.Dir
-	cmd.Env = []string{"HOME=" + s.Dir, "TMPDIR=" + s.Dir, "PATH=/usr/bin:/bin", "TERM=xterm-256color", "LANG=C.UTF-8", "COLORTERM=truecolor", "OPENCODE_SERVER_PASSWORD=" + s.Password}
+	cmd.Dir = s.Workspace()
+	cmd.Env = s.ClientEnv()
 	return cmd
 }
 func (s *agentSessions) attach(ctx context.Context, session *opencode.Session, size *pty.Winsize) (*exec.Cmd, *os.File, error) {
@@ -54,10 +54,12 @@ func (room *agentRoom) terminal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	provider := r.URL.Query().Get("provider")
-	if !room.connectionAllowed(provider) {
+	changed, release, allowed := room.watchConnection(provider)
+	if !allowed {
 		http.Error(w, "Conflict", 409)
 		return
 	}
+	defer release()
 	upgrader := websocket.Upgrader{}
 	ws, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
@@ -73,6 +75,14 @@ func (room *agentRoom) terminal(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
+	go func() {
+		select {
+		case <-ctx.Done():
+		case <-changed:
+			cancel()
+			ws.Close()
+		}
+	}()
 	preparing, stop := context.WithTimeout(ctx, 3*time.Minute)
 	session, err := room.sessions.open(preparing, provider)
 	stop()
@@ -118,6 +128,11 @@ func (room *agentRoom) terminal(w http.ResponseWriter, r *http.Request) {
 		}
 		if ws.ReadJSON(&frame) != nil {
 			return
+		}
+		select {
+		case <-changed:
+			return
+		default:
 		}
 		switch frame.Type {
 		case "resize":
