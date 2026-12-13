@@ -30,6 +30,7 @@ type agentTurn struct {
 	Reply       string `json:"reply,omitempty"`
 	At          int64  `json:"at,omitempty"`
 	RequestedBy string `json:"requestedBy,omitempty"`
+	binding     *connectionChoice
 }
 type agentRoom struct {
 	goals              *tracker.Store
@@ -75,7 +76,7 @@ func (room *agentRoom) queueFile() string {
 	return "agent-" + room.agent + "-queue.json"
 }
 func (room *agentRoom) save(q []agentTurn) error {
-	data, err := json.Marshal(q)
+	data, err := encodeQueuedTurns(q)
 	if err == nil {
 		err = room.store.WriteFile(room.queueFile(), data)
 	}
@@ -101,7 +102,7 @@ func (room *agentRoom) load() error {
 	}
 	var q []agentTurn
 	if err == nil {
-		if err = json.Unmarshal(b, &q); err != nil {
+		if q, err = decodeQueuedTurns(b); err != nil {
 			return err
 		}
 	}
@@ -178,10 +179,14 @@ func (room *agentRoom) view(companyID string, input *agentInput, actor string) (
 			if !allowed(input.Provider) {
 				return roomView{}, 403
 			}
-			if (room.selectedProvider != "" && room.selectedProvider != input.Provider) || !room.models.available(input.Provider) {
+			m, active := room.models.get(input.Provider)
+			if (room.selectedProvider != "" && room.selectedProvider != input.Provider) || !active {
 				return roomView{}, 409
 			}
 			t := agentTurn{agentInput: *input, At: time.Now().UnixMilli(), State: "queued", RequestedBy: actor}
+			if m.revision != "" {
+				t.binding = &connectionChoice{Provider: input.Provider, Revision: m.revision}
+			}
 			if err := room.save(append(slices.Clone(room.pending), t)); err != nil {
 				return roomView{}, 507
 			}
@@ -217,7 +222,17 @@ func (room *agentRoom) next() int {
 	return slices.IndexFunc(room.pending, func(t agentTurn) bool { return t.State == "queued" && room.models.available(t.Provider) })
 }
 func (room *agentRoom) canDeliver(t agentTurn) bool {
-	return t.RequestedBy != "" && room.access.authorizer(t.RequestedBy, room.sessions.agent)(t.Provider)
+	if t.RequestedBy == "" || !room.access.authorizer(t.RequestedBy, room.sessions.agent)(t.Provider) {
+		return false
+	}
+	m, active := room.models.get(t.Provider)
+	if !active {
+		return false
+	}
+	if t.binding != nil {
+		return validateBinding(t) == nil && t.binding.Revision == m.revision
+	}
+	return m.revision == ""
 }
 func (room *agentRoom) deliver() {
 	room.mu.Lock()
@@ -244,7 +259,11 @@ func (room *agentRoom) deliver() {
 		}
 		room.mu.Unlock()
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
-		s, err := room.sessions.open(ctx, t.Provider)
+		revision := ""
+		if t.binding != nil {
+			revision = t.binding.Revision
+		}
+		s, err := room.sessions.openBound(ctx, t.Provider, revision)
 		allowed := room.canDeliver(t)
 		if allowed && err == nil {
 			err = s.Prompt(ctx, t.ID, t.Text)

@@ -384,10 +384,10 @@ function Conversation({
                     ) : awaitingReply(turn) ? (
                       labels.waitingReply
                     ) : (
-                      labels.agentError
+                      turn.state === 'interrupted' ? labels.agentInterrupted : labels.agentError
                     )}
                     {turn.reply && (turn.state === 'failed' || turn.state === 'interrupted') && (
-                      <p>{labels.agentError}</p>
+                      <p>{turn.state === 'interrupted' ? labels.agentInterrupted : labels.agentError}</p>
                     )}
                   </ChatEntry>
                 </div>

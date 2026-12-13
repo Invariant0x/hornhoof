@@ -12,6 +12,7 @@ import (
 
 type connectionChoice struct {
 	Provider string `json:"provider"`
+	Revision string `json:"revision,omitempty"`
 }
 
 type connectionUpdate struct {

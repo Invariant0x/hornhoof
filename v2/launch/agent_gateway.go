@@ -12,16 +12,17 @@ import (
 // Give the CLI a project-only credential. The real key stays on the verified model transport.
 func (s *agentSessions) gateway(w http.ResponseWriter, r *http.Request) {
 	id, path, ok := strings.Cut(strings.TrimPrefix(r.URL.Path, "/internal/model/"), "/")
-	m, ready := s.models.get(id)
+	e, ready := s.models.activation(id)
 	if !ok || !ready || r.Method != "POST" || !localRequest(r) || r.Header.Get("Origin") != "" {
 		http.NotFound(w, r)
 		return
 	}
+	m := e.connection
 	token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if token == "" {
 		token = r.Header.Get("x-api-key")
 	}
-	if !hmac.Equal([]byte(token), []byte(s.modelToken(id))) {
+	if !hmac.Equal([]byte(token), []byte(s.modelToken(id, e.version))) {
 		http.Error(w, "Forbidden", 403)
 		return
 	}
@@ -33,6 +34,10 @@ func (s *agentSessions) gateway(w http.ResponseWriter, r *http.Request) {
 	var request struct{ Model string }
 	if err != nil || json.Unmarshal(data, &request) != nil || request.Model != m.Model {
 		http.Error(w, "Invalid model request", 400)
+		return
+	}
+	if cur, ok := s.models.activation(id); !ok || cur.version != e.version {
+		http.Error(w, "Connection changed", 409)
 		return
 	}
 	upstream, err := http.NewRequestWithContext(r.Context(), "POST", m.BaseURL+"/"+path, bytes.NewReader(data))

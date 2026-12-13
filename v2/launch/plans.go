@@ -152,8 +152,12 @@ func registeredConnection(w http.ResponseWriter, r *http.Request, catalog *plan.
 	return true
 }
 
+func profileRevision(sealed []byte) string {
+	return fmt.Sprintf("%x", sha256.Sum256(sealed))
+}
+
 func profileMatches(digest string, sealed []byte) bool {
-	return digest == fmt.Sprintf("%x", sha256.Sum256(sealed))
+	return digest == profileRevision(sealed)
 }
 
 func (p *planProfiles) profile(w http.ResponseWriter, r *http.Request) {

@@ -5,7 +5,6 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -100,10 +99,14 @@ func (a *agentModels) set(id string, m modelConnection) {
 		a.onChange(id)
 	}
 }
-func (a *agentModels) get(id string) (modelConnection, bool) {
+func (a *agentModels) activation(id string) (activeEntry, bool) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	e, ok := a.active[id]
+	return e, ok
+}
+func (a *agentModels) get(id string) (modelConnection, bool) {
+	e, ok := a.activation(id)
 	return e.connection, ok
 }
 func (a *agentModels) available(id string) bool { _, ok := a.get(id); return ok }
@@ -413,7 +416,7 @@ func (a *agentModels) refreshDue(now time.Time) bool {
 // Only the Docker owner can restore a connection. Bind it to the exact sealed record opened on the host.
 func (a *agentModels) unlock(store projectStore, id string, r *http.Request) int {
 	sealed, err := store.ReadFile(plan.ProfileFile(id))
-	if err != nil || fmt.Sprintf("%x", sha256.Sum256(sealed)) != r.Header.Get("If-Match") {
+	if err != nil || !profileMatches(r.Header.Get("If-Match"), sealed) {
 		return 409
 	}
 	gz, err := gzip.NewReader(io.LimitReader(r.Body, plan.MaxProfile))
@@ -444,6 +447,7 @@ func (a *agentModels) unlock(store projectStore, id string, r *http.Request) int
 	if !m.normalize(id) {
 		return 400
 	}
+	m.revision = r.Header.Get("If-Match")
 	a.set(id, m)
 	return 204
 }

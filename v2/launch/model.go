@@ -22,6 +22,7 @@ type modelConnection struct {
 	Protocol string `json:"protocol"`
 	Model    string `json:"model"`
 	Key      string `json:"key"`
+	revision string
 }
 
 func (m *modelConnection) normalize(id string) bool {
@@ -240,6 +241,7 @@ func modelRoutes(mux *http.ServeMux, store projectStore, keys map[string][]byte,
 			http.Error(w, "Could not save connection", 500)
 			return
 		}
+		m.revision = profileRevision(sealed)
 		models.set(id, m)
 		models.record(id, "saved")
 		w.WriteHeader(204)

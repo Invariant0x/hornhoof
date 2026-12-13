@@ -25,11 +25,19 @@ type agentSessions struct {
 }
 
 func (s *agentSessions) open(ctx context.Context, id string) (*opencode.Session, error) {
+	return s.openBound(ctx, id, "")
+}
+
+func (s *agentSessions) openBound(ctx context.Context, id, revision string) (*opencode.Session, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	m, ok := s.models.get(id)
+	e, ok := s.models.activation(id)
 	if !ok {
 		return nil, errors.New("model unavailable")
+	}
+	m := e.connection
+	if revision != "" && m.revision != revision {
+		return nil, errors.New("connection changed")
 	}
 	if sess := s.live[id]; sess != nil {
 		if !sess.Exited() {
@@ -41,11 +49,14 @@ func (s *agentSessions) open(ctx context.Context, id string) (*opencode.Session,
 	if err != nil {
 		return nil, err
 	}
+	if current, ok := s.models.activation(id); !ok || current.version != e.version {
+		return nil, errors.New("connection changed")
+	}
 	url := "http://127.0.0.1:8080/internal/model/" + id
 	if m.Protocol == "anthropic" {
 		url += "/v1"
 	}
-	model := opencode.Model{ID: m.Model, Protocol: m.Protocol, URL: url, Key: s.modelToken(id), Agent: s.agent.Name}
+	model := opencode.Model{ID: m.Model, Protocol: m.Protocol, URL: url, Key: s.modelToken(id, e.version), Agent: s.agent.Name}
 	for _, scope := range []string{"mail", "tracker"} {
 		model.Tools = append(model.Tools, opencode.ToolServer{Name: scope, URL: "http://127.0.0.1:8080/internal/agent-" + scope + "/" + s.agent.ID, Key: plan.Grant(s.secret, scope+"/"+s.agent.ID)})
 	}
@@ -67,7 +78,9 @@ func (s *agentSessions) discard(id string) {
 	}
 }
 
-func (s *agentSessions) modelToken(id string) string { return plan.Grant(s.secret, "agent-model/"+id) }
+func (s *agentSessions) modelToken(id, version string) string {
+	return plan.Grant(s.secret, "agent-model/"+id+"/"+version)
+}
 
 func (s *agentSessions) remove(id string, sess *opencode.Session) {
 	ctx, stop := context.WithTimeout(context.Background(), 2*time.Second)
