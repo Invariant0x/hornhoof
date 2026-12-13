@@ -5,6 +5,7 @@ import { fetchWithDeadline } from '../request';
 import AccountTable from './AccountTable';
 import type { AccountRow } from './AccountTable';
 import { assignAgent } from './assign';
+import type { EndpointChoice } from './assign';
 import { PlanPicker } from '../../../../apps/web/src/ui/PlanPicker';
 import { Edge } from '../../../../apps/web/src/ui/Edge';
 import ConnectionAccess from './ConnectionAccess';
@@ -31,7 +32,7 @@ type Connection = { id: string; name: string; status: string; providerId: string
 type Catalog = { providers: { id: string; name: string; providerId?: string; method?: string; custom?: boolean }[]; hostOS?: string; ready?: string[]; connected?: string[]; terminalLogin?: string[] };
 type Windows = Record<string, { used: number; resetsAt?: number }>;
 type RateSnapshot = { windows?: Windows; blocked?: boolean; groups?: {name:string;windows:Windows;blocked?:boolean}[]; checkedAt?: number };
-type Summary = { owner?: string; host?: string; machineOnline?: Record<string,boolean>; assignments?: Record<string, Agent[]>; audiences?: Record<string, Audience>; departments?: Department[]; rates?: Record<string, RateSnapshot>; lastRates?: Record<string, {at:number;snapshot:RateSnapshot}>; accounts?: Record<string, { owner?: string; machines?: string[]; tokens?: number; windows?: Windows }>; modelCatalogues?: Record<string,boolean> };
+type Summary = { owner?: string; host?: string; machineOnline?: Record<string,boolean>; assignments?: Record<string, Agent[]>; audiences?: Record<string, Audience>; departments?: Department[]; rates?: Record<string, RateSnapshot>; lastRates?: Record<string, {at:number;snapshot:RateSnapshot}>; accounts?: Record<string, { owner?: string; machines?: string[]; tokens?: number; windows?: Windows }>; modelCatalogues?: Record<string,boolean>; endpointChoices?: Record<string,EndpointChoice> };
 type Props = { editor: ConnectionEditor; labels: Record<string, string> & { connectionStates?: Record<string, string> }; onAgent: (id: string) => void; describeAgent: (agent: Agent) => Employee };
 
 export default function Subscriptions({ editor, labels, onAgent, describeAgent }: Props) {
@@ -191,6 +192,7 @@ export default function Subscriptions({ editor, labels, onAgent, describeAgent }
           name: labels[c.id] || c.name,
           providerId: c.providerId,
           providerName: labels[c.providerId] || providerMap.get(c.providerId) || c.name,
+          endpoint: summary?.endpointChoices?.[c.id],
           owner: detail?.owner || summary?.owner || t.tables.owner,
           host: machines.join(' '),
           machines: machines,
@@ -269,7 +271,7 @@ export default function Subscriptions({ editor, labels, onAgent, describeAgent }
     abortRef.current = ctrl;
     try {
       const expectedProvider = Object.entries(summary.assignments).find(([, agents]) => agents.some(a => a.id === 'orchestrator'))?.[0] ?? '';
-      await assignAgent('/api/agents/orchestrator', id, expectedProvider, ctrl.signal);
+      await assignAgent('/api/agents/orchestrator', id, expectedProvider, ctrl.signal, summary?.endpointChoices?.[id]?.version);
     } catch {
       if (!ctrl.signal.aborted) {
         setAssignError(true);

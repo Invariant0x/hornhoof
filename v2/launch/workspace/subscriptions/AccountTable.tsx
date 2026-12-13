@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react';
+import { choiceLabel, type EndpointChoice } from './assign';
 import { modelGroup } from '@hornhoof/protocol';
 import { ConfirmAction } from './ConfirmAction';
 import { useT } from '../../../../apps/web/src/i18n';
@@ -62,6 +63,7 @@ export type AccountRow = {
   machineOnline?: Record<string,boolean>;
   checkedAt?: number;
   checkedLabel: string;
+  endpoint?: EndpointChoice;
 };
 
 type Props = {
@@ -265,7 +267,7 @@ function AccountDetails({ row, onManage, onRemove, onAssign, onAgent, assigning,
               )}
               {row.assignmentReason && <p className="muted">{row.assignmentReason}</p>}
               {row.status !== 'connecting' && row.status !== 'pending' && row.status !== 'failed' && (
-                <ConfirmAction label={row.assignLabel} detail={row.name + ' · ' + row.providerName} disabled={assigning || !row.canAssign || row.orchestrator} onConfirm={() => onAssign(row.id)} />
+                <ConfirmAction key={row.endpoint?.version ?? row.id} label={row.assignLabel} detail={row.endpoint ? choiceLabel(row.name, row.endpoint) : row.name} disabled={assigning || !row.canAssign || row.orchestrator} onConfirm={() => onAssign(row.id)} />
               )}
             </div>
           </div>
@@ -307,7 +309,7 @@ function AccountDetails({ row, onManage, onRemove, onAssign, onAgent, assigning,
         {open === 'settings' && (
           <Blocks>
             <Block title={t.cards.account} actions={<div className="entry-actions">{cancelAction}<button type="button" className="btn" onClick={() => onManage(row.id)}>{row.manageLabel}</button>{row.removable && <button type="button" className="btn ghost danger" onClick={() => onRemove(row.id, row.name)}>{row.removeLabel}</button>}</div>}>
-              <Rows rows={[[t.tables.provider, t.tables.provider, row.providerName], [t.tables.owner, t.tables.owner, row.owner]]} />
+              <Rows rows={[[t.tables.provider, t.tables.provider, row.providerName], [t.tables.owner, t.tables.owner, row.owner], ...(row.endpoint ? [[t.agent.model, t.agent.model, <bdi>{row.endpoint.model}</bdi>] as [string, string, ReactNode]] : [])]} />
               {row.canInspectModels && <PlanModels key={row.id} id={row.id} />}
             </Block>
             {renderAccess(row.id)}

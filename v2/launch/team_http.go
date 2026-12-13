@@ -262,7 +262,7 @@ func (t *companyService) agentRequest(w http.ResponseWriter, r *http.Request, c 
 		n, s := room.mail.mark(in.All, in.IDs, false)
 		result(w, s, map[string]int{"unreadCount": n})
 	case "conversation":
-		room.conversation(w, r, c, who.ID)
+		room.conversation(w, r, c, who.ID, local && who.Owner)
 	case "terminal":
 		if !local {
 			result(w, 403, nil)

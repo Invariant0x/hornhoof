@@ -1,5 +1,5 @@
 import { fetchWithDeadline } from './request';
-import { assignAgent } from './subscriptions/assign';
+import { assignAgent, type EndpointChoice } from './subscriptions/assign';
 import { useEffect, useRef, useState } from 'react';
 
 type Message = { id: string; provider: string; text: string };
@@ -10,6 +10,7 @@ type View = {
   turns: Turn[];
   models: { id: string; name: string }[];
   selectedProvider?: string;
+  endpointChoices?: Record<string,EndpointChoice>;
 };
 type Reader = { refresh(): void; accept(view: View): void };
 
@@ -88,7 +89,7 @@ export function useConversation(visible: boolean, path: string) {
     const currentReader = reader.current;
     if (!confirmed || !view || !currentReader) throw Error('Could not set provider');
     try {
-      await assignAgent(base, provider, view.selectedProvider ?? '');
+      await assignAgent(base, provider, view.selectedProvider ?? '', undefined, view.endpointChoices?.[provider]?.version);
       if (currentReader && reader.current === currentReader) {
         setView(previous => previous ? { ...previous, selectedProvider: provider } : previous);
       }

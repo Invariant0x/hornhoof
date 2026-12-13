@@ -42,7 +42,8 @@ func (t *companyService) controlConnection(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		now := time.Now()
-		result(w, 200, map[string]any{"assignments": enriched, "accounts": t.connectionUsage(now), "rates": t.models.rateReadings(now), "lastRates": t.models.lastRates(now), "modelCatalogues": t.models.modelCatalogues(), "host": os.Getenv("HORNHOOF_MANAGER_HOST"), "owner": owner, "departments": d.Departments, "audiences": audiences})
+		w.Header().Set("Cache-Control", "no-store")
+		result(w, 200, map[string]any{"assignments": enriched, "endpointChoices": t.models.endpointChoices(), "accounts": t.connectionUsage(now), "rates": t.models.rateReadings(now), "lastRates": t.models.lastRates(now), "modelCatalogues": t.models.modelCatalogues(), "host": os.Getenv("HORNHOOF_MANAGER_HOST"), "owner": owner, "departments": d.Departments, "audiences": audiences})
 		return
 	}
 	if r.URL.Path == "/api/team/connections/rates" {

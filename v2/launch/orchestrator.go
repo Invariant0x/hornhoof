@@ -55,12 +55,13 @@ type goalReference struct {
 	Title string `json:"title"`
 }
 type roomView struct {
-	CompanyGoal      *goalReference  `json:"companyGoal,omitempty"`
-	Inbox            *mailCounts     `json:"inbox,omitempty"`
-	Welcome          opening         `json:"welcome"`
-	Turns            []agentTurn     `json:"turns"`
-	Models           []plan.Provider `json:"models"`
-	SelectedProvider string          `json:"selectedProvider,omitempty"`
+	CompanyGoal      *goalReference            `json:"companyGoal,omitempty"`
+	Inbox            *mailCounts               `json:"inbox,omitempty"`
+	Welcome          opening                   `json:"welcome"`
+	Turns            []agentTurn               `json:"turns"`
+	Models           []plan.Provider           `json:"models"`
+	SelectedProvider string                    `json:"selectedProvider,omitempty"`
+	EndpointChoices  map[string]endpointChoice `json:"endpointChoices,omitempty"`
 }
 
 const transcript = "orchestrator-inbox.json"
@@ -293,9 +294,9 @@ func (room *agentRoom) serve(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Forbidden", 403)
 		return
 	}
-	room.conversation(w, r, c, "owner")
+	room.conversation(w, r, c, "owner", true)
 }
-func (room *agentRoom) conversation(w http.ResponseWriter, r *http.Request, c *company, actor string) {
+func (room *agentRoom) conversation(w http.ResponseWriter, r *http.Request, c *company, actor string, localOwner bool) {
 	var input *agentInput
 	switch r.Method {
 	case "GET":
@@ -321,6 +322,10 @@ func (room *agentRoom) conversation(w http.ResponseWriter, r *http.Request, c *c
 			view.CompanyGoal = &goalReference{ID: root.ID, Title: root.Title}
 		}
 	}
+	if localOwner && actor == "owner" {
+		view.EndpointChoices = room.models.endpointChoices()
+	}
+	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(view)
 }

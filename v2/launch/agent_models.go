@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"compress/gzip"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -41,11 +42,21 @@ type rateWatch struct {
 	listing bool
 }
 
+type endpointChoice struct {
+	Model   string `json:"model"`
+	Version string `json:"version"`
+}
+
+type activeEntry struct {
+	connection modelConnection
+	version    string
+}
+
 type agentModels struct {
 	onChange    func(string)
 	mu          sync.RWMutex
 	writes      sync.Mutex
-	active      map[string]modelConnection
+	active      map[string]activeEntry
 	catalog     *plan.Catalog
 	attempts    sync.Map
 	rates       map[string]rateReading
@@ -74,22 +85,24 @@ func (a *agentModels) forget(id string) {
 func (a *agentModels) set(id string, m modelConnection) {
 	a.mu.Lock()
 	if a.active == nil {
-		a.active = map[string]modelConnection{}
+		a.active = map[string]activeEntry{}
 	}
 	old, had := a.active[id]
-	a.active[id] = m
+	if !had || old.connection != m {
+		a.active[id] = activeEntry{connection: m, version: rand.Text()}
+	}
 	delete(a.rates, id)
 	delete(a.watches, id)
 	a.mu.Unlock()
-	if had && old != m && a.onChange != nil {
+	if had && old.connection != m && a.onChange != nil {
 		a.onChange(id)
 	}
 }
 func (a *agentModels) get(id string) (modelConnection, bool) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	m, ok := a.active[id]
-	return m, ok
+	e, ok := a.active[id]
+	return e.connection, ok
 }
 func (a *agentModels) available(id string) bool { _, ok := a.get(id); return ok }
 func (a *agentModels) providers() []plan.Provider {
@@ -97,6 +110,17 @@ func (a *agentModels) providers() []plan.Provider {
 	for _, p := range a.allProviders() {
 		if a.available(p.ID) {
 			result = append(result, p)
+		}
+	}
+	return result
+}
+func (a *agentModels) endpointChoices() map[string]endpointChoice {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	result := map[string]endpointChoice{}
+	for id, e := range a.active {
+		if plan.LoginMethod(id) == plan.ModelLogin {
+			result[id] = endpointChoice{Model: e.connection.Model, Version: e.version}
 		}
 	}
 	return result

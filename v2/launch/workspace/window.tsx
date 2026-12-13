@@ -24,6 +24,7 @@ import type { Language } from '../../../apps/web/src/i18n/plural';
 import type { Messages } from '../../../apps/web/src/i18n/en';
 import { agentIdentity } from './agent-identity';
 import { ConfirmDialog } from './subscriptions/ConfirmAction';
+import { choiceLabel, type EndpointChoice } from './subscriptions/assign';
 
 export async function mountLoginTerminal(id: string, signal: AbortSignal, labels: Record<string, string>, done: () => void) {
   if (signal.aborted) return;
@@ -56,6 +57,7 @@ type Mode = 'initial' | 'open' | 'minimized' | 'closed';
 function ModelChoice({
   labels,
   models,
+  endpointChoices,
   current,
   disabled,
   onPick,
@@ -67,10 +69,11 @@ function ModelChoice({
   disabled: boolean;
   onPick: (id: string) => void;
   agentName: string;
+  endpointChoices?: Record<string,EndpointChoice>;
 }) {
   const t = useT();
-  const [pending, setPending] = useState<string | null>(null);
-  const target = pending ? models.find((m) => m.id === pending) : undefined;
+  const [pending, setPending] = useState<{ id: string; version?: string } | null>(null);
+  const target = pending && pending.version === endpointChoices?.[pending.id]?.version ? models.find((m) => m.id === pending.id) : undefined;
   const previous = models.find((m) => m.id === current);
   useEffect(() => {
     if (pending && (!target || disabled)) setPending(null);
@@ -83,12 +86,12 @@ function ModelChoice({
           id="agent-model"
           value={current}
           disabled={disabled}
-          onChange={(e) => setPending(e.currentTarget.value)}
+          onChange={(e) => { const id = e.currentTarget.value; setPending({ id, version: endpointChoices?.[id]?.version }); }}
         >
           {!current && <option value="" disabled>{labels.replyModel}</option>}
           {models.map((m) => (
             <option key={m.id} value={m.id}>
-              {labels[m.id] || m.name}
+              {choiceLabel(labels[m.id] || m.name, endpointChoices?.[m.id])}
             </option>
           ))}
         </select>
@@ -98,7 +101,7 @@ function ModelChoice({
           portal
           heading={agentName + ' \u00b7 ' + labels.replyModel}
           label={t.common.save}
-          detail={(previous ? (labels[previous.id] || previous.name) : '') + (previous ? ' \u2192 ' : '') + (labels[target.id] || target.name)}
+          detail={(previous ? choiceLabel(labels[previous.id] || previous.name, endpointChoices?.[previous.id]) : '') + (previous ? ' \u2192 ' : '') + choiceLabel(labels[target.id] || target.name, endpointChoices?.[target.id])}
           disabled={disabled}
           onCancel={() => setPending(null)}
           onConfirm={() => {
@@ -242,6 +245,7 @@ function Conversation({
           disabled={Boolean(options.remote || sending || switching || !confirmed || !view?.models.length)}
           onPick={(id) => void switchProvider(id, close)}
           agentName={title}
+          endpointChoices={view?.endpointChoices}
         />
         {!options.remote && connect}
       </div>

@@ -37,6 +37,7 @@ test('assign local_model to orchestrator with retry on 409', async ({ page, requ
       owner: 'owner',
       host: 'host',
       assignments: provider ? { [provider]: [{ id: 'orchestrator', name: 'Orchestrator' }] } : {},
+      endpointChoices: { local_model: { model: 'model-for-review', version: 'v-local' } },
     };
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(connectionsData) });
   });
@@ -46,6 +47,7 @@ test('assign local_model to orchestrator with retry on 409', async ({ page, requ
       putCount++;
       const body = route.request().postDataJSON();
       expect(body.provider).toBe('local_model');
+      expect(body.targetVersion).toBe('v-local');
       if (putCount === 1) {
         expect(body.expectedProvider).toBe('custom_api');
         return route.fulfill({ status: 409, body: '' });
@@ -80,6 +82,7 @@ test('assign local_model to orchestrator with retry on 409', async ({ page, requ
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible();
   await expect(dialog).toContainText('Local model');
+  await expect(dialog).toContainText('model-for-review');
   await page.keyboard.press('Escape');
   expect(putCount).toBe(0);
 
@@ -344,6 +347,7 @@ test('chat profile confirmation', async ({ page, request, companyURL }) => {
           turns: [],
           models: [{ id: 'custom_api', name: 'API' }, { id: 'local_model', name: 'Local model' }],
           selectedProvider: chosen,
+          endpointChoices: { local_model: { model: 'model-for-review', version: 'v-local' } },
         }),
       });
     }
@@ -355,6 +359,7 @@ test('chat profile confirmation', async ({ page, request, companyURL }) => {
       const body = route.request().postDataJSON();
       expect(body.provider).toBe('local_model');
       expect(body.expectedProvider).toBe('custom_api');
+      expect(body.targetVersion).toBe('v-local');
       chosen = 'local_model';
       putCount++;
       return route.fulfill({ status: 204, body: '' });
@@ -395,6 +400,7 @@ test('chat profile confirmation', async ({ page, request, companyURL }) => {
   await modelSelect.selectOption('local_model');
   await expect(dialog).toBeVisible();
   await expect(dialog).toContainText('Local model');
+  await expect(dialog).toContainText('model-for-review');
   await expect(dialog).toContainText('API key');
   await expect(dialog).toContainText('Orchestrator');
   await dialog.locator('button:not([data-cancel])').click();

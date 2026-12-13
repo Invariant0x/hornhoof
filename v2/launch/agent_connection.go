@@ -17,6 +17,7 @@ type connectionChoice struct {
 type connectionUpdate struct {
 	Provider         string  `json:"provider"`
 	ExpectedProvider *string `json:"expectedProvider"`
+	TargetVersion    *string `json:"targetVersion"`
 }
 
 func connectionFile(agent string) string {
@@ -61,7 +62,7 @@ func (t *companyService) connectionRequest(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	room := t.room(a)
-	result(w, room.chooseConnection(in.Provider, in.ExpectedProvider), nil)
+	result(w, room.chooseConnection(in.Provider, in.ExpectedProvider, in.TargetVersion), nil)
 }
 
 func (room *agentRoom) connectionAllowed(id string) bool {
@@ -109,7 +110,7 @@ func (t *companyService) planningModelAllowed(id string) bool {
 	return slices.ContainsFunc(t.planningProviders(), func(p plan.Provider) bool { return p.ID == id })
 }
 
-func (room *agentRoom) chooseConnection(id string, expected *string) int {
+func (room *agentRoom) chooseConnection(id string, expected *string, targetVersion *string) int {
 	room.models.writes.Lock()
 	defer room.models.writes.Unlock()
 	room.mu.Lock()
@@ -123,6 +124,19 @@ func (room *agentRoom) chooseConnection(id string, expected *string) int {
 			return 500
 		}
 		if current != *expected {
+			return 409
+		}
+	}
+	if targetVersion != nil {
+		if expected == nil {
+			return 409
+		}
+		if *targetVersion == "" {
+			return 409
+		}
+		choices := room.models.endpointChoices()
+		choice, ok := choices[id]
+		if !ok || choice.Version != *targetVersion {
 			return 409
 		}
 	}
