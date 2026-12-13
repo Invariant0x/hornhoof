@@ -122,3 +122,18 @@ test('quota check stays with selected model',async({page,companyURL})=>{
   expect(assignmentPut).toBe(0);
   expect(quotaBody).toEqual({model:'extra',effort:''});
 });
+
+test('quota preview expires without making another request',async({page,companyURL})=>{
+  let quotaCall=0;
+  await page.route('**/api/team/connections/antigravity/models/check',async route=>{
+    quotaCall++;
+    await route.fulfill({status:204,headers:{'X-Hornhoof-Quota-Ms':'1500'}});
+  });
+  await setupCompany(page,companyURL);
+  await page.getByRole('button',{name:'Neon'}).click();
+  await page.getByRole('button',{name:'Check quota'}).click();
+  await expect(page.locator('.model-quota')).toContainText('Quota available');
+  await expect(page.locator('.model-quota [role=status]')).toHaveCount(0,{timeout:4500});
+  await expect(page.getByRole('button',{name:'Check quota'})).toBeEnabled();
+  expect(quotaCall).toBe(1);
+});

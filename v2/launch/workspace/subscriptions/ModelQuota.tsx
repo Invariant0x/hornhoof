@@ -2,6 +2,8 @@ import { useState, useEffect, useRef } from 'react';
 import { useT } from '../../../../apps/web/src/i18n';
 import { fetchWithDeadline } from '../request';
 
+const maxLifetimeMs = 5 * 60 * 1000;
+
 interface ModelQuotaProps {
   id: string;
   model: { id: string; name: string; efforts?: string[]; defaultEffort?: string };
@@ -12,19 +14,24 @@ export default function ModelQuota({ id, model }: ModelQuotaProps) {
   const [effort, setEffort] = useState('');
   const [status, setStatus] = useState<number | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
+  const timerRef = useRef<ReturnType<typeof window.setTimeout> | null>(null);
 
   useEffect(() => {
     return () => {
       controllerRef.current?.abort();
+      if (timerRef.current !== null) clearTimeout(timerRef.current);
     };
   }, []);
 
   const handleCheck = () => {
     if (status === 0) return;
+    if (timerRef.current !== null) clearTimeout(timerRef.current);
     controllerRef.current?.abort();
     const ctrl = new AbortController();
     controllerRef.current = ctrl;
     setStatus(0);
+    const started = Date.now();
+    const startedMonotonic = performance.now();
 
     fetchWithDeadline('/api/team/connections/' + encodeURIComponent(id) + '/models/check', {
       method: 'POST',
@@ -34,7 +41,34 @@ export default function ModelQuota({ id, model }: ModelQuotaProps) {
     })
       .then((res) => {
         if (ctrl.signal.aborted) return;
-        setStatus(res.status);
+        if (res.status === 204) {
+          const raw = res.headers.get('X-Hornhoof-Quota-Ms');
+          let ms: number;
+          if (raw === null) {
+            ms = maxLifetimeMs;
+          } else {
+            const parsed = Number(raw);
+            if (!Number.isFinite(parsed) || !Number.isInteger(parsed) || parsed <= 0) {
+              setStatus(null);
+              return;
+            }
+            ms = Math.min(parsed, maxLifetimeMs);
+          }
+          const remaining = ms - Math.max(0, Date.now() - started, performance.now() - startedMonotonic);
+          if (remaining <= 0) {
+            setStatus(null);
+            return;
+          }
+          setStatus(res.status);
+          timerRef.current = window.setTimeout(() => {
+            timerRef.current = null;
+            if (controllerRef.current === ctrl && !ctrl.signal.aborted) {
+              setStatus(null);
+            }
+          }, remaining);
+        } else {
+          setStatus(res.status);
+        }
       })
       .catch(() => {
         if (ctrl.signal.aborted) return;
@@ -43,6 +77,7 @@ export default function ModelQuota({ id, model }: ModelQuotaProps) {
   };
 
   const handleEffortChange = (value: string) => {
+    if (timerRef.current !== null) clearTimeout(timerRef.current);
     setEffort(value);
     setStatus(null);
   };

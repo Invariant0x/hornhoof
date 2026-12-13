@@ -83,3 +83,67 @@ func TestOneRefreshDropsLateResult(t *testing.T) {
 		t.Fatal("forgotten id resurrected in rateReadings")
 	}
 }
+
+func TestReadingCutoff(t *testing.T) {
+	const cutoff = 5 * time.Minute
+	now := time.Now()
+	const id = "codex"
+	m := &agentModels{}
+	win := device.RateSnapshot{Windows: map[string]device.Window{"seven_day": {Used: 0.5}}}
+
+	// One second before five-minute cutoff: present in rateReadings.
+	m.rememberRates(id, win, now.Add(-cutoff+time.Second))
+	m.watchRates(id, func(context.Context) (device.RateSnapshot, error) { return win, nil })
+	if _, ok := m.rateReadings(now)[id]; !ok {
+		t.Fatal("reading should be present one second before cutoff")
+	}
+
+	// At exactly five minutes: absent from rateReadings.
+	m.rememberRates(id, win, now.Add(-cutoff))
+	m.watchRates(id, func(context.Context) (device.RateSnapshot, error) { return win, nil })
+	if _, ok := m.rateReadings(now)[id]; ok {
+		t.Fatal("reading should be absent at exactly five minutes")
+	}
+
+	// lastRates retains the .At timestamp.
+	if v, ok := m.lastRates(now)[id]; !ok {
+		t.Fatal("lastRates should retain expired reading")
+	} else if v.At != now.Add(-cutoff).UnixMilli() {
+		t.Fatal("lastRates .At timestamp mismatch")
+	}
+
+	// Future measurement is never in rateReadings.
+	m.rememberRates(id, win, now.Add(time.Minute))
+	m.watchRates(id, func(context.Context) (device.RateSnapshot, error) { return win, nil })
+	if _, ok := m.rateReadings(now)[id]; ok {
+		t.Fatal("future measurement should not appear in rateReadings")
+	}
+}
+
+func TestNextRateRead(t *testing.T) {
+	now := time.Unix(1800000000, 0)
+
+	// Snapshot with an elapsed main window and a future group reset 20s ahead.
+	snap := device.RateSnapshot{
+		Windows: map[string]device.Window{
+			"seven_day": {Used: 0.3, ResetsAt: now.Unix() - 10},
+		},
+		Groups: []device.RateGroup{
+			{
+				Name: "other",
+				Windows: map[string]device.Window{
+					"five_hour": {Used: 0.1, ResetsAt: now.Add(20 * time.Second).Unix()},
+				},
+			},
+		},
+	}
+
+	if got := nextRateRead(now, snap); !got.Equal(now.Add(20 * time.Second)) {
+		t.Fatalf("nextRateRead with future group reset: got %v, want %v", got, now.Add(20*time.Second))
+	}
+
+	// Empty snapshot: no future reset, falls back to rateRefreshAfter.
+	if got := nextRateRead(now, device.RateSnapshot{}); !got.Equal(now.Add(rateRefreshAfter)) {
+		t.Fatalf("nextRateRead with empty snapshot: got %v, want %v", got, now.Add(rateRefreshAfter))
+	}
+}

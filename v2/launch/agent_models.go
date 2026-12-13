@@ -20,10 +20,18 @@ import (
 )
 
 const rateRefreshAfter = 3 * time.Minute
+const rateFreshFor = 5 * time.Minute
 
 type rateReading struct {
 	snapshot device.RateSnapshot
 	at       time.Time
+}
+
+func (r rateReading) fresh(now time.Time) bool {
+	if r.at.IsZero() || r.at.After(now) {
+		return false
+	}
+	return now.Sub(r.at) < rateFreshFor
 }
 
 type rateWatch struct {
@@ -132,8 +140,7 @@ func (a *agentModels) lastRates(now time.Time) map[string]lastRateEntry {
 	defer a.mu.RUnlock()
 	result := map[string]lastRateEntry{}
 	for id, r := range a.rates {
-		age := now.Sub(r.at)
-		if age <= 5*time.Minute {
+		if r.fresh(now) {
 			continue
 		}
 		if a.watches[id] == nil {
@@ -161,7 +168,7 @@ func (a *agentModels) rateReadings(now time.Time) map[string]device.RateSnapshot
 	defer a.mu.RUnlock()
 	result := map[string]device.RateSnapshot{}
 	for id, r := range a.rates {
-		if now.Sub(r.at) > 5*time.Minute {
+		if !r.fresh(now) {
 			continue
 		}
 		snapshot := cloneRates(r.snapshot)
@@ -169,6 +176,27 @@ func (a *agentModels) rateReadings(now time.Time) map[string]device.RateSnapshot
 		result[id] = snapshot
 	}
 	return result
+}
+
+func earliestResetIn(windows map[string]device.Window, at time.Time, earliest time.Time) time.Time {
+	for _, w := range windows {
+		if w.ResetsAt > 0 {
+			t := time.Unix(w.ResetsAt, 0)
+			if t.After(at) && t.Before(earliest) {
+				earliest = t
+			}
+		}
+	}
+	return earliest
+}
+
+func nextRateRead(at time.Time, snapshot device.RateSnapshot) time.Time {
+	next := at.Add(rateRefreshAfter)
+	next = earliestResetIn(snapshot.Windows, at, next)
+	for _, g := range snapshot.Groups {
+		next = earliestResetIn(g.Windows, at, next)
+	}
+	return next
 }
 
 func (a *agentModels) watchRates(id string, read func(context.Context) (device.RateSnapshot, error), opts ...func(context.Context) ([]device.ModelOption, error)) {
@@ -179,7 +207,7 @@ func (a *agentModels) watchRates(id string, read func(context.Context) (device.R
 	}
 	var next time.Time
 	if r, ok := a.rates[id]; ok {
-		next = r.at.Add(rateRefreshAfter)
+		next = nextRateRead(r.at, r.snapshot)
 	} else {
 		next = time.Now()
 	}
@@ -226,49 +254,60 @@ func (a *agentModels) modelOptions(ctx context.Context, id string) ([]device.Mod
 }
 
 func (a *agentModels) checkNativeChoice(ctx context.Context, id, model, effort string) int {
+	status, _ := a.nativeChoiceExpiry(ctx, id, model, effort)
+	return status
+}
+
+func (a *agentModels) nativeChoiceExpiry(ctx context.Context, id, model, effort string) (int, time.Time) {
 	a.mu.RLock()
 	w, ok := a.watches[id]
 	if !ok || w == nil {
 		a.mu.RUnlock()
-		return 409
+		return 409, time.Time{}
 	}
 	r, hasRate := a.rates[id]
-	if !hasRate || time.Since(r.at) > 5*time.Minute {
+	if !hasRate || !r.fresh(time.Now()) {
 		a.mu.RUnlock()
-		return 409
+		return 409, time.Time{}
 	}
 	a.mu.RUnlock()
 
 	opts, code := a.modelOptions(ctx, id)
 	if code != 200 {
-		return code
+		return code, time.Time{}
 	}
 
 	a.mu.RLock()
+	now := time.Now()
 	cur, still := a.watches[id]
 	if !still || cur != w {
 		a.mu.RUnlock()
-		return 409
+		return 409, time.Time{}
 	}
 	r, hasRate = a.rates[id]
-	if !hasRate || time.Since(r.at) > 5*time.Minute {
+	if !hasRate || !r.fresh(now) {
 		a.mu.RUnlock()
-		return 409
+		return 409, time.Time{}
 	}
 	snap := cloneRates(r.snapshot)
 	a.mu.RUnlock()
 
 	if ctx.Err() != nil {
-		return 503
+		return 503, time.Time{}
 	}
 
 	if !device.OfferedChoice(opts, model, effort) {
-		return 422
+		return 422, time.Time{}
 	}
-	if !snap.HasAllowance(model) {
-		return 409
+	expires, ok := snap.AllowanceAt(model, now)
+	if !ok {
+		return 409, time.Time{}
 	}
-	return 200
+	deadline := r.at.Add(rateFreshFor)
+	if !expires.IsZero() && expires.Before(deadline) {
+		deadline = expires
+	}
+	return 200, deadline
 }
 
 func (a *agentModels) refreshDue(now time.Time) bool {
@@ -280,7 +319,10 @@ func (a *agentModels) refreshDue(now time.Time) bool {
 	var foundID string
 	var foundWatch *rateWatch
 	for id, w := range a.watches {
-		if !now.Before(w.next) {
+		if w == nil || w.read == nil {
+			continue
+		}
+		if !now.Before(w.next) || w.next.After(now.Add(rateRefreshAfter)) {
 			foundID = id
 			foundWatch = w
 			break
@@ -308,7 +350,7 @@ func (a *agentModels) refreshDue(now time.Time) bool {
 					a.rates = map[string]rateReading{}
 				}
 				a.rates[foundID] = rateReading{snapshot: cloneRates(snapshot), at: pub}
-				w.next = pub.Add(rateRefreshAfter)
+				w.next = nextRateRead(pub, snapshot)
 			}
 		}
 		a.busy = false

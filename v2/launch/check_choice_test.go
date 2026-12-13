@@ -47,6 +47,15 @@ func TestCheckModel(t *testing.T) {
 		t.Errorf("stale = %d want 409", c)
 	}
 
+	// Future-dated rates return 409.
+	m.rememberRates(id, makeSnap(), now.Add(time.Hour))
+	if c := m.checkNativeChoice(context.Background(), id, "gemini-a", "medium"); c != 409 {
+		t.Errorf("future = %d want 409", c)
+	}
+	if m.available(id) {
+		t.Error("preview activated runtime")
+	}
+
 	// Fake model returns 422.
 	m.rememberRates(id, makeSnap(), now)
 	if c := m.checkNativeChoice(context.Background(), id, "forged", ""); c != 422 {
@@ -81,8 +90,12 @@ func TestCheckModelHTTP(t *testing.T) {
 	})
 
 	// Successful POST returns 204.
-	if w := roomCall(a.local, "POST", path, `{"model":"current"}`); w.Code != 204 {
+	w := roomCall(a.local, "POST", path, `{"model":"current"}`)
+	if w.Code != 204 {
 		t.Errorf("valid = %d want 204", w.Code)
+	}
+	if w.Header().Get("X-Hornhoof-Quota-Ms") == "" {
+		t.Error("missing X-Hornhoof-Quota-Ms header on 204")
 	}
 
 	// Unsupported offered effort returns 422.

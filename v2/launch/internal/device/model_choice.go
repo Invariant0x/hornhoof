@@ -2,6 +2,7 @@ package device
 
 import (
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -86,28 +87,52 @@ func modelGroup(groups []RateGroup, model string) int {
 // HasAllowance reports whether the snapshot indicates available quota
 // for the given model.
 func (s RateSnapshot) HasAllowance(model string) bool {
+	return s.HasAllowanceAt(model, time.Now())
+}
+
+// HasAllowanceAt reports whether the snapshot indicates available quota
+// for the given model at the specified time.
+func (s RateSnapshot) HasAllowanceAt(model string, now time.Time) bool {
+	_, ok := s.AllowanceAt(model, now)
+	return ok
+}
+
+// AllowanceAt returns the earliest positive reset time and whether quota
+// is available for the given model at the specified time. On any denial
+// it returns the zero time and false.
+func (s RateSnapshot) AllowanceAt(model string, now time.Time) (time.Time, bool) {
 	if s.Blocked || model == "" {
-		return false
+		return time.Time{}, false
 	}
 	windows := s.Windows
 	if len(s.Groups) > 0 {
 		idx := modelGroup(s.Groups, model)
 		if idx < 0 {
-			return false
+			return time.Time{}, false
 		}
 		g := s.Groups[idx]
 		if g.Blocked || len(g.Windows) == 0 {
-			return false
+			return time.Time{}, false
 		}
 		windows = g.Windows
 	}
 	if len(windows) == 0 {
-		return false
+		return time.Time{}, false
 	}
+	var earliest time.Time
 	for _, w := range windows {
 		if !(w.Used >= 0 && w.Used < 1) {
-			return false
+			return time.Time{}, false
+		}
+		if w.ResetsAt != 0 {
+			if w.ResetsAt <= now.Unix() {
+				return time.Time{}, false
+			}
+			t := time.Unix(w.ResetsAt, 0)
+			if earliest.IsZero() || t.Before(earliest) {
+				earliest = t
+			}
 		}
 	}
-	return true
+	return earliest, true
 }

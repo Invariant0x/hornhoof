@@ -3,6 +3,7 @@ package device
 import (
 	"math"
 	"testing"
+	"time"
 )
 
 func TestOfferedChoice(t *testing.T) {
@@ -104,5 +105,23 @@ func TestRateSnapshotFreshZeroAccepted(t *testing.T) {
 	}
 	if !snap.HasAllowance("gpt") {
 		t.Error("fresh zero usage should be accepted")
+	}
+}
+
+func TestAllowanceAtReset(t *testing.T) {
+	now := time.Unix(1800000000, 0)
+	snap := RateSnapshot{
+		Windows: map[string]Window{
+			"seven_day": {Used: 0.5, ResetsAt: now.Unix()},
+		},
+	}
+	if !snap.HasAllowanceAt("sample", now.Add(-time.Second)) {
+		t.Error("expected allowance before reset")
+	}
+	if snap.HasAllowanceAt("sample", now) {
+		t.Error("expected no allowance at reset")
+	}
+	if snap.HasAllowanceAt("sample", now.Add(time.Second)) {
+		t.Error("expected no allowance after reset")
 	}
 }

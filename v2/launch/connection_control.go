@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -170,8 +171,14 @@ func (t *companyService) modelsCheckAction(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	status := t.models.checkNativeChoice(r.Context(), id, body.Model, body.Effort)
+	status, deadline := t.models.nativeChoiceExpiry(r.Context(), id, body.Model, body.Effort)
 	if status == 200 {
+		remaining := time.Until(deadline).Milliseconds()
+		if remaining <= 0 {
+			result(w, 409, nil)
+			return
+		}
+		w.Header().Set("X-Hornhoof-Quota-Ms", strconv.FormatInt(remaining, 10))
 		result(w, 204, nil)
 		return
 	}
