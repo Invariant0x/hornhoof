@@ -18,7 +18,6 @@ export type ConnectionEditor = {
   remove(id: string, name: string): void;
   startDevice(): Promise<void>;
   startTerminal(): Promise<void>;
-  cancelDevice(): Promise<void>;
   accountRows(state: Catalog, assignments: Record<string, Agent[]> | null): Connection[];
   footer: HTMLElement;
 };
@@ -157,7 +156,7 @@ export default function Subscriptions({ editor, labels, onAgent, describeAgent }
   };
 
   const cancelEdit = () => {
-    if (editing) { void editor.cancelDevice(); editor.edit(editing); }
+    if (editing) { editor.edit(editing); }
     setEditing(null);
   };
 
@@ -242,14 +241,16 @@ export default function Subscriptions({ editor, labels, onAgent, describeAgent }
               if (providers.length === 0) return;
               const first = providers[0];
               editor.edit('plan', first);
+              if (state?.connected?.includes(first)) return;
               if (state?.providers.find(p => p.id === first)?.method === 'device') {
                 void editor.startDevice();
-              } else if (state?.terminalLogin?.includes(first) && !state?.connected?.includes(first)) {
+              } else if (state?.terminalLogin?.includes(first)) {
                 void editor.startTerminal();
               }
             }}
             actionText={(providers) => {
               if (providers.length === 0) return t.subs.connect;
+              if (state?.connected?.includes(providers[0])) return t.common.next;
               const method = state?.providers.find(p => p.id === providers[0])?.method;
               if (method === 'device') return labels.startLogin;
               if (state?.terminalLogin?.includes(providers[0])) return labels.openLogin;

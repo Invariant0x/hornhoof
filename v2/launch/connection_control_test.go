@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/Invariant0x/hornhoof/v2/launch/internal/plan"
@@ -108,4 +109,51 @@ func TestConnectionOwnerAndDiskFailure(t *testing.T) {
 	if !a.team.models.available(id) {
 		t.Fatal("runtime unavailable")
 	}
+}
+
+func TestAssignedEmployeeActivity(t *testing.T) {
+	d, app := trackerProject(t)
+	const id = "head-operations"
+	if err := d.WriteFile(connectionFile(id), []byte(`{"provider":"local_model"}`)); err != nil {
+		t.Fatal(err)
+	}
+	app.team.models.set("local_model", modelConnection{Model: "qwen-demo", Key: "fake-key-leak", BaseURL: "https://example.test/local-secret"})
+	n := len(app.team.rooms)
+	check := func(busy bool) {
+		t.Helper()
+		w := roomCall(app.local, "GET", "/api/team/connections", "")
+		var v struct {
+			Assignments map[string][]struct {
+				ID         string `json:"id"`
+				Department string `json:"department"`
+				Model      string `json:"model"`
+				Busy       *bool  `json:"busy"`
+			} `json:"assignments"`
+		}
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &v) != nil || len(v.Assignments["local_model"]) != 1 {
+			t.Fatal(w.Code)
+		}
+		p := v.Assignments["local_model"][0]
+		if p.ID != id || p.Department != "operations" || p.Model != "qwen-demo" || p.Busy == nil || *p.Busy != busy {
+			t.Fatalf("missing real employee activity or model %v", p)
+		}
+		if strings.Contains(w.Body.String(), "fake-key-leak") || strings.Contains(w.Body.String(), "local-secret") {
+			t.Fatal("private configuration in response")
+		}
+	}
+	check(false)
+	if len(app.team.rooms) != n {
+		t.Fatal("read opened chat")
+	}
+	room := app.team.room(teamAgent{ID: id, Department: "operations"})
+	room.mu.Lock()
+	room.busy = true
+	room.pending = []agentTurn{{agentInput: agentInput{Provider: "local_model"}, State: "running"}}
+	room.mu.Unlock()
+	check(true)
+	room.mu.Lock()
+	room.busy = true
+	room.pending = []agentTurn{{agentInput: agentInput{Provider: "other_provider"}, State: "running"}}
+	room.mu.Unlock()
+	check(false)
 }

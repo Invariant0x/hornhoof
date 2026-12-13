@@ -69,7 +69,14 @@ async function poll() {
 export function deviceLogin(id,text,reload) {
   labels=text;refresh=reload;
   if (provider!==id) {
+    const prev = provider;
+    const prevJob = job;
+    const prevPending = pending();
     provider=id;step=null;clearTimeout(timer);
+    if (prev && prevJob?.id===prev && prevPending) {
+      cancelJob(prev, prevJob.session);
+      remember(null);
+    }
     if (id && job?.id===id) {step={stage:'requesting'};poll();}
   }
   display();
@@ -95,7 +102,7 @@ export async function startDevice() {
   } catch { if(id===provider) step={stage:'plansError'}; }
   finally { action=false; display(); }
 }
-export async function cancelDevice() {
+async function cancelDevice() {
   const current=job;
   if (!current || current.id!==provider || !pending()) return;
   await cancelJob(current.id, current.session);
