@@ -27,20 +27,23 @@ type rateReading struct {
 }
 
 type rateWatch struct {
-	read func(context.Context) (device.RateSnapshot, error)
-	next time.Time
+	read    func(context.Context) (device.RateSnapshot, error)
+	options func(context.Context) ([]device.ModelOption, error)
+	next    time.Time
+	listing bool
 }
 
 type agentModels struct {
-	onChange func(string)
-	mu       sync.RWMutex
-	writes   sync.Mutex
-	active   map[string]modelConnection
-	catalog  *plan.Catalog
-	attempts sync.Map
-	rates    map[string]rateReading
-	watches  map[string]*rateWatch
-	busy     bool
+	onChange    func(string)
+	mu          sync.RWMutex
+	writes      sync.Mutex
+	active      map[string]modelConnection
+	catalog     *plan.Catalog
+	attempts    sync.Map
+	rates       map[string]rateReading
+	watches     map[string]*rateWatch
+	busy        bool
+	activeLists int
 }
 
 func (a *agentModels) allProviders() []plan.Provider {
@@ -141,6 +144,18 @@ func (a *agentModels) lastRates(now time.Time) map[string]lastRateEntry {
 	return result
 }
 
+func (a *agentModels) modelCatalogues() map[string]bool {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	result := map[string]bool{}
+	for id, w := range a.watches {
+		if w != nil && w.options != nil {
+			result[id] = true
+		}
+	}
+	return result
+}
+
 func (a *agentModels) rateReadings(now time.Time) map[string]device.RateSnapshot {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
@@ -156,7 +171,7 @@ func (a *agentModels) rateReadings(now time.Time) map[string]device.RateSnapshot
 	return result
 }
 
-func (a *agentModels) watchRates(id string, read func(context.Context) (device.RateSnapshot, error)) {
+func (a *agentModels) watchRates(id string, read func(context.Context) (device.RateSnapshot, error), opts ...func(context.Context) ([]device.ModelOption, error)) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.watches == nil {
@@ -168,7 +183,92 @@ func (a *agentModels) watchRates(id string, read func(context.Context) (device.R
 	} else {
 		next = time.Now()
 	}
-	a.watches[id] = &rateWatch{read: read, next: next}
+	w := &rateWatch{read: read, next: next}
+	if len(opts) > 0 {
+		w.options = opts[0]
+	}
+	a.watches[id] = w
+}
+
+func (a *agentModels) modelOptions(ctx context.Context, id string) ([]device.ModelOption, int) {
+	if ctx.Err() != nil {
+		return nil, 503
+	}
+	a.mu.Lock()
+	w, ok := a.watches[id]
+	if !ok || w == nil || w.options == nil || w.listing || a.activeLists >= 2 {
+		a.mu.Unlock()
+		return nil, 409
+	}
+	fn := w.options
+	w.listing = true
+	a.activeLists++
+	a.mu.Unlock()
+
+	inner, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	opts, err := fn(inner)
+
+	a.mu.Lock()
+	w.listing = false
+	a.activeLists--
+	cur, still := a.watches[id]
+	if !still || cur != w {
+		a.mu.Unlock()
+		return nil, 409
+	}
+	a.mu.Unlock()
+
+	if inner.Err() != nil || err != nil || len(opts) == 0 {
+		return nil, 503
+	}
+	return opts, 200
+}
+
+func (a *agentModels) checkNativeChoice(ctx context.Context, id, model, effort string) int {
+	a.mu.RLock()
+	w, ok := a.watches[id]
+	if !ok || w == nil {
+		a.mu.RUnlock()
+		return 409
+	}
+	r, hasRate := a.rates[id]
+	if !hasRate || time.Since(r.at) > 5*time.Minute {
+		a.mu.RUnlock()
+		return 409
+	}
+	a.mu.RUnlock()
+
+	opts, code := a.modelOptions(ctx, id)
+	if code != 200 {
+		return code
+	}
+
+	a.mu.RLock()
+	cur, still := a.watches[id]
+	if !still || cur != w {
+		a.mu.RUnlock()
+		return 409
+	}
+	r, hasRate = a.rates[id]
+	if !hasRate || time.Since(r.at) > 5*time.Minute {
+		a.mu.RUnlock()
+		return 409
+	}
+	snap := cloneRates(r.snapshot)
+	a.mu.RUnlock()
+
+	if ctx.Err() != nil {
+		return 503
+	}
+
+	if !device.OfferedChoice(opts, model, effort) {
+		return 422
+	}
+	if !snap.HasAllowance(model) {
+		return 409
+	}
+	return 200
 }
 
 func (a *agentModels) refreshDue(now time.Time) bool {

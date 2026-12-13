@@ -15,6 +15,7 @@ import { CardTabs } from '../../../../apps/web/src/ui/CardTabs';
 import { SectionGlyph } from '../../../../apps/web/src/ui/shell-glyphs';
 import UsageDetails from './UsageDetails';
 import Employees from './Employees';
+import PlanModels from './PlanModels';
 
 function isElapsed(w: { used: number; resetsAt?: number }, now: number): boolean {
   return w.used >= 1 && w.resetsAt != null && w.resetsAt > 0 && w.resetsAt * 1000 <= now;
@@ -56,6 +57,7 @@ export type AccountRow = {
   cancelSignIn: string;
   keepAccount: string;
   canCancel: boolean;
+  canInspectModels: boolean;
   lastChecked?: string;
   machineOnline?: Record<string,boolean>;
   checkedAt?: number;
@@ -313,6 +315,7 @@ function AccountDetails({ row, onManage, onRemove, onAssign, onAgent, assigning,
           <Blocks>
             <Block title={t.cards.account} actions={<div className="entry-actions">{cancelAction}<button type="button" className="btn" onClick={() => onManage(row.id)}>{row.manageLabel}</button>{row.removable && <button type="button" className="btn ghost danger" onClick={() => onRemove(row.id, row.name)}>{row.removeLabel}</button>}</div>}>
               <Rows rows={[[t.tables.provider, t.tables.provider, row.providerName], [t.tables.owner, t.tables.owner, row.owner]]} />
+              {row.canInspectModels && <PlanModels key={row.id} id={row.id} />}
             </Block>
             {renderAccess(row.id)}
           </Blocks>

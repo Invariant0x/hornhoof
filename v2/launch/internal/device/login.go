@@ -66,17 +66,17 @@ func challenge(id, link, code string) (Step, error) {
 
 const rawInitialize = `{"id":1,"method":"initialize","params":{"clientInfo":{"name":"hornhoof","version":"2"}}}`
 
-func (c client) codexRates(ctx context.Context) (RateSnapshot, error) {
+func (c client) codexQuery(ctx context.Context, method string, params any) (json.RawMessage, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	in, out, cmd, err := c.startAppServer(ctx)
 	if err != nil {
-		return RateSnapshot{}, err
+		return nil, err
 	}
 	defer func() { cancel(); in.Close(); cmd.Wait() }()
 	send := func(msg string) error { _, err := io.WriteString(in, msg+"\n"); return err }
 	if err = send(rawInitialize); err != nil {
-		return RateSnapshot{}, err
+		return nil, err
 	}
 	lines := newJSONLines(out)
 	for lines.Scan() {
@@ -86,30 +86,46 @@ func (c client) codexRates(ctx context.Context) (RateSnapshot, error) {
 			Error  json.RawMessage
 		}
 		if err = json.Unmarshal(lines.Bytes(), &msg); err != nil {
-			return RateSnapshot{}, err
+			return nil, err
 		}
 		if len(msg.Error) > 0 && string(msg.Error) != "null" {
-			return RateSnapshot{}, errors.New("Codex returned an error")
+			return nil, errors.New("Codex returned an error")
 		}
 		if msg.ID == 1 {
 			if err = send(`{"method":"initialized"}`); err != nil {
-				return RateSnapshot{}, err
+				return nil, err
 			}
-			if err = send(`{"id":2,"method":"account/rateLimits/read"}`); err != nil {
-				return RateSnapshot{}, err
+			req := map[string]any{"id": 2, "method": method}
+			if params != nil {
+				req["params"] = params
+			}
+			data, err := json.Marshal(req)
+			if err != nil {
+				return nil, err
+			}
+			if err = send(string(data)); err != nil {
+				return nil, err
 			}
 		} else if msg.ID == 2 {
 			if len(msg.Result) == 0 || string(msg.Result) == "null" {
-				return RateSnapshot{}, errors.New("rate limits unavailable")
+				return nil, errors.New("Codex returned empty result")
 			}
-			snap := codexWindows(msg.Result)
-			if len(snap.Windows) == 0 {
-				return RateSnapshot{}, errors.New("rate limits unavailable")
-			}
-			return snap, nil
+			return msg.Result, nil
 		}
 	}
-	return RateSnapshot{}, errors.New("Codex ended before rate limits")
+	return nil, errors.New("Codex ended before response")
+}
+
+func (c client) codexRates(ctx context.Context) (RateSnapshot, error) {
+	result, err := c.codexQuery(ctx, "account/rateLimits/read", nil)
+	if err != nil {
+		return RateSnapshot{}, err
+	}
+	snap := codexWindows(result)
+	if len(snap.Windows) == 0 {
+		return RateSnapshot{}, errors.New("rate limits unavailable")
+	}
+	return snap, nil
 }
 
 func (c client) codex(ctx context.Context, show func(Step)) error {

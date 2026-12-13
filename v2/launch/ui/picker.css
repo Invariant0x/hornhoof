@@ -432,3 +432,21 @@ body:has(#scene-step:not([hidden])) {padding:0;overflow:hidden}
 .subscriptions-page .connection-access .department-options label + label { margin-block-start:0; }
 @media(pointer:coarse){.subscriptions-page .connection-access .access-modes label,.subscriptions-page .connection-access .department-summary,.subscriptions-page .connection-access .department-options label{min-height:44px}}
 .connection-editor .form-grid > div { min-inline-size:0; }
+
+.subscriptions-page .plan-models { margin-block-start:8px; }
+.subscriptions-page .plan-models > summary { display:list-item; min-height:36px; padding:6px 0; cursor:pointer; font:600 14px/1.5 var(--f-body); color:var(--muted); list-style-position:inside; }
+.subscriptions-page .plan-models > summary:focus-visible { outline:2px solid var(--focus,var(--accent-ink)); outline-offset:2px; }
+.subscriptions-page .plan-models input[type=search] { inline-size:100%; min-height:36px; padding:6px 12px; margin-block:8px; font:inherit; color:var(--ink); background:var(--surface2); border:1px solid var(--line2); }
+.subscriptions-page .plan-models .cb-rows { max-block-size:min(24rem,45dvh); overflow:auto; overscroll-behavior:contain; }
+.subscriptions-page .plan-models .cb-rows > * { overflow-wrap:anywhere; min-inline-size:0; }
+.subscriptions-page .plan-models .model-option { appearance:none; color:var(--ink); background:transparent; border:0; font:inherit; cursor:pointer; text-align:start; min-inline-size:0; overflow-wrap:anywhere; }
+.subscriptions-page .plan-models .model-option:hover,.subscriptions-page .plan-models .model-option[aria-pressed=true] { color:var(--cyan-ink); }
+.subscriptions-page .plan-models .model-option:focus-visible { outline:2px solid var(--cyan-ink);outline-offset:2px }
+.subscriptions-page .plan-models .model-quota { display:inline-flex; flex-wrap:wrap; align-items:center; gap:8px; min-inline-size:0; max-inline-size:100%; }
+.subscriptions-page .plan-models .model-quota label { display:inline-flex; gap:8px; flex-wrap:wrap; align-items:center; min-inline-size:0; max-inline-size:100%; }
+.subscriptions-page .plan-models .model-quota select { min-block-size:36px; font:inherit; color:var(--ink); background:var(--surface2); border:1px solid var(--line2); max-inline-size:100%; }
+.subscriptions-page .plan-models .model-quota { display:flex; flex-wrap:wrap; align-items:center; gap:8px; min-inline-size:0; max-inline-size:100%; }
+.subscriptions-page .plan-models .model-quota [role=status] { color:var(--ok); }
+.subscriptions-page .plan-models .model-quota [role=alert] { color:var(--pink-ink); overflow-wrap:anywhere; }
+@media(pointer:coarse){.subscriptions-page .plan-models > summary{min-height:44px}.subscriptions-page .plan-models input[type=search]{min-height:44px}.subscriptions-page .plan-models .model-option{min-height:44px}.subscriptions-page .plan-models .model-quota select{min-block-size:44px}}
+@media(max-width:390px){.subscriptions-page .plan-models .model-quota label{flex:0 0 100%}}

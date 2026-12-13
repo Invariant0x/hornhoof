@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/Invariant0x/hornhoof/v2/launch/internal/plan"
 )
@@ -40,7 +41,7 @@ func (t *companyService) controlConnection(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		now := time.Now()
-		result(w, 200, map[string]any{"assignments": enriched, "accounts": t.connectionUsage(now), "rates": t.models.rateReadings(now), "lastRates": t.models.lastRates(now), "host": os.Getenv("HORNHOOF_MANAGER_HOST"), "owner": owner, "departments": d.Departments, "audiences": audiences})
+		result(w, 200, map[string]any{"assignments": enriched, "accounts": t.connectionUsage(now), "rates": t.models.rateReadings(now), "lastRates": t.models.lastRates(now), "modelCatalogues": t.models.modelCatalogues(), "host": os.Getenv("HORNHOOF_MANAGER_HOST"), "owner": owner, "departments": d.Departments, "audiences": audiences})
 		return
 	}
 	if r.URL.Path == "/api/team/connections/rates" {
@@ -49,13 +50,13 @@ func (t *companyService) controlConnection(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		now := time.Now()
-		result(w, 200, map[string]any{"rates": t.models.rateReadings(now), "lastRates": t.models.lastRates(now), "pending": t.models.refreshDue(now)})
+		result(w, 200, map[string]any{"rates": t.models.rateReadings(now), "lastRates": t.models.lastRates(now), "modelCatalogues": t.models.modelCatalogues(), "pending": t.models.refreshDue(now)})
 		return
 	}
 	trimmed := strings.TrimPrefix(r.URL.Path, "/api/team/connections/")
 	id, rest, _ := strings.Cut(trimmed, "/")
 	action := strings.TrimSuffix(rest, "/")
-	if action != "" && action != "usage" && action != "access" {
+	if action != "" && action != "usage" && action != "access" && action != "models" && action != "models/check" {
 		result(w, 404, nil)
 		return
 	}
@@ -63,7 +64,17 @@ func (t *companyService) controlConnection(w http.ResponseWriter, r *http.Reques
 		result(w, 404, nil)
 		return
 	}
-	if r.Method != "GET" && (action == "usage" || (action != "access" && r.Method != "DELETE")) {
+	if action == "models" {
+		if r.Method != "GET" {
+			result(w, 405, nil)
+			return
+		}
+	} else if action == "models/check" {
+		if r.Method != "POST" {
+			result(w, 405, nil)
+			return
+		}
+	} else if r.Method != "GET" && (action == "usage" || (action != "access" && r.Method != "DELETE")) {
 		result(w, 405, nil)
 		return
 	}
@@ -76,6 +87,20 @@ func (t *companyService) controlConnection(w http.ResponseWriter, r *http.Reques
 	}
 	if action == "access" {
 		t.accessAction(w, r, d, id)
+		return
+	}
+	if action == "models/check" {
+		t.modelsCheckAction(w, r, id)
+		return
+	}
+	if action == "models" {
+		opts, status := t.models.modelOptions(r.Context(), id)
+		if status != 200 {
+			result(w, status, nil)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		result(w, 200, map[string]any{"models": opts})
 		return
 	}
 	var confirmation string
@@ -127,6 +152,30 @@ func (t *companyService) roomForRead(agentID string) *agentRoom {
 	r := t.rooms[agentID]
 	t.mu.Unlock()
 	return r
+}
+
+func (t *companyService) modelsCheckAction(w http.ResponseWriter, r *http.Request, id string) {
+	var body struct {
+		Model  string `json:"model"`
+		Effort string `json:"effort"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	if body.Model == "" || len(body.Model) > 80 || len(body.Effort) > 32 ||
+		body.Model != strings.TrimSpace(body.Model) ||
+		strings.IndexFunc(body.Model, unicode.IsControl) >= 0 ||
+		(body.Effort != "" && (body.Effort != strings.TrimSpace(body.Effort) || strings.IndexFunc(body.Effort, unicode.IsControl) >= 0)) {
+		result(w, 400, nil)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	status := t.models.checkNativeChoice(r.Context(), id, body.Model, body.Effort)
+	if status == 200 {
+		result(w, 204, nil)
+		return
+	}
+	result(w, status, nil)
 }
 
 func (t *companyService) accessAction(w http.ResponseWriter, r *http.Request, d directory, id string) {

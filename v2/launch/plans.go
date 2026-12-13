@@ -250,21 +250,36 @@ func (p *planProfiles) publishRates(id, digest string, snapshot device.RateSnaps
 	return 204
 }
 
+func (p *planProfiles) openScoped(id, digest string, sealedArchive []byte) ([]byte, error) {
+	disk, err := p.store.ReadFile(plan.ProfileFile(id))
+	if err != nil || !profileMatches(digest, disk) {
+		return nil, errors.New("profile changed")
+	}
+	key := plan.ScopedKey([]byte(p.proof), "rates/"+id+"/"+digest)
+	return plan.OpenBrowser(key, sealedArchive)
+}
+
 func (p *planProfiles) registerRateWatch(id, digest string, sealedArchive []byte) {
 	read := func(ctx context.Context) (device.RateSnapshot, error) {
-		disk, err := p.store.ReadFile(plan.ProfileFile(id))
-		if err != nil || !profileMatches(digest, disk) {
-			return device.RateSnapshot{}, errors.New("profile changed")
-		}
-		key := plan.ScopedKey([]byte(p.proof), "rates/"+id+"/"+digest)
-		plain, err := plan.OpenBrowser(key, sealedArchive)
+		plain, err := p.openScoped(id, digest, sealedArchive)
 		if err != nil {
-			return device.RateSnapshot{}, errors.New("open error")
+			return device.RateSnapshot{}, err
 		}
 		defer clear(plain)
 		return device.ReadRates(ctx, p.store, plan.ProviderID(id), bytes.NewReader(plain))
 	}
-	p.models.watchRates(id, read)
+	var opts func(context.Context) ([]device.ModelOption, error)
+	if plan.ProviderID(id) == "antigravity" || plan.ProviderID(id) == "codex" {
+		opts = func(ctx context.Context) ([]device.ModelOption, error) {
+			plain, err := p.openScoped(id, digest, sealedArchive)
+			if err != nil {
+				return nil, err
+			}
+			defer clear(plain)
+			return device.ReadOptions(ctx, p.store, plan.ProviderID(id), bytes.NewReader(plain))
+		}
+	}
+	p.models.watchRates(id, read, opts)
 }
 
 func (p *planProfiles) connections(w http.ResponseWriter, r *http.Request) {

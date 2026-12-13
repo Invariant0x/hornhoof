@@ -220,6 +220,36 @@ func ConsoleSession(ctx context.Context, dir, connectionID string, public []byte
 	return nil
 }
 
+// withProfile creates a temporary directory, restores credentials from the archive,
+// and calls run with a prepared client. The temporary directory is always cleaned up.
+func withProfile(ctx context.Context, store Store, id string, archive io.Reader, run func(client) error) error {
+	dir, err := os.MkdirTemp("", "hornhoof-profile-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+
+	home := filepath.Join(dir, "home")
+	if err := os.Mkdir(home, 0700); err != nil {
+		return err
+	}
+
+	if err := restoreConsole(home, id, archive); err != nil {
+		return err
+	}
+
+	c := client{home: home}
+	if id != "claude" {
+		bin, err := Executable(ctx, store, dir, id)
+		if err != nil {
+			return err
+		}
+		c.bin = bin
+	}
+
+	return run(c)
+}
+
 // ReadRates reads quota information from a provider profile archive.
 // It uses a private temporary directory, restores only credentials,
 // queries rate limits, and cleans up. No model turns or session are created.
@@ -229,37 +259,18 @@ func ReadRates(ctx context.Context, store Store, id string, archive io.Reader) (
 	default:
 		return RateSnapshot{}, errors.New("unknown provider")
 	}
-	dir, err := os.MkdirTemp("", "hornhoof-rates-")
-	if err != nil {
-		return RateSnapshot{}, err
-	}
-	defer os.RemoveAll(dir)
-
-	home := filepath.Join(dir, "home")
-	if err := os.Mkdir(home, 0700); err != nil {
-		return RateSnapshot{}, err
-	}
-
-	if err := restoreConsole(home, id, archive); err != nil {
-		return RateSnapshot{}, err
-	}
-
-	c := client{home: home}
-	if id != "claude" {
-		bin, err := Executable(ctx, store, dir, id)
-		if err != nil {
-			return RateSnapshot{}, err
-		}
-		c.bin = bin
-	}
 
 	var snap RateSnapshot
-	switch id {
-	case "codex":
-		snap, err = c.codexRates(ctx)
-	case "antigravity", "claude":
-		snap, err = c.consoleRates(ctx, id)
-	}
+	err := withProfile(ctx, store, id, archive, func(c client) error {
+		var err error
+		switch id {
+		case "codex":
+			snap, err = c.codexRates(ctx)
+		case "antigravity", "claude":
+			snap, err = c.consoleRates(ctx, id)
+		}
+		return err
+	})
 	if err != nil {
 		return RateSnapshot{}, err
 	}
@@ -267,6 +278,26 @@ func ReadRates(ctx context.Context, store Store, id string, archive io.Reader) (
 		return RateSnapshot{}, errors.New("rate limits unavailable")
 	}
 	return snap, nil
+}
+
+// ReadOptions reads available model options from a provider profile archive.
+// It uses a private temporary directory, restores only credentials,
+// queries model options, and cleans up. No model turns or session are created.
+func ReadOptions(ctx context.Context, store Store, id string, archive io.Reader) ([]ModelOption, error) {
+	if id != "antigravity" && id != "codex" {
+		return nil, errors.New("unknown provider")
+	}
+
+	var opts []ModelOption
+	err := withProfile(ctx, store, id, archive, func(c client) error {
+		var err error
+		opts, err = c.listOptions(ctx, id)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return opts, nil
 }
 
 // SessionRates reads quota information from an already prepared client.
