@@ -163,6 +163,8 @@ body:has(#plans-step:not([hidden])) { align-items:start; }
 #connection-add { margin-block:12px 0; }
 #connection-add summary { display:list-item; min-height:44px; padding:8px 14px; cursor:pointer; overflow-wrap:anywhere; width:fit-content; max-inline-size:100%; font:600 15px/1.5 var(--f-body); color:var(--ink); background:var(--surface2); border:1px solid var(--line2); border-image:var(--switch-frame,none); }
 #connection-add[open] + .connection-detail { display:none; }
+.subscriptions-page .connection-editor.is-renewing #connection-add,
+.subscriptions-page .connection-editor.is-renewing #disconnect { display:none; }
 #connection-add summary:focus-visible { outline:3px solid var(--focus,var(--accent-ink)); outline-offset:3px; }
 #new-connection { display:flex; flex-wrap:wrap; align-items:end; gap:8px; margin-block-start:8px; }
 #new-connection label { display:grid; gap:4px; flex:1 1 12rem; min-inline-size:0; font:600 14px/1.5 var(--f-body); }
@@ -368,11 +370,14 @@ body:has(#scene-step:not([hidden])) {padding:0;overflow:hidden}
 
 .subscriptions-page #new-connection > p {flex:1 0 100%;margin:0}
 .subscriptions-page .form-foot {padding-inline:8px}
-#provider-actions {margin-block-start:16px}
+#provider-actions {margin-block-start:16px;gap:10px}
+#provider-actions :is(button,a) {min-height:44px}
 .shell #provider-actions {display:flex;flex-wrap:wrap;justify-content:center}
-#connection-controls:has(#connection-add[open]) #provider-actions :is(#model-submit,#copy-plan,#device-start) {display:none}
-.shell #provider-actions:not(:has(#model-submit:not([hidden]),#copy-plan:not([hidden]),#device-start:not([hidden]))) {display:none}
+#connection-controls:has(#connection-add[open]) #provider-actions :is(#model-submit,#copy-plan,#device-start,#login-terminal-start) {display:none}
+.shell #provider-actions:not(:has(#model-submit:not([hidden]),#copy-plan:not([hidden]),#device-start:not([hidden]),#login-terminal-start:not([hidden]))) {display:none}
 .subscriptions-page .connection-detail:not([hidden]) {border:0;margin:0;background:none}
+#connection-add:not([hidden]) {margin-block-end:14px}
+#disconnect-open {color:var(--pink-ink)}
 .subscriptions-page .people-head h1 {margin:0;font:600 26px/1.15 var(--f-display)}
 .subscriptions-page .people-head p {margin:0}
 :where(.subscriptions-page .sorth,.subscriptions-page .rowbtn) {border:0;background:none;cursor:pointer}
@@ -453,3 +458,31 @@ body:has(#scene-step:not([hidden])) {padding:0;overflow:hidden}
 @media(pointer:coarse){.subscriptions-page .plan-models > summary{min-height:44px}.subscriptions-page .plan-models input[type=search]{min-height:44px}.subscriptions-page .plan-models .model-option{min-height:44px}.subscriptions-page .plan-models .model-quota select{min-block-size:44px}}
 @media(max-width:390px){.subscriptions-page .plan-models .model-quota label{flex:0 0 100%}}
 @media(max-width:360px){.subscriptions-page .dt > tbody > tr.det > td{padding-inline:4px}.subscriptions-page .dt[data-fit="entries"] > tbody > tr.det > td{padding-inline:4px}.subscriptions-page .wcard .machine > .edge-in{padding-inline:8px}.subscriptions-page .wcard .cb-head{padding-inline:8px}.subscriptions-page .wcard .cb-body{padding-inline:8px}}
+
+.subscriptions-page .connection-editor:has(#login-terminal-start:not([hidden])):has(#login-terminal-status:empty):not(:has(#connection-add[open])) {
+  #provider-actions {
+    margin-block-start:0; padding:0; border:0;
+    inline-size:auto; margin-inline-start:auto; gap:10px; justify-content:flex-end;
+  }
+  @container form-card (min-width:680px) {
+    #provider-actions { flex-wrap:nowrap }
+  }
+  &.is-renewing {
+    .form-head { border:0; padding-block-end:0; }
+    @container form-card (min-width:680px) {
+      .form-grid { container-type:normal; min-inline-size:max-content }
+      .panel.form-card > .edge-in {
+        display:grid; grid-template-columns:minmax(0,1fr) max-content; align-items:center;
+      }
+    }
+  }
+  &:not(.is-renewing) {
+    #connection-controls:not([hidden]) {
+      display:flex; flex-wrap:wrap; align-items:center; gap:12px;
+    }
+  }
+  #disconnect { margin:0; padding:0; border:0; }
+  #connection-add { margin:0; max-inline-size:100%; box-sizing:border-box; }
+  #connection-choices, #login-terminal-panel { display:none }
+  :is(h2,p,span) { min-inline-size:0; }
+}

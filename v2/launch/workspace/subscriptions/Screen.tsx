@@ -29,7 +29,7 @@ export type ConnectionEditor = {
 
 type Agent = { id: string; name: string; department?: string; busy?: boolean; model?: string; effort?: string };
 type Connection = { id: string; name: string; status: string; providerId: string; agents: Agent[] | null; limit?: { window: string; resetsAt?: number }; canAssign: boolean };
-type Catalog = { providers: { id: string; name: string; providerId?: string; method?: string; custom?: boolean }[]; hostOS?: string; ready?: string[]; connected?: string[]; terminalLogin?: string[] };
+type Catalog = { providers: { id: string; name: string; providerId?: string; method?: string; custom?: boolean }[]; hostOS?: string; ready?: string[]; connected?: string[]; terminalLogin?: string[]; limits?: Record<string,{resetsAt?:number}> };
 type Windows = Record<string, { used: number; resetsAt?: number }>;
 type RateSnapshot = { windows?: Windows; blocked?: boolean; groups?: {name:string;windows:Windows;blocked?:boolean}[]; checkedAt?: number };
 type Summary = { owner?: string; host?: string; machineOnline?: Record<string,boolean>; assignments?: Record<string, Agent[]>; audiences?: Record<string, Audience>; departments?: Department[]; rates?: Record<string, RateSnapshot>; lastRates?: Record<string, {at:number;snapshot:RateSnapshot}>; accounts?: Record<string, { owner?: string; machines?: string[]; tokens?: number; windows?: Windows }>; modelCatalogues?: Record<string,boolean>; endpointChoices?: Record<string,EndpointChoice>; signInRequired?: Record<string,boolean> };
@@ -48,6 +48,7 @@ export default function Subscriptions({ editor, labels, onAgent, describeAgent }
   const [assignError, setAssignError] = useState(false);
   const [cancelError, setCancelError] = useState(false);
   const [cancelPending, setCancelPending] = useState(false);
+  const [renewingId, setRenewingId] = useState<string | null>(null);
   const [summaryRevision, setSummaryRevision] = useState(0);
   const [summaryFailed, setSummaryFailed] = useState(false);
   const [summaryLoading, setSummaryLoading] = useState(false);
@@ -64,6 +65,7 @@ export default function Subscriptions({ editor, labels, onAgent, describeAgent }
         setState(s); setFailed(f); setSelectedId(id ?? null);
         if (completed && !f) {
           setEditing(null);
+          setRenewingId(null);
           setSummaryRevision((r) => r + 1);
         }
       },
@@ -233,19 +235,21 @@ export default function Subscriptions({ editor, labels, onAgent, describeAgent }
     : [];
 
   const begin = (group: 'plan' | 'api', id?: string) => {
+    setRenewingId(group === 'plan' && id && summary?.signInRequired?.[id] ? id : null);
     if (editing && id && id === selectedId) {
-      requestAnimationFrame(() => hostRef.current?.scrollIntoView({ block: 'nearest' }));
+      requestAnimationFrame(() => hostRef.current?.closest('.connection-editor')?.scrollIntoView({ block: 'nearest' }));
       return;
     }
     setCancelError(false);
     editor.edit(group, id);
     setEditing(group);
-    requestAnimationFrame(() => hostRef.current?.scrollIntoView({ block: 'nearest' }));
+    requestAnimationFrame(() => hostRef.current?.closest('.connection-editor')?.scrollIntoView({ block: 'nearest' }));
   };
 
   const cancelEdit = () => {
     if (editing) { editor.edit(editing); }
     setEditing(null);
+    setRenewingId(null);
   };
 
   async function onCancelAttempt(id: string) {
@@ -304,6 +308,9 @@ export default function Subscriptions({ editor, labels, onAgent, describeAgent }
   const displayName = (p: { id: string; name: string; providerId?: string }) =>
     p.providerId ? (labels[p.providerId] || state?.providers.find(item => item.id === p.providerId)?.name || p.providerId) + ' · ' + p.name : (labels[p.id] || p.name);
   const activeName = activeProvider ? displayName(activeProvider) : '';
+  const renewing = editing === 'plan' && !!selectedId && selectedId === renewingId;
+  const resetAt = state?.limits?.[selectedId ?? '']?.resetsAt;
+  const passed = resetAt != null && resetAt > 0 && resetAt * 1000 <= Date.now();
 
   return (
     <section id="company-sheet" className="subscriptions-page" aria-labelledby="connections-heading" aria-busy={summaryLoading}>
@@ -370,11 +377,11 @@ export default function Subscriptions({ editor, labels, onAgent, describeAgent }
             }}
           />
         )}
-        <div className="connection-editor" hidden={!editing || showPicker}>
+        <div className={'connection-editor' + (renewing ? ' is-renewing' : '')} hidden={!editing || showPicker}>
           <Edge className="panel form-card" cut={12}>
             <div className="form-head">
-              <h2 className="form-title">{editing === 'api' ? t.subs.connectApi : t.subs.connect}</h2>
-              <p className="muted">{editing === 'api' ? labels.modelPanelHint : activeName}</p>
+              <h2 className="form-title">{renewing ? labels.reconnectAccount + ' · ' + activeName : editing === 'api' ? t.subs.connectApi : t.subs.connect}</h2>
+              <p className="muted">{renewing ? (passed ? labels.renewAfterReset : labels.renewUsage) : editing === 'api' ? labels.modelPanelHint : activeName}</p>
             </div>
             <div className="form-grid">
               <div ref={hostRef} />

@@ -71,6 +71,33 @@ test('expired usage sign-in keeps the saved account',async({page,companyURL})=>{
   const editor=page.locator('.connection-editor');
   await expect(editor).toBeVisible();
   await expect(editor).toContainText('Claude');
+  await expect(editor).toHaveClass(/is-renewing/);
+  await expect(editor.locator('#connection-add')).toBeHidden();
+  await expect(editor.locator('#disconnect-open')).toBeHidden();
+  await expect(editor.locator('#provider-actions #login-terminal-start')).toBeVisible();
+  await expect(editor.locator('#provider-actions .ghost')).toBeVisible();
+  const gap=await editor.evaluate(el=>{
+    const si=el.querySelector('#provider-actions #login-terminal-start').getBoundingClientRect();
+    const ca=el.querySelector('#provider-actions .ghost').getBoundingClientRect();
+    return{gap:ca.left-si.right,sameRow:Math.abs(si.top-ca.top)<2};
+  });
+  expect(gap.gap).toBeGreaterThanOrEqual(8);
+  expect(gap.sameRow).toBe(true);
+  await editor.locator('#provider-actions .ghost').click();
+  await expect(editor).toBeHidden();
+  await expect(claudeRow).toContainText('Sign-in required');
+  await page.locator('#company-sheet .head-actions .btn:not(.ghost)').click();
+  await page.locator('.connect-form input[value="claude"]').check();
+  await page.locator('.connect-form button[type=submit]').click();
+  const stdEditor=page.locator('.connection-editor');
+  await expect(stdEditor).toBeVisible();
+  await expect(stdEditor).not.toHaveClass(/is-renewing/);
+  await expect(stdEditor.locator('#connection-add')).toBeVisible();
+  await expect(stdEditor.locator('#disconnect-open')).toBeVisible();
+  await stdEditor.locator('#connection-add summary').click();
+  await expect(stdEditor.locator('#provider-actions #login-terminal-start')).toBeHidden();
+  await stdEditor.locator('#provider-actions .ghost').click();
+  await expect(stdEditor).toBeHidden();
 });
 
 test('offline host preserves plan',async({page,companyURL})=>{

@@ -87,7 +87,7 @@ function draw() {
   const terminalEnabled = method==='console' && state?.terminalLogin?.includes(base) && (!connected.includes(selected)||rechecking);
   byId('login-terminal-panel').hidden = !terminalEnabled;
   byId('login-terminal').hidden = !terminalEnabled || !loginAbort;
-  byId('login-terminal-start').hidden = Boolean(loginAbort);
+  byId('login-terminal-start').hidden = !terminalEnabled || Boolean(loginAbort);
   byId('login-terminal-cancel').hidden = manage || !loginAbort;
   status.classList.toggle('busy',busy && !native && !terminalEnabled);
   status.textContent = (native && attempt?.stage === 'connecting') ? '' : (terminalEnabled ? '' : planNotice(providers,current));
