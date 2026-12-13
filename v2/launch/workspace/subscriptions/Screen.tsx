@@ -32,7 +32,7 @@ type Connection = { id: string; name: string; status: string; providerId: string
 type Catalog = { providers: { id: string; name: string; providerId?: string; method?: string; custom?: boolean }[]; hostOS?: string; ready?: string[]; connected?: string[]; terminalLogin?: string[] };
 type Windows = Record<string, { used: number; resetsAt?: number }>;
 type RateSnapshot = { windows?: Windows; blocked?: boolean; groups?: {name:string;windows:Windows;blocked?:boolean}[]; checkedAt?: number };
-type Summary = { owner?: string; host?: string; machineOnline?: Record<string,boolean>; assignments?: Record<string, Agent[]>; audiences?: Record<string, Audience>; departments?: Department[]; rates?: Record<string, RateSnapshot>; lastRates?: Record<string, {at:number;snapshot:RateSnapshot}>; accounts?: Record<string, { owner?: string; machines?: string[]; tokens?: number; windows?: Windows }>; modelCatalogues?: Record<string,boolean>; endpointChoices?: Record<string,EndpointChoice> };
+type Summary = { owner?: string; host?: string; machineOnline?: Record<string,boolean>; assignments?: Record<string, Agent[]>; audiences?: Record<string, Audience>; departments?: Department[]; rates?: Record<string, RateSnapshot>; lastRates?: Record<string, {at:number;snapshot:RateSnapshot}>; accounts?: Record<string, { owner?: string; machines?: string[]; tokens?: number; windows?: Windows }>; modelCatalogues?: Record<string,boolean>; endpointChoices?: Record<string,EndpointChoice>; signInRequired?: Record<string,boolean> };
 type Props = { editor: ConnectionEditor; labels: Record<string, string> & { connectionStates?: Record<string, string> }; onAgent: (id: string) => void; describeAgent: (agent: Agent) => Employee };
 
 export default function Subscriptions({ editor, labels, onAgent, describeAgent }: Props) {
@@ -122,9 +122,9 @@ export default function Subscriptions({ editor, labels, onAgent, describeAgent }
       try {
         const r = await fetchWithDeadline('/api/team/connections/rates', { signal: ctrl.signal });
         if (!r.ok) { setRatesPending(false); return; }
-        const data = await r.json() as { rates?: Summary['rates']; lastRates?: Summary['lastRates']; pending?: boolean; modelCatalogues?: Summary['modelCatalogues'] };
+        const data = await r.json() as { rates?: Summary['rates']; lastRates?: Summary['lastRates']; pending?: boolean; modelCatalogues?: Summary['modelCatalogues']; signInRequired?: Summary['signInRequired'] };
         if (!ctrl.signal.aborted && data.rates) {
-          setSummary(prev => prev ? { ...prev, rates: data.rates, lastRates: data.lastRates, modelCatalogues: data.modelCatalogues } : prev);
+          setSummary(prev => prev ? { ...prev, rates: data.rates, lastRates: data.lastRates, modelCatalogues: data.modelCatalogues, signInRequired: data.signInRequired } : prev);
           setRatesPending(Boolean(data.pending));
         }
         if (data.pending) delay = 2500;
@@ -182,10 +182,11 @@ export default function Subscriptions({ editor, labels, onAgent, describeAgent }
         const machineOnline = summary?.machineOnline;
         const anyReachable = machines.some((m) => machineOnline?.[m] ?? (m === summary?.host));
         const now = Date.now();
+        const renew = Boolean(summary?.signInRequired?.[c.id]) && (status === 'signedIn' || status === 'limited');
         const staleReading = past && (now - past.at) >= 10 * 60 * 1000;
-        const projectedStatus = staleReading && anyReachable ? 'unknown' : status;
-        const online = projectedStatus !== 'unknown' && (status === 'ready' || ((status === 'signedIn' || status === 'limited') && (Boolean(rates?.windows && Object.keys(rates.windows).length) || Boolean(past))));
-        const statusLabel = projectedStatus === 'unknown' ? labels.statusUnknown : status === 'signedIn' && !rates?.windows && !past && ratesPending ? labels.checking : states?.[status] ?? status;
+        const projectedStatus = renew ? 'renew' : staleReading && anyReachable ? 'unknown' : status;
+        const online = !renew && projectedStatus !== 'unknown' && (status === 'ready' || ((status === 'signedIn' || status === 'limited') && (Boolean(rates?.windows && Object.keys(rates.windows).length) || Boolean(past))));
+        const statusLabel = renew ? labels.usageSignIn : projectedStatus === 'unknown' ? labels.statusUnknown : status === 'signedIn' && !rates?.windows && !past && ratesPending ? labels.checking : states?.[status] ?? status;
         const lastChecked = past ? labels.lastChecked + ' ' + new Intl.DateTimeFormat(document.documentElement.lang, {dateStyle:'short',timeStyle:'short'}).format(new Date(past.at)) : undefined;
         return {
           id: c.id,
@@ -209,9 +210,9 @@ export default function Subscriptions({ editor, labels, onAgent, describeAgent }
           checkedLabel: labels.quotaAge,
           agents: c.agents?.map(describeAgent) ?? null,
           orchestrator,
-          limit: c.limit,
+          limit: renew ? undefined : c.limit,
           canAssign: c.canAssign && Boolean(summary?.assignments) && !summaryFailed,
-          assignmentReason: !c.canAssign && status === 'signedIn' ? labels.agentUnavailable : undefined,
+          assignmentReason: !renew && !c.canAssign && status === 'signedIn' ? labels.agentUnavailable : undefined,
           assignLabel: assigning === c.id
             ? labels.assigningModel
             : orchestrator

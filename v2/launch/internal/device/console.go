@@ -335,6 +335,9 @@ func (c client) consoleRates(ctx context.Context, id string) (RateSnapshot, erro
 	return antigravityWindows(out), nil
 }
 
+// ErrUsageLogin signals that stored credentials have expired and the user must sign in again.
+var ErrUsageLogin = errors.New("sign in again to read usage")
+
 func (c client) claudeRates(ctx context.Context) (RateSnapshot, error) {
 	credPath := filepath.Join(c.home, ".credentials.json")
 	data, err := os.ReadFile(credPath)
@@ -351,11 +354,11 @@ func (c client) claudeRates(ctx context.Context) (RateSnapshot, error) {
 		return RateSnapshot{}, errors.New("claude credentials unavailable")
 	}
 	token := creds.ClaudeAiOauth.AccessToken
-	if token == "" {
+	if token == "" || creds.ClaudeAiOauth.ExpiresAt <= 0 {
 		return RateSnapshot{}, errors.New("claude credentials unavailable")
 	}
-	if creds.ClaudeAiOauth.ExpiresAt <= time.Now().UnixMilli() {
-		return RateSnapshot{}, errors.New("claude credentials expired")
+	if creds.ClaudeAiOauth.ExpiresAt > 0 && creds.ClaudeAiOauth.ExpiresAt <= time.Now().UnixMilli() {
+		return RateSnapshot{}, ErrUsageLogin
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -379,6 +382,9 @@ func (c client) claudeRates(ctx context.Context) (RateSnapshot, error) {
 		return RateSnapshot{}, errors.New("claude usage request failed")
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized {
+		return RateSnapshot{}, ErrUsageLogin
+	}
 	if resp.StatusCode != http.StatusOK {
 		return RateSnapshot{}, errors.New("claude usage request failed")
 	}

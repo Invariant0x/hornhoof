@@ -224,6 +224,18 @@ func (p *planProfiles) refreshRates(w http.ResponseWriter, r *http.Request, id s
 	defer cancel()
 	snapshot, err := device.ReadRates(ctx, p.store, plan.ProviderID(id), bytes.NewReader(archive))
 	if err != nil {
+		if errors.Is(err, device.ErrUsageLogin) && ctx.Err() == nil {
+			p.models.writes.Lock()
+			raw, e := p.store.ReadFile(plan.ProfileFile(id))
+			if e == nil && profileMatches(digest, raw) {
+				p.models.mu.Lock()
+				if ctx.Err() == nil {
+					p.models.markUsageLoginLocked(id)
+				}
+				p.models.mu.Unlock()
+			}
+			p.models.writes.Unlock()
+		}
 		http.Error(w, "Service unavailable", 503)
 		return
 	}

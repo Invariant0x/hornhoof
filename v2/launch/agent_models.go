@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -36,10 +37,11 @@ func (r rateReading) fresh(now time.Time) bool {
 }
 
 type rateWatch struct {
-	read    func(context.Context) (device.RateSnapshot, error)
-	options func(context.Context) ([]device.ModelOption, error)
-	next    time.Time
-	listing bool
+	read       func(context.Context) (device.RateSnapshot, error)
+	options    func(context.Context) ([]device.ModelOption, error)
+	next       time.Time
+	listing    bool
+	needsLogin bool
 }
 
 type endpointChoice struct {
@@ -164,15 +166,34 @@ func (a *agentModels) lastRates(now time.Time) map[string]lastRateEntry {
 	defer a.mu.RUnlock()
 	result := map[string]lastRateEntry{}
 	for id, r := range a.rates {
-		if r.fresh(now) {
+		if a.watches[id] == nil {
 			continue
 		}
-		if a.watches[id] == nil {
+		if r.fresh(now) && !a.watches[id].needsLogin {
 			continue
 		}
 		result[id] = lastRateEntry{At: r.at.UnixMilli(), Snapshot: cloneRates(r.snapshot)}
 	}
 	return result
+}
+
+func (a *agentModels) signInRequired() map[string]bool {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	result := map[string]bool{}
+	for id, w := range a.watches {
+		if w != nil && w.needsLogin {
+			result[id] = true
+		}
+	}
+	return result
+}
+
+func (a *agentModels) markUsageLoginLocked(id string) {
+	if a.watches == nil {
+		a.watches = map[string]*rateWatch{}
+	}
+	a.watches[id] = &rateWatch{needsLogin: true}
 }
 
 func (a *agentModels) modelCatalogues() map[string]bool {
@@ -193,6 +214,9 @@ func (a *agentModels) rateReadings(now time.Time) map[string]device.RateSnapshot
 	result := map[string]device.RateSnapshot{}
 	for id, r := range a.rates {
 		if !r.fresh(now) {
+			continue
+		}
+		if w := a.watches[id]; w != nil && w.needsLogin {
 			continue
 		}
 		snapshot := cloneRates(r.snapshot)
@@ -376,6 +400,8 @@ func (a *agentModels) refreshDue(now time.Time) bool {
 				a.rates[foundID] = rateReading{snapshot: cloneRates(snapshot), at: pub}
 				w.next = nextRateRead(pub, snapshot)
 			}
+		} else if errors.Is(err, device.ErrUsageLogin) && a.watches[foundID] == foundWatch && ctx.Err() == nil {
+			a.markUsageLoginLocked(foundID)
 		}
 		a.busy = false
 		a.mu.Unlock()

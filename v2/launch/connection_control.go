@@ -43,7 +43,7 @@ func (t *companyService) controlConnection(w http.ResponseWriter, r *http.Reques
 		}
 		now := time.Now()
 		w.Header().Set("Cache-Control", "no-store")
-		result(w, 200, map[string]any{"assignments": enriched, "endpointChoices": t.models.endpointChoices(), "accounts": t.connectionUsage(now), "rates": t.models.rateReadings(now), "lastRates": t.models.lastRates(now), "modelCatalogues": t.models.modelCatalogues(), "host": os.Getenv("HORNHOOF_MANAGER_HOST"), "owner": owner, "departments": d.Departments, "audiences": audiences})
+		result(w, 200, map[string]any{"assignments": enriched, "endpointChoices": t.models.endpointChoices(), "accounts": t.connectionUsage(now), "rates": t.models.rateReadings(now), "lastRates": t.models.lastRates(now), "modelCatalogues": t.models.modelCatalogues(), "signInRequired": t.models.signInRequired(), "host": os.Getenv("HORNHOOF_MANAGER_HOST"), "owner": owner, "departments": d.Departments, "audiences": audiences})
 		return
 	}
 	if r.URL.Path == "/api/team/connections/rates" {
@@ -52,7 +52,7 @@ func (t *companyService) controlConnection(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		now := time.Now()
-		result(w, 200, map[string]any{"rates": t.models.rateReadings(now), "lastRates": t.models.lastRates(now), "modelCatalogues": t.models.modelCatalogues(), "pending": t.models.refreshDue(now)})
+		result(w, 200, map[string]any{"rates": t.models.rateReadings(now), "lastRates": t.models.lastRates(now), "modelCatalogues": t.models.modelCatalogues(), "signInRequired": t.models.signInRequired(), "pending": t.models.refreshDue(now)})
 		return
 	}
 	trimmed := strings.TrimPrefix(r.URL.Path, "/api/team/connections/")

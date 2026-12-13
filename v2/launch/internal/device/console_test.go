@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -190,5 +191,21 @@ esac
 	}
 	if _, err = plan.OpenBrowser(key, saved); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestExpiredUsageLogin(t *testing.T) {
+	dir := t.TempDir()
+	creds := `{"claudeAiOauth":{"accessToken":"local-test","expiresAt":1}}`
+	if err := os.WriteFile(filepath.Join(dir, ".credentials.json"), []byte(creds), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cl := client{home: dir}
+	_, err := cl.claudeRates(context.Background())
+	if err == nil || !errors.Is(err, ErrUsageLogin) {
+		t.Fatal("expected ErrUsageLogin")
+	}
+	if strings.Contains(err.Error(), "local-test") {
+		t.Fatal("credential leaked")
 	}
 }

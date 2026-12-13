@@ -262,11 +262,11 @@ function AccountDetails({ row, onManage, onRemove, onAssign, onAgent, assigning,
             <Employees agents={row.agents} onAgent={onAgent} />
             <div className="entry-actions">
               {cancelAction}
-              {!row.canCancel && (row.status === 'pending' || row.status === 'failed') && (
+              {!row.canCancel && (row.status === 'pending' || row.status === 'failed' || row.status === 'renew') && (
                 <button type="button" className="btn" onClick={() => onManage(row.id)}>{row.manageLabel}</button>
               )}
               {row.assignmentReason && <p className="muted">{row.assignmentReason}</p>}
-              {row.status !== 'connecting' && row.status !== 'pending' && row.status !== 'failed' && (
+              {row.status !== 'connecting' && row.status !== 'pending' && row.status !== 'failed' && row.status !== 'renew' && (
                 <ConfirmAction key={row.endpoint?.version ?? row.id} label={row.assignLabel} detail={row.endpoint ? choiceLabel(row.name, row.endpoint) : row.name} disabled={assigning || !row.canAssign || row.orchestrator} onConfirm={() => onAssign(row.id)} />
               )}
             </div>
