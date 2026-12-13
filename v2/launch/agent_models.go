@@ -130,7 +130,7 @@ func (a *agentModels) lastRates(now time.Time) map[string]lastRateEntry {
 	result := map[string]lastRateEntry{}
 	for id, r := range a.rates {
 		age := now.Sub(r.at)
-		if age <= 5*time.Minute || age > 24*time.Hour {
+		if age <= 5*time.Minute {
 			continue
 		}
 		if a.watches[id] == nil {

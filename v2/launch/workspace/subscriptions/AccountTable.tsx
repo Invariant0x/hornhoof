@@ -125,8 +125,6 @@ function limitColumn(t: ReturnType<typeof useT>, window: string, now: number, ch
     },
     className: 'k-opt',
     cell: r => {
-      const rtf = new Intl.RelativeTimeFormat(document.documentElement.lang, { numeric: 'auto' });
-      const checkedFmt = new Intl.DateTimeFormat(document.documentElement.lang, { dateStyle: 'short', timeStyle: 'short' });
       const w = reading(r, window);
       if (!w) {
         if (window === 'seven_day' && (r.providerId === 'custom_api' || r.providerId === 'local_model')) {
@@ -145,26 +143,21 @@ function limitColumn(t: ReturnType<typeof useT>, window: string, now: number, ch
       const iso = w.resetsAt != null && w.resetsAt > 0 ? new Date(w.resetsAt * 1000).toISOString() : null;
       const duration = resetDurationAt(t, iso, now);
       const group = preferredGroup(r);
-      const diffMs = now - (r.checkedAt ?? 0);
-      const absMin = Math.floor(Math.abs(diffMs) / 60000);
-      const absHr = Math.floor(absMin / 60);
-      const absDay = Math.floor(absHr / 24);
-      const relAge = r.checkedAt != null
-        ? absDay >= 1 ? rtf.format(-absDay, 'day')
-        : absHr >= 1 ? rtf.format(-absHr, 'hour')
-        : absMin >= 1 ? rtf.format(-absMin, 'minute')
-        : rtf.format(0, 'second')
+      const ageMin = r.checkedAt != null ? Math.floor((now - r.checkedAt) / 60000) : 0;
+      const stale = !duration && r.checkedAt != null && ageMin >= 10;
+      const age = stale
+        ? ageMin >= 1440 ? t.subs.ago.days(Math.floor(ageMin / 1440))
+        : ageMin >= 60 ? t.subs.ago.hours(Math.floor(ageMin / 60))
+        : t.subs.ago.minutes(ageMin)
         : '';
+      const caption = used >= 1 ? t.subs.limitReached(duration) : duration ? t.subs.resetsIn(duration) : '';
+      const detail = stale
+        ? (caption ? caption + ' (' + r.checkedLabel + ' ' + age + ')' : r.checkedLabel + ' ' + age)
+        : caption;
       return (
-        <span className="cell-lim">
-          <span className="quota-meter"><Bar used={used} /><b>{Math.round(used * 100)}%</b></span>
-          <span className="quota-details">
-            {group && <bdi>{group.name}</bdi>}
-            {used >= 1 ? <span className="limit-held">{t.subs.limitReached(duration)}</span> : duration ? <span>{t.subs.resetsIn(duration)}</span> : null}
-            {r.checkedAt != null && (
-              <span title={checkedFmt.format(r.checkedAt)}>{r.checkedLabel} {relAge}</span>
-            )}
-          </span>
+        <span className="cell-lim" title={r.checkedAt != null ? new Date(r.checkedAt).toLocaleString(document.documentElement.lang, {dateStyle:'short',timeStyle:'short'}) : undefined}>
+          <span className="quota-meter"><Bar used={used} /><b>{Math.round(used * 100)}%</b>{group && <bdi className="quota-group" title={group.name}>{group.name}</bdi>}</span>
+          {detail && <span className="quota-details">{used >= 1 ? <span className="limit-held">{detail}</span> : detail}</span>}
         </span>
       );
     },

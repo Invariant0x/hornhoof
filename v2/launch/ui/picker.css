@@ -342,11 +342,13 @@ body:has(#scene-step:not([hidden])) {padding:0;overflow:hidden}
 .subscriptions-page .token-kind:focus-visible {outline:2px solid var(--focus,var(--accent-ink));outline-offset:2px}
 .subscriptions-page .dt td[data-label] > .cell-lim,.subscriptions-page .dt[data-fit="entries"] td[data-label] > .cell-lim {grid-template-columns:minmax(0,1fr);gap:4px;align-items:start}
 .subscriptions-page .cell-lim .quota-meter {display:inline-flex;align-items:center;gap:8px;flex-wrap:nowrap;width:fit-content;max-width:100%}
-.subscriptions-page .cell-lim .quota-meter .bar {width:80px}
+.subscriptions-page .cell-lim .quota-meter .bar {width:80px;flex:none}
+.subscriptions-page .cell-lim .quota-meter .quota-group {overflow:hidden;white-space:nowrap;font-size:11.5px;color:var(--muted);min-inline-size:0;text-overflow:ellipsis}
 .subscriptions-page .cell-lim .quota-meter b {white-space:nowrap;font-variant-numeric:tabular-nums}
-.subscriptions-page .cell-lim .quota-details {display:grid;gap:2px;color:var(--muted);font-size:11.5px;line-height:1.35;overflow-wrap:break-word}
+.subscriptions-page .cell-lim .quota-details {display:block;white-space:nowrap;line-height:1.35;overflow:hidden;text-overflow:ellipsis;min-inline-size:0;max-inline-size:100%;font-size:11.5px;color:var(--muted)}
 .subscriptions-page .cell-lim .quota-details > * {font-size:inherit}
 .subscriptions-page .quota-details .limit-held {color:var(--pink-ink)}
+@media(max-width:400px){.subscriptions-page .dt td[data-label]:has(> .cell-lim > .quota-meter){flex-wrap:wrap;row-gap:4px}.subscriptions-page .dt td[data-label] > .cell-lim:has(> .quota-meter){display:contents}.subscriptions-page .dt td[data-label] > .cell-lim > .quota-meter{flex:1;min-inline-size:0}.subscriptions-page .dt td[data-label] > .cell-lim > .quota-details{flex:0 0 100%;text-align:end}}
 .subscriptions-page .where-machine .dot.offline {background:var(--muted)}
 .subscriptions-page .status.unknown {color:var(--muted);border-color:currentColor}
 .subscriptions-page .employee-face {display:var(--employee-face-display,none);flex:none;width:40px;height:40px;background-image:var(--agent-portraits,none);background-size:1000% 1000%;background-repeat:no-repeat;border-radius:4px;box-shadow:0 0 0 1px var(--line2)}
