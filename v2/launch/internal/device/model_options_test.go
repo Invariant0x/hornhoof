@@ -27,16 +27,19 @@ func TestCodexOptionsVisibilityAndErrors(t *testing.T) {
 }
 
 func TestCodexOptionsDuplicateLevels(t *testing.T) {
-	raw := []byte(`{"models":[{"slug":"x","visibility":"list","display_name":"Ex","supported_reasoning_levels":[{"effort":"high"},{"effort":"high"},{"effort":"low"}],"default_reasoning_level":"high"}]}`)
-	models := codexOptions(raw)
-	if len(models) != 1 {
-		t.Fatalf("expected 1 model, got %d", len(models))
+	cases := []struct {
+		raw, id, name, efforts, def string
+	}{
+		{`{"models":[{"slug":"x","visibility":"list","display_name":"Ex","supported_reasoning_levels":[{"effort":"high"},{"effort":"high"},{"effort":"low"}],"default_reasoning_level":"high"}]}`, "x", "Ex", "low,high", "high"},
+		{`{"models":[{"slug":"m","visibility":"list","display_name":"M","supported_reasoning_levels":[{"effort":"high"},{"effort":"high"}],"default_reasoning_level":"high"}]}`, "m", "M", "high", "high"},
 	}
-	if len(models[0].Efforts) != 2 {
-		t.Fatalf("expected 2 unique efforts, got %v", models[0].Efforts)
-	}
-	if models[0].Efforts[0] != "low" || models[0].Efforts[1] != "high" {
-		t.Fatalf("expected ordered low,high got %v", models[0].Efforts)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			models := codexOptions([]byte(tc.raw))
+			if len(models) != 1 || models[0].ID != tc.id || models[0].Name != tc.name || strings.Join(models[0].Efforts, ",") != tc.efforts || models[0].DefaultEffort != tc.def {
+				t.Fatalf("got %+v", models)
+			}
+		})
 	}
 }
 
@@ -102,17 +105,6 @@ func TestCodexOptionsProviderListNames(t *testing.T) {
 	}
 	if models[1].ID != "claude-3" || models[1].Name != "Claude 3" {
 		t.Fatalf("second model wrong: %v", models[1])
-	}
-}
-
-func TestCodexOptionsRepeatedIdenticalEffortNotFamily(t *testing.T) {
-	raw := []byte(`{"models":[{"slug":"m","visibility":"list","display_name":"M","supported_reasoning_levels":[{"effort":"high"},{"effort":"high"}],"default_reasoning_level":"high"}]}`)
-	models := codexOptions(raw)
-	if len(models) != 1 {
-		t.Fatalf("expected 1 model, got %d", len(models))
-	}
-	if len(models[0].Efforts) != 1 || models[0].Efforts[0] != "high" {
-		t.Fatalf("expected single high effort, got %v", models[0].Efforts)
 	}
 }
 
