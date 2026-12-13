@@ -73,15 +73,13 @@ test('offline host preserves plan',async({page,companyURL})=>{
   await expect(antiRow.locator('.token-kind')).toHaveCount(1);
   await expect(antiRow.locator('.token-pair')).toContainText('\u2013');
   await expect(antiRow.locator('.quota-meter b')).toHaveText('37%');
-  await expect(antiRow.locator('.quota-details')).toContainText('Last checked');
+  await expect(antiRow.locator('.quota-details')).toHaveCount(0);
   await expect(antiRow.locator('.quota-meter .bar')).toBeVisible();
   const layout=await antiRow.evaluate(row=>{
     const bar=row.querySelector('.quota-meter .bar').getBoundingClientRect();
     const pct=row.querySelector('.quota-meter b').getBoundingClientRect();
-    const det=row.querySelector('.quota-details').getBoundingClientRect();
-    return{barRight:bar.right,pctLeft:pct.left,barCY:bar.top+bar.height/2,pctCY:pct.top+pct.height/2,detTop:det.top,pctBottom:pct.bottom};
+    return{barRight:bar.right,pctLeft:pct.left,barCY:bar.top+bar.height/2,pctCY:pct.top+pct.height/2};
   });
   expect(layout.barRight).toBeLessThan(layout.pctLeft);
   expect(Math.abs(layout.barCY-layout.pctCY)).toBeLessThan(2);
-  expect(layout.detTop).toBeGreaterThanOrEqual(layout.pctBottom-1);
 });

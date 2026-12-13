@@ -345,9 +345,10 @@ body:has(#scene-step:not([hidden])) {padding:0;overflow:hidden}
 .subscriptions-page .cell-lim .quota-meter .bar {width:80px;flex:none}
 .subscriptions-page .cell-lim .quota-meter .quota-group {overflow:hidden;white-space:nowrap;font-size:11.5px;color:var(--muted);min-inline-size:0;text-overflow:ellipsis}
 .subscriptions-page .cell-lim .quota-meter b {white-space:nowrap;font-variant-numeric:tabular-nums}
-.subscriptions-page .cell-lim .quota-details {display:block;white-space:nowrap;line-height:1.35;overflow:hidden;text-overflow:ellipsis;min-inline-size:0;max-inline-size:100%;font-size:11.5px;color:var(--muted)}
+.subscriptions-page .cell-lim .quota-details {display:block;white-space:nowrap;line-height:1.35;min-inline-size:0;max-inline-size:100%;font-size:11.5px;color:var(--muted)}
 .subscriptions-page .cell-lim .quota-details > * {font-size:inherit}
 .subscriptions-page .quota-details .limit-held {color:var(--pink-ink)}
+@container tbl (min-width:781px){.subscriptions-page .dt:not([data-fit="entries"]) td[data-label] > .cell-lim{grid-template-columns:auto}.subscriptions-page .dt:not([data-fit="entries"]) td[data-label] > .cell-lim > .quota-details{min-inline-size:max-content;max-inline-size:none}}
 @media(max-width:400px){.subscriptions-page .dt td[data-label]:has(> .cell-lim > .quota-meter){flex-wrap:wrap;row-gap:4px}.subscriptions-page .dt td[data-label] > .cell-lim:has(> .quota-meter){display:contents}.subscriptions-page .dt td[data-label] > .cell-lim > .quota-meter{flex:1;min-inline-size:0}.subscriptions-page .dt td[data-label] > .cell-lim > .quota-details{flex:0 0 100%;text-align:end}}
 .subscriptions-page .where-machine .dot.offline {background:var(--muted)}
 .subscriptions-page .status.unknown {color:var(--muted);border-color:currentColor}
@@ -450,3 +451,4 @@ body:has(#scene-step:not([hidden])) {padding:0;overflow:hidden}
 .subscriptions-page .plan-models .model-quota [role=alert] { color:var(--pink-ink); overflow-wrap:anywhere; }
 @media(pointer:coarse){.subscriptions-page .plan-models > summary{min-height:44px}.subscriptions-page .plan-models input[type=search]{min-height:44px}.subscriptions-page .plan-models .model-option{min-height:44px}.subscriptions-page .plan-models .model-quota select{min-block-size:44px}}
 @media(max-width:390px){.subscriptions-page .plan-models .model-quota label{flex:0 0 100%}}
+@media(max-width:360px){.subscriptions-page .dt > tbody > tr.det > td{padding-inline:4px}.subscriptions-page .dt[data-fit="entries"] > tbody > tr.det > td{padding-inline:4px}.subscriptions-page .wcard .machine > .edge-in{padding-inline:8px}.subscriptions-page .wcard .cb-head{padding-inline:8px}.subscriptions-page .wcard .cb-body{padding-inline:8px}}

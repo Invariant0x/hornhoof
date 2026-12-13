@@ -561,3 +561,19 @@ Base `413a2a5`. Opening Settings used to offer no way to inspect an authorized p
 - This increment does not establish an interactive native session or support a new payer. Those checks remain on the B04 critical path. The terminal transcript work is isolated from this build.
 
 **Local project readback at `34f162f`.** Confirmed both provider catalogues with the existing signed-in profiles. The two clients each reported eight models. Five Antigravity entries and all eight Codex entries reported selectable effort levels. The fresh quota checks for Gemini 4 Neon and GPT-6.2-Sol both returned 204. The browser issued only a list read and a quota check per profile, with no device sign-in, assignment change or model turn. The before and after access and assignment digests matched. The local model remained assigned to the orchestrator. The fixtures for the two catalogue formats now use shared assertions to compare exact IDs, labels, effort order and defaults.
+
+## One day before showing the age of a quota reading, 13 December 2026
+
+Base `81f75d4`. The owner wants the bar and percentage together and at most one line below them. This replaces the ten-minute caption rule above. The status freshness threshold remains independent. Qwen changed the existing cell used by the weekly column and Usage. Both views use the same observed timestamp and clock. The change adds no requests, storage or timers.
+
+- A Chromium replay reproduced an unnecessary caption after 15 minutes. A reset takes priority. Without one, the caption omits checks younger than 24 hours and puts the age of older data in parentheses after any warning. Hover still exposes the timestamp.
+- Two further failures involved a full quota in Russian. At 320 pixels Usage clipped 20 pixels of the warning. At 1024 pixels the table allocated 15 pixels too little to a six-day reset. Qwen adjusted nested padding on the narrowest cards and let the shared table measure the whole caption. The text now fits without an ellipsis.
+- Independent fixtures passed 60 combinations across Chromium, Firefox and WebKit, including English and Russian, fresh, 23 hours 59 minutes, 24 hours, three days, unknown dates, exhausted windows and long resets. The permanent regression checks both 320 and 1024 pixels. The six browser projects passed that extended test on the built image.
+
+## Keeping concurrent profile choices separate, 13 December 2026
+
+Qwen connected the account table and chat to one assignment client. The room compares the expected profile ID under the same locks as the durable write. An explicit empty value means the agent had no assignment. Earlier clients can still omit this field. The saved choice has no extra field. No automatic write retry occurs.
+
+- Against the real assignment handler with synthetic model availability, two open browser windows confirmed different accounts from the same starting state. Chromium, Firefox and WebKit each returned 204, 409 and then 204 after a deliberate retry. The first choice survived the conflict. No model turn ran.
+- Concurrent requests, an unreadable choice, named profiles, backward compatibility and a stale selection were checked under the race detector. The project owner remains the only writer. This check covers the selected profile. It does not detect a change away and back to the same ID.
+- Closing a previous live terminal on a successful profile change and the native provider journal are separate candidates under review. Neither is included in this build.

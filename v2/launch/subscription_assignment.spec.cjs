@@ -32,10 +32,11 @@ test('assign local_model to orchestrator with retry on 409', async ({ page, requ
     if (summaryCount === 1) {
       return route.fulfill({ status: 503, body: '' });
     }
+    const provider = putCount === 0 ? 'custom_api' : putCount === 1 ? null : 'local_model';
     const connectionsData = {
       owner: 'owner',
       host: 'host',
-      assignments: { [putCount > 1 ? 'local_model' : 'custom_api']: [{ id: 'orchestrator', name: 'Orchestrator' }] },
+      assignments: provider ? { [provider]: [{ id: 'orchestrator', name: 'Orchestrator' }] } : {},
     };
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(connectionsData) });
   });
@@ -46,8 +47,10 @@ test('assign local_model to orchestrator with retry on 409', async ({ page, requ
       const body = route.request().postDataJSON();
       expect(body.provider).toBe('local_model');
       if (putCount === 1) {
+        expect(body.expectedProvider).toBe('custom_api');
         return route.fulfill({ status: 409, body: '' });
       } else {
+        expect(body.expectedProvider).toBe('');
         return route.fulfill({ status: 204, body: '' });
       }
     } else {
@@ -86,6 +89,8 @@ test('assign local_model to orchestrator with retry on 409', async ({ page, requ
 
   await expect(sheet.getByRole('alert')).toBeVisible();
   expect(putCount).toBe(1);
+
+  await expect.poll(() => summaryCount).toBeGreaterThanOrEqual(3);
 
   await assignBtn.click();
   await expect(dialog).toBeVisible();

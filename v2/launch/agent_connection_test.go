@@ -67,3 +67,42 @@ func TestRejectStaleAccount(t *testing.T) {
 		t.Fatalf("explicit switch failed: HTTP %d", w.Code)
 	}
 }
+
+func TestStaleAssignment(t *testing.T) {
+	d, a := trackerProject(t)
+	p1, err := a.team.models.catalog.Add("local_model", "First")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.team.models.set(p1.ID, modelConnection{Model: "first"})
+	p2, err := a.team.models.catalog.Add("local_model", "Second")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.team.models.set(p2.ID, modelConnection{Model: "second"})
+
+	// First assignment with empty expectedProvider succeeds.
+	if w := roomCall(a.local, "PUT", "/api/agents/orchestrator/connection", `{"provider":"`+p1.ID+`","expectedProvider":""}`); w.Code != 204 {
+		t.Fatalf("first assignment: expected 204, got %d", w.Code)
+	}
+
+	// Stale second assignment with wrong expectedProvider gets conflict.
+	w := roomCall(a.local, "PUT", "/api/agents/orchestrator/connection", `{"provider":"`+p2.ID+`","expectedProvider":""}`)
+	if w.Code != 409 {
+		t.Fatalf("stale assignment: expected 409, got %d", w.Code)
+	}
+
+	// readConnection shows original provider persisted.
+	got, err := readConnection(d, "orchestrator")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != p1.ID {
+		t.Fatalf("readConnection: expected %s, got %s", p1.ID, got)
+	}
+
+	// Explicit retry with correct expectedProvider succeeds.
+	if w := roomCall(a.local, "PUT", "/api/agents/orchestrator/connection", `{"provider":"`+p2.ID+`","expectedProvider":"`+p1.ID+`"}`); w.Code != 204 {
+		t.Fatalf("explicit retry: expected 204, got %d", w.Code)
+	}
+}

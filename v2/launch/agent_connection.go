@@ -14,6 +14,11 @@ type connectionChoice struct {
 	Provider string `json:"provider"`
 }
 
+type connectionUpdate struct {
+	Provider         string  `json:"provider"`
+	ExpectedProvider *string `json:"expectedProvider"`
+}
+
 func connectionFile(agent string) string {
 	return "agent-" + agent + "-connection.json"
 }
@@ -51,12 +56,12 @@ func (t *companyService) connectionRequest(w http.ResponseWriter, r *http.Reques
 		result(w, 405, nil)
 		return
 	}
-	var in connectionChoice
+	var in connectionUpdate
 	if !decode(w, r, &in) {
 		return
 	}
 	room := t.room(a)
-	result(w, room.chooseConnection(in.Provider), nil)
+	result(w, room.chooseConnection(in.Provider, in.ExpectedProvider), nil)
 }
 
 func (room *agentRoom) connectionAllowed(id string) bool {
@@ -86,13 +91,22 @@ func (t *companyService) planningModelAllowed(id string) bool {
 	return slices.ContainsFunc(t.planningProviders(), func(p plan.Provider) bool { return p.ID == id })
 }
 
-func (room *agentRoom) chooseConnection(id string) int {
+func (room *agentRoom) chooseConnection(id string, expected *string) int {
 	room.models.writes.Lock()
 	defer room.models.writes.Unlock()
 	room.mu.Lock()
 	defer room.mu.Unlock()
 	if room.models.catalog == nil {
 		return 500
+	}
+	if expected != nil {
+		current, err := readConnection(room.store, room.agent)
+		if err != nil {
+			return 500
+		}
+		if current != *expected {
+			return 409
+		}
 	}
 	if _, ok := room.models.catalog.Lookup(id); !ok {
 		return 404

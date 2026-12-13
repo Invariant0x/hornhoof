@@ -4,7 +4,7 @@ import { useT } from '../../../../apps/web/src/i18n';
 import { fetchWithDeadline } from '../request';
 import AccountTable from './AccountTable';
 import type { AccountRow } from './AccountTable';
-import { assignOrchestrator } from './assign';
+import { assignAgent } from './assign';
 import { PlanPicker } from '../../../../apps/web/src/ui/PlanPicker';
 import { Edge } from '../../../../apps/web/src/ui/Edge';
 import ConnectionAccess from './ConnectionAccess';
@@ -204,7 +204,7 @@ export default function Subscriptions({ editor, labels, onAgent, describeAgent }
           groups: rates?.groups ?? (past ? past.snapshot.groups : undefined),
           lastChecked,
           checkedAt: rates?.checkedAt ?? past?.at,
-          checkedLabel: labels.lastChecked,
+          checkedLabel: labels.quotaAge,
           agents: c.agents?.map(describeAgent) ?? null,
           orchestrator,
           limit: c.limit,
@@ -268,13 +268,15 @@ export default function Subscriptions({ editor, labels, onAgent, describeAgent }
     const ctrl = new AbortController();
     abortRef.current = ctrl;
     try {
-      await assignOrchestrator(id, ctrl.signal);
-      if (ctrl.signal.aborted) return;
-      setSummaryRevision((r) => r + 1);
+      const expectedProvider = Object.entries(summary.assignments).find(([, agents]) => agents.some(a => a.id === 'orchestrator'))?.[0] ?? '';
+      await assignAgent('/api/agents/orchestrator', id, expectedProvider, ctrl.signal);
     } catch {
       if (!ctrl.signal.aborted) {
-        setAssigning('');
         setAssignError(true);
+      }
+    } finally {
+      if (!ctrl.signal.aborted) {
+        setSummaryRevision((r) => r + 1);
       }
     }
   }

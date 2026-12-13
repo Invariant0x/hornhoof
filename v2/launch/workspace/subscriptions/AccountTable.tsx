@@ -145,17 +145,10 @@ function limitColumn(t: ReturnType<typeof useT>, window: string, now: number, ch
       const iso = w.resetsAt != null && w.resetsAt > 0 ? new Date(w.resetsAt * 1000).toISOString() : null;
       const duration = resetDurationAt(t, iso, now);
       const group = preferredGroup(r);
-      const ageMin = r.checkedAt != null ? Math.floor((now - r.checkedAt) / 60000) : 0;
-      const stale = !duration && r.checkedAt != null && ageMin >= 10;
-      const age = stale
-        ? ageMin >= 1440 ? t.subs.ago.days(Math.floor(ageMin / 1440))
-        : ageMin >= 60 ? t.subs.ago.hours(Math.floor(ageMin / 60))
-        : t.subs.ago.minutes(ageMin)
-        : '';
+      const days = r.checkedAt != null && r.checkedAt > 0 ? Math.floor((now - r.checkedAt) / 86400000) : 0;
       const caption = used >= 1 ? t.subs.limitReached(duration) : duration ? t.subs.resetsIn(duration) : '';
-      const detail = stale
-        ? (caption ? caption + ' (' + r.checkedLabel + ' ' + age + ')' : r.checkedLabel + ' ' + age)
-        : caption;
+      const age = !duration && days >= 1 ? '(' + r.checkedLabel + ' ' + t.subs.ago.days(days) + ')' : '';
+      const detail = [caption, age].filter(Boolean).join(' ');
       return (
         <span className="cell-lim" title={r.checkedAt != null ? new Date(r.checkedAt).toLocaleString(document.documentElement.lang, {dateStyle:'short',timeStyle:'short'}) : undefined}>
           <span className="quota-meter"><Bar used={used} /><b>{Math.round(used * 100)}%</b>{group && <bdi className="quota-group" title={group.name}>{group.name}</bdi>}</span>

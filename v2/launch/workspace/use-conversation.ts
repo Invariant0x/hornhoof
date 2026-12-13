@@ -1,4 +1,5 @@
 import { fetchWithDeadline } from './request';
+import { assignAgent } from './subscriptions/assign';
 import { useEffect, useRef, useState } from 'react';
 
 type Message = { id: string; provider: string; text: string };
@@ -85,15 +86,16 @@ export function useConversation(visible: boolean, path: string) {
 
   async function chooseProvider(base: string, provider: string): Promise<void> {
     const currentReader = reader.current;
-    const response = await fetchWithDeadline(base + '/connection', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ provider }),
-    });
-    if (!response.ok) throw Error('Could not set provider');
-    if (currentReader && reader.current === currentReader) {
-      setView(previous => previous ? { ...previous, selectedProvider: provider } : previous);
-      currentReader.refresh();
+    if (!confirmed || !view || !currentReader) throw Error('Could not set provider');
+    try {
+      await assignAgent(base, provider, view.selectedProvider ?? '');
+      if (currentReader && reader.current === currentReader) {
+        setView(previous => previous ? { ...previous, selectedProvider: provider } : previous);
+      }
+    } finally {
+      if (currentReader && reader.current === currentReader) {
+        currentReader.refresh();
+      }
     }
   }
 
