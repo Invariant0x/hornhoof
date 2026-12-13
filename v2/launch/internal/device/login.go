@@ -248,9 +248,17 @@ func profileEntry(id, rel string) (auth, keep bool) {
 	if id == "claude" {
 		auth = rel == ".credentials.json"
 	}
-	if id == "antigravity" && (strings.HasPrefix(rel, ".gemini/antigravity-cli/") || strings.HasPrefix(rel, ".config/antigravity/")) {
-		n := strings.ToLower(filepath.Base(rel))
-		auth = strings.Contains(n, "token") || strings.Contains(n, "oauth") || strings.Contains(n, "cred") || strings.Contains(n, "secret") || n == "jetski_state.pbtxt"
+	if id == "antigravity" {
+		var base string
+		if rest, ok := strings.CutPrefix(rel, ".gemini/antigravity-cli/"); ok {
+			base = rest
+		} else if rest, ok := strings.CutPrefix(rel, ".config/antigravity/"); ok {
+			base = rest
+		}
+		if base != "" && !strings.Contains(base, "/") && !strings.Contains(base, "\\") {
+			n := strings.ToLower(base)
+			auth = strings.Contains(n, "token") || strings.Contains(n, "oauth") || strings.Contains(n, "cred") || strings.Contains(n, "secret") || n == "jetski_state.pbtxt"
+		}
 	}
 	return auth, auth || (id == "kimi" && rel == "config.toml") || (id == "claude" && rel == ".claude.json")
 }

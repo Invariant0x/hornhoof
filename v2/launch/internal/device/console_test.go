@@ -1,7 +1,9 @@
 package device
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"os"
 	"path/filepath"
@@ -99,6 +101,64 @@ esac
 	}
 	if _, err := plan.OpenBrowser(key, sealed); err != nil {
 		t.Fatal("envelope not decryptable:", err)
+	}
+}
+
+func TestAntigravityProfileScope(t *testing.T) {
+	tests := []struct {
+		name string
+		path string
+		want bool
+	}{
+		{"direct oauth", ".gemini/antigravity-cli/oauth.json", true},
+		{"direct jetski", ".gemini/antigravity-cli/jetski_state.pbtxt", true},
+		{"direct token", ".config/antigravity/token.json", true},
+		{"nested oauth", ".gemini/antigravity-cli/brain/demo/oauth.json", false},
+		{"nested cache", ".config/antigravity/cache/secret.json", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, keep := profileEntry("antigravity", tt.path)
+			if got != tt.want || keep != tt.want {
+				t.Errorf("profileEntry(%q) = %v (keep %v), want %v", tt.path, got, keep, tt.want)
+			}
+		})
+	}
+}
+
+func TestAntigravityMixedProfile(t *testing.T) {
+	var buf bytes.Buffer
+	gw := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gw)
+	for _, f := range []struct {
+		name string
+		body string
+	}{
+		{".gemini/antigravity-cli/oauth.json", "x"},
+		{".gemini/antigravity-cli/brain/demo/token.txt", "y"},
+	} {
+		if err := tw.WriteHeader(&tar.Header{Name: f.name, Size: int64(len(f.body)), Mode: 0600}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte(f.body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	if err := restoreConsole(home, "antigravity", bytes.NewReader(buf.Bytes())); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".gemini/antigravity-cli/oauth.json")); err != nil {
+		t.Fatal("top-level oauth missing:", err)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".gemini/antigravity-cli/brain")); !os.IsNotExist(err) {
+		t.Error("brain directory should not exist")
 	}
 }
 
