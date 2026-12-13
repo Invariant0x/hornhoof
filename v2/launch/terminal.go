@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -21,29 +20,18 @@ func terminalSize(cols, rows int) *pty.Winsize {
 	return &pty.Winsize{Cols: uint16(min(max(cols, 2), 500)), Rows: uint16(min(max(rows, 2), 200))}
 }
 func muxCommand(ctx context.Context, s *opencode.Session, args ...string) *exec.Cmd {
-	base := []string{"-u", "-S", filepath.Join(s.Dir, "terminal.sock"), "-f", filepath.Join(s.Dir, "tmux.conf")}
-	cmd := exec.CommandContext(ctx, "/usr/bin/tmux", append(base, args...)...)
-	cmd.Dir = s.Workspace()
-	cmd.Env = s.ClientEnv()
-	return cmd
+	return openCodeHost(s).command(ctx, args...)
 }
 func (s *agentSessions) attach(ctx context.Context, session *opencode.Session, size *pty.Winsize) (*exec.Cmd, *os.File, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if muxCommand(ctx, session, "has-session", "-t", "orchestrator").Run() != nil {
-		// An attached view sends keys to the provider. tmux has no shell menus or command prefix.
-		config := "set -g status off\nset -g prefix None\nunbind -a\nset -g escape-time 0\nset -g default-terminal tmux-256color\nset -g history-limit 5000\n"
-		if err := os.WriteFile(filepath.Join(session.Dir, "tmux.conf"), []byte(config), 0600); err != nil {
+	host := openCodeHost(session)
+	if host.command(ctx, "has-session", "-t", "orchestrator").Run() != nil {
+		if err := host.start(ctx, size, []string{session.Bin, "attach", session.URL, "--session", session.ID}); err != nil {
 			return nil, nil, err
 		}
-		args := []string{"new-session", "-d", "-s", "orchestrator", "-x", strconv.Itoa(int(size.Cols)), "-y", strconv.Itoa(int(size.Rows)), session.Bin, "attach", session.URL, "--session", session.ID}
-		if e := muxCommand(ctx, session, args...).Run(); e != nil {
-			return nil, nil, e
-		}
 	}
-	cmd := muxCommand(ctx, session, "attach-session", "-t", "orchestrator")
-	f, err := pty.StartWithSize(cmd, size)
-	return cmd, f, err
+	return host.attach(ctx, size)
 }
 func (room *agentRoom) terminal(w http.ResponseWriter, r *http.Request) {
 	if room.company(w, r) == nil {
