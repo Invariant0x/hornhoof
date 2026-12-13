@@ -172,6 +172,17 @@ Each handoff names a block, pinned source commit, failing test, file owner, allo
 
 ### Local development queue
 
+**One brief and one acceptance decision per module.** Before dispatch, the lead supplies the whole journey, explicit exclusions, references, architecture, existing shared components, responsibilities, contracts, storage and permission boundaries, resource limits, failure matrix and a runnable acceptance check for each outcome. The owner resolves material product choices. Correctness checks and execution order belong in the brief. Individual files are implementation details.
+
+| Stage | Responsible party | When the lead intervenes |
+| --- | --- | --- |
+| Prepare | Lead | Define the target revision, dependency graph, editable paths, review evidence and full user journey once. Mark any missing prerequisites. |
+| Implement and repair | Local Qwen and harness | A worker receives the relevant subset of the module brief. The harness supplies completed dependencies, runs checks on isolated snapshots and retries with the failing evidence. Keep other ready work moving. Escalate exhausted retries with the attempted diff, a reproducible failure and the remaining independent work. |
+| Integrate | Harness | Recheck the assembled candidate against the pinned base. Serialize changes to a shared component and carry its verified revision into every dependent step. Escalate ownership conflicts, a missing contract or a request for broader access. |
+| Accept | Lead | Review the combined diff, data flow, security boundaries, failures, original design and running user journey. Return defects together as one repair batch. Only an accepted revision can go to the owner preview. |
+
+For B04, acceptance starts at a saved profile, covers access and quotas, changes the orchestrator model, exercises chat and terminal in both directions, requests a tracker proposal and checks usage, cancellation, fallback and recovery. Validate that generating a proposal leaves the goal unchanged until explicit approval. During the pilot, record manual handoffs between batches as automation gaps. Do not claim unattended operation until the queue carries dependent revisions through a complete module without manual copying.
+
 Target an 80 percent share of implementation work for Qwen. The lead defines architecture, reviews combined outcomes and checks the running application. Give Qwen complete feature batches with independent work ready during verification. Prepare the next batch while the current one runs. Keep a failed check local to its dependency chain. Avoid separate assignments for temporary copy, placeholder controls or status reports. Include final wording and durable regression tests with the behavior they support.
 
 Report implementation effort and machine utilization separately. For a fixed observation interval record generation, checks overlapping generation, waits for the next batch, memory pressure and rework. Do not infer a token split from elapsed time or count every retry as an accepted feature. Give the acceptance result and any gap in measurement.
