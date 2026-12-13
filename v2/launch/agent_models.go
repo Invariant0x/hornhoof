@@ -24,8 +24,9 @@ const rateRefreshAfter = 3 * time.Minute
 const rateFreshFor = 5 * time.Minute
 
 type rateReading struct {
-	snapshot device.RateSnapshot
-	at       time.Time
+	snapshot     device.RateSnapshot
+	at           time.Time
+	recheckUntil int64
 }
 
 func (r rateReading) fresh(now time.Time) bool {
@@ -154,28 +155,39 @@ func (a *agentModels) rememberRates(id string, snapshot device.RateSnapshot, at 
 		a.rates = map[string]rateReading{}
 	}
 	a.rates[id] = rateReading{
-		snapshot: cloneRates(snapshot),
-		at:       at,
+		snapshot:     cloneRates(snapshot),
+		at:           at,
+		recheckUntil: 0,
 	}
 }
 
 type lastRateEntry struct {
-	At       int64               `json:"at"`
-	Snapshot device.RateSnapshot `json:"snapshot"`
+	At           int64               `json:"at"`
+	Snapshot     device.RateSnapshot `json:"snapshot"`
+	RecheckUntil int64               `json:"recheckUntil,omitempty"`
 }
 
 func (a *agentModels) lastRates(now time.Time) map[string]lastRateEntry {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	result := map[string]lastRateEntry{}
 	for id, r := range a.rates {
-		if a.watches[id] == nil {
+		w := a.watches[id]
+		if w == nil {
 			continue
 		}
-		if r.fresh(now) && !a.watches[id].needsLogin {
+		if w.needsLogin {
+			result[id] = lastRateEntry{At: r.at.UnixMilli(), Snapshot: cloneRates(r.snapshot)}
 			continue
 		}
-		result[id] = lastRateEntry{At: r.at.UnixMilli(), Snapshot: cloneRates(r.snapshot)}
+		if r.fresh(now) {
+			continue
+		}
+		if r.recheckUntil == 0 {
+			r.recheckUntil = now.Add(5 * time.Minute).UnixMilli()
+			a.rates[id] = r
+		}
+		result[id] = lastRateEntry{At: r.at.UnixMilli(), Snapshot: cloneRates(r.snapshot), RecheckUntil: r.recheckUntil}
 	}
 	return result
 }
@@ -400,7 +412,7 @@ func (a *agentModels) refreshDue(now time.Time) bool {
 				if a.rates == nil {
 					a.rates = map[string]rateReading{}
 				}
-				a.rates[foundID] = rateReading{snapshot: cloneRates(snapshot), at: pub}
+				a.rates[foundID] = rateReading{snapshot: cloneRates(snapshot), at: pub, recheckUntil: 0}
 				w.next = nextRateRead(pub, snapshot)
 			}
 		} else if errors.Is(err, device.ErrUsageLogin) && a.watches[foundID] == foundWatch && ctx.Err() == nil {

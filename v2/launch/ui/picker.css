@@ -367,6 +367,7 @@ body:has(#scene-step:not([hidden])) {padding:0;overflow:hidden}
 .subscriptions-page .employee-role {color:var(--muted);font:400 12.5px/1.4 var(--f-body);overflow-wrap:anywhere}
 .subscriptions-page .employee-panel {display:grid;gap:18px;min-inline-size:0}
 .subscriptions-page .employee-panel .actions {justify-content:end}
+.subscriptions-page .emp { grid-template-columns:repeat(auto-fill, min(100%, 280px)); justify-content:start; }
 
 .subscriptions-page #new-connection > p {flex:1 0 100%;margin:0}
 .subscriptions-page .form-foot {padding-inline:8px}
