@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"strconv"
@@ -41,7 +42,12 @@ func (room *agentRoom) terminal(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Forbidden", 403)
 		return
 	}
-	provider := r.URL.Query().Get("provider")
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		http.Error(w, "Bad Request", 400)
+		return
+	}
+	provider := q.Get("provider")
 	changed, release, allowed := room.watchConnection(provider)
 	if !allowed {
 		http.Error(w, "Conflict", 409)
@@ -57,7 +63,8 @@ func (room *agentRoom) terminal(w http.ResponseWriter, r *http.Request) {
 	refuse := func() {
 		ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(4404, "no_terminal"), time.Now().Add(time.Second))
 	}
-	if !room.models.available(provider) {
+	entry, ok := room.models.terminalActivation(provider, q)
+	if !ok {
 		refuse()
 		return
 	}
@@ -72,27 +79,82 @@ func (room *agentRoom) terminal(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	preparing, stop := context.WithTimeout(ctx, 3*time.Minute)
-	session, err := room.sessions.open(preparing, provider)
+	session, err := room.sessions.openBound(preparing, provider, entry.connection.revision)
 	stop()
 	if err != nil {
 		refuse()
 		return
 	}
-	cols, _ := strconv.Atoi(r.URL.Query().Get("cols"))
-	rows, _ := strconv.Atoi(r.URL.Query().Get("rows"))
+	stillActive := func() bool {
+		select {
+		case <-changed:
+			return false
+		default:
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		default:
+		}
+		current, ok := room.models.activation(provider)
+		if !ok || current.version != entry.version {
+			return false
+		}
+		return true
+	}
+	if !stillActive() {
+		refuse()
+		return
+	}
+	cols, _ := strconv.Atoi(q.Get("cols"))
+	rows, _ := strconv.Atoi(q.Get("rows"))
 	cmd, tty, err := room.sessions.attach(ctx, session, terminalSize(cols, rows))
 	if err != nil {
 		refuse()
 		return
 	}
-	defer func() { tty.Close(); cmd.Process.Kill(); cmd.Wait() }()
+	// streamTerminal reaps only the viewer.
+	streamTerminal(ctx, ws, cmd, tty, stillActive)
+}
+
+func (a *agentModels) terminalActivation(id string, q url.Values) (activeEntry, bool) {
+	e, ok := a.activation(id)
+	if !ok {
+		return activeEntry{}, false
+	}
+	vals, present := q["activation"]
+	if present && (len(vals) != 1 || vals[0] == "" || vals[0] != e.version) {
+		return activeEntry{}, false
+	}
+	return e, true
+}
+
+func streamTerminal(ctx context.Context, ws *websocket.Conn, cmd *exec.Cmd, tty *os.File, allowed func() bool) {
+	done := make(chan struct{})
+	started := false
+	defer func() {
+		ws.Close()
+		cmd.Process.Kill()
+		tty.Close()
+		cmd.Wait()
+		if started {
+			<-done
+		}
+	}()
+	stop := context.AfterFunc(ctx, func() { ws.Close() })
+	defer stop()
 	ws.SetReadLimit(65536)
+	ws.SetWriteDeadline(time.Now().Add(8 * time.Second))
+	if ctx.Err() != nil || allowed == nil || !allowed() {
+		return
+	}
 	if ws.WriteJSON(map[string]any{"type": "ready", "write": true, "message": false}) != nil {
 		return
 	}
+	started = true
 	go func() {
+		defer close(done)
 		defer ws.Close()
-		// Chunk at rune boundaries. Terminal control sequences themselves pass through unmodified.
 		reader := bufio.NewReaderSize(tty, 8192)
 		for {
 			var b strings.Builder
@@ -103,6 +165,9 @@ func (room *agentRoom) terminal(w http.ResponseWriter, r *http.Request) {
 				}
 				b.WriteRune(ch)
 			}
+			if ctx.Err() != nil || !allowed() {
+				return
+			}
 			ws.SetWriteDeadline(time.Now().Add(8 * time.Second))
 			if ws.WriteJSON(map[string]string{"type": "data", "data": b.String()}) != nil {
 				return
@@ -110,6 +175,9 @@ func (room *agentRoom) terminal(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	for {
+		if ctx.Err() != nil || !allowed() {
+			return
+		}
 		var frame struct {
 			Type, Data string
 			Cols, Rows int
@@ -117,10 +185,8 @@ func (room *agentRoom) terminal(w http.ResponseWriter, r *http.Request) {
 		if ws.ReadJSON(&frame) != nil {
 			return
 		}
-		select {
-		case <-changed:
+		if ctx.Err() != nil || !allowed() {
 			return
-		default:
 		}
 		switch frame.Type {
 		case "resize":
@@ -128,7 +194,7 @@ func (room *agentRoom) terminal(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		case "input":
-			if _, err := io.WriteString(tty, frame.Data); err != nil {
+			if n, err := io.WriteString(tty, frame.Data); err != nil || n != len(frame.Data) {
 				return
 			}
 		default:

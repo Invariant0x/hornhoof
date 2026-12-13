@@ -24,10 +24,6 @@ type agentSessions struct {
 	live     map[string]*opencode.Session
 }
 
-func (s *agentSessions) open(ctx context.Context, id string) (*opencode.Session, error) {
-	return s.openBound(ctx, id, "")
-}
-
 func (s *agentSessions) openBound(ctx context.Context, id, revision string) (*opencode.Session, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

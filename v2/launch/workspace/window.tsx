@@ -165,6 +165,7 @@ function Conversation({
   const unread = view?.inbox?.unread ?? 0;
   const retry = useRef<{ id: string; text: string; provider: string } | null>(null);
   const model = conversationModel(view);
+  const activation = model ? view?.endpointChoices?.[model.id]?.version : undefined;
   const turns = view?.turns || [];
   const { log, onScroll } = useChatScroll(
     !terminal && visible,
@@ -311,11 +312,12 @@ function Conversation({
         model ? (
           <Suspense fallback={<div className="t-load">{labels.openingAgent}</div>}>
             <Terminal
-              key={model.id}
+              key={JSON.stringify([model.id, activation])}
               path={
                 (agent.id === 'orchestrator' ? '/api/orchestrator' : base) +
                 '/terminal?provider=' +
-                encodeURIComponent(model.id)
+                encodeURIComponent(model.id) +
+                (activation ? '&activation='+encodeURIComponent(activation) : '')
               }
               program="OpenCode"
               onGone={() => fail(true)}
