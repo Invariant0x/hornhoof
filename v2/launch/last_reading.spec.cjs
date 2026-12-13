@@ -67,7 +67,10 @@ test('expired usage sign-in keeps the saved account',async({page,companyURL})=>{
   await page.getByRole('tab',{name:'Settings'}).click();
   await expect(panel.getByRole('button',{name:'Remove from Hornhoof'})).toBeEnabled();
   await page.getByRole('tab',{name:/Employees/}).click();
+  let logins=0;
+  await page.routeWebSocket('**/api/login-terminal/claude',ws=>{logins++;ws.send(JSON.stringify({type:'failed'}));});
   await signInBtn.click();
+  await expect.poll(()=>logins).toBe(1);
   const editor=page.locator('.connection-editor');
   await expect(editor).toBeVisible();
   await expect(editor).toContainText('Claude');

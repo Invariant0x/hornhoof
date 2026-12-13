@@ -235,15 +235,18 @@ export default function Subscriptions({ editor, labels, onAgent, describeAgent }
     : [];
 
   const begin = (group: 'plan' | 'api', id?: string) => {
-    setRenewingId(group === 'plan' && id && summary?.signInRequired?.[id] ? id : null);
-    if (editing && id && id === selectedId) {
-      requestAnimationFrame(() => hostRef.current?.closest('.connection-editor')?.scrollIntoView({ block: 'nearest' }));
+    const renew = group === 'plan' && id && summary?.signInRequired?.[id] ? id : null;
+    setRenewingId(renew);
+    const reveal = () => requestAnimationFrame(() => hostRef.current?.closest('.connection-editor')?.scrollIntoView({ block: renew ? 'center' : 'nearest' }));
+    if (editing && id && id === selectedId && (!renew || renewingId === id || editor.canCancelAttempt(id))) {
+      reveal();
       return;
     }
     setCancelError(false);
     editor.edit(group, id);
     setEditing(group);
-    requestAnimationFrame(() => hostRef.current?.closest('.connection-editor')?.scrollIntoView({ block: 'nearest' }));
+    if (renew && state?.terminalLogin?.includes(state.providers.find(p => p.id === renew)?.providerId ?? renew)) void editor.startTerminal();
+    reveal();
   };
 
   const cancelEdit = () => {

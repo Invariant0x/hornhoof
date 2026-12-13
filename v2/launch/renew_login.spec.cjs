@@ -33,7 +33,7 @@ test('same Claude profile recovers after a failed sign-in',async({page,companyUR
   await signInBtn.click();
   const editor=page.locator('.connection-editor');
   await expect(editor).toBeVisible();
-  await editor.locator('#login-terminal-start').click();
+  await expect.poll(()=>wsCount).toBe(1);
   await expect(editor.locator('#login-terminal-start')).toBeVisible();
   await editor.locator('#login-terminal-start').click();
   await expect(editor.locator('#login-terminal-link')).toBeVisible();
