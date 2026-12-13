@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http/httptest"
 	"strings"
 	"sync"
@@ -115,5 +116,55 @@ func TestCheckpointDuringUsageRead(t *testing.T) {
 	u := a.team.connectionUsage(now)
 	if u["local_model"].Tokens != 34 {
 		t.Fatal("stale cache after checkpoint", u)
+	}
+}
+
+func TestUsageAllTimePreserved(t *testing.T) {
+	d, a := trackerProject(t)
+	old := time.Now().UTC().Add(-40 * 24 * time.Hour)
+	v := fmt.Sprintf(`{"messages":[{"info":{"id":"old-1","role":"assistant","modelID":"local_model","time":{"completed":%d},"tokens":{"total":42}}}]}`, old.UnixMilli())
+	if err := d.WriteFile(archiveName("local_model"), []byte(v)); err != nil {
+		t.Fatal(err)
+	}
+	r := roomCall(a.local, "GET", "/api/team/connections/local_model/usage", "")
+	if r.Code != 200 {
+		t.Fatalf("status %d", r.Code)
+	}
+	var out struct {
+		Periods map[string]struct {
+			Total int64 `json:"total"`
+		} `json:"periods"`
+	}
+	if err := json.Unmarshal(r.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Periods) != 4 {
+		t.Fatalf("expected 4 periods, got %d", len(out.Periods))
+	}
+	if out.Periods["all"].Total != 42 {
+		t.Fatal("all-time total not preserved")
+	}
+	if out.Periods["month"].Total != 0 {
+		t.Fatal("monthly total should be zero")
+	}
+}
+
+func TestUsageOverflowRejected(t *testing.T) {
+	d, a := trackerProject(t)
+	now := time.Now().UTC()
+	v1 := fmt.Sprintf(`{"messages":[{"info":{"id":"ov-1","role":"assistant","modelID":"local_model","time":{"completed":%d},"tokens":{"total":%d}}}]}`, now.UnixMilli(), math.MaxInt64)
+	if err := d.WriteFile(archiveName("a-local_model"), []byte(v1)); err != nil {
+		t.Fatal(err)
+	}
+	v2 := fmt.Sprintf(`{"messages":[{"info":{"id":"ov-2","role":"assistant","modelID":"local_model","time":{"completed":%d},"tokens":{"total":1}}}]}`, now.UnixMilli())
+	if !json.Valid([]byte(v1)) || !json.Valid([]byte(v2)) {
+		t.Fatal("invalid overflow fixture")
+	}
+	if err := d.WriteFile(archiveName("b-local_model"), []byte(v2)); err != nil {
+		t.Fatal(err)
+	}
+	r := roomCall(a.local, "GET", "/api/team/connections/local_model/usage", "")
+	if r.Code != 500 {
+		t.Fatalf("status %d, want 500", r.Code)
 	}
 }

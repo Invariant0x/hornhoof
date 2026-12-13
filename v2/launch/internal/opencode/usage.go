@@ -27,6 +27,26 @@ type UsageBounds struct {
 	FutureMs   int64
 }
 
+// TokenUsage carries per-turn token detail for one assistant message.
+type TokenUsage struct {
+	At         int64
+	Model      string
+	Known      bool
+	Total      int64
+	Input      int64
+	Output     int64
+	Reasoning  int64
+	CacheRead  int64
+	CacheWrite int64
+}
+
+func derefOrZero(p *int64) int64 {
+	if p == nil {
+		return 0
+	}
+	return *p
+}
+
 func (t *nativeTokens) amount() (int64, bool, error) {
 	var sum int64
 	var present bool
@@ -57,6 +77,16 @@ func UsageBoundsWithin(data []byte, sinceMs, untilMs int64) (*UsageBounds, error
 }
 
 func VisitUsageWithin(data []byte, sinceMs, untilMs int64, visit func(at int64, model string, tokens int64)) (*UsageBounds, error) {
+	return visitUsageWithin(data, sinceMs, untilMs, nil, visit)
+}
+
+// VisitTokenUsage decodes once and reports every eligible assistant turn,
+// including those with no token reading (Known false).
+func VisitTokenUsage(data []byte, sinceMs, untilMs int64, visit func(TokenUsage)) (*UsageBounds, error) {
+	return visitUsageWithin(data, sinceMs, untilMs, visit, nil)
+}
+
+func visitUsageWithin(data []byte, sinceMs, untilMs int64, tokenVisit func(TokenUsage), visit func(at int64, model string, tokens int64)) (*UsageBounds, error) {
 	var archive struct {
 		Messages []struct {
 			Info struct {
@@ -95,13 +125,36 @@ func VisitUsageWithin(data []byte, sinceMs, untilMs int64, visit func(at int64, 
 			continue
 		}
 		seen[msg.Info.ID] = true
-		if msg.Info.Tokens == nil {
-			continue
+
+		var count int64
+		var known bool
+		var err error
+		if msg.Info.Tokens != nil {
+			count, known, err = msg.Info.Tokens.amount()
+			if err != nil {
+				return nil, err
+			}
 		}
-		count, known, err := msg.Info.Tokens.amount()
-		if err != nil {
-			return nil, err
+
+		if tokenVisit != nil {
+			tu := TokenUsage{
+				At:    msg.Info.Time.Completed,
+				Model: msg.Info.ModelID,
+				Known: known,
+			}
+			if known {
+				tu.Total = count
+				if msg.Info.Tokens != nil {
+					tu.Input = derefOrZero(msg.Info.Tokens.Input)
+					tu.Output = derefOrZero(msg.Info.Tokens.Output)
+					tu.Reasoning = derefOrZero(msg.Info.Tokens.Reasoning)
+					tu.CacheRead = derefOrZero(msg.Info.Tokens.Cache.Read)
+					tu.CacheWrite = derefOrZero(msg.Info.Tokens.Cache.Write)
+				}
+			}
+			tokenVisit(tu)
 		}
+
 		if !known {
 			continue
 		}

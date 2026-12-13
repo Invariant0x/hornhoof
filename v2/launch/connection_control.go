@@ -40,7 +40,7 @@ func (t *companyService) controlConnection(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		now := time.Now()
-		result(w, 200, map[string]any{"assignments": enriched, "accounts": t.connectionUsage(now), "rates": t.models.rateReadings(now), "host": os.Getenv("HORNHOOF_MANAGER_HOST"), "owner": owner, "departments": d.Departments, "audiences": audiences})
+		result(w, 200, map[string]any{"assignments": enriched, "accounts": t.connectionUsage(now), "rates": t.models.rateReadings(now), "lastRates": t.models.lastRates(now), "host": os.Getenv("HORNHOOF_MANAGER_HOST"), "owner": owner, "departments": d.Departments, "audiences": audiences})
 		return
 	}
 	if r.URL.Path == "/api/team/connections/rates" {
@@ -49,7 +49,7 @@ func (t *companyService) controlConnection(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		now := time.Now()
-		result(w, 200, map[string]any{"rates": t.models.rateReadings(now), "pending": t.models.refreshDue(now)})
+		result(w, 200, map[string]any{"rates": t.models.rateReadings(now), "lastRates": t.models.lastRates(now), "pending": t.models.refreshDue(now)})
 		return
 	}
 	trimmed := strings.TrimPrefix(r.URL.Path, "/api/team/connections/")

@@ -114,3 +114,34 @@ test('renew usage only in visible view',async({page,companyURL})=>{
   });
   await expect(codexRow).toContainText('19%');
 });
+
+test('renewal in progress',async({page,companyURL})=>{
+  let rateCall=0;
+  const rates={codex:{windows:{seven_day:{used:.19}}}};
+  await page.route('**/api/plans',async route=>{
+    const json=await(await route.fetch()).json();
+    json.connected=['codex'];
+    json.ready=[];
+    await route.fulfill({json});
+  });
+  await page.route('**/api/team/connections',async route=>{
+    await route.fulfill({json:{assignments:{},rates:{}}});
+  });
+  await page.route('**/api/team/connections/rates',async route=>{
+    rateCall++;
+    if(rateCall===1){
+      await route.fulfill({json:{rates:{},pending:true}});
+    }else{
+      await route.fulfill({json:{rates,pending:false}});
+    }
+  });
+  await page.request.post(companyURL+'api/company',{data:{world:'cyberpunk',name:'Trial',template:'startup'}});
+  await page.goto(companyURL+'#plans');
+  const rows=page.locator('#company-sheet tr.rm');
+  const codexRow=rows.filter({hasText:'Codex'});
+  await expect(codexRow).toContainText('Checking the connection');
+  await expect(codexRow).toContainText('Online');
+  await expect(codexRow).toContainText('19%');
+  await codexRow.locator('.rowbtn').click();
+  await expect(page.getByRole('tabpanel')).toContainText('cannot run the orchestrator');
+});

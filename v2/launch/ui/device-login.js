@@ -39,12 +39,14 @@ function display() {
 async function cancelJob(id, session) {
   try {
     const r = await fetchWithDeadline('/api/device/'+id,{method:'DELETE',headers:{Authorization:'Bearer '+session}});
-    if (!r.ok) throw Error();
+    if (!r.ok && r.status !== 403) throw Error();
     if (job?.id === id && job.session === session) { remember(null); step = null; clearTimeout(timer); }
+    if (provider === id) refresh();
+    return true;
   } catch {
     if (job?.id === id && job.session === session) step = {stage:'plansError'};
+    return false;
   }
-  if (provider === id) display();
 }
 async function poll() {
   clearTimeout(timer);
@@ -53,7 +55,7 @@ async function poll() {
   try {
     const r = await fetchWithDeadline('/api/device/'+current.id,{headers:{Authorization:'Bearer '+current.session}});
     if (current !== job || current.id !== provider) return;
-    if (r.status === 403) { remember(null);step={stage:'expired'};display();return; }
+    if (r.status === 403) { remember(null); step = {stage:'expired'}; display(); return; }
     if (!r.ok) throw Error();
     const next = await r.json();
     if (current !== job || current.id !== provider) return;
@@ -106,6 +108,13 @@ async function cancelDevice() {
   const current=job;
   if (!current || current.id!==provider || !pending()) return;
   await cancelJob(current.id, current.session);
+}
+export function ownsDevice(id) {
+  return Boolean(id) && job?.id === id && typeof job.session === 'string' && job.session.length > 0;
+}
+export async function cancelDeviceFor(id) {
+  if (!ownsDevice(id)) return false;
+  return cancelJob(job.id, job.session);
 }
 el('device-start').addEventListener('click', startDevice);
 el('device-cancel').addEventListener('click', cancelDevice);

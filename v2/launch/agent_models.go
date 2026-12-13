@@ -119,6 +119,28 @@ func (a *agentModels) rememberRates(id string, snapshot device.RateSnapshot, at 
 	}
 }
 
+type lastRateEntry struct {
+	At       int64               `json:"at"`
+	Snapshot device.RateSnapshot `json:"snapshot"`
+}
+
+func (a *agentModels) lastRates(now time.Time) map[string]lastRateEntry {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	result := map[string]lastRateEntry{}
+	for id, r := range a.rates {
+		age := now.Sub(r.at)
+		if age <= 5*time.Minute || age > 24*time.Hour {
+			continue
+		}
+		if a.watches[id] == nil {
+			continue
+		}
+		result[id] = lastRateEntry{At: r.at.UnixMilli(), Snapshot: cloneRates(r.snapshot)}
+	}
+	return result
+}
+
 func (a *agentModels) rateReadings(now time.Time) map[string]device.RateSnapshot {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
@@ -127,7 +149,9 @@ func (a *agentModels) rateReadings(now time.Time) map[string]device.RateSnapshot
 		if now.Sub(r.at) > 5*time.Minute {
 			continue
 		}
-		result[id] = cloneRates(r.snapshot)
+		snapshot := cloneRates(r.snapshot)
+		snapshot.CheckedAt = r.at.UnixMilli()
+		result[id] = snapshot
 	}
 	return result
 }

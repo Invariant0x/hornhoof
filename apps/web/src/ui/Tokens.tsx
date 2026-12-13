@@ -75,13 +75,13 @@ function periodRow(t: Messages, language: Language, period: (typeof PERIODS)[num
 
 /* Each model's number over its share of the connection's 30 days, the largest first, under the name the connection lists
    it by. */
-function ModelShares({ sub, models }: { sub: SubView; models: ModelTokens[] }) {
+function ModelShares({ models, modelNames }: { models: ModelTokens[]; modelNames?: SubView['models'] }) {
   const t = useT();
   const { language } = useLanguage();
   const whole = models.reduce((sum, m) => sum + m.total, 0);
   if (!whole) return null;
   const share = new Intl.NumberFormat(language, { style: 'percent' });
-  const name = (model: string | null) => (model === null ? t.subs.tokens.defaultModel : (sub.models?.find(m => m.id === model)?.name ?? model));
+  const name = (model: string | null) => (model === null ? t.subs.tokens.defaultModel : (modelNames?.find(m => m.id === model)?.name ?? model));
   return (
     <Block title={t.subs.tokens.byModel}>
       <Rows rows={models.map(m => [m.model ?? '', <bdi dir="auto">{name(m.model)}</bdi>, (
@@ -100,12 +100,26 @@ function TokenNote({ children }: { children: ReactNode }) {
   return <Blocks><Block wide title={t.subs.tokens.title}>{children}</Block></Blocks>;
 }
 
+/* Pure presentation of a period summary and model breakdown. */
+export function TokenReport({ tokens, models, modelNames }: { tokens: TokenPeriods; models: ModelTokens[]; modelNames?: SubView['models'] }) {
+  const t = useT();
+  const { language } = useLanguage();
+  return (
+    <Blocks>
+      <Block title={t.subs.tokens.title}>
+        <Rows rows={PERIODS.map(period => periodRow(t, language, period, tokens[period]))} />
+        {tokens.all.noData > 0 && <p className="cb-note">{t.subs.tokens.noData(tokens.all.noData)}</p>}
+      </Block>
+      <ModelShares models={models} modelNames={modelNames} />
+    </Blocks>
+  );
+}
+
 /* The Usage tab of a plan's card: the tokens of the subscription today, in 7 and 30 days and all along, each split into
    input, output and cache, with the turns whose program told none, and beside them the 30 days by model where turns told
    theirs. */
 export function UsagePanel({ sub }: { sub: SubView }) {
   const t = useT();
-  const { language } = useLanguage();
   const part = useTokens(sub);
   const load = useLoad([part]);
   const own = part.data;
@@ -113,13 +127,5 @@ export function UsagePanel({ sub }: { sub: SubView }) {
   if (load.phase !== 'done') return <TokenNote><LoadState load={load} /></TokenNote>;
   if (!own || own === NONE) return <TokenNote><p className="cb-note cb-row">{t.subs.tokens.none}</p></TokenNote>;
   const { tokens, models } = own;
-  return (
-    <Blocks>
-      <Block title={t.subs.tokens.title}>
-        <Rows rows={PERIODS.map(period => periodRow(t, language, period, tokens[period]))} />
-        {tokens.all.noData > 0 && <p className="cb-note">{t.subs.tokens.noData(tokens.all.noData)}</p>}
-      </Block>
-      <ModelShares sub={sub} models={models} />
-    </Blocks>
-  );
+  return <TokenReport tokens={tokens} models={models} modelNames={sub.models} />;
 }

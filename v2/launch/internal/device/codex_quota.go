@@ -17,9 +17,10 @@ type RateGroup struct {
 }
 
 type RateSnapshot struct {
-	Windows map[string]Window `json:"windows,omitempty"`
-	Blocked bool              `json:"blocked,omitempty"`
-	Groups  []RateGroup       `json:"groups,omitempty"`
+	Windows   map[string]Window `json:"windows,omitempty"`
+	Blocked   bool              `json:"blocked,omitempty"`
+	Groups    []RateGroup       `json:"groups,omitempty"`
+	CheckedAt int64             `json:"checkedAt,omitempty"`
 }
 
 type codexRateLimits struct {

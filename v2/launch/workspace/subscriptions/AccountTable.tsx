@@ -42,6 +42,7 @@ export type AccountRow = {
   orchestrator: boolean;
   canAssign: boolean;
   assignLabel: string;
+  assignmentReason?: string;
   limit?: { window: string; resetsAt?: number };
   windows?: Record<string, { used: number; resetsAt?: number }>;
   groups?: RateGroup[];
@@ -51,6 +52,14 @@ export type AccountRow = {
   removeLabel: string;
   manageLabel: string;
   removable: boolean;
+  noPlanQuota: string;
+  cancelSignIn: string;
+  keepAccount: string;
+  canCancel: boolean;
+  lastChecked?: string;
+  machineOnline?: Record<string,boolean>;
+  checkedAt?: number;
+  checkedLabel: string;
 };
 
 type Props = {
@@ -63,6 +72,7 @@ type Props = {
   checkAfterReset: string;
   weeklyLimitLabel: string;
   renderAccess: (id: string) => ReactNode;
+  onCancelAttempt: (id: string) => void;
 };
 
 function reading(r: AccountRow, window: string) {
@@ -88,12 +98,16 @@ function MachineList({ row }: { row: AccountRow }) {
   if (row.machines.length === 0) return <>{'\u2013'}</>;
   return (
     <ul className="where-list">
-      {row.machines.map(host => (
-        <li key={host} className="where-machine">
-          {host === row.activeHost && <i className="dot online" role="img" aria-label={t.machines.online} title={t.machines.online} />}
-          <bdi>{host}</bdi>
-        </li>
-      ))}
+      {row.machines.map(host => {
+        const online = row.machineOnline?.[host] ?? (host === row.activeHost ? true : undefined);
+        return (
+          <li key={host} className="where-machine">
+            {online === false && <i className="dot offline" role="img" aria-label={t.subs.states.offline} title={t.subs.states.offline} />}
+            {online === true && <i className="dot online" role="img" aria-label={t.machines.online} title={t.machines.online} />}
+            <bdi>{host}</bdi>
+          </li>
+        );
+      })}
     </ul>
   );
 }
@@ -111,8 +125,19 @@ function limitColumn(t: ReturnType<typeof useT>, window: string, now: number, ch
     },
     className: 'k-opt',
     cell: r => {
+      const rtf = new Intl.RelativeTimeFormat(document.documentElement.lang, { numeric: 'auto' });
+      const checkedFmt = new Intl.DateTimeFormat(document.documentElement.lang, { dateStyle: 'short', timeStyle: 'short' });
       const w = reading(r, window);
-      if (!w) return '\u2013';
+      if (!w) {
+        if (window === 'seven_day' && (r.providerId === 'custom_api' || r.providerId === 'local_model')) {
+          return (
+            <span className="cell-lim">
+              <span title={r.noPlanQuota} aria-label={r.noPlanQuota} style={{ fontSize: '1.4em' }}>∞</span>
+            </span>
+          );
+        }
+        return '\u2013';
+      }
       const used = w.used;
       if (isElapsed(w, now)) {
         return <span className="muted">{checkAfterReset}</span>;
@@ -120,10 +145,26 @@ function limitColumn(t: ReturnType<typeof useT>, window: string, now: number, ch
       const iso = w.resetsAt != null && w.resetsAt > 0 ? new Date(w.resetsAt * 1000).toISOString() : null;
       const duration = resetDurationAt(t, iso, now);
       const group = preferredGroup(r);
+      const diffMs = now - (r.checkedAt ?? 0);
+      const absMin = Math.floor(Math.abs(diffMs) / 60000);
+      const absHr = Math.floor(absMin / 60);
+      const absDay = Math.floor(absHr / 24);
+      const relAge = r.checkedAt != null
+        ? absDay >= 1 ? rtf.format(-absDay, 'day')
+        : absHr >= 1 ? rtf.format(-absHr, 'hour')
+        : absMin >= 1 ? rtf.format(-absMin, 'minute')
+        : rtf.format(0, 'second')
+        : '';
       return (
         <span className="cell-lim">
-          <Bar used={used} />
-          <span>{group && <bdi>{group.name} </bdi>}<b>{Math.round(used * 100)}%</b>{used >= 1 ? <span className="limit-held">{', ' + t.subs.limitReached(duration)}</span> : duration ? ', ' + t.subs.resetsIn(duration) : null}</span>
+          <span className="quota-meter"><Bar used={used} /><b>{Math.round(used * 100)}%</b></span>
+          <span className="quota-details">
+            {group && <bdi>{group.name}</bdi>}
+            {used >= 1 ? <span className="limit-held">{t.subs.limitReached(duration)}</span> : duration ? <span>{t.subs.resetsIn(duration)}</span> : null}
+            {r.checkedAt != null && (
+              <span title={checkedFmt.format(r.checkedAt)}>{r.checkedLabel} {relAge}</span>
+            )}
+          </span>
         </span>
       );
     },
@@ -156,28 +197,11 @@ function buildColumns(t: ReturnType<typeof useT>, now: number, checkAfterReset: 
       direction: 1,
       value: r => r.online ? 'ready' : r.status,
       className: 'k-status',
-      cell: r => {
-        const kindHint = r.providerId === 'local_model'
-          ? r.localLabel
-          : r.providerId === 'custom_api'
-            ? t.subs.kindHint.api_key
-            : t.subs.kindHint.personal;
-        return (
-          <span className="status-pair">
-            <span className="status-kind" role="img" tabIndex={0} title={kindHint} aria-label={kindHint}>
-              {r.providerId === 'local_model' ? <MachineIcon /> : r.providerId === 'custom_api' ? <KeyIcon /> : (
-                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                  <rect x="2" y="3" width="12" height="10" rx="1.5" stroke="currentColor" strokeWidth="1.2" />
-                  <line x1="2" y1="7" x2="14" y2="7" stroke="currentColor" strokeWidth="1.2" />
-                </svg>
-              )}
-            </span>
-            <span className={`status ${r.online ? 'ready' : r.status}`}>
-              {r.online ? t.subs.states.ready : r.statusLabel}
-            </span>
-          </span>
-        );
-      },
+      cell: r => (
+        <span className={`status ${r.online ? 'ready' : r.status}`} title={r.lastChecked} tabIndex={r.lastChecked ? 0 : undefined} aria-description={r.lastChecked}>
+          {r.online ? t.subs.states.ready : r.statusLabel}
+        </span>
+      ),
     },
     { key: 'serves', label: t.tables.serves, direction: 1, value: r => r.serves, cell: r => r.serves ?? '\u2013' },
     {
@@ -194,7 +218,26 @@ function buildColumns(t: ReturnType<typeof useT>, now: number, checkAfterReset: 
       direction: -1,
       value: r => r.tokens ?? null,
       className: 'k-opt',
-      cell: r => (r.tokens != null ? <TokenCount count={r.tokens} /> : '\u2013'),
+      cell: r => {
+        const kindHint = r.providerId === 'local_model'
+          ? r.localLabel
+          : r.providerId === 'custom_api'
+            ? t.subs.kindHint.api_key
+            : t.subs.kindHint.personal;
+        return (
+          <span className="token-pair">
+            <span className="token-kind" role="img" tabIndex={0} title={kindHint} aria-label={kindHint}>
+              {r.providerId === 'local_model' ? <MachineIcon /> : r.providerId === 'custom_api' ? <KeyIcon /> : (
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <rect x="2" y="3" width="12" height="10" rx="1.5" stroke="currentColor" strokeWidth="1.2" />
+                  <line x1="2" y1="7" x2="14" y2="7" stroke="currentColor" strokeWidth="1.2" />
+                </svg>
+              )}
+            </span>
+            {r.tokens != null ? <TokenCount count={r.tokens} /> : '\u2013'}
+          </span>
+        );
+      },
     },
     {
       key: 'agents',
@@ -208,7 +251,7 @@ function buildColumns(t: ReturnType<typeof useT>, now: number, checkAfterReset: 
 
 type DetailTab = 'people' | 'usage' | 'machines' | 'settings';
 
-function AccountDetails({ row, onManage, onRemove, onAssign, onAgent, assigning, now, checkAfterReset, renderAccess }: Pick<Props,'onManage' | 'onRemove' | 'onAssign' | 'onAgent' | 'assigning' | 'checkAfterReset' | 'renderAccess'> & {row: AccountRow; now: number}) {
+function AccountDetails({ row, onManage, onRemove, onAssign, onAgent, assigning, now, checkAfterReset, renderAccess, onCancelAttempt }: Pick<Props,'onManage' | 'onRemove' | 'onAssign' | 'onAgent' | 'assigning' | 'checkAfterReset' | 'renderAccess' | 'onCancelAttempt'> & {row: AccountRow; now: number}) {
   const t = useT();
   const [open, setOpen] = useState<DetailTab>('people');
   const tabs: { key: DetailTab; name: string; count?: number }[] = [
@@ -220,6 +263,7 @@ function AccountDetails({ row, onManage, onRemove, onAssign, onAgent, assigning,
   const reports = row.groups?.length
     ? row.groups.map(group => ({ label: group.name, source: { ...row, groups: undefined, limit: undefined, windows: group.windows } }))
     : [{ label: t.cards.tabs.usage, source: row }];
+  const cancelAction = row.canCancel ? <ConfirmAction label={row.cancelSignIn} detail={row.name + ' · ' + row.keepAccount} disabled={false} onConfirm={() => onCancelAttempt(row.id)} /> : null;
   return (
     <CardFrame label={row.name} accent={row.orchestrator} head={null}>
       <CardTabs label={row.name} tabs={tabs} open={open} onOpen={setOpen} marked={t.cards.tabs.marked}>
@@ -227,31 +271,40 @@ function AccountDetails({ row, onManage, onRemove, onAssign, onAgent, assigning,
           <div className="employee-panel">
             <Employees agents={row.agents} onAgent={onAgent} />
             <div className="entry-actions">
-              <ConfirmAction label={row.assignLabel} detail={row.name + ' · ' + row.providerName} disabled={assigning || !row.canAssign || row.orchestrator} onConfirm={() => onAssign(row.id)} />
+              {cancelAction}
+              {!row.canCancel && (row.status === 'pending' || row.status === 'failed') && (
+                <button type="button" className="btn" onClick={() => onManage(row.id)}>{row.manageLabel}</button>
+              )}
+              {row.assignmentReason && <p className="muted">{row.assignmentReason}</p>}
+              {row.status !== 'connecting' && row.status !== 'pending' && row.status !== 'failed' && (
+                <ConfirmAction label={row.assignLabel} detail={row.name + ' · ' + row.providerName} disabled={assigning || !row.canAssign || row.orchestrator} onConfirm={() => onAssign(row.id)} />
+              )}
             </div>
           </div>
         )}
         {open === 'usage' && (
           <>
-            {row.providerId !== 'local_model' && reports.map(report => {
-              const keys = new Set<string>([
-                ...Object.keys(report.source.windows ?? {}),
-                ...(report.source.limit?.window ? [report.source.limit.window] : []),
-              ]);
-              const available = [...keys].filter(key => reading(report.source, key));
-              if (available.length === 0) return null;
-              return (
-                <Blocks key={report.label}>
-                  <Block title={report.label}>
-                    {available.map(key => {
-                      const col = limitColumn(t, key, now, checkAfterReset);
-                      return <div key={key}><b>{windowName(t, key)}</b> {col.cell!(report.source)}</div>;
-                    })}
-                  </Block>
-                </Blocks>
-              );
-            })}
             <UsageDetails id={row.id} />
+            {row.providerId !== 'local_model' && (
+              <Blocks>
+                {reports.map(report => {
+                  const keys = new Set<string>([
+                    ...Object.keys(report.source.windows ?? {}),
+                    ...(report.source.limit?.window ? [report.source.limit.window] : []),
+                  ]);
+                  const available = [...keys].filter(key => reading(report.source, key));
+                  if (available.length === 0) return null;
+                  return (
+                    <Block key={report.label} title={report.label}>
+                      <Rows rows={available.map(key => {
+                        const col = limitColumn(t, key, now, checkAfterReset);
+                        return [key, windowName(t, key), col.cell!(report.source)];
+                      })} />
+                    </Block>
+                  );
+                })}
+              </Blocks>
+            )}
           </>
         )}
         {open === 'machines' && (
@@ -265,7 +318,7 @@ function AccountDetails({ row, onManage, onRemove, onAssign, onAgent, assigning,
         )}
         {open === 'settings' && (
           <Blocks>
-            <Block title={t.cards.account} actions={<div className="entry-actions"><button type="button" className="btn" onClick={() => onManage(row.id)}>{row.manageLabel}</button>{row.removable && <button type="button" className="btn ghost danger" onClick={() => onRemove(row.id, row.name)}>{row.removeLabel}</button>}</div>}>
+            <Block title={t.cards.account} actions={<div className="entry-actions">{cancelAction}<button type="button" className="btn" onClick={() => onManage(row.id)}>{row.manageLabel}</button>{row.removable && <button type="button" className="btn ghost danger" onClick={() => onRemove(row.id, row.name)}>{row.removeLabel}</button>}</div>}>
               <Rows rows={[[t.tables.provider, t.tables.provider, row.providerName], [t.tables.owner, t.tables.owner, row.owner]]} />
             </Block>
             {renderAccess(row.id)}
@@ -276,7 +329,7 @@ function AccountDetails({ row, onManage, onRemove, onAssign, onAgent, assigning,
   );
 }
 
-export default function AccountTable({ rows, onManage, onRemove, onAssign, onAgent, assigning, checkAfterReset, weeklyLimitLabel, renderAccess }: Props) {
+export default function AccountTable({ rows, onManage, onRemove, onAssign, onAgent, assigning, checkAfterReset, weeklyLimitLabel, renderAccess, onCancelAttempt }: Props) {
   const t = useT();
   const now = useNow();
 
@@ -308,7 +361,7 @@ export default function AccountTable({ rows, onManage, onRemove, onAssign, onAge
   ];
 
   const card = (row: AccountRow) => (
-    <AccountDetails key={row.id} row={row} onManage={onManage} onRemove={onRemove} onAssign={onAssign} onAgent={onAgent} assigning={assigning} now={now} checkAfterReset={checkAfterReset} renderAccess={renderAccess} />
+    <AccountDetails key={row.id} row={row} onManage={onManage} onRemove={onRemove} onAssign={onAssign} onAgent={onAgent} assigning={assigning} now={now} checkAfterReset={checkAfterReset} renderAccess={renderAccess} onCancelAttempt={onCancelAttempt} />
   );
 
   return (
@@ -320,6 +373,14 @@ export default function AccountTable({ rows, onManage, onRemove, onAssign, onAge
       card={card}
       search={search}
       filters={filters}
+      onSelect={id => {
+        if (id != null) {
+          const row = rows.find(r => r.id === id);
+          if (row && (row.status === 'connecting' || row.status === 'failed' || row.status === 'pending')) {
+            onManage(id);
+          }
+        }
+      }}
       empty={<div className="empty-connections"><SectionGlyph section="subscriptions" egypt={false} /><span>{t.subs.empty}</span></div>}
     />
   );

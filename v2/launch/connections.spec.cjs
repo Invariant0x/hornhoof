@@ -218,15 +218,14 @@ test('masked code waits for Enter',async({page,request,companyURL})=>{
 
 test('existing Codex account does not start a second login',async({page,request,companyURL})=>{
   await request.post(companyURL+'api/company',{data:{name:'Studio',world:'cyberpunk',template:'startup'}});
+  const basePlans=await (await request.get(companyURL+'api/plans')).json();
   let codexRequestCount=0;
+  let plansReadCount=0;
   await page.route('**/api/device/codex',route=>{codexRequestCount++;route.abort();});
-  await page.route('**/api/plans',async route=>{
-    const resp=await route.fetch();
-    const json=await resp.json();
-    json.connected=['codex'];
-    json.activity={codex:{stage:'saved',at:123}};
-    json.browserLogin=true;
-    await route.fulfill({response:resp,json});
+  await page.route('**/api/plans',route=>{
+    plansReadCount++;
+    const json={...basePlans,connected:['codex'],activity:{codex:{stage:'saved',at:123}},browserLogin:true};
+    route.fulfill({json});
   });
   await page.goto(companyURL+'#plans');
   const rows=page.locator('#company-sheet tr.rm').filter({hasText:'Codex'});
@@ -236,6 +235,7 @@ test('existing Codex account does not start a second login',async({page,request,
   await page.locator('.connect-form button[type=submit]').click();
   await expect(page.locator('#connection-add')).toBeVisible();
   await expect(page.locator('#device-start')).toBeVisible();
+  await expect.poll(()=>plansReadCount).toBeGreaterThanOrEqual(2);
   await page.locator('#provider-actions .ghost').click();
   expect(codexRequestCount).toBe(0);
 });

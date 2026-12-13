@@ -20,6 +20,8 @@ export type ConnectionEditor = {
   remove(id: string, name: string): void;
   startDevice(): Promise<void>;
   startTerminal(): Promise<void>;
+  canCancelAttempt(id: string): boolean;
+  cancelAttempt(id: string): Promise<boolean>;
   accountRows(state: Catalog, assignments: Record<string, Agent[]> | null): Connection[];
   footer: HTMLElement;
 };
@@ -28,7 +30,8 @@ type Agent = { id: string; name: string; department?: string; busy?: boolean; mo
 type Connection = { id: string; name: string; status: string; providerId: string; agents: Agent[] | null; limit?: { window: string; resetsAt?: number }; canAssign: boolean };
 type Catalog = { providers: { id: string; name: string; providerId?: string; method?: string; custom?: boolean }[]; hostOS?: string; ready?: string[]; connected?: string[]; terminalLogin?: string[] };
 type Windows = Record<string, { used: number; resetsAt?: number }>;
-type Summary = { owner?: string; host?: string; assignments?: Record<string, Agent[]>; audiences?: Record<string, Audience>; departments?: Department[]; rates?: Record<string, { windows?: Windows; blocked?: boolean; groups?: {name:string;windows:Windows;blocked?:boolean}[] }>; accounts?: Record<string, { owner?: string; machines?: string[]; tokens?: number; windows?: Windows }> };
+type RateSnapshot = { windows?: Windows; blocked?: boolean; groups?: {name:string;windows:Windows;blocked?:boolean}[]; checkedAt?: number };
+type Summary = { owner?: string; host?: string; machineOnline?: Record<string,boolean>; assignments?: Record<string, Agent[]>; audiences?: Record<string, Audience>; departments?: Department[]; rates?: Record<string, RateSnapshot>; lastRates?: Record<string, {at:number;snapshot:RateSnapshot}>; accounts?: Record<string, { owner?: string; machines?: string[]; tokens?: number; windows?: Windows }> };
 type Props = { editor: ConnectionEditor; labels: Record<string, string> & { connectionStates?: Record<string, string> }; onAgent: (id: string) => void; describeAgent: (agent: Agent) => Employee };
 
 export default function Subscriptions({ editor, labels, onAgent, describeAgent }: Props) {
@@ -42,14 +45,18 @@ export default function Subscriptions({ editor, labels, onAgent, describeAgent }
   const [revision, setRevision] = useState(0);
   const [assigning, setAssigning] = useState('');
   const [assignError, setAssignError] = useState(false);
+  const [cancelError, setCancelError] = useState(false);
+  const [cancelPending, setCancelPending] = useState(false);
   const [summaryRevision, setSummaryRevision] = useState(0);
   const [summaryFailed, setSummaryFailed] = useState(false);
   const [summaryLoading, setSummaryLoading] = useState(false);
+  const [ratesPending, setRatesPending] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
 
   useLayoutEffect(() => {
     const host = hostRef.current;
     if (!host) return;
+    setState(null);
     editor.mount(host, labels, {
       manage: true,
       changed: (s, f, id, completed) => {
@@ -113,14 +120,15 @@ export default function Subscriptions({ editor, labels, onAgent, describeAgent }
       let delay = 60000;
       try {
         const r = await fetchWithDeadline('/api/team/connections/rates', { signal: ctrl.signal });
-        if (!r.ok) return;
-        const data = await r.json() as { rates?: Summary['rates']; pending?: boolean };
+        if (!r.ok) { setRatesPending(false); return; }
+        const data = await r.json() as { rates?: Summary['rates']; lastRates?: Summary['lastRates']; pending?: boolean };
         if (!ctrl.signal.aborted && data.rates) {
-          setSummary(prev => prev ? { ...prev, rates: data.rates } : prev);
+          setSummary(prev => prev ? { ...prev, rates: data.rates, lastRates: data.lastRates } : prev);
+          setRatesPending(Boolean(data.pending));
         }
         if (data.pending) delay = 2500;
       } catch {
-        // offline keeps previous rates
+        if (!ctrl.signal.aborted) setRatesPending(false);
       } finally {
         if (!ctrl.signal.aborted) {
           timer = setTimeout(poll, delay);
@@ -168,7 +176,16 @@ export default function Subscriptions({ editor, labels, onAgent, describeAgent }
         const status = c.status;
         const orchestrator = c.agents?.some((a) => a.id === 'orchestrator') ?? false;
         const rates = summary?.rates?.[c.id];
-        const online = status === 'ready' || ((status === 'signedIn' || status === 'limited') && Boolean(rates?.windows && Object.keys(rates.windows).length));
+        const last = summary?.lastRates?.[c.id];
+        const past = !rates && (c.status === 'signedIn' || c.status === 'limited') ? last : undefined;
+        const machineOnline = summary?.machineOnline;
+        const anyReachable = machines.some((m) => machineOnline?.[m] ?? (m === summary?.host));
+        const now = Date.now();
+        const staleReading = past && (now - past.at) >= 10 * 60 * 1000;
+        const projectedStatus = staleReading && anyReachable ? 'unknown' : status;
+        const online = projectedStatus !== 'unknown' && (status === 'ready' || ((status === 'signedIn' || status === 'limited') && (Boolean(rates?.windows && Object.keys(rates.windows).length) || Boolean(past))));
+        const statusLabel = projectedStatus === 'unknown' ? labels.statusUnknown : status === 'signedIn' && !rates?.windows && !past && ratesPending ? labels.checking : states?.[status] ?? status;
+        const lastChecked = past ? labels.lastChecked + ' ' + new Intl.DateTimeFormat(document.documentElement.lang, {dateStyle:'short',timeStyle:'short'}).format(new Date(past.at)) : undefined;
         return {
           id: c.id,
           name: labels[c.id] || c.name,
@@ -179,16 +196,20 @@ export default function Subscriptions({ editor, labels, onAgent, describeAgent }
           machines: machines,
           activeHost: summary?.host,
           localLabel: labels.local_model,
-          status,
-          statusLabel: states?.[status] ?? status,
+          status: projectedStatus,
+          statusLabel,
           online,
           tokens: detail?.tokens,
-          windows: rates?.windows ?? detail?.windows,
-          groups: rates?.groups,
+          windows: rates?.windows ?? (past ? past.snapshot.windows : undefined) ?? detail?.windows,
+          groups: rates?.groups ?? (past ? past.snapshot.groups : undefined),
+          lastChecked,
+          checkedAt: rates?.checkedAt ?? past?.at,
+          checkedLabel: labels.lastChecked,
           agents: c.agents?.map(describeAgent) ?? null,
           orchestrator,
           limit: c.limit,
           canAssign: c.canAssign && Boolean(summary?.assignments) && !summaryFailed,
+          assignmentReason: !c.canAssign && status === 'signedIn' ? labels.agentUnavailable : undefined,
           assignLabel: assigning === c.id
             ? labels.assigningModel
             : orchestrator
@@ -196,13 +217,23 @@ export default function Subscriptions({ editor, labels, onAgent, describeAgent }
               : labels.useForOrchestrator,
           serves: resolveServes(c.id),
           removeLabel: labels.disconnect,
-          manageLabel: c.providerId === 'custom_api' || c.providerId === 'local_model' || c.providerId === 'glm' ? labels.editEndpoint : labels.reconnectAccount,
+          manageLabel: ['connecting','failed','pending'].includes(c.status) ? labels.continueSignIn : c.providerId === 'custom_api' || c.providerId === 'local_model' || c.providerId === 'glm' ? labels.editEndpoint : labels.reconnectAccount,
           removable: ['signedIn','ready','pending','restore','unreadable','limited'].includes(c.status),
+          noPlanQuota: labels.noPlanQuota,
+          cancelSignIn: labels.cancelSignIn,
+          keepAccount: labels.keepAccount,
+          canCancel: c.status === 'connecting' && editor.canCancelAttempt(c.id),
+          machineOnline: summary?.machineOnline,
         };
       })
     : [];
 
   const begin = (group: 'plan' | 'api', id?: string) => {
+    if (editing && id && id === selectedId) {
+      requestAnimationFrame(() => hostRef.current?.scrollIntoView({ block: 'nearest' }));
+      return;
+    }
+    setCancelError(false);
     editor.edit(group, id);
     setEditing(group);
     requestAnimationFrame(() => hostRef.current?.scrollIntoView({ block: 'nearest' }));
@@ -212,6 +243,22 @@ export default function Subscriptions({ editor, labels, onAgent, describeAgent }
     if (editing) { editor.edit(editing); }
     setEditing(null);
   };
+
+  async function onCancelAttempt(id: string) {
+    if (cancelPending) return;
+    setCancelPending(true);
+    setCancelError(false);
+    try {
+      const ok = await editor.cancelAttempt(id);
+      if (ok && selectedId === id) {
+        setEditing(null);
+      } else if (!ok) {
+        setCancelError(true);
+      }
+    } finally {
+      setCancelPending(false);
+    }
+  }
 
   async function assign(id: string) {
     if (assigning || summaryFailed || !summary?.assignments || !rows.some((r) => r.id === id && r.canAssign && !r.orchestrator)) return;
@@ -261,8 +308,8 @@ export default function Subscriptions({ editor, labels, onAgent, describeAgent }
             <p className="muted">{t.subs.intro}</p>
           </div>
           <div className="head-actions">
-            {editing !== 'plan' && <button className="btn" onClick={() => begin('plan')}>{t.subs.connect}</button>}
-            {editing !== 'api' && <button className="btn ghost" onClick={() => begin('api')}>{t.subs.connectApi}</button>}
+            {editing !== 'plan' && <button className="btn" disabled={!state || failed} onClick={() => begin('plan')}>{t.subs.connect}</button>}
+            {editing !== 'api' && <button className="btn ghost" disabled={!state || failed} onClick={() => begin('api')}>{t.subs.connectApi}</button>}
           </div>
         </div>
         {failed && (
@@ -274,6 +321,11 @@ export default function Subscriptions({ editor, labels, onAgent, describeAgent }
         {assignError && (
           <div role="alert">
             <p>{labels.cannotAssign}</p>
+          </div>
+        )}
+        {cancelError && (
+          <div role="alert">
+            <p>{labels.disconnectFailed}</p>
           </div>
         )}
         {summaryFailed && (
@@ -326,12 +378,12 @@ export default function Subscriptions({ editor, labels, onAgent, describeAgent }
               editor.footer)}
           </Edge>
         </div>
-        {!failed && state && (
+        {!failed && state && (summary || summaryFailed) && (
           <AccountTable checkAfterReset={labels.checkAfterReset} weeklyLimitLabel={labels.weeklyLimitLabel} rows={rows} onManage={(id) => {
             const conn = rows.find((r) => r.id === id);
             const group: 'plan' | 'api' = conn?.providerId === 'custom_api' || conn?.providerId === 'local_model' ? 'api' : 'plan';
             begin(group, id);
-          }} onRemove={(id, name) => editor.remove(id, name)} onAssign={(id) => void assign(id)} assigning={Boolean(assigning)} renderAccess={renderAccess} onAgent={onAgent} />
+          }} onRemove={(id, name) => editor.remove(id, name)} onAssign={(id) => void assign(id)} assigning={Boolean(assigning)} renderAccess={renderAccess} onAgent={onAgent} onCancelAttempt={(id) => void onCancelAttempt(id)} />
         )}
       </div>
     </section>

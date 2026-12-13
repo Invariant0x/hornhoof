@@ -1,5 +1,5 @@
 import {modelSetup} from './model-setup.js';
-import {deviceLogin, startDevice} from './device-login.js';
+import {deviceLogin, startDevice, ownsDevice, cancelDeviceFor} from './device-login.js';
 import {showChoices} from './choices.js';
 import {connectionState, accountRows} from './plan-status.js';
 import {fetchWithDeadline} from '../workspace/request.ts';
@@ -46,6 +46,7 @@ function planNotice(providers, current) {
   if (current?.status === 'limited') return connectionNotice(current);
   if (state.activity?.[selected]?.stage === 'failed') return labels.failedPlan;
   if (current) return connectionNotice(current);
+  if (manage) return '';
   const issue = providers.find(p=>['unreadable','restore','limited'].includes(p.status));
   return issue ? connectionNotice(issue) : '';
 }
@@ -133,7 +134,8 @@ async function refresh() {
   } catch { if (active.signal.aborted) return; failure = true; }
   if (!showing) return;
   draw();
-  if (!document.hidden && !byId('plan-instructions').hidden) timer = setTimeout(refresh,2500);
+  const hasConnecting = Object.values(state?.activity || {}).some(a => a.stage === 'connecting');
+  if (!document.hidden && (!byId('plan-instructions').hidden || hasConnecting)) timer = setTimeout(refresh,2500);
 }
 
 function resetCreation() {
@@ -148,6 +150,21 @@ export const connectionEditor = {
   startDevice,
   startTerminal,
   remove(id, name) { requestDisconnect(id, labels, disconnected, name); },
+  canCancelAttempt(id) {
+    return ownsDevice(id) || (selected === id && Boolean(loginAbort));
+  },
+  async cancelAttempt(id) {
+    if (state?.activity?.[id]?.stage !== 'connecting' || !connectionEditor.canCancelAttempt(id)) return false;
+    try {
+      if (selected === id && loginAbort) stopLogin();
+      else if (!(await cancelDeviceFor(id))) return false;
+      if (selected === id) connectionEditor.edit(group, undefined);
+      await refresh();
+      return true;
+    } catch {
+      return false;
+    }
+  },
   footer: byId('provider-actions'),
   mount(host, text, options) {
     if (activeHost === host) {
@@ -177,6 +194,7 @@ export const connectionEditor = {
     home?.appendChild(controls);
   },
   edit(newGroup, id) {
+    const wasConnecting = Boolean(loginAbort) || ownsDevice(selected) || state?.activity?.[selected]?.stage === 'connecting';
     if (id !== selected || !id) stopLogin();
     group = newGroup;
     resetCreation();
@@ -184,7 +202,7 @@ export const connectionEditor = {
     rechecking = id ? (state?.connected?.includes(id) || false) : false;
     lastSave = id ? state?.activity?.[id]?.at : undefined;
     draw();
-    if (manage && id) refresh();
+    if (manage && (id || wasConnecting)) refresh();
   }
 };
 

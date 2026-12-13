@@ -1,6 +1,7 @@
 export const messages = {
   en: {
     connectionStates: {disconnected:'Not connected',ready:'Chat ready',signedIn:'Signed in',limited:'Limit reached',pending:'Check needed',connecting:'Connecting…',restore:'Reopen project',unreadable:'Reconnect',failed:'Sign-in failed',unknown:'Unavailable'},
+    cancelSignIn:'Cancel sign-in', continueSignIn:'Continue sign-in', keepAccount:'This stops sign-in. Any previously connected account stays saved.', noPlanQuota:'No subscription quota. API charges and machine limits can still apply.',
     reopenForChat:name => name+' is saved. Reopen this project in the Hornhoof project manager to use it in chat.',
     accountOnly:name => name+' sign-in is saved. Chat and terminal access are unavailable for this account.',
     unreadablePlan:name => 'Unable to read the saved connection for '+name+'. Connect it again.',
@@ -32,6 +33,8 @@ export const messages = {
     shareIncomplete: "The company is saved. Open Settings to finish its public link.",
     agentName: "Agent",
     askOwner: "Ask the owner to connect a model.",
+    agentUnavailable: 'This account is connected. Chat and terminal sessions are not available for it yet, so it cannot run the orchestrator.',
+    lastChecked: 'Last checked', statusUnknown: 'Status unknown',
 
     settingsLabel:'Settings',comingSoon:'Coming soon',openingAgent:'Opening the agent terminal…',sections:'Sections',account:'Account',noTasks:'No tasks yet',loadingWorld:'Loading your world…',worldFailed:'The world could not load.',map:'Company map',orchestrator:'Orchestrator',replyModel:'Reply with',you:'You',welcome:'I’m your orchestrator. What would you like your company to achieve first?',waitingReply:'Waiting for a reply…',noAgentModel:'Connect an API or local model in model connections to start a conversation.',agentError:'Could not complete the request.',
     addConnection:'Add another account', connectionName:'Connection name', createConnection:'Continue', duplicateConnection:'That name is in use. Choose another.', invalidConnection:'Enter a name of up to 60 characters.', creatingConnection:'Adding connection…', pickPlanHint:'Choose one plan to connect.', deviceHint:'Connect to get a sign-in link and a one-time code.', modelPanelHint:'Use an API key or a model running on this machine.', accountLabelHint:'This name is only a label. Connect the account in the next step.', weeklyLimitLabel:'Limit', accessAudience:'Who can use this connection', accessPrivate:'Only me', accessDepartments:'Selected departments', accessCompany:'Whole company', accessUseOnly:'People can use this connection through their agents. Only you can change its settings.',
@@ -67,6 +70,7 @@ export const messages = {
   },
   ru: {
     connectionStates: {disconnected:'Нет подключения',ready:'Чат доступен',signedIn:'Вход выполнен',limited:'Лимит исчерпан',pending:'Нужна проверка',connecting:'Подключаем…',restore:'Открой проект',unreadable:'Подключи заново',failed:'Ошибка входа',unknown:'Нет данных'},
+    cancelSignIn:'Отменить вход', continueSignIn:'Продолжить вход', keepAccount:'Вход будет отменен. Уже подключенный аккаунт сохранится.', noPlanQuota:'Без лимита подписки. Действуют тариф API и ограничения машины.',
     reopenForChat:name => 'Подключение '+name+' сохранено. Открой проект заново через менеджер проектов Hornhoof, чтобы пользоваться чатом.',
     accountOnly:name => 'Вход в '+name+' сохранен. Чат и терминал пока недоступны для этого аккаунта.',
     unreadablePlan:name => 'Не удалось прочитать подключение '+name+'. Подключи его заново.',
@@ -98,6 +102,8 @@ export const messages = {
     shareIncomplete: "Компания сохранена. Завершите настройку ссылки в настройках.",
     agentName: "Агент",
     askOwner: "Попросите владельца подключить модель.",
+    agentUnavailable: 'Аккаунт подключен. Чат и терминал для него пока недоступны, поэтому назначить его оркестратору нельзя.',
+    lastChecked: 'Последняя проверка', statusUnknown: 'Статус неизвестен',
 
     settingsLabel:'Настройки',comingSoon:'Скоро',openingAgent:'Открываем терминал агента…',sections:'Разделы',account:'Учетная запись',noTasks:'Пока без задач',loadingWorld:'Мир загружается…',worldFailed:'Не удалось загрузить мир.',map:'Карта компании',orchestrator:'Оркестратор',replyModel:'Модель для ответа',you:'Ты',welcome:'Я твой оркестратор. Чего ты хочешь добиться с командой в первую очередь?',waitingReply:'Ждем ответа…',noAgentModel:'Чтобы начать разговор, добавь API или локальную модель в подключениях.',agentError:'Не удалось завершить запрос.',
     addConnection:'Добавить другой аккаунт', connectionName:'Название подключения', createConnection:'Дальше', duplicateConnection:'Это название уже занято. Выбери другое.', invalidConnection:'Введи название до 60 символов.', creatingConnection:'Добавляем подключение…', pickPlanHint:'Выбери одну подписку для подключения.', deviceHint:'Нажми «Подключить», чтобы получить ссылку и одноразовый код.', modelPanelHint:'Используй ключ API или модель на этой машине.', accountLabelHint:'Это название - только метка. Подключи аккаунт на следующем шаге.', weeklyLimitLabel:'Лимит', accessAudience:'Кто может использовать это подключение', accessPrivate:'Только я', accessDepartments:'Выбранные отделы', accessCompany:'Вся компания', accessUseOnly:'Люди могут использовать это подключение через своих агентов. Только вы можете менять его настройки.',
