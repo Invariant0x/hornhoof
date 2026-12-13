@@ -1,3 +1,5 @@
+import workspaceRoutes from './workspace-routes.json' with { type: 'json' };
+
 const el = (id) => document.getElementById(id);
 const section = el('scene-step');
 let active;
@@ -7,6 +9,19 @@ export function leaveWorkspace() {
   active.controller.abort();
   active.map?.destroy();
   active = null;
+}
+
+function focusAgent(visit) {
+  if (visit.options.page !== workspaceRoutes.map) return;
+  if (!el('agent-window')) return;
+  const host = el('map-host');
+  const cover = el('agent-window').getBoundingClientRect(),
+    view = host.getBoundingClientRect();
+  const middle =
+    cover.width > view.width * 0.75
+      ? { x: view.width / 2, y: cover.top / 2 }
+      : { x: cover.left / 2, y: view.height / 2 };
+  visit.map?.focusAgent?.(middle);
 }
 
 export function enterWorkspace(options) {
@@ -51,14 +66,7 @@ export function enterWorkspace(options) {
     signal.throwIfAborted();
     const openAgent = () => {
       visit.conversation?.show();
-      if (!el('agent-window')) return;
-      const cover = el('agent-window').getBoundingClientRect(),
-        view = host.getBoundingClientRect();
-      const middle =
-        cover.width > view.width * 0.75
-          ? { x: view.width / 2, y: cover.top / 2 }
-          : { x: cover.left / 2, y: view.height / 2 };
-      visit.map?.focusAgent?.(middle);
+      focusAgent(visit);
     };
     const progress = (value) => {
       if (!signal.aborted) bar.value = Math.max(bar.value, value);
@@ -86,7 +94,7 @@ export function enterWorkspace(options) {
     section.dataset.state = 'ready';
     loading.hidden = true;
     workspace.inert = false;
-    openAgent();
+    focusAgent(visit);
   }
   mount().catch(() => {
     if (signal.aborted) return;

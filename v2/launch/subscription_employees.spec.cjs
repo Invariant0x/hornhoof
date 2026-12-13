@@ -60,8 +60,38 @@ test('employee tile opens its conversation', async ({page, companyURL}) => {
   );
   expect(overflow).toBe(true);
 
+  await tile.scrollIntoViewIfNeeded();
+  await tile.evaluate(el => el.scrollIntoView({block: 'center'}));
+
+  const urlBefore = page.url();
+  const scrollBefore = await page.locator('#company-sheet').evaluate(el => el.scrollTop);
+
+  const reqPromise = page.waitForRequest(
+    r => r.url().includes('/api/agents/head-operations/conversation') && r.method() === 'GET'
+  );
   await tile.locator('.emp-open').click();
+  await reqPromise;
+
   await expect(page.locator('#agent-window')).toBeVisible();
   await expect(page.locator('#agent-window')).toContainText(name);
-  await expect(page.locator('#company-sheet')).toBeHidden();
+  await expect(page.locator('#company-sheet')).toBeVisible();
+  expect(page.url()).toBe(urlBefore);
+  const scrollAfter = await page.locator('#company-sheet').evaluate(el => el.scrollTop);
+  expect(scrollAfter).toBe(scrollBefore);
+
+  await page.locator('#agent-window .window-minimize').click();
+  await expect(page.locator('#agent-window')).toBeHidden();
+
+  await page.locator('#agent-dock .agent-strip-open').click();
+  await expect(page.locator('#agent-window')).toBeVisible();
+  await expect(page.locator('#agent-window')).toContainText(name);
+
+  await page.locator('#agent-window .window-close').click();
+  await expect(page.locator('#agent-window')).toBeHidden();
+
+  await expect(page.locator('#company-sheet')).toBeVisible();
+  await expect(tile).toBeVisible();
+  expect(page.url()).toBe(urlBefore);
+  const scrollFinal = await page.locator('#company-sheet').evaluate(el => el.scrollTop);
+  expect(scrollFinal).toBe(scrollBefore);
 });

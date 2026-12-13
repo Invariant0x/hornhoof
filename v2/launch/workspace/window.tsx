@@ -50,7 +50,7 @@ type Options = {
   logout: () => Promise<void>;
   connectionEditor: ConnectionEditor;
 };
-type Mode = 'open' | 'minimized' | 'closed';
+type Mode = 'initial' | 'open' | 'minimized' | 'closed';
 
 function describe(agent: Agent, opts: Options) {
   const identity = agentIdentity(agent, opts.pack, opts.language);
@@ -95,8 +95,9 @@ function Conversation({
     [failed, fail] = useState(false);
   const base = '/api/agents/' + encodeURIComponent(agent.id);
   const path = !options.remote && agent.id === 'orchestrator' ? '/api/orchestrator' : base + '/conversation';
+  const visible = mode === 'open';
   const { view, unavailable, confirmed, submit, refresh, chooseProvider } = useConversation(
-    mode === 'open' && options.page === workspaceRoutes.map,
+    visible,
     path,
   );
   const unread = view?.inbox?.unread ?? 0;
@@ -104,7 +105,7 @@ function Conversation({
   const model = conversationModel(view);
   const turns = view?.turns || [];
   const { log, onScroll } = useChatScroll(
-    !terminal && mode === 'open',
+    !terminal && visible,
     turns.map((v) => v.id + v.state + v.reply?.length).join('/'),
   );
   async function send() {
@@ -129,6 +130,7 @@ function Conversation({
     }
   }
   if (mode === 'closed') return null;
+  const hidden = mode === 'initial';
   const welcome = options.pack.opening?.[options.language] || options.pack.opening?.en || labels.welcome;
   const action = terminal ? t.window.showChat : t.window.showTerminal;
   const connect = (
@@ -195,7 +197,7 @@ function Conversation({
   );
   const nameOf = (a: Agent) => agentTitle(a, options);
   const title = nameOf(agent);
-  return (
+  const layout = (
     <AgentWindowLayout
       id="agent-window"
       title={title}
@@ -370,6 +372,7 @@ function Conversation({
       )}
     </AgentWindowLayout>
   );
+  return <div hidden={hidden}>{layout}</div>;
 }
 
 export async function mountWindow(options: Options, signal: AbortSignal, camera: Camera, initialScale: number) {
@@ -379,7 +382,8 @@ export async function mountWindow(options: Options, signal: AbortSignal, camera:
   let open: () => void;
   let setScale: (k: number) => void;
   function App({ opts, words }: { opts: Options; words: Messages }) {
-    const [mode, setMode] = useState<Mode>('open');
+    const [mode, setMode] = useState<Mode>('initial');
+    const effective = mode === 'initial' && opts.page === workspaceRoutes.map ? 'open' : mode;
     const [scale, report] = useState(initialScale);
     const [agents, setAgents] = useState<Agent[]>(opts.remote ? [] : [orchestrator]);
     const [selected, setSelected] = useState('');
@@ -401,7 +405,7 @@ export async function mountWindow(options: Options, signal: AbortSignal, camera:
         });
       return () => controller.abort();
     }, [opts.page, attempt]);
-    const current = agents.find((a) => a.id === selected) || agents[0];
+    const current = selected ? agents.find((a) => a.id === selected) : agents[0];
     useEffect(() => {
       const button = el('open-agent');
       button.hidden = !current;
@@ -421,7 +425,7 @@ export async function mountWindow(options: Options, signal: AbortSignal, camera:
         <Navigation options={opts} camera={camera} scale={scale} />
         {opts.page === workspaceRoutes.subscriptions && !opts.remote && (
           <Suspense fallback={null}>
-            <Subscriptions editor={opts.connectionEditor} labels={opts.labels} onAgent={(id) => { setSelected(id); setMode('open'); location.hash = workspaceRoutes.map; }} describeAgent={(a) => describe(a, opts)} />
+            <Subscriptions editor={opts.connectionEditor} labels={opts.labels} onAgent={(id) => { setSelected(id); setMode('open'); }} describeAgent={(a) => describe(a, opts)} />
           </Suspense>
         )}
         {opts.page === workspaceRoutes.tasks && (
@@ -447,7 +451,7 @@ export async function mountWindow(options: Options, signal: AbortSignal, camera:
             agents={agents}
             changeAgent={setSelected}
             options={opts}
-            mode={mode}
+            mode={effective}
             setMode={setMode}
           />
         )}

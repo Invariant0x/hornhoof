@@ -288,6 +288,7 @@ body:has(#scene-step:not([hidden])) {padding:0;overflow:hidden}
 #open-agent {min-height:44px;padding:6px 16px}
 #account-menu {z-index:12;max-height:calc(100dvh - 72px);overflow:auto}
 #account-menu .mi {text-decoration:none}
+#agent-mount [hidden] > #agent-window {display:none}
 #agent-window {background-color:var(--surface);background-image:var(--panel-paint,none);background-size:var(--panel-size,auto);border-image:var(--window-frame,none)}
 #agent-window .agent-note {margin:0;padding:4px 12px;font:13px var(--f-body)}
 #agent-window .t-bar button:disabled {opacity:.62}
@@ -321,7 +322,7 @@ body:has(#scene-step:not([hidden])) {padding:0;overflow:hidden}
 
 .workspace-sheet {position:absolute;z-index:4;inset-block:76px 68px;inset-inline-start:50%;transform:translateX(-50%);width:min(47rem,calc(100% - 48px));overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:clamp(18px,3vw,34px);background:var(--surface) var(--panel-paint,none);background-size:var(--panel-size,auto);border:1px solid var(--line);border-image:var(--drawer-frame,none);box-shadow:0 12px 40px var(--shadow)}
 #settings-pane h2 {margin:0 0 16px;font:600 clamp(1.4rem,3vw,2.2rem)/1.2 var(--f-display)}
-#workspace:is(:has(.workspace-sheet:not([hidden])),:has(.subscriptions-page)) :is(#agent-window,#agent-dock,#open-agent,#game-camera) {display:none}
+#workspace:is(:has(.workspace-sheet:not([hidden])),:has(.subscriptions-page)) :is(#open-agent,#game-camera) {display:none}
 .subscriptions-page #model-address-fields:not([hidden]) {display:grid;align-items:end;gap:12px}
 .subscriptions-page #model-address-fields:not([hidden]) input,.subscriptions-page #model-address-fields:not([hidden]) select {box-sizing:border-box;min-height:44px;margin:0}
 .subscriptions-page .empty-connections {display:flex;flex-direction:column;align-items:center;gap:10px;padding:28px 16px;text-align:center}
