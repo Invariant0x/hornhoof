@@ -165,6 +165,57 @@ test('login terminal link and cancel',async({page,request,companyURL})=>{
   await expect(page.locator('#login-terminal-link')).not.toHaveAttribute('href',/./);
 });
 
+test('masked code waits for Enter',async({page,request,companyURL})=>{
+  const code='mock-pass-123#xyz';
+  await request.post(companyURL+'api/company',{data:{name:'Studio',world:'cyberpunk',template:'startup'}});
+  await page.route('**/api/plans',async route=>{
+    const resp=await route.fetch();
+    const json=await resp.json();
+    json.terminalLogin=['claude'];
+    await route.fulfill({response:resp,json});
+  });
+  const wsMsgs=[];
+  await page.routeWebSocket('**/api/login-terminal/claude',ws=>{
+    ws.onMessage(m=>wsMsgs.push(JSON.parse(m.toString())));
+    ws.send(JSON.stringify({type:'ready'}));
+    ws.send(JSON.stringify({type:'data',data:'https://claude.ai/oauth/authorize?demo=1\n'}));
+  });
+  await page.goto(companyURL+'#plans');
+  await page.locator('#company-sheet .head-actions .btn:not(.ghost)').click();
+  await page.locator('.connect-form input[value="claude"]').check();
+  await page.locator('.connect-form button[type=submit]').click();
+  await expect(page.locator('#login-terminal-start')).toBeHidden();
+  await expect(page.locator('#login-terminal-link')).toHaveAttribute('href',/claude\.ai/);
+  const term=page.locator('#login-terminal .xterm textarea');
+  await term.focus();
+  await page.keyboard.type('x');
+  await expect(page.locator('#login-terminal-status')).toContainText('Code entered');
+  await page.keyboard.press('Backspace');
+  await expect(page.locator('#login-terminal-status')).not.toContainText('Code entered');
+  await expect.poll(()=>page.evaluate(()=>!!document.querySelector('#login-terminal .xterm.terminal'))).toBe(true);
+  for(let i=0;i<2;i++){
+    await term.evaluate((el,c)=>{
+      const dt=new DataTransfer();
+      dt.setData('text/plain',c);
+      const event=new ClipboardEvent('paste',{bubbles:true,cancelable:true});
+      Object.defineProperty(event,'clipboardData',{value:dt});
+      el.dispatchEvent(event);
+    },code);
+  }
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('#login-terminal-status')).toContainText('Code entered');
+  await expect(page.locator('#login-terminal')).not.toContainText(code);
+  await expect.poll(()=>wsMsgs.filter(m=>m.type==='input').length).toBe(0);
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Enter');
+  await expect.poll(()=>wsMsgs.filter(m=>m.type==='input').length).toBe(1);
+  const inputs=wsMsgs.filter(m=>m.type==='input');
+  expect(inputs).toHaveLength(1);
+  expect(inputs[0].data).toBe(code+'\n');
+  await page.locator('#provider-actions .ghost').click();
+  await expect(page.locator('#login-terminal')).toBeHidden();
+});
+
 test('existing Codex account does not start a second login',async({page,request,companyURL})=>{
   await request.post(companyURL+'api/company',{data:{name:'Studio',world:'cyberpunk',template:'startup'}});
   let codexRequestCount=0;

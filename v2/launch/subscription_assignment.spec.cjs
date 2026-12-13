@@ -244,7 +244,7 @@ test('Confirm the selected audience', async ({ page, request, companyURL }) => {
     route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify({ assignments: {}, audiences: {}, departments: [{ id: 'design', name: 'Design' }] }),
+      body: JSON.stringify({ assignments: {}, audiences: putCount ? {local_model: {mode:'company'}} : {}, departments: [{ id: 'design', name: 'Design' }] }),
     })
   );
 
@@ -266,7 +266,23 @@ test('Confirm the selected audience', async ({ page, request, companyURL }) => {
 
   await sheet.getByRole('tab', { name: 'Settings' }).click();
 
-  await sheet.locator('.connection-access input[type=radio][value=company]').check();
+  const companyRadio = sheet.locator('.connection-access input[type=radio][value=company]');
+  await companyRadio.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+
+  const geometry = () => sheet.evaluate(s => {
+    const input = s.querySelector('.connection-access input[type=radio][value=company]');
+    return { scrollTop: s.scrollTop, inputTop: input.getBoundingClientRect().top };
+  });
+
+  const before = await geometry();
+
+  await sheet.locator('.connection-access input[type=radio][value=departments]').check();
+
+  await companyRadio.check();
+
+  const after = await geometry();
+  expect(Math.abs(after.scrollTop - before.scrollTop)).toBeLessThanOrEqual(2);
+  expect(Math.abs(after.inputTop - before.inputTop)).toBeLessThanOrEqual(2);
 
   await sheet.getByRole('button', { name: 'Save' }).click();
 
@@ -274,14 +290,36 @@ test('Confirm the selected audience', async ({ page, request, companyURL }) => {
   await expect(dialog).toBeVisible();
   await expect(dialog).toContainText('Whole company');
 
+  const colorInfo = await dialog.getByRole('button', { name: 'Save' }).evaluate(btn => {
+    const actualColor = getComputedStyle(btn).color;
+    const probe = btn.ownerDocument.createElement('span');
+    probe.style.color = 'var(--on-btn)';
+    btn.appendChild(probe);
+    const expectedColor = getComputedStyle(probe).color;
+    probe.remove();
+    const actualBg = getComputedStyle(btn).backgroundColor;
+    return { actualColor, expectedColor, actualBg };
+  });
+  expect(colorInfo.actualColor).toBe(colorInfo.expectedColor);
+  expect(colorInfo.actualBg).not.toBe(colorInfo.actualColor);
+
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
   expect(putCount).toBe(0);
+
+  const atSave = await geometry();
 
   await sheet.getByRole('button', { name: 'Save' }).click();
   await expect(dialog).toBeVisible();
   await dialog.getByRole('button', { name: 'Save' }).click();
 
   await expect.poll(() => putCount).toBe(1);
-  expect(putBodies[0]).toEqual({ mode: 'company' });
+
+  await expect(putBodies[0]).toEqual({ mode: 'company' });
+  await expect(companyRadio).toBeEnabled();
+  await expect(companyRadio).toBeChecked();
+
+  const restored = await geometry();
+  expect(Math.abs(restored.scrollTop - atSave.scrollTop)).toBeLessThanOrEqual(2);
+  expect(Math.abs(restored.inputTop - atSave.inputTop)).toBeLessThanOrEqual(2);
 });

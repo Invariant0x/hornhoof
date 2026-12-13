@@ -63,4 +63,27 @@ describe('fitTable', () => {
     expect(table.dataset.fit).toBe('entries');
     expect(row.style.display).toBe('');
   });
+
+  it('retains host height only during measurement and restores it after', () => {
+    const host = document.createElement('div');
+    const table = document.createElement('table');
+    const row = table.createTBody().insertRow();
+    row.className = 'det';
+    host.append(table);
+    Object.defineProperty(host, 'clientWidth', { value: 1000 });
+    Object.defineProperty(host, 'offsetHeight', { value: 830 });
+    row.style.display = '';
+    host.style.minBlockSize = '20px';
+    let capturedMinBlockSize: string | null = null;
+    Object.defineProperty(table, 'scrollWidth', {
+      get: () => {
+        capturedMinBlockSize = host.style.minBlockSize;
+        return 900;
+      },
+    });
+    fitTable(table);
+    expect(capturedMinBlockSize).toBe('830px');
+    expect(host.style.minBlockSize).toBe('20px');
+    expect(row.style.display).toBe('');
+  });
 });

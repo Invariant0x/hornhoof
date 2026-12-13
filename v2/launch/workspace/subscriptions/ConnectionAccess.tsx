@@ -31,6 +31,14 @@ export default function ConnectionAccess({ id, audience, departments, labels, on
 
   useEffect(() => () => { abortRef.current?.abort(); }, []);
 
+  useEffect(() => {
+    setMode(audience.mode);
+    setSelected(new Set(audience.departments ?? []));
+    setError(false);
+    setSaving(false);
+    abortRef.current = null;
+  }, [audience]);
+
   const dirty = mode !== audience.mode ||
     (mode === 'departments' && (
       audience.departments === undefined ||
@@ -83,12 +91,16 @@ export default function ConnectionAccess({ id, audience, departments, labels, on
               {labels[m.labelKey]}
             </label>
           ))}
-          {mode === 'departments' && departments.map(dept => (
-            <label key={dept.id}>
-              <input type="checkbox" value={dept.id} checked={selected.has(dept.id)} onChange={() => toggleDept(dept.id)} />
-              {dept.name}
-            </label>
-          ))}
+          {departments.length > 0 && (
+            <div className="department-options" role="group" aria-label={labels.accessDepartments}>
+              {departments.map(dept => (
+                <label key={dept.id}>
+                  <input type="checkbox" value={dept.id} disabled={mode !== 'departments'} checked={mode === 'departments' && selected.has(dept.id)} onChange={() => toggleDept(dept.id)} />
+                  {dept.name}
+                </label>
+              ))}
+            </div>
+          )}
         </fieldset>
         {error && <p role="alert">{t.common.somethingWrong}</p>}
         <ConfirmAction

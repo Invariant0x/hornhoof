@@ -20,6 +20,9 @@ export function mountLoginTerminal(
   let urlFound = false;
   let ready = false;
   let onDataDisposable: { dispose(): void } | null = null;
+  let pendingCode = '';
+  let submitted = false;
+  let maskLen = 0;
 
   const term = new Terminal({ convertEol: true, fontSize: 13, scrollback: 120 });
   term.open(container);
@@ -27,9 +30,32 @@ export function mountLoginTerminal(
   fit();
   const stop = observeTerminalFit(term, container, fit);
 
+  const updateMask = (): void => {
+    const target = Math.min(pendingCode.length, 8);
+    if (target > maskLen) {
+      if (maskLen === 0 && term.cols - term.buffer.active.cursorX <= 8) {
+        term.write('\r\n');
+      }
+      term.write('\u25CF'.repeat(target - maskLen));
+    } else if (target < maskLen) {
+      term.write('\b \b'.repeat(maskLen - target));
+    }
+    maskLen = target;
+  };
+
+  const setCode = (next: string): void => {
+    const tooLong = next.length > 2048;
+    pendingCode = tooLong ? '' : next;
+    updateMask();
+    const label = tooLong ? labels.terminalTooLong : pendingCode ? labels.codeEntered : labels.terminalHint;
+    if (status.textContent !== label) status.textContent = label;
+  };
+
   const cleanup = (): void => {
     if (disposed) return;
     disposed = true;
+    pendingCode = '';
+    maskLen = 0;
     if (onDataDisposable) { onDataDisposable.dispose(); onDataDisposable = null; }
     stop();
     if (socket) {
@@ -41,6 +67,7 @@ export function mountLoginTerminal(
         socket.close();
       }
     }
+    link.removeEventListener('click', focusInput);
     link.removeAttribute('href');
     link.textContent = '';
     link.hidden = true;
@@ -52,6 +79,10 @@ export function mountLoginTerminal(
   };
 
   const onAbort = (): void => { cleanup(); };
+
+  const focusInput = (): void => {
+    if (!disposed && ready && !submitted) term.focus();
+  };
 
   const expectedHost = id.split('.')[0] === 'antigravity'
     ? 'accounts.google.com'
@@ -81,6 +112,36 @@ export function mountLoginTerminal(
     document.getElementById('login-terminal-start')!.hidden = false;
   };
 
+  // Provider pipes have no echo
+  const handleInput = (data: string): void => {
+    if (disposed || !ready || submitted || !socket || socket.readyState !== WebSocket.OPEN) return;
+
+    if (data === '\r' || data === '\n') {
+      if (!pendingCode) return;
+      const code = pendingCode;
+      pendingCode = '';
+      maskLen = 0;
+      submitted = true;
+      status.textContent = labels.checking;
+      status.classList.add('busy');
+      socket.send(JSON.stringify({ type: 'input', data: code + '\n' }));
+      return;
+    }
+
+    if (data === '\x7f' || data === '\x08') {
+      return setCode(pendingCode.slice(0, -1));
+    }
+
+    if (data === '\x15') {
+      return setCode('');
+    }
+
+    const trimmed = data.trim();
+    if (/^[!-~]+$/.test(trimmed)) {
+      return setCode(data.length > 1 ? trimmed : pendingCode + trimmed);
+    }
+  };
+
   const handleMessage = (event: MessageEvent): void => {
     if (disposed) return;
     let msg: { type: string; data?: string };
@@ -91,10 +152,7 @@ export function mountLoginTerminal(
       status.classList.remove('busy');
       term.focus();
       if (!onDataDisposable) {
-        onDataDisposable = term.onData((data: string) => {
-          if (disposed || !ready || !socket || socket.readyState !== WebSocket.OPEN) return;
-          socket.send(JSON.stringify({ type: 'input', data }));
-        });
+        onDataDisposable = term.onData(handleInput);
       }
     } else if (msg.type === 'data') {
       if (msg.data) {
@@ -120,6 +178,8 @@ export function mountLoginTerminal(
   socket.onmessage = handleMessage;
   socket.onclose = handleClose;
   socket.onerror = handleClose;
+
+  link.addEventListener('click', focusInput);
 
   signal.addEventListener('abort', onAbort, { once: true });
 }

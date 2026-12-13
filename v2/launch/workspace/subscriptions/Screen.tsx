@@ -11,6 +11,8 @@ import ConnectionAccess from './ConnectionAccess';
 import type { Audience, Department } from './ConnectionAccess';
 import type { Employee } from './Employees';
 
+const ownerAudience: Audience = {mode:'owner'};
+
 export type ConnectionEditor = {
   mount(host: HTMLElement, labels: Record<string, string>, options: { manage: boolean; changed: (state: Catalog | null, failed: boolean, selectedId?: string | null, completed?: boolean) => void }): void;
   unmount(host: HTMLElement): void;
@@ -96,7 +98,7 @@ export default function Subscriptions({ editor, labels, onAgent, describeAgent }
   const resolveAccess = (id: string): { audience: Audience; departments: Department[] } | null => {
     if (!summary?.audiences || !summary?.departments) return null;
     if (!state?.connected?.includes(id)) return null;
-    const audience = summary.audiences[id] ?? { mode: 'owner' as const };
+    const audience = summary.audiences[id] ?? ownerAudience;
     return { audience, departments: summary.departments };
   };
 
@@ -183,7 +185,7 @@ export default function Subscriptions({ editor, labels, onAgent, describeAgent }
     if (!resolved) return null;
     return (
       <ConnectionAccess
-        key={id + JSON.stringify(resolved.audience)}
+        key={id}
         id={id}
         labels={labels}
         departments={resolved.departments}
@@ -200,7 +202,7 @@ export default function Subscriptions({ editor, labels, onAgent, describeAgent }
   const activeName = activeProvider ? displayName(activeProvider) : '';
 
   return (
-    <section id="company-sheet" className="subscriptions-page" aria-labelledby="connections-heading">
+    <section id="company-sheet" className="subscriptions-page" aria-labelledby="connections-heading" aria-busy={summaryLoading}>
       <div className="people subs">
         <div className="people-head">
           <div>
@@ -230,7 +232,7 @@ export default function Subscriptions({ editor, labels, onAgent, describeAgent }
           </div>
         )}
         {!failed && !state && !summaryLoading && <p>{t.common.loading}</p>}
-        {summaryLoading && <p className="busy" role="status">{t.common.loading}</p>}
+        {!summary && summaryLoading && <p className="busy" role="status">{t.common.loading}</p>}
         {showPicker && (
           <PlanPicker
             single
