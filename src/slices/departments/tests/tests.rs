@@ -538,3 +538,349 @@ async fn monotonic_ids_prevent_collision_and_invariants_reject_double_start_and_
     assert_ne!(id_c, id_b);
     assert_ne!(id_c, id_a);
 }
+
+#[tokio::test]
+async fn start_order_respects_can_assign_permission_on_override() {
+    let rig = Rig::new("start-can-assign");
+    let (st, created) = rig
+        .call(
+            Method::POST,
+            "/",
+            Some(owner_access()),
+            Some(json!({
+                "expectedRevision": 0,
+                "department": {
+                    "name": "Исполнение без переназначения",
+                    "leadId": "agent-a",
+                    "permissions": { "canExecute": true, "canAssign": false, "allowExternal": false },
+                    "firstOrder": { "title": "Задача с исполнителем", "assigneeId": "agent-a" }
+                }
+            })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let dept_id = created["department"]["id"].as_str().unwrap().to_owned();
+    let ord1 = created["department"]["queue"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut rev = created["revision"].as_u64().unwrap();
+
+    // Override to a different assignee must be rejected with 403 forbidden.
+    let (st, denied) = rig
+        .call(
+            Method::POST,
+            &format!("/{dept_id}/orders/{ord1}/start"),
+            Some(owner_access()),
+            Some(json!({ "expectedRevision": rev, "assigneeId": "agent-b" })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    assert_eq!(denied["code"], "forbidden");
+
+    // Same assignee override is allowed without reassigning.
+    let (st, same_ok) = rig
+        .call(
+            Method::POST,
+            &format!("/{dept_id}/orders/{ord1}/start"),
+            Some(owner_access()),
+            Some(json!({ "expectedRevision": rev, "assigneeId": "agent-a" })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(same_ok["order"]["status"], "running");
+    rev = same_ok["revision"].as_u64().unwrap();
+
+    // Order inheriting dept lead runs cleanly with no override.
+    let (_, added) = rig
+        .call(
+            Method::POST,
+            &format!("/{dept_id}/orders"),
+            Some(owner_access()),
+            Some(json!({ "expectedRevision": rev, "order": { "title": "Задача лида" } })),
+        )
+        .await;
+    let ord2 = added["order"]["id"].as_str().unwrap().to_owned();
+    rev = added["revision"].as_u64().unwrap();
+    let (st, no_override_ok) = rig
+        .call(
+            Method::POST,
+            &format!("/{dept_id}/orders/{ord2}/start"),
+            Some(owner_access()),
+            Some(json!({ "expectedRevision": rev })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(no_override_ok["order"]["assigneeId"], "agent-a");
+    rev = no_override_ok["revision"].as_u64().unwrap();
+
+    // Assigning a brand new assignee on an unassigned order also requires canAssign.
+    let (_, no_lead) = rig
+        .call(
+            Method::POST,
+            "/",
+            Some(owner_access()),
+            Some(json!({
+                "expectedRevision": rev,
+                "department": {
+                    "name": "Без лида",
+                    "permissions": { "canExecute": true, "canAssign": false, "allowExternal": false },
+                    "firstOrder": { "title": "Свободная задача" }
+                }
+            })),
+        )
+        .await;
+    let dept2 = no_lead["department"]["id"].as_str().unwrap().to_owned();
+    let ord3 = no_lead["department"]["queue"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    rev = no_lead["revision"].as_u64().unwrap();
+    let (st, denied_new) = rig
+        .call(
+            Method::POST,
+            &format!("/{dept2}/orders/{ord3}/start"),
+            Some(owner_access()),
+            Some(json!({ "expectedRevision": rev, "assigneeId": "agent-b" })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    assert_eq!(denied_new["code"], "forbidden");
+}
+
+#[tokio::test]
+async fn set_workstation_state_is_idempotent() {
+    let rig = Rig::new("ws-idempotent");
+    let (_, created) = rig
+        .call(
+            Method::POST,
+            "/",
+            Some(owner_access()),
+            Some(json!({
+                "expectedRevision": 0,
+                "department": { "name": "Дежурство", "leadId": "agent-a" }
+            })),
+        )
+        .await;
+    let dept_id = created["department"]["id"].as_str().unwrap().to_owned();
+    let rev0 = created["revision"].as_u64().unwrap();
+    let hist0 = created["department"]["history"].as_array().unwrap().len();
+
+    // Active -> Active does not append history or bump revision.
+    let (st, noop_active) = rig
+        .call(
+            Method::POST,
+            &format!("/{dept_id}/workstation"),
+            Some(owner_access()),
+            Some(json!({ "expectedRevision": rev0, "state": "active" })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(noop_active["revision"].as_u64().unwrap(), rev0);
+    assert_eq!(
+        noop_active["department"]["history"]
+            .as_array()
+            .unwrap()
+            .len(),
+        hist0
+    );
+
+    // Active -> Lost appends one event and bumps revision.
+    let (st, lost1) = rig
+        .call(
+            Method::POST,
+            &format!("/{dept_id}/workstation"),
+            Some(owner_access()),
+            Some(json!({ "expectedRevision": rev0, "state": "lost" })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK);
+    let rev_lost = lost1["revision"].as_u64().unwrap();
+    let hist_lost = lost1["department"]["history"].as_array().unwrap().len();
+    assert_eq!(rev_lost, rev0 + 1);
+    assert_eq!(hist_lost, hist0 + 1);
+
+    // Lost -> Lost is idempotent.
+    let (st, lost2) = rig
+        .call(
+            Method::POST,
+            &format!("/{dept_id}/workstation"),
+            Some(owner_access()),
+            Some(json!({ "expectedRevision": rev_lost, "state": "lost" })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(lost2["revision"].as_u64().unwrap(), rev_lost);
+    assert_eq!(
+        lost2["department"]["history"].as_array().unwrap().len(),
+        hist_lost
+    );
+
+    // Lost -> Active appends one event, then Active -> Active is idempotent.
+    let (st, rest1) = rig
+        .call(
+            Method::POST,
+            &format!("/{dept_id}/workstation"),
+            Some(owner_access()),
+            Some(json!({ "expectedRevision": rev_lost, "state": "active" })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK);
+    let rev_rest = rest1["revision"].as_u64().unwrap();
+    let hist_rest = rest1["department"]["history"].as_array().unwrap().len();
+    assert_eq!(rev_rest, rev_lost + 1);
+    assert_eq!(hist_rest, hist_lost + 1);
+
+    let (st, rest2) = rig
+        .call(
+            Method::POST,
+            &format!("/{dept_id}/workstation"),
+            Some(owner_access()),
+            Some(json!({ "expectedRevision": rev_rest, "state": "active" })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(rest2["revision"].as_u64().unwrap(), rev_rest);
+    assert_eq!(
+        rest2["department"]["history"].as_array().unwrap().len(),
+        hist_rest
+    );
+}
+
+#[tokio::test]
+async fn incompatible_tasks_are_blocked_across_departments_and_on_reassign() {
+    let rig = Rig::new("cross-dept-compat");
+    let (_, dept_a) = rig
+        .call(
+            Method::POST,
+            "/",
+            Some(owner_access()),
+            Some(json!({
+                "expectedRevision": 0,
+                "department": {
+                    "name": "Отдел A",
+                    "leadId": "shared-agent",
+                    "firstOrder": { "title": "Миграция базы", "conflictGroup": "db-lock" }
+                }
+            })),
+        )
+        .await;
+    let id_a = dept_a["department"]["id"].as_str().unwrap().to_owned();
+    let ord_a = dept_a["department"]["queue"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut rev = dept_a["revision"].as_u64().unwrap();
+
+    // Start order A1 on shared-agent.
+    let (st, s_a) = rig
+        .call(
+            Method::POST,
+            &format!("/{id_a}/orders/{ord_a}/start"),
+            Some(owner_access()),
+            Some(json!({ "expectedRevision": rev })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK);
+    rev = s_a["revision"].as_u64().unwrap();
+
+    // Dept B with conflictGroup match and incompatibleWith explicit ID match.
+    let (_, dept_b) = rig
+        .call(
+            Method::POST,
+            "/",
+            Some(owner_access()),
+            Some(json!({
+                "expectedRevision": rev,
+                "department": {
+                    "name": "Отдел B",
+                    "leadId": "other-agent",
+                    "firstOrder": { "title": "Резервная копия", "assigneeId": "shared-agent", "conflictGroup": "db-lock" }
+                }
+            })),
+        )
+        .await;
+    let id_b = dept_b["department"]["id"].as_str().unwrap().to_owned();
+    let ord_b1 = dept_b["department"]["queue"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    rev = dept_b["revision"].as_u64().unwrap();
+
+    // Starting B1 (same conflictGroup) on shared-agent across departments fails.
+    let (st, conflict_group) = rig
+        .call(
+            Method::POST,
+            &format!("/{id_b}/orders/{ord_b1}/start"),
+            Some(owner_access()),
+            Some(json!({ "expectedRevision": rev })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::CONFLICT);
+    assert_eq!(conflict_group["code"], "incompatible_task");
+
+    // Add B2 referencing A1 by ID in incompatibleWith -> starting on shared-agent fails.
+    let (_, added_b2) = rig
+        .call(
+            Method::POST,
+            &format!("/{id_b}/orders"),
+            Some(owner_access()),
+            Some(json!({
+                "expectedRevision": rev,
+                "order": {
+                    "title": "Чистка индексов",
+                    "assigneeId": "shared-agent",
+                    "incompatibleWith": [ord_a]
+                }
+            })),
+        )
+        .await;
+    let ord_b2 = added_b2["order"]["id"].as_str().unwrap().to_owned();
+    rev = added_b2["revision"].as_u64().unwrap();
+
+    let (st, conflict_ref) = rig
+        .call(
+            Method::POST,
+            &format!("/{id_b}/orders/{ord_b2}/start"),
+            Some(owner_access()),
+            Some(json!({ "expectedRevision": rev })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::CONFLICT);
+    assert_eq!(conflict_ref["code"], "incompatible_task");
+
+    // Reassign B2 with resume: true onto shared-agent fails.
+    let (st, reassign_resume_conflict) = rig
+        .call(
+            Method::POST,
+            &format!("/{id_b}/orders/{ord_b2}/reassign"),
+            Some(owner_access()),
+            Some(json!({ "expectedRevision": rev, "assigneeId": "shared-agent", "resume": true })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::CONFLICT);
+    assert_eq!(reassign_resume_conflict["code"], "incompatible_task");
+
+    // Start B1 on other-agent, then try reassigning running B1 onto shared-agent -> fails.
+    let (st, started_b1) = rig
+        .call(
+            Method::POST,
+            &format!("/{id_b}/orders/{ord_b1}/start"),
+            Some(owner_access()),
+            Some(json!({ "expectedRevision": rev, "assigneeId": "other-agent" })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::OK);
+    rev = started_b1["revision"].as_u64().unwrap();
+
+    let (st, reassign_running_conflict) = rig
+        .call(
+            Method::POST,
+            &format!("/{id_b}/orders/{ord_b1}/reassign"),
+            Some(owner_access()),
+            Some(json!({ "expectedRevision": rev, "assigneeId": "shared-agent", "resume": false })),
+        )
+        .await;
+    assert_eq!(st, StatusCode::CONFLICT);
+    assert_eq!(reassign_running_conflict["code"], "incompatible_task");
+}

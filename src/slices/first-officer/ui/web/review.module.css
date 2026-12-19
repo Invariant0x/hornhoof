@@ -93,7 +93,8 @@
   z-index: 1;
   position: sticky;
   bottom: -1px;
-  background: #091623ed;
+  background: #091623;
+  border-top: 1px solid #47617380;
   padding-block: 12px;
 }
 .review footer button:last-child {

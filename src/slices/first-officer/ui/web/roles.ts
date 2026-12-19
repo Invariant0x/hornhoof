@@ -21,11 +21,13 @@ const RESERVED_SKILL_IDS = new Set([
   "mission-research",
   "mission-team",
   "mission-display",
+  "mission-steward",
 ]);
 
-// Localized names of privileged operational skills that grant scheduling,
-// meeting-summon or duty-watch rights in crew/skill-catalog.json. Models must
-// not smuggle these rights into new hires via plain labels either.
+// Localized names of privileged operational and mission skills that grant
+// scheduling, meeting-summon, duty-watch or mission rights in
+// crew/skill-catalog.json. Models must not smuggle these rights into new hires
+// via plain labels either.
 const PRIVILEGED_SKILL_LABELS = new Set([
   "safety watch",
   "дежурный контроль",
@@ -36,10 +38,28 @@ const PRIVILEGED_SKILL_LABELS = new Set([
   "team meetings",
   "совещания команды",
   "reunioes da equipe",
+  "goal discovery",
+  "выяснение цели",
+  "descoberta do objetivo",
+  "ambition and milestones",
+  "масштаб замысла",
+  "ambicao e etapas",
+  "review supplied materials",
+  "разбор материалов",
+  "revisao de materiais",
+  "team design",
+  "подбор команды",
+  "composicao da equipe",
+  "project dashboard",
+  "сводка по цели",
+  "painel do projeto",
+  "crew welfare",
+  "забота об экипаже",
+  "bem estar da tripulacao",
 ]);
 
 const INTERNAL_ID =
-  /^(?:(?:custom|tpl|sk|skill|sig|cond|act|cst|eng|ops|research|markets|analytics|role|agent|member|user|usr|sub|acct|account|profile|prof|machine|req|ltr|task|goal|subgoal|branch|crew)[-_][a-z0-9_-]+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+  /^(?:(?:custom|tpl|sk|skill|sig|cond|act|cst|eng|ops|mission|research|markets|analytics|role|agent|member|user|usr|sub|acct|account|profile|prof|machine|req|ltr|task|goal|subgoal|branch|crew)[-_][a-z0-9_-]+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 
 const NON_WORD_ONLY = /^[\d\p{P}\p{S}\s]+$/u;
 
@@ -79,8 +99,10 @@ export function isReservedSkillId(value: string): boolean {
   const normalized = normalizeRoleKey(value);
   if (PRIVILEGED_SKILL_LABELS.has(normalized)) return true;
   const compact = folded.replace(/\s+/g, "-");
-  if (RESERVED_SKILL_IDS.has(compact)) return true;
-  if (INTERNAL_ID.test(folded.replace(/\s+/g, ""))) return true;
+  const tight = folded.replace(/\s+/g, "");
+  if (RESERVED_SKILL_IDS.has(compact) || RESERVED_SKILL_IDS.has(tight)) return true;
+  if (tight.startsWith("mission-") || tight.startsWith("mission_")) return true;
+  if (INTERNAL_ID.test(tight)) return true;
   return false;
 }
 

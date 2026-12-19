@@ -40,6 +40,10 @@ export const copy = {
     moveMember: "Move agent to this department",
     moveAction: "Move",
     failed: "Action failed",
+    excluded: "excluded",
+    permissions: "Access",
+    readOnly: "View only",
+    scopes: "Scopes",
   },
   ru: {
     title: "Отделы",
@@ -82,6 +86,10 @@ export const copy = {
     moveMember: "Перенести агента в этот отдел (подписка сохранится)",
     moveAction: "Перенести",
     failed: "Не удалось выполнить действие",
+    excluded: "исключён",
+    permissions: "Доступы",
+    readOnly: "Только просмотр",
+    scopes: "Области",
   },
   "pt-BR": {
     title: "Departamentos",
@@ -124,6 +132,10 @@ export const copy = {
     moveMember: "Mover agente para este departamento",
     moveAction: "Mover",
     failed: "Ação falhou",
+    excluded: "excluído",
+    permissions: "Acessos",
+    readOnly: "Somente leitura",
+    scopes: "Escopos",
   },
 };
 export type DepartmentsWords = typeof copy.en;

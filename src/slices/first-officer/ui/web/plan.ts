@@ -27,11 +27,14 @@ const service = "mira";
 
 // Recommended on-duty operations specialist. Only ever proposed.
 export const WATCH = "ops-task-watch";
+export const MAX_ROLE_SKILLS = 5;
 const watchRole: Record<Locale, string> = {
   en: "On-duty operations specialist",
   ru: "Дежурный операционный специалист",
   "pt-BR": "Especialista operacional de plantão",
 };
+const WATCH_ROLE_KEYS = new Set(Object.values(watchRole).map(normalizeRoleKey));
+const isWatchRoleTitle = (key: string) => WATCH_ROLE_KEYS.has(key);
 export const isWatch = (r: { skills: readonly string[] }) => r.skills.some((s) => fold(s) === WATCH);
 const isActiveAgent = (m: Directory["members"][number]) => m.kind === "agent" && !m.excluded;
 const staffed = (team: Directory) =>
@@ -70,12 +73,13 @@ export function collectSkillLibrary(
   const push = (id: string, rawLabel: string, source: "catalog" | "project") => {
     const label = rawLabel.normalize("NFC").replace(/\s+/gu, " ").trim();
     if (!label || [...label].length > 48 || restricted(label) || isReservedSkillId(label)) return;
-    const idKey = fold(id);
+    const idKey = fold(id).replace(/\s+/g, "");
     if (
       idKey === WATCH ||
       idKey === "ops-schedule" ||
       idKey === "ops-meeting" ||
       idKey.startsWith("mission-") ||
+      idKey.startsWith("mission_") ||
       idKey === "goal-discovery"
     ) {
       return;
@@ -89,6 +93,7 @@ export function collectSkillLibrary(
     push(item.id, item.label, item.source ?? "catalog");
   }
   for (const member of team.members) {
+    if (member.excluded) continue;
     for (const custom of member.customSkills ?? []) {
       if (restricted(custom.instruction)) continue;
       push(custom.id, custom.label, "project");
@@ -112,6 +117,16 @@ export function proposal(
   const knownSkills = new Map(
     collectSkillLibrary(team, library).map((entry) => [fold(entry.label), entry.label]),
   );
+  const activeAccountIds = new Set(available(team).map((account) => account.id));
+  const findActiveByRole = (roleKey: string) => {
+    const candidates = team.members.filter(
+      (m) => isActiveAgent(m) && normalizeRoleKey(m.role) === roleKey,
+    );
+    return (
+      candidates.find((m) => !!m.subscriptionId && activeAccountIds.has(m.subscriptionId)) ??
+      candidates[0]
+    )?.id;
+  };
   for (const branch of plan.branches) {
     const sub = { id: key(), title: branch.title, reason: branch.reason };
     subgoals.push(sub);
@@ -123,14 +138,16 @@ export function proposal(
           ? "captain"
           : classified.kind === "officer"
             ? service
-            : team.members.find((m) => isActiveAgent(m) && normalizeRoleKey(m.role) === classified.key)?.id;
+            : findActiveByRole(classified.key);
       if (!id && classified.kind === "specialist") {
+        if (isWatchRoleTitle(classified.key)) throw new ProposalError("role");
         let entry = roles.find((r) => normalizeRoleKey(r.role) === classified.key);
         if (!entry) {
           entry = { id: key(), role: classified.label, skills: [], subscriptionId };
           roles.push(entry);
         }
         for (const rawSkill of task.skills) {
+          if (entry.skills.length >= MAX_ROLE_SKILLS) break;
           const skill = knownSkills.get(fold(rawSkill)) ?? rawSkill;
           if (!entry.skills.some((s) => fold(s) === fold(skill))) entry.skills.push(skill);
         }
@@ -250,14 +267,15 @@ function sanitizeEditedSkills(
     seen.add(WATCH);
     out.push(WATCH);
   }
+  const limit = isWatch(role) ? MAX_ROLE_SKILLS + 1 : MAX_ROLE_SKILLS;
   for (const raw of edited) {
+    if (out.length >= limit) break;
     const label = raw.normalize("NFC").replace(/\s+/gu, " ").trim();
     if (!label || [...label].length > 48 || restricted(label) || isReservedSkillId(label)) continue;
     const key = fold(label);
     if (seen.has(key)) continue;
     seen.add(key);
     out.push(label);
-    if (out.length >= 6) break;
   }
   return out;
 }
@@ -268,16 +286,31 @@ export function selectedPlan(
   agents: ReadonlySet<string>,
   accounts?: ReadonlyMap<string, string>,
   roleSkills?: ReadonlyMap<string, readonly string[]>,
+  team?: Directory,
 ): Brief {
   // An edit explicitly replaces just the title and reason of one existing
   // branch. The host retains all of its assignments, statuses and outputs.
   if (!plan.tasks.length) return { ...plan, roles: [] };
   const assignments = new Set(plan.roles.map((r) => r.id));
+  const isExcludedAgent = (id: string) =>
+    Boolean(
+      team &&
+        id !== "captain" &&
+        id !== service &&
+        !assignments.has(id) &&
+        team.members.some((m) => m.id === id && m.kind === "agent" && m.excluded),
+    );
   const tasks = plan.tasks
     .filter((t) => inclusion.has(t.id))
     .map((task) => ({
       ...task,
-      ownerIds: task.ownerIds.map((id) => (assignments.has(id) && !agents.has(id) ? service : id)),
+      ownerIds: [
+        ...new Set(
+          task.ownerIds.map((id) =>
+            (assignments.has(id) && !agents.has(id)) || isExcludedAgent(id) ? service : id,
+          ),
+        ),
+      ],
       status: "pending" as const,
     }));
   const subgoals = plan.subgoals?.filter((sub) => tasks.some((t) => t.goalId === sub.id));

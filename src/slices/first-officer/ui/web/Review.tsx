@@ -6,6 +6,7 @@ import { useCopy } from "#locale";
 import { fold } from "./decode";
 import { isReservedSkillId } from "./roles";
 import {
+  MAX_ROLE_SKILLS,
   available,
   collectSkillLibrary,
   firstRun,
@@ -124,7 +125,7 @@ function RoleCard({
               ))}
             </div>
           )}
-          {addable.length > 0 && visibleSkills.length < 5 && (
+          {addable.length > 0 && visibleSkills.length < MAX_ROLE_SKILLS && (
             <label className={s.skillAdd}>
               <span>
                 <select
@@ -215,7 +216,20 @@ export function Review({
     const assigned = role.subscriptionId ?? fallback;
     if (assigned && !roleAccounts.has(role.id)) roleAccounts.set(role.id, assigned);
   }
-  const approved = selectedPlan(plan, tasks, staff, roleAccounts, state.skills);
+  const approved = selectedPlan(plan, tasks, staff, roleAccounts, state.skills, team);
+  const roleIds = new Set(plan.roles.map((r) => r.id));
+  const isExcludedAgent = (uid: string) =>
+    uid !== "captain" &&
+    uid !== "mira" &&
+    !roleIds.has(uid) &&
+    team.members.some((m) => m.id === uid && m.kind === "agent" && m.excluded);
+  const hasExcludedFallback = plan.tasks.some(
+    (t) => tasks.has(t.id) && t.ownerIds.some(isExcludedAgent),
+  );
+  const hasFallback =
+    plan.roles.some(
+      (r) => !staff.has(r.id) && plan.tasks.some((t) => tasks.has(t.id) && t.ownerIds.includes(r.id)),
+    ) || hasExcludedFallback;
   const missing = approved.roles.some(
     (role) => !accounts.some((account) => account.id === role.subscriptionId),
   );
@@ -311,15 +325,10 @@ export function Review({
               );
             })}
           </div>
-          <small>
-            {plan.roles.some(
-              (r) => !staff.has(r.id) && plan.tasks.some((t) => tasks.has(t.id) && t.ownerIds.includes(r.id)),
-            )
-              ? words.fallback
-              : words.settings}
-          </small>
+          <small>{hasFallback ? words.fallback : words.settings}</small>
         </div>
       )}
+      {!plan.roles.length && !edit && hasExcludedFallback && <small>{words.fallback}</small>}
       {!edit &&
         plan.subgoals?.map((g, index) => (
           <section key={g.id}>
@@ -343,8 +352,11 @@ export function Review({
                     <small>
                       {task.ownerIds
                         .map((uid) =>
-                          person(plan.roles.some((r) => r.id === uid) && !staff.has(uid) ? "mira" : uid),
+                          person(
+                            (roleIds.has(uid) && !staff.has(uid)) || isExcludedAgent(uid) ? "mira" : uid,
+                          ),
                         )
+                        .filter((name, i, list) => list.indexOf(name) === i)
                         .join(", ")}
                     </small>
                     <span className={s.detail}>{task.detail}</span>

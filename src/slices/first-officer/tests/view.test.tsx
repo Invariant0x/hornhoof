@@ -28,6 +28,7 @@ import {
   type Discussion,
   type Line,
 } from "../ui/web/plan";
+import { isReservedSkillId } from "../ui/web/roles";
 import { Review } from "../ui/web/Review";
 
 const team: Directory = {
@@ -1040,4 +1041,209 @@ test("fold treats Russian ё and е identically across skill dedup and duplicate
     { id: "sk-2", label: "Учет задач", source: "project" },
   ]);
   expect(deduped).toHaveLength(1);
+});
+
+test("selectedPlan and Review reassign stale draft tasks from excluded agents to first officer and skip their custom skills", () => {
+  const officerTeam: Directory = {
+    ...team,
+    members: [
+      ...team.members.map((m) => (m.id === "mira" ? { ...m, name: "Nadia" } : m)),
+      {
+        id: "old-agent",
+        kind: "agent",
+        name: "Former Analyst",
+        role: "Data Analyst",
+        subscriptionId: team.subscriptions[0]!.id,
+        excluded: { at: 1700000000000, by: "captain" },
+        customSkills: [{ id: "sk-old", label: "Archived playbook", instruction: "Legacy rules." }],
+      },
+    ],
+  };
+
+  // Excluded members' personal customSkills are not exposed in the project skill library.
+  expect(collectSkillLibrary(officerTeam).map((s) => s.label)).not.toContain("Archived playbook");
+
+  const staleDraft = {
+    title: "Audit metrics",
+    result: "Verified report",
+    roles: [],
+    subgoals: [{ id: "g1", title: "Analysis", reason: "Check figures" }],
+    tasks: [
+      {
+        id: "t1",
+        goalId: "g1",
+        title: "Review KPI table",
+        detail: "Verify weekly metrics",
+        ownerIds: ["old-agent"],
+        status: "pending" as const,
+      },
+    ],
+  };
+  const choices = initialChoices(staleDraft);
+  const approved = selectedPlan(staleDraft, choices.tasks, choices.staff, choices.accounts, choices.skills, officerTeam);
+  expect(approved.tasks[0]!.ownerIds).toEqual(["mira"]);
+  expect(firstRun(approved, officerTeam)?.launch).toEqual({ taskId: "t1", agentId: "mira" });
+
+  // Review renders the task as assigned to the first officer with fallback notice, never the excluded agent.
+  const html = renderToStaticMarkup(
+    <LocaleProvider initial="ru">
+      <Review plan={staleDraft} team={officerTeam} choices={choices} onBack={() => {}} onAccept={async () => {}} />
+    </LocaleProvider>,
+  );
+  expect(html).not.toContain("Former Analyst");
+  expect(html).toContain("Nadia");
+  expect(html).toContain(mission.ru.fallback);
+  expect(html).toContain(mission.ru.first);
+});
+
+test("proposal prefers an active agent with an online subscription and blocks duplicate watch roles", () => {
+  const offlineSub = {
+    ...team.subscriptions[0]!,
+    id: "sub-offline",
+    name: "Offline link",
+    machineId: "offline-box",
+    enabled: false,
+  };
+  const multiTeam: Directory = {
+    ...team,
+    subscriptions: [offlineSub, ...team.subscriptions],
+    members: [
+      ...team.members,
+      {
+        id: "analyst-offline",
+        kind: "agent",
+        name: "Offline Analyst",
+        role: "Data Analyst",
+        subscriptionId: "sub-offline",
+      },
+      {
+        id: "analyst-online",
+        kind: "agent",
+        name: "Online Analyst",
+        role: "Data Analyst",
+        subscriptionId: "account-id",
+      },
+    ],
+  };
+
+  const built = proposal(
+    {
+      title: "Metrics review",
+      result: "Clean report",
+      branches: [
+        {
+          title: "Analysis",
+          reason: "Verify figures",
+          tasks: [{ title: "Audit funnel", detail: "Check conversion", role: "Data Analyst", skills: [] }],
+        },
+      ],
+    },
+    multiTeam,
+    "en",
+  );
+  expect(built.tasks[0]!.ownerIds).toEqual(["analyst-online"]);
+
+  // Model-proposed watch role titles must not create duplicate watch cards or grant ops-task-watch.
+  for (const watchTitle of [
+    "On-duty operations specialist",
+    "Дежурный операционный специалист",
+    "Especialista operacional de plantão",
+    "Especialista operacional de plantao",
+  ]) {
+    expect(() =>
+      proposal(
+        {
+          title: "Ops setup",
+          result: "Monitoring plan",
+          branches: [
+            {
+              title: "Watch",
+              reason: "Track stalls",
+              tasks: [{ title: "Monitor jobs", detail: "Check stalls", role: watchTitle, skills: [] }],
+            },
+          ],
+        },
+        team,
+        "ru",
+        true,
+      ),
+    ).toThrow();
+  }
+});
+
+test("privileged mission-* IDs and localized labels are blocked while ordinary labels remain allowed", () => {
+  const blocked = [
+    "mission-steward",
+    "mission-custom",
+    "mission_custom",
+    "ops-task-watch",
+    "ops-schedule",
+    "ops-meeting",
+    "goal-discovery",
+    "Goal discovery",
+    "Выяснение цели",
+    "Descoberta do objetivo",
+    "Ambition and milestones",
+    "Масштаб замысла",
+    "Ambição e etapas",
+    "Review supplied materials",
+    "Разбор материалов",
+    "Revisão de materiais",
+    "Team design",
+    "Подбор команды",
+    "Composição da equipe",
+    "Project dashboard",
+    "Сводка по цели",
+    "Painel do projeto",
+    "Crew welfare",
+    "Забота об экипаже",
+    "Bem-estar da tripulação",
+  ];
+  for (const item of blocked) {
+    expect(isReservedSkillId(item), item).toBe(true);
+  }
+  expect(isReservedSkillId("Mission statement")).toBe(false);
+
+  const filtered = collectSkillLibrary(team, [
+    { id: "mission-steward", label: "Crew welfare", source: "catalog" },
+    { id: "mission_extra", label: "Extra helper", source: "project" },
+    { id: "sk-mission-note", label: "Mission statement", source: "project" },
+    { id: "sk-goal-copy", label: "Goal discovery", source: "project" },
+  ]);
+  expect(filtered.map((s) => s.label)).toEqual(["Mission statement"]);
+});
+
+test("role skill limits stay capped at 5 across proposal merging and selectedPlan edits", () => {
+  const built = proposal(
+    {
+      title: "Product launch",
+      result: "Shipped release",
+      branches: [
+        {
+          title: "Prep",
+          reason: "Cover all areas",
+          tasks: [
+            { title: "Task 1", detail: "D1", role: "Product Lead", skills: ["One", "Two", "Three"] },
+            { title: "Task 2", detail: "D2", role: "Product Lead", skills: ["Four", "Five", "Six"] },
+            { title: "Task 3", detail: "D3", role: "Product Lead", skills: ["Seven"] },
+          ],
+        },
+      ],
+    },
+    team,
+    "en",
+    true,
+  );
+  const lead = built.roles.find((r) => r.role === "Product Lead")!;
+  const watch = built.roles.find(isWatch)!;
+  expect(lead.skills).toEqual(["One", "Two", "Three", "Four", "Five"]);
+
+  const choices = initialChoices(built);
+  choices.skills = new Map([
+    [lead.id, ["A", "B", "C", "D", "E", "F", "G"]],
+    [watch.id, ["A", "B", "C", "D", "E", "F", "G"]],
+  ]);
+  const approved = selectedPlan(built, choices.tasks, choices.staff, choices.accounts, choices.skills, team);
+  expect(approved.roles.find((r) => r.id === lead.id)!.skills).toEqual(["A", "B", "C", "D", "E"]);
+  expect(approved.roles.find((r) => r.id === watch.id)!.skills).toEqual([WATCH, "A", "B", "C", "D", "E"]);
 });

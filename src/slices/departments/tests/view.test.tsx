@@ -91,3 +91,93 @@ test("DepartmentCard disables Move and Run during pause and renders result input
   expect(html).toContain(copy.en.resultPlaceholder);
   expect(html).toContain(copy.en.deleteDept);
 });
+
+test("DepartmentCard shows excluded lead as disabled option, disables Run/Reassign by state and permissions, and displays permissions", () => {
+  const active = directory.members.filter((m) => !m.excluded);
+  const agents = active.filter((m) => m.kind === "agent");
+  const restrictedDept: Department = {
+    id: "d2",
+    name: "Archive",
+    purpose: "Read-only archive",
+    leadId: "former",
+    resourceMode: "dedicated",
+    workstationState: "lost",
+    permissions: { canExecute: false, canAssign: false, allowExternal: true, scopes: ["docs:read"] },
+    queue: [
+      { id: "o1", title: "Audit", detail: "", assigneeId: "former", incompatibleWith: [], status: "waiting_reassignment", createdAt: 1, updatedAt: 1 },
+    ],
+    history: [],
+    createdAt: 1,
+    updatedAt: 1,
+  };
+
+  for (const locale of ["en", "ru", "pt-BR"] as const) {
+    const t = copy[locale];
+    const html = renderToStaticMarkup(
+      <LocaleProvider initial={locale}>
+        <DepartmentCard
+          dept={restrictedDept}
+          revision={1}
+          owner
+          paused={false}
+          busy={false}
+          members={active}
+          allMembers={directory.members}
+          agents={agents}
+          t={t}
+          run={async () => {}}
+          apply={() => {}}
+        />
+      </LocaleProvider>,
+    );
+    expect(html).toMatch(/<option value="former" disabled=""[^>]*>Исключённый \(/);
+    expect(html).toMatch(new RegExp(`<button[^>]*disabled=""[^>]*>${t.start}</button>`));
+    expect(html).toMatch(new RegExp(`<select aria-label="${t.reassign} · Audit"[^>]*disabled=""`));
+    expect(html).toContain(t.allowExternal);
+    expect(html).toContain("docs:read");
+    expect(html).not.toContain(t.canExecute);
+    expect(html).not.toContain(t.canAssign);
+  }
+
+  // Run is disabled when workstation is lost (even with canExecute: true) and when canExecute is false (even when active).
+  const lostOnly = renderToStaticMarkup(
+    <LocaleProvider initial="en">
+      <DepartmentCard
+        dept={{ ...restrictedDept, permissions: { canExecute: true, canAssign: true, allowExternal: false, scopes: [] } }}
+        revision={1}
+        owner
+        paused={false}
+        busy={false}
+        members={active}
+        allMembers={directory.members}
+        agents={agents}
+        t={copy.en}
+        run={async () => {}}
+        apply={() => {}}
+      />
+    </LocaleProvider>,
+  );
+  expect(lostOnly).toMatch(/<button[^>]*disabled=""[^>]*>Run<\/button>/);
+  expect(lostOnly).toContain(copy.en.canExecute);
+  expect(lostOnly).toContain(copy.en.canAssign);
+
+  const noExecOnly = renderToStaticMarkup(
+    <LocaleProvider initial="en">
+      <DepartmentCard
+        dept={{ ...restrictedDept, workstationState: "active", permissions: { canExecute: false, canAssign: false, allowExternal: false, scopes: [] } }}
+        revision={1}
+        owner
+        paused={false}
+        busy={false}
+        members={active}
+        allMembers={directory.members}
+        agents={agents}
+        t={copy.en}
+        run={async () => {}}
+        apply={() => {}}
+      />
+    </LocaleProvider>,
+  );
+  expect(noExecOnly).toMatch(/<button[^>]*disabled=""[^>]*>Run<\/button>/);
+  expect(noExecOnly).toContain(copy.en.readOnly);
+});

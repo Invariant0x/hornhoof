@@ -567,6 +567,13 @@ pub(super) fn start_order(
         ));
     }
     if let Some(override_id) = clean_opt_id(assignee_override)? {
+        if !dept_snap.permissions.can_assign
+            && candidate.assignee_id.as_deref() != Some(override_id.as_str())
+        {
+            return Err(ModelError::Forbidden(
+                "У отдела нет права переназначать поручения",
+            ));
+        }
         candidate.assignee_id = Some(override_id);
     } else if candidate.assignee_id.is_none() {
         candidate.assignee_id = dept_snap.lead_id.clone();
@@ -645,6 +652,9 @@ pub(super) fn set_workstation_state(
 ) -> Result<Department, ModelError> {
     let idx = find_dept_idx(store, dept_id)?;
     let dept = &mut store.departments[idx];
+    if dept.workstation_state == state {
+        return Ok(dept.clone());
+    }
     dept.workstation_state = state;
     match state {
         WorkstationState::Lost => {

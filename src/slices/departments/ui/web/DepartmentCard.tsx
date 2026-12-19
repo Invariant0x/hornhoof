@@ -62,6 +62,12 @@ export function DepartmentCard({
   const lookup = allMembers ?? members;
   const memberName = (id?: string) => lookup.find((m) => m.id === id)?.name ?? id ?? t.unassigned;
   const hasRunning = dept.queue.some((o) => o.status === "running");
+  const leadInactive = Boolean(dept.leadId && !members.some((m) => m.id === dept.leadId));
+  const leadRecord = leadInactive ? lookup.find((m) => m.id === dept.leadId) : undefined;
+  const inactiveLeadLabel = leadRecord
+    ? `${leadRecord.name || leadRecord.role}${leadRecord.excluded ? ` (${t.excluded})` : ""}`
+    : dept.leadId ?? "";
+  const { canExecute, canAssign, allowExternal, scopes } = dept.permissions;
 
   return (
     <article className={s.card}>
@@ -78,6 +84,18 @@ export function DepartmentCard({
             {dept.workstationState === "active" ? t.workstationActive : t.workstationLost}
           </span>
         </div>
+      </div>
+
+      <div className={s.meta} aria-label={t.permissions}>
+        {canExecute && <span className={s.badge}>{t.canExecute}</span>}
+        {canAssign && <span className={s.badge}>{t.canAssign}</span>}
+        {allowExternal && <span className={s.badge}>{t.allowExternal}</span>}
+        {!canExecute && !canAssign && !allowExternal && <span className={s.badge}>{t.readOnly}</span>}
+        {scopes.length > 0 && (
+          <span className={s.badge}>
+            {t.scopes}: {scopes.join(", ")}
+          </span>
+        )}
       </div>
 
       {owner && (
@@ -97,6 +115,11 @@ export function DepartmentCard({
               }}
             >
               <option value="">{t.unassigned}</option>
+              {leadInactive && dept.leadId && (
+                <option value={dept.leadId} disabled>
+                  {inactiveLeadLabel}
+                </option>
+              )}
               {members.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.name || m.role}
@@ -177,7 +200,7 @@ export function DepartmentCard({
                 {(order.status === "queued" || order.status === "waiting_reassignment") && (
                   <Button
                     type="button"
-                    disabled={busy || paused}
+                    disabled={busy || paused || dept.workstationState === "lost" || !canExecute}
                     onClick={() =>
                       void run(async (signal) => {
                         const res = await startDepartmentOrder(dept.id, order.id, revision, undefined, signal);
@@ -221,7 +244,7 @@ export function DepartmentCard({
                   <select
                     aria-label={`${t.reassign} · ${order.title}`}
                     value=""
-                    disabled={busy}
+                    disabled={busy || !canAssign}
                     onChange={(e) => {
                       const target = e.target.value;
                       if (!target) return;
