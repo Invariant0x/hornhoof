@@ -624,12 +624,21 @@ pub fn status(d: &dyn Docker) -> crate::Result<String> {
     let container = docker::instance();
     if !docker::owned(d, "container", container)? {
         let volume = format!("{container}-data");
-        if docker::owned(d, "volume", &volume)? {
-            return Ok(format!(
+        let private = format!("{volume}-private");
+        let has_volume = docker::owned(d, "volume", &volume)?;
+        let has_private = docker::owned(d, "volume", &private)?;
+        return match (has_volume, has_private) {
+            (true, true) => Ok(format!(
+                "Container removed. Data volumes {volume} and {private} are preserved."
+            )),
+            (true, false) => Ok(format!(
                 "Container removed. Data volume {volume} is preserved."
-            ));
-        }
-        return Ok("Not installed.".to_string());
+            )),
+            (false, true) => Ok(format!(
+                "Container removed. Private volume {private} is preserved."
+            )),
+            (false, false) => Ok("Not installed.".to_string()),
+        };
     }
     if !running(d)? {
         return Ok("Installed and stopped.".to_string());
@@ -793,7 +802,19 @@ pub fn update_resources(d: &dyn Docker, root: &Path, limits: &Limits) -> crate::
 /// Back up the selected instance's owned data and private volumes with SHA-256 verification.
 pub fn backup_instance(d: &dyn Docker, root: &Path, dest: Option<&Path>) -> crate::Result<PathBuf> {
     let container = docker::instance();
+    let data_volume = format!("{container}-data");
+    let private_volume = format!("{container}-data-private");
     let has_container = docker::owned(d, "container", container)?;
+    let has_data = docker::owned(d, "volume", &data_volume)?;
+    if !has_data {
+        return Err(format!(
+            "Data volume {data_volume} does not exist. Nothing to back up."
+        ));
+    }
+    let _has_private = docker::owned(d, "volume", &private_volume)?;
+    if let Some(path) = dest {
+        backup::validate_target_dir(path)?;
+    }
     let image_id = resolve_verified_image(d, root)?;
     let allocated_default = dest.is_none();
     let was_running = has_container && running(d)?;
@@ -834,14 +855,50 @@ pub fn backup_instance(d: &dyn Docker, root: &Path, dest: Option<&Path>) -> crat
     Ok(target_dir)
 }
 
+fn create_pre_restore_safety(
+    d: &dyn Docker,
+    image_id: &str,
+    container: &str,
+    had_existing_data: bool,
+    had_existing_private: bool,
+    restores_private: bool,
+) -> crate::Result<Option<backup::SafetySnapshot>> {
+    if had_existing_data {
+        let path = backup::create_auto_pre_restore(d, image_id, container).map_err(|e| {
+            format!("Could not create pre-restore safety snapshot; restore aborted: {e}")
+        })?;
+        println!(
+            "Saved safety snapshot before restore at {}.",
+            path.display()
+        );
+        Ok(Some(backup::SafetySnapshot::Full(path)))
+    } else if had_existing_private && restores_private {
+        let path =
+            backup::create_auto_pre_restore_private(d, image_id, container).map_err(|e| {
+                format!(
+                    "Could not create pre-restore private safety snapshot; restore aborted: {e}"
+                )
+            })?;
+        println!(
+            "Saved private-volume safety snapshot before restore at {}.",
+            path.display()
+        );
+        Ok(Some(backup::SafetySnapshot::PrivateOnly(path)))
+    } else {
+        Ok(None)
+    }
+}
+
 /// Restore the selected instance's owned data and private volumes from a verified backup.
 pub fn restore_instance(d: &dyn Docker, root: &Path, dir: &Path) -> crate::Result<()> {
     let container = docker::instance();
     // Validate backup manifest, instance match, regular files, and SHA-256 BEFORE touching Docker.
-    backup::verify_backup(dir, container)?;
+    let manifest = backup::verify_backup(dir, container)?;
     let has_container = docker::owned(d, "container", container)?;
     let data_volume = format!("{container}-data");
+    let private_volume = format!("{container}-data-private");
     let had_existing_data = docker::owned(d, "volume", &data_volume)?;
+    let had_existing_private = docker::owned(d, "volume", &private_volume)?;
     let image_id = resolve_verified_image(d, root)?;
 
     let was_running = has_container && running(d)?;
@@ -850,52 +907,35 @@ pub fn restore_instance(d: &dyn Docker, root: &Path, dir: &Path) -> crate::Resul
         docker::exec(d, &["stop", container])?;
     }
 
-    // Create a safety rollback backup if existing data is present.
-    let safety_dir = if had_existing_data {
-        match backup::allocate_backup_dir(container, "pre-restore") {
-            Ok(path) => match backup::create_in_dir(d, &image_id, container, &path) {
-                Ok(_) => {
-                    println!(
-                        "Saved safety snapshot before restore at {}.",
-                        path.display()
-                    );
-                    Some(path)
-                }
-                Err(e) => {
-                    let _ = std::fs::remove_dir_all(&path);
-                    if was_running {
-                        let _ = docker::exec(d, &["start", container]);
-                    }
-                    return Err(format!(
-                        "Could not create pre-restore safety snapshot; restore aborted: {e}"
-                    ));
-                }
-            },
-            Err(e) => {
-                if was_running {
-                    let _ = docker::exec(d, &["start", container]);
-                }
-                return Err(format!(
-                    "Could not allocate pre-restore safety snapshot; restore aborted: {e}"
-                ));
+    let safety = match create_pre_restore_safety(
+        d,
+        &image_id,
+        container,
+        had_existing_data,
+        had_existing_private,
+        manifest.private_sha256.is_some(),
+    ) {
+        Ok(s) => s,
+        Err(e) => {
+            if was_running {
+                let _ = docker::exec(d, &["start", container]);
             }
+            return Err(e);
         }
-    } else {
-        None
     };
 
     let restored = backup::restore_volumes(d, &image_id, container, dir);
     if let Err(e) = restored {
-        if let Some(ref safety) = safety_dir {
+        if let Some(ref snap) = safety {
             eprintln!("Restore failed ({e}). Rolling back to pre-restore snapshot...");
-            let rb = backup::restore_volumes(d, &image_id, container, safety);
+            let rb = backup::restore_safety_snapshot(d, &image_id, container, snap);
             // Keep the newest safety snapshot while bounding repeated failure growth.
             backup::prune_pre_restore_backups(container);
             if let Err(rb_err) = rb {
                 return Err(format!(
                     "{e}. Rollback to safety snapshot {} also failed: {rb_err}. \
                      Container was left stopped to avoid running on inconsistent data.",
-                    safety.display()
+                    snap.path().display()
                 ));
             }
         }
@@ -907,16 +947,28 @@ pub fn restore_instance(d: &dyn Docker, root: &Path, dir: &Path) -> crate::Resul
 
     if was_running {
         println!("Starting Hornhoof after restore...");
-        docker::exec(d, &["start", container])?;
-        let port = wait_healthy(d)?;
-        println!(
-            "Restored data from {} and started at http://127.0.0.1:{port}/",
-            dir.display()
-        );
+        if let Err(e) = docker::exec(d, &["start", container])
+            .and_then(|_| wait_healthy(d))
+            .map(|port| {
+                println!(
+                    "Restored data from {} and started at http://127.0.0.1:{port}/",
+                    dir.display()
+                );
+            })
+        {
+            return match safety {
+                Some(ref snap) => Err(format!(
+                    "{e}. Data was restored from {}; pre-restore safety snapshot is at {}.",
+                    dir.display(),
+                    snap.path().display()
+                )),
+                None => Err(format!("{e}. Data was restored from {}.", dir.display())),
+            };
+        }
     } else {
         println!("Restored data for {container} from {}.", dir.display());
     }
-    if safety_dir.is_some() {
+    if safety.is_some() {
         backup::prune_pre_restore_backups(container);
     }
     Ok(())

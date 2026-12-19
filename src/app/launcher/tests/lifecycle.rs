@@ -20,7 +20,7 @@ case "$1 $2" in
     echo "private diagnostic" >&2
     exit 0 ;;
   "container inspect"|"volume inspect")
-    if [ "$1" = container ]; then s="$STUB_CONTAINER"; n="/$STUB_INSTANCE"; else s="$STUB_VOLUME"; n=hornhoof-trading-data; fi
+    if [ "$1" = container ]; then s="$STUB_CONTAINER"; n="/$STUB_INSTANCE"; else s="$STUB_VOLUME"; n="$5"; fi
     case "$s" in
       none) echo "Error: No such $1: x" >&2; exit 1 ;;
       mine) printf '{"name":"%s","labels":{"app.hornhoof.kit":"hornhoof-trading"}}\n' "$n" ;;
@@ -380,6 +380,10 @@ case "$1" in
     esac
     ;;
   start)
+    if [ "${STUB_FAIL_START:-0}" = "1" ]; then
+      echo "simulated start failure" >&2
+      exit 1
+    fi
     target="$2"
     for f in "$STATE/containers"/*.meta; do
       [ -f "$f" ] || continue
@@ -777,12 +781,15 @@ fn i6_list_backup_restore_and_remove_preserve_or_confirm_data() {
     assert!(data_dir.join("state/project.json").is_file());
     assert!(priv_dir.join("vault.key").is_file());
 
-    // Status and list report preserved volumes after container removal.
+    // Status and list report both preserved volumes after container removal.
     let out = h.run(&["status"], "keel", false, None);
+    let st = text(&out);
     assert!(
-        out.status.success() && text(&out).contains("is preserved"),
-        "{}",
-        text(&out)
+        out.status.success()
+            && st.contains("preserved")
+            && st.contains("hornhoof-keel-data")
+            && st.contains("hornhoof-keel-data-private"),
+        "{st}"
     );
     let out = h.run(&["list"], "keel", false, None);
     assert!(
@@ -1042,4 +1049,312 @@ fn round4_pre_update_backup_bounds_peak_snapshots_before_allocating() {
             "external folder {name} was deleted through symlink"
         );
     }
+}
+
+#[test]
+fn i6_1_docker_host_precedence_context_validation_and_tls_env_strip() {
+    let h = Harness::new();
+    let path = format!("{}:/usr/bin:/bin", h.root.display());
+
+    // 1. DOCKER_HOST takes precedence over DOCKER_CONTEXT=default -> rejected as non-local.
+    let before = h.calls().len();
+    let out = Command::new(&h.launcher)
+        .args(["status"])
+        .current_dir(&h.root)
+        .env_clear()
+        .env("PATH", &path)
+        .env("HOME", &h.root)
+        .env("DOCKER_HOST", "tcp://evil.invalid:2375")
+        .env("DOCKER_CONTEXT", "default")
+        .env("STUB_LOG", &h.log)
+        .env("STUB_STATE", &h.state)
+        .env("STUB_IMAGE_ID", &h.image_id)
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{}", text(&out));
+    assert!(text(&out).contains("local Unix socket"), "{}", text(&out));
+    assert_eq!(h.calls().len(), before, "docker must not be called");
+
+    // 2. Malicious DOCKER_CONTEXT flag is rejected before invoking docker.
+    let out = Command::new(&h.launcher)
+        .args(["status"])
+        .current_dir(&h.root)
+        .env_clear()
+        .env("PATH", &path)
+        .env("HOME", &h.root)
+        .env("DOCKER_CONTEXT", "--help")
+        .env("STUB_LOG", &h.log)
+        .env("STUB_STATE", &h.state)
+        .env("STUB_IMAGE_ID", &h.image_id)
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{}", text(&out));
+    assert!(
+        text(&out).contains("Invalid DOCKER_CONTEXT"),
+        "{}",
+        text(&out)
+    );
+    assert_eq!(h.calls().len(), before, "docker must not be called");
+
+    // 3. RealDocker strips DOCKER_TLS_VERIFY and DOCKER_CERT_PATH from subprocess env.
+    let env_check_stub = h.root.join("env-docker");
+    let env_dump = h.root.join("env-dump.txt");
+    std::fs::write(
+        &env_check_stub,
+        format!(
+            "#!/bin/sh\necho \"TLS=${{DOCKER_TLS_VERIFY-UNSET}}\" > \"{}\"\necho \"CERT=${{DOCKER_CERT_PATH-UNSET}}\" >> \"{}\"\necho \"unix:///nonexistent/local.sock\"\n",
+            env_dump.display(),
+            env_dump.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&env_check_stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let _ = Command::new(&h.launcher)
+        .args(["status"])
+        .current_dir(&h.root)
+        .env_clear()
+        .env("PATH", &path)
+        .env("HOME", &h.root)
+        .env("HORNHOOF_DOCKER_BIN", &env_check_stub)
+        .env("DOCKER_TLS_VERIFY", "1")
+        .env("DOCKER_CERT_PATH", "/tmp/evil-certs")
+        .output()
+        .unwrap();
+    let dumped = std::fs::read_to_string(&env_dump).unwrap();
+    assert!(dumped.contains("TLS=UNSET"), "{dumped}");
+    assert!(dumped.contains("CERT=UNSET"), "{dumped}");
+}
+
+#[test]
+fn i6_2_pre_restore_bounds_peak_and_rejects_app_data_symlink() {
+    let h = Harness::new();
+    h.seed_instance("keel", false);
+    let data_dir = h.vol_dir("hornhoof-keel-data");
+    std::fs::create_dir_all(data_dir.join("state")).unwrap();
+    std::fs::write(data_dir.join("state/project.json"), r#"{"v":1}"#).unwrap();
+
+    let backup_dir = h.root.join("valid-backup");
+    let out = h.run(
+        &["backup", backup_dir.to_str().unwrap()],
+        "keel",
+        false,
+        None,
+    );
+    assert!(out.status.success(), "{}", text(&out));
+
+    let app_data = h.root.join("Library/Application Support/Hornhoof Trading");
+    let backups_root = app_data.join("backups/hornhoof-keel");
+    std::fs::create_dir_all(&backups_root).unwrap();
+    for name in [
+        "pre-restore-100-0",
+        "pre-restore-200-0",
+        "pre-restore-300-0",
+        "pre-restore-manual-keep",
+    ] {
+        std::fs::create_dir_all(backups_root.join(name)).unwrap();
+    }
+
+    let out = h.run(
+        &["restore", backup_dir.to_str().unwrap()],
+        "keel",
+        false,
+        None,
+    );
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(!backups_root.join("pre-restore-100-0").exists());
+    assert!(backups_root.join("pre-restore-200-0").exists());
+    assert!(backups_root.join("pre-restore-300-0").exists());
+    assert!(backups_root.join("pre-restore-manual-keep").exists());
+    let auto_count = std::fs::read_dir(&backups_root)
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|e| {
+            let s = e.file_name().to_string_lossy().to_string();
+            s.starts_with("pre-restore-") && s != "pre-restore-manual-keep"
+        })
+        .count();
+    assert_eq!(auto_count, 3);
+
+    // Replace app_data_dir itself with a symlink -> restore must refuse before pruning external dirs.
+    let ext = h.root.join("external-app-data");
+    let ext_backups = ext.join("backups/hornhoof-keel");
+    for name in [
+        "pre-restore-100-0",
+        "pre-restore-200-0",
+        "pre-restore-300-0",
+    ] {
+        std::fs::create_dir_all(ext_backups.join(name)).unwrap();
+    }
+    std::fs::remove_dir_all(&app_data).unwrap();
+    std::os::unix::fs::symlink(&ext, &app_data).unwrap();
+
+    let out_sym = h.run(
+        &["restore", backup_dir.to_str().unwrap()],
+        "keel",
+        false,
+        None,
+    );
+    assert!(!out_sym.status.success());
+    assert!(text(&out_sym).contains("symlink"), "{}", text(&out_sym));
+    for name in [
+        "pre-restore-100-0",
+        "pre-restore-200-0",
+        "pre-restore-300-0",
+    ] {
+        assert!(ext_backups.join(name).is_dir());
+    }
+}
+
+#[test]
+fn i6_3_ownership_before_stop_private_only_safety_and_status_volumes() {
+    let h = Harness::new();
+    h.seed_instance("keel", false);
+    let data_dir = h.vol_dir("hornhoof-keel-data");
+    let priv_dir = h.vol_dir("hornhoof-keel-data-private");
+    std::fs::write(data_dir.join("data.txt"), "d1").unwrap();
+    std::fs::write(priv_dir.join("secret.key"), "original-secret").unwrap();
+
+    let backup_dir = h.root.join("good-backup");
+    let out = h.run(
+        &["backup", backup_dir.to_str().unwrap()],
+        "keel",
+        false,
+        None,
+    );
+    assert!(out.status.success(), "{}", text(&out));
+
+    // Mark container running.
+    let meta_path = h.state.join("containers/hornhoof-keel.meta");
+    let running_meta =
+        std::fs::read_to_string(&meta_path)
+            .unwrap()
+            .replacen("\nfalse\n", "\ntrue\n", 1);
+    std::fs::write(&meta_path, running_meta).unwrap();
+
+    // 1. backup_instance rejects existing dest (backup.json) BEFORE stopping container.
+    let before = h.calls().len();
+    let out = h.run(
+        &["backup", backup_dir.to_str().unwrap()],
+        "keel",
+        false,
+        None,
+    );
+    assert!(!out.status.success());
+    assert!(text(&out).contains("already contains"), "{}", text(&out));
+    assert!(!h.calls()[before..].contains("stop hornhoof-keel"));
+
+    // 2. backup_instance and restore_instance reject foreign private volume BEFORE stopping container.
+    std::fs::write(
+        h.state.join("volumes/hornhoof-keel-data-private.lbl"),
+        "foreign-owner\n",
+    )
+    .unwrap();
+    let fresh_dest = h.root.join("fresh-backup");
+    let before = h.calls().len();
+    let out = h.run(
+        &["backup", fresh_dest.to_str().unwrap()],
+        "keel",
+        false,
+        None,
+    );
+    assert!(!out.status.success());
+    assert!(text(&out).contains("does not belong"), "{}", text(&out));
+    assert!(!h.calls()[before..].contains("stop hornhoof-keel"));
+
+    let before = h.calls().len();
+    let out = h.run(
+        &["restore", backup_dir.to_str().unwrap()],
+        "keel",
+        false,
+        None,
+    );
+    assert!(!out.status.success());
+    assert!(text(&out).contains("does not belong"), "{}", text(&out));
+    assert!(!h.calls()[before..].contains("stop hornhoof-keel"));
+
+    // Restore ownership label.
+    std::fs::write(
+        h.state.join("volumes/hornhoof-keel-data-private.lbl"),
+        "hornhoof-trading\n",
+    )
+    .unwrap();
+
+    // 3. Post-restore start failure discloses pre-restore safety snapshot path.
+    let out = Command::new(&h.launcher)
+        .args(["restore", backup_dir.to_str().unwrap()])
+        .current_dir(&h.root)
+        .env_clear()
+        .env("PATH", format!("{}:/usr/bin:/bin", h.root.display()))
+        .env("HOME", &h.root)
+        .env("HORNHOOF_NO_OPEN", "1")
+        .env("HORNHOOF_INSTANCE", "keel")
+        .env("DOCKER_HOST", "unix:///nonexistent/hornhoof-i6.sock")
+        .env("STUB_LOG", &h.log)
+        .env("STUB_STATE", &h.state)
+        .env("STUB_IMAGE_ID", &h.image_id)
+        .env("STUB_FAIL_START", "1")
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(
+        text(&out).contains("pre-restore-"),
+        "expected safety snapshot path on start failure: {}",
+        text(&out)
+    );
+
+    // 4. Only private volume exists (container & data volume removed):
+    //    - status must report preserved private volume (not "Not installed.")
+    //    - failed restore must snapshot and roll back private volume intact!
+    std::fs::remove_file(&meta_path).unwrap();
+    std::fs::remove_file(h.state.join("volumes/hornhoof-keel-data.lbl")).unwrap();
+    std::fs::remove_dir_all(&data_dir).unwrap();
+    std::fs::write(priv_dir.join("secret.key"), "only-private-remains").unwrap();
+
+    let out = h.run(&["status"], "keel", false, None);
+    let st = text(&out);
+    assert!(
+        out.status.success()
+            && st.contains("hornhoof-keel-data-private")
+            && st.contains("preserved"),
+        "{st}"
+    );
+
+    let out = Command::new(&h.launcher)
+        .args(["restore", backup_dir.to_str().unwrap()])
+        .current_dir(&h.root)
+        .env_clear()
+        .env("PATH", format!("{}:/usr/bin:/bin", h.root.display()))
+        .env("HOME", &h.root)
+        .env("HORNHOOF_NO_OPEN", "1")
+        .env("HORNHOOF_INSTANCE", "keel")
+        .env("DOCKER_HOST", "unix:///nonexistent/hornhoof-i6.sock")
+        .env("STUB_LOG", &h.log)
+        .env("STUB_STATE", &h.state)
+        .env("STUB_IMAGE_ID", &h.image_id)
+        .env("STUB_FAIL_PRIVATE_RESTORE", "1")
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(
+        text(&out).contains("pre-restore-"),
+        "expected private-only safety snapshot path: {}",
+        text(&out)
+    );
+    assert!(
+        text(&out).contains("left stopped"),
+        "expected rollback failure note: {}",
+        text(&out)
+    );
+    // And verify the private-only safety snapshot actually exists with private.tar.
+    let backups_root = h
+        .root
+        .join("Library/Application Support/Hornhoof Trading/backups/hornhoof-keel");
+    let has_private_safety = std::fs::read_dir(&backups_root)
+        .unwrap()
+        .filter_map(Result::ok)
+        .any(|e| {
+            let p = e.path();
+            p.join("private-safety.json").is_file() && p.join("private.tar").is_file()
+        });
+    assert!(has_private_safety, "missing private-only safety snapshot");
 }

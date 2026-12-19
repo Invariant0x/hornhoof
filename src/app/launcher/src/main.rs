@@ -241,18 +241,46 @@ fn interactive(d: &dyn Docker, root: &Path) -> Result<()> {
     }
 }
 
-pub(crate) fn read_active_docker_host(d: &dyn Docker) -> Result<String> {
+fn validate_docker_context_name(ctx: &str) -> Result<()> {
+    if ctx.is_empty()
+        || ctx.starts_with('-')
+        || !ctx
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    {
+        return Err("Invalid DOCKER_CONTEXT name.".into());
+    }
+    Ok(())
+}
+
+pub(crate) fn read_active_docker_host_with<F>(d: &dyn Docker, env: F) -> Result<String>
+where
+    F: Fn(&str) -> Option<std::ffi::OsString>,
+{
     const FMT: &str = "{{.Endpoints.docker.Host}}";
-    let ctx = std::env::var("DOCKER_CONTEXT").unwrap_or_default();
-    let ctx = ctx.trim();
-    if !ctx.is_empty() {
-        docker::exec(d, &["context", "inspect", ctx, "--format", FMT])
-    } else {
-        match std::env::var("DOCKER_HOST") {
-            Ok(h) if !h.trim().is_empty() => Ok(h),
-            _ => docker::exec(d, &["context", "inspect", "--format", FMT]),
+    // Match Docker CLI precedence: non-empty DOCKER_HOST always overrides DOCKER_CONTEXT.
+    if let Some(raw_host) = env("DOCKER_HOST") {
+        let host = raw_host
+            .to_str()
+            .ok_or_else(|| "DOCKER_HOST contains invalid UTF-8.".to_string())?;
+        if !host.trim().is_empty() {
+            return Ok(host.to_string());
         }
     }
+    if let Some(raw_ctx) = env("DOCKER_CONTEXT") {
+        let ctx = raw_ctx
+            .to_str()
+            .ok_or_else(|| "DOCKER_CONTEXT contains invalid UTF-8.".to_string())?;
+        if !ctx.is_empty() {
+            validate_docker_context_name(ctx)?;
+            return docker::exec(d, &["context", "inspect", ctx, "--format", FMT]);
+        }
+    }
+    docker::exec(d, &["context", "inspect", "--format", FMT])
+}
+
+pub(crate) fn read_active_docker_host(d: &dyn Docker) -> Result<String> {
+    read_active_docker_host_with(d, |k| std::env::var_os(k))
 }
 
 /// Only allow a local Docker transport (Unix socket on macOS/Linux; local named pipe or WSL2 socket on Windows).
@@ -357,5 +385,155 @@ fn main() -> ExitCode {
             eprintln!("Error: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::ffi::OsString;
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::{ExitStatus, Output};
+    use std::sync::Mutex;
+
+    struct RecordingDocker {
+        reply: &'static str,
+        calls: Mutex<Vec<Vec<String>>>,
+    }
+
+    impl RecordingDocker {
+        fn new(reply: &'static str) -> Self {
+            Self {
+                reply,
+                calls: Mutex::new(Vec::new()),
+            }
+        }
+
+        fn calls(&self) -> Vec<Vec<String>> {
+            self.calls.lock().unwrap().clone()
+        }
+    }
+
+    impl Docker for RecordingDocker {
+        fn run(&self, args: &[&str]) -> std::io::Result<Output> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(args.iter().map(|s| s.to_string()).collect());
+            Ok(Output {
+                status: ExitStatus::from_raw(0),
+                stdout: self.reply.as_bytes().to_vec(),
+                stderr: Vec::new(),
+            })
+        }
+    }
+
+    fn env_from<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<OsString> + 'a {
+        move |key| {
+            pairs
+                .iter()
+                .find(|(k, _)| *k == key)
+                .map(|(_, v)| OsString::from(v))
+        }
+    }
+
+    #[test]
+    fn docker_host_takes_precedence_over_docker_context() {
+        let d = RecordingDocker::new("unix:///var/run/docker.sock\n");
+        let host = read_active_docker_host_with(
+            &d,
+            env_from(&[
+                ("DOCKER_HOST", "tcp://evil.invalid:2375"),
+                ("DOCKER_CONTEXT", "default"),
+            ]),
+        )
+        .unwrap();
+        assert_eq!(host, "tcp://evil.invalid:2375");
+        assert!(
+            d.calls().is_empty(),
+            "must not inspect context when DOCKER_HOST is set"
+        );
+        assert!(host_os::validate_local_docker_endpoint(host_os::HostOs::MacOs, &host).is_err());
+    }
+
+    #[test]
+    fn docker_context_valid_name_inspects_named_context_when_host_empty() {
+        let d = RecordingDocker::new("unix:///Users/test/.colima/default/docker.sock\n");
+        let host = read_active_docker_host_with(
+            &d,
+            env_from(&[("DOCKER_HOST", "   "), ("DOCKER_CONTEXT", "colima")]),
+        )
+        .unwrap();
+        assert_eq!(host, "unix:///Users/test/.colima/default/docker.sock");
+        assert_eq!(
+            d.calls(),
+            vec![vec![
+                "context",
+                "inspect",
+                "colima",
+                "--format",
+                "{{.Endpoints.docker.Host}}",
+            ]]
+        );
+    }
+
+    #[test]
+    fn docker_context_rejects_flags_and_unsafe_characters_without_calling_docker() {
+        for bad in [
+            "-H",
+            "--help",
+            "-",
+            "colima prod",
+            "colima\n",
+            "a;id",
+            "a/b",
+            " colima",
+            "colima ",
+        ] {
+            let d = RecordingDocker::new("unix:///var/run/docker.sock\n");
+            let err =
+                read_active_docker_host_with(&d, env_from(&[("DOCKER_CONTEXT", bad)])).unwrap_err();
+            assert!(err.contains("Invalid DOCKER_CONTEXT"), "bad={bad:?}: {err}");
+            assert!(
+                d.calls().is_empty(),
+                "docker called for bad context {bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn docker_env_rejects_non_utf8_values() {
+        use std::os::unix::ffi::OsStrExt;
+        let d = RecordingDocker::new("unix:///var/run/docker.sock\n");
+        let bad = OsString::from(std::ffi::OsStr::from_bytes(b"colima\xff"));
+        assert!(
+            read_active_docker_host_with(&d, |k| (k == "DOCKER_HOST").then(|| bad.clone()))
+                .is_err()
+        );
+        assert!(
+            read_active_docker_host_with(&d, |k| (k == "DOCKER_CONTEXT").then(|| bad.clone()))
+                .is_err()
+        );
+        assert!(d.calls().is_empty());
+    }
+
+    #[test]
+    fn falls_back_to_default_context_when_both_unset_or_empty() {
+        let d = RecordingDocker::new("unix:///var/run/docker.sock\n");
+        let host = read_active_docker_host_with(
+            &d,
+            env_from(&[("DOCKER_HOST", ""), ("DOCKER_CONTEXT", "")]),
+        )
+        .unwrap();
+        assert_eq!(host, "unix:///var/run/docker.sock");
+        assert_eq!(
+            d.calls(),
+            vec![vec![
+                "context",
+                "inspect",
+                "--format",
+                "{{.Endpoints.docker.Host}}",
+            ]]
+        );
     }
 }

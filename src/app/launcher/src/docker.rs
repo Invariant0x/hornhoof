@@ -104,13 +104,19 @@ impl RealDocker {
         }
         std::env::join_paths(dirs).unwrap_or_else(|_| OsString::from("/usr/bin:/bin"))
     }
+    fn command(&self, args: &[&str]) -> Command {
+        let mut cmd = Command::new(&self.path);
+        cmd.args(args)
+            .env("PATH", self.search_path())
+            .env_remove("DOCKER_TLS_VERIFY")
+            .env_remove("DOCKER_CERT_PATH");
+        cmd
+    }
 }
 
 impl Docker for RealDocker {
     fn run(&self, args: &[&str]) -> std::io::Result<Output> {
-        Command::new(&self.path)
-            .args(args)
-            .env("PATH", self.search_path())
+        self.command(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -118,9 +124,7 @@ impl Docker for RealDocker {
     }
 
     fn run_to_file(&self, args: &[&str], out: std::fs::File) -> std::io::Result<Output> {
-        Command::new(&self.path)
-            .args(args)
-            .env("PATH", self.search_path())
+        self.command(args)
             .stdin(Stdio::null())
             .stdout(Stdio::from(out))
             .stderr(Stdio::piped())
@@ -128,9 +132,7 @@ impl Docker for RealDocker {
     }
 
     fn run_from_file(&self, args: &[&str], input: std::fs::File) -> std::io::Result<Output> {
-        Command::new(&self.path)
-            .args(args)
-            .env("PATH", self.search_path())
+        self.command(args)
             .stdin(Stdio::from(input))
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -444,6 +446,23 @@ mod tests {
         assert!(owned(&broken, "container", CONTAINER).is_err());
         assert!(owned(&mine, "image", CONTAINER).is_err());
         assert!(owned(&mine, "container", "-x").is_err());
+    }
+
+    #[test]
+    fn real_docker_strips_tls_env_vars() {
+        let docker = RealDocker {
+            path: PathBuf::from("/usr/bin/docker"),
+        };
+        let cmd = docker.command(&["version"]);
+        let envs: std::collections::HashMap<_, _> = cmd.get_envs().collect();
+        assert_eq!(
+            envs.get(std::ffi::OsStr::new("DOCKER_TLS_VERIFY")),
+            Some(&None)
+        );
+        assert_eq!(
+            envs.get(std::ffi::OsStr::new("DOCKER_CERT_PATH")),
+            Some(&None)
+        );
     }
 
     #[test]

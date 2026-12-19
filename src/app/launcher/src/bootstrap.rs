@@ -8,6 +8,7 @@ use std::ffi::OsString;
 use std::fs::File;
 use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 const MAX_RELEASE_MANIFEST_BYTES: u64 = 1024 * 1024;
 const DOCKER_DOCS_URL: &str = "https://www.docker.com/products/docker-desktop/";
@@ -157,13 +158,52 @@ fn read_release_manifest(manifest_path: &Path) -> crate::Result<ReleaseManifest>
     serde_json::from_slice(&raw).map_err(|e| format!("Invalid release manifest JSON: {e}"))
 }
 
+fn companion_sig_path(artifact_path: &Path) -> PathBuf {
+    let mut sig_os = OsString::from(artifact_path.as_os_str());
+    sig_os.push(".sig");
+    PathBuf::from(sig_os)
+}
+
+fn ensure_regular_file(path: &Path, label: &str) -> crate::Result<()> {
+    let meta = std::fs::symlink_metadata(path)
+        .map_err(|e| format!("Cannot access {label} {}: {e}", path.display()))?;
+    if !meta.is_file() {
+        return Err(format!(
+            "{label} must be a regular file (symlinks are rejected): {}",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
+/// Resolve the optional release signing public key from explicit `--pubkey` or `HORNHOOF_PUBKEY`.
+/// Explicit `--pubkey` always takes precedence over the environment variable.
+pub fn resolve_release_pubkey(
+    explicit: Option<&Path>,
+    env_val: Option<OsString>,
+) -> crate::Result<Option<PathBuf>> {
+    if let Some(p) = explicit {
+        if p.as_os_str().is_empty() {
+            return Err("Signing public key path (--pubkey) must not be empty.".into());
+        }
+        return Ok(Some(p.to_path_buf()));
+    }
+    if let Some(raw) = env_val {
+        let s = raw
+            .to_str()
+            .ok_or_else(|| "HORNHOOF_PUBKEY contains invalid UTF-8.".to_string())?;
+        if !s.is_empty() {
+            return Ok(Some(PathBuf::from(s)));
+        }
+    }
+    Ok(None)
+}
+
 fn verify_signature_sha(artifact_path: &Path, sig_sha: &str) -> crate::Result<()> {
     if !integrity::is_hex64(sig_sha) {
         return Err("Invalid signature_sha256 in release manifest.".into());
     }
-    let mut sig_os = OsString::from(artifact_path.as_os_str());
-    sig_os.push(".sig");
-    let sig_path = PathBuf::from(sig_os);
+    let sig_path = companion_sig_path(artifact_path);
     let (actual_sig_hash, _) = integrity::hash_regular_file(&sig_path, "release signature")?;
     if !actual_sig_hash.eq_ignore_ascii_case(sig_sha) {
         return Err(format!(
@@ -174,13 +214,40 @@ fn verify_signature_sha(artifact_path: &Path, sig_sha: &str) -> crate::Result<()
     Ok(())
 }
 
-/// Verify a release manifest and artifact SHA-256 strictly BEFORE execution.
-/// Rejects symlinks, missing fields, path traversal, platform/arch mismatch, and hash mismatch.
-pub fn verify_release_for(
+fn verify_release_signature_pem(artifact_path: &Path, pubkey_path: &Path) -> crate::Result<()> {
+    ensure_regular_file(pubkey_path, "Signing public key")?;
+    let sig_path = companion_sig_path(artifact_path);
+    ensure_regular_file(&sig_path, "Release signature")?;
+    let out = Command::new("openssl")
+        .args(["dgst", "-sha256", "-verify"])
+        .arg(pubkey_path)
+        .arg("-signature")
+        .arg(&sig_path)
+        .arg(artifact_path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|e| {
+            format!("Cannot run openssl to verify release signature (install openssl): {e}")
+        })?;
+    if !out.status.success() {
+        return Err(
+            "Release signature verification failed. Stopping before execution.".to_string(),
+        );
+    }
+    Ok(())
+}
+
+/// Verify a release manifest, artifact SHA-256, optional `signature_sha256`, and optional
+/// cryptographic detached signature (`--pubkey` / `HORNHOOF_PUBKEY`) strictly BEFORE execution.
+/// Rejects symlinks, missing fields, path traversal, platform/arch mismatch, and hash/signature mismatch.
+pub fn verify_release_with_pubkey_for(
     manifest_path: &Path,
     artifact_path: &Path,
     expected_os: HostOs,
     expected_arch: ContainerArch,
+    pubkey_path: Option<&Path>,
 ) -> crate::Result<ReleaseManifest> {
     let manifest = read_release_manifest(manifest_path)?;
     if manifest.version.trim().is_empty() || manifest.version.chars().any(char::is_control) {
@@ -233,7 +300,20 @@ pub fn verify_release_for(
             manifest.sha256.to_ascii_lowercase()
         ));
     }
+    if let Some(pubkey) = pubkey_path {
+        verify_release_signature_pem(artifact_path, pubkey)?;
+    }
     Ok(manifest)
+}
+
+#[cfg(test)]
+pub fn verify_release_for(
+    manifest_path: &Path,
+    artifact_path: &Path,
+    expected_os: HostOs,
+    expected_arch: ContainerArch,
+) -> crate::Result<ReleaseManifest> {
+    verify_release_with_pubkey_for(manifest_path, artifact_path, expected_os, expected_arch, None)
 }
 
 pub fn docker_install_guide(os: HostOs) -> String {
@@ -530,6 +610,158 @@ mod tests {
                 &artifact,
                 HostOs::Windows,
                 ContainerArch::Amd64
+            )
+            .is_err()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn verify_release_cryptographic_signature_with_openssl_rsa() {
+        let tmp = TempDir::new();
+        let priv_key = tmp.0.join("release.key.pem");
+        let pub_key = tmp.0.join("release.pub.pem");
+        let gen = Command::new("openssl")
+            .args([
+                "genpkey",
+                "-algorithm",
+                "RSA",
+                "-pkeyopt",
+                "rsa_keygen_bits:2048",
+                "-out",
+            ])
+            .arg(&priv_key)
+            .output()
+            .expect("openssl genpkey");
+        assert!(gen.status.success());
+        let exp = Command::new("openssl")
+            .args(["pkey", "-in"])
+            .arg(&priv_key)
+            .args(["-pubout", "-out"])
+            .arg(&pub_key)
+            .output()
+            .expect("openssl pkey -pubout");
+        assert!(exp.status.success());
+
+        let artifact = tmp.0.join("hornhoof-launcher");
+        std::fs::write(&artifact, b"signed-macos-launcher-v0.3.3").unwrap();
+        let (hash, _) = integrity::hash_regular_file(&artifact, "artifact").unwrap();
+        let sig_path = tmp.0.join("hornhoof-launcher.sig");
+        let signed = Command::new("openssl")
+            .args(["dgst", "-sha256", "-sign"])
+            .arg(&priv_key)
+            .arg("-out")
+            .arg(&sig_path)
+            .arg(&artifact)
+            .output()
+            .expect("openssl dgst -sign");
+        assert!(signed.status.success());
+
+        let manifest_path = tmp.0.join("release-manifest.json");
+        let manifest = serde_json::json!({
+            "version": "0.3.3",
+            "platform": "macos",
+            "arch": "arm64",
+            "artifact": "hornhoof-launcher",
+            "sha256": hash,
+        });
+        std::fs::write(&manifest_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+
+        // Explicit --pubkey takes precedence over HORNHOOF_PUBKEY env value.
+        let resolved =
+            resolve_release_pubkey(Some(&pub_key), Some(OsString::from("/nonexistent.pem")))
+                .unwrap();
+        assert_eq!(resolved.as_deref(), Some(pub_key.as_path()));
+        assert!(resolve_release_pubkey(Some(Path::new("")), None).is_err());
+        assert_eq!(
+            resolve_release_pubkey(None, Some(OsString::from(""))).unwrap(),
+            None
+        );
+
+        // Positive: valid RSA signature passes.
+        verify_release_with_pubkey_for(
+            &manifest_path,
+            &artifact,
+            HostOs::MacOs,
+            ContainerArch::Arm64,
+            Some(&pub_key),
+        )
+        .unwrap();
+
+        // Negative: forged signature rejected.
+        let saved_sig = std::fs::read(&sig_path).unwrap();
+        let mut forged = saved_sig.clone();
+        forged[0] ^= 0xff;
+        std::fs::write(&sig_path, &forged).unwrap();
+        let err = verify_release_with_pubkey_for(
+            &manifest_path,
+            &artifact,
+            HostOs::MacOs,
+            ContainerArch::Arm64,
+            Some(&pub_key),
+        )
+        .unwrap_err();
+        assert!(err.contains("signature verification failed"), "{err}");
+
+        // Negative: tampered artifact rejected (even if manifest hash updated, signature fails).
+        std::fs::write(&sig_path, &saved_sig).unwrap();
+        std::fs::write(&artifact, b"tampered-macos-launcher").unwrap();
+        let (bad_hash, _) = integrity::hash_regular_file(&artifact, "artifact").unwrap();
+        let bad_manifest = serde_json::json!({
+            "version": "0.3.3",
+            "platform": "macos",
+            "arch": "arm64",
+            "artifact": "hornhoof-launcher",
+            "sha256": bad_hash,
+        });
+        std::fs::write(&manifest_path, serde_json::to_vec(&bad_manifest).unwrap()).unwrap();
+        let err = verify_release_with_pubkey_for(
+            &manifest_path,
+            &artifact,
+            HostOs::MacOs,
+            ContainerArch::Arm64,
+            Some(&pub_key),
+        )
+        .unwrap_err();
+        assert!(err.contains("signature verification failed"), "{err}");
+
+        // Restore valid artifact & manifest; test missing .sig and symlinks.
+        std::fs::write(&artifact, b"signed-macos-launcher-v0.3.3").unwrap();
+        std::fs::write(&manifest_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+
+        let pub_link = tmp.0.join("pub-link.pem");
+        std::os::unix::fs::symlink(&pub_key, &pub_link).unwrap();
+        assert!(
+            verify_release_with_pubkey_for(
+                &manifest_path,
+                &artifact,
+                HostOs::MacOs,
+                ContainerArch::Arm64,
+                Some(&pub_link),
+            )
+            .is_err()
+        );
+
+        let moved_sig = tmp.0.join("real.sig");
+        std::fs::rename(&sig_path, &moved_sig).unwrap();
+        assert!(
+            verify_release_with_pubkey_for(
+                &manifest_path,
+                &artifact,
+                HostOs::MacOs,
+                ContainerArch::Arm64,
+                Some(&pub_key),
+            )
+            .is_err()
+        );
+        std::os::unix::fs::symlink(&moved_sig, &sig_path).unwrap();
+        assert!(
+            verify_release_with_pubkey_for(
+                &manifest_path,
+                &artifact,
+                HostOs::MacOs,
+                ContainerArch::Arm64,
+                Some(&pub_key),
             )
             .is_err()
         );

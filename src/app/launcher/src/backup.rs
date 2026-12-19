@@ -4,6 +4,7 @@
 
 use crate::docker::{self, Docker, LABEL};
 use crate::integrity;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
@@ -11,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const MANIFEST_FILE: &str = "backup.json";
+const PRIVATE_SAFETY_MANIFEST: &str = "private-safety.json";
 pub const DATA_ARCHIVE: &str = "data.tar";
 pub const PRIVATE_ARCHIVE: &str = "private.tar";
 const BACKUP_FORMAT: u32 = 1;
@@ -31,6 +33,31 @@ pub struct BackupManifest {
     pub private_sha256: Option<String>,
     #[serde(default)]
     pub private_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+struct PrivateSafetyManifest {
+    format: u32,
+    version: String,
+    instance: String,
+    created_unix: u64,
+    private_volume: String,
+    private_sha256: String,
+    private_bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SafetySnapshot {
+    Full(PathBuf),
+    PrivateOnly(PathBuf),
+}
+
+impl SafetySnapshot {
+    pub fn path(&self) -> &Path {
+        match self {
+            Self::Full(p) | Self::PrivateOnly(p) => p,
+        }
+    }
 }
 
 fn now_unix() -> u64 {
@@ -106,14 +133,47 @@ fn create_private_file(path: &Path) -> crate::Result<File> {
         .map_err(|e| format!("Cannot create {}: {e}", path.display()))
 }
 
-pub fn default_backup_root(instance: &str) -> crate::Result<PathBuf> {
-    Ok(crate::host_os::app_data_dir()?
-        .join("backups")
-        .join(instance))
+fn check_real_dir_opt(path: &Path) -> crate::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => Err(format!(
+            "Backup directory {} must not be a symlink.",
+            path.display()
+        )),
+        Ok(meta) if meta.is_dir() => Ok(true),
+        Ok(_) => Err(format!(
+            "Backup path {} exists and is not a directory.",
+            path.display()
+        )),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(format!("Cannot inspect {}: {e}", path.display())),
+    }
 }
 
-fn ensure_backup_root(instance: &str) -> crate::Result<PathBuf> {
+fn existing_backup_root_in(base: &Path, instance: &str) -> crate::Result<Option<PathBuf>> {
+    if !check_real_dir_opt(base)? {
+        return Ok(None);
+    }
+    let backups = base.join("backups");
+    if !check_real_dir_opt(&backups)? {
+        return Ok(None);
+    }
+    let root = backups.join(instance);
+    if !check_real_dir_opt(&root)? {
+        return Ok(None);
+    }
+    Ok(Some(root))
+}
+
+pub fn default_backup_root(instance: &str) -> crate::Result<PathBuf> {
     let base = crate::host_os::app_data_dir()?;
+    if let Some(root) = existing_backup_root_in(&base, instance)? {
+        return Ok(root);
+    }
+    Ok(base.join("backups").join(instance))
+}
+
+fn ensure_backup_root_in(base: &Path, instance: &str) -> crate::Result<PathBuf> {
+    create_private_dir(base)?;
     let backups = base.join("backups");
     create_private_dir(&backups)?;
     let root = backups.join(instance);
@@ -121,8 +181,25 @@ fn ensure_backup_root(instance: &str) -> crate::Result<PathBuf> {
     Ok(root)
 }
 
-pub fn allocate_backup_dir(instance: &str, prefix: &str) -> crate::Result<PathBuf> {
-    let root = ensure_backup_root(instance)?;
+fn ensure_backup_root(instance: &str) -> crate::Result<PathBuf> {
+    let base = crate::host_os::app_data_dir()?;
+    ensure_backup_root_in(&base, instance)
+}
+
+/// Validate an explicit backup destination before stopping a running container.
+pub fn validate_target_dir(target_dir: &Path) -> crate::Result<()> {
+    if check_real_dir_opt(target_dir)?
+        && fs::symlink_metadata(target_dir.join(MANIFEST_FILE)).is_ok()
+    {
+        return Err(format!(
+            "Backup directory {} already contains {MANIFEST_FILE}. Choose a new directory.",
+            target_dir.display()
+        ));
+    }
+    Ok(())
+}
+
+fn allocate_in_root(root: &Path, prefix: &str) -> crate::Result<PathBuf> {
     let ts = now_unix();
     for n in 0..100u32 {
         let candidate = root.join(format!("{prefix}-{ts}-{n}"));
@@ -132,6 +209,11 @@ pub fn allocate_backup_dir(instance: &str, prefix: &str) -> crate::Result<PathBu
         }
     }
     Err("Cannot find an available backup directory name.".into())
+}
+
+pub fn allocate_backup_dir(instance: &str, prefix: &str) -> crate::Result<PathBuf> {
+    let root = ensure_backup_root(instance)?;
+    allocate_in_root(&root, prefix)
 }
 
 fn export_volume(
@@ -190,7 +272,7 @@ fn export_volume(
 
 const RESTORE_SCRIPT: &str = r#"set -eu
 stage="/volume/.hh-restore-stage.$$"
-trap 'rm -rf -- "$stage"' EXIT
+trap 'chmod -R u+w -- "$stage" 2>/dev/null || true; rm -rf -- "$stage"' EXIT
 rm -rf -- "$stage"
 mkdir -p -- "$stage"
 tar -xf - -C "$stage"
@@ -252,12 +334,7 @@ pub fn create_in_dir(
     }
     let has_private = docker::owned(d, "volume", &private_volume)?;
 
-    if target_dir.join(MANIFEST_FILE).exists() {
-        return Err(format!(
-            "Backup directory {} already contains {MANIFEST_FILE}. Choose a new directory.",
-            target_dir.display()
-        ));
-    }
+    validate_target_dir(target_dir)?;
     create_private_dir(target_dir)?;
 
     let data_path = target_dir.join(DATA_ARCHIVE);
@@ -290,7 +367,7 @@ pub fn create_in_dir(
         private_bytes,
     };
 
-    if let Err(e) = write_backup_manifest(target_dir, &manifest) {
+    if let Err(e) = write_json_manifest(target_dir, MANIFEST_FILE, &manifest) {
         let _ = fs::remove_file(&data_path);
         if has_private {
             let _ = fs::remove_file(&private_path);
@@ -301,19 +378,55 @@ pub fn create_in_dir(
     Ok(manifest)
 }
 
-fn write_backup_manifest(target_dir: &Path, manifest: &BackupManifest) -> crate::Result<()> {
-    let tmp_manifest = target_dir.join(".backup.json.tmp");
+fn create_private_safety_in_dir(
+    d: &dyn Docker,
+    image_id: &str,
+    instance: &str,
+    target_dir: &Path,
+) -> crate::Result<()> {
+    let private_volume = format!("{instance}-data-private");
+    if !docker::owned(d, "volume", &private_volume)? {
+        return Err(format!(
+            "Private volume {private_volume} does not exist. Nothing to snapshot."
+        ));
+    }
+    create_private_dir(target_dir)?;
+    let private_path = target_dir.join(PRIVATE_ARCHIVE);
+    let (private_sha256, private_bytes) =
+        export_volume(d, image_id, &private_volume, &private_path)?;
+    let manifest = PrivateSafetyManifest {
+        format: BACKUP_FORMAT,
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        instance: instance.to_string(),
+        created_unix: now_unix(),
+        private_volume,
+        private_sha256,
+        private_bytes,
+    };
+    if let Err(e) = write_json_manifest(target_dir, PRIVATE_SAFETY_MANIFEST, &manifest) {
+        let _ = fs::remove_file(&private_path);
+        return Err(e);
+    }
+    Ok(())
+}
+
+fn write_json_manifest<T: Serialize>(
+    target_dir: &Path,
+    filename: &str,
+    manifest: &T,
+) -> crate::Result<()> {
+    let tmp_manifest = target_dir.join(format!(".{filename}.tmp"));
     let _ = fs::remove_file(&tmp_manifest);
     let body = serde_json::to_vec_pretty(manifest)
-        .map_err(|e| format!("Cannot serialize backup manifest: {e}"))?;
+        .map_err(|e| format!("Cannot serialize {filename}: {e}"))?;
     let write_res = (|| -> crate::Result<()> {
         let mut file = create_private_file(&tmp_manifest)?;
         file.write_all(&body)
             .and_then(|_| file.sync_all())
-            .map_err(|e| format!("Cannot write backup manifest: {e}"))?;
+            .map_err(|e| format!("Cannot write {filename}: {e}"))?;
         drop(file);
-        fs::rename(&tmp_manifest, target_dir.join(MANIFEST_FILE))
-            .map_err(|e| format!("Cannot finalize backup manifest: {e}"))
+        fs::rename(&tmp_manifest, target_dir.join(filename))
+            .map_err(|e| format!("Cannot finalize {filename}: {e}"))
     })();
     if write_res.is_err() {
         let _ = fs::remove_file(&tmp_manifest);
@@ -321,26 +434,50 @@ fn write_backup_manifest(target_dir: &Path, manifest: &BackupManifest) -> crate:
     write_res
 }
 
-/// Validate manifest structure, instance binding, regular files (no symlinks),
-/// and SHA-256 checksums before touching any Docker resource.
-pub fn verify_backup(dir: &Path, expected_instance: &str) -> crate::Result<BackupManifest> {
-    let manifest_path = dir.join(MANIFEST_FILE);
+fn read_json_manifest<T: DeserializeOwned>(dir: &Path, filename: &str) -> crate::Result<T> {
+    let manifest_path = dir.join(filename);
     let meta = fs::symlink_metadata(&manifest_path)
         .map_err(|e| format!("Cannot access {}: {e}", manifest_path.display()))?;
     if !meta.is_file() {
-        return Err(format!("{MANIFEST_FILE} must be a regular file."));
+        return Err(format!("{filename} must be a regular file."));
     }
     let file = File::open(&manifest_path)
         .map_err(|e| format!("Cannot open {}: {e}", manifest_path.display()))?;
     let mut raw = Vec::new();
     file.take(MAX_MANIFEST_BYTES + 1)
         .read_to_end(&mut raw)
-        .map_err(|e| format!("Cannot read {MANIFEST_FILE}: {e}"))?;
+        .map_err(|e| format!("Cannot read {filename}: {e}"))?;
     if raw.len() as u64 > MAX_MANIFEST_BYTES {
-        return Err(format!("{MANIFEST_FILE} is too large."));
+        return Err(format!("{filename} is too large."));
     }
-    let manifest: BackupManifest =
-        serde_json::from_slice(&raw).map_err(|e| format!("Invalid {MANIFEST_FILE}: {e}"))?;
+    serde_json::from_slice(&raw).map_err(|e| format!("Invalid {filename}: {e}"))
+}
+
+fn verify_archive_entry(
+    dir: &Path,
+    archive: &str,
+    expected_sha: &str,
+    expected_bytes: u64,
+    manifest_name: &str,
+    kind: &str,
+) -> crate::Result<PathBuf> {
+    if !integrity::is_hex64(expected_sha) {
+        return Err(format!("Invalid {kind}_sha256 in {manifest_name}."));
+    }
+    let path = dir.join(archive);
+    let (actual_sha, actual_bytes) = integrity::hash_regular_file(&path, archive)?;
+    if actual_bytes != expected_bytes || !actual_sha.eq_ignore_ascii_case(expected_sha) {
+        return Err(format!(
+            "Backup {archive} checksum mismatch. Restore aborted."
+        ));
+    }
+    Ok(path)
+}
+
+/// Validate manifest structure, instance binding, regular files (no symlinks),
+/// and SHA-256 checksums before touching any Docker resource.
+pub fn verify_backup(dir: &Path, expected_instance: &str) -> crate::Result<BackupManifest> {
+    let manifest: BackupManifest = read_json_manifest(dir, MANIFEST_FILE)?;
 
     if manifest.format != BACKUP_FORMAT {
         return Err(format!(
@@ -354,30 +491,23 @@ pub fn verify_backup(dir: &Path, expected_instance: &str) -> crate::Result<Backu
             manifest.instance, expected_instance
         ));
     }
-    if !integrity::is_hex64(&manifest.data_sha256) {
-        return Err("Invalid data_sha256 in backup.json.".into());
-    }
-    let data_path = dir.join(DATA_ARCHIVE);
-    let (actual_data_sha, actual_data_bytes) =
-        integrity::hash_regular_file(&data_path, DATA_ARCHIVE)?;
-    if actual_data_bytes != manifest.data_bytes
-        || !actual_data_sha.eq_ignore_ascii_case(&manifest.data_sha256)
-    {
-        return Err("Backup data.tar checksum mismatch. Restore aborted.".into());
-    }
-
+    verify_archive_entry(
+        dir,
+        DATA_ARCHIVE,
+        &manifest.data_sha256,
+        manifest.data_bytes,
+        MANIFEST_FILE,
+        "data",
+    )?;
     if let Some(expected_priv) = manifest.private_sha256.as_deref() {
-        if !integrity::is_hex64(expected_priv) {
-            return Err("Invalid private_sha256 in backup.json.".into());
-        }
-        let priv_path = dir.join(PRIVATE_ARCHIVE);
-        let (actual_priv_sha, actual_priv_bytes) =
-            integrity::hash_regular_file(&priv_path, PRIVATE_ARCHIVE)?;
-        if actual_priv_bytes != manifest.private_bytes
-            || !actual_priv_sha.eq_ignore_ascii_case(expected_priv)
-        {
-            return Err("Backup private.tar checksum mismatch. Restore aborted.".into());
-        }
+        verify_archive_entry(
+            dir,
+            PRIVATE_ARCHIVE,
+            expected_priv,
+            manifest.private_bytes,
+            MANIFEST_FILE,
+            "private",
+        )?;
     }
 
     Ok(manifest)
@@ -410,6 +540,52 @@ pub fn restore_volumes(
         import_volume(d, image_id, &private_volume, &dir.join(PRIVATE_ARCHIVE))?;
     }
     Ok(manifest)
+}
+
+fn restore_private_safety(
+    d: &dyn Docker,
+    image_id: &str,
+    instance: &str,
+    dir: &Path,
+) -> crate::Result<()> {
+    let manifest: PrivateSafetyManifest = read_json_manifest(dir, PRIVATE_SAFETY_MANIFEST)?;
+    if manifest.format != BACKUP_FORMAT {
+        return Err(format!(
+            "Unsupported safety snapshot format {}. Expected {BACKUP_FORMAT}.",
+            manifest.format
+        ));
+    }
+    if manifest.instance != instance {
+        return Err(format!(
+            "Safety snapshot belongs to instance '{}', not '{instance}'.",
+            manifest.instance
+        ));
+    }
+    let priv_path = verify_archive_entry(
+        dir,
+        PRIVATE_ARCHIVE,
+        &manifest.private_sha256,
+        manifest.private_bytes,
+        PRIVATE_SAFETY_MANIFEST,
+        "private",
+    )?;
+    let private_volume = format!("{instance}-data-private");
+    if !docker::owned(d, "volume", &private_volume)? {
+        docker::exec(d, &["volume", "create", "--label", LABEL, &private_volume])?;
+    }
+    import_volume(d, image_id, &private_volume, &priv_path)
+}
+
+pub fn restore_safety_snapshot(
+    d: &dyn Docker,
+    image_id: &str,
+    instance: &str,
+    snapshot: &SafetySnapshot,
+) -> crate::Result<()> {
+    match snapshot {
+        SafetySnapshot::Full(dir) => restore_volumes(d, image_id, instance, dir).map(|_| ()),
+        SafetySnapshot::PrivateOnly(dir) => restore_private_safety(d, image_id, instance, dir),
+    }
 }
 
 fn parse_auto_backup_key(name: &str, prefix: &str) -> Option<(u64, u32, String)> {
@@ -448,10 +624,40 @@ pub fn prune_auto_backups(root: &Path, prefix: &str, keep: usize) {
     }
 }
 
-pub fn prune_pre_restore_backups(instance: &str) {
-    if let Ok(root) = default_backup_root(instance) {
+fn prune_pre_restore_backups_in(base: &Path, instance: &str) {
+    if let Ok(Some(root)) = existing_backup_root_in(base, instance) {
         prune_auto_backups(&root, "pre-restore-", KEEP_AUTO_BACKUPS);
     }
+}
+
+pub fn prune_pre_restore_backups(instance: &str) {
+    if let Ok(base) = crate::host_os::app_data_dir() {
+        prune_pre_restore_backups_in(&base, instance);
+    }
+}
+
+fn create_auto_snapshot_in<F>(
+    base: &Path,
+    instance: &str,
+    prefix: &str,
+    write_snapshot: F,
+) -> crate::Result<PathBuf>
+where
+    F: FnOnce(&Path) -> crate::Result<()>,
+{
+    // Verify base, backups, and backups/<instance> are NOT symlinks BEFORE any read_dir / pruning.
+    let root = ensure_backup_root_in(base, instance)?;
+    let match_prefix = format!("{prefix}-");
+    // Prune excess old automatic snapshots BEFORE allocating a new archive so peak disk
+    // usage stays bounded at KEEP_AUTO_BACKUPS instead of spiking to KEEP_AUTO_BACKUPS + 1.
+    prune_auto_backups(&root, &match_prefix, KEEP_AUTO_BACKUPS.saturating_sub(1));
+    let dir = allocate_in_root(&root, prefix)?;
+    if let Err(e) = write_snapshot(&dir) {
+        let _ = fs::remove_dir_all(&dir);
+        return Err(e);
+    }
+    prune_auto_backups(&root, &match_prefix, KEEP_AUTO_BACKUPS);
+    Ok(dir)
 }
 
 pub fn create_auto_pre_update(
@@ -459,18 +665,32 @@ pub fn create_auto_pre_update(
     image_id: &str,
     instance: &str,
 ) -> crate::Result<PathBuf> {
-    // Verify backup parent directories are NOT symlinks BEFORE any read_dir / pruning.
-    let root = ensure_backup_root(instance)?;
-    // Prune excess old automatic snapshots BEFORE allocating a new archive so peak disk
-    // usage stays bounded at KEEP_AUTO_BACKUPS instead of spiking to KEEP_AUTO_BACKUPS + 1.
-    prune_auto_backups(&root, "pre-update-", KEEP_AUTO_BACKUPS.saturating_sub(1));
-    let dir = allocate_backup_dir(instance, "pre-update")?;
-    if let Err(e) = create_in_dir(d, image_id, instance, &dir) {
-        let _ = fs::remove_dir_all(&dir);
-        return Err(e);
-    }
-    prune_auto_backups(&root, "pre-update-", KEEP_AUTO_BACKUPS);
-    Ok(dir)
+    let base = crate::host_os::app_data_dir()?;
+    create_auto_snapshot_in(&base, instance, "pre-update", |dir| {
+        create_in_dir(d, image_id, instance, dir).map(|_| ())
+    })
+}
+
+pub fn create_auto_pre_restore(
+    d: &dyn Docker,
+    image_id: &str,
+    instance: &str,
+) -> crate::Result<PathBuf> {
+    let base = crate::host_os::app_data_dir()?;
+    create_auto_snapshot_in(&base, instance, "pre-restore", |dir| {
+        create_in_dir(d, image_id, instance, dir).map(|_| ())
+    })
+}
+
+pub fn create_auto_pre_restore_private(
+    d: &dyn Docker,
+    image_id: &str,
+    instance: &str,
+) -> crate::Result<PathBuf> {
+    let base = crate::host_os::app_data_dir()?;
+    create_auto_snapshot_in(&base, instance, "pre-restore", |dir| {
+        create_private_safety_in_dir(d, image_id, instance, dir)
+    })
 }
 
 #[cfg(test)]
@@ -742,5 +962,160 @@ mod tests {
             fs::metadata(&real).unwrap().permissions().mode() & 0o777,
             0o700
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn restore_script_cleans_stage_containing_read_only_dir_on_failure() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::process::{Command, Stdio};
+        let t = TempDir::new();
+        let vol = t.0.join("vol");
+        fs::create_dir_all(&vol).unwrap();
+        // Make an existing 0555 directory in /volume so deletion fails AFTER tar extracts into stage.
+        let vol_ro = vol.join("locked-vol-dir");
+        fs::create_dir_all(&vol_ro).unwrap();
+        fs::write(vol_ro.join("keep.txt"), "keep").unwrap();
+        fs::set_permissions(&vol_ro, fs::Permissions::from_mode(0o555)).unwrap();
+
+        // Build a tar archive that contains a 0555 directory with a child file.
+        let src = t.0.join("src");
+        let src_ro = src.join("ro-inside-tar");
+        fs::create_dir_all(&src_ro).unwrap();
+        fs::write(src_ro.join("secret.txt"), "staging-secret").unwrap();
+        fs::set_permissions(&src_ro, fs::Permissions::from_mode(0o555)).unwrap();
+        let tar_out = Command::new("/usr/bin/tar")
+            .args(["-cf", "-", "-C", src.to_str().unwrap(), "."])
+            .output()
+            .unwrap();
+        let _ = fs::set_permissions(&src_ro, fs::Permissions::from_mode(0o755));
+        assert!(tar_out.status.success());
+
+        let script = RESTORE_SCRIPT.replace("/volume", vol.to_str().unwrap());
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", &script])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(&tar_out.stdout)
+            .unwrap();
+        let status = child.wait().unwrap();
+        let _ = fs::set_permissions(&vol_ro, fs::Permissions::from_mode(0o755));
+        assert!(!status.success());
+        assert!(
+            fs::read_dir(&vol)
+                .unwrap()
+                .filter_map(Result::ok)
+                .all(|e| !e
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(".hh-restore-stage.")),
+            "staging directory with 0555 subdir leaked"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn backup_root_and_prune_reject_symlink_on_base_and_parents_without_creating() {
+        let t = TempDir::new();
+        let ext = t.0.join("external");
+        let ext_inst = ext.join("backups/hornhoof-keel");
+        fs::create_dir_all(&ext_inst).unwrap();
+        for name in [
+            "pre-restore-100-0",
+            "pre-restore-200-0",
+            "pre-restore-300-0",
+            "pre-restore-400-0",
+        ] {
+            fs::create_dir_all(ext_inst.join(name)).unwrap();
+        }
+
+        // Case 1: app_data_dir (base) itself is a symlink.
+        let base_link = t.0.join("app-data-link");
+        std::os::unix::fs::symlink(&ext, &base_link).unwrap();
+        assert!(ensure_backup_root_in(&base_link, "hornhoof-keel").is_err());
+        assert!(existing_backup_root_in(&base_link, "hornhoof-keel").is_err());
+        prune_pre_restore_backups_in(&base_link, "hornhoof-keel");
+        assert!(ext_inst.join("pre-restore-100-0").is_dir());
+
+        // Case 2: base is real, backups/ is a symlink.
+        let base2 = t.0.join("app-data-2");
+        fs::create_dir_all(&base2).unwrap();
+        std::os::unix::fs::symlink(ext.join("backups"), base2.join("backups")).unwrap();
+        assert!(ensure_backup_root_in(&base2, "hornhoof-keel").is_err());
+        assert!(existing_backup_root_in(&base2, "hornhoof-keel").is_err());
+        prune_pre_restore_backups_in(&base2, "hornhoof-keel");
+        assert!(ext_inst.join("pre-restore-100-0").is_dir());
+
+        // Case 3: base and backups/ are real, backups/<instance> is a symlink.
+        let base3 = t.0.join("app-data-3");
+        fs::create_dir_all(base3.join("backups")).unwrap();
+        std::os::unix::fs::symlink(&ext_inst, base3.join("backups/hornhoof-keel")).unwrap();
+        assert!(ensure_backup_root_in(&base3, "hornhoof-keel").is_err());
+        assert!(existing_backup_root_in(&base3, "hornhoof-keel").is_err());
+        prune_pre_restore_backups_in(&base3, "hornhoof-keel");
+        assert!(ext_inst.join("pre-restore-100-0").is_dir());
+
+        // Case 4: prune on a missing base does NOT create directories.
+        let missing = t.0.join("missing-app-data");
+        prune_pre_restore_backups_in(&missing, "hornhoof-keel");
+        assert!(!missing.exists());
+    }
+
+    #[test]
+    fn create_auto_snapshot_bounds_peak_count_before_writing() {
+        let t = TempDir::new();
+        let root = ensure_backup_root_in(&t.0, "hornhoof-keel").unwrap();
+        for name in [
+            "pre-restore-100-0",
+            "pre-restore-200-0",
+            "pre-restore-300-0",
+        ] {
+            fs::create_dir_all(root.join(name)).unwrap();
+        }
+        let mut observed_during_write = 0usize;
+        let created = create_auto_snapshot_in(&t.0, "hornhoof-keel", "pre-restore", |dir| {
+            observed_during_write = fs::read_dir(&root)
+                .unwrap()
+                .filter_map(Result::ok)
+                .filter(|e| e.file_name().to_string_lossy().starts_with("pre-restore-"))
+                .count();
+            fs::write(dir.join("marker"), "ok").unwrap();
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(observed_during_write, KEEP_AUTO_BACKUPS);
+        assert!(created.join("marker").is_file());
+        assert!(!root.join("pre-restore-100-0").exists());
+        assert!(root.join("pre-restore-200-0").exists());
+        assert!(root.join("pre-restore-300-0").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn validate_target_dir_rejects_symlink_file_and_existing_manifest() {
+        let t = TempDir::new();
+        let nonexist = t.0.join("new-dir");
+        assert!(validate_target_dir(&nonexist).is_ok());
+
+        let file = t.0.join("plain-file");
+        fs::write(&file, "x").unwrap();
+        assert!(validate_target_dir(&file).is_err());
+
+        let target = t.0.join("target-dir");
+        fs::create_dir_all(&target).unwrap();
+        let link = t.0.join("link-dir");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert!(validate_target_dir(&link).is_err());
+
+        // Dangling symlink at backup.json must still be rejected.
+        std::os::unix::fs::symlink(t.0.join("missing.json"), target.join(MANIFEST_FILE)).unwrap();
+        assert!(validate_target_dir(&target).is_err());
     }
 }
