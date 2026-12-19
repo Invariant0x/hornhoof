@@ -103,6 +103,9 @@ impl SchemaVersion {
         if !maj.bytes().all(|b| b.is_ascii_digit()) || !min.bytes().all(|b| b.is_ascii_digit()) {
             return None;
         }
+        if maj.starts_with('0') || (min.len() > 1 && min.starts_with('0')) {
+            return None;
+        }
         Self::new(maj.parse().ok()?, min.parse().ok()?)
     }
 
@@ -390,9 +393,10 @@ impl<S> SaveEnvelope<S> {
         policy.check(self.version)
     }
 
-    /// Validates `incoming_version` against `policy` before invoking `apply`.
-    /// When the version is unknown or incompatible, `apply` is not called and
-    /// `self` (version, revision and state) remains completely unchanged.
+    /// Validates both `self.version` and `incoming_version` against `policy`
+    /// before invoking `apply`. When either version is unknown or incompatible,
+    /// `apply` is not called and `self` (version, revision and state) remains
+    /// completely unchanged.
     pub fn try_apply<F, E>(
         &mut self,
         incoming_version: SchemaVersion,
@@ -402,6 +406,7 @@ impl<S> SaveEnvelope<S> {
     where
         F: FnOnce(&mut S) -> Result<(), E>,
     {
+        self.verify_version(policy).map_err(UpdateError::Version)?;
         let compat = policy
             .check(incoming_version)
             .map_err(UpdateError::Version)?;
@@ -422,6 +427,7 @@ impl<S> SaveEnvelope<S> {
     where
         F: FnOnce(&mut S) -> Result<(), E>,
     {
+        self.verify_version(policy).map_err(UpdateError::Version)?;
         let (version, _) = policy
             .parse_and_check(raw_version)
             .map_err(UpdateError::Version)?;

@@ -164,8 +164,15 @@ struct WriterClaim {
 
 impl WriterClaim {
     fn acquire(store: &Store, session: &SessionId) -> Result<Self, RuntimeError> {
-        let root = std::fs::canonicalize(store.data_dir())
-            .unwrap_or_else(|_| store.data_dir().to_path_buf());
+        let raw = store.data_dir();
+        let abs = if raw.is_absolute() {
+            raw.to_path_buf()
+        } else {
+            std::env::current_dir()
+                .map(|cwd| cwd.join(raw))
+                .unwrap_or_else(|_| raw.to_path_buf())
+        };
+        let root = crate::system::canonicalize_existing_prefix(&abs);
         let key = (root, session.as_str().to_owned());
         let mut guard = active_writers().lock().unwrap_or_else(|e| e.into_inner());
         if !guard.insert(key.clone()) {
@@ -292,8 +299,8 @@ impl SessionRuntime {
             .clone()
     }
 
-    fn is_paused_locked(&self, state: &SessionState) -> bool {
-        state.clock.is_paused() || (self.respect_global_pause && app_core::pause::is_paused())
+    fn is_paused_since(&self, state: &SessionState, pause_gen: Option<u64>) -> bool {
+        state.clock.is_paused() || pause_gen.is_some_and(app_core::pause::paused_since)
     }
 
     /// Pauses the session simulation clock and persists the updated clock state.
@@ -333,13 +340,17 @@ impl SessionRuntime {
     /// Advances the simulation clock by `delta_ms` when unpaused and persists atomically.
     pub fn tick(&self, delta_ms: u64) -> Result<ClockSnapshot, RuntimeError> {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if self.is_paused_locked(&guard) {
+        let pause_gen = self.respect_global_pause.then(app_core::pause::epoch);
+        if self.is_paused_since(&guard, pause_gen) {
             return Err(RuntimeError::Paused);
         }
         let mut next_clock = guard.clock;
         let snap = next_clock.advance(delta_ms).ok_or(RuntimeError::Paused)?;
         let mut persisted = guard.snapshot(self.policy.supported());
         persisted.clock = snap;
+        if self.is_paused_since(&guard, pause_gen) {
+            return Err(RuntimeError::Paused);
+        }
         self.store
             .write_json(&self.storage_key, &persisted)
             .map_err(RuntimeError::Storage)?;
@@ -369,7 +380,8 @@ impl SessionRuntime {
         {
             return Ok(SubmitOutcome::Duplicate(existing));
         }
-        if self.is_paused_locked(&guard) {
+        let pause_gen = self.respect_global_pause.then(app_core::pause::epoch);
+        if self.is_paused_since(&guard, pause_gen) {
             return Err(RuntimeError::Paused);
         }
         if let Some(expected) = cmd.expected_revision
@@ -422,6 +434,9 @@ impl SessionRuntime {
             .dedup
             .insert(cmd.id.as_str().to_owned(), event_index);
 
+        if self.is_paused_since(&guard, pause_gen) {
+            return Err(RuntimeError::Paused);
+        }
         self.store
             .write_json(&self.storage_key, &persisted)
             .map_err(RuntimeError::Storage)?;

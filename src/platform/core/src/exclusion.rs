@@ -57,7 +57,9 @@ pub fn is_excluded(member: &str) -> bool {
 
 /// Handoffs waiting for delivery; one already published or delivered keeps its first version.
 pub fn publish_handoffs(items: Vec<Handoff>) {
-    let delivered = DELIVERED.read().map(|d| d.clone()).unwrap_or_default();
+    let Ok(delivered) = DELIVERED.read() else {
+        return;
+    };
     if let Ok(mut slot) = HANDOFFS.write() {
         for h in items {
             if !delivered.contains(&h.id) {

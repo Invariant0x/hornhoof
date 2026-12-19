@@ -392,3 +392,210 @@ fn invalid_event_kind_is_rejected_before_write_and_idempotent_pause_avoids_disk_
         "idempotent pause must not attempt redundant disk write"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn single_writer_blocks_second_open_across_nonexistent_dir_and_symlink() {
+    let base = TestStoreDir::new("p2-writer-symlink");
+    let real_parent = base.root().join("real-parent");
+    std::fs::create_dir_all(&real_parent).unwrap();
+    let link_parent = base.root().join("link-parent");
+    std::os::unix::fs::symlink(&real_parent, &link_parent).unwrap();
+
+    let symlink_store_dir = link_parent.join("uncreated-store");
+    let real_store_dir = real_parent.join("uncreated-store");
+    assert!(!symlink_store_dir.exists());
+
+    let session = SessionId::parse("sess-sym").unwrap();
+    let writer = SessionRuntime::open(
+        Store::new(symlink_store_dir.clone(), 16 * 1024 * 1024),
+        session.clone(),
+        policy_v1(),
+        json!({ "n": 0 }),
+    )
+    .unwrap();
+
+    // First write creates the backing directory on disk.
+    let cmd = make_cmd("cmd-create", "sess-sym", Some(0), json!({}));
+    writer
+        .submit(&cmd, |state, _| {
+            state["n"] = json!(1);
+            Ok(("step.done".into(), json!({})))
+        })
+        .unwrap();
+    assert!(symlink_store_dir.exists());
+    assert!(real_store_dir.exists());
+
+    // Second open via either the symlink path or the real path must be rejected.
+    assert!(
+        matches!(
+            SessionRuntime::open(
+                Store::new(symlink_store_dir, 16 * 1024 * 1024),
+                session.clone(),
+                policy_v1(),
+                json!({}),
+            ),
+            Err(RuntimeError::WriterActive(id)) if id == "sess-sym"
+        ),
+        "second writer via symlink path after dir creation must be rejected"
+    );
+    assert!(
+        matches!(
+            SessionRuntime::open(
+                Store::new(real_store_dir, 16 * 1024 * 1024),
+                session,
+                policy_v1(),
+                json!({}),
+            ),
+            Err(RuntimeError::WriterActive(id)) if id == "sess-sym"
+        ),
+        "second writer via real path after dir creation must be rejected"
+    );
+}
+
+#[tokio::test]
+async fn open_with_global_pause_gates_new_work_and_cancels_pause_resume_race() {
+    let _guard = crate::work::pause_test_guard().await;
+    let dir = TestStoreDir::new("p2-global-pause");
+    let session = SessionId::parse("sess-gp").unwrap();
+    let rt = SessionRuntime::open_with_global_pause(
+        dir.store(),
+        session.clone(),
+        policy_v1(),
+        json!({ "n": 0 }),
+    )
+    .unwrap();
+
+    // Seed one committed command before pause.
+    let first = make_cmd("cmd-before-pause", "sess-gp", Some(0), json!({}));
+    let applied = rt
+        .submit(&first, |state, _| {
+            state["n"] = json!(1);
+            Ok(("step.done".into(), json!({ "n": 1 })))
+        })
+        .unwrap();
+    assert!(matches!(applied, SubmitOutcome::Applied(_)));
+    let disk_before = std::fs::read(dir.root().join(rt.storage_key())).unwrap();
+
+    // (a) Active global pause blocks new submit and tick, while duplicate CommandId still succeeds.
+    app_core::pause::set(true);
+    crate::work::sync_pause_watch();
+
+    let blocked = make_cmd("cmd-during-pause", "sess-gp", Some(1), json!({}));
+    assert!(matches!(
+        rt.submit(&blocked, |_, _| Ok(("never".into(), json!({})))),
+        Err(RuntimeError::Paused)
+    ));
+    assert!(matches!(rt.tick(100), Err(RuntimeError::Paused)));
+    let dup = rt
+        .submit(&first, |_, _| Ok(("never".into(), json!({}))))
+        .unwrap();
+    assert_eq!(dup, SubmitOutcome::Duplicate(applied.event().clone()));
+
+    app_core::pause::set(false);
+    crate::work::sync_pause_watch();
+
+    // (b) Fast pause -> resume inside apply aborts commit without mutating disk or revision.
+    let race_cmd = make_cmd("cmd-race-pause-resume", "sess-gp", Some(1), json!({}));
+    let race_res = rt.submit(&race_cmd, |state, _| {
+        app_core::pause::set(true);
+        crate::work::sync_pause_watch();
+        app_core::pause::set(false);
+        crate::work::sync_pause_watch();
+        state["n"] = json!(99);
+        Ok(("step.race".into(), json!({ "n": 99 })))
+    });
+    assert!(
+        matches!(race_res, Err(RuntimeError::Paused)),
+        "fast pause-resume inside apply must abort commit with RuntimeError::Paused"
+    );
+    assert_eq!(rt.revision(), 1);
+    assert_eq!(rt.state_value(), json!({ "n": 1 }));
+    assert_eq!(
+        std::fs::read(dir.root().join(rt.storage_key())).unwrap(),
+        disk_before
+    );
+
+    // (c) Subsequent command after resume commits normally.
+    let after = make_cmd("cmd-after-resume", "sess-gp", Some(1), json!({}));
+    let ok = rt
+        .submit(&after, |state, _| {
+            state["n"] = json!(2);
+            Ok(("step.done".into(), json!({ "n": 2 })))
+        })
+        .unwrap();
+    assert!(matches!(ok, SubmitOutcome::Applied(_)));
+    assert_eq!(rt.revision(), 2);
+    assert_eq!(rt.state_value(), json!({ "n": 2 }));
+    assert_eq!(rt.clock().tick, 0);
+    let ticked = rt.tick(250).unwrap();
+    assert_eq!((ticked.elapsed_ms, ticked.tick), (250, 1));
+}
+
+#[test]
+fn version_policy_range_upgrades_compatible_save_and_rejects_invalid_or_old_minor() {
+    let dir = TestStoreDir::new("p2-version-range");
+    let key = "runtime/sessions/sess-range.json";
+    let save_v1_0 = json!({
+        "version": "1.0",
+        "revision": 2,
+        "clock": { "elapsed_ms": 100, "tick": 1, "paused": false, "pause_epoch": 0 },
+        "value": { "n": 10 },
+        "events": [],
+        "dedup": {}
+    });
+    dir.store().write_json(key, &save_v1_0).unwrap();
+    let raw_v1_0 = std::fs::read(dir.root().join(key)).unwrap();
+
+    // range(1, 1, 2) rejects unsupported minor "1.0" without touching disk.
+    let session = SessionId::parse("sess-range").unwrap();
+    let narrow = VersionPolicy::range(1, 1, 2).unwrap();
+    assert!(matches!(
+        SessionRuntime::open(dir.store(), session.clone(), narrow, json!({})),
+        Err(RuntimeError::Version(VersionError::UnsupportedMinor { .. }))
+    ));
+    assert_eq!(std::fs::read(dir.root().join(key)).unwrap(), raw_v1_0);
+
+    // range(1, 0, 2) accepts compatible "1.0" and upgrades persisted version to "1.2" on write.
+    let wide = VersionPolicy::range(1, 0, 2).unwrap();
+    let rt = SessionRuntime::open(dir.store(), session, wide, json!({})).unwrap();
+    assert_eq!(rt.revision(), 2);
+    let cmd = Command::new(
+        CommandId::parse("cmd-upgrade").unwrap(),
+        SessionId::parse("sess-range").unwrap(),
+        FeatureId::parse("workspace/sample").unwrap(),
+        SchemaVersion::new(1, 1).unwrap(),
+        "step.apply",
+        Some(2),
+        0,
+        json!({}),
+    )
+    .unwrap();
+    rt.submit(&cmd, |state, _| {
+        state["n"] = json!(11);
+        Ok(("step.done".into(), json!({ "n": 11 })))
+    })
+    .unwrap();
+    let saved: Value = dir.store().read_json(key).unwrap().unwrap();
+    assert_eq!(saved["version"], "1.2");
+    assert_eq!(saved["revision"], 3);
+
+    // Non-canonical "01.0" is rejected without modifying the file on disk.
+    let bad_key = "runtime/sessions/sess-badver.json";
+    let non_canonical = json!({
+        "version": "01.0",
+        "revision": 1,
+        "clock": { "elapsed_ms": 0, "tick": 0, "paused": false, "pause_epoch": 0 },
+        "value": {},
+        "events": [],
+        "dedup": {}
+    });
+    dir.store().write_json(bad_key, &non_canonical).unwrap();
+    let raw_bad = std::fs::read(dir.root().join(bad_key)).unwrap();
+    let bad_session = SessionId::parse("sess-badver").unwrap();
+    assert!(matches!(
+        SessionRuntime::open(dir.store(), bad_session, wide, json!({})),
+        Err(RuntimeError::Version(VersionError::InvalidFormat(_)))
+    ));
+    assert_eq!(std::fs::read(dir.root().join(bad_key)).unwrap(), raw_bad);
+}

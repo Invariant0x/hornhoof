@@ -5,7 +5,8 @@ use serde::{Deserialize, Serialize};
 use std::{
     fs, io,
     io::Write,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 const OWNER: &str = "owner.json";
@@ -59,7 +60,11 @@ impl System {
         } else {
             std::env::current_dir()?.join(data)
         };
-        if dir.starts_with(&data) || data.starts_with(&dir) {
+        let lex_dir = normalize_lexical(&dir);
+        let lex_data = normalize_lexical(&data);
+        let canon_dir = canonicalize_existing_prefix(&dir);
+        let canon_data = canonicalize_existing_prefix(&data);
+        if paths_overlap(&lex_dir, &lex_data) || paths_overlap(&canon_dir, &canon_data) {
             return Err(io::Error::other(
                 "APP_SYSTEM_DIR не должен пересекаться с APP_DATA_DIR",
             ));
@@ -179,8 +184,53 @@ impl System {
     }
 }
 
+fn paths_overlap(a: &Path, b: &Path) -> bool {
+    a.starts_with(b) || b.starts_with(a)
+}
+
+pub(crate) fn normalize_lexical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::Prefix(prefix) => out.push(prefix.as_os_str()),
+            Component::RootDir => out.push(comp.as_os_str()),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if matches!(out.components().next_back(), Some(Component::Normal(_))) {
+                    out.pop();
+                } else if !out.has_root() {
+                    out.push(comp.as_os_str());
+                }
+            }
+            Component::Normal(part) => out.push(part),
+        }
+    }
+    out
+}
+
+pub(crate) fn canonicalize_existing_prefix(path: &Path) -> PathBuf {
+    let comps: Vec<Component<'_>> = path.components().collect();
+    let mut split = comps.len();
+    loop {
+        let candidate: PathBuf = comps[..split].iter().map(|c| c.as_os_str()).collect();
+        if !candidate.as_os_str().is_empty()
+            && let Ok(canon) = fs::canonicalize(&candidate)
+        {
+            let mut combined = canon;
+            for comp in &comps[split..] {
+                combined.push(comp.as_os_str());
+            }
+            return normalize_lexical(&combined);
+        }
+        if split == 0 {
+            return normalize_lexical(path);
+        }
+        split -= 1;
+    }
+}
+
 fn sync_dir(path: &Path) -> io::Result<()> {
-    match path.parent() {
+    match path.parent().filter(|p| !p.as_os_str().is_empty()) {
         Some(parent) => fs::File::open(parent)?.sync_all(),
         None => Ok(()),
     }
@@ -202,15 +252,56 @@ pub fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
 
 /// Replaces the file whole through a sibling and a rename: a reader sees the old file or the new one, never half.
 pub fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
+    const MAX_TMP_ATTEMPTS: usize = 64;
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
+    if let Some(dir) = parent {
+        fs::create_dir_all(dir)?;
     }
-    let sibling = path.with_extension("tmp");
-    let mut file = fs::File::create(&sibling)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    fs::rename(&sibling, path)?;
-    sync_dir(path)
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "некорректный путь файла"))?;
+    let pid = std::process::id();
+    let mut opened = None;
+    for _ in 0..MAX_TMP_ATTEMPTS {
+        let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp_name = format!(".{name}.{pid}.{seq}.tmp");
+        let candidate = match parent {
+            Some(dir) => dir.join(tmp_name),
+            None => PathBuf::from(tmp_name),
+        };
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(file) => {
+                opened = Some((candidate, file));
+                break;
+            }
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(err),
+        }
+    }
+    let (sibling, mut file) = opened.ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "не удалось создать временный файл",
+        )
+    })?;
+    let result = (|| {
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&sibling, path)?;
+        sync_dir(path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&sibling);
+    }
+    result
 }
 
 /// Appends one line (the caller gives it without the newline) and syncs.
@@ -258,12 +349,73 @@ mod tests {
             ("/data", "/data"),
             ("/data/system", "/data"),
             ("/", "/data"),
+            ("/data/sub/../inner", "/data"),
+            ("/x/../data/sys", "/data"),
         ] {
             assert!(
                 System::from_paths(os(system), os(data)).is_err(),
                 "{system} {data}"
             );
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_store_overlap_check_resolves_symlinks_without_creating_dirs() {
+        let os = |s: &std::path::Path| Some(s.as_os_str().to_os_string());
+        let base = temp("overlap-symlink");
+        let real_data = base.0.join("real-data");
+        fs::create_dir_all(&real_data).unwrap();
+        let link_data = base.0.join("link-data");
+        std::os::unix::fs::symlink(&real_data, &link_data).unwrap();
+
+        let sys_via_link = link_data.join("uncreated-sys");
+        assert!(System::from_paths(os(&sys_via_link), os(&real_data)).is_err());
+        assert!(!sys_via_link.exists());
+
+        let sys_real = real_data.join("uncreated-sys-2");
+        assert!(System::from_paths(os(&sys_real), os(&link_data)).is_err());
+        assert!(!sys_real.exists());
+
+        let outside = base.0.join("outside-sys");
+        assert!(
+            System::from_paths(os(&outside), os(&link_data))
+                .unwrap()
+                .is_some()
+        );
+        assert!(!outside.exists());
+    }
+
+    #[test]
+    fn replace_file_is_safe_under_concurrent_writers_and_leaves_no_tmp_files() {
+        let temp = temp("replace-concurrent");
+        let target = temp.0.join("record.json");
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(8));
+        let handles: Vec<_> = (0..8u32)
+            .map(|tid| {
+                let path = target.clone();
+                let b = barrier.clone();
+                std::thread::spawn(move || {
+                    b.wait();
+                    for iter in 0..25u32 {
+                        let body = format!("{{\"t\":{tid},\"i\":{iter}}}");
+                        replace_file(&path, body.as_bytes()).unwrap();
+                    }
+                })
+            })
+            .collect();
+        for h in handles {
+            h.join().unwrap();
+        }
+        let final_text = fs::read_to_string(&target).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&final_text).unwrap();
+        assert!(parsed.get("t").is_some() && parsed.get("i").is_some());
+        let leftovers: Vec<_> = fs::read_dir(&temp.0)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "leftover tmp files: {leftovers:?}");
     }
 
     #[test]

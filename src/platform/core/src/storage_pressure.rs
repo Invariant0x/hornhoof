@@ -24,3 +24,39 @@ pub fn classify_usage(quota_bytes: u64, used_bytes: u64) -> &'static str {
         LEVEL_OK
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classifies_thresholds_zero_quota_and_over_quota() {
+        assert_eq!(WARNING_PERCENT, 85);
+        assert_eq!(CRITICAL_PERCENT, 95);
+
+        assert_eq!(classify_usage(0, 0), LEVEL_CRITICAL);
+        assert_eq!(classify_usage(0, 10), LEVEL_CRITICAL);
+
+        assert_eq!(classify_usage(100, 0), LEVEL_OK);
+        assert_eq!(classify_usage(100, 84), LEVEL_OK);
+        assert_eq!(classify_usage(100, 85), LEVEL_WARNING);
+        assert_eq!(classify_usage(100, 94), LEVEL_WARNING);
+        assert_eq!(classify_usage(100, 95), LEVEL_CRITICAL);
+        assert_eq!(classify_usage(100, 100), LEVEL_CRITICAL);
+        assert_eq!(classify_usage(100, 150), LEVEL_CRITICAL);
+    }
+
+    #[test]
+    fn avoids_overflow_near_u64_max() {
+        assert_eq!(classify_usage(u64::MAX, 0), LEVEL_OK);
+        assert_eq!(classify_usage(u64::MAX, u64::MAX), LEVEL_CRITICAL);
+
+        let warn_exact = (u128::from(u64::MAX) * WARNING_PERCENT).div_ceil(100) as u64;
+        assert_eq!(classify_usage(u64::MAX, warn_exact - 1), LEVEL_OK);
+        assert_eq!(classify_usage(u64::MAX, warn_exact), LEVEL_WARNING);
+
+        let crit_exact = (u128::from(u64::MAX) * CRITICAL_PERCENT).div_ceil(100) as u64;
+        assert_eq!(classify_usage(u64::MAX, crit_exact - 1), LEVEL_WARNING);
+        assert_eq!(classify_usage(u64::MAX, crit_exact), LEVEL_CRITICAL);
+    }
+}

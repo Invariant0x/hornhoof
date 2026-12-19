@@ -1210,4 +1210,56 @@ mod tests {
             "stale owner session must be evicted when role changes"
         );
     }
+
+    #[tokio::test]
+    async fn demoting_owner_cancels_inflight_request_with_cleanup() {
+        let _guard = crate::work::pause_test_guard().await;
+        let sessions = Sessions::default();
+        let mut local_headers = HeaderMap::new();
+        local_headers.insert(header::HOST, "127.0.0.1:3000".parse().unwrap());
+        let owner = Principal {
+            id: "u-demote".into(),
+            name: "Captain".into(),
+            email: "cap@example.test".into(),
+            owner: true,
+        };
+        let raw_owner = (sessions.context(&local_headers, false).begin)(owner.clone()).unwrap();
+        let owner_cookie = raw_owner.split(';').next().unwrap().to_owned();
+
+        let cleaned = Arc::new(AtomicBool::new(false));
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let app = slow_guarded_app(
+            sessions.clone(),
+            "/api/workspace/schedules",
+            cleaned.clone(),
+            entered.clone(),
+        );
+
+        let task_cookie = owner_cookie.clone();
+        let inflight = tokio::spawn(async move {
+            app.oneshot(build_request(
+                Method::POST,
+                "/api/workspace/schedules",
+                false,
+                Some(&task_cookie),
+            ))
+            .await
+            .unwrap()
+        });
+        entered.notified().await;
+
+        let demoted = Principal {
+            owner: false,
+            ..owner
+        };
+        let _ = (sessions.context(&local_headers, false).begin)(demoted).unwrap();
+
+        let res = tokio::time::timeout(Duration::from_secs(1), inflight)
+            .await
+            .expect("demotion must cancel in-flight owner request promptly")
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(res.headers()[header::CACHE_CONTROL], "no-store");
+        assert!(cleaned.load(Ordering::SeqCst));
+    }
 }

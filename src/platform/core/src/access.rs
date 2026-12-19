@@ -28,7 +28,13 @@ pub struct Access {
 pub struct Publication {
     pub port: u16,
     pub configured: Option<String>,
-    address: Arc<std::sync::RwLock<Option<Lease>>>,
+    address: Arc<std::sync::RwLock<LeaseState>>,
+}
+
+#[derive(Default)]
+struct LeaseState {
+    active: Option<Lease>,
+    last_start: u128,
 }
 
 #[derive(Clone)]
@@ -46,31 +52,106 @@ impl Publication {
     }
     pub fn origin(&self) -> Option<String> {
         self.configured.clone().or_else(|| {
-            self.address
-                .read()
-                .ok()?
-                .as_ref()
-                .map(|lease| lease.origin.clone())
+            let state = self.address.read().unwrap_or_else(|e| e.into_inner());
+            state.active.as_ref().map(|lease| lease.origin.clone())
         })
     }
     /// Invitation audiences expire with the lease. Re-using a slug does not
     /// re-enable a URL shared under an older lease.
     pub fn audience(&self) -> Option<String> {
         self.configured.clone().or_else(|| {
-            self.address
-                .read()
-                .ok()?
+            let state = self.address.read().unwrap_or_else(|e| e.into_inner());
+            state
+                .active
                 .as_ref()
                 .map(|lease| format!("{}:{}", lease.origin, lease.start))
         })
     }
     pub fn set(&self, origin: Option<String>) {
-        let start = std::time::SystemTime::now()
+        let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos();
-        if let Ok(mut value) = self.address.write() {
-            *value = origin.map(|origin| Lease { origin, start });
+        let mut state = self.address.write().unwrap_or_else(|e| {
+            self.address.clear_poison();
+            e.into_inner()
+        });
+        match origin {
+            Some(origin) => {
+                let start = now.max(state.last_start.saturating_add(1));
+                state.last_start = start;
+                state.active = Some(Lease { origin, start });
+            }
+            None => {
+                state.active = None;
+            }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn configured_origin_overrides_dynamic_lease() {
+        let pub_state = Publication::new(443, Some("https://fixed.example.test".into()));
+        assert_eq!(
+            pub_state.origin().as_deref(),
+            Some("https://fixed.example.test")
+        );
+        assert_eq!(
+            pub_state.audience().as_deref(),
+            Some("https://fixed.example.test")
+        );
+        pub_state.set(Some("https://tunnel.example.test".into()));
+        assert_eq!(
+            pub_state.origin().as_deref(),
+            Some("https://fixed.example.test")
+        );
+        assert_eq!(
+            pub_state.audience().as_deref(),
+            Some("https://fixed.example.test")
+        );
+    }
+
+    #[test]
+    fn reusing_same_origin_produces_distinct_strictly_increasing_audiences() {
+        let pub_state = Publication::new(0, None);
+        assert_eq!(pub_state.origin(), None);
+        assert_eq!(pub_state.audience(), None);
+
+        let mut seen = std::collections::BTreeSet::new();
+        for _ in 0..32 {
+            pub_state.set(Some("https://relay.example.test".into()));
+            assert_eq!(
+                pub_state.origin().as_deref(),
+                Some("https://relay.example.test")
+            );
+            let aud = pub_state.audience().unwrap();
+            assert!(seen.insert(aud.clone()), "duplicate audience: {aud}");
+            pub_state.set(None);
+            assert_eq!(pub_state.origin(), None);
+            assert_eq!(pub_state.audience(), None);
+        }
+    }
+
+    #[test]
+    fn recovers_from_poisoned_lease_lock() {
+        let pub_state = Publication::new(0, None);
+        pub_state.set(Some("https://before.example.test".into()));
+        let clone = pub_state.clone();
+        let _ = std::thread::spawn(move || {
+            let _guard = clone.address.write().unwrap();
+            panic!("simulate panic while holding publication lock");
+        })
+        .join();
+        assert_eq!(
+            pub_state.origin().as_deref(),
+            Some("https://before.example.test")
+        );
+        let before_aud = pub_state.audience().unwrap();
+        pub_state.set(Some("https://before.example.test".into()));
+        assert_ne!(pub_state.audience().unwrap(), before_aud);
     }
 }

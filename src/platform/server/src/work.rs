@@ -138,15 +138,14 @@ impl InFlightGuard {
 
 impl Drop for InFlightGuard {
     fn drop(&mut self) {
+        if !self.finished {
+            activity::report(Source::Agent, &self.subject, State::Cancelled);
+        }
         let mut active = self
             .in_flight
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         active.remove(&self.subject);
-        drop(active);
-        if !self.finished {
-            activity::report(Source::Agent, &self.subject, State::Cancelled);
-        }
     }
 }
 

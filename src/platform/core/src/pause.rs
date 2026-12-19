@@ -193,4 +193,22 @@ mod tests {
         assert!(paused_since(g1));
         assert!(!paused_since(g2));
     }
+
+    #[test]
+    fn publish_and_reset_resume_timestamp() {
+        publish_resume_at_ms(None);
+        assert_eq!(last_resumed_at_ms(), None);
+
+        publish_resume_at_ms(Some(1_700_000_123_456));
+        assert_eq!(last_resumed_at_ms(), Some(1_700_000_123_456));
+
+        publish_resume_at_ms(Some(0));
+        assert_eq!(last_resumed_at_ms(), None);
+
+        publish_resume_at_ms(Some(42));
+        assert_eq!(last_resumed_at_ms(), Some(42));
+
+        publish_resume_at_ms(None);
+        assert_eq!(last_resumed_at_ms(), None);
+    }
 }
