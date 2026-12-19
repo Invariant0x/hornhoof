@@ -1,0 +1,164 @@
+.panel {
+  display: grid;
+  gap: 12px;
+  padding: 14px 16px;
+  color: #d4eafa;
+  font:
+    460 14px/1.4 Onest,
+    sans-serif;
+  text-align: left;
+  --edge: #395469;
+  --face: #0d1e2e;
+}
+
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.titleGroup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.title {
+  margin: 0;
+  font:
+    600 15px/1.25 Tektur,
+    sans-serif;
+  letter-spacing: 0.02em;
+  color: #e8f6ff;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+  color: #95b3c9;
+}
+
+.metaItem {
+  display: inline-flex;
+  gap: 5px;
+  align-items: baseline;
+}
+
+.metaLabel {
+  color: #7796ae;
+}
+
+.empty {
+  margin: 0;
+  color: #9ab5ca;
+  font-size: 13px;
+}
+
+.list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.issue {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid #2c465c;
+  background: #102436;
+}
+
+.issueEscalated {
+  border-color: #8f5662;
+  background: #231824;
+}
+
+.issueTop {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+
+.issueKind {
+  font-weight: 600;
+  color: #eef8ff;
+}
+
+.issueBadges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.subject {
+  font-weight: 500;
+  font-size: 12px;
+  color: #9ce5ff;
+}
+
+.detail {
+  margin: 0;
+  font-size: 13px;
+  color: #bfd7e8;
+}
+
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 12px;
+  color: #8fb0c7;
+}
+
+.warning {
+  font-size: 12px;
+  color: #ffb1a6;
+}
+
+.policy {
+  font-size: 12px;
+  color: #89e1c7;
+}
+
+.history {
+  display: grid;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid #243b4e;
+}
+
+.historyTitle {
+  margin: 0;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #7d9eb5;
+}
+
+.historyItem {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: #89e1c7;
+}

@@ -1,0 +1,119 @@
+import { ArrowUpRight, ChevronRight, Pencil, Plus, Target } from "lucide-react";
+import type { AssignmentsProps, Subgoal, WorkItem } from "@contract";
+import { Button } from "#controls";
+import { useCopy } from "#locale";
+import { progressOf, type Row } from "./model";
+import { State, Who } from "./TaskParts";
+import { copy } from "./copy";
+import s from "./goals.module.css";
+
+type Props = Pick<AssignmentsProps, "goal" | "onGoal" | "paused"> & {
+  subgoals: readonly Subgoal[];
+  rows: Row[];
+  open: (item: WorkItem) => void;
+  add?: (id?: string) => void;
+};
+
+function Progress({ rows }: { rows: Row[] }) {
+  const t = useCopy(copy);
+  const { done, total } = progressOf(rows.map((r) => r.item));
+  if (!total) return null;
+  return (
+    <span className={s.progress} data-finished={done === total}>
+      <progress value={done} max={total} aria-label={t.complete} />
+      <span>
+        {done} / {total}
+      </span>
+    </span>
+  );
+}
+
+export default function Goals({ goal, subgoals, rows, onGoal, open, add, paused }: Props) {
+  const t = useCopy(copy);
+  const branches = new Map(subgoals.map((g) => [g.id, [] as Row[]]));
+  const common: Row[] = [];
+  for (const row of rows) (branches.get(row.item.goalId ?? "") ?? common).push(row);
+
+  function branch(tasks: Row[], node?: Subgoal) {
+    const label = node?.title ?? t.general;
+    return (
+      <li key={node?.id ?? ""} className={s.branch}>
+        <div className={s.head}>
+          <h3>{label}</h3>
+          {node && onGoal && (
+            <button
+              type="button"
+              className={s.icon}
+              aria-label={t.editGoal + " · " + label}
+              title={t.editGoal}
+              disabled={paused}
+              onClick={() => onGoal(node)}
+            >
+              <Pencil />
+            </button>
+          )}
+          <Progress rows={tasks} />
+          {add && (
+            <button
+              type="button"
+              className={s.add}
+              aria-label={t.newTask + " · " + label}
+              title={t.newTask}
+              disabled={paused}
+              onClick={() => add(node?.id)}
+            >
+              <Plus />
+              <span>{t.newTask}</span>
+            </button>
+          )}
+        </div>
+        {node && (
+          <p className={s.why}>
+            <span>{t.why}</span>
+            {node.reason}
+          </p>
+        )}
+        {tasks.length ? (
+          <ul className={s.tasks}>
+            {tasks.map((row) => (
+              <li key={row.item.id}>
+                <button className={s.task} type="button" onClick={() => open(row.item)}>
+                  <strong>{row.item.title}</strong>
+                  <Who row={row} />
+                  <State status={row.item.status} />
+                  <ChevronRight className={s.arrow} />
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className={s.empty}>{t.noTasks}</p>
+        )}
+      </li>
+    );
+  }
+  return (
+    <section className={s.tree} aria-label={t.goals}>
+      <header className={s.root}>
+        <Target aria-hidden />
+        <div>
+          {goal && <small>{t.mainGoal}</small>}
+          <h2>{goal || t.noGoal}</h2>
+        </div>
+        <Progress rows={rows} />
+        {onGoal && (
+          <Button variant="primary" disabled={paused} onClick={() => onGoal()}>
+            {t.addGoal}
+            <ArrowUpRight aria-hidden />
+          </Button>
+        )}
+      </header>
+      {(rows.length > 0 || subgoals.length > 0) && (
+        <ul className={s.branches}>
+          {subgoals.map((g) => branch(branches.get(g.id)!, g))}
+          {(common.length > 0 || !!add) && branch(common)}
+        </ul>
+      )}
+    </section>
+  );
+}

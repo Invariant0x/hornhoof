@@ -1,0 +1,304 @@
+.panel,
+.card {
+  --edge: #29465c;
+  --ink: #deedf7;
+  --muted: #8cb1c8;
+  --ice: #a5e9ff;
+  --warn: #ffb0aa;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+  color: var(--ink);
+  font:
+    450 14px/1.4 Onest,
+    sans-serif;
+  box-sizing: border-box;
+}
+
+.panel *,
+.card * {
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+.panel header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--edge);
+}
+
+.panel h2,
+.panel h3,
+.panel h4,
+.card h3 {
+  margin: 0;
+  font:
+    600 15px/1.25 Tektur,
+    sans-serif;
+}
+
+.panel h2 {
+  margin-right: auto;
+  font-size: 17px;
+}
+
+.panel h4 {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.panel section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.muted {
+  margin: 0;
+  color: var(--muted);
+}
+
+.panel ul,
+.panel ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.people > li {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  border: 1px solid var(--edge);
+}
+
+.people p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.head strong {
+  margin-right: auto;
+}
+
+.needs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 12px;
+}
+
+.meter {
+  display: grid;
+  grid-template-columns: minmax(64px, auto) 1fr;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.meter > div {
+  height: 6px;
+  background: rgb(255 255 255 / 10%);
+}
+
+.meter b {
+  display: block;
+  height: 100%;
+  background: var(--ice);
+}
+
+.meter b[data-low="true"] {
+  background: var(--warn);
+}
+
+.rooms {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 12px;
+}
+
+.rooms li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 10px;
+  padding: 4px 0;
+  border-bottom: 1px solid rgb(255 255 255 / 6%);
+}
+
+.itemName {
+  overflow-wrap: anywhere;
+}
+
+.itemState {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.itemWhere {
+  grid-column: 1 / -1;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.rooms [data-tone="dirty"] {
+  color: var(--warn);
+}
+
+.goods {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+
+.goods dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.goods dd {
+  margin: 0;
+  font-size: 18px;
+}
+
+.goods dd[data-low="true"] {
+  color: var(--warn);
+}
+
+.journal li {
+  overflow-wrap: anywhere;
+}
+
+.journal time {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  margin-right: 6px;
+}
+
+.initiatives li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+
+.switch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+}
+
+.character {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.character dl {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+}
+
+.character dl > div {
+  display: grid;
+  grid-template-columns: minmax(90px, 130px) 1fr;
+  gap: 8px;
+}
+
+.character dt {
+  color: var(--muted);
+}
+
+.character dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.dots {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.dots i {
+  width: 10px;
+  height: 10px;
+  border: 1px solid var(--ice);
+  border-radius: 50%;
+}
+
+.dots i[data-on="true"] {
+  background: var(--ice);
+}
+
+@media (min-width: 640px) {
+  .needs {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 400px) {
+  .character dl > div {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+}
+
+.line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  margin: 0;
+  padding-top: 4px;
+  border-top: 1px dashed var(--edge);
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.line span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.alarm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--danger, #d9534f);
+  border-radius: 8px;
+  background: rgb(217 83 79 / 12%);
+}
+
+.line [data-tone="cold"] {
+  color: var(--danger, #d9534f);
+}
+
+.agentBlock pre {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  color: var(--muted);
+}

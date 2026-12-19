@@ -1,0 +1,1474 @@
+{
+  "version": 1,
+  "kinds": {
+    "web-server": {
+      "title": "Веб-клиент с сервером на Rust (Hornhoof)",
+      "root": "web-server",
+      "tree": "web-server",
+      "dependencies": "web-server",
+      "ownership": "web-server",
+      "sources": "default",
+      "targets": [
+        "web",
+        "server"
+      ],
+      "generate": [],
+      "notChecked": "сборка и запуск (check all)",
+      "branches": {
+        "paths": [
+          "src/app/{target}",
+          "src/slices/*/ui/{target}"
+        ],
+        "shared": {
+          "name": "shared",
+          "min": 2
+        }
+      }
+    },
+    "command": {
+      "title": "Команда без экрана (Rust)",
+      "root": "command",
+      "tree": "command",
+      "dependencies": "command",
+      "ownership": "web-server",
+      "sources": "default",
+      "targets": [
+        "cli"
+      ],
+      "generate": [
+        {
+          "path": ".gitignore",
+          "template": "common/gitignore",
+          "role": "Что не попадает в репозиторий"
+        },
+        {
+          "path": "README.md",
+          "template": "common/README.md",
+          "role": "Что это за проект и как им пользоваться"
+        },
+        {
+          "path": "AGENTS.md",
+          "template": "common/AGENTS.md",
+          "role": "Куда агент кладёт файл"
+        },
+        {
+          "path": "ARCHITECTURE.md",
+          "template": "common/ARCHITECTURE.md",
+          "role": "Границы и владельцы"
+        },
+        {
+          "path": "Cargo.toml",
+          "template": "command/Cargo.toml",
+          "role": "Сборка команды: без сторонних зависимостей"
+        },
+        {
+          "path": "src/app/cli/main.rs",
+          "template": "command/main.rs",
+          "role": "Запуск команды и подключение среза",
+          "target": "cli"
+        },
+        {
+          "path": "src/slices/notes/feature.json",
+          "template": "command/feature.json",
+          "role": "Паспорт среза notes"
+        },
+        {
+          "path": "src/slices/notes/contract/commands.json",
+          "template": "command/commands.json",
+          "role": "Команды среза"
+        },
+        {
+          "path": "src/slices/notes/logic/api.rs",
+          "template": "command/api.rs",
+          "role": "Правила среза"
+        },
+        {
+          "path": "src/slices/notes/tests/notes.rs",
+          "template": "command/notes.rs",
+          "role": "Проверки среза"
+        }
+      ],
+      "notChecked": "сборка и запуск команды (cargo build, cargo run)",
+      "branches": {
+        "paths": [
+          "src/app/{target}"
+        ]
+      }
+    },
+    "web": {
+      "title": "Веб-клиент (сервер по выбору)",
+      "root": "web",
+      "tree": "web",
+      "dependencies": "web",
+      "ownership": "web-server",
+      "sources": "default",
+      "targets": [
+        "web",
+        "server"
+      ],
+      "generate": [
+        {
+          "path": ".gitignore",
+          "template": "common/gitignore",
+          "role": "Что не попадает в репозиторий"
+        },
+        {
+          "path": "README.md",
+          "template": "common/README.md",
+          "role": "Что это за проект и как им пользоваться"
+        },
+        {
+          "path": "AGENTS.md",
+          "template": "common/AGENTS.md",
+          "role": "Куда агент кладёт файл"
+        },
+        {
+          "path": "ARCHITECTURE.md",
+          "template": "common/ARCHITECTURE.md",
+          "role": "Границы и владельцы"
+        },
+        {
+          "path": "package.json",
+          "template": "web/package.json",
+          "role": "Зависимости клиента"
+        },
+        {
+          "path": "tsconfig.json",
+          "template": "web/tsconfig.json",
+          "role": "Настройка tsc"
+        },
+        {
+          "path": "stack/vite.config.mjs",
+          "template": "web/vite.config.mjs",
+          "role": "Сборка клиента",
+          "target": "web"
+        },
+        {
+          "path": "src/app/web/index.html",
+          "template": "web/index.html",
+          "role": "Страница клиента",
+          "target": "web"
+        },
+        {
+          "path": "src/app/web/main.tsx",
+          "template": "web/main.tsx",
+          "role": "Запуск клиента и подключение экрана",
+          "target": "web"
+        },
+        {
+          "path": "src/slices/notes/feature.json",
+          "template": "web/feature.json",
+          "role": "Паспорт среза notes"
+        },
+        {
+          "path": "src/slices/notes/contract/note.ts",
+          "template": "web/note.ts",
+          "role": "Формат записи"
+        },
+        {
+          "path": "src/slices/notes/logic/notes.ts",
+          "template": "web/notes.ts",
+          "role": "Правила среза"
+        },
+        {
+          "path": "src/slices/notes/ui/web/view.tsx",
+          "template": "web/view.tsx",
+          "role": "Экран среза",
+          "target": "web"
+        },
+        {
+          "path": "src/slices/notes/tests/notes.test.tsx",
+          "template": "web/notes.test.tsx",
+          "role": "Проверки среза"
+        },
+        {
+          "path": "Cargo.toml",
+          "template": "web/Cargo.toml",
+          "role": "Сборка сервера",
+          "target": "server"
+        },
+        {
+          "path": "src/app/server/src/main.rs",
+          "template": "web/server-main.rs",
+          "role": "Запуск сервера",
+          "target": "server"
+        }
+      ],
+      "notChecked": "сборка клиента (tsc, vite) и установка зависимостей",
+      "branches": {
+        "paths": [
+          "src/app/{target}",
+          "src/slices/*/ui/{target}"
+        ],
+        "shared": {
+          "name": "shared",
+          "min": 2
+        }
+      }
+    },
+    "multi": {
+      "title": "web + iOS + Android с общим движком",
+      "root": "multi",
+      "tree": "multi",
+      "dependencies": "multi",
+      "ownership": "web-server",
+      "sources": "default",
+      "targets": [
+        "web",
+        "ios",
+        "android",
+        "server"
+      ],
+      "generate": [
+        {
+          "path": ".gitignore",
+          "template": "common/gitignore",
+          "role": "Что не попадает в репозиторий"
+        },
+        {
+          "path": "README.md",
+          "template": "common/README.md",
+          "role": "Что это за проект и как им пользоваться"
+        },
+        {
+          "path": "AGENTS.md",
+          "template": "common/AGENTS.md",
+          "role": "Куда агент кладёт файл"
+        },
+        {
+          "path": "ARCHITECTURE.md",
+          "template": "common/ARCHITECTURE.md",
+          "role": "Границы и владельцы"
+        },
+        {
+          "path": "package.json",
+          "template": "multi/package.json",
+          "role": "Зависимости клиента и проверок движка"
+        },
+        {
+          "path": "tsconfig.json",
+          "template": "web/tsconfig.json",
+          "role": "Настройка tsc"
+        },
+        {
+          "path": "stack/vite.config.mjs",
+          "template": "web/vite.config.mjs",
+          "role": "Сборка web-клиента",
+          "target": "web"
+        },
+        {
+          "path": "src/app/web/index.html",
+          "template": "multi/index.html",
+          "role": "Страница web-клиента",
+          "target": "web"
+        },
+        {
+          "path": "src/platform/engine/contract/engine.json",
+          "template": "multi/engine.json",
+          "role": "Контракт движка"
+        },
+        {
+          "path": "src/platform/engine/assets/objects.json",
+          "template": "multi/objects.json",
+          "role": "Ресурсы движка"
+        },
+        {
+          "path": "Cargo.toml",
+          "template": "web/Cargo.toml",
+          "role": "Сборка сервера",
+          "target": "server"
+        },
+        {
+          "path": "src/app/server/src/main.rs",
+          "template": "web/server-main.rs",
+          "role": "Запуск сервера",
+          "target": "server"
+        },
+        {
+          "path": "src/app/web/main.tsx",
+          "template": "multi/main.tsx",
+          "role": "Запуск web-клиента",
+          "target": "web"
+        },
+        {
+          "path": "src/app/ios/App.swift",
+          "template": "multi/App.swift",
+          "role": "Точка входа iOS",
+          "target": "ios"
+        },
+        {
+          "path": "src/app/android/MainActivity.kt",
+          "template": "multi/MainActivity.kt",
+          "role": "Точка входа Android",
+          "target": "android"
+        },
+        {
+          "path": "src/platform/engine/core/geometry.ts",
+          "template": "multi/geometry.ts",
+          "role": "Ядро движка: чистая геометрия"
+        },
+        {
+          "path": "src/platform/engine/tests/geometry.test.ts",
+          "template": "multi/geometry.test.ts",
+          "role": "Проверки движка"
+        },
+        {
+          "path": "src/platform/engine/targets/web/adapter.ts",
+          "template": "multi/adapter.ts",
+          "role": "Адаптер движка для web",
+          "target": "web"
+        },
+        {
+          "path": "src/platform/engine/targets/ios/Adapter.swift",
+          "template": "multi/Adapter.swift",
+          "role": "Адаптер движка для iOS",
+          "target": "ios"
+        },
+        {
+          "path": "src/platform/engine/targets/android/Adapter.kt",
+          "template": "multi/Adapter.kt",
+          "role": "Адаптер движка для Android",
+          "target": "android"
+        },
+        {
+          "path": "src/slices/place-object/feature.json",
+          "template": "multi/feature.json",
+          "role": "Паспорт среза place-object"
+        },
+        {
+          "path": "src/slices/place-object/contract/object.json",
+          "template": "multi/object.json",
+          "role": "Формат объекта"
+        },
+        {
+          "path": "src/slices/place-object/logic/place.ts",
+          "template": "multi/place.ts",
+          "role": "Правило размещения"
+        },
+        {
+          "path": "src/slices/place-object/tests/place.test.ts",
+          "template": "multi/place.test.ts",
+          "role": "Проверки среза"
+        },
+        {
+          "path": "src/slices/place-object/ui/web/view.tsx",
+          "template": "multi/view.tsx",
+          "role": "Экран web",
+          "target": "web"
+        },
+        {
+          "path": "src/slices/place-object/ui/ios/PlaceView.swift",
+          "template": "multi/PlaceView.swift",
+          "role": "Экран iOS",
+          "target": "ios"
+        },
+        {
+          "path": "src/slices/place-object/ui/android/PlaceScreen.kt",
+          "template": "multi/PlaceScreen.kt",
+          "role": "Экран Android",
+          "target": "android"
+        }
+      ],
+      "notChecked": "нативная сборка, устройство",
+      "branches": {
+        "paths": [
+          "src/app/{target}",
+          "src/slices/*/ui/{target}",
+          "src/platform/engine/targets/{target}"
+        ],
+        "shared": {
+          "name": "shared",
+          "min": 2
+        }
+      }
+    },
+    "no-code": {
+      "title": "Проект без кода",
+      "root": "no-code",
+      "tree": "no-code",
+      "dependencies": "no-code",
+      "ownership": "web-server",
+      "sources": "default",
+      "targets": [],
+      "generate": [
+        {
+          "path": "README.md",
+          "template": "no-code/README.md",
+          "role": "Что это за проект"
+        },
+        {
+          "path": "AGENTS.md",
+          "template": "no-code/AGENTS.md",
+          "role": "Куда агент кладёт файл"
+        }
+      ],
+      "notChecked": "сборка (кода в проекте нет)"
+    }
+  },
+  "slices": {
+    "root": "src/slices",
+    "id": {
+      "scopes": [
+        "workspace",
+        "worlds/<slug>"
+      ],
+      "slug": "[a-z][a-z0-9]*(?:-[a-z0-9]+)*",
+      "maxSegment": 48
+    }
+  },
+  "root": {
+    "web-server": {
+      "files": [
+        "project.json",
+        "access.json",
+        "Cargo.toml",
+        "Cargo.lock",
+        "package.json",
+        "package-lock.json",
+        "tsconfig.json",
+        ".gitignore",
+        ".dockerignore",
+        "AGENTS.md",
+        "ARCHITECTURE.md",
+        "README.md"
+      ],
+      "dirs": [
+        "standard",
+        "decisions",
+        "runs",
+        "stack",
+        "src"
+      ],
+      "documents": [
+        "AGENTS.md",
+        "ARCHITECTURE.md",
+        "README.md"
+      ],
+      "products": [
+        ".git",
+        "node_modules",
+        "target",
+        "dist",
+        ".history"
+      ],
+      "deprecated": {
+        "mentions": [
+          "workspace/features/",
+          "worlds/<name>/features/",
+          "infrastructure/server",
+          "infrastructure/launcher",
+          "infrastructure/kit",
+          "infrastructure/preview",
+          "infrastructure/resources",
+          "infrastructure/tools"
+        ],
+        "moved": {
+          "public": "src/platform/web/public",
+          "core": "src/platform/core"
+        }
+      }
+    },
+    "command": {
+      "files": [
+        "project.json",
+        "access.json",
+        "Cargo.toml",
+        "Cargo.lock",
+        ".gitignore",
+        "AGENTS.md",
+        "ARCHITECTURE.md",
+        "README.md"
+      ],
+      "dirs": [
+        "standard",
+        "decisions",
+        "runs",
+        "src"
+      ],
+      "documents": [
+        "AGENTS.md",
+        "ARCHITECTURE.md",
+        "README.md"
+      ],
+      "products": [
+        ".git",
+        "node_modules",
+        "target",
+        "dist",
+        ".history"
+      ],
+      "deprecated": {
+        "mentions": [],
+        "moved": {}
+      }
+    },
+    "web": {
+      "files": [
+        "project.json",
+        "access.json",
+        "package.json",
+        "package-lock.json",
+        "tsconfig.json",
+        "Cargo.toml",
+        "Cargo.lock",
+        ".gitignore",
+        "AGENTS.md",
+        "ARCHITECTURE.md",
+        "README.md"
+      ],
+      "dirs": [
+        "standard",
+        "decisions",
+        "runs",
+        "stack",
+        "src"
+      ],
+      "documents": [
+        "AGENTS.md",
+        "ARCHITECTURE.md",
+        "README.md"
+      ],
+      "products": [
+        ".git",
+        "node_modules",
+        "target",
+        "dist",
+        ".history"
+      ],
+      "deprecated": {
+        "mentions": [],
+        "moved": {}
+      }
+    },
+    "multi": {
+      "files": [
+        "project.json",
+        "access.json",
+        "package.json",
+        "package-lock.json",
+        "tsconfig.json",
+        "Cargo.toml",
+        "Cargo.lock",
+        ".gitignore",
+        "AGENTS.md",
+        "ARCHITECTURE.md",
+        "README.md"
+      ],
+      "dirs": [
+        "standard",
+        "decisions",
+        "runs",
+        "stack",
+        "src"
+      ],
+      "documents": [
+        "AGENTS.md",
+        "ARCHITECTURE.md",
+        "README.md"
+      ],
+      "products": [
+        ".git",
+        "node_modules",
+        "target",
+        "dist",
+        ".history"
+      ],
+      "deprecated": {
+        "mentions": [],
+        "moved": {}
+      }
+    },
+    "no-code": {
+      "files": [
+        "project.json",
+        "access.json",
+        "README.md",
+        "AGENTS.md"
+      ],
+      "dirs": [
+        "standard",
+        "decisions",
+        "runs"
+      ],
+      "documents": [
+        "README.md",
+        "AGENTS.md"
+      ],
+      "products": [
+        ".git",
+        "node_modules",
+        "target",
+        "dist",
+        ".history"
+      ],
+      "deprecated": {
+        "mentions": [],
+        "moved": {}
+      }
+    }
+  },
+  "nodes": {
+    "web-server": {
+      "tree": {
+        "": [
+          "app",
+          "platform",
+          "slices",
+          "external"
+        ],
+        "app": [
+          "server",
+          "web",
+          "launcher"
+        ],
+        "platform": [
+          "core",
+          "resources",
+          "server",
+          "web"
+        ]
+      },
+      "places": {
+        "decisions": {
+          "place": "decisions/",
+          "role": "Решения, утверждённые эскизы, план и история изменений"
+        },
+        "standard": {
+          "place": "standard/",
+          "role": "Версия канона, шаблоны, проверки и их тесты"
+        },
+        "stack": {
+          "place": "stack/<target>/ либо предписанное самим стеком место",
+          "role": "Настройка сборки конкретной цели, упаковка, инструменты"
+        },
+        "src/app": {
+          "place": "src/app/<target>/",
+          "role": "Запуск, маршрутизация и сборка зависимостей"
+        },
+        "src/platform": {
+          "place": "src/platform/",
+          "role": "Повторно используемые технические механизмы"
+        },
+        "src/external": {
+          "place": "src/external/<slice>/",
+          "role": "Импортированный внешний контракт, только чтение"
+        }
+      },
+      "scanned": [
+        "src",
+        "standard",
+        "stack",
+        "decisions"
+      ],
+      "bannedNames": [
+        "helpers",
+        "misc"
+      ],
+      "server": {
+        "forbiddenRuleFiles": "^(?:document|rules?)\\.rs$",
+        "platformServices": [
+          "documents",
+          "sessions",
+          "storage",
+          "work",
+          "owner_link",
+          "catalog",
+          "operations",
+          "ports",
+          "facts"
+        ]
+      },
+      "slice": {
+        "nodes": {
+          "feature.json": {
+            "kind": "file",
+            "place": "src/slices/<slice>/feature.json",
+            "role": "Функция и локальные критерии",
+            "required": "паспорт"
+          },
+          "contract": {
+            "kind": "dir",
+            "place": "src/slices/<slice>/contract/",
+            "role": "Публичные команды, события, форматы"
+          },
+          "logic": {
+            "kind": "dir",
+            "place": "src/slices/<slice>/logic/",
+            "role": "Правила, проверки прав и изменение собственных данных",
+            "requiredFiles": {
+              "api.rs": "точка входа Rust"
+            }
+          },
+          "ui": {
+            "kind": "dir",
+            "place": "src/slices/<slice>/ui/<target>/",
+            "role": "Экраны и клиентские ресурсы",
+            "targets": [
+              "web"
+            ],
+            "requiredFiles": {
+              "web/view.tsx": "экран"
+            }
+          },
+          "tests": {
+            "kind": "dir",
+            "place": "src/slices/<slice>/tests/",
+            "role": "Проверки поведения, отказов и контрактов",
+            "required": "проверки"
+          }
+        },
+        "bannedNames": [
+          "utils",
+          "common",
+          "shared",
+          "util"
+        ],
+        "viewModule": "ui/web/view",
+        "logicRootFiles": [
+          "api.rs",
+          "document.rs",
+          "boot.rs",
+          "instructions.rs",
+          "operations.rs",
+          "facts.rs"
+        ],
+        "template": [
+          "logic/api.rs",
+          "ui/web/view.tsx",
+          "tests/view.test.tsx"
+        ],
+        "testFiles": "\\.test\\.tsx?$",
+        "templateDir": "template"
+      },
+      "decisions": {
+        "extensions": [
+          ".md",
+          ".json",
+          ".png",
+          ".jpg",
+          ".jpeg",
+          ".webp",
+          ".gif",
+          ".pdf"
+        ],
+        "role": "Только документы и эскизы; код запрещён: он живёт в src/, проверки в standard/"
+      },
+      "memo": {
+        "AGENTS.md": "places",
+        "ARCHITECTURE.md": "boundaries",
+        "standard/README.md": "map"
+      }
+    },
+    "command": {
+      "tree": {
+        "": [
+          "app",
+          "slices"
+        ],
+        "app": [
+          "cli"
+        ]
+      },
+      "places": {
+        "decisions": {
+          "place": "decisions/",
+          "role": "Решения, утверждённые эскизы, план и история изменений"
+        },
+        "standard": {
+          "place": "standard/",
+          "role": "Версия канона, шаблоны, проверки и их тесты"
+        },
+        "src/app": {
+          "place": "src/app/<target>/",
+          "role": "Запуск, маршрутизация и сборка зависимостей"
+        }
+      },
+      "memo": {
+        "AGENTS.md": "places",
+        "ARCHITECTURE.md": "boundaries"
+      },
+      "scanned": [
+        "src",
+        "standard",
+        "decisions"
+      ],
+      "bannedNames": [
+        "helpers",
+        "misc"
+      ],
+      "server": {
+        "forbiddenRuleFiles": "^(?:document|rules?)\\.rs$",
+        "platformServices": []
+      },
+      "slice": {
+        "nodes": {
+          "feature.json": {
+            "kind": "file",
+            "place": "src/slices/<slice>/feature.json",
+            "role": "Функция и локальные критерии",
+            "required": "паспорт"
+          },
+          "contract": {
+            "kind": "dir",
+            "place": "src/slices/<slice>/contract/",
+            "role": "Публичные команды, события, форматы"
+          },
+          "logic": {
+            "kind": "dir",
+            "place": "src/slices/<slice>/logic/",
+            "role": "Правила, проверки прав и изменение собственных данных",
+            "requiredFiles": {
+              "api.rs": "точка входа Rust"
+            }
+          },
+          "tests": {
+            "kind": "dir",
+            "place": "src/slices/<slice>/tests/",
+            "role": "Проверки поведения, отказов и контрактов",
+            "required": "проверки"
+          }
+        },
+        "bannedNames": [
+          "utils",
+          "common",
+          "shared",
+          "util"
+        ],
+        "viewModule": "ui/web/view",
+        "logicRootFiles": [
+          "api.rs"
+        ],
+        "template": [
+          "logic/api.rs",
+          "tests/slice.rs"
+        ],
+        "testFiles": "(?:^|/)tests/[^/]+\\.rs$",
+        "templateDir": "template/command"
+      },
+      "decisions": {
+        "extensions": [
+          ".md",
+          ".json",
+          ".png",
+          ".jpg",
+          ".jpeg",
+          ".webp",
+          ".gif",
+          ".pdf"
+        ],
+        "role": "Только документы и эскизы; код запрещён: он живёт в src/, проверки в standard/"
+      }
+    },
+    "web": {
+      "tree": {
+        "": [
+          "app",
+          "slices"
+        ],
+        "app": [
+          "web",
+          "server"
+        ]
+      },
+      "places": {
+        "decisions": {
+          "place": "decisions/",
+          "role": "Решения, утверждённые эскизы, план и история изменений"
+        },
+        "standard": {
+          "place": "standard/",
+          "role": "Версия канона, шаблоны, проверки и их тесты"
+        },
+        "stack": {
+          "place": "stack/<target>/ либо предписанное самим стеком место",
+          "role": "Настройка сборки конкретной цели, упаковка, инструменты"
+        },
+        "src/app": {
+          "place": "src/app/<target>/",
+          "role": "Запуск, маршрутизация и сборка зависимостей"
+        }
+      },
+      "memo": {
+        "AGENTS.md": "places",
+        "ARCHITECTURE.md": "boundaries"
+      },
+      "scanned": [
+        "src",
+        "standard",
+        "stack",
+        "decisions"
+      ],
+      "bannedNames": [
+        "helpers",
+        "misc"
+      ],
+      "server": {
+        "forbiddenRuleFiles": "^(?:document|rules?)\\.rs$",
+        "platformServices": []
+      },
+      "slice": {
+        "nodes": {
+          "feature.json": {
+            "kind": "file",
+            "place": "src/slices/<slice>/feature.json",
+            "role": "Функция и локальные критерии",
+            "required": "паспорт"
+          },
+          "contract": {
+            "kind": "dir",
+            "place": "src/slices/<slice>/contract/",
+            "role": "Публичные команды, события, форматы"
+          },
+          "logic": {
+            "kind": "dir",
+            "place": "src/slices/<slice>/logic/",
+            "role": "Правила, проверки прав и изменение собственных данных"
+          },
+          "ui": {
+            "kind": "dir",
+            "place": "src/slices/<slice>/ui/<target>/",
+            "role": "Экраны и клиентские ресурсы",
+            "targets": [
+              "web"
+            ],
+            "requiredFiles": {
+              "web/view.tsx": "экран"
+            }
+          },
+          "tests": {
+            "kind": "dir",
+            "place": "src/slices/<slice>/tests/",
+            "role": "Проверки поведения, отказов и контрактов",
+            "required": "проверки"
+          }
+        },
+        "bannedNames": [
+          "utils",
+          "common",
+          "shared",
+          "util"
+        ],
+        "viewModule": "ui/web/view",
+        "logicRootFiles": [],
+        "template": [
+          "ui/web/view.tsx",
+          "tests/view.test.tsx"
+        ],
+        "testFiles": "\\.test\\.tsx?$",
+        "templateDir": "template"
+      },
+      "decisions": {
+        "extensions": [
+          ".md",
+          ".json",
+          ".png",
+          ".jpg",
+          ".jpeg",
+          ".webp",
+          ".gif",
+          ".pdf"
+        ],
+        "role": "Только документы и эскизы; код запрещён: он живёт в src/, проверки в standard/"
+      }
+    },
+    "multi": {
+      "tree": {
+        "": [
+          "app",
+          "platform",
+          "slices"
+        ],
+        "app": [
+          "web",
+          "ios",
+          "android",
+          "server"
+        ],
+        "platform": [
+          "engine"
+        ],
+        "platform/engine": [
+          "contract",
+          "core",
+          "assets",
+          "targets",
+          "tests"
+        ],
+        "platform/engine/targets": [
+          "web",
+          "ios",
+          "android"
+        ]
+      },
+      "places": {
+        "decisions": {
+          "place": "decisions/",
+          "role": "Решения, утверждённые эскизы, план и история изменений"
+        },
+        "standard": {
+          "place": "standard/",
+          "role": "Версия канона, шаблоны, проверки и их тесты"
+        },
+        "stack": {
+          "place": "stack/<target>/ либо предписанное самим стеком место",
+          "role": "Настройка сборки конкретной цели, упаковка, инструменты"
+        },
+        "src/app": {
+          "place": "src/app/<target>/",
+          "role": "Запуск, маршрутизация и сборка зависимостей"
+        },
+        "src/platform": {
+          "place": "src/platform/",
+          "role": "Повторно используемые технические механизмы"
+        },
+        "src/platform/engine": {
+          "place": "src/platform/engine/",
+          "role": "Общий движок: контракт, ядро, ресурсы, адаптеры целей и их проверки"
+        }
+      },
+      "memo": {
+        "AGENTS.md": "places",
+        "ARCHITECTURE.md": "boundaries"
+      },
+      "scanned": [
+        "src",
+        "standard",
+        "stack",
+        "decisions"
+      ],
+      "bannedNames": [
+        "helpers",
+        "misc"
+      ],
+      "server": {
+        "forbiddenRuleFiles": "^(?:document|rules?)\\.rs$",
+        "platformServices": []
+      },
+      "slice": {
+        "nodes": {
+          "feature.json": {
+            "kind": "file",
+            "place": "src/slices/<slice>/feature.json",
+            "role": "Функция и локальные критерии",
+            "required": "паспорт"
+          },
+          "contract": {
+            "kind": "dir",
+            "place": "src/slices/<slice>/contract/",
+            "role": "Публичные команды, события, форматы"
+          },
+          "logic": {
+            "kind": "dir",
+            "place": "src/slices/<slice>/logic/",
+            "role": "Правила, проверки прав и изменение собственных данных"
+          },
+          "ui": {
+            "kind": "dir",
+            "place": "src/slices/<slice>/ui/<target>/",
+            "role": "Экраны и клиентские ресурсы",
+            "targets": [
+              "web",
+              "ios",
+              "android",
+              "shared"
+            ]
+          },
+          "tests": {
+            "kind": "dir",
+            "place": "src/slices/<slice>/tests/",
+            "role": "Проверки поведения, отказов и контрактов",
+            "required": "проверки"
+          }
+        },
+        "bannedNames": [
+          "utils",
+          "common",
+          "shared",
+          "util"
+        ],
+        "viewModule": "ui/web/view",
+        "logicRootFiles": [],
+        "template": [
+          "ui/web/view.tsx",
+          "tests/view.test.tsx"
+        ],
+        "testFiles": "\\.test\\.tsx?$",
+        "templateDir": "template"
+      },
+      "decisions": {
+        "extensions": [
+          ".md",
+          ".json",
+          ".png",
+          ".jpg",
+          ".jpeg",
+          ".webp",
+          ".gif",
+          ".pdf"
+        ],
+        "role": "Только документы и эскизы; код запрещён: он живёт в src/, проверки в standard/"
+      }
+    },
+    "no-code": {
+      "tree": {
+        "": []
+      },
+      "places": {
+        "decisions": {
+          "place": "decisions/",
+          "role": "Решения, утверждённые эскизы, план и история изменений"
+        },
+        "standard": {
+          "place": "standard/",
+          "role": "Версия канона, шаблоны, проверки и их тесты"
+        },
+        "runs": {
+          "place": "runs/",
+          "role": "Запуски: цель, исполнитель, использованные решения и версии, доказательства"
+        }
+      },
+      "memo": {
+        "AGENTS.md": "places"
+      },
+      "scanned": [
+        "standard",
+        "decisions",
+        "runs"
+      ],
+      "bannedNames": [
+        "helpers",
+        "misc"
+      ],
+      "server": {
+        "forbiddenRuleFiles": "^(?:document|rules?)\\.rs$",
+        "platformServices": []
+      },
+      "slice": {
+        "nodes": {},
+        "bannedNames": [
+          "utils",
+          "common",
+          "shared",
+          "util"
+        ],
+        "viewModule": "ui/web/view",
+        "logicRootFiles": [],
+        "template": [],
+        "testFiles": "\\.test\\.tsx?$",
+        "templateDir": "template"
+      },
+      "decisions": {
+        "extensions": [
+          ".md",
+          ".json",
+          ".png",
+          ".jpg",
+          ".jpeg",
+          ".webp",
+          ".gif",
+          ".pdf"
+        ],
+        "role": "Только документы и эскизы; код запрещён: он живёт в src/, проверки в standard/"
+      }
+    }
+  },
+  "dependencies": {
+    "web-server": {
+      "publicImports": [
+        "#controls",
+        "#locale",
+        "#api",
+        "#storage"
+      ],
+      "contractAlias": "@contract",
+      "foreignSlice": {
+        "entry": "ui/web/index",
+        "contract": "contract"
+      },
+      "platformModulesForSlices": [
+        "storage",
+        "documents",
+        "work",
+        "owner_link",
+        "operations",
+        "ports",
+        "facts"
+      ],
+      "platformModulesRestricted": {
+        "system": [
+          "workspace/canon-approval"
+        ]
+      },
+      "coreDir": "src/platform/core",
+      "containers": [
+        "src/platform/web"
+      ],
+      "sliceCycles": true,
+      "operations": {
+        "path": [
+          "app_platform",
+          "operations",
+          "call"
+        ],
+        "file": "operations.json",
+        "ownerArg": 0,
+        "opArg": 2
+      }
+    },
+    "command": {
+      "publicImports": [],
+      "contractAlias": "@contract",
+      "foreignSlice": {
+        "entry": "ui/web/index",
+        "contract": "contract"
+      },
+      "platformModulesForSlices": [],
+      "platformModulesRestricted": {},
+      "coreDir": "src/platform/core",
+      "containers": [],
+      "sliceCycles": true
+    },
+    "web": {
+      "publicImports": [],
+      "contractAlias": "@contract",
+      "foreignSlice": {
+        "entry": "ui/web/index",
+        "contract": "contract"
+      },
+      "platformModulesForSlices": [],
+      "platformModulesRestricted": {},
+      "coreDir": "src/platform/core",
+      "containers": [],
+      "sliceCycles": true
+    },
+    "multi": {
+      "publicImports": [
+        "#engine"
+      ],
+      "contractAlias": "@contract",
+      "foreignSlice": {
+        "entry": "ui/web/index",
+        "contract": "contract"
+      },
+      "platformModulesForSlices": [],
+      "platformModulesRestricted": {},
+      "coreDir": "src/platform/core",
+      "containers": [],
+      "engineCore": {
+        "dir": "src/platform/engine/core",
+        "contract": "src/platform/engine/contract/engine.json",
+        "noImportFrom": [
+          "src/slices",
+          "src/app"
+        ],
+        "boundary": "Что функция ядра — общая математика, а не правило среза, подтверждается контрактом движка и ревью его изменений, а не лексическим анализом."
+      },
+      "sliceCycles": true
+    },
+    "no-code": {
+      "publicImports": [],
+      "contractAlias": "@contract",
+      "foreignSlice": {
+        "entry": "ui/web/index",
+        "contract": "contract"
+      },
+      "platformModulesForSlices": [],
+      "platformModulesRestricted": {},
+      "coreDir": "src/platform/core",
+      "containers": [],
+      "sliceCycles": true
+    }
+  },
+  "ownership": {
+    "web-server": {
+      "writers": [
+        "resource",
+        "commit_as",
+        "for_slice",
+        "open_private_slice"
+      ],
+      "dataBinders": [
+        "for_slice"
+      ],
+      "privateBinders": [
+        "open_private_slice"
+      ],
+      "methodOrUfcsBinders": {
+        "for_slice": 1
+      },
+      "pathWriters": [
+        "write_json",
+        "write_json_with_writer"
+      ],
+      "rawStoreType": "Store",
+      "rawStoreConstructors": [
+        "configured",
+        "try_configured",
+        "current",
+        "new"
+      ],
+      "rawStoreCustomConstructor": "new",
+      "stateDir": "state",
+      "reservedTopDirs": [
+        "state",
+        "runtime",
+        "cache",
+        "diagnostics",
+        "logs",
+        "tmp"
+      ],
+      "platformStateStems": [
+        "project",
+        "installation",
+        "owner-link"
+      ],
+      "keyMustEqual": "slice-id",
+      "reads": "free"
+    }
+  },
+  "sources": {
+    "default": {
+      "exclude": [
+        ".env",
+        ".env.*",
+        "*.pem",
+        "*.key",
+        "*.p12",
+        "*.pfx",
+        "id_rsa*",
+        "id_ed25519*",
+        "*.sqlite",
+        "*.sqlite3",
+        "*.db"
+      ],
+      "templates": [
+        ".env.example",
+        ".env.sample",
+        ".env.template"
+      ],
+      "dataPaths": [
+        "state/project.json",
+        "state/.initialized",
+        "hornhoof-private"
+      ]
+    }
+  },
+  "release": {
+    "omit": [
+      "contracts.lock.json"
+    ],
+    "empty": {
+      "frozen.json": {
+        "about": "Known deviations from the canon of this project, frozen as they were found. A new project starts with none; the list only shrinks: an entry that no longer matches anything must be removed.",
+        "entries": []
+      }
+    }
+  },
+  "layout": {
+    "sharedProjects": "projects"
+  },
+  "history": {
+    "dirs": {
+      "decisions": "decisions",
+      "runs": "runs",
+      "index": ".history"
+    },
+    "idPattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+    "decision": {
+      "required": [
+        "id",
+        "status",
+        "reason",
+        "options",
+        "approved_by",
+        "at"
+      ],
+      "optional": [
+        "supersedes",
+        "canon",
+        "runs"
+      ],
+      "lists": [
+        "options",
+        "supersedes",
+        "runs"
+      ],
+      "statuses": [
+        "accepted",
+        "superseded",
+        "rejected"
+      ]
+    },
+    "run": {
+      "required": [
+        "goal",
+        "executor",
+        "decisions",
+        "skills",
+        "inputs",
+        "method",
+        "evidence",
+        "outcome",
+        "next"
+      ],
+      "optional": [
+        "at",
+        "external",
+        "reconciles"
+      ],
+      "lists": [
+        "decisions",
+        "skills",
+        "inputs",
+        "evidence"
+      ],
+      "outcomes": [
+        "done",
+        "partial",
+        "failed",
+        "unknown"
+      ],
+      "folders": [
+        "inputs",
+        "drafts",
+        "approved",
+        "results"
+      ]
+    },
+    "artifacts": {
+      "file": "artifacts.json",
+      "states": [
+        "draft",
+        "approved",
+        "rejected",
+        "superseded"
+      ]
+    },
+    "access": {
+      "file": "access.json",
+      "levels": [
+        "tool",
+        "separate"
+      ]
+    },
+    "checks": [
+      "bad-record",
+      "lost-link",
+      "duplicate-id",
+      "foreign-result",
+      "approved-without-history",
+      "rejected-in-approved",
+      "unsuperseded",
+      "unreconciled-external",
+      "confidential-in-shared",
+      "lost-material",
+      "changed-material"
+    ],
+    "accessNote": "`access.json` ограничивает выдачу инструментом; настоящая раздельность — отдельный корень с отдельными правами; «*» в readers значит «любой принципал», а не только участники проекта; крупные материалы лежат вне репозитория (ref вида store:<путь>, version, sha256), проверка — node standard/history.mjs check <корень> --store <папка>",
+    "materials": {
+      "refPattern": "^store:([A-Za-z0-9._/-]+)$",
+      "versionPattern": "^[A-Za-z0-9._-]+$",
+      "file": "{path}@{version}"
+    }
+  }
+}

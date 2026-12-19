@@ -1,0 +1,15 @@
+{
+  "fields": [
+    "message",
+    "displayMessage",
+    "expectedProfile",
+    "agentId",
+    "history",
+    "model",
+    "effort",
+    "language",
+    "responseSchema",
+    "requestId"
+  ],
+  "requestIdMax": 80
+}

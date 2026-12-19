@@ -1,0 +1,16 @@
+/* Shared design tokens. Slices read these (`var(--ui-*)`) or alias them to a local name; they never
+   declare their own copy of the same value. Loaded with `#controls`. */
+:global(:root) {
+  --ui-accent: #9ae7ff;
+  --ui-success: #77e0bf;
+  --ui-attention: #f2ba7f;
+  --ui-error: #ffa2a3;
+  --ui-text: #e5f0fa;
+  --ui-muted: #a3bdcf;
+  --ui-line: #294356;
+  --ui-surface: #142c40;
+  --ui-elevated: #102133;
+  --ui-font: Onest, sans-serif;
+  --ui-display: Tektur, sans-serif;
+  --ui-cut: polygon(0 10px, 10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%);
+}

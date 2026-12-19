@@ -1,0 +1,376 @@
+#Requires -Version 5.1
+# Hornhoof 0.3.3 installer for Windows (PowerShell 5.1+ / PowerShell 7+).
+# Usage: powershell -NoProfile -ExecutionPolicy Bypass -File "$HOME\Downloads\hornhoof.ps1" [install|list|start|open|login|stop|restart|resources|storage|backup|restore|remove|status|doctor|install-command|verify-release]
+# Verifies platform, archive SHA-256 (and optional detached signature), and launcher SHA-256 strictly BEFORE execution.
+# Requires Docker Desktop for Windows with WSL 2 (Linux containers).
+# Note: Do not add [CmdletBinding()] or param(...) here so PowerShell never intercepts launcher flags such as --once, --url, --delete-data, or --confirm.
+
+$LauncherArgs = @($args)
+
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+
+$HH_INSTANCE_DEFAULT = '@INSTANCE@'
+if (-not $env:HORNHOOF_INSTANCE) {
+    if ($HH_INSTANCE_DEFAULT -eq '@' + 'INSTANCE' + '@') {
+        [Console]::Error.WriteLine('Hornhoof error: Unbuilt installer template (@INSTANCE@ is not substituted).')
+        exit 1
+    }
+    $env:HORNHOOF_INSTANCE = $HH_INSTANCE_DEFAULT
+}
+
+$HH_VERSION = '0.3.3'
+$HH_SHA256 = '@SHA256@'
+$HH_ARCH = '@ARCH@'
+if ($HH_ARCH -eq '@' + 'ARCH' + '@') { $HH_ARCH = 'amd64' }
+$HH_TOP = "HornhoofTrading-$HH_VERSION-windows-$HH_ARCH"
+$DOCKER_URL = 'https://www.docker.com/products/docker-desktop/'
+
+$AllowedCommands = @(
+    'install', 'list', 'start', 'open', 'login', 'stop', 'restart',
+    'resources', 'storage', 'backup', 'restore', 'remove', 'status',
+    'doctor', 'install-command', 'verify-release'
+)
+
+$Quiet = (@($LauncherArgs).Count -gt 0 -and $LauncherArgs[0] -eq 'login' -and $env:HORNHOOF_NO_OPEN -eq '1')
+
+function Write-Say {
+    param([string]$Message)
+    if (-not $Quiet) {
+        [Console]::Error.WriteLine("Hornhoof: $Message")
+    }
+}
+
+function Fail-Installer {
+    param([string]$Message, [int]$Code = 1)
+    [Console]::Error.WriteLine("Hornhoof error: $Message")
+    exit $Code
+}
+
+function Get-HostArch {
+    $raw = $env:PROCESSOR_ARCHITECTURE
+    if ($env:PROCESSOR_ARCHITEW6432) { $raw = $env:PROCESSOR_ARCHITEW6432 }
+    switch -Regex ($raw) {
+        '^(AMD64|x86_64)$' { return 'amd64' }
+        '^(ARM64|aarch64)$' { return 'arm64' }
+        default { Fail-Installer "Unsupported Windows architecture: $raw. Use 64-bit Windows (amd64 or arm64)." }
+    }
+}
+
+function Assert-NotReparsePoint {
+    param([string]$Path, [string]$Label)
+    if (Test-Path -LiteralPath $Path) {
+        $item = Get-Item -LiteralPath $Path -Force
+        if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+            Fail-Installer "Refusing to follow symlink or junction at $Label ($Path)."
+        }
+    }
+}
+
+function Test-LocalDockerEndpoint {
+    param([string]$Endpoint)
+    if (-not $Endpoint) { return $false }
+    $trimmed = $Endpoint.Trim()
+    if ($trimmed -match '[\x00-\x1f\x7f]') { return $false }
+    if ($trimmed -match '^unix:///.+') { return $true }
+    $norm = $trimmed.Replace('\', '/')
+    if ($norm -match '^npipe:////\./pipe/([^/\s]+)$') {
+        $pipeName = $Matches[1]
+        if ($pipeName -ne '.' -and -not $pipeName.Contains('..')) {
+            return $true
+        }
+    }
+    return $false
+}
+
+function Sanitize-DockerEnv {
+    param([string]$DockerExe)
+    Remove-Item Env:DOCKER_TLS_VERIFY -ErrorAction SilentlyContinue
+    Remove-Item Env:DOCKER_CERT_PATH -ErrorAction SilentlyContinue
+    if ($env:DOCKER_HOST) {
+        if (-not (Test-LocalDockerEndpoint -Endpoint $env:DOCKER_HOST)) {
+            Remove-Item Env:DOCKER_HOST -ErrorAction SilentlyContinue
+        }
+    }
+    if ($env:DOCKER_CONTEXT) {
+        $ctx = $env:DOCKER_CONTEXT.Trim()
+        if ($ctx -notmatch '^[A-Za-z0-9._][A-Za-z0-9._-]*$') {
+            Remove-Item Env:DOCKER_CONTEXT -ErrorAction SilentlyContinue
+        } elseif ($DockerExe) {
+            try {
+                $global:LASTEXITCODE = 0
+                $ctxHost = (& $DockerExe context inspect $ctx --format '{{.Endpoints.docker.Host}}' 2>$null) -join ''
+                if ($LASTEXITCODE -ne 0 -or -not (Test-LocalDockerEndpoint -Endpoint $ctxHost)) {
+                    Remove-Item Env:DOCKER_CONTEXT -ErrorAction SilentlyContinue
+                }
+            } catch {
+                Remove-Item Env:DOCKER_CONTEXT -ErrorAction SilentlyContinue
+            }
+        }
+    }
+}
+
+function Verify-ReleaseSignature {
+    param([string]$ZipPath, [string]$WorkDir)
+    if (-not $env:HORNHOOF_PUBKEY) { return }
+    if (-not (Test-Path -LiteralPath $env:HORNHOOF_PUBKEY -PathType Leaf)) {
+        Fail-Installer "Signing public key not found: $($env:HORNHOOF_PUBKEY)"
+    }
+    Assert-NotReparsePoint -Path $env:HORNHOOF_PUBKEY -Label 'signing public key'
+    if (-not $env:HORNHOOF_SIG_B64) {
+        Fail-Installer 'Release signature is missing while HORNHOOF_PUBKEY is set.'
+    }
+    $opensslCmd = Get-Command openssl -ErrorAction SilentlyContinue
+    if (-not $opensslCmd) {
+        Fail-Installer 'openssl is required to verify the detached release signature while HORNHOOF_PUBKEY is set.'
+    }
+    $sigPath = Join-Path $WorkDir 'kit.sig'
+    try {
+        $sigClean = $env:HORNHOOF_SIG_B64 -replace '\s+', ''
+        [IO.File]::WriteAllBytes($sigPath, [Convert]::FromBase64String($sigClean))
+    } catch {
+        Fail-Installer 'Cannot decode HORNHOOF_SIG_B64 release signature.'
+    }
+    $global:LASTEXITCODE = 0
+    & $opensslCmd.Source dgst -sha256 -verify $env:HORNHOOF_PUBKEY -signature $sigPath $ZipPath *> $null
+    if ($LASTEXITCODE -ne 0) {
+        Fail-Installer 'Release signature verification failed. Stopping before execution.'
+    }
+    Write-Say 'Release signature verified.'
+}
+
+function Get-KitRootDir {
+    if ($env:LOCALAPPDATA) {
+        return Join-Path $env:LOCALAPPDATA 'Hornhoof Trading\kits'
+    }
+    if ($env:USERPROFILE) {
+        return Join-Path $env:USERPROFILE 'AppData\Local\Hornhoof Trading\kits'
+    }
+    Fail-Installer 'Set LOCALAPPDATA or USERPROFILE before running this installer.'
+}
+
+function Get-EmbeddedPayloadBase64 {
+    return @'
+@PAYLOAD@
+'@
+}
+
+function Find-DockerExe {
+    if ($env:HORNHOOF_DOCKER_BIN -and (Test-Path -LiteralPath $env:HORNHOOF_DOCKER_BIN -PathType Leaf)) {
+        return $env:HORNHOOF_DOCKER_BIN
+    }
+    $cmd = Get-Command docker.exe -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    $candidates = @()
+    foreach ($base in @($env:ProgramFiles, $env:ProgramW6432)) {
+        if ($base) {
+            $candidates += (Join-Path $base 'Docker\Docker\resources\bin\docker.exe')
+        }
+    }
+    if ($env:LOCALAPPDATA) {
+        $candidates += (Join-Path $env:LOCALAPPDATA 'Docker\resources\bin\docker.exe')
+    }
+    foreach ($candidate in $candidates) {
+        if ($candidate -and (Test-Path -LiteralPath $candidate -PathType Leaf)) {
+            return $candidate
+        }
+    }
+    return $null
+}
+
+function Show-DockerWindowsGuide {
+    [Console]::Error.WriteLine('')
+    [Console]::Error.WriteLine('Docker Desktop for Windows is missing or Linux containers are not running:')
+    [Console]::Error.WriteLine("  1. Visit $DOCKER_URL")
+    [Console]::Error.WriteLine('  2. Install Docker Desktop for Windows with WSL 2 enabled.')
+    [Console]::Error.WriteLine('  3. Ensure Docker Desktop is set to Linux containers (not Windows containers).')
+    [Console]::Error.WriteLine('  4. Wait until Docker Engine shows Running.')
+    [Console]::Error.WriteLine('')
+}
+
+function Ensure-DockerReady {
+    param([string]$FirstCmd)
+    Sanitize-DockerEnv -DockerExe $null
+    if ($FirstCmd -in @('install-command', 'verify-release', 'doctor')) {
+        return
+    }
+    while ($true) {
+        $dockerExe = Find-DockerExe
+        if ($dockerExe) {
+            Sanitize-DockerEnv -DockerExe $dockerExe
+            try {
+                $global:LASTEXITCODE = 0
+                $info = & $dockerExe info --format '{{.OSType}} {{.Architecture}}' 2>$null
+                $parts = (($info -join ' ').Trim() -split '\s+')
+                if ($LASTEXITCODE -eq 0 -and $parts.Count -ge 1 -and $parts[0] -eq 'linux') {
+                    Write-Say 'Docker Desktop (Linux containers) is ready.'
+                    return
+                }
+                if ($LASTEXITCODE -eq 0 -and $parts.Count -ge 1 -and $parts[0] -eq 'windows') {
+                    [Console]::Error.WriteLine('Hornhoof requires Linux containers. Switch Docker Desktop to Linux containers.')
+                }
+            } catch {
+                # Fall through to retry instructions
+            }
+        }
+        Show-DockerWindowsGuide
+        if ($FirstCmd -eq 'login') {
+            Fail-Installer 'Sign-in requires a running instance. Start Docker Desktop and run open first.'
+        }
+        if ($env:HORNHOOF_RETRY_PROMPT -eq 'off' -or -not [Environment]::UserInteractive) {
+            Fail-Installer 'Docker Desktop (Linux containers) is not ready. Start it and run this installer again.'
+        }
+        $reply = Read-Host 'Press Enter to check Docker again, or type q to cancel'
+        if ($null -eq $reply -or $reply.Trim() -match '^(q|quit|exit)$') {
+            Fail-Installer 'Docker check cancelled.'
+        }
+    }
+}
+
+function Install-VerifiedKit {
+    param([string]$DestDir)
+    $parent = Split-Path -Parent $DestDir
+    Assert-NotReparsePoint -Path $parent -Label 'kits root'
+    Assert-NotReparsePoint -Path $DestDir -Label 'kit destination'
+    $completeMarker = Join-Path $DestDir '.complete'
+    $launcherPath = Join-Path $DestDir "$HH_TOP\bin\hornhoof-launcher.exe"
+    $manifestPath = Join-Path $DestDir "$HH_TOP\manifest.json"
+    if ((Test-Path -LiteralPath $completeMarker -PathType Leaf) -and (Test-Path -LiteralPath $launcherPath -PathType Leaf) -and (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
+        Assert-NotReparsePoint -Path $manifestPath -Label 'installed manifest'
+        Assert-NotReparsePoint -Path $launcherPath -Label 'installed launcher'
+        if ($env:HORNHOOF_PUBKEY) {
+            $sigWork = Join-Path $parent ('.sig.' + [Guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $sigWork -Force | Out-Null
+            try {
+                $sigZip = Join-Path $sigWork 'kit.zip'
+                $b64Existing = (Get-EmbeddedPayloadBase64) -replace '\s+', ''
+                if (-not $b64Existing) { Fail-Installer 'Bundled archive payload is empty.' }
+                [IO.File]::WriteAllBytes($sigZip, [Convert]::FromBase64String($b64Existing))
+                $existingHash = (Get-FileHash -LiteralPath $sigZip -Algorithm SHA256).Hash.ToLowerInvariant()
+                if ($existingHash -ne $HH_SHA256.ToLowerInvariant()) {
+                    Fail-Installer "SHA-256 mismatch. Expected $HH_SHA256, got $existingHash."
+                }
+                Verify-ReleaseSignature -ZipPath $sigZip -WorkDir $sigWork
+            } finally {
+                if (Test-Path -LiteralPath $sigWork) {
+                    Remove-Item -LiteralPath $sigWork -Recurse -Force -ErrorAction SilentlyContinue
+                }
+            }
+        }
+        Write-Say "Version $HH_VERSION is already installed."
+        return $launcherPath
+    }
+
+    New-Item -ItemType Directory -Path $parent -Force | Out-Null
+    $work = Join-Path $parent ('.tmp.' + [Guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $work -Force | Out-Null
+
+    try {
+        $zipPath = Join-Path $work 'kit.zip'
+        Write-Say 'Reading and verifying bundled archive...'
+        $b64 = (Get-EmbeddedPayloadBase64) -replace '\s+', ''
+        if (-not $b64) {
+            Fail-Installer 'Bundled archive payload is empty. Download the installer again.'
+        }
+        [IO.File]::WriteAllBytes($zipPath, [Convert]::FromBase64String($b64))
+        $actualHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($actualHash -ne $HH_SHA256.ToLowerInvariant()) {
+            Fail-Installer "SHA-256 mismatch. Expected $HH_SHA256, got $actualHash. Stopping before unpack."
+        }
+        Verify-ReleaseSignature -ZipPath $zipPath -WorkDir $work
+        Write-Say 'Archive SHA-256 verified. Unpacking...'
+        $kitStage = Join-Path $work 'kit'
+        Expand-Archive -LiteralPath $zipPath -DestinationPath $kitStage -Force
+
+        $stageManifest = Join-Path $kitStage "$HH_TOP\manifest.json"
+        $stageLauncher = Join-Path $kitStage "$HH_TOP\bin\hornhoof-launcher.exe"
+        if (-not (Test-Path -LiteralPath $stageManifest -PathType Leaf) -or -not (Test-Path -LiteralPath $stageLauncher -PathType Leaf)) {
+            Fail-Installer "The archive is missing required files in $HH_TOP."
+        }
+        Assert-NotReparsePoint -Path $stageManifest -Label 'staged manifest'
+        Assert-NotReparsePoint -Path $stageLauncher -Label 'staged launcher'
+
+        $manifest = Get-Content -LiteralPath $stageManifest -Raw | ConvertFrom-Json
+        $expectedLauncherSha = ([string]$manifest.launcher_sha256).Trim().ToLowerInvariant()
+        if ($expectedLauncherSha -notmatch '^[0-9a-f]{64}$') {
+            Fail-Installer 'Invalid launcher_sha256 in manifest.json.'
+        }
+        $actualLauncherSha = (Get-FileHash -LiteralPath $stageLauncher -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($actualLauncherSha -ne $expectedLauncherSha) {
+            Fail-Installer "Launcher SHA-256 mismatch. Expected $expectedLauncherSha, got $actualLauncherSha. Execution blocked."
+        }
+
+        Set-Content -LiteralPath (Join-Path $kitStage '.complete') -Value '' -Encoding ASCII
+        if (Test-Path -LiteralPath $DestDir) {
+            Assert-NotReparsePoint -Path $DestDir -Label 'incomplete kit copy'
+            Write-Say 'Replacing an incomplete copy.'
+            Remove-Item -LiteralPath $DestDir -Recurse -Force
+        }
+        Move-Item -LiteralPath $kitStage -Destination $DestDir
+        # Keep active kit plus at most one previous 64-hex kit directory; never follow reparse points.
+        $kitsParent = Split-Path -Parent $DestDir
+        $activeHex = Split-Path -Leaf $DestDir
+        if ($kitsParent -and (Test-Path -LiteralPath $kitsParent -PathType Container)) {
+            $oldKits = @(Get-ChildItem -LiteralPath $kitsParent -Directory -ErrorAction SilentlyContinue |
+                Where-Object {
+                    ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0 -and
+                    $_.Name -match '^[0-9a-f]{64}$' -and
+                    $_.Name -ne $activeHex
+                } | Sort-Object LastWriteTimeUtc -Descending)
+            if ($oldKits.Count -gt 1) {
+                foreach ($stale in $oldKits[1..($oldKits.Count - 1)]) {
+                    Remove-Item -LiteralPath $stale.FullName -Recurse -Force -ErrorAction SilentlyContinue
+                }
+            }
+        }
+        Write-Say 'Installation complete.'
+        return $launcherPath
+    } finally {
+        if (Test-Path -LiteralPath $work) {
+            Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+# --- Entrypoint ---
+if (@($LauncherArgs).Count -gt 0 -and ($AllowedCommands -notcontains $LauncherArgs[0])) {
+    Fail-Installer ("Unknown command '{0}'. Choose one of: {1}" -f $LauncherArgs[0], ($AllowedCommands -join ', '))
+}
+
+if ($HH_SHA256 -notmatch '^[0-9a-fA-F]{64}$') {
+    Fail-Installer 'The installer SHA-256 checksum is missing or invalid.'
+}
+
+$hostArch = Get-HostArch
+if ($hostArch -ne $HH_ARCH) {
+    Fail-Installer "This installer is built for Windows $HH_ARCH, but this machine is $hostArch."
+}
+
+$kitsRoot = Get-KitRootDir
+$destDir = Join-Path $kitsRoot $HH_SHA256.ToLowerInvariant()
+$launcherExe = Install-VerifiedKit -DestDir $destDir
+
+# Always re-verify the installed launcher binary against manifest.json before running it.
+$installedManifestPath = Join-Path $destDir "$HH_TOP\manifest.json"
+Assert-NotReparsePoint -Path $installedManifestPath -Label 'installed manifest'
+Assert-NotReparsePoint -Path $launcherExe -Label 'installed launcher'
+try {
+    $installedManifest = Get-Content -LiteralPath $installedManifestPath -Raw | ConvertFrom-Json
+    $expectedSha = ([string]$installedManifest.launcher_sha256).Trim().ToLowerInvariant()
+} catch {
+    Fail-Installer "Installed manifest.json is corrupt. Re-run installer after removing $destDir."
+}
+if ($expectedSha -notmatch '^[0-9a-f]{64}$') {
+    Fail-Installer "Invalid launcher_sha256 in installed manifest.json. Re-run installer after removing $destDir."
+}
+$actualSha = (Get-FileHash -LiteralPath $launcherExe -Algorithm SHA256).Hash.ToLowerInvariant()
+if ($actualSha -ne $expectedSha) {
+    Fail-Installer "Installed launcher checksum mismatch ($actualSha). Re-run installer after removing $destDir."
+}
+
+$firstCmd = if (@($LauncherArgs).Count -gt 0) { $LauncherArgs[0] } else { '' }
+Ensure-DockerReady -FirstCmd $firstCmd
+
+Write-Say "Starting Hornhoof $HH_VERSION..."
+& $launcherExe @LauncherArgs
+exit $LASTEXITCODE

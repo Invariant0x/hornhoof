@@ -1,0 +1,1016 @@
+.photo {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: var(--portrait, 44px);
+  height: var(--portrait, 44px);
+  background: linear-gradient(135deg, #265362, #122e40);
+  color: #b7eeff;
+  font:
+    550 var(--initial, 17px)/1 Tektur,
+    sans-serif;
+  clip-path: var(--cut);
+}
+.roster {
+  --columns: 1.25fr 0.82fr 0.8fr 0.94fr 1.7fr;
+  padding-bottom: 6px;
+}
+.roster[data-list="machines"] {
+  --columns: 1.3fr 0.7fr 1.45fr 1fr 18px;
+}
+.roster section + section {
+  margin-top: 18px;
+}
+.roster .title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  color: #d3e6f3;
+}
+.title svg {
+  color: #9bbcd1;
+}
+.roster .title span {
+  margin-left: 0;
+}
+.title::after {
+  content: "";
+  height: 1px;
+  flex: 1;
+  background: linear-gradient(90deg, var(--border), transparent);
+  margin-left: 6px;
+}
+.records {
+  display: grid;
+  gap: 7px;
+}
+.roster[data-list="members"] .records {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.roster .member {
+  --portrait: 50px;
+  padding: 13px;
+  gap: 14px;
+}
+.roster .member[data-agent="true"] {
+  --portrait: clamp(88px, 8.15cqi, 122px);
+  padding: 8px 15px 8px 8px;
+}
+.member[data-agent="true"] .photo {
+  --initial: 32px;
+  background-color: #0c1823;
+  box-shadow: inset 0 -9px 22px #08132244;
+}
+.member[data-agent="true"] .photo svg {
+  width: 40%;
+  height: 40%;
+  opacity: 0.65;
+}
+.bio {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  align-self: stretch;
+  padding-block: 2px;
+}
+.name {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.name strong {
+  font:
+    550 18px/1.22 Tektur,
+    sans-serif;
+}
+.name svg,
+.roster .arrow {
+  width: 15px;
+  height: 15px;
+  color: #83a7bb;
+}
+.name strong,
+.role,
+.identifier strong,
+.identifier small {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.role {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: #adbdcf;
+  font-size: 13px;
+  margin-top: 3px;
+}
+.task {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  padding: 0;
+  font-size: 14px;
+  line-height: 1.36;
+  color: #d3e1f0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.dim {
+  color: #99adbf;
+}
+.owner svg,
+.machines svg {
+  width: 14px;
+  height: 14px;
+  vertical-align: -2px;
+  margin-right: 5px;
+  color: #92cde5;
+}
+.heading,
+.roster .record {
+  display: grid;
+  grid-template-columns: var(--columns);
+  gap: 14px;
+  align-items: center;
+  padding: 16px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.roster .heading {
+  padding-block: 8px;
+  color: var(--soft);
+  font-size: 13px;
+  margin-bottom: 5px;
+}
+.roster .identifier {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.identifier strong {
+  font-size: 16px;
+}
+.identifier small {
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--soft);
+}
+.badge {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  flex: none;
+  background: #1a3f56;
+  color: #99e0ff;
+  clip-path: var(--cut);
+}
+.badge svg {
+  width: 21px;
+  height: 21px;
+}
+.badge[data-provider="ChatGPT"] {
+  background: #173c42;
+  color: #8dead4;
+}
+.badge[data-provider="Claude"] {
+  background: #443135;
+  color: #ffbc97;
+}
+.badge[data-provider="Hornhoof"] {
+  background: #363459;
+  color: #c8b4ff;
+}
+.machines {
+  display: grid;
+  gap: 6px;
+}
+.machines span[data-on="false"] svg {
+  color: var(--warn);
+}
+.state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--soft);
+  font-size: 13px;
+}
+.state::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: currentColor;
+}
+.state[data-on="true"] {
+  color: var(--good);
+}
+.state[data-on="true"]::before {
+  box-shadow: 0 0 7px #7aefd583;
+}
+.stack {
+  display: flex;
+  align-items: center;
+  --portrait: clamp(25px, 2.55cqi, 34px);
+  --initial: 12px;
+}
+.stack .photo {
+  clip-path: none;
+  border-radius: 50%;
+  outline: 2px solid #112334;
+}
+.stack .photo:not(:first-child) {
+  margin-left: calc(var(--portrait) * -0.18);
+}
+.stack > span:not(.photo) {
+  font: 500 12px Onest;
+  color: var(--ice);
+  margin-left: 5px;
+}
+.quota {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 9px 16px;
+}
+.meter {
+  color: #bdcddd;
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+  --signal: var(--ice);
+}
+.meter[data-level="warning"] {
+  --signal: var(--warn);
+}
+.meter[data-level="exhausted"] {
+  --signal: #ff979e;
+}
+.quota[data-both="false"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+.meter > span:first-child {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  white-space: nowrap;
+}
+.meter b {
+  font:
+    530 14px/1 Tektur,
+    sans-serif;
+  color: var(--signal);
+}
+.track {
+  display: block;
+  height: 7px;
+  background: #335063;
+  mask: repeating-linear-gradient(90deg, #000 0 calc(10% - 2px), transparent calc(10% - 2px) 10%);
+}
+.track > span {
+  display: block;
+  height: 100%;
+  background: var(--signal);
+}
+.meterMeta {
+  display: grid;
+  gap: 3px;
+}
+.remaining {
+  color: #d3e6f3;
+  line-height: 1.25;
+}
+.meter[data-level="exhausted"] .remaining {
+  color: var(--signal);
+}
+.reset {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  color: var(--soft);
+  font-size: 12px;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+  grid-column: 1/-1;
+}
+.reset svg {
+  flex: none;
+  height: 12px;
+  width: 12px;
+  margin-top: 2px;
+}
+
+@container crew (max-width:1120px) {
+  .roster .member[data-agent="true"] {
+    --portrait: 102px;
+    gap: 11px;
+    padding-right: 11px;
+  }
+  .roster[data-list="members"] .records {
+    gap: 8px;
+  }
+  .name strong {
+    font-size: 17px;
+  }
+  .task {
+    font-size: 13px;
+  }
+  .heading,
+  .roster .record {
+    gap: 9px;
+    padding-inline: 10px;
+    font-size: 13px;
+  }
+  .roster .identifier {
+    gap: 9px;
+  }
+  .roster .badge {
+    width: 34px;
+    height: 34px;
+  }
+  .quota {
+    column-gap: 10px;
+  }
+}
+@container crew (max-width:965px) {
+  .roster[data-list="members"] .records {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .roster .member[data-agent="true"] {
+    --portrait: clamp(98px, 14.1cqi, 131px);
+  }
+  .roster .heading {
+    display: none;
+  }
+  .roster:not([data-list="members"]) .records {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .roster .record {
+    grid-template-columns: 1.3fr 1fr;
+    gap: 14px 10px;
+    padding: 16px;
+  }
+  .roster .identifier {
+    grid-area: 1/1;
+  }
+  .roster .arrow {
+    display: none;
+  }
+  .roster .state {
+    grid-area: 1/2;
+    justify-self: end;
+  }
+  .roster .machines {
+    grid-area: 2/1;
+  }
+  .roster .owner {
+    grid-area: 2/2;
+    justify-self: end;
+  }
+  .roster[data-list="machines"] .stack {
+    justify-content: end;
+  }
+  .roster .stack {
+    --portrait: 31px;
+  }
+  .roster .quota {
+    grid-column: 1/-1;
+    border-top: 1px solid var(--border);
+    padding-top: 13px;
+    column-gap: 18px;
+  }
+  .roster .quota .meter {
+    font-size: 13px;
+  }
+  .roster .quota[data-caption]::before {
+    content: attr(data-caption);
+    color: var(--soft);
+    grid-column: 1/-1;
+  }
+}
+@container crew (max-width:720px) {
+  .roster .member[data-agent="true"] {
+    --portrait: 85px;
+    gap: 10px;
+  }
+  .roster .record {
+    padding: 13px;
+  }
+}
+@container crew (max-width:645px) {
+  .roster[data-list] .records {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+  .roster .member[data-agent="true"] {
+    --portrait: clamp(78px, 23cqi, 102px);
+  }
+  .roster .member {
+    padding: 10px;
+    gap: 12px;
+  }
+  .role {
+    font-size: 12px;
+  }
+  .roster .title {
+    margin-bottom: 7px;
+  }
+  .task {
+    font-size: 13px;
+  }
+  .roster .identifier strong {
+    font-size: 15px;
+  }
+  .roster .record {
+    padding: 13px 14px;
+  }
+  .roster .stack {
+    --portrait: 30px;
+  }
+  .name strong {
+    font-size: 16px;
+  }
+}
+@container crew (max-width:320px) {
+  .roster .member[data-agent="true"] {
+    --portrait: 73px;
+  }
+  .roster .stack {
+    --portrait: 25px;
+  }
+  .identifier strong {
+    font-size: 14px;
+  }
+  .quota {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@container crew (min-width:646px) {
+  .roster[data-group="department"] {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px 12px;
+  }
+  .roster[data-group="department"] section {
+    margin: 0;
+  }
+  .roster[data-group="department"] .records {
+    grid-template-columns: 1fr;
+  }
+}
+@container crew (min-width:966px) {
+  .roster[data-group="department"] {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.roster .member {
+  display: flex;
+  align-items: center;
+  text-align: left;
+}
+
+.member .bio {
+  display: flex;
+  gap: 0;
+  align-items: stretch;
+  justify-content: center;
+  flex-direction: column;
+  height: 100%;
+  text-align: left;
+  min-height: 0;
+  background: none;
+  outline-offset: -1px;
+}
+.quickChat.quickChat {
+  flex: none;
+  position: relative;
+  margin: 0;
+  padding: 0;
+  min-height: 0;
+  border: none;
+  cursor: pointer;
+  clip-path: var(--cut);
+}
+.quickChat i {
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  display: grid;
+  place-items: center;
+  width: 27px;
+  height: 26px;
+  color: #b8e6fa;
+  background: #091929d9;
+  clip-path: polygon(0 6px, 6px 0, 100% 0, 100% 100%, 0 100%);
+  transition: background-color 0.15s;
+}
+.quickChat i svg {
+  width: 15px;
+  height: 15px;
+  transform: translate(-1px, -1px);
+}
+.quickChat:hover i,
+.quickChat:focus i {
+  background: #27657b;
+  color: white;
+}
+
+/* The inset bevel follows the outer one at a constant one-pixel distance. */
+.roster :is(.member, .account, .chip),
+.roster[data-list="machines"] .record {
+  --edge: #294256;
+  --face: linear-gradient(112deg, #162b3d, #101f30 78%);
+  color: var(--ink);
+}
+.roster :is(.member, .account, .chip):is(:hover, :focus-within),
+.roster[data-list="machines"] .record:is(:hover, :focus-visible) {
+  --edge: #5b91a7;
+  --face: linear-gradient(120deg, #193449, #132537);
+}
+.roster .account {
+  display: flex;
+  flex-direction: column;
+}
+.account .record {
+  width: 100%;
+  flex: 1;
+}
+.account .staff {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border-top: 1px solid #85b3cb27;
+  padding: 11px 16px 12px;
+  margin-inline: 1px;
+  background: #040c1738;
+  margin-bottom: 1px;
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 8.4px), calc(100% - 8.4px) 100%, 0 100%);
+}
+.roster .settings {
+  flex: none;
+  gap: 7px;
+  padding: 4px 8px;
+  color: #b4deef;
+  font-size: 13px;
+}
+.settings svg {
+  width: 16px;
+  height: 16px;
+}
+.roster .chips {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 13px;
+}
+.chips .chip {
+  display: flex;
+  align-items: center;
+  --portrait: 27px;
+  --initial: 12px;
+  --edge: #42627b;
+  --face: #142d40;
+  max-width: 100%;
+  min-height: 39px;
+  padding: 5px 14px 5px 6px;
+  gap: 7px;
+  font-size: 14px;
+}
+.chips .chip strong {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chips .chip .photo {
+  clip-path: polygon(0 5px, 5px 0, 100% 0, 100% calc(100% - 5px), calc(100% - 5px) 100%, 0 100%);
+}
+.chips .chip:disabled {
+  opacity: 1;
+  padding-inline: 10px;
+}
+.chip:disabled svg {
+  display: none;
+}
+.chips .chip > svg,
+.member .grip svg {
+  height: 17px;
+  width: 16px;
+  color: #83b0ce;
+}
+.roster [draggable="true"],
+.roster [data-moving="true"] .bio,
+.roster .member .grip {
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grab;
+}
+.roster .member .grip {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 32px;
+  min-height: 32px;
+  color: #a9cce4;
+}
+.roster .member .grip:hover svg,
+.roster .chip:hover svg {
+  color: var(--ice);
+}
+.roster [data-moving="true"] .name {
+  padding-right: 24px;
+}
+.roster .member[data-carry="true"],
+.roster .chip[data-carry="true"] {
+  opacity: 0.48;
+}
+.roster .account[data-target="available"] {
+  --edge: #52839a;
+}
+.roster .account[data-target="ready"] {
+  --edge: var(--ice);
+  --face: #153b4d;
+}
+.roster section[data-target="available"] > .title {
+  color: var(--ice);
+}
+.roster section[data-target="ready"] {
+  background: #2b769339;
+  box-shadow: 0 0 0 3px #2b769339;
+}
+.roster section[data-target="ready"] .member,
+.roster section[data-target="ready"] .chip {
+  --face: #153b4d;
+  --edge: var(--ice);
+}
+.roster .vacant {
+  border: 1px dashed #42627b;
+  padding: 20px 10px;
+  color: var(--soft);
+  font-size: 13px;
+  text-align: center;
+}
+.chooser {
+  border: 0;
+  background: transparent;
+  width: min(360px, calc(100vw - 32px));
+  padding: 0;
+  margin: auto;
+  color: var(--ink);
+  font:
+    450 15px/1.35 Onest,
+    sans-serif;
+}
+.chooser::backdrop {
+  background: #040c18a3;
+}
+.chooser > div {
+  --edge: #4e7690;
+  --face: #0e1e2c;
+  display: flex;
+  flex-direction: column;
+  max-height: min(74dvh, 470px);
+}
+.chooser header,
+.chooser .options button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.chooser header {
+  padding: 14px 12px 13px 18px;
+  background: #142b3e;
+}
+.chooser header strong {
+  font: 540 18px Tektur;
+}
+.chooser header button {
+  width: 38px;
+  justify-content: center;
+  color: #acd5ed;
+}
+.chooser span {
+  display: grid;
+  gap: 3px;
+}
+.chooser small {
+  color: var(--soft);
+  font-size: 12px;
+}
+.options {
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 6px;
+}
+.chooser .options button {
+  width: 100%;
+  padding: 9px 11px;
+  min-height: 44px;
+}
+.chooser .options button:hover:enabled {
+  background: #1c3549;
+}
+.chooser .options button[aria-current="true"] {
+  color: var(--good);
+  opacity: 1;
+}
+@container crew (max-width:965px) {
+  .account .staff {
+    flex-wrap: wrap;
+    padding: 10px 12px;
+    gap: 4px;
+  }
+  .account .chips {
+    flex: 1 1 100%;
+    gap: 6px;
+  }
+  .account .settings {
+    margin-left: auto;
+  }
+  .roster .chips .chip {
+    min-height: 42px;
+    font-size: 13px;
+    padding-right: 10px;
+    gap: 5px;
+  }
+  .member .grip svg {
+    width: 18px;
+    height: 18px;
+  }
+}
+
+.roster .task {
+  margin-top: 11px;
+  font-size: 13px;
+  line-height: 1.38;
+  color: #c6deef;
+}
+.root + .root {
+  margin-top: 22px;
+}
+.roster .ownerNode,
+.roster .node {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.roster .ownerNode {
+  --portrait: 35px;
+  --initial: 15px;
+  font-size: 14px;
+  min-height: 39px;
+}
+.roster .ownerNode strong {
+  font:
+    540 18px Tektur,
+    sans-serif;
+}
+.roster .ownerNode > span:not(.photo),
+.roster .node > span {
+  color: var(--soft);
+  font-size: 13px;
+}
+.roster .ownerNode > svg,
+.roster .node > svg:last-child {
+  width: 14px;
+  height: 14px;
+  color: #87a6bf;
+}
+.branch {
+  position: relative;
+  padding: 6px 0 0 23px;
+  margin-left: 17px;
+}
+.branch::before,
+.branch:not(:last-child)::after {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 16px;
+  height: 24px;
+  border-color: #426179;
+  border-style: solid;
+  border-width: 0 0 1px 1px;
+  border-bottom-left-radius: 6px;
+  content: "";
+  pointer-events: none;
+}
+.branch:not(:last-child)::after {
+  height: 100%;
+  border-bottom: none;
+  border-radius: 0;
+}
+.roster .node {
+  font-size: 14px;
+  min-height: 36px;
+}
+.roster .node > svg:first-child {
+  width: 16px;
+  height: 16px;
+  color: #90cee7;
+}
+.roster .node .disabled {
+  color: var(--warn);
+}
+.roster .node .devices {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+}
+.node .devices svg {
+  width: 14px;
+  height: 14px;
+}
+.roster .branch .records {
+  margin-top: 4px;
+}
+.roster .branch .vacant {
+  padding: 10px;
+  text-align: left;
+  border: 0;
+  background: #11213488;
+}
+.roster .idle {
+  padding-block: 14px 4px;
+  margin-top: 16px;
+  border-top: 1px solid var(--border);
+  min-height: 70px;
+}
+.roster article[data-target="available"]:is(.branch, .idle) .node,
+.roster .idle[data-target="available"] .title {
+  color: var(--ice);
+}
+.roster article[data-target="ready"]:is(.branch, .idle) {
+  background: #2b769339;
+}
+.roster article[data-target="ready"] .member {
+  --face: #153b4d;
+  --edge: var(--ice);
+}
+.roster .node > span,
+.roster .node > strong,
+.roster .ownerNode > span,
+.roster .ownerNode > strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.roster .node > strong {
+  max-width: 52%;
+}
+@container crew (max-width:645px) {
+  .branch {
+    padding-left: 13px;
+    margin-left: 8px;
+  }
+  .branch::before {
+    width: 9px;
+  }
+  .roster .node,
+  .roster .ownerNode {
+    gap: 6px;
+  }
+  .roster .node > strong {
+    font-size: 13px;
+  }
+  .roster .node > span,
+  .roster .ownerNode > span:not(.photo) {
+    font-size: 12px;
+  }
+  .roster .task {
+    margin-top: 7px;
+  }
+  .roster .member .grip {
+    top: 0;
+    right: 0;
+    width: 37px;
+    min-height: 39px;
+  }
+  .roster .member[data-moving="true"] .name {
+    padding-right: 27px;
+  }
+}
+.roster .staff .settings + .settings {
+  margin-left: 0;
+}
+
+.quickChat.quickChat {
+  z-index: 2;
+  flex: none;
+  min-height: 0;
+  cursor: pointer;
+}
+.chip .chipName {
+  min-height: 0;
+  padding: 0;
+  cursor: grab;
+}
+.chipName::after,
+.roster .openMachine::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.roster .openMachine {
+  justify-content: flex-start;
+  align-self: stretch;
+}
+.roster .openMachine .identifier {
+  width: 100%;
+}
+.stack .quickChat {
+  border-radius: 50%;
+  clip-path: none;
+  outline: 2px solid #112334;
+}
+.stack .quickChat:not(:first-child) {
+  margin-left: calc(var(--portrait) * -0.18);
+}
+.stack .quickChat:hover,
+.stack .quickChat:focus-visible {
+  z-index: 3;
+}
+.chip .quickChat {
+  clip-path: polygon(0 5px, 5px 0, 100% 0, 100% calc(100% - 5px), calc(100% - 5px) 100%, 0 100%);
+}
+.quickChat i {
+  inset: 0;
+  height: 100%;
+  width: 100%;
+  clip-path: none;
+  opacity: 0;
+  background: #091929b0;
+  transition: opacity 0.13s;
+}
+.quickChat i svg {
+  width: 17px;
+  height: 17px;
+  transform: none;
+}
+.quickChat:is(:focus-visible, :hover) i {
+  opacity: 1;
+  background: #061d32bd;
+}
+.member .quickChat i {
+  opacity: 1;
+  inset: auto 0 0 auto;
+  width: 24px;
+  height: 24px;
+}
+.member .quickChat i svg {
+  width: 14px;
+  height: 14px;
+  transform: translate(-1px, -1px);
+}
+
+.roster .identifier .machineOwner {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: #b8def0;
+}
+
+.groups {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.group {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.group > small {
+  color: var(--soft);
+  font-size: 12px;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@container crew (max-width:965px) {
+  .roster .groups {
+    grid-column: 1/-1;
+    border-top: 1px solid var(--border);
+    padding-top: 13px;
+  }
+  .roster .group .quota {
+    border-top: 0;
+    padding-top: 0;
+  }
+}

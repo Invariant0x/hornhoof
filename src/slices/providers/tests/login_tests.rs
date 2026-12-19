@@ -1,0 +1,454 @@
+//! Sign-in over the real handlers, with fixture CLIs only: no account, network or real client is used.
+//! The steps cover Claude, Kimi and Antigravity: a stale or foreign attempt never finishes or cancels the
+//! current one, every way out removes the staging directory, a failed attempt takes no profile slot, and
+//! neither the link nor the code reaches an error body, the server's output or the activity feed.
+use super::super::staging::Scratch;
+use super::super::{Operation, Shared, operate, profiles, profiles_change};
+use super::*;
+use axum::{
+    body::{Body, to_bytes},
+    extract::State,
+    http::StatusCode,
+    response::Response,
+};
+use std::{
+    env, fs,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+const CHILD: &str = "HORNHOOF_F45_LOGIN_FIXTURE";
+const CHALLENGE: &str = "QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ";
+const SECRETS: [&str; 8] = [
+    CHALLENGE,
+    "local-test-confirmation",
+    "invalid-input",
+    "ABCD-1234",
+    "authorize_device",
+    "client_id=fixture",
+    "good-code-1234",
+    "bad-code-0000",
+];
+
+fn script(path: &Path, body: &str) {
+    fs::write(path, format!("#!/bin/sh\nset -eu\n{body}")).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+fn write_fixtures(root: &Path) {
+    // Claude: the link on stderr, the code on stdin, `signed` on success.
+    script(
+        &root.join("claude"),
+        &format!(
+            r#"case "$1 $2" in
+ "auth login")
+   printf '%s\n' 'https://claude.ai/oauth/authorize?{CHALLENGE}' >&2
+   IFS= read -r value
+   test "$value" = "local-test-confirmation"
+   printf ok > "$HOME/signed";;
+ "auth status")
+   if test -s "$HOME/signed"; then echo '{{"loggedIn":true,"authMethod":"claude.ai"}}'; else echo '{{"loggedIn":false,"authMethod":"none"}}'; exit 1; fi;;
+ *) exit 97;;
+esac
+"#
+        ),
+    );
+    // Kimi (run as `node main.mjs login --region global`): a device code, then it waits for the gate file.
+    let gate = root.join("kimi-gate");
+    script(
+        &root.join("node"),
+        &format!(
+            r#"test "$2 $3 $4" = "login --region global"
+printf 'Opening browser for Kimi device login: https://www.kimi.com/code/authorize_device?user_code=ABCD-1234\n'
+printf 'enter code: ABCD-1234\n'
+while ! test -e '{gate}'; do sleep 0.05; done
+test "$(cat '{gate}')" = ok
+mkdir -p "$HOME/credentials"
+printf token > "$HOME/credentials/kimi"
+"#,
+            gate = gate.display()
+        ),
+    );
+    fs::write(root.join("main.mjs"), "").unwrap();
+    // Antigravity: a Google link on stdout, the code on stdin, `signed` on success.
+    script(
+        &root.join("agy"),
+        r#"case "$1 $2" in
+ "login --no-browser")
+   printf '%s\n' 'https://accounts.google.com/o/oauth2/v2/auth?client_id=fixture&state=abc'
+   IFS= read -r value
+   test "$value" = "good-code-1234"
+   printf ok > "$HOME/signed";;
+ "login --status") test -s "$HOME/signed";;
+ *) exit 97;;
+esac
+"#,
+    );
+    script(&root.join("codex"), "exit 1\n");
+}
+
+async fn call(response: Response) -> (StatusCode, Value, String) {
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 65536).await.unwrap();
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    (
+        status,
+        serde_json::from_str(&text).unwrap_or(Value::Null),
+        text,
+    )
+}
+
+fn ticket(profile: &str, attempt: &str) -> Value {
+    json!({"expectedProfile": profile, "attempt": format!("attempt-{attempt:0>12}")})
+}
+
+/// Staging directories and profile homes left under `provider/<kind>/`.
+fn leftovers(root: &Path, kind: &str) -> Vec<String> {
+    fs::read_dir(root.join("provider").join(kind))
+        .map(|rows| {
+            rows.flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+struct Run {
+    root: PathBuf,
+    state: Shared,
+    kind: &'static str,
+    quiet: Vec<String>,
+}
+
+impl Run {
+    async fn add(&mut self) -> String {
+        let body = json!({"action":"add","kind":self.kind,"name":"Lee"});
+        let (status, value, _) = call(
+            profiles_change(
+                State(self.state.clone()),
+                None,
+                Body::from(body.to_string()),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{}", self.kind);
+        value["active"].as_str().unwrap().to_owned()
+    }
+
+    async fn send(&mut self, task: Operation, body: Value, expect: StatusCode) -> Value {
+        let (status, value, text) = call(operate(self.state.clone(), body, task).await).await;
+        assert_eq!(status, expect, "{}: {text}", self.kind);
+        if value["status"] != "waiting" {
+            self.quiet.push(text);
+        }
+        value
+    }
+
+    async fn settle(&mut self, who: &Value) -> Value {
+        timeout(Duration::from_secs(8), async {
+            loop {
+                let next = self
+                    .send(Operation::Check, who.clone(), StatusCode::OK)
+                    .await;
+                if next["status"] != "waiting" {
+                    break next;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap()
+    }
+
+    fn clean(&self, step: &str) {
+        let rows = leftovers(&self.root, self.kind);
+        assert!(
+            rows.iter().all(|n| !n.starts_with(".hh-claude-")),
+            "{} {step}: staging left: {rows:?}",
+            self.kind
+        );
+    }
+
+    async fn profile_count(&self) -> usize {
+        profiles::list(&self.state.runtime).await.unwrap()["profiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| p["kind"] == self.kind || p["kind"].is_null())
+            .count()
+    }
+}
+
+async fn matrix(root: &Path, kind: &'static str) -> Vec<String> {
+    let mut run = Run {
+        root: root.to_path_buf(),
+        state: Shared::default(),
+        kind,
+        quiet: vec![],
+    };
+    let gate = root.join("kimi-gate");
+    let good = match kind {
+        "claude" => "local-test-confirmation",
+        "antigravity" => "good-code-1234",
+        _ => "",
+    };
+    let bad = if kind == "antigravity" {
+        "bad-code-0000"
+    } else {
+        "invalid-input"
+    };
+    let code = |who: &Value, text: &str| {
+        let mut body = who.clone();
+        body["code"] = json!(text);
+        body
+    };
+
+    // 1. A started attempt is the only one that can be checked, confirmed or cancelled.
+    let first = run.add().await;
+    let mine = ticket(&first, "one");
+    let waiting = run
+        .send(Operation::Start, mine.clone(), StatusCode::OK)
+        .await;
+    assert_eq!(waiting["status"], "waiting", "{kind}");
+    assert!(waiting["url"].as_str().unwrap().starts_with("https://"));
+    let foreign = ticket(&first, "other");
+    let elsewhere = ticket("p-someone-else", "one");
+    for stranger in [&foreign, &elsewhere] {
+        run.send(Operation::Check, stranger.clone(), StatusCode::CONFLICT)
+            .await;
+        run.send(Operation::Cancel, stranger.clone(), StatusCode::CONFLICT)
+            .await;
+        run.send(Operation::Start, stranger.clone(), StatusCode::CONFLICT)
+            .await;
+        run.send(
+            Operation::Confirm(String::new()),
+            code(stranger, good),
+            StatusCode::CONFLICT,
+        )
+        .await;
+    }
+    let still = run
+        .send(Operation::Check, mine.clone(), StatusCode::OK)
+        .await;
+    assert_eq!(
+        still["status"], "waiting",
+        "{kind}: a stranger ended the attempt"
+    );
+
+    // 2. The owner's cancel removes everything; a late ticket changes nothing afterwards.
+    run.send(Operation::Cancel, mine.clone(), StatusCode::OK)
+        .await;
+    run.clean("cancel");
+    assert!(
+        !leftovers(root, kind).contains(&first),
+        "{kind}: profile home left"
+    );
+    assert_eq!(run.profile_count().await, 0);
+    let late = run
+        .send(Operation::Check, mine.clone(), StatusCode::OK)
+        .await;
+    assert_eq!(late["status"], "failed", "{kind}");
+    run.send(
+        Operation::Confirm(String::new()),
+        code(&mine, good),
+        StatusCode::CONFLICT,
+    )
+    .await;
+
+    // 3. A late confirmation of the old attempt cannot join the new one.
+    let second = run.add().await;
+    let fresh = ticket(&second, "two");
+    run.send(Operation::Start, fresh.clone(), StatusCode::OK)
+        .await;
+    run.send(
+        Operation::Confirm(String::new()),
+        code(&mine, good),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    run.send(Operation::Cancel, mine.clone(), StatusCode::CONFLICT)
+        .await;
+    assert_eq!(
+        run.send(Operation::Check, fresh.clone(), StatusCode::OK)
+            .await["status"],
+        "waiting",
+        "{kind}: the old attempt touched the new one"
+    );
+
+    // 4. Expiry: the timer (not a poll) ends the wait and removes the staging directory; no slot is taken.
+    tokio::time::sleep(Duration::from_millis(3600)).await;
+    run.clean("expiry");
+    let expired = run
+        .send(Operation::Check, fresh.clone(), StatusCode::OK)
+        .await;
+    assert_eq!(expired["status"], "failed", "{kind}");
+    assert_eq!(
+        run.profile_count().await,
+        0,
+        "{kind}: an expired attempt took a slot"
+    );
+
+    // 5. A refused code: the attempt fails, nothing is kept.
+    let _ = fs::remove_file(&gate);
+    let third = run.add().await;
+    let refused = ticket(&third, "three");
+    run.send(Operation::Start, refused.clone(), StatusCode::OK)
+        .await;
+    if kind == "kimi" {
+        fs::write(&gate, "no").unwrap();
+    } else {
+        run.send(
+            Operation::Confirm(String::new()),
+            code(&refused, bad),
+            StatusCode::OK,
+        )
+        .await;
+    }
+    assert_eq!(run.settle(&refused).await["status"], "failed", "{kind}");
+    run.clean("refused");
+    assert_eq!(
+        run.profile_count().await,
+        0,
+        "{kind}: a refused attempt took a slot"
+    );
+
+    // 6. The right code: connected, one profile, no staging, reusable and deletable.
+    let _ = fs::remove_file(&gate);
+    let fourth = run.add().await;
+    let done = ticket(&fourth, "four");
+    run.send(Operation::Start, done.clone(), StatusCode::OK)
+        .await;
+    if kind == "kimi" {
+        fs::write(&gate, "ok").unwrap();
+    } else {
+        run.send(
+            Operation::Confirm(String::new()),
+            code(&done, good),
+            StatusCode::OK,
+        )
+        .await;
+    }
+    assert_eq!(run.settle(&done).await["status"], "connected", "{kind}");
+    run.clean("connected");
+    assert_eq!(run.profile_count().await, 1, "{kind}");
+    assert!(leftovers(root, kind).contains(&fourth));
+    let removed = json!({"action":"delete","id":fourth});
+    let (status, _, _) = call(
+        profiles_change(
+            State(run.state.clone()),
+            None,
+            Body::from(removed.to_string()),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!leftovers(root, kind).contains(&fourth));
+    run.quiet
+}
+
+fn child(name: &str, root: &Path, wires: bool) -> std::process::Output {
+    let mut cmd = Command::new(env::current_exe().unwrap());
+    cmd.args(["--exact", name, "--nocapture"])
+        .env_clear()
+        .env(CHILD, root)
+        .env("HOME", root)
+        .env("TMPDIR", root)
+        .env("APP_DATA_DIR", root)
+        .env("HORNHOOF_PRIVATE_DIR", root);
+    if wires {
+        cmd.env("HORNHOOF_CLAUDE_BIN", root.join("claude"))
+            .env("HORNHOOF_NODE_BIN", root.join("node"))
+            .env("HORNHOOF_KIMI_JS", root.join("main.mjs"))
+            .env("HORNHOOF_ANTIGRAVITY_BIN", root.join("agy"))
+            .env("HORNHOOF_CODEX_BIN", root.join("codex"));
+    }
+    cmd.output().unwrap()
+}
+
+#[tokio::test]
+async fn sign_in_races_cleanup_and_secrets_for_claude_kimi_and_antigravity() {
+    let Some(root) = env::var_os(CHILD).map(PathBuf::from) else {
+        let root = Scratch::create(&env::temp_dir()).unwrap();
+        write_fixtures(&root.0);
+        let run = child(std::thread::current().name().unwrap(), &root.0, true);
+        let output = format!(
+            "{}{}",
+            String::from_utf8_lossy(&run.stdout),
+            String::from_utf8_lossy(&run.stderr)
+        );
+        assert!(run.status.success(), "{output}");
+        assert!(root.0.join("tested").exists(), "{output}");
+        // The server's own output (everything the process printed) never carries a link or a code.
+        for secret in SECRETS {
+            assert!(
+                !output.contains(secret),
+                "the server output leaked {secret}"
+            );
+        }
+        return;
+    };
+    let mut quiet = vec![];
+    for kind in ["claude", "kimi", "antigravity"] {
+        quiet.extend(matrix(&root, kind).await);
+    }
+    // Error and plain answers never carry the link or the code.
+    for text in &quiet {
+        for secret in SECRETS {
+            assert!(!text.contains(secret), "a response leaked {secret}: {text}");
+        }
+    }
+    // The activity feed holds only subjects and states.
+    let feed = format!("{:?}", app_core::activity::snapshot());
+    for secret in SECRETS {
+        assert!(!feed.contains(secret), "the activity feed leaked {secret}");
+    }
+    fs::write(root.join("tested"), []).unwrap();
+}
+
+#[tokio::test]
+async fn a_delegated_machine_cannot_delete_rename_or_limit_a_profile() {
+    let Some(root) = env::var_os(CHILD).map(PathBuf::from) else {
+        let root = Scratch::create(&env::temp_dir()).unwrap();
+        let run = child(std::thread::current().name().unwrap(), &root.0, false);
+        let output = String::from_utf8_lossy(&run.stdout).into_owned();
+        assert!(run.status.success(), "{output}");
+        assert!(root.0.join("tested").exists(), "{output}");
+        return;
+    };
+    let state = Shared::default();
+    let send = |body: Value, delegated: bool| {
+        let state = state.clone();
+        async move {
+            let who = delegated.then_some(axum::Extension(app_core::access::Delegated));
+            call(profiles_change(State(state), who, Body::from(body.to_string())).await).await
+        }
+    };
+    let (status, added, _) = send(json!({"action":"add","kind":"plan","name":"Lee"}), false).await;
+    assert_eq!(status, StatusCode::OK);
+    let id = added["active"].as_str().unwrap().to_owned();
+    let before = fs::read(root.join("provider/profiles.json")).ok();
+    for body in [
+        json!({"action":"delete","id":id}),
+        json!({"action":"delete","id":"main"}),
+        json!({"action":"rename","id":id,"name":"Other"}),
+        json!({"action":"limit","id":id,"limit":5}),
+    ] {
+        let (status, reply, text) = send(body.clone(), true).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}: {text}");
+        assert!(reply["error"].is_string());
+    }
+    assert_eq!(
+        fs::read(root.join("provider/profiles.json")).ok(),
+        before,
+        "a refused change wrote"
+    );
+    // Staging a new profile and selecting stay allowed for the machine.
+    let (status, _, text) = send(json!({"action":"add","kind":"plan","name":"Remote"}), true).await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    let (status, _, text) = send(json!({"action":"select","id":"main"}), true).await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    fs::write(root.join("tested"), []).unwrap();
+}

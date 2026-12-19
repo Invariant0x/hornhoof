@@ -1,0 +1,38 @@
+{
+  "about": "Known deviations from the canon, frozen as they were found. The list only shrinks: a new violation is blocked, and an entry that no longer matches anything must be removed (the check fails on it).",
+  "reviewBy": "2027-01-31",
+  "entries": [
+    {
+      "kind": "foreign-write",
+      "owner": "workspace/welcome",
+      "key": "state/ship.json",
+      "file": "logic/api.rs",
+      "reason": "Legacy on-disk state filename kept for compatibility with existing installations (registered in app-server legacy_storage).",
+      "reviewBy": "2027-01-31"
+    },
+    {
+      "kind": "foreign-write",
+      "owner": "worlds/ship/hulls",
+      "key": "state/ship-hull.json",
+      "file": "logic/api.rs",
+      "reason": "Legacy on-disk state filename kept for compatibility with existing installations (registered in app-server legacy_storage).",
+      "reviewBy": "2027-01-31"
+    },
+    {
+      "kind": "foreign-write",
+      "owner": "worlds/ship/routines",
+      "key": "state/routines.json",
+      "file": "logic/api.rs",
+      "reason": "Legacy on-disk state filename kept for compatibility with existing installations (registered in app-server legacy_storage).",
+      "reviewBy": "2027-01-31"
+    },
+    {
+      "kind": "foreign-write",
+      "owner": "worlds/ship/routines",
+      "key": "state/routines.json",
+      "file": "tests/api_tests.rs",
+      "reason": "Test fixtures for legacy on-disk state filename registered in app-server legacy_storage.",
+      "reviewBy": "2027-01-31"
+    }
+  ]
+}

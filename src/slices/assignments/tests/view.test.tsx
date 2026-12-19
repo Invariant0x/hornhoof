@@ -1,0 +1,576 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { LocaleProvider } from "#locale";
+import View from "../ui/web/view";
+import Goals from "../ui/web/Goals";
+import { Due } from "../ui/web/TaskParts";
+import TaskRun, { wholeHtmlDocument } from "../ui/web/TaskRun";
+import type { Directory, WorkItem } from "@contract";
+import { expect, test, vi } from "vitest";
+import {
+  allowedStatuses,
+  availableAgents,
+  canCancelTask,
+  clean,
+  directoryIndex,
+  dueState,
+  formatDueOn,
+  isDueOn,
+  localToday,
+  progressOf,
+  replaceItem,
+  TaskError,
+  unassigned,
+  visibleRows,
+  watchLocalDay,
+  workloads,
+} from "../ui/web/model";
+
+const team: Directory = {
+  members: [
+    { id: "a", name: "Анна", kind: "human", role: "Редактор" },
+    { id: "b", name: "Марс", kind: "agent", role: "Аналитик", subscriptionId: "s" },
+  ],
+  subscriptions: [{ id: "s", name: "Смена", ownerId: "b", provider: "Local", enabled: true }],
+  machines: [],
+};
+const task: WorkItem = {
+  id: "work",
+  title: "Проверка отчёта",
+  detail: "Глава два",
+  status: "active",
+  ownerIds: ["a", "b"],
+};
+test("combines assignment, participant subscription, status and multiword search", () => {
+  const items = [task, { ...task, id: "later", ownerIds: ["b"] }];
+  const view = visibleRows(items, directoryIndex(team, items), {
+    ...clean,
+    owner: "a",
+    subscription: "s",
+    status: "active",
+    query: "отчета марс два",
+  });
+  expect(view.map((r) => r.item.id)).toEqual(["work"]);
+  expect(directoryIndex(team, items).current.get("b")).toHaveLength(2);
+});
+test("an external action or guided step can only be reassigned", () => {
+  const draft = { ...task, title: "Changed", status: "done" as const, ownerIds: ["b", "b"] };
+  const external = { ...task, action: { id: "open", label: "Перейти" } };
+  expect(replaceItem([external], draft, false)).toEqual([{ ...external, ownerIds: ["b"] }]);
+  expect(replaceItem([task], draft, true)).toEqual([{ ...task, ownerIds: ["b"] }]);
+  expect(() => replaceItem([], draft, true)).toThrow();
+});
+test("a new project task can wait only with an explanation", () => {
+  const draft = { ...task, status: "blocked" as const };
+  expect(() => replaceItem([], draft, false)).toThrow();
+  expect(replaceItem([], { ...draft, reason: " Доступ " }, false)[0]?.reason).toBe("Доступ");
+});
+
+test("current work comes first and completed tasks stay in the history", () => {
+  const items: WorkItem[] = [
+    { ...task, id: "next", status: "pending", ownerIds: ["a"] },
+    { ...task, id: "old", status: "done", ownerIds: ["a"] },
+    { ...task, id: "active", ownerIds: ["b"] },
+  ];
+  const index = directoryIndex(team, items);
+  const groups = workloads(visibleRows(items, index, clean), index, clean);
+  expect(groups.map((g) => g.id)).toEqual(["b", "a"]);
+  expect(groups[0]?.now.map((row) => row.item.id)).toEqual(["active"]);
+  expect(groups[1]?.next.map((row) => row.item.id)).toEqual(["next"]);
+  expect(groups[1]?.now).toHaveLength(0);
+});
+test("an owner filter includes shared tasks even for a secondary participant", () => {
+  const index = directoryIndex(team, [task]);
+  expect(visibleRows([task], index, { ...clean, owner: "b" })).toHaveLength(1);
+});
+
+test("a new workspace starts with one creation action even without a goal", () => {
+  const first = renderToStaticMarkup(<View onChange={() => {}} />);
+  expect(first).toContain("No tasks yet");
+  expect(first.match(/data-tone="primary"/g)).toHaveLength(1);
+  expect(first).toContain("Goals");
+  expect(first).toContain("New task");
+  expect(first).not.toMatch(/<select|type="search"/i);
+  expect(renderToStaticMarkup(<View guided onChange={() => {}} />)).not.toContain("New task");
+  const [created] = replaceItem([], { ...task, ownerIds: [] }, false);
+  expect(created?.title).toBe(task.title);
+});
+test("localizes controls and status search without translating task text", () => {
+  for (const [language, cta, board, query] of [
+    ["en", "New task", "Board", "in progress"],
+    ["ru", "Новая задача", "Доска", "в работе"],
+    ["pt-BR", "Nova tarefa", "Quadro", "em curso"],
+  ] as const) {
+    const html = renderToStaticMarkup(
+      <LocaleProvider initial={language}>
+        <View items={[task]} onChange={() => {}} />
+      </LocaleProvider>,
+    );
+    expect(html).toContain(cta);
+    expect(html).toContain(board);
+    expect(html).toContain(task.title);
+    expect(
+      visibleRows([task], directoryIndex(team, [task]), { ...clean, query }, language),
+    ).toHaveLength(1);
+  }
+});
+
+const linked: Directory = {
+  ...team,
+  machines: [{ id: "local", name: "Home", online: true, platform: "Docker" }],
+  subscriptions: team.subscriptions.map((c) => ({
+    ...c,
+    provider: "ChatGPT",
+    machineId: "local",
+    profileId: "main",
+  })),
+};
+
+test("execution requires an assigned agent with a connected profile on an online machine", () => {
+  const eligible = (dir: Directory, work: WorkItem = task) =>
+    availableAgents(work, directoryIndex(dir, [work])).map((m) => m.id);
+  expect(eligible(linked)).toEqual(["b"]);
+  expect(eligible(linked, { ...task, ownerIds: ["a"] })).toEqual([]);
+  expect(
+    eligible({ ...linked, subscriptions: linked.subscriptions.map((s) => ({ ...s, enabled: false })) }),
+  ).toEqual([]);
+  expect(
+    eligible({ ...linked, machines: linked.machines.map((m) => ({ ...m, online: false })) }),
+  ).toEqual([]);
+  expect(
+    eligible({
+      ...linked,
+      subscriptions: linked.subscriptions.map((s) => ({ ...s, profileId: undefined })),
+    }),
+  ).toEqual([]);
+  expect(eligible(linked, { ...task, status: "done" })).toEqual([]);
+  expect(eligible(linked, { ...task, status: "blocked" })).toEqual([]);
+  expect(eligible(linked, { ...task, action: { id: "next", label: "Open" } })).toEqual([]);
+});
+
+test("results stay attached on completion; the editor cannot create or overwrite one", () => {
+  const output = { text: "Summary", at: 1800000000000, agentId: "b" };
+  const updated = { ...task, output };
+  expect(replaceItem([], updated, false)[0]?.output).toBeUndefined();
+  expect(replaceItem([updated], { ...task, status: "done" }, false)[0]?.output).toEqual(output);
+  const stale = { ...updated, output: { ...output, text: "Old" } };
+  expect(replaceItem([updated], stale, false)[0]?.output).toEqual(output);
+});
+
+test("renders a choice, a safe attributed result, and a single explicit repeat action", () => {
+  const item = {
+    ...task,
+    ownerIds: ["a", "b", "c"],
+    output: { text: "<script>\nline 2", at: 1800000000000, agentId: "b" },
+  };
+  const dir = {
+    ...linked,
+    members: [...linked.members, { ...linked.members[1]!, id: "c", name: "Vera" }],
+  };
+  const index = directoryIndex(dir, [item]);
+  const props = {
+    item,
+    index,
+    run: () => {
+      throw Error("must not run on render");
+    },
+  };
+  const html = renderToStaticMarkup(<TaskRun {...props} />);
+  expect(html).toContain("Run again with");
+  expect(html).toContain("Марс");
+  expect(html).toContain("Vera");
+  expect(html).toContain("<time");
+  expect(html).toContain("&lt;script&gt;");
+  expect(html).not.toContain("<script>");
+  expect(renderToStaticMarkup(<TaskRun {...props} paused />)).toMatch(/<button[^>]*disabled/);
+  expect(renderToStaticMarkup(<TaskRun {...props} runningTask="work" />)).not.toContain("Run again");
+  expect(renderToStaticMarkup(<TaskRun {...props} run={undefined} />)).not.toContain("<button");
+});
+
+test("TaskRun localizes meeting, phone and HTML download actions with authorization and pause guards", () => {
+  const saved: WorkItem = {
+    ...task,
+    output: { text: "<!doctype html><html><body><script>1</script></body></html>", at: 1800000000000, agentId: "b" },
+  };
+  const index = directoryIndex(linked, [saved]);
+  const forbid = () => {
+    throw Error("must not invoke on render");
+  };
+  for (const [language, discuss, phone, download] of [
+    ["en", "Discuss with the team", "To phone", "Download page"],
+    ["ru", "Обсудить с командой", "На телефон", "Скачать страницу"],
+    ["pt-BR", "Discutir com a equipe", "Para o celular", "Baixar página"],
+  ] as const) {
+    const html = renderToStaticMarkup(
+      <LocaleProvider initial={language}>
+        <TaskRun item={saved} index={index} onMeeting={forbid} onSendToPhone={forbid} />
+      </LocaleProvider>,
+    );
+    expect(html).toContain(discuss);
+    expect(html).toContain(phone);
+    expect(html).toContain(download);
+    expect(html).toContain("&lt;script&gt;1&lt;/script&gt;");
+    expect(html).not.toContain("<script>");
+    expect(html).not.toContain("<iframe");
+  }
+  const pausedHtml = renderToStaticMarkup(
+    <TaskRun item={saved} index={index} paused onMeeting={forbid} onSendToPhone={forbid} />,
+  );
+  expect(pausedHtml).toMatch(/<button[^>]*disabled[^>]*>[^<]*<svg[\s\S]*Discuss with the team/);
+  const blank = { ...task, output: { text: "   ", at: 1800000000000, agentId: "b" } };
+  const withoutSaved = renderToStaticMarkup(
+    <TaskRun item={blank} index={index} onMeeting={forbid} onSendToPhone={forbid} />,
+  );
+  expect(withoutSaved).toContain("Discuss with the team");
+  expect(withoutSaved).not.toContain("To phone");
+  expect(withoutSaved).not.toContain("Download page");
+  const unauthorized = renderToStaticMarkup(<TaskRun item={saved} index={index} />);
+  expect(unauthorized).not.toContain("Discuss with the team");
+  expect(unauthorized).not.toContain("To phone");
+  expect(unauthorized).toContain("Download page");
+});
+
+test("wholeHtmlDocument accepts only one complete HTML document and rejects fragments or prose", () => {
+  expect(wholeHtmlDocument("<!doctype html><html><body>ok</body></html>")).toBe(
+    "<!doctype html><html><body>ok</body></html>",
+  );
+  expect(wholeHtmlDocument("```html\n<html><body>ok</body></html>\n```")).toBe(
+    "<html><body>ok</body></html>",
+  );
+  expect(wholeHtmlDocument("<script>alert(1)</script>")).toBeNull();
+  expect(wholeHtmlDocument("Summary:\n<html><body>ok</body></html>")).toBeNull();
+  expect(wholeHtmlDocument("```html\n<html>a</html>\n```\n```html\n<html>b</html>\n```")).toBeNull();
+});
+
+test("staff without a subscription remain assignable and filterable without unlocking execution", () => {
+  const unsubscribed: Directory = {
+    members: [
+      { id: "h", name: "Олег", kind: "human", role: "Дизайнер" },
+      { id: "ag", name: "Нова", kind: "agent", role: "" },
+    ],
+    subscriptions: [],
+    machines: [],
+  };
+  const [assigned] = replaceItem([], { ...task, ownerIds: ["h", "ag"] }, false);
+  expect(assigned?.ownerIds).toEqual(["h", "ag"]);
+  const index = directoryIndex(unsubscribed, [assigned!]);
+  expect(visibleRows([assigned!], index, { ...clean, subscription: unassigned })).toHaveLength(1);
+  expect(workloads(visibleRows([assigned!], index, clean), index, clean).map((g) => g.id)).toEqual([
+    "h",
+    "ag",
+  ]);
+  expect(availableAgents(assigned!, index)).toEqual([]);
+  const runHtml = renderToStaticMarkup(<TaskRun item={assigned!} index={index} run={() => {}} />);
+  expect(runHtml).toContain("connect an assigned agent");
+});
+
+test("board uses shared CutFrame/Button without adding navigation tabs", () => {
+  const withAction: WorkItem = { ...task, action: { id: "open", label: "Continue" } };
+  const html = renderToStaticMarkup(
+    <View
+      directory={linked}
+      items={[withAction]}
+      onChange={() => {}}
+      onAction={() => {}}
+      onMeeting={() => {}}
+      onSendToPhone={() => {}}
+    />,
+  );
+  expect(html.match(/aria-pressed="/g)).toHaveLength(4);
+  expect(html).toContain("Continue");
+  expect(html).toMatch(/<article class="[^"]*frame[^"]*card/);
+  expect(html).toMatch(/data-tone="secondary"[^>]*>Continue/);
+});
+
+test("isDueOn validates canonical real YYYY-MM-DD dates from 0001 to 9999 only", () => {
+  for (const valid of ["0001-01-01", "0004-02-29", "2000-02-29", "2024-02-29", "9999-12-31"]) {
+    expect(isDueOn(valid), valid).toBe(true);
+  }
+  for (const bad of [
+    "",
+    "0000-01-01",
+    "0100-02-29",
+    "2023-02-29",
+    "2100-02-29",
+    "2024-13-01",
+    "2024-00-10",
+    "2024-01-00",
+    "2024-04-31",
+    "2024-1-01",
+    " 2024-01-01",
+    "2024-01-01 ",
+    "2024-01-01T00:00:00Z",
+    "10000-01-01",
+    "２０２４-01-01",
+    20240101,
+    null,
+    undefined,
+    {},
+  ]) {
+    expect(isDueOn(bad), String(bad)).toBe(false);
+  }
+});
+
+test("due dates use inclusive local day without UTC off-by-one and update at local midnight", () => {
+  const lateLocal = new Date(2026, 11, 16, 23, 59, 0, 0);
+  expect(localToday(lateLocal)).toBe("2026-12-16");
+  expect(dueState({ dueOn: "2026-12-15", status: "pending" }, "2026-12-16")).toBe("overdue");
+  expect(dueState({ dueOn: "2026-12-16", status: "pending" }, "2026-12-16")).toBe("today");
+  expect(dueState({ dueOn: "2026-12-17", status: "active" }, "2026-12-16")).toBe("scheduled");
+  expect(dueState({ dueOn: "2026-12-15", status: "done" }, "2026-12-16")).toBe("scheduled");
+  expect(dueState({ dueOn: "2026-12-15", status: "cancelled" }, "2026-12-16")).toBe("scheduled");
+  expect(dueState({ status: "pending" }, "2026-12-16")).toBeNull();
+
+  expect(formatDueOn("2024-02-29", "en", "2026-12-16")).toContain("29");
+  expect(formatDueOn("2024-02-29", "ru", "2026-12-16")).toContain("29");
+  expect(formatDueOn("2024-02-29", "pt-BR", "2026-12-16")).toContain("29");
+
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(new Date(2026, 11, 16, 23, 59, 58, 0));
+    const seen: string[] = [];
+    const stop = watchLocalDay((day) => seen.push(day));
+    expect(dueState({ dueOn: "2026-12-16", status: "pending" }, localToday())).toBe("today");
+    vi.advanceTimersByTime(1999);
+    expect(seen).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(seen).toEqual(["2026-12-17"]);
+    expect(dueState({ dueOn: "2026-12-16", status: "pending" }, seen[0]!)).toBe("overdue");
+    vi.advanceTimersByTime(24 * 60 * 60 * 1000);
+    expect(seen).toEqual(["2026-12-17", "2026-12-18"]);
+    stop();
+    vi.advanceTimersByTime(24 * 60 * 60 * 1000);
+    expect(seen).toEqual(["2026-12-17", "2026-12-18"]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("replaceItem preserves legacy tasks without dueOn, sets, clears and validates dueOn", () => {
+  const legacy: WorkItem = { ...task, status: "pending" };
+  const [kept] = replaceItem([legacy], { ...legacy, title: "Updated" }, false);
+  expect(kept?.dueOn).toBeUndefined();
+  expect("dueOn" in kept!).toBe(false);
+
+  const [scheduled] = replaceItem([legacy], { ...legacy, dueOn: "2026-12-20" }, false);
+  expect(scheduled?.dueOn).toBe("2026-12-20");
+
+  const [reassigned] = replaceItem([scheduled!], { ...scheduled!, ownerIds: ["a"] }, true);
+  expect(reassigned?.dueOn).toBe("2026-12-20");
+
+  const [cleared] = replaceItem([scheduled!], { ...scheduled!, dueOn: "" }, false);
+  expect(cleared?.dueOn).toBeUndefined();
+  expect("dueOn" in cleared!).toBe(false);
+
+  for (const bad of ["2023-02-29", " 2026-12-20", "0000-01-01"]) {
+    expect(() => replaceItem([legacy], { ...legacy, dueOn: bad }, false)).toThrow(TaskError);
+  }
+  expect(() =>
+    replaceItem([legacy], { ...legacy, dueOn: 20261220 as unknown as string }, false),
+  ).toThrow(TaskError);
+});
+
+test("cancellation is allowed only for saved pending/blocked tasks without result or live run, and reopens only to pending", () => {
+  const pending: WorkItem = { ...task, id: "p", status: "pending", dueOn: "2026-12-20" };
+  const blocked: WorkItem = { ...task, id: "bl", status: "blocked", reason: "API" };
+  const withOutput: WorkItem = {
+    ...pending,
+    id: "out",
+    output: { text: "Done draft", agentId: "b", at: 1800000000000 },
+  };
+  const done: WorkItem = { ...task, id: "d", status: "done" };
+
+  expect(allowedStatuses(undefined)).not.toContain("cancelled");
+  expect(() => replaceItem([], { ...pending, status: "cancelled" }, false)).toThrow(TaskError);
+
+  expect(canCancelTask(pending)).toBe(true);
+  expect(canCancelTask(blocked)).toBe(true);
+  expect(canCancelTask(pending, true)).toBe(false);
+  expect(canCancelTask(withOutput)).toBe(false);
+  expect(canCancelTask(task)).toBe(false);
+  expect(canCancelTask(done)).toBe(false);
+
+  const [cancelledPending] = replaceItem([pending], { ...pending, status: "cancelled" }, false);
+  expect(cancelledPending?.status).toBe("cancelled");
+  expect(cancelledPending?.dueOn).toBe("2026-12-20");
+
+  const [cancelledBlocked] = replaceItem([blocked], { ...blocked, status: "cancelled" }, false);
+  expect(cancelledBlocked?.status).toBe("cancelled");
+  expect(cancelledBlocked?.reason).toBeUndefined();
+
+  expect(() => replaceItem([pending], { ...pending, status: "cancelled" }, false, "p")).toThrow(
+    TaskError,
+  );
+  expect(() => replaceItem([withOutput], { ...withOutput, status: "cancelled" }, false)).toThrow(
+    TaskError,
+  );
+  expect(() => replaceItem([task], { ...task, status: "cancelled" }, false)).toThrow(TaskError);
+  expect(() => replaceItem([done], { ...done, status: "cancelled" }, false)).toThrow(TaskError);
+
+  expect(allowedStatuses(cancelledPending)).toEqual(["cancelled", "pending"]);
+  const [editedCancelled] = replaceItem(
+    [cancelledPending!],
+    { ...cancelledPending!, title: "Archived note" },
+    false,
+  );
+  expect(editedCancelled?.status).toBe("cancelled");
+  expect(editedCancelled?.title).toBe("Archived note");
+
+  const [reopened] = replaceItem(
+    [cancelledPending!],
+    { ...cancelledPending!, status: "pending" },
+    false,
+  );
+  expect(reopened?.status).toBe("pending");
+
+  for (const forbidden of ["active", "blocked", "done"] as const) {
+    expect(() =>
+      replaceItem(
+        [cancelledPending!],
+        { ...cancelledPending!, status: forbidden, reason: "Why" },
+        false,
+      ),
+    ).toThrow(TaskError);
+  }
+});
+
+test("cancelled tasks are excluded from execution, workloads and progress counters including goals tree", () => {
+  const items: WorkItem[] = [
+    { ...task, id: "t1", goalId: "g1", status: "done", ownerIds: ["a"] },
+    { ...task, id: "t2", goalId: "g1", status: "cancelled", ownerIds: ["b"], dueOn: "2020-01-01" },
+    { ...task, id: "t3", goalId: "g2", status: "cancelled", ownerIds: [] },
+    { ...task, id: "t4", status: "pending", ownerIds: ["a"], dueOn: "2020-01-01" },
+  ];
+  expect(progressOf(items)).toEqual({ done: 1, total: 2 });
+
+  const index = directoryIndex(linked, items);
+  expect(availableAgents(items[1]!, index)).toEqual([]);
+  const runHtml = renderToStaticMarkup(<TaskRun item={items[1]!} index={index} run={() => {}} />);
+  expect(runHtml).not.toContain("Run with");
+  expect(runHtml).not.toContain("connect an assigned agent");
+
+  const rows = visibleRows(items, index, clean);
+  const groups = workloads(rows, index, clean);
+  expect(groups.map((g) => g.id)).toEqual(["a", "b"]);
+  expect(groups.find((g) => g.id === "b")?.now).toHaveLength(0);
+  expect(groups.find((g) => g.id === "b")?.next).toHaveLength(0);
+  expect(groups.some((g) => g.id === unassigned)).toBe(false);
+
+  const boardHtml = renderToStaticMarkup(
+    <View directory={linked} items={items} goal="Launch" onChange={() => {}} />,
+  );
+  expect(boardHtml).toContain("Completed 1 of 2");
+  expect(boardHtml.match(/<section class="[^"]*column[^"]*"/g)).toHaveLength(4);
+  expect(boardHtml).toContain("Cancelled");
+  expect(boardHtml).toContain('value="cancelled"');
+  expect(boardHtml).toContain('data-due="overdue"');
+
+  const noCancelledHtml = renderToStaticMarkup(
+    <View directory={linked} items={[items[0]!, items[3]!]} goal="Launch" onChange={() => {}} />,
+  );
+  expect(noCancelledHtml.match(/<section class="[^"]*column[^"]*"/g)).toHaveLength(4);
+  expect(noCancelledHtml).not.toContain("cancelledBar");
+
+  const pausedBoardHtml = renderToStaticMarkup(
+    <View directory={linked} items={items} goal="Launch" paused onChange={() => {}} />,
+  );
+  expect(pausedBoardHtml).toContain('aria-label="Paused"');
+  expect(pausedBoardHtml).toContain('data-due="overdue"');
+
+  const goalsHtml = renderToStaticMarkup(
+    <Goals
+      goal="Launch"
+      subgoals={[
+        { id: "g1", title: "Alpha", reason: "Ship first" },
+        { id: "g2", title: "Dropped", reason: "No longer needed" },
+      ]}
+      rows={rows}
+      open={() => {}}
+    />,
+  );
+  expect(goalsHtml).toContain("1 / 2");
+  expect(goalsHtml).toContain("1 / 1");
+  expect(goalsHtml).toContain('data-finished="true"');
+  expect(goalsHtml).toContain("Cancelled");
+});
+
+test("Due and cancelled status localize cleanly across en, ru and pt-BR", () => {
+  const overdueTask: WorkItem = { ...task, id: "od", status: "pending", dueOn: "2026-12-15" };
+  const todayTask: WorkItem = { ...task, id: "td", status: "active", dueOn: "2026-12-16" };
+  const cancelledTask: WorkItem = { ...task, id: "cn", status: "cancelled", dueOn: "2026-12-15" };
+  const items = [overdueTask, todayTask, cancelledTask];
+  const index = directoryIndex(team, items);
+
+  for (const [language, cancelledLabel, overdueLabel, todayLabel, dueLabel] of [
+    ["en", "Cancelled", "Overdue", "Due today", "Due date"],
+    ["ru", "Отменено", "Просрочено", "Срок сегодня", "Срок"],
+    ["pt-BR", "Cancelada", "Em atraso", "Vence hoje", "Prazo"],
+  ] as const) {
+    expect(visibleRows(items, index, { ...clean, status: "cancelled" }, language)).toHaveLength(1);
+    expect(
+      visibleRows(items, index, { ...clean, query: cancelledLabel }, language).map((r) => r.item.id),
+    ).toEqual(["cn"]);
+
+    const overdueHtml = renderToStaticMarkup(
+      <LocaleProvider initial={language}>
+        <Due item={overdueTask} today="2026-12-16" detailed />
+      </LocaleProvider>,
+    );
+    expect(overdueHtml).toContain(dueLabel);
+    expect(overdueHtml).toContain(overdueLabel);
+    expect(overdueHtml).toContain('dateTime="2026-12-15"');
+    expect(overdueHtml).toContain('data-due="overdue"');
+
+    const todayHtml = renderToStaticMarkup(
+      <LocaleProvider initial={language}>
+        <Due item={todayTask} today="2026-12-16" />
+      </LocaleProvider>,
+    );
+    expect(todayHtml).toContain(todayLabel);
+    expect(todayHtml).toContain('data-due="today"');
+
+    const cancelledDueHtml = renderToStaticMarkup(
+      <LocaleProvider initial={language}>
+        <Due item={cancelledTask} today="2026-12-16" detailed />
+      </LocaleProvider>,
+    );
+    expect(cancelledDueHtml).toContain('data-due="scheduled"');
+    expect(cancelledDueHtml).not.toContain(overdueLabel);
+  }
+});
+
+test("a task handed off after an exclusion shows its own status and who left, in three languages", () => {
+  const handed: WorkItem = {
+    ...task,
+    id: "handed",
+    status: "handed-off",
+    ownerIds: [],
+    output: { text: "draft", agentId: "b", at: 1 },
+    handoff: { from: "b", to: "a", at: 5, letter: "handoff:b:handed" },
+  };
+  for (const [language, label, from] of [
+    ["en", "Handed to orchestrator", "Excluded assignee:"],
+    ["ru", "Передана оркестратору", "Исключённый исполнитель:"],
+    ["pt-BR", "Entregue ao orquestrador", "Responsável excluído:"],
+  ] as const) {
+    const html = renderToStaticMarkup(
+      <LocaleProvider initial={language}>
+        <View items={[task, handed]} directory={team} onChange={() => {}} />
+      </LocaleProvider>,
+    );
+    expect(html).toContain(label);
+    expect(html).toContain(`${from} Марс`);
+    expect(html).toContain('data-wide="true"');
+  }
+  const plain = renderToStaticMarkup(
+    <LocaleProvider initial="en">
+      <View items={[task]} directory={team} onChange={() => {}} />
+    </LocaleProvider>,
+  );
+  expect(plain).toContain('data-wide="false"');
+  expect(plain).not.toContain('data-status="handed-off"');
+  expect(allowedStatuses(handed)).toEqual(["handed-off", "pending", "active", "blocked", "done"]);
+  expect(canCancelTask(handed)).toBe(false);
+  expect(
+    visibleRows([handed], directoryIndex(team, [handed]), { ...clean, status: "handed-off" }),
+  ).toHaveLength(1);
+});

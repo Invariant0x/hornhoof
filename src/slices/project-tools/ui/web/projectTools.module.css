@@ -1,0 +1,146 @@
+.root {
+  display: grid;
+  gap: 14px;
+  color: var(--ui-text, #e2f0fc);
+  font: 460 14px/1.45 Onest, sans-serif;
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.root * {
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.header h2,
+.header h3 {
+  margin: 0;
+  font: 560 18px/1.25 Tektur, sans-serif;
+  overflow-wrap: anywhere;
+}
+
+.sub {
+  margin: 4px 0 0;
+  color: #a6c0d6;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.form,
+.card {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid #2b4358;
+  border-radius: 8px;
+  background: rgba(11, 25, 39, 0.78);
+}
+
+.grid {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr));
+}
+
+.field {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  color: #b7cfe4;
+}
+
+.field input,
+.field select {
+  width: 100%;
+  min-height: 38px;
+  padding: 6px 10px;
+  border: 1px solid #2f4961;
+  border-radius: 6px;
+  background: #07131f;
+  color: #e6f2fc;
+  font: inherit;
+}
+
+.checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.checks label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  border: 1px solid #35526b;
+  background: #102438;
+  color: #bfe3ff;
+}
+
+.badge[data-active="true"] {
+  border-color: #3a8b74;
+  background: #103229;
+  color: #9af0d4;
+}
+
+.version {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid #22384c;
+  border-radius: 6px;
+  background: rgba(6, 17, 28, 0.7);
+}
+
+.trial {
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px;
+  border-left: 3px solid #66d2f5;
+  background: rgba(18, 43, 64, 0.55);
+  font-size: 13px;
+}
+
+.trial ul,
+.history {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 3px;
+  font-size: 12.5px;
+  color: #bfd4e6;
+}
+
+.diff {
+  padding: 10px;
+  border: 1px solid #3c5f7c;
+  border-radius: 6px;
+  background: rgba(14, 34, 52, 0.72);
+  font-size: 13px;
+  display: grid;
+  gap: 4px;
+}

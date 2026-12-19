@@ -1,0 +1,17 @@
+{
+  "suspend_tasks": {
+    "caller": "the owner (system principal of the caller)",
+    "input": { "ids": "task ids to put on hold", "reason": "the text written to `reason` of each held task" },
+    "output": { "outcome": "written | unchanged | refused", "revision": "when written", "status": "when refused", "message": "when refused" },
+    "rule": "moves the listed tasks that are `active` or `pending` to `blocked` with the reason; other tasks and payloads are untouched"
+  },
+  "restore_tasks": {
+    "caller": "the owner",
+    "input": {
+      "tasks": "[{ id, status, reason|null }]: how each task stood before",
+      "expectedReason": "only a task still `blocked` with exactly this reason is restored"
+    },
+    "output": { "outcome": "written | unchanged | refused", "revision": "when written", "status": "when refused", "message": "when refused" },
+    "rule": "a task edited meanwhile (done, cancelled, another reason) is left as it is; a task without an earlier reason loses the key"
+  }
+}

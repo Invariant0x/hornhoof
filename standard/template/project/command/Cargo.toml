@@ -1,0 +1,12 @@
+[package]
+name = "{{slug}}"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "{{slug}}"
+path = "src/app/cli/main.rs"
+
+[[test]]
+name = "notes"
+path = "src/slices/notes/tests/notes.rs"

@@ -1,0 +1,14 @@
+{
+  "project_id": "p-hornhoof-51e244",
+  "title": "Hornhoof",
+  "owner": "captain",
+  "kind": "web-server",
+  "targets": [
+    "web",
+    "server"
+  ],
+  "canon": {
+    "version": "1.0",
+    "release_id": "1.0-5931076d3f65"
+  }
+}

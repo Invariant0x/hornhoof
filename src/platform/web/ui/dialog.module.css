@@ -1,0 +1,50 @@
+.consent {
+  display: grid;
+  gap: 12px;
+}
+
+.consentHead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  color: var(--ui-muted);
+  font-size: 13px;
+}
+
+.consentHead strong,
+.consentMeta strong {
+  color: var(--ui-text);
+}
+
+.consentMeta {
+  margin: 0;
+  color: var(--ui-muted);
+  font-size: 14px;
+}
+
+.consentLabel {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ui-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.consentText {
+  margin: 0;
+  padding: 10px 12px;
+  background: var(--ui-elevated);
+  border: 1px solid var(--ui-line);
+  color: var(--ui-text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+
+.consentActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}

@@ -1,0 +1,66 @@
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgb(4 10 16 / 74%);
+  backdrop-filter: blur(4px);
+}
+
+.modal {
+  --edge: #4e738f;
+  --face: #0d1e2d;
+  --frame-cut: 11px;
+  width: min(410px, 100%);
+  padding: 22px 24px 20px;
+  display: grid;
+  gap: 14px;
+  color: #d4eafa;
+  box-shadow: 0 20px 44px rgb(0 0 0 / 55%);
+  box-sizing: border-box;
+}
+
+.title {
+  margin: 0;
+  font:
+    600 18px/1.25 Tektur,
+    sans-serif;
+  color: #e9f6ff;
+}
+
+.body {
+  margin: 0;
+  font:
+    440 14px/1.45 Onest,
+    sans-serif;
+  color: #a8c4d9;
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.panel {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  color: #d4eafa;
+  font:
+    500 14px/1.3 Onest,
+    sans-serif;
+}
+
+.clock {
+  font:
+    600 15px/1.2 Tektur,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+  color: #e9f6ff;
+}

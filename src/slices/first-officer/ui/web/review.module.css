@@ -1,0 +1,284 @@
+.review {
+  display: grid;
+  color: #e5f0fa;
+  font:
+    460 15px/1.42 Onest,
+    sans-serif;
+  gap: 18px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.review h2,
+.review h3 {
+  margin: 0;
+  font:
+    560 18px/1.3 Tektur,
+    sans-serif;
+}
+.review h2 {
+  font-size: 22px;
+}
+.review h3 span {
+  color: #87d8ee;
+  margin-right: 10px;
+  font-size: 14px;
+}
+.review p {
+  font-size: 14px;
+  color: #b3cbdb;
+  margin: 5px 0 0;
+}
+.review section {
+  border-top: 1px solid #47617380;
+  padding-top: 13px;
+}
+.review section p {
+  margin-bottom: 8px;
+}
+.review label {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  background: #1b334590;
+  margin-top: 4px;
+  padding: 11px;
+  cursor: pointer;
+}
+.review label > span {
+  flex: 1;
+}
+.review label:hover {
+  background: #23465d;
+}
+.review input {
+  appearance: none;
+  flex: none;
+  width: 17px;
+  height: 17px;
+  align-self: flex-start;
+  margin: 2px 0;
+  border: 1px solid #648098;
+  cursor: pointer;
+}
+.review input:checked {
+  background: #97e3ff;
+  border-color: #97e3ff;
+}
+.review input:checked:before {
+  content: "";
+  display: block;
+  width: 8px;
+  height: 4px;
+  box-sizing: content-box;
+  border: solid #102f40;
+  border-width: 0 0 2px 2px;
+  transform: translate(2px, 3px) rotate(-45deg);
+}
+.review small,
+.detail {
+  display: block;
+  font:
+    460 13px/1.44 Onest,
+    sans-serif;
+  color: #95d7eb;
+  margin-top: 3px;
+}
+.detail {
+  color: #b8cbdd;
+}
+.review footer {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  z-index: 1;
+  position: sticky;
+  bottom: -1px;
+  background: #091623ed;
+  padding-block: 12px;
+}
+.review footer button:last-child {
+  flex: 1;
+}
+@media (max-width: 440px) {
+  .review footer button {
+    padding-inline: 8px;
+    font-size: 13px;
+  }
+}
+
+.review * {
+  min-width: 0;
+  box-sizing: border-box;
+}
+.review label:has(:focus-visible) {
+  outline: 2px solid #8de0f9;
+  outline-offset: 2px;
+}
+.review label:has(:disabled) {
+  opacity: 0.67;
+  cursor: default;
+}
+.review p,
+.detail {
+  white-space: pre-wrap;
+}
+.team {
+  margin-top: 7px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(196px, 100%), 1fr));
+  gap: 7px;
+}
+.team label {
+  font-size: 14px;
+  margin: 0;
+  padding: 10px;
+}
+.role {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: auto;
+  align-content: space-between;
+  background: #1b334590;
+}
+.inactive {
+  opacity: 0.72;
+}
+.skillsBlock {
+  display: grid;
+  gap: 6px;
+  padding: 0 10px 8px;
+}
+.skillList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.skillChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2px 7px;
+  font-size: 12px;
+  line-height: 1.35;
+  color: #bde9f8;
+  background: #102636;
+  border: 1px solid #355770;
+}
+.skillRemove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  padding: 2px;
+  background: transparent;
+  color: #95d7eb;
+  cursor: pointer;
+}
+.skillRemove:hover {
+  color: #ffffff;
+}
+.skillRemove svg {
+  width: 12px;
+  height: 12px;
+}
+.role .skillAdd {
+  display: grid;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+}
+.role .skillAdd:hover {
+  background: transparent;
+}
+.skillAdd > span {
+  display: block;
+  position: relative;
+}
+.skillAdd select {
+  appearance: none;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 27px 6px 8px;
+  color-scheme: dark;
+  color: #cde8f7;
+  background: #0b1b2b;
+  border: 1px solid #355770;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  font:
+    460 13px/1.35 Onest,
+    sans-serif;
+}
+.skillAdd svg {
+  pointer-events: none;
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  top: calc(50% - 7px);
+  right: 8px;
+  color: #9ae7ff;
+}
+.role > label {
+  background: transparent;
+}
+.role .account {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 0 10px 10px;
+  font-size: 13px;
+  color: #a8c9de;
+}
+.account > span {
+  display: block;
+  position: relative;
+}
+.account select {
+  appearance: none;
+  width: 100%;
+  min-height: 42px;
+  padding: 8px 29px 8px 9px;
+  color-scheme: dark;
+  color: #e2f4ff;
+  background: #091727;
+  border: 1px solid #41637d;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  font:
+    470 14px/1.45 Onest,
+    sans-serif;
+}
+.account select[aria-invalid="true"] {
+  border-color: #bf796f;
+}
+.account svg {
+  pointer-events: none;
+  position: absolute;
+  width: 15px;
+  height: 15px;
+  top: calc(50% - 7.5px);
+  right: 9px;
+  color: #9ae7ff;
+}
+.only {
+  padding: 0 10px 11px;
+  color: #aad2e5;
+  font-size: 13px;
+}
+@media (max-width: 520px) {
+  .team {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .account select,
+  .skillAdd select {
+    font-size: 16px;
+  }
+}
+.review label.launch {
+  border-left: 2px solid #88dfc7;
+  background: #163d4280;
+}
+.review label.launch:hover {
+  background: #1b4750;
+}

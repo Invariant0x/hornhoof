@@ -1,0 +1,14 @@
+{
+  "crew_move": {
+    "caller": "crew principal (crew:<member id>) or the owner",
+    "input": { "code": "furniture group code", "to": "pose {code, room, x, y, turn, by}; code must equal the group code" },
+    "output": { "outcome": "written | unchanged | refused", "revision": "when written", "status": "when refused", "message": "when refused" },
+    "rule": "adds or replaces one group's pose; never a captain's pose (a group without `by`) -> unchanged; the built modules are read by decor when it writes"
+  },
+  "revert": {
+    "caller": "the owner",
+    "input": { "code": "furniture group code", "from": "pose to return to, or null to return home", "to": "the pose the crew set (the group must still be there)" },
+    "output": { "outcome": "written | unchanged | mismatch | refused", "revision": "when written", "status": "when refused", "message": "when refused" },
+    "rule": "mismatch when the group moved since; unchanged when the group is already home"
+  }
+}

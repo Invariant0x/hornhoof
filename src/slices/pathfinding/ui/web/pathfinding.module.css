@@ -1,0 +1,325 @@
+.shell {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  height: 100%;
+  min-height: 0;
+  overflow: auto;
+  color: var(--ui-text, #e5f0fa);
+  font-family: var(--ui-font, Onest, sans-serif);
+}
+
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.headerText h2 {
+  margin: 0;
+  font: 560 20px/1.2 var(--ui-display, Tektur, sans-serif);
+  color: #f0f8ff;
+}
+
+.headerText p {
+  margin: 4px 0 0;
+  font-size: 13.5px;
+  color: var(--ui-muted, #a3bdcf);
+  max-width: 72ch;
+}
+
+.headerActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.topGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  background: rgba(10, 22, 35, 0.88);
+  border: 1px solid #30495e;
+}
+
+.card[data-selected="true"] {
+  border-color: #8ee2ff;
+  background: rgba(14, 34, 52, 0.94);
+}
+
+.card[data-locked="true"] {
+  border-style: dashed;
+  border-color: #465d71;
+  background: rgba(8, 17, 27, 0.72);
+  opacity: 0.86;
+}
+
+.cardHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cardTitle {
+  margin: 0;
+  font: 560 15.5px/1.3 var(--ui-display, Tektur, sans-serif);
+  color: #f0f8ff;
+  overflow-wrap: anywhere;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.metaRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  font-size: 12.5px;
+  color: var(--ui-muted, #a3bdcf);
+}
+
+.actionsRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.statsGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+}
+
+.statTile {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  background: #091724;
+  border: 1px solid #2b4458;
+}
+
+.statLabel {
+  font-size: 11px;
+  color: var(--ui-muted, #a3bdcf);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  overflow-wrap: anywhere;
+}
+
+.statValue {
+  font: 600 15px/1.25 var(--ui-display, Tektur, sans-serif);
+  color: #f0f8ff;
+  overflow-wrap: anywhere;
+}
+
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tab {
+  min-height: 38px;
+  padding: 6px 12px;
+  background: #0d1d2d;
+  border: 1px solid #314b60;
+  color: #c7d9e8;
+  font: 520 13px/1.2 var(--ui-font, Onest, sans-serif);
+  cursor: pointer;
+}
+
+.tab[data-active="true"] {
+  background: #8ee2ff;
+  border-color: #8ee2ff;
+  color: #061826;
+}
+
+.workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 14px;
+  flex: 1;
+  min-height: 0;
+  align-items: stretch;
+}
+
+.pane {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding-right: 2px;
+}
+
+.metricList {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.metricItem {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 9px;
+  background: #081521;
+  border: 1px solid #243b4e;
+}
+
+.metricKey {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ui-muted, #a3bdcf);
+}
+
+.metricVal {
+  font-size: 13px;
+  line-height: 1.4;
+  color: #dceaf7;
+  overflow-wrap: anywhere;
+}
+
+.uncertaintyBox {
+  padding: 8px 10px;
+  border: 1px solid #8a6c34;
+  background: rgba(68, 49, 18, 0.38);
+  color: #f4dca6;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.reportBox {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid #3c6582;
+  background: #0a1b2b;
+}
+
+.transitCard {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  background: rgba(12, 30, 48, 0.94);
+  border: 1px solid #63c7ef;
+}
+
+.progressTrack {
+  width: 100%;
+  height: 10px;
+  background: #071320;
+  border: 1px solid #2f4f68;
+  overflow: hidden;
+}
+
+.progressFill {
+  height: 100%;
+  background: linear-gradient(90deg, #52b7e6, #9be7ff);
+  transition: width 220ms ease;
+}
+
+.fieldBox {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--ui-muted, #a3bdcf);
+}
+
+.bodyText {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: #dceaf7;
+  overflow-wrap: anywhere;
+}
+
+.hint {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--ui-muted, #a3bdcf);
+}
+
+.logRow {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 9px 11px;
+  border: 1px solid #2b4458;
+  background: #081521;
+  font-size: 13px;
+}
+
+.empty {
+  padding: 16px;
+  border: 1px dashed #314a5f;
+  color: var(--ui-muted, #a3bdcf);
+  font-size: 13.5px;
+}
+
+@media (max-width: 900px) {
+  .topGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .workspace {
+    display: flex;
+    flex-direction: column;
+    flex: 0 0 auto;
+    overflow: visible;
+  }
+
+  .pane {
+    overflow: visible;
+    flex: 0 0 auto;
+    padding-right: 0;
+  }
+}
+
+@media (max-width: 600px) {
+  .statsGrid {
+    gap: 6px;
+  }
+
+  .statTile {
+    padding: 6px 8px;
+  }
+
+  .statLabel {
+    font-size: 10px;
+  }
+
+  .statValue {
+    font-size: 13.5px;
+  }
+}

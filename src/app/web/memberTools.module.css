@@ -1,0 +1,45 @@
+.tools {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.section {
+  --edge: var(--ui-line, #294356);
+  --face: var(--ui-elevated, #102133);
+  --frame-cut: 8px;
+  display: grid;
+  gap: 0;
+}
+
+.toggle {
+  width: 100%;
+  justify-content: space-between;
+  padding: 8px 12px;
+  min-height: 40px;
+}
+
+.heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.heading svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.body {
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--ui-line, #294356);
+}

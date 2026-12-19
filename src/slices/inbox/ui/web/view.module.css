@@ -1,0 +1,151 @@
+.root {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  background: #081623;
+  border: 1px solid #2b4559;
+  color: #d4eafa;
+  font:
+    450 14px/1.45 Onest,
+    sans-serif;
+}
+
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: #e6f4ff;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.select {
+  min-height: 36px;
+  padding: 6px 10px;
+  background: #112537;
+  border: 1px solid #395469;
+  color: #d4eafa;
+  font: inherit;
+}
+
+.counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 13px;
+  color: #9ec0d8;
+}
+
+.blockedBox {
+  display: grid;
+  gap: 8px;
+}
+
+.blockedActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.item {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  background: #0d1f30;
+  border: 1px solid #294155;
+}
+
+.itemUnread {
+  border-left: 3px solid #9ae7ff;
+}
+
+.itemAbandoned {
+  opacity: 0.85;
+  border-color: #4d3b3f;
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: #9ec0d8;
+}
+
+.metaLeft {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.sender {
+  font-weight: 600;
+  color: #e6f4ff;
+}
+
+.text {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: #d4eafa;
+}
+
+.reply {
+  margin: 0;
+  padding: 8px 10px;
+  background: #0a1927;
+  border-left: 2px solid #4e7e99;
+  font-size: 13px;
+  color: #b8d8ee;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.errorText {
+  margin: 0;
+  font-size: 12px;
+  color: #ffb0aa;
+}
+
+.empty {
+  margin: 0;
+  color: #9ec0d8;
+  font-size: 13px;
+}
+
+.pager {
+  display: flex;
+  justify-content: flex-start;
+}

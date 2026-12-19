@@ -1,0 +1,127 @@
+.button,
+.field > input {
+  appearance: none;
+  min-height: 43px;
+  border: 1px solid #395469;
+  background: #112537;
+  color: #d4eafa;
+  padding: 9px 15px;
+  font:
+    500 14px/1.34 Onest,
+    sans-serif;
+  box-sizing: border-box;
+}
+.button {
+  display: inline-flex;
+  gap: 8px;
+  justify-content: center;
+  align-items: center;
+  cursor: pointer;
+}
+.frame {
+  --edge: #42617a;
+  --face: #132b40;
+  --frame-cut: 9px;
+  --frame-rim: 1px;
+  isolation: isolate;
+  position: relative;
+  border: none;
+  border-radius: 0;
+  background: var(--edge);
+}
+.frame,
+.frame::before {
+  --corner: var(--frame-cut);
+  clip-path: polygon(0 var(--corner), var(--corner) 0, 100% 0,
+    100% calc(100% - var(--corner)), calc(100% - var(--corner)) 100%, 0 100%);
+}
+.frame::before {
+  /* Offsetting a 45-degree edge by the rim changes its intercept by 2 - sqrt(2). */
+  --corner: max(0px, calc(var(--frame-cut) - 0.585786 * var(--frame-rim)));
+  content: "";
+  position: absolute;
+  inset: var(--frame-rim);
+  z-index: -1;
+  background: var(--face);
+  pointer-events: none;
+}
+.button svg {
+  width: 17px;
+  height: 17px;
+  stroke-width: 1.65;
+}
+.button[data-tone="primary"] {
+  --edge: #a8ebff;
+  --face: #9ae7ff;
+  color: #071723;
+  font-weight: 630;
+}
+.button[data-tone="danger"] {
+  color: #ffb0aa;
+  --edge: #a26671;
+  --face: #3d2230;
+}
+.button[data-tone="ghost"] {
+  --edge: transparent;
+  --face: transparent;
+  color: #a7c6dc;
+}
+.button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.button:hover:enabled {
+  filter: brightness(1.14);
+}
+.frame:focus-visible {
+  --frame-rim: 2px;
+  --edge: #9ce5ff;
+  outline: none;
+}
+.field > input:focus-visible {
+  outline: 2px solid #9ce5ff;
+  outline-offset: -2px;
+}
+.field {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  color: #c9dae8;
+  font:
+    480 14px/1.4 Onest,
+    sans-serif;
+}
+.field > input {
+  min-width: 0;
+  width: 100%;
+  background: #081623;
+  font-size: 16px;
+}
+.field > input::placeholder {
+  color: #7e9aaf;
+}
+.field small {
+  font-size: 13px;
+  color: #99afc3;
+}
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font:
+    520 12px Tektur,
+    sans-serif;
+  color: #abe8ff;
+  padding: 2px 6px;
+  border: 1px solid #39586a;
+  text-transform: uppercase;
+}
+.notice {
+  color: #89e1c7;
+  font:
+    460 14px/1.35 Onest,
+    sans-serif;
+}
+.notice[role="alert"] {
+  color: #ffb1a6;
+}

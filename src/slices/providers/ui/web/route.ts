@@ -1,0 +1,29 @@
+import { api } from "#api";
+import type { ModelOption } from "@contract";
+import { endpoint } from "./client";
+
+/**
+ * The provider API of an installation: the local one, or the one of a connected machine.
+ * `machines` is the base URL of the machines API; the host knows it (the machines slice exports it).
+ */
+export function providerBackend(machines: string) {
+  return (id?: string) => {
+    if (id === "local") return endpoint;
+    if (id && /^[a-f0-9]{64}$/.test(id)) return machines + "/" + id + "/providers";
+    throw Error("Unknown installation");
+  };
+}
+
+/** The models an enabled connection offers, read from its installation's provider API (`base`); none for a disabled one. */
+export async function listModels(
+  base: string,
+  account: { enabled: boolean; profileId?: string },
+  signal: AbortSignal,
+): Promise<ModelOption[]> {
+  if (!account.enabled || !account.profileId) return [];
+  const reply = await api<{ models?: ModelOption[] }>(base + "/models", {
+    headers: { "X-Hornhoof-Profile": account.profileId },
+    signal,
+  });
+  return Array.isArray(reply?.models) ? reply.models : [];
+}
