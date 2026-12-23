@@ -1136,3 +1136,18 @@ async fn the_longest_answer_goes_whole_from_the_turn_to_the_page() {
         .sum();
     assert!(past <= 32_000, "{past}");
 }
+
+/// A ship past its limit still talks: a letter is written and its turn begins.
+#[tokio::test]
+async fn an_ordinary_letter_starts_past_the_quota() {
+    let mut fx = TestFixture::new("letter-over-quota");
+    let full = Store::new(fx.harness.tmp.0.clone(), 1);
+    fx.state.store = full.for_slice("shared/inbox").unwrap();
+    fx.restart_app();
+    let runner = MockRunner::new(&[("mira", binding_a())], |_, _| {
+        Box::pin(async { Ok("Done".to_owned()) })
+    });
+    fx.send_plain("mira", "r1", "Word", binding_a()).await;
+    run_tick(&fx, runner.clone()).await;
+    assert_eq!(runner.count(), 1);
+}

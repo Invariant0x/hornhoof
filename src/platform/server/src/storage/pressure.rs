@@ -132,6 +132,20 @@ fn needed_for_ok(info: &MaintenanceInfo) -> Option<u64> {
     Some(over.max(beyond.saturating_add(1)))
 }
 
+impl Store {
+    /// What is used over the `ok` level, measured now: for one about to add something big, who cannot wait
+    /// for the monitor.
+    pub fn over_now(&self) -> io::Result<OverLimit> {
+        self.maintenance_info().map(|info| over_of(&info))
+    }
+}
+
+impl super::SliceStore {
+    pub fn over_now(&self) -> io::Result<OverLimit> {
+        self.store.over_now()
+    }
+}
+
 #[allow(dead_code)]
 impl Store {
     /// Текущее давление на квоту по `maintenance_info`, без уборки.

@@ -80,7 +80,7 @@ fn roundtrip_state_ship_creates_parents() {
     let root = tmp.path().join("data");
     let store = Store::new(root.clone(), 1024 * 1024);
     let ship = json!({"name": "Рогокопыт", "hull": 100, "cargo": ["руда", "лёд"]});
-    store.write_json("state/ship.json", &ship).unwrap();
+    store.write_held("state/ship.json", &ship).unwrap();
     assert!(root.join("state").join("ship.json").is_file());
     let back: Option<Value> = store.read_json("state/ship.json").unwrap();
     assert_eq!(back, Some(ship));
@@ -93,9 +93,9 @@ fn overwrite_replaces_content() {
     let store = Store::new(tmp.path().to_path_buf(), 1024 * 1024);
     let mut a = BTreeMap::new();
     a.insert("credits".to_string(), 10u64);
-    store.write_json("state/ship.json", &a).unwrap();
+    store.write_held("state/ship.json", &a).unwrap();
     a.insert("credits".to_string(), 99u64);
-    store.write_json("state/ship.json", &a).unwrap();
+    store.write_held("state/ship.json", &a).unwrap();
     let back: Option<BTreeMap<String, u64>> = store.read_json("state/ship.json").unwrap();
     assert_eq!(back.unwrap().get("credits"), Some(&99));
     assert!(no_temp_files(tmp.path()));
@@ -137,7 +137,7 @@ fn rejects_traversal_and_bad_paths() {
             ErrorKind::InvalidInput,
             "чтение {rel:?}"
         );
-        match store.write_json(rel, &json!(1)) {
+        match store.write_held(rel, &json!(1)) {
             Err(StoreError::Io(e)) => {
                 assert_eq!(e.kind(), ErrorKind::InvalidInput, "запись {rel:?}")
             }
@@ -152,7 +152,7 @@ fn quota_exceeded_leaves_nothing() {
     let tmp = TempDir::new("quota");
     let root = tmp.path().join("data");
     let store = Store::new(root.clone(), 16);
-    let r = store.write_json("state/ship.json", &string_of_json_len(100));
+    let r = store.write_held("state/ship.json", &string_of_json_len(100));
     assert!(matches!(r, Err(StoreError::Quota)));
     assert!(!root.join("state").join("ship.json").exists());
     assert!(no_temp_files(&root));
@@ -163,13 +163,13 @@ fn quota_counts_existing_files() {
     let tmp = TempDir::new("quota-existing");
     let store = Store::new(tmp.path().to_path_buf(), 200);
     store
-        .write_json("a.json", &string_of_json_len(100))
+        .write_held("a.json", &string_of_json_len(100))
         .unwrap();
     assert_eq!(store.used_bytes().unwrap(), 100);
-    let r = store.write_json("b.json", &string_of_json_len(120));
+    let r = store.write_held("b.json", &string_of_json_len(120));
     assert!(matches!(r, Err(StoreError::Quota)));
     store
-        .write_json("b.json", &string_of_json_len(100))
+        .write_held("b.json", &string_of_json_len(100))
         .unwrap();
     assert_eq!(store.used_bytes().unwrap(), 200);
 }
@@ -179,10 +179,10 @@ fn quota_counts_temp_leftovers() {
     let tmp = TempDir::new("quota-temp");
     fs::write(tmp.path().join(".stray.json.tmp-1-1"), vec![b'z'; 100]).unwrap();
     let store = Store::new(tmp.path().to_path_buf(), 150);
-    let r = store.write_json("state/ship.json", &string_of_json_len(60));
+    let r = store.write_held("state/ship.json", &string_of_json_len(60));
     assert!(matches!(r, Err(StoreError::Quota)));
     store
-        .write_json("state/ship.json", &string_of_json_len(40))
+        .write_held("state/ship.json", &string_of_json_len(40))
         .unwrap();
 }
 
@@ -204,14 +204,14 @@ fn directory_in_place_of_file_is_rejected() {
     fs::create_dir_all(tmp.path().join("state").join("ship.json")).unwrap();
     let store = Store::new(tmp.path().to_path_buf(), 1024);
     assert!(matches!(
-        store.write_json("state/ship.json", &json!(1)),
+        store.write_held("state/ship.json", &json!(1)),
         Err(StoreError::Io(_))
     ));
     let r: io::Result<Option<Value>> = store.read_json("state/ship.json");
     assert!(r.is_err());
     fs::write(tmp.path().join("plain"), "x").unwrap();
     assert!(matches!(
-        store.write_json("plain/ship.json", &json!(1)),
+        store.write_held("plain/ship.json", &json!(1)),
         Err(StoreError::Io(_))
     ));
 }
@@ -229,7 +229,7 @@ fn symlinks_are_rejected() {
 
     symlink(&outside, root.join("state")).unwrap();
     let store = Store::new(root.clone(), 1024 * 1024);
-    match store.write_json("state/ship.json", &json!(1)) {
+    match store.write_held("state/ship.json", &json!(1)) {
         Err(StoreError::Io(e)) => assert_eq!(e.kind(), ErrorKind::PermissionDenied),
         other => panic!("ожидался отказ: {other:?}"),
     }
@@ -241,7 +241,7 @@ fn symlinks_are_rejected() {
     let r: io::Result<Option<Value>> = store.read_json("link.json");
     assert_eq!(r.unwrap_err().kind(), ErrorKind::PermissionDenied);
     assert!(matches!(
-        store.write_json("link.json", &json!(2)),
+        store.write_held("link.json", &json!(2)),
         Err(StoreError::Io(_))
     ));
     assert_eq!(
@@ -262,7 +262,7 @@ fn symlinks_are_rejected() {
     );
     assert_eq!(
         link_store
-            .write_json("x.json", &json!(1))
+            .write_held("x.json", &json!(1))
             .unwrap_err()
             .code(),
         StoreErrorCode::SymlinkForbidden
@@ -291,9 +291,9 @@ fn v2_retains_data_across_reopen_and_rejects_overflow() {
     let store = Store::new(root.clone(), QUOTA);
 
     store
-        .write_json("state/goal.json", &json!("Launch"))
+        .write_held("state/goal.json", &json!("Launch"))
         .unwrap();
-    let overflow = store.write_json("state/other.json", &string_of_json_len(QUOTA as usize));
+    let overflow = store.write_held("state/other.json", &string_of_json_len(QUOTA as usize));
     assert!(matches!(overflow, Err(StoreError::Quota)));
     assert!(!root.join("state/other.json").exists());
 
@@ -317,7 +317,7 @@ fn v2_interrupted_temp_can_retry_but_damaged_data_is_preserved() {
     );
     let store = Store::new(root.clone(), 120);
     store
-        .write_json("state/project.json", &string_of_json_len(110))
+        .write_held("state/project.json", &string_of_json_len(110))
         .unwrap();
     assert!(no_temp_files(&root));
 
@@ -342,7 +342,7 @@ fn v2_shared_reads_see_overwrites_immediately() {
 
     for word in ["original", "updated", "final"] {
         let payload = word.repeat(4096);
-        writer.write_json("state/client.json", &payload).unwrap();
+        writer.write_held("state/client.json", &payload).unwrap();
         let got: Option<String> = reader.read_json("state/client.json").unwrap();
         assert_eq!(got.as_deref(), Some(payload.as_str()));
     }
@@ -358,19 +358,19 @@ fn transient_atomic_replacement_ceiling_enforced_on_overwrite() {
     let tmp = TempDir::new("transient-ceiling");
     let store = Store::new(tmp.path().to_path_buf(), 200);
     store
-        .write_json("state/doc.json", &string_of_json_len(120))
+        .write_held("state/doc.json", &string_of_json_len(120))
         .unwrap();
     assert_eq!(store.used_bytes().unwrap(), 120);
 
     // Peak during atomic replacement would be 120 + 90 = 210 > 200 -> refused.
-    let err = store.write_json("state/doc.json", &string_of_json_len(90));
+    let err = store.write_held("state/doc.json", &string_of_json_len(90));
     assert!(matches!(err, Err(StoreError::Quota)));
     let kept: Option<Value> = store.read_json("state/doc.json").unwrap();
     assert_eq!(kept, Some(string_of_json_len(120)));
 
     // Peak 120 + 80 = 200 <= 200 -> allowed; after rename usage shrinks to 80.
     store
-        .write_json("state/doc.json", &string_of_json_len(80))
+        .write_held("state/doc.json", &string_of_json_len(80))
         .unwrap();
     assert_eq!(store.used_bytes().unwrap(), 80);
     assert_eq!(
@@ -387,26 +387,26 @@ fn grow_and_shrink_updates_available_quota() {
 
     // Write 100, grow to 180 (peak 280 <= 300).
     store
-        .write_json("a.json", &string_of_json_len(100))
+        .write_held("a.json", &string_of_json_len(100))
         .unwrap();
     store
-        .write_json("a.json", &string_of_json_len(180))
+        .write_held("a.json", &string_of_json_len(180))
         .unwrap();
     assert_eq!(store.used_bytes().unwrap(), 180);
 
     // Second file of 150 fails (180 + 150 = 330 > 300).
     assert!(matches!(
-        store.write_json("b.json", &string_of_json_len(150)),
+        store.write_held("b.json", &string_of_json_len(150)),
         Err(StoreError::Quota)
     ));
 
     // Shrink a.json to 40 (peak 180 + 40 = 220 <= 300, post-rename used = 40).
-    store.write_json("a.json", &string_of_json_len(40)).unwrap();
+    store.write_held("a.json", &string_of_json_len(40)).unwrap();
     assert_eq!(store.used_bytes().unwrap(), 40);
 
     // Now b.json of 150 fits (40 + 150 = 190 <= 300).
     store
-        .write_json("b.json", &string_of_json_len(150))
+        .write_held("b.json", &string_of_json_len(150))
         .unwrap();
     assert_eq!(store.used_bytes().unwrap(), 190);
 }
@@ -417,7 +417,7 @@ fn partial_write_and_enospc_preserve_existing_data_and_clean_tmp() {
     let root = tmp.path().join("data");
     let store = Store::new(root.clone(), 4096);
     store
-        .write_json("state/ship.json", &json!({"name": "Целый"}))
+        .write_held("state/ship.json", &json!({"name": "Целый"}))
         .unwrap();
 
     // Simulate a partial write followed by OS ENOSPC / StorageFull.
@@ -497,7 +497,7 @@ fn concurrent_independent_store_handles_serialize_writes_and_never_exceed_quota(
         handles.push(thread::spawn(move || {
             let store = Store::new(dir, QUOTA);
             b.wait();
-            store.write_json(&format!("slot-{i}.json"), &string_of_json_len(60))
+            store.write_held(&format!("slot-{i}.json"), &string_of_json_len(60))
         }));
     }
 
@@ -523,7 +523,7 @@ fn concurrent_overwrites_and_readers_never_observe_corrupt_json() {
     let tmp = TempDir::new("concurrent-rw");
     let root = tmp.path().join("data");
     let init = Store::new(root.clone(), 1024 * 1024);
-    init.write_json("state/project.json", &json!({"rev": 0, "pad": "init"}))
+    init.write_held("state/project.json", &json!({"rev": 0, "pad": "init"}))
         .unwrap();
 
     let writers = 4;
@@ -542,7 +542,7 @@ fn concurrent_overwrites_and_readers_never_observe_corrupt_json() {
                     "rev": w as u64 * 100 + step,
                     "pad": "z".repeat((step as usize) * 32)
                 });
-                store.write_json("state/project.json", &val).unwrap();
+                store.write_held("state/project.json", &val).unwrap();
             }
         }));
     }
@@ -602,12 +602,12 @@ fn private_dir_actual_space_counts_against_quota_and_is_never_purged() {
     assert_eq!(store.used_bytes().unwrap(), 200);
 
     // Writing 70 bytes fails (200 + 70 = 270 > 260) even after pressure cleanup!
-    let refused = store.write_json("state/ship.json", &string_of_json_len(70));
+    let refused = store.write_held("state/ship.json", &string_of_json_len(70));
     assert!(matches!(refused, Err(StoreError::Quota)));
 
     // Writing 60 bytes succeeds (200 + 60 = 260 <= 260).
     store
-        .write_json("state/ship.json", &string_of_json_len(60))
+        .write_held("state/ship.json", &string_of_json_len(60))
         .unwrap();
     assert_eq!(store.used_bytes().unwrap(), 260);
 
@@ -658,7 +658,7 @@ fn absolute_paths_for_keys_and_cli_rejected_and_untouched() {
     for abs in [key_file.to_str().unwrap(), cli_file.to_str().unwrap()] {
         let r = store.read_json::<Value>(abs);
         assert_eq!(r.unwrap_err().kind(), ErrorKind::InvalidInput);
-        let w = store.write_json(abs, &json!({"overwrite": true}));
+        let w = store.write_held(abs, &json!({"overwrite": true}));
         assert_eq!(w.unwrap_err().code(), StoreErrorCode::InvalidPath);
     }
     assert_eq!(fs::read(&key_file).unwrap(), b"PRIVATE-KEY-MATERIAL");
@@ -715,7 +715,7 @@ fn unreadable_private_dir_zeroes_headroom_and_refuses_without_purging() {
     assert_eq!(store.headroom().unwrap().available_bytes, 0);
     assert!(matches!(store.ensure_headroom(0), Err(StoreError::Quota)));
     assert!(matches!(
-        store.write_json("state/a.json", &json!(1)),
+        store.write_held("state/a.json", &json!(1)),
         Err(StoreError::Quota)
     ));
     assert!(real.join("k.key").is_file());
@@ -744,7 +744,7 @@ fn a_folder_that_cannot_be_measured_stops_no_write() {
             return;
         }
         let store = Store::new(data, 1_000_000).with_private_dir(private);
-        let wrote = store.write_json("state/a.json", &json!(1));
+        let wrote = store.write_held("state/a.json", &json!(1));
         let used = store.used_bytes();
         lock(&locked, 0o700);
         wrote.unwrap();
@@ -763,7 +763,7 @@ fn a_folder_that_cannot_be_measured_stops_no_write() {
         deep.extend(std::iter::repeat_n("d", 70));
         fs::create_dir_all(&deep).unwrap();
         let store = Store::new(data, 1_000_000).with_private_dir(private);
-        store.write_json("state/a.json", &json!(1)).unwrap();
+        store.write_held("state/a.json", &json!(1)).unwrap();
         assert_eq!(store.used_bytes().unwrap(), 1, "{tag}");
     }
 }
@@ -831,7 +831,7 @@ fn pressure_cleanup_purges_stale_temp_and_allowlisted_old_diagnostics_and_cache(
     // Without pressure cleanup, writing 120 bytes would fail.
     let store = Store::new(root.clone(), 200);
     store
-        .write_json("state/ship.json", &string_of_json_len(120))
+        .write_held("state/ship.json", &string_of_json_len(120))
         .unwrap();
 
     let info = store.maintenance_info().unwrap();
@@ -952,7 +952,7 @@ fn headroom_reserves_space_for_atomic_write_and_recovers_via_cleanup() {
     // Quota = 1000 bytes -> the reserve for one write is a tenth of it, whatever the files weigh.
     let store = Store::new(root.clone(), 1000);
     store
-        .write_json("state/project.json", &string_of_json_len(300))
+        .write_held("state/project.json", &string_of_json_len(300))
         .unwrap();
 
     let h = store.headroom().unwrap();
@@ -988,7 +988,7 @@ fn maintenance_info_reports_stats_and_explicit_docker_limitation() {
     let root = tmp.path().join("data");
     let store = Store::new(root.clone(), 10_000);
     store
-        .write_json("state/ship.json", &json!({"name": "Киль"}))
+        .write_held("state/ship.json", &json!({"name": "Киль"}))
         .unwrap();
 
     let info = store.maintenance_info().unwrap();
@@ -1024,7 +1024,7 @@ fn hot_path_writes_do_not_reenumerate_large_tree() {
 
     let store = Store::new(root.clone(), 1024 * 1024);
     store
-        .write_json("state/project.json", &json!({"tick": 0}))
+        .write_held("state/project.json", &json!({"tick": 0}))
         .unwrap();
 
     let scans_after_first = coord.lock().data_scan_count;
@@ -1033,7 +1033,7 @@ fn hot_path_writes_do_not_reenumerate_large_tree() {
     // 30 hot-path overwrites must not re-walk the bulk directory tree.
     for tick in 1..=30u64 {
         store
-            .write_json("state/project.json", &json!({"tick": tick}))
+            .write_held("state/project.json", &json!({"tick": tick}))
             .unwrap();
     }
 
@@ -1066,14 +1066,14 @@ fn hot_path_rescans_exactly_once_after_the_interval_passes() {
 
     let store = Store::new(root.clone(), 1024 * 1024);
     store
-        .write_json("state/project.json", &json!({"tick": 0}))
+        .write_held("state/project.json", &json!({"tick": 0}))
         .unwrap();
     assert_eq!(coord.lock().data_scan_count, 1);
 
     // Just short of the interval: still served from the cache.
     coord.lock().test_now = Some(start + HOT_PATH_RESCAN_INTERVAL - Duration::from_millis(1));
     store
-        .write_json("state/project.json", &json!({"tick": 1}))
+        .write_held("state/project.json", &json!({"tick": 1}))
         .unwrap();
     assert_eq!(
         coord.lock().data_scan_count,
@@ -1085,7 +1085,7 @@ fn hot_path_rescans_exactly_once_after_the_interval_passes() {
     coord.lock().test_now = Some(start + HOT_PATH_RESCAN_INTERVAL);
     for tick in 2..=10u64 {
         store
-            .write_json("state/project.json", &json!({"tick": tick}))
+            .write_held("state/project.json", &json!({"tick": tick}))
             .unwrap();
     }
     assert_eq!(
@@ -1114,7 +1114,7 @@ fn restart_temp_collision_retries_without_deleting_preexisting_staging_file() {
     let root = tmp.path().join("data");
     let store = Store::new(root.clone(), 4096);
     store
-        .write_json("state/ship.json", &json!({"name": "Прежний"}))
+        .write_held("state/ship.json", &json!({"name": "Прежний"}))
         .unwrap();
 
     let staging_bytes = b"{\"staging\":\"active\"}";
@@ -1202,7 +1202,7 @@ fn enospc_retry_after_cleanup_recreates_deleted_parent_and_keeps_accounting_exac
     // protected; if cached bytes had been undercounted by 500 B, writing 600 B
     // would falsely fit on the hot path (actual peak bulk + 800 > bulk + 700).
     let verifier = Store::new(root.clone(), quota);
-    let overflow = verifier.write_json("state/extra.json", &string_of_json_len(600));
+    let overflow = verifier.write_held("state/extra.json", &string_of_json_len(600));
     assert!(matches!(overflow, Err(StoreError::Quota)));
     assert_eq!(verifier.used_bytes().unwrap(), bulk_bytes + 200);
 }
@@ -1233,12 +1233,12 @@ fn hardlinked_overwrite_on_large_tree_does_not_undercount_quota() {
     // Overwriting state/doc.json creates a new 200 B inode while backups/doc.json
     // still retains the 500 B inode (actual usage = bulk + 700 B).
     store_a
-        .write_json("state/doc.json", &string_of_json_len(200))
+        .write_held("state/doc.json", &string_of_json_len(200))
         .unwrap();
 
     // Writing 200 B more via a second handle sharing the root would peak at
     // bulk + 900 > quota and must be rejected.
-    let overflow = store_b.write_json("state/other.json", &string_of_json_len(200));
+    let overflow = store_b.write_held("state/other.json", &string_of_json_len(200));
     assert!(matches!(overflow, Err(StoreError::Quota)));
     assert_eq!(store_b.used_bytes().unwrap(), bulk_bytes + 700);
     assert_eq!(
@@ -1270,15 +1270,15 @@ fn data_dir_nested_inside_private_dir_never_double_counted_on_hot_path() {
 
     // First write warms `self.data` cache without scanning `private_dir`.
     plain_handle
-        .write_json("state/a.json", &string_of_json_len(80))
+        .write_held("state/a.json", &string_of_json_len(80))
         .unwrap();
     // Second write hits cached `self.data` while scanning `private_dir` for the first time.
     priv_handle
-        .write_json("state/b.json", &string_of_json_len(80))
+        .write_held("state/b.json", &string_of_json_len(80))
         .unwrap();
     // Third write exercises repeated hot-path accounting with small `private_dir`.
     priv_handle
-        .write_json("state/a.json", &string_of_json_len(90))
+        .write_held("state/a.json", &string_of_json_len(90))
         .unwrap();
 
     let info = priv_handle.maintenance_info().unwrap();
@@ -1327,7 +1327,7 @@ fn two_handles_via_symlink_parent_dotdot_share_coordinator_and_enforce_quota() {
         joins.push(thread::spawn(move || {
             let store = Store::new(dir, QUOTA);
             b.wait();
-            store.write_json(&format!("slot-{i}.json"), &string_of_json_len(60))
+            store.write_held(&format!("slot-{i}.json"), &string_of_json_len(60))
         }));
     }
 
@@ -1373,9 +1373,9 @@ fn concurrent_updates_compaction_and_restart_preserve_accounting_and_last_good_d
 
     let quota = bulk_bytes + 4096;
     let init = Store::new(root.clone(), quota);
-    init.write_json("state/project.json", &json!({"rev": 0, "ok": true}))
+    init.write_held("state/project.json", &json!({"rev": 0, "ok": true}))
         .unwrap();
-    init.write_json("state/ship.json", &json!({"hull": 100}))
+    init.write_held("state/ship.json", &json!({"hull": 100}))
         .unwrap();
 
     let barrier = Arc::new(Barrier::new(4));
@@ -1389,7 +1389,7 @@ fn concurrent_updates_compaction_and_restart_preserve_accounting_and_last_good_d
             b.wait();
             for step in 1..=25u64 {
                 store
-                    .write_json(rel, &json!({key: step, "ok": true}))
+                    .write_held(rel, &json!({key: step, "ok": true}))
                     .unwrap();
             }
         }));
@@ -1444,7 +1444,7 @@ fn concurrent_updates_compaction_and_restart_preserve_accounting_and_last_good_d
 
     // Without pressure cleanup of the 250 B stale temp, writing 60 B would fail.
     restarted
-        .write_json("state/project.json", &json!({"rev": 26, "ok": true}))
+        .write_held("state/project.json", &json!({"rev": 26, "ok": true}))
         .unwrap();
 
     assert!(!root.join("state/.project.json.tmp-999-1").exists());
@@ -1558,7 +1558,7 @@ fn i3_quota_pressure_safe_cleanup_preserves_tasks_and_allows_continuation() {
         }
     });
     store
-        .write_json("state/project.json", &initial_tasks)
+        .write_held("state/project.json", &initial_tasks)
         .unwrap();
     fs::write(priv_dir.join("vault.json"), b"{\"secret\":\"keep\"}").unwrap();
 
@@ -1624,14 +1624,14 @@ fn i3_quota_pressure_safe_cleanup_preserves_tasks_and_allows_continuation() {
         }
     });
     reopened
-        .write_json("state/project.json", &updated_tasks)
+        .write_held("state/project.json", &updated_tasks)
         .unwrap();
 
     // Hard quota exhaustion (no reclaimable files): oversized write fails cleanly with Quota
     // AND leaves the last committed state/project.json completely uncorrupted across reopen!
     let huge = json!({ "blob": "Z".repeat(5000) });
     let err = reopened
-        .write_json("state/project.json", &huge)
+        .write_held("state/project.json", &huge)
         .unwrap_err();
     assert!(
         matches!(err, StoreError::Quota),
@@ -1651,7 +1651,7 @@ fn coordinator_registry_evicts_deleted_roots_without_unbounded_growth() {
         let root = base.path().join(format!("ephemeral-{i}"));
         let store = Store::new(root.clone(), 16 * 1024);
         store
-            .write_json("state/probe.json", &json!({ "i": i }))
+            .write_held("state/probe.json", &json!({ "i": i }))
             .unwrap();
         fs::remove_dir_all(&root).unwrap();
     }
@@ -1659,7 +1659,7 @@ fn coordinator_registry_evicts_deleted_roots_without_unbounded_growth() {
     let live = base.path().join("live-root");
     let store = Store::new(live.clone(), 16 * 1024);
     store
-        .write_json("state/probe.json", &json!({ "ok": true }))
+        .write_held("state/probe.json", &json!({ "ok": true }))
         .unwrap();
 
     // Only the single live root should remain under `base`; all 90 deleted roots were reclaimed.
@@ -1691,14 +1691,14 @@ fn hardlink_between_data_and_private_counted_once_after_unpaired_warmup() {
     // Handle A has private_dir = None and warms the shared RootCoordinator cache.
     let store_a = Store::new(data.clone(), quota);
     store_a
-        .write_json("state/a.json", &json!({ "ok": 1 }))
+        .write_held("state/a.json", &json!({ "ok": 1 }))
         .unwrap();
 
     // Handle B attaches private_dir immediately on the warm cache: shared hardlink
     // must still be counted once, so a tiny update succeeds.
     let store_b = Store::new(data.clone(), quota).with_private_dir(priv_dir.clone());
     store_b
-        .write_json("state/a.json", &json!({ "ok": 2 }))
+        .write_held("state/a.json", &json!({ "ok": 2 }))
         .unwrap();
 
     // Negative check: replacing the hardlink with a distinct 2000 B inode in private_dir
@@ -1706,7 +1706,7 @@ fn hardlink_between_data_and_private_counted_once_after_unpaired_warmup() {
     fs::remove_file(priv_dir.join("shared-link.bin")).unwrap();
     fs::write(priv_dir.join("distinct.bin"), &shared_payload).unwrap();
     let err = store_b
-        .write_json("state/a.json", &json!({ "ok": 3 }))
+        .write_held("state/a.json", &json!({ "ok": 3 }))
         .unwrap_err();
     assert!(
         matches!(err, StoreError::Quota),
@@ -2032,7 +2032,7 @@ fn maintenance_of_a_full_quota_takes_the_oldest_leftovers_and_keeps_the_rest() {
     fs::create_dir_all(&priv_dir).unwrap();
     let store = Store::new(data.clone(), 4096).with_private_dir(priv_dir.clone());
     store
-        .write_json("state/project.json", &string_of_json_len(150))
+        .write_held("state/project.json", &string_of_json_len(150))
         .unwrap();
     fs::write(priv_dir.join("vault.json"), b"secret").unwrap();
     let leftovers = [
@@ -2119,9 +2119,9 @@ fn i3_2_inbox_and_team_log_stale_temp_cleanup_preserves_queue_and_recovers() {
     team_log
         .write_json("team-log/entry-1.json", &log_v1)
         .unwrap();
-    store.write_json("state/project.json", &tasks).unwrap();
+    store.write_held("state/project.json", &tasks).unwrap();
     store
-        .write_json("state/schedules.json", &schedules)
+        .write_held("state/schedules.json", &schedules)
         .unwrap();
     fs::write(priv_dir.join("vault.json"), br#"{"secret":"keep"}"#).unwrap();
 
@@ -2234,8 +2234,8 @@ fn i3_2_inbox_and_team_log_stale_temp_cleanup_preserves_queue_and_recovers() {
 
     // Hard quota exhaustion via SliceStore returns Quota, leaves no new .tmp-*, preserves queue_v2.
     let oversized = json!({ "pending": "X".repeat(5000) });
-    let q_err = reopened_inbox
-        .write_json("inbox/agent-1.json", &oversized)
+    let q_err = reopened
+        .write_held("inbox/agent-1.json", &oversized)
         .unwrap_err();
     assert!(matches!(q_err, StoreError::Quota), "got {q_err:?}");
     let inbox_temps: Vec<_> = fs::read_dir(data.join("inbox"))
@@ -2279,7 +2279,7 @@ fn a_write_removes_only_the_oldest_file_that_makes_room() {
         }
         // 300 used, 150 to write, quota 400: one file of 100 is enough.
         Store::new(root.clone(), 400)
-            .write_json("state/ship.json", &string_of_json_len(150))
+            .write_held("state/ship.json", &string_of_json_len(150))
             .unwrap();
         assert_eq!(kept(&root, &files), expected, "ages {ages:?}");
     }
@@ -2292,7 +2292,7 @@ fn maintenance_stops_as_soon_as_the_level_is_ok() {
     let store = Store::new(root.clone(), 1000);
     for n in 0..6 {
         store
-            .write_json(&format!("state/doc-{n}.json"), &string_of_json_len(100))
+            .write_held(&format!("state/doc-{n}.json"), &string_of_json_len(100))
             .unwrap();
     }
     let files = ["cache/a/one.bin", "cache/b/two.bin", "cache/c/three.bin"];
@@ -2314,7 +2314,7 @@ fn age_decides_before_the_kind_of_file() {
     write_aged(&root.join(files[0]), &[b'c'; 100], DAY * 30);
     write_aged(&root.join(files[1]), &[b't'; 100], DAY / 24);
     Store::new(root.clone(), 300)
-        .write_json("state/ship.json", &string_of_json_len(150))
+        .write_held("state/ship.json", &string_of_json_len(150))
         .unwrap();
     assert_eq!(kept(&root, &files), [false, true]);
 }
@@ -2333,7 +2333,7 @@ fn a_file_that_cannot_be_removed_frees_nothing_and_the_next_oldest_goes() {
     let locked = root.join("cache/a");
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o500)).unwrap();
     let written =
-        Store::new(root.clone(), 400).write_json("state/ship.json", &string_of_json_len(150));
+        Store::new(root.clone(), 400).write_held("state/ship.json", &string_of_json_len(150));
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
     written.unwrap();
     assert_eq!(kept(&root, &files), [true, false, true]);
@@ -2397,4 +2397,39 @@ fn an_unfinished_measure_is_not_an_answer() {
     store.ensure_headroom(1000).unwrap();
     assert_eq!(store.pressure().unwrap().level, "ok");
     slow(false);
+}
+
+/// A ship past its limit still says what happened: a record is held back by the disk alone, a file by the quota.
+#[test]
+fn a_record_is_written_past_the_quota_and_a_file_is_not() {
+    let tmp = TempDir::new("record-past-quota");
+    let store = Store::new(tmp.path().join("data"), 16);
+    let value = json!({ "text": "x".repeat(100) });
+    store.write_json("state/project.json", &value).unwrap();
+    assert!(matches!(
+        store.write_held("state/file.json", &value),
+        Err(StoreError::Quota)
+    ));
+    assert_eq!(
+        store.read_json::<Value>("state/project.json").unwrap(),
+        Some(value)
+    );
+}
+
+#[test]
+fn the_disk_alone_holds_back_a_launch() {
+    let tmp = TempDir::new("disk-has");
+    let store = Store::new(tmp.path().join("data"), 1);
+    assert!(store.disk_has(4096));
+    assert!(!store.disk_has(u64::MAX));
+}
+
+#[test]
+fn room_asked_for_and_not_had_is_reported_until_it_is_there() {
+    let tmp = TempDir::new("short-of-room");
+    let store = Store::new(tmp.path().join("data"), 1 << 20);
+    assert!(store.storage_shortfall().is_none());
+    store.short_of_room(100);
+    let (needed, room) = store.storage_shortfall().expect("reported");
+    assert_eq!(needed, room.available_bytes + 100);
 }

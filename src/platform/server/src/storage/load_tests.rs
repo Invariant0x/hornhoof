@@ -110,13 +110,13 @@ fn long_running_tight_quota_cleans_stale_preserves_tasks_and_recovers_after_free
         // Oversized spike every 10 cycles must fail cleanly with Quota and keep prior state.
         if cycle % 10 == 0 {
             let err = store
-                .write_json("state/project.json", &json!({ "blob": "X".repeat(9000) }))
+                .write_held("state/project.json", &json!({ "blob": "X".repeat(9000) }))
                 .unwrap_err();
             assert!(matches!(err, StoreError::Quota), "cycle {cycle}: {err:?}");
             let kept: Value = store.read_json("state/project.json").unwrap().unwrap();
             assert_eq!(kept, last_committed, "cycle {cycle} corrupted prior state");
         }
-        store.write_json("state/project.json", &tasks).unwrap();
+        store.write_held("state/project.json", &tasks).unwrap();
         last_committed = tasks;
         if let Some(report) = store.maintenance_info().unwrap().last_cleanup {
             total_freed = total_freed.max(report.freed_bytes);
@@ -141,7 +141,7 @@ fn long_running_tight_quota_cleans_stale_preserves_tasks_and_recovers_after_free
     let filler = priv_dir.join("external-cli-cache.bin");
     fs::write(&filler, vec![b'F'; 7200]).unwrap();
     let err = reopened
-        .write_json(
+        .write_held(
             "state/project.json",
             &json!({ "revision": 121, "pad": "Z".repeat(500) }),
         )
@@ -159,7 +159,7 @@ fn long_running_tight_quota_cleans_stale_preserves_tasks_and_recovers_after_free
     fs::remove_file(&filler).unwrap();
     let recovered = json!({ "revision": 122, "recovered": true });
     reopened
-        .write_json("state/project.json", &recovered)
+        .write_held("state/project.json", &recovered)
         .unwrap();
     assert_eq!(
         reopened.read_json::<Value>("state/project.json").unwrap(),
@@ -175,7 +175,7 @@ fn concurrent_writers_readers_and_maintain_under_tight_quota() {
     const QUOTA: u64 = 12 * 1024;
 
     let init = Store::new(data.clone(), QUOTA);
-    init.write_json("state/project.json", &json!({ "rev": 0, "ok": true }))
+    init.write_held("state/project.json", &json!({ "rev": 0, "ok": true }))
         .unwrap();
 
     // Seed expendable stale cache so check() and quota-triggered writes race safely.
@@ -195,7 +195,7 @@ fn concurrent_writers_readers_and_maintain_under_tight_quota() {
             let mut ok = 0u64;
             for step in 1..=30u64 {
                 let doc = json!({ "rev": w * 100 + step, "ok": true });
-                match s.write_json("state/project.json", &doc) {
+                match s.write_held("state/project.json", &doc) {
                     Ok(()) => ok += 1,
                     Err(StoreError::Quota) => {}
                     Err(e) => panic!("unexpected write error: {e:?}"),

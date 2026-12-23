@@ -7,7 +7,6 @@ use app_platform::storage::OverLimit;
 use std::path::PathBuf;
 use tokio::sync::watch;
 
-const HOUR_MS: u64 = 60 * 60 * 1000;
 /// The clock of a room when it is made.
 const NOW: u64 = 1_700_000_000_000;
 /// The signature a `CACHEDIR.TAG` of build output begins with.
@@ -16,7 +15,6 @@ const TAG: &str = "Signature: 8a477f597d28d172789f06886806bc55\n";
 struct Room {
     rig: Rig,
     deps: Deps,
-    now: Arc<AtomicU64>,
     /// The board as `make_room` reads it; `None`: it cannot be read.
     board: Arc<Mutex<Option<Value>>>,
 }
@@ -50,12 +48,10 @@ impl Room {
     /// Copies of the tasks given, each prepared and recorded at the time given; every task is `done`.
     fn new(name: &str, tasks: &[(&str, u64)]) -> Self {
         let rig = Rig::new(name);
-        let now = Arc::new(AtomicU64::new(NOW));
         let done: Vec<(&str, &str)> = tasks.iter().map(|(id, _)| (*id, "done")).collect();
         let board = Arc::new(Mutex::new(Some(board_of(&done))));
         let mut deps = rig.deps.clone();
-        let clock = now.clone();
-        deps.clock = Arc::new(move || clock.load(Ordering::SeqCst));
+        deps.clock = Arc::new(|| NOW);
         let read = board.clone();
         deps.board = Arc::new(move || read.lock().unwrap().clone());
         let store = (deps.store)().unwrap();
@@ -71,12 +67,7 @@ impl Room {
             data.copies.insert((*id).to_owned(), record);
         }
         assert!(save(&store, &mut data).is_ok());
-        Self {
-            rig,
-            deps,
-            now,
-            board,
-        }
+        Self { rig, deps, board }
     }
 
     /// Two copies: `t1`, the older, which a test forbids, and `t2`, which may go.
@@ -113,7 +104,7 @@ impl Room {
     }
 
     async fn make(&self, need: u64) -> u64 {
-        make_room(&self.deps, need, true, never(), &mut BTreeMap::new()).await
+        make_room(&self.deps, need, true, &never())
     }
 
     /// Asked for all there is, `t2` goes and `t1` stays as it was, its record too.
@@ -133,6 +124,29 @@ fn mark(commit: &str, at: u64) -> Mark {
         commit: commit.to_owned(),
         at,
     }
+}
+
+// Copies are written by git and agents, past the quota: making room must not need room.
+#[tokio::test]
+async fn copies_go_and_are_recorded_when_the_quota_is_already_full() {
+    let mut room = Room::new("room-over-quota", &[("t1", 100), ("t2", 200)]);
+    let data = room.rig.world.dir.join("data");
+    room.deps.store = Arc::new(move || Store::new(data.clone(), 16).for_slice(SLICE_ID));
+    room.make(u64::MAX).await;
+    assert!(!room.here("t1") && !room.here("t2"));
+    assert_eq!(room.record("t1").removed_at, Some(NOW));
+    assert_eq!(room.record("t2").removed_at, Some(NOW));
+}
+
+#[tokio::test]
+async fn a_turn_in_a_standing_copy_starts_past_the_quota() {
+    let room = Room::new("room-turn-over-quota", &[("t1", 100)]);
+    let data = room.rig.world.dir.join("data");
+    let store = Store::new(data, 16).for_slice(SLICE_ID).unwrap();
+    let mira = app_platform::documents::crew_principal("mira", "Mira");
+    let token = "a".repeat(32);
+    let place = &room.rig.world.place;
+    assert!(open_turn_in(&store, place, &ready_turn(), &mira, "t1", &token, NOW).is_ok());
 }
 
 // ── Which copy goes, and how many ────────────────────────────────────────────────────────────────────────────
@@ -184,7 +198,7 @@ async fn it_stops_when_as_much_is_free_as_was_asked_for() {
 #[tokio::test]
 async fn with_a_measure_that_is_not_complete_one_copy_goes_at_most() {
     let room = Room::new("room-incomplete", &[("t1", 100), ("t2", 200), ("t3", 300)]);
-    make_room(&room.deps, u64::MAX, false, never(), &mut BTreeMap::new()).await;
+    make_room(&room.deps, u64::MAX, false, &never());
     assert!(!room.here("t1") && room.here("t2") && room.here("t3"));
 }
 
@@ -195,7 +209,7 @@ async fn a_refused_copy_is_not_the_one_of_an_incomplete_measure() {
         &[("t1", 100), ("t2", 200), ("t3", 300)],
     );
     write(&room.copy("t1").join("notes.txt"), "not handed in\n");
-    make_room(&room.deps, u64::MAX, false, never(), &mut BTreeMap::new()).await;
+    make_room(&room.deps, u64::MAX, false, &never());
     assert!(room.here("t1") && !room.here("t2") && room.here("t3"));
 }
 
@@ -207,24 +221,61 @@ async fn nothing_is_removed_when_nothing_is_asked_for() {
 }
 
 #[tokio::test]
-async fn a_copy_that_was_refused_is_left_alone_for_an_hour() {
-    let room = Room::pair("room-put-off");
+async fn a_copy_that_was_refused_is_tried_again_at_the_next_pass() {
+    let room = Room::pair("room-again");
     let extra = room.copy("t1").join("notes.txt");
     write(&extra, "not handed in\n");
-    let mut put_off = BTreeMap::new();
-    make_room(&room.deps, u64::MAX, true, never(), &mut put_off).await;
+    make_room(&room.deps, u64::MAX, true, &never());
     assert!(room.here("t1") && !room.here("t2"));
-    // Nothing keeps it any more, and it is still not looked at within the hour.
     std::fs::remove_file(&extra).unwrap();
-    room.now.store(NOW + HOUR_MS - 1, Ordering::SeqCst);
-    assert_eq!(
-        make_room(&room.deps, u64::MAX, true, never(), &mut put_off).await,
-        0
-    );
-    assert!(room.here("t1"));
-    room.now.store(NOW + HOUR_MS, Ordering::SeqCst);
-    make_room(&room.deps, u64::MAX, true, never(), &mut put_off).await;
+    make_room(&room.deps, u64::MAX, true, &never());
     assert!(!room.here("t1"));
+}
+
+#[tokio::test]
+async fn a_new_copy_waits_over_the_limit_only_while_a_turn_runs_in_another() {
+    let mut room = Room::new("room-new-copy", &[("t1", 100)]);
+    let target = room.rig.world.target("t2");
+    room.rig.others.lock().unwrap().push(target);
+    let data = room.rig.world.dir.join("data");
+    room.deps.store = Arc::new(move || Store::new(data.clone(), 16).for_slice(SLICE_ID));
+    let store = (room.deps.store)().unwrap();
+    // `t1` cannot go: its task is not finished.
+    let turn = Turn {
+        board: board_of(&[("t1", "blocked"), ("t2", "active")]),
+    };
+    let ask = || {
+        prepare_for(
+            &store,
+            &room.rig.world.place,
+            &*room.deps.resolve,
+            &turn,
+            &local_owner(),
+            "t2",
+            NOW,
+        )
+    };
+    let mark = |running: bool| {
+        let mut record = load(&store).ok().unwrap();
+        let entry = record.copies.get_mut("t1").unwrap();
+        entry.turns = Vec::new();
+        if running {
+            entry.turns.push(TurnMark {
+                started_at: NOW,
+                by: "mira".into(),
+                boot: boot().to_owned(),
+                token: "a".repeat(32),
+            });
+        }
+        assert!(save(&store, &mut record).is_ok());
+    };
+    mark(true);
+    assert_eq!(ask(), Err(OperationError::Invalid("busy")));
+    assert!(room.here("t1") && !room.here("t2"));
+    // Nobody works in the stuck copy: the new one is made, over the limit or not.
+    mark(false);
+    assert_eq!(ask(), Ok(()));
+    assert!(room.here("t1") && room.here("t2"));
 }
 
 // ── 1: only the copy of a task that is finished ──────────────────────────────────────────────────────────────
@@ -259,15 +310,12 @@ async fn with_a_board_that_cannot_be_read_every_copy_stays() {
 async fn a_pause_is_asked_before_each_copy() {
     let room = Room::pair("room-pause");
     let paused: Paused = Arc::new(|| true);
-    assert_eq!(
-        make_room(&room.deps, u64::MAX, true, paused, &mut BTreeMap::new()).await,
-        0
-    );
+    assert_eq!(make_room(&room.deps, u64::MAX, true, &paused), 0);
     assert!(room.here("t1") && room.here("t2"));
     // The pause comes after the first copy.
     let asked = Arc::new(AtomicUsize::new(0));
     let paused: Paused = Arc::new(move || asked.fetch_add(1, Ordering::SeqCst) > 0);
-    make_room(&room.deps, u64::MAX, true, paused, &mut BTreeMap::new()).await;
+    make_room(&room.deps, u64::MAX, true, &paused);
     assert!(!room.here("t1") && room.here("t2"));
 }
 
@@ -691,7 +739,7 @@ async fn nothing_over_the_threshold_removes_nothing() {
 }
 
 #[tokio::test]
-async fn each_value_sent_makes_a_pass_and_a_refused_copy_stays_put_off_over_them() {
+async fn each_value_sent_makes_a_pass_of_its_own() {
     let room = Room::pair("room-follow-later");
     let extra = room.copy("t1").join("notes.txt");
     write(&extra, "not handed in\n");
@@ -703,10 +751,10 @@ async fn each_value_sent_makes_a_pass_and_a_refused_copy_stays_put_off_over_them
         assert!(Instant::now() < until, "the value sent was not acted on");
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    // `t1`, the older, was refused before `t2` went. Nothing keeps it now, and the next pass leaves it.
+    // `t1`, the older, was refused before `t2` went. Nothing keeps it now, and the next pass takes it.
     std::fs::remove_file(&extra).unwrap();
     to.send(ALL).unwrap();
     drop(to);
     following.await.unwrap();
-    assert!(room.here("t1"));
+    assert!(!room.here("t1"));
 }

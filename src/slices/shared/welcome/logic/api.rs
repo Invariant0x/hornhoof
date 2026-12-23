@@ -279,10 +279,9 @@ mod tests {
     }
 
     #[test]
-    fn quota_exhaustion_is_507() {
+    fn a_full_quota_does_not_hold_the_name_back() {
         let (store, dir) = temp_store(1);
-        let err = save_ship(&Mutex::new(store), &json!({"name": "Киль"})).unwrap_err();
-        assert_eq!(err.0, StatusCode::INSUFFICIENT_STORAGE);
+        assert!(save_ship(&Mutex::new(store), &json!({"name": "Киль"})).is_ok());
         let _ = std::fs::remove_dir_all(dir);
     }
 

@@ -9,9 +9,6 @@ use app_platform::documents::crew_principal;
 use app_platform::storage::OverLimit;
 use tokio::sync::watch::Receiver;
 
-/// How long a copy that `remove_entry` refused is not tried again.
-const PUT_OFF_MS: u64 = 60 * 60 * 1000;
-
 /// Whether the company is paused now (`app_core::pause::is_paused`).
 pub(super) type Paused = Arc<dyn Fn() -> bool + Send + Sync>;
 
@@ -19,45 +16,63 @@ pub(super) type Paused = Arc<dyn Fn() -> bool + Send + Sync>;
 enum Tried {
     /// The company is paused: nothing more in this pass.
     Paused,
-    /// Something outside `remove_entry` keeps the copy; asked again at the next pass.
-    Held,
-    /// `remove_entry` refused: the copy is left alone for a while.
-    Refused,
+    /// The copy stays: something keeps it; asked again at the next pass.
+    Kept,
     /// Removed, with the bytes let go.
     Removed(u64),
 }
 
+/// What removing a copy asks of the outside: the repository the department allows now, the board and the time.
+pub(super) struct Asked<'a> {
+    pub(super) resolve: &'a dyn Fn(&Principal, &str) -> Result<Target, Refusal>,
+    pub(super) board: &'a dyn Fn() -> Option<Value>,
+    pub(super) now: &'a dyn Fn() -> u64,
+}
+
 /// Makes room for what the storage monitor still finds over the threshold: a pass for the value it holds already,
-/// then one for each it sends, with no timer of its own. What a pass refused stays put off for the next ones.
-/// Ends when the monitor does.
+/// then one for each it sends, with no timer of its own. Ends when the monitor does.
 pub(super) async fn follow(deps: Deps, paused: Paused, mut over: Receiver<OverLimit>) {
-    let mut put_off = BTreeMap::new();
     loop {
         // Copied out: nothing of the signal is held across a pass.
         let now = *over.borrow_and_update();
-        make_room(&deps, now.bytes, now.complete, paused.clone(), &mut put_off).await;
+        let (deps, paused) = (deps.clone(), paused.clone());
+        // A pass that broke off is made again with the next value.
+        let _ =
+            tokio::task::spawn_blocking(move || make_room(&deps, now.bytes, now.complete, &paused))
+                .await;
         if over.changed().await.is_err() {
             return;
         }
     }
 }
 
+/// [`free`] over the dependencies of the slice.
+pub(super) fn make_room(deps: &Deps, need: u64, complete: bool, paused: &Paused) -> u64 {
+    let (Ok(place), Ok(store)) = ((deps.place)(), (deps.store)()) else {
+        return 0;
+    };
+    let asked = Asked {
+        resolve: &*deps.resolve,
+        board: &*deps.board,
+        now: &*deps.clock,
+    };
+    free(&store, &place, &asked, need, complete, paused)
+}
+
 /// Removes copies, the oldest first, until `need` bytes are let go; when the measure of what is used was not
-/// `complete`, one copy at most. `put_off` holds, by task, until when a refused copy is left alone. The bytes
-/// let go.
-pub(super) async fn make_room(
-    deps: &Deps,
+/// `complete`, one copy at most. The bytes let go.
+pub(super) fn free(
+    store: &SliceStore,
+    place: &Place,
+    asked: &Asked,
     need: u64,
     complete: bool,
-    paused: Paused,
-    put_off: &mut BTreeMap<String, u64>,
+    paused: &Paused,
 ) -> u64 {
     if need == 0 {
         return 0;
     }
-    let now = (deps.clock)();
-    put_off.retain(|_, until| now < *until);
-    let Ok(oldest_first) = step(deps.clone(), |_, _, data| Ok((by_age(data), false))).await else {
+    let Ok(oldest_first) = record_step(store, place, |data| Ok((by_age(data), false))) else {
         return 0;
     };
     let mut freed = 0u64;
@@ -65,15 +80,9 @@ pub(super) async fn make_room(
         if freed >= need {
             break;
         }
-        if put_off.contains_key(&task) {
-            continue;
-        }
-        let (id, paused) = (task.clone(), paused.clone());
-        let tried = step(deps.clone(), move |deps, place, data| {
-            Ok(try_one(deps, place, data, &id, &paused))
-        })
-        .await;
-        match tried {
+        match record_step(store, place, |data| {
+            Ok(try_one(asked, place, data, &task, paused))
+        }) {
             Ok(Tried::Removed(bytes)) => {
                 eprintln!(
                     "task-copies: removed the copy of task {task} to free space, {bytes} bytes"
@@ -83,10 +92,7 @@ pub(super) async fn make_room(
                     break;
                 }
             }
-            Ok(Tried::Refused) => {
-                put_off.insert(task, now.saturating_add(PUT_OFF_MS));
-            }
-            Ok(Tried::Held) => {}
+            Ok(Tried::Kept) => {}
             // Paused, or the record cannot be had or written.
             Ok(Tried::Paused) | Err(_) => break,
         }
@@ -97,7 +103,7 @@ pub(super) async fn make_room(
 /// One copy, inside its step: the checks and the removal under one holding of the lock. The flag says whether
 /// the record changed.
 fn try_one(
-    deps: &Deps,
+    asked: &Asked,
     place: &Place,
     data: &mut Copies,
     task: &str,
@@ -106,38 +112,38 @@ fn try_one(
     if paused() {
         return (Tried::Paused, false);
     }
-    if !may_go(deps, place, data, task) {
-        return (Tried::Held, false);
+    if !may_go(asked, place, data, task) {
+        return (Tried::Kept, false);
     }
-    match remove_entry(place, data, task, (deps.clock)()) {
+    match remove_entry(place, data, task, (asked.now)()) {
         Ok(removed) => {
             if let Some(entry) = data.copies.get_mut(task) {
                 entry.removed_why = Some(Why::Space);
             }
             (Tried::Removed(removed.bytes), true)
         }
-        Err(_) => (Tried::Refused, false),
+        Err(_) => (Tried::Kept, false),
     }
 }
 
 /// What `remove_entry` does not ask: the task is finished, nothing of it waits here to leave, and its
 /// repository is still the one the copy was made from. The record is read first, then the files, the board and
 /// the repository, asked as this slice and never as the owner.
-fn may_go(deps: &Deps, place: &Place, data: &Copies, task: &str) -> bool {
+fn may_go(asked: &Asked, place: &Place, data: &Copies, task: &str) -> bool {
     let Some(entry) = data.copies.get(task).filter(|e| e.removed_at.is_none()) else {
         return false;
     };
     let not_sent = entry.integrated.is_some() && entry.sent.is_none();
     !not_sent
         && matches!(place.kept_of(task), Ok((0, _)))
-        && (finished(deps, task) || matches!(place.waits_in_repository(&entry.target), Ok(true)))
-        && (deps.resolve)(&crew_principal("task-copies", "Task copies"), task)
+        && (finished(asked, task) || matches!(place.waits_in_repository(&entry.target), Ok(true)))
+        && (asked.resolve)(&crew_principal("task-copies", "Task copies"), task)
             .is_ok_and(|now| now == entry.target)
 }
 
 /// Whether the board says the task is done or cancelled; a board that cannot be read says neither.
-fn finished(deps: &Deps, task: &str) -> bool {
-    (deps.board)().is_some_and(|board| finished_in(&board, task))
+fn finished(asked: &Asked, task: &str) -> bool {
+    (asked.board)().is_some_and(|board| finished_in(&board, task))
 }
 
 pub(super) fn finished_in(board: &Value, task: &str) -> bool {

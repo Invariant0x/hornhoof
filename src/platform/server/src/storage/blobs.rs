@@ -50,7 +50,7 @@ impl FileStamp {
 impl Store {
     /// Platform-internal unrestricted binary write. Slices write through [`SliceStore::write_blob`].
     pub(crate) fn write_bytes(&self, rel: &str, data: &[u8]) -> Result<(), StoreError> {
-        self.write_bytes_with_writer(rel, data, write_atomic)
+        self.write_bytes_with_writer(rel, data, true, write_atomic)
     }
 
     /// The regular file at `rel` and its length, opened without following a symlink.

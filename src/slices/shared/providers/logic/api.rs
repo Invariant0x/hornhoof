@@ -275,7 +275,7 @@ const MAX_HISTORY: usize = 20;
 const MAX_TEXT: usize = MAX_MESSAGE;
 const MAX_HISTORY_TOTAL: usize = 32_000;
 const MAX_ERROR: usize = 300;
-const CLI_HEADROOM_BYTES: u64 = 4 * 1024 * 1024;
+const LAUNCH_HEADROOM_BYTES: u64 = 4 * 1024 * 1024;
 
 /// How often the server looks again at who was excluded from the crew.
 const RECONCILE: std::time::Duration = std::time::Duration::from_millis(1500);
@@ -1281,20 +1281,16 @@ async fn chat_allowed(
         return Err(paused_response());
     }
     if !runtime::handles(&target.kind) {
-        let headroom = tokio::task::spawn_blocking(|| {
-            app_platform::storage::Store::configured().ensure_headroom(CLI_HEADROOM_BYTES)
-        })
-        .await;
-        match headroom {
-            Ok(Ok(_)) => {}
-            Ok(Err(e)) if e.is_quota() => {
+        match room_to_launch().await {
+            Ok(()) => {}
+            Err(StatusCode::INSUFFICIENT_STORAGE) => {
                 activity::report(Source::Agent, agent, ActivityState::Limit);
                 return Err(fail(
                     StatusCode::INSUFFICIENT_STORAGE,
                     "Недостаточно места в хранилище",
                 ));
             }
-            _ => {
+            Err(_) => {
                 activity::report(Source::Agent, agent, ActivityState::Failure);
                 return Err(fail(
                     StatusCode::INTERNAL_SERVER_ERROR,
@@ -1304,6 +1300,16 @@ async fn chat_allowed(
         }
     }
     charged(state, target).await
+}
+
+/// What any CLI is launched under: room on the disk itself. The quota is not asked here.
+async fn room_to_launch() -> Result<(), StatusCode> {
+    let fits = tokio::task::spawn_blocking(|| {
+        app_platform::storage::Store::configured().disk_has(LAUNCH_HEADROOM_BYTES)
+    })
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    fits.then_some(()).ok_or(StatusCode::INSUFFICIENT_STORAGE)
 }
 
 /// F45: whether the project's threshold of the subscription is reached, by the crew record as it is now.

@@ -55,7 +55,6 @@ const DEFAULT_OPENCODE_BIN: &str = "/usr/local/bin/opencode";
 /// The slice whose store keeps the prompt cache's salt.
 const SLICE_ID: &str = "shared/providers";
 const IDLE_TTL: Duration = Duration::from_secs(5 * 60);
-const LAUNCH_HEADROOM_BYTES: u64 = 4 * 1024 * 1024;
 
 type Response = Result<Value, StatusCode>;
 
@@ -220,7 +219,7 @@ impl Room {
             return Err(StatusCode::CONFLICT);
         }
         let bin = opencode_bin()?;
-        rt.ensure_headroom().await?;
+        super::room_to_launch().await?;
         if !super::capacity::room().await {
             return Err(super::capacity::FULL);
         }
@@ -1156,46 +1155,6 @@ impl Runtime {
         Ok((store, work))
     }
 
-    async fn ensure_headroom(&self) -> Result<(), StatusCode> {
-        #[cfg(test)]
-        if let Some(ref base) = self.custom_roots {
-            let private = base.path().join("private");
-            let data = base.path().join("data");
-            let quota = std::env::var("APP_DATA_QUOTA_BYTES")
-                .ok()
-                .and_then(|v| v.trim().parse().ok())
-                .unwrap_or(app_platform::storage::DEFAULT_QUOTA_BYTES);
-            return tokio::task::spawn_blocking(move || {
-                app_platform::storage::Store::new(data, quota)
-                    .with_private_dir(private)
-                    .ensure_headroom(LAUNCH_HEADROOM_BYTES)
-            })
-            .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-            .map(|_| ())
-            .map_err(|e| {
-                if e.is_quota() {
-                    StatusCode::INSUFFICIENT_STORAGE
-                } else {
-                    StatusCode::INTERNAL_SERVER_ERROR
-                }
-            });
-        }
-        tokio::task::spawn_blocking(|| {
-            app_platform::storage::Store::configured().ensure_headroom(LAUNCH_HEADROOM_BYTES)
-        })
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-        .map(|_| ())
-        .map_err(|e| {
-            if e.is_quota() {
-                StatusCode::INSUFFICIENT_STORAGE
-            } else {
-                StatusCode::INTERNAL_SERVER_ERROR
-            }
-        })
-    }
-
     async fn upstream(&self, ep: &Endpoint, local: bool) -> Result<Upstream, StatusCode> {
         #[cfg(test)]
         if let Some(ref handler) = self.mock_upstream {
@@ -1382,7 +1341,7 @@ impl Runtime {
                 } else {
                     None
                 };
-                self.ensure_headroom().await?;
+                super::room_to_launch().await?;
                 activity::report(Source::Subscription, &ctx.target.id, State::Waiting);
                 let mut cancel_activity = ActivityCancelGuard {
                     source: Source::Subscription,

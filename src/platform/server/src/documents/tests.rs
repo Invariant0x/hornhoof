@@ -568,29 +568,10 @@ fn transaction_rolls_back_atomically_and_recovers_after_quota_error() {
             .is_none()
     );
 
-    let tiny_store = Store::new(dir.dir.clone(), 8);
-    let quota_err = apply(
-        &tiny_store,
-        vec![(
-            rec_b,
-            Update {
-                revision: 0,
-                value: json!({"n": 1}),
-            },
-        )],
-        &owner,
-        None,
-    );
-    assert_eq!(quota_err.err().unwrap().0, StatusCode::INSUFFICIENT_STORAGE);
-
-    let reopened = Store::new(dir.dir.clone(), 4 * 1024 * 1024);
-    assert!(
-        snapshot_from(&reopened, None).unwrap().unwrap()["records"]
-            .get("shared/b")
-            .is_none()
-    );
-    let recovered = apply(
-        &reopened,
+    // A record is written past the quota: it says what happened, and the quota holds files.
+    let full = Store::new(dir.dir.clone(), 8);
+    let written = apply(
+        &full,
         vec![(
             rec_b,
             Update {
@@ -602,7 +583,7 @@ fn transaction_rolls_back_atomically_and_recovers_after_quota_error() {
         None,
     )
     .unwrap();
-    assert_eq!(recovered.revisions["shared/b"], 1);
+    assert_eq!(written.revisions["shared/b"], 1);
 }
 
 #[test]
@@ -1476,52 +1457,6 @@ async fn journal_omits_secrets_and_is_bounded_with_monotonic_seq() {
     assert_eq!(entries.last().unwrap().seq, 43);
 }
 
-#[tokio::test]
-async fn quota_failure_commits_nothing_and_allows_retry_with_same_key() {
-    let dir = TempDir::new();
-    let tiny = Store::new(dir.dir.clone(), 8);
-    let tiny_app = test_router(tiny);
-    let owner = owner_principal();
-
-    let (st_err, _) = call_json(
-        &tiny_app,
-        "PUT",
-        "/api/shared/a/state",
-        Some(owner.clone()),
-        &[("Idempotency-Key", "quota-cmd-1")],
-        Some(r#"{"revision":0,"value":{"n":1}}"#),
-    )
-    .await;
-    assert_eq!(st_err, StatusCode::INSUFFICIENT_STORAGE);
-    assert!(!dir.dir.join(PATH).exists());
-
-    let normal = Store::new(dir.dir.clone(), 4 * 1024 * 1024);
-    let normal_app = test_router(normal.clone());
-    let (st_ok, receipt1) = call_json(
-        &normal_app,
-        "PUT",
-        "/api/shared/a/state",
-        Some(owner.clone()),
-        &[("Idempotency-Key", "quota-cmd-1")],
-        Some(r#"{"revision":0,"value":{"n":1}}"#),
-    )
-    .await;
-    assert_eq!(st_ok, StatusCode::OK);
-    assert_eq!(receipt1["revision"], 1);
-
-    let (st_rep, receipt2) = call_json(
-        &normal_app,
-        "PUT",
-        "/api/shared/a/state",
-        Some(owner),
-        &[("Idempotency-Key", "quota-cmd-1")],
-        Some(r#"{"revision":0,"value":{"n":1}}"#),
-    )
-    .await;
-    assert_eq!(st_rep, StatusCode::OK);
-    assert_eq!(receipt2, receipt1);
-}
-
 #[test]
 fn concurrent_race_with_distinct_and_identical_idempotency_keys() {
     // (a) Two distinct keys at revision 0 -> 1 ok, 1 conflict, 1 journal entry.
@@ -1682,16 +1617,16 @@ fn a_committed_change_is_kept_as_the_file_holds_it() {
 
 #[test]
 fn a_refused_write_leaves_memory_as_the_file_is() {
+    use std::os::unix::fs::PermissionsExt;
     let dir = TempDir::new();
     let store = Store::new(dir.dir.clone(), 1 << 20);
     add_one(&store);
     let before = loaded(&store);
-    let full = Store::new(
-        dir.dir.clone(),
-        fs::metadata(dir.dir.join(PATH)).unwrap().len(),
-    );
+    // The disk refuses: nothing of it can be written.
+    let folder = dir.dir.join("state");
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o500)).unwrap();
     let refused = commit_with(
-        &full,
+        &store,
         Record {
             key: "shared/a",
             rule: plain_rule,
@@ -1699,7 +1634,8 @@ fn a_refused_write_leaves_memory_as_the_file_is() {
         &owner_principal(),
         |_| Some(json!({"n": 100, "text": "x".repeat(10_000)})),
     );
-    assert_eq!(refused.unwrap_err().0, StatusCode::INSUFFICIENT_STORAGE);
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(refused.is_err());
     assert!(Arc::ptr_eq(&before, &loaded(&store)));
     same_as_file(&store);
 }
