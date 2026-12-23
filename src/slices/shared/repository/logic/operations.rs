@@ -4,10 +4,13 @@ use app_core::access::Principal;
 use app_platform::operations::OperationError;
 use serde_json::{Value, json};
 
-pub(super) fn handle(_who: &Principal, op: &str, _input: Value) -> Result<Value, OperationError> {
+pub(super) fn handle(_who: &Principal, op: &str, input: Value) -> Result<Value, OperationError> {
     match op {
         "line" => Ok(json!({ "env": api::line_env() })),
-        "source" => Ok(api::source()),
+        "pushed" => api::pushed(&input)
+            .map(|()| json!({}))
+            .ok_or(OperationError::Internal),
+        "source" => api::source().ok_or(OperationError::Internal),
         _ => Err(OperationError::Invalid("operation")),
     }
 }

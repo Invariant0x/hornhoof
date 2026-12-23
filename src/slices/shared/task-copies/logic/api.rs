@@ -1,4 +1,4 @@
-//! Slice shared/task-copies (F55→F07): a task with code works in its own copy of the ship's repository on
+//! Slice shared/task-copies (F55→F07): a task works in its own copy of the ship's repository on
 //! branch `task-<id>` from the base; the turn's work comes back as a bundle and goes to the repository under
 //! that branch. How it is merged is the team's to decide. A conversation with an agent never reaches here.
 
@@ -26,12 +26,14 @@ use std::time::{Duration, Instant};
 use app_core::access::Principal;
 use app_platform::operations::OperationError;
 use app_platform::storage::{SliceStore, Store, StoreError};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use copies::{Place, Refusal, Removed, Target};
 use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 const SLICE_ID: &str = "shared/task-copies";
+const MEDIA: &str = "shared/message-media";
 const STORE_PATH: &str = "state/task-copies.json";
 /// The folder `src/app/server/resources.json` grants the slice (`<data>/task-copies/git`).
 const GIT_DIR: &str = "git";
@@ -224,6 +226,62 @@ pub(super) async fn follow_the_limit() {
     .await;
 }
 
+/// An address named after the ship worked in its own repository is taken up by itself: the mirror, the
+/// record's targets and the copies' `origin` once, and the push until the repository has everything.
+pub(super) async fn follow_ship() {
+    let mut ticker = tokio::time::interval(std::time::Duration::from_secs(10));
+    // Ticks to let pass after a failure: a bad key is not asked for, and written down, every ten seconds.
+    let mut rest = 0;
+    loop {
+        ticker.tick().await;
+        if rest > 0 {
+            rest -= 1;
+        } else if !app_core::pause::is_paused() {
+            let failed = tokio::task::spawn_blocking(|| {
+                let (from, to) = target::named_later()?;
+                let (store, place, _) = configured_step().ok()?;
+                adopted(&store, &place, &from, &to).err()
+            })
+            .await;
+            if !matches!(failed, Ok(None)) {
+                rest = 60;
+            }
+        }
+    }
+}
+
+fn adopted(
+    store: &SliceStore,
+    place: &Place,
+    from: &Target,
+    to: &Target,
+) -> Result<(), OperationError> {
+    let refused = |r: Refusal| OperationError::Invalid(r.code);
+    record_step(store, place, |data| {
+        place.adopt(from, to).map_err(refused)?;
+        let mut moved = false;
+        for (task, entry) in &mut data.copies {
+            if !entry.target.is_own() {
+                continue;
+            }
+            entry.target = Target {
+                task_id: task.clone(),
+                ..to.clone()
+            };
+            // A copy whose config cannot be read keeps what it has.
+            let _ = place.point_origin(&entry.target);
+            moved = true;
+        }
+        Ok(((), moved))
+    })?;
+    if place.pending(to) {
+        let sent = place.publish(to);
+        target::told(to, sent.as_ref().copied().map_err(|r| r.message.as_str()));
+        sent.map_err(refused)?;
+    }
+    Ok(())
+}
+
 impl Entry {
     /// The record of a copy just prepared.
     fn new(target: Target, now: u64) -> Self {
@@ -347,7 +405,6 @@ fn may_work(who: &Principal, owners: &[String]) -> bool {
             .is_some_and(|member| owners.iter().any(|o| o == member))
 }
 
-/// F91: a task that names no repository has no copy to work in, and its turn runs as before (`none`).
 /// The question is answered only to whom may ask it; any other refusal of the board stops the turn.
 fn turn_answer(
     repository: Result<(), &'static str>,
@@ -360,7 +417,6 @@ fn turn_answer(
     }
     match repository {
         Ok(()) => copy(),
-        Err("no_repository") => json!({ "outcome": "none" }),
         Err(reason) => json!({ "outcome": "refused", "reason": reason }),
     }
 }
@@ -391,7 +447,11 @@ fn head_answer(place: &Place, data: &Copies, task: &str, who: &Principal, board:
     };
     match place.status(&entry.target) {
         Ok(status) if !status.head.is_empty() => {
-            json!({ "outcome": "ready", "commit": status.head })
+            let mut answer = json!({ "outcome": "ready", "commit": status.head });
+            if entry.target.is_own() {
+                answer["base"] = json!(entry.target.base);
+            }
+            answer
         }
         Ok(_) => json!({ "outcome": "refused", "reason": "no_copy" }),
         Err(refusal) => json!({ "outcome": "refused", "reason": not_seen(&refusal) }),
@@ -671,7 +731,8 @@ fn accept_work_in(
         let status = place.status(&entry.target).map_err(refused)?;
         let outbox = place.outbox(task).map_err(refused)?;
         let bundle = format!("{}.bundle", entry.target.branch());
-        let outcome = if status.head == commit {
+        // In the ship's own repository a turn may have merged and committed nothing: the bundle is looked at.
+        let outcome = if status.head == commit && !entry.target.is_own() {
             "unchanged"
         } else {
             if let Ok(stat) = outbox.stat(&bundle) {
@@ -684,12 +745,17 @@ fn accept_work_in(
             place
                 .accept_from(&outbox, &entry.target, commit)
                 .map_err(refused)?;
-            "taken"
+            if status.head == commit {
+                "unchanged"
+            } else {
+                "taken"
+            }
         };
         let _ = outbox.remove_file(&bundle);
         let answer = json!({ "outcome": outcome, "commit": commit });
         Ok(((answer, entry.target), false))
     })?;
+    sweep(store, place, &turn.board, &target, now_ms())?;
     place.push_task(&target);
     Ok(answer)
 }
@@ -875,8 +941,42 @@ fn accept_kept_in(
         let answer = json!({ "outcome": outcome, "commit": commit });
         Ok(((answer, entry.target), false))
     })?;
+    sweep(store, place, &turn.board, &target, now_ms())?;
     place.push_task(&target);
     Ok(answer)
+}
+
+/// In the ship's own repository a branch of a finished task that the base holds goes by itself, with its copy:
+/// what a removal at the limit of space would take, and nothing it would refuse. Never the turn's own.
+fn sweep(
+    store: &SliceStore,
+    place: &Place,
+    board: &Value,
+    current: &Target,
+    now: u64,
+) -> Result<(), OperationError> {
+    if !current.is_own() {
+        return Ok(());
+    }
+    record_step(store, place, |data| {
+        let mut swept = false;
+        for (task, entry) in &mut data.copies {
+            if *task == current.task_id
+                || !entry.target.is_own()
+                || entry.removed_at.is_some()
+                || !entry.turns.is_empty()
+                || !room::finished_in(board, task)
+                || !place.merged(&entry.target)
+                || place.remove_as(&entry.target, |_| {}).is_err()
+            {
+                continue;
+            }
+            entry.removed_at.get_or_insert(now);
+            entry.removed_why.get_or_insert(Why::Space);
+            swept = true;
+        }
+        Ok(((), swept))
+    })
 }
 
 /// Operation `open_received` (F91): a folder of a task received from the ship this computer works for.
@@ -899,6 +999,84 @@ pub(super) fn drop_received(_: &Principal, input: &Value) -> Result<Value, Opera
     let place = production_place().map_err(|_| OperationError::Internal)?;
     place.drop_received(task).map_err(refused)?;
     Ok(json!({ "outcome": "dropped" }))
+}
+
+/// A file over this size is not committed: the branch names it, the task's card keeps it.
+const MOST_IN_GIT: u64 = 10 << 20;
+
+/// Operation `keep_result`: the performer's answer and the files made for the task are committed to its
+/// branch as `runs/<task>/` (`Place::keep_results`). `none` for a task with no copy.
+pub(super) fn keep_result(input: &Value) -> Result<Value, OperationError> {
+    let task = received_task(input)?;
+    let answer = input["answer"]
+        .as_str()
+        .ok_or(OperationError::Invalid("invalid_input"))?;
+    let made = app_platform::operations::call(
+        MEDIA,
+        &target::service(),
+        "made",
+        json!({ "thread": format!("meeting:task/{task}"), "most": MOST_IN_GIT }),
+        super::resources(),
+    );
+    let made = match made {
+        Ok(made) => made,
+        // A build without files has none.
+        Err(OperationError::UnknownOwner) => json!({}),
+        Err(_) => return Err(OperationError::Internal),
+    };
+    let files = result_files(answer, made["files"].as_array().map_or(&[], Vec::as_slice))?;
+    let (store, place, _) = configured_step()?;
+    let kept = record_step(&store, &place, |data| {
+        let Some(entry) = data.copies.get(task) else {
+            return Ok((None, false));
+        };
+        let kept = place
+            .keep_results(&entry.target, &files)
+            .map_err(|r| OperationError::Invalid(r.code))?;
+        Ok((Some((kept, entry.target.clone())), false))
+    })?;
+    let Some((kept, target)) = kept else {
+        return Ok(json!({ "outcome": "none" }));
+    };
+    // The network is asked outside the step, as after a hand-in.
+    place.push_task(&target);
+    Ok(json!({ "outcome": if kept { "kept" } else { "unchanged" } }))
+}
+
+/// What goes into `runs/<task>/`: `answer.md`, the files by their own names (a name taken twice or one Git
+/// refuses is given a number in front), and `large-files.md` naming those too large to commit.
+fn result_files(answer: &str, made: &[Value]) -> Result<Vec<(String, Vec<u8>)>, OperationError> {
+    let mut files = vec![("answer.md".to_owned(), answer.as_bytes().to_vec())];
+    let mut large = String::new();
+    for (at, file) in made.iter().enumerate() {
+        let name = file["name"].as_str().ok_or(OperationError::Internal)?;
+        let Some(data) = file["data"].as_str() else {
+            large.push_str(&format!(
+                "- {name}: {} bytes, sha256 {}\n",
+                file["size"].as_u64().unwrap_or_default(),
+                file["sha256"].as_str().unwrap_or_default()
+            ));
+            continue;
+        };
+        let bytes = STANDARD
+            .decode(data)
+            .map_err(|_| OperationError::Internal)?;
+        let mut name = name.replace(['/', '\\', '\0'], "_");
+        let taken = |name: &str| {
+            name == "large-files.md"
+                || files
+                    .iter()
+                    .any(|(held, _)| held.eq_ignore_ascii_case(name))
+        };
+        if name.starts_with('.') || name.is_empty() || taken(&name) {
+            name = format!("{}-{name}", at + 1);
+        }
+        files.push((name, bytes));
+    }
+    if !large.is_empty() {
+        files.push(("large-files.md".to_owned(), large.into_bytes()));
+    }
+    Ok(files)
 }
 
 /// Operation `forget_ship` (F101): the ship put this computer out; every copy it brought goes.

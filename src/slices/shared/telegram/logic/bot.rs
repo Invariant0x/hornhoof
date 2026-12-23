@@ -1,6 +1,7 @@
 //! The Telegram Bot API behind one trait. The live client talks HTTPS to api.telegram.org; tests use a stand-in.
 //! The token never leaves this file: every error is cut of it before anyone sees it (E3).
 
+use app_platform::ports::incoming;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
@@ -50,9 +51,16 @@ impl BotError {
     }
 }
 
-/// One call of the Bot API: `method` with JSON `params`, the `result` on success.
+pub(crate) type Bytes<'a> = Pin<Box<dyn Future<Output = Result<Vec<u8>, BotError>> + Send + 'a>>;
+
+/// How long one file may take to come.
+const DOWNLOAD: Duration = Duration::from_secs(120);
+
 pub(crate) trait BotApi: Send + Sync {
+    /// One call of the Bot API: `method` with JSON `params`, the `result` on success.
     fn call<'a>(&'a self, method: &'static str, params: Value) -> Reply<'a>;
+    /// The file `getFile` named by `file_path`.
+    fn download<'a>(&'a self, path: &'a str) -> Bytes<'a>;
 }
 
 pub(crate) type Bots = Arc<dyn Fn(&str) -> Arc<dyn BotApi> + Send + Sync>;
@@ -82,6 +90,10 @@ struct Unreachable;
 
 impl BotApi for Unreachable {
     fn call<'a>(&'a self, _method: &'static str, _params: Value) -> Reply<'a> {
+        Box::pin(async { Err(BotError::unreachable()) })
+    }
+
+    fn download<'a>(&'a self, _path: &'a str) -> Bytes<'a> {
         Box::pin(async { Err(BotError::unreachable()) })
     }
 }
@@ -152,16 +164,33 @@ struct Envelope {
     parameters: Option<Value>,
 }
 
+impl Live {
+    /// A transport error, its text cut of the token (the address holds it).
+    fn failed(&self, e: reqwest::Error) -> BotError {
+        BotError {
+            unsent: e.is_connect(),
+            code: None,
+            description: redact(&e.to_string(), &self.token),
+            retry_after: None,
+        }
+    }
+}
+
+/// A file the Bot API itself does not give, as a permanent refusal.
+fn refused(code: u16, description: &str) -> BotError {
+    BotError {
+        unsent: false,
+        code: Some(code),
+        description: description.to_owned(),
+        retry_after: None,
+    }
+}
+
 impl BotApi for Live {
     fn call<'a>(&'a self, method: &'static str, params: Value) -> Reply<'a> {
         Box::pin(async move {
             let url = format!("{}/bot{}/{method}", self.base, self.token);
-            let fail = |e: reqwest::Error| BotError {
-                unsent: e.is_connect(),
-                code: None,
-                description: redact(&e.to_string(), &self.token),
-                retry_after: None,
-            };
+            let fail = |e| self.failed(e);
             let response = self
                 .client
                 .post(url)
@@ -179,6 +208,20 @@ impl BotApi for Live {
                 description: redact(&envelope.description.unwrap_or_default(), &self.token),
                 retry_after: envelope.parameters.and_then(|p| p["retry_after"].as_u64()),
             })
+        })
+    }
+
+    fn download<'a>(&'a self, path: &'a str) -> Bytes<'a> {
+        Box::pin(async move {
+            let url = format!("{}/file/bot{}/{path}", self.base, self.token);
+            let fail = |e| self.failed(e);
+            let request = self.client.get(url).timeout(DOWNLOAD);
+            let response = request.send().await.map_err(fail)?;
+            let status = response.status();
+            if !status.is_success() {
+                return Err(refused(status.as_u16(), "Telegram did not give the file"));
+            }
+            incoming::body(response, fail, |why| refused(413, why)).await
         })
     }
 }
@@ -200,6 +243,6 @@ pub(crate) fn updates_params(offset: i64, timeout: u64) -> Value {
     json!({
         "offset": offset,
         "timeout": timeout,
-        "allowed_updates": ["message", "my_chat_member"],
+        "allowed_updates": ["message", "message_reaction", "my_chat_member"],
     })
 }

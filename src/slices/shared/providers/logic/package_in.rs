@@ -6,7 +6,7 @@
 
 use super::super::super::Lent;
 use super::super::task_copy::{self, Copies};
-use super::hand_in::{GIT, MAX_BUNDLE, bundled, head_of, line_of};
+use super::hand_in::{GIT, MAX_BUNDLE, ORIGIN, bundled, head_of, line_of, pushed};
 use super::{Lanes, lanes_root};
 use app_platform::operations::OperationError;
 use serde_json::{Value, json};
@@ -18,6 +18,11 @@ const PACKAGE: &str = "package";
 const BUNDLE: &str = "bundle";
 const HEAD: &str = "head";
 const CLEAN: &str = "clean";
+
+/// In the copy, when the ship's repository is its own: the name of its base.
+const SHIP_BASE: &str = ".git/ship-base";
+/// The ref of the base as the ship last gave it: what it holds is no news from this computer.
+const GIVEN_BASE: &str = "refs/ship/base";
 
 /// In the copy: the ship's head it has last been given. A file of its own, since a ref does not stay in
 /// one: `git gc` moves it into `packed-refs`. machines reads it for what the next package starts from.
@@ -123,11 +128,6 @@ async fn git(
     args: &[&str],
     input: Vec<u8>,
 ) -> Result<Vec<u8>, &'static str> {
-    let git = super::super::super::resources()
-        .program(None, &GIT)
-        .ok()
-        .flatten()
-        .ok_or("git_unavailable")?;
     let line = [
         "-c",
         "core.hooksPath=/dev/null",
@@ -138,7 +138,22 @@ async fn git(
     .chain(args)
     .map(|piece| (*piece).to_owned())
     .collect::<Vec<_>>();
-    let (program, line) = line_of(copy.enter(&git, &line))?;
+    entered(copy, home, &line, input).await
+}
+
+/// Git in the copy, inside the boundary, with a whole line of arguments.
+async fn entered(
+    copy: &Lent,
+    home: &Path,
+    line: &[String],
+    input: Vec<u8>,
+) -> Result<Vec<u8>, &'static str> {
+    let git = super::super::super::resources()
+        .program(None, &GIT)
+        .ok()
+        .flatten()
+        .ok_or("git_unavailable")?;
+    let (program, line) = line_of(copy.enter(&git, line))?;
     bundled(&program, &line, home, input, MAX_BUNDLE).await
 }
 
@@ -159,6 +174,7 @@ pub(in super::super) async fn apply(
         .ok_or("bad_package")?;
     let branch = format!("refs/heads/task-{task}");
     let ship = format!("refs/ship/task-{task}");
+    let (own, pack) = ship_repository(&package[line + 1..])?;
     let new = have(copy).is_none();
     let none = Vec::new;
     if new {
@@ -171,21 +187,86 @@ pub(in super::super) async fn apply(
         )
         .await?;
     }
-    let pack = package[line + 1..].to_vec();
-    git(copy, home, &["index-pack", "--stdin"], pack).await?;
+    git(copy, home, &["index-pack", "--stdin"], pack.to_vec()).await?;
     if new {
-        // The head alone came: it is where this copy's history starts.
-        copy.write(".git/shallow", format!("{head}\n").as_bytes(), 0o600)
-            .map_err(|_| "storage")?;
+        // Without the ship's own repository the head alone came: it is where this copy's history starts.
+        if own.is_none() {
+            copy.write(".git/shallow", format!("{head}\n").as_bytes(), 0o600)
+                .map_err(|_| "storage")?;
+        }
         git(copy, home, &["update-ref", &branch, head], none()).await?;
         git(copy, home, &["reset", "-q", "--hard"], none()).await?;
     }
     git(copy, home, &["update-ref", &ship, head], none()).await?;
+    if let Some((base, heads)) = own {
+        stand_in(copy, home, base, heads, new).await?;
+    }
     // Last: a copy without it is made again from the start.
     copy.write(SHIP_HEAD, format!("{head}\n").as_bytes(), 0o600)
         .map_err(|_| "storage")?;
     if !new {
         let _ = git(copy, home, &["merge", "-q", "--ff-only", head], none()).await;
+    }
+    Ok(())
+}
+
+/// What a package says of the ship's own repository (its base and `<commit> <ref>` of every branch), and the
+/// pack after it; a package of a ship whose repository has an address is the pack alone.
+type Own<'a> = Option<(&'a str, &'a str)>;
+
+fn ship_repository(rest: &[u8]) -> Result<(Own<'_>, &[u8]), &'static str> {
+    if !rest.starts_with(b"base ") {
+        return Ok((None, rest));
+    }
+    let end = rest
+        .windows(2)
+        .position(|w| w == b"\n\n")
+        .ok_or("bad_package")?;
+    let said = std::str::from_utf8(&rest[..end + 1]).map_err(|_| "bad_package")?;
+    let (base, heads) = said.split_once('\n').ok_or("bad_package")?;
+    let base = base
+        .strip_prefix("base ")
+        .filter(|base| app_core::git_ref::valid_branch(base))
+        .ok_or("bad_package")?;
+    Ok((Some((base, heads)), &rest[end + 2..]))
+}
+
+/// The ship's own repository as the package has it, put where the copy's `origin` reads it (a bare
+/// repository that borrows the copy's objects), as the ship does for a copy of its own.
+async fn stand_in(
+    copy: &Lent,
+    home: &Path,
+    base: &str,
+    heads: &str,
+    new: bool,
+) -> Result<(), &'static str> {
+    let failed = |_| "storage";
+    if !copy.exists(ORIGIN) {
+        let args = ["init", "-q", "--bare", "--template=", ORIGIN];
+        git(copy, home, &args, Vec::new()).await?;
+        let alternates = format!("{ORIGIN}/objects/info/alternates");
+        copy.write(alternates, b"../../objects\n", 0o600)
+            .map_err(failed)?;
+    }
+    // A branch pushed there before would hide what the ship has now.
+    let loose = format!("{ORIGIN}/refs/heads");
+    if copy.exists(&loose) {
+        copy.remove_dir_all(&loose).map_err(failed)?;
+    }
+    copy.write(format!("{ORIGIN}/packed-refs"), heads.as_bytes(), 0o600)
+        .map_err(failed)?;
+    copy.write(SHIP_BASE, base.as_bytes(), 0o600)
+        .map_err(failed)?;
+    let named = format!(" refs/heads/{base}");
+    let commit = heads
+        .lines()
+        .find_map(|line| line.strip_suffix(&named))
+        .ok_or("bad_package")?;
+    git(copy, home, &["update-ref", GIVEN_BASE, commit], Vec::new()).await?;
+    if new {
+        let local = format!("refs/heads/{base}");
+        git(copy, home, &["update-ref", &local, commit], Vec::new()).await?;
+        git(copy, home, &["remote", "add", "origin", ORIGIN], Vec::new()).await?;
     }
     Ok(())
 }
@@ -197,12 +278,38 @@ pub(in super::super) async fn hand_up(
     task: &str,
 ) -> Result<Option<(Vec<u8>, String)>, &'static str> {
     let branch = format!("refs/heads/task-{task}");
-    let not = format!("^refs/ship/task-{task}");
-    let new = git(copy, home, &["rev-list", "-n1", &branch, &not], Vec::new()).await?;
-    if new.is_empty() {
+    let base = copy
+        .read_to_string(SHIP_BASE)
+        .ok()
+        .filter(|base| app_core::git_ref::valid_branch(base));
+    // With the base beside it the ship's head goes again, so that the bundle always names the task's branch.
+    let not = match &base {
+        Some(base) => {
+            // What the turn pushed into the base of its `origin` is the copy's base too, forward only.
+            let _ = entered(copy, home, &pushed(base), Vec::new()).await;
+            format!("^refs/ship/task-{task}^@")
+        }
+        None => format!("^refs/ship/task-{task}"),
+    };
+    let named = base.as_ref().map(|base| format!("refs/heads/{base}"));
+    let refs: Vec<&str> = [Some(branch.as_str()), named.as_deref()]
+        .into_iter()
+        .flatten()
+        .collect();
+    let mut news = vec!["rev-list", "-n1"];
+    news.extend(&refs);
+    let since = format!("^refs/ship/task-{task}");
+    news.push(&since);
+    let given = format!("^{GIVEN_BASE}");
+    if base.is_some() {
+        news.push(&given);
+    }
+    if git(copy, home, &news, Vec::new()).await?.is_empty() {
         return Ok(None);
     }
-    let args = ["bundle", "create", "--quiet", "-", &branch, &not];
+    let mut args = vec!["bundle", "create", "--quiet", "-"];
+    args.extend(&refs);
+    args.push(&not);
     let bundle = git(copy, home, &args, Vec::new()).await?;
     let commit = head_of(&bundle, task).ok_or("bundle_failed")?;
     Ok(Some((bundle, commit)))

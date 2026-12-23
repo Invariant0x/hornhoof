@@ -52,7 +52,7 @@ pub(super) async fn list(
 fn sent_originals(slice: &SliceStore) -> Vec<(Thread, Attachment)> {
     let mut found: Vec<_> = store::records(slice)
         .into_iter()
-        .filter(|(_, a)| a.source.is_none() && a.is_sent())
+        .filter(|(_, a)| a.source.is_none() && a.by.is_none() && a.is_sent())
         .collect();
     found.sort_by(|(_, a), (_, b)| (b.created_at_ms, &b.id).cmp(&(a.created_at_ms, &a.id)));
     found.truncate(LIST_MAX);
@@ -129,7 +129,7 @@ fn link(
     let Ok(Some(found)) = store::record(slice, from, id) else {
         return Ok(None);
     };
-    if !found.is_sent() {
+    if !found.is_sent() || found.by.is_some() {
         return Ok(None);
     }
     let there = blob_of(&found, from).is_some_and(|b| matches!(slice.open_blob(&b), Ok(Some(_))));

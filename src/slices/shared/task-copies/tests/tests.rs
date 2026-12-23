@@ -1731,9 +1731,9 @@ fn head_names_the_commit_of_the_task_branch() {
 
 /// F91: a task without code, or one that names a repository of a department (an earlier version's), has no
 /// copy, and its turn runs as before (`none`). Only who may ask hears it; an unknown task or an unreadable
-/// board stops the turn; a task with code goes on to its copy.
+/// board stops the turn; a task goes on to its copy.
 #[test]
-fn a_task_without_a_repository_lets_its_turn_run_as_before() {
+fn a_turn_is_answered_for_to_whom_may_work_on_the_task_alone() {
     let owner = Principal {
         id: "captain".into(),
         name: "Captain".into(),
@@ -1744,12 +1744,7 @@ fn a_task_without_a_repository_lets_its_turn_run_as_before() {
     let stranger = app_platform::documents::crew_principal("lev", "Lev");
     let owners = vec!["mira".to_owned()];
     let copy = || json!({ "outcome": "ready", "path": "/copy" });
-    let board = json!({ "items": [
-        { "id": "t1", "ownerIds": ["mira"] },
-        { "id": "t2", "ownerIds": ["mira"], "code": true,
-          "repository": { "departmentId": "dept-1", "repositoryId": "repo-1" } },
-        { "id": "t3", "ownerIds": ["mira"], "code": true }
-    ] });
+    let board = json!({ "items": [{ "id": "t3", "ownerIds": ["mira"] }] });
     let repository = |task: &str| {
         let ship = target::Ship {
             url: "https://example.test/team/ship.git".into(),
@@ -1761,14 +1756,6 @@ fn a_task_without_a_repository_lets_its_turn_run_as_before() {
             .map_err(|refusal| refusal.code)
     };
     for who in [&owner, &assigned] {
-        assert_eq!(
-            turn_answer(repository("t1"), who, &owners, copy),
-            json!({ "outcome": "none" })
-        );
-        assert_eq!(
-            turn_answer(repository("t2"), who, &owners, copy),
-            json!({ "outcome": "none" })
-        );
         assert_eq!(turn_answer(repository("t3"), who, &owners, copy), copy());
         assert_eq!(
             turn_answer(repository("t9"), who, &owners, copy)["reason"],
@@ -1780,12 +1767,298 @@ fn a_task_without_a_repository_lets_its_turn_run_as_before() {
         );
     }
     assert_eq!(
-        turn_answer(repository("t1"), &stranger, &owners, copy),
+        turn_answer(repository("t3"), &stranger, &owners, copy),
         json!({ "outcome": "refused", "reason": "forbidden" })
     );
 }
 
 // ── Decision B: the agent's own clone, its work taken only from a bundle ─────────────────────────
+
+/// The ship's own repository: made with a first commit, its base moved by what a task hands in only when
+/// that continues it, and read by the other copies through their `origin`.
+#[test]
+fn the_ships_own_repository_takes_a_base_that_continues_it_and_no_other() {
+    let w = World::new("own-repository");
+    let target = |task: &str| Target {
+        url: String::new(),
+        folder: "own".into(),
+        ..w.target(task)
+    };
+    let copy = |task: &str| w.place.root().join("copies").join(task);
+    let mirror = w.place.root().join("mirrors/dept-1/own.git");
+    let main = || sh(&mirror, &["rev-parse", "refs/heads/main"]);
+    w.place.prepare(&target("one")).unwrap();
+    w.place.prepare(&target("two")).unwrap();
+    let start = main();
+    let give = |task: &str| {
+        let head = sh(&copy(task), &["rev-parse", "HEAD"]);
+        let out = w.dir.join(format!("{task}.bundle"));
+        let branch = target(task).branch();
+        let bundle = bundle_of(&copy(task), &out, &[branch.as_str(), "refs/heads/main"]);
+        (w.place.accept(&target(task), bundle, &head), head)
+    };
+
+    w.place.refresh_origin(&target("one")).unwrap();
+    // Work handed in without a merge leaves the base where it was.
+    commit(&copy("one"), "one.txt", "one\n", "one");
+    let (taken, one) = give("one");
+    taken.unwrap();
+    assert_eq!(main(), start);
+    // The team pushed into the base of its origin; the lane brings that into the copy's base.
+    sh(&copy("one"), &["push", "-q", "origin", "HEAD:main"]);
+    sh(
+        &copy("one"),
+        &[
+            "fetch",
+            "-q",
+            "--update-head-ok",
+            ".git/origin.git",
+            "main:main",
+        ],
+    );
+    give("one").0.unwrap();
+    assert_eq!(main(), one);
+
+    // A base that does not continue the mirror's is refused and left alone; the branch is still taken.
+    commit(&copy("two"), "two.txt", "two\n", "two");
+    sh(&copy("two"), &["fetch", "-q", ".", "HEAD:main"]);
+    let (taken, two) = give("two");
+    assert_eq!(taken.unwrap_err().code, "base_moved");
+    assert_eq!(main(), one);
+    assert_eq!(sh(&mirror, &["rev-parse", "refs/heads/task-two"]), two);
+
+    // The next turn's `origin` brings the base and the other tasks' branches as they are now.
+    w.place.refresh_origin(&target("two")).unwrap();
+    sh(&copy("two"), &["fetch", "-q", "origin"]);
+    assert_eq!(sh(&copy("two"), &["rev-parse", "origin/main"]), one);
+    assert_eq!(sh(&copy("two"), &["rev-parse", "origin/task-one"]), one);
+
+    // What the base holds is told apart from what it does not.
+    assert!(w.place.merged(&target("one")));
+    assert!(!w.place.merged(&target("two")));
+
+    // At the limit of space the copies of work the mirror holds may go; an unmerged branch stays.
+    w.place.remove(&target("one")).unwrap();
+    w.place.remove(&target("two")).unwrap();
+    assert_eq!(sh(&mirror, &["rev-parse", "refs/heads/task-two"]), two);
+}
+
+/// What a task gave lies on its branch in `runs/<task>/`, above the work the agent's clone knows: hand-ins go
+/// by that work, and the branch only goes forward.
+#[test]
+fn the_results_of_a_task_are_committed_above_its_work() {
+    let w = World::new("results");
+    let target = Target {
+        url: String::new(),
+        folder: "own".into(),
+        ..w.target("one")
+    };
+    let copy = w.place.root().join("copies/one");
+    let mirror = w.place.root().join("mirrors/dept-1/own.git");
+    let tip = || sh(&mirror, &["rev-parse", "refs/heads/task-one"]);
+    let shows = |name: &str| {
+        sh(
+            &mirror,
+            &["show", &format!("refs/heads/task-one:runs/one/{name}")],
+        )
+    };
+    let give = || {
+        let head = sh(&copy, &["rev-parse", "HEAD"]);
+        let out = w.dir.join(format!("{head}.bundle"));
+        let bundle = bundle_of(&copy, &out, &["refs/heads/task-one"]);
+        w.place.accept(&target, bundle, &head).unwrap();
+        head
+    };
+    w.place.prepare(&target).unwrap();
+    let files = |answer: &str| {
+        vec![
+            ("answer.md".to_owned(), answer.as_bytes().to_vec()),
+            ("plan.txt".to_owned(), b"plan".to_vec()),
+        ]
+    };
+
+    // A task with no commit of its own: the branch still holds its result.
+    let start = tip();
+    assert!(w.place.keep_results(&target, &files("done")).unwrap());
+    assert_eq!(shows("answer.md"), "done");
+    assert_eq!(shows("plan.txt"), "plan");
+    assert_eq!(w.place.status(&target).unwrap().head, start);
+    assert!(!w.place.keep_results(&target, &files("done")).unwrap());
+
+    // The next hand-in moves the branch to the agent's work; the results come back on top of it.
+    commit(&copy, "work.txt", "work\n", "work");
+    let first = tip();
+    let head = give();
+    assert!(w.place.keep_results(&target, &files("again")).unwrap());
+    assert_eq!(shows("answer.md"), "again");
+    assert_eq!(
+        sh(&mirror, &["show", "refs/heads/task-one:work.txt"]),
+        "work"
+    );
+    assert_eq!(w.place.status(&target).unwrap().head, head);
+    sh(&mirror, &["merge-base", "--is-ancestor", &first, &tip()]);
+
+    // The copy may go: the branch with the results stays.
+    w.place.remove(&target).unwrap();
+    assert_eq!(shows("answer.md"), "again");
+}
+
+/// An address named later gets everything the ship's own repository holds, joined with what it had; the
+/// copies read it from then on.
+#[test]
+fn an_address_named_later_gets_the_base_and_every_task_branch() {
+    let w = World::new("named-later");
+    let own = Target {
+        url: String::new(),
+        folder: "own".into(),
+        ..w.target("one")
+    };
+    let named = Target {
+        folder: "r1".into(),
+        ..w.target("one")
+    };
+    let copy = w.place.root().join("copies/one");
+    w.place.prepare(&own).unwrap();
+    commit(&copy, "one.txt", "one\n", "one");
+    let head = sh(&copy, &["rev-parse", "HEAD"]);
+    sh(&copy, &["fetch", "-q", ".", "HEAD:main"]);
+    let out = w.dir.join("one.bundle");
+    let bundle = bundle_of(&copy, &out, &["refs/heads/task-one", "refs/heads/main"]);
+    w.place.accept(&own, bundle, &head).unwrap();
+
+    let theirs = w.remote_main();
+    w.place.adopt(&own, &named).unwrap();
+    w.place.point_origin(&named).unwrap();
+    assert!(w.place.pending(&named));
+    w.place.publish(&named).unwrap();
+    assert!(!w.place.pending(&named));
+    assert_eq!(sh(&w.remote, &["rev-parse", "task-one"]), head);
+    for work in [head.as_str(), theirs.as_str()] {
+        sh(&w.remote, &["merge-base", "--is-ancestor", work, "main"]);
+    }
+    assert_eq!(sh(&copy, &["remote", "get-url", "origin"]), w.address);
+    w.place.adopt(&own, &named).unwrap();
+    assert!(!w.place.pending(&named));
+}
+
+/// The address has a mirror already (a task was prepared for it before the own one was taken up, or it was
+/// named once before): the own branches go into it, and nothing of either side is lost.
+#[test]
+fn an_address_that_has_a_mirror_gets_the_own_branches_into_it() {
+    let w = World::new("named-again");
+    let own = Target {
+        url: String::new(),
+        folder: "own".into(),
+        ..w.target("one")
+    };
+    let named = |task: &str| Target {
+        folder: "r1".into(),
+        ..w.target(task)
+    };
+    w.place.prepare(&own).unwrap();
+    let files = [("plan.txt".to_owned(), b"the plan".to_vec())];
+    assert!(w.place.keep_results(&own, &files).unwrap());
+    w.place.prepare(&named("two")).unwrap();
+
+    w.place.adopt(&own, &named("one")).unwrap();
+    assert!(!w.place.root().join("mirrors/dept-1/own.git").exists());
+    w.place.publish(&named("one")).unwrap();
+    assert_eq!(
+        sh(&w.remote, &["show", "task-one:runs/one/plan.txt"]),
+        "the plan"
+    );
+    let theirs = w.remote_main();
+    sh(&w.remote, &["merge-base", "--is-ancestor", &theirs, "main"]);
+}
+
+/// The result of a task without code reaches the base through another task that merges its branch.
+#[test]
+fn a_file_handed_in_reaches_the_base_when_another_task_merges_the_branch() {
+    let w = World::new("folded");
+    let target = |task: &str| Target {
+        url: String::new(),
+        folder: "own".into(),
+        ..w.target(task)
+    };
+    let mirror = w.place.root().join("mirrors/dept-1/own.git");
+    let copy = w.place.root().join("copies/b");
+    w.place.prepare(&target("a")).unwrap();
+    let files = [("plan.txt".to_owned(), b"the plan".to_vec())];
+    assert!(w.place.keep_results(&target("a"), &files).unwrap());
+
+    w.place.prepare(&target("b")).unwrap();
+    w.place.refresh_origin(&target("b")).unwrap();
+    // The history lies in the copy once: `origin` holds only what the copy was not cloned with.
+    let new = sh(&mirror, &["rev-list", "--objects", "task-a", "^main"]);
+    let held = sh(&copy.join(".git/origin.git"), &["count-objects", "-v"]);
+    let in_pack = format!("in-pack: {}", new.lines().count());
+    assert!(held.lines().any(|line| line == in_pack), "{held}");
+    sh(&copy, &["fetch", "-q", "origin"]);
+    sh(
+        &copy,
+        &["merge", "-q", "--no-ff", "-m", "fold", "origin/task-a"],
+    );
+    sh(&copy, &["push", "-q", "origin", "HEAD:main"]);
+    sh(
+        &copy,
+        &[
+            "fetch",
+            "-q",
+            "--update-head-ok",
+            ".git/origin.git",
+            "main:main",
+        ],
+    );
+    let head = sh(&copy, &["rev-parse", "HEAD"]);
+    let out = w.dir.join("b.bundle");
+    let bundle = bundle_of(&copy, &out, &["refs/heads/task-b", "refs/heads/main"]);
+    w.place.accept(&target("b"), bundle, &head).unwrap();
+
+    assert_eq!(sh(&mirror, &["show", "main:runs/a/plan.txt"]), "the plan");
+    assert!(w.place.merged(&target("a")));
+}
+
+/// Two agents fold into the base at once: the second push is told, nothing of it is lost, and it takes after a
+/// merge.
+#[test]
+fn the_second_of_two_folding_at_once_merges_again() {
+    let w = World::new("two-folds");
+    let target = |task: &str| Target {
+        url: String::new(),
+        folder: "own".into(),
+        ..w.target(task)
+    };
+    let mirror = w.place.root().join("mirrors/dept-1/own.git");
+    let copy = |task: &str| w.place.root().join("copies").join(task);
+    for task in ["a", "b"] {
+        w.place.prepare(&target(task)).unwrap();
+        w.place.refresh_origin(&target(task)).unwrap();
+        commit(&copy(task), &format!("{task}.txt"), "work\n", task);
+        sh(&copy(task), &["push", "-q", "origin", "HEAD:main"]);
+    }
+    let fold = |task: &str, out: &str| {
+        let fetch = ["fetch", "-q", "--update-head-ok", ".git/origin.git"];
+        sh(&copy(task), &[&fetch[..], &["main:main"]].concat());
+        let head = sh(&copy(task), &["rev-parse", &format!("task-{task}")]);
+        let refs = [format!("refs/heads/task-{task}"), "refs/heads/main".into()];
+        let bundle = bundle_of(&copy(task), &w.dir.join(out), &[&refs[0], &refs[1]]);
+        w.place.accept(&target(task), bundle, &head)
+    };
+    fold("a", "a.bundle").unwrap();
+    let refused = fold("b", "b.bundle").unwrap_err();
+    assert_eq!(refused.code, "base_moved");
+    assert_eq!(sh(&mirror, &["show", "task-b:b.txt"]), "work");
+
+    w.place.refresh_origin(&target("b")).unwrap();
+    sh(&copy("b"), &["fetch", "-q", "origin"]);
+    sh(&copy("b"), &["checkout", "-q", "main"]);
+    sh(&copy("b"), &["merge", "-q", "--no-edit", "origin/main"]);
+    sh(&copy("b"), &["push", "-q", "origin", "main"]);
+    fold("b", "b2.bundle").unwrap();
+    for file in ["main:a.txt", "main:b.txt"] {
+        assert_eq!(sh(&mirror, &["show", file]), "work");
+    }
+}
 
 /// Decision B: the lane, after a turn, bundles refs of the agent's clone into its outbox (here a folder
 /// of the test); the server takes that file and nothing else of the clone.
@@ -4091,34 +4364,15 @@ fn a_copy_is_made_at_first_use_and_one_removed_without_a_reason_is_not() {
     assert!(!copy.exists(), "a removal that names no reason stays");
 }
 
-/// A task that named a repository of a department and has a ready copy of it (an earlier version's): the
-/// server gives it no copy any more, and the one on disk and its branch stay as they are.
-#[test]
-fn a_ready_copy_of_a_departments_repository_answers_none_and_stays() {
-    let d = desk("old-repository");
-    let resolve = |_: &Principal, task: &str| super::target::choose(&board(), task, None);
-    let copy = d.w.place.root().join("copies/t1");
-    let head = mirror_head(&d);
-    let answer = turn_answer(
-        resolve(&owner(), "t1").map(drop).map_err(|r| r.code),
-        &owner(),
-        &[],
-        || unreachable!("no copy is asked for"),
-    );
-    assert_eq!(answer, json!({ "outcome": "none" }));
-    assert!(copy.join("README.md").is_file());
-    assert_eq!(mirror_head(&d), head);
-}
-
 #[path = "audit_tests.rs"]
 mod audit_tests;
 
-/// The flag's way: the board's `code` as `shared/assignments` stores it, the target chosen by it, and the copy
-/// made from the ship's repository with its real origin.
+/// A task of the board as `shared/assignments` stores it: its copy is made from the ship's repository with its
+/// real origin.
 #[test]
-fn a_task_saved_with_code_gets_a_copy_with_the_ships_origin() {
+fn a_task_of_the_board_gets_a_copy_with_the_ships_origin() {
     let w = World::new("ship-copy");
-    let board = json!({ "items": [{ "id": "t1", "code": true }] });
+    let board = json!({ "items": [{ "id": "t1" }] });
     let ship = super::target::Ship {
         url: w.address.clone(),
         branch: "main".into(),

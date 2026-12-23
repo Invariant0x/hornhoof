@@ -53,9 +53,8 @@ pub(super) struct Ready {
     pub(super) agent: String,
 }
 
-/// Whether a turn on `task` by `agent` has a copy: `Ok(None)` when the task names no repository (the turn
-/// runs as before), `Ok(Some(_))` for a ready copy, `Err(reason)` when the turn must not run.
-pub(super) fn ask(call: Call, agent: &str, task: &str) -> Result<Option<Ready>, &'static str> {
+/// The ready copy a turn on `task` by `agent` works in, or why the turn must not run.
+pub(super) fn ask(call: Call, agent: &str, task: &str) -> Result<Ready, &'static str> {
     // The member takes the turn, never the owner: a task that is not assigned to it is refused there.
     let who = app_platform::documents::crew_principal(agent, agent);
     let answer = call(&who, "path_of", json!({ "taskId": task })).map_err(|error| match error {
@@ -65,23 +64,18 @@ pub(super) fn ask(call: Call, agent: &str, task: &str) -> Result<Option<Ready>, 
     answer_of(agent, task, &answer)
 }
 
-/// Reads the answer of `path_of`. Anything but `none` or a well-formed `ready` stops the turn.
-pub(super) fn answer_of(
-    agent: &str,
-    task: &str,
-    answer: &Value,
-) -> Result<Option<Ready>, &'static str> {
+/// Reads the answer of `path_of`. Anything but a well-formed `ready` stops the turn.
+pub(super) fn answer_of(agent: &str, task: &str, answer: &Value) -> Result<Ready, &'static str> {
     match answer["outcome"].as_str() {
-        Some("none") => Ok(None),
         Some("ready") => {
             // The copy is on the task's own branch, or it is not the task's copy.
             if answer["branch"].as_str() != Some(format!("task-{task}").as_str()) {
                 return Err("unsafe_path");
             }
-            Ok(Some(Ready {
+            Ok(Ready {
                 task: task.to_owned(),
                 agent: agent.to_owned(),
-            }))
+            })
         }
         Some("refused") => Err(reason_of(&answer["reason"])),
         _ => Err("copies_unavailable"),
@@ -90,7 +84,7 @@ pub(super) fn answer_of(
 
 fn reason_of(reason: &Value) -> &'static str {
     // The refusals of path_of and open_copy.
-    const KNOWN: [&str; 12] = [
+    const KNOWN: [&str; 13] = [
         "forbidden",
         "no_task",
         "no_copy",
@@ -102,6 +96,7 @@ fn reason_of(reason: &Value) -> &'static str {
         "copy_not_found",
         "copy_branch",
         "copy_silent",
+        "too_large",
         "busy",
     ];
     KNOWN
@@ -139,13 +134,21 @@ pub(super) fn outbox(open: Open, agent: &str, task: &str) -> Result<Lent, &'stat
     .map_err(refusal)
 }
 
-/// The head of the task's branch as the repository's mirror has it (task-copies `head`); none when it
-/// cannot say, and the whole branch is handed in.
-pub(super) fn mirrored(call: Call, agent: &str, task: &str) -> Option<String> {
+/// The head of the task's branch as the repository's mirror has it (task-copies `head`), none when it
+/// cannot say and the whole branch is handed in; and the base, when it is handed in too (the ship's own
+/// repository).
+pub(super) fn mirrored(call: Call, agent: &str, task: &str) -> (Option<String>, Option<String>) {
     let who = app_platform::documents::crew_principal(agent, agent);
-    let answer = call(&who, "head", json!({ "taskId": task })).ok()?;
-    let commit = answer["commit"].as_str()?;
-    (commit.len() == 40 && commit.bytes().all(|b| b.is_ascii_hexdigit())).then(|| commit.to_owned())
+    let Ok(answer) = call(&who, "head", json!({ "taskId": task })) else {
+        return (None, None);
+    };
+    let commit = answer["commit"]
+        .as_str()
+        .filter(|c| c.len() == 40 && c.bytes().all(|b| b.is_ascii_hexdigit()));
+    let base = answer["base"]
+        .as_str()
+        .filter(|b| app_core::git_ref::valid_branch(b));
+    (commit.map(str::to_owned), base.map(str::to_owned))
 }
 
 /// Decision B: the member's work turn hands in the bundle it left in the outbox, at exactly `commit`

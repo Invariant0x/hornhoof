@@ -5,4 +5,5 @@ use app_platform::work::Dispatch;
 
 pub(super) fn start(_worker: Dispatch) {
     tokio::spawn(super::api::follow_the_limit());
+    tokio::spawn(super::api::follow_ship());
 }

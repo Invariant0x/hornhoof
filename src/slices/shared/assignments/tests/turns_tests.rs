@@ -193,16 +193,37 @@ fn the_button_names_the_same_letter_and_carries_the_remark() {
 }
 
 #[test]
-fn the_letter_names_the_goal_and_only_a_task_with_code_is_told_to_commit() {
+fn the_letter_names_the_goal() {
     let mut start = board(vec![task("t-1", "dev", "pending")]);
     start["goal"] = json!("Safe launch");
-    let plain = listed(&start)[0]["text"].as_str().unwrap().to_owned();
-    assert!(plain.contains("\"goal\":\"Safe launch\""));
-    assert!(!plain.contains("pushed to your branch"));
-    // A repository of a department (an earlier version's) gives no copy: nothing to commit in.
-    start["items"][0]["repository"] = json!({"repositoryId": "r1"});
-    start["items"][0]["code"] = json!(true);
-    assert_eq!(listed(&start)[0]["text"].as_str().unwrap(), plain);
+    let text = listed(&start)[0]["text"].as_str().unwrap().to_owned();
+    assert!(text.contains("\"goal\":\"Safe launch\""));
+}
+
+/// A result the repository will not take stops the task, keeps the answer and tells the first officer.
+#[test]
+fn a_result_not_written_to_the_repository_stops_the_task_and_is_told() {
+    let now = board(vec![task("t-1", "dev", "pending")]);
+    let answered = turn(
+        &now,
+        "t-1",
+        "dev",
+        &first_id(&now),
+        End::Answered("Done", None),
+        7,
+    )
+    .unwrap();
+    let stopped = unkept(answered, "t-1", "git");
+    assert_eq!(stopped["items"][0]["status"], "blocked");
+    assert_eq!(stopped["items"][0]["output"]["text"], "Done");
+    let told = listed(&stopped);
+    assert!(
+        told.iter().any(|l| l["agent"] == "mira"
+            && l["text"]
+                .as_str()
+                .is_some_and(|t| t.contains("не записан в репозиторий: git"))),
+        "{told:?}"
+    );
 }
 
 #[test]
@@ -292,16 +313,13 @@ fn a_handed_over_task_puts_one_letter_to_the_officer_through_the_mailbox() {
     assert_eq!(first_id(&board(vec![handed])), id);
 }
 
-/// The branch in the project's repository is the result of a task with `code` alone: its letter asks to
-/// commit and push, and not for an answer alone.
+/// Every task works on a branch of the project's repository: its one letter asks for the answer and the commit.
 #[test]
-fn a_task_with_code_is_asked_to_commit_and_push_its_branch() {
-    let mut row = task("t-1", "dev", "pending");
-    row["code"] = json!(true);
-    let letter = listed(&board(vec![row]))[0]["text"].clone();
+fn a_task_is_asked_to_answer_and_commit_on_its_branch() {
+    let letter = listed(&board(vec![task("t-1", "dev", "pending")]))[0]["text"].clone();
     let text = letter.as_str().unwrap();
-    assert!(text.contains("git push"), "{text}");
-    assert!(!text.contains("Your answer is its result"), "{text}");
+    assert!(text.contains("Your answer is its result"), "{text}");
+    assert!(text.contains("pushed to your branch"), "{text}");
 }
 
 #[test]

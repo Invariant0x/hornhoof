@@ -169,16 +169,27 @@ impl Place {
         }
     }
 
-    /// The package of `export` with `have`, written at `to`.
-    fn package(&self, mirror_rel: &Path, to: &Path, head: &str, have: &str) -> Result<(), Refusal> {
+    /// `<commit> <ref>`, a line for every branch of the mirror.
+    pub(in super::super) fn branch_heads(&self, mirror: &Path) -> Result<String, Refusal> {
+        let format = "--format=%(objectname) %(refname)";
+        let heads = self.run(
+            mirror,
+            Reach::Local,
+            &["for-each-ref", format, "refs/heads"],
+        )?;
+        if !heads.ok() {
+            return Err(refuse("git", first_line(&heads.err)));
+        }
+        Ok(heads.out)
+    }
+
+    /// A pack of the mirror's objects that `list` (a `rev-list --objects`) names.
+    pub(in super::super) fn packed(
+        &self,
+        mirror_rel: &Path,
+        list: &[&str],
+    ) -> Result<Vec<u8>, Refusal> {
         let mirror = self.abs(mirror_rel)?;
-        let known = !have.is_empty() && self.commit_of(&mirror, have)?.is_some();
-        let not = format!("^{have}");
-        let list: &[&str] = if known {
-            &["rev-list", "--objects", head, &not]
-        } else {
-            &["rev-list", "--objects", "--no-walk", head]
-        };
         let failed = |why: &str| refuse("git", why.to_owned());
         let bytes = |from: &mut dyn std::io::BufRead| {
             let mut all = Vec::new();
@@ -194,10 +205,44 @@ impl Place {
             })
         };
         let objects = git(list, Vec::new())?;
-        let pack = git(&["pack-objects", "-q", "--stdout"], objects)?;
+        git(&["pack-objects", "-q", "--stdout"], objects)
+    }
+
+    /// The package of `export` with `have`, written at `to`: the head's name and a pack. In the ship's own
+    /// repository the other computer has no other way to the base and the branches: between them stand
+    /// `base <name>`, a line `<commit> <ref>` for every branch and an empty line, and the history is whole.
+    fn package(
+        &self,
+        target: &Target,
+        mirror_rel: &Path,
+        to: &Path,
+        head: &str,
+        have: &str,
+    ) -> Result<(), Refusal> {
+        let mirror = self.abs(mirror_rel)?;
+        let heads = if target.is_own() {
+            self.branch_heads(&mirror)?
+        } else {
+            String::new()
+        };
+        let known = !have.is_empty() && self.commit_of(&mirror, have)?.is_some();
+        let not = format!("^{have}");
+        let mut list = vec!["rev-list", "--objects"];
+        if !known && !target.is_own() {
+            list.push("--no-walk");
+        }
+        list.push(head);
+        list.extend(heads.lines().filter_map(|line| line.split(' ').next()));
+        if known {
+            list.push(&not);
+        }
+        let pack = self.packed(mirror_rel, &list)?;
         self.root
             .write_with(to, 0o600, |file| {
                 writeln!(file, "{head}")?;
+                if target.is_own() {
+                    writeln!(file, "base {}\n{heads}", target.base)?;
+                }
                 file.write_all(&pack)
             })
             .map_err(|_| refuse("storage", "the package cannot be written"))
@@ -256,7 +301,7 @@ impl Place {
                     })
                     .map(drop)
             }
-            Some(have) => self.package(&mirror_rel, &rel.join(&name), &head, have),
+            Some(have) => self.package(target, &mirror_rel, &rel.join(&name), &head, have),
         };
         let fits = || {
             self.root

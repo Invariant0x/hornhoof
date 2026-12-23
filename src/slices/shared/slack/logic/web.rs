@@ -1,6 +1,7 @@
 //! The Slack Web API behind one trait. The live client talks HTTPS to slack.com; tests use a stand-in.
 //! The token never leaves this file: every error is cut of it before anyone sees it.
 
+use app_platform::ports::incoming::{self, Miss};
 use serde::Deserialize;
 use serde_json::Value;
 use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
@@ -69,9 +70,16 @@ impl WebError {
     }
 }
 
-/// One call of the Web API: `method` with JSON `params`; the body of a successful answer on success.
+pub(crate) type Bytes<'a> = Pin<Box<dyn Future<Output = Result<Vec<u8>, Miss>> + Send + 'a>>;
+
+/// How long one file may take to come.
+const DOWNLOAD: Duration = Duration::from_secs(120);
+
 pub(crate) trait WebApi: Send + Sync {
+    /// One call of the Web API: `method` with JSON `params`; the body of a successful answer on success.
     fn call<'a>(&'a self, method: &'static str, params: Value) -> Reply<'a>;
+    /// The bytes of a file at the address its message gave, whose type the message said is `mime`.
+    fn download<'a>(&'a self, url: &'a str, mime: &'a str) -> Bytes<'a>;
 }
 
 pub(crate) type Clients = Arc<dyn Fn(&str) -> Arc<dyn WebApi> + Send + Sync>;
@@ -139,6 +147,43 @@ pub(crate) fn redact(text: &str, token: &str) -> String {
     out
 }
 
+/// The token goes to Slack alone: an address of anything else is not asked at all.
+pub(super) fn slack_address(url: &str) -> Option<reqwest::Url> {
+    reqwest::Url::parse(url).ok().filter(|u| {
+        u.scheme() == "https" && u.host_str().is_some_and(|h| h.ends_with(".slack.com"))
+    })
+}
+
+/// Why an answer to a download is not the file. Without `files:read` Slack gives a redirect or its sign-in
+/// page instead.
+pub(super) fn refused_file(
+    status: u16,
+    retry_after: Option<u64>,
+    html: bool,
+    mime: &str,
+) -> Option<Miss> {
+    let signed_out = || "Slack did not give the file: the app has no files:read".to_owned();
+    match status {
+        200..=299 => (html && !mime.starts_with("text/html")).then(|| Miss::Never(signed_out())),
+        429 | 500..=599 => Some(Miss::Later {
+            reason: format!("Slack did not give the file (http {status})"),
+            retry_after,
+        }),
+        300..=399 | 401 | 403 => Some(Miss::Never(signed_out())),
+        _ => Some(Miss::Never(format!(
+            "Slack did not give the file (http {status})"
+        ))),
+    }
+}
+
+fn retry_after(response: &reqwest::Response) -> Option<u64> {
+    response
+        .headers()
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse::<u64>().ok())
+}
+
 #[derive(Deserialize)]
 struct Envelope {
     ok: bool,
@@ -173,11 +218,7 @@ impl WebApi for Live {
                 .await
                 .map_err(fail)?;
             let status = response.status();
-            let retry_after = response
-                .headers()
-                .get(reqwest::header::RETRY_AFTER)
-                .and_then(|v| v.to_str().ok())
-                .and_then(|v| v.trim().parse::<u64>().ok());
+            let retry_after = retry_after(&response);
             if status.as_u16() == 429 {
                 return Err(WebError {
                     error: Some("ratelimited".into()),
@@ -200,6 +241,34 @@ impl WebApi for Live {
                 error: Some(redact(&envelope.error.unwrap_or_default(), &self.token)),
                 retry_after,
             })
+        })
+    }
+
+    fn download<'a>(&'a self, url: &'a str, mime: &'a str) -> Bytes<'a> {
+        Box::pin(async move {
+            let address = slack_address(url)
+                .ok_or_else(|| Miss::Never("not an address of Slack".to_owned()))?;
+            let request = self.client.get(address).timeout(DOWNLOAD);
+            // The error of the transport is not passed on: it could say more than is safe.
+            let later = |_: reqwest::Error| Miss::Later {
+                reason: "Slack did not answer".to_owned(),
+                retry_after: None,
+            };
+            let response = request
+                .bearer_auth(&self.token)
+                .send()
+                .await
+                .map_err(later)?;
+            let html = response
+                .headers()
+                .get(reqwest::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|v| v.starts_with("text/html"));
+            let status = response.status().as_u16();
+            if let Some(miss) = refused_file(status, retry_after(&response), html, mime) {
+                return Err(miss);
+            }
+            incoming::body(response, later, |why| Miss::Never(why.to_owned())).await
         })
     }
 }

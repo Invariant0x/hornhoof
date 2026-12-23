@@ -17,15 +17,21 @@ export type Update = {
   waiting: boolean;
   error: string | null;
 };
+type Choice = { auto?: boolean; install?: boolean };
 const address = "/api/shared/settings/update";
 
 /** Asked again every half minute: a restart into another version shows here, and the page loads that version's own. */
 function useUpdate() {
   const [update, set] = useState<Update | null>(null);
+  const [refused, refuse] = useState<Choice>();
   const first = useRef<string>(undefined);
+  const latest = useRef(0);
   const ask = useCallback(async () => {
+    const mine = ++latest.current;
     try {
       const next = await api<Update | null>(address);
+      // An answer that a later question has overtaken would put the state from before a choice back.
+      if (mine !== latest.current) return;
       if (next) {
         first.current ??= next.current;
         if (first.current !== next.current) location.reload();
@@ -40,11 +46,19 @@ function useUpdate() {
     const timer = setInterval(() => void ask(), 30_000);
     return () => clearInterval(timer);
   }, [ask]);
-  const choose = async (choice: { auto?: boolean; install?: boolean }) => {
-    await api(address, { method: "POST", body: JSON.stringify(choice) }).catch(() => {});
+  const choose = async (choice: Choice) => {
+    try {
+      await api(address, { method: "POST", body: JSON.stringify(choice) });
+      refuse(undefined);
+    } catch {
+      refuse(choice);
+    }
     await ask();
   };
-  return { update, choose };
+  // A refused install reads as any install that failed, so both places say it through the offer. One whose
+  // answer was lost but which began is not refused.
+  const shown = update && refused?.install && !update.installing && !update.waiting ? { ...update, error: "install_refused" } : update;
+  return { update: shown, autoRefused: refused?.auto !== undefined, choose };
 }
 
 /** What can be done about an offered version. `later` stands beside the button while there is one to press. */
@@ -75,7 +89,11 @@ export function UpdateOffer({ update, install, later }: { update: Update; instal
 }
 
 /** The lines of the settings: the switch, the version and, when there is one, what is on offer. */
-export function UpdateLines({ update, choose }: { update: Update; choose: (choice: { auto?: boolean; install?: boolean }) => unknown }) {
+export function UpdateLines({ update, autoRefused, choose }: {
+  update: Update;
+  autoRefused?: boolean;
+  choose: (choice: Choice) => unknown;
+}) {
   const t = useCopy(copy);
   return (
     <div className={s.general}>
@@ -83,6 +101,7 @@ export function UpdateLines({ update, choose }: { update: Update; choose: (choic
         onClick={() => void choose({ auto: !update.auto })}>
         {t.autoUpdate}
       </SettingSwitch>
+      {autoRefused && <Notice error>{t.failed}</Notice>}
       <p>
         {t.installed} {update.current}
         {update.available && ` · ${t.offered} ${update.available}`}
@@ -93,8 +112,8 @@ export function UpdateLines({ update, choose }: { update: Update; choose: (choic
 }
 
 export function UpdateSettings() {
-  const { update, choose } = useUpdate();
-  return update && <UpdateLines update={update} choose={choose} />;
+  const { update, autoRefused, choose } = useUpdate();
+  return update && <UpdateLines update={update} autoRefused={autoRefused} choose={choose} />;
 }
 
 /** The window «update now or later», once for each version; none while the installation updates by itself. */

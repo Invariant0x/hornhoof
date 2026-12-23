@@ -369,7 +369,7 @@ async fn a_task_on_the_computers_own_subscription_takes_its_package_and_hands_th
     let (keeper, record) = good_keeper();
     af.server.set_keeper(Arc::new(keeper));
     af.server.set_tasks(received::Tasks {
-        ready: |_, _| Ok(true),
+        ready: |_, _| Ok(()),
         ..Default::default()
     });
     // The copy stands there from before and names what it has; the mail holds what the turn leaves.

@@ -137,14 +137,16 @@ fn may_go(deps: &Deps, place: &Place, data: &Copies, task: &str) -> bool {
 
 /// Whether the board says the task is done or cancelled; a board that cannot be read says neither.
 fn finished(deps: &Deps, task: &str) -> bool {
-    (deps.board)().is_some_and(|board| {
-        board["items"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|t| t["id"].as_str() == Some(task))
-            .is_some_and(|t| matches!(t["status"].as_str(), Some("done" | "cancelled")))
-    })
+    (deps.board)().is_some_and(|board| finished_in(&board, task))
+}
+
+pub(super) fn finished_in(board: &Value, task: &str) -> bool {
+    board["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|t| t["id"].as_str() == Some(task))
+        .is_some_and(|t| matches!(t["status"].as_str(), Some("done" | "cancelled")))
 }
 
 /// The tasks of the copies that stand, the one longest left alone first; the same age, by id.

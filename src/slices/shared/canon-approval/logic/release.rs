@@ -45,7 +45,7 @@ pub struct Manifest {
 #[derive(Debug, PartialEq)]
 pub enum Fault {
     Unknown,
-    Tampered(String),
+    Tampered,
 }
 
 fn skipped(rel: &str) -> bool {
@@ -106,18 +106,13 @@ pub fn load(canon: &Dir, id: &str) -> Result<(Manifest, String), Fault> {
     }
     let dir = canon.sub(rel_of(id)).map_err(|_| Fault::Unknown)?;
     let raw = dir.read("release.json").map_err(|_| Fault::Unknown)?;
-    let manifest: Manifest = serde_json::from_slice(&raw)
-        .map_err(|_| Fault::Tampered("release.json не читается".into()))?;
-    let hash = hash_tree(&dir).map_err(|e| Fault::Tampered(format!("выпуск не читается: {e}")))?;
+    let manifest: Manifest = serde_json::from_slice(&raw).map_err(|_| Fault::Tampered)?;
+    let hash = hash_tree(&dir).map_err(|_| Fault::Tampered)?;
     if manifest.release_id != id {
-        return Err(Fault::Tampered(
-            "release_id манифеста не совпадает с именем папки".into(),
-        ));
+        return Err(Fault::Tampered);
     }
     if hash != manifest.sha256 || !id.ends_with(&hash[..12]) {
-        return Err(Fault::Tampered(
-            "хеш файлов выпуска не совпадает с манифестом и идентификатором".into(),
-        ));
+        return Err(Fault::Tampered);
     }
     Ok((manifest, hash))
 }

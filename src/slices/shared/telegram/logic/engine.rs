@@ -3,12 +3,14 @@
 //! so a failed save changes nothing.
 
 use super::bot::{BotApi, BotError, Bots, updates_params};
+use super::content;
 use super::model::{
     Agent, Awaiting, Directory, Incoming, Kept, KeptWhat, Link, Outgoing, Person, State, request_id,
 };
 use app_core::access::Principal;
 use app_core::relay;
 use app_platform::ports::company::{letter, principal};
+use app_platform::ports::incoming::{Brought, File, Message, Miss, Receive};
 use app_platform::ports::linking;
 use axum::http::Method;
 use serde_json::{Value, json};
@@ -38,6 +40,7 @@ pub(crate) struct Engine {
     state: relay::Journal<State>,
     bots: Bots,
     directory: Arc<dyn Directory>,
+    receive: Receive,
     company: RwLock<Option<Arc<dyn Company>>>,
     clock: Arc<dyn Fn() -> u64 + Send + Sync>,
     random: Arc<dyn Fn() -> [u8; 16] + Send + Sync>,
@@ -63,6 +66,7 @@ pub(crate) struct Parts {
     pub keep: Arc<dyn Keep>,
     pub bots: Bots,
     pub directory: Arc<dyn Directory>,
+    pub receive: Receive,
     pub clock: Arc<dyn Fn() -> u64 + Send + Sync>,
     pub random: Arc<dyn Fn() -> [u8; 16] + Send + Sync>,
     pub paused: Arc<dyn Fn() -> bool + Send + Sync>,
@@ -82,6 +86,7 @@ impl Engine {
             state: relay::Journal::new(state),
             bots: parts.bots,
             directory: parts.directory,
+            receive: parts.receive,
             company: RwLock::new(None),
             clock: parts.clock,
             random: parts.random,
@@ -282,6 +287,31 @@ impl Engine {
         });
     }
 
+    /// The text of the letter a message becomes, its files put into `thread` first. `None`: it waits.
+    async fn compose(&self, item: &Incoming, person: &Principal, thread: &str) -> Option<String> {
+        let message = Message::new(
+            "Telegram",
+            &item.text,
+            &item.rest,
+            &item.files,
+            item.attempts,
+        );
+        let get = |file: &File| download(self.api(), file.source.clone());
+        let save = |brought: Brought| {
+            let now = self.now();
+            let kept = self.change(|s| {
+                let mut all = s.incoming.iter_mut();
+                if let Some(i) = all.find(|i| i.update_id == item.update_id) {
+                    brought.keep(&mut i.files, &mut i.attempts, &mut i.next_at, now);
+                }
+            });
+            kept.is_ok()
+        };
+        message
+            .letter(thread, person, &self.receive, get, save)
+            .await
+    }
+
     /// Takes the next incoming message; `false` when nothing is ready.
     async fn incoming_once(&self, company: &dyn Company) -> bool {
         let now = self.now();
@@ -351,10 +381,14 @@ impl Engine {
                 agent,
                 member,
             } => {
+                let thread = format!("direct:{}", agent.id);
+                let Some(text) = self.compose(&item, &principal, &thread).await else {
+                    return false;
+                };
                 let id = request_id(bot_id, item.chat_id, update);
                 let body = json!({
                     "id": id,
-                    "text": item.text,
+                    "text": text,
                     "sender": {"kind": "person", "id": member, "name": principal.name},
                     "source": "telegram",
                     "scope": format!("direct:{member}"),
@@ -365,6 +399,8 @@ impl Engine {
                     .ask(principal, INBOX, Method::POST, sub, Some(body))
                     .await;
                 self.after_delivery(&item, answer, |s| {
+                    let (chat, message) = (item.chat_id, item.message_id);
+                    s.remember(chat, message, &agent.id, item.thread_id, &item.text);
                     s.awaiting.push(Awaiting {
                         request_id: id.clone(),
                         agent_id: agent.id.clone(),
@@ -379,8 +415,12 @@ impl Engine {
                 principal,
                 department,
             } => {
+                let thread = format!("group:{department}");
+                let Some(text) = self.compose(&item, &principal, &thread).await else {
+                    return false;
+                };
                 let body = json!({
-                    "text": item.text,
+                    "text": text,
                     "clientId": request_id(bot_id, item.chat_id, update),
                     "via": "telegram",
                 });
@@ -388,7 +428,10 @@ impl Engine {
                 let answer = company
                     .ask(principal, INBOX, Method::POST, sub, Some(body))
                     .await;
-                self.after_delivery(&item, answer, |_| {});
+                self.after_delivery(&item, answer, |s| {
+                    let (chat, message) = (item.chat_id, item.message_id);
+                    s.remember(chat, message, "", item.thread_id, &item.text);
+                });
             }
         }
         true
@@ -780,8 +823,9 @@ impl Engine {
                         if let Some(o) = s.outgoing.iter_mut().find(|o| o.id == id) {
                             o.sent_parts = at + 1;
                         }
-                        if let (Some(agent), Some(m)) = (&item.agent_id, message_id) {
-                            s.remember_reply(item.chat_id, m, agent);
+                        if let Some(m) = message_id {
+                            let agent = item.agent_id.as_deref().unwrap_or_default();
+                            s.remember(item.chat_id, m, agent, thread, piece);
                         }
                     });
                     if kept.is_err() || at + 1 < pieces.len() {
@@ -1005,6 +1049,29 @@ impl relay::Round for Turn<'_> {
     }
 }
 
+/// One file of Telegram: where it is by `getFile`, then its bytes; its name is the one in that path.
+async fn download(api: Option<Arc<dyn BotApi>>, id: String) -> Result<(String, Vec<u8>), Miss> {
+    let miss = |e: BotError| {
+        if e.permanent() {
+            Miss::Never(e.description)
+        } else {
+            Miss::Later {
+                reason: e.description,
+                retry_after: e.retry_after,
+            }
+        }
+    };
+    let api = api.ok_or_else(|| miss(BotError::unreachable()))?;
+    let found = api.call("getFile", json!({"file_id": id})).await;
+    let found = found.map_err(miss)?;
+    let path = found["file_path"]
+        .as_str()
+        .ok_or_else(|| Miss::Never("Telegram gave no path".into()))?;
+    let bytes = api.download(path).await.map_err(miss)?;
+    let name = path.rsplit('/').next().unwrap_or_default();
+    Ok((name.to_owned(), bytes))
+}
+
 pub(crate) fn in_chat(member: &Value) -> bool {
     match member["status"].as_str() {
         Some("creator" | "administrator" | "member") => true,
@@ -1033,6 +1100,45 @@ enum Step {
     },
 }
 
+/// Who sent it, by id: a message in the name of a chat (an anonymous admin, a channel) is from nobody we know,
+/// and another bot's is nobody's.
+fn sender(from: &Value, behalf: &Value) -> Option<i64> {
+    behalf["id"].as_i64().or_else(|| {
+        let bot = from["is_bot"].as_bool().unwrap_or(false);
+        from["id"].as_i64().filter(|_| !bot)
+    })
+}
+
+/// A message of this sender in this chat, with nothing in it yet.
+fn incoming_of(update_id: i64, chat: &Value, from_id: i64, from: &Value) -> Incoming {
+    let name = [from["first_name"].as_str(), from["last_name"].as_str()]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let short = |key: &str, max: usize| {
+        let value = from[key].as_str().unwrap_or_default();
+        value.chars().take(max).collect()
+    };
+    Incoming {
+        update_id,
+        chat_id: chat["id"].as_i64().unwrap_or_default(),
+        private: chat["type"].as_str() == Some("private"),
+        thread_id: None,
+        from_id,
+        from_name: name.chars().take(64).collect(),
+        username: short("username", 64),
+        lang: short("language_code", 8),
+        text: String::new(),
+        message_id: 0,
+        reply_to: None,
+        rest: Value::Null,
+        files: Vec::new(),
+        attempts: 0,
+        next_at: 0,
+    }
+}
+
 /// What one update means to this slice. Anything else only moves the offset.
 pub(crate) fn parse_update(update: &Value, bot_id: i64) -> Option<Kept> {
     let update_id = update["update_id"].as_i64()?;
@@ -1045,24 +1151,17 @@ pub(crate) fn parse_update(update: &Value, bot_id: i64) -> Option<Kept> {
     };
     if let Some(message) = update.get("message") {
         let chat = &message["chat"];
-        let chat_id = chat["id"].as_i64()?;
-        let kind = chat["type"].as_str().unwrap_or_default();
-        let private = kind == "private";
-        if !private {
+        chat["id"].as_i64()?;
+        if chat["type"].as_str() != Some("private") {
             what.push(group_of(
                 chat,
                 message["left_chat_member"]["id"].as_i64() != Some(bot_id),
                 None,
             ));
         }
-        let from = &message["from"];
-        // A message in the name of a chat (an anonymous admin, a channel) is from nobody we know.
-        let behalf = message["sender_chat"]["id"].as_i64();
-        if let (Some(text), Some(from_id), false) = (
-            message["text"].as_str(),
-            behalf.or_else(|| from["id"].as_i64()),
-            behalf.is_none() && from["is_bot"].as_bool().unwrap_or(false),
-        ) {
+        let content = content::read(message);
+        let sent = sender(&message["from"], &message["sender_chat"]);
+        if let (Some(from_id), Some(content)) = (sent, content) {
             let thread_id = message["is_topic_message"]
                 .as_bool()
                 .unwrap_or(false)
@@ -1072,34 +1171,27 @@ pub(crate) fn parse_update(update: &Value, bot_id: i64) -> Option<Kept> {
             let reply_to = (reply["from"]["id"].as_i64() == Some(bot_id))
                 .then(|| reply["message_id"].as_i64())
                 .flatten();
-            let name = [from["first_name"].as_str(), from["last_name"].as_str()]
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>()
-                .join(" ");
             what.push(KeptWhat::Message(Incoming {
-                update_id,
-                chat_id,
-                private,
                 thread_id,
-                from_id,
-                from_name: name.chars().take(64).collect(),
-                username: from["username"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .chars()
-                    .take(64)
-                    .collect(),
-                lang: from["language_code"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .chars()
-                    .take(8)
-                    .collect(),
-                text: text.chars().take(super::model::MAX_TEXT).collect(),
+                message_id: message["message_id"].as_i64().unwrap_or_default(),
                 reply_to,
-                attempts: 0,
-                next_at: 0,
+                text: content.words.chars().take(super::model::MAX_TEXT).collect(),
+                rest: content.rest,
+                files: content.files,
+                ..incoming_of(update_id, chat, from_id, &message["from"])
+            }));
+        }
+    } else if let Some(reaction) = update.get("message_reaction") {
+        let chat = &reaction["chat"];
+        chat["id"].as_i64()?;
+        if let Some(from_id) = sender(&reaction["user"], &reaction["actor_chat"]) {
+            what.push(KeptWhat::Reaction(Incoming {
+                reply_to: reaction["message_id"].as_i64(),
+                rest: json!({
+                    "old_reaction": reaction["old_reaction"],
+                    "new_reaction": reaction["new_reaction"],
+                }),
+                ..incoming_of(update_id, chat, from_id, &reaction["user"])
             }));
         }
     } else if let Some(change) = update.get("my_chat_member") {

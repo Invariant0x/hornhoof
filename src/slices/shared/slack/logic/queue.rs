@@ -26,8 +26,10 @@ pub(crate) fn ts_after(a: &str, b: &str) -> bool {
     ts_key(a) > ts_key(b)
 }
 
+/// A letter for a reaction is ordered by when it was noticed: its `ts` ends in a mark no `ts` of Slack has.
 pub(crate) fn ts_key(ts: &str) -> (u64, u64) {
     let (s, u) = ts.split_once('.').unwrap_or((ts, "0"));
+    let u = u.split('r').next().unwrap_or_default();
     (s.parse().unwrap_or(0), u.parse().unwrap_or(0))
 }
 
@@ -66,16 +68,19 @@ impl State {
         for link in self.links.values_mut() {
             link.threads.clear();
             link.heard.clear();
+            link.reactions = None;
         }
     }
 
-    /// Takes one message read from Slack. A repeat of the same `(channel, ts)` is ignored, and the cursor of
-    /// the channel (or thread) moves only forward.
-    pub fn keep(&mut self, cursor: &str, message: Incoming) -> bool {
+    /// Takes one message or reaction read from Slack. A repeat of the same `(channel, ts)` is ignored, and the
+    /// cursor of the channel (or thread) a message was read by moves only forward.
+    pub fn keep(&mut self, cursor: Option<&str>, message: Incoming) -> bool {
         let Some(team) = self.app.as_ref().map(|a| a.team_id.clone()) else {
             return false;
         };
-        self.advance(cursor, &message.ts);
+        if let Some(cursor) = cursor {
+            self.advance(cursor, &message.ts);
+        }
         let key = message_key(&team, &message.channel, &message.ts);
         if self.seen.contains(&key) {
             return false;

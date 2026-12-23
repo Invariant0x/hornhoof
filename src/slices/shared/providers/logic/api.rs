@@ -1408,8 +1408,7 @@ fn chat_answer(
 
 /// F91: the executor's turn on a task. A task with a repository runs only in its copy: without a ready
 /// copy, or asked by an agent the task is not assigned to, the turn does not start (409 with the reason).
-/// A task that names no repository and every turn without a task run as before. task-copies is asked
-/// before every turn: when it says the agent has no copy of the task (any more), the task's lanes of that
+/// A turn without a task has no copy. task-copies is asked before every turn on a task: when it says the agent has no copy of the task (any more), the task's lanes of that
 /// agent end and their folders go.
 async fn task_work(state: &Shared, request: &Value) -> Result<Option<task_copy::Ready>, Response> {
     let (Some(task), Some(agent)) = (request["taskId"].as_str(), request["agentId"].as_str())
@@ -1425,12 +1424,12 @@ async fn task_work(state: &Shared, request: &Value) -> Result<Option<task_copy::
         .await
         .unwrap_or(Err("copies_unavailable"));
     let transient = matches!(answer, Err("busy" | "copies_unavailable" | "storage"));
-    if !matches!(answer, Ok(Some(_))) && !transient {
+    if answer.is_err() && !transient {
         state.lanes.close_task(agent, task).await;
         // Seam 2: the task's Codex line ends with them (server, folder, home) before the answer.
         state.codex.close_task(agent, task).await;
     }
-    answer.map_err(task_refused)
+    answer.map(Some).map_err(task_refused)
 }
 
 /// F91 A: a task's lane that did not start because its copy is no longer the lent folder at its path
@@ -2250,13 +2249,14 @@ mod tests {
         // No profile and no runtime exist here: a handler that reached the model would fail.
         // The test's own folder in the slice's temporary space, removed when dropped.
         let dir = super::super::resources().temp("chat-replay").unwrap();
-        /// task-copies: no task has a repository, so a turn on one gets as far as its letter.
+        /// task-copies: every task has its copy, so a turn on one gets as far as its letter.
         fn plain(
             _: &app_core::access::Principal,
             _: &str,
-            _: Value,
+            input: Value,
         ) -> Result<Value, app_platform::operations::OperationError> {
-            Ok(json!({ "outcome": "none" }))
+            let task = input["taskId"].as_str().unwrap_or_default();
+            Ok(json!({ "outcome": "ready", "branch": format!("task-{task}") }))
         }
         let state: Shared = Arc::new(Bridge {
             replays: replay::Replays::in_dir(dir.try_clone().unwrap()),

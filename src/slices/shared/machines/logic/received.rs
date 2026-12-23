@@ -12,8 +12,8 @@ const COPIES: &str = "shared/task-copies";
 /// How this slice asks task-copies about tasks: the application's asks the operations, the tests theirs.
 #[derive(Clone, Copy)]
 pub(super) struct Tasks {
-    /// Whether the ship's turn of `agent` on `task` has a copy (`path_of`); `Err`: the turn must not run.
-    pub(super) ready: fn(&str, &str) -> Result<bool, String>,
+    /// The ship's copy for a turn of `agent` on `task` is ready (`path_of`); `Err`: the turn must not run.
+    pub(super) ready: fn(&str, &str) -> Result<(), String>,
     /// A folder of a received task (`open_received`): `copy` or `mail`.
     pub(super) folder: fn(&str, &str) -> Result<Lent, OperationError>,
     /// `drop_received`.
@@ -38,8 +38,7 @@ impl Default for Tasks {
                 )
                 .map_err(|_| "copies_unavailable".to_owned())?;
                 match answer["outcome"].as_str() {
-                    Some("ready") => Ok(true),
-                    Some("none") => Ok(false),
+                    Some("ready") => Ok(()),
                     _ => Err(answer["reason"]
                         .as_str()
                         .unwrap_or("copies_unavailable")
@@ -140,7 +139,7 @@ impl Directory {
         if mail.write("package", &package, 0o600).is_err() {
             return failed(503, "workspace-failed");
         }
-        let (status, reply) = self.ship_turn(&client.server, body).await;
+        let (status, mut reply) = self.ship_turn(&client.server, body).await;
         if status != 200 {
             self.client_note(&format!("a task turn was refused: {reply}"));
         }
@@ -153,8 +152,14 @@ impl Directory {
             let sent = self
                 .hand_in(client, session.name, session.token, &bundle, head.trim())
                 .await;
-            if let Err((status, word)) = sent {
-                return failed(status, &word);
+            if let Err((code, word)) = sent {
+                if word != "base_moved" {
+                    return failed(code, &word);
+                }
+                // The branch is taken, the base is not: said in the turn's answer, as of a turn of the ship
+                // itself. The folder stays for the merge.
+                reply["handIn"] = json!({ "outcome": "refused", "reason": "base_moved" });
+                return (status, reply);
             }
         }
         if mail.exists("clean") {

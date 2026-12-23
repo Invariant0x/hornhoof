@@ -770,6 +770,105 @@ async fn the_refusals_over_the_limit_survive_a_restart_and_are_written_when_the_
 }
 
 #[tokio::test]
+async fn a_repeat_puts_into_force_an_approval_a_stop_left_out_of_it() {
+    let f = fixture(Some("sys-owner"));
+    let (id, hash) = f.release("1.0", &rules(&[]));
+    let (id2, hash2) = f.release("2.0", &rules(&[("strict", 1)]));
+    f.approve(&owner(), &id, &hash, None).await;
+    let active_file = f.canon().join("active.json");
+    let before = fs::read(&active_file).unwrap();
+    let (_, first) = f.approve(&owner(), &id2, &hash2, Some(&id)).await;
+    let written = f.active();
+    // The server stopped after the record and before the active edition.
+    fs::write(&active_file, &before).unwrap();
+    f.clock.fetch_add(500, Ordering::SeqCst);
+    let (s, b) = f.approve(&owner(), &id2, &hash2, None).await;
+    assert_eq!((s, code(&b)), (StatusCode::CONFLICT, "stale_active"));
+    // The repeat writes no new line.
+    let history = f.raw_history();
+    let (s, again) = f.approve(&owner(), &id2, &hash2, Some(&id)).await;
+    assert_eq!(
+        (s, again["already"].clone()),
+        (StatusCode::CREATED, json!(false)),
+        "{again}"
+    );
+    assert_eq!(again["approval"], first["approval"]);
+    assert_eq!((f.active(), f.raw_history()), (written, history));
+    // An edition a later one replaced stays replaced.
+    let (s, b) = f.approve(&owner(), &id, &hash, Some(&id2)).await;
+    assert_eq!((s, b["already"].clone()), (StatusCode::OK, json!(true)));
+    // So does a record a later decision to approve went past, even one a stop cut short.
+    fs::write(&active_file, &before).unwrap();
+    let later = Entry {
+        kind: "approve",
+        release_id: Some("3.0-aaaaaaaaaaaa".into()),
+        ..Entry::default()
+    };
+    chain::append(&f.canon_dir(), 1, later).unwrap();
+    let (s, b) = f.approve(&owner(), &id2, &hash2, Some(&id)).await;
+    assert_eq!((s, b["already"].clone()), (StatusCode::OK, json!(true)));
+    assert_eq!(fs::read(&active_file).unwrap(), before);
+}
+
+#[tokio::test]
+async fn an_approve_line_a_later_decline_overrode_is_not_taken_again() {
+    let f = fixture(Some("sys-owner"));
+    let (id, hash) = f.release("1.0", &rules(&[]));
+    f.approve(&owner(), &id, &hash, None).await;
+    // The server stopped after the line of the history, before the record.
+    fs::remove_file(f.canon().join("approvals").join(format!("{id}.json"))).unwrap();
+    fs::remove_file(f.canon().join("active.json")).unwrap();
+    let body = json!({ "release_id": id, "sha256": hash, "expected_active": null });
+    let (s, b) = f.call(&owner(), false, "/decline", Some(body)).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let (s, b) = f.approve(&owner(), &id, &hash, None).await;
+    assert_eq!(s, StatusCode::CREATED, "{b}");
+    let kinds: Vec<Value> = f.history().iter().map(|l| l["kind"].clone()).collect();
+    assert_eq!(kinds, vec!["approve", "decline", "approve"]);
+    assert_eq!(b["approval"]["history_line"]["seq"], json!(3));
+}
+
+/// Runs itself again under a file size limit, so that the history takes only the first few links.
+#[test]
+fn a_count_already_written_does_not_wait_for_the_next_start() {
+    const CHILD: &str = "CANON_FLUSH_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let module = module_path!().split_once("::").unwrap().1;
+        let out = std::process::Command::new("sh")
+            .args(["-c", "trap '' XFSZ; ulimit -f 1; exec \"$0\" \"$@\""])
+            .arg(std::env::current_exe().unwrap())
+            .arg(format!(
+                "{module}::a_count_already_written_does_not_wait_for_the_next_start"
+            ))
+            .arg("--exact")
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && text.contains("1 passed"), "{text}");
+        return;
+    }
+    let f = fixture(Some("sys-owner"));
+    let canon = f.canon_dir();
+    let waiting = (1..=8).map(|n| (format!("p{n}"), n)).collect();
+    pending::store(&canon, &waiting).unwrap();
+    flush_pending(&canon, 1);
+    let written: Vec<String> = f
+        .raw_history()
+        .split_inclusive('\n')
+        .filter(|row| row.ends_with('\n'))
+        .map(|row| {
+            let line: chain::Line = serde_json::from_str(row).unwrap();
+            line.principal_id.unwrap()
+        })
+        .collect();
+    assert!((1..8).contains(&written.len()), "{written:?}");
+    let left = pending::load(&canon);
+    assert_eq!(left.len(), 8 - written.len(), "{left:?} after {written:?}");
+    assert!(written.iter().all(|p| !left.contains_key(p)));
+}
+
+#[tokio::test]
 async fn refusals_are_recorded_without_the_request_and_over_the_limit_they_are_counted() {
     let f = fixture(Some("sys-owner"));
     let (id, hash) = f.release("1.0", &rules(&[]));

@@ -2,8 +2,10 @@
 //! owner's decisions, the incoming and outgoing queues. Every function takes `now` (ms) so tests drive time.
 //! Who may read or write what is not decided here: that is asked of the server's records (membership).
 
+use app_platform::ports::incoming::File;
 use app_platform::ports::linking::{self, Code, Expires, Linking, PENDING_TTL_MS};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) const MAX_NOTICES: usize = 200;
@@ -62,7 +64,13 @@ pub(crate) struct Link {
     /// The turns of the person's own dialogue in the app already seen, per agent.
     #[serde(default)]
     pub heard: BTreeMap<String, BTreeSet<String>>,
+    /// The person's reactions already seen as `(ts, channel, name)`; `None` until Slack was first asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reactions: Option<BTreeSet<Reaction>>,
 }
+
+/// A reaction on a message: the message's `ts` first, so the set is ordered by age.
+pub(crate) type Reaction = (String, String, String);
 
 /// The channel that carries one group conversation.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -99,6 +107,11 @@ pub(crate) struct Incoming {
     pub thread_ts: Option<String>,
     pub user: String,
     pub text: String,
+    /// What else the message held, and its files (F90). Both stay empty for a stranger.
+    #[serde(default)]
+    pub rest: Value,
+    #[serde(default)]
+    pub files: Vec<File>,
     /// Direct channel (`im`) or a channel of the workspace.
     pub direct: bool,
     #[serde(default)]
@@ -315,6 +328,7 @@ impl State {
             linked_at: now,
             threads: BTreeMap::new(),
             heard: Default::default(),
+            reactions: None,
         };
         self.pending.remove(member);
         self.unlink(member);

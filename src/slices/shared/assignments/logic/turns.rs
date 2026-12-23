@@ -26,12 +26,16 @@ fn returns(task: &Value) -> u64 {
 }
 
 const REFUSED: &str = "Ответ агента не принят";
+/// To the agent whose push of the own repository's base came after another's: said as git says it.
+const BASE_MOVED: &str = "Another task was merged into main before your push, so main did not take it; your task's branch is kept. Run `git fetch origin`, then `git checkout main && git merge origin/main`, and `git push origin main`, and return to your task with `git checkout task-";
+const UNKEPT: &str = "Результат не записан в репозиторий";
 /// Why a task's copy was not prepared (`path_of`), in the owner's words.
-const NO_COPY: [(&str, &str); 4] = [
+const NO_COPY: [(&str, &str); 5] = [
     ("copy_key", "Ключ не подходит к репозиторию"),
     ("copy_not_found", "Репозиторий не найден"),
     ("copy_branch", "Такой ветки нет"),
     ("copy_silent", "Репозиторий не отвечает"),
+    ("too_large", "Репозиторий корабля больше 256 МБ"),
 ];
 /// Any other reason a task's turn did not start.
 const UNREADY: &str = "Рабочая копия задачи недоступна";
@@ -108,19 +112,10 @@ fn letter_text(board: &Value, task: &Value, remark: Option<&str>) -> String {
             facts.insert(name.into(), value.clone());
         }
     }
-    // With `code` and no department's repository (an earlier version's) the pushed branch is the result.
-    let pushes = task["code"] == true && !task["repository"].is_object();
-    let ask = if pushes {
-        "Do the task in your copy of the project's repository, on the branch checked out there."
-    } else {
-        "Do the task. Your answer is its result, the files you hand in lie beside it."
-    };
-    let mut text = format!("{ask}\n{}", Value::Object(facts));
-    if pushes {
-        text.push_str(
-            "\nThe work is done when it is committed and pushed to your branch (git push origin HEAD): that is what gets accepted. Then report what you did.",
-        );
-    }
+    let mut text = format!(
+        "Do the task in your copy of the project's repository, on the branch checked out there. Your answer is its result, the files you hand in lie beside it.\n{}\nThe work is done when it is committed and pushed to your branch (git push origin HEAD): that is what gets accepted. If the push is refused, `git pull --no-rebase origin` your branch first: what was handed in lies there. Then report what you did.",
+        Value::Object(facts)
+    );
     if let (Some(remark), Some(result)) = (remark, task["output"]["text"].as_str()) {
         text.push_str(&format!(
             "\nYour previous result:\n{result}\nIt is returned to you with this remark, redo it:\n{remark}"
@@ -311,6 +306,7 @@ pub(super) fn due(
         let stop = task["reason"].as_str().filter(|why| {
             [GONE, UNREADY].contains(why)
                 || why.starts_with(REFUSED)
+                || why.starts_with(UNKEPT)
                 || NO_COPY.iter().any(|(_, words)| words == why)
         });
         if open(task) {
@@ -434,6 +430,16 @@ pub(super) fn refused(board: &Value, task: &str, why: &str) -> Option<Value> {
     Some(next)
 }
 
+/// The board with the answered task stopped: its result is on the card and not in the repository.
+pub(super) fn unkept(mut board: Value, task: &str, why: &str) -> Value {
+    let rows = board["items"].as_array_mut().into_iter().flatten();
+    if let Some(row) = rows.into_iter().find(|row| row["id"] == task) {
+        row["status"] = json!("blocked");
+        row["reason"] = json!(format!("{UNKEPT}: {why}"));
+    }
+    board
+}
+
 /// The board after `end` of the letter `id`; `None` when the task has moved on since that letter.
 pub(super) fn turn(
     board: &Value,
@@ -463,6 +469,12 @@ pub(super) fn turn(
             row.as_object_mut()?.remove("remark");
             if let Some(hand_in) = hand_in {
                 row["handIn"] = hand_in.clone();
+                // Back to the agent by itself, three times at most: then the card says it.
+                if hand_in["reason"] == "base_moved" && returns(row) < 3 {
+                    row["status"] = json!("pending");
+                    row["remark"] = json!(format!("{BASE_MOVED}{task}`."));
+                    count_return(row);
+                }
             }
         }
         // The mailbox has already tried three times.

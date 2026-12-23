@@ -68,7 +68,9 @@ impl Place {
     /// objects, writes none of them): every object of it is checked as `transfer.fsckObjects` checks a
     /// push (`index-pack --strict`), the commit's history must be whole, and every prerequisite must be in
     /// the mirror. Only then do the objects the commit needs move into the mirror and the branch move;
-    /// no config, hook or other ref of the bundle or the clone ever reaches it. A refusal leaves the mirror
+    /// no config, hook or other ref of the bundle or the clone ever reaches it, but one: the ship's own
+    /// repository has no other way to its base, so a base in the bundle that continues the mirror's (the
+    /// team merged) moves it forward; one that went apart from it is `base_moved`, with the branch taken. A refusal leaves the mirror
     /// as it was: `wrong_commit`, `invalid_bundle`, `not_on_base`.
     pub(in super::super) fn accept(
         &self,
@@ -106,9 +108,13 @@ impl Place {
             .ok_or_else(no_copy)?;
         let branch_ref = format!("refs/heads/{}", target.branch());
         // A kept bundle is judged by the head read here, once, and the branch is moved from that very head.
-        let judged = match way {
+        let tip = match way {
             Way::Work => None,
             Way::Kept => self.commit_of(&mirror, &branch_ref)?,
+        };
+        let judged = match &tip {
+            Some(tip) => Some(self.work_head(target, &mirror, tip.clone())?),
+            None => None,
         };
         let checking = match way {
             Way::Work => Checking::Accept(commit),
@@ -128,12 +134,28 @@ impl Place {
             &base_head,
         );
         let _ = self.root.remove_dir_all(&quarantine_rel);
-        if taken? == Passed::InBranch {
+        let (passed, merged) = taken?;
+        // A bundle may bring the base forward and leave the branch as it is.
+        let advance = |merged: Option<String>| match merged {
+            Some(merged) => {
+                // Another folded meanwhile: the branch is taken, the base is not, and the agent is told to
+                // merge again, as git says it of any push.
+                if !self.is_ancestor(&mirror, &base_head, &merged)? {
+                    return Err(refuse("base_moved", "the base moved on meanwhile"));
+                }
+                let base = format!("refs/heads/{}", target.base);
+                self.must(&mirror, &["update-ref", &base, &merged, &base_head])
+                    .map(drop)
+            }
+            None => Ok(()),
+        };
+        if passed == Passed::InBranch {
+            advance(merged)?;
             return Ok(false);
         }
         let before = match way {
             Way::Work => self.commit_of(&mirror, &branch_ref)?,
-            Way::Kept => judged,
+            Way::Kept => tip,
         }
         .unwrap_or_default();
         #[cfg(test)]
@@ -148,7 +170,39 @@ impl Place {
                 failed
             });
         }
+        advance(merged)?;
         Ok(true)
+    }
+
+    /// What a bundle of the ship's own repository has for the base: its `refs/heads/<base>`, when `base_head`
+    /// does not hold it already and its history is whole. Asked in the quarantine.
+    fn merged_base(
+        &self,
+        target: &Target,
+        quarantine: &Path,
+        base_head: &str,
+    ) -> Result<Option<String>, Refusal> {
+        if !target.is_own() {
+            return Ok(None);
+        }
+        let file = quarantine.join("incoming.bundle");
+        let file = file.to_string_lossy();
+        let base_ref = format!("refs/heads/{}", target.base);
+        let heads = self.bundle_heads(quarantine, &file, &base_ref)?;
+        let Some(named) = heads.into_iter().find(|oid| object_name(oid)) else {
+            return Ok(None);
+        };
+        let held = ["merge-base", "--is-ancestor", &named, base_head];
+        let whole = [
+            "rev-list",
+            "--objects",
+            "--quiet",
+            &named,
+            "--not",
+            base_head,
+        ];
+        let news = !self.own(quarantine, &held)?.ok() && self.own(quarantine, &whole)?.ok();
+        Ok(news.then_some(named))
     }
 
     /// A5 (F65): the one hand-in of `target` at a time; another meanwhile is `busy`. Two would share
@@ -327,18 +381,11 @@ impl Place {
             return Err(invalid(&first_line(&unbundled.err)));
         }
         let branch_ref = format!("refs/heads/{}", target.branch());
-        let heads = self.own(&quarantine, &["bundle", "list-heads", &file, &branch_ref])?;
-        let named: Vec<&str> = heads
-            .out
-            .lines()
-            .filter_map(|line| line.split_once(' '))
-            .filter(|(_, name)| *name == branch_ref)
-            .map(|(oid, _)| oid)
-            .collect();
+        let named = self.bundle_heads(&quarantine, &file, &branch_ref)?;
         // A1 (F65): one value of the task's branch, or no bundle of one commit.
         let named = match named.as_slice() {
             [] => return Err(invalid("the bundle holds no branch of this task")),
-            [one] => (*one).to_owned(),
+            [one] => one.clone(),
             _ => return Err(invalid("the bundle names the task's branch more than once")),
         };
         if commit.is_some_and(|commit| named != commit) {
@@ -426,6 +473,23 @@ impl Place {
         Ok(Passed::Work)
     }
 
+    /// Every value a bundle gives the ref `name`.
+    fn bundle_heads(
+        &self,
+        repository: &Path,
+        file: &str,
+        name: &str,
+    ) -> Result<Vec<String>, Refusal> {
+        let heads = self.own(repository, &["bundle", "list-heads", file, name])?;
+        Ok(heads
+            .out
+            .lines()
+            .filter_map(|line| line.split_once(' '))
+            .filter(|(_, named)| *named == name)
+            .map(|(oid, _)| oid.to_owned())
+            .collect())
+    }
+
     /// The quarantine of `accept`: a bare repository of the server's own whose only link to the mirror is
     /// reading its objects (`objects/info/alternates`). The bundle is checked there (check B,
     /// [`Place::checked_bundle`]), and only the objects the commit needs and the mirror lacks are packed
@@ -438,7 +502,7 @@ impl Place {
         bundle: impl Read,
         checking: Checking,
         base_head: &str,
-    ) -> Result<Passed, Refusal> {
+    ) -> Result<(Passed, Option<String>), Refusal> {
         let invalid = |why: &str| refuse("invalid_bundle", why.to_owned());
         let checked = self.checked_bundle(
             target,
@@ -451,14 +515,20 @@ impl Place {
         let (Checking::Accept(commit) | Checking::Kept { commit, .. }) = checking else {
             return Err(refuse("storage", "no commit is named to be taken"));
         };
-        if checked == Passed::InBranch {
-            return Ok(checked);
+        if checked == Passed::InBranch && !target.is_own() {
+            return Ok((checked, None));
         }
         let quarantine = self.abs(quarantine_rel)?;
         let branch_ref = format!("refs/heads/{}", target.branch());
         // Only what the commit needs and the mirror lacks: the quarantine's one ref is the task's branch,
         // and repacking it locally drops the rest of the bundle (other branches, tags).
         self.own_must(&quarantine, &["update-ref", &branch_ref, commit, ""])?;
+        let merged = self.merged_base(target, &quarantine, base_head)?;
+        if let Some(merged) = &merged {
+            // A ref of its own, so that the repacking keeps what only the base holds.
+            let base_ref = format!("refs/heads/{}", target.base);
+            self.own_must(&quarantine, &["update-ref", &base_ref, merged, ""])?;
+        }
         self.own_must(
             &quarantine,
             &[
@@ -496,7 +566,7 @@ impl Place {
                 .rename(from.join(&name), to.join(&name))
                 .map_err(|_| refuse("storage", "the taken objects cannot be put in the mirror"))?;
         }
-        Ok(checked)
+        Ok((checked, merged))
     }
 
     /// The `pack-*` files of a pack folder ending in `ending`, by name.

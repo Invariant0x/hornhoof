@@ -16,10 +16,15 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+/// What the `origin` of a copy of the ship's own repository is: a bare repository inside its `.git`.
+const ORIGIN_REPOSITORY: &str = ".git/origin.git";
+
 // Decision B, by responsibility: making the agent's clone, taking its work from a bundle, removing a
 // copy. `Place` stays the one way in; each of these adds its steps to it.
 #[path = "copies_accept.rs"]
 pub(super) mod accept;
+#[path = "copies_adopt.rs"]
+mod adopt;
 #[path = "copies_clone.rs"]
 mod clone;
 // F66 D: a session's work kept, and the task's branch exported, in folders of the slice's own.
@@ -30,6 +35,8 @@ pub(super) use kept::hex_id;
 mod proof;
 #[path = "copies_remove.rs"]
 mod remove;
+#[path = "copies_results.rs"]
+mod results;
 
 /// Build output and caches that come back by themselves: what the commit does not hold in a real folder
 /// of one of these names at the top of the agent's clone is let go by a removal, and named (R1–R4).
@@ -53,6 +60,13 @@ const REBUILDABLE: &[&str] = &[
     ".DS_Store",
 ];
 const MAX_LISTED: usize = 50;
+/// The server's identity for the refs and commits it writes itself.
+const IDENTITY: [&str; 4] = [
+    "-c",
+    "user.name=Hornhoof",
+    "-c",
+    "user.email=hornhoof@localhost",
+];
 /// The largest bundle taken (A3, F65): the bundle, its pack and the repacked pack stay well inside the
 /// room a hand-in needs.
 pub(super) const MAX_BUNDLE: u64 = 256 << 20;
@@ -225,6 +239,7 @@ struct CopyGit {
 pub(super) struct Status {
     pub(super) present: bool,
     pub(super) head: String,
+    pub(super) tip: String,
     pub(super) base_head: String,
     pub(super) ahead: u64,
     pub(super) uncommitted: Vec<String>,
@@ -383,7 +398,14 @@ impl Place {
                 _ => "storage",
             })?;
         match self.copy_kind(target).map_err(|_| "unsafe_path")? {
-            CopyKind::Clone => self.root.lend(&rel).map_err(|_| "unsafe_path"),
+            CopyKind::Clone => {
+                // Too large does not pass by itself: said as it is, never asked again as `storage` is.
+                self.refresh_origin(target).map_err(|r| match r.code {
+                    "too_large" => "too_large",
+                    _ => "storage",
+                })?;
+                self.root.lend(&rel).map_err(|_| "unsafe_path")
+            }
             CopyKind::None => Err("no_copy"),
             CopyKind::Worktree => Err("unsafe_path"),
         }
@@ -811,7 +833,7 @@ impl Place {
                 "the base branch is not a plain branch name",
             ));
         }
-        if !self.url_ok(&target.url) {
+        if !target.is_own() && !self.url_ok(&target.url) {
             return Err(refuse(
                 "invalid_url",
                 "the repository address is not an https address",
@@ -820,7 +842,8 @@ impl Place {
         Ok(())
     }
 
-    /// The task's mirror, made on first use, taken and held to the repository at `target.url`. In a step.
+    /// The task's mirror, made on first use, taken and held to the repository at `target.url`; the ship's
+    /// own repository (no address) starts with an empty commit on its base. In a step.
     fn open_mirror(&self, target: &Target) -> Result<PathBuf, Refusal> {
         let mirror_rel = self.mirror_rel(target)?;
         let mirror = self.abs(&mirror_rel)?;
@@ -835,7 +858,11 @@ impl Place {
             self.must(&making, &["init", "--bare", "-q", "."])?;
             #[cfg(test)]
             kept::seam("after_init");
-            self.own_must(&making, &["remote", "add", "origin", &target.url])?;
+            if target.is_own() {
+                self.first_commit(&making, &target.base)?;
+            } else {
+                self.own_must(&making, &["remote", "add", "origin", &target.url])?;
+            }
             let parent_rel = mirror_rel.parent().expect("mirror has a parent");
             self.make_dir(parent_rel, "the mirror folder cannot be created")?;
             self.root
@@ -846,8 +873,9 @@ impl Place {
             self.take_mirror(target)?;
         } else {
             self.take_mirror(target)?;
-            let origin = self.must(&mirror, &["remote", "get-url", "origin"])?;
-            if origin != target.url {
+            if !target.is_own()
+                && self.must(&mirror, &["remote", "get-url", "origin"])? != target.url
+            {
                 return Err(refuse(
                     "mirror_mismatch",
                     "the department's folder already holds another repository",
@@ -857,6 +885,18 @@ impl Place {
         Ok(mirror)
     }
 
+    /// An empty commit on `base`, which HEAD names: what the first task of a new repository starts from.
+    fn first_commit(&self, mirror: &Path, base: &str) -> Result<(), Refusal> {
+        let tree = self.own_must(mirror, &["hash-object", "-w", "-t", "tree", "/dev/null"])?;
+        let mut commit = IDENTITY.to_vec();
+        commit.extend(["commit-tree", tree.as_str(), "-m", "Start"]);
+        let commit = self.own_must(mirror, &commit)?;
+        let branch = format!("refs/heads/{base}");
+        self.own_must(mirror, &["update-ref", &branch, &commit, ""])?;
+        self.own_must(mirror, &["symbolic-ref", "HEAD", &branch])?;
+        Ok(())
+    }
+
     /// The base as the repository has it, brought into the mirror. It may take as long as the network does,
     /// so no step is held over it: called before one, and only the mirror's opening is a step of its own.
     pub(in super::super) fn fetch(&self, target: &Target) -> Result<(), Refusal> {
@@ -864,6 +904,10 @@ impl Place {
         let step = (!kept::in_step()).then(|| self.step_lock()).transpose()?;
         let mirror = self.open_mirror(target)?;
         drop(step);
+        // The ship's own repository is the mirror: there is nowhere to fetch from.
+        if target.is_own() {
+            return Ok(());
+        }
         #[cfg(test)]
         kept::seam("before_fetch");
         let base = &target.base;
@@ -895,6 +939,9 @@ impl Place {
     fn refresh(&self, target: &Target) -> Result<PathBuf, Refusal> {
         self.check_target(target)?;
         let mirror = self.open_mirror(target)?;
+        if target.is_own() {
+            return Ok(mirror);
+        }
         let base = &target.base;
         let origin = self
             .commit_of(&mirror, &format!("refs/remotes/origin/{base}"))?
@@ -913,23 +960,10 @@ impl Place {
                 // cleanly; otherwise the base stays as it is.
                 if let Ok(tree) = self.merge(&mirror, &local, &origin)? {
                     let message = format!("Merge origin/{base} into {base}");
-                    let commit = self.must(
-                        &mirror,
-                        &[
-                            "-c",
-                            "user.name=Hornhoof",
-                            "-c",
-                            "user.email=hornhoof@localhost",
-                            "commit-tree",
-                            &tree,
-                            "-p",
-                            &local,
-                            "-p",
-                            &origin,
-                            "-m",
-                            &message,
-                        ],
-                    )?;
+                    let mut commit = IDENTITY.to_vec();
+                    commit.extend(["commit-tree", &tree, "-p", &local, "-p", &origin]);
+                    commit.extend(["-m", &message]);
+                    let commit = self.must(&mirror, &commit)?;
                     self.must(&mirror, &["update-ref", &local_ref, &commit, &local])?;
                 }
             }
@@ -943,7 +977,8 @@ impl Place {
         let mirror = self.mirror(target)?;
         let branch_ref = format!("refs/heads/{}", target.branch());
         let base_ref = format!("refs/heads/{}", target.base);
-        let head = self.commit_of(&mirror, &branch_ref)?.unwrap_or_default();
+        let tip = self.commit_of(&mirror, &branch_ref)?.unwrap_or_default();
+        let head = self.work_head(target, &mirror, tip.clone())?;
         let base_head = self.commit_of(&mirror, &base_ref)?.unwrap_or_default();
         let ahead = if head.is_empty() || base_head.is_empty() {
             0
@@ -968,6 +1003,7 @@ impl Place {
         Ok(Status {
             present,
             head,
+            tip,
             base_head,
             ahead,
             uncommitted,
@@ -985,10 +1021,11 @@ impl Place {
         let status = self.status(target)?;
         let mirror = self.mirror(target)?;
         let branch = target.branch();
-        if branch == target.base
-            || status.head.is_empty()
-            || self.is_ancestor(&mirror, &status.head, &status.base_head)?
-            || self.on_remote(&mirror, &branch, &status.head)?
+        if target.is_own()
+            || branch == target.base
+            || status.tip.is_empty()
+            || self.is_ancestor(&mirror, &status.tip, &status.base_head)?
+            || self.on_remote(target, &mirror, &status.tip)?
         {
             return Ok(());
         }
@@ -1000,13 +1037,18 @@ impl Place {
         Ok(())
     }
 
-    /// Whether the repository holds `head` under the branch's own name, by the mirror's record of it.
+    /// Whether the repository holds `head` under the branch's own name, by the mirror's record of it; the
+    /// ship's own repository is the mirror, so what it was handed it holds.
     pub(super) fn on_remote(
         &self,
+        target: &Target,
         mirror: &Path,
-        branch: &str,
         head: &str,
     ) -> Result<bool, Refusal> {
+        if target.is_own() {
+            return Ok(true);
+        }
+        let branch = target.branch();
         let tracking = format!("refs/remotes/origin/{branch}");
         Ok(self.commit_of(mirror, &tracking)?.as_deref() == Some(head))
     }
@@ -1015,9 +1057,9 @@ impl Place {
     pub(super) fn waits_in_repository(&self, target: &Target) -> Result<bool, Refusal> {
         let status = self.status(target)?;
         let mirror = self.mirror(target)?;
-        Ok(!status.head.is_empty()
-            && !self.is_ancestor(&mirror, &status.head, &status.base_head)?
-            && self.on_remote(&mirror, &target.branch(), &status.head)?)
+        Ok(!status.tip.is_empty()
+            && !self.is_ancestor(&mirror, &status.tip, &status.base_head)?
+            && self.on_remote(target, &mirror, &status.tip)?)
     }
 
     /// Changed and untracked files of a copy made by an earlier version, through the server's git dir for
@@ -1100,6 +1142,10 @@ fn config_notes(mirror_rel: &Path) -> (PathBuf, PathBuf) {
 }
 
 impl Target {
+    /// The ship's own repository, which has no address: the mirror is all there is of it.
+    pub(super) fn is_own(&self) -> bool {
+        self.url.is_empty()
+    }
     pub(super) fn branch(&self) -> String {
         format!("task-{}", self.task_id)
     }

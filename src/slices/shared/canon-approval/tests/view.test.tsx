@@ -1,9 +1,44 @@
+import { isValidElement, type ReactNode } from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { LocaleProvider } from "#locale";
-import { ApprovalScreen, type ScreenProps } from "../ui/web/view";
+import CanonApproval, { ApprovalScreen, type ScreenProps } from "../ui/web/view";
+import { copy } from "../ui/web/labels";
 import { approve, BASE, decline, fetchDiff, fetchOverview, type Diff, type Overview } from "../ui/web/client";
 import { mayApprove } from "../ui/web/model";
+
+// With `on`, the hooks of the whole screen live in these cells, so the test can call it without a DOM. Off, React's own.
+const hooks = vi.hoisted(() => ({ on: false, at: 0, cells: [] as { value: unknown }[] }));
+const cell = (initial: unknown) => (hooks.cells[hooks.at++] ??= { value: initial });
+vi.mock("react", async (original) => {
+  const actual = await original<typeof import("react")>();
+  return {
+    ...actual,
+    useState: (initial: unknown) => {
+      if (!hooks.on) return actual.useState(initial);
+      const own = cell(initial);
+      return [own.value, (next: unknown) => (own.value = next)];
+    },
+    useRef: (initial: unknown) => {
+      if (!hooks.on) return actual.useRef(initial);
+      const own = cell({ current: initial });
+      return own.value;
+    },
+    useCallback: (run: () => void, deps: unknown[]) => (hooks.on ? run : actual.useCallback(run, deps)),
+    useEffect: (run: () => void, deps: unknown[]) => {
+      if (!hooks.on) return actual.useEffect(run, deps);
+      const own = cell(false);
+      if (!own.value) {
+        own.value = true;
+        run();
+      }
+    },
+  };
+});
+vi.mock("#locale", async (original) => {
+  const actual = await original<typeof import("#locale")>();
+  return { ...actual, useCopy: (words: typeof copy) => (hooks.on ? words.en : actual.useCopy(words)) };
+});
 
 const diff: Diff = {
   release_id: "2.0-0123456789ab",
@@ -17,7 +52,7 @@ const diff: Diff = {
     changed: [{ rule: "slices.id.maxSegment", before: 48, after: 32 }],
   },
   projects: ["proj-a", "proj-b"],
-  becomes_errors: { rules: 2, removed: 1, touched: 3, projects: 2 },
+  becomes_errors: { rules: 2, removed: 1 },
   migration: "move docs/ to decisions/",
   compat: ["web-server"],
 };
@@ -132,5 +167,59 @@ describe("what the screen sends", () => {
   test("a refusal reaches the screen as an error with the status and the server's words", async () => {
     stub(403, { error: "Это может только владелец системы", code: "not_system_owner" });
     await expect(fetchOverview()).rejects.toMatchObject({ status: 403, message: "Это может только владелец системы" });
+  });
+});
+
+describe("an answer that comes late", () => {
+  afterEach(() => {
+    hooks.on = false;
+    vi.unstubAllGlobals();
+  });
+
+  const find = (node: ReactNode): ScreenProps | undefined => {
+    if (Array.isArray(node)) return node.map(find).find(Boolean);
+    if (!isValidElement<{ children?: ReactNode }>(node)) return undefined;
+    return node.type === ApprovalScreen ? (node.props as unknown as ScreenProps) : find(node.props.children);
+  };
+  const settle = () => new Promise((done) => setTimeout(done));
+  const open = async () => {
+    const answers = new Map<string, (body: unknown) => void>();
+    vi.stubGlobal("fetch", (url: string) => {
+      if (url === BASE) return Promise.resolve(new Response(JSON.stringify(overview)));
+      return new Promise<Response>((done) => answers.set(url.replace(/.*[=/]/, ""), (body) => done(new Response(JSON.stringify(body)))));
+    });
+    Object.assign(hooks, { on: true, cells: [] });
+    const show = () => {
+      hooks.at = 0;
+      return find(CanonApproval());
+    };
+    show();
+    await settle();
+    const answer = async (key: string, body: unknown) => {
+      answers.get(key)!(body);
+      await settle();
+    };
+    return { show, answer };
+  };
+
+  test("the answer for an earlier pick does not cover the later one", async () => {
+    const { show, answer } = await open();
+    show()!.onPick("first");
+    show()!.onPick("second");
+    await answer("second", { ...diff, release_id: "second" });
+    await answer("first", { ...diff, release_id: "first" });
+    expect(show()!.diff?.release_id).toBe("second");
+  });
+
+  test("a pick still on its way does not cover the result of a decision", async () => {
+    const { show, answer } = await open();
+    show()!.onPick("first");
+    await answer("first", diff);
+    show()!.onPick("second");
+    show()!.onDecline();
+    await answer("decline", { already: false });
+    await answer("second", { ...diff, release_id: "second" });
+    expect(show()!.diff).toBeUndefined();
+    expect(show()!.result).toBe(copy.en.declined);
   });
 });

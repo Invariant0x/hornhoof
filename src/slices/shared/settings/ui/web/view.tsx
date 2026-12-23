@@ -19,7 +19,6 @@ import { SettingSwitch } from "./SettingSwitch";
 import { UpdateSettings } from "./update";
 import { autosave, type SaveSettings, type SettingsError } from "./autosave";
 import {
-  normalise,
   defaults,
   aboutState,
   type AboutState,
@@ -31,7 +30,6 @@ import {
   type Installation,
 } from "./model";
 import s from "./settings.module.css";
-export { defaults, normalise, type Config };
 
 type Props = Partial<Feature> & {
   externalLink?: ReactNode;

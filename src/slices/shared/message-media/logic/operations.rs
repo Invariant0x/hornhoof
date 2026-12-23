@@ -1,4 +1,5 @@
-//! What message-media offers to other slices (see `contract/operations.json`): the inbox binds the
+//! What message-media offers to other slices (see `contract/operations.json`): a service that carries talk from
+//! outside hands over the bytes of a file (`receive`); the inbox binds the
 //! files of a letter to it (`attach`) and lets them go if the letter is not written (`release`);
 //! the receiving agent's line gets the bytes of a file that was sent to it (`export`) and says what
 //! its CLI made of it in the turn (`delivered`).
@@ -7,9 +8,11 @@ use app_platform::operations::OperationError;
 use app_platform::storage::{SliceStore, StoreError};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::io::Read;
 
 use super::api::media::{self, Thread};
-use super::api::{Attachment, Delivery, paths, refer};
+use super::api::{Attachment, Delivery, known_in_project, paths, refer};
 
 const PASSED: &str = "passed";
 
@@ -23,6 +26,7 @@ pub(super) const EXPORT_PIECE: u64 = 1024 * 1024;
 pub(super) fn handle(who: &Principal, op: &str, input: Value) -> Result<Value, OperationError> {
     let store = super::api::configured_store();
     match op {
+        "receive" => receive(&store, &known_in_project, who, &input),
         "attach" => attach(&store, who, &input),
         "confirm" => confirm(&store, who, &input),
         "release" => release(&store, who, &input),
@@ -30,6 +34,7 @@ pub(super) fn handle(who: &Principal, op: &str, input: Value) -> Result<Value, O
         "delivered" => delivered(&store, who, &input),
         "hand" => hand(&store, &input),
         "names" => names(&store, &input),
+        "made" => made(&store, &input),
         "line" => input["agent"]
             .as_str()
             .and_then(|agent| lines::open(agent, input["task"].as_str()))
@@ -87,6 +92,41 @@ fn names(store: &SliceStore, input: &Value) -> Result<Value, OperationError> {
     Ok(json!({ "names": names }))
 }
 
+/// The files agents made in a conversation, with their bytes up to `most`.
+fn made(store: &SliceStore, input: &Value) -> Result<Value, OperationError> {
+    let thread = input["thread"]
+        .as_str()
+        .and_then(Thread::parse)
+        .ok_or(OperationError::Invalid("thread"))?;
+    let most = input["most"]
+        .as_u64()
+        .ok_or(OperationError::Invalid("most"))?;
+    let mut files = Vec::new();
+    for (of, a) in super::api::store::records(store) {
+        let by_agent = a
+            .attached_to
+            .as_deref()
+            .is_some_and(|m| m.starts_with(lines::MADE));
+        if of != thread || !a.is_sent() || !by_agent {
+            continue;
+        }
+        let blob = super::api::blob_of(&a, &of).ok_or(OperationError::Internal)?;
+        let Ok(Some((mut file, size))) = store.open_blob(&blob) else {
+            return Err(OperationError::Internal);
+        };
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)
+            .map_err(|_| OperationError::Internal)?;
+        let sha256: String = Sha256::digest(&bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let data = (size <= most).then(|| STANDARD.encode(&bytes));
+        files.push(json!({ "name": a.name, "size": size, "sha256": sha256, "data": data }));
+    }
+    Ok(json!({ "files": files }))
+}
+
 /// The captain's files of a talk that stand on no task yet go with these tasks, as references to the same bytes.
 pub(super) fn pin(
     store: &SliceStore,
@@ -142,6 +182,76 @@ fn record(
     super::api::store::record(store, thread, id).map_err(|_| OperationError::Internal)
 }
 
+/// A file a linked person sent to the bot: the same draft an upload makes, of any type.
+pub(super) fn receive(
+    store: &SliceStore,
+    known: &dyn Fn(&Thread) -> bool,
+    who: &Principal,
+    input: &Value,
+) -> Result<Value, OperationError> {
+    if who.id.is_empty() {
+        return Err(OperationError::Forbidden);
+    }
+    let Some(thread) = input["thread"].as_str().and_then(Thread::parse) else {
+        return Ok(refused("invalid_thread", None));
+    };
+    if !known(&thread) {
+        return Ok(refused("unknown_conversation", None));
+    }
+    let bytes = input["data"]
+        .as_str()
+        .and_then(|data| STANDARD.decode(data).ok())
+        .ok_or(OperationError::Invalid("data"))?;
+    if bytes.is_empty() {
+        return Ok(refused("empty_file", None));
+    }
+    if bytes.len() > media::MAX_BYTES {
+        return Ok(refused("media_too_large", None));
+    }
+    let name = media::clean_name(input["name"].as_str().unwrap_or_default());
+    let declared = input["type"].as_str().unwrap_or_default();
+    // A type nobody knows is only ever downloaded.
+    let mime = media::sniff(&bytes, declared, &name).unwrap_or("application/octet-stream");
+    let size = bytes.len() as u64;
+    let mut a = Attachment::draft(
+        &thread,
+        name,
+        mime.to_owned(),
+        size,
+        super::api::now_ms(),
+        None,
+    );
+    a.by = (!who.owner).then(|| who.id.clone());
+    match super::api::store::write_new(store, &thread, &a, &bytes) {
+        Ok(()) => Ok(json!({
+            "outcome": "received", "id": a.id, "name": a.name, "type": a.mime, "size": a.size,
+        })),
+        Err(e) if e.is_quota() => Ok(refused("quota_exceeded", None)),
+        Err(_) => Err(OperationError::Internal),
+    }
+}
+
+/// Whether `who` may bind these files to a letter: a file a person brought, only that person; any other, as the
+/// conversation says.
+fn may_bind<'a>(
+    store: &SliceStore,
+    who: &Principal,
+    thread: &Thread,
+    ids: impl Iterator<Item = &'a str>,
+) -> Result<bool, OperationError> {
+    let by_rule = rooms::may_bind(who, thread);
+    let mut any = false;
+    for id in ids.filter(|id| media::valid_id(id)) {
+        any = true;
+        match record(store, thread, id)?.and_then(|a| a.by) {
+            Some(by) if by != who.id => return Ok(false),
+            None if !by_rule => return Ok(false),
+            _ => {}
+        }
+    }
+    Ok(any || by_rule)
+}
+
 pub(super) fn attach(
     store: &SliceStore,
     who: &Principal,
@@ -150,7 +260,8 @@ pub(super) fn attach(
     let Some(thread) = input["thread"].as_str().and_then(Thread::parse) else {
         return Ok(refused("invalid_thread", None));
     };
-    if !rooms::may_bind(who, &thread) {
+    let named = input["files"].as_array().into_iter().flatten();
+    if !may_bind(store, who, &thread, named.filter_map(|f| f["id"].as_str()))? {
         return Err(OperationError::Forbidden);
     }
     let letter = input["letter"]
@@ -225,7 +336,7 @@ pub(super) fn confirm(
     who: &Principal,
     input: &Value,
 ) -> Result<Value, OperationError> {
-    let Some((thread, letter, ids)) = letter_ids(who, input)? else {
+    let Some((thread, letter, ids)) = letter_ids(store, who, input)? else {
         return Ok(refused("invalid_thread", None));
     };
     if thread.is_room() {
@@ -260,7 +371,7 @@ pub(super) fn release(
     who: &Principal,
     input: &Value,
 ) -> Result<Value, OperationError> {
-    let Some((thread, letter, ids)) = letter_ids(who, input)? else {
+    let Some((thread, letter, ids)) = letter_ids(store, who, input)? else {
         return Ok(refused("invalid_thread", None));
     };
     if thread.is_room() {
@@ -278,13 +389,15 @@ type LetterIds<'a> = (Thread, &'a str, Vec<String>);
 
 /// `{thread, letter, ids}` of confirm and release, from the same caller as attach.
 fn letter_ids<'a>(
+    store: &SliceStore,
     who: &Principal,
     input: &'a Value,
 ) -> Result<Option<LetterIds<'a>>, OperationError> {
     let Some(thread) = input["thread"].as_str().and_then(Thread::parse) else {
         return Ok(None);
     };
-    if !rooms::may_bind(who, &thread) {
+    let named = input["ids"].as_array().into_iter().flatten();
+    if !may_bind(store, who, &thread, named.filter_map(Value::as_str))? {
         return Err(OperationError::Forbidden);
     }
     let letter = input["letter"]

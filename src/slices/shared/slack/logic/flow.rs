@@ -1,5 +1,6 @@
-//! Reading Slack: the direct channels of the bot, the threads of linked people and the bound channels.
+//! Reading Slack: the direct channels of the bot, the bound channels and the threads in both.
 
+use super::content;
 use super::engine::Engine;
 use super::model::Incoming;
 use super::queue::{ts_after, ts_key};
@@ -9,7 +10,8 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::sync::atomic::Ordering;
 
-const HISTORY_LIMIT: u32 = 100;
+/// Replies asked of one thread at once.
+const REPLIES_LIMIT: u32 = 100;
 const HISTORY_PAGES: usize = 50;
 /// The most Slack advises to ask at once.
 const DIALOG_LIMIT: u32 = 200;
@@ -19,9 +21,11 @@ fn seconds(ms: u64) -> String {
     format!("{}.000000", ms / 1000)
 }
 
-/// What a round learnt of threads whose root is out of the look: how many were asked, and which wait.
-#[derive(Default)]
-struct Look {
+/// One round of looks: whose lines are the bot's own, when the app was connected, how many threads were
+/// asked, and which of those whose root is out of the look wait.
+struct Look<'a> {
+    bot: &'a str,
+    since: String,
     asked: usize,
     old: Vec<(String, String)>,
 }
@@ -33,35 +37,11 @@ fn next_page(answer: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// The text as the person typed it: Slack gives `&`, `<` and `>` as entities.
-fn typed(text: &str) -> String {
-    text.replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&amp;", "&")
-}
-
-/// A message a person wrote, not one of Slack's or a bot's. A reply also sent to the channel is one.
-fn plain(m: &Value, bot: &str) -> Option<(String, String, String, Option<String>)> {
-    let other = |s: &Value| !s.is_null() && s != "thread_broadcast";
-    if m.get("bot_id").is_some() || m.get("subtype").is_some_and(other) {
-        return None;
-    }
-    let (ts, user, text) = (m["ts"].as_str()?, m["user"].as_str()?, m["text"].as_str()?);
-    (user != bot && !text.trim().is_empty()).then(|| {
-        (
-            ts.to_owned(),
-            user.to_owned(),
-            typed(text),
-            m["thread_ts"].as_str().map(str::to_owned),
-        )
-    })
-}
-
 impl Engine {
     // ----- reading -----
 
-    /// One round of reading Slack: the direct channels of the bot, the threads of linked people and the
-    /// channels that are bound. Whatever arrives is kept together with the new cursors.
+    /// One round of reading Slack: the direct channels of the bot, the channels that are bound and the
+    /// threads in them. Whatever arrives is kept together with the new cursors.
     pub async fn poll_once(&self) -> Result<usize, WebError> {
         let Some(api) = self.api() else {
             self.set_status("idle");
@@ -105,26 +85,6 @@ impl Engine {
                 dialogs.insert(id.to_owned());
             }
         }
-        // Threads whose root is out of the look: the live ones are asked each round, of the others one a round.
-        let mut look = Look::default();
-        for dm in &dialogs {
-            let Some(place) = due() else { continue };
-            let roots = links.values().filter(|l| &l.dm == dm);
-            let roots: Vec<&String> = roots.flat_map(|l| l.threads.values()).collect();
-            let read = self
-                .read_dialog(api, dm, &roots, bot, since, &mut look)
-                .await;
-            total += self
-                .settled(None, read)
-                .inspect_err(|_| self.cut_at(place))?;
-        }
-        if !look.old.is_empty() {
-            let next = self.old.fetch_add(1, Ordering::Relaxed) % look.old.len();
-            let (dm, root) = &look.old[next];
-            let read = self.read_replies(api, dm, root, bot).await;
-            total += self.settled(None, read)?;
-            look.asked += 1;
-        }
         let bound: Vec<(String, String)> = self
             .read(|s| {
                 s.channels
@@ -134,21 +94,47 @@ impl Engine {
                     .collect()
             })
             .map_err(|_| WebError::unreachable())?;
-        self.places.store(
-            (dialogs.len() + bound.len()).max(look.asked),
-            Ordering::Relaxed,
-        );
+        // One look per channel, and one request per thread it says to ask: the pause follows the larger.
+        self.places
+            .store(dialogs.len() + bound.len(), Ordering::Relaxed);
+        let mut look = Look {
+            bot,
+            since: seconds(since),
+            asked: 0,
+            old: Vec::new(),
+        };
+        for dm in &dialogs {
+            let Some(place) = due() else { continue };
+            let roots = links.values().filter(|l| &l.dm == dm);
+            let roots: Vec<&String> = roots.flat_map(|l| l.threads.values()).collect();
+            let read = self.read_channel(api, dm, None, &roots, &mut look).await;
+            total += self
+                .settled(None, read)
+                .inspect_err(|_| self.cut_at(place))?;
+        }
+        // Of the threads of agents that are out of the look and quiet for a day, one a round.
+        if !look.old.is_empty() {
+            let next = self.old.fetch_add(1, Ordering::Relaxed) % look.old.len();
+            let (dm, root) = look.old[next].clone();
+            let oldest = self.read_to(&format!("{dm}/{root}"));
+            let oldest = oldest.unwrap_or_else(|| root.clone());
+            total += self
+                .thread(api, &dm, (&root, &oldest), true, &mut look)
+                .await?;
+        }
         let seen = seen(self).await?;
         for (id, conversation) in bound {
             let Some(place) = due() else { continue };
+            let department = Some((conversation.as_str(), &seen));
             let read = self
-                .read_bound(api, &id, &conversation, &seen, bot, since)
+                .read_channel(api, &id, department, &[], &mut look)
                 .await;
             total += self
                 .settled(Some(&id), read)
                 .inspect_err(|_| self.cut_at(place))?;
         }
         self.cut_at(0);
+        total += self.reactions(api, bot).await?;
         Ok(total)
     }
 
@@ -221,45 +207,100 @@ impl Engine {
         Ok(list)
     }
 
-    /// A department channel. People write to each other in Slack too: before a line is taken in, and as soon as
-    /// the rights on the ship changed, who may not read leaves. A quiet channel asks Slack for nothing else.
-    async fn read_bound(
+    /// A direct channel or a department one: one look at its history gives the new lines and says which
+    /// threads have something newer than what was read, so a quiet channel costs one request. A thread
+    /// started by somebody else than an agent is read from where the channel was read to; once its root left the look it
+    /// is not asked any more (a known limit). A root of an agent that more than a page of later messages
+    /// pushed out is asked itself: at once if somebody wrote in it during the last day, otherwise it goes to
+    /// `old` and waits for its turn.
+    ///
+    /// `department`: the conversation of a department channel. People write to each other in Slack too: before
+    /// a line or a reply is taken in, and as soon as the rights on the ship changed, who may not read leaves.
+    async fn read_channel(
         &self,
         api: &dyn WebApi,
         channel: &str,
-        conversation: &str,
-        seen: &Seen,
-        bot: &str,
-        since: u64,
+        department: Option<(&str, &Seen)>,
+        roots: &[&String],
+        look: &mut Look<'_>,
     ) -> Result<usize, WebError> {
-        let messages = self.history(api, channel, since).await?;
-        let lines = messages
-            .as_array()
-            .is_some_and(|m| m.iter().any(|m| plain(m, bot).is_some()));
-        if lines || !self.holds(channel, &seen.allowed(conversation)) {
-            admit(self, api, channel, conversation).await?;
+        let read_to = self.read_to(channel);
+        let read_to = read_to.unwrap_or_else(|| look.since.clone());
+        let page = self.history(api, channel, &read_to).await?;
+        let new: Vec<Value> = page
+            .iter()
+            .filter(|m| m["ts"].as_str().is_some_and(|t| ts_after(t, &read_to)))
+            .cloned()
+            .collect();
+        // The threads to ask, each with where it was read to.
+        let mut threads: Vec<(String, String)> = Vec::new();
+        for parent in &page {
+            let (Some(root), Some(latest)) =
+                (parent["ts"].as_str(), parent["latest_reply"].as_str())
+            else {
+                continue;
+            };
+            let oldest = self.read_to(&format!("{channel}/{root}"));
+            let oldest = oldest.unwrap_or_else(|| {
+                let agents = roots.iter().any(|r| *r == root);
+                let later = !agents && ts_after(&read_to, root);
+                if later { &read_to } else { root }.to_owned()
+            });
+            if ts_after(latest, &oldest) {
+                threads.push((root.to_owned(), oldest));
+            }
         }
-        self.take(channel, channel, false, None, bot, &messages)
+        let day_ago = seconds(self.now().saturating_sub(DAY_SECONDS * 1000));
+        for root in roots {
+            if page.iter().any(|m| m["ts"].as_str() == Some(root.as_str())) {
+                continue;
+            }
+            let oldest = self.read_to(&format!("{channel}/{root}"));
+            let oldest = oldest.unwrap_or_else(|| (*root).clone());
+            if ts_after(&oldest, &day_ago) {
+                threads.push(((*root).clone(), oldest));
+            } else {
+                look.old.push((channel.to_owned(), (*root).clone()));
+            }
+        }
+        if let Some((conversation, seen)) = department {
+            let lines =
+                !threads.is_empty() || new.iter().any(|m| content::read(m, look.bot).is_some());
+            if lines || !self.holds(channel, &seen.allowed(conversation)) {
+                admit(self, api, channel, conversation).await?;
+            }
+        }
+        // Kept before the cursor of the channel moves: a thread that cannot be read now is asked again from here.
+        if !threads.is_empty() {
+            self.change(|s| {
+                for (root, oldest) in &threads {
+                    s.advance(&format!("{channel}/{root}"), oldest);
+                }
+            })
+            .map_err(|_| WebError::unreachable())?;
+        }
+        let direct = department.is_none();
+        let new = Value::Array(new);
+        let mut total = self.take(channel, channel, direct, None, look.bot, &new)?;
+        for (root, oldest) in &threads {
+            total += self
+                .thread(api, channel, (root, oldest), direct, look)
+                .await?;
+        }
+        Ok(total)
     }
 
-    /// A private dialog: one look at its history gives the new lines and says which threads have something
-    /// newer than what was read, so a quiet dialog costs one request whatever the number of agents. A root that
-    /// more than a page of later messages pushed out of the look is asked itself: at once if somebody wrote in
-    /// it during the last day, otherwise it goes to `old` and waits for its turn.
-    async fn read_dialog(
+    /// The history of a channel, newest first, back to what was read.
+    async fn history(
         &self,
         api: &dyn WebApi,
-        dm: &str,
-        roots: &[&String],
-        bot: &str,
-        since: u64,
-        look: &mut Look,
-    ) -> Result<usize, WebError> {
-        let read_to = self.read_to(dm).unwrap_or_else(|| seconds(since));
+        channel: &str,
+        read_to: &str,
+    ) -> Result<Vec<Value>, WebError> {
         let mut page = Vec::new();
         let mut next: Option<String> = None;
         for _ in 0..HISTORY_PAGES {
-            let mut params = json!({ "channel": dm, "limit": DIALOG_LIMIT });
+            let mut params = json!({ "channel": channel, "limit": DIALOG_LIMIT });
             if let Some(cursor) = &next {
                 params["cursor"] = json!(cursor);
             }
@@ -268,47 +309,14 @@ impl Engine {
             // The newest come first: once the page reaches what was read, nothing new is further back.
             let reached = page
                 .iter()
-                .any(|m| m["ts"].as_str().is_some_and(|t| !ts_after(t, &read_to)));
+                .any(|m| m["ts"].as_str().is_some_and(|t| !ts_after(t, read_to)));
             next = next_page(&answer).filter(|_| !reached);
             if next.is_none() {
-                break;
+                return Ok(page);
             }
         }
-        if next.is_some() {
-            return Err(WebError::unreachable());
-        }
-        let new = page
-            .iter()
-            .filter(|m| m["ts"].as_str().is_some_and(|t| ts_after(t, &read_to)))
-            .cloned()
-            .collect();
-        let mut total = self.take(dm, dm, true, None, bot, &Value::Array(new))?;
-        for root in roots {
-            let parent = page
-                .iter()
-                .find(|m| m["ts"].as_str() == Some(root.as_str()));
-            let read = self.read_to(&format!("{dm}/{root}"));
-            if let Some(parent) = parent {
-                let latest = parent["latest_reply"].as_str();
-                if latest.is_none_or(|t| !ts_after(t, read.as_deref().unwrap_or(root))) {
-                    continue;
-                }
-            } else {
-                let last = read.as_deref().unwrap_or(root);
-                if !ts_after(
-                    last,
-                    &seconds(self.now().saturating_sub(DAY_SECONDS * 1000)),
-                ) {
-                    look.old.push((dm.to_owned(), (*root).clone()));
-                    continue;
-                }
-            }
-            // One thread that Slack refuses (its root deleted) holds up none of the others.
-            let read = self.read_replies(api, dm, root, bot).await;
-            total += self.settled(None, read)?;
-            look.asked += 1;
-        }
-        Ok(total)
+        // Not read to its end: nothing is kept, and the next round asks again from the same cursor.
+        Err(WebError::unreachable())
     }
 
     fn read_to(&self, cursor: &str) -> Option<String> {
@@ -316,50 +324,32 @@ impl Engine {
         read.ok().flatten()
     }
 
-    /// The new messages of one channel.
-    async fn history(
+    /// What is new in the thread `(root, read to)`. One thread that Slack refuses (its root deleted) holds
+    /// up none of the others.
+    async fn thread(
         &self,
         api: &dyn WebApi,
         channel: &str,
-        since: u64,
-    ) -> Result<Value, WebError> {
-        let oldest = self.read_to(channel).unwrap_or_else(|| seconds(since));
-        // Slack gives the newest first: the run is read to its end before the cursor moves.
-        let mut messages = Vec::new();
-        let mut next: Option<String> = None;
-        for _ in 0..HISTORY_PAGES {
-            let mut params =
-                json!({ "channel": channel, "oldest": oldest, "limit": HISTORY_LIMIT });
-            if let Some(cursor) = &next {
-                params["cursor"] = json!(cursor);
-            }
-            let page = api.call("conversations.history", params).await?;
-            messages.extend(page["messages"].as_array().cloned().unwrap_or_default());
-            next = next_page(&page);
-            if next.is_none() {
-                return Ok(Value::Array(messages));
-            }
-        }
-        // Not read to its end: nothing is kept, and the next round asks again from the same cursor.
-        Err(WebError::unreachable())
-    }
-
-    async fn read_replies(
-        &self,
-        api: &dyn WebApi,
-        dm: &str,
-        root: &str,
-        bot: &str,
+        (root, oldest): (&str, &str),
+        direct: bool,
+        look: &mut Look<'_>,
     ) -> Result<usize, WebError> {
-        let key = format!("{dm}/{root}");
-        let oldest = self.read_to(&key).unwrap_or_else(|| root.to_owned());
-        let page = api
-            .call(
-                "conversations.replies",
-                json!({ "channel": dm, "ts": root, "oldest": oldest, "limit": HISTORY_LIMIT }),
-            )
-            .await?;
-        self.take(&key, dm, true, Some(root), bot, &page["messages"])
+        look.asked += 1;
+        self.places.fetch_max(look.asked, Ordering::Relaxed);
+        let params =
+            json!({ "channel": channel, "ts": root, "oldest": oldest, "limit": REPLIES_LIMIT });
+        let read = match api.call("conversations.replies", params).await {
+            Ok(page) => self.take(
+                &format!("{channel}/{root}"),
+                channel,
+                direct,
+                Some(root),
+                look.bot,
+                &page["messages"],
+            ),
+            Err(e) => Err(e),
+        };
+        self.settled(None, read)
     }
 
     /// Keeps the new messages of one channel or thread, oldest first, with the new cursor.
@@ -376,23 +366,31 @@ impl Engine {
             .as_array()
             .into_iter()
             .flatten()
-            .filter_map(|m| plain(m, bot))
-            .filter(|(ts, ..)| root != Some(ts.as_str()))
-            .map(|(ts, user, mut text, thread)| {
+            .filter_map(|m| content::read(m, bot))
+            .filter(|m| root != Some(m.ts.as_str()))
+            .map(|mut m| {
                 // What a stranger says is not kept at all: only that there was somebody to answer. A link
                 // code is how one stops being a stranger.
-                let known = self.read(|s| s.member_by_slack(&user).is_some());
-                let code = text.trim_start().get(..5);
-                if !known.unwrap_or(false) && !code.is_some_and(|c| c.eq_ignore_ascii_case("link "))
-                {
-                    text.clear();
+                let known = self.read(|s| s.member_by_slack(&m.user).is_some());
+                if !known.unwrap_or(false) {
+                    let code = m.words.trim_start().get(..5);
+                    if !code.is_some_and(|c| c.eq_ignore_ascii_case("link ")) {
+                        m.words.clear();
+                    }
+                    m.rest = Value::Null;
+                    m.files.clear();
                 }
                 Incoming {
                     channel: channel.to_owned(),
-                    thread_ts: root.map(str::to_owned).or(thread).filter(|t| *t != ts),
-                    ts,
-                    user,
-                    text,
+                    thread_ts: root
+                        .map(str::to_owned)
+                        .or(m.thread_ts)
+                        .filter(|t| *t != m.ts),
+                    ts: m.ts,
+                    user: m.user,
+                    text: m.words,
+                    rest: m.rest,
+                    files: m.files,
                     direct,
                     attempts: 0,
                     next_at: 0,
@@ -409,7 +407,7 @@ impl Engine {
         let mut kept = 0;
         self.change(|s| {
             for m in found {
-                kept += usize::from(s.keep(cursor, m));
+                kept += usize::from(s.keep(Some(cursor), m));
             }
             if let Some(ts) = newest {
                 s.advance(cursor, ts);

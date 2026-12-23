@@ -1,4 +1,26 @@
 {
+  "receive": {
+    "callers": [
+      "shared/telegram",
+      "shared/slack"
+    ],
+    "caller": "shared/telegram and shared/slack, as the linked person whose message brought the file",
+    "input": {
+      "thread": "direct:<agentId> or group:<departmentId>: where the person's letter goes",
+      "name": "the file's name as the service gave it",
+      "type": "the type the service declared; it only chooses between audio and video",
+      "data": "the bytes of the file, base64 (standard alphabet, padded), at most 50 MiB"
+    },
+    "output": {
+      "outcome": "received | refused",
+      "id": "when received",
+      "name": "when received: cleaned as for an upload",
+      "type": "when received: from the bytes; application/octet-stream when not recognised (downloaded only)",
+      "size": "when received",
+      "reason": "when refused: invalid_thread | unknown_conversation | empty_file | media_too_large | quota_exceeded"
+    },
+    "rule": "writes the same draft as an upload. A direct conversation needs its agent in the crew and not excluded. A person who is not the owner is recorded on the file (by): only that person attaches, confirms and releases it, it is not listed by GET /files and cannot be taken"
+  },
   "attach": {
     "callers": [
       "shared/inbox"
@@ -18,7 +40,7 @@
       "reason": "when refused: media_not_found | size_mismatch | already_attached | invalid_thread | too_many",
       "id": "when refused: the attachment the reason is about"
     },
-    "rule": "the inbox resolves the active agent recipients of group:crew and group:room-… and binds a seat for each one. Only a crew principal may write in group:crew, a selected member may write in a custom room. Other conversations require the owner. Every file must be a draft of this same conversation (or already attached to this same letter: a repeat is the same answer) with exactly the size named. All or nothing. The files are pending until confirm; a file still pending after ten minutes (the letter was never written: cancelled, broken, crashed) is a draft again. Afterwards the file can no longer be removed as a draft nor swept. A department (group:<departmentId>) is asked of departments `roster`: the recipient must be an agent of that department now, and the file belongs to the line (group:<departmentId>/<line>). A meeting (meeting:<scope>) is asked of team-log `meeting_line` as the owner, with the reply the letter names (`meeting_<reply>`): the reply must be the recipient's own and the recipient in the meeting now; the file belongs to the captain's line the reply answers (meeting:<scope>/<parent>). A file belongs to one line, and one agent has one letter for it. A recipient who is not in the conversation, a reply that is not his, no recipient: invalid_thread, nothing is taken. A direct conversation takes no recipient and asks no one"
+    "rule": "the inbox resolves the active agent recipients of group:crew and group:room-… and binds a seat for each one. Only a crew principal may write in group:crew, a selected member may write in a custom room. Other conversations require the owner. A file brought by a person who is not the owner (by) is bound, confirmed and released only by that person, in any conversation. Every file must be a draft of this same conversation (or already attached to this same letter: a repeat is the same answer) with exactly the size named. All or nothing. The files are pending until confirm; a file still pending after ten minutes (the letter was never written: cancelled, broken, crashed) is a draft again. Afterwards the file can no longer be removed as a draft nor swept. A department (group:<departmentId>) is asked of departments `roster`: the recipient must be an agent of that department now, and the file belongs to the line (group:<departmentId>/<line>). A meeting (meeting:<scope>) is asked of team-log `meeting_line` as the owner, with the reply the letter names (`meeting_<reply>`): the reply must be the recipient's own and the recipient in the meeting now; the file belongs to the captain's line the reply answers (meeting:<scope>/<parent>). A file belongs to one line, and one agent has one letter for it. A recipient who is not in the conversation, a reply that is not his, no recipient: invalid_thread, nothing is taken. A direct conversation takes no recipient and asks no one"
   },
   "confirm": {
     "callers": [
@@ -116,6 +138,14 @@
     "caller": "shared/assignments, for the letter of a task",
     "input": { "thread": "meeting:task/<taskId>" },
     "output": { "names": "the names of the files that are there for good" },
+    "rule": "read only"
+  },
+  "made": {
+    "callers": ["shared/task-copies"],
+    "serviceActors": { "shared/task-copies": "task-copies" },
+    "caller": "shared/task-copies, as its service account, when it commits what a task gave to the task's branch",
+    "input": { "thread": "meeting:task/<taskId>", "most": "the largest file whose bytes are asked for" },
+    "output": { "files": "the files agents made that are there for good: { name, size, sha256, data: base64, absent over `most` }" },
     "rule": "read only"
   },
   "line": {

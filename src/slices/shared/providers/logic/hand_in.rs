@@ -42,9 +42,11 @@ pub(in super::super) fn due(body: &Value) -> bool {
     body["taskId"].is_string()
 }
 
-/// Git's arguments: the task's branch only, to standard output, nothing the clone could make run.
-fn args(task: &str) -> Vec<String> {
+/// Git's arguments: the task's branch only (in the ship's own repository the base beside it, which has no
+/// other way there), to standard output, nothing the clone could make run.
+fn args(task: &str, base: Option<&str>) -> Vec<String> {
     let branch = format!("refs/heads/task-{task}");
+    let base = base.map(|base| format!("refs/heads/{base}"));
     [
         "-c",
         "core.hooksPath=/dev/null",
@@ -56,9 +58,32 @@ fn args(task: &str) -> Vec<String> {
         "-",
         branch.as_str(),
     ]
-    .iter()
-    .map(|s| (*s).to_owned())
+    .into_iter()
+    .chain(base.as_deref())
+    .map(str::to_owned)
     .collect()
+}
+
+/// In the copy of a task of the ship's own repository: what stands in for it, the copy's `origin`.
+pub(super) const ORIGIN: &str = ".git/origin.git";
+
+/// Git's arguments bringing the base pushed into the copy's own `origin` into the copy's base, forward only.
+pub(super) fn pushed(base: &str) -> Vec<String> {
+    let spec = format!("refs/heads/{base}:refs/heads/{base}");
+    [
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "core.fsmonitor=false",
+        "fetch",
+        "--quiet",
+        "--no-tags",
+        "--update-head-ok",
+        ORIGIN,
+        spec.as_str(),
+    ]
+    .map(str::to_owned)
+    .to_vec()
 }
 
 /// Hands the work of `agent`'s turn on `task` in: the outbox, the bundle, and task-copies' answer for its
@@ -123,10 +148,16 @@ async fn bundle_in(
     task: &str,
     copies: &Copies,
 ) -> Result<(Vec<u8>, Lent), &'static str> {
-    let (program, mut line) = line_of(copy.enter(git, &args(task)))?;
     let call = copies.call;
     let (who, what) = (agent.to_owned(), task.to_owned());
-    let have = blocking(move || Ok(task_copy::mirrored(call, &who, &what))).await?;
+    let (have, base) = blocking(move || Ok(task_copy::mirrored(call, &who, &what))).await?;
+    if let Some(base) = &base {
+        // What the turn pushed into the base of its `origin` (the ship's own repository inside the copy)
+        // is the copy's base too, when it continues it; a push that does not is left there.
+        let (program, line) = line_of(copy.enter(git, &pushed(base)))?;
+        let _ = bundled(&program, &line, home, Vec::new(), MAX_BUNDLE).await;
+    }
+    let (program, mut line) = line_of(copy.enter(git, &args(task, base.as_deref())))?;
     // Git's arguments end the line. The history before what the mirror has stays out of the bundle; that
     // head's own change goes again, so a branch with nothing new still makes one that names it (`unchanged`).
     line.extend(have.map(|commit| format!("^{commit}^@")));

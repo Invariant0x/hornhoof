@@ -5,6 +5,7 @@
 use super::model::{App, Link, Person, State};
 use super::web::{Clients, WebApi};
 use app_core::relay::Journal;
+use app_platform::ports::incoming::Receive;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -73,6 +74,8 @@ pub(crate) struct Engine {
     clock: Arc<dyn Fn() -> u64 + Send + Sync>,
     random: Arc<dyn Fn() -> [u8; 16] + Send + Sync>,
     pub(super) paused: Arc<dyn Fn() -> bool + Send + Sync>,
+    /// Where the files of a message go.
+    pub(super) receive: Receive,
     status: Mutex<&'static str>,
     /// Held through a whole structure transfer or binding, Slack calls included, so two never interleave.
     pub setup: tokio::sync::Mutex<()>,
@@ -90,6 +93,9 @@ pub(crate) struct Engine {
     pub refused: Mutex<Vec<Refusal>>,
     /// When the own dialogues of the people in the app were last looked at.
     pub heard_at: AtomicU64,
+    /// When a person's reactions may be asked for again, and whose turn it is.
+    pub react_after: AtomicU64,
+    pub react_turn: AtomicUsize,
     /// Which of the old threads is asked next.
     pub old: AtomicUsize,
     /// Where a rate limit cut the last round of reading: the next one goes on from there.
@@ -112,6 +118,7 @@ pub(crate) struct Parts {
     pub clock: Arc<dyn Fn() -> u64 + Send + Sync>,
     pub random: Arc<dyn Fn() -> [u8; 16] + Send + Sync>,
     pub paused: Arc<dyn Fn() -> bool + Send + Sync>,
+    pub receive: Receive,
 }
 
 pub(crate) const INBOX: &str = "shared/inbox";
@@ -128,6 +135,9 @@ impl Engine {
             clock: parts.clock,
             random: parts.random,
             paused: parts.paused,
+            receive: parts.receive,
+            react_after: AtomicU64::new(0),
+            react_turn: AtomicUsize::new(0),
             status: Mutex::new("idle"),
             setup: tokio::sync::Mutex::new(()),
             cut: AtomicUsize::new(0),
