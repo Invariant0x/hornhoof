@@ -5,7 +5,7 @@
 //! `runtime/terminal.rs`) only attaches read-only to the same tmux session.
 use super::super::{Dir, Kind, Lent};
 use super::{
-    failure,
+    capacity, failure,
     profiles::Target,
     replay::Trace,
     runtime::{
@@ -76,7 +76,7 @@ pub(super) const OPENCODE_NO_GATEWAY: &str = "OpenCode: профиль не по
 const BROKEN: &str = "Сбой линии, ход не выполнен";
 /// F94: the downloaded client is not the file that was checked: the next line takes another.
 const CHANGED_CLIENT: &str = "Клиент изменён или обновлён. Повторите ход";
-const BUSY: &str = "Операция уже выполняется, повторите позже";
+pub(super) const BUSY: &str = "Операция уже выполняется, повторите позже";
 const PAUSED: &str = "Операция приостановлена";
 /// The tmux of the line before (a restart left it running) did not end when asked.
 const OLD_TMUX: &str = "Прежний сеанс линии не завершился, повторите позже";
@@ -106,7 +106,6 @@ const SETTLE: Duration = Duration::from_millis(300);
 const CAP: usize = 64 * 1024 * 1024;
 /// The home of the usage pane, inside its own folder.
 pub(super) const HOME: &str = "home";
-const LANES: usize = 64;
 
 /// Which CLI the lane runs; decides the command line, the first-start dialogs and the journal format.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -2167,6 +2166,33 @@ pub(super) struct Lanes {
     gateways: Option<Gateways>,
     /// F94: the lanes of a downloaded client's trial are a container agent's, with these variables too.
     trial: Option<Vec<(String, String)>>,
+    /// Whether these lines are among those that make room for one more.
+    registered: Arc<std::sync::OnceLock<()>>,
+}
+
+impl capacity::Lines for Lanes {
+    fn look(&self) -> capacity::Step<'_, (bool, Option<Duration>)> {
+        Box::pin(async move {
+            let map = self.map.lock().await;
+            (!map.is_empty(), self.idlest(&map).map(|(idle, ..)| idle))
+        })
+    }
+
+    fn end_idlest(&self) -> capacity::Step<'_, bool> {
+        Box::pin(async move {
+            let found = {
+                let mut map = self.map.lock().await;
+                let idlest = self.idlest(&map);
+                idlest.and_then(|(_, k, held)| map.remove(&k).map(|l| (k, l, held)))
+            };
+            let Some((k, lane, _held)) = found else {
+                return false;
+            };
+            lane.stop().await;
+            self.mark(k, End::Stopped);
+            true
+        })
+    }
 }
 
 /// Liza B (captain, 3, "when a run closes"): a chat turn that opened (and so marked) a task's copy. However
@@ -2278,6 +2304,18 @@ impl Lanes {
     /// the same socket waits until the old one is gone.
     fn hold(&self, key: &Key) -> Option<tokio::sync::OwnedMutexGuard<()>> {
         self.turn_of(key).try_lock_owned().ok()
+    }
+
+    /// The longest idle line that may be ended now: no reply running, nothing starting under its key, and
+    /// nobody looking at its terminal.
+    fn idlest(
+        &self,
+        map: &HashMap<Key, Arc<NativeLane>>,
+    ) -> Option<(Duration, Key, tokio::sync::OwnedMutexGuard<()>)> {
+        map.iter()
+            .filter(|(_, l)| !l.busy() && !terminal::watched(l.as_ref()))
+            .filter_map(|(k, l)| Some((l.idle_for(), k.clone(), self.hold(k)?)))
+            .max_by_key(|(idle, ..)| *idle)
     }
 
     /// Waits for the lines `pick` names that are being started now, so what looks for a line or ends it
@@ -2471,28 +2509,12 @@ impl Lanes {
         if !super::clients::usable(program).await {
             return Err(CHANGED_CLIENT.into());
         }
-        // Lines started at the same moment each see the room free, so the limit is a soft one.
-        let mut map = self.map.lock().await;
-        let mut room = None;
-        if map.len() >= LANES {
-            let mut idle: Option<(Key, Duration, _)> = None;
-            for (k, l) in map.iter() {
-                if !l.busy()
-                    && idle.as_ref().is_none_or(|(_, t, _)| l.idle_for() > *t)
-                    && let Some(held) = self.hold(k)
-                {
-                    idle = Some((k.clone(), l.idle_for(), held));
-                }
-            }
-            let Some((k, _, held)) = idle else {
-                return Err(BUSY.into());
-            };
-            room = map.remove(&k).map(|l| (k, l, held));
-        }
-        drop(map);
-        if let Some((k, l, _held)) = room {
-            l.stop().await;
-            self.mark(k, End::Stopped);
+        self.registered.get_or_init(|| {
+            let lanes = self.clone();
+            capacity::register(move || Some(Arc::new(lanes.clone())));
+        });
+        if !capacity::room().await {
+            return Err(BUSY.into());
         }
         match NativeLane::start(&target.id, agent, target, spec, task, self).await {
             Ok(lane) => {

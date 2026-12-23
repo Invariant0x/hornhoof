@@ -71,8 +71,9 @@ pub(super) fn left(
 
 /// Whether the same letter may be given again: the client refused the turn and nothing of it was done. A
 /// task's turn (`task`) may have worked unseen, so only a limit known to have come first counts for it.
+/// A busy line was never asked at all.
 pub(super) fn nothing_done(error: &str, task: bool) -> bool {
-    waiting(error).is_some() || !task && of(error).is_some()
+    error == super::lane::BUSY || waiting(error).is_some() || !task && of(error).is_some()
 }
 
 /// The reason's code and the words of a marked failure; `None` for any other error.

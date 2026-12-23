@@ -15,6 +15,7 @@ pub mod documents;
 mod errors;
 pub mod facts;
 mod machine_door;
+pub mod memory;
 #[cfg(test)]
 mod open_rule;
 pub mod operations;

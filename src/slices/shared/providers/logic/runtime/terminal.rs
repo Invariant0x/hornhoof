@@ -5,12 +5,12 @@ use axum::http::StatusCode;
 use rand_core::{OsRng, RngCore};
 use serde::Serialize;
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     io,
     path::PathBuf,
     process::Stdio,
     sync::{
-        Arc, Mutex as Std,
+        Arc, LazyLock, Mutex as Std,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant as StdInstant},
@@ -53,6 +53,22 @@ pub(in super::super) trait PaneTarget: Send + Sync {
     fn typing(&self) -> bool {
         true
     }
+}
+
+/// When each pane was last looked at through a view, by its private folder.
+static LOOKED: LazyLock<Std<HashMap<PathBuf, StdInstant>>> = LazyLock::new(Default::default);
+
+fn look_at(t: &dyn PaneTarget) {
+    let mut looked = LOOKED.lock().unwrap_or_else(|e| e.into_inner());
+    looked.retain(|_, at| at.elapsed() < VIEWER_IDLE_TTL);
+    looked.insert(t.dir().path().to_owned(), StdInstant::now());
+}
+
+/// A person has this pane open: a view of it was read or typed into just now.
+pub(in super::super) fn watched(t: &dyn PaneTarget) -> bool {
+    let looked = LOOKED.lock().unwrap_or_else(|e| e.into_inner());
+    let at = looked.get(t.dir().path());
+    at.is_some_and(|at| at.elapsed() < VIEWER_IDLE_TTL)
 }
 
 /// tmux session name inside every private socket.
@@ -654,6 +670,7 @@ impl Viewer {
 
         let mut id = [0u8; 16];
         OsRng.fill_bytes(&mut id);
+        look_at(t.as_ref());
         Ok(Viewer {
             id: id.iter().map(|b| format!("{b:02x}")).collect(),
             dims: (cols, rows),
@@ -715,6 +732,7 @@ impl Viewer {
     }
 
     pub(in super::super) fn touch(&self) {
+        look_at(self.target.as_ref());
         *self.last_active.lock().unwrap_or_else(|e| e.into_inner()) = StdInstant::now();
     }
 
