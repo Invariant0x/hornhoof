@@ -516,6 +516,9 @@ pub(super) async fn reply(
             .call(target, &turn.agent, "chat", call)
             .await
             .map_err(|status| {
+                if status == super::capacity::FULL {
+                    return lane::BUSY.to_string();
+                }
                 let said = match status {
                     axum::http::StatusCode::PAYLOAD_TOO_LARGE => REPLY_TOO_LARGE,
                     _ => "OpenCode unavailable",

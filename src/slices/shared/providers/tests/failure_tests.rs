@@ -10,4 +10,7 @@ fn only_a_turn_with_nothing_done_is_given_again() {
     let worked = left(true, None, Some(Reason::Limit), "limit".into());
     assert!(!nothing_done(&worked, false) && !nothing_done(&worked, true));
     assert_eq!(of(&worked), None);
+    // Its mark comes off, or the letter that waits for room would never be given again.
+    let busy = super::super::lane::BUSY;
+    assert!(nothing_done(busy, true) && nothing_done(busy, false));
 }

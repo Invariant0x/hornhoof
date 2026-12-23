@@ -6,6 +6,7 @@ mod account;
 mod antigravity;
 #[path = "attachments.rs"]
 mod attachments;
+mod capacity;
 #[path = "chat.rs"]
 mod chat;
 #[path = "claude.rs"]
@@ -1393,6 +1394,11 @@ fn chat_answer(
                 body["handIn"] = hand_in;
             }
             Json(body).into_response()
+        }
+        // Another turn runs in the line, or there is no room for one more: the letter waits.
+        Err(error) if error == lane::BUSY => {
+            report(ActivityState::Cancelled);
+            busy()
         }
         Err(error) => match consent::refused(&error) {
             // F54: the owner's decision is due in the CLI's own screen; not a failure of the line.

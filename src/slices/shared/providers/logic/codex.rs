@@ -51,7 +51,6 @@ type Reapable = (Vec<Arc<Lane>>, Vec<(String, Arc<Viewer>)>);
 /// The chosen lane, the lane it replaced, and whether it was newly inserted.
 type Selected = (Arc<Lane>, Option<Arc<Lane>>, bool);
 
-const MAX_LANES: usize = 32;
 const IDLE_TTL: Duration = Duration::from_secs(5 * 60);
 const RPC_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_WS_FRAME: usize = 2 * 1024 * 1024;
@@ -1565,6 +1564,9 @@ impl Lane {
             return Err(StatusCode::CONFLICT);
         }
         ensure_headroom().await?;
+        if !super::capacity::room().await {
+            return Err(super::capacity::FULL);
+        }
         let prefs = self.prefs();
         let lane_life = self.life.subscribe();
         let task = self.copy.as_ref().map(|line| line.task.as_str());
@@ -1802,8 +1804,51 @@ pub(super) async fn turn(
     reply.ok()?.ok()
 }
 
+impl Lane {
+    /// `None`: no Codex runs here, or it is starting or ending (a start is counted by `capacity::room`, and
+    /// asks while it holds `live`). `Some(None)`: one does and is at work or watched; else how long it has
+    /// stood idle.
+    fn open_idle(&self) -> Option<Option<Duration>> {
+        let live = self.live.try_lock().ok()?;
+        let server = live.server.as_ref().filter(|s| !s.exited())?;
+        let now = Instant::now();
+        let watched = terminal::watched(server.as_ref());
+        let free = !self.is_busy() && !watched;
+        Some(free.then(|| now.saturating_duration_since(self.last_used())))
+    }
+}
+
+impl super::capacity::Lines for StdMutex<HashMap<Key, Arc<Lane>>> {
+    fn look(&self) -> super::capacity::Step<'_, (bool, Option<Duration>)> {
+        Box::pin(async move {
+            let map = self.lock().unwrap_or_else(|e| e.into_inner());
+            let lines = map.iter().map(|(key, lane)| (lane.open_idle(), key));
+            let (runs, idlest) = super::capacity::idlest(lines);
+            (runs, idlest.map(|(idle, _)| idle))
+        })
+    }
+
+    fn end_idlest(&self) -> super::capacity::Step<'_, bool> {
+        Box::pin(async move {
+            let found = {
+                let mut map = self.lock().unwrap_or_else(|e| e.into_inner());
+                let lines = map
+                    .iter()
+                    .map(|(key, lane)| (lane.open_idle(), key.clone()));
+                let (_, idlest) = super::capacity::idlest(lines);
+                idlest.and_then(|(_, key)| map.remove(&key))
+            };
+            let Some(lane) = found else {
+                return false;
+            };
+            lane.stop().await;
+            true
+        })
+    }
+}
+
 pub(super) struct Manager {
-    lanes: StdMutex<HashMap<Key, Arc<Lane>>>,
+    lanes: Arc<StdMutex<HashMap<Key, Arc<Lane>>>>,
     /// The gateway of a `codex_api` task's line; by default none.
     access: Access,
     /// How a task's line ends its copy's mark (task-copies' `end_turn`; tests give theirs).
@@ -1819,8 +1864,11 @@ impl Default for Manager {
 impl Manager {
     /// A manager whose `codex_api` task lines get their gateway from `access`.
     pub(super) fn with_access(access: Access) -> Self {
+        let lanes: Arc<StdMutex<HashMap<Key, Arc<Lane>>>> = Arc::default();
+        let held = Arc::downgrade(&lanes);
+        super::capacity::register(move || Some(held.upgrade()?));
         Self {
-            lanes: StdMutex::new(HashMap::new()),
+            lanes,
             access,
             marks: super::task_copy::copies_op,
         }
@@ -2033,28 +2081,6 @@ impl Manager {
             return Ok((fresh, old, true));
         }
 
-        let mut evicted = None;
-        if map.len() >= MAX_LANES {
-            let now = Instant::now();
-            let victim = map
-                .iter()
-                .filter_map(|(k, lane)| {
-                    if lane.is_busy() {
-                        return None;
-                    }
-                    let live = lane.live.try_lock().ok()?;
-                    if live.pane.as_ref().is_some_and(|p| !p.stale(now)) {
-                        return None;
-                    }
-                    Some((k.clone(), lane.last_used()))
-                })
-                .min_by_key(|(_, t)| *t)
-                .map(|(k, _)| k);
-            let Some(victim_key) = victim else {
-                return Err(StatusCode::CONFLICT);
-            };
-            evicted = map.remove(&victim_key);
-        }
         let fresh = Arc::new(Lane::with_copy(
             agent.to_owned(),
             prefs,
@@ -2062,7 +2088,7 @@ impl Manager {
             gate,
         ));
         map.insert(key, fresh.clone());
-        Ok((fresh, evicted, true))
+        Ok((fresh, None, true))
     }
 
     /// The gateway of a `codex_api` line of (profile, agent, task); `task` is empty without one.
@@ -2112,7 +2138,8 @@ impl Manager {
             old_lane.stop().await;
         }
         lane.touch();
-        lane.open(target).await.map(|_| ())
+        let opened = lane.open(target).await.map(|_| ());
+        opened.map_err(super::capacity::for_view)
     }
 
     /// One turn of the employee's line; with `task`, the executor's turn on that task, on the task's own
@@ -2177,6 +2204,7 @@ impl Manager {
         let server = lane.open(target).await.map_err(|status| match status {
             StatusCode::CONFLICT => MSG_CANCELLED.to_string(),
             MOVED => COPY_MOVED.to_string(),
+            super::capacity::FULL => super::lane::BUSY.to_string(),
             _ => MSG_START_FAILED.to_string(),
         })?;
         let lane_life = lane.life.subscribe();
@@ -2355,6 +2383,21 @@ mod task_tests;
 mod tests {
     use super::super::{Bridge, Shared, chat_reply};
     use super::*;
+
+    #[tokio::test]
+    async fn a_line_that_is_starting_alone_does_not_keep_itself_out() {
+        use super::super::capacity::{Lines, make_room};
+        let lanes: Arc<StdMutex<HashMap<Key, Arc<Lane>>>> = Arc::default();
+        let lane = Arc::new(Lane::new("mira".to_owned(), Prefs::default()));
+        lanes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(key("p1", "mira", None), lane.clone());
+        // As while `open` starts Codex and asks for room.
+        let _starting = lane.live.lock().await;
+        let lines: Vec<Arc<dyn Lines>> = vec![lanes];
+        assert!(make_room(&lines, false, || false).await);
+    }
     use axum::{
         body::{Body, to_bytes},
         extract::State,

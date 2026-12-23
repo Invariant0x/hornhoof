@@ -160,6 +160,16 @@ impl Room {
         *self.last.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
     }
 
+    /// `None`: no server runs here, or it is starting or ending (a start is counted by `capacity::room`, and
+    /// asks while it holds `live`). `Some(None)`: one does and is at work or watched; else how long it has
+    /// stood idle.
+    fn open_idle(&self) -> Option<Option<Duration>> {
+        let live = self.live.try_lock().ok()?;
+        let session = live.session.as_ref().filter(|s| !s.exited())?;
+        let free = self.busy.try_lock().is_ok() && !terminal::watched(session.as_ref());
+        Some(free.then(|| self.last_used().elapsed()))
+    }
+
     fn last_used(&self) -> Instant {
         *self.last.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -211,6 +221,9 @@ impl Room {
         }
         let bin = opencode_bin()?;
         rt.ensure_headroom().await?;
+        if !super::capacity::room().await {
+            return Err(super::capacity::FULL);
+        }
         let upstream = rt
             .upstream(&self.binding, self.kind == Kind::LocalModel)
             .await?;
@@ -639,6 +652,40 @@ impl ProfileRooms {
     }
 }
 
+impl super::capacity::Lines for ProfileRooms {
+    fn look(&self) -> super::capacity::Step<'_, (bool, Option<Duration>)> {
+        Box::pin(async move {
+            // Rooms held by someone else right now are taken as running and not idle.
+            let Ok(rooms) = self.rooms.try_lock() else {
+                return (true, None);
+            };
+            let (runs, idlest) =
+                super::capacity::idlest(rooms.iter().map(|(id, room)| (room.open_idle(), id)));
+            (runs, idlest.map(|(idle, _)| idle))
+        })
+    }
+
+    fn end_idlest(&self) -> super::capacity::Step<'_, bool> {
+        Box::pin(async move {
+            let found = {
+                let Ok(mut rooms) = self.rooms.try_lock() else {
+                    return false;
+                };
+                let lines = rooms
+                    .iter()
+                    .map(|(id, room)| (room.open_idle(), id.clone()));
+                let (_, idlest) = super::capacity::idlest(lines);
+                idlest.and_then(|(_, id)| rooms.remove(&id))
+            };
+            let Some(room) = found else {
+                return false;
+            };
+            room.stop().await;
+            true
+        })
+    }
+}
+
 pub(super) struct Runtime {
     /// Rooms by profile ID: the ID the crew record names (`profileId`), so the crew reconcile
     /// (`forget_agent_outside`) and the terminal mirror (`pane`) find the same rooms.
@@ -959,7 +1006,7 @@ fn report_agent_error(agent: &str, status: StatusCode) {
         StatusCode::UNAUTHORIZED => State::SignIn,
         StatusCode::TOO_MANY_REQUESTS => State::Limit,
         StatusCode::GATEWAY_TIMEOUT => State::Timeout,
-        StatusCode::CONFLICT => State::Cancelled,
+        StatusCode::CONFLICT | super::capacity::FULL => State::Cancelled,
         _ => State::Failure,
     };
     activity::report(Source::Agent, agent, state);
@@ -1163,7 +1210,12 @@ impl Runtime {
     fn profile_entry(&self, name: &str) -> Arc<ProfileRooms> {
         let mut map = self.profiles.lock().unwrap_or_else(|e| e.into_inner());
         map.entry(name.to_string())
-            .or_insert_with(|| Arc::new(ProfileRooms::new()))
+            .or_insert_with(|| {
+                let rooms = Arc::new(ProfileRooms::new());
+                let held = Arc::downgrade(&rooms);
+                super::capacity::register(move || Some(held.upgrade()?));
+                rooms
+            })
             .clone()
     }
 
@@ -1733,7 +1785,8 @@ impl Runtime {
         {
             data["model"] = json!(model);
         }
-        self.call(target, agent, "open", data).await.map(|_| ())
+        let opened = self.call(target, agent, "open", data).await.map(|_| ());
+        opened.map_err(super::capacity::for_view)
     }
 
     pub(super) async fn connected(&self, t: &Target) -> Result<bool, String> {

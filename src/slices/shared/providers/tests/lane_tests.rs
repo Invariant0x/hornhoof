@@ -445,6 +445,27 @@ async fn a_card_without_a_live_line_is_given_the_assignment_and_never_an_invente
     );
 }
 
+/// A line whose terminal a person has open is not idle: no room is made by closing it under their hands.
+#[tokio::test]
+async fn a_line_a_person_is_looking_at_is_not_idle() {
+    use super::super::capacity::Lines;
+    let rig = Rig::new("watched");
+    let lanes = Lanes::default();
+    let (lane, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
+    assert_eq!(lane.ask("первый").await.unwrap(), "ответ #1: первый");
+    assert!(lanes.look().await.1.is_some(), "nobody looks: it is idle");
+    let (_, life) = tokio::sync::watch::channel(false);
+    let viewer = Viewer::attach(lane.clone(), 100, 30, lane.redactor(), life)
+        .await
+        .unwrap();
+    viewer.read(0).await.unwrap();
+    assert_eq!(lanes.look().await, (true, None));
+    assert!(!lanes.end_idlest().await);
+    assert!(lane.alive().await);
+    viewer.close().await;
+    lanes.revoke_profile(&rig.target.id).await;
+}
+
 #[tokio::test]
 async fn viewing_never_asks_the_model_and_closing_the_view_keeps_the_work() {
     let rig = Rig::new("view");
@@ -563,6 +584,28 @@ async fn a_limit_of_a_native_line_is_the_reason_of_its_502() {
         assert_eq!(failure::Reason::of(status), why, "{status}");
     }
     lanes.revoke_profile(&rig.target.id).await;
+}
+
+/// No room for one more line, or its turn is taken: the answer the inbox waits on, not a failure.
+#[tokio::test]
+async fn a_busy_line_is_answered_as_busy() {
+    use super::super::{chat_answer, console};
+    use axum::http::StatusCode;
+    let hub = console::Hub::default();
+    let turn = hub.reserve("busy-profile", "busy-agent").unwrap();
+    let reply = chat_answer(
+        Err(super::BUSY.to_owned()),
+        &turn,
+        "busy-agent",
+        false,
+        None,
+    );
+    assert_eq!(reply.status(), StatusCode::CONFLICT);
+    let body = axum::body::to_bytes(reply.into_body(), 1024).await.unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap()["code"],
+        "busy"
+    );
 }
 
 /// One lane, one message, its answer; bounded so that a turn the lane never ends fails the test.
