@@ -47,10 +47,8 @@ pub(super) enum Key {
     Home,
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub(super) struct Size(pub u32, pub u32);
-
-pub(super) fn dimensions(png: &[u8]) -> Result<Size> {
+/// Refuses what is not a whole picture of a screen.
+pub(super) fn dimensions(png: &[u8]) -> Result<()> {
     if png.len() < 45
         || png.len() > PNG_LIMIT
         || !png.starts_with(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
@@ -63,41 +61,11 @@ pub(super) fn dimensions(png: &[u8]) -> Result<Size> {
     if w == 0 || h == 0 || w > 8192 || h > 8192 || w * h > 24_000_000 {
         return Err(Error::Screen);
     }
-    Ok(Size(w, h))
+    Ok(())
 }
 
-fn inside(size: Size, x: u16, y: u16) -> bool {
-    u32::from(x) < size.0 && u32::from(y) < size.1
-}
-
-// Android's input text expands %s. Split literal %s at that boundary as
-// in V1, without introducing Enter (which could submit a form).
-fn phone_text(value: &str) -> Result<Vec<u8>> {
-    if value.is_empty() || value.len() > 512 || !value.bytes().all(|b| matches!(b, b' '..=b'~')) {
-        return Err(Error::Text);
-    }
-    let mut output = Vec::with_capacity(value.len() + 1);
-    let mut count = 0;
-    let mut lines = 1;
-    for b in value.bytes() {
-        if count >= 48 || (b == b's' && output.last() == Some(&b'%')) {
-            output.push(b'\n');
-            count = 0;
-            lines += 1;
-        }
-        if b == b' ' {
-            output.extend_from_slice(b"%s");
-        } else {
-            output.push(b);
-        }
-        count += 1;
-    }
-    if lines > 12 {
-        return Err(Error::Text);
-    }
-    output.push(b'\n');
-    Ok(output)
-}
+/// The most of a text typed at once, in bytes.
+pub(super) const TEXT_MOST: usize = 4096;
 
 fn decode_photo(raw: &str) -> Result<Vec<u8>> {
     if raw.len() > 2 * 1024 * 1024 {
@@ -128,11 +96,10 @@ fn decode_photo(raw: &str) -> Result<Vec<u8>> {
     Err(Error::Photo)
 }
 
-/// A command ready to go: what is run, what it is fed, and whether it opens a draft, whose answer is read.
-pub(super) type Ready = (String, Vec<u8>, bool);
+/// The longest drag, in milliseconds: shorter than the time a command has.
+const SWIPE_MOST: u16 = 5000;
 
 const IMAGES: &str = "content://media/external/images/media";
-const TYPE: &str = r#"while IFS= read -r line; do input text "$line" || exit 1; done"#;
 const SHARE: &str = r#"body=$(cat) || exit 1; am start -W -a android.intent.action.SEND --es android.intent.extra.TEXT "$body""#;
 
 fn row_id(value: &str) -> Result<u64> {
@@ -219,55 +186,63 @@ impl Adb {
         Err(Error::Photo)
     }
 
-    /// The command and the check after it that the phone is still the one bound.
+    /// The command of an operation and what it is fed, sent to the phone. Who the phone is was asked when the screen
+    /// was opened.
     pub async fn act(
         &self,
         binding: &Binding,
-        size: Size,
         operation: Operation,
         pause: &PauseGate,
         pause_epoch: u64,
     ) -> Result<()> {
-        let ready = self
-            .ready(binding, size, operation, pause, pause_epoch)
-            .await?;
-        self.go(binding, ready).await?;
-        self.verify(binding).await
-    }
-
-    /// The command of an operation and what it is fed; `true`: it opens a draft, and what it prints is read.
-    async fn command(
-        &self,
-        binding: &Binding,
-        size: Size,
-        operation: Operation,
-        pause: &PauseGate,
-        pause_epoch: u64,
-    ) -> Result<Ready> {
         let mut input = Vec::new();
+        let mut opens = false;
         let command = match operation {
-            Operation::Tap { x, y } if inside(size, x, y) => format!("input tap {x} {y}"),
+            Operation::Tap { x, y } => format!("input tap {x} {y}"),
             Operation::Swipe {
                 x,
                 y,
                 to_x,
                 to_y,
                 ms,
-            } if inside(size, x, y) && inside(size, to_x, to_y) && (1..=1000).contains(&ms) => {
+            } if (1..=SWIPE_MOST).contains(&ms) => {
                 format!("input swipe {x} {y} {to_x} {to_y} {ms}")
             }
             Operation::Key { key: Key::Home } => "input keyevent KEYCODE_HOME".to_owned(),
             Operation::Key { key: Key::Back } => "input keyevent KEYCODE_BACK".to_owned(),
             Operation::Text { text } => {
-                input = phone_text(&text)?;
-                TYPE.to_owned()
+                if !(1..=TEXT_MOST).contains(&text.len()) {
+                    return Err(Error::Text);
+                }
+                if pause.paused_since(pause_epoch) {
+                    return Err(Error::Gone);
+                }
+                self.type_text(binding.device.transport, &text).await?;
+                return Ok(());
             }
             Operation::Draft { text, photo } => {
-                return self.draft(binding, text, photo, pause, pause_epoch).await;
+                opens = true;
+                let (command, body) = self.draft(binding, text, photo, pause, pause_epoch).await?;
+                input = body;
+                command
             }
             _ => return Err(Error::Invalid),
         };
-        Ok((command, input, false))
+        if pause.paused_since(pause_epoch) {
+            return Err(Error::Gone);
+        }
+        let result = self.shell(binding.device.transport, &command, &input).await;
+        if opens {
+            match result {
+                Ok(raw) if raw.lines().any(|line| line.trim() == "Status: ok") => {}
+                Ok(_) => return Err(Error::Share),
+                Err(Error::Timeout) => return Err(Error::Timeout),
+                Err(_) => return Err(Error::Share),
+            }
+        } else {
+            result?;
+        }
+        Ok(())
     }
 
     /// The draft the owner opens; its photo is copied to the phone first.
@@ -278,7 +253,7 @@ impl Adb {
         photo: Option<String>,
         pause: &PauseGate,
         pause_epoch: u64,
-    ) -> Result<Ready> {
+    ) -> Result<(String, Vec<u8>)> {
         if (text.trim().is_empty() && photo.is_none())
             || text.encode_utf16().count() > 3000
             || text
@@ -296,58 +271,6 @@ impl Adb {
         } else {
             format!("{SHARE} -t text/plain")
         };
-        Ok((command, text.into_bytes(), true))
-    }
-
-    /// The command, made after every check that comes before it, and not yet sent: `go` is said right after.
-    pub async fn ready(
-        &self,
-        binding: &Binding,
-        size: Size,
-        operation: Operation,
-        pause: &PauseGate,
-        pause_epoch: u64,
-    ) -> Result<Ready> {
-        if pause.paused_since(pause_epoch) {
-            return Err(Error::Gone);
-        }
-        self.verify(binding).await?;
-        let t = binding.device.transport;
-        let pointer = matches!(operation, Operation::Tap { .. } | Operation::Swipe { .. });
-        let (command, input, start) = self
-            .command(binding, size, operation, pause, pause_epoch)
-            .await?;
-        if pointer {
-            if pause.paused_since(pause_epoch) {
-                return Err(Error::Gone);
-            }
-            if dimensions(&self.image(t).await?)? != size {
-                return Err(Error::Stale);
-            }
-        }
-        if pause.paused_since(pause_epoch) {
-            return Err(Error::Gone);
-        }
-        self.verify(binding).await?;
-        if pause.paused_since(pause_epoch) {
-            return Err(Error::Gone);
-        }
-        Ok((command, input, start))
-    }
-
-    /// The one command that `ready` made, sent to the phone.
-    pub async fn go(&self, binding: &Binding, (command, input, start): Ready) -> Result<()> {
-        let result = self.shell(binding.device.transport, &command, &input).await;
-        if start {
-            match result {
-                Ok(raw) if raw.lines().any(|line| line.trim() == "Status: ok") => {}
-                Ok(_) => return Err(Error::Share),
-                Err(Error::Timeout) => return Err(Error::Timeout),
-                Err(_) => return Err(Error::Share),
-            }
-        } else {
-            result?;
-        }
-        Ok(())
+        Ok((command, text.into_bytes()))
     }
 }

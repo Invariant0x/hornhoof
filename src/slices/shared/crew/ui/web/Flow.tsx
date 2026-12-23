@@ -57,7 +57,8 @@ export function Flow({ lines, opened, toggle, label, after }: {
       {sum > 0 ? (
         <Fragment>
           <svg className={css.net} style={{ height }} viewBox={`0 0 34 ${height}`} preserveAspectRatio="none" aria-hidden>
-            {lines.map((line, i) => (
+            {/* The lines share the way into the badge: the empty ones are drawn first, under the bright ones. */}
+            {[...lines.entries()].sort(([, a], [, b]) => a.people.length - b.people.length).map(([i, line]) => (
               <path key={line.id} data-off={!line.people.length} d={path(i * ROW + ROW / 2, height / 2)} />
             ))}
             <path className={css.tip} d={`M34 ${height / 2}l-6-3.2v6.4z`} />

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { createHash, generateKeyPairSync, sign } from "node:crypto";
+import { createHash } from "node:crypto";
 import {
   cpSync,
   chmodSync,
@@ -9,6 +9,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   utimesSync,
@@ -24,7 +25,6 @@ const VERSION = readFileSync(join(KIT_DIR, "../../Cargo.toml"), "utf8").match(/^
 const INSTALL_SH_IN = join(KIT_DIR, "install.sh.in");
 const INSTALL_PS1_IN = join(KIT_DIR, "install.ps1.in");
 const LAUNCH_BASH = join(KIT_DIR, "launch.bash");
-const INSTALL_HTML = join(KIT_DIR, "install.html");
 
 function sha256(buf) {
   return createHash("sha256").update(buf).digest("hex");
@@ -111,7 +111,7 @@ test("install.sh.in and launch.bash are strictly ASCII and pass sh -n / bash -n"
   assert.equal(spawnSync("bash", ["-n", LAUNCH_BASH]).status, 0);
 });
 
-test("POSIX bootstrapper verifies SHA-256, rejects tamper, verifies signature, and handles missing Docker retry", () => {
+test("POSIX bootstrapper verifies SHA-256, rejects tamper, and handles missing Docker retry", () => {
   const base = mkdtempSync(join(tmpdir(), "hornhoof-i1-"));
   try {
     const fakeHome = join(base, "home");
@@ -155,38 +155,7 @@ test("POSIX bootstrapper verifies SHA-256, rejects tamper, verifies signature, a
     assert.match(r3.stderr, /Launcher checksum mismatch/);
     assert.doesNotMatch(r3.stdout, /EVIL_RAN/);
 
-    // 4. Optional detached RSA signature verification (valid passes, forged stops before unpack)
-    const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
-    const pubPath = join(base, "release.pub.pem");
-    writeFileSync(pubPath, publicKey.export({ type: "spki", format: "pem" }));
-    const sigB64 = sign("sha256", okKit.zipBytes, privateKey).toString("base64");
-    const homeSig = join(base, "home-sig");
-    mkdirSync(homeSig);
-
-    const rBadSig = spawnSync("sh", [okKit.installerPath, "status"], {
-      env: { ...envBase, HOME: homeSig, HORNHOOF_PUBKEY: pubPath, HORNHOOF_SIG_B64: Buffer.from("forged").toString("base64") },
-      encoding: "utf8",
-    });
-    assert.notEqual(rBadSig.status, 0);
-    assert.match(rBadSig.stderr, /Release signature verification failed/);
-
-    const rGoodSig = spawnSync("sh", [okKit.installerPath, "status"], {
-      env: { ...envBase, HOME: homeSig, HORNHOOF_PUBKEY: pubPath, HORNHOOF_SIG_B64: sigB64 },
-      encoding: "utf8",
-    });
-    assert.equal(rGoodSig.status, 0, `valid signature failed: ${rGoodSig.stderr}`);
-    assert.match(rGoodSig.stderr, /Release signature verified/);
-
-    // 4b. Repeat run on ALREADY-installed kit with forged signature must still fail closed
-    const rRepeatBadSig = spawnSync("sh", [okKit.installerPath, "status"], {
-      env: { ...envBase, HOME: homeSig, HORNHOOF_PUBKEY: pubPath, HORNHOOF_SIG_B64: Buffer.from("forged-again").toString("base64") },
-      encoding: "utf8",
-    });
-    assert.notEqual(rRepeatBadSig.status, 0);
-    assert.match(rRepeatBadSig.stderr, /Release signature verification failed/);
-    assert.doesNotMatch(rRepeatBadSig.stdout, /LAUNCHER_RAN/);
-
-    // 5. Wrong platform rejected before unpacking
+    // 4. Wrong platform rejected before unpacking
     const wrong = foreignPlatform();
     assert.notEqual(wrong, hostPlatform());
     const rWrongPlatform = spawnSync("sh", [okKit.installerPath, "status"], {
@@ -197,7 +166,7 @@ test("POSIX bootstrapper verifies SHA-256, rejects tamper, verifies signature, a
     assert.match(rWrongPlatform.stderr, new RegExp(`built for ${wrong}, but this host is ${hostPlatform()}`));
     assert.doesNotMatch(rWrongPlatform.stdout, /LAUNCHER_RAN/);
 
-    // 6. Missing Docker prints guide and handles interactive 'q' cancel
+    // 5. Missing Docker prints guide and handles interactive 'q' cancel
     const rNoDocker = spawnSync("bash", [join(w1, "stage", `HornhoofTrading-${VERSION}-${hostPlatform()}`, "launch.bash"), "status"], {
       env: { ...process.env, HOME: fakeHome, HORNHOOF_DOCKER_BIN: "", HORNHOOF_RETRY_PROMPT: "on", PATH: "/usr/bin:/bin" },
       input: "q\n",
@@ -213,7 +182,7 @@ test("POSIX bootstrapper verifies SHA-256, rejects tamper, verifies signature, a
   }
 });
 
-test("Windows install.ps1.in and install.html satisfy I1 structural, verification, and security contracts", () => {
+test("Windows install.ps1.in satisfies I1 structural, verification, and security contracts", () => {
   const ps1 = readFileSync(INSTALL_PS1_IN, "utf8");
   assert.match(ps1, /^#Requires -Version 5\.1/m);
   assert.match(ps1, /\$ErrorActionPreference\s*=\s*'Stop'/);
@@ -243,14 +212,11 @@ test("Windows install.ps1.in and install.html satisfy I1 structural, verificatio
   assert.match(ps1, /Remove-Item Env:DOCKER_CERT_PATH/);
   assert.match(ps1, /npipe:\/\/\/\/\\\.\/pipe\//);
   assert.match(ps1, /context inspect/);
-  assert.match(ps1, /function Verify-ReleaseSignature/);
-  assert.match(ps1, /HORNHOOF_PUBKEY/);
   assert.doesNotMatch(ps1, /Join-Path\s+\$env:ProgramW6432/, "ProgramW6432 must be guarded before Join-Path under StrictMode");
   assert.match(ps1, /Get-FileHash\s+-LiteralPath\s+\$zipPath\s+-Algorithm\s+SHA256/);
   const hashIdx = ps1.indexOf("Get-FileHash -LiteralPath $zipPath -Algorithm SHA256");
-  const sigIdx = ps1.indexOf("Verify-ReleaseSignature -ZipPath $zipPath -WorkDir $work");
   const expandIdx = ps1.indexOf("Expand-Archive");
-  assert.ok(hashIdx > 0 && sigIdx > hashIdx && expandIdx > sigIdx, "ZIP SHA-256 and signature verification must occur BEFORE Expand-Archive");
+  assert.ok(hashIdx > 0 && expandIdx > hashIdx, "ZIP SHA-256 verification must occur BEFORE Expand-Archive");
   const reparseGuardIdx = ps1.indexOf("Assert-NoNestedReparsePoints -Dir $DestDir -Label 'incomplete kit copy'");
   const removeDestIdx = ps1.indexOf("Remove-Item -LiteralPath $DestDir -Recurse -Force");
   assert.ok(reparseGuardIdx > 0 && removeDestIdx > reparseGuardIdx, "Nested ReparsePoint check must occur BEFORE Remove-Item -Recurse on DestDir");
@@ -268,25 +234,6 @@ test("Windows install.ps1.in and install.html satisfy I1 structural, verificatio
     assert.ok(depth >= 0, "Unbalanced closing brace in install.ps1.in");
   }
   assert.equal(depth, 0, "Unbalanced braces in install.ps1.in");
-
-  // Install selector HTML supports macOS, Linux, Windows and EN/RU/pt-BR with zero external scripts and honest copy fallback
-  const html = readFileSync(INSTALL_HTML, "utf8");
-  for (const token of [
-    'data-os="macos"',
-    'data-os="linux"',
-    'data-os="windows"',
-    'data-lang="en"',
-    'data-lang="ru"',
-    'data-lang="pt-BR"',
-    'role="tabpanel"',
-    "document.title = t.title",
-    "copyFallback",
-    "hornhoof.ps1",
-    "hornhoof.sh",
-  ]) {
-    assert.ok(html.includes(token), `install.html missing ${token}`);
-  }
-  assert.doesNotMatch(html, /<script[^>]+src=/i, "install.html must not load external scripts");
 });
 
 test("POSIX bootstrapper preserves launcher flags, normalizes uppercase SHA-256, and rejects unbuilt templates", () => {
@@ -316,6 +263,19 @@ test("POSIX bootstrapper preserves launcher flags, normalizes uppercase SHA-256,
     );
     assert.equal(rFlags.status, 0, `flag pass-through failed: ${rFlags.stderr}`);
     assert.match(rFlags.stdout, /LAUNCHER_RAN:install-command windows --url https:\/\/releases\.example\.com\/v0\.3\.3/);
+
+    // The launcher is told how the person ran it, to name a command that works for them.
+    const wAgain = join(base, "again");
+    mkdirSync(wAgain);
+    buildTestInstaller(wAgain, { launcherScript: '#!/bin/sh\necho "AGAIN:$HORNHOOF_INSTALLER"\n' });
+    for (const [instance, before] of [["keel", ""], ["node-1", "HORNHOOF_INSTANCE=node-1 "]]) {
+      const r = spawnSync("sh", ["hornhoof.sh", "install-command"], {
+        cwd: wAgain,
+        env: { ...envBase, HORNHOOF_INSTANCE: instance },
+        encoding: "utf8",
+      });
+      assert.ok(r.stdout.includes(`AGAIN:${before}sh '${realpathSync(wAgain)}/hornhoof.sh'`), r.stdout + r.stderr);
+    }
 
     const unbuiltPath = join(base, "unbuilt.sh");
     writeFileSync(unbuiltPath, readFileSync(INSTALL_SH_IN, "utf8"), { mode: 0o755 });
@@ -396,7 +356,7 @@ test("install.sh.in hh_prune_old_kits handles macOS paths with spaces safely", (
   }
 });
 
-test("I1 recovery: a run killed mid-install leaves .tmp./.sig. folders that the next run removes after an hour", () => {
+test("I1 recovery: a run killed mid-install leaves .tmp. folders that the next run removes after an hour", () => {
   const base = mkdtempSync(join(tmpdir(), "hornhoof-i1-stale-"));
   try {
     const home = join(base, "home");
@@ -412,8 +372,6 @@ test("I1 recovery: a run killed mid-install leaves .tmp./.sig. folders that the 
       XDG_DATA_HOME: xdg,
       HORNHOOF_DOCKER_BIN: fakeDocker,
       HORNHOOF_KIT_PLATFORM: hostPlatform(),
-      HORNHOOF_PUBKEY: "",
-      HORNHOOF_SIG_B64: "",
     };
     const root = process.platform === "darwin"
       ? join(home, "Library", "Application Support", "Hornhoof Trading", "kits")
@@ -431,7 +389,6 @@ test("I1 recovery: a run killed mid-install leaves .tmp./.sig. folders that the 
       return dir;
     };
     const staleTmp = leftover(".tmp.AbC123", 2 * hour);
-    const staleSig = leftover(".sig.XyZ789", 3 * hour);
     // A run that is still going (or just started) must not lose its folder.
     const liveTmp = leftover(".tmp.live01", 60);
     // Look-alikes are never touched: a symlink to outside data and a folder of another shape.
@@ -449,7 +406,6 @@ test("I1 recovery: a run killed mid-install leaves .tmp./.sig. folders that the 
     assert.match(r.stdout, /LAUNCHER_RAN:status/);
 
     assert.equal(existsSync(staleTmp), false, "stale .tmp. folder must be removed");
-    assert.equal(existsSync(staleSig), false, "stale .sig. folder must be removed");
     assert.equal(existsSync(liveTmp), true, "a fresh .tmp. folder belongs to a live run");
     assert.equal(existsSync(join(outside, "keep.txt")), true, "symlink target must stay");
     assert.equal(existsSync(join(root, ".tmp.link01")), true, "symlink itself is left alone");
@@ -466,13 +422,13 @@ test("I1 recovery: a run killed mid-install leaves .tmp./.sig. folders that the 
   }
 });
 
-test("I1 recovery (Windows, by structure only: no PowerShell here): install.ps1.in removes stale .tmp./.sig. work folders like install.sh.in", () => {
+test("I1 recovery (Windows, by structure only: no PowerShell here): install.ps1.in removes stale .tmp. work folders like install.sh.in", () => {
   const ps1 = readFileSync(INSTALL_PS1_IN, "utf8");
   const start = ps1.indexOf("function Remove-StaleWorkDirs");
   assert.ok(start >= 0, "install.ps1.in must define Remove-StaleWorkDirs");
   const fn = ps1.slice(start, ps1.indexOf("\n}\n", start) + 3);
-  // Same shape as the folders the installer creates: '.tmp.' / '.sig.' + Guid 'N' (32 lowercase hex).
-  assert.match(fn, /-cmatch '\^\\\.\(tmp\|sig\)\\\.\[0-9a-f\]\{32\}\$'/);
+  // Same shape as the folders the installer creates: '.tmp.' + Guid 'N' (32 lowercase hex).
+  assert.match(fn, /-cmatch '\^\\\.tmp\\\.\[0-9a-f\]\{32\}\$'/);
   // Same age threshold as the sh version, and never through a symlink or junction.
   assert.match(fn, /AddMinutes\(-60\)/);
   assert.match(fn, /LastWriteTimeUtc -lt \$cutoff/);
@@ -779,7 +735,7 @@ test("F69-host: `join` goes through both installers to the launcher with its wor
     const block = ps1.match(/\$AllowedCommands = @\(([\s\S]*?)\)/)?.[1] ?? "";
     const psList = [...block.matchAll(/'([a-z-]+)'/g)].map((m) => m[1]);
     assert.ok(psList.includes("join") && !psList.includes("door"), psList.join(","));
-    assert.ok(psList.includes("install") && psList.includes("verify-release"), "the old commands stay");
+    assert.ok(psList.includes("install"), "the old commands stay");
   } finally {
     rmSync(base, { recursive: true, force: true });
   }
@@ -877,43 +833,14 @@ esac
   }
 });
 
-test("F69: a cached Mac kit selects its own config on classic Docker and the manifest with containerd", () => {
-  const root = mkdtempSync(join(tmpdir(), "hornhoof-identity-"));
-  try {
-    const source = readFileSync(INSTALL_SH_IN, "utf8");
-    const manifest = "sha256:" + "ab".repeat(32);
-    const config = "sha256:" + "cd".repeat(32);
-    const select = source.slice(source.indexOf("hh_select_image()"), source.indexOf("hh_piped()"))
-      .replace("@IMAGE_MANIFEST@", manifest).replace("@IMAGE_CONFIG@", config);
-    const file = join(root, "manifest.json");
-    const original = { image_id: manifest, image_sha256: "01".repeat(32), launcher_sha256: "02".repeat(32) };
-    writeFileSync(file, JSON.stringify(original, null, 2));
-    const run = (backend) => spawnSync("sh", ["-s"], {
-      input: 'set -eu\nsay() { :; }\ndie() { exit 1; }\ndocker() { echo "$BACKEND"; }\n' + select + '\nhh_select_image\n',
-      env: { PATH: "/usr/bin:/bin", dest: root, HH_TOP: ".", hh_os: "macos", HORNHOOF_DOCKER_BIN: "docker", BACKEND: backend },
-    });
-    assert.equal(run('[["Backing Filesystem","extfs"]]').status, 0);
-    assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { ...original, image_id: config });
-    assert.equal(run('[["driver-type","io.containerd.snapshotter.v1"]]').status, 0);
-    assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), original);
-    writeFileSync(file, JSON.stringify({ ...original, image_id: "sha256:" + "ff".repeat(32) }, null, 2));
-    assert.notEqual(run("[]").status, 0);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
 test("kits-all: the channel publishes a kit of each built platform where its installer asks for it", () => {
   const dir = mkdtempSync(join(tmpdir(), "hornhoof-platforms-"));
   try {
-    const digest = "cd".repeat(32);
     for (const platform of ["macos-arm64", "macos-amd64", "linux-arm64", "linux-amd64", "windows-amd64", "windows-arm64"]) {
       const work = join(dir, platform);
       const top = `HornhoofTrading-${VERSION}-${platform}`;
-      mkdirSync(join(work, top, "image"), { recursive: true });
-      writeFileSync(join(work, top, "manifest.json"), `{\n  "image_id": "sha256:${"ab".repeat(32)}"\n}\n`);
-      writeFileSync(join(work, "manifest.json"), `[{"Config":"blobs/sha256/${digest}"}]`);
-      assert.equal(spawnSync("tar", ["-czf", join(top, `image/hornhoof-trading-${VERSION}.tar.gz`), "manifest.json"], { cwd: work }).status, 0);
+      mkdirSync(join(work, top), { recursive: true });
+      writeFileSync(join(work, top, "manifest.json"), "{}\n");
       const zip = join(work, "kit.zip");
       assert.equal(spawnSync("zip", ["-q", "-r", zip, top], { cwd: work }).status, 0);
       const channel = join(dir, "channel");
@@ -923,7 +850,6 @@ test("kits-all: the channel publishes a kit of each built platform where its ins
       const windows = platform.startsWith("windows");
       const stub = readFileSync(join(channel, "kits", platform, windows ? "hornhoof.ps1" : "hornhoof.sh"), "utf8");
       assert.ok(stub.includes(windows ? `$HH_ARCH = '${platform.slice(8)}'` : `HH_DEFAULT_PLATFORM='${platform}'`), platform);
-      assert.ok(stub.includes("sha256:" + digest), platform);
       assert.ok(existsSync(join(channel, "kits", platform, "hornhoof.zip")));
     }
   } finally {
@@ -984,20 +910,15 @@ test("kits-all: install.ps1.in downloads the kit, brings Docker Desktop and runs
   const dir = mkdtempSync(join(tmpdir(), "hornhoof-ps1-"));
   try {
     const top = `HornhoofTrading-${VERSION}-windows-amd64`;
-    const manifest = "sha256:" + "ab".repeat(32);
-    const config = "sha256:" + "cd".repeat(32);
     const state = join(dir, "state");
     const bin = join(dir, "bin");
     mkdirSync(join(dir, "stage", top, "bin"), { recursive: true });
-    mkdirSync(join(dir, "stage", top, "image"));
     mkdirSync(state);
     mkdirSync(bin);
     const launcher = join(dir, "stage", top, "bin/hornhoof-launcher.exe");
     writeFileSync(launcher, "#!/bin/sh\necho LAUNCHER_RAN:$*\n", { mode: 0o755 });
     writeFileSync(join(dir, "stage", top, "manifest.json"),
-      JSON.stringify({ image_id: manifest, launcher_sha256: sha256(readFileSync(launcher)) }, null, 2));
-    writeFileSync(join(dir, "manifest.json"), `[{"Config":"blobs/sha256/${"cd".repeat(32)}"}]`);
-    assert.equal(spawnSync("tar", ["-czf", join(dir, "stage", top, `image/hornhoof-trading-${VERSION}.tar.gz`), "manifest.json"], { cwd: dir }).status, 0);
+      JSON.stringify({ launcher_sha256: sha256(readFileSync(launcher)) }, null, 2));
     const zip = join(state, "kit.zip");
     assert.equal(spawnSync("zip", ["-q", "-r", zip, top], { cwd: join(dir, "stage") }).status, 0);
     const channel = join(dir, "channel");
@@ -1013,7 +934,6 @@ test("kits-all: install.ps1.in downloads the kit, brings Docker Desktop and runs
     const docker = `#!/bin/sh
 case "$*" in
   *OSType*) [ -f "$STATE/started" ] || exit 1; echo linux ;;
-  *DriverStatus*) echo '[["Backing Filesystem","extfs"]]' ;;
 esac
 `;
     const stub = (name, body) => { writeFileSync(join(bin, name), "#!/bin/sh\n" + body, { mode: 0o755 }); };
@@ -1040,13 +960,12 @@ case "$1" in query) [ "$RESTART" = 1 ]; exit ;; add) while [ $# -gt 1 ]; do [ "$
     const installed = (name) => readFileSync(join(dir, name, "local/Hornhoof Trading/kits", digest, top, "manifest.json"), "utf8");
     const log = () => readFileSync(join(state, "windows.log"), "utf8");
 
-    // Docker Desktop is missing: it is installed under one prompt, started, and the classic store gets the config.
+    // Docker Desktop is missing: it is installed under one prompt and started.
     const fresh = run("fresh");
     assert.equal(fresh.status, 0, fresh.stdout + fresh.stderr);
     assert.ok(fresh.stdout.includes("LAUNCHER_RAN:" + words.join(" ")), fresh.stdout + fresh.stderr);
     assert.match(log(), /download https:\/\/release\.example\/kits\/windows-amd64\/hornhoof\.zip/);
     assert.match(log(), /elevate RunAs\nwinget install -e --id Docker\.DockerDesktop /);
-    assert.equal(JSON.parse(installed("fresh")).image_id, config);
 
     // Windows asks for a restart: the command is left for after it, and nothing runs now.
     rmSync(join(state, "started"));
@@ -1131,7 +1050,7 @@ function releaseStand() {
   mkdirSync(bin);
   for (const name of ["release.sh", "github-release.yml", "LICENSE"]) cpSync(join(KIT_DIR, name), join(repo, "stack/kit", name));
   mkdirSync(join(repo, "decisions"));
-  for (const name of ["contracts.lock.json", "ROADMAP.md"]) writeFileSync(join(repo, "decisions", name), name + "\n");
+  for (const name of ["ROADMAP.md"]) writeFileSync(join(repo, "decisions", name), name + "\n");
   writeFileSync(join(repo, "Cargo.toml"), 'version = "2.0.0"\n');
   const env = { ...process.env, PATH: bin + ":" + process.env.PATH, KIT_CHANNEL: channel, RELEASE_OUT: out,
     GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" };
@@ -1227,7 +1146,7 @@ test("kits-all: the pushed commit has no parent, no person, no records, and carr
     assert.equal(there("rev-parse", "refs/heads/release/v2.0.0"), head);
     assert.equal(there("log", "--format=%P|%an|%ae", head), "|Hornhoof|noreply@hornhoof.org");
     assert.deepEqual(there("ls-tree", "-r", "--name-only", head).split("\n"), [".github/workflows/release.yml",
-      "Cargo.toml", "LICENSE", "decisions/app-web/verification.md", "decisions/contracts.lock.json", "stack/kit/LICENSE", "stack/kit/github-release.yml", "stack/kit/release.sh"]);
+      "Cargo.toml", "LICENSE", "decisions/app-web/verification.md", "stack/kit/LICENSE", "stack/kit/github-release.yml", "stack/kit/release.sh"]);
     assert.equal(git("status", "--porcelain"), "");
     assert.equal(existsSync(join(repo, "decisions/ROADMAP.md")), true);
   } finally {
@@ -1305,6 +1224,35 @@ test("kits-all: nothing with a key or a private word is sent, by publish or chec
     rmSync(join(repo, ".git/hornhoof-private-words"));
     assert.notEqual(send("clean", "publish", "HEAD").status, 0, "without the list nothing is sent");
     assert.equal(sent(), "refs/heads/check/a");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("F69: the installer downloaded from the release page asks for the ZIP beside it, and an address given wins", () => {
+  const dir = mkdtempSync(join(tmpdir(), "hornhoof-door-"));
+  try {
+    const platform = hostPlatform();
+    const { zipBytes } = buildTestInstaller(dir);
+    const channel = join(dir, "channel");
+    const built = spawnSync("bash", [join(KIT_DIR, "channel.sh"), join(dir, "kit.zip"), sha256(zipBytes), channel], {
+      encoding: "utf8", env: { ...process.env, KIT_PLATFORM: platform },
+    });
+    assert.equal(built.status, 0, built.stderr);
+    writeFileSync(join(dir, "curl"), `#!/bin/sh
+for a in "$@"; do case $a in https://*) echo "ASKED $a" >&2 ;; esac; done
+exit 22
+`, { mode: 0o755 });
+    const asked = (extra) => spawnSync("sh", [join(channel, "kits", platform, "hornhoof.sh"), "status"], {
+      encoding: "utf8", env: { HOME: dir, PATH: dir + ":/usr/bin:/bin", HORNHOOF_KIT_PLATFORM: platform, ...extra },
+    }).stderr.match(/ASKED (\S+)/)?.[1];
+    const release = `https://github.com/Invariant0x/hornhoof/releases/download/v${VERSION}/hornhoof-${VERSION}-`;
+    assert.equal(asked({}), `${release}${platform}.zip`);
+    assert.equal(asked({ HORNHOOF_KIT_ORIGIN: "https://ship.example" }), `https://ship.example/kits/${platform}/hornhoof.zip`);
+    assert.equal(asked({ HORNHOOF_KIT_ORIGIN: "https://ship.example", HORNHOOF_KIT_URL: "https://other.example/k.zip" }), "https://other.example/k.zip");
+    // By structure only: no PowerShell here.
+    assert.ok(readFileSync(INSTALL_PS1_IN, "utf8").includes(
+      "https://github.com/Invariant0x/hornhoof/releases/download/v$HH_VERSION/hornhoof-$HH_VERSION-windows-$HH_ARCH.zip"));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

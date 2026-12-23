@@ -60,7 +60,8 @@ pub(crate) trait Directory: Send + Sync {
     fn person(&self, member: &str, link: &Link) -> Option<Person>;
     fn may_reach(&self, member: &str, agent: &str) -> Verdict;
     fn reachable(&self, member: &str) -> Option<Reach>;
-    fn agent(&self, id: &str) -> Option<Agent>;
+    /// `Err` when the records of the crew cannot be read right now: that is no «no such agent».
+    fn agent(&self, id: &str) -> Result<Option<Agent>, ()>;
 }
 
 pub(crate) struct Engine {
@@ -226,10 +227,6 @@ impl Engine {
             .then(|| (self.clients)(&token))
     }
 
-    pub fn api_for(&self, token: &str) -> Arc<dyn WebApi> {
-        (self.clients)(token)
-    }
-
     pub fn app(&self) -> Option<App> {
         self.read(|s| s.app.clone()).ok().flatten()
     }
@@ -241,7 +238,7 @@ impl Engine {
 
     /// `auth.test` for a token: the workspace and the bot, or why not.
     pub async fn identify(&self, token: &str) -> Result<App, super::web::WebError> {
-        let me = self.api_for(token).call("auth.test", json!({})).await?;
+        let me = (self.clients)(token).call("auth.test", json!({})).await?;
         let field = |k: &str| me[k].as_str().map(str::to_owned);
         match (field("team_id"), field("user_id")) {
             (Some(team_id), Some(bot_user_id)) => Ok(App {

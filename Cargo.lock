@@ -54,11 +54,11 @@ dependencies = [
 
 [[package]]
 name = "app-core"
-version = "2.0.0"
+version = "2.0.1"
 
 [[package]]
 name = "app-platform"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "aes-gcm",
  "app-core",
@@ -79,7 +79,7 @@ dependencies = [
 
 [[package]]
 name = "app-server"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "app-core",
  "app-platform",
@@ -487,7 +487,7 @@ dependencies = [
 
 [[package]]
 name = "hornhoof-launcher"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "app-core",
  "hornhoof-resources",
@@ -498,7 +498,7 @@ dependencies = [
 
 [[package]]
 name = "hornhoof-resources"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "app-core",
  "serde",

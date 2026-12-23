@@ -1,7 +1,7 @@
 //! The state of the machines as they tell it (`fleet_state`, contract v2, part 2): the whole picture each time under a
 //! number that grows, good for 15 seconds; what moved is followed by the worker. Every key, name and machine is made up.
-use super::super::agent::{self, Book};
 use super::super::joint::at_once;
+use super::super::line;
 use super::super::phones_agent::done;
 use super::super::phones_rig::*;
 use super::super::phones_seam::ORDERED;
@@ -78,19 +78,17 @@ async fn a_machine_not_in_the_snapshot_is_not_there_the_worker_follows_a_moved_p
     assert!(j.bridge.owned_by("mate").is_empty());
     assert_eq!(j.shown().await, [Some("computer_offline".into()), None]);
     j.told(103, &[machine("m2", "online", None, true)]).unwrap();
-    let store = j.rig.store();
-    let book = Book::default();
-    let followed = agent::operate(&j.bridge, &book, &store, "fleet_moved", json!({})).await;
+    let followed = line::operate(&j.bridge, "fleet_moved", json!({})).await;
     assert_eq!(followed, Ok(json!({})));
-    let phone = j.queue.registry.get(&j.phone).unwrap();
+    let phone = j.lending.registry.get(&j.phone).unwrap();
     assert_eq!(phone.machine.as_deref(), Some("m2"));
     // After a restart a machine says nothing of its phones (null) until its first Poll: the record stays as it is,
     // and the same phone is there again when the list is, without being added again.
     j.told(104, &[machine("m2", "online", None, false)])
         .unwrap();
-    let followed = agent::operate(&j.bridge, &book, &store, "fleet_moved", json!({})).await;
+    let followed = line::operate(&j.bridge, "fleet_moved", json!({})).await;
     assert_eq!(followed, Ok(json!({})));
-    let kept = j.queue.registry.list().unwrap();
+    let kept = j.lending.registry.list().unwrap();
     let kept: Vec<_> = kept.iter().map(|p| (&p.id, p.machine.as_deref())).collect();
     assert_eq!(kept, [(&j.phone, Some("m2"))]);
     let away = [Some("not_connected".into()), Some("not_listed".into())];

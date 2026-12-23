@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { bubbles, conversationOf, hasMissionButtons, isDialogue, mayRestoreThread } from "../ui/web/officerRules";
+import { bubbles, conversationOf, isDialogue, mayRestoreThread } from "../ui/web/officerRules";
 
 test("only own text letters of the scope are the conversation", () => {
   const rows = [
@@ -32,13 +32,4 @@ test("the dialogue is an unconfirmed main thread, an unapproved draft included",
   expect(isDialogue(false, { kind: "main", draft: {} })).toBe(true);
   expect(isDialogue(false, { kind: "branch" })).toBe(false);
   expect(isDialogue(false, undefined)).toBe(false);
-});
-
-test("mission buttons need a thread and something to show", () => {
-  const base = { thread: {}, canPrepare: false, preparing: false, confirmed: false };
-  expect(hasMissionButtons({ ...base, thread: undefined, confirmed: true })).toBe(false);
-  expect(hasMissionButtons(base)).toBe(false);
-  expect(hasMissionButtons({ ...base, canPrepare: true })).toBe(true);
-  expect(hasMissionButtons({ ...base, thread: { plan: {} } })).toBe(true);
-  expect(hasMissionButtons({ ...base, confirmed: true })).toBe(true);
 });

@@ -16,15 +16,6 @@ fn text(v: &Value, key: &str) -> bool {
     if s.is_empty() || s != s.trim() || s.chars().count() > limit(key) {
         return false;
     }
-    let lower = s.to_ascii_lowercase();
-    if SCHEMA["forbidden"]
-        .as_array()
-        .expect("reserved text")
-        .iter()
-        .any(|part| lower.contains(part.as_str().expect("text fragment")))
-    {
-        return false;
-    }
     !s.chars().any(|c| {
         c.is_control()
             || matches!(c,'<'|'>'|'\u{60}'|'\u{061c}'|
@@ -200,10 +191,6 @@ mod tests {
             ("/board/blocks/1/id", json!("review")),
             ("/board/blocks/0/source", json!("custom_api")),
             ("/board/blocks/0/kind", json!("progress")),
-            (
-                "/board/blocks/0/description",
-                json!("https://example.invalid"),
-            ),
             ("/board/blocks/0/title", json!("A\u{202e}B")),
             ("/board/blocks/1", json!(["x", "group", "status", "Title"])),
         ] {

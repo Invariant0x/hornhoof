@@ -3,14 +3,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
 import { LocaleProvider } from "#locale";
 import type { Directory } from "@contract";
-import { decodeChat, decodePlan, decodeReply, restricted } from "../ui/web/decode";
+import { decodeChat, decodePlan, decodeReply } from "../ui/web/decode";
 import {
   delivered,
   discuss,
-  instructions,
-  preparePlan,
-  proposalInstructions,
-  readyToPrepare,
   restoreThread,
   scope,
   useMission,
@@ -97,33 +93,23 @@ const json = JSON.stringify(payload);
 const thread: Discussion = { kind: "main" };
 const make = () => proposal(decodePlan(json), team);
 
-test("the real response is plain JSON or a single JSON fence, never executable metadata", () => {
+test("the real response is plain JSON or a single JSON fence, and metadata of the model is never taken", () => {
   expect(decodePlan("\x60\x60\x60json\n" + json + "\n\x60\x60\x60")).toEqual(decodePlan(json));
-  for (const change of [
-    { status: "done" },
-    { ownerIds: ["captain"] },
-    { action: { id: "click" } },
-    { profile: "other" },
-    { id: "x" },
-    { detail: "<a>Click</a>" },
-    { detail: "https://internal.invalid/x" },
-    { detail: "unsafe\u0001input" },
-    { role: "Fake\u202ename" },
-    { skills: ["One", " one "] },
-    { title: "a".repeat(141) },
-  ]) {
-    expect(() =>
-      decodePlan(JSON.stringify({ ...payload, branches: [{ ...first, tasks: [{ ...task, ...change }] }] })),
-    ).toThrow();
+  const taken = (change: object) =>
+    decodePlan(JSON.stringify({ ...payload, branches: [{ ...first, tasks: [{ ...task, ...change }] }] })).branches[0]!.tasks[0]!;
+  for (const change of [{ status: "done" }, { ownerIds: ["captain"] }, { action: { id: "click" } }, { profile: "other" }, { id: "x" }]) {
+    expect(taken(change)).toEqual(taken({}));
   }
+  // Markup and control signs are dropped from the text, not refused with the plan; an address stays.
+  expect(taken({ detail: "<a>Click</a>" }).detail).toBe("aClick/a");
+  expect(taken({ detail: "https://internal.invalid/x" }).detail).toBe("https://internal.invalid/x");
+  expect(taken({ detail: "unsafe\u0001input" }).detail).toBe("unsafeinput");
+  expect(taken({ role: "Fake\u202ename" }).role).toBe("Fakename");
   for (const bad of [
     "",
     "The plan:\n" + json,
     '{"branches":[]}',
-    JSON.stringify({ ...payload, branches: [first, first] }),
-    JSON.stringify({ ...payload, branches: [first, { ...second, tasks: [task] }] }),
     json + " invalid",
-    " ".repeat(8001),
   ]) {
     expect(() => decodePlan(bad)).toThrow();
   }
@@ -139,7 +125,6 @@ test("the first message and short follow-ups stay plain text with no JSON prompt
   const firstPrompt = send.mock.calls[0]![0];
   expect(firstPrompt).toContain(style);
   expect(firstPrompt).toContain("привет, по русски давай говорить");
-  expect(firstPrompt).toContain("Use plain text, no structured data");
   expect(firstPrompt).not.toMatch(/\bjson\b/i);
   expect(firstPrompt).not.toContain("branches");
   expect(firstPrompt).not.toContain("Write user-facing text in English");
@@ -182,81 +167,59 @@ test("the first message and short follow-ups stay plain text with no JSON prompt
   expect(unsolicited.next).toBeUndefined();
 });
 
-test("proposals are explicitly prepared after chat, clarify in text when needed, and omit directory secrets", async () => {
+test("a subgoal plan is proposed in the talk, clarified in text when needed, and omits directory secrets", async () => {
   const send = vi.fn(async (_prompt: string, _history: readonly Line[], _display: string) => "Понял, запускаем сайт.");
   const style = "Identity: Nova. Prefer short labels.";
-  const chat = await discuss(thread, "Launch the site", send, style, team, "en");
+  const child: Discussion = { kind: "child", parent: "Publish a website" };
+  const branch = { ...payload, branches: [second] };
+  const chat = await discuss(child, "Launch the site", send, style, team, "en");
   expect(send).toHaveBeenCalledTimes(1);
   expect(chat.next?.plan).toBeUndefined();
   expect(chat.show).toBeFalsy();
 
-  // Explicit prepare can return a single plain-text clarification without opening Review.
+  // A plain-text clarification does not open Review.
   send.mockResolvedValueOnce("Who is the target audience?");
-  const clarification = await preparePlan(chat.next!, send, style, team, "en");
+  const clarification = await discuss(chat.next!, "Go", send, style, team, "en");
   expect(send).toHaveBeenCalledTimes(2);
   expect(send.mock.calls[1]![1]).toEqual(chat.next!.history);
-  expect(send.mock.calls[1]![2]).toBe(mission.en.prepare);
+  expect(send.mock.calls[1]![2]).toBe("Go");
   expect(clarification.message).toBe("Who is the target audience?");
   expect(clarification.show).toBeFalsy();
   expect(clarification.next?.plan).toBeUndefined();
 
-  // Explicit prepare with a complete validated proposal opens Review and returns an empty string on plan success.
-  send.mockResolvedValueOnce(JSON.stringify({ ...payload, message: "Here is the draft." }));
-  const proposed = await preparePlan(clarification.next!, send, style, team, "en");
+  // A complete validated proposal opens Review.
+  send.mockResolvedValueOnce(JSON.stringify({ ...branch, message: "Here is the draft." }));
+  const proposed = await discuss(clarification.next!, "Developers", send, style, team, "en");
   expect(send).toHaveBeenCalledTimes(3);
   expect(proposed.show).toBe(true);
-  expect(proposed.message).toBe("");
+  expect(proposed.message).toBe("Here is the draft.");
   expect(proposed.next!.plan).toMatchObject({ title: payload.title, result: payload.result });
 
   // Returning to chat after a proposal stays plain text and keeps the existing plan intact.
   send.mockResolvedValueOnce("What would you like to change?");
-  const conversation = await discuss(proposed.next!, "How does this work?", send, "", team, "en");
-  expect(send.mock.calls[3]![0]).not.toMatch(/\bjson\b/i);
+  const conversation = await discuss(proposed.next!, "How does this work?", send, style, team, "en");
   expect(conversation.next?.plan).toBe(proposed.next!.plan);
   expect(conversation.show).toBeFalsy();
+  const prompt = send.mock.calls[3]![0];
+  expect(prompt).toContain(payload.title);
+  expect(prompt).toContain(style);
+  expect(prompt).not.toMatch(/Private nickname|Sensitive person|Existing agent|account-id|private-id|Workstation/);
+  expect(prompt).not.toContain(proposed.next!.plan!.tasks[0]!.id);
 
-  // Revising an existing draft via explicit prepare sends previousProposal JSON and omits private directory data.
-  send.mockResolvedValueOnce(JSON.stringify({ ...payload, message: "Here is my revised proposal." }));
-  const preparedRevision = await preparePlan(conversation.next!, send, style, team, "en");
-  const preparePromptText = send.mock.calls[4]![0];
-  expect(preparePromptText).toContain("Receive one enquiry");
-  expect(preparePromptText).toContain(style);
-  expect(preparePromptText).not.toMatch(
-    /Private nickname|Sensitive person|Existing agent|account-id|private-id|Workstation/,
-  );
-  expect(preparePromptText).not.toContain(proposed.next!.plan!.tasks[0]!.id);
-  expect(preparedRevision.show).toBe(true);
-  expect(preparedRevision.message).toBe("");
-  expect(preparedRevision.next?.plan?.subgoals).toHaveLength(2);
-
-  // When a structured draft already exists, a valid revised envelope in chat updates it, while invalid JSON is rejected.
-  send.mockResolvedValueOnce(JSON.stringify({ ...payload, message: "Updated with accessibility." }));
-  const changed = await discuss(
-    conversation.next!,
-    "Include accessibility",
-    send,
-    style,
-    team,
-    "en",
-  );
+  // A valid revised envelope updates the draft, while invalid JSON is rejected.
+  send.mockResolvedValueOnce(JSON.stringify({ ...branch, message: "Updated with accessibility." }));
+  const changed = await discuss(conversation.next!, "Include accessibility", send, style, team, "en");
   expect(changed.show).toBe(true);
   expect(changed.message).toBe("Updated with accessibility.");
-  expect(changed.next?.plan?.subgoals).toHaveLength(2);
+  expect(changed.next?.plan?.subgoals).toHaveLength(1);
 
-  const invalid = await discuss(
-    changed.next!,
-    "One more revision",
-    async () => '{"branches":[]}',
-    "",
-    team,
-    "en",
-  );
+  const invalid = await discuss(changed.next!, "One more revision", async () => '{"branches":[]}', "", team, "en");
   expect(invalid.message).toBe(mission.en.invalid);
   expect(invalid.next).toBeUndefined();
-  expect(() => decodeReply(JSON.stringify({ ...payload, subscriptionId: "secret" }), "main")).toThrow();
+  expect(decodeReply(JSON.stringify({ ...payload, subscriptionId: "secret" }), "main")).not.toHaveProperty("plan.subscriptionId");
 });
 
-test("useMission keeps host compatibility, localizes prepare, and requires a successful turn with matching identity", () => {
+test("useMission keeps host compatibility and localizes its words", () => {
   for (const language of ["en", "ru", "pt-BR"] as const) {
     let captured: ReturnType<typeof useMission> | undefined;
     function Probe() {
@@ -269,30 +232,11 @@ test("useMission keeps host compatibility, localizes prepare, and requires a suc
       </LocaleProvider>,
     );
     expect(captured).toBeDefined();
-    expect(captured!.text.prepare).toBe(mission[language].prepare);
-    expect(captured!.preparing).toBe(false);
-    expect(captured!.canPrepare).toBe(false);
-    expect(typeof captured!.prepare).toBe("function");
+    expect(captured!.text.review).toBe(mission[language].review);
+    expect(typeof captured!.take).toBe("function");
     expect(typeof captured!.reply).toBe("function");
     expect(captured!.reviewProps).toHaveProperty("onChoices");
   }
-
-  const current = scope(team);
-  const switched = scope({
-    ...team,
-    members: team.members.map((m) => (m.id === "mira" ? { ...m, subscriptionId: "other-account" } : m)),
-  });
-  expect(readyToPrepare(undefined, current, current)).toBe(false);
-  expect(readyToPrepare(thread, current, current)).toBe(false);
-  const afterTurn: Discussion = {
-    ...thread,
-    history: [
-      { role: "user", text: "Привет" },
-      { role: "assistant", text: "Привет! Чем помочь?" },
-    ],
-  };
-  expect(readyToPrepare(afterTurn, current, current)).toBe(true);
-  expect(readyToPrepare(afterTurn, current, switched)).toBe(false);
 });
 
 test("each successful exchange keeps one complete pair and errors do not invent replies", async () => {
@@ -309,9 +253,6 @@ test("each successful exchange keeps one complete pair and errors do not invent 
   const failed = await discuss(current, "ask", send, "", team, "en");
   expect(failed).toEqual({ message: mission.en.limit });
   expect(send).toHaveBeenCalledTimes(1);
-  const failedPrepare = await preparePlan(current, send, "", team, "en");
-  expect(failedPrepare).toEqual({ message: mission.en.limit });
-  expect(send).toHaveBeenCalledTimes(2);
 });
 
 test("a failed turn rejects with a localized reason, mutates nothing and is never retried", async () => {
@@ -331,7 +272,7 @@ test("a failed turn rejects with a localized reason, mutates nothing and is neve
   expect(send).toHaveBeenCalledTimes(1);
   expect(denied.next).toBeUndefined();
   expect(() => delivered(denied)).toThrow(mission["pt-BR"].access);
-  const garbled = await preparePlan(open, async () => '{"branches":[]}', "", team, "ru");
+  const garbled = await discuss(open, "Ask", async () => '{"branches":[]}', "", team, "ru");
   expect(garbled.next).toBeUndefined();
   expect(() => delivered(garbled)).toThrow(mission.ru.invalid);
   expect(open).toEqual(snapshot);
@@ -352,33 +293,37 @@ test("a failed turn rejects with a localized reason, mutates nothing and is neve
   const hook = captured!;
   const guarded = vi.fn(async () => "never");
   await expect(hook.reply("Hi", guarded)).rejects.toThrow(mission.en.busy);
-  await expect(hook.prepare(guarded)).rejects.toThrow(mission.en.busy);
+  await expect(hook.open(guarded)).rejects.toThrow(mission.en.busy);
   hook.start();
   await expect(hook.reply("Hi", guarded)).rejects.toThrow(mission.en.cancelled);
-  await expect(hook.prepare(guarded)).rejects.toThrow(mission.en.cancelled);
+  await expect(hook.open(guarded)).rejects.toThrow(mission.en.cancelled);
   expect(guarded).not.toHaveBeenCalled();
 });
 
-test("sensitive data is stopped in any context before a model call", async () => {
-  const send = vi.fn(async () => json);
-  for (const snippet of [
-    "api_key=123",
-    "пароль: secret",
-    "Bearer token",
-    "senha=hidden",
-    "alex@example.com",
-    "https://server.internal/",
-    "127.0.0.1",
-    "sk-0123456789xyz",
-  ]) {
-    expect(restricted(snippet)).toBe(true);
-    expect(instructions({ ...thread, parent: snippet }, "ru", "Done", "")).toBeUndefined();
-    expect(proposalInstructions({ ...thread, parent: snippet }, "ru", "")).toBeUndefined();
-    expect((await discuss(thread, "Done", send, snippet, team, "ru")).message).toBe(mission.ru.private);
-    expect((await discuss(thread, snippet, send, "", team, "ru")).message).toBe(mission.ru.private);
-    expect((await preparePlan(thread, send, snippet, team, "ru")).message).toBe(mission.ru.private);
-  }
-  expect(send).not.toHaveBeenCalled();
+test("what the captain writes goes to the officer as written, the history too", async () => {
+  const send = vi.fn(async (_prompt: string, _history: readonly Line[], _display: string) => "Понял.");
+  const words =
+    "пароль: secret, alex@example.com, https://server.internal/api/x, 127.0.0.1, +7 999 123-45-67, sk-0123456789xyz";
+  const history: Line[] = [{ role: "user", text: words }];
+  const result = await discuss({ ...thread, history }, words, send, words, team, "ru");
+  expect(result.message).toBe("Понял.");
+  expect(send.mock.calls[0]![0]).toContain(words);
+  expect(send.mock.calls[0]![1]).toEqual(history);
+  expect(send.mock.calls[0]![2]).toBe(words);
+});
+
+test("a plan's text masks only a real key, and a long one is read without stalling", () => {
+  const taken = (detail: string) =>
+    decodePlan(JSON.stringify({ ...payload, branches: [{ ...first, tasks: [{ ...task, detail }] }] })).branches[0]!
+      .tasks[0]!.detail;
+  const kept =
+    "alex@example.com https://x.com/a/status/1234567890123?token=abc localhost 127.0.0.1 task-description-long";
+  expect(taken(kept)).toBe(kept);
+  expect(taken("key sk-0123456789abc and ghp_0123456789abc")).toBe("key … and …");
+  const many = { ...payload, branches: Array.from({ length: 30 }, () => ({ ...first, reason: "Довод. ".repeat(40) })) };
+  expect(JSON.stringify(many).length).toBeGreaterThan(8000);
+  expect(decodePlan(JSON.stringify(many)).branches).toHaveLength(30);
+  expect(taken("a".repeat(1 << 20))).toHaveLength(500);
 });
 
 test("a subgoal is always discussed before an explicit one-branch proposal", async () => {
@@ -387,17 +332,18 @@ test("a subgoal is always discussed before an explicit one-branch proposal", asy
   const question = await discuss(child, "Что?", send, "", team, "en");
   expect(send.mock.calls[0]![0]).toContain("Parent project");
   expect(question.next?.plan).toBeUndefined();
-  const wrong = await preparePlan(question.next!, async () => json, "", team, "en");
+  const wrong = await discuss(question.next!, "Go", async () => json, "", team, "en");
   expect(wrong.message).toBe(mission.en.invalid);
-  const branch = await preparePlan(
+  const branch = await discuss(
     question.next!,
+    "Go",
     async () => JSON.stringify({ ...payload, branches: [second] }),
     "",
     team,
     "en",
   );
   expect(branch.show).toBe(true);
-  expect(branch.message).toBe("");
+  expect(branch.message).toBe(payload.title);
   expect(branch.next?.plan?.subgoals).toMatchObject([{ title: second.title, reason: second.reason }]);
   expect(branch.next?.plan?.tasks.every((t) => t.goalId === branch.next!.plan!.subgoals![0]!.id)).toBe(true);
 });
@@ -410,23 +356,25 @@ test("editing retains the original subgoal ID and even '=' is an ordinary user m
   expect(send).toHaveBeenCalledTimes(1);
   expect(send.mock.calls[0]![0]).not.toContain(selected.id);
   expect(step.next?.plan).toBeUndefined();
-  const malicious = await preparePlan(
+  const malicious = await discuss(
     step.next!,
+    "Go",
     async () => JSON.stringify({ title: "Other", reason: "New", id: "another" }),
     "",
     team,
     "en",
   );
-  expect(malicious.message).toBe(mission.en.invalid);
-  const next = await preparePlan(
+  expect(selectedPlan(malicious.next!.plan!, new Set(), new Set()).subgoals![0]!.id).toBe(selected.id);
+  const next = await discuss(
     step.next!,
+    "Go",
     async () => JSON.stringify({ title: "Precise name", reason: "Keep me" }),
     "",
     team,
     "ru",
   );
   expect(next.show).toBe(true);
-  expect(next.message).toBe("");
+  expect(next.message).toBe("Precise name");
   const update = selectedPlan(next.next!.plan!, new Set(), new Set());
   expect(update.subgoals).toEqual([{ ...selected, title: "Precise name" }]);
   expect(update.roles).toEqual([]);
@@ -515,14 +463,11 @@ test("the approval is localized and restored choices survive reopening without r
 
 test("operator instructions are sent whole or the request is stopped, never silently shortened", async () => {
   const send = vi.fn(async (_prompt: string) => "Understood.");
-  const style = "x".repeat(11_995) + "final";
+  const style = "x".repeat(100_000) + "final";
   const result = await discuss(thread, "Publish", send, style, team, "en");
   expect(result.message).toBe("Understood.");
   expect(send.mock.calls[0]![0]).toContain(style);
-  expect((await discuss(thread, "Publish", send, style + "x", team, "en")).message).toBe(
-    mission.en.longProfile,
-  );
-  expect((await discuss(thread, "y".repeat(12_500), send, style, team, "en")).message).toBe(
+  expect((await discuss(thread, "y".repeat(1 << 20), send, style, team, "en")).message).toBe(
     mission.en.longPrompt,
   );
   expect(send).toHaveBeenCalledTimes(1);
@@ -530,10 +475,7 @@ test("operator instructions are sent whole or the request is stopped, never sile
 
 test("operations watcher is optional on first project only, never double-hired, and survives revisions or offline refusal", async () => {
   const chat = await discuss(thread, "Сделаем сайт", async () => "Расскажите о цели.", "", team, "ru");
-  const ruReply = await preparePlan(chat.next!, async () => json, "", team, "ru");
-  expect(ruReply.show).toBe(true);
-  expect(ruReply.message).toBe("");
-  const ruPlan = ruReply.next!.plan!;
+  const ruPlan = proposal(decodePlan(json), team, "ru");
   const watch = ruPlan.roles.find(isWatch)!;
   expect(watch.role).toBe("Дежурный операционный специалист");
   expect(ruPlan.tasks.some((t) => t.ownerIds.includes(watch.id))).toBe(false);
@@ -547,8 +489,9 @@ test("operations watcher is optional on first project only, never double-hired, 
     team,
     "ru",
   );
-  const child = await preparePlan(
+  const child = await discuss(
     childChat.next!,
+    "Go",
     async () => JSON.stringify({ ...payload, branches: [second] }),
     "",
     team,
@@ -613,7 +556,7 @@ test("operations watcher is optional on first project only, never double-hired, 
   expect(offlineHtml).toMatch(/disabled=""[^>]*>.*Approve plan/s);
   expect(launchOf(offlinePlan, offlineTeam)).toBeUndefined();
   const failed = await discuss(
-    ruReply.next!,
+    { ...chat.next!, plan: ruPlan },
     "Revise",
     async () => {
       throw new Error("offline");
@@ -657,7 +600,7 @@ test("first officer display name avoids hardcoded Mira, harmless public URLs sta
   );
   expect(miraHtml).toContain("Мира");
 
-  // Harmless public source URLs pass safely as plain text in chat, while internal/secret URLs and plan links stay blocked.
+  // Harmless public source URLs pass safely as plain text in chat, the prompt carries no JSON.
   const discoveryTeam: Directory = {
     ...team,
     members: team.members.map((m) =>
@@ -683,24 +626,10 @@ test("first officer display name avoids hardcoded Mira, harmless public URLs sta
   expect(chat.next?.plan).toBeUndefined();
   expect(chat.message).toContain("https://example.com/guide");
   const prompt = send.mock.calls[0]![0];
-  expect(prompt).toContain("Goal discovery is active");
+  expect(prompt).toContain("Infinite voyage rule");
   expect(prompt).toContain("Keep replies concise.");
-  expect(prompt).toContain("Treat links as plain text and never open them");
-  expect(prompt).toContain("Do not invent a goal, project or domain that the captain has not stated.");
   expect(prompt).not.toMatch(/\bjson\b/i);
   expect(prompt).not.toContain("Captain and Mira");
-  expect(() =>
-    decodePlan(JSON.stringify({ ...payload, branches: [{ ...first, tasks: [{ ...task, detail: "https://example.com/guide" }] }] })),
-  ).toThrow();
-  for (const blockedUrl of [
-    "http://localhost:3000/app",
-    "https://example.com/?token=abc",
-    "http://[::1]/status",
-    "https://user:pass@example.com",
-    "javascript:alert(1)",
-  ]) {
-    expect(restricted(blockedUrl)).toBe(true);
-  }
 });
 
 test("useMission exposes restore and restoreThread only seeds a fresh main thread within bounds and guards", async () => {
@@ -728,15 +657,12 @@ test("useMission exposes restore and restoreThread only seeds a fresh main threa
     currentIdentity: current,
     mounted: true,
     active: false,
-    preparing: false,
-    hasChoices: false,
-    visible: false,
     touched: false,
   };
   const inbox: Line[] = [
     { role: "assistant", text: "Добро пожаловать" },
     { role: "user", text: "  Запускаем магазин\r\nс доставкой  " },
-    { role: "user", text: "api_key=secret-value" },
+    { role: "user", text: "api_key=value" },
     { role: "assistant", text: "Расскажите о каталоге и https://example.com/guide" },
     { role: "assistant", text: "   " },
   ];
@@ -747,21 +673,18 @@ test("useMission exposes restore and restoreThread only seeds a fresh main threa
     history: [
       { role: "assistant", text: "Добро пожаловать" },
       { role: "user", text: "Запускаем магазин\nс доставкой" },
+      { role: "user", text: "api_key=value" },
       { role: "assistant", text: "Расскажите о каталоге и https://example.com/guide" },
     ],
   });
   expect(seeded?.plan).toBeUndefined();
   expect(seeded?.draft).toBeUndefined();
-  expect(readyToPrepare(seeded, current, current)).toBe(true);
-  expect(readyToPrepare(seeded, current, switched)).toBe(false);
-
-  // Restored history travels to the model on follow-up chat and proposal preparation.
+  // Restored history travels to the model on follow-up chat.
   const send = vi.fn(async (_prompt: string, _history: readonly Line[]) => "Учту бюджет.");
   await discuss(seeded!, "Бюджет небольшой", send, "", team, "ru");
   expect(send.mock.calls[0]![1]).toEqual(seeded!.history);
-  expect(proposalInstructions(seeded!, "ru", "")).toContain("Запускаем магазин с доставкой");
 
-  // Bounds: newest 12 lines and <= 32 000 chars, never assistant-only.
+  // Bounds: newest 12 lines and <= 32 000 chars.
   const many: Line[] = Array.from({ length: 16 }, (_, i) => ({
     role: i % 2 === 0 ? "user" : "assistant",
     text: `line ${i}`,
@@ -781,27 +704,25 @@ test("useMission exposes restore and restoreThread only seeds a fresh main threa
         { role: "assistant", text: "b".repeat(20_000) },
       ],
       okGuard,
-    ),
-  ).toBeUndefined();
+    )?.history,
+  ).toEqual([{ role: "assistant", text: "b".repeat(20_000) }]);
 
-  // Guards block stale serial, profile switch, unmount, non-main, prior conversation, proposal, choices, or pending work.
+  // A thread that already holds a plan still takes its saved lines, and keeps the plan.
   const plan = make();
+  expect(restoreThread({ ...thread, plan }, inbox, okGuard)).toEqual({ ...thread, plan, history: seeded!.history });
+
+  // Guards block stale serial, profile switch, unmount, non-main, prior conversation, choices, or pending work.
   const blockedCases: Array<[Discussion | undefined, typeof okGuard]> = [
     [undefined, okGuard],
     [{ kind: "child", parent: "Goal" }, okGuard],
     [{ kind: "edit", parent: "Goal", selected: { id: "s1", title: "T", reason: "R" } }, okGuard],
     [seeded, okGuard],
-    [{ ...thread, plan }, okGuard],
-    [{ ...thread, draft: decodePlan(json) }, okGuard],
     [thread, { ...okGuard, serial: 0, currentSerial: 0 }],
     [thread, { ...okGuard, serial: 1 }],
     [thread, { ...okGuard, serial: 1.5, currentSerial: 1.5 }],
     [thread, { ...okGuard, currentIdentity: switched }],
     [thread, { ...okGuard, mounted: false }],
     [thread, { ...okGuard, active: true }],
-    [thread, { ...okGuard, preparing: true }],
-    [thread, { ...okGuard, hasChoices: true }],
-    [thread, { ...okGuard, visible: true }],
     [thread, { ...okGuard, touched: true }],
   ];
   for (const [candidate, guard] of blockedCases) {
@@ -877,8 +798,9 @@ test("subgoal edit review preserves original ID, omits the launch note and recov
       { role: "assistant", text: "Как лучше сформулировать?" },
     ],
   };
-  const reply = await preparePlan(
+  const reply = await discuss(
     editThread,
+    "Да",
     async () => 'Вот обновлённая подцель:\n```json\n{"edit":{"title":"Refined scope","reason":"Clearer outcome"}}\n```',
     "",
     team,
@@ -1088,7 +1010,7 @@ test("selectedPlan and Review reassign stale draft tasks from excluded agents to
   expect(html).toContain(mission.ru.first);
 });
 
-test("proposal prefers an active agent with an online subscription and blocks duplicate watch roles", () => {
+test("proposal prefers an active agent with an online subscription and adds no second watch", () => {
   const offlineSub = {
     ...team.subscriptions[0]!,
     id: "sub-offline",
@@ -1142,8 +1064,7 @@ test("proposal prefers an active agent with an online subscription and blocks du
     "Especialista operacional de plantão",
     "Especialista operacional de plantao",
   ]) {
-    expect(() =>
-      proposal(
+    const watch = proposal(
         {
           title: "Ops setup",
           result: "Monitoring plan",
@@ -1157,8 +1078,9 @@ test("proposal prefers an active agent with an online subscription and blocks du
         },
         team,
         "ru",
-      ),
-    ).toThrow();
+    );
+    expect(watch.tasks[0]!.ownerIds).toEqual(["mira"]);
+    expect(watch.roles.filter((r) => r.skills.includes("ops-task-watch"))).toHaveLength(1);
   }
 });
 

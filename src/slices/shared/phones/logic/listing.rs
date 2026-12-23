@@ -1,41 +1,37 @@
-//! The word `list` of an agent: `{"phone":{"do":"list"}}` and nothing more in it asks which phones of the project there
-//! are, what they are called and how they stand (free, busy, stopped, not there), as the panel's view says it. No serial,
-//! no key, no address, no machine of a phone is in the answer.
-use super::{Result, agent::Status, session::Bridge, view};
-use serde::{Deserialize, Serialize};
+//! The phones of the project as a line of an agent reads them: what they are called and how they stand, whose a busy
+//! one is by the member's name. No serial, no key, no address, no machine of a phone is in the answer.
+use super::{Result, lines, session::Bridge, view};
+use serde::Serialize;
 
 /// A phone as an agent is told of it.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Serialize)]
 pub(super) struct Listed {
     pub id: String,
     pub name: String,
     pub state: String,
 }
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Listing {
-    phone: Word,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Word {
-    #[serde(rename = "do")]
-    action: String,
-}
 
-/// Whether the reply, trimmed, is exactly the word and no id or arguments with it.
-pub(super) fn asked(reply: &str) -> bool {
-    let word = serde_json::from_str::<Listing>(reply);
-    matches!(word, Ok(Listing { phone: Word { action } }) if action == "list")
-}
-/// The phones of the project, looked at now.
-pub(super) async fn of(bridge: &Bridge) -> Result<Status> {
+/// The phones, looked at now, for `agent`.
+pub(super) async fn of(bridge: &Bridge, agent: &str) -> Result<Vec<Listed>> {
     let seen = view::all(bridge).await?;
     let said = |v: &serde_json::Value, key: &str| v[key].as_str().unwrap_or_default().to_owned();
-    let phones = seen.iter().map(|v| Listed {
-        id: said(v, "id"),
-        name: said(v, "name"),
-        state: said(v, "state"),
+    let phones = seen.iter().map(|v| {
+        let id = said(v, "id");
+        let state = match said(v, "state").as_str() {
+            "available" => "free".to_owned(),
+            "owner" => "stopped by its person".to_owned(),
+            "busy" => match bridge.lending.holder(&id) {
+                Some(holder) if holder == agent => "yours".to_owned(),
+                Some(holder) => format!("busy, {} has it", lines::name_of(&holder)),
+                None => "free".to_owned(),
+            },
+            other => other.to_owned(),
+        };
+        Listed {
+            name: said(v, "name"),
+            id,
+            state,
+        }
     });
-    Ok(Status::Listed(phones.collect()))
+    Ok(phones.collect())
 }

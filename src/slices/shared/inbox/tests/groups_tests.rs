@@ -148,6 +148,20 @@ impl Harness {
             .collect()
     }
 
+    /// The letters of a scope in an agent's mailbox, waited for: a private letter is written apart.
+    pub(super) async fn mail(&self, agent: &str, scope: &str, at_least: usize) -> usize {
+        let mut found = 0;
+        for _ in 0..500 {
+            let doc = self.state.load_doc(agent).await.unwrap();
+            found = doc.meta.values().filter(|m| m.scope == scope).count();
+            if found >= at_least {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        found
+    }
+
     pub(super) async fn answer(&self, agent: &str, text: &str) {
         let owner = || who("captain", true);
         let (status, claimed) = self
@@ -292,6 +306,16 @@ async fn one_letter_per_agent_and_the_answer_comes_back_into_the_history() {
         mailbox["conversation"].as_array().is_none_or(Vec::is_empty),
         "{mailbox}"
     );
+    // F08: a letter that waits shows nobody writing; a taken one does, until it is answered.
+    assert_eq!(page["writing"], json!([]));
+    h.call(
+        Method::POST,
+        "/zed/claim",
+        who("captain", true),
+        Some(json!({ "binding": binding() })),
+    )
+    .await;
+    assert_eq!(h.history("boris").await["writing"], json!(["zed"]));
 }
 
 #[tokio::test]
@@ -642,9 +666,17 @@ async fn a_direct_turn_can_share_one_separate_public_result_without_another_mode
         .call(Method::POST, "/mira/complete", owner(), Some(done))
         .await;
 
-    let (_, page) = h
-        .call(Method::GET, "/groups/crew/messages", owner(), None)
-        .await;
+    let mut page = Value::Null;
+    for _ in 0..500 {
+        page = h
+            .call(Method::GET, "/groups/crew/messages", owner(), None)
+            .await
+            .1;
+        if page["messages"].as_array().is_some_and(|m| !m.is_empty()) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
     assert_eq!(page["messages"].as_array().unwrap().len(), 1);
     assert_eq!(page["messages"][0]["agentId"], "mira");
     assert_eq!(page["messages"][0]["body"], "Build ready · abc123");
@@ -680,7 +712,6 @@ async fn lounge_members_can_address_one_agent_and_see_only_the_public_answer() {
     assert_eq!(group["messages"][1]["body"], "Public result");
     assert_eq!(group["messages"][1]["replyTo"], sent["message"]["id"]);
     assert!(!group.to_string().contains("private answer"));
-    assert!(super::turn::public_answer(r#"{"reply":"private"}"#).is_empty());
 }
 
 #[test]
@@ -698,6 +729,357 @@ fn lounge_mentions_are_unambiguous_and_a_plain_message_is_for_every_agent() {
     assert_eq!(select("@лара ли, привет! @mira", &ids, &people), ["mira"]);
     people["members"][1]["name"] = json!("Лара Ли");
     assert!(select("@Лара Ли", &ids, &people).is_empty());
+    assert_eq!(select("@все, сбор", &ids, &people), ids);
+    let agents = super::roster::named("@все, сбор", &ids, &people, false);
+    assert_eq!(
+        agents,
+        Some(Vec::new()),
+        "an answer to a colleague calls nobody by «@все»"
+    );
+}
+
+#[tokio::test]
+async fn an_agent_asks_a_colleague_by_name_and_the_answer_comes_back_only_to_the_asker() {
+    let h = Harness::new("colleague");
+    h.say("anna", "@Mira проверь маршрут", "c-1").await;
+    assert!(h.letters("zed").await.is_empty());
+    h.answer("mira", "@Zed, посчитай топливо").await;
+    h.history("anna").await;
+    assert_eq!(h.letters("zed").await.len(), 1);
+    assert_eq!(
+        h.letters("mira").await.len(),
+        1,
+        "the asker is not woken by their own line"
+    );
+    h.answer("zed", "Топлива хватит. @Mira").await;
+    h.history("anna").await;
+    h.history("anna").await;
+    assert_eq!(
+        h.letters("mira").await.len(),
+        2,
+        "the answer goes back once"
+    );
+    assert_eq!(h.letters("zed").await.len(), 1, "and wakes nobody else");
+    h.answer("mira", "Спасибо").await;
+    let page = h.history("anna").await;
+    assert_eq!(
+        page["waiting"],
+        json!([]),
+        "a line without a name wakes nobody: {page}"
+    );
+    assert_eq!(page["messages"].as_array().unwrap().len(), 4, "{page}");
+}
+
+#[tokio::test]
+async fn a_chain_between_agents_goes_on_past_five_steps() {
+    let h = Harness::custom("chain", |s| {
+        let mut three = crew();
+        let kai = json!({ "id": "kai", "kind": "agent", "name": "Kai", "subscriptionId": "sub-1" });
+        three["members"].as_array_mut().unwrap().push(kai);
+        let mut dept = ops();
+        dept.agent_ids.push("kai".into());
+        s.with_groups(Sources::fixed(vec![dept], three))
+    });
+    h.say("anna", "@Mira начни", "c-1").await;
+    for colleague in ["zed", "kai"] {
+        h.answer("mira", &format!("@{colleague} посчитай")).await;
+        h.history("anna").await;
+        h.answer(colleague, "Готово").await;
+        h.history("anna").await;
+    }
+    h.answer("mira", "@Zed и ещё").await;
+    h.history("anna").await;
+    assert_eq!(h.letters("zed").await.len(), 2);
+    assert_eq!(h.letters("kai").await.len(), 1);
+}
+
+#[tokio::test]
+async fn ten_agents_called_together_take_eleven_turns_and_stop() {
+    let ids: Vec<String> = (0..10).map(|n| format!("a{n}")).collect();
+    let h = Harness::custom("ten", |s| {
+        let members: Vec<Value> = ids
+            .iter()
+            .map(|id| json!({ "id": id, "kind": "agent", "name": id, "subscriptionId": "sub-1" }))
+            .collect();
+        let team = json!({ "members": members, "subscriptions": crew()["subscriptions"] });
+        let mut dept = ops();
+        dept.lead_id = None;
+        dept.agent_ids = ids.clone();
+        s.with_groups(Sources::fixed(vec![dept], team))
+    });
+    h.say("anna", "@a0 начни", "c-1").await;
+    h.answer("a0", "@все, сбор").await;
+    h.history("anna").await;
+    for id in &ids[1..] {
+        h.answer(id, "принято").await;
+        h.history("anna").await;
+    }
+    h.answer("a0", "Всем спасибо").await;
+    let page = h.history("anna").await;
+    assert_eq!(page["waiting"], json!([]), "{page}");
+    // The person's line and eleven turns: the call, nine answers and the asker's word on them.
+    assert_eq!(page["messages"].as_array().unwrap().len(), 12, "{page}");
+    for id in &ids[1..] {
+        assert_eq!(h.letters(id).await.len(), 1, "{id}");
+    }
+}
+
+#[tokio::test]
+async fn two_agents_talk_privately_and_the_answer_goes_back_without_thanks() {
+    let h = Harness::new("private-talk");
+    let owner = || who("captain", true);
+    let send = json!({"id":"t-1","text":"Спроси Zed о топливе","binding":binding()});
+    h.call(Method::POST, "/mira/send", owner(), Some(send))
+        .await;
+    let ask = r#"{"action":"direct","to":"Zed","text":"Сколько топлива?"}"#;
+    h.answer("mira", ask).await;
+    assert_eq!(h.mail("zed", "direct:mira", 1).await, 1);
+    h.answer("zed", "Хватит").await;
+    assert_eq!(h.mail("mira", "direct:zed", 1).await, 1);
+    let body = Some(json!({ "binding": binding() }));
+    let (_, claimed) = h.call(Method::POST, "/mira/claim", owner(), body).await;
+    let told = claimed["batch"]["crewContext"].as_str().unwrap();
+    assert!(told.contains("separate public note"), "{told}");
+    let claim = claimed["batch"]["claimId"].clone();
+    let long = format!("Топлива хватит.{}", "а".repeat(20_000));
+    let done = json!({"claimId":claim,"binding":binding(),"responseText":long});
+    h.call(Method::POST, "/mira/complete", owner(), Some(done))
+        .await;
+    for _ in 0..200 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(h.mail("zed", "direct:mira", 1).await, 1);
+    let (_, page) = h
+        .call(Method::GET, "/groups/crew/messages", owner(), None)
+        .await;
+    assert_eq!(page["messages"], json!([]), "their talk stays theirs");
+    // Who asked reads the conclusion where they asked.
+    let (_, page) = h.call(Method::GET, "/mira/page", owner(), None).await;
+    let talk = &page["conversation"];
+    assert_eq!(talk.as_array().unwrap().len(), 3, "{page}");
+    assert_eq!(talk[2]["role"], "assistant");
+    let said = talk[2]["text"].as_str().unwrap();
+    assert!(said.starts_with("Топлива хватит."), "a message of its own");
+    assert_eq!(said.chars().count(), long.chars().count(), "whole");
+
+    let ask = json!({"id":"t-2","text":"Спроси кока","binding":binding()});
+    h.call(Method::POST, "/mira/send", owner(), Some(ask)).await;
+    h.answer(
+        "mira",
+        r#"{"action":"direct","to":"Cook","text":"Есть суп?"}"#,
+    )
+    .await;
+    assert_eq!(
+        h.mail("mira", "direct:mira", 1).await,
+        1,
+        "told it did not leave"
+    );
+}
+
+#[tokio::test]
+async fn an_agent_writes_to_several_and_the_one_asked_asks_further() {
+    let h = Harness::custom("further", |s| {
+        let mut three = crew();
+        let kai = json!({ "id": "kai", "kind": "agent", "name": "Kai", "subscriptionId": "sub-1" });
+        three["members"].as_array_mut().unwrap().push(kai);
+        let mut dept = ops();
+        dept.agent_ids.push("kai".into());
+        s.with_groups(Sources::fixed(vec![dept], three))
+    });
+    let send = json!({"id":"t-1","text":"Узнай у всех","binding":binding()});
+    h.call(Method::POST, "/mira/send", who("captain", true), Some(send))
+        .await;
+    h.answer(
+        "mira",
+        r#"{"action":"direct","to":["Zed","Kai"],"text":"Как дела?"}"#,
+    )
+    .await;
+    assert_eq!(h.mail("zed", "direct:mira", 1).await, 1);
+    assert_eq!(h.mail("kai", "direct:mira", 1).await, 1);
+    h.answer(
+        "zed",
+        r#"{"action":"direct","to":"Kai","text":"Где журнал?"}"#,
+    )
+    .await;
+    assert_eq!(h.mail("kai", "direct:zed", 1).await, 1);
+    assert_eq!(
+        h.mail("mira", "direct:zed", 1).await,
+        1,
+        "who asked is told"
+    );
+}
+
+#[tokio::test]
+async fn a_letter_too_long_to_go_says_to_send_a_file() {
+    let h = Harness::custom("long-letter", |s| {
+        s.with_groups(Sources::fixed(vec![ops()], crew()))
+    });
+    let send = json!({"id":"t-1","text":"Отправь отчёт","binding":binding()});
+    h.call(Method::POST, "/mira/send", who("captain", true), Some(send))
+        .await;
+    let long =
+        json!({"action":"direct","to":"Zed","text":format!("{}КОНЕЦ", "x".repeat(17 * 1024))});
+    h.answer("mira", &long.to_string()).await;
+    assert_eq!(h.mail("zed", "direct:mira", 1).await, 1);
+    let (_, page) = h
+        .call(Method::GET, "/mira/page", who("captain", true), None)
+        .await;
+    let talk = page["conversation"].to_string();
+    assert!(
+        talk.contains("КОНЕЦ"),
+        "the sender's line keeps the whole: {page}"
+    );
+}
+
+#[tokio::test]
+async fn a_long_note_reaches_the_lounge_whole() {
+    let h = Harness::custom("long-note", |s| {
+        s.with_groups(Sources::fixed(vec![ops()], crew()))
+    });
+    let send = json!({"id":"t-1","text":"Поделись","binding":binding()});
+    h.call(Method::POST, "/mira/send", who("captain", true), Some(send))
+        .await;
+    let note = format!("{}КОНЕЦ", "x".repeat(17 * 1024));
+    let long = json!({"action":"crew","reply":"Готово","text":note});
+    h.answer("mira", &long.to_string()).await;
+    let mut page = Value::Null;
+    for _ in 0..500 {
+        let path = "/groups/crew/messages";
+        page = h
+            .call(Method::GET, path, who("captain", true), None)
+            .await
+            .1;
+        if page["messages"].to_string().contains("КОНЕЦ") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    assert!(page["messages"].to_string().contains("КОНЕЦ"), "{page}");
+}
+
+/// F93: a turn on a task may ask a colleague; the task's letter stays unanswered until the work that
+/// follows their answer is done, and that work's answer is its own.
+#[tokio::test]
+async fn a_task_turn_asks_a_colleague_and_finishes_with_the_answer() {
+    let h = Harness::custom("task-asks", |mut s| {
+        let team = crew();
+        let seats = app_platform::documents::CrewSnapshot {
+            members: team["members"].as_array().unwrap().clone(),
+            subscriptions: team["subscriptions"].as_array().unwrap().clone(),
+            locale: None,
+        };
+        s.seats = std::sync::Arc::new(move || Some(seats.clone()));
+        s
+    });
+    let port = |op: &str, input: Value| {
+        let me = app_platform::documents::crew_principal("task-turns", "Task turns");
+        super::super::port::on_own_thread(&h.state, &me, op, &input).unwrap()
+    };
+    let asked = || json!({"agent": "mira", "requestIds": ["wk-1"]});
+    let task = json!({"id": "t-1", "turn": "work"});
+    port(
+        "send",
+        json!({"agent": "mira", "id": "wk-1", "text": "Count the fuel", "task": task}),
+    );
+    h.answer(
+        "mira",
+        r#"{"action":"direct","to":"Zed","text":"Where is the log?"}"#,
+    )
+    .await;
+    assert_eq!(h.mail("zed", "direct:mira", 1).await, 1);
+    assert_eq!(
+        port("answer", asked()),
+        json!({"answers": [{"state": "waiting"}]})
+    );
+    h.answer("zed", "In the hold").await;
+    assert_eq!(h.mail("mira", "direct:zed", 1).await, 1);
+    let owner = who("captain", true);
+    let body = Some(json!({ "binding": binding() }));
+    let (_, claimed) = h
+        .call(Method::POST, "/mira/claim", owner.clone(), body)
+        .await;
+    let letter = claimed["batch"]["letters"][0]["text"].as_str().unwrap();
+    assert!(
+        letter.contains("Count the fuel") && letter.contains("Zed: In the hold"),
+        "{letter}"
+    );
+    let doc = h.state.load_doc("mira").await.unwrap();
+    let id = claimed["batch"]["letters"][0]["id"].as_str().unwrap();
+    let box_of = doc.load_mailbox().unwrap().chronological_letters();
+    let task = box_of.into_iter().find(|l| l.id == id).unwrap().task;
+    assert_eq!(task.unwrap()["id"], "t-1", "the turn is still the task's");
+    let claim = claimed["batch"]["claimId"].clone();
+    let done = json!({"claimId": claim, "binding": binding(), "responseText": "40 tons"});
+    h.call(Method::POST, "/mira/complete", owner, Some(done))
+        .await;
+    assert_eq!(
+        port("answer", asked()),
+        json!({"answers": [{"state": "completed", "text": "40 tons"}]})
+    );
+}
+
+/// F93: two tasks that ask one colleague are two questions with two answers, and a question that is
+/// taken off comes back to who asked: no task is left waiting.
+#[tokio::test]
+async fn questions_of_two_tasks_go_apart_and_a_dropped_one_is_told() {
+    let h = Harness::custom("two-asks", |mut s| {
+        let team = crew();
+        let seats = app_platform::documents::CrewSnapshot {
+            members: team["members"].as_array().unwrap().clone(),
+            subscriptions: team["subscriptions"].as_array().unwrap().clone(),
+            locale: None,
+        };
+        s.seats = std::sync::Arc::new(move || Some(seats.clone()));
+        s
+    });
+    let port = |who: &str, op: &str, input: Value| {
+        let me = app_platform::documents::crew_principal(who, who);
+        super::super::port::on_own_thread(&h.state, &me, op, &input).unwrap()
+    };
+    let ask = r#"{"action":"direct","to":"Zed","text":"Where is the log?"}"#;
+    for (id, task) in [("wk-1", "t-1"), ("wk-2", "t-2")] {
+        let task = json!({"id": task, "turn": "work"});
+        let letter = json!({"agent": "mira", "id": id, "text": id, "task": task});
+        port("task-turns", "send", letter);
+        h.answer("mira", ask).await;
+    }
+    assert_eq!(h.mail("zed", "direct:mira", 2).await, 2);
+    let owner = who("captain", true);
+    let body = Some(json!({ "binding": binding() }));
+    let (_, claimed) = h.call(Method::POST, "/zed/claim", owner, body).await;
+    let letters = claimed["batch"]["letters"].as_array().unwrap();
+    assert_eq!(letters.len(), 1, "{claimed}");
+    let other = {
+        let doc = h.state.load_doc("zed").await.unwrap();
+        let taken = letters[0]["id"].as_str().unwrap();
+        let waiting = doc.meta.keys().find(|id| *id != taken).unwrap();
+        waiting.clone()
+    };
+    port("operations", "drop", json!({"agent": "zed", "id": other}));
+    assert_eq!(h.mail("mira", "direct:mira", 1).await, 1);
+}
+
+#[tokio::test]
+async fn a_published_line_with_a_name_is_a_letter_and_the_group_tells_how_to_ask() {
+    let h = Harness::new("publish-ask");
+    let path = "/groups/dept-1/messages";
+    let line = json!({"text":"@Zed посмотри отчёт","clientId":"pub-1","via":"crew"});
+    let (status, sent) = h
+        .call(Method::POST, path, as_agent("mira"), Some(line))
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{sent}");
+    assert_eq!(sent["pending"], json!(["zed"]));
+    // Reading the group sends what still has to leave.
+    h.history("anna").await;
+    let owner = who("captain", true);
+    let body = Some(json!({ "binding": binding() }));
+    let (_, claimed) = h.call(Method::POST, "/zed/claim", owner, body).await;
+    assert_eq!(
+        claimed["batch"]["letters"][0]["sender"]["id"], "mira",
+        "{claimed}"
+    );
+    let told = claimed["batch"]["crewContext"].as_str().unwrap();
+    assert!(told.contains("Colleagues in this chat: Mira."), "{told}");
 }
 
 #[tokio::test]

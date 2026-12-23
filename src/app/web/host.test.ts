@@ -6,7 +6,6 @@ import accessSrc from "./Access.tsx?raw";
 import previewStyles from "./preview.module.css";
 import previewSrc from "./preview.tsx?raw";
 import type { Directory } from "@contract";
-import { proposalSchema } from "../../slices/shared/first-officer/ui/web";
 import { emptyBoard, purposeAfterBrief } from "../../slices/shared/goals/ui/web";
 import { createChatActions } from "./actions";
 import { stableRequestId } from "../../slices/shared/inbox/ui/web";
@@ -83,7 +82,7 @@ function makeDirectory(): Directory {
 
 // Inbox server stand-in: holds claims until `batch` letters are sent, then
 // hands them out newest first, so processing order differs from sending order.
-function stubInbox(batch: number) {
+function stubInbox(batch: number, crewContext?: string) {
   const sentBodies: Array<Record<string, unknown>> = [];
   const queue: Array<Record<string, unknown>> = [];
   const activeClaims = new Map<string, string>();
@@ -139,6 +138,7 @@ function stubInbox(batch: number) {
             binding: next.binding,
             scope: next.scope,
             letters: [next],
+            crewContext,
           },
         });
       }
@@ -340,11 +340,8 @@ describe("host structured actions and consent", () => {
     ]);
   });
 
-  it("wires the prepare-plan gate and the meeting call contract in the sources", () => {
-    expect(previewSrc).toContain("mission.prepare(");
-    expect(previewSrc).toContain("mission.canPrepare");
-    expect(previewSrc).toContain("mission.preparing");
-    expect(previewSrc).toContain("mission.text.prepare");
+  it("wires the plan card and the meeting call contract in the sources", () => {
+    expect(previewSrc).toContain("if (comms.plan && !confirmed) mission.take(comms.plan);");
     expect(previewSrc).toContain("started: inFlight");
     expect(previewSrc).toContain("flightStarted={inFlight}");
     expect(previewSrc).toContain("hosted ? 0 : readFlightSeconds()");
@@ -363,8 +360,6 @@ describe("host structured actions and consent", () => {
     // No duplicated CTA .connect rule left over in preview.module.css
     expect("connect" in previewStyles).toBe(false);
     expect(previewStyles.discussion).toBeDefined();
-    expect(previewStyles.prepareNote).toBeDefined();
-    expect(previewStyles.preparing).toBeDefined();
   });
 
   it("binds two opaque private prompts with identical visible text to their IDs under reversed inbox processing", async () => {
@@ -423,13 +418,8 @@ describe("host structured actions and consent", () => {
     }
   });
 
-  it("gives the closed proposal grammar only to an explicit plan request and never to the inbox", async () => {
-    // Only Prepare Plan on a local model builds a schema; every other path in the host sends none.
-    expect(previewSrc).toContain("planSchemaFor(subscription.provider, mission.thread.kind, proposalSchema)");
-    expect(previewSrc.match(/responseSchema/g)).toHaveLength(2);
-
+  it("keeps private prompts out of the inbox", async () => {
     const sentBodies = stubInbox(5);
-    const schema = proposalSchema("main");
     const execution = {
       ask: vi.fn(async (..._args: unknown[]) => "asked"),
       call: vi.fn(async (..._args: unknown[]) => "called"),
@@ -443,7 +433,7 @@ describe("host structured actions and consent", () => {
     const officer = { recipientId: "mira", history: [], senderId: "captain" };
     try {
       await Promise.all([
-        host.deliverOfficerMission({ ...officer, id: "plan", prompt: "HIDDEN_PLAN", visible: "Prepare", responseSchema: schema }),
+        host.deliverOfficerMission({ ...officer, id: "plan", prompt: "HIDDEN_PLAN", visible: "Prepare" }),
         host.deliverOfficerMission({ ...officer, id: "talk", prompt: "HIDDEN_TALK", visible: "Next?", dialogue: true }),
         host.deliverOfficerMission({ ...officer, id: "hello", prompt: "HIDDEN_HELLO", visible: "Hi", opening: true }),
         host.deliverMeeting({
@@ -457,19 +447,40 @@ describe("host structured actions and consent", () => {
         }),
         host.deliverDirect({ ...officer, id: "chat", entry: "Any news?", source: "captain", scope: "direct:captain" }),
       ]);
-      const schemaFor = new Map(execution.call.mock.calls.map((args) => [String(args[2]).split("\n").pop(), args[6]]));
-      expect([...schemaFor.keys()].sort()).toEqual(["HIDDEN_HELLO", "HIDDEN_MEETING", "HIDDEN_PLAN", "HIDDEN_TALK"]);
-      expect(schemaFor.get("HIDDEN_PLAN")).toBe(schema);
-      for (const id of ["HIDDEN_HELLO", "HIDDEN_MEETING", "HIDDEN_TALK"]) expect(schemaFor.get(id)).toBeUndefined();
-      // Arbitrary chat takes the ordinary ask path, which has no schema parameter.
+      const called = execution.call.mock.calls.map((args) => String(args[2]).split("\n").pop());
+      expect(called.sort()).toEqual(["HIDDEN_HELLO", "HIDDEN_MEETING", "HIDDEN_PLAN", "HIDDEN_TALK"]);
+      // Arbitrary chat takes the ordinary ask path.
       expect(execution.ask.mock.calls.map((args) => args[1])).toEqual(["Any news?"]);
       // The shared inbox keeps public text and routing only.
       expect(sentBodies).toHaveLength(5);
       for (const sent of sentBodies) {
         for (const key of Object.keys(sent))
           expect(["binding", "deliveryKind", "hasOverride", "id", "scope", "sender", "source", "text"]).toContain(key);
-        expect(JSON.stringify(sent)).not.toMatch(/HIDDEN_|maxLength|additionalProperties/);
+        expect(JSON.stringify(sent)).not.toMatch(/HIDDEN_/);
       }
+    } finally {
+      host.inbox?.dispose();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps the files of the captain's letter at the end of the officer's prompt", async () => {
+    stubInbox(1, "CREW_CONTEXT");
+    const execution = {
+      ask: vi.fn(async (..._args: unknown[]) => "asked"),
+      call: vi.fn(async (..._args: unknown[]) => "called"),
+    };
+    let host!: ReturnType<typeof useHostInbox>;
+    function Probe() {
+      host = useHostInbox({ parseMeetingTurnReply, enabled: true, paused: false, directory: makeDirectory(), execution });
+      return null;
+    }
+    renderToStaticMarkup(createElement(Probe));
+    // The model's server takes a file from the last lines only; anything written after them hides it.
+    const prompt = `PROMPT\n\n[[hh-file:${"a".repeat(32)}:806:application%2Fpdf:brief.pdf]]`;
+    try {
+      await host.deliverOfficerMission({ recipientId: "mira", history: [], senderId: "captain", id: "plan", prompt, visible: "Бриф", dialogue: true });
+      expect(execution.call.mock.calls[0]![2]).toBe(`CREW_CONTEXT\n\n${prompt}`);
     } finally {
       host.inbox?.dispose();
       vi.unstubAllGlobals();
@@ -503,7 +514,7 @@ describe("host structured actions and consent", () => {
       const first = await host.deliverMeeting(meeting);
       const again = await host.deliverMeeting(meeting);
       // The repeat is answered by the saved letter: the model is asked once, under the reply's own id.
-      expect(execution.call.mock.calls.map((args) => args[7])).toEqual(["meeting_line-1"]);
+      expect(execution.call.mock.calls.map((args) => args[6])).toEqual(["meeting_line-1"]);
       expect(again).toEqual(first);
     } finally {
       host.inbox?.dispose();

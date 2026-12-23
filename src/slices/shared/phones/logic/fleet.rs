@@ -4,15 +4,14 @@
 //! Until the transport of F69 is there `Silent` answers: no machine has reported anything.
 use super::{
     Error, Result,
+    lending::{Machine, Work},
     presence::Problem,
-    queue::Held,
     registry::{Found, Phone},
-    work::{Machine, Work},
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     future::Future,
     pin::Pin,
     sync::{Mutex, MutexGuard},
@@ -37,6 +36,8 @@ pub(super) enum Standing {
     Device,
     Unauthorized,
     Offline,
+    /// Announces wireless debugging near the computer and is not paired with it.
+    Unpaired,
 }
 /// One phone as its machine reports it.
 #[derive(Clone, Debug, PartialEq)]
@@ -45,14 +46,11 @@ pub(super) struct Reported {
     pub model: Option<String>,
     pub transport: Transport,
     pub standing: Standing,
+    /// The mark of its hardware serial, told of a phone that is ready.
+    pub serial_mark: Option<String>,
 }
-/// What a machine is told to do with a phone of its own.
-#[derive(Clone, Debug, PartialEq)]
-pub(super) enum Order {
-    Tap(u32, u32),
-    /// Any other verb of an agent, as `{"<verb>": args}` of the machines' contract.
-    Do(Value),
-}
+/// What a machine is told to do with a phone of its own: `{"<verb>": args}` of the machines' contract.
+pub(super) type Order = Value;
 /// What must still hold when an order is given out to its machine.
 pub(super) type Guard = Box<dyn Fn() -> Result<()> + Send>;
 pub(super) type Answer<'a> = Pin<Box<dyn Future<Output = Result<Vec<u8>>> + Send + 'a>>;
@@ -150,14 +148,14 @@ impl<'a> Sight<'a> {
 pub(super) async fn reach(
     fleet: &dyn Fleet,
     work: &dyn Work,
-    held: &Held,
+    phone: &Phone,
     order: Order,
     guard: Guard,
 ) -> Result<Vec<u8>> {
-    if held.phone.machine.is_none() {
+    if phone.machine.is_none() {
         return Err(Error::Unknown);
     }
-    let key = &held.phone.hardware_key;
+    let key = &phone.hardware_key;
     let mut at = Sight::new(fleet, work).reporting(key);
     match (at.pop(), at.is_empty()) {
         (Some((machine, _)), true) => fleet.order(&machine, key, order, guard).await,
@@ -194,22 +192,38 @@ fn ready(sight: &Sight, salt: &[u8; 32]) -> Vec<(String, String, Reported)> {
     };
     seen.iter().filter(ok).cloned().collect()
 }
-/// What a person may add: the phones the machines report that this project's registry does not have.
-pub(super) fn offered(sight: &Sight, salt: &[u8; 32], known: &[Phone]) -> Vec<Value> {
-    let new =
-        |s: &(String, String, Reported)| !known.iter().any(|p| p.hardware_key == s.2.hardware_key);
-    ready(sight, salt)
-        .iter()
-        .filter(|s| new(s))
-        .map(|(at, machine, p)| {
-            json!({
-                "ref": at,
-                "machine": machine,
-                "model": p.model,
-                "transport": p.transport.name(),
-            })
-        })
-        .collect()
+/// The marks of the phones a computer has connected already, so no other computer offers them as unpaired.
+pub(super) fn connected(sight: &Sight) -> Vec<String> {
+    let of = |machine: String| sight.phones(&machine).unwrap_or_default();
+    let all = sight.fleet.machines().into_iter().flat_map(of);
+    let offline = all.filter(|p| p.standing == Standing::Offline);
+    offline.map(|p| p.hardware_key).collect()
+}
+/// What a person may add or has yet to allow: the phones the machines report that are not `taken`, ready ones first.
+pub(super) fn offered(sight: &Sight, salt: &[u8; 32], taken: &mut HashSet<String>) -> Vec<Value> {
+    let mut found = Vec::new();
+    for (at, machine, p) in ready(sight, salt) {
+        if taken.insert(p.hardware_key.clone()) {
+            found.push(json!({"ref": at, "machine": machine, "model": p.model, "transport": p.transport.name()}));
+        }
+    }
+    for machine in sight.fleet.machines() {
+        if sight.state(&machine) != Machine::Online {
+            continue;
+        }
+        for p in sight.phones(&machine).unwrap_or_default() {
+            let state = match p.standing {
+                Standing::Unauthorized => "unauthorized",
+                Standing::Unpaired => "unpaired",
+                Standing::Device | Standing::Offline => continue,
+            };
+            if taken.insert(p.hardware_key.clone()) {
+                let at = reference(salt, &machine, &p.hardware_key);
+                found.push(json!({"ref": at, "machine": machine, "model": null, "transport": p.transport.name(), "state": state}));
+            }
+        }
+    }
+    found
 }
 /// The phone a client named by `reference` as the registry will keep it. Nobody reporting it (any more) is a change.
 pub(super) fn found(sight: &Sight, salt: &[u8; 32], reference: &str) -> Result<Found> {

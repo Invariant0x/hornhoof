@@ -252,14 +252,6 @@ async fn shutdown_signal() {
 }
 
 fn main() -> io::Result<()> {
-    // F07/F45/F66: a lane's CLI on its own runs through this, before any thread or runtime exists.
-    if env::args_os().nth(1).as_deref()
-        == Some(std::ffi::OsStr::new(app_platform::work::confine::ARG))
-    {
-        std::process::exit(app_platform::work::confine::run(
-            env::args_os().skip(2).collect(),
-        ));
-    }
     if env::args_os().nth(1).as_deref()
         == Some(std::ffi::OsStr::new(
             app_platform::work::module_runner::WORKER_ARG,
@@ -303,6 +295,29 @@ fn newer_version() -> io::Result<()> {
         eprintln!("app-server: новая версия не запустилась: {refused}");
     }
     Ok(())
+}
+
+/// The canon of new projects lies packed beside the web client, so a downloaded version brings its own; agents
+/// read it from one folder.
+fn lay_out_canon() {
+    let to = std::path::Path::new(app_core::crew_words::CANON_DIR);
+    let dist = env::var_os("APP_DIST").map_or_else(|| PathBuf::from("dist"), PathBuf::from);
+    let packed = dist.join("canon.tgz");
+    if !packed.is_file() {
+        return;
+    }
+    let _ = std::fs::remove_dir_all(to);
+    let laid = std::fs::create_dir_all(to).is_ok()
+        && std::process::Command::new("tar")
+            .arg("-xzf")
+            .arg(packed)
+            .arg("-C")
+            .arg(to)
+            .status()
+            .is_ok_and(|s| s.success());
+    if !laid {
+        eprintln!("app-server: канон проектов не развёрнут в {}", to.display());
+    }
 }
 
 async fn run_server() -> io::Result<()> {
@@ -369,6 +384,7 @@ async fn run_server() -> io::Result<()> {
     }
     update::watch_trial();
     let _exclusive_project = storage::Store::try_configured()?.claim_server()?;
+    lay_out_canon();
     let addr = listen_addr()?;
     let listener = tokio::net::TcpListener::bind(addr)
         .await

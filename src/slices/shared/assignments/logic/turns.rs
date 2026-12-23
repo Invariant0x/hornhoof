@@ -20,12 +20,11 @@ fn tries(task: &Value) -> u64 {
     task["tries"].as_u64().unwrap_or(0)
 }
 
-/// How many times the reviewer gave the result back.
+/// How many times the result was given back.
 fn returns(task: &Value) -> u64 {
     task["returns"].as_u64().unwrap_or(0)
 }
 
-const RETURNED: &str = "Проверяющий вернул работу три раза";
 const REFUSED: &str = "Ответ агента не принят";
 /// Why a task's copy was not prepared (`path_of`), in the owner's words.
 const NO_COPY: [(&str, &str); 4] = [
@@ -41,7 +40,7 @@ fn open(task: &Value) -> bool {
     matches!(task["status"].as_str(), Some("active" | "pending"))
 }
 
-/// The number of the letter of one turn (`work`, `back`, `review`, `stop`) over the result of time
+/// The number of the letter of one turn (`work`, `back`, `stop`) over the result of time
 /// `over`, short enough for the mailbox.
 fn letter_id(task: &str, turn: &str, over: u64, tries: u64) -> String {
     let digest = Sha256::digest(format!("{task}\n{turn}\n{over}\n{tries}"));
@@ -61,122 +60,6 @@ fn worker_is(task: &Value, id: &str, crew: &Value, excluded: &BTreeSet<String>) 
         .as_array()
         .is_some_and(|ids| ids.iter().any(|owner| owner == id));
     assigned && aboard(crew, id, excluded).is_some()
-}
-
-/// The provider and the chosen model of a member, as a reviewer is picked by them; the verdict itself
-/// is checked against what really ran.
-fn model<'a>(crew: &'a Value, member: &'a Value) -> Option<(&'a str, &'a str)> {
-    let provider =
-        rows(crew, "subscriptions").find(|s| s["id"] == member["subscriptionId"])?["provider"]
-            .as_str()?;
-    let model = member["model"].as_str().map(str::trim).unwrap_or_default();
-    Some((provider, if model.is_empty() { "default" } else { model }))
-}
-
-/// Who reviews the result of `author`: an agent aboard, not assigned to the task, on another model.
-fn reviewer<'a>(
-    task: &Value,
-    author: &str,
-    crew: &'a Value,
-    excluded: &BTreeSet<String>,
-) -> Option<&'a str> {
-    let theirs = model(crew, aboard(crew, author, excluded)?)?;
-    rows(crew, "members")
-        .filter_map(|m| m["id"].as_str())
-        .find(|id| {
-            *id != author
-                && !rows(task, "ownerIds").any(|owner| owner == id)
-                && aboard(crew, id, excluded)
-                    .and_then(|m| model(crew, m))
-                    .is_some_and(|m| m != theirs)
-        })
-}
-
-/// Who decides on an approved result, when it is an agent: the head of the task's department, or with no
-/// head the first officer. A head who is a person answers on the task's card, and nobody stands in.
-/// `departments` and `officer` are put beside the crew's members by the caller.
-fn boss<'a>(task: &Value, crew: &'a Value, excluded: &BTreeSet<String>) -> Option<&'a str> {
-    let lead = rows(crew, "departments")
-        .find(|d| d["id"] == task["repository"]["departmentId"])
-        .and_then(|d| d["leadId"].as_str());
-    if lead.is_some_and(|id| rows(crew, "members").any(|m| m["id"] == id && m["kind"] == "human")) {
-        return None;
-    }
-    lead.filter(|id| aboard(crew, id, excluded).is_some())
-        .or_else(|| crew["officer"].as_str())
-        .filter(|id| aboard(crew, id, excluded).is_some())
-}
-
-/// The letter that asks the one who decides, while the approved commit has no decision.
-fn decide_letter(task: &Value, crew: &Value, excluded: &BTreeSet<String>) -> Option<Value> {
-    let review = &task["review"];
-    let head = review["packet"]["commit"].as_str()?;
-    if review["status"] != "approved"
-        || review["version"]["at"] != task["output"]["at"]
-        || task["decision"]["head"] == head
-    {
-        return None;
-    }
-    let agent = boss(task, crew, excluded)?;
-    let id = task["id"].as_str()?;
-    let part = |name: &str| task[name].as_str().unwrap_or_default();
-    let text = format!(
-        "You decide what happens to a reviewed result of a development task, by the rules of the project.\nTask: {}\nDetails: {}\nCommit: {head}\nResult:\n{}\nReviewer's notes: {}\nAnswer with JSON: {{\"decision\": \"merge\" or \"keep\" (leave the branch) or \"return\", \"notes\": what to fix (required for return)}}.",
-        part("title"),
-        part("detail"),
-        task["output"]["text"].as_str().unwrap_or_default(),
-        review["notes"].as_str().unwrap_or_default(),
-    );
-    let turn = format!("decide\n{head}\n{agent}\n{}", returns(task));
-    Some(json!({
-        "taskId": id,
-        "agent": agent,
-        "id": letter_id(id, &turn, over(task), tries(task)),
-        "text": text,
-        "send": "free",
-        "taken": true,
-    }))
-}
-
-/// The reviewer's letter, while the stored result waits for a verdict.
-fn review_letter(task: &Value, crew: &Value, excluded: &BTreeSet<String>) -> Option<Value> {
-    let review = &task["review"];
-    let agent = review["reviewerId"].as_str()?;
-    let result = task["output"]["text"].as_str()?;
-    if !task["repository"].is_object()
-        || !matches!(review["status"].as_str(), Some("assigned" | "reviewing"))
-        || aboard(crew, agent, excluded).is_none()
-    {
-        return None;
-    }
-    let id = task["id"].as_str()?;
-    let part = |name: &str| task[name].as_str().unwrap_or_default();
-    // One who both reviews and decides answers both in one turn.
-    let also = if boss(task, crew, excluded) == Some(agent) {
-        " You also decide what happens to it: when you approve, add \"decision\": \"merge\" or \"keep\" (leave the branch)."
-    } else {
-        ""
-    };
-    let text = format!(
-        "You are the independent reviewer of a development task. You did not write this result; judge it only by the task and its readiness criteria.\nTask: {}\nDetails: {}\nReadiness criteria: {}\nResult:\n{result}\nAnswer with JSON: {{\"verdict\": \"approved\" or \"changes\", \"notes\": what to fix (required for changes)}}.{also}",
-        part("title"),
-        part("detail"),
-        part("acceptanceCriteria"),
-    );
-    // The mailbox keeps a letter it has answered, and `output.at` stands while the words are the
-    // same: each commit and each return ask anew.
-    let commit = task["handIn"]["commit"].as_str().unwrap_or_default();
-    let turn = format!("review\n{agent}\n{commit}\n{}", returns(task));
-    Some(json!({
-        "taskId": id,
-        "agent": agent,
-        "id": letter_id(id, &turn, over(task), tries(task)),
-        "text": text,
-        "send": "free",
-        "turn": "review",
-        // A review never changes how the task stands when it is taken up.
-        "taken": true,
-    }))
 }
 
 /// The letter of a task's work names the other assignees who can work: it may lie with one of them.
@@ -225,20 +108,17 @@ fn letter_text(board: &Value, task: &Value, remark: Option<&str>) -> String {
             facts.insert(name.into(), value.clone());
         }
     }
-    // With `code` and no department's repository the pushed branch is the result: nobody else sends it.
+    // With `code` and no department's repository (an earlier version's) the pushed branch is the result.
     let pushes = task["code"] == true && !task["repository"].is_object();
     let ask = if pushes {
-        "Do the task in your copy of the project's repository, on the branch checked out there. Use only the provided context and that repository. If data is missing say exactly what is missing. Never claim an action you did not perform, and never move funds or place a trade."
+        "Do the task in your copy of the project's repository, on the branch checked out there."
     } else {
-        "Produce the requested work as a written deliverable. Use only the provided context. If data is missing say exactly what is missing. Never claim to have performed an external action, moved funds or placed a trade."
+        "Do the task. Your answer is its result, the files you hand in lie beside it."
     };
     let mut text = format!("{ask}\n{}", Value::Object(facts));
-    // What is not committed is not handed in: only a development task has a copy to commit in.
-    if task["repository"].is_object() {
-        text.push_str("\nCommit your work before you end the turn.");
-    } else if pushes {
+    if pushes {
         text.push_str(
-            "\nCommit your work and push your branch (git push origin HEAD) before you end the turn, then report what you did.",
+            "\nThe work is done when it is committed and pushed to your branch (git push origin HEAD): that is what gets accepted. Then report what you did.",
         );
     }
     if let (Some(remark), Some(result)) = (remark, task["output"]["text"].as_str()) {
@@ -251,17 +131,8 @@ fn letter_text(board: &Value, task: &Value, remark: Option<&str>) -> String {
 
 fn work_letter(board: &Value, task: &Value, agent: &str, remark: Option<&str>) -> Value {
     let id = task["id"].as_str().unwrap_or_default();
-    let review = &task["review"];
-    // Given back by the reviewer or by the one who decides: the same result once more, with what to fix.
-    let decided = &task["decision"];
-    let notes = if review["status"] == "changes" && review["version"]["at"] == task["output"]["at"]
-    {
-        review["notes"].as_str()
-    } else if decided["value"] == "return" && decided["head"] == review["packet"]["commit"] {
-        decided["notes"].as_str()
-    } else {
-        None
-    };
+    // Given back by the first officer: the same result once more, with what to fix.
+    let notes = task["remark"].as_str();
     let back = notes.is_some();
     let remark = remark.or(notes);
     let turn = if back {
@@ -379,8 +250,48 @@ pub(super) fn board_letter(board: &Value, officer: &str, team: &[&Value]) -> Opt
         "id": letter_id("", &reason, tasks, 0),
         "text": text,
         "send": "free",
-        "board": true,
     }))
+}
+
+/// A result of the team that nobody has decided on goes to the first officer.
+pub(super) fn result_letters(
+    board: &Value,
+    crew: &Value,
+    excluded: &BTreeSet<String>,
+    officer: &str,
+) -> Vec<Value> {
+    if aboard(crew, officer, excluded).is_none() {
+        return Vec::new();
+    }
+    rows(board, "items")
+        .filter(|task| {
+            open(task)
+                && task["remark"].is_null()
+                && !rows(task, "ownerIds").any(|owner| owner == officer)
+        })
+        .filter_map(|task| {
+            let id = task["id"].as_str()?;
+            let result = task["output"]["text"].as_str()?;
+            let part = |key: &str| task[key].as_str().unwrap_or_default();
+            let text = format!(
+                "A result of your team. You head the crew: decide what happens to it.\nTask {id}: {}\nDetails: {}\nReadiness criteria: {}\nBy: {}\nResult:\n{result}\nYou can change the board with one JSON: {{\"action\":\"tasks\",\"change\":[{{\"id\":\"{id}\",\"status\":\"done\"}}],\"add\":[],\"goals\":[]}}. Status done accepts a result; \"remark\" gives it back to its executor with what to fix or what was missing. A change may also set title, detail, acceptanceCriteria, ownerIds and status; add puts new tasks (goalId, title, detail, ownerIds), goals adds or changes sub-goals (id, title, reason).",
+                part("title"),
+                part("detail"),
+                part("acceptanceCriteria"),
+                rows(crew, "members")
+                    .find(|m| m["id"] == task["output"]["agentId"])
+                    .and_then(|m| m["name"].as_str())
+                    .unwrap_or_default(),
+            );
+            let turn = format!("result\n{officer}");
+            Some(json!({
+                "agent": officer,
+                "id": letter_id(id, &turn, over(task), returns(task)),
+                "text": text,
+                "send": "free",
+            }))
+        })
+        .collect()
 }
 
 /// The letters of the board as it stands, in its order: the work of each open task, one to the
@@ -398,16 +309,12 @@ pub(super) fn due(
         };
         letters.extend(handoff_letter(task, crew));
         let stop = task["reason"].as_str().filter(|why| {
-            [GONE, RETURNED, UNREADY].contains(why)
+            [GONE, UNREADY].contains(why)
                 || why.starts_with(REFUSED)
                 || NO_COPY.iter().any(|(_, words)| words == why)
         });
         if open(task) {
-            let asked =
-                review_letter(task, crew, excluded).or_else(|| decide_letter(task, crew, excluded));
-            if let Some(letter) = asked {
-                letters.push(letter);
-            } else if let Some(agent) = worker(task, crew, excluded) {
+            if let Some(agent) = worker(task, crew, excluded) {
                 let letter = work_letter(board, task, agent, None);
                 letters.push(with_others(letter, task, crew, excluded));
             }
@@ -422,6 +329,9 @@ pub(super) fn due(
                 "send": "now",
             }));
         }
+    }
+    if let Some(officer) = officer {
+        letters.extend(result_letters(board, crew, excluded, officer));
     }
     letters.extend(
         officer
@@ -440,8 +350,6 @@ pub(super) fn held(board: &Value, crew: &Value, excluded: &BTreeSet<String>) -> 
                 .filter_map(Value::as_str)
                 .filter(|id| worker_is(task, id, crew, excluded))
                 .map(|agent| work_letter(board, task, agent, None))
-                .chain(review_letter(task, crew, excluded))
-                .chain(decide_letter(task, crew, excluded))
         })
         .map(|letter| json!({ "agent": letter["agent"], "id": letter["id"] }))
         .collect()
@@ -460,9 +368,6 @@ pub(super) fn wanted(
     let row = rows(board, "items")
         .find(|row| row["id"] == task)
         .filter(|row| open(row))?;
-    if let Some(letter) = review_letter(row, crew, excluded).filter(|l| l["agent"] == agent) {
-        return Some(letter);
-    }
     worker_is(row, agent, crew, excluded).then(|| {
         let letter = work_letter(board, row, agent, remark);
         with_others(letter, row, crew, excluded)
@@ -490,50 +395,9 @@ pub(super) fn no_copy(code: &str) -> &'static str {
         .map_or(UNREADY, |(_, w)| *w)
 }
 
-/// The verdict names the stored result.
-fn stamp_version(row: &mut Value, reviewer: &str) -> Option<()> {
-    let hash = super::super::document::result_hash(row["output"]["text"].as_str()?);
-    row["review"] = json!({
-        "reviewerId": reviewer,
-        "status": "approved",
-        "version": {"at": over(row), "resultHash": hash},
-    });
-    Some(())
-}
-
-/// The JSON of a reply, which may wrap it in words, and its `notes`.
-fn answer_in(reply: &str) -> Option<(Value, String)> {
-    let json = reply.get(reply.find('{')?..=reply.rfind('}')?)?;
-    let value: Value = serde_json::from_str(json).ok()?;
-    let notes = value["notes"]
-        .as_str()
-        .unwrap_or_default()
-        .trim()
-        .to_owned();
-    Some((value, notes))
-}
-
-/// `merge` or `keep`, when the reply says one.
-fn decision(value: &Value) -> Option<&str> {
-    value["decision"]
-        .as_str()
-        .filter(|d| matches!(*d, "merge" | "keep"))
-}
-
-/// The result goes back to its author with what to fix; the third time the task waits instead.
-fn give_back(row: &mut Value, notes: String) {
-    row["review"]["status"] = json!("changes");
-    row["review"]["notes"] = json!(notes);
-    count_return(row);
-}
-
-/// The reviewer's returns and those of the one who decides are counted together.
-fn count_return(row: &mut Value) {
+/// How many times the result was given back: each time the letters of the task are new ones.
+pub(super) fn count_return(row: &mut Value) {
     row["returns"] = json!(returns(row) + 1);
-    if returns(row) >= 3 {
-        row["status"] = json!("blocked");
-        row["reason"] = json!(RETURNED);
-    }
 }
 
 /// A turn that gave nothing: after `limit` of them the task waits.
@@ -555,16 +419,15 @@ fn not_copied(row: &mut Value, why: &str) {
     }
 }
 
-/// The board could not take what the answered turn gave, and `why`: a turn that gave nothing. With
-/// `hopeless` another turn would be refused the same way, so none is asked for.
-pub(super) fn refused(board: &Value, task: &str, why: &str, hopeless: bool) -> Option<Value> {
+/// The board could not take what the answered turn gave, and `why`: a turn that gave nothing.
+pub(super) fn refused(board: &Value, task: &str, why: &str) -> Option<Value> {
     let mut next = board.clone();
     let row = next["items"]
         .as_array_mut()?
         .iter_mut()
         .find(|row| row["id"] == task)
         .filter(|row| open(row))?;
-    failed(row, if hopeless { 0 } else { 3 });
+    failed(row, 3);
     if row["status"] == "blocked" {
         row["reason"] = json!(format!("{REFUSED}: {why}"));
     }
@@ -572,11 +435,8 @@ pub(super) fn refused(board: &Value, task: &str, why: &str, hopeless: bool) -> O
 }
 
 /// The board after `end` of the letter `id`; `None` when the task has moved on since that letter.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn turn(
     board: &Value,
-    crew: &Value,
-    excluded: &BTreeSet<String>,
     task: &str,
     agent: &str,
     id: &str,
@@ -589,52 +449,6 @@ pub(super) fn turn(
         .iter_mut()
         .find(|row| row["id"] == task)
         .filter(|row| open(row))?;
-    let is = |letter: Option<Value>| letter.is_some_and(|l| l["id"] == id && l["agent"] == agent);
-    if is(review_letter(row, crew, excluded)) {
-        match end {
-            End::Started => return None,
-            // The mailbox has already tried three times.
-            End::Gone => failed(row, 0),
-            End::NoCopy(why) => not_copied(row, why),
-            End::Answered(text, _) => match answer_in(text) {
-                Some((said, notes)) if said["verdict"] == "changes" && !notes.is_empty() => {
-                    stamp_version(row, agent)?;
-                    give_back(row, notes);
-                }
-                Some((said, notes)) if said["verdict"] == "approved" => {
-                    stamp_version(row, agent)?;
-                    row["review"]["notes"] = json!(notes);
-                    let both = boss(row, crew, excluded) == Some(agent);
-                    if let Some(value) = decision(&said).filter(|_| both) {
-                        row["decision"] = json!({"value": value, "by": agent});
-                    }
-                }
-                _ => failed(row, 3),
-            },
-        }
-        return Some(next);
-    }
-    if is(decide_letter(row, crew, excluded)) {
-        match end {
-            End::Started => return None,
-            End::Gone => failed(row, 0),
-            End::NoCopy(why) => not_copied(row, why),
-            End::Answered(text, _) => match answer_in(text) {
-                Some((said, _)) if decision(&said).is_some() => {
-                    let head = row["review"]["packet"]["commit"].clone();
-                    row["decision"] = json!({"value": said["decision"], "by": agent, "head": head});
-                }
-                Some((said, notes)) if said["decision"] == "return" && !notes.is_empty() => {
-                    let head = row["review"]["packet"]["commit"].clone();
-                    row["decision"] =
-                        json!({"value": "return", "by": agent, "head": head, "notes": notes});
-                    count_return(row);
-                }
-                _ => failed(row, 3),
-            },
-        }
-        return Some(next);
-    }
     let theirs = rows(row, "ownerIds").any(|owner| owner == agent);
     if !theirs || work_letter(board, row, agent, None)["id"] != id {
         return None;
@@ -646,71 +460,15 @@ pub(super) fn turn(
             row["status"] = json!("active");
             row["output"] = json!({ "agentId": agent, "text": text, "at": now });
             row.as_object_mut()?.remove("handIn");
+            row.as_object_mut()?.remove("remark");
             if let Some(hand_in) = hand_in {
                 row["handIn"] = hand_in.clone();
-            }
-            // Given back, or committed anew: the same reviewer looks again, though the words are the same.
-            let head = &row["review"]["packet"]["commit"];
-            let moved = head.is_string()
-                && row["handIn"]["commit"].is_string()
-                && row["handIn"]["commit"] != *head;
-            if row["review"]["status"] == "changes" || row["decision"]["value"] == "return" || moved
-            {
-                row["review"] =
-                    json!({"reviewerId": row["review"]["reviewerId"], "status": "assigned"});
-                row.as_object_mut()?.remove("decision");
-            }
-            // A finished development result goes to a reviewer; the one already named stays. With no new
-            // commit there is nothing to look at.
-            if row["repository"].is_object()
-                && row["handIn"]["outcome"] != "unchanged"
-                && row["review"].is_null()
-                && let Some(reviewer) = reviewer(row, agent, crew, excluded)
-            {
-                row["review"] = json!({"reviewerId": reviewer, "status": "assigned"});
             }
         }
         // The mailbox has already tried three times.
         End::Gone => failed(row, 0),
         End::NoCopy(why) => not_copied(row, why),
     }
-    Some(next)
-}
-
-/// The commit that was to be merged could not be: a return with what was wrong. Told again it changes
-/// nothing, for by then the decision is no longer to merge.
-pub(super) fn not_merged(board: &Value, task: &str, head: &str, notes: &str) -> Option<Value> {
-    let mut next = board.clone();
-    let row = next["items"]
-        .as_array_mut()?
-        .iter_mut()
-        .find(|row| row["id"] == task)
-        .filter(|row| {
-            open(row) && row["decision"]["value"] == "merge" && row["decision"]["head"] == head
-        })?;
-    row["decision"] = json!({"value": "return", "by": "ship", "head": head, "notes": notes});
-    count_return(row);
-    Some(next)
-}
-
-/// The owner's answer on the card about the approved commit `head`.
-pub(super) fn answered_on_card(
-    board: &Value,
-    task: &str,
-    value: &str,
-    head: &str,
-) -> Option<Value> {
-    let mut next = board.clone();
-    let row = next["items"]
-        .as_array_mut()?
-        .iter_mut()
-        .find(|row| row["id"] == task)
-        .filter(|row| {
-            open(row)
-                && row["review"]["status"] == "approved"
-                && row["review"]["packet"]["commit"] == head
-        })?;
-    row["decision"] = json!({"value": value, "by": "owner", "head": head});
     Some(next)
 }
 

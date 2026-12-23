@@ -2,7 +2,9 @@
 //! address) and its physical key go to nobody, not even to the phone's own person.
 use super::{
     Result,
+    adb::Device,
     fleet::Sight,
+    lines, nearby,
     presence::{self, Connection, Listing},
     registry::{Holds, Phone},
     session::Bridge,
@@ -20,20 +22,23 @@ pub(super) async fn listed(bridge: &Bridge, wanted: bool) -> Listing {
         };
     }
     let listing = match bridge.adb.list(&bridge.salt).await {
-        Ok(devices) => Listing {
-            unnamed: devices
-                .iter()
-                .any(|d| d.status == "device" && !bridge.registry.names.knows(&d.serial)),
-            devices,
-            down: false,
-        },
+        Ok(devices) => {
+            nearby::recognize(bridge, &devices).await;
+            Listing {
+                unnamed: devices
+                    .iter()
+                    .any(|d| d.status == "device" && !bridge.registry.names.knows(&d.serial)),
+                devices,
+                down: false,
+            }
+        }
         Err(_) => Listing {
             devices: Vec::new(),
             down: true,
             unnamed: false,
         },
     };
-    // The queue answers from the last look.
+    // A taking is answered from the last look.
     *bridge.seen.lock().unwrap_or_else(|e| e.into_inner()) = Some(listing.clone());
     listing
 }
@@ -42,7 +47,7 @@ pub(super) async fn listed(bridge: &Bridge, wanted: bool) -> Listing {
 pub(super) async fn all(bridge: &Bridge) -> Result<Vec<Value>> {
     let any = !bridge.registry.list()?.is_empty();
     let listing = listed(bridge, any).await;
-    let work = bridge.queue.work();
+    let work = bridge.lending.work();
     let sight = Sight::new(&*bridge.fleet, &*work);
     let phones = bridge.registry.list()?;
     Ok(phones
@@ -53,7 +58,7 @@ pub(super) async fn all(bridge: &Bridge) -> Result<Vec<Value>> {
 /// One phone as it is seen now.
 pub(super) async fn one(bridge: &Bridge, phone: &Phone) -> Value {
     let listing = listed(bridge, true).await;
-    let work = bridge.queue.work();
+    let work = bridge.lending.work();
     let sight = Sight::new(&*bridge.fleet, &*work);
     let phone = bridge
         .registry
@@ -62,15 +67,14 @@ pub(super) async fn one(bridge: &Bridge, phone: &Phone) -> Value {
     of(bridge, &phone, &listing, &sight)
 }
 
-/// Attribution is personal. Everyone on the project can see and change the app list.
+/// Attribution is personal.
 pub(super) fn seen_by(bridge: &Bridge, me: &Principal, mut view: Value) -> Value {
     let id = view["id"].as_str().unwrap_or_default();
     let phone = bridge.registry.get(id).ok();
-    if let (Some(phone), Some(object)) = (phone, view.as_object_mut()) {
-        if phone.owner == me.id {
-            object.insert("mine".into(), json!(true));
-        }
-        object.insert("apps".into(), json!(phone.apps));
+    if let (Some(phone), Some(object)) = (phone, view.as_object_mut())
+        && phone.owner == me.id
+    {
+        object.insert("mine".into(), json!(true));
     }
     view
 }
@@ -78,19 +82,19 @@ pub(super) fn seen_by(bridge: &Bridge, me: &Principal, mut view: Value) -> Value
 /// offline: it is not there ready. owner: its person stopped it. busy: a session holds it. available: free.
 fn of(bridge: &Bridge, phone: &Phone, listed: &Listing, sight: &Sight) -> Value {
     let link = bridge.link(phone, listed, sight);
-    let queue: &dyn Holds = &*bridge.registry.holds;
+    let holds: &dyn Holds = &*bridge.registry.holds;
     let (model, transport) = presence::kind(phone, listed, sight);
     let online = link.connection == Connection::Ready;
     let state = if !online {
         "offline"
     } else if !phone.lending {
         "owner"
-    } else if queue.held(&phone.id) {
+    } else if holds.held(&phone.id) {
         "busy"
     } else {
         "available"
     };
-    json!({
+    let mut view = json!({
         "id": phone.id,
         "name": phone.name,
         "owner": {"id": phone.owner, "name": phone.owner_name},
@@ -102,6 +106,15 @@ fn of(bridge: &Bridge, phone: &Phone, listed: &Listing, sight: &Sight) -> Value 
         "online": online,
         "connection": link.connection.name(),
         "problem": link.problem.map(|p| p.name()),
-        "queued": queue.waiting(&phone.id),
-    })
+    });
+    if let Some(agent) = bridge.lending.holder(&phone.id) {
+        view["holder"] = lines::name_of(&agent).into();
+    }
+    // What the person's screen of a phone of this computer is opened by.
+    let here =
+        |d: &&Device| phone.machine.is_none() && d.status == "device" && d.serial == phone.serial;
+    if let Some(device) = listed.devices.iter().find(here) {
+        view["screen"] = device.id.clone().into();
+    }
+    view
 }

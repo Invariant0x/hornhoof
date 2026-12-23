@@ -50,14 +50,10 @@ test("the opening prompt carries the officer's own profile and language, and no 
   expect(openingPrompt("", "en")).not.toContain("Your profile");
 });
 
-test("the captain's own first message is answered on the merits, with no earlier greeting assumed", () => {
+test("the captain's own first message goes on as it is, with no earlier greeting assumed", () => {
   const prompt = dialoguePrompt({ kind: "main" }, "I don't know", "", "en", true);
-  expect(prompt).toMatch(/first message in this conversation/i);
-  expect(prompt).toMatch(/not a generic list/i);
-  expect(prompt).toMatch(/real working goal/i);
-  const later = dialoguePrompt({ kind: "main", history: [{ role: "user", text: "a" }, { role: "assistant", text: "b" }] }, "x", "", "en", true);
-  expect(later).not.toMatch(/first message in this conversation/i);
-  expect(dialoguePrompt({ kind: "child", parent: "p" }, "x", "", "en", true)).not.toMatch(/first message in this conversation/i);
+  expect(prompt).toContain("I don't know");
+  expect(prompt).not.toMatch(/nothing was said|do not greet|greeted/i);
 });
 
 test("one real turn opens an empty conversation, once, through the sender it is given", async () => {
@@ -202,7 +198,7 @@ test("the captain's first answer after the opening is sent with the opening line
 
 test("after a reload the history is the same: the saved lines restore the opening line and what followed", async () => {
   const opened = await openConversation({ kind: "main" }, async () => "Where are you headed?", "", ready, "en");
-  const guard = { serial: 1, currentSerial: 1, boundIdentity: "a", currentIdentity: "a", mounted: true, active: false, preparing: false, hasChoices: false, visible: false, touched: false };
+  const guard = { serial: 1, currentSerial: 1, boundIdentity: "a", currentIdentity: "a", mounted: true, active: false, touched: false };
   // Only the opening was said: the saved page holds its one line and the thread is restored from it.
   expect(restoreThread({ kind: "main" }, [{ role: "assistant", text: "Where are you headed?" }], guard)).toEqual(opened.next);
   // After the captain answered, the same lines give the same history as the live thread had.

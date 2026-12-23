@@ -2,12 +2,13 @@ import { api, ApiError } from "#api";
 import chatRequest from "../../contract/chat-request.json";
 import { language, wording, type Wording } from "./wording";
 import { parseHandIn } from "./handInShape";
-import type { HandIn, Member, ReplySchema } from "@contract";
+import type { HandIn, Member } from "@contract";
 type Preferences = Pick<Member, "model" | "effort">;
 
 export const endpoint = "/api/shared/providers";
-export const maxMessage = 24_000;
-const maxPayload = 65_536;
+/** The server's technical sizes: a letter, and the whole request with its latest turns. */
+export const maxMessage = 1 << 20;
+const maxPayload = 4 << 20;
 /** The id of a letter is at most this long (shared with the lender that checks it). */
 const requestIdMax = chatRequest.requestIdMax;
 const controlled = (text: string) => [...text].some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127);
@@ -15,7 +16,7 @@ const machinePath = /^\/api\/shared\/machines\/[0-9a-f]{64}\/providers$/;
 export function isProviderEndpoint(value: unknown): value is string {
   return typeof value === "string" && (value === endpoint || machinePath.test(value));
 }
-/** `codex_api`: Codex API, a profile of its own for Codex's task lines only (no chat, no terminal). */
+/** `codex_api`: Codex API, Codex with an OpenAI API key, a profile of its own. */
 export type Kind = "plan" | "api" | "claude" | "kimi" | "antigravity" | "custom_api" | "glm" | "local_model" | "codex_api";
 export type Profile = {
   id: string;
@@ -51,23 +52,8 @@ export const OWNER_ACTION_REQUIRED = "owner_action_required";
 /** The text of the server's 503 `paused` answer. */
 export const PAUSED = "Работа на паузе";
 
-/** The server's reason of a turn its profile is not made for (409): Codex API without a task. */
+/** The server's reason of a request its profile is not made for (409). */
 export const PROFILE_NOT_SUPPORTED = "profile_not_supported";
-
-/** The words of 409 profile_not_supported by the refused profile's kind, never by the server's text. */
-function notSupported(kind: Kind | undefined, words: Wording = wording()) {
-  return kind === "codex_api" ? words.notSupportedCodexApi : words.notSupported;
-}
-
-/** The kind of a profile as the catalog names it (a read of the local catalog, no provider is asked); unknown on any failure. */
-async function kindOf(base: string, id: string, signal?: AbortSignal): Promise<Kind | undefined> {
-  try {
-    const catalog = await api<Catalog>(base + "/profiles", { signal });
-    return catalog?.profiles?.find((profile) => profile.id === id)?.kind;
-  } catch {
-    return undefined;
-  }
-}
 
 /** The reason of a failed turn (502) the screen has words of its own for; any other error names none. */
 function turnFailure(error: ApiError) {
@@ -131,7 +117,7 @@ export async function request<T>(url: string, body?: unknown, signal?: AbortSign
     );
   } catch (error) {
     if (error instanceof ApiError)
-      // A refusal with its reason (a reviewer's turn refused before the model) goes on as it is: never "busy".
+      // A refusal with its reason goes on as it is: never "busy".
       throw (error.status === 409 && error.message === OWNER_ACTION_REQUIRED) || (reasoned(error) && !turnFailure(error))
         ? error
         : new ApiError(error.status, problem(error), error.code, error.files, error.reason);
@@ -194,19 +180,18 @@ export async function chatTurnAt(
   signal?: AbortSignal,
   agentId?:string,
   displayMessage?: string,
-  responseSchema?: ReplySchema,
   /** The id of the letter this reply is for: the server never asks the model twice for it. */
   requestId?: string,
   /** Only the executor's turn on a task names it, always with the agent who takes the turn. */
   taskId?: string,
-  /** F91: whose turn on the task: the executor's work (default) or the reviewer's, which never enters the author's copy. Only with `taskId`. */
-  taskTurn?: "work" | "review",
+  /** F91: a turn on the task is the executor's work, said or not. Only with `taskId`. */
+  taskTurn?: "work",
 ): Promise<ChatTurn> {
   if (!isProviderEndpoint(base)) throw Error(wording().denied);
   if(agentId!==undefined&&!/^[a-zA-Z0-9_-]{1,100}$/.test(agentId))throw Error(wording().missing);
   if (taskId !== undefined && (agentId === undefined || !taskId || [...taskId].length > 100 || [...taskId].some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127)))
     throw Error(wording().missing);
-  if (taskTurn !== undefined && (taskId === undefined || (taskTurn !== "work" && taskTurn !== "review"))) throw Error(wording().missing);
+  if (taskTurn !== undefined && (taskId === undefined || taskTurn !== "work")) throw Error(wording().missing);
   if (!profileId?.trim() || profileId.length > 64) throw Error(wording().missing);
   if (!prompt.trim() || [...prompt].length > maxMessage) throw own(400, wording().message);
   // A paid turn is never sent without the id that guards it against being asked twice: a bad one fails here.
@@ -222,7 +207,6 @@ export async function chatTurnAt(
     model: prefs?.model,
     effort: prefs?.effort,
     language: typeof document === "undefined" ? undefined : language(),
-    responseSchema,
     requestId,
     taskId,
     taskTurn,
@@ -244,9 +228,9 @@ export async function chatTurnAt(
   // The server checks expectedProfile under the same lock it uses to charge a
   // call. Do not select another profile or retry a possibly billable request.
   const data = await request<{ reply?: unknown; handIn?: unknown }>(base + "/chat", payload, signal).catch(async (error) => {
-    // Refused before anything was sent: the words name the reason by the profile's kind. The chat is never sent again.
+    // Refused before anything was sent, in words of the screen. The chat is never sent again.
     if (error instanceof ApiError && error.status === 409 && error.reason === PROFILE_NOT_SUPPORTED) {
-      throw new ApiError(error.status, notSupported(await kindOf(base, profileId, signal)), error.code, error.files, error.reason);
+      throw new ApiError(error.status, wording().notSupported, error.code, error.files, error.reason);
     }
     if (error instanceof ApiError && error.status === 400 && (prefs?.model || prefs?.effort)) {
       throw new ApiError(error.status, wording().model);

@@ -2,7 +2,8 @@ import { api, apiWrite, bounded } from "#api";
 
 const ROOT = "/api/shared/project-tools";
 const REQUEST_TIMEOUT_MS = 15_000;
-
+/** A trial and a run execute the module, so they wait longer. */
+const RUN_TIMEOUT_MS = 30_000;
 
 export type ToolKind = "tool" | "extension" | "dashboard";
 export type Initiator = "captain" | "officer";
@@ -133,19 +134,6 @@ export type VersionSource = {
   sha256: string;
 };
 
-export type CreateToolPayload = {
-  name: string;
-  kind: ToolKind;
-  initiator: Initiator;
-  purpose: string;
-  inputs: string[];
-  permissions: string[];
-  verificationHint: string;
-  spec?: ToolSpec;
-  source?: string;
-  requestId?: string;
-};
-
 export type ProposeVersionPayload = {
   initiator: Initiator;
   purpose: string;
@@ -157,31 +145,33 @@ export type ProposeVersionPayload = {
   requestId?: string;
 };
 
-export const fetchProjectTools = (signal?: AbortSignal) =>
-  api<ProjectToolsState>(ROOT, { signal: bounded(signal, REQUEST_TIMEOUT_MS) });
+export type CreateToolPayload = ProposeVersionPayload & { name: string; kind: ToolKind };
+
+type Changed = { revision: number; tool: ProjectTool };
+type Tried = Changed & { trial: TrialReport };
+
+const toolPath = (toolId: string, rest: string) => `${ROOT}/${encodeURIComponent(toolId)}${rest}`;
+
+const read = <T>(path: string, signal?: AbortSignal) =>
+  api<T>(path, { signal: bounded(signal, REQUEST_TIMEOUT_MS) });
+
+const post = <T = Changed>(path: string, body: object, signal?: AbortSignal, ms = REQUEST_TIMEOUT_MS) =>
+  apiWrite<T>(path, { method: "POST", body: JSON.stringify(body), signal: bounded(signal, ms) });
+
+export const fetchProjectTools = (signal?: AbortSignal) => read<ProjectToolsState>(ROOT, signal);
 
 export const createProjectTool = (
   expectedRevision: number,
   input: CreateToolPayload,
   signal?: AbortSignal,
-) =>
-  apiWrite<{ revision: number; tool: ProjectTool }>(ROOT, {
-    method: "POST",
-    body: JSON.stringify({ expectedRevision, ...input }),
-    signal: bounded(signal, REQUEST_TIMEOUT_MS),
-  });
+) => post(ROOT, { expectedRevision, ...input }, signal);
 
 export const proposeToolVersion = (
   toolId: string,
   expectedRevision: number,
   input: ProposeVersionPayload,
   signal?: AbortSignal,
-) =>
-  apiWrite<{ revision: number; tool: ProjectTool }>(`${ROOT}/${encodeURIComponent(toolId)}/versions`, {
-    method: "POST",
-    body: JSON.stringify({ expectedRevision, ...input }),
-    signal: bounded(signal, REQUEST_TIMEOUT_MS),
-  });
+) => post(toolPath(toolId, "/versions"), { expectedRevision, ...input }, signal);
 
 export const runToolTrial = (
   toolId: string,
@@ -190,29 +180,14 @@ export const runToolTrial = (
   snapshot: SandboxSnapshot,
   signal?: AbortSignal,
 ) =>
-  apiWrite<{ revision: number; tool: ProjectTool; trial: TrialReport }>(
-    `${ROOT}/${encodeURIComponent(toolId)}/versions/${version}/trial`,
-    {
-      method: "POST",
-      body: JSON.stringify({ expectedRevision, snapshot }),
-      signal: bounded(signal, 30_000),
-    },
-  );
+  post<Tried>(toolPath(toolId, `/versions/${version}/trial`), { expectedRevision, snapshot }, signal, RUN_TIMEOUT_MS);
 
 export const runActiveProjectTool = (
   toolId: string,
   expectedRevision: number,
   snapshot: SandboxSnapshot,
   signal?: AbortSignal,
-) =>
-  apiWrite<{ revision: number; tool: ProjectTool; trial: TrialReport }>(
-    `${ROOT}/${encodeURIComponent(toolId)}/run`,
-    {
-      method: "POST",
-      body: JSON.stringify({ expectedRevision, snapshot }),
-      signal: bounded(signal, 30_000),
-    },
-  );
+) => post<Tried>(toolPath(toolId, "/run"), { expectedRevision, snapshot }, signal, RUN_TIMEOUT_MS);
 
 export const activateToolVersion = (
   toolId: string,
@@ -220,15 +195,7 @@ export const activateToolVersion = (
   expectedRevision: number,
   consentGranted: boolean,
   signal?: AbortSignal,
-) =>
-  apiWrite<{ revision: number; tool: ProjectTool }>(
-    `${ROOT}/${encodeURIComponent(toolId)}/versions/${version}/activate`,
-    {
-      method: "POST",
-      body: JSON.stringify({ expectedRevision, consentGranted }),
-      signal: bounded(signal, REQUEST_TIMEOUT_MS),
-    },
-  );
+) => post(toolPath(toolId, `/versions/${version}/activate`), { expectedRevision, consentGranted }, signal);
 
 export const rejectToolVersion = (
   toolId: string,
@@ -236,54 +203,20 @@ export const rejectToolVersion = (
   expectedRevision: number,
   reason?: string,
   signal?: AbortSignal,
-) =>
-  apiWrite<{ revision: number; tool: ProjectTool }>(
-    `${ROOT}/${encodeURIComponent(toolId)}/versions/${version}/reject`,
-    {
-      method: "POST",
-      body: JSON.stringify({ expectedRevision, reason }),
-      signal: bounded(signal, REQUEST_TIMEOUT_MS),
-    },
-  );
+) => post(toolPath(toolId, `/versions/${version}/reject`), { expectedRevision, reason }, signal);
 
-export const disableProjectTool = (
-  toolId: string,
-  expectedRevision: number,
-  signal?: AbortSignal,
-) =>
-  apiWrite<{ revision: number; tool: ProjectTool }>(`${ROOT}/${encodeURIComponent(toolId)}/disable`, {
-    method: "POST",
-    body: JSON.stringify({ expectedRevision }),
-    signal: bounded(signal, REQUEST_TIMEOUT_MS),
-  });
+export const disableProjectTool = (toolId: string, expectedRevision: number, signal?: AbortSignal) =>
+  post(toolPath(toolId, "/disable"), { expectedRevision }, signal);
 
 export const rollbackProjectTool = (
   toolId: string,
   expectedRevision: number,
   targetVersion: number,
   signal?: AbortSignal,
-) =>
-  apiWrite<{ revision: number; tool: ProjectTool }>(`${ROOT}/${encodeURIComponent(toolId)}/rollback`, {
-    method: "POST",
-    body: JSON.stringify({ expectedRevision, targetVersion }),
-    signal: bounded(signal, REQUEST_TIMEOUT_MS),
-  });
+) => post(toolPath(toolId, "/rollback"), { expectedRevision, targetVersion }, signal);
 
-export const fetchVersionSource = (
-  toolId: string,
-  version: number,
-  signal?: AbortSignal,
-) =>
-  api<VersionSource>(`${ROOT}/${encodeURIComponent(toolId)}/versions/${version}/source`, {
-    signal: bounded(signal, REQUEST_TIMEOUT_MS),
-  });
+export const fetchVersionSource = (toolId: string, version: number, signal?: AbortSignal) =>
+  read<VersionSource>(toolPath(toolId, `/versions/${version}/source`), signal);
 
-export const compareToolVersions = (
-  toolId: string,
-  from: number,
-  to: number,
-  signal?: AbortSignal,
-) =>
-  api<VersionDiff>(`${ROOT}/${encodeURIComponent(toolId)}/compare?from=${from}&to=${to}`, {
-    signal: bounded(signal, REQUEST_TIMEOUT_MS),
-  });
+export const compareToolVersions = (toolId: string, from: number, to: number, signal?: AbortSignal) =>
+  read<VersionDiff>(toolPath(toolId, `/compare?from=${from}&to=${to}`), signal);

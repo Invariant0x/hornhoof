@@ -4,7 +4,8 @@
 //! slice (F89) through the ports this slice declares. Both use the key `group:<departmentId>`. Who belongs is
 //! read from the department's roster on every call, so a person taken off a department loses the history at
 //! once. A person's message becomes one ordinary letter per addressee (scope `group:<id>`); the agent's
-//! answer is appended when the letter is completed. Answers of agents are never sent on to other agents.
+//! answer is appended when the letter is completed. F93: a colleague named in an agent's line gets it as a
+//! letter too, the colleague's answer goes back to the asker, and the chain stops at the fifth step.
 //!
 //! The history is append-only, so a reader that remembers the id of the last line it saw (`after`) never misses
 //! an answer that arrives later.
@@ -15,7 +16,7 @@ use super::{
 };
 use app_core::access::{Access, Principal};
 use app_core::relay::LineAuthor;
-use app_platform::documents::crew_actor;
+use app_platform::documents::{crew_actor, crew_principal};
 #[path = "group_roster.rs"]
 mod roster;
 #[path = "crew_turn.rs"]
@@ -43,7 +44,7 @@ use tokio::sync::OwnedMutexGuard;
 pub(super) const MAX_LINES: usize = 240;
 /// Remembered client ids per group: enough to answer any repeat a client can still make.
 const MAX_CLIENTS: usize = 512;
-const MAX_TEXT_BYTES: usize = 16 * 1024;
+const MAX_TEXT_BYTES: usize = app_platform::TEXT_BYTES;
 const MAX_CLIENT_ID: usize = 80;
 const DEFAULT_LIMIT: usize = 50;
 const MAX_LIMIT: usize = 200;
@@ -281,6 +282,12 @@ struct Waiting {
     agent: String,
     request: String,
     reply_to: String,
+    /// How many letters between agents led to this one.
+    #[serde(default)]
+    step: u8,
+    /// A colleague's question: the answer goes back to the author of the line `reply_to`.
+    #[serde(default)]
+    ask: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -447,7 +454,9 @@ async fn settle(state: &InboxState, dept: &str, file: &mut GroupFile) -> bool {
     let mut changed = false;
     let mut kept = Vec::new();
     // The answers appended in this pass (agent, completed at, text) and the line each was appended as.
-    let mut appended: Vec<(Answer, usize)> = Vec::new();
+    let mut appended: Vec<(Answer, String)> = Vec::new();
+    // What each appended line answers.
+    let mut heard: HashMap<String, Heard> = HashMap::new();
     for wait in std::mem::take(&mut file.waiting) {
         let meta = docs
             .get(&wait.agent)
@@ -475,11 +484,19 @@ async fn settle(state: &InboxState, dept: &str, file: &mut GroupFile) -> bool {
                     turn::public_answer(raw)
                 };
                 let key = (wait.agent.clone(), meta.completed_at_ms, body.clone());
-                if let Some((_, at)) = appended.iter().find(|(k, _)| *k == key) {
+                let from = file
+                    .lines
+                    .iter()
+                    .find(|l| l.id == wait.reply_to && l.author.kind == "agent")
+                    .map(|l| l.author.id.clone());
+                let id = if let Some((_, id)) = appended.iter().find(|(k, _)| *k == key) {
                     // The same answer to a later message of the batch: it answers the last one.
-                    file.lines[*at].reply_to = Some(wait.reply_to.clone());
+                    if let Some(line) = file.lines.iter_mut().find(|l| l.id == *id) {
+                        line.reply_to = Some(wait.reply_to.clone());
+                    }
+                    id.clone()
                 } else {
-                    file.push(
+                    let line = file.push(
                         now,
                         author,
                         body,
@@ -487,7 +504,13 @@ async fn settle(state: &InboxState, dept: &str, file: &mut GroupFile) -> bool {
                         Some(wait.reply_to),
                         Status::Answered,
                     );
-                    appended.push((key, file.lines.len() - 1));
+                    appended.push((key, line.id.clone()));
+                    line.id
+                };
+                let about = heard.entry(id).or_default();
+                about.step = about.step.max(wait.step);
+                if wait.ask {
+                    about.askers.extend(from);
                 }
                 changed = true;
             }
@@ -510,7 +533,154 @@ async fn settle(state: &InboxState, dept: &str, file: &mut GroupFile) -> bool {
         }
     }
     file.waiting = kept;
+    for (_, id) in appended {
+        if let Some(about) = heard.remove(&id) {
+            ask(state, dept, file, &id, about).await;
+        }
+    }
     changed
+}
+
+/// What a line of an agent answers: the step of its letter and the colleagues who asked.
+#[derive(Default)]
+struct Heard {
+    step: u8,
+    askers: Vec<String>,
+}
+
+/// What the group now waits for after an agent's line: the answer to a colleague's question goes back to who
+/// asked, and whoever the line names is asked.
+async fn ask(state: &InboxState, dept: &str, file: &mut GroupFile, id: &str, heard: Heard) {
+    let Heard { step, askers } = heard;
+    let step = step.saturating_add(1);
+    let Some(line) = file.lines.iter().find(|l| l.id == id) else {
+        return;
+    };
+    let (author, body) = (line.author.id.clone(), line.body.clone());
+    if body.is_empty() || (askers.is_empty() && !body.contains('@')) {
+        return;
+    }
+    let Ok((d, crew)) = group(state, dept, &crew_principal(&author, &author)).await else {
+        return;
+    };
+    let members = agents(&d, &crew);
+    let text = attachments::caption(&body).unwrap_or_default();
+    let named = roster::named(text, &members, &crew, true).unwrap_or_default();
+    let to = askers
+        .iter()
+        .map(|agent| (agent.clone(), false))
+        .chain(named.into_iter().map(|agent| (agent, true)));
+    let mut asked = Vec::new();
+    for (agent, question) in to {
+        if agent != author && members.contains(&agent) && !asked.contains(&agent) {
+            asked.push(agent.clone());
+            file.waiting.push(Waiting {
+                request: request_id(dept, id, &author, &agent),
+                agent,
+                reply_to: id.into(),
+                step,
+                ask: question,
+            });
+        }
+    }
+}
+
+/// An agent as the sender of a letter to a colleague.
+fn colleague(crew: &Value, id: &str) -> Party {
+    let name = crew["members"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|m| m["id"] == id)
+        .and_then(|m| m["name"].as_str())
+        .unwrap_or(id);
+    Party {
+        kind: "agent".into(),
+        id: id.into(),
+        name: sanitize_label(name, 80, id),
+        role: None,
+        department: None,
+    }
+}
+
+/// The letters of the lines of agents: written once each, so calling again after a restart or a pause sends
+/// only what never reached a mailbox. Never under the group lock.
+async fn send_asks(state: &InboxState, dept: &str, file: &GroupFile) {
+    if state.is_paused() {
+        return;
+    }
+    let asked: Vec<(&Waiting, &Line)> = file
+        .waiting
+        .iter()
+        .filter_map(|w| {
+            let line = file.lines.iter().find(|l| l.id == w.reply_to)?;
+            (line.author.kind == "agent").then_some((w, line))
+        })
+        .collect();
+    if asked.is_empty() {
+        return;
+    }
+    let crew = crew(state).await;
+    let scope = format!("{SCOPE_PREFIX}{dept}");
+    for (wait, line) in asked {
+        let author = &line.author.id;
+        let user = crew_principal(author, author);
+        let round = Round {
+            call: state.media,
+            user: &user,
+            crew: &crew,
+            sender: colleague(&crew, author),
+            scope: &scope,
+            text: &line.body,
+        };
+        let to = std::slice::from_ref(&wait.agent);
+        let request = |_: &str| wait.request.clone();
+        dispatch(state, dept, &line.id, &round, to, HashMap::new(), request).await;
+    }
+}
+
+/// Sends the letters of a line. An agent that takes none (excluded, mailbox full) answers nothing: the group
+/// says so at once.
+async fn dispatch(
+    state: &InboxState,
+    dept: &str,
+    line: &str,
+    round: &Round<'_>,
+    pending: &[String],
+    bounds: HashMap<String, attachments::Bound>,
+    request: impl Fn(&str) -> String,
+) {
+    let refused = send_letters(state, round, pending, bounds, request).await;
+    if refused.is_empty() {
+        return;
+    }
+    let _guard = lock(dept).await;
+    let Ok(mut file) = load(state, dept).await else {
+        return;
+    };
+    let before = file.waiting.len();
+    file.waiting
+        .retain(|w| !(w.reply_to == line && refused.contains(&w.agent)));
+    if file.waiting.len() == before {
+        return;
+    }
+    for agent in &refused {
+        let author = Author {
+            kind: "agent".into(),
+            id: agent.clone(),
+            name: agent.clone(),
+        };
+        let reply_to = Some(line.to_owned());
+        file.push(
+            state.now(),
+            author,
+            String::new(),
+            None,
+            reply_to,
+            Status::Failed,
+        );
+    }
+    let _ = save(state, dept, file).await;
 }
 
 /// Called when a letter of a group scope is settled in an agent's mailbox, after the mailbox lock is released:
@@ -524,22 +694,21 @@ pub(super) fn settled(state: &InboxState, scope: &str) {
     };
     let (state, dept) = (state.clone(), dept.to_owned());
     tokio::spawn(async move {
-        let _guard = lock(&dept).await;
-        if let Ok(mut file) = load(&state, &dept).await
-            && settle(&state, &dept, &mut file).await
-        {
-            let _ = save(&state, &dept, file).await;
-        }
+        let _ = read(&state, &dept).await;
     });
 }
 
-/// Read a group: settle what can be settled, then hand out the lines.
+/// Read a group: settle what can be settled, send what agents asked, then hand out the lines.
 async fn read(state: &InboxState, dept: &str) -> Result<GroupFile, Failure> {
-    let _guard = lock(dept).await;
-    let mut file = load(state, dept).await?;
-    if settle(state, dept, &mut file).await {
-        save(state, dept, file.clone()).await?;
-    }
+    let file = {
+        let _guard = lock(dept).await;
+        let mut file = load(state, dept).await?;
+        if settle(state, dept, &mut file).await {
+            save(state, dept, file.clone()).await?;
+        }
+        file
+    };
+    send_asks(state, dept, &file).await;
     Ok(file)
 }
 
@@ -603,10 +772,23 @@ async fn history(
         .iter()
         .map(|w| json!({ "agentId": w.agent, "replyTo": w.reply_to }))
         .collect();
+    let (scope, now) = (format!("{SCOPE_PREFIX}{id}"), state.now());
+    let mut writing: Vec<&str> = Vec::new();
+    for wait in &file.waiting {
+        if !writing.contains(&wait.agent.as_str())
+            && state
+                .load_doc(&wait.agent)
+                .await
+                .is_ok_and(|doc| doc.writing(&scope, now))
+        {
+            writing.push(&wait.agent);
+        }
+    }
     Ok(Json(json!({
         "messages": lines.into_iter().map(|l| view(l, Some(&user.id))).collect::<Vec<_>>(),
         "more": more,
         "waiting": waiting,
+        "writing": writing,
     })))
 }
 
@@ -626,13 +808,24 @@ async fn feed(
         Some(after) => page(&file, Some(after), None, limit)?,
         None => page(&file, None, None, limit)?,
     };
+    // What one answer carries; the rest comes after this cursor.
+    let mut size = 0;
+    let mut fit = lines
+        .iter()
+        .take_while(|line| {
+            size += 2 * line.body.len();
+            size <= app_platform::BODY_BYTES / 2
+        })
+        .count();
+    fit = fit.max(1);
+    let lines = &lines[..fit.min(lines.len())];
     let cursor = lines
         .last()
         .map(|l| l.id.clone())
         .or_else(|| body["after"].as_str().map(str::to_owned))
         .or_else(|| file.lines.last().map(|l| l.id.clone()));
     Ok(Json(json!({
-        "messages": lines.into_iter().map(|l| view(l, None)).collect::<Vec<_>>(),
+        "messages": lines.iter().map(|l| view(l, None)).collect::<Vec<_>>(),
         "cursor": cursor,
     })))
 }
@@ -646,6 +839,9 @@ struct PostBody {
     to: Option<Vec<String>>,
     #[serde(default)]
     via: Option<String>,
+    /// Set by the server only: the line comes of a turn that answered a colleague.
+    #[serde(skip)]
+    answers: bool,
 }
 
 /// A line in the lounge that is only read: nobody is woken and no model is called. The same id again adds none.
@@ -740,6 +936,8 @@ async fn send_letters(
             continue;
         };
         let letter = Delivery {
+            step: 0,
+            origin: None,
             request: request(agent),
             text: round.text.to_owned(),
             sender: round.sender.clone(),
@@ -750,7 +948,8 @@ async fn send_letters(
             has_override: false,
             instruction: None,
             task: None,
-            once: false,
+            // The same request again is the same letter: a repeat or a restart writes nothing twice.
+            once: true,
             owners_word: false,
         };
         let delivered = deliver(state, agent, letter).await;
@@ -803,10 +1002,15 @@ async fn post_as(
     }
     let members = agents(&dept, &crew);
     let to = match &body.to {
-        // An agent posts to the journal. It never schedules other agents for a reply.
-        _ if actor.is_some() => Vec::new(),
-        None if id == CREW_ID => roster::addressed(attachments::caption(&text)?, &members, &crew),
-        None => members.clone(),
+        // An agent's line wakes only the colleagues it names.
+        _ if actor.is_some() => {
+            roster::named(attachments::caption(&text)?, &members, &crew, !body.answers)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|a| actor != Some(a.as_str()))
+                .collect()
+        }
+        None => roster::addressed(attachments::caption(&text)?, &members, &crew),
         Some(to) if to.iter().all(|a| members.contains(a)) => {
             members.iter().filter(|a| to.contains(a)).cloned().collect()
         }
@@ -870,6 +1074,8 @@ async fn post_as(
                     agent: agent.clone(),
                     request: request_id(&id, &client, &user.id, agent),
                     reply_to: line.id.clone(),
+                    step: u8::from(actor.is_some()),
+                    ask: actor.is_some(),
                 });
             }
             file.clients.push(Client {
@@ -898,14 +1104,16 @@ async fn post_as(
         ));
     };
 
-    // The journal line itself commits these files. There is no mailbox entry or model invocation.
-    if pending.is_empty() {
+    // The journal line itself commits these files. An agent's letters to colleagues leave apart, as those of
+    // its answers do: its own mailbox may be locked here.
+    if pending.is_empty() || actor.is_some() {
         for bound in bounds.into_values() {
             attachments::settle(call, &user, bound, true);
         }
+        settled(&state, &scope);
         return Ok((
             status,
-            Json(json!({ "message": view(&line, Some(&user.id)), "pending": [] })),
+            Json(json!({ "message": view(&line, Some(&user.id)), "pending": pending })),
         ));
     }
 
@@ -926,33 +1134,7 @@ async fn post_as(
         scope: &scope,
         text: &line.body,
     };
-    let refused = send_letters(&state, &round, &pending, bounds, letter_of).await;
-    if !refused.is_empty() {
-        // An agent that takes no letter (excluded, mailbox full) answers nothing: the group says so at once.
-        let _guard = lock(&id).await;
-        let mut file = load(&state, &id).await?;
-        let before = file.waiting.len();
-        file.waiting
-            .retain(|w| !(w.reply_to == line.id && refused.contains(&w.agent)));
-        if file.waiting.len() != before {
-            for agent in &refused {
-                let author = Author {
-                    kind: "agent".into(),
-                    id: agent.clone(),
-                    name: agent.clone(),
-                };
-                file.push(
-                    state.now(),
-                    author,
-                    String::new(),
-                    None,
-                    Some(line.id.clone()),
-                    Status::Failed,
-                );
-            }
-            save(&state, &id, file).await?;
-        }
-    }
+    dispatch(&state, &id, &line.id, &round, &pending, bounds, letter_of).await;
     Ok((
         status,
         Json(json!({ "message": view(&line, Some(&user.id)), "pending": pending })),

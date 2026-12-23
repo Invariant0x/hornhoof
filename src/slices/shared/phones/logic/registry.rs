@@ -2,7 +2,7 @@
 //! is, whether it is lent. One installation is one project, so the records are kept in this slice's own
 //! store; each record still names its project, and a record of another project is never served.
 //! The serial adb calls the phone by stays here on the server.
-use super::{Error, Result, adb::Adb, frames::Frames, keys::Keys};
+use super::{Error, Result, adb::Adb, keys::Keys};
 use app_core::access::Principal;
 use app_platform::storage::{SliceStore, StoreError};
 use rand_core::{OsRng, RngCore};
@@ -16,10 +16,9 @@ pub(super) const SLICE_ID: &str = "shared/phones";
 pub(super) const PATH: &str = "state/phones.json";
 /// The project of this installation: it serves exactly one.
 pub(super) const LOCAL: &str = "local";
-/// How many apps the person of a phone may allow an agent to start on it.
-pub(super) const APPS_MAX: usize = 32;
-/// The browser an agent opens an address in: it is an item of the list like any other app.
-pub(super) const CHROME: &str = "com.android.chrome";
+/// What a phone with wireless debugging announces on the network: that it can be connected, or that it shows a code.
+pub(super) const CONNECT_SERVICE: &str = "_adb-tls-connect._tcp";
+pub(super) const PAIRING_SERVICE: &str = "_adb-tls-pairing._tcp";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(super) struct Phone {
@@ -34,14 +33,14 @@ pub(super) struct Phone {
     #[serde(skip)]
     pub serial: String,
     pub hardware_key: String,
+    /// The keyed mark of its hardware serial, which is in the name it announces over Wi-Fi: how a phone that is off
+    /// line is known among those announced. Missing until the phone was seen connected once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub serial_mark: Option<String>,
     pub name: String,
     pub lending: bool,
     pub generation: u64,
     pub removed: bool,
-    /// The packages an agent may start on this phone, the browser among them for an address; none by default. It is
-    /// the phone's person who says so, and it is read at every request of an agent.
-    #[serde(default)]
-    pub apps: Vec<String>,
 }
 
 /// What the local adb says about one connected phone: how adb names it and which physical phone it is.
@@ -55,12 +54,9 @@ pub(super) struct Found {
 
 pub(super) type Open = Arc<dyn Fn() -> std::result::Result<SliceStore, StoreError> + Send + Sync>;
 
-/// What the queue knows of a phone. The queue (V1 queue.ts) answers it from the second step on.
+/// Whether an agent holds the phone, as the registry asks it.
 pub(super) trait Holds: Send + Sync {
-    /// A session holds the phone now (starting, active or revoking).
     fn held(&self, phone: &str) -> bool;
-    /// How many agents wait for it.
-    fn waiting(&self, phone: &str) -> usize;
 }
 #[derive(Clone)]
 pub(super) struct Registry {
@@ -69,8 +65,6 @@ pub(super) struct Registry {
     pub holds: Arc<dyn Holds>,
     /// What this process has seen of how adb names the phones; one for the whole process.
     pub names: Arc<Names>,
-    /// The pictures of screens that agents took, kept for their next turn; shared by the clones of the registry.
-    pub frames: Arc<Frames>,
     lock: Arc<Mutex<()>>,
 }
 
@@ -81,21 +75,8 @@ impl Registry {
             open,
             holds,
             names: Arc::default(),
-            frames: Arc::default(),
             lock: Arc::default(),
         }
-    }
-    /// The project this registry serves.
-    pub fn project(&self) -> &str {
-        &self.project
-    }
-    /// Starts a new generation of the phone: whatever ran under the old one is fenced off. Returns the new one.
-    pub fn bump(&self, id: &str) -> Result<u64> {
-        self.with(|book| {
-            let phone = self.at(book, id)?;
-            phone.generation += 1;
-            Ok(phone.generation)
-        })
     }
     /// The record of this phone: by its key, else the one that adb now names by the same serial on the same machine.
     fn index_of(&self, book: &Book, found: &Found) -> Option<usize> {
@@ -164,11 +145,11 @@ impl Registry {
                     machine: found.machine,
                     serial: found.serial,
                     hardware_key: found.hardware_key,
-                    name: name.to_owned(),
+                    serial_mark: None,
+                    name: free_name(book, &self.project, name),
                     lending: true,
                     generation: 0,
                     removed: false,
-                    apps: Vec::new(),
                 };
                 book.phones.push(phone.clone());
                 return Ok(phone);
@@ -177,7 +158,6 @@ impl Registry {
             if phone.hardware_key != found.hardware_key {
                 return Err(Error::PhoneBusy);
             }
-            self.frames.forget(&phone.id);
             // Added again by its owner: the same record. A process that has just started has no name for it yet, and
             // it gets the one adb lists it by now; the name of the phone and its generation stay.
             let known = self.names.serial(&phone.hardware_key);
@@ -207,19 +187,16 @@ impl Registry {
             if phone.machine.as_deref() != Some(machine) {
                 phone.machine = Some(machine.to_owned());
                 phone.generation += 1;
-                self.frames.forget(id);
             }
             Ok(self.named(phone.clone()))
         })
     }
-    /// A person's screen is on the phone adb of this computer calls `serial`: what agents took of it ends.
-    pub fn screen_opened(&self, serial: &str) {
-        let phones = self.list().unwrap_or_default();
-        let here = |p: &&Phone| p.machine.is_none() && p.serial == serial;
-        phones
-            .iter()
-            .filter(here)
-            .for_each(|p| self.frames.forget(&p.id));
+    /// Keeps the mark of the serial of a phone, once it is known.
+    pub fn mark(&self, id: &str, serial_mark: String) -> Result<()> {
+        self.with(|book| {
+            self.at(book, id)?.serial_mark = Some(serial_mark);
+            Ok(())
+        })
     }
     /// The phones of this project.
     pub fn list(&self) -> Result<Vec<Phone>> {
@@ -237,27 +214,6 @@ impl Registry {
         self.at(&mut read(&store)?, id)
             .map(|p| self.named(p.clone()))
     }
-    /// The person of the phone says which apps an agent may start on it: at most `APPS_MAX` packages of the rules of
-    /// V1, a repeat is one. It takes effect at the next request of an agent.
-    pub fn set_apps(&self, _who: &Principal, id: &str, apps: &[String]) -> Result<Phone> {
-        let mut kept: Vec<String> = Vec::new();
-        for app in apps {
-            if !super::launch::package(app) {
-                return Err(Error::Invalid);
-            }
-            if !kept.contains(app) {
-                kept.push(app.clone());
-            }
-        }
-        if apps.len() > APPS_MAX {
-            return Err(Error::Invalid);
-        }
-        self.with(|book| {
-            let phone = self.at(book, id)?;
-            phone.apps = kept;
-            Ok(self.named(phone.clone()))
-        })
-    }
     /// Stop (`lending` false) and Resume, by a team member. Stop starts a new generation, so what ran
     /// before it is fenced off; Resume only lends again.
     pub fn set_lending(&self, _who: &Principal, id: &str, lending: bool) -> Result<Phone> {
@@ -265,7 +221,6 @@ impl Registry {
             let phone = self.at(book, id)?;
             if !lending {
                 phone.generation += 1;
-                self.frames.forget(id);
             }
             phone.lending = lending;
             Ok(self.named(phone.clone()))
@@ -313,6 +268,25 @@ pub(super) async fn found(
     })
 }
 
+/// The name, or with the first free number after it when a phone of the project is called so already.
+fn free_name(book: &Book, project: &str, name: &str) -> String {
+    let taken = |n: &str| {
+        let mut live = book
+            .phones
+            .iter()
+            .filter(|p| !p.removed && p.project == project);
+        live.any(|p| p.name == n)
+    };
+    let mut free = name.to_owned();
+    for number in 2.. {
+        if !taken(&free) {
+            break;
+        }
+        free = format!("{name} \u{b7} {number}");
+    }
+    free
+}
+
 /// How adb of this computer names the phones, by their key: in memory, none of it stored. A phone is named so when a
 /// person adds it (the only time a phone is asked who it is); a process that has just started knows no names, and a
 /// phone is away until it is added again.
@@ -321,6 +295,10 @@ pub(super) struct Names(Mutex<Seen>);
 #[derive(Default)]
 struct Seen {
     serials: HashMap<String, String>,
+    /// Serials of adb that were already asked who they are, and the key each answered with.
+    asked: HashMap<String, String>,
+    /// The name each of those phones calls itself.
+    own: HashMap<String, String>,
 }
 impl Names {
     fn seen(&self) -> MutexGuard<'_, Seen> {
@@ -332,7 +310,30 @@ impl Names {
     }
     /// Nothing is known of how adb names any phone: the keys are other now.
     pub fn forget_all(&self) {
-        self.seen().serials.clear();
+        let mut seen = self.seen();
+        seen.serials.clear();
+        seen.asked.clear();
+        seen.own.clear();
+    }
+    /// The key of the phone adb names so, when it was asked.
+    pub fn asked(&self, serial: &str) -> Option<String> {
+        let key = self.seen().asked.get(serial).cloned();
+        key.filter(|key| !key.is_empty())
+    }
+    pub fn was_asked(&self, serial: &str) -> bool {
+        self.seen().asked.contains_key(serial)
+    }
+    pub fn ask(&self, serial: &str, key: &str, name: Option<String>) {
+        let mut seen = self.seen();
+        seen.asked.insert(serial.to_owned(), key.to_owned());
+        match name {
+            Some(name) => seen.own.insert(serial.to_owned(), name),
+            None => seen.own.remove(serial),
+        };
+    }
+    /// The name the phone adb names so calls itself.
+    pub fn own_name(&self, serial: &str) -> Option<String> {
+        self.seen().own.get(serial).cloned()
     }
     /// Whether adb names some phone of this process so.
     pub fn knows(&self, serial: &str) -> bool {

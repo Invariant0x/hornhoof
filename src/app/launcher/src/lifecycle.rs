@@ -64,29 +64,39 @@ fn container_info(d: &dyn Docker, name: &str) -> crate::Result<Option<(String, S
     inspect_labeled(d, "container", name)
 }
 
-fn ensure_image(d: &dyn Docker, root: &Path, image_id: &str) -> crate::Result<()> {
-    if let Some((id, label)) = inspect_image(d, image_id)? {
-        if !same_id(&id, image_id) || !owned_label(&label) {
-            return Err(format!(
-                "Image {id} does not match the verified ID {image_id} \
-                 or the kit label ({LABEL})."
-            ));
+/// The name under which this Docker has the kit's image, of those its manifest gives.
+fn loaded_image(d: &dyn Docker, names: &[String]) -> crate::Result<Option<String>> {
+    for name in names {
+        if let Some((id, label)) = inspect_image(d, name)? {
+            if !same_id(&id, name) || !owned_label(&label) {
+                return Err(format!(
+                    "Image {id} does not match the verified ID {name} \
+                     or the kit label ({LABEL})."
+                ));
+            }
+            return Ok(Some(name.clone()));
         }
-        println!("Image {image_id} is already loaded.");
-        return Ok(());
+    }
+    Ok(None)
+}
+
+fn ensure_image(d: &dyn Docker, root: &Path, names: &[String]) -> crate::Result<String> {
+    if let Some(id) = loaded_image(d, names)? {
+        println!("Image {id} is already loaded.");
+        return Ok(id);
     }
     let tar = root.join(crate::integrity::IMAGE_FILE);
     let tar = tar
         .to_str()
         .ok_or_else(|| "The image archive path is invalid.".to_string())?;
-    println!("Loading image {image_id}...");
+    println!("Loading the verified Hornhoof image...");
     docker::exec(d, &["load", "-i", tar])?;
-    match inspect_image(d, image_id)? {
-        Some((id, label)) if same_id(&id, image_id) && owned_label(&label) => Ok(()),
-        _ => Err(format!(
-            "Docker did not load the verified Hornhoof image {image_id}."
-        )),
-    }
+    loaded_image(d, names)?.ok_or_else(|| {
+        format!(
+            "Docker did not load the verified Hornhoof image {}.",
+            names.join(" or ")
+        )
+    })
 }
 
 fn running(d: &dyn Docker) -> crate::Result<bool> {
@@ -150,6 +160,14 @@ fn wait_healthy_with(d: &dyn Docker, probe: &dyn Fn(u16) -> bool) -> crate::Resu
     }
 }
 
+/// Whether any installation on this computer still has its container. The image and the kit go with the last one.
+pub fn any_installed(d: &dyn Docker) -> crate::Result<bool> {
+    let filter = format!("label={LABEL}");
+    Ok(!docker::exec(d, &["ps", "-a", "-q", "--filter", &filter])?
+        .trim()
+        .is_empty())
+}
+
 /// Pick an unused name for the rollback container.
 fn backup_name(d: &dyn Docker) -> crate::Result<String> {
     let container = docker::instance();
@@ -164,6 +182,14 @@ fn backup_name(d: &dyn Docker) -> crate::Result<String> {
         }
     }
     Err("Cannot find an available backup container name.".to_string())
+}
+
+/// One image stays with an installation: the replaced one goes after a good start, the refused one after the
+/// return, or each leaves some 500 MB. Docker keeps one that a container still uses, and that is no failure.
+fn remove_unless(d: &dyn Docker, image: &str, kept: &str) {
+    if !same_id(image, kept) {
+        let _ = d.run(&["image", "rm", image]);
+    }
 }
 
 /// Remove only the candidate we created under this instance name.
@@ -333,8 +359,8 @@ pub(crate) fn run_args(
         "/tmp:rw,nosuid,nodev,noexec,size=16m",
         "--cap-drop",
         "ALL",
-        "--security-opt",
-        "no-new-privileges",
+        // No `no-new-privileges`: with it the AppArmor profiles of Debian 13 for runc and crun let no process
+        // here signal another, so nothing stops in order. The image has no setuid program (its Dockerfile).
         // As PID 1 the server collected none of the closed tmux and CLIs: the init does.
         "--init",
         "--pids-limit",
@@ -514,8 +540,7 @@ fn install_with(
     let network = &*format!("{container}-network");
     let volume = &*format!("{container}-data");
     limits.validate()?;
-    let image_id = crate::integrity::verify(root)?;
-    println!("Verified kit image {image_id}.");
+    let names = crate::integrity::verify(root)?;
     let host = docker::host(d)?;
     // The flags are made before anything is renamed or removed: the door that the old container has is read from it.
     let mut flags = limits.docker_args(&host)?;
@@ -549,7 +574,8 @@ fn install_with(
         ));
     }
 
-    ensure_image(d, root, &image_id)?;
+    let image_id = ensure_image(d, root, &names)?;
+    println!("Verified kit image {image_id}.");
     if !has_network {
         create_network(d, network)?;
     }
@@ -625,6 +651,7 @@ fn install_with(
         ));
     }
 
+    let replaced = docker::exec(d, &["container", "inspect", "--format", "{{.Image}}", &old]);
     let candidate = launch_candidate(d, limits, &flags, &image_id, previous_port, Some(&old));
     let candidate_started = candidate.is_ok();
     let started = candidate.and_then(|_| wait_healthy_with(d, probe));
@@ -632,10 +659,15 @@ fn install_with(
         Ok(_) => {
             println!("Created and started container {container}.");
             match docker::exec(d, &["rm", &old]) {
-                Ok(_) => println!(
-                    "Removed backup container {backup_container}. Your data is intact (backup: {}).",
-                    pre_update_dir.display()
-                ),
+                Ok(_) => {
+                    println!(
+                        "Removed backup container {backup_container}. Your data is intact (backup: {}).",
+                        pre_update_dir.display()
+                    );
+                    if let Ok(replaced) = &replaced {
+                        remove_unless(d, replaced, &image_id);
+                    }
+                }
                 Err(e) => {
                     eprintln!(
                         "Could not remove backup container {backup_container} (ID {old}): {e}"
@@ -658,6 +690,9 @@ fn install_with(
                 &pre_update_dir,
             ) {
                 Ok(restored_port) => {
+                    if let Ok(replaced) = &replaced {
+                        remove_unless(d, &image_id, replaced);
+                    }
                     let port_note = if !was_running {
                         String::new()
                     } else if let Some(notice) =
@@ -960,9 +995,7 @@ pub(crate) fn resolve_verified_image(d: &dyn Docker, root: &Path) -> crate::Resu
     let manifest_path = root.join(crate::integrity::MANIFEST_FILE);
     match std::fs::symlink_metadata(&manifest_path) {
         Ok(_) => {
-            let image_id = crate::integrity::verify(root)?;
-            ensure_image(d, root, &image_id)?;
-            return Ok(image_id);
+            return ensure_image(d, root, &crate::integrity::verify(root)?);
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => {
@@ -1020,7 +1053,8 @@ pub fn standing(d: &dyn Docker, root: &Path) -> crate::Result<Standing> {
     if numbers(&version) > numbers(env!("CARGO_PKG_VERSION")) {
         return Ok(Standing::Newer(version.trim().to_string()));
     }
-    Ok(if same_id(&inspect("{{.Image}}")?, &wanted) {
+    let standing = inspect("{{.Image}}")?;
+    Ok(if wanted.iter().any(|id| same_id(&standing, id)) {
         Standing::SameImage
     } else {
         Standing::Other
@@ -1351,6 +1385,14 @@ pub fn remove(d: &dyn Docker, delete_data: bool, confirm: Option<&str>) -> crate
         return Ok(());
     }
 
+    let image = has_container
+        .then(|| {
+            docker::exec(
+                d,
+                &["container", "inspect", "--format", "{{.Image}}", container],
+            )
+        })
+        .transpose()?;
     if has_container {
         if running(d)? {
             docker::exec(d, &["stop", container])?;
@@ -1360,6 +1402,11 @@ pub fn remove(d: &dyn Docker, delete_data: bool, confirm: Option<&str>) -> crate
     }
     if has_network {
         docker::exec(d, &["network", "rm", &network])?;
+    }
+    if let Some(image) = image
+        && !any_installed(d)?
+    {
+        let _ = d.run(&["image", "rm", image.trim()]);
     }
 
     if delete_data {
@@ -1373,8 +1420,11 @@ pub fn remove(d: &dyn Docker, delete_data: bool, confirm: Option<&str>) -> crate
         }
     } else if has_volume || has_private {
         let preserved = format_preserved_volumes(has_volume, has_private, &volume, &private);
+        // The installer says how it was run: the launcher is not on the person's PATH, and it goes with the kit.
+        let installer = std::env::var("HORNHOOF_INSTALLER")
+            .unwrap_or_else(|_| "the Hornhoof installer with".into());
         println!(
-            "Data volumes preserved ({preserved}). To delete data permanently, run: hornhoof-launcher remove --delete-data --confirm {short}"
+            "Data volumes preserved ({preserved}). To delete data permanently, run: {installer} remove --delete-data --confirm {short}"
         );
     }
     Ok(())
@@ -1470,6 +1520,108 @@ mod tests {
             2,
             "{calls}"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_image_goes_with_the_last_installation() {
+        use std::os::unix::process::ExitStatusExt;
+        use std::process::{ExitStatus, Output};
+        use std::sync::Mutex;
+        struct Last(&'static str, Mutex<Vec<String>>);
+        impl crate::docker::Docker for Last {
+            fn run(&self, args: &[&str]) -> std::io::Result<Output> {
+                self.1.lock().unwrap().push(args.join(" "));
+                let said: String = match args {
+                    ["container", "inspect", "--format", "{{.Image}}", _] => "sha256:one\n".into(),
+                    // Docker writes the slash before a container's name only.
+                    [kind, "inspect", "--format", _, name] => format!(
+                        r#"{{"name":"{}{name}","labels":{{"app.hornhoof.kit":"hornhoof-trading"}}}}"#,
+                        if *kind == "container" { "/" } else { "" }
+                    ),
+                    ["inspect", ..] => "false\n".into(),
+                    ["ps", ..] => self.0.into(),
+                    _ => String::new(),
+                };
+                Ok(Output {
+                    status: ExitStatus::from_raw(0),
+                    stdout: said.into_bytes(),
+                    stderr: Vec::new(),
+                })
+            }
+        }
+
+        for (others, goes) in [("", true), ("another\n", false)] {
+            let d = Last(others, Mutex::new(Vec::new()));
+            super::remove(&d, false, None).unwrap();
+            let calls = d.1.lock().unwrap();
+            assert_eq!(
+                calls.contains(&"image rm sha256:one".into()),
+                goes,
+                "{calls:?}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_classic_store_loads_the_image_and_names_it_by_its_config() {
+        use std::os::unix::process::ExitStatusExt;
+        use std::process::{ExitStatus, Output};
+        // Docker without containerd: the loaded image answers to its config, never to its manifest.
+        struct Classic(std::sync::atomic::AtomicBool);
+        impl crate::docker::Docker for Classic {
+            fn run(&self, args: &[&str]) -> std::io::Result<Output> {
+                use std::sync::atomic::Ordering;
+                let found = match args {
+                    ["load", ..] => {
+                        self.0.store(true, Ordering::SeqCst);
+                        Some(String::new())
+                    }
+                    ["image", "inspect", .., name] => (*name == "sha256:config"
+                        && self.0.load(Ordering::SeqCst))
+                    .then(|| format!("sha256:config|{}", super::label_kv().1)),
+                    other => panic!("an unexpected docker call: {other:?}"),
+                };
+                Ok(Output {
+                    status: ExitStatus::from_raw(if found.is_some() { 0 } else { 256 }),
+                    stderr: match found {
+                        Some(_) => Vec::new(),
+                        None => b"Error: No such image".to_vec(),
+                    },
+                    stdout: found.unwrap_or_default().into_bytes(),
+                })
+            }
+        }
+        let names = ["sha256:manifest".to_owned(), "sha256:config".to_owned()];
+        let d = Classic(Default::default());
+        let kit = std::path::Path::new("/kit");
+        assert_eq!(
+            super::ensure_image(&d, kit, &names).unwrap(),
+            "sha256:config"
+        );
+        // And a second run finds it without loading.
+        assert_eq!(
+            super::ensure_image(&d, kit, &names).unwrap(),
+            "sha256:config"
+        );
+        let other = Classic(Default::default());
+        assert!(super::ensure_image(&other, kit, &names[..1]).is_err());
+    }
+
+    #[test]
+    fn an_image_is_removed_and_never_the_one_that_is_kept() {
+        struct Asked(std::sync::Mutex<Vec<String>>);
+        impl crate::docker::Docker for Asked {
+            fn run(&self, args: &[&str]) -> std::io::Result<std::process::Output> {
+                self.0.lock().unwrap().push(args.join(" "));
+                Err(std::io::Error::other("not run"))
+            }
+        }
+        let d = Asked(Default::default());
+        super::remove_unless(&d, "sha256:new", "sha256:new");
+        super::remove_unless(&d, "sha256:old", "sha256:new");
+        assert_eq!(*d.0.lock().unwrap(), ["image rm sha256:old"]);
     }
 
     #[cfg(unix)]

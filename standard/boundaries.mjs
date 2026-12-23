@@ -966,11 +966,11 @@ export function rustModuleLevels(rustFiles) {
   return levels;
 }
 
-/** The modules of the platform a slice may take: the common ones and the restricted ones the rules open to this slice by its public ID. */
-function platformModulesOf(sliceId) {
-  const { platformModules, platformModulesRestricted } = rules().deps;
-  const own = [...platformModulesRestricted].filter(([, ids]) => sliceId !== null && ids.has(sliceId)).map(([module]) => module);
-  return new Set([...platformModules, ...own]);
+/** The modules of the platform a slice may not take: the internal ones and the restricted ones the rules do not open to it. */
+function closedPlatformModules(sliceId) {
+  const { platformInternal, platformModulesRestricted } = rules().deps;
+  const others = [...platformModulesRestricted].filter(([, ids]) => sliceId === null || !ids.has(sliceId)).map(([module]) => module);
+  return new Set([...platformInternal, ...others]);
 }
 
 function validateRustFile(filePath, boundaryDir, realBoundaryDir, label, errors, { checkCrossSliceMods = true, moduleLevels = 0, sliceId = null } = {}) {
@@ -1092,7 +1092,7 @@ function validateRustFile(filePath, boundaryDir, realBoundaryDir, label, errors,
   }
 
   // One reader of paths for the app, platform and super rules (rust.mjs): aliases, groups and globs are resolved first.
-  for (const message of rustPathErrors(tokens, { levels: moduleLevels, depths: moduleDepth, slice: checkCrossSliceMods, platformModules: platformModulesOf(sliceId) })) {
+  for (const message of rustPathErrors(tokens, { levels: moduleLevels, depths: moduleDepth, slice: checkCrossSliceMods, closedModules: closedPlatformModules(sliceId) })) {
     errors.push(`${label}: ${message}`);
   }
 }

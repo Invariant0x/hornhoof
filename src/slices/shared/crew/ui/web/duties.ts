@@ -3,7 +3,7 @@ import type { Language } from "#locale";
 import duties from "../../contract/duties.json";
 
 // F95: the standing duties a project wants somebody to hold, one table (contract/duties.json): the first officer
-// recommends from it, the captain hires from it and the review proposes its holder.
+// recommends from it and the captain hires from it.
 /** The catalog profile (area of work) that makes a project one of software development. */
 export const SOFTWARE_AREA = "software";
 

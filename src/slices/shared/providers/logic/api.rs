@@ -1,5 +1,7 @@
 //! The registry serialises profile changes. Each live turn has a separate
 //! (profile, agent) reservation, which terminal reads can observe concurrently.
+#[path = "account.rs"]
+mod account;
 #[path = "antigravity.rs"]
 mod antigravity;
 #[path = "attachments.rs"]
@@ -12,6 +14,8 @@ mod claude;
 mod client_api;
 #[path = "client_trial.rs"]
 mod client_trial;
+#[path = "client_turn.rs"]
+mod client_turn;
 #[path = "client_update.rs"]
 mod client_update;
 #[path = "clients.rs"]
@@ -38,19 +42,14 @@ mod mirror;
 mod native;
 #[path = "options.rs"]
 mod options;
-#[path = "phone_turn.rs"]
-mod phone_turn;
 #[path = "profiles.rs"]
 mod profiles;
-#[path = "ran.rs"]
-mod ran;
+pub(super) use profiles::forget_ship;
 #[path = "rates.rs"]
 mod rates;
 mod replay;
 #[path = "reply_schema.rs"]
 mod reply_schema;
-#[path = "reviewed.rs"]
-mod reviewed;
 #[path = "runtime.rs"]
 mod runtime;
 #[path = "session.rs"]
@@ -67,8 +66,8 @@ mod task_copy;
 mod threshold;
 #[path = "tokens.rs"]
 mod tokens;
-#[path = "turns.rs"]
-mod turns;
+#[path = "trial_model.rs"]
+mod trial_model;
 #[path = "usage.rs"]
 mod usage;
 #[path = "vault_line.rs"]
@@ -155,8 +154,6 @@ struct Bridge {
     /// F45: the limits read from a provider CLI, one read per profile at a time, kept for a minute.
     limits: Arc<limits_cache::LimitsCache>,
     copies: task_copy::Copies,
-    /// F70: how `shared/phones` is asked about an agent's turn and the result of its last request.
-    phones: phone_turn::Phones,
     /// F69: the sessions of agents' lines that run on this machine for the server's fleet.
     fleet: runtime::fleet_chat::Sessions,
 }
@@ -266,12 +263,13 @@ fn assigned_profiles(crew: &Value) -> Vec<(String, Option<String>)> {
         .collect()
 }
 
-const MAX_BODY: usize = runtime::filters::PROMPT_BYTES;
+/// A request carries the letter, what the screen shows of it and the latest turns, all of it escaped.
+const MAX_BODY: usize = 4 * runtime::filters::PROMPT_BYTES;
 /// F69: the most a fleet machine's request for a turn may be, on its port (facts.rs) and its route. It is the
 /// screen's request, at most MAX_BODY, with a file's text (as much again, twice that escaped) and the machine's
 /// point put into it. What goes to the model is still bounded by PROMPT_BYTES.
-pub(super) const FLEET_BODY: usize = 4 * runtime::filters::PROMPT_BYTES;
-const MAX_MESSAGE: usize = runtime::filters::INSTRUCTION_CHARS;
+pub(super) const FLEET_BODY: usize = 2 * MAX_BODY;
+const MAX_MESSAGE: usize = runtime::filters::PROMPT_BYTES;
 const MAX_HISTORY: usize = 20;
 const MAX_TEXT: usize = MAX_MESSAGE;
 const MAX_HISTORY_TOTAL: usize = 32_000;
@@ -280,13 +278,6 @@ const CLI_HEADROOM_BYTES: u64 = 4 * 1024 * 1024;
 
 /// How often the server looks again at who was excluded from the crew.
 const RECONCILE: std::time::Duration = std::time::Duration::from_millis(1500);
-
-/// The platform's fact `ran_model` (F91): what ran a member's turn for a task, from this slice's store.
-pub(super) use ran::read as read_ran_model;
-
-/// The platform's fact `reviewed_packet` (F91 R3): the packet a reviewer's turn of a task carried, a pure
-/// read of this slice's store (no lock, no operation).
-pub(super) use reviewed::read as read_reviewed_packet;
 
 pub(super) fn router() -> Router {
     // Codex seam: a `codex_api` task's line gets the runtime's access, its gateway.
@@ -318,14 +309,6 @@ async fn keep_lines(
     weak: std::sync::Weak<Bridge>,
     mut stopping: tokio::sync::watch::Receiver<bool>,
 ) {
-    let started = std::time::SystemTime::now();
-    // F70: once, what turns with a phone's picture left when the server stopped within them.
-    let _ = tokio::task::spawn_blocking(move || {
-        if let Ok(homes) = profiles::claude_homes() {
-            lane::Lanes::sweep_left(&homes, started);
-        }
-    })
-    .await;
     // An exclusion made while the server was down or by another slice takes effect within a moment.
     loop {
         let Some(state) = weak.upgrade() else { return };
@@ -367,6 +350,8 @@ fn routes(state: Shared) -> Router {
         .route("/chat", post(chat_route))
         .route("/hand-in-again", post(hand_in_again))
         .route("/session", post(session_info))
+        // F73: the duty engineer's look and key: the same handler, by the port that carries the owner.
+        .route("/screen", post(session_info))
         .route("/profiles", get(profiles_list).post(profiles_change))
         .route("/rates", get(rates_read))
         .route("/tokens", get(tokens_read))
@@ -456,24 +441,6 @@ fn fail(status: StatusCode, message: impl Into<String>) -> Response {
 /// call is not taken for silence. The beat stops after an hour: a call hung for longer goes quiet
 /// and the duty officer sees it. Only the agent id is reported.
 const BEAT: std::time::Duration = std::time::Duration::from_secs(60);
-
-/// F91 R2: the reviewer's packet ([`reviewed::prepare`]) prepared off the runtime, since task-copies runs Git
-/// on the mirror (up to minutes); the turn beats meanwhile as any call does (Liza). The request as it
-/// goes on, and what became of its packet; `None` when the preparation was cut short.
-async fn packet_for_turn(
-    agent: &str,
-    every: std::time::Duration,
-    call: task_copy::Call,
-    redactor: runtime::filters::Redactor,
-    request: Value,
-) -> Option<(Value, Option<reviewed::ForTurn>)> {
-    let prepared = tokio::task::spawn_blocking(move || {
-        let mut request = request;
-        let packet = reviewed::prepare(call, task_copy::new_token, &redactor, &mut request);
-        (request, packet)
-    });
-    with_beat(Some(agent), every, prepared).await.ok()
-}
 
 /// The one answer of every slice to work asked for or cut short by a company pause.
 fn paused_response() -> Response {
@@ -1124,19 +1091,8 @@ async fn session_info(
         (false, true) => mirror::Caller::Owner,
         (false, false) => mirror::Caller::Other,
     };
-    // Codex seam (Liza 4): a `codex_api` profile has no terminal (its view and keystrokes); a card's
-    // `facts` is answered as before.
-    let codex_api = || {
-        value["expectedProfile"]
-            .as_str()
-            .and_then(|id| profiles::confirmed(id).ok())
-            .is_some_and(|t| t.kind == "codex_api")
-    };
-    if value["action"] != "facts" && codex_api() {
-        return refused_as(chat::PROFILE_NOT_SUPPORTED, "profile_not_supported");
-    }
     // Keystrokes answer with a machine code; the host words it.
-    if value["action"] == "input" {
+    if matches!(value["action"].as_str(), Some("input" | "press")) {
         return match mirror::input(&state, value, caller).await {
             Ok(result) => Json(result).into_response(),
             Err((status, code)) => fail(status, code),
@@ -1245,11 +1201,8 @@ fn begin_replay(
     };
     let agent = request["agentId"].as_str().unwrap_or("standalone");
     // Liza (R6, 4): the stored letter's task and turn must be this one's too.
-    let turn = task_turn(request).map(|(_, turn)| match turn {
-        TaskTurn::Work => "work",
-        TaskTurn::Review => "review",
-    });
-    let letter = replay::Letter::of(request["taskId"].as_str(), turn);
+    let task = request["taskId"].as_str();
+    let letter = replay::Letter::of(task, task.map(|_| "work"));
     match state
         .replays
         .begin_letter(replay::key(expected, agent, id), letter)
@@ -1289,14 +1242,11 @@ fn chat_target(expected: &str, request: &Value) -> Result<profiles::Target, Resp
 
 /// Sign-in, room in the storage and the profile's request allowance, checked before the model is
 /// asked and paid for. `Err` is the answer that ends the request.
-/// Whether the turn may run: signed in, not paused, room on disk, and (`charge`) within the profile's
-/// limit, which counts it. A reviewer's turn is charged later, only once it has its packet (R6).
 async fn chat_allowed(
     state: &Shared,
     target: &profiles::Target,
     agent: &str,
     pause_gen: u64,
-    charge: bool,
 ) -> Result<(), Response> {
     match session::signed_in(target, &state.runtime).await {
         Ok(true) => {}
@@ -1337,10 +1287,7 @@ async fn chat_allowed(
             }
         }
     }
-    if charge {
-        charged(state, target).await?;
-    }
-    Ok(())
+    charged(state, target).await
 }
 
 /// F45: whether the project's threshold of the subscription is reached, by the crew record as it is now.
@@ -1403,28 +1350,13 @@ impl Drop for CancelGuard {
     }
 }
 
-/// [`chat_answer_with`] for a turn that asked for no phone (the tests', who set a turn's answer by hand).
-#[cfg(test)]
+/// The answer to the caller once the model has answered; `managed` lines report their own signals.
 fn chat_answer(
     result: Result<String, String>,
     turn: &console::Turn,
     agent: &str,
     managed: bool,
     hand_in: Option<Value>,
-    packet: Option<&'static str>,
-) -> Response {
-    chat_answer_with(result, turn, agent, managed, hand_in, packet, None)
-}
-
-/// The answer to the caller once the model has answered; `managed` lines report their own signals.
-fn chat_answer_with(
-    result: Result<String, String>,
-    turn: &console::Turn,
-    agent: &str,
-    managed: bool,
-    hand_in: Option<Value>,
-    packet: Option<&'static str>,
-    phone: Option<Value>,
 ) -> Response {
     let report = |state| {
         if !managed {
@@ -1444,14 +1376,6 @@ fn chat_answer_with(
             // Decision B: the work turn's hand-in is part of its answer, refused or not.
             if let Some(hand_in) = hand_in {
                 body["handIn"] = hand_in;
-            }
-            // F70: what phones made of the reply (null when it was no request).
-            if let Some(phone) = phone {
-                body["phone"] = phone;
-            }
-            // F91 R2 (Liza, 2): the reviewer's turn says what became of its packet.
-            if let Some(packet) = packet {
-                body["packet"] = json!(packet);
             }
             Json(body).into_response()
         }
@@ -1484,18 +1408,19 @@ fn chat_answer_with(
 
 /// F91: the executor's turn on a task. A task with a repository runs only in its copy: without a ready
 /// copy, or asked by an agent the task is not assigned to, the turn does not start (409 with the reason).
-/// A task that names no repository, a reviewer's turn (`taskTurn: "review"`) and every turn without a
-/// task run as before. task-copies is asked
+/// A task that names no repository and every turn without a task run as before. task-copies is asked
 /// before every turn: when it says the agent has no copy of the task (any more), the task's lanes of that
 /// agent end and their folders go.
 async fn task_work(state: &Shared, request: &Value) -> Result<Option<task_copy::Ready>, Response> {
-    // The reviewer's turn names its task only for the fact of its model: it never enters the copy.
-    let (Some((task, TaskTurn::Work)), Some(agent)) =
-        (task_turn(request), request["agentId"].as_str())
+    let (Some(task), Some(agent)) = (request["taskId"].as_str(), request["agentId"].as_str())
     else {
         return Ok(None);
     };
-    let (ask, who, what) = (copies_of(state, request).path_of, agent.to_owned(), task.to_owned());
+    let (ask, who, what) = (
+        copies_of(state, request).path_of,
+        agent.to_owned(),
+        task.to_owned(),
+    );
     let answer = tokio::task::spawn_blocking(move || task_copy::ask(ask, &who, &what))
         .await
         .unwrap_or(Err("copies_unavailable"));
@@ -1525,10 +1450,6 @@ fn copy_moved(result: &Result<String, String>) -> Option<Response> {
         Err(error) if error == chat::PROFILE_NOT_SUPPORTED => {
             Some(refused_as(error, "profile_not_supported"))
         }
-        // F65 H3: a letter with files to a lane that takes none did not start.
-        Err(error) if error == chat::ATTACHMENTS_UNSUPPORTED => {
-            Some(refused_as(error, "attachments_unsupported"))
-        }
         _ => None,
     }
 }
@@ -1551,7 +1472,8 @@ fn copy_unsupported(kind: &str) -> bool {
 }
 
 /// Seam 1: what a task's turn on a Codex profile answers when its line cannot be had.
-const CODEX_TASK_UNAVAILABLE: &str = "Codex берёт задачи с кодом только в контейнере";
+const CODEX_TASK_UNAVAILABLE: &str =
+    "Codex сейчас не может начать ход: у профиля Codex API нет шлюза";
 
 fn task_refused(reason: &'static str) -> Response {
     let error = "Задача работает в своей копии репозитория, а копия недоступна";
@@ -1750,16 +1672,6 @@ async fn fleet_chat(state: &Shared, delegated: bool, request: Value) -> Response
             "Только для установки, исполняющей приказ машины парка",
         );
     }
-    // A fleet machine carries no review packet: a review asked of it is refused before anything is read, in the
-    // words of a refused review (reviewed.rs), which the screen reads.
-    if request["taskTurn"] == "review" {
-        let body = json!({
-            "error": "Рецензия на машинах пока не выполняется",
-            "code": "review_refused",
-            "reason": "not_on_machine",
-        });
-        return (StatusCode::CONFLICT, Json(body)).into_response();
-    }
     let Ok(point) = runtime::fleet_chat::point(&request["runtime"]) else {
         return fail(
             StatusCode::BAD_REQUEST,
@@ -1851,32 +1763,18 @@ async fn chat_turn(state: &Shared, value: Value, opening: &mut lane::Opening) ->
         Ok(target) => target,
         Err(response) => return response,
     };
-    // Codex seam (Liza 5, 7): `plan` with a task and `codex_api` without one are refused before anything
-    // (and `plan`'s before its copy is looked at).
-    if chat::profile_not_supported(&target.kind, task.is_some()) {
-        return refused_as(chat::PROFILE_NOT_SUPPORTED, "profile_not_supported");
-    }
     // Only a lane keeps a folder of its own to work in: another way of calling a model gets no copy.
     if task.is_some() && copy_unsupported(&target.kind) {
         return task_refused("copy_unsupported");
     }
     // F65 H3: what a task's OpenCode lane can be refused for without starting it is refused here, before
-    // the turn is held, charged or its copy opened, so a turn that cannot run costs nothing: a letter
-    // with files (OpenCode gets none) and a lane that could have no gateway. chat::reply refuses both
-    // too, for a race.
-    // Seam 1: and a task's Codex line, which is not there outside a container (codex_task_unavailable).
+    // the turn is held, charged or its copy opened, so a turn that cannot run costs nothing: a lane that
+    // could have no gateway. chat::reply refuses it too, for a race.
     if task.is_some() {
         let agent = request["agentId"].as_str().unwrap_or("standalone");
         let opencode = lane::Cli::for_task(&target.kind) == Some(lane::Cli::OpenCode);
-        let codex = codex::takes_copy(&target.kind);
-        if opencode && attachments::names_files(request["message"].as_str().unwrap_or_default()) {
-            return refused_as(chat::ATTACHMENTS_UNSUPPORTED, "attachments_unsupported");
-        }
         if opencode && !state.lanes.gateway_ready(&target, agent).await {
             return refused_as(lane::OPENCODE_NO_GATEWAY, "opencode_task_unavailable");
-        }
-        if codex && !state.codex.task_ready() {
-            return refused_as(CODEX_TASK_UNAVAILABLE, "codex_task_unavailable");
         }
     }
     // The turn is held before the lock is let go: a profile with a held turn is neither signed into, disconnected
@@ -1898,21 +1796,6 @@ async fn chat_turn(state: &Shared, value: Value, opening: &mut lane::Opening) ->
     let token = task
         .as_ref()
         .map(|ready| opening.mark(&ready.agent, &ready.task));
-    // F70: the turn's identity as providers holds it (never the reply's): only the executor's work turn on a
-    // task with a copy has one, and so only that turn can ask for the phone.
-    let identity = task
-        .as_ref()
-        .zip(token.clone())
-        .map(|(ready, token)| phone_turn::Identity {
-            agent: ready.agent.clone(),
-            task: ready.task.clone(),
-            token,
-        });
-    // F70: phones is told the turn is open before anything of it starts; it is closed as over once answered, and as
-    // cancelled when it ends otherwise (a refusal, a pause, a request dropped), whatever way the function is left.
-    let turn_guard = identity
-        .as_ref()
-        .map(|who| turns::begin(state.phones.0, who));
     // The copy's own folder, held; no other folder takes its place when it cannot be had. task-copies
     // runs Git, off the runtime.
     let opened = match task.clone().zip(token.clone()) {
@@ -1933,16 +1816,12 @@ async fn chat_turn(state: &Shared, value: Value, opening: &mut lane::Opening) ->
                 task: ready.task,
                 dir,
                 token,
-                picture: None,
             }),
         Err(reason) => return task_refused(reason),
     };
     let received = request["received"] == true;
     if let Some(work) = task.as_ref().filter(|_| received)
-        && let Err(reason) = state
-            .lanes
-            .received(&work.dir, &work.task, false)
-            .await
+        && let Err(reason) = state.lanes.received(&work.dir, &work.task, false).await
     {
         return task_refused(reason);
     }
@@ -1951,9 +1830,7 @@ async fn chat_turn(state: &Shared, value: Value, opening: &mut lane::Opening) ->
         return paused_response();
     }
     let pause_gen = pause::epoch();
-    // R6: a reviewer's turn of a task is charged only once it has its packet (below).
-    let reviewer = matches!(task_turn(&request), Some((_, TaskTurn::Review)));
-    if let Err(response) = chat_allowed(state, &target, &agent, pause_gen, !reviewer).await {
+    if let Err(response) = chat_allowed(state, &target, &agent, pause_gen).await {
         return response;
     }
     turn.begin(
@@ -1962,6 +1839,8 @@ async fn chat_turn(state: &Shared, value: Value, opening: &mut lane::Opening) ->
             .or_else(|| request["message"].as_str())
             .unwrap_or_default(),
     );
+    // The turn is the agent's one now: what it hands in while it runs goes with its task.
+    let _on_task = vault_line::OnTask::mark(&agent, request["taskId"].as_str());
     let managed = runtime::handles(&target.kind);
     let mut cancel_guard = CancelGuard {
         agent: agent.clone(),
@@ -1971,40 +1850,6 @@ async fn chat_turn(state: &Shared, value: Value, opening: &mut lane::Opening) ->
         activity::report(Source::Agent, &agent, ActivityState::Working);
     }
     let due = lane::hand_in::due(&request) && !received;
-    // F91 R2: the reviewer's turn of a task carries the task's packet, put into
-    // its message here (after the turn's public text was shown); any other turn is as it was.
-    let redactor = runtime::filters::Redactor::with_token_scrub(&[&target.home.to_string_lossy()]);
-    let Some((request, packet)) =
-        packet_for_turn(&agent, BEAT, state.copies.call, redactor, request).await
-    else {
-        return fail(StatusCode::INTERNAL_SERVER_ERROR, "Ход прерван");
-    };
-    // R6: a reviewer's turn without its packet is refused here, before chat::reply (no CLI, no model,
-    // no ran_model), before it is charged, and writes no record. One with its packet is charged, then
-    // recorded at its start (F65 Q1 (c), F1: one whose record cannot be written does not start), then goes
-    // to the model. F65 K0: the charge comes before the record, so a turn refused by the limit (429) leaves
-    // no record of a packet no model saw; one charged whose record fails is the lesser harm.
-    if let Some(refused) = packet.as_ref().and_then(reviewed::refusal) {
-        return refused;
-    }
-    if reviewer && let Err(response) = charged(state, &target).await {
-        return response;
-    }
-    let packet = match reviewed::started(packet, |turn| reviewed::record(&target.id, turn)) {
-        Ok(packet) => packet,
-        Err(refused) => return refused,
-    };
-    // F70: the way to ask for the phone, the result of the last request and, for a model that can see it, the
-    // picture the agent took, in the input of a task's turn: after all that could refuse the turn, since phones
-    // gives a picture once. The line that is given it serves this turn alone (`one_turn`).
-    let screen = lane::Cli::for_task(&target.kind) == Some(lane::Cli::Claude);
-    let (request, picture) =
-        phone_turn::with_brief(state.phones.0, identity.as_ref(), screen, request, BEAT).await;
-    let one_turn = identity
-        .as_ref()
-        .filter(|_| picture.is_some())
-        .map(|who| state.lanes.one_turn(&who.agent, &who.task, &who.token));
-    let task = task.map(|work| lane::TaskWork { picture, ..work });
     // F72: the letter is marked just before its client is asked.
     let mut sent = |trace| replay.as_mut().map_or(Ok(()), |guard| guard.sent(trace));
     let works = task.is_some();
@@ -2066,42 +1911,19 @@ async fn chat_turn(state: &Shared, value: Value, opening: &mut lane::Opening) ->
     {
         guard.finish(reply);
     }
-    if let Some(line) = one_turn {
-        line.close().await;
-    }
     if pause::paused_since(pause_gen) {
         if !managed {
             activity::report(Source::Agent, &agent, ActivityState::Cancelled);
         }
         return paused_started_response();
     }
-    // F70: a reply that is a request for the phone is served by phones, now: the turn is held (`turn`) until it
-    // answers, no longer than the limit phones keeps (15 s) and the beat, and no lock is held meanwhile.
-    let phone = match &result {
-        Ok(reply) if runtime::filters::reply_within_bounds(reply) => {
-            phone_turn::after_reply(state.phones.0, identity.as_ref(), reply, BEAT).await
-        }
-        _ => None,
-    };
-    let answer = chat_answer_with(
-        result,
-        &turn,
-        &agent,
-        managed,
-        hand_in,
-        packet.map(|p| p.status),
-        phone,
-    );
-    if let Some(guard) = turn_guard {
-        guard.over();
-    }
-    answer
+    chat_answer(result, &turn, &agent, managed, hand_in)
 }
 
 /// The hand-in of the Codex line that works in the task's copy; `None`: a CLI's lane is asked then.
 async fn codex_hand_in(state: &Shared, agent: &str, task: &str) -> Option<Value> {
-    let (copies, git) = (state.lanes.copies(), state.lanes.git_of());
-    state.codex.hand_in(agent, task, copies, git).await
+    let copies = state.lanes.copies();
+    state.codex.hand_in(agent, task, copies).await
 }
 
 /// Liza B (captain, 2): `POST hand-in-again {taskId, agentId}` — the work turn's hand-in alone, never a
@@ -2166,26 +1988,6 @@ pub(super) fn valid_model_name(name: &str) -> bool {
         && name
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"._-/ :()".contains(&b))
-}
-
-/// Whose turn on a task a chat is (`taskTurn` of `chat-request`, only with `taskId`): the executor's work
-/// in the task's copy (`work`, the default when absent) or the reviewer's (`review`), which never enters
-/// nor writes the author's copy. Both keep the fact of the model that ran the turn (F91).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum TaskTurn {
-    Work,
-    Review,
-}
-
-/// The task a validated chat body names, and whose turn on it this is.
-pub(super) fn task_turn(input: &Value) -> Option<(&str, TaskTurn)> {
-    let task = input["taskId"].as_str()?;
-    let turn = if input["taskTurn"] == "review" {
-        TaskTurn::Review
-    } else {
-        TaskTurn::Work
-    };
-    Some((task, turn))
 }
 
 fn validate_chat(value: &Value) -> Result<Value, &'static str> {
@@ -2281,11 +2083,11 @@ fn validate_chat(value: &Value) -> Result<Value, &'static str> {
         }
         input["taskId"] = json!(id);
     }
-    // Whose turn on the task: the executor's work (the default) or the reviewer's. Only with the task.
+    // A turn on a task is the executor's work, said or not. Only with the task.
     if let Some(kind) = object.get("taskTurn") {
         let kind = kind
             .as_str()
-            .filter(|kind| matches!(*kind, "work" | "review"))
+            .filter(|kind| *kind == "work")
             .ok_or("Invalid task")?;
         if input.get("taskId").is_none() {
             return Err("Invalid task");
@@ -2360,35 +2162,17 @@ mod tests {
         assert_eq!(validate_chat(&body).unwrap()["taskId"], longest);
     }
 
-    /// A turn on a task says whose it is (`taskTurn`, contract `chat-request.json`): `work` (the default)
-    /// or `review`, the reviewer's turn that never enters the author's copy. Only with its task.
+    /// A turn on a task may say it is the work (`taskTurn`, contract `chat-request.json`), only with its task.
     #[test]
-    fn a_turn_on_a_task_says_whether_it_is_the_work_or_the_review() {
+    fn a_turn_on_a_task_is_the_work_and_names_its_task() {
         let turn = |kind: Value| json!({ "message": "m", "agentId": "rita", "taskId": "t-1", "taskTurn": kind });
-        let review = validate_chat(&turn(json!("review"))).unwrap();
-        assert_eq!(review["taskTurn"], "review");
-        assert_eq!(task_turn(&review), Some(("t-1", TaskTurn::Review)));
         let work = validate_chat(&turn(json!("work"))).unwrap();
-        assert_eq!(task_turn(&work), Some(("t-1", TaskTurn::Work)));
-        let plain =
-            validate_chat(&json!({ "message": "m", "agentId": "mira", "taskId": "t-1" })).unwrap();
-        assert!(plain.get("taskTurn").is_none());
-        assert_eq!(task_turn(&plain), Some(("t-1", TaskTurn::Work)));
-        assert_eq!(
-            task_turn(&validate_chat(&json!({ "message": "m" })).unwrap()),
-            None
-        );
-        for bad in [
-            json!("Review"),
-            json!(""),
-            json!("copy"),
-            json!(1),
-            json!(null),
-        ] {
+        assert_eq!(work["taskTurn"], "work");
+        for bad in [json!("review"), json!("copy"), json!(1), json!(null)] {
             let body = turn(bad);
             assert_eq!(validate_chat(&body).err(), Some("Invalid task"), "{body}");
         }
-        let alone = json!({ "message": "m", "agentId": "rita", "taskTurn": "review" });
+        let alone = json!({ "message": "m", "agentId": "rita", "taskTurn": "work" });
         assert_eq!(validate_chat(&alone).err(), Some("Invalid task"));
     }
 
@@ -2466,8 +2250,20 @@ mod tests {
         // No profile and no runtime exist here: a handler that reached the model would fail.
         // The test's own folder in the slice's temporary space, removed when dropped.
         let dir = super::super::resources().temp("chat-replay").unwrap();
+        /// task-copies: no task has a repository, so a turn on one gets as far as its letter.
+        fn plain(
+            _: &app_core::access::Principal,
+            _: &str,
+            _: Value,
+        ) -> Result<Value, app_platform::operations::OperationError> {
+            Ok(json!({ "outcome": "none" }))
+        }
         let state: Shared = Arc::new(Bridge {
             replays: replay::Replays::in_dir(dir.try_clone().unwrap()),
+            copies: task_copy::Copies {
+                path_of: plain,
+                ..task_copy::Copies::default()
+            },
             ..Bridge::default()
         });
         let ask = |request: Value| {
@@ -2504,16 +2300,15 @@ mod tests {
         );
         // Liza (R6, 4): the same request id with another task or turn is not that letter: refused, never
         // another letter's paid reply.
-        // (A work turn would ask task-copies for its copy first; replay.rs covers the turn.)
-        for (task, turn) in [("t1", "review"), ("t2", "review")] {
+        // (replay.rs covers the turn.)
+        for task in ["t1", "t2"] {
             let mut other = request.clone();
             other["taskId"] = json!(task);
-            other["taskTurn"] = json!(turn);
             let (status, body) = ask(other).await;
             assert_eq!(
                 (status, body["code"].as_str()),
                 (StatusCode::CONFLICT, Some("request_mismatch")),
-                "{task} {turn}: {body}"
+                "{task}: {body}"
             );
             assert!(body["reply"].is_null(), "{body}");
         }
@@ -2548,7 +2343,7 @@ mod tests {
         assert!(validate_chat(&json!({ "message": "привет", "history": [] })).is_ok());
         assert!(validate_chat(&json!({ "message": "   " })).is_err());
         assert!(validate_chat(&json!({ "message": "x".repeat(MAX_MESSAGE + 1) })).is_err());
-        let instructions = "я".repeat(24_000);
+        let instructions = "я".repeat(100_000);
         assert_eq!(
             validate_chat(&json!({"message":instructions})).unwrap()["message"],
             instructions
@@ -2584,7 +2379,7 @@ mod tests {
 
     #[tokio::test]
     async fn json_bytes_have_a_separate_bound_from_message_characters() {
-        let payload = json!({"message":"🚀".repeat(24_000)}).to_string();
+        let payload = json!({"message":"🚀".repeat(MAX_BODY / 4)}).to_string();
         let response = read_object(Body::from(payload)).await.unwrap_err();
         assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
     }

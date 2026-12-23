@@ -10,6 +10,7 @@ import {
   ClipboardList,
   Link2,
   LoaderCircle,
+  MessageSquare,
   Monitor,
   Plus,
   RotateCcw,
@@ -48,7 +49,7 @@ import s from "./profile.module.css";
 
 type Props = Pick<
   CrewPanelProps,
-  "onLive" | "canLink" | "memberTools" | "memberLife" | "loadModels" | "loadRuntime" | "terminalOpen" | "onTerminal" | "onExclude"
+  "onLive" | "canLink" | "memberTools" | "memberLife" | "loadModels" | "loadRuntime" | "terminalOpen" | "onTerminal" | "onChat" | "onExclude"
 > & {
   data: Directory;
   member?: Member;
@@ -77,6 +78,7 @@ export default function Profile(props: Props) {
     loadRuntime,
     terminalOpen,
     onTerminal,
+    onChat,
     onExclude,
   } = props;
   const text = useCopy(profileCopy);
@@ -124,6 +126,7 @@ export default function Profile(props: Props) {
   const actions = cardActions({
     member,
     terminal: !!onTerminal,
+    chat: !!onChat,
     exclude: !!onExclude,
   });
   const excluded = actions.excluded;
@@ -578,8 +581,14 @@ export default function Profile(props: Props) {
         )}
       </form>
       {excluded && <Notice>{text.excluded}</Notice>}
-      {(canTerminal || life || computer) && (
+      {(actions.chat || canTerminal || life || computer) && (
         <div className={s.actions} role="group" aria-label={text.tools}>
+          {actions.chat && (
+            <Button onClick={() => member && onChat?.(member.id)}>
+              <MessageSquare />
+              {text.chat}
+            </Button>
+          )}
           {canTerminal && (
             <Button onClick={() => member && onTerminal?.(member.id)}>
               <SquareTerminal />
@@ -613,7 +622,7 @@ export default function Profile(props: Props) {
       )}
       {canExclude && (
         <div className={s.actions}>
-          {member && canLink && <MemoryReset key={member.id} member={member} disabled={locked || sending} />}
+          {member && agent && canLink && <MemoryReset key={member.id} member={member} disabled={locked || sending} />}
           <Button variant="ghost" data-danger onClick={() => member && onExclude?.(member.id)}>
             {text.exclude}
           </Button>

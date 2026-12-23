@@ -22,7 +22,7 @@ fn ship() -> Ship {
 
 #[test]
 fn a_task_with_code_and_no_repository_of_its_own_works_in_the_ships() {
-    let target = choose(&board(), "marked", Some(ship())).unwrap().unwrap();
+    let target = choose(&board(), "marked", Some(ship())).unwrap();
     assert_eq!(target.url, ship().url);
     assert_eq!(target.base, "main");
     assert_eq!(target.department_id, SHIP);
@@ -36,15 +36,15 @@ fn a_task_with_code_and_no_repository_of_its_own_works_in_the_ships() {
     );
 }
 
-/// A repository the task names keeps the task: its origin, its rules of checks and its merge mark.
+/// A task that names a repository of a department (an earlier version's) gets no copy.
 #[test]
-fn a_named_repository_stays_the_departments_whether_the_ship_has_one() {
-    assert!(choose(&board(), "named", Some(ship())).unwrap().is_none());
-    assert!(choose(&board(), "named", None).unwrap().is_none());
-    assert_eq!(
-        choose(&board(), "marked", None).unwrap_err().code,
-        "no_repository"
-    );
+fn a_named_repository_gets_no_copy_and_neither_does_code_without_the_ships() {
+    for (task, ship) in [("named", Some(ship())), ("named", None), ("marked", None)] {
+        assert_eq!(
+            choose(&board(), task, ship).unwrap_err().code,
+            "no_repository"
+        );
+    }
 }
 
 #[test]
@@ -53,7 +53,7 @@ fn another_address_is_another_mirror() {
         url: "https://example.test/team/other.git".into(),
         ..ship()
     };
-    let folder = |s: Ship| choose(&board(), "marked", Some(s)).unwrap().unwrap().folder;
+    let folder = |s: Ship| choose(&board(), "marked", Some(s)).unwrap().folder;
     assert_ne!(folder(ship()), folder(other));
 }
 
@@ -78,15 +78,6 @@ fn the_servers_git_is_given_the_key_and_no_other_helper() {
     let said = String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap();
     assert!(said.contains("username=x-access-token\n"), "{said}");
     assert!(said.contains("password=k'ey $(x)\n"), "{said}");
-}
-
-/// The owner's choice: a task that only has `code` is held to nothing; how its work is checked and merged
-/// is the team's business.
-#[test]
-fn a_task_with_code_alone_has_no_gates() {
-    let crew = json!({ "members": [{ "id": "a", "kind": "agent" }] });
-    let gate = super::super::gates::turn(&board(), &crew, &[].into(), "marked", &["a".into()]);
-    assert_eq!(gate, Ok(()));
 }
 
 /// Answers every request with `reply(path)` and keeps what was asked.

@@ -53,6 +53,9 @@ const board: Board = {
   ],
 };
 
+const decode = (spec: unknown) =>
+  decodeBoard(JSON.stringify({ answer: "Review these blocks.", board: spec }));
+
 test("counts completed work, concurrent owners, output and the actual blocking reason", () => {
   const data = summary(project);
   expect(data.groups.active).toHaveLength(2);
@@ -151,9 +154,7 @@ test("only an approved live schema displays work; pending-only and legacy layout
   expect(html).toContain("1 / 4");
 });
 
-test("a proposed board has no arbitrary data, links, script, or ambiguous primary", () => {
-  const decode = (spec: unknown) =>
-    decodeBoard(JSON.stringify({ answer: "Review these blocks.", board: spec }));
+test("a proposed board has no arbitrary data, markup, or ambiguous primary", () => {
   expect(decode(board).board).toEqual(board);
   expect(boardInstructions()).toContain("plain text");
   for (const invalid of [
@@ -163,7 +164,6 @@ test("a proposed board has no arbitrary data, links, script, or ambiguous primar
     { ...board, primary: "unknown" },
     { ...board, blocks: [tasks, tasks] },
     { ...board, blocks: [{ ...tasks, value: 123 }] },
-    { ...board, blocks: [{ ...tasks, description: "https://example.invalid" }] },
     { ...board, blocks: [{ ...tasks, source: "fact" }] },
     { ...board, blocks: [{ ...tasks, source: "active" }] },
     { ...board, blocks: [{ ...tasks, source: "__proto__" }] },
@@ -183,7 +183,7 @@ test("a model proposal may leave optional text empty and name its primary block 
       { id: "issues", kind: "list", source: "blocked", title: "Нужна помощь", caption: "" },
     ],
   };
-  const decoded = decodeBoard(JSON.stringify({ answer: "Review these blocks.", board: raw })).board;
+  const decoded = decode(raw).board;
   expect(decoded.primary).toBe("steps");
   expect(decoded.blocks).toEqual([
     tasks,
@@ -193,8 +193,6 @@ test("a model proposal may leave optional text empty and name its primary block 
 });
 
 test("model tidying guesses nothing: unknown keys, empty facts, ambiguity and title lookups still fail", () => {
-  const decode = (spec: unknown) =>
-    decodeBoard(JSON.stringify({ answer: "Review these blocks.", board: spec }));
   for (const invalid of [
     { ...board, blocks: [{ ...tasks, value: 1, description: "" }] },
     { ...board, blocks: [{ ...tasks, source: "fact", fact: "" }] },

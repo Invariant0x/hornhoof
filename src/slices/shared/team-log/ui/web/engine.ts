@@ -6,7 +6,6 @@ import {
   type MeetingAction,
   author,
   response,
-  sensitive,
   type Change,
   type Delivery,
   type Line,
@@ -20,7 +19,7 @@ import { request } from "./request";
 import { copy } from "./copy";
 
 export const MAX_LANES = 4;
-export type Fault = "storage" | "conflict" | "limit" | "invalid" | "denied" | "changed" | "secret";
+export type Fault = "storage" | "conflict" | "limit" | "invalid" | "denied" | "changed";
 export type Issue = "capacity" | "invalid" | "changed";
 export type Snapshot = {
   meeting: Meeting;
@@ -239,7 +238,7 @@ export class MeetingEngine {
     const members = present.length && !trimmed ? present : [...new Set([...present, ...valid])];
     if (members.length > MAX_PARTICIPANTS) return this.fail("capacity");
     if (key && trimmed) {
-      if (!valid.length || trimmed.length > 1600 || sensitive(trimmed)) return this.fail("invalid");
+      if (!valid.length || trimmed.length > 1600) return this.fail("invalid");
       if (protectedLines(this.room.lines).count + 1 + valid.length > MAX_LINES) return this.fail("capacity");
     }
     if (members.length > present.length && !(await this.participants(members, trimmed ? undefined : key)))
@@ -325,8 +324,7 @@ export class MeetingEngine {
     }
     if (
       event.type === "send" &&
-      (sensitive(event.text) ||
-        !event.to.length ||
+      (!event.to.length ||
         (event.mode === "summary" && event.to.length !== 1) ||
         new Set(event.to).size !== event.to.length)
     )
@@ -419,7 +417,7 @@ export class MeetingEngine {
       const answer = runtime.deliver
         ? await runtime.deliver(delivery)
         : await runtime.ask!(person.id, entry, history, signal);
-      event = response(line.id, typeof answer === "string" ? answer : answer.text, person.member, entry);
+      event = response(line.id, typeof answer === "string" ? answer : answer.text);
       const target = recipient(this.room, line, answer);
       if (
         event.type === "answer" &&

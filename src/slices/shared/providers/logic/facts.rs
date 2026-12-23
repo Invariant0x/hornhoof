@@ -8,7 +8,14 @@ use serde_json::Value;
 
 /// A machine may only select, add, delete or move the sign-in of a profile.
 fn profile_action(body: &Value) -> bool {
-    matches!(body["action"].as_str(), Some("select" | "add" | "delete" | "take" | "put" | "drop"))
+    matches!(
+        body["action"].as_str(),
+        Some("select" | "add" | "delete" | "take" | "put" | "drop")
+    )
+}
+
+fn duty_action(body: &Value) -> bool {
+    matches!(body["action"].as_str(), Some("screen" | "press"))
 }
 
 /// The profile a rates or models question is about travels in a header, not in a body.
@@ -54,6 +61,8 @@ const fn post(route: &'static str) -> PortRoute {
 const fn chat_call() -> PortRoute {
     let mut route = post("chat");
     route.max_body = super::api::FLEET_BODY;
+    // The reply goes back to the ship whole.
+    route.max_response = app_platform::BODY_BYTES;
     route
 }
 
@@ -69,8 +78,6 @@ pub(super) const FACTS: Facts = Facts {
             .closed(),
     ],
     routes: &[("agent-chat", "/api/shared/providers/chat")],
-    ran_model: Some(super::api::read_ran_model),
-    reviewed_packet: Some(super::api::read_reviewed_packet),
     ports: &[
         call(Method::GET, "profiles", PortBody::Absent, None, None),
         call(
@@ -107,6 +114,17 @@ pub(super) const FACTS: Facts = Facts {
         post("cancel"),
         chat_call(),
         post("session"),
+        // F73: the duty engineer of shared/operations looks at a line's screen and presses a key.
+        PortRoute {
+            method: Method::POST,
+            sub: PortSub::Exact("screen"),
+            body: PortBody::Json,
+            acting: Acting::Caller,
+            max_body: 4096,
+            max_response: 64 * 1024,
+            allow: Some(duty_action),
+            headers: None,
+        },
     ],
     ..Facts::NONE
 };
@@ -116,12 +134,11 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// F91 R3: this slice answers the platform's facts of a task's turns: the model that ran it and the
-    /// packet a reviewer's turn carried, each read from this slice's own store.
     #[test]
-    fn the_facts_of_a_tasks_turns_are_this_slices() {
-        assert!(FACTS.ran_model.is_some());
-        assert!(FACTS.reviewed_packet.is_some());
+    fn a_turn_for_a_machine_carries_a_whole_letter_and_reply() {
+        let chat = chat_call();
+        assert!(chat.max_body >= 2 * app_platform::TEXT_BYTES);
+        assert!(chat.max_response >= 2 * app_platform::TEXT_BYTES);
     }
 
     #[test]

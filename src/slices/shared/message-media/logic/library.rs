@@ -15,7 +15,7 @@ use serde_json::json;
 use super::media::Thread;
 use super::{
     Attachment, MediaRef, MediaState, Source, admit, blob_of, broken, fail, id_of, not_found,
-    owner, paths, paused, storage_failed, store,
+    owner, paused, refer, storage_failed, store,
 };
 
 /// A request to take a file is a thread and an id, nothing more.
@@ -136,18 +136,5 @@ fn link(
     if !there {
         return Ok(None);
     }
-    let original = found.source.clone().unwrap_or_else(|| Source {
-        thread: from.key(),
-        id: found.id.clone(),
-    });
-    let draft = Attachment::draft(
-        thread,
-        found.name,
-        found.mime,
-        found.size,
-        now,
-        Some(original),
-    );
-    slice.write_json(&paths(thread, &draft.id).1, &draft)?;
-    Ok(Some(draft))
+    refer(slice, from, &found, thread, now, None).map(Some)
 }

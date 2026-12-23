@@ -48,10 +48,11 @@ impl ActError {
 /// application asks the operation `phone_act` of `shared/phones`; the tests give their own. It is called on a thread that may wait.
 pub(super) type Acts =
     Arc<dyn Fn(&str, &str, &Value, u64) -> std::result::Result<Done, ActError> + Send + Sync>;
-/// What an act came to besides being done: a capture has the picture (a PNG, at most 8 MiB), any other verb has none.
+/// What an act came to besides being done: a capture has the picture (a PNG, at most 8 MiB), a command what it printed.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Done {
     pub frame: Option<Vec<u8>>,
+    pub output: Option<String>,
 }
 /// The acts of the application. A phones slice that is not there, or does not offer the operation, is `not_supported`: nothing is made up.
 pub(super) fn phones_acts() -> Acts {
@@ -69,14 +70,18 @@ pub(super) fn phones_acts() -> Acts {
         done_of(&said)
     })
 }
-/// What the phones slice said of an act, as `phone_act` answers (the form of `finish_order`): `{"status":"done"}`, a capture's with `"frame": {"mime":
+/// What the phones slice said of an act, as `phone_act` answers (the form of `finish_order`): `{"status":"done"}`, a command's with `"output"`, a capture's with `"frame": {"mime":
 /// "image/png", "base64"}` of at most 8 MiB, or `{"status":{"refused":{"code"}}}`. A picture of another kind, one that is not base64 or is too big is
 /// `invalid`. The act was asked for, so a word nobody knows, or an answer of a form nobody knows, is `timeout_delivered`: it may have been done.
 pub(super) fn done_of(said: &Value) -> std::result::Result<Done, ActError> {
     if said["status"] == "done" {
         let frame = &said["frame"];
         if frame.is_null() {
-            return Ok(Done::default());
+            let output = said["output"].as_str().map(str::to_owned);
+            return Ok(Done {
+                output,
+                ..Done::default()
+            });
         }
         let text = frame["base64"].as_str().ok_or(ActError::Invalid)?;
         // Not decoded when it cannot be a picture of the most: base64 is 4 characters for 3 bytes.
@@ -87,7 +92,10 @@ pub(super) fn done_of(said: &Value) -> std::result::Result<Done, ActError> {
         if bytes.len() > fleet::FRAME_MOST {
             return Err(ActError::Invalid);
         }
-        return Ok(Done { frame: Some(bytes) });
+        return Ok(Done {
+            frame: Some(bytes),
+            output: None,
+        });
     }
     Err(match said["status"]["refused"]["code"].as_str() {
         Some("not_connected") => ActError::NotConnected,
@@ -170,6 +178,10 @@ impl Directory {
                     json!({"frame": {"mime": "image/png", "size": picture.len()}}),
                 )
             }
+            Ok(Ok(Done {
+                output: Some(output),
+                ..
+            })) => ("done", json!({ "output": output })),
             Ok(Ok(_)) => ("done", json!({})),
             Ok(Err(refusal)) => ("refused", json!({"code": refusal.code()})),
             // It fell over with the phone, maybe after the act had gone to it.

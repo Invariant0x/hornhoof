@@ -308,65 +308,6 @@ fn drain(pipe: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<St
     })
 }
 
-/// Git on a mirror the server keeps, its output read whole within `limit` and at most `cap` bytes (F65 P3:
-/// a Git that writes nothing and does not end never holds the caller). Git not done by then is ended and
-/// the run is an error. Returns the output and whether Git ended well. Local runs only.
-pub(super) fn git_mirror_capped(
-    mirror: &Path,
-    transports: Transports,
-    args: &[&str],
-    cap: u64,
-    limit: Duration,
-) -> Result<(Vec<u8>, bool), String> {
-    let started = Instant::now();
-    let mut command = command(mirror, Repo::Mirror, transports, Reach::Local, args);
-    command.stdin(Stdio::null());
-    let mut child = command
-        .spawn()
-        .map_err(|_| "git is not available on this machine".to_owned())?;
-    let err = drain(child.stderr.take());
-    let Some(out) = child.stdout.take() else {
-        let _ = child.kill();
-        let _ = child.wait();
-        return Err("git gave no output".into());
-    };
-    // Past the cap the reader lets go of the pipe, so a Git still writing ends on it.
-    let got = read_within(out, cap, limit);
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
-            Ok(None) if got.is_some() && started.elapsed() < limit => {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                break None;
-            }
-        }
-    };
-    let _ = err.join();
-    let bytes = got.ok_or_else(|| "git took too long".to_owned())?;
-    Ok((bytes, status.is_some_and(|s| s.success())))
-}
-
-/// What `out` gives up to its end or `cap` bytes, read on a thread of its own and waited for at most
-/// `limit`: `None` when the time ran out first or the read failed. A reader left behind ends when its pipe
-/// does (the caller ends the process that holds it).
-pub(super) fn read_within(
-    out: impl Read + Send + 'static,
-    cap: u64,
-    limit: Duration,
-) -> Option<Vec<u8>> {
-    let (sent, got) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let read = out.take(cap).read_to_end(&mut bytes).map(|_| bytes);
-        let _ = sent.send(read.ok());
-    });
-    got.recv_timeout(limit).ok().flatten()
-}
-
 /// Git on a mirror the server keeps, its output handed to `read` as it comes, with no cap (a whole tree's
 /// listing, the contents of its files); `input` goes to its stdin. Local runs only. Returns what `read`
 /// made and whether Git ended well; a `read` that stops early ends Git.

@@ -91,9 +91,13 @@ export async function listGroups(options: GroupOptions = {}): Promise<Record<str
 }
 
 /** The latest lines of a group, oldest first, or those after `after`. A line that left the history gives the latest. */
-export async function loadGroup(id: string, options: GroupOptions = {}): Promise<GroupMessages> {
+export async function loadGroup(id: string, options: GroupOptions = {}): Promise<GroupMessages & { writing?: string[] }> {
   const path = base(options, id);
-  const read = async (query: string) => messages(rows((await call(path + query)).messages));
+  const read = async (query: string) => {
+    const answer = await call(path + query);
+    const writing = Array.isArray(answer.writing) ? answer.writing.filter(text) : [];
+    return Object.assign(messages(rows(answer.messages)), writing.length ? { writing } : {});
+  };
   if (!options.after) return read("");
   try {
     return await read(`?after=${encodeURIComponent(options.after)}`);

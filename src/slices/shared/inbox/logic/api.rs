@@ -26,7 +26,6 @@ mod recover;
 
 use app_core::access::Access;
 use app_platform::storage::{SliceStore, Store, StoreError};
-use app_platform::work::TaskTurn;
 use axum::{
     Extension, Json, Router,
     extract::{DefaultBodyLimit, Path, Query, Request, State},
@@ -47,14 +46,13 @@ use std::{
 };
 use tokio::sync::OwnedMutexGuard;
 
-const MAX_BODY_BYTES: usize = 128 * 1024;
+const MAX_BODY_BYTES: usize = app_platform::BODY_BYTES;
 const MAX_AGENT_LEN: usize = 64;
 const MAX_SOURCE_LEN: usize = 64;
 const MAX_SCOPE_LEN: usize = 128;
 const MAX_BINDING_FIELD_LEN: usize = 128;
 const MAX_HOLDER_LEN: usize = 64;
 const MAX_REASON_LEN: usize = 300;
-const MAX_RESPONSE_TEXT_BYTES: usize = 65_536;
 /// The private instruction stored until delivery.
 const MAX_INSTRUCTION_BYTES: usize = 32 * 1024;
 /// The term of a tab's lease. The server's carries one only for an older version to read.
@@ -71,6 +69,8 @@ const MAX_BATCH_LETTERS: usize = 32;
 const MAX_CONVERSATION_TURNS: usize = groups::MAX_LINES;
 /// The turns of it a model is told.
 const MAX_MODEL_HISTORY: usize = 20;
+/// And their characters, as providers takes them: a long answer pushes older turns out, not the letter.
+const MAX_MODEL_HISTORY_CHARS: usize = 32_000;
 const MAX_CONVERSATION_TURN_CHARS: usize = 16_384;
 /// Done letters a box keeps of one conversation: what the chat shows, a letter and its answer being two turns.
 const KEPT_PER_CONVERSATION: usize = MAX_CONVERSATION_TURNS / 2;
@@ -148,8 +148,7 @@ impl InboxState {
             Arc::new(app_core::pause::epoch),
         );
         state.hiring = Arc::new(crew_hire_step);
-        state.tab_blocks =
-            Arc::new(app_platform::work::tab_instructions);
+        state.tab_blocks = Arc::new(app_platform::work::tab_instructions);
         state
     }
 
@@ -658,66 +657,28 @@ fn is_public_direct_scope(scope: &str) -> bool {
     .any(|prefix| s.starts_with(prefix))
 }
 
-fn looks_like_model_json(text: &str) -> bool {
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        return false;
-    }
-    let candidate = if let Some(rest) = trimmed.strip_prefix("```") {
-        let Some(after_header) = rest.find('\n').map(|i| &rest[i + 1..]) else {
-            return false;
-        };
-        let Some(inner) = after_header.strip_suffix("```") else {
-            return false;
-        };
-        inner.trim()
-    } else {
-        trimmed
+/// The JSON object or list a whole text is, bare or fenced.
+fn model_json(text: &str) -> Option<Value> {
+    let text = text.trim();
+    let inner = match text.strip_prefix("```") {
+        Some(rest) => rest.split_once('\n')?.1.strip_suffix("```")?,
+        None => text,
     };
-    if !(candidate.starts_with('{') || candidate.starts_with('[')) {
-        return false;
+    let inner = inner.trim();
+    if !(inner.starts_with('{') || inner.starts_with('[')) {
+        return None;
     }
-    matches!(
-        serde_json::from_str::<Value>(candidate),
-        Ok(Value::Object(_) | Value::Array(_))
-    )
+    serde_json::from_str(inner).ok()
 }
 
-fn looks_like_instructions(text: &str) -> bool {
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        return false;
-    }
-    let lower = trimmed.to_ascii_lowercase();
-    for tag in [
-        "<system>",
-        "</system>",
-        "<instructions>",
-        "</instructions>",
-        "<prompt>",
-        "</prompt>",
-        "<developer>",
-        "</developer>",
-        "<tool_call>",
-        "</tool_call>",
-        "<function_call>",
-        "</function_call>",
-    ] {
-        if lower.contains(tag) {
-            return true;
-        }
-    }
-    let first_line = lower.lines().next().unwrap_or("").trim();
-    [
-        "system:",
-        "instructions:",
-        "developer:",
-        "[system]",
-        "[instructions]",
-        "[developer]",
-    ]
-    .iter()
-    .any(|prefix| first_line.starts_with(prefix))
+fn looks_like_model_json(text: &str) -> bool {
+    model_json(text).is_some()
+}
+
+/// A command for the server: a JSON object with an `action`. A group line or a letter to a colleague that is one
+/// is not words to show; any other text is the agent's to say.
+fn is_action(text: &str) -> bool {
+    model_json(text).is_some_and(|v| v["action"].is_string())
 }
 
 /// What a failed or expired try leaves on a letter that goes back to its queue.
@@ -786,13 +747,19 @@ struct LetterMeta {
     human_read: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     response_text: Option<String>,
+    /// The plan the first officer put beside the words of this answer: the page draws it as a card.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    plan: Option<String>,
+    /// The captain said yes to the plan in words, and this answer took it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    go: bool,
     /// What a work turn on a task handed in, beside its answer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     hand_in: Option<Value>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     response_compacted: bool,
     /// Written by the signed-in local owner as themselves into their own direct talk. Only an answer to such
-    /// words may order something of the server.
+    /// words takes the captain's yes to a plan.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     owners_word: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -809,6 +776,15 @@ struct LetterMeta {
     error_code: Option<String>,
     #[serde(default)]
     attempts: u32,
+    /// F93: a private letter between agents counts the chain: an odd step asks, an even one answers.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    step: u8,
+    /// F93: the person's letter, in the asker's box, whose answer gets what the colleague's answer leads to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    origin: Option<String>,
+    /// F93: a letter of the board whose turn asked a colleague, named here: the answer is still to come.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    awaits: Option<String>,
     /// When the letter was first claimed: it may have reached a model only after this.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     first_claimed_at_ms: Option<u64>,
@@ -1104,6 +1080,14 @@ impl MailboxFile {
         }
     }
 
+    /// Whether the agent is at a letter of this conversation now: taken and not yet answered. An answer held back by
+    /// a pause is written already.
+    fn writing(&self, scope: &str, now: u64) -> bool {
+        self.lease.as_ref().is_some_and(|lease| {
+            !lease.over(now) && lease.parked_response.is_none() && lease.scope == scope
+        })
+    }
+
     fn effective_status(&self, now: u64) -> (&'static str, Option<PublicLease>) {
         match &self.lease {
             Some(lease) if !lease.over(now) => (
@@ -1146,10 +1130,8 @@ impl MailboxFile {
             if let Some(m) = self.meta.get_mut(lid) {
                 m.delivery_state = DeliveryState::Completed;
                 m.instruction = None;
-                // Judged once, with the answer: a suggestion in JSON or an instruction is not public talk.
-                if m.public == Some(true)
-                    && (looks_like_model_json(text.trim()) || looks_like_instructions(text.trim()))
-                {
+                // Judged once, with the answer: a suggestion in JSON is not public talk.
+                if m.public == Some(true) && looks_like_model_json(text.trim()) {
                     m.public = Some(false);
                 }
                 m.response_text = Some(text.to_owned());
@@ -1268,8 +1250,6 @@ impl MailboxFile {
             let reply_text = raw_reply.trim();
             if user_text.is_empty()
                 || reply_text.is_empty()
-                || user_text.chars().count() > MAX_CONVERSATION_TURN_CHARS
-                || reply_text.chars().count() > MAX_CONVERSATION_TURN_CHARS
                 || has_disallowed_control(user_text)
                 || has_disallowed_control(reply_text)
             {
@@ -1277,10 +1257,7 @@ impl MailboxFile {
             }
             // Only a letter of an older mailbox (no `public` field) is judged by its text.
             if meta.public.is_none()
-                && (looks_like_model_json(user_text)
-                    || looks_like_model_json(reply_text)
-                    || looks_like_instructions(user_text)
-                    || looks_like_instructions(reply_text))
+                && (looks_like_model_json(user_text) || looks_like_model_json(reply_text))
             {
                 continue;
             }
@@ -1344,10 +1321,9 @@ impl MailboxFile {
         // A model-initiated opening has a routing label, never a captain utterance.
         turns.retain(|t| {
             t.role != "user"
-                || !self
-                    .meta
-                    .get(&t.letter_id)
-                    .is_some_and(|m| m.effective_kind() == DeliveryKind::Opening)
+                || !self.meta.get(&t.letter_id).is_some_and(|m| {
+                    m.effective_kind() == DeliveryKind::Opening || m.request_id.starts_with(REPAIR)
+                })
         });
         turns
     }
@@ -1620,6 +1596,8 @@ async fn send(
         &state,
         &recipient,
         Delivery {
+            step: 0,
+            origin: None,
             request: body.id,
             text,
             sender,
@@ -1642,6 +1620,8 @@ async fn send(
 }
 
 struct Delivery {
+    step: u8,
+    origin: Option<String>,
     request: String,
     text: String,
     sender: Party,
@@ -1710,9 +1690,16 @@ fn refused_write(code: u16) -> Failure {
     }
 }
 
+fn is_zero(step: &u8) -> bool {
+    *step == 0
+}
+
 /// The record kept beside a new letter, waiting for its first delivery.
 fn pending_meta(letter: &Delivery, instruction: Option<Value>, public: bool) -> LetterMeta {
     LetterMeta {
+        step: letter.step,
+        origin: letter.origin.clone(),
+        awaits: None,
         request_id: letter.request.clone(),
         sender_id: letter.sender.id.clone(),
         source: letter.source.clone(),
@@ -1726,6 +1713,8 @@ fn pending_meta(letter: &Delivery, instruction: Option<Value>, public: bool) -> 
         public: Some(public),
         human_read: false,
         response_text: None,
+        plan: None,
+        go: false,
         hand_in: None,
         response_compacted: false,
         completed_at_ms: None,
@@ -1763,8 +1752,7 @@ async fn deliver(
         &letter.source,
         &letter.scope,
         &letter.sender,
-    ) && !looks_like_model_json(text)
-        && !looks_like_instructions(text);
+    ) && !looks_like_model_json(text);
     // The greeting's text follows the interface language, its id does not: the same opening asked
     // again in another language is the same letter (nothing is created or rewritten, the model is
     // not asked a second time). Any other kind keeps the strict check.
@@ -1844,7 +1832,7 @@ pub(super) struct ClaimedBatch {
     pub(super) scope: String,
     pub(super) letters: Vec<EnrichedLetter>,
     /// A turn on a task, which the server delivers as such.
-    pub(super) task: Option<(String, TaskTurn)>,
+    pub(super) task: Option<String>,
 }
 
 async fn claim(
@@ -1904,15 +1892,10 @@ async fn claim(
     }
 }
 
-/// The task and whose turn on it the letter asks for; such a letter goes alone.
-fn task_turn(letter: &Letter) -> Option<(&str, TaskTurn)> {
-    let task = letter.task.as_ref()?;
-    let turn = match task["turn"].as_str()? {
-        "work" => TaskTurn::Work,
-        "review" => TaskTurn::Review,
-        _ => return None,
-    };
-    Some((task["id"].as_str()?, turn))
+/// The task whose work the letter asks for; such a letter goes alone.
+fn work_task(letter: &Letter) -> Option<&str> {
+    let task = letter.task.as_ref().filter(|task| task["turn"] == "work")?;
+    task["id"].as_str()
 }
 
 fn select_claim_batch(
@@ -1941,7 +1924,10 @@ fn select_claim_batch(
     let head_scope = head_meta
         .map(|m| m.scope.clone())
         .unwrap_or_else(|| format!("direct:{}", head.sender.id));
-    let head_is_plain = head_meta.is_none_or(LetterMeta::is_plain) && task_turn(head).is_none();
+    // A letter of the board is answered by itself: one answer cannot serve two.
+    let head_is_plain = head_meta.is_none_or(LetterMeta::is_plain)
+        && work_task(head).is_none()
+        && head.sender.id != "task-turns";
     // A turn that may have begun is given again as it was: the same letters, no others.
     if let Some(batch) = head_meta
         .filter(|m| m.retry.begun())
@@ -1968,9 +1954,11 @@ fn select_claim_batch(
             m.delivery_state == DeliveryState::Pending
                 && m.is_plain()
                 && !m.retry.begun()
-                && task_turn(&letter).is_none()
+                && work_task(&letter).is_none()
                 && off_tab_worker::bindings_match(&m.binding, &head_binding)
                 && m.scope == head_scope
+                // Answers to different letters of the board never go together.
+                && m.origin.as_ref() == head_meta.and_then(|h| h.origin.as_ref())
         });
         if !same {
             continue;
@@ -2141,8 +2129,9 @@ async fn claim_inner(
                 .map(|l| l.id.clone())
                 .collect();
             let lost = meta.retry.lost;
-            // A turn on a task is tried three times.
-            let spent = task_turn(head).is_some() && meta.retry.failures >= TASK_TRIES;
+            // A turn on a task, or on a colleague's question, is tried three times.
+            let spent = (work_task(head).is_some() || meta.step % 2 == 1)
+                && meta.retry.failures >= TASK_TRIES;
             match recover::ask(state, recipient, &doc, &ids).await {
                 recover::Turn::Answered(reply) => {
                     recover::answer(state, recipient, doc, &ids, &reply).await?;
@@ -2168,6 +2157,7 @@ async fn claim_inner(
                     }
                     state.save_doc(recipient, doc).await?;
                     groups::settled(state, &scope);
+                    groups::turn::bounce_later(state, recipient);
                     doc = state.load_doc(recipient).await?;
                 }
                 turn => {
@@ -2179,10 +2169,9 @@ async fn claim_inner(
                             // Every update restarts the ship: the first turn it cuts goes again at once.
                             let cut = m.cut_by_restart(state.started_ms);
                             let waits = m.retry.failures.checked_sub(1 + u32::from(cut));
-                            m.retry.at_ms =
-                                waits.filter(|_| stays).map(|n| {
-                                    now.saturating_add((RETRY_MS << n.min(9)).min(RETRY_MAX_MS))
-                                });
+                            m.retry.at_ms = waits.filter(|_| stays).map(|n| {
+                                now.saturating_add((RETRY_MS << n.min(9)).min(RETRY_MAX_MS))
+                            });
                             m.retry.epoch = pause_epoch;
                             if matches!(turn, recover::Turn::Unknown) {
                                 m.retry.again = m.retry.again.saturating_add(1);
@@ -2236,10 +2225,7 @@ fn record_claim(
 ) -> Result<ClaimedBatch, Failure> {
     let claim_id = new_claim_id()?;
     let expires_at_ms = now.saturating_add(ttl_ms);
-    let task = chosen
-        .first()
-        .and_then(task_turn)
-        .map(|(id, turn)| (id.to_owned(), turn));
+    let task = chosen.first().and_then(work_task).map(str::to_owned);
     let letter_ids: Vec<String> = chosen.iter().map(|l| l.id.clone()).collect();
     for lid in &letter_ids {
         if let Some(m) = doc.meta.get_mut(lid) {
@@ -2311,7 +2297,7 @@ async fn complete(
 /// The answer as a letter keeps it; `None` when it cannot be kept.
 fn usable_reply(raw: &str) -> Option<&str> {
     let text = raw.trim();
-    (!text.is_empty() && text.len() <= MAX_RESPONSE_TEXT_BYTES && !has_disallowed_control(text))
+    (!text.is_empty() && text.len() <= app_platform::TEXT_BYTES && !has_disallowed_control(text))
         .then_some(text)
 }
 
@@ -2374,6 +2360,30 @@ pub(super) async fn complete_inner(
     settle_complete(state, recipient, doc, response_text, now).await
 }
 
+/// The officer's change of the board: whether it was written, and what the board refused, empty when it
+/// took all.
+async fn change_board(agent: &str, act: &str) -> (bool, String) {
+    let who = app_platform::documents::crew_principal(agent, agent);
+    let input = json!({ "agent": agent, "answer": act });
+    let done = tokio::task::spawn_blocking(move || {
+        app_platform::operations::call(
+            "shared/assignments",
+            &who,
+            "officer",
+            input,
+            super::resources(),
+        )
+    })
+    .await;
+    match done {
+        Ok(Ok(done)) => (
+            done["outcome"] == "written",
+            done["refused"].as_str().unwrap_or_default().to_owned(),
+        ),
+        _ => (false, "the board cannot be reached now".to_owned()),
+    }
+}
+
 fn crew_hire_step(input: &Value) -> Value {
     let who = app_platform::documents::crew_principal("inbox", "inbox");
     app_platform::operations::call(
@@ -2416,6 +2426,9 @@ async fn park_on_pause(
     ))
 }
 
+/// The request id of the letter that tells the officer why no card opened; its words are never shown.
+const REPAIR: &str = "refused-";
+
 async fn settle_complete(
     state: &InboxState,
     recipient: &str,
@@ -2426,10 +2439,9 @@ async fn settle_complete(
     let leased = doc.lease.as_ref().map_or(&[][..], |l| &l.letter_ids);
     // Kept with the answer itself, whichever way it came: the round of hiring tells the crew, outside this lock.
     let owed = (recipient == off_tab_worker::OFFICER).then(|| {
-        let letters: Vec<Option<&LetterMeta>> = leased.iter().map(|id| doc.meta.get(id)).collect();
-        let requests: Vec<&str> = letters
+        let requests: Vec<&str> = leased
             .iter()
-            .flatten()
+            .filter_map(|id| doc.meta.get(id))
             .map(|m| m.request_id.as_str())
             .collect();
         json!({
@@ -2437,23 +2449,106 @@ async fn settle_complete(
             "agent": recipient,
             "requestId": off_tab_worker::batch_request_id(&requests),
             "text": text,
-            // Every letter of the batch: one that is not the owner's word takes the mark from the whole answer.
-            "ownersWord": letters.iter().all(|m| m.is_some_and(|m| m.owners_word)),
         })
     });
-    // An order to hire is for the server: the chat, the history and a messenger keep words for people.
+    // The officer's acts are cut out of any answer of theirs in one place: the chat, the history and a
+    // messenger keep the words.
+    let scope = doc
+        .lease
+        .as_ref()
+        .map_or("", |l| l.scope.as_str())
+        .to_owned();
     let mut said = Value::Null;
-    if owed.as_ref().is_some_and(|o| o["ownersWord"] == true) {
-        said = hire_step(state, json!({ "do": "said", "text": text })).await;
+    if owed.is_some() {
+        // Every letter of the batch: one that is not the owner's word takes the mark from the whole answer.
+        let owners = leased
+            .iter()
+            .all(|id| doc.meta.get(id).is_some_and(|m| m.owners_word));
+        let step = json!({ "do": "said", "text": text, "ownersWord": owners });
+        said = hire_step(state, step).await;
     }
-    let text = said["text"].as_str().unwrap_or(text);
+    // A subgoal or an edit ("mission") is read by the page itself; a change of the board is not. Outside the
+    // captain's own talk no repair letter follows, so a block that cannot be read is left as written.
+    let kept = scope == "mission" && said["tasks"].is_null();
+    if kept || (!scope.starts_with("direct:") && said["refused"].is_string()) {
+        said = Value::Null;
+    }
+    let mut text = said["text"].as_str().unwrap_or(text);
+    let mut unread = said["refused"].as_str();
+    let mut go = said["go"] == true;
+    // A yes counts for the plan that is shown; "we start" never stands in the chat with nothing to start.
+    if go && !read::plan_open(state, &doc, &scope).await? {
+        go = false;
+        text = said["unshown"].as_str().unwrap_or(text);
+        unread = Some("no plan is shown yet, show it");
+    }
+    let mut refused = String::new();
+    if let Some(act) = said["tasks"].as_str() {
+        let (written, why) = change_board(recipient, act).await;
+        // An act without words still answers: an empty answer would hide the letter it answers.
+        if text.is_empty() {
+            let word = if written && why.is_empty() {
+                "done"
+            } else {
+                "kept"
+            };
+            text = said[word].as_str().unwrap_or_default();
+        }
+        refused = why;
+    }
     let post = groups::turn::split(&doc, leased, text)?;
     let text = post.as_ref().map_or(text, |p| p.reply.trim());
     let (mailbox, lease) = doc.settle_lease(text, now)?;
     doc.remember(&mailbox, &lease, text, now);
     doc.answers_owed.extend(owed);
+    // Lost only if the box cannot take it: the turn itself stands.
+    let concluded = post
+        .as_ref()
+        .and_then(|p| p.conclude(&mut doc, &lease.letter_ids, now));
+    for id in lease.letter_ids.iter().chain(&concluded) {
+        if let Some(meta) = doc.meta.get_mut(id) {
+            meta.plan = said["plan"].as_str().map(str::to_owned);
+            meta.go = go;
+        }
+    }
+    // What drew no card or what the board did not take goes back to the officer, once: not from the letter
+    // that told it. A plan is told in the captain's own talk, so the repaired one is shown there.
+    let again = !lease.letter_ids.iter().any(|id| {
+        doc.meta
+            .get(id)
+            .is_some_and(|m| m.request_id.starts_with(REPAIR))
+    });
+    let captain = scope.strip_prefix("direct:").and_then(|person| {
+        let letters = mailbox.chronological_letters();
+        let asked = letters
+            .into_iter()
+            .find(|l| lease.letter_ids.contains(&l.id) && l.sender.id == person)?;
+        Some(asked.sender)
+    });
+    let unread = unread.zip(captain).filter(|_| again);
+    let told = format!("{REPAIR}{}", lease.claim_id);
     state.save_doc(recipient, doc).await?;
     groups::settled(state, &lease.scope);
+    if let Some((why, captain)) = unread {
+        // Apart: this agent's lock is still held here.
+        let (state, agent, why) = (state.clone(), recipient.to_owned(), why.to_owned());
+        tokio::spawn(async move {
+            if !state.put_repair_letter(&agent, captain, &told, &why).await {
+                eprintln!("[inbox] the officer could not be told why their block was not taken");
+            }
+        });
+    } else if again && !refused.is_empty() {
+        let (state, agent) = (state.clone(), recipient.to_owned());
+        let why = format!("The board did not take this of what you asked: {refused}");
+        tokio::spawn(async move {
+            if port::send(&state, "task-turns", &agent, &told, &why, None)
+                .await
+                .is_err()
+            {
+                eprintln!("[inbox] the officer could not be told what the board refused");
+            }
+        });
+    }
     let result = json!({
         "status": "open",
         "letterIds": lease.letter_ids,
@@ -2461,7 +2556,9 @@ async fn settle_complete(
         "completedAtMs": now,
     });
     if let Some(post) = post {
-        post.publish(state, recipient, &lease.letter_ids).await;
+        // Apart: it writes into another mailbox, and this agent's lock is still held here.
+        let (state, agent) = (state.clone(), recipient.to_owned());
+        tokio::spawn(async move { post.publish(&state, &agent, &lease.letter_ids).await });
     }
     Ok(result)
 }
@@ -2764,6 +2861,15 @@ async fn page(
     Ok(Json(payload))
 }
 
+/// The beginning of a turn, for who takes only so much: a model's history and a messenger's port. The chat shows
+/// every turn whole.
+fn shortened(text: &str) -> &str {
+    match text.char_indices().nth(MAX_CONVERSATION_TURN_CHARS) {
+        Some((end, _)) => &text[..end],
+        None => text,
+    }
+}
+
 pub(super) async fn public_history_for(
     state: &InboxState,
     recipient: &str,
@@ -2781,6 +2887,16 @@ pub(super) async fn public_history_for(
     };
     let turns = doc.public_direct_conversation(&mailbox, Some(owner_id), Some(scope));
     let older = turns.len().saturating_sub(MAX_MODEL_HISTORY);
+    let mut chars = 0;
+    let fit = turns
+        .iter()
+        .rev()
+        .take_while(|turn| {
+            chars += shortened(&turn.text).chars().count();
+            chars <= MAX_MODEL_HISTORY_CHARS
+        })
+        .count();
+    let older = older.max(turns.len() - fit);
     turns
         .into_iter()
         .skip(older)
@@ -2791,7 +2907,7 @@ pub(super) async fn public_history_for(
             } else {
                 app_platform::work::ChatRole::User
             },
-            text: turn.text,
+            text: shortened(&turn.text).to_owned(),
         })
         .collect()
 }

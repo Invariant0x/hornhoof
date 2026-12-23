@@ -1,4 +1,4 @@
-use app_core::access::{Access, Principal, Publication};
+use app_core::access::{Access, Principal, Publication, SignOut};
 use app_core::clock::now_secs;
 use app_platform::storage::{SliceStore, Store, StoreError};
 use axum::{
@@ -239,6 +239,7 @@ fn routes(store: SliceStore, send: Option<mail::Sender>) -> Router {
         .route("/logout", post(logout))
         .route("/invitations", get(invitations).post(invite))
         .route("/revoke", post(revoke))
+        .route("/remove", post(remove))
         .layer(DefaultBodyLimit::max(4096))
         .layer(SetResponseHeaderLayer::overriding(
             header::CACHE_CONTROL,
@@ -656,6 +657,31 @@ async fn revoke(
             doc.revoke(&id);
             state.save(&doc)?;
         }
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
+}
+
+/// F101: the captain takes a person out of the project. Theirs elsewhere (computers, subscriptions) the
+/// page takes off first, by the same routes as one by one.
+async fn remove(
+    State(service): State<Shared>,
+    Extension(access): Extension<Access>,
+    Extension(sign_out): Extension<SignOut>,
+    form: Form<Revoke>,
+) -> Result<StatusCode> {
+    let id = fields(form)?.id;
+    run(service, move |s, state, mut doc| {
+        doc.owner(access.user.as_ref())?;
+        s.admit(access.external, &id)?;
+        if access.user.as_ref().is_some_and(|user| user.id == id) {
+            return Err(NO_ACCESS);
+        }
+        state.links.invalidate(&id);
+        if doc.remove(&id) {
+            state.save(&doc)?;
+        }
+        (sign_out.0)(&id);
         Ok(StatusCode::NO_CONTENT)
     })
     .await

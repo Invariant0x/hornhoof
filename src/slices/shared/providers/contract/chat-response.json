@@ -1,17 +1,8 @@
 {
   "reply": "the turn's answer",
-  "bridge": "providers answers {reply, handIn, packet}; a client that reads the turn as {text, handIn} (assignments, fork-f07) gets it through the captain's host: text = reply, handIn and packet passed on unchanged, and left out when providers left them out",
+  "bridge": "providers answers {reply, handIn}; a client that reads the turn as {text, handIn} (assignments, fork-f07) gets it through the captain's host: text = reply, handIn passed on unchanged, and left out when providers left it out",
   "failed": "a failed turn whose cause the owner can act on is 502 {error, reason}: limit (the model answered 429; a native line whose journal says the limit is used up) or sign_in (401, 403, the profile not connected); any other failure, and a Claude line that had run tools, is 502 {error} with no reason. A fleet machine's turn (fleet_chat) names none",
   "waits": "a Claude line refused by the subscription's usage limit before any work is 429 {error, code: subscription_cap, reason: limit, reset}: reset is unix seconds (30 minutes ahead when the client names none). The profile is held and counted as used up until then, so the crew moves the agent to its reserve or the letter waits and goes out by itself",
-  "phone": {
-    "when": "only the executor's work turn on a task with a copy (the turn's identity is providers' own: agent, task and the turn's token); absent for every other turn, and when the reply was too large to give",
-    "null": "the reply was no request for the phone (phones read it and it was plain text)",
-    "request": "{phone, do, status}: phones' own answer to a reply that was exactly one request, status done | queued {position} | refused {code, message}; never anything of the phone's screen",
-    "refused": "{refused: {code}}, code timeout | unavailable: phones took no part (not served within its limit, or not there); or outcome_unknown: phones failed after it had sent the command, which may have been carried out; the turn itself is answered as ever",
-    "held": "the turn is held until phones answers, no longer than phones' limit (15 s) and the beat; no lock is held meanwhile",
-    "next": "a task's next turn is given the way to ask and the last result as text in its message (`last_result`), only when phones answered; no turn is started by it",
-    "picture": "`capture` is offered only to a Claude line of a task; another model is told that it cannot be shown the screen. After a capture that was done, `take_frame` gives the picture of this turn once (a PNG, at most 16 MiB): it is pasted to the CLI by the path of a file in the lane's work folder, ahead of the message, and nothing of it is shown, kept or answered; with none the message says that no new picture is attached. That line serves this one turn: after its hand-in it is closed and the file, the session's journal and the CLI's cached copy are removed, also after a failed or dropped turn, before a line's CLI starts again and at the start of the server"
-  },
   "handIn": {
     "when": "only the executor's work turn on a task whose copy a lane works in (decision B); absent for every other turn",
     "outcome": {
@@ -24,7 +15,6 @@
     "commit": "taken | unchanged: the commit task-copies took, in full",
     "reason": {
       "oneOf": [
-        "boundary_unavailable",
         "git_unavailable",
         "bundle_too_large",
         "bundle_failed",
@@ -35,10 +25,6 @@
         "no_task",
         "no_copy",
         "removed",
-        "no_criteria",
-        "no_manager",
-        "manager_unknown",
-        "manager_excluded",
         "no_bundle",
         "wrong_commit",
         "invalid_bundle",
@@ -50,49 +36,6 @@
       "refused": "why nothing reached the repository; the clone keeps the work and hand-in-again tries anew"
     },
     "again": "POST hand-in-again {taskId, agentId}: the hand-in alone, no CLI turn; the task's executor or the owner; answers {handIn}"
-  },
-  "packet": {
-    "when": "only the reviewer's turn of a task (taskTurn review, with taskId and agentId); absent for every other turn (F91 R2)",
-    "oneOf": [
-      "carried"
-    ],
-    "carried": "the task's review packet (task-copies' review_packet of the head, asked as the reviewer), cut by the redactor, was in the turn's message, whole",
-    "record": "every reviewer's turn that goes to the model is recorded at its start, before the CLI or the model, with its packet {commit, mergeBase, packetSha256 (before the cut), redacted} and when; one record per (member, task), the last such turn's (F65 Q1 (c)). A refused turn writes nothing, so the turn before it stays the fact. The platform's reviewed_packet answers the last recorded turn's packet; a record without one (written before R6's refusal) answers nothing",
-    "frame": "in the message the packet stands between 'BEGIN review packet <nonce>' and 'END review packet <nonce>', a nonce of the turn (128 bits, hex) that neither the asked message nor the packet holds (F65 N1)",
-    "check": "A review needs the packet for the assigned task. There is no subscription-level permission switch."
-  },
-  "reviewRefused": {
-    "when": "a reviewer's turn whose packet is not carried, for any reason: refused before chat::reply, so no CLI, no model, no ran_model, nothing charged or counted, and no record (F91 R6, the captain; F65 with Liza)",
-    "shape": "the platform's ApiError (c2afb4d7): {error, code, reason, settings?}; reason matches [a-z0-9_]{1,64}",
-    "409": {
-      "code": "review_refused",
-      "reason": [
-        "no_access",
-        "no_packet",
-        "sensitive_files",
-        "submodule_changes",
-        "binary_files",
-        "non_text",
-        "too_large",
-        "not_on_machine"
-      ]
-    },
-    "503": {
-      "code": "review_unavailable",
-      "reason": [
-        "copies_unavailable",
-        "packet_facts_unavailable"
-      ],
-      "settings": "absent"
-    },
-    "reasons": {
-      "too_large | non_text": "the packet, after the redactor and with its framing, would not reach the model whole (more characters than chat::parse takes, more bytes than the CLI's prompt, or a control character)",
-      "no_access | no_packet | sensitive_files | submodule_changes | binary_files | non_text | too_large": "task-copies' reason (no_access also when it refused the call; no_packet for an answer not of the form)",
-      "copies_unavailable": "task-copies did not answer",
-      "packet_facts_unavailable": "the record of a turn with its packet could not be written at its start (no store, no crew, no subscription of the member on the profile): the turn did not start (F1)",
-      "not_on_machine": "The task has no working copy on the assigned machine."
-    },
-    "order": "Prepare the packet, record the turn, then call the model."
   },
   "mark": "a letter is marked just before its client is asked. A turn that then ended without a reply leaves the mark: a repeat is 409 {error, code: outcome_unknown}, and shared/inbox asks `turn_outcome` (operations.json). The mark comes off only when the client refused the turn and nothing was done: a chat with no task refused by its limit or sign-in (502 with reason) with no tool run, or a refusal by limit that Claude Code's journal shows came before any work"
 }

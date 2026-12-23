@@ -597,6 +597,7 @@ const card = (
         cancel={vi.fn()}
         save={vi.fn()}
         onTerminal={vi.fn()}
+        onChat={vi.fn()}
         onExclude={vi.fn()}
         {...over}
       />
@@ -604,7 +605,7 @@ const card = (
   );
 
 test("the card offers terminal and exclusion by state, never to a person, an excluded member or a candidate", () => {
-  const base = { terminal: true, exclude: true };
+  const base = { terminal: true, chat: true, exclude: true };
   const [captain, agent, leaver, candidateCard] = [
     cardActions({ ...base, member: cardDir.members[0] }),
     cardActions({ ...base, member: cardDir.members[1] }),
@@ -686,6 +687,15 @@ test("one exclusion button in every language; an excluded card is read-only and 
   // A company pause does not take the exclusion away or disable it.
   expect(card("loose")).toContain("data-danger");
   expect(card("loose")).not.toMatch(/data-danger="true"[^>]*disabled=""|disabled=""[^>]*data-danger/);
+});
+
+test("chat stands before the terminal and stays when there is no terminal; only agents aboard have it", () => {
+  const both = card("loose", {}, "ru");
+  expect(both.indexOf(">Чат<")).toBeGreaterThan(-1);
+  expect(both.indexOf(">Чат<")).toBeLessThan(both.indexOf(">Терминал<"));
+  expect(card("loose", { onTerminal: undefined }, "ru")).toContain(">Чат<");
+  expect(card("captain", {}, "ru")).not.toContain(">Чат<");
+  expect(card(undefined, {}, "ru")).not.toContain(">Чат<");
 });
 
 test("excluded members are not listed or counted, but their record keeps every field", () => {

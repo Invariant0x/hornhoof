@@ -1,9 +1,9 @@
 //! F54/F45: a decision only the owner may take, shown by the CLI in its own screen: sign-in,
 //! trust of a folder, Antigravity's "Terms of Service & Data Use", or a CLI that is not ready and
 //! shows nothing known (`other`). It is recognised from the text of the pane by the real lines of
-//! each CLI (`SCREENS`, each with its source); nothing here or anywhere else answers it: no key,
-//! no flag, no consent on the owner's behalf. The owner answers in the real terminal (F66 input);
-//! when the screen is gone the line is live again, with the same profile, session and readiness.
+//! each CLI (`SCREENS`, each with its source). No program rule here answers it: no key, no flag, no
+//! consent on the owner's behalf. The owner answers in the real terminal (F66 input), and a hired duty
+//! engineer may press a key on any of these but a sign-in (F73, mirror.rs `press`); when the screen is gone the line is live again, with the same profile, session and readiness.
 //!
 //! Contract 2 (handoff20/URGENT3-STATUS.md): the mirror shows `state:"owner-action"` with
 //! `ownerAction:{kind:"terms"|"trust"|"login"|"other",provider}`; `chat` answers

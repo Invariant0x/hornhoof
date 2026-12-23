@@ -3,7 +3,7 @@ import { LocaleProvider, type Language } from "#locale";
 import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
-import { capState } from "../ui/web/cap";
+import { capState, capWait } from "../ui/web/cap";
 import { bindMember, moveMember } from "../ui/web/directory";
 import Roster from "../ui/web/Roster";
 import { confirmSubscription } from "../ui/web/staffing";
@@ -326,4 +326,13 @@ test.each([1, 70, 99])("F45: the badge at %i percent is tied to the actual cap w
   }
   expect(detail(data)).toContain('aria-valuetext="Проекту до ' + cap + '%"');
   expect(rows(data)).toContain('aria-label="Проекту до ' + cap + '%"');
+});
+
+test("a waiting letter is told why only when its agent stands at the cap", () => {
+  const at = { cap: 70, limits: { used: 70 } };
+  expect(capWait(team(at), "kai", "ru")).toBe("Claude дошёл до порога 70%. Kai ответит, когда вы поднимете порог или обновится лимит.");
+  expect(capWait(team({ limits: { used: 100 } }), "kai", "ru")).toBe("Claude израсходовал лимит. Kai ответит, когда лимит обновится.");
+  expect(capWait(team({ cap: 70 }), "kai", "ru")).toBeUndefined();
+  expect(capWait(team({ ...at, reserveId: "b" }), "kai", "ru")).toBeUndefined();
+  expect(capWait(team(at), "0", "ru")).toBeUndefined();
 });

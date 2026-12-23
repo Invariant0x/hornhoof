@@ -58,6 +58,32 @@ async fn the_threads_are_not_made_while_the_company_is_paused() {
 }
 
 #[tokio::test]
+async fn a_pause_makes_no_channel_or_thread_by_itself_and_still_removes_who_may_not_read() {
+    let stand = Stand::new();
+    a_bound_channel_with_a_line(&stand);
+    let _ = stand.engine.change(|s| {
+        if let Some(link) = s.links.get_mut("anna") {
+            link.threads.clear();
+        }
+    });
+    stand
+        .people
+        .may_join("anna", "group:ops", Verdict::Denied("out".into()));
+    stand.people.may_join("anna", "group:dev", Verdict::Allowed);
+    stand
+        .people
+        .can_reach("anna", reach_of(&[("mira", "Mira")], None));
+    stand
+        .fake
+        .set("conversations.kick", Ok(json!({ "ok": true })));
+    stand.paused.store(true, Ordering::Relaxed);
+    stand.engine.poll_once().await.ok();
+    assert_eq!(stand.fake.count("conversations.create"), 0);
+    assert_eq!(stand.fake.count("chat.postMessage"), 0);
+    assert_eq!(stand.fake.count("conversations.kick"), 1);
+}
+
+#[tokio::test]
 async fn a_pause_in_the_company_keeps_the_message_waiting_and_it_arrives_once() {
     let stand = Stand::new();
     stand.anna_with_mira();
@@ -239,6 +265,15 @@ async fn a_person_who_is_not_in_the_department_is_refused_once_and_the_line_does
     assert!(lines.iter().all(|(_, b)| b["via"] == "slack"), "{lines:?}");
 }
 
+#[tokio::test]
+async fn a_line_for_a_department_that_is_gone_is_refused_and_does_not_wait_forever() {
+    let stand = Stand::new();
+    a_bound_channel_with_a_line(&stand);
+    inbox_says(&stand, 404, json!({ "error": "not_found" }));
+    round(&stand).await;
+    assert!(state_of(&stand).incoming.is_empty());
+}
+
 /// Slack answers the history of the bound channel with this error.
 fn history_fails(stand: &Stand, error: &str, retry_after: Option<u64>) {
     let error = WebError {
@@ -305,67 +340,77 @@ async fn a_failing_thread_or_a_temporary_error_skips_that_one_and_the_rest_is_re
     );
 }
 
-// ---------- R5-3: the link is made on the local address only ----------
+// ---------- R5-3: a public link serves a person's own link, not the owner's part ----------
 
 #[tokio::test]
-async fn the_link_is_not_shown_issued_or_confirmed_from_an_external_address() {
+async fn through_a_public_link_a_participant_links_and_the_owner_does_it_at_home() {
     let stand = Stand::new();
     stand.connect_app();
     stand.people.add("anna", true, false);
-    let code = code_for(&stand, "anna").await;
-    assert!(send_code(&stand, &code, "U1", "D1").is_ok());
+    stand.people.add("captain", true, true);
+    let anna = || who("anna", false, true);
+    let (status, issued) = call(&stand, "POST", "/link", Value::Null, anna()).await;
+    assert_eq!(status, 200, "{issued}");
+    let code = issued["code"].as_str().unwrap_or_default();
+    assert!(send_code(&stand, code, "U1", "D1").is_ok());
+    let confirm = json!({ "slackId": "U1" });
+    let (status, _) = call(&stand, "POST", "/link/confirm", confirm, anna()).await;
+    assert_eq!(status, 200);
+
+    // The owner: a code and its confirmation at home only.
+    let code = code_for_owner(&stand).await;
+    assert!(send_code(&stand, &code, "U2", "D2").is_ok());
+    let confirm = json!({ "slackId": "U2" });
     let before = state_of(&stand);
-    for owner in [false, true] {
-        let (id, asks) = (
-            if owner { "captain" } else { "anna" },
-            [
-                ("GET", "/", Value::Null),
-                ("POST", "/link", Value::Null),
-                ("POST", "/link/confirm", json!({ "slackId": "U1" })),
-            ],
-        );
-        for (method, path, body) in asks {
-            let (status, e) = call(&stand, method, path, body, who(id, owner, true)).await;
-            let refused = (status, &e["error"]);
-            assert_eq!(
-                refused,
-                (403, &json!("external_address")),
-                "{id} {method} {path}"
-            );
-        }
+    for (path, body) in [("/link", Value::Null), ("/link/confirm", confirm.clone())] {
+        let outside = who("captain", true, true);
+        let (status, e) = call(&stand, "POST", path, body, outside).await;
+        let refused = (status, &e["error"]);
+        assert_eq!(refused, (403, &json!("forbidden")), "{path}");
     }
-    assert_eq!(
-        state_of(&stand),
-        before,
-        "nothing was issued, confirmed or linked"
-    );
+    assert_eq!(state_of(&stand), before);
+    let (status, _) = call(&stand, "POST", "/link/confirm", confirm, captain()).await;
+    assert_eq!(status, 200);
+
+    for (id, owner) in [("anna", false), ("captain", true)] {
+        let outside = who(id, owner, true);
+        let (status, view) = call(&stand, "GET", "/", Value::Null, outside).await;
+        assert_eq!((status, &view["link"]["state"]), (200, &json!("linked")));
+        assert!(view.get("admin").is_none(), "{id}: {view}");
+    }
+}
+
+/// The owner's code, taken at the local address.
+async fn code_for_owner(stand: &Stand) -> String {
+    let (status, body) = call(stand, "POST", "/link", Value::Null, captain()).await;
+    assert_eq!(status, 200, "{body}");
+    body["code"].as_str().unwrap_or_default().to_owned()
 }
 
 #[tokio::test]
-async fn the_link_is_not_taken_back_from_an_external_address() {
+async fn through_a_public_link_the_link_is_taken_back_and_the_owners_part_is_refused() {
     let stand = Stand::new();
     stand.anna_with_mira();
-    stand.consent(true);
-    stand.fake.set(
-        "chat.postMessage",
-        Ok(json!({ "ok": true, "ts": "1700000010.000100" })),
-    );
     let before = state_of(&stand);
     for owner in [false, true] {
         let id = if owner { "captain" } else { "anna" };
-        let actor = who(id, owner, true);
-        let (status, e) = call(&stand, "DELETE", "/link", Value::Null, actor).await;
-        let refused = (status, &e["error"]);
-        assert_eq!(refused, (403, &json!("external_address")), "{id}");
+        for (method, path, body) in [
+            ("PUT", "/app", json!({ "token": TOKEN })),
+            ("DELETE", "/app", Value::Null),
+            ("DELETE", "/links/anna", Value::Null),
+            ("POST", "/repeat", json!({ "language": "en" })),
+        ] {
+            let (status, e) = call(&stand, method, path, body, who(id, owner, true)).await;
+            let refused = (status, &e["error"]);
+            assert_eq!(refused, (403, &json!("forbidden")), "{id} {method} {path}");
+        }
     }
-    assert_eq!(
-        state_of(&stand),
-        before,
-        "the link and the threads are as they were"
-    );
-    assert_eq!(
-        stand.fake.count("chat.postMessage"),
-        0,
-        "nothing went to Slack"
-    );
+    assert_eq!(state_of(&stand), before, "the owner's part is as it was");
+    stand.link("captain", "U2", "D2", true);
+    for (id, owner) in [("anna", false), ("captain", true)] {
+        let outside = who(id, owner, true);
+        let (status, _) = call(&stand, "DELETE", "/link", Value::Null, outside).await;
+        assert_eq!(status, 200, "{id}");
+        assert!(!state_of(&stand).links.contains_key(id));
+    }
 }

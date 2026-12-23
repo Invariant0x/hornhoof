@@ -182,7 +182,6 @@ export default function Bridge({
   onReadConversation,
   teamDirectory,
   teamDepartments,
-  teamReviews,
   connectSubscription,
   yard,
   activePage,
@@ -637,7 +636,6 @@ export default function Bridge({
         <TeamMap
           teamDirectory={teamDirectory}
           teamDepartments={teamDepartments}
-          teamReviews={teamReviews}
           contacts={contacts}
           close={() => showMap(false)}
           motion={motion}

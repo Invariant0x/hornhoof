@@ -176,7 +176,8 @@ export function confirmSubscription(
 ) {
   const same = data.subscriptions.find((c) => c.profileId === profileId && c.machineId === item.machineId);
   // F45: the project's threshold and reserve are the captain's settings; signing in again keeps them.
-  const { cap, reserveId } = same ?? {};
+  // F100: a record that joins a subscription takes its threshold and switch.
+  const { cap, reserveId } = same ?? item;
   // F100: a sign-in asked for as one more computer of a subscription; the record it was asked from is its key.
   const group = item.group ?? same?.group;
   const active = {
@@ -185,7 +186,7 @@ export function confirmSubscription(
     // One profile, one connection: choosing its profile again never renames it.
     name: same?.name ?? item.name,
     profileId,
-    enabled: true,
+    enabled: same ? true : item.enabled,
     ...(cap !== undefined && { cap }),
     ...(reserveId !== undefined && { reserveId }),
     ...(group && { group }),
@@ -197,13 +198,14 @@ export function confirmSubscription(
   // The same answer as goneIds(): dismissed here or excluded on the server (aboard.ts imports this file, so it is not called).
   const away = gone.includes("mira") || !!mira?.excluded;
   const bind =
+    active.enabled &&
     !away &&
     (!mira?.subscriptionId ||
       !data.subscriptions.some((c) => c.id === mira.subscriptionId && c.enabled && c.profileId));
   // Only a brand-new company elects the portrait; an existing officer is never re-elected, and one who left is not seated again.
   if (!mira && !away) members.push(officer(language, data));
   const assigned = members.map((m) =>
-    m.id === target || (bind && m.id === "mira") ? bindMember(m, active) : m,
+    (active.enabled && m.id === target) || (bind && m.id === "mira") ? bindMember(m, active) : m,
   );
   return { directory: { ...data, members: assigned, subscriptions }, bind };
 }
@@ -217,10 +219,9 @@ export function activeAccount(team: Directory, member?: Member) {
     return;
   return account;
 }
-export function agentContext(member: Member, language: Language) {
-
+export function agentContext(member: Member) {
   return [
-    `You are ${member.name}, ${member.role}. Use the language chosen by the user throughout this conversation. If no preference was expressed, match their message. UI locale ${language} is only a fallback.`,
+    `You are ${member.name}, ${member.role}.`,
     agentPrompt(member, "en"),
   ]
     .filter(Boolean)

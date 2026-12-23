@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { purposeFrom } from "../ui/web/purpose";
+import { goalRecord, purposeAfterBrief, purposeFrom, savePurpose } from "../ui/web/purpose";
 
 test("the purpose of a project takes its title, result and board from the goal and its tasks from the assignments", () => {
   const p = purposeFrom({ title: "Launch", result: "Ready" }, { items: [], subgoals: [] }, "fallback");
@@ -8,7 +8,6 @@ test("the purpose of a project takes its title, result and board from the goal a
 });
 
 test("the goal record carries the purpose, the captain's name and the onboarding state", async () => {
-  const { goalRecord, savePurpose } = await import("../ui/web/purpose");
   const purpose = { title: "Launch", result: "Ready", tasks: [], board: { v: 2, label: "", glyph: "overview", blocks: [] } } as never;
   const record = goalRecord(purpose, "Alex", true, false);
   expect(record).toMatchObject({ title: "Launch", result: "Ready", name: "Alex", onboarded: true, confirmed: false });
@@ -16,8 +15,7 @@ test("the goal record carries the purpose, the captain's name and the onboarding
   expect(await savePurpose({ put }, purpose, record)).toBe(true);
 });
 
-test("the main brief replaces the purpose, a branch brief only adds subgoals and tasks", async () => {
-  const { purposeAfterBrief } = await import("../ui/web/purpose");
+test("the main brief replaces the purpose, a branch brief only adds subgoals and tasks", () => {
   const purpose = {
     title: "Old",
     result: "R",

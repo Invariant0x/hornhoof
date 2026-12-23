@@ -64,21 +64,14 @@ test("a working answer gives the connector, and a refusal after it takes it away
   expect(render()).toBeUndefined();
 });
 
-const owner = { ...working, ready: false, status: "idle", sending: false, app: null, admin: { tokenStored: false, privateStorage: true, links: [], channels: [], stuck: { incoming: 0, outgoing: 0 }, refused: [] } };
+const owner = { ...working, ready: false, status: "idle", sending: false, app: null, admin: { tokenStored: false, privateStorage: true, links: [], channels: [], stuck: { incoming: 0, outgoing: 0 }, unknown: [], refused: [] } };
 
 test("the answer of the owner without an app gives the setup button, and a refusal after it takes it away", async () => {
-  const replies = [answer(200, owner), answer(403, { error: "forbidden", code: "external_address" })];
+  const replies = [answer(200, owner), answer(403, { error: "forbidden", code: "forbidden" })];
   vi.stubGlobal("fetch", async () => replies.shift() ?? answer(403, {}));
   expect(render()).toBeUndefined();
   await settle();
   expect(render()?.state).toBe("setup");
   await vi.advanceTimersByTimeAsync(30_000);
-  expect(render()).toBeUndefined();
-});
-
-test("a 403 for an external address gives no connector at all", async () => {
-  vi.stubGlobal("fetch", async () => answer(403, { error: "forbidden", code: "external_address" }));
-  expect(render()).toBeUndefined();
-  await settle();
   expect(render()).toBeUndefined();
 });

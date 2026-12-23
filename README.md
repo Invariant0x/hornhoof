@@ -16,6 +16,16 @@ The path below `src/slices/` is the full `id` from `feature.json`. Each slice ow
 
 В Hornhoof команда, задачи и переписка доступны без корабля. Мостик использует данные общего приложения через его публичные контракты.
 
+## Установка
+
+Нужен Docker (в Windows установщик ставит его сам). Скачайте из [выпуска](https://github.com/Invariant0x/hornhoof/releases/latest) файл своей системы и запустите его одной строкой, подставив версию:
+
+- macOS: `sh ~/Downloads/hornhoof-<версия>-macos-arm64.sh` (на Intel `macos-amd64`)
+- Linux: `sh ~/Downloads/hornhoof-<версия>-linux-amd64.sh` (на ARM `linux-arm64`)
+- Windows: `powershell -ExecutionPolicy Bypass -File $HOME\Downloads\hornhoof-<версия>-windows-amd64.ps1` (на ARM `windows-arm64`)
+
+С 2.0.0 на Debian 13 и свежей Ubuntu запустите установщик ещё раз: обновление из приложения настроек контейнера не меняет.
+
 ## Работа со срезами
 
 ```sh

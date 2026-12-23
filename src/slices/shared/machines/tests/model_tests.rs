@@ -112,14 +112,14 @@ async fn what_the_gateway_answers_is_the_answer_whatever_its_status_and_what_is_
         ),
         (json!("text"), 502, Some("bad-reply")),
         (Value::Null, 502, Some("bad-reply")),
-        // The body is text, as the contract says; one past 2 MiB is too large for a machine.
+        // The body is text, as the contract says; one past `MODEL_MOST` is too large for a machine.
         (
             json!({"status": 200, "contentType": "application/json", "body": {}}),
             502,
             Some("bad-reply"),
         ),
         (
-            json!({"status": 200, "contentType": "application/json", "body": "x".repeat(2 * 1024 * 1024 + 1)}),
+            json!({"status": 200, "contentType": "application/json", "body": "x".repeat(fleet::MODEL_MOST + 1)}),
             413,
             Some("too-large"),
         ),
@@ -353,6 +353,9 @@ fn wanted(agent: &str) -> Command {
         agent: agent.into(),
         name: Some("GitHub".into()),
         reason: Some("push".into()),
+        notes: None,
+        phone: None,
+        file: None,
     }
 }
 
@@ -382,6 +385,7 @@ async fn the_ships_vault_answers_a_machine_only_while_it_has_a_turn_of_that_agen
     assert_eq!((another_agent, another_machine), (403, 403));
     // The call is over: nothing more.
     assert_eq!(ask(&w.server, &w.machine, wanted("a1")).await.0, 403);
+    asked.lock().unwrap().truncate(1);
     assert_eq!(
         *asked.lock().unwrap(),
         vec![json!({"agent": "a1", "task": null, "name": "GitHub", "reason": "push"})]
@@ -389,17 +393,38 @@ async fn the_ships_vault_answers_a_machine_only_while_it_has_a_turn_of_that_agen
 
     // A turn on the machine's own profile is an order too, and ends with its reply.
     // That computer runs it under its own name for the server's agent (`fleet_provider`), and asks under that name.
+    // F99: the notes go the same way, one field more.
+    while_open(&work, |_| async move {
+        let notes = Command::Vault {
+            agent: "a1".into(),
+            name: None,
+            reason: None,
+            notes: Some(json!("mine")),
+            phone: None,
+            file: None,
+        };
+        ask(&w.server, &w.machine, notes).await
+    })
+    .await;
+    assert_eq!(asked.lock().unwrap().pop().unwrap()["notes"], "mine");
     let body = json!({"agentId": "a1", "expectedProfile": "prof-1", "message": "Hi"});
     w.server
         .forget(|book| book.fleet.queue_provider(&w.id, "chat", body, None))
         .unwrap()
         .unwrap();
     let order = next_order(&w.server, &w.machine).await;
-    let there =
-        |agent: &str| delegation::local_id(&w.server.identity.id, delegation::FLEET, "prof-1", agent);
+    let there = |agent: &str| {
+        delegation::local_id(&w.server.identity.id, delegation::FLEET, "prof-1", agent)
+    };
     asked.lock().unwrap().clear();
-    assert_eq!(ask(&w.server, &w.machine, wanted(&there("a1"))).await.0, 200);
-    assert_eq!(ask(&w.server, &w.machine, wanted(&there("a2"))).await.0, 403);
+    assert_eq!(
+        ask(&w.server, &w.machine, wanted(&there("a1"))).await.0,
+        200
+    );
+    assert_eq!(
+        ask(&w.server, &w.machine, wanted(&there("a2"))).await.0,
+        403
+    );
     assert_eq!(ask(&w.server, &w.other, wanted(&there("a1"))).await.0, 403);
     // The log is told the server's agent.
     assert_eq!(asked.lock().unwrap()[0]["agent"], "a1");

@@ -60,7 +60,7 @@ fn stand_in(_: &Target, _: &str, _: &str) -> Opening {
 
 /// A manager of a server in a container whose `codex_api` task lines have the stand-in gateway.
 fn managed() -> Manager {
-    Manager::with_access(stand_in).containerised()
+    Manager::with_access(stand_in)
 }
 
 /// The scene of one test, inside its child process: the stand-ins' log and the profile `main` (plan) whose
@@ -240,7 +240,6 @@ fn work(scene: &TempDir, name: &str, task: &str) -> TaskWork {
         dir: scene.lend(name).unwrap(),
         // H2: the token of the turn that opened the copy (any 32 hex here).
         token: "0".repeat(32),
-        picture: None,
     }
 }
 
@@ -335,7 +334,7 @@ async fn a_task_lines_server_is_the_entry_of_its_copy_and_works_there() {
     let real = fs::canonicalize(&copy).unwrap();
 
     let bin = PathBuf::from("/usr/local/bin/codex");
-    let args = server_args("unix:///s/app.sock", CodexPolicy::for_agent(false, false));
+    let args = server_args("unix:///s/app.sock");
     let line_of = strings(server_line(&scene.lend("copy").unwrap(), &bin, &args).unwrap());
     assert_eq!(line_of[..2], ["/bin/sh", "-c"], "{line_of:?}");
     assert_eq!(line_of[3], "hornhoof-enter", "{line_of:?}");
@@ -400,20 +399,20 @@ async fn a_copy_swapped_before_the_start_starts_no_server() {
     stage.passed();
 }
 
-/// A `codex_api` profile signs in through its gateway only: with none, its task has no line. And it has no
-/// line without a task.
+/// A `codex_api` profile signs in through its gateway only: with none, it has no line, with a task or
+/// without one.
 #[tokio::test]
-async fn without_its_gateway_a_codex_api_task_has_no_codex_line() {
+async fn without_its_gateway_a_codex_api_profile_has_no_codex_line() {
     let Some(stage) = stage().await else { return };
     let scene = copies();
-    let mgr = Manager::default().containerised();
+    let mgr = Manager::default();
     assert_eq!(
         turn(&mgr, &stage, Some(work(&scene, "copy", "t1"))).await,
         Err(TASK_UNAVAILABLE.to_owned())
     );
     assert_eq!(
         turn_of(&mgr, &stage.task_target, "mira", None).await,
-        Err(super::super::chat::PROFILE_NOT_SUPPORTED.to_owned())
+        Err(TASK_UNAVAILABLE.to_owned())
     );
     assert_eq!(starts(&stage), 0, "a Codex was started");
     assert!(turn(&mgr, &stage, None).await.is_ok());
@@ -570,53 +569,6 @@ fn tui_of(stage: &Stage, folder: &Path) -> Vec<String> {
         .collect()
 }
 
-/// The captain's measure (Codex 0.175.0): plan alone still gives the model the `multi_agent_v1` namespace;
-/// with `features.multi_agent=false` and `features.goals=false`, on the server's line and in the thread's
-/// config, only `request_user_input` and `view_image` are left. A task line's server has both, beside the
-/// whole of plan; its TUI has none (it takes no overrides).
-#[tokio::test]
-async fn a_task_lines_server_has_no_other_agents_and_no_goals_beside_plan() {
-    let Some(stage) = stage().await else { return };
-    let scene = copies();
-    let mgr = managed();
-    turn(&mgr, &stage, Some(work(&scene, "copy", "t1")))
-        .await
-        .unwrap();
-    let (pid, folder) = line(&mgr, "mira", Some("t1"));
-    let args = started(&stage, pid)["args"].clone();
-    for flag in PLAN
-        .iter()
-        .copied()
-        .chain(["features.multi_agent=false", "features.goals=false"])
-    {
-        assert!(
-            args.contains(&format!("-c {flag}")),
-            "server, {flag}: {args}"
-        );
-    }
-    let listed = server_args("unix:///s/app.sock", CodexPolicy::for_agent(false, false));
-    for flag in ["features.multi_agent=false", "features.goals=false"] {
-        let at = listed
-            .iter()
-            .position(|a| a == flag)
-            .unwrap_or_else(|| panic!("server_args, {flag}: {listed:?}"));
-        assert_eq!(listed[at - 1], "-c");
-    }
-    let thread: Value =
-        serde_json::from_str(&fs::read_to_string(stage.log.join("thread-1.json")).unwrap())
-            .unwrap();
-    let features = &thread["config"]["features"];
-    assert_eq!(features["multi_agent"], json!(false), "{thread}");
-    assert_eq!(features["goals"], json!(false), "{thread}");
-    let tui = tui_of(&stage, &folder);
-    assert!(
-        !tui.iter()
-            .any(|p| p.contains("multi_agent") || p.contains("goals")),
-        "{tui:?}"
-    );
-    stage.passed();
-}
-
 /// The environment a line's stand-in tmux (and so its TUI) was started with, by the line's folder.
 fn tui_env_of(stage: &Stage, folder: &Path) -> HashMap<String, String> {
     let name = folder.file_name().unwrap().to_string_lossy().into_owned();
@@ -628,7 +580,7 @@ fn tui_env_of(stage: &Stage, folder: &Path) -> HashMap<String, String> {
         .collect()
 }
 
-/// F65 K3 on the carried-over line (Liza, fork-f89): plan's flags (`PLAN`) leave no program of the
+/// F65 K3 on the carried-over line (Liza, fork-f89): the line's settings (`SETTINGS`) leave no program of the
 /// profile's config the turn's messages (`notify=[]`) and no telemetry its text (`otel`), on a task line's
 /// server, each as a `-c` of its own; its TUI takes none (Codex 0.175.0 refuses overrides on a remote resume).
 #[tokio::test]
@@ -671,13 +623,13 @@ fn names_a_profile(piece: &str) -> bool {
 }
 
 /// R6-5b (Liza): Codex is never started with a profile named: not the app-server (`server_args`), not
-/// the plan (`PLAN`), not the gateway's provider (`through_gateway`), which a task line's TUI starts with
+/// the settings (`SETTINGS`), not the gateway's provider (`through_gateway`), which a task line's TUI starts with
 /// too. Only the profile's own config.toml selects a named profile.
 #[test]
 fn codex_is_never_started_with_a_profile_named() {
-    let mut pieces = server_args("unix:///s/app.sock", CodexPolicy::for_agent(false, false));
+    let mut pieces = server_args("unix:///s/app.sock");
     pieces.extend(through_gateway("https://gateway.example/v1"));
-    pieces.extend(PLAN.iter().map(|plan| (*plan).to_owned()));
+    pieces.extend(SETTINGS.iter().map(|one| (*one).to_owned()));
     for piece in &pieces {
         assert!(!names_a_profile(piece), "{piece}: {pieces:?}");
     }
@@ -787,9 +739,8 @@ fn removed(
 async fn a_task_turn_on_a_codex_profile_goes_to_its_own_line_or_starts_nothing() {
     let Some(stage) = stage().await else { return };
     let scene = copies();
-    // Outside a container there is no task line; with no gateway a `codex_api` task has none either.
-    assert!(!Manager::default().task_ready());
-    let closed = Manager::default().containerised();
+    // With no gateway a `codex_api` task has no line.
+    let closed = Manager::default();
     assert_eq!(
         chat_turn(&closed, &stage, work(&scene, "copy", "t1")).await,
         Err(TASK_UNAVAILABLE.to_owned())
@@ -806,7 +757,6 @@ async fn a_task_turn_on_a_codex_profile_goes_to_its_own_line_or_starts_nothing()
         },
         ..super::super::Bridge::default()
     });
-    assert!(state.codex.task_ready());
     chat_turn(&state.codex, &stage, work(&scene, "copy", "t1"))
         .await
         .unwrap();
@@ -854,7 +804,6 @@ fn work_under(scene: &TempDir, task: &str, token: &str) -> TaskWork {
         task: task.into(),
         dir: scene.lend("copy").unwrap(),
         token: token.into(),
-        picture: None,
     }
 }
 
@@ -1013,7 +962,7 @@ async fn f54_a_pause_ends_a_codex_turn_of_a_silent_model() {
 
 /// The lines of a server that runs in a container: a subscription's task line needs no gateway.
 fn contained() -> Manager {
-    Manager::default().containerised()
+    Manager::default()
 }
 
 /// A subscription's agent does a task with code in a container: its line stands in the task's copy, signed in
@@ -1104,24 +1053,6 @@ async fn the_terminal_of_a_task_line_in_a_container_takes_keystrokes() {
     stage.passed();
 }
 
-/// Outside a container nothing changes: a subscription has no task line.
-#[tokio::test]
-async fn outside_a_container_a_subscription_still_has_no_task_line() {
-    let Some(stage) = stage().await else { return };
-    let scene = copies();
-    let mgr = Manager::default();
-    let reply = turn_of(
-        &mgr,
-        &stage.target,
-        "mira",
-        Some(work(&scene, "copy", "t1")),
-    )
-    .await;
-    assert!(reply.is_err(), "{reply:?}");
-    assert_eq!(starts(&stage), 0, "a Codex was started");
-    stage.passed();
-}
-
 /// The scene of a test that hands work in: the task's copy, a clone with a commit on its branch, and outbox.
 static HANDED: std::sync::OnceLock<TempDir> = std::sync::OnceLock::new();
 
@@ -1200,7 +1131,7 @@ fn ship() -> super::super::Shared {
         replays: super::super::replay::Replays::in_dir(
             HANDED.get().unwrap().sub_create("kept", 0o700).unwrap(),
         ),
-        lanes: super::super::lane::Lanes::over_hand_in(COPIES, super::super::lane::open_git),
+        lanes: super::super::lane::Lanes::over_copies(COPIES),
         ..super::super::Bridge::default()
     })
 }
@@ -1313,14 +1244,13 @@ async fn a_codex_task_line_hands_in_the_branch_of_its_copy() {
     let Some(stage) = stage().await else { return };
     let (scene, head) = handed();
     let ways = COPIES;
-    let confine = super::super::lane::open_git;
     let mgr = contained();
-    assert_eq!(mgr.hand_in("mira", "t1", ways, confine).await, None);
+    assert_eq!(mgr.hand_in("mira", "t1", ways).await, None);
     turn_of(&mgr, &stage.target, "mira", Some(work(scene, "copy", "t1")))
         .await
         .unwrap();
     assert_eq!(
-        mgr.hand_in("mira", "t1", ways, confine).await,
+        mgr.hand_in("mira", "t1", ways).await,
         Some(json!({ "outcome": "taken", "commit": head }))
     );
     stage.passed();

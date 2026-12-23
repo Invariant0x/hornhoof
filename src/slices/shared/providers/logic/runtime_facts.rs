@@ -3,6 +3,13 @@
 //! where it reported nothing, the assignment. Pure functions, no I/O.
 use serde_json::{Value, json};
 
+/// The model an assistant message of OpenCode names, by its own `modelID`; the `providerID` beside it is our
+/// alias in the configuration, not a name of anything.
+pub(crate) fn opencode_model(info: &Value) -> Option<String> {
+    let model = info["modelID"].as_str()?.trim();
+    (!model.is_empty()).then(|| model.to_owned())
+}
+
 /// Where a value comes from (the contract's `FactSource`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Source {

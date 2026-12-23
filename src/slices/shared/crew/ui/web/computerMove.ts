@@ -29,7 +29,6 @@ const fill = (text: string, name: string) => text.replace("{name}", name);
 
 function refusal(error: unknown, words: CrewWords, computer: string, source: string) {
   const code = apiCode(error);
-  if (code === "code-task-open") return words.moveCodeTask;
   if (code === "key-refused") return fill(words.moveKeyRefused, computer);
   if (code === "no-connection") return fill(words.moveNoConnection, computer);
   if (code === "local-address") return fill(words.moveLocalAddress, source);
@@ -50,7 +49,7 @@ export type Move = {
 
 /** The copy of the sign-in on the other computer. A turn in progress is waited for. */
 async function copy(move: Move, sub: Connection, to: string, person?: Member) {
-  const body = JSON.stringify({ agentId: person?.id, from: sub.machineId, to, profileId: sub.profileId });
+  const body = JSON.stringify({ from: sub.machineId, to, profileId: sub.profileId });
   for (;;) {
     try {
       const answer = await api<{ profileId: string }>("/api/shared/machines/sign-in", { method: "POST", body });

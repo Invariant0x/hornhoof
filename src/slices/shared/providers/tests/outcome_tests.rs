@@ -96,7 +96,6 @@ impl Case {
             .sent(Some(Trace {
                 session: session.into(),
                 offset: 0,
-                own: false,
             }))
             .unwrap();
     }
@@ -325,7 +324,7 @@ async fn a_turn_whose_mark_cannot_be_written_is_not_given() {
         .unwrap();
     let mut guard = case.fresh();
     let said = lane
-        .ask_marked(LETTER, None, &mut |trace| guard.sent(trace))
+        .ask_marked(LETTER, &mut |trace| guard.sent(trace))
         .await;
     assert!(said.is_err(), "{said:?}");
     tokio::time::sleep(Duration::from_millis(500)).await;
@@ -350,7 +349,7 @@ async fn a_lost_reply_of_a_marked_turn_is_found_without_a_second_call() {
     lane.ask("раньше").await.unwrap();
     let mut guard = case.fresh();
     let reply = lane
-        .ask_marked(LETTER, None, &mut |trace| guard.sent(trace))
+        .ask_marked(LETTER, &mut |trace| guard.sent(trace))
         .await
         .unwrap();
     drop(guard);
@@ -404,11 +403,8 @@ async fn a_turn_left_behind_is_running_while_its_line_lives_however_silent() {
         asking(case.key(), &lane);
         guard.sent(trace)
     };
-    let cut = tokio::time::timeout(
-        Duration::from_secs(3),
-        lane.ask_marked(&prompt, None, &mut sent),
-    )
-    .await;
+    let cut =
+        tokio::time::timeout(Duration::from_secs(3), lane.ask_marked(&prompt, &mut sent)).await;
     assert!(cut.is_err(), "{cut:?}");
     drop(guard);
     let journal = lane.home_dir.join(lane.journal_path().unwrap()).unwrap();

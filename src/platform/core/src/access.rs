@@ -19,6 +19,10 @@ pub struct LocalBrowser;
 #[derive(Clone, Copy, Debug)]
 pub struct Delegated;
 
+/// Request extension set by the server's guard: ends every sign-in of one account.
+#[derive(Clone)]
+pub struct SignOut(pub Arc<dyn Fn(&str) + Send + Sync>);
+
 #[derive(Clone)]
 pub struct Access {
     pub user: Option<Principal>,

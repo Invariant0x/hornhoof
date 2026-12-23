@@ -414,3 +414,52 @@ fn an_order_goes_from_assignment_to_accepted_report_and_stays_settled_after_remo
         Some("По этой задаче результат уже был принят ранее")
     );
 }
+
+/// What an earlier version wrote for a task with a repository of a department: the fields are read and
+/// saved as they are, the task is returned and accepted as any other, and an acceptance of that time
+/// stays as it was.
+#[test]
+fn a_task_of_an_earlier_version_keeps_its_fields_and_is_accepted_as_any_other() {
+    let mut board = with_stored_output();
+    let row = &mut board["items"][0];
+    row["repository"] = json!({"departmentId": "d1", "repositoryId": "r1"});
+    row["review"] = json!({"reviewerId": "r", "status": "approved", "packet": {"commit": "abc"}});
+    row["integration"] = json!({"head": "abc", "commit": "def"});
+    row["decision"] = json!({"value": "keep", "head": "abc"});
+    row["returns"] = json!(2);
+    row["turnAt"] = json!(7);
+    row["turnAt"] = json!(7);
+    let boss = actor("captain", true);
+    let saved = save(&boss, &board, board.clone()).unwrap().value;
+    for key in [
+        "repository",
+        "review",
+        "integration",
+        "decision",
+        "returns",
+        "turnAt",
+        "turnAt",
+    ] {
+        assert_eq!(saved["items"][0][key], board["items"][0][key], "{key}");
+    }
+
+    let agent = saved["items"][0]["output"]["agentId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let accepted = accept_task(&saved, 0, &agent, json!([]));
+    let accepted = save(&boss, &saved, accepted).unwrap().value;
+    assert!(accepted["items"][0]["acceptance"]["id"].is_string());
+
+    let mut old = accepted.clone();
+    old["items"][0]["acceptance"]["review"] = json!({"reviewerId": "r"});
+    old["items"][0]["acceptance"]["acceptedWithoutReview"] = json!({"reason": "urgent"});
+    let kept = save(&boss, &old, old.clone()).unwrap().value;
+    assert_eq!(
+        kept["items"][0]["acceptance"],
+        old["items"][0]["acceptance"]
+    );
+    let mut changed = old.clone();
+    changed["items"][0]["acceptance"]["acceptedWithoutReview"]["reason"] = json!("other");
+    assert!(save(&boss, &old, changed).is_err());
+}

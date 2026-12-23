@@ -44,8 +44,6 @@ export function voiceRig(spy: Spy) {
       getUserMedia: spy(async () => stream),
       createRecorder: spy(() => recorder),
       isTypeSupported: (type) => type === "audio/webm;codecs=opus",
-      createUrl: spy(() => "blob:voice"),
-      revokeUrl: spy(() => undefined),
       now: () => t,
       ...over,
     };

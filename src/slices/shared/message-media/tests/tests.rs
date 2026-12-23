@@ -32,7 +32,10 @@ fn rig_with_quota(quota: u64) -> Rig {
     let p = paused.clone();
     let state = MediaState::new(
         Store::new(dir.join("data"), quota),
-        Arc::new(|t: &Thread| matches!(t, Thread::Direct(a) if a == "mira" || a == "lev")),
+        Arc::new(|t: &Thread| {
+            matches!(t, Thread::Direct(a) if a == "mira" || a == "lev")
+                || matches!(t, Thread::Meeting(s) if s == "task/t1")
+        }),
         Arc::new(move || p.load(Ordering::SeqCst)),
         Arc::new(|| 1_000_000),
     );
@@ -183,6 +186,49 @@ async fn only_the_local_owner_reaches_attachments() {
         assert_eq!(json_of(res).await["code"], "media_denied");
         let res = call(&rig, post("direct:mira", PNG, "a.png", "image/png"), who).await;
         assert_eq!(res.status(), status);
+    }
+}
+
+#[tokio::test]
+async fn a_member_reads_the_files_of_a_task_and_not_of_a_talk() {
+    let rig = rig();
+    let owner = || Some(access(true, false));
+    let task = "meeting:task%2Ft1";
+    let upload = || post(task, PNG, "a.png", "image/png");
+    let kept = json_of(call(&rig, upload(), owner()).await).await;
+    let kept = kept["id"].as_str().unwrap().to_owned();
+    let draft = json_of(call(&rig, upload(), owner()).await).await;
+    let draft = draft["id"].as_str().unwrap().to_owned();
+    let keep = Request::post(format!("/{task}/media/{kept}/keep"))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        call(&rig, keep, owner()).await.status(),
+        StatusCode::NO_CONTENT
+    );
+    let get = |path: String| Request::get(path).body(Body::empty()).unwrap();
+    for external in [false, true] {
+        let member = || Some(access(false, external));
+        let listed = call(&rig, get(format!("/{task}/media")), member()).await;
+        assert_eq!(listed.status(), StatusCode::OK);
+        let listed = json_of(listed).await;
+        assert_eq!(listed["files"].as_array().unwrap().len(), 1);
+        assert_eq!(listed["files"][0]["id"], kept.as_str());
+        let res = call(&rig, get(format!("/{task}/media/{kept}")), member()).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let res = call(&rig, get(format!("/{task}/media/{draft}")), member()).await;
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+        let res = call(&rig, upload(), member()).await;
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    }
+    let talk = upload_png(&rig).await;
+    let talk = talk["id"].as_str().unwrap();
+    for path in [
+        "/direct:mira/media".to_owned(),
+        format!("/direct:mira/media/{talk}"),
+    ] {
+        let res = call(&rig, get(path), Some(access(false, false))).await;
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
     }
 }
 
@@ -592,6 +638,33 @@ fn an_upload_given_up_leaves_no_file_whether_the_write_ends_before_or_after() {
     drop(pending);
     std::thread::sleep(std::time::Duration::from_millis(50));
     assert!(!gone(&blob));
+}
+
+#[tokio::test]
+async fn a_sent_file_with_a_broken_record_is_not_removed() {
+    let rig = rig();
+    let id = upload_png(&rig).await["id"].as_str().unwrap().to_owned();
+    let rec = format!("message-media/direct-mira/{id}.json");
+    rig.store
+        .write_json(&rec, &serde_json::json!({ "attachedTo": "letter-1" }))
+        .unwrap();
+    let delete = Request::delete(format!("/direct:mira/media/{id}"))
+        .body(Body::empty())
+        .unwrap();
+    let res = call(&rig, delete, Some(access(true, false))).await;
+    assert_eq!(res.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let blob = format!("message-media/direct-mira/{id}.bin");
+    assert!(rig.store.open_blob(&blob).unwrap().is_some());
+}
+
+#[test]
+fn bytes_a_stopped_server_left_without_a_record_are_removed_by_the_sweep() {
+    let rig = rig();
+    let thread = Thread::parse("direct:mira").unwrap();
+    let (blob, _) = paths(&thread, &media::new_id());
+    rig.store.write_blob(&blob, b"bytes").unwrap();
+    assert_eq!(store::sweep_now(&rig.store, 1_000_000), 1);
+    assert!(rig.store.open_blob(&blob).unwrap().is_none());
 }
 
 #[tokio::test]

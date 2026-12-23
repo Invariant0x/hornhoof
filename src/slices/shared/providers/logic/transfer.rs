@@ -5,8 +5,8 @@
 use super::super::runtime::endpoint::own_computer;
 use super::super::setup;
 use super::{
-    Profile, Runtime, Target, granted, load, now_week, runtime, safe_id, save, target_for,
-    writing, MAX_PROFILES,
+    MAX_PROFILES, Profile, Runtime, Target, granted, load, now_week, runtime, safe_id, save,
+    target_for, writing,
 };
 use axum::http::StatusCode;
 use serde_json::{Map, Value, json};
@@ -19,7 +19,8 @@ const FAILED: &str = "Не удалось перенести вход";
 pub(in super::super) const NOT_CONNECTED: &str = "Подключение на этом компьютере не ответило";
 pub(in super::super) const KEY_REFUSED: &str = "Провайдер не принял ключ с этого компьютера";
 /// An address of the computer itself means another program, or nothing, on the next one.
-pub(in super::super) const LOCAL_ADDRESS: &str = "Адрес модели указывает на этот компьютер: на другом он не заработает";
+pub(in super::super) const LOCAL_ADDRESS: &str =
+    "Адрес модели указывает на этот компьютер: на другом он не заработает";
 
 /// Whether `name` (from the profile's home) is a file of the sign-in of this kind, and nothing else is.
 fn login_file(kind: &str, name: &str) -> bool {
@@ -182,10 +183,16 @@ pub(in super::super) async fn put(body: &Value, runtime: &Runtime) -> Result<(),
 pub(in super::super) async fn drop_sign_in(id: &str, runtime: &Runtime) -> Result<(), String> {
     if id != "main" {
         let delete = json!({"action": "delete", "id": id});
-        return super::change(&delete, &mut None, runtime, true).await.map(|_| ());
+        return super::change(&delete, &mut None, runtime, true)
+            .await
+            .map(|_| ());
     }
     let m = load()?;
-    let profile = m.profiles.iter().find(|p| p.id == id).ok_or("Профиль не найден")?;
+    let profile = m
+        .profiles
+        .iter()
+        .find(|p| p.id == id)
+        .ok_or("Профиль не найден")?;
     let t = target_for(profile)?;
     let (dir, rel) = granted(&t.home).ok_or(FAILED)?;
     for name in read_files(&t)?.keys() {
@@ -225,7 +232,10 @@ mod tests {
     fn only_the_files_of_the_sign_in_move() {
         assert!(login_file("plan", "auth.json"));
         assert!(login_file("claude", "claude-oauth-token"));
-        assert!(login_file("antigravity", ".gemini/antigravity-cli/oauth_creds.json"));
+        assert!(login_file(
+            "antigravity",
+            ".gemini/antigravity-cli/oauth_creds.json"
+        ));
         for (kind, name) in [
             ("plan", "../auth.json"),
             ("plan", "config.toml"),

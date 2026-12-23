@@ -9,6 +9,7 @@ const admin: Admin = {
   links: [],
   channels: [],
   stuck: { incoming: 0, outgoing: 0 },
+  unknown: [],
   refused: [],
 };
 const nothing: Overview = { ready: false, status: "idle", sending: false, app: null, link: { state: "none" } };
@@ -36,16 +37,15 @@ test("one who is not the owner gets nothing before the integration works", () =>
   expect(connectorFor(nothing, open, "Slack", "Connect Slack")).toBeUndefined();
   expect(connectorFor({ ...nothing, app }, open, "Slack", "Connect Slack")).toBeUndefined();
   expect(connectorFor(undefined, open, "Slack", "Connect Slack")).toBeUndefined();
-});
-
-test("no answer gives nothing even for the words of the setup", () => {
-  expect(connectorFor(undefined, open)).toBeUndefined();
+  for (const off of [{ app: null }, { ready: false }, { sending: false }, { status: "token_revoked" }, { status: "idle" }]) {
+    expect(connectorFor({ ...working, ...off }, open)).toBeUndefined();
+  }
 });
 
 test("a working integration stays ready, linked or error as before, for the owner too", () => {
   for (const extra of [{}, { admin }]) {
     expect(connectorFor({ ...working, ...extra }, open, "Slack", "Connect Slack")?.state).toBe("ready");
-    const linked: Overview = { ...working, ...extra, link: { state: "linked", slackId: "U1", linkedAt: 1, threads: 0 } };
+    const linked: Overview = { ...working, ...extra, link: { state: "linked" } };
     expect(connectorFor(linked, open, "Slack", "Connect Slack")?.state).toBe("linked");
     const down: Overview = { ...working, ...extra, status: "slack_unreachable" };
     expect(connectorFor(down, open, "Slack", "Connect Slack")?.state).toBe("error");

@@ -9,9 +9,7 @@ afterEach(() => vi.unstubAllGlobals());
 const REFUSALS = [
   "bad_request",
   "bot_not_admin",
-  "external_address",
   "forbidden",
-  "membership_unverified",
   "no_bot",
   "no_private_storage",
   "no_request",

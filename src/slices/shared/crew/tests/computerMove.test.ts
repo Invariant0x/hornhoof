@@ -132,12 +132,10 @@ describe("a move to another computer", () => {
   });
 
   it("changes nothing when the ship refuses", async () => {
-    api.mockRejectedValue({ code: "code-task-open" });
+    api.mockRejectedValue({ code: "machine-offline" });
     const { change, say } = await move(record("Claude", ["mira"]));
     expect(change).not.toHaveBeenCalled();
     expect(say).toHaveBeenCalledTimes(1);
-    // Nobody tries again, so the line must not promise a move: it says what to do.
-    expect(say).toHaveBeenCalledWith(expect.stringContaining("Move the agent when"));
   });
 
   it("leaves the key at the old computer when the new one got no answer with it", async () => {

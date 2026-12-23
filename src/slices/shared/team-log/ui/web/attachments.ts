@@ -67,16 +67,6 @@ export function split(body: string): { text: string; files: MediaFile[] } {
   return { text: lines.join("\n").trimEnd(), files };
 }
 
-export type Kind = "image" | "video" | "audio" | "file";
-
-/** How a file is shown. A picture that may hold script (SVG) is a plain file. */
-export function kindOf(type: string): Kind {
-  if (/^image\/(jpeg|png|webp|gif)$/.test(type)) return "image";
-  if (type.startsWith("video/")) return "video";
-  if (type.startsWith("audio/")) return "audio";
-  return "file";
-}
-
 /** Codes with which inbox refuses a letter because of its files (the text alone would pass). */
 export const LETTER_CODES: ReadonlySet<string> = new Set([
   "invalid_attachment",

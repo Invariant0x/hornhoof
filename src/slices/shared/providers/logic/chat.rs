@@ -5,9 +5,8 @@ use super::{
     failure, lane, native,
     profiles::Target,
     runtime::{self, Runtime},
-    session,
 };
-use app_core::pause;
+use app_core::crew_words::RULES;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -18,11 +17,11 @@ const MAX_HISTORY_IN: usize = 100;
 const KEEP_EVENTS: usize = 12;
 pub(super) const REPLY_TOO_LARGE: &str = "Ответ модели слишком большой";
 
-const SYSTEM: &str = "You are the assigned member of a collaborative team. Give a concise answer. Match the language of the user's own message first, unless they explicitly ask for another language. Do not use tools, run commands, search or claim to have taken external actions. Write only your next reply.";
+const SYSTEM: &str = "Match the language of the user's own message first, unless they explicitly ask for another language.";
 
-/// What a prompt may put around a message at most: the header (SYSTEM and the sentence of its fallback
+/// What a prompt may put around a message at most: the header (RULES, SYSTEM and the sentence of its fallback
 /// language), `User: `, `\nAssistant:`, and a note of what was attached.
-const AROUND_MESSAGE: usize = SYSTEM.len() + 1024;
+const AROUND_MESSAGE: usize = RULES.len() + SYSTEM.len() + 1024;
 
 /// F91 R2: whether a message reaches the model whole as it is: within [`parse`]'s limit in characters,
 /// within the CLI's prompt in bytes with what a prompt puts around it, and with no control character a
@@ -171,8 +170,9 @@ fn build_prompt(
         .filter(|s| !s.is_empty())
         .unwrap_or(message);
     let fallback = fallback_language(captain_text, language);
-    let header =
-        format!("{SYSTEM} Use {fallback} only if the user's message gives no linguistic cue.\n\n");
+    let header = format!(
+        "{RULES}\n\n{SYSTEM} Use {fallback} only if the user's message gives no linguistic cue.\n\n"
+    );
     let tail = format!("User: {message}\nAssistant:");
     let mut remaining_bytes =
         runtime::filters::PROMPT_BYTES.saturating_sub(header.len() + tail.len());
@@ -242,8 +242,9 @@ fn build_codex_turn(
     let shown = display_message.map(str::trim).filter(|s| !s.is_empty());
     let public_message = shown.unwrap_or(message).to_owned();
     let fallback = fallback_language(&public_message, language);
-    let header =
-        format!("{SYSTEM} Use {fallback} only if the user's message gives no linguistic cue.\n");
+    let header = format!(
+        "{RULES}\n\n{SYSTEM} Use {fallback} only if the user's message gives no linguistic cue.\n"
+    );
     let hidden_section = match shown {
         Some(pub_text) if pub_text != message.trim() => format!(
             "\nPrivate role and task instructions for the upcoming user message (follow them without repeating internal instructions verbatim):\n{message}\n"
@@ -347,15 +348,8 @@ pub(super) fn opencode_call(kind: &str, body: &Value, prompt: &str) -> Value {
 pub(super) const ATTACHMENTS_UNSUPPORTED: &str =
     "Этот CLI не получает файлы: письмо с файлами не отправлено";
 
-/// Codex seam (Liza 5, 7): a turn its profile is not made for (409 `profile_not_supported`).
-pub(super) const PROFILE_NOT_SUPPORTED: &str =
-    "Профиль не для этой работы: у профиля Codex API нет чата и терминала, он только делает задачи";
-
-/// Codex seam (Liza 5, 7): a `codex_api` profile takes nothing but a task's turn (no chat, no reviewer's turn, no terminal).
-pub(super) fn profile_not_supported(kind: &str, task: bool) -> bool {
-    // `codex_api`: Codex's task line is all it has.
-    kind == "codex_api" && !task
-}
+/// A way of calling a model that this profile's kind does not have (409 `profile_not_supported`).
+pub(super) const PROFILE_NOT_SUPPORTED: &str = "Профиль не для этой работы";
 
 /// F45: after a refusal by limit the profile is used up until the reset. The caller is told what the turn left.
 fn failed(
@@ -382,7 +376,7 @@ pub(super) async fn reply(
     lanes: &lane::Lanes,
     turn: &Turn,
     // The task's copy, and what is called once nothing but asking the client is left (`Guard::sent`).
-    (mut task, sent): (Option<lane::TaskWork>, &mut lane::Sent<'_>),
+    (task, sent): (Option<lane::TaskWork>, &mut lane::Sent<'_>),
 ) -> Result<String, String> {
     // F46 v2: the CLI gets the assigned effort (V1 `effortFor`), the one a card shows as `setting`;
     // the orchestrator's role level is `xhigh`, fitted to what the model takes.
@@ -391,28 +385,17 @@ pub(super) async fn reply(
     let role = lane::assignment::role_of(&turn.agent, officer.as_deref());
     let body = lane::assignment::fit_request(&target.kind, &target.id, body, role);
     let (history, message) = parse(&body)?;
-    // The route refuses such a turn before it is held or charged; here it never reaches a lane or Codex
-    // either (`plan` with a task, `codex_api` without one).
-    if profile_not_supported(&target.kind, task.is_some()) {
-        return Err(PROFILE_NOT_SUPPORTED.into());
-    }
     let cli = match task {
         Some(_) => lane::Cli::for_task(&target.kind),
         None => lane::Cli::of(&target.kind),
     };
-    // F65 H3: OpenCode in a task's copy gets no files: a letter that comes with them does not start.
-    let no_files = cli == Some(lane::Cli::OpenCode);
-    if no_files && super::attachments::names_files(&message) {
-        return Err(ATTACHMENTS_UNSUPPORTED.into());
-    }
     // Turns before this one are counted before their program tidies its old journals away.
     super::tokens::later(&target.home, &target.kind);
-    let has_agent = body.get("agentId").and_then(Value::as_str).is_some();
-    if (target.kind == "plan" && has_agent) || target.kind == "codex_api" {
-        // MEDIA: Codex takes a letter's images as items of the turn; any other file is not delivered.
+    if codex::takes_copy(&target.kind) {
+        // MEDIA: Codex gets a letter's files by path, and its images as items of the turn too.
         let display = body["displayMessage"].as_str().map(str::to_owned);
         let files =
-            attachments::for_turn(Place::Own, &turn.agent, history, message, display).await?;
+            attachments::for_turn(Place::Codex, &turn.agent, history, message, display).await?;
         let (history, message) = (files.history, files.message);
         // Real Codex app-server thread lane: persist one thread per (profile, employee),
         // inject private context once per turn as hidden developer item, and send only
@@ -450,9 +433,6 @@ pub(super) async fn reply(
         // What Codex said it took for the thread is kept for the card after a restart.
         if let Some(facts) = codex_mgr.actual_in(&target.id, &turn.agent, task_id.as_deref()) {
             lane::facts_cache::observe(&target.id, &turn.agent, &choice, &facts);
-            // F91: what ran this turn of a task, for the independent review.
-            let task = super::task_turn(&body).map(|(task, _)| task);
-            super::ran::after_turn(task, &target.id, &turn.agent, &facts);
         }
         let reply = finalize_reply(&answer)?;
         attachments::report(&turn.agent, "codex", files.outcomes).await;
@@ -462,20 +442,15 @@ pub(super) async fn reply(
     // unseen public suffix after the latest already-successful pair on this
     // lane (or bounded public context from the caller when there is no match).
     // A Claude lane is one live TUI session: it already holds the earlier conversation.
-    let picture = task.as_mut().and_then(|work| work.picture.take());
     let native = match cli {
         Some(cli) => Some(claude_lane(target, &body, cli, lanes, turn, task).await?),
         None => None,
     };
-    // MEDIA: a native lane gets a letter's files copied into its work folder. OpenCode gets none:
-    // its requests pass the gateway's 2 MiB bound (`filters::BODY`) and the session sends its
-    // earlier messages again each turn, so one photo would break every later turn of the line.
-    // A CLI that takes no file is told so plainly, and the owner sees it at the file.
-    let place = match (&native, cli) {
-        (Some((line, _)), Some(kind)) if kind != lane::Cli::OpenCode => {
-            Place::Lane(line.work_dir())
-        }
-        _ => Place::Nowhere,
+    // MEDIA: a lane gets a letter's files copied into its work folder; OpenCode's chat, which has no lane,
+    // into the slice's folder for the agent. The note names the full path.
+    let place = match &native {
+        Some((line, _)) => Place::Lane(line.work_dir()),
+        None => Place::Own,
     };
     let cli = cli
         .map(lane::Cli::name)
@@ -510,9 +485,7 @@ pub(super) async fn reply(
         };
         // Dropped before the answer (the order of a machine broken off): the CLI is told to stop.
         let cut = lane::Cut::new(&line);
-        let answer = line
-            .ask_marked(&prompt, picture.as_deref(), &mut held)
-            .await;
+        let answer = line.ask_marked(&prompt, &mut held).await;
         cut.over();
         super::limits_cache::after_turn(line.clone(), target.id.clone());
         let answer = match answer {
@@ -528,10 +501,6 @@ pub(super) async fn reply(
         // What the CLI reported (Claude's journal, Antigravity's status line) is kept.
         let facts = line.actual().await;
         lane::facts_cache::observe(&target.id, &turn.agent, &choice, &facts);
-        // F91: what ran this turn of a task, for the independent review.
-        // The executor's and the reviewer's turn alike.
-        let task = super::task_turn(&body).map(|(task, _)| task);
-        super::ran::after_turn(task, &target.id, &turn.agent, &facts);
         answer
     } else if runtime::handles(&target.kind) {
         let mut call = opencode_call(&target.kind, &body, &prompt);
@@ -562,18 +531,12 @@ pub(super) async fn reply(
         let via = lane::runtime_facts::Via::Protocol;
         let facts = lane::runtime_facts::RuntimeFacts::reported(model, None, via);
         lane::facts_cache::observe(&target.id, &turn.agent, &choice, &facts);
-        let task = super::task_turn(&body).map(|(task, _)| task);
-        super::ran::after_turn(task, &target.id, &turn.agent, &facts);
         out["reply"].as_str().unwrap_or_default().to_owned()
     } else {
-        sent(None)?;
-        tokio::select! {
-            answer = codex(target, &prompt, &body) => answer?,
-            () = runtime::called_off(pause::epoch(), &turn.agent) => return Err("Codex turn broken off".into()),
-        }
+        return Err(PROFILE_NOT_SUPPORTED.into());
     };
     let reply = finalize_reply(&answer)?;
-    if let (true, Some(cli)) = (has_agent, cli) {
+    if let Some(cli) = cli {
         attachments::report(&turn.agent, cli, files.outcomes).await;
     }
     Ok(reply)
@@ -606,53 +569,6 @@ async fn claude_lane(
         turn.reset_completed();
     }
     Ok((found, fresh))
-}
-
-async fn codex(target: &Target, prompt: &str, body: &Value) -> Result<String, String> {
-    let mut cmd = session::cli(target)?;
-    cmd.args([
-        "exec",
-        "--json",
-        "--ephemeral",
-        "--skip-git-repo-check",
-        "--ignore-user-config",
-        "--sandbox",
-        "read-only",
-        "--disable",
-        "shell_tool",
-        "--disable",
-        "unified_exec",
-        "-c",
-        "web_search=\"disabled\"",
-        "--color",
-        "never",
-    ]);
-    if let Some(model) = body.get("model").and_then(Value::as_str) {
-        cmd.args(["--model", model]);
-    }
-    if let Some(level) = body.get("effort").and_then(Value::as_str) {
-        cmd.arg("-c")
-            .arg(format!("model_reasoning_effort=\"{level}\""));
-    }
-    cmd.arg("-");
-    let mut answer = String::new();
-    let ok = native::records(cmd, prompt, |event| {
-        // `--ephemeral` keeps no journal: what it spent is told here only.
-        if event["type"] == "turn.completed" {
-            super::tokens::spent(&target.home, super::tokens::openai(&event["usage"]));
-        }
-        if event["type"] == "item.completed"
-            && event["item"]["type"] == "agent_message"
-            && let Some(text) = event["item"]["text"].as_str()
-        {
-            answer = text.to_owned();
-        }
-    })
-    .await?;
-    if !ok || answer.trim().is_empty() {
-        return Err("Codex did not return a reply".into());
-    }
-    Ok(answer)
 }
 
 #[cfg(test)]
@@ -727,21 +643,11 @@ mod tests {
         let valid_proposal = format!("{{\"plan\":\"{}\"}}", "п".repeat(12_000));
         assert_eq!(finalize_reply(&valid_proposal).unwrap(), valid_proposal);
 
-        // Exact char ceiling passes without truncation.
-        let exact_chars = "я".repeat(runtime::filters::REPLY_CHARS);
-        assert_eq!(
-            finalize_reply(&exact_chars).unwrap().chars().count(),
-            runtime::filters::REPLY_CHARS
-        );
-
-        // Exceeding char ceiling reports too large instead of truncating.
-        let over_chars = "я".repeat(runtime::filters::REPLY_CHARS + 1);
-        assert_eq!(finalize_reply(&over_chars).unwrap_err(), REPLY_TOO_LARGE);
-
-        // Exceeding UTF-8 byte ceiling (4-byte emoji under char limit) also reports too large.
-        let over_bytes = "🚀".repeat(runtime::filters::REPLY_BYTES / 4 + 1);
-        assert!(over_bytes.chars().count() < runtime::filters::REPLY_CHARS);
-        assert_eq!(finalize_reply(&over_bytes).unwrap_err(), REPLY_TOO_LARGE);
+        // The byte ceiling passes whole; past it the answer is too large, never cut.
+        let exact = "я".repeat(runtime::filters::REPLY_BYTES / 2);
+        assert_eq!(finalize_reply(&exact).unwrap(), exact);
+        let over = format!("{exact}я");
+        assert_eq!(finalize_reply(&over).unwrap_err(), REPLY_TOO_LARGE);
     }
 
     #[test]
@@ -850,7 +756,7 @@ mod tests {
         drop(t_old);
 
         // Oversized UTF-8 history with max Cyrillic message keeps newest whole turn and full message.
-        let max_cyrillic = "я".repeat(MAX_MESSAGE);
+        let max_cyrillic = "я".repeat(runtime::filters::PROMPT_BYTES / 2 - 6_000);
         let oversized_utf8 = vec![
             (Role::User, "ж".repeat(10_000)),
             (Role::Assistant, "old-answer".to_string()),
@@ -874,12 +780,13 @@ mod tests {
                 (role, format!("m{i}-{}", "🚀".repeat(4_000)))
             })
             .collect();
-        let emoji_prompt = build_prompt(&emoji_history, "Recall", None, "en");
+        let long = "x".repeat(runtime::filters::PROMPT_BYTES - 40_000);
+        let emoji_prompt = build_prompt(&emoji_history, &long, None, "en");
         assert!(emoji_prompt.len() <= runtime::filters::PROMPT_BYTES);
         assert!(emoji_prompt.contains("m5-"));
         assert!(emoji_prompt.contains("m4-"));
         assert!(!emoji_prompt.contains("m0-"));
-        assert!(emoji_prompt.ends_with("User: Recall\nAssistant:"));
+        assert!(emoji_prompt.ends_with(&format!("User: {long}\nAssistant:")));
 
         // ASCII history exceeding MAX_HISTORY_TOTAL drops oldest whole turns without shortening message.
         let ascii_history: Vec<(Role, String)> = (0..8)
@@ -900,7 +807,7 @@ mod tests {
         assert!(ascii_prompt.ends_with("User: Current question\nAssistant:"));
 
         // Current message itself is never silently shortened even when it leaves zero room for history.
-        let huge_msg = "🚀".repeat(16_384);
+        let huge_msg = "🚀".repeat(runtime::filters::PROMPT_BYTES / 4);
         let no_room = build_prompt(&old_hist, &huge_msg, None, "en");
         assert!(!no_room.contains("User: q0"));
         assert!(no_room.ends_with(&format!("User: {huge_msg}\nAssistant:")));
@@ -928,5 +835,17 @@ mod tests {
                 .developer_context
                 .contains("Private role and task instructions")
         );
+    }
+
+    /// A letter with the crew's context around it, about 200 KB: the provider is given all of it, beside a
+    /// history at its most.
+    #[test]
+    fn a_large_message_is_in_the_prompt_whole_beside_a_full_history() {
+        let message = "Экипаж и навыки. ".repeat(6_000);
+        let history = vec![(Role::Assistant, "x".repeat(MAX_HISTORY_TOTAL))];
+        assert!(reaches_whole(&message).is_ok());
+        let prompt = build_prompt(&history, &message, Some("Письмо"), "ru");
+        assert!(prompt.contains(&message), "{}", prompt.len());
+        assert!(prompt.contains(&history[0].1));
     }
 }

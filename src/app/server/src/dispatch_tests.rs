@@ -8,7 +8,7 @@ use app_platform::{
         testing::{TempStore, sample_crew},
     },
 };
-use axum::{Json, Router, routing::post};
+use axum::{Json, Router, http::StatusCode, routing::post};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 
@@ -34,6 +34,13 @@ fn compilers(ids: &[&str]) -> bool {
         eprintln!("skipped: {missing:?} are not in this selective build");
     }
     missing.is_empty()
+}
+
+/// A turn with nothing but its text, told by its status.
+async fn say(d: &Dispatch, agent: &str, binding: &str, text: &str) -> Result<String, StatusCode> {
+    d.deliver(agent, binding, text, &[], "r1")
+        .await
+        .map_err(|err| err.status())
 }
 
 fn capture() -> (Router, Arc<Mutex<Vec<Value>>>) {
@@ -83,8 +90,7 @@ async fn a_crew_prompt_over_the_bound_fails_before_charging() {
     let dispatch = Dispatch::for_test(router, tmp.store.clone());
     let worker = dispatch.staff().unwrap()[0].clone();
     assert_eq!(
-        dispatch
-            .ask(&worker.id, &worker.binding, "Check status")
+        say(&dispatch, &worker.id, &worker.binding, "Check status")
             .await
             .unwrap_err(),
         axum::http::StatusCode::UNPROCESSABLE_ENTITY
@@ -111,7 +117,6 @@ async fn the_published_character_follows_the_work_instructions_and_never_reaches
     let mut crew = sample_crew(false);
     crew["members"][1]["id"] = json!(ID);
     crew["members"][1]["prompt"] = json!("Keep the logbook precise.");
-    crew["members"][1]["locale"] = json!("ru");
     tmp.write_crew(crew);
     let (router, captured) = capture();
     let dispatch = Dispatch::for_test(router, tmp.store.clone());
@@ -130,8 +135,7 @@ async fn the_published_character_follows_the_work_instructions_and_never_reaches
             lines: lines.clone(),
         }]);
         let before = captured.lock().unwrap().len();
-        dispatch
-            .ask(&worker.id, &worker.binding, order)
+        say(&dispatch, &worker.id, &worker.binding, order)
             .await
             .unwrap();
         let body = captured.lock().unwrap()[before].clone();
@@ -152,15 +156,14 @@ async fn the_published_character_follows_the_work_instructions_and_never_reaches
     assert!(work.contains("Keep the logbook precise."));
     let at = |needle: &str| message.find(needle).unwrap();
     // The work instructions arrive whole and first, the character only adds tone after them,
-    // and the task order is still the last word.
+    // and the letter is still the last word.
     assert!(message.contains(work));
     assert!(at(work) < at("Character aboard (manners and tone only"));
     assert!(at("Character aboard") < at("Patience 2/5; drinks tea; close to Chen"));
-    assert!(at("Patience 2/5") < at("Task order:\n"));
-    assert!(message.ends_with(&format!("Task order:\n{order}")));
+    assert!(at("Patience 2/5") < at(order));
+    assert!(message.ends_with(order));
     assert_eq!(message.matches("Character aboard").count(), 1);
     assert!(!message.contains("Характер на борту"));
-    assert!(message.contains("use locale ru."));
     // A human gets no character: the routines compiler returns nothing for a human member.
     let routines = catalog::get()
         .instruction_compiler("directions/ship/routines")
@@ -177,7 +180,7 @@ async fn the_published_character_follows_the_work_instructions_and_never_reaches
 }
 
 #[tokio::test]
-async fn ask_compiles_selected_skills_and_honors_order_language_with_optional_locale() {
+async fn a_turn_compiles_the_selected_skills_of_the_crew_as_they_are_now() {
     let _guard = pause_test_guard().await;
     install_catalog();
     if !compilers(&["shared/crew", "shared/skills"]) {
@@ -210,48 +213,44 @@ async fn ask_compiles_selected_skills_and_honors_order_language_with_optional_lo
     let dispatch = Dispatch::for_test(router, tmp.store.clone());
     let local = dispatch.staff().unwrap()[0].clone();
 
-    // No explicit locale: English-neutral system control, selected skills compiled in neutral English,
-    // unselected custom skills omitted, order language honored.
-    dispatch
-        .ask(&local.id, &local.binding, "Сделай план релиза")
+    // Selected skills compiled in neutral English, unselected custom skills omitted.
+    say(&dispatch, &local.id, &local.binding, "Сделай план релиза")
         .await
         .unwrap();
     {
         let calls = captured.lock().unwrap();
         let msg = calls[0]["message"].as_str().unwrap();
-        assert!(msg.contains("You are Mira, First Officer."));
-        assert!(msg.contains("Respond in the language of the task order below"));
-        assert!(!msg.contains("use locale"));
-        assert!(!msg.contains("Системное задание"));
         assert!(msg.contains("Stay factual."));
         assert!(msg.contains("Work planning\nDraft a step-by-step plan"));
         assert!(msg.contains("Audit\nVerify all counts."));
         assert!(!msg.contains("NEVER INCLUDE THIS"));
-        assert!(msg.ends_with("Task order:\nСделай план релиза"));
+        assert!(msg.ends_with("Сделай план релиза"));
     }
 
-    // Updating skills & adding explicit locale takes effect without invalidating binding.
+    // Updating skills takes effect without invalidating binding.
     crew["members"][1]["skills"] = json!(["ops-schedule"]);
-    crew["members"][1]["locale"] = json!("ru");
     tmp.write_crew(crew);
-    dispatch
-        .ask(&local.id, &local.binding, "Draft a weekly schedule")
-        .await
-        .unwrap();
+    say(
+        &dispatch,
+        &local.id,
+        &local.binding,
+        "Draft a weekly schedule",
+    )
+    .await
+    .unwrap();
     {
         let calls = captured.lock().unwrap();
         let msg = calls[1]["message"].as_str().unwrap();
-        assert!(msg.contains("use locale ru."));
         assert!(msg.contains("Work schedule\n"));
         assert!(!msg.contains("Расписание работы\n"));
         assert!(!msg.contains("Work planning"));
         assert!(!msg.contains("Verify all counts."));
-        assert!(msg.ends_with("Task order:\nDraft a weekly schedule"));
+        assert!(msg.ends_with("Draft a weekly schedule"));
     }
 }
 
 #[tokio::test]
-async fn ask_includes_enabled_skill_blocks_and_excludes_disabled_blocks() {
+async fn a_turn_includes_enabled_skill_blocks_and_excludes_disabled_blocks() {
     let _guard = pause_test_guard().await;
     install_catalog();
     if !compilers(&["shared/crew", "shared/skills"]) {
@@ -364,8 +363,7 @@ async fn ask_includes_enabled_skill_blocks_and_excludes_disabled_blocks() {
 
     // 1. Standard 5 First Officer blocks appear once (no duplication) + enabled F06 block enters call;
     //    disabled, unassigned template, and other-agent blocks are excluded.
-    dispatch
-        .ask(&mira.id, &mira.binding, "Inspect docking")
+    say(&dispatch, &mira.id, &mira.binding, "Inspect docking")
         .await
         .unwrap();
     let first_msg = captured.lock().unwrap()[0]["message"]
@@ -395,8 +393,7 @@ async fn ask_includes_enabled_skill_blocks_and_excludes_disabled_blocks() {
         .unwrap()
         .write_json("state/skills.json", &make_skills(false))
         .unwrap();
-    dispatch
-        .ask(&mira.id, &mira.binding, "Inspect docking again")
+    say(&dispatch, &mira.id, &mira.binding, "Inspect docking again")
         .await
         .unwrap();
     let second_msg = captured.lock().unwrap()[1]["message"]

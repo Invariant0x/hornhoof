@@ -26,6 +26,8 @@ pub(in super::super) enum Refused {
     TooLarge,
     /// The point could not be reached, or did not answer.
     Unavailable,
+    /// The profile's limit is reached: nothing is sent.
+    Limit,
 }
 
 impl Refused {
@@ -34,6 +36,7 @@ impl Refused {
             Self::Invalid => "invalid",
             Self::TooLarge => "too-large",
             Self::Unavailable => "unavailable",
+            Self::Limit => "limit",
         }
     }
 }
@@ -78,13 +81,18 @@ fn whole(endpoint: &Endpoint, status: u16, content_type: &str, bytes: &[u8]) -> 
     }
 }
 
-/// Sends `request` to the sealed point `endpoint` through `upstream` and reads the answer whole.
+/// Sends `request` to the sealed point `endpoint` through `upstream` and reads the answer whole. `charge` is
+/// asked once, for a request that passed and is about to be sent.
 pub(super) async fn send(
     upstream: &Upstream,
     endpoint: &Endpoint,
     request: &Value,
+    charge: impl FnOnce() -> bool,
 ) -> Result<Relayed, Refused> {
     let body = body_of(endpoint, request)?;
+    if !charge() {
+        return Err(Refused::Limit);
+    }
     let url = format!(
         "{}/{}",
         endpoint.base_url,

@@ -68,9 +68,18 @@ fn publish(to: &watch::Sender<OverLimit>, checked: Option<OverLimit>) {
     to.send_replace(checked.unwrap_or(OverLimit::UNKNOWN));
 }
 
+/// The quota, or less when the disk itself holds less: what is used and what is still free. A neighbour who
+/// filled the disk is room to be made just as much as the quota.
+fn limit_of(info: &MaintenanceInfo) -> u64 {
+    info.physical_free_bytes.map_or(info.quota_bytes, |free| {
+        info.quota_bytes
+            .min(info.total_used_bytes.saturating_add(free))
+    })
+}
+
 fn over_of(info: &MaintenanceInfo) -> OverLimit {
     OverLimit {
-        bytes: bytes_over_ok(info.quota_bytes, info.total_used_bytes),
+        bytes: bytes_over_ok(limit_of(info), info.total_used_bytes),
         complete: !info.private_dir_unreadable,
     }
 }
@@ -96,7 +105,7 @@ fn pressure_from_info(info: &MaintenanceInfo, freed_bytes: u64) -> Pressure {
         available_bytes: info.available_headroom_bytes,
         freed_bytes,
         level: classify(
-            info.quota_bytes,
+            limit_of(info),
             info.total_used_bytes,
             info.available_headroom_bytes,
             info.private_dir_unreadable,
@@ -105,20 +114,21 @@ fn pressure_from_info(info: &MaintenanceInfo, freed_bytes: u64) -> Pressure {
 }
 
 /// The bytes a cleanup has to free for the level to be `ok` again; `None` when that cannot be told: a partial
-/// measure, an unreadable private folder, or a full disk.
+/// measure or an unreadable private folder.
 fn needed_for_ok(info: &MaintenanceInfo) -> Option<u64> {
     if info.private_dir_unreadable {
         return None;
     }
-    let over = bytes_over_ok(info.quota_bytes, info.total_used_bytes);
+    let limit = limit_of(info);
+    let over = bytes_over_ok(limit, info.total_used_bytes);
     if info.available_headroom_bytes > 0 {
         return Some(over);
     }
-    // No room for the next write: by the quota, its reserve has to fit again too; otherwise the disk is full.
+    // No room for the next write: its reserve has to fit again too.
     let taken = info
         .total_used_bytes
         .saturating_add(info.atomic_write_reserve_bytes);
-    let beyond = taken.checked_sub(info.quota_bytes)?;
+    let beyond = taken.checked_sub(limit)?;
     Some(over.max(beyond.saturating_add(1)))
 }
 
@@ -265,6 +275,7 @@ mod pressure_tests {
             total_used_bytes: used,
             atomic_write_reserve_bytes: 0,
             available_headroom_bytes: 0,
+            physical_free_bytes: None,
             last_cleanup: None,
             limitation: "",
         }
@@ -278,6 +289,32 @@ mod pressure_tests {
         // `critical` alone proves no bytes.
         assert_eq!(over_of(&measured(50, true)), over(0, false));
         assert_eq!(over_of(&measured(50, false)), over(0, true));
+    }
+
+    #[test]
+    fn a_disk_a_neighbour_filled_counts_as_the_limit() {
+        // 100 allowed and 50 used, but the disk has 5 left: 55 is all there is, and 47 is its threshold.
+        let short = MaintenanceInfo {
+            available_headroom_bytes: 5,
+            physical_free_bytes: Some(5),
+            ..measured(50, false)
+        };
+        assert_eq!(over_of(&short).bytes, 4);
+        assert_eq!(needed_for_ok(&short), Some(4));
+        // Nothing left at all.
+        let full = MaintenanceInfo {
+            physical_free_bytes: Some(0),
+            ..measured(50, false)
+        };
+        assert_eq!(over_of(&full).bytes, 8);
+        assert_eq!(needed_for_ok(&full), Some(8));
+        // A roomy disk changes nothing.
+        let roomy = MaintenanceInfo {
+            available_headroom_bytes: 50,
+            physical_free_bytes: Some(1000),
+            ..measured(50, false)
+        };
+        assert_eq!(over_of(&roomy).bytes, 0);
     }
 
     #[test]

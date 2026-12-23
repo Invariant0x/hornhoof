@@ -19,6 +19,8 @@ pub struct Finished {
     order: String,
     status: Value,
     frame: Option<Vec<u8>>,
+    /// What a command printed.
+    output: Option<Value>,
     /// The end of the limit of the order: nothing of it is told after.
     until: Instant,
 }
@@ -60,6 +62,7 @@ impl Fleet {
                     order: id.to_owned(),
                     status: refused(code),
                     frame: None,
+                    output: None,
                     until,
                 });
                 None
@@ -130,6 +133,7 @@ impl Fleet {
             .frames
             .remove(order)
             .filter(|_| done && data.get("frame").is_some());
+        let output = data.get("output").filter(|_| done).cloned();
         let Some(until) = self.forget_taken(order) else {
             return;
         };
@@ -142,6 +146,7 @@ impl Fleet {
             order: order.to_owned(),
             status,
             frame,
+            output,
             until,
         });
     }
@@ -163,6 +168,7 @@ impl Fleet {
                     order: id,
                     status: refused("timeout_delivered"),
                     frame: None,
+                    output: None,
                     until,
                 });
             }
@@ -213,6 +219,9 @@ impl Directory {
 async fn tell_end(neighbour: Neighbour, end: Finished) {
     use base64::{Engine, engine::general_purpose::STANDARD};
     let mut input = json!({"order": end.order, "status": end.status});
+    if let Some(output) = end.output {
+        input["output"] = output;
+    }
     if let Some(picture) = end.frame {
         input["frame"] = json!({"mime": "image/png", "base64": STANDARD.encode(picture)});
     }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useCopy, useLocale, type Language } from "#locale";
+import { fillTemplate, useCopy, useLocale, type Language } from "#locale";
 import { balancedObjects } from "#api";
+import { withTool } from "./actions";
 import {
   createProjectTool,
   fetchProjectTools,
@@ -30,21 +31,6 @@ const ALLOWED_PERMISSIONS = new Set([
   "web:read",
 ]);
 const ALLOWED_KINDS = new Set<ToolKind>(["tool", "extension", "dashboard"]);
-const FORBIDDEN_MARKERS = [
-  "secret",
-  "vault",
-  "credential",
-  "token",
-  "other_project",
-  "other-project",
-  "cross_project",
-  "shell",
-  "exec",
-  "network",
-  "http",
-  "fs:",
-  "env",
-];
 const BASE_KEYS = [
   "action",
   "name",
@@ -57,7 +43,6 @@ const BASE_KEYS = [
   "answer",
 ];
 const OPTIONAL_KEYS = ["mode", "toolId"];
-const FORBIDDEN_KEYS = new Set(["consentGranted", "approved", "initiator", "autoActivate"]);
 
 export type ProjectToolProposal = {
   mode?: "create" | "version" | "update";
@@ -80,7 +65,7 @@ export type ProjectToolTargetResult =
 export type ParseProjectToolResult =
   | { matched: false }
   | { matched: true; ok: true; proposal: ProjectToolProposal; requestId: string }
-  | { matched: true; ok: false; error: string };
+  | { matched: true; ok: false };
 
 export type PendingProjectToolProposal = {
   tool: ProjectTool;
@@ -89,6 +74,10 @@ export type PendingProjectToolProposal = {
   answer: string;
   trialError?: string;
 };
+
+const ACTION_RE = /"action"\s*:\s*"project_tool"/;
+/** A reply that asks for a module and cannot be taken. */
+const REFUSED = { matched: true, ok: false } as const;
 
 function hasControl(text: string, allowMultiline: boolean): boolean {
   for (let i = 0; i < text.length; i++) {
@@ -117,7 +106,7 @@ function hashKey(value: string): string {
 
 function extractBalancedActionObject(trimmed: string): string | undefined {
   for (const { text } of balancedObjects(trimmed)) {
-    if (/"action"\s*:\s*"project_tool"/.test(text)) return text;
+    if (ACTION_RE.test(text)) return text;
   }
   return undefined;
 }
@@ -127,7 +116,7 @@ function extractJsonBody(raw: string): string | undefined {
   const fences = [...trimmed.matchAll(/\x60{3}(?:json)?[ \t]*(?:\r?\n|\s)([\s\S]*?)\r?\n?[ \t]*\x60{3}/gi)];
   if (fences.length === 1) {
     const inner = fences[0]![1]!.trim();
-    if (/"action"\s*:\s*"project_tool"/.test(inner)) return inner;
+    if (ACTION_RE.test(inner)) return inner;
   }
   if (fences.length > 1) return undefined;
   return extractBalancedActionObject(trimmed);
@@ -146,21 +135,17 @@ function cleanString(
   return val;
 }
 
-function cleanAllowlist(
-  value: unknown,
-  allowed: ReadonlySet<string>,
-  allowEmpty = false,
-): string[] | undefined {
-  if (!Array.isArray(value) || (!allowEmpty && value.length === 0)) return undefined;
+/** The listed values in lower case, once each; an unknown one spoils the whole list. */
+function cleanAllowlist(value: unknown, allowed: ReadonlySet<string>): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
   const seen = new Set<string>();
   for (const item of value) {
     if (typeof item !== "string") return undefined;
     const norm = item.trim().toLowerCase();
     if (!norm) continue;
-    if (FORBIDDEN_MARKERS.some((m) => norm.includes(m)) || !allowed.has(norm)) return undefined;
+    if (!allowed.has(norm)) return undefined;
     seen.add(norm);
   }
-  if (!allowEmpty && seen.size === 0) return undefined;
   return [...seen];
 }
 
@@ -188,6 +173,9 @@ export function projectToolInitiativePrompt(language: Language): string {
   return "When needed, propose a module as one JSON object with fields action=project_tool, name, kind=dashboard, purpose, inputs[], permissions[], verificationHint, source (JS with return), answer. Captain approval is required before activation; else plain text.";
 }
 
+const PROMPT_VALUES =
+  "kind: tool,extension,dashboard. inputs: goals,subgoals,tasks,results,web([]). perms: read:goals,read:subgoals,read:tasks,read:results,render:summary,web:read,export:local-report.";
+
 /** Compact prompt block for the first officer describing optional sandboxed JS modules. */
 export function projectToolPrompt(
   language: Language,
@@ -209,7 +197,7 @@ export function projectToolPrompt(
       "JS-модуль. Иначе текст; для кода ТОЛЬКО JSON:",
       '{"action":"project_tool","name":"Сводка","kind":"dashboard","purpose":"Данные","inputs":["web"],"permissions":["web:read"],"verificationHint":"Сверить","source":"const data = await web.json(\'https://example.invalid/data.json\'); return { summary: String(data.title), rows: [{ label: \'Value\', value: data.value }] };","answer":"Черновик модуля подготовлен для проверки."}',
       "web.json/web.text дают значение сразу (await ок, .then() нельзя). Для правки укажи точное name и новый source (без дубля и ID/mode).",
-      "kind: tool,extension,dashboard. inputs: goals,subgoals,tasks,results,web([]). perms: read:goals,read:subgoals,read:tasks,read:results,render:summary,web:read,export:local-report.",
+      PROMPT_VALUES,
       `Модули: ${existing}.`,
     ].join("\n");
   }
@@ -218,7 +206,7 @@ export function projectToolPrompt(
       "Módulo JS. Se texto bastar, responda texto. Senão SÓ JSON:",
       '{"action":"project_tool","name":"Resumo","kind":"dashboard","purpose":"Dados","inputs":["web"],"permissions":["web:read"],"verificationHint":"Conferir","source":"const data = await web.json(\'https://example.invalid/data.json\'); return { summary: String(data.title), rows: [{ label: \'Value\', value: data.value }] };","answer":"Rascunho do módulo preparado para teste."}',
       "web.json/web.text retornam direto (await ok, sem .then()). Para editar, use o name exato e novo source (sem duplicar nem ID/mode).",
-      "kind: tool,extension,dashboard. inputs: goals,subgoals,tasks,results,web([]). perms: read:goals,read:subgoals,read:tasks,read:results,render:summary,web:read,export:local-report.",
+      PROMPT_VALUES,
       `Módulos: ${existing}.`,
     ].join("\n");
   }
@@ -226,60 +214,52 @@ export function projectToolPrompt(
     "JS module. If text suffices, reply text. Else ONLY JSON:",
     '{"action":"project_tool","name":"Digest","kind":"dashboard","purpose":"Data","inputs":["web"],"permissions":["web:read"],"verificationHint":"Check","source":"const data = await web.json(\'https://example.invalid/data.json\'); return { summary: String(data.title), rows: [{ label: \'Value\', value: data.value }] };","answer":"Module draft prepared for testing."}',
     "web.json/web.text return data directly (await ok, no .then()). To update, send exact name and new source (no duplicate, ID or mode).",
-    "kind: tool,extension,dashboard. inputs: goals,subgoals,tasks,results,web([]). perms: read:goals,read:subgoals,read:tasks,read:results,render:summary,web:read,export:local-report.",
+    PROMPT_VALUES,
     `Modules: ${existing}.`,
   ].join("\n");
 }
 
 /** Strictly parse an assistant reply for a `project_tool` proposal; ordinary prose never matches. */
 export function parseProjectToolAction(raw: string): ParseProjectToolResult {
-  if (typeof raw !== "string" || !/"action"\s*:\s*"project_tool"/.test(raw)) {
+  if (typeof raw !== "string" || !ACTION_RE.test(raw)) {
     return { matched: false };
   }
   const body = extractJsonBody(raw);
-  if (!body) return { matched: true, ok: false, error: "format" };
+  if (!body) return REFUSED;
   let parsed: unknown;
   try {
     parsed = JSON.parse(body);
   } catch {
-    return { matched: true, ok: false, error: "format" };
+    return REFUSED;
   }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    return { matched: true, ok: false, error: "structure" };
-  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return REFUSED;
   const obj = parsed as Record<string, unknown>;
   const keys = Object.keys(obj);
-  if (keys.some((k) => FORBIDDEN_KEYS.has(k))) {
-    return { matched: true, ok: false, error: "forbidden_field" };
-  }
+  // Any other key is refused, so a reply cannot name its own consent, approval or initiator.
   if (
     BASE_KEYS.some((k) => !Object.hasOwn(obj, k)) ||
     keys.some((k) => !BASE_KEYS.includes(k) && !OPTIONAL_KEYS.includes(k))
   ) {
-    return { matched: true, ok: false, error: "structure" };
+    return REFUSED;
   }
   if (obj.action !== "project_tool") return { matched: false };
   let mode: ProjectToolProposal["mode"];
   if (obj.mode !== undefined) {
-    if (obj.mode !== "create" && obj.mode !== "version" && obj.mode !== "update") {
-      return { matched: true, ok: false, error: "mode" };
-    }
+    if (obj.mode !== "create" && obj.mode !== "version" && obj.mode !== "update") return REFUSED;
     mode = obj.mode;
   }
   let toolId: string | undefined;
   if (obj.toolId !== undefined) {
     toolId = cleanString(obj, "toolId", 64, false);
-    if (!toolId) {
-      return { matched: true, ok: false, error: "tool_id" };
-    }
+    if (!toolId) return REFUSED;
   }
   const name = cleanString(obj, "name", 80, false);
   const purpose = cleanString(obj, "purpose", 400, true);
   const verificationHint = cleanString(obj, "verificationHint", 300, true);
   const answer = cleanString(obj, "answer", 1200, true);
   const kind = typeof obj.kind === "string" && ALLOWED_KINDS.has(obj.kind as ToolKind) ? (obj.kind as ToolKind) : undefined;
-  const inputs = cleanAllowlist(obj.inputs, ALLOWED_SOURCES, true);
-  const rawPermissions = cleanAllowlist(obj.permissions, ALLOWED_PERMISSIONS, true);
+  const inputs = cleanAllowlist(obj.inputs, ALLOWED_SOURCES);
+  const rawPermissions = cleanAllowlist(obj.permissions, ALLOWED_PERMISSIONS);
   const permissions = rawPermissions
     ? rawPermissions.includes("web:read")
       ? rawPermissions
@@ -288,11 +268,9 @@ export function parseProjectToolAction(raw: string): ParseProjectToolResult {
   const source = typeof obj.source === "string" && obj.source.trim().length > 0 ? obj.source : undefined;
 
   if (!name || !purpose || !verificationHint || !answer || !kind || !inputs || !permissions || !source) {
-    return { matched: true, ok: false, error: "invalid_fields" };
+    return REFUSED;
   }
-  if (utf8Bytes(source) > MAX_SOURCE_BYTES) {
-    return { matched: true, ok: false, error: "source_too_large" };
-  }
+  if (utf8Bytes(source) > MAX_SOURCE_BYTES) return REFUSED;
   return {
     matched: true,
     ok: true,
@@ -348,16 +326,13 @@ function targetRefusalText(
   name: string,
   t: ProjectToolsWords,
 ): string {
-  switch (reason) {
-    case "unknown_id":
-      return fillTemplate(t.targetUnknownId, { name });
-    case "conflicting_target":
-      return fillTemplate(t.targetConflict, { name });
-    case "ambiguous_name":
-      return fillTemplate(t.targetAmbiguous, { name });
-    case "not_found":
-      return fillTemplate(t.targetNotFound, { name });
-  }
+  const templates = {
+    unknown_id: t.targetUnknownId,
+    conflicting_target: t.targetConflict,
+    ambiguous_name: t.targetAmbiguous,
+    not_found: t.targetNotFound,
+  };
+  return fillTemplate(templates[reason], { name });
 }
 
 /** Replace raw or broken `project_tool` service JSON with safe human-readable chat text. */
@@ -377,23 +352,13 @@ export type ProjectToolOutcomeInput = {
   trialError?: string;
 };
 
-function fillTemplate(template: string, values: Record<string, string>): string {
-  return template.replace(/\{(\w+)\}/g, (_, key: string) => values[key] ?? "");
-}
-
-function summarizeTrialResult(trial: TrialReport | undefined, t: ProjectToolsWords): string {
-  if (!trial) return "";
+function summarizeTrialResult(trial: TrialReport, t: ProjectToolsWords): string {
   const formatted = formatModuleOutput(trial);
-  const parts: string[] = [];
-  const summary = formatted.summary.trim();
-  if (summary) parts.push(summary);
-  if (formatted.rows.length > 0) {
-    const rowText = formatted.rows
-      .slice(0, 6)
-      .map((r) => `${r.label}: ${r.value}`)
-      .join(", ");
-    if (rowText) parts.push(rowText);
-  }
+  const rows = formatted.rows
+    .slice(0, 6)
+    .map((r) => `${r.label}: ${r.value}`)
+    .join(", ");
+  const parts = [formatted.summary.trim(), rows].filter(Boolean);
   if (parts.length > 0) return parts.join(" — ");
   if (formatted.rawJson) {
     const compact = formatted.rawJson.replace(/\s+/g, " ").trim();
@@ -407,83 +372,41 @@ export function formatProjectToolOutcome(
   input: ProjectToolOutcomeInput,
   t: ProjectToolsWords,
 ): string {
-  const version = String(input.version);
-  if (input.kind === "paused") {
-    return fillTemplate(t.chatSavedPaused, { name: input.name, v: version });
-  }
-  if (input.kind === "failed") {
-    const blocked = input.trial?.blockedSources ?? [];
+  const { kind, trial } = input;
+  const values = { name: input.name, v: String(input.version) };
+  if (kind === "paused") return fillTemplate(t.chatSavedPaused, values);
+  if (kind === "failed") {
+    const blocked = trial?.blockedSources ?? [];
+    const hint = t.trialFixInChatHint;
     if (blocked.length > 0) {
-      return fillTemplate(t.chatTrialBlocked, {
-        name: input.name,
-        v: version,
-        sources: formatSources(blocked, t),
-        hint: t.trialFixInChatHint,
-      });
+      return fillTemplate(t.chatTrialBlocked, { ...values, sources: formatSources(blocked, t), hint });
     }
-    const reason = (
-      input.trialError?.trim() ||
-      input.trial?.summary.trim() ||
-      t.trialCodeError
-    ).replace(/[.。]+$/u, "");
-    return fillTemplate(t.chatTrialFailed, {
-      name: input.name,
-      v: version,
-      reason,
-      hint: t.trialFixInChatHint,
-    });
+    const reason = (input.trialError?.trim() || trial?.summary.trim() || t.trialCodeError).replace(/[.。]+$/u, "");
+    return fillTemplate(t.chatTrialFailed, { ...values, reason, hint });
   }
-  const hasOutput = Boolean(
-    input.trial &&
-      (input.trial.summary.trim() ||
-        input.trial.rows.length > 0 ||
-        input.trial.rawOutput !== undefined),
-  );
-  if (input.kind === "activated") {
-    return hasOutput
-      ? fillTemplate(t.chatActivated, {
-          name: input.name,
-          v: version,
-          result: summarizeTrialResult(input.trial, t),
-        })
-      : fillTemplate(t.chatActivatedNoResult, { name: input.name, v: version });
+  const activated = kind === "activated";
+  if (trial && (trial.summary.trim() || trial.rows.length > 0 || trial.rawOutput !== undefined)) {
+    const template = activated ? t.chatActivated : t.chatAwaitingConfirm;
+    return fillTemplate(template, { ...values, result: summarizeTrialResult(trial, t) });
   }
-  return hasOutput
-    ? fillTemplate(t.chatAwaitingConfirm, {
-        name: input.name,
-        v: version,
-        result: summarizeTrialResult(input.trial, t),
-      })
-    : fillTemplate(t.chatAwaitingConfirmNoResult, { name: input.name, v: version });
+  return fillTemplate(activated ? t.chatActivatedNoResult : t.chatAwaitingConfirmNoResult, values);
 }
 
+/** The message about a version the server already holds (the same reply shown once more). */
 function outcomeFromStoredVersion(
   tool: ProjectTool,
   ver: ProjectTool["versions"][number],
   t: ProjectToolsWords,
 ): string {
-  if (ver.lastTrial && !ver.lastTrial.passed) {
-    return formatProjectToolOutcome(
-      { kind: "failed", name: tool.name, version: ver.version, trial: ver.lastTrial },
-      t,
-    );
-  }
-  if (!ver.lastTrial) {
-    return formatProjectToolOutcome(
-      { kind: "paused", name: tool.name, version: ver.version },
-      t,
-    );
-  }
-  if (ver.status === "active") {
-    return formatProjectToolOutcome(
-      { kind: "activated", name: tool.name, version: ver.version, trial: ver.lastTrial },
-      t,
-    );
-  }
-  return formatProjectToolOutcome(
-    { kind: "awaiting_confirmation", name: tool.name, version: ver.version, trial: ver.lastTrial },
-    t,
-  );
+  const trial = ver.lastTrial;
+  const kind: ProjectToolOutcomeKind = !trial
+    ? "paused"
+    : !trial.passed
+      ? "failed"
+      : ver.status === "active"
+        ? "activated"
+        : "awaiting_confirmation";
+  return formatProjectToolOutcome({ kind, name: tool.name, version: ver.version, trial }, t);
 }
 
 const CAPTAIN_VERB =
@@ -561,15 +484,10 @@ export function isDirectCaptainModuleRequest(
   if (text.endsWith("?") && !POLITE_REQUEST.test(text)) return false;
   if (CAPTAIN_VERB.test(text) && CAPTAIN_TARGET.test(text)) return true;
   if (!existingTools.length) return false;
-  if (mentionsExistingTool(text, existingTools)) return true;
-  if (
-    EDIT_VERB.test(text) &&
-    !COMPETING_OBJECT.test(text) &&
-    (ANAPHORA.test(text) || text.length <= 180)
-  ) {
-    return true;
-  }
-  return false;
+  return (
+    mentionsExistingTool(text, existingTools) ||
+    (EDIT_VERB.test(text) && !COMPETING_OBJECT.test(text) && (ANAPHORA.test(text) || text.length <= 180))
+  );
 }
 
 /** Auto-activate only direct captain requests that passed trial with no extra consent needed. */
@@ -597,6 +515,33 @@ export type UseProjectToolChatOptions = {
   onChanged?: () => void;
 };
 
+const messageOf = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback);
+
+/** Store the model's module as a draft of its target and, unless the work is paused, try it on the project's data. */
+async function draftAndTry(
+  proposal: ProjectToolProposal,
+  target: Extract<ProjectToolTargetResult, { ok: true }>,
+  { initiator, requestId, expected }: { initiator: Initiator; requestId: string; expected: number },
+  { snapshot, paused, failed }: { snapshot: SandboxSnapshot; paused: boolean; failed: string },
+) {
+  const { name, kind, purpose, inputs, permissions, verificationHint, source } = proposal;
+  const fields = { initiator, purpose, inputs, permissions, verificationHint, source, requestId };
+  let { tool, revision } =
+    target.operation === "version"
+      ? await proposeToolVersion(target.toolId, expected, fields)
+      : await createProjectTool(expected, { name, kind, ...fields });
+  const version = tool.versions[tool.versions.length - 1]!.version;
+  let trialError: string | undefined;
+  if (!paused) {
+    try {
+      ({ tool, revision } = await runToolTrial(tool.id, version, revision, snapshot));
+    } catch (err) {
+      trialError = messageOf(err, failed);
+    }
+  }
+  return { tool, revision, version, trialError };
+}
+
 /** Manage chat-driven sandbox module proposals, deduplication, trial execution and approval. */
 export function useProjectToolChat({
   snapshot,
@@ -608,20 +553,17 @@ export function useProjectToolChat({
   const t = useCopy(copy);
   const { language } = useLocale();
   const [tools, setTools] = useState<ProjectTool[]>([]);
-  const [revision, setRevision] = useState(0);
   const [pending, setPending] = useState<PendingProjectToolProposal | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const seenRequests = useRef(new Map<string, string>());
   const revisionRef = useRef(0);
-  revisionRef.current = revision;
   const toolsRef = useRef<ProjectTool[]>([]);
   toolsRef.current = tools;
 
   const syncLatest = useCallback(async (): Promise<{ revision: number; tools: ProjectTool[] }> => {
     try {
       const state = await fetchProjectTools();
-      setRevision(state.revision);
       setTools(state.tools);
       revisionRef.current = state.revision;
       toolsRef.current = state.tools;
@@ -632,23 +574,18 @@ export function useProjectToolChat({
   }, []);
 
   const refresh = useCallback(async () => {
-    if (!enabled) return;
-    await syncLatest();
+    if (enabled) await syncLatest();
   }, [enabled, syncLatest]);
 
   useEffect(() => {
-    if (!enabled) return;
     void refresh();
-  }, [enabled, refresh]);
+  }, [refresh]);
 
   const applyTool = useCallback(
     (rev: number, updated: ProjectTool) => {
       revisionRef.current = rev;
-      setRevision(rev);
       setTools((prev) => {
-        const next = prev.some((item) => item.id === updated.id)
-          ? prev.map((item) => (item.id === updated.id ? updated : item))
-          : [...prev, updated];
+        const next = withTool(prev, updated);
         toolsRef.current = next;
         return next;
       });
@@ -684,18 +621,11 @@ export function useProjectToolChat({
         setError(t.invalidProposal);
         return { handled: true, text: t.invalidProposal };
       }
-      if (!owner) {
-        return {
-          handled: true,
-          text: fillTemplate(t.proposalSavedChat, { name: parsed.proposal.name }),
-        };
-      }
+      const savedText = fillTemplate(t.proposalSavedChat, { name: parsed.proposal.name });
+      if (!owner) return { handled: true, text: savedText };
       const cached = seenRequests.current.get(parsed.requestId);
-      if (cached !== undefined) {
-        return { handled: true, text: cached };
-      }
-      const inflightText = fillTemplate(t.proposalSavedChat, { name: parsed.proposal.name });
-      seenRequests.current.set(parsed.requestId, inflightText);
+      if (cached !== undefined) return { handled: true, text: cached };
+      seenRequests.current.set(parsed.requestId, savedText);
       setBusy(true);
       setError("");
       try {
@@ -711,82 +641,33 @@ export function useProjectToolChat({
           setError(refusalText);
           return { handled: true, text: refusalText };
         }
-        const created =
-          target.operation === "version"
-            ? await proposeToolVersion(target.toolId, synced.revision, {
-                initiator,
-                purpose: p.purpose,
-                inputs: p.inputs,
-                permissions: p.permissions,
-                verificationHint: p.verificationHint,
-                source: p.source,
-                requestId: parsed.requestId,
-              })
-            : await createProjectTool(synced.revision, {
-                name: p.name,
-                kind: p.kind,
-                initiator,
-                purpose: p.purpose,
-                inputs: p.inputs,
-                permissions: p.permissions,
-                verificationHint: p.verificationHint,
-                source: p.source,
-                requestId: parsed.requestId,
-              });
-        let latestTool = created.tool;
-        let latestRev = created.revision;
-        const ver = latestTool.versions[latestTool.versions.length - 1]!.version;
-        let trialError: string | undefined;
-        if (!paused) {
-          try {
-            const trialed = await runToolTrial(latestTool.id, ver, latestRev, snapshot);
-            latestTool = trialed.tool;
-            latestRev = trialed.revision;
-          } catch (err) {
-            trialError = err instanceof Error ? err.message : t.failed;
-          }
-        }
-        const createdVer = latestTool.versions.find((item) => item.version === ver);
-        if (shouldAutoActivateProposal(initiator, paused, trialError, createdVer)) {
-          const activated = await activateToolVersion(latestTool.id, ver, latestRev, false);
-          applyTool(activated.revision, activated.tool);
-          setPending(null);
-          const activatedVer = activated.tool.versions.find((item) => item.version === ver);
-          const outcomeText = formatProjectToolOutcome(
-            {
-              kind: "activated",
-              name: activated.tool.name,
-              version: ver,
-              trial: activatedVer?.lastTrial ?? createdVer?.lastTrial,
-            },
-            t,
-          );
-          seenRequests.current.set(parsed.requestId, outcomeText);
-          return { handled: true, text: outcomeText };
-        }
-        applyTool(latestRev, latestTool);
-        const outcomeKind: ProjectToolOutcomeKind =
-          paused && !createdVer?.lastTrial
+        const draft = await draftAndTry(
+          p,
+          target,
+          { initiator, requestId: parsed.requestId, expected: synced.revision },
+          { snapshot, paused, failed: t.failed },
+        );
+        const { version, trialError } = draft;
+        let { tool, revision } = draft;
+        const tried = tool.versions.find((item) => item.version === version);
+        const activate = shouldAutoActivateProposal(initiator, paused, trialError, tried);
+        if (activate) ({ tool, revision } = await activateToolVersion(tool.id, version, revision, false));
+        applyTool(revision, tool);
+        const kind: ProjectToolOutcomeKind = activate
+          ? "activated"
+          : paused && !tried?.lastTrial
             ? "paused"
-            : trialError || (createdVer?.lastTrial && !createdVer.lastTrial.passed)
+            : trialError || (tried?.lastTrial && !tried.lastTrial.passed)
               ? "failed"
               : "awaiting_confirmation";
-        const outcomeText = formatProjectToolOutcome(
-          {
-            kind: outcomeKind,
-            name: latestTool.name,
-            version: ver,
-            trial: createdVer?.lastTrial,
-            trialError,
-          },
-          t,
-        );
-        seenRequests.current.set(parsed.requestId, outcomeText);
-        setPending({ tool: latestTool, version: ver, initiator, answer: outcomeText, trialError });
-        return { handled: true, text: outcomeText };
+        const trial = tool.versions.find((item) => item.version === version)?.lastTrial ?? tried?.lastTrial;
+        const text = formatProjectToolOutcome({ kind, name: tool.name, version, trial, trialError }, t);
+        seenRequests.current.set(parsed.requestId, text);
+        setPending(activate ? null : { tool, version, initiator, answer: text, trialError });
+        return { handled: true, text };
       } catch (err) {
         seenRequests.current.delete(parsed.requestId);
-        const msg = err instanceof Error ? err.message : t.failed;
+        const msg = messageOf(err, t.failed);
         setError(msg);
         return { handled: true, text: msg };
       } finally {
@@ -796,76 +677,64 @@ export function useProjectToolChat({
     [applyTool, owner, paused, snapshot, syncLatest, t],
   );
 
-  const retryTrial = useCallback(async () => {
-    if (!pending || paused) return;
-    setBusy(true);
-    setError("");
-    try {
-      const synced = await syncLatest();
-      const trialed = await runToolTrial(pending.tool.id, pending.version, synced.revision, snapshot);
-      applyTool(trialed.revision, trialed.tool);
-      setPending({ ...pending, tool: trialed.tool, trialError: undefined });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : t.failed;
-      setPending({ ...pending, trialError: msg });
-    } finally {
-      setBusy(false);
-    }
-  }, [applyTool, paused, pending, snapshot, syncLatest, t.failed]);
-
-  const activatePending = useCallback(
-    async (consentGranted: boolean) => {
-      if (!pending) return;
+  /** One action of the proposal dialog, on the revision the server has now. */
+  const onPending = useCallback(
+    async (action: (revision: number) => Promise<void>, report: (message: string) => void) => {
       setBusy(true);
       setError("");
       try {
-        const synced = await syncLatest();
-        const res = await activateToolVersion(
-          pending.tool.id,
-          pending.version,
-          synced.revision,
-          consentGranted,
-        );
-        applyTool(res.revision, res.tool);
-        setPending(null);
+        await action((await syncLatest()).revision);
       } catch (err) {
-        setError(err instanceof Error ? err.message : t.failed);
+        report(messageOf(err, t.failed));
       } finally {
         setBusy(false);
       }
     },
-    [applyTool, pending, syncLatest, t.failed],
+    [syncLatest, t.failed],
+  );
+
+  const retryTrial = useCallback(async () => {
+    if (!pending || paused) return;
+    await onPending(
+      async (revision) => {
+        const trialed = await runToolTrial(pending.tool.id, pending.version, revision, snapshot);
+        applyTool(trialed.revision, trialed.tool);
+        setPending({ ...pending, tool: trialed.tool, trialError: undefined });
+      },
+      (trialError) => setPending({ ...pending, trialError }),
+    );
+  }, [applyTool, onPending, paused, pending, snapshot]);
+
+  /** Activating and rejecting both end the proposal. */
+  const closePending = useCallback(
+    async (
+      call: (proposal: PendingProjectToolProposal, revision: number) => Promise<{ revision: number; tool: ProjectTool }>,
+    ) => {
+      if (!pending) return;
+      await onPending(async (revision) => {
+        const res = await call(pending, revision);
+        applyTool(res.revision, res.tool);
+        setPending(null);
+      }, setError);
+    },
+    [applyTool, onPending, pending],
+  );
+
+  const activatePending = useCallback(
+    (consentGranted: boolean) =>
+      closePending((p, revision) => activateToolVersion(p.tool.id, p.version, revision, consentGranted)),
+    [closePending],
   );
 
   const rejectPending = useCallback(
-    async (reason?: string) => {
-      if (!pending) return;
-      setBusy(true);
-      setError("");
-      try {
-        const synced = await syncLatest();
-        const res = await rejectToolVersion(
-          pending.tool.id,
-          pending.version,
-          synced.revision,
-          reason,
-        );
-        applyTool(res.revision, res.tool);
-        setPending(null);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : t.failed);
-      } finally {
-        setBusy(false);
-      }
-    },
-    [applyTool, pending, syncLatest, t.failed],
+    (reason?: string) =>
+      closePending((p, revision) => rejectToolVersion(p.tool.id, p.version, revision, reason)),
+    [closePending],
   );
 
   const promptBlock = projectToolPrompt(language, tools);
   const initiativePromptBlock = projectToolInitiativePrompt(language);
   return {
-    tools,
-    revision,
     pending,
     busy,
     error,

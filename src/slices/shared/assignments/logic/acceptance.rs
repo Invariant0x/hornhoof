@@ -33,38 +33,13 @@ pub(super) struct Acceptance {
     pub goal_id: Option<String>,
     #[serde(default)]
     pub contributions: Vec<Contribution>,
-    /// F91: the owner accepts a development task without a valid review, by hand and with a reason.
-    #[serde(default)]
-    pub accepted_without_review: Option<WithoutReview>,
-    /// F91: the review a stored acceptance was given on, written only by the server; a client sends it back
-    /// as it stored (a saved board is saved again whole) and never has it taken.
-    #[serde(default)]
-    pub review: Option<Value>,
+    /// Both written by earlier versions (an acceptance on a review, or by hand without one): a stored
+    /// acceptance with them is read and saved as it is; a new one never takes them.
+    #[serde(default, rename = "acceptedWithoutReview")]
+    _without_review: Option<Value>,
+    #[serde(default, rename = "review")]
+    _review: Option<Value>,
 }
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct WithoutReview {
-    pub reason: String,
-    /// Why the review was no review, as the server recorded it; sent back as stored, never taken.
-    #[serde(default)]
-    pub review: Option<Value>,
-}
-
-pub(super) const REVIEW_REQUIRED: &str =
-    "Задачу разработки принимают по действительному ревью или вручную с отметкой и причиной";
-pub(super) const REASON_REQUIRED: &str = "Укажите причину приёмки без ревью (до 1000 символов)";
-pub(super) const MARK_NOT_NEEDED: &str =
-    "Отметка «без ревью» нужна только задаче разработки без действительного ревью";
-
-/// F07 (97, 103): a task with a repository is accepted only on the mark of its integration, and, until
-/// something confirms the project's checks, not at all; never by hand past the independent review.
-pub(super) const NOT_INTEGRATED: &str =
-    "Задачу с репозиторием принимают после слияния её ветки в базовую: отметки интеграции нет";
-pub(super) const TESTS_UNCONFIRMED: &str =
-    "Тесты проекта не запускались: приёмка результата в Git закрыта, пока проверки не подтверждены";
-pub(super) const MANUAL_CLOSED: &str =
-    "Задачу с репозиторием нельзя принять вручную в обход независимого ревью";
 
 /// Normalizes deliverable text (trim, collapse whitespace to single ASCII space, lowercase)
 /// and returns its lowercase 64-char SHA-256 hex digest.
@@ -234,8 +209,6 @@ pub(super) struct StampInput<'a> {
     pub scope: &'a str,
     pub stamp: u64,
     pub task_id: &'a str,
-    /// F91: since when the task's author runs its turn (`turnAt`).
-    pub task_turn_at: Option<u64>,
     pub task_status: &'a str,
     pub task_owner_ids: &'a [String],
     pub task_goal_id: Option<&'a str>,
@@ -243,16 +216,6 @@ pub(super) struct StampInput<'a> {
     pub prev_output: Option<&'a Value>,
     pub new_output: Option<&'a Value>,
     pub req: Option<&'a Acceptance>,
-    /// F91: the task works in a repository, so its acceptance needs the review below or the owner's mark.
-    pub has_repository: bool,
-    /// The one who decides left this approved commit as a branch.
-    pub kept: bool,
-    /// F07: the server mark of the task's integration stands for the head of its review ([`super::integration::stands_for`]).
-    pub integration_stands: bool,
-    /// F07: the mark's checks passed for its commit under a standing mark (the flag the document sets, from [`super::integration`]).
-    pub checks_confirmed: bool,
-    pub review: Option<&'a Value>,
-    pub models: super::review::Models<'a>,
 }
 
 impl<'a> BoardPass<'a> {
@@ -330,17 +293,9 @@ impl<'a> BoardPass<'a> {
             difficulty: req_diff,
             goal_id: req_goal,
             contributions: req_contributions,
-            accepted_without_review: mark,
-            review: stored_review,
+            ..
         } = input.req.ok_or("Проверьте формат подтверждения приёмки")?;
-        let _ = (
-            id,
-            accepted_by,
-            accepted_at,
-            req_diff,
-            req_goal,
-            stored_review,
-        );
+        let _ = (id, accepted_by, accepted_at, req_diff, req_goal);
         if !input.is_owner {
             return Err("Принять результат может только владелец проекта");
         }
@@ -359,45 +314,6 @@ impl<'a> BoardPass<'a> {
         }
         let contributions =
             validate_contributions(req_contributions, input.task_owner_ids, prev_agent)?;
-        let verdict = input.has_repository.then(|| {
-            super::review::approves(
-                input.review,
-                &computed_hash,
-                prev_at,
-                prev_agent,
-                super::review::Task {
-                    id: input.task_id,
-                    turn_at: input.task_turn_at,
-                },
-                input.models,
-            )
-        });
-        let without_review = match (verdict, mark) {
-            (None | Some(Ok(_)), None) => None,
-            (None | Some(Ok(_)), Some(_)) => return Err(MARK_NOT_NEEDED),
-            (Some(Err(_)), None) => return Err(REVIEW_REQUIRED),
-            (Some(Err(why)), Some(WithoutReview { reason, review })) => {
-                let _ = review;
-                if reason.trim().is_empty() || reason.chars().count() > 1000 {
-                    return Err(REASON_REQUIRED);
-                }
-                Some(json!({ "reason": reason, "review": why }))
-            }
-        };
-        if input.has_repository {
-            // F07 (97, 103): the integration first, then the checks of the project, which nothing confirms
-            // yet; the owner's reason is no way round the review for a task with a repository. A commit left
-            // as a branch has neither: it is accepted as it is, on its review.
-            if !input.kept && !input.integration_stands {
-                return Err(NOT_INTEGRATED);
-            }
-            if !input.kept && !input.checks_confirmed {
-                return Err(TESTS_UNCONFIRMED);
-            }
-            if without_review.is_some() {
-                return Err(MANUAL_CLOSED);
-            }
-        }
         let mut stamped = json!({
             "id": format!("acc:{}:{}:{}", input.scope.len(), input.scope, input.task_id),
             "acceptedBy": input.acting_id,
@@ -412,18 +328,6 @@ impl<'a> BoardPass<'a> {
         }
         if let Some(gid) = input.task_goal_id {
             stamped["goalId"] = Value::from(gid);
-        }
-        match without_review {
-            Some(mark) => stamped["acceptedWithoutReview"] = mark,
-            None if input.has_repository => {
-                let review = input.review.expect("a valid review exists");
-                stamped["review"] = json!({
-                    "reviewerId": review["reviewerId"],
-                    "version": review["version"],
-                    "models": review["models"],
-                });
-            }
-            None => {}
         }
         self.stamped.insert(input.task_id.to_owned(), stamped);
         Ok(())

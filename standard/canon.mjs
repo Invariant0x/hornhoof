@@ -6,13 +6,12 @@ import { validateBoundaries } from "./boundaries.mjs";
 import { frozenReport } from "./frozen.mjs";
 import { CanonSourceError, rulesFor } from "./canon/rules.mjs";
 import { memoErrors } from "./memo.mjs";
-import { contractErrors } from "./contracts.mjs";
 import { ownershipErrors } from "./ownership.mjs";
 import { platformNameErrors } from "./platform.mjs";
 import { crossOwnerCopies } from "./quality.mjs";
 import { treeErrors } from "./tree.mjs";
 
-/** The canon checks that look at the whole tree: tree, data ownership, contracts. `ids` narrows ownership and contracts to those slices. */
+/** The canon checks that look at the whole tree: tree, data ownership. `ids` narrows ownership to those slices. */
 export function canonErrors({ root = ".", ids = null, rules } = {}) {
   // Without a valid project.json there are no rules to check against: that is the only error to report.
   try { rulesFor(root, { rules }); } catch (error) {
@@ -23,7 +22,6 @@ export function canonErrors({ root = ".", ids = null, rules } = {}) {
   if (tree.length) return tree;
   return [
     ...ownershipErrors({ root, ids, rules }),
-    ...contractErrors({ root, ids }),
     ...platformNameErrors({ root, rules }),
     ...frozenReport(root).errors,
     ...memoErrors({ root, rules }),
@@ -43,8 +41,8 @@ export function validateCanon(options = {}) {
 }
 
 /**
- * The merged version: two branches can each be green and still break together (the same ID twice, a removed contract
- * field next to a new reader). Merges HEAD with `ref` in the object store only, unpacks the result in a temporary
+ * The merged version: two branches can each be green and still break together (the same ID twice, a removed operation
+ * next to a new caller). Merges HEAD with `ref` in the object store only, unpacks the result in a temporary
  * folder and runs the canon and boundary checks there. Nothing in the working tree changes.
  */
 export function validateMerged(ref, { root = "." } = {}) {

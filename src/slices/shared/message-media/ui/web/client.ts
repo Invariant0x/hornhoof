@@ -186,3 +186,38 @@ export function fileLink(
     return undefined;
   }
 }
+
+/** A file that stays in a conversation: made by an agent, or passed on to it. A task's card shows these. */
+export type ThreadFile = MediaRef & { from: "made" | "used" };
+
+const isThreadFile = (v: unknown): v is ThreadFile =>
+  isMediaRef(v) && ((v as ThreadFile).from === "made" || (v as ThreadFile).from === "used");
+
+/** The conversation's files that are there for good, the newest first. */
+export async function threadFiles(thread: string, signal?: AbortSignal): Promise<ThreadFile[]> {
+  const path = `${ENDPOINT}/${threadOf(thread)}/media`;
+  const headers = new Headers({ Accept: "application/json" });
+  const res = await fetch(path, request({ method: "GET", headers, signal }));
+  if (res.status !== 200) throw await refusal(res);
+  const value: unknown = await res.json().catch(() => null);
+  const files = isObject(value) ? value.files : undefined;
+  if (!Array.isArray(files) || !files.every(isThreadFile)) {
+    throw new MediaError(res.status, "media_failed", "Некорректный ответ сервера");
+  }
+  return files;
+}
+
+/** A draft the owner put on a task stays with it. */
+export async function keepMedia(thread: string, id: string): Promise<void> {
+  const headers = new Headers({ Accept: "application/json", "X-Hornhoof": "bridge" });
+  const res = await fetch(`${mediaUrl(thread, id)}/keep`, request({ method: "POST", headers }));
+  if (res.status !== 204) throw await refusal(res);
+}
+
+/** The captain's files of a talk that stand on no task yet go with these tasks: references, not the bytes. */
+export async function pinFiles(talk: string, tasks: readonly string[]): Promise<void> {
+  const headers = new Headers({ Accept: "application/json", "Content-Type": "application/json", "X-Hornhoof": "bridge" });
+  const path = `${ENDPOINT}/${threadOf(talk)}/media/pin`;
+  const res = await fetch(path, request({ method: "POST", headers, body: JSON.stringify({ tasks }) }));
+  if (res.status !== 204) throw await refusal(res);
+}

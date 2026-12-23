@@ -139,19 +139,6 @@ pub(super) fn tick(calls: &dyn Calls, paused: bool) {
             Some("gone") if task => {
                 report(calls, letter, "gone", told);
             }
-            Some("completed") if letter["board"] == true => {
-                // Once the board has taken the reply the mailbox drops its text, so it is told once.
-                let Some(answer) = told["text"].as_str().filter(|a| !a.is_empty()) else {
-                    continue;
-                };
-                let input = json!({ "agent": letter["agent"], "id": letter["id"], "end": "answered", "answer": answer });
-                let written = calls.call("shared/assignments", "turn", input);
-                // A conflict is asked again; any other refusal would be refused the same way.
-                if written.is_some_and(|w| w["status"] != 409) {
-                    let input = json!({ "agent": letter["agent"], "id": letter["id"] });
-                    calls.call("shared/inbox", "taken", input);
-                }
-            }
             Some("completed" | "gone") => {}
             // Waiting, or the mailbox cannot be asked: the agent gets nothing new.
             waiting => {

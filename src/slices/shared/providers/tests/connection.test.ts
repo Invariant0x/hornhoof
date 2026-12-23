@@ -10,50 +10,30 @@ import {
   type Msg,
 } from "../ui/web/client";
 import { ApiError } from "#api";
-import { describe, expect, it, test, vi } from "vitest";
-import { isVerificationUrl } from "../ui/web/verification";
+import { describe, expect, test, vi } from "vitest";
 import client from "../ui/web/client.ts?raw";
 import link from "../ui/web/ProviderLink.tsx?raw";
 
 const consult = (...args: [string, string, Msg[]?, Parameters<typeof chatAt>[4]?]) => chatAt(endpoint, ...args);
 
-test("a 24,000 character instruction survives preflight with the most recent complete history", async () => {
+test("a long instruction survives preflight with the most recent complete history", async () => {
   const send = vi.fn(
     async (_url: string, _init: RequestInit) => new Response(JSON.stringify({ reply: "ok" })),
   );
   vi.stubGlobal("fetch", send);
   try {
-    const prompt = "я".repeat(24_000);
-    const old = { role: "assistant" as const, text: "z".repeat(20_000) };
+    const prompt = "я".repeat(100_000);
+    const old = { role: "assistant" as const, text: "z".repeat(25_000) };
     const recent = { role: "user" as const, text: "y".repeat(10_000) };
     await consult("main", prompt, [old, recent]);
     const body = String(send.mock.calls[0]![1].body);
-    expect(new TextEncoder().encode(body).length).toBeLessThanOrEqual(65_536);
     expect(JSON.parse(body)).toMatchObject({ message: prompt, history: [recent] });
-    await expect(consult("main", prompt + "!")).rejects.toThrow(/24,000/);
-    await expect(consult("main", "🚀".repeat(24_000))).rejects.toThrow(/65,536/);
+    await expect(consult("main", "я".repeat((1 << 20) + 1))).rejects.toThrow();
+    await expect(consult("main", "🚀".repeat(1 << 20))).rejects.toThrow(/4 MB/);
     expect(send).toHaveBeenCalledTimes(1);
   } finally {
     vi.unstubAllGlobals();
   }
-});
-
-describe("isVerificationUrl", () => {
-  it.each([
-    ["https://auth.openai.com/codex/device", true],
-    ["http://auth.openai.com/codex/device", false],
-    ["https://user:pass@auth.openai.com/codex/device", false],
-    ["https://auth.openai.com/codex/device?redirect=https://evil.example", false],
-    ["https://auth.openai.com/codex/device/", false],
-    ["https://auth.openai.com/codex/device#x", false],
-    ["https://auth.openai.com.evil.example/codex/device", false],
-    ["https://evil.example/https://auth.openai.com/codex/device", false],
-    ["https://chatgpt.com/codex/device", false],
-    [" https://auth.openai.com/codex/device", false],
-    ["", false],
-  ])("проверка ссылки входа %j → %s", (url, expected) => {
-    expect(isVerificationUrl(url)).toBe(expected);
-  });
 });
 
 test("consult only sends the explicit profile and bounded history, without switching or retrying", async () => {
@@ -187,58 +167,6 @@ test("UI errors never expose secrets, keys, or verification URLs", async () => {
       const msg = err instanceof Error ? err.message : String(err);
       return !msg.includes("sk-secret") && !msg.includes("access_token");
     });
-  } finally {
-    vi.unstubAllGlobals();
-  }
-});
-
-test("chatAt sends optional responseSchema and includes it in the 65,536-byte budget", async () => {
-  const send = vi.fn(
-    async (_url: string, _init: RequestInit) => new Response(JSON.stringify({ reply: "{}" })),
-  );
-  vi.stubGlobal("fetch", send);
-  try {
-    const schema = {
-      type: "object" as const,
-      properties: {
-        title: { type: "string" as const, minLength: 1, maxLength: 60 },
-        items: {
-          type: "array" as const,
-          items: { type: "string" as const, minLength: 1, maxLength: 40 },
-          minItems: 1,
-          maxItems: 4,
-        },
-      },
-      required: ["title", "items"],
-      additionalProperties: false as const,
-    };
-    await chatAt(endpoint, "p1", "plain chat", [], undefined, undefined, "mira", "plain chat");
-    expect(JSON.parse(String(send.mock.calls[0]![1].body))).not.toHaveProperty("responseSchema");
-
-    const recent = { role: "user" as const, text: "x".repeat(200) };
-    await chatAt(endpoint, "p1", "plan", [recent], undefined, undefined, "mira", "plan", schema);
-    const structured = JSON.parse(String(send.mock.calls[1]![1].body));
-    expect(structured.responseSchema).toEqual(schema);
-    expect(structured.history).toEqual([recent]);
-
-    // Byte accounting includes responseSchema and trims or rejects when exceeding 65,536 bytes.
-    const filler = "я".repeat(24_000);
-    const bigSchema = {
-      type: "object" as const,
-      properties: Object.fromEntries(
-        Array.from({ length: 12 }, (_, i) => [
-          `field_${i}_${"a".repeat(50)}`,
-          { type: "string" as const, minLength: 1, maxLength: 100 },
-        ]),
-      ),
-      required: Array.from({ length: 12 }, (_, i) => `field_${i}_${"a".repeat(50)}`),
-      additionalProperties: false as const,
-    };
-    const wide = { role: "user" as const, text: "z".repeat(16_800) };
-    await chatAt(endpoint, "p1", filler, [wide], undefined, undefined, "mira", undefined, bigSchema);
-    const raw = String(send.mock.calls[2]![1].body);
-    expect(new TextEncoder().encode(raw).length).toBeLessThanOrEqual(65_536);
-    expect(JSON.parse(raw).history).toEqual([]);
   } finally {
     vi.unstubAllGlobals();
   }

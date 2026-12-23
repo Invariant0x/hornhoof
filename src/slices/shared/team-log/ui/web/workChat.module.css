@@ -299,6 +299,14 @@
   color: var(--soft);
   text-align: center;
 }
+.waiting {
+  align-self: flex-end;
+  max-width: 80%;
+  margin: 0;
+  color: var(--soft);
+  font-size: 13px;
+  text-align: right;
+}
 .welcome {
   container-type: size;
   flex: 1;
@@ -474,6 +482,14 @@
 .by {
   color: var(--ice);
 }
+.frame .more {
+  display: block;
+  margin-top: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-decoration: underline;
+}
 .bubble[data-outsider] .by {
   color: var(--soft);
   font-style: italic;
@@ -489,6 +505,10 @@
 }
 .row[data-who="me"] {
   align-self: flex-end;
+}
+/* Several write at once: no one's portrait, the bubble stays in the messages' column. */
+.row > .bubble:first-child:not([data-who="me"]) {
+  margin-left: 40px;
 }
 .row .face {
   width: 32px;

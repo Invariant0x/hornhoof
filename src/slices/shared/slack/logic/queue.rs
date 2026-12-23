@@ -1,6 +1,6 @@
 //! The queues of shared/slack: what is taken from Slack once, in order, what waits to go out and for how long.
 
-use super::model::{App, Failed, Incoming, State, hex};
+use super::model::{App, Consent, Failed, Incoming, State, hex};
 use sha2::{Digest, Sha256};
 
 pub(crate) const MAX_INCOMING: usize = 1000;
@@ -23,11 +23,12 @@ pub(crate) fn request_id(team: &str, channel: &str, ts: &str) -> String {
 
 /// Slack timestamps are `seconds.microseconds` strings; they order as numbers, not as text.
 pub(crate) fn ts_after(a: &str, b: &str) -> bool {
-    let key = |t: &str| {
-        let (s, u) = t.split_once('.').unwrap_or((t, "0"));
-        (s.parse::<u64>().unwrap_or(0), u.parse::<u64>().unwrap_or(0))
-    };
-    key(a) > key(b)
+    ts_key(a) > ts_key(b)
+}
+
+pub(crate) fn ts_key(ts: &str) -> (u64, u64) {
+    let (s, u) = ts.split_once('.').unwrap_or((ts, "0"));
+    (s.parse().unwrap_or(0), u.parse().unwrap_or(0))
 }
 
 impl State {
@@ -44,18 +45,28 @@ impl State {
             .filter(|_| same_team)
             .map_or(now, |a| a.connected_at);
         if !same_team {
-            self.channels.clear();
-            self.cursors.clear();
-            self.seen.clear();
-            self.incoming.clear();
-            self.awaiting.clear();
-            self.outgoing.clear();
-            for link in self.links.values_mut() {
-                link.threads.clear();
-            }
+            self.forget_workspace();
         }
         self.app = Some(app);
         !same_team
+    }
+
+    /// What belongs to the workspace left behind, the owner's consent to send there too. Links stay.
+    pub fn forget_workspace(&mut self) {
+        self.consent = Consent::default();
+        self.codes.clear();
+        self.pending.clear();
+        self.channels.clear();
+        self.cursors.clear();
+        self.seen.clear();
+        self.incoming.clear();
+        self.awaiting.clear();
+        self.outgoing.clear();
+        self.failed.clear();
+        for link in self.links.values_mut() {
+            link.threads.clear();
+            link.heard.clear();
+        }
     }
 
     /// Takes one message read from Slack. A repeat of the same `(channel, ts)` is ignored, and the cursor of
@@ -64,10 +75,7 @@ impl State {
         let Some(team) = self.app.as_ref().map(|a| a.team_id.clone()) else {
             return false;
         };
-        let current = self.cursors.get(cursor).map(String::as_str);
-        if current.is_none_or(|c| ts_after(&message.ts, c)) {
-            self.cursors.insert(cursor.to_owned(), message.ts.clone());
-        }
+        self.advance(cursor, &message.ts);
         let key = message_key(&team, &message.channel, &message.ts);
         if self.seen.contains(&key) {
             return false;
@@ -95,6 +103,13 @@ impl State {
         }
         self.incoming.push(message);
         true
+    }
+
+    /// The cursor of a channel or thread moves only forward.
+    pub fn advance(&mut self, cursor: &str, ts: &str) {
+        if self.cursors.get(cursor).is_none_or(|c| ts_after(ts, c)) {
+            self.cursors.insert(cursor.to_owned(), ts.to_owned());
+        }
     }
 
     /// The next incoming message whose earlier messages of the same channel and thread are done.

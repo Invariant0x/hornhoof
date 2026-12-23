@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "#api";
 import { Button, Notice, Select, Loading } from "#controls";
-import { useCopy } from "#locale";
+import { useCopy, useLocale } from "#locale";
 import type { Directory, Feature } from "@contract";
 import type { InboxController, InboxLetter, InboxPage } from "./delivery";
 import { inboxCopy, type InboxCopy } from "./locale";
@@ -56,10 +56,10 @@ function mergeUniqueLetters(
   return merged;
 }
 
-function formatTime(iso: string): string {
+export function formatTime(iso: string, language: string): string {
   const parsed = Date.parse(iso);
   if (Number.isNaN(parsed)) return iso;
-  return new Date(parsed).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return new Date(parsed).toLocaleTimeString(language, { hour: "2-digit", minute: "2-digit" });
 }
 
 /** Where a letter comes from: the chat with a person, the lounge, a group; otherwise the source's own name. */
@@ -76,6 +76,7 @@ export default function InboxView({
   inbox,
 }: InboxProps) {
   const copy = useCopy(inboxCopy);
+  const { language } = useLocale();
   const agents = useMemo(
     () => (directory?.members ?? []).filter((m) => m.kind === "agent"),
     [directory],
@@ -170,7 +171,7 @@ export default function InboxView({
                 <span className={styles.sender}>{letter.sender.name}</span>
                 <span>{fromWhere(copy, letter)}</span>
                 {letter.deliveryState === "claimed" && <span className={styles.reading}>{copy.reading}</span>}
-                <time dateTime={letter.receivedAt}>{formatTime(letter.receivedAt)}</time>
+                <time dateTime={letter.receivedAt}>{formatTime(letter.receivedAt, language)}</time>
               </div>
               <p className={styles.text}>{letter.text}</p>
             </li>

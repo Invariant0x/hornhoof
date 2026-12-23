@@ -20,7 +20,8 @@ pub(super) fn handle(_who: &Principal, op: &str, input: Value) -> Result<Value, 
             let agent = word("agent").ok_or(OperationError::Invalid("agent"))?;
             let task = word("task").map(str::to_owned);
             let reason = word("reason").unwrap_or_default();
-            Ok(api::asked(agent, task, word("name"), reason))
+            let notes = input.get("notes");
+            Ok(api::asked(agent, task, word("name"), reason, notes))
         }
         "secret" => {
             let entry = word("entry").ok_or(OperationError::Invalid("entry"))?;

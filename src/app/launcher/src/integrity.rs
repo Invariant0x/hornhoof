@@ -20,6 +20,9 @@ const BUF_SIZE: usize = 64 * 1024;
 #[derive(Debug, Deserialize)]
 pub struct Manifest {
     pub image_id: String,
+    /// The second name of the same image: the classic store knows it by its config, containerd by `image_id`.
+    #[serde(default)]
+    pub image_config: Option<String>,
     pub image_sha256: String,
     pub launcher_sha256: String,
     #[serde(default)]
@@ -95,12 +98,8 @@ fn read_manifest(root: &Path) -> crate::Result<Manifest> {
     let manifest: Manifest =
         serde_json::from_slice(&data).map_err(|e| format!("Invalid {MANIFEST_FILE}: {e}"))?;
 
-    let id_ok = manifest
-        .image_id
-        .strip_prefix("sha256:")
-        .map(is_hex64)
-        .unwrap_or(false);
-    if !id_ok {
+    let id_ok = |id: &String| id.strip_prefix("sha256:").is_some_and(is_hex64);
+    if !id_ok(&manifest.image_id) || !manifest.image_config.iter().all(id_ok) {
         return Err(
             "Invalid image_id in manifest.json. Expected sha256: followed by 64 hex digits."
                 .to_string(),
@@ -124,8 +123,8 @@ fn resolved_launcher_file(manifest: &Manifest) -> crate::Result<&str> {
     }
 }
 
-/// Verify both checksums and return the canonical image ID.
-pub fn verify(root: &Path) -> crate::Result<String> {
+/// Verify both checksums and return the names Docker may give the image, the manifest's first.
+pub fn verify(root: &Path) -> crate::Result<Vec<String>> {
     let manifest = read_manifest(root)?;
     let launcher_rel = resolved_launcher_file(&manifest)?;
 
@@ -139,7 +138,11 @@ pub fn verify(root: &Path) -> crate::Result<String> {
         return Err("Image checksum mismatch. Download the installer again.".to_string());
     }
 
-    Ok(manifest.image_id.to_ascii_lowercase())
+    Ok([Some(manifest.image_id), manifest.image_config]
+        .into_iter()
+        .flatten()
+        .map(|id| id.to_ascii_lowercase())
+        .collect())
 }
 
 #[cfg(test)]
@@ -223,7 +226,19 @@ mod tests {
     fn valid_kit_returns_image_id() {
         let t = TempDir::new();
         make_kit(&t.0, b"launcher-bytes", b"image-bytes");
-        assert_eq!(verify(&t.0).unwrap(), image_id());
+        assert_eq!(verify(&t.0).unwrap(), [image_id()]);
+
+        // A kit names its image for both of Docker's stores.
+        let path = t.0.join(MANIFEST_FILE);
+        let mut manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let config = format!("sha256:{}", "CD".repeat(32));
+        manifest["image_config"] = config.clone().into();
+        fs::write(&path, manifest.to_string()).unwrap();
+        assert_eq!(
+            verify(&t.0).unwrap(),
+            [image_id(), config.to_ascii_lowercase()]
+        );
     }
 
     #[test]
@@ -316,7 +331,7 @@ mod tests {
             serde_json::to_vec(&manifest).unwrap(),
         )
         .unwrap();
-        assert_eq!(verify(&t.0).unwrap(), image_id());
+        assert_eq!(verify(&t.0).unwrap(), [image_id()]);
     }
 
     #[cfg(unix)]
@@ -348,7 +363,7 @@ mod tests {
             serde_json::to_vec(&manifest).unwrap(),
         )
         .unwrap();
-        assert_eq!(verify(&t.0).unwrap(), image_id());
+        assert_eq!(verify(&t.0).unwrap(), [image_id()]);
 
         let bad = serde_json::json!({
             "image_id": image_id(),

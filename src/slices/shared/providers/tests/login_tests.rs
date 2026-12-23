@@ -164,7 +164,8 @@ impl Run {
     }
 
     async fn send(&mut self, task: Operation, body: Value, expect: StatusCode) -> Value {
-        let (status, value, text) = call(operate(self.state.clone(), body, task, false).await).await;
+        let (status, value, text) =
+            call(operate(self.state.clone(), body, task, false).await).await;
         assert_eq!(status, expect, "{}: {text}", self.kind);
         if value["status"] != "waiting" {
             self.quiet.push(text);

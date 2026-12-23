@@ -92,7 +92,7 @@ async fn a_phone_paired_over_wifi_is_opened_seen_and_tapped_through_its_own_tran
             post(&app, "/frame", json!({"session": session})).await.0,
             200
         );
-        let tap = json!({"session": session, "sequence": 1, "operation": {"kind": "tap", "x": 0, "y": 0}});
+        let tap = json!({"session": session, "operation": {"kind": "tap", "x": 0, "y": 0}});
         assert_eq!(post(&app, "/action", tap).await.0, 204, "{model}");
         let calls = calls.lock().unwrap();
         assert!(
@@ -161,7 +161,7 @@ async fn a_draft_is_refused_unless_the_phone_was_opened_for_one_and_adb_is_not_a
         200
     );
     let asked = calls.lock().unwrap().len();
-    let draft = json!({"session": session, "sequence": 1, "operation": {"kind": "draft", "text": "a note", "photo": null}});
+    let draft = json!({"session": session, "operation": {"kind": "draft", "text": "a note", "photo": null}});
     assert_eq!(
         post(&app, "/action", draft).await,
         (403, json!({"error": "denied"}))
@@ -204,8 +204,7 @@ async fn wrong_origin_or_no_session_is_rejected_before_adb() {
                 "{path}"
             );
         }
-        let any =
-            json!({"session": "x", "sequence": 1, "operation": {"kind": "key", "key": "home"}});
+        let any = json!({"session": "x", "operation": {"kind": "key", "key": "home"}});
         assert_eq!(post(&app, "/action", any).await.0, 403);
     }
     assert!(

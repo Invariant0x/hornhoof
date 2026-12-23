@@ -1,6 +1,6 @@
 //! What the task-copies slice offers to other slices (see `contract/operations.json`): the folder of a
 //! task's prepared copy, for the one turn of an agent that works on that task (providers, terminals),
-//! and the head commit of its branch (`head`, the version an F91 review names).
+//! and the head commit of its branch (`head`, so that only what the mirror lacks is handed in).
 //! A conversation, a meeting or a private chat never asks for it.
 //!
 //! `open_copy` (F91, decision A) lends the copy's folder itself to the executor's turn, through the
@@ -42,7 +42,7 @@ pub(super) fn handle(who: &Principal, op: &str, input: Value) -> Result<Value, O
         }
         "accept_work" => super::api::accept_work(who, &input),
         "drop_received" => super::api::drop_received(who, &input),
-        "review_packet" => super::api::review_packet(who, &input),
+        "forget_ship" => super::api::forget_ship(),
         // F66 D: the owner's alone (the process `work` calls as the owner, never as the agent).
         "keep_session" => super::api::keep_session(who, &input),
         "accept_kept" => super::api::accept_kept(who, &input),
@@ -80,12 +80,9 @@ pub(super) fn open(who: &Principal, op: &str, input: Value) -> Result<Lent, Oper
         .as_str()
         .filter(|id| !id.is_empty() && id.len() <= 100)
         .ok_or(OperationError::Invalid("invalid_input"))?;
-    // The executor's turn only: the reviewer's never enters the author's copy, nor hands work in.
     // The caller always names the turn (F65): no other caller gets the copy by saying nothing.
-    match input.get("taskTurn") {
-        Some(turn) if turn == "work" => {}
-        Some(turn) if turn == "review" => return Err(OperationError::Forbidden),
-        _ => return Err(OperationError::Invalid("invalid_input")),
+    if input.get("taskTurn").is_none_or(|turn| turn != "work") {
+        return Err(OperationError::Invalid("invalid_input"));
     }
     if op == "open_copy" {
         // H2: the turn names its token; only that turn's end takes its mark away.

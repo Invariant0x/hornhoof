@@ -104,7 +104,6 @@ impl Error {
     const MACHINE_OUTDATED: Self = Self(StatusCode::CONFLICT, "machine-update");
     /// F96: this server is leaving for another version and takes no turn: the letter waits.
     const LEAVING: Self = Self(StatusCode::CONFLICT, "restarting");
-    const CODE_TASK_OPEN: Self = Self(StatusCode::CONFLICT, "code-task-open");
     const LOCAL_ADDRESS: Self = Self(StatusCode::CONFLICT, "local-address");
     const NO_CONNECTION: Self = Self(StatusCode::CONFLICT, "no-connection");
     const KEY_REFUSED: Self = Self(StatusCode::CONFLICT, "key-refused");
@@ -186,7 +185,6 @@ impl Error {
             Self::MACHINE_OFFLINE,
             Self::LETTER_RUNNING,
             Self::OUTCOME_UNKNOWN,
-            Self::CODE_TASK_OPEN,
             Self::LOCAL_ADDRESS,
             Self::NO_CONNECTION,
             Self::KEY_REFUSED,
@@ -520,14 +518,39 @@ fn work_slice_relay() -> fleet::ModelRelay {
 /// The vault of this installation as a ship (`agent` of `shared/vault`).
 fn vault_slice() -> fleet::ShipVault {
     fleet::ShipVault(std::sync::Arc::new(|input| {
-        app_platform::operations::call(
-            "shared/vault",
-            &app_platform::documents::crew_principal("machines", "Service"),
-            "agent",
-            input,
-            super::resources(),
+        let who = app_platform::documents::crew_principal("machines", "Service");
+        // The files of the ship and its phones are asked by the same road.
+        if let Some(file) = input.get("file") {
+            return app_platform::operations::call(
+                "shared/message-media",
+                &who,
+                "agent",
+                json!({"agent": input["agent"], "task": input["task"], "file": file}),
+                super::resources(),
+            )
+            .unwrap_or_else(
+                |_| json!({"status": 503, "body": {"error": "Файлы корабля не отвечают"}}),
+            );
+        }
+        match input.get("phone") {
+            Some(phone) => app_platform::operations::call(
+                "shared/phones",
+                &who,
+                "agent",
+                json!({"agent": input["agent"], "line": phone["line"], "ask": phone["ask"]}),
+                super::resources(),
+            ),
+            None => app_platform::operations::call(
+                "shared/vault",
+                &who,
+                "agent",
+                input,
+                super::resources(),
+            ),
+        }
+        .unwrap_or_else(
+            |_| json!({"status": 503, "body": {"error": "Хранилище корабля не отвечает"}}),
         )
-        .unwrap_or_else(|_| json!({"status": 503, "body": {"error": "Хранилище корабля не отвечает"}}))
     }))
 }
 pub(super) fn router() -> Router {
@@ -547,7 +570,6 @@ pub(super) fn router() -> Router {
         });
     }
     routes(dir)
-        .layer(Extension(sign_in::CodeTasks::platform()))
         .layer(Extension(CrewSource::platform()))
         .layer(Extension(lane_from_the_work_slice()))
         .layer(Extension(caps::Judge::platform()))
@@ -579,7 +601,7 @@ fn routes(dir: Service) -> Router {
         .route("/sign-in", post(sign_in::copy))
         .route("/sign-in/release", post(sign_in::release))
         .route("/{id}/providers/{*path}", get(proxy_get).post(proxy_post))
-        .layer(DefaultBodyLimit::max(128 * 1024))
+        .layer(DefaultBodyLimit::max(app_platform::ports::door::MAX_BODY))
         .layer(tower_http::set_header::SetResponseHeaderLayer::overriding(
             header::CACHE_CONTROL,
             axum::http::HeaderValue::from_static("no-store"),
@@ -739,14 +761,29 @@ impl Directory {
                 agent,
                 name,
                 reason,
+                notes,
+                phone,
+                file,
             } => {
                 let crew = crew()?;
                 let server = &self.identity.id;
                 let (agent, task) =
                     self.read(|book| book.fleet.vault_ask(&crew, server, from, agent))??;
-                let asked =
+                let mut asked =
                     json!({"agent": agent, "task": task, "name": name, "reason": reason});
-                Ok((200, (self.vault().0)(asked)))
+                if let Some(notes) = notes {
+                    asked["notes"] = notes.clone();
+                }
+                if let Some(phone) = phone {
+                    asked["phone"] = phone.clone();
+                }
+                if let Some(file) = file {
+                    asked["file"] = file.clone();
+                }
+                // The phones take their time: not on a thread of the server.
+                let ship = self.vault();
+                let answer = tokio::task::spawn_blocking(move || (ship.0)(asked)).await;
+                Ok((200, answer.map_err(|_| Error::STORAGE)?))
             }
             Command::Answer {
                 r#box,
@@ -770,7 +807,9 @@ impl Directory {
             } => {
                 let crew = crew()?;
                 let have = have.as_deref();
-                let told = self.fetch(from, &crew, session, token, *offset, have).await?;
+                let told = self
+                    .fetch(from, &crew, session, token, *offset, have)
+                    .await?;
                 Ok((200, told))
             }
             Command::Package {
@@ -966,7 +1005,7 @@ async fn proxy_post(
 ) -> DataResult {
     if matches!(path.as_str(), "rates" | "tokens" | "models")
         || !body.is_object()
-        || body.to_string().len() > 65536
+        || body.to_string().len() > fleet::MAX_BYTES
     {
         return Err(Error::INVALID);
     }
@@ -1137,7 +1176,7 @@ async fn ask_node(dir: &Shared, id: &str, path: &str, mut body: Value) -> DataRe
     // F91: a work turn on a task with code goes with a session for its package; a task with no code goes
     // as an ordinary turn, never with a number the machine knows nothing of.
     let mut task = None;
-    let named = body["taskId"].as_str().filter(|_| body["taskTurn"] != "review");
+    let named = body["taskId"].as_str();
     if let (true, Some(named), Some(agent)) = (path == "chat", named, body["agentId"].as_str()) {
         let (ready, agent, named) = (dir.tasks().ready, agent.to_owned(), named.to_owned());
         let asked = named.clone();
@@ -1258,11 +1297,6 @@ async fn through_the_fleet(dir: &Shared, call: FleetThrough<'_>) -> DataResult {
             .any(|m| m["id"] == agent && named(&m["effort"]));
     if leads && path == "chat" && !named(&request["effort"]) {
         request["effort"] = json!(app_core::OFFICER_EFFORT);
-    }
-    // A review is not run on a machine, and not moved to the server either: it is refused before anything is asked or charged.
-    if request["taskTurn"] == "review" {
-        let told = json!({"error": "review-not-on-machine", "code": "review_refused", "reason": "not_on_machine"});
-        return Ok((StatusCode::CONFLICT, Json(told)));
     }
     if node_profile {
         delegation::validate_for(path, &request, true)?;
@@ -1470,19 +1504,21 @@ async fn proxy(
     // Keystrokes: the machine knows neither the ship's pause nor the project's thresholds.
     if session
         && let Some(request) = body.as_mut()
-        && request["action"] == "input"
+        && matches!(request["action"].as_str(), Some("input" | "press"))
     {
         if pause::is_paused() {
             return Err(Error::keystrokes(423, "paused").unwrap_or(Error::PAUSED));
         }
         // F45: what may start a turn is marked at the threshold; the machine then judges as at home
         // (a running turn and the CLI's own question are still answered).
-        let submits = request["paste"] != true
-            && request["data"].as_str().is_some_and(|d| d.contains('\r'));
+        let submits =
+            request["paste"] != true && request["data"].as_str().is_some_and(|d| d.contains('\r'));
         let over = submits
-            && if let (Some(judge), Some(user), Some(crew)) =
-                (&call.judge, &call.user, crew.as_ref().and_then(CrewSource::read))
-            {
+            && if let (Some(judge), Some(user), Some(crew)) = (
+                &call.judge,
+                &call.user,
+                crew.as_ref().and_then(CrewSource::read),
+            ) {
                 caps::held(&dir, &crew, &id, request, (judge, user))
                     .await
                     .is_some()

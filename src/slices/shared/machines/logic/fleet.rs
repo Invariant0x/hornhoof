@@ -34,9 +34,9 @@ pub const SHARE_MIN: u8 = 10;
 pub const SHARE_MAX: u8 = 100;
 /// The most orders that wait for one machine, and the most a box prints or a reply carries at a time (bytes).
 const MAX_WAITING: usize = 64;
-pub const MAX_BYTES: usize = 64 * 1024;
+pub const MAX_BYTES: usize = 4 * app_platform::TEXT_BYTES;
 /// The most a request of the model, and its answer, are (bytes).
-pub const MODEL_MOST: usize = 2 * 1024 * 1024;
+pub const MODEL_MOST: usize = app_platform::ports::door::MAX_BODY;
 /// Why a box is stopped.
 const STOP_REASONS: [&str; 3] = ["done", "revoked", "machine_disconnected"];
 
@@ -482,7 +482,8 @@ impl Fleet {
         {
             return Err(Error::INVALID);
         }
-        if self.machines.contains_key(&join.machine) {
+        // A computer removed before comes back as new with a new code.
+        if self.machines.get(&join.machine).is_some_and(|m| !m.revoked) {
             return Err(Error::CONFLICT);
         }
         let machine = FleetMachine {
@@ -1131,7 +1132,7 @@ pub struct Joined {
 }
 /// What a machine may say of the state of a phone: the closed set, the words of adb (a session opens only on «device»). Anything else,
 /// «conflict» (the server's word) and «ready» included, is refused.
-pub const PHONE_STATUSES: [&str; 3] = ["device", "unauthorized", "offline"];
+pub const PHONE_STATUSES: [&str; 4] = ["device", "unauthorized", "offline", "unpaired"];
 /// The form of what a machine tells of its phones: at most 32; each a fingerprint of 64 lower-case hex, a name (as `valid_name`, at most
 /// 64 characters), a transport that is usb or wifi (typed on the wire), a status of `PHONE_STATUSES`; no fingerprint twice. Nothing of
 /// them is kept here.
@@ -1144,6 +1145,7 @@ pub fn check_phones(phones: &[PhoneReport]) -> Result<()> {
         if !valid_id(&phone.hardware_key)
             || !valid_name(&phone.model)
             || !PHONE_STATUSES.contains(&phone.status.as_str())
+            || phone.serial_mark.as_deref().is_some_and(|m| !valid_id(m))
             || !seen.insert(phone.hardware_key.as_str())
         {
             return Err(Error::INVALID);
@@ -1432,7 +1434,7 @@ impl Fleet {
         }
         Ok(())
     }
-    /// May this output go on: from the machine the box is booked on, for an agent the crew binds to it, at most 64 KiB at a time. Nothing
+    /// May this output go on: from the machine the box is booked on, for an agent the crew binds to it, at most [`MAX_BYTES`] at a time. Nothing
     /// is kept: the door answers «output-not-connected» to a passed output until the work slice reads it (step 4).
     pub fn output(
         &self,
@@ -1489,7 +1491,12 @@ impl Fleet {
                 WireOrder::Provider { path, body, .. } if path == "chat" => {
                     let agent = body["agentId"].as_str()?;
                     let profile = body["expectedProfile"].as_str()?;
-                    let there = super::delegation::local_id(server, super::delegation::FLEET, profile, agent);
+                    let there = super::delegation::local_id(
+                        server,
+                        super::delegation::FLEET,
+                        profile,
+                        agent,
+                    );
                     (there == named).then(|| (agent.to_owned(), None))
                 }
                 _ => None,
@@ -1604,11 +1611,14 @@ mod tests;
 /// The most the server waits for a phone, in milliseconds, whatever the caller allows.
 pub const PHONE_MOST_MS: u64 = 15_000;
 /// The verbs of an order for a phone.
-pub const PHONE_VERBS: [&str; 7] = ["tap", "swipe", "key", "text", "app", "url", "capture"];
-/// The verb of an order `{"<verb>": args}` and its arguments, when the form is right: exactly one verb of `PHONE_VERBS`; `tap {x, y}` and
-/// `swipe {x1, y1, x2, y2}` whole numbers 0..=10000; `key {key: back|home}`; `text {text}` of 1..=512 printable ASCII bytes; `app {package}` of
-/// at most 200 bytes, dotted words of two at least, each beginning with a letter; `url {url}` an http or https address of at most 2048 bytes
-/// without a space, a control byte or a backslash; `capture {}`. Any other field is a refusal.
+pub const PHONE_VERBS: [&str; 4] = ["shell", "capture", "pair", "type"];
+/// The most of a command of the shell of a phone, in bytes, and of what it printed.
+const COMMAND_MOST: usize = 32 * 1024;
+const OUTPUT_MOST: usize = 64 * 1024;
+/// The most of a text typed on a phone, in bytes.
+const TEXT_MOST: usize = 4096;
+/// The verb of an order `{"<verb>": args}` and its arguments, when the form is right: exactly one verb of `PHONE_VERBS`; `shell {command}` of 1 to
+/// `COMMAND_MOST` bytes with no NUL; `type {text}` of 1 to `TEXT_MOST` bytes; `capture {}`; `pair {code?, address?, service?}`, each of 1 to 64 bytes. Any other field is a refusal.
 pub fn check_phone_order(order: &Value) -> Option<(&'static str, Value)> {
     let mut entries = order.as_object()?.iter();
     let ((verb, args), None) = (entries.next()?, entries.next()) else {
@@ -1619,63 +1629,34 @@ pub fn check_phone_order(order: &Value) -> Option<(&'static str, Value)> {
         .copied()
         .find(|known| *known == verb.as_str())?;
     let fields = args.as_object()?;
-    // The arguments are exactly these names: a missing one or one more is a refusal.
-    let only = |names: &[&str]| {
-        fields.len() == names.len() && names.iter().all(|name| fields.contains_key(*name))
-    };
-    let whole = |name: &str| {
-        fields
-            .get(name)
-            .and_then(Value::as_u64)
-            .is_some_and(|n| n <= 10_000)
-    };
-    let text = |name: &str| fields.get(name).and_then(Value::as_str);
     let right = match verb {
-        "tap" => only(&["x", "y"]) && whole("x") && whole("y"),
-        "swipe" => {
-            only(&["x1", "y1", "x2", "y2"]) && ["x1", "y1", "x2", "y2"].into_iter().all(whole)
+        "shell" => {
+            fields.len() == 1
+                && fields
+                    .get("command")
+                    .and_then(Value::as_str)
+                    .is_some_and(|c| (1..=COMMAND_MOST).contains(&c.len()) && !c.contains('\0'))
         }
-        "key" => only(&["key"]) && matches!(text("key"), Some("back" | "home")),
-        "text" => {
-            only(&["text"])
-                && text("text").is_some_and(|text| {
-                    (1..=512).contains(&text.len())
-                        && text.bytes().all(|b| (b' '..=b'~').contains(&b))
-                })
+        "type" => {
+            fields.len() == 1
+                && fields
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .is_some_and(|t| (1..=TEXT_MOST).contains(&t.len()))
         }
-        "app" => only(&["package"]) && text("package").is_some_and(is_package),
-        "url" => only(&["url"]) && text("url").is_some_and(is_address),
+        "pair" => {
+            let known = ["code", "address", "service"];
+            let short = |v: &Value| v.as_str().is_some_and(|s| (1..=64).contains(&s.len()));
+            !fields.is_empty()
+                && fields
+                    .iter()
+                    .all(|(k, v)| known.contains(&k.as_str()) && short(v))
+        }
         _ => fields.is_empty(),
     };
     right.then(|| (verb, args.clone()))
 }
-/// A package of an app: at most 200 bytes, dotted words (two at least) that begin with a letter and have letters, digits and underscores.
-fn is_package(name: &str) -> bool {
-    let word = |part: &str| {
-        let mut chars = part.chars();
-        chars.next().is_some_and(|c| c.is_ascii_alphabetic())
-            && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
-    };
-    name.len() <= 200 && name.split('.').count() >= 2 && name.split('.').all(word)
-}
-/// An address to open: at most 2048 bytes with no space, control byte, DEL or backslash, `http://` or `https://` (any case), and a host before the
-/// first `/`, `?` or `#`, without an `@`. (The phone's own slice reads it again, narrowly; this is the shape the server lets through.)
-fn is_address(text: &str) -> bool {
-    if text.len() > 2048 || text.bytes().any(|b| b <= b' ' || b == 0x7f || b == b'\\') {
-        return false;
-    }
-    let lower = text.get(..8).unwrap_or(text).to_ascii_lowercase();
-    let Some(scheme) = ["https://", "http://"]
-        .into_iter()
-        .find(|scheme| lower.starts_with(scheme))
-    else {
-        return false;
-    };
-    let rest = &text[scheme.len()..];
-    let authority = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
-    !authority.is_empty() && !authority.contains('@')
-}
-/// What a machine says in answer to an order for a phone, in the words `finish_order` has: `done` with nothing in it, or `refused` with
+/// What a machine says in answer to an order for a phone, in the words `finish_order` has: `done` with what a command printed, or `refused` with
 /// the word of one of the refusals a machine may give (any other word is `timeout_delivered`: the order was with the machine, so it may have been done). Anything else is not an answer.
 fn phone_answer(
     status: &str,
@@ -1696,6 +1677,10 @@ fn phone_answer(
             right.then(|| ("done".to_owned(), json!({"frame": {"mime": "image/png"}})))
         }
         "done" if fields.is_empty() => Some(("done".to_owned(), json!({}))),
+        "done" if fields.len() == 1 => {
+            let output = fields.get("output")?.as_str()?;
+            (output.len() <= OUTPUT_MOST).then(|| ("done".to_owned(), json!({ "output": output })))
+        }
         "refused" if fields.len() == 1 => {
             let word = fields.get("code")?.as_str()?;
             let code = [

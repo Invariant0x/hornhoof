@@ -13,7 +13,7 @@ use std::{
 };
 
 pub const PATH: &str = "/api/shared/machines/inbound";
-pub const LIMIT: usize = 512 * 1024;
+pub const LIMIT: usize = app_platform::ports::door::MAX_BODY;
 type Response = Pin<Box<dyn Future<Output = Result<Envelope>> + Send>>;
 pub type Transport = Arc<dyn Fn(String, Envelope, u64) -> Response + Send + Sync>;
 

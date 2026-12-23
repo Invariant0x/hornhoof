@@ -178,7 +178,7 @@ function Metric({ value, block }: { value: Reading; block: Block }) {
 export default function Overview({ goal, board, onTasks, onDiscuss }: GoalProps) {
   const words = useCopy(copy);
   const accepted = normaliseBoard(board);
-  if (!goal || !accepted.blocks.length || !hasActivity(goal)) return null;
+  if (!goal || !hasActivity(goal)) return null;
   const data = summary(goal);
   const visible = accepted.blocks.flatMap((block) => {
     const measure = reading(block, data);

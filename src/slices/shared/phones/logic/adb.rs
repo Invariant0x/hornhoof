@@ -6,10 +6,15 @@ use super::{
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use std::{process::Stdio, time::Duration};
+use std::{
+    pin::Pin,
+    process::Stdio,
+    task::{Context, Poll},
+    time::Duration,
+};
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    process::Command,
+    io::{AsyncRead, AsyncReadExt, AsyncWriteExt, ReadBuf},
+    process::{Child, ChildStdout, Command},
     time::timeout,
 };
 
@@ -18,6 +23,17 @@ const LIST_LIMIT: usize = 64 * 1024;
 const META_LIMIT: usize = 4 * 1024;
 const LIST_TIMEOUT: Duration = Duration::from_secs(5);
 const CMD_TIMEOUT: Duration = Duration::from_secs(8);
+/// A command of an agent is its own business; the time only ends one that hangs. A caller that waits less cuts it
+/// sooner (an order to a machine).
+const SHELL_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+/// The shell of the phone reads the command of an agent from stdin, so that nothing of it is quoted; what it prints is
+/// cut at what a reply can carry, and its exit code follows on a line of its own.
+const SHELL: &str = "sh 2>&1 | head -c 40000; code=${PIPESTATUS[0]}; echo; echo exit $code";
+const SHELL_LIMIT: usize = 64 * 1024;
+/// `Type.java` of this folder, built.
+const TYPER: &[u8] = include_bytes!("type.dex");
+/// An apk goes over the cable and is checked by the phone: minutes, not the seconds of a command.
+const INSTALL_TIMEOUT: Duration = Duration::from_secs(300);
 const PROBE_TIMEOUT: Duration = Duration::from_millis(500);
 
 fn is_trusted_binary(path: &str) -> bool {
@@ -39,6 +55,8 @@ pub(super) struct Adb {
     pub program: Option<std::path::PathBuf>,
     /// Where the ADB server must be listening before adb is asked at all (see `run`).
     pub probe: std::net::SocketAddr,
+    /// The home of an ADB server of our own, for its keys; `None`: the computer's server is borrowed.
+    pub own: Option<std::path::PathBuf>,
     #[cfg(test)]
     pub mock: Option<Mock>,
     #[cfg(test)]
@@ -73,6 +91,7 @@ impl Adb {
             in_container,
             program: None,
             probe: LOOPBACK_SERVER,
+            own: None,
             #[cfg(test)]
             mock: None,
             #[cfg(test)]
@@ -88,10 +107,16 @@ impl Adb {
 
     fn platform(&self) -> Option<Platform> {
         #[cfg(test)]
-        if let Some(forced) = self.platform {
-            return Some(forced);
+        let platform = self
+            .platform
+            .or_else(|| Platform::current(self.in_container));
+        #[cfg(not(test))]
+        let platform = Platform::current(self.in_container);
+        match platform {
+            // A server of our own listens in the container, as one of a native Linux does.
+            Some(Platform::LinuxDocker) if self.own.is_some() => Some(Platform::LinuxNative),
+            platform => platform,
         }
-        Platform::current(self.in_container)
     }
 
     // The adb program: a stand-in handed in by a test, else the platform's own trusted one.
@@ -110,11 +135,74 @@ impl Adb {
         if !platform.needs_loopback_probe() {
             return Ok(());
         }
+        let there = self.listening().await;
+        match &self.own {
+            Some(home) if there.is_err() => {
+                self.start(platform, home).await?;
+                self.listening().await
+            }
+            _ => there,
+        }
+    }
+
+    async fn listening(&self) -> Result<()> {
         match timeout(PROBE_TIMEOUT, tokio::net::TcpStream::connect(self.probe)).await {
             Ok(Ok(_)) => Ok(()),
             Ok(Err(_)) => Err(Error::Unavailable),
             Err(_) => Err(Error::Timeout),
         }
+    }
+
+    /// Starts the ADB server of this container, which stays on after the call. It hears this container alone.
+    async fn start(&self, platform: Platform, home: &std::path::Path) -> Result<()> {
+        let mut start = Command::new(self.program(platform)?);
+        start.env_clear().env("HOME", home);
+        start.args(["-P", "5037", "start-server"]);
+        let quiet = start
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        match timeout(CMD_TIMEOUT, quiet.status()).await {
+            Ok(Ok(status)) if status.success() => Ok(()),
+            _ => Err(Error::Unavailable),
+        }
+    }
+
+    /// What adb is told: where its server is, which transport, and the command.
+    fn full(&self, transport: Option<u64>, args: &[&str]) -> Result<Vec<String>> {
+        let platform = self.platform().ok_or(Error::Unavailable)?;
+        let mut full: Vec<String> = platform.host_args().iter().map(|a| a.to_string()).collect();
+        if let Some(t) = transport {
+            full.extend(["-t".to_owned(), t.to_string()]);
+        }
+        full.extend(args.iter().map(|a| a.to_string()));
+        #[cfg(test)]
+        self.real
+            .iter()
+            .for_each(|hear| hear(&full.iter().map(String::as_str).collect::<Vec<_>>()));
+        Ok(full)
+    }
+
+    /// The adb process of one call, not yet started.
+    async fn command(&self, transport: Option<u64>, args: &[&str]) -> Result<Command> {
+        // A test build reaches a process only through a stand-in program, or through the one test that
+        // asks for the real adb (`real`); nothing else can come to the owner's adb by accident.
+        #[cfg(test)]
+        if self.real.is_none() && self.program.is_none() {
+            return Err(Error::Unavailable);
+        }
+        let platform = self.platform().ok_or(Error::Unavailable)?;
+        let program = self.program(platform)?;
+        let full = self.full(transport, args)?;
+        self.borrow_server(platform).await?;
+        let mut command = Command::new(program);
+        command
+            .env_clear()
+            .args(full)
+            .kill_on_drop(true)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        Ok(command)
     }
 
     // Neither host nor executable nor a serial number comes from a request.
@@ -127,16 +215,6 @@ impl Adb {
         cap: usize,
         limit: Duration,
     ) -> Result<Vec<u8>> {
-        let platform = self.platform().ok_or(Error::Unavailable)?;
-        let mut args_full = platform.host_args().to_vec();
-        let id;
-        if let Some(t) = transport {
-            id = t.to_string();
-            args_full.extend(["-t", &id]);
-        }
-        args_full.extend_from_slice(args);
-        #[cfg(test)]
-        self.real.iter().for_each(|hear| hear(&args_full));
         #[cfg(test)]
         if let Some(mock) = &self.mock {
             let delay = self.delay;
@@ -144,25 +222,15 @@ impl Adb {
                 if let Some(wait) = delay {
                     tokio::time::sleep(wait).await;
                 }
-                mock(&args_full, stdin)
+                let full = self.full(transport, args)?;
+                mock(&full.iter().map(String::as_str).collect::<Vec<_>>(), stdin)
             };
             return timeout(limit, work).await.map_err(|_| Error::Timeout)?;
         }
-        // A test build reaches a process only through a stand-in program, or through the one test that
-        // asks for the real adb (`real`); nothing else can come to the owner's adb by accident.
-        #[cfg(test)]
-        if self.real.is_none() && self.program.is_none() {
-            return Err(Error::Unavailable);
-        }
-        let program = self.program(platform)?;
-        self.borrow_server(platform).await?;
-        let mut child = Command::new(program)
-            .env_clear()
-            .args(args_full)
-            .kill_on_drop(true)
+        let mut child = self
+            .command(transport, args)
+            .await?
             .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
             .spawn()
             .map_err(failed)?;
         let mut sink = child.stdin.take().ok_or(Error::Unavailable)?;
@@ -216,6 +284,143 @@ impl Adb {
             .await?;
         String::from_utf8(data).map_err(|_| Error::Unavailable)
     }
+    /// Runs the command of an agent in the shell of the phone and gives what it printed.
+    pub async fn agent_shell(&self, id: u64, command: &str) -> Result<String> {
+        let args = ["shell", "-T", SHELL];
+        let said = self
+            .run(
+                Some(id),
+                &args,
+                command.as_bytes(),
+                SHELL_LIMIT,
+                SHELL_TIMEOUT,
+            )
+            .await?;
+        Ok(String::from_utf8_lossy(&said).into_owned())
+    }
+    /// Types the text into the field of the phone that has the cursor. The program goes to the phone ahead of the
+    /// text, on the same stdin, and is removed when it has run; `dd` takes exactly its bytes.
+    pub async fn type_text(&self, id: u64, text: &str) -> Result<String> {
+        let command = format!(
+            "f=/data/local/tmp/hornhoof-type-$$.dex; dd bs=1 count={} of=$f 2>/dev/null; CLASSPATH=$f app_process / Type; e=$?; rm -f $f; exit $e",
+            TYPER.len()
+        );
+        let input = [TYPER, text.as_bytes()].concat();
+        self.shell(id, &command, &input).await
+    }
+    /// Puts the apk on the phone, streamed into its package manager: nothing is written on this computer. Gives what
+    /// the package manager said.
+    pub async fn install(&self, id: u64, apk: &[u8]) -> Result<String> {
+        let command = format!("cmd package install -r -S {}", apk.len());
+        let args = ["shell", "-T", command.as_str()];
+        let said = self
+            .run(Some(id), &args, apk, META_LIMIT, INSTALL_TIMEOUT)
+            .await?;
+        Ok(String::from_utf8_lossy(&said).into_owned())
+    }
+    /// The size of the screen as it is turned now.
+    pub async fn screen_size(&self, id: u64) -> Result<(u32, u32)> {
+        let said = self
+            .shell(
+                id,
+                "dumpsys window displays 2>/dev/null | grep -m1 -o 'cur=[0-9]*x[0-9]*'",
+                &[],
+            )
+            .await?;
+        let size = said
+            .trim()
+            .strip_prefix("cur=")
+            .and_then(|s| s.split_once('x'));
+        size.and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
+            .filter(|&(w, h)| (4..=8192).contains(&w) && (4..=8192).contains(&h))
+            .ok_or(Error::Screen)
+    }
+    /// The video the phone records of its own screen, at half its size, for as long as it is read. Nothing is written
+    /// anywhere; dropping it kills adb.
+    pub async fn video(&self, id: u64, (w, h): (u32, u32)) -> Result<Video> {
+        let size = format!("{}x{}", (w / 2) & !1, (h / 2) & !1);
+        let args = [
+            "exec-out",
+            "screenrecord",
+            "--output-format=h264",
+            "--size",
+            &size,
+            "--bit-rate",
+            "3000000",
+            "-",
+        ];
+        #[cfg(test)]
+        if let Some(mock) = &self.mock {
+            let full = self.full(Some(id), &args)?;
+            let said = mock(&full.iter().map(String::as_str).collect::<Vec<_>>(), &[])?;
+            // A stand-in that says nothing is a video that stays open.
+            if said.is_empty() {
+                let (open, keep) = tokio::io::duplex(1);
+                std::mem::forget(keep);
+                return Ok(Box::new(open));
+            }
+            return Ok(Box::new(std::io::Cursor::new(said)));
+        }
+        let mut child = self
+            .command(Some(id), &args)
+            .await?
+            .stdin(Stdio::null())
+            .spawn()
+            .map_err(failed)?;
+        let out = child.stdout.take().ok_or(Error::Unavailable)?;
+        Ok(Box::new(Running { out, _child: child }))
+    }
+    // Pairing and mDNS are asked of the ADB server itself, on its socket: the server is the computer's own and new,
+    // while the client beside this server may be too old to know these words.
+    /// `None`: the server took the word and refused what was asked. An error: there is no server, or it does not
+    /// know the word.
+    async fn server(&self, service: &str, limit: Duration) -> Result<Option<String>> {
+        let platform = self.platform().ok_or(Error::Unavailable)?;
+        #[cfg(test)]
+        if let Some(mock) = &self.mock {
+            let [h, host, p, port] = platform.host_args();
+            let said = mock(&[h, host, p, port, "server", service], &[])?;
+            return answer(&said);
+        }
+        // A test build reaches no real server unless the test says where its stand-in listens.
+        #[cfg(test)]
+        if self.probe == LOOPBACK_SERVER {
+            return Err(Error::Unavailable);
+        }
+        let at = match platform.needs_loopback_probe() {
+            true => self.probe.to_string(),
+            false => platform.host_args()[1].to_owned() + ":" + platform.host_args()[3],
+        };
+        let talk = async {
+            let mut server = tokio::net::TcpStream::connect(at).await.map_err(failed)?;
+            let asked = format!("{:04x}{service}", service.len());
+            server.write_all(asked.as_bytes()).await.map_err(failed)?;
+            let mut said = Vec::new();
+            let mut all = server.take(LIST_LIMIT as u64);
+            all.read_to_end(&mut said).await.map_err(failed)?;
+            answer(&said)
+        };
+        timeout(limit, talk).await.map_err(|_| Error::Timeout)?
+    }
+    /// What phones on the network announce, as the ADB server's mDNS hears it.
+    pub async fn mdns(&self) -> Result<Vec<Service>> {
+        let said = self.server("host:mdns:services", LIST_TIMEOUT).await?;
+        Ok(services(&said.unwrap_or_default()))
+    }
+    /// Pairs with the phone showing a code at `address`. `None`: the phone did not take it.
+    pub async fn pair(&self, address: std::net::SocketAddr, code: &str) -> Result<Option<String>> {
+        let service = format!("host:pair:{code}:{address}");
+        let said = self.server(&service, CMD_TIMEOUT).await?;
+        Ok(said.as_deref().and_then(paired_as))
+    }
+    /// Asks the ADB server to connect there; whether it did, the list of devices tells.
+    pub async fn connect(&self, address: std::net::SocketAddr) -> Result<()> {
+        let service = format!("host:connect:{address}");
+        match self.server(&service, CMD_TIMEOUT).await {
+            Ok(_) | Err(Error::Unavailable) => Ok(()),
+            Err(err) => Err(err),
+        }
+    }
     pub async fn image(&self, id: u64) -> Result<Vec<u8>> {
         self.run(
             Some(id),
@@ -231,7 +436,7 @@ impl Adb {
         let raw = self
             .shell(
                 id,
-                "getprop ro.serialno | grep . || getprop ro.boot.serialno; getprop ro.product.manufacturer; getprop ro.kernel.qemu; am get-current-user",
+                "getprop ro.serialno | grep . || getprop ro.boot.serialno; getprop ro.product.manufacturer; getprop ro.kernel.qemu; am get-current-user && { settings get global device_name; true; }",
                 &[],
             )
             .await
@@ -258,6 +463,60 @@ impl Adb {
     }
 }
 
+/// What a running adb says, and the process that ends with it.
+struct Running {
+    out: ChildStdout,
+    _child: Child,
+}
+impl AsyncRead for Running {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.out).poll_read(context, buf)
+    }
+}
+/// The video of a phone's screen, read for as long as it is wanted.
+pub(super) type Video = Box<dyn AsyncRead + Send + Unpin>;
+/// The answer of the ADB server: `OKAY` (more than once for some words), then the text behind four hex digits of
+/// its length, or `FAIL` and why. A `FAIL` with no `OKAY` before it is a word the server does not know.
+fn answer(said: &[u8]) -> Result<Option<String>> {
+    let mut rest = said.strip_prefix(b"OKAY").ok_or(Error::Unavailable)?;
+    while let Some(more) = rest.strip_prefix(b"OKAY") {
+        rest = more;
+    }
+    if rest.starts_with(b"FAIL") {
+        return Ok(None);
+    }
+    let text = rest.get(4..).ok_or(Error::Unavailable)?;
+    Ok(Some(String::from_utf8_lossy(text).into_owned()))
+}
+
+/// One announcement of `adb mdns services`.
+pub(super) struct Service {
+    pub instance: String,
+    pub kind: String,
+    pub address: std::net::SocketAddr,
+}
+fn services(said: &str) -> Vec<Service> {
+    let line = |line: &str| {
+        let mut fields = line.split_ascii_whitespace();
+        Some(Service {
+            instance: fields.next()?.to_owned(),
+            kind: fields.next()?.trim_end_matches('.').to_owned(),
+            address: fields.next()?.parse().ok()?,
+        })
+    };
+    said.lines().filter_map(line).take(100).collect()
+}
+/// The name the phone paired under, from "Successfully paired to HOST:PORT [guid=NAME]".
+fn paired_as(said: &str) -> Option<String> {
+    let after = said.split_once("Successfully paired to")?.1;
+    let guid = after.split_once("[guid=")?.1.split_once(']')?.0;
+    (!guid.is_empty()).then(|| guid.to_owned())
+}
+
 #[derive(Clone, Serialize)]
 pub(super) struct Device {
     pub id: String,
@@ -277,11 +536,19 @@ pub(super) struct Binding {
 }
 /// What the phone says it is. The registry's key is made from the maker and the hardware serial by the keys of the
 /// project (`Keys`); they stay on the server and are never shown.
-#[derive(Clone, PartialEq)]
+#[derive(Clone)]
 pub(super) struct Identity {
     pub maker: String,
     pub serial: String,
     pub user: u32,
+    /// The name the person gave the phone, if any.
+    pub name: Option<String>,
+}
+/// Who the phone is does not change when it is renamed.
+impl PartialEq for Identity {
+    fn eq(&self, other: &Self) -> bool {
+        (&self.maker, &self.serial, self.user) == (&other.maker, &other.serial, other.user)
+    }
 }
 
 fn valid_serial(s: &str) -> bool {
@@ -303,6 +570,7 @@ fn identity(raw: &str) -> Result<Identity> {
         .next()
         .and_then(|v| v.parse::<u32>().ok())
         .ok_or(Error::Unverified)?;
+    let name = fields.next().and_then(own_name);
     if !valid_serial(serial)
         || serial.len() < 4
         || matches!(serial.to_lowercase().as_str(), "unknown" | "null" | "none")
@@ -319,7 +587,14 @@ fn identity(raw: &str) -> Result<Identity> {
         maker,
         serial: serial.to_owned(),
         user,
+        name,
     })
+}
+/// `settings get` says `null` for a name that was never set.
+fn own_name(said: &str) -> Option<String> {
+    let kept = said.chars().filter(|c| !c.is_control()).take(64);
+    let name = kept.collect::<String>().trim().to_owned();
+    Some(name).filter(|name| !name.is_empty() && name != "null")
 }
 
 fn parse_devices(data: &[u8], salt: &[u8; 32]) -> Result<Vec<Device>> {

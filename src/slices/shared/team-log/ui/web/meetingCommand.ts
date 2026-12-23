@@ -1,6 +1,6 @@
 import type { Directory } from "@contract";
 import type { Language } from "#locale";
-import { clip, MAX_PARTICIPANTS, participants, plain, sensitive, type MeetingAction } from "./meeting";
+import { clip, MAX_PARTICIPANTS, participants, plain, type MeetingAction } from "./meeting";
 
 const MAX_RAW = 4000;
 const MAX_COMMAND_RAW = 16000;
@@ -42,7 +42,7 @@ function ids(value: unknown, known: Set<string>, self?: string): string[] | "cap
 function say(value: unknown) {
   if (typeof value !== "string") return;
   const text = plain(value);
-  return text && text.length <= MAX_TEXT && !sensitive(text) ? text : undefined;
+  return text && text.length <= MAX_TEXT ? text : undefined;
 }
 
 // A plain string is only text. Only a JSON object with an "action" key is
@@ -112,17 +112,17 @@ export function parseMeetingCommand(
 const TOOLS: Record<Language, { intro: string; roster: string }> = {
   en: {
     intro:
-      'Optional tool. Only if useful, reply with ONE JSON object instead of plain text; any other string is plain text and triggers nothing. Actions: {"action":"invite","ids":[ID]} invite colleagues; {"action":"gather","to":"all"|"leaders"|[ID]} gather a meeting; {"action":"ask","text":"..."} one explicit question to the group; {"action":"direct","to":"ID","text":"..."} a clarification from one colleague by ID; {"action":"decision","text":"..."} a question that needs a decision, it goes to your confirmed supervisor or else the acting first officer. Text up to 1000 characters, no secrets. Nothing is chained: you do not take the decision for them.',
+      'Optional tool. To act, reply with ONE JSON object instead of plain text; any other string is plain text and triggers nothing. Actions: {"action":"invite","ids":[ID]} invite colleagues; {"action":"gather","to":"all"|"leaders"|[ID]} gather a meeting; {"action":"ask","text":"..."} one explicit question to the group; {"action":"direct","to":"ID","text":"..."} a clarification from one colleague by ID; {"action":"decision","text":"..."} a question that needs a decision, it goes to your confirmed supervisor or else the acting first officer. Text up to 1000 characters.',
     roster: "Colleagues",
   },
   ru: {
     intro:
-      'Необязательный инструмент. Только если это полезно, ответь ОДНИМ JSON-объектом вместо текста; любая другая строка остаётся текстом и ничего не запускает. Действия: {"action":"invite","ids":[ID]} пригласить коллег; {"action":"gather","to":"all"|"leaders"|[ID]} собрать совещание; {"action":"ask","text":"..."} один явный вопрос группе; {"action":"direct","to":"ID","text":"..."} уточнение у коллеги по ID; {"action":"decision","text":"..."} вопрос, которому нужно решение: он уйдёт подтверждённому руководителю, иначе действующему старпому. Текст до 1000 символов, без секретов. Цепочек нет: решение за них не принимай.',
+      'Необязательный инструмент. Чтобы действовать, ответь ОДНИМ JSON-объектом вместо текста; любая другая строка остаётся текстом и ничего не запускает. Действия: {"action":"invite","ids":[ID]} пригласить коллег; {"action":"gather","to":"all"|"leaders"|[ID]} собрать совещание; {"action":"ask","text":"..."} один явный вопрос группе; {"action":"direct","to":"ID","text":"..."} уточнение у коллеги по ID; {"action":"decision","text":"..."} вопрос, которому нужно решение: он уйдёт подтверждённому руководителю, иначе действующему старпому. Текст до 1000 символов.',
     roster: "Коллеги",
   },
   "pt-BR": {
     intro:
-      'Ferramenta opcional. Só se for útil, responda com UM objeto JSON em vez de texto; qualquer outra string é só texto e não aciona nada. Ações: {"action":"invite","ids":[ID]} convidar colegas; {"action":"gather","to":"all"|"leaders"|[ID]} reunir; {"action":"ask","text":"..."} uma pergunta explícita ao grupo; {"action":"direct","to":"ID","text":"..."} um esclarecimento com um colega por ID; {"action":"decision","text":"..."} uma pergunta que precisa de decisão: vai ao seu supervisor confirmado, senão ao imediato em exercício. Texto até 1000 caracteres, sem segredos. Sem encadeamento: não decida por eles.',
+      'Ferramenta opcional. Para agir, responda com UM objeto JSON em vez de texto; qualquer outra string é só texto e não aciona nada. Ações: {"action":"invite","ids":[ID]} convidar colegas; {"action":"gather","to":"all"|"leaders"|[ID]} reunir; {"action":"ask","text":"..."} uma pergunta explícita ao grupo; {"action":"direct","to":"ID","text":"..."} um esclarecimento com um colega por ID; {"action":"decision","text":"..."} uma pergunta que precisa de decisão: vai ao seu supervisor confirmado, senão ao imediato em exercício. Texto até 1000 caracteres.',
     roster: "Colegas",
   },
 };
@@ -133,7 +133,7 @@ export function meetingToolPrompt(directory: Directory, language: Language = "en
   let size = 0;
   let omitted = 0;
   for (const p of participants({ directory })) {
-    if (!p.route || p.id === senderId || sensitive(p.id) || sensitive(p.name)) continue;
+    if (!p.route || p.id === senderId) continue;
     const label = JSON.stringify([p.id, clip(plain(p.name), 80)]);
     if (labels.length >= MAX_PARTICIPANTS || size + label.length + 1 > MAX_PROMPT_ROSTER) {
       omitted++;

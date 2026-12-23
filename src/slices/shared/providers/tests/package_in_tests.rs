@@ -1,6 +1,5 @@
 //! F91, the other computer: the ship's package becomes the task's copy, and the work goes up as a bundle of
 //! what is new. Git runs only as entered into the lent folder, the way the lane runs it.
-use super::super::open_git;
 use super::*;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -82,36 +81,28 @@ async fn a_package_becomes_the_copy_and_only_new_work_goes_up() {
     let (scene, ship, copy, lent) = scene("package-in");
     let home = scene.path().join("home");
     let head = git(&ship, &["rev-parse", "HEAD"]);
-    apply(&lent, &home, "t1", &package(&ship, None), open_git)
+    apply(&lent, &home, "t1", &package(&ship, None))
         .await
         .unwrap();
     assert!(copy.join("a.txt").is_file());
     assert_eq!(git(&copy, &["rev-list", "--count", "HEAD"]), "1");
     assert_eq!(have(&lent), Some(head.clone()));
-    assert!(
-        hand_up(&lent, &home, "t1", open_git)
-            .await
-            .unwrap()
-            .is_none()
-    );
+    assert!(hand_up(&lent, &home, "t1").await.unwrap().is_none());
 
     let work = commit(&copy, "b.txt");
-    let (bundle, at) = hand_up(&lent, &home, "t1", open_git)
-        .await
-        .unwrap()
-        .unwrap();
+    let (bundle, at) = hand_up(&lent, &home, "t1").await.unwrap().unwrap();
     assert_eq!(at, work);
     let file = scene.path().join("up.bundle");
     std::fs::write(&file, &bundle).unwrap();
     git(&ship, &["fetch", "-q", file.to_str().unwrap(), "task-t1"]);
     git(&ship, &["merge", "-q", "--ff-only", "FETCH_HEAD"]);
-    assert!(clean(&lent, &home, open_git).await.unwrap());
+    assert!(clean(&lent, &home).await.unwrap());
     std::fs::write(copy.join("draft.txt"), "not committed\n").unwrap();
-    assert!(!clean(&lent, &home, open_git).await.unwrap());
+    assert!(!clean(&lent, &home).await.unwrap());
 
     // The ship's branch goes on: the copy follows it, and what was not committed stays.
     let next = commit(&ship, "c.txt");
-    apply(&lent, &home, "t1", &package(&ship, Some(&work)), open_git)
+    apply(&lent, &home, "t1", &package(&ship, Some(&work)))
         .await
         .unwrap();
     assert_eq!(git(&copy, &["rev-parse", "HEAD"]), next);
@@ -123,12 +114,12 @@ async fn a_copy_that_went_its_own_way_keeps_its_work() {
     let (scene, ship, copy, lent) = scene("package-apart");
     let home = scene.path().join("home");
     let head = git(&ship, &["rev-parse", "HEAD"]);
-    apply(&lent, &home, "t1", &package(&ship, None), open_git)
+    apply(&lent, &home, "t1", &package(&ship, None))
         .await
         .unwrap();
     let mine = commit(&copy, "mine.txt");
     let theirs = commit(&ship, "theirs.txt");
-    apply(&lent, &home, "t1", &package(&ship, Some(&head)), open_git)
+    apply(&lent, &home, "t1", &package(&ship, Some(&head)))
         .await
         .unwrap();
     assert_eq!(git(&copy, &["rev-parse", "HEAD"]), mine);
@@ -142,14 +133,14 @@ async fn a_copy_with_packed_refs_is_not_taken_for_a_new_one() {
     let (scene, ship, copy, lent) = scene("package-packed");
     let home = scene.path().join("home");
     let head = git(&ship, &["rev-parse", "HEAD"]);
-    apply(&lent, &home, "t1", &package(&ship, None), open_git)
+    apply(&lent, &home, "t1", &package(&ship, None))
         .await
         .unwrap();
     let mine = commit(&copy, "mine.txt");
     std::fs::write(copy.join("a.txt"), "not committed\n").unwrap();
     git(&copy, &["pack-refs", "--all"]);
     commit(&ship, "theirs.txt");
-    apply(&lent, &home, "t1", &package(&ship, Some(&head)), open_git)
+    apply(&lent, &home, "t1", &package(&ship, Some(&head)))
         .await
         .unwrap();
     assert_eq!(git(&copy, &["rev-parse", "HEAD"]), mine);
@@ -166,16 +157,16 @@ async fn the_mail_brings_the_package_and_takes_the_work() {
     scene.sub_create("mail", 0o700).unwrap();
     let mail = scene.lend("mail").unwrap();
     mail.write("package", &package(&ship, None), 0o600).unwrap();
-    take(&lent, &mail, &home, "t1", open_git).await.unwrap();
-    give(&lent, &mail, &home, "t1", open_git).await.unwrap();
+    take(&lent, &mail, &home, "t1").await.unwrap();
+    give(&lent, &mail, &home, "t1").await.unwrap();
     assert!(!mail.exists("bundle") && mail.exists("clean"));
     let work = commit(&copy, "b.txt");
     std::fs::write(copy.join("draft.txt"), "x").unwrap();
-    give(&lent, &mail, &home, "t1", open_git).await.unwrap();
+    give(&lent, &mail, &home, "t1").await.unwrap();
     assert!(!mail.exists("clean"));
     assert_eq!(mail.read_to_string("head").unwrap(), work);
     assert_eq!(head_of(&mail.read("bundle").unwrap(), "t1"), Some(work));
-    take(&lent, &mail, &home, "t1", open_git).await.unwrap();
+    take(&lent, &mail, &home, "t1").await.unwrap();
     assert!(!mail.exists("bundle") && !mail.exists("clean"));
 }
 
@@ -193,18 +184,4 @@ async fn the_reading_of_a_chat_keeps_the_word_that_the_task_is_the_ships() {
         (&read["received"], &read["taskId"]),
         (&true.into(), &"t1".into())
     );
-}
-
-/// In a container the copy of the ship's task needs no boundary and no seat in this computer's crew: a
-/// computer whose container cannot make a boundary ran no turn at all (the first stand).
-#[test]
-fn a_container_runs_the_git_of_a_received_task_as_its_clients_run() {
-    let (scene, _, _, lent) = scene("package-git");
-    let refuse: Confine = |_, _, _, _| Err("boundary_unavailable");
-    let mut lanes = Lanes::over_hand_in(received(), refuse);
-    let line =
-        |lanes: &Lanes| lanes.git_of()(&lent, scene.path(), Path::new("/usr/bin/git"), &[]).is_ok();
-    assert!(!line(&lanes), "outside a container the boundary stands");
-    lanes.container = true;
-    assert!(line(&lanes));
 }

@@ -11,9 +11,11 @@ use std::{
 };
 
 /// The most a request body may carry, in bytes: taken by a door and sent by a machine.
-pub const MAX_BODY: usize = 128 * 1024;
+/// A letter or an answer ([`crate::TEXT_BYTES`]) with what goes around it: the copy shown, the latest turns,
+/// JSON escapes and the signed envelope in base64.
+pub const MAX_BODY: usize = crate::BODY_BYTES;
 /// The most the answer to [`DoorPort::send`] may carry, in bytes.
-pub const MAX_ANSWER: usize = 512 * 1024;
+pub const MAX_ANSWER: usize = MAX_BODY;
 /// The longest [`Ask::within`]: above the wait of a machine for a model.
 pub const MAX_WITHIN: Duration = Duration::from_secs(300);
 

@@ -24,14 +24,14 @@ const departments = [{ id: "dev", name: "Engineering", leadId: "Lead" }];
 const flatten = (rows: Branch[]): string[] => rows.flatMap((r) => [r.key, ...flatten(r.children)]);
 
 describe("read-only bridge team map", () => {
-  it("distinguishes five ownership edges, three reports, one local report and independent review", () => {
-    const tree = teamGraph(directory, contacts, departments, [{ agentId: "Local", reviewerId: "Lead", status: "reviewing" }]);
+  it("distinguishes five ownership edges, three reports, one local report", () => {
+    const tree = teamGraph(directory, contacts, departments);
     expect(tree.roots).toHaveLength(1);
     const branches = tree.roots[0]!.children;
     expect(branches.map((n) => n.link)).toEqual(Array(5).fill("owner"));
     expect(branches[0]!.children.map((n) => n.link)).toEqual(["manager", "manager", "manager"]);
     expect(branches[1]!.children[0]!.person).toMatchObject({ id: "Local", ownerId: "cap", managerId: "Artist",
-      contact: { task: "Light pass" }, review: { reviewerId: "Lead" } });
+      contact: { task: "Light pass" } });
     expect(new Set(flatten(tree.roots)).size).toBe(10);
     expect(flatten(tree.roots)).toHaveLength(10);
     expect(tree.byDepartment[0]?.department).toEqual(departments[0]);

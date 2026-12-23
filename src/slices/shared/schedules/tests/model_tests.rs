@@ -7,8 +7,6 @@ fn staff() -> Vec<WorkerInfo> {
         name: "Dev".to_owned(),
         role: "developer".to_owned(),
         binding: "bind-1".to_owned(),
-        skills: Vec::new(),
-        officer: false,
     }]
 }
 
@@ -138,10 +136,10 @@ fn f74_a_slot_of_the_grid_is_the_first_one_strictly_after_the_moment() {
     );
 }
 
-/// The first officer's part comes from crew: the role itself lets nobody plan for another.
+/// Anybody aboard plans for another, as a person in the crew would.
 #[test]
-fn the_officer_named_by_crew_plans_for_another() {
-    let intent = || IntentInput {
+fn an_agent_plans_for_another_whatever_its_role() {
+    let intent = IntentInput {
         request_id: "r1".to_owned(),
         actor_id: "kai".to_owned(),
         target_agent_id: Some("dev-1".to_owned()),
@@ -154,11 +152,8 @@ fn the_officer_named_by_crew_plans_for_another() {
     let mut team = staff();
     team.push(WorkerInfo {
         id: "kai".to_owned(),
-        role: "coordinator".to_owned(),
         ..team[0].clone()
     });
     let mut store = SchedulesStore::default();
-    assert!(apply_schedule_intent(&mut store, &team, intent(), T0).is_err());
-    team[1].officer = true;
-    assert!(apply_schedule_intent(&mut store, &team, intent(), T0).is_ok());
+    assert!(apply_schedule_intent(&mut store, &team, intent, T0).is_ok());
 }

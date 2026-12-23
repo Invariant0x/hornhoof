@@ -881,9 +881,9 @@ fn characters_are_republished_only_when_people_or_relations_change() {
     assert_eq!(first.len(), 3);
     for c in &first {
         assert!(
-            c.lines[0].starts_with("Patience ")
-                && c.lines[1].starts_with("Терпение ")
-                && c.lines[2].starts_with("Paciência ")
+            c.lines[0].starts_with("speaks ")
+                && c.lines[1].starts_with("говорит ")
+                && c.lines[2].starts_with("fala ")
         );
         assert!(
             c.lines
@@ -923,14 +923,6 @@ fn the_agent_block_is_readable_by_the_owner_and_the_member_only() {
         cx.members[1].kind = "agent".into();
         s.tick(0.0, false, cx, Instant::now());
     }
-    app_core::character::publish(vec![app_core::character::Character {
-        id: "m1".into(),
-        lines: [
-            "Patience 3/5; tea".into(),
-            "Терпение 3/5; чай".into(),
-            "Paciência 3/5; chá".into(),
-        ],
-    }]);
     let app = routes(shared);
     block_on(async {
         assert_eq!(
@@ -951,20 +943,14 @@ fn the_agent_block_is_readable_by_the_owner_and_the_member_only() {
         .await;
         assert_eq!(status, StatusCode::OK);
         let text = body["text"].as_str().unwrap();
+        // The card shows the traits; the model gets the voice from the same ones.
         assert!(
-            text.starts_with("Характер на борту") && text.ends_with("Терпение 3/5; чай"),
+            text.starts_with("Характер на борту") && text.contains("\nТерпение "),
             "{text}"
-        );
-        assert_eq!(
-            text,
-            super::super::instructions::compile(&json!({"id": "m1", "kind": "agent"}), "ru")
-                .unwrap(),
-            "the same text the work dispatch gets"
         );
         let (_, human) = send(&app, get("/character/m0", Some(access(true, false)))).await;
         assert_eq!(human["text"], "", "humans get no block");
     });
-    app_core::character::publish(Vec::new());
 }
 
 #[test]

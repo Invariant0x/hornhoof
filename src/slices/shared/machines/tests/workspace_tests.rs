@@ -394,11 +394,14 @@ async fn a_task_on_the_computers_own_subscription_takes_its_package_and_hands_th
                 .map_err(|_| app_platform::operations::OperationError::Internal)
         },
         drop: |task| DROPPED.lock().unwrap().push(task.to_owned()),
+        ..Default::default()
     });
     let _rounds = up(&af).await;
     let snapshot = app_platform::documents::CrewSnapshot {
-        members: vec![json!({"id":"a1","name":"Mira","role":"Scout","kind":"agent",
-            "subscriptionId":"sub","machineId":af.id})],
+        members: vec![
+            json!({"id":"a1","name":"Mira","role":"Scout","kind":"agent",
+            "subscriptionId":"sub","machineId":af.id}),
+        ],
         subscriptions: vec![json!({"id":"sub","profileId":"main","provider":"Codex",
             "ownerId":"alice","machineId":af.id,"enabled":true})],
         locale: None,
@@ -430,9 +433,62 @@ async fn a_task_on_the_computers_own_subscription_takes_its_package_and_hands_th
     let ran = wired.told.lock().unwrap()[0].clone();
     assert_eq!(ran["taskId"], "t-1");
     assert_eq!(ran["received"], true);
-    assert_ne!(ran["agentId"], "a1", "the computer's own name for the agent");
+    assert_ne!(
+        ran["agentId"], "a1",
+        "the computer's own name for the agent"
+    );
     let steps = format!("{:?}", steps_of(&record));
     assert!(steps.contains("Accept") && steps.contains(HEAD), "{steps}");
     assert_eq!(*DROPPED.lock().unwrap(), ["t-1"]);
     assert!(!mail.exists("package"));
+}
+
+/// F101: a computer the ship put out empties what the ship put there, and on the ship's signed word alone: a
+/// lost link gives no answer at all, and no other refusal does it. One with a captain of its own stays whole.
+#[tokio::test]
+async fn only_the_ships_word_that_the_computer_is_put_out_empties_it() {
+    static CLEARED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let cleared = || CLEARED.load(std::sync::atomic::Ordering::SeqCst);
+    let wired = lane_runtime_line(Line::Says(200, json!({"reply": "done"})));
+    let af = afleet(Some(wired.port.clone())).await;
+    let own = |captain: fn() -> bool| {
+        af.machine.set_tasks(received::Tasks {
+            captain,
+            clear: || {
+                CLEARED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                DONE.load(std::sync::atomic::Ordering::SeqCst)
+            },
+            ..Default::default()
+        });
+    };
+    own(|| false);
+    let told = |status, data| Receipt {
+        to: String::new(),
+        nonce: String::new(),
+        status,
+        data,
+    };
+    for other in [
+        told(200, json!({"orders": []})),
+        told(403, json!({"error": "denied"})),
+        told(429, json!({"error": "limit"})),
+        told(500, json!({"error": "storage"})),
+    ] {
+        af.machine.ended_by_server(&other);
+    }
+    assert_eq!(cleared(), 0);
+    let revoked = told(403, json!({"error": "revoked"}));
+    let joined = || matches!(af.machine.client(), Ok(Some(_)));
+    let _ = up(&af).await;
+    af.machine.ended_by_server(&revoked);
+    assert_eq!(cleared(), 1);
+    assert!(joined(), "not all is gone: it is asked again");
+    DONE.store(true, std::sync::atomic::Ordering::SeqCst);
+    af.machine.ended_by_server(&revoked);
+    assert_eq!(cleared(), 2);
+    assert!(!joined());
+    own(|| true);
+    af.machine.ended_by_server(&revoked);
+    assert_eq!(cleared(), 2);
 }

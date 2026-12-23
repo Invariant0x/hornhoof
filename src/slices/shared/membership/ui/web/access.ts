@@ -9,12 +9,15 @@ export type Issued = { invitation: Pending; token: string; login?: boolean };
 export type Entry = "login" | "accept" | "setup";
 
 export function post<T>(
-  action: Entry | "local" | "logout" | "invitations" | "revoke" | "redeem" | "profile" | "email",
+  action: Entry | "local" | "logout" | "invitations" | "revoke" | "remove" | "redeem" | "profile" | "email",
   body: object = {},
   signal?: AbortSignal,
 ) {
   return api<T>(endpoint + "/" + action, { method: "POST", body: JSON.stringify(body), signal });
 }
+
+/** F101: the captain takes a person's account out of the project. */
+export const removePerson = (id: string) => post<void>("remove", { id });
 
 export function problem(error: unknown, action?: Entry | "invite") {
   if (!(error instanceof ApiError)) return "unavailable";

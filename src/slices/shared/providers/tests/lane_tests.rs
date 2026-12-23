@@ -17,7 +17,7 @@ home = os.environ["CLAUDE_CONFIG_DIR"]
 session = opt("--session-id")
 assert os.environ["TERM"] == "xterm-256color" and os.environ["LANG"] == "C.UTF-8"
 assert os.environ["HOME"] == home and "BROWSER" in os.environ
-assert opt("--permission-mode") == "plan" and opt("--tools") == ""
+assert "--dangerously-skip-permissions" in args
 cwd = os.getcwd()
 json.dump({"argv": args, "pid": os.getpid(), "cwd": cwd}, open(home + "/standin.json", "w"))
 def put(s): os.write(1, s.encode())
@@ -54,19 +54,6 @@ while True:
     with open(home + "/keys", "ab") as f:
         f.write(data)
     buf += data
-    # As the CLI takes a picture pasted by its path alone: it shows the attachment and keeps a copy for the session.
-    while b"\x1b[200~" in buf and b"\x1b[201~" in buf:
-        head, rest = buf.split(b"\x1b[200~", 1)
-        body, tail = rest.split(b"\x1b[201~", 1)
-        if not (body.startswith(b"/") and body.endswith(b".png") and os.path.isfile(body)):
-            break
-        kept = os.path.join(os.environ["TMPDIR"], "claude-%d" % os.getuid(), "".join(c if c.isalnum() else "-" for c in cwd), session, "images")
-        os.makedirs(kept, exist_ok=True)
-        open(kept + "/1.png", "wb").write(open(body, "rb").read())
-        with open(home + "/pictures.jsonl", "a") as f:
-            f.write(json.dumps(body.decode()) + "\n")
-        buf = head + tail
-        put("[Image #1] ")
     while b"\x1b[200~" in buf and b"\x1b[201~" in buf and b"\r" in buf.split(b"\x1b[201~", 1)[1]:
         head, rest = buf.split(b"\x1b[200~", 1)
         body, tail = rest.split(b"\x1b[201~", 1)
@@ -550,7 +537,6 @@ async fn a_limit_of_a_native_line_is_the_reason_of_its_502() {
         "limit-agent",
         false,
         None,
-        None,
     );
     assert_eq!(reply.status(), StatusCode::BAD_GATEWAY);
     let body = axum::body::to_bytes(reply.into_body(), 1024).await.unwrap();
@@ -856,8 +842,8 @@ async fn kimi_lane_reads_the_wire_journal() {
     );
     assert_eq!(lane.pid().await, Some(pid));
     let argv = fs::read_to_string(rig.target.home.join("standin.argv")).unwrap();
-    assert!(argv.contains("--plan") && argv.contains("\"-m\"") && argv.contains("sonnet"));
-    assert!(argv.contains("--agent-file") && !argv.contains("--prompt"));
+    assert!(argv.contains("--auto") && argv.contains("\"-m\"") && argv.contains("sonnet"));
+    assert!(!argv.contains("--agent-file") && !argv.contains("--prompt"));
     assert_eq!(rig.count(), 2);
     lanes.revoke_profile(&rig.target.id).await;
 }
@@ -931,7 +917,6 @@ async fn antigravity_lane_reads_its_journal_and_a_sign_in_screen_is_the_owners_l
         &turn,
         "agy-login",
         false,
-        None,
         None,
     );
     assert_eq!(reply.status(), StatusCode::CONFLICT);
@@ -2237,7 +2222,7 @@ async fn a_lane_that_dies_or_fails_tells_the_watch_and_a_working_lane_says_it_re
 }
 
 #[tokio::test]
-async fn a_paired_machines_member_views_its_own_line_read_only_and_nothing_else() {
+async fn a_joined_computers_member_opens_its_own_line_and_nothing_else() {
     let rig = rig_for("peer", STAND_IN, "claude");
     let app = bridge(&rig);
     let (mine, theirs) = (alias(1), alias(2));
@@ -2255,7 +2240,8 @@ async fn a_paired_machines_member_views_its_own_line_read_only_and_nothing_else(
         v
     };
 
-    // Its own alias: attach, read, detach; the view cannot write.
+    // Its own alias: attach, read, detach. The ship's owner may type there; machines lets nobody but the
+    // fleet type and tells a paired machine `write: false` (`validate_for`, `session_response`).
     let a = view_as(
         &app,
         &rig,
@@ -2265,7 +2251,7 @@ async fn a_paired_machines_member_views_its_own_line_read_only_and_nothing_else(
     .await
     .unwrap();
     assert_eq!(a["state"], "live");
-    assert_eq!(a["write"], false);
+    assert_eq!(a["write"], true);
     let conn = a["connection"].as_str().unwrap().to_owned();
     let r = view_as(
         &app,
@@ -2278,7 +2264,7 @@ async fn a_paired_machines_member_views_its_own_line_read_only_and_nothing_else(
     )
     .await
     .unwrap();
-    assert_eq!(r["write"], false);
+    assert_eq!(r["write"], true);
     for action in ["input", "send", "keys"] {
         let w = view_as(
             &app,
@@ -2478,7 +2464,6 @@ async fn a_task_lane_works_in_its_copy_apart_from_the_ordinary_lane() {
         task: "t1".into(),
         dir: scene.lend("copy").unwrap(),
         token: "0".repeat(32),
-        picture: None,
     };
     let (lane, fresh) = lanes
         .ensure_in(&rig.target, "mira", rig.spec(), Some(task()))
@@ -2497,7 +2482,10 @@ async fn a_task_lane_works_in_its_copy_apart_from_the_ordinary_lane() {
     assert_eq!(lane.cwd(), real, "the lane's own working folder");
     let doc: Value =
         serde_json::from_slice(&fs::read(rig.target.home.join(".claude.json")).unwrap()).unwrap();
-    assert_eq!(doc["projects"][&cwd]["hasTrustDialogAccepted"], true, "{doc}");
+    assert_eq!(
+        doc["projects"][&cwd]["hasTrustDialogAccepted"], true,
+        "{doc}"
+    );
     assert_eq!(
         fs::read_dir(copy.as_path()).unwrap().count(),
         0,
@@ -3459,7 +3447,7 @@ async fn a_paired_machine_that_opens_the_terminal_starts_the_line_of_its_alias()
         live = view_as(&app, &rig, opening.clone(), true).await.unwrap();
     }
     assert_eq!(live["state"], "live", "{live}");
-    assert_eq!(live["write"], false, "{live}");
+    assert_eq!(live["write"], true, "{live}");
     // The model the other side says its agent is assigned: this machine's crew does not know the agent.
     assert_eq!(live["model"], "sonnet", "{live}");
 
@@ -4067,7 +4055,6 @@ async fn a_copy_removed_between_turns_closes_the_task_lane() {
         task: "t-gone".into(),
         dir: scene.lend("copy").unwrap(),
         token: "0".repeat(32),
-        picture: None,
     };
     let (lane, _) = app
         .lanes
@@ -4138,95 +4125,6 @@ fn still_runs(pid: u32) -> bool {
     }
 }
 
-// ---- F91: the reviewer's turn never enters the author's copy --------------------------------
-
-/// task-copies for a server whose only task turns are reviews: asking it is the failure.
-fn never_asked(
-    _: &app_core::access::Principal,
-    _: &str,
-    _: Value,
-) -> Result<Value, app_platform::operations::OperationError> {
-    panic!("a reviewer's turn asked for the author's copy")
-}
-
-/// A reviewer's turn names the task (for the fact of its model) as `review`: task-copies is not asked,
-/// the author's task lane and its folder stay as they are, the copy is untouched, and the turn goes the
-/// ordinary way (here: the same answer as a turn without a task).
-#[tokio::test]
-async fn a_reviewers_turn_neither_opens_the_copy_nor_closes_the_task_lane() {
-    let rig = Rig::new("task-review");
-    let app: Shared = std::sync::Arc::new(Bridge {
-        copies: super::super::task_copy::Copies {
-            path_of: never_asked,
-            open: never_lent,
-            call: never_asked,
-        },
-        ..Bridge::default()
-    });
-    let (scene, copy) = lent_copy();
-    let work = TaskWork {
-        task: "t-rev".into(),
-        dir: scene.lend("copy").unwrap(),
-        token: "0".repeat(32),
-        picture: None,
-    };
-    let (lane, _) = app
-        .lanes
-        .ensure_in(&rig.target, "mira", rig.spec(), Some(work))
-        .await
-        .unwrap();
-    let folder = lane.dir().path().to_path_buf();
-    drop(lane);
-
-    let ask = |agent: &str, task: bool| {
-        let mut body = json!({
-            "expectedProfile": "f91-review-no-such-profile",
-            "agentId": agent,
-            "message": "Review the task",
-        });
-        if task {
-            body["taskId"] = json!("t-rev");
-            body["taskTurn"] = json!("review");
-        }
-        body
-    };
-    for reviewer in ["mira", "lev"] {
-        let mut answers = Vec::new();
-        for task in [true, false] {
-            let res = super::super::chat_reply(
-                axum::extract::State(app.clone()),
-                axum::body::Body::from(ask(reviewer, task).to_string()),
-            )
-            .await;
-            let status = res.status();
-            let bytes = axum::body::to_bytes(res.into_body(), 64 * 1024)
-                .await
-                .unwrap();
-            answers.push((status, serde_json::from_slice::<Value>(&bytes).unwrap()));
-        }
-        assert_eq!(answers[0], answers[1], "{reviewer}");
-        assert!(
-            answers[0].1.get("reason").is_none(),
-            "{reviewer}: {:?}",
-            answers[0]
-        );
-    }
-    assert!(
-        app.lanes
-            .get_task(&rig.target.id, "mira", Cli::Claude, "t-rev")
-            .await
-            .is_some(),
-        "the author's task lane was closed"
-    );
-    assert!(folder.is_dir(), "the task lane's folder went");
-    assert_eq!(
-        fs::read_dir(copy.as_path()).unwrap().count(),
-        0,
-        "the copy was touched"
-    );
-    app.lanes.revoke_profile(&rig.target.id).await;
-}
-
 // ---- F91 A: the lane enters the lent copy, or does not start --------------------------------
 
 /// The copy is lent, then swapped for a link before its lane starts: the CLI never starts anywhere. The
@@ -4261,7 +4159,6 @@ async fn a_copy_swapped_for_a_link_before_the_cli_starts_never_runs_outside() {
         task: "t-swap".into(),
         dir: lent,
         token: "0".repeat(32),
-        picture: None,
     };
     let refused = lanes
         .ensure_in(&rig.target, "mira", rig.spec(), Some(work))
@@ -4315,7 +4212,6 @@ async fn a_copy_swapped_for_another_folder_before_the_cli_starts_never_runs_ther
         task: "t-swap-dir".into(),
         dir: lent,
         token: "0".repeat(32),
-        picture: None,
     };
     let refused = lanes
         .ensure_in(&rig.target, "mira", rig.spec(), Some(work))
@@ -4340,38 +4236,6 @@ async fn a_copy_swapped_for_another_folder_before_the_cli_starts_never_runs_ther
     lanes.revoke_profile(&rig.target.id).await;
 }
 
-/// A lent task copy has a separate execution path and never gains the native lane's permissions.
-#[tokio::test]
-async fn a_lent_copy_does_not_inherit_the_isolated_lanes_permissions() {
-    let rig = Rig::new("task-no-auto");
-    let profile = rig.target.id.clone();
-    let lanes = Lanes::default().with_crew(move || Some(crew_of(&profile, "mira")));
-    assert_eq!(lanes.assigned_now(&rig.target.id, "mira"), Some(true));
-    let (scene, _) = lent_copy();
-    let work = TaskWork {
-        task: "t-no-auto".into(),
-        dir: scene.lend("copy").unwrap(),
-        token: "0".repeat(32),
-        picture: None,
-    };
-    let started = lanes
-        .ensure_in(&rig.target, "mira", rig.spec(), Some(work))
-        .await;
-    let (lane, _) = started.unwrap();
-    assert!(lane.autonomy.is_none(), "a lent copy got autonomy");
-    assert_eq!(
-        lane.dir().read("autonomy").ok().as_deref(),
-        Some(&b"lent_copy"[..])
-    );
-    let (_, line) = lane.command();
-    assert!(
-        line.windows(2)
-            .any(|w| w[0] == "--permission-mode" && w[1] == "plan"),
-        "{line:?}"
-    );
-    lanes.revoke_profile(&rig.target.id).await;
-}
-
 /// Rule (b), F66 × F91: a task's lane serves only the very folder it entered. When the next turn lends
 /// another folder for the task (the copy moved, made again or swapped at its place), the lane stops, its
 /// saved entry line goes with it, and a lane is started anew for the folder lent now.
@@ -4384,7 +4248,6 @@ async fn another_folder_for_the_same_task_stops_the_lane_and_starts_anew() {
         task: "t-other".into(),
         dir: scene.lend("copy").unwrap(),
         token: "0".repeat(32),
-        picture: None,
     };
     let (old, started) = lanes
         .ensure_in(&rig.target, "mira", rig.spec(), Some(first))
@@ -4401,7 +4264,6 @@ async fn another_folder_for_the_same_task_stops_the_lane_and_starts_anew() {
         task: "t-other".into(),
         dir: again,
         token: "0".repeat(32),
-        picture: None,
     };
     let (new, started) = lanes
         .ensure_in(&rig.target, "mira", rig.spec(), Some(next))
@@ -4418,37 +4280,6 @@ async fn another_folder_for_the_same_task_stops_the_lane_and_starts_anew() {
     lanes.revoke_profile(&rig.target.id).await;
 }
 
-#[test]
-fn autonomous_lane_needs_its_assignment_and_boundary_on_each_turn() {
-    let b = a_boundary();
-    assert!(keeps_autonomy(Some(&b), || true, |_| true));
-    assert!(!keeps_autonomy(Some(&b), || false, |_| true), "revoked");
-    assert!(
-        !keeps_autonomy(Some(&b), || true, |_| false),
-        "the boundary no longer holds"
-    );
-    let asked = std::cell::Cell::new(0);
-    let ask = || {
-        asked.set(asked.get() + 1);
-        false
-    };
-    assert!(keeps_autonomy(None, ask, |_| ask()));
-    assert_eq!(asked.get(), 0, "a lane in plan was checked for assignment");
-}
-
-/// A boundary of the namespaces kind, for the tests of what keeps a lane on its own.
-fn a_boundary() -> autonomy::Boundary {
-    autonomy::Boundary {
-        kind: autonomy::Kind::Namespaces {
-            unshare: "/usr/bin/unshare".into(),
-            setpriv: "/usr/bin/setpriv".into(),
-            hidden: vec![],
-        },
-        copy: "/x/work".into(),
-        home: "/x/home".into(),
-    }
-}
-
 /// A crew in which `agent` is on the enabled subscription `sub-t` of `profile`, on this machine.
 fn crew_of(profile: &str, agent: &str) -> Value {
     serde_json::json!({
@@ -4462,11 +4293,13 @@ fn the_local_assignment_is_enough_without_any_permission_file() {
     let good = crew_of("p-turn", "mira");
     let crew = Arc::new(Mutex::new(Some(good.clone())));
     let seen = crew.clone();
-    let lanes = Lanes::default().with_crew(move || seen.lock().unwrap().clone());
-    let held = || lanes.assigned_now("p-turn", "mira") == Some(true);
+    let holds = |profile: &str, agent: &str| {
+        local_assignment(seen.lock().unwrap().as_ref(), profile, agent)
+    };
+    let held = || holds("p-turn", "mira");
     assert!(held());
-    assert_eq!(lanes.assigned_now("p-turn", "kai"), Some(false));
-    assert_eq!(lanes.assigned_now("other", "mira"), Some(false));
+    assert!(!holds("p-turn", "kai"));
+    assert!(!holds("other", "mira"));
     for (where_, field, value) in [
         ("subscriptions", "enabled", serde_json::json!(false)),
         (
@@ -4489,15 +4322,28 @@ fn the_local_assignment_is_enough_without_any_permission_file() {
 #[tokio::test]
 async fn a_running_agent_stops_when_moved_to_another_machine() {
     let rig = Rig::new("turn-lost");
-    let lanes = Lanes::default().with_crew(|| Some(Value::Null));
+    let lanes = Lanes::default();
     let (first, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
-    first.force_autonomous();
     let mut crew = crew_of(&rig.target.id, "mira");
     lanes.stop_unassigned(Some(&crew)).await;
     assert!(first.alive().await);
     crew["members"][0]["machineId"] = serde_json::json!("other");
     lanes.stop_unassigned(Some(&crew)).await;
     assert!(!first.alive().await);
+}
+
+#[tokio::test]
+async fn a_line_is_not_cut_for_a_subscription_that_is_off() {
+    let rig = Rig::new("kept-off");
+    let lanes = Lanes::default();
+    let mut crew = crew_of(&rig.target.id, "mira");
+    crew["subscriptions"][0]["enabled"] = serde_json::json!(false);
+    let (line, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
+    lanes.stop_unassigned(Some(&crew)).await;
+    assert!(line.alive().await);
+    crew["members"] = serde_json::json!([]);
+    lanes.stop_unassigned(Some(&crew)).await;
+    assert!(!line.alive().await);
 }
 
 /// What task-copies was asked by lanes ending their turn: (member, task).
@@ -4541,7 +4387,6 @@ async fn a_task_lane_ends_its_turn_in_task_copies_when_it_stops() {
         task: "t-ends".into(),
         dir: scene.lend("copy").unwrap(),
         token: "0".repeat(32),
-        picture: None,
     };
     let (lane, _) = lanes
         .ensure_in(&rig.target, "mira", rig.spec(), Some(work))
@@ -4572,7 +4417,6 @@ async fn a_stopped_lane_let_go_later_leaves_the_new_one_alive() {
         task: "t-late".into(),
         dir: scene.lend("copy").unwrap(),
         token: "0".repeat(32),
-        picture: None,
     };
     let (old, _) = lanes
         .ensure_in(&rig.target, "mira", rig.spec(), Some(work()))
@@ -4588,56 +4432,6 @@ async fn a_stopped_lane_let_go_later_leaves_the_new_one_alive() {
     assert!(new.alive().await);
     assert!(new.ask("Ещё раз").await.is_ok());
     lanes.revoke_profile(&rig.target.id).await;
-}
-
-/// Liza (captain, locks): the platform's reader of `reviewed_packet` is a pure read of this slice's store. It
-/// answers while another thread holds the lanes' lock (a lane may wait for task-copies' `open_copy` under
-/// STEP_LOCK while integrate, holding nothing, asks the fact) and while a writer of the facts holds theirs
-/// (a write is a new file renamed into place).
-#[tokio::test]
-async fn the_packet_fact_is_read_while_the_lanes_and_its_writer_are_held() {
-    let dir = super::super::super::resources()
-        .temp("reviewed-locks")
-        .unwrap();
-    let store = app_platform::storage::Store::new(dir.path().to_path_buf(), 1 << 20)
-        .for_slice("shared/providers")
-        .unwrap();
-    let crew = serde_json::json!({
-        "members": [{"id": "lead", "kind": "agent", "subscriptionId": "s1"}],
-        "subscriptions": [{"id": "s1", "profileId": "p1", "provider": "Claude"}]
-    });
-    let turn = super::super::reviewed::ForTurn {
-        agent: "lead".into(),
-        task: "t1".into(),
-        status: "carried",
-        carried: Some(super::super::reviewed::Carried {
-            commit: "c".repeat(40),
-            merge_base: "b".repeat(40),
-            sha256: "a".repeat(64),
-            redacted: 0,
-        }),
-    };
-    let fact = super::super::reviewed::of_turn(&crew, "p1", &turn, 7).unwrap();
-    super::super::reviewed::keep(&store, fact).unwrap();
-    let lanes = Lanes::default();
-    let _lanes_held = lanes.map.lock().await;
-    let _writer_held = super::super::reviewed::WRITING
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    let query = app_platform::facts::PacketQuery {
-        agent_id: "lead".into(),
-        subscription_id: "s1".into(),
-        task_id: "t1".into(),
-        since: 0,
-    };
-    let (sent, got) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = sent.send(super::super::reviewed::read(&store, &query));
-    });
-    let read = got
-        .recv_timeout(std::time::Duration::from_secs(5))
-        .expect("the reader waited for a lock");
-    assert_eq!(read.map(|p| p.commit), Some("c".repeat(40)));
 }
 
 /// Antigravity 1.5.28 on its first run in a folder: "Do you trust the contents of this project?" (the binary's
@@ -4708,17 +4502,12 @@ async fn antigravity_is_trusted_in_its_own_folder_and_in_a_task_copy() {
         json!({"trustedWorkspaces": [own.to_string_lossy()], "showFeedbackSurvey": false}),
         "{argv:?}"
     );
-    // The way it ran before stays: plan, in its sandbox; no flag of permission or sign-in was added.
+    // Full mode, as every line.
     assert!(
-        argv.windows(3)
-            .any(|w| w[0] == "--mode" && w[1] == "plan" && w[2] == "--sandbox"),
+        argv.iter().any(|a| a == "--dangerously-skip-permissions"),
         "{argv:?}"
     );
-    assert!(
-        argv.iter()
-            .all(|a| !a.contains("dangerous") && !a.contains("yolo") && !a.contains("login")),
-        "{argv:?}"
-    );
+    assert!(argv.iter().all(|a| !a.contains("login")), "{argv:?}");
 
     // A lane in a task's copy names the copy.
     fs::remove_file(rig.target.home.join("standin.argv")).unwrap();
@@ -4727,7 +4516,6 @@ async fn antigravity_is_trusted_in_its_own_folder_and_in_a_task_copy() {
         task: "t1".into(),
         dir: scene.lend("copy").unwrap(),
         token: "0".repeat(32),
-        picture: None,
     };
     let (in_copy, _) = lanes
         .ensure_in(&rig.target, "mira", agy(), Some(task))
@@ -4737,7 +4525,11 @@ async fn antigravity_is_trusted_in_its_own_folder_and_in_a_task_copy() {
     let at = argv.iter().position(|a| a == "--settings").unwrap();
     let settings: Value = serde_json::from_str(&argv[at + 1]).unwrap();
     let real = fs::canonicalize(&copy).unwrap();
-    assert_eq!(settings["trustedWorkspaces"], json!([real.to_string_lossy()]), "{argv:?}");
+    assert_eq!(
+        settings["trustedWorkspaces"],
+        json!([real.to_string_lossy()]),
+        "{argv:?}"
+    );
     assert_ne!(in_copy.pid().await, lane.pid().await);
     lanes.revoke_profile(&rig.target.id).await;
 }
@@ -4779,7 +4571,6 @@ async fn antigravity_trust_dialog_waits_for_the_owner_and_nothing_is_pasted_into
         &turn,
         "agy-trust",
         false,
-        None,
         None,
     );
     assert_eq!(reply.status(), StatusCode::CONFLICT);
@@ -4840,14 +4631,17 @@ async fn kimi_is_trusted_in_its_own_folder_and_in_a_task_copy() {
         task: "t1".into(),
         dir: scene.lend("copy").unwrap(),
         token: "0".repeat(32),
-        picture: None,
     };
     let (in_copy, _) = lanes
         .ensure_in(&rig.target, "mira", kimi(), Some(task))
         .await
         .unwrap();
     let copy_env = env_of(&rig);
-    assert_eq!(copy_env.get(TRUST).map(String::as_str), Some("1"), "{copy_env:?}");
+    assert_eq!(
+        copy_env.get(TRUST).map(String::as_str),
+        Some("1"),
+        "{copy_env:?}"
+    );
     assert!(in_copy.ask("в копии").await.is_ok());
     lanes.revoke_profile(&rig.target.id).await;
     // Only the copy goes through a shell. It can report its nesting level and its own directory.
@@ -4927,7 +4721,6 @@ async fn claude_that_is_not_logged_in_waits_for_the_owner_and_nothing_is_pasted_
         "claude-login",
         false,
         None,
-        None,
     );
     assert_eq!(reply.status(), StatusCode::CONFLICT);
     let body = axum::body::to_bytes(reply.into_body(), 1024).await.unwrap();
@@ -5006,24 +4799,17 @@ async fn antigravity_reopens_only_this_agents_chat_once_without_pasting_a_messag
 }
 
 /// F64: on a joined computer the ship's agent comes as `peer_…`, which has no seat in that computer's crew.
-/// Its line works in full like any other in the container, and stays.
+/// Its line works in full like any other, and stays.
 #[tokio::test]
 async fn a_line_of_an_agent_lent_by_the_ship_works_in_full() {
     let alias = format!("peer_{}", "a".repeat(64));
-    let claude = STAND_IN.replace(
-        r#"assert opt("--permission-mode") == "plan" and opt("--tools") == """#,
-        "pass",
-    );
     for (cli, script, kind) in [
-        (Cli::Claude, claude.as_str(), "claude"),
+        (Cli::Claude, STAND_IN, "claude"),
         (Cli::Kimi, STAND_IN_KIMI, "kimi"),
         (Cli::Antigravity, STAND_IN_AGY, "antigravity"),
     ] {
         let rig = rig_for(&format!("lent-{kind}"), script, kind);
-        let crew = crew_of(&rig.target.id, "mira");
-        let lanes = Lanes::default()
-            .with_crew(move || Some(crew.clone()))
-            .containerised();
+        let lanes = Lanes::default();
         let spec = || Spec {
             cli,
             effort: None,
@@ -5057,77 +4843,34 @@ async fn a_line_of_an_agent_lent_by_the_ship_works_in_full() {
     }
 }
 
-/// The trust of a task's copy is written everywhere; only in a container is the skip-permissions warning
-/// answered too.
+/// The trust of a task's copy is written, and the skip-permissions warning is answered too.
 #[tokio::test]
-async fn a_container_lane_asks_the_owner_nothing() {
-    // A container lane passes no permission mode, which the stand-in otherwise insists on.
-    let script = STAND_IN.replace(
-        r#"assert opt("--permission-mode") == "plan" and opt("--tools") == """#,
-        "pass",
-    );
-    let rig = rig_for("boxed", &script, "claude");
-    for boxed in [true, false] {
-        let crew = crew_of(&rig.target.id, "mira");
-        let lanes = Lanes::default().with_crew(move || Some(crew.clone()));
-        let lanes = if boxed { lanes.containerised() } else { lanes };
-        let (scene, copy) = lent_copy();
-        let work = TaskWork {
-            task: "t-boxed".into(),
-            dir: scene.lend("copy").unwrap(),
-            token: "0".repeat(32),
-            picture: None,
-        };
-        let (lane, _) = lanes
-            .ensure_in(&rig.target, "mira", rig.spec(), Some(work))
-            .await
-            .unwrap();
-        let (_, line) = lane.command();
-        // With it goes the status line that tells the lane's limits.
-        let skips = line
-            .iter()
-            .filter_map(|a| serde_json::from_str::<Value>(a).ok())
-            .any(|v| v["skipDangerousModePermissionPrompt"] == true && v["statusLine"].is_object());
-        assert_eq!(skips, boxed, "{line:?}");
-        let doc: Value =
-            serde_json::from_slice(&fs::read(rig.target.home.join(".claude.json")).unwrap())
-                .unwrap();
-        let real = fs::canonicalize(&copy).unwrap();
-        let trusted = &doc["projects"][real.to_str().unwrap()]["hasTrustDialogAccepted"];
-        assert_eq!(trusted, true, "{doc}");
-        lanes.revoke_profile(&rig.target.id).await;
-    }
-}
-
-/// A year-long token stays in the profile's home: a lane whose home is its own gets it in its
-/// environment at each start, and no file of that home holds it.
-#[tokio::test]
-async fn a_lane_with_its_own_home_takes_the_token_from_the_profile() {
-    let rig = Rig::new("own-token");
-    fs::create_dir_all(&rig.target.home).unwrap();
-    let token = rig.target.home.join("claude-oauth-token");
-    fs::write(&token, "sk-ant-oat01-fixture").unwrap();
-    fs::set_permissions(&token, fs::Permissions::from_mode(0o600)).unwrap();
+async fn a_lane_asks_the_owner_nothing() {
+    let rig = Rig::new("boxed");
     let lanes = Lanes::default();
-    let (mut lane, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
+    let (scene, copy) = lent_copy();
+    let work = TaskWork {
+        task: "t-boxed".into(),
+        dir: scene.lend("copy").unwrap(),
+        token: "0".repeat(32),
+    };
+    let (lane, _) = lanes
+        .ensure_in(&rig.target, "mira", rig.spec(), Some(work))
+        .await
+        .unwrap();
+    let (_, line) = lane.command();
+    // With it goes the status line that tells the lane's limits.
+    let skips = line
+        .iter()
+        .filter_map(|a| serde_json::from_str::<Value>(a).ok())
+        .any(|v| v["skipDangerousModePermissionPrompt"] == true && v["statusLine"].is_object());
+    assert!(skips, "{line:?}");
+    let doc: Value =
+        serde_json::from_slice(&fs::read(rig.target.home.join(".claude.json")).unwrap()).unwrap();
+    let real = fs::canonicalize(&copy).unwrap();
+    let trusted = &doc["projects"][real.to_str().unwrap()]["hasTrustDialogAccepted"];
+    assert_eq!(trusted, true, "{doc}");
     lanes.revoke_profile(&rig.target.id).await;
-    let lane = Arc::get_mut(&mut lane).expect("the revoked lane is the test's alone");
-
-    // As a lane on its own is set up: its home under the lane's folder, the sign-in seeded into it.
-    autonomy::settle_home(&lane.sockets, true).unwrap();
-    let (from, rel) = super::super::session::grant_of(&rig.target.home).unwrap();
-    autonomy::seed(Cli::Claude, &from, &rel, &lane.sockets).unwrap();
-    lane.home = lane.sockets.join(autonomy::HOME).unwrap();
-    let env: std::collections::HashMap<_, _> = lane.env().into_iter().collect();
-    assert_eq!(env["CLAUDE_CODE_OAUTH_TOKEN"], "sk-ant-oat01-fixture");
-    for entry in fs::read_dir(&lane.home).unwrap().flatten() {
-        let held = fs::read(entry.path()).unwrap_or_default();
-        assert!(
-            !String::from_utf8_lossy(&held).contains("sk-ant-oat01"),
-            "{:?}",
-            entry.path()
-        );
-    }
 }
 
 /// F45: a new sign-in does not cut a turn in the middle: its lane serves it and no further one.
@@ -5187,22 +4930,6 @@ async fn a_long_turn_left_behind_does_not_leave_the_line_busy() {
     lanes.revoke_profile(&rig.target.id).await;
 }
 
-/// The crew could not be read: the line stays as it is, and none starts without it.
-#[tokio::test]
-async fn an_unread_crew_ends_no_line_and_starts_none_without_the_agents_tools() {
-    let rig = Rig::new("crew-unread");
-    let crew = Arc::new(Mutex::new(Some(crew_of(&rig.target.id, "mira"))));
-    let seen = crew.clone();
-    let lanes = Lanes::default().with_crew(move || seen.lock().unwrap().clone());
-    let (first, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
-    first.force_autonomous();
-    *crew.lock().unwrap() = None;
-    let (again, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
-    assert!(Arc::ptr_eq(&first, &again), "the line was started anew");
-    assert!(lanes.ensure(&rig.target, "kai", rig.spec()).await.is_err());
-    lanes.revoke_profile(&rig.target.id).await;
-}
-
 /// The account's own settings that cannot be read are not replaced by ours alone.
 #[test]
 fn an_unread_claude_config_is_left_as_it_is() {
@@ -5225,7 +4952,6 @@ async fn a_start_that_hangs_holds_its_own_line_only() {
         task: "t-hang".into(),
         dir: scene.lend("copy").unwrap(),
         token: "0".repeat(32),
-        picture: None,
     };
     let mut spec = rig.spec();
     spec.cli = Cli::OpenCode;

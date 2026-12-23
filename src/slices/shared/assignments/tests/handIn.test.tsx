@@ -26,7 +26,7 @@ const dir: Directory = {
   machines: [{ id: "m1", name: "Host", platform: "linux", online: true }],
 };
 
-const refused: HandIn = { outcome: "refused", reason: "boundary_unavailable" };
+const refused: HandIn = { outcome: "refused", reason: "storage" };
 const result: WorkItem["output"] = { text: "Patched the footer", agentId: "dev", at: 1000 };
 const task = (handIn?: HandIn): WorkItem => ({
   id: "t1",
@@ -42,10 +42,10 @@ describe("F91: the hand-in of the executor's turn", () => {
 
   test("a refused hand-in is said in words of each language, never as its code", () => {
     expect(handInText(handInWords.ru, refused)).toBe(
-      "Изоляция агента недоступна — не сдано, изменения в копии",
+      "Сервер не смог сохранить изменения — не сдано, изменения в копии",
     );
     for (const words of [handInWords.en, handInWords.ru, handInWords["pt-BR"]]) {
-      for (const reason of ["boundary_unavailable", "no_room", "busy", "storage", undefined, "something_new"]) {
+      for (const reason of ["no_room", "busy", "storage", undefined, "something_new"]) {
         const text = handInText(words, { outcome: "refused", ...(reason && { reason }) });
         expect(text.length).toBeGreaterThan(10);
         expect(text).not.toMatch(/[a-z]+_[a-z]+/);
@@ -63,9 +63,9 @@ describe("F91: the hand-in of the executor's turn", () => {
         <HandInStatus item={task(refused)} retry={retry} locked={false} />
       </LocaleProvider>,
     );
-    expect(html).toContain("Изоляция агента недоступна");
+    expect(html).toContain("Сервер не смог сохранить изменения");
     expect(html).toContain("Повторить сдачу");
-    expect(html).not.toContain("boundary_unavailable");
+    expect(html).not.toContain("storage");
     expect(html).not.toMatch(/<button[^>]*disabled/);
     // Locked (paused, running, no right to write): the retry waits.
     const locked = renderToStaticMarkup(<HandInStatus item={task(refused)} retry={retry} locked />);
@@ -78,18 +78,6 @@ describe("F91: the hand-in of the executor's turn", () => {
     for (const item of [task({ outcome: "taken", commit: "c1" }), task({ outcome: "unchanged" }), task()]) {
       expect(renderToStaticMarkup(<HandInStatus item={item} retry={retry} locked={false} />)).toBe("");
     }
-  });
-
-  test("a hand-in that brought no new commit is said on the card, whatever the agent's words", () => {
-    const development = { ...task({ outcome: "unchanged", commit: "c1" }), repository: { departmentId: "d1", repositoryId: "r1" } };
-    const card = (item: WorkItem) =>
-      renderToStaticMarkup(
-        <LocaleProvider initial="ru">
-          <HandInStatus item={item} locked={false} />
-        </LocaleProvider>,
-      );
-    expect(card(development)).toContain("Новых коммитов нет");
-    expect(card({ ...development, handIn: { outcome: "taken", commit: "c2" } })).toBe("");
   });
 
   test("work not handed in is not ready to accept", () => {
@@ -107,7 +95,6 @@ describe("F91: the hand-in of the executor's turn", () => {
     const ask = vi.fn<HandInRetry["ask"]>(async () => refused);
     const html = renderToStaticMarkup(
       <Panel
-        directory={dir}
         item={task(refused)}
         today="2026-12-21"
         subgoals={[]}
@@ -128,7 +115,6 @@ describe("F91: the hand-in of the executor's turn", () => {
     expect(html.match(/role="dialog"/g)).toHaveLength(1);
     const accepted = renderToStaticMarkup(
       <Panel
-        directory={dir}
         item={task({ outcome: "taken", commit: "c1" })}
         today="2026-12-21"
         subgoals={[]}
@@ -198,10 +184,6 @@ describe("F91: retrying a hand-in", () => {
 describe("F91: the copy's gates, said so the owner knows what to do", () => {
   const gates = {
     no_task: { ru: "Задачи больше нет на доске", retry: false },
-    no_criteria: { ru: "У задачи нет критерия готовности", retry: true },
-    no_manager: { ru: "У исполнителя нет руководителя", retry: true },
-    manager_unknown: { ru: "Руководителя исполнителя больше нет в экипаже", retry: true },
-    manager_excluded: { ru: "Руководитель исполнителя исключён", retry: true },
     no_copy: { ru: "У задачи нет подготовленной копии", retry: false },
     removed: { ru: "Копия задачи удалена", retry: false },
   };

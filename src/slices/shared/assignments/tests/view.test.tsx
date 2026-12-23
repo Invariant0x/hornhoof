@@ -4,6 +4,7 @@ import View from "../ui/web/view";
 import Goals from "../ui/web/Goals";
 import { Due } from "../ui/web/TaskParts";
 import TaskRun, { wholeHtmlDocument } from "../ui/web/TaskRun";
+import { TaskFileList, attachToTask } from "../ui/web/TaskFiles";
 import type { Directory, WorkItem } from "@contract";
 import { expect, test, vi } from "vitest";
 import {
@@ -184,10 +185,11 @@ test("renders a choice, a safe attributed result, and a single explicit repeat a
   expect(html).not.toContain("<script>");
   expect(renderToStaticMarkup(<TaskRun {...props} paused />)).toMatch(/<button[^>]*disabled/);
   expect(renderToStaticMarkup(<TaskRun {...props} runningTask="work" />)).not.toContain("Run again");
-  expect(renderToStaticMarkup(<TaskRun {...props} run={undefined} />)).not.toContain("<button");
+  // Without the right to run it, only the download is left.
+  expect(renderToStaticMarkup(<TaskRun {...props} run={undefined} />).match(/<button/g)).toHaveLength(1);
 });
 
-test("TaskRun localizes meeting, phone and HTML download actions with authorization and pause guards", () => {
+test("TaskRun localizes meeting, phone and download actions with authorization and pause guards", () => {
   const saved: WorkItem = {
     ...task,
     output: { text: "<!doctype html><html><body><script>1</script></body></html>", at: 1800000000000, agentId: "b" },
@@ -197,9 +199,9 @@ test("TaskRun localizes meeting, phone and HTML download actions with authorizat
     throw Error("must not invoke on render");
   };
   for (const [language, discuss, phone, download] of [
-    ["en", "Discuss with the team", "To phone", "Download page"],
-    ["ru", "Обсудить с командой", "На телефон", "Скачать страницу"],
-    ["pt-BR", "Discutir com a equipe", "Para o celular", "Baixar página"],
+    ["en", "Discuss with the team", "To phone", "Download"],
+    ["ru", "Обсудить с командой", "На телефон", "Скачать"],
+    ["pt-BR", "Discutir com a equipe", "Para o celular", "Baixar"],
   ] as const) {
     const html = renderToStaticMarkup(
       <LocaleProvider initial={language}>
@@ -223,11 +225,11 @@ test("TaskRun localizes meeting, phone and HTML download actions with authorizat
   );
   expect(withoutSaved).toContain("Discuss with the team");
   expect(withoutSaved).not.toContain("To phone");
-  expect(withoutSaved).not.toContain("Download page");
+  expect(withoutSaved).not.toContain("Download");
   const unauthorized = renderToStaticMarkup(<TaskRun item={saved} index={index} />);
   expect(unauthorized).not.toContain("Discuss with the team");
   expect(unauthorized).not.toContain("To phone");
-  expect(unauthorized).toContain("Download page");
+  expect(unauthorized).toContain("Download");
 });
 
 test("wholeHtmlDocument accepts only one complete HTML document and rejects fragments or prose", () => {
@@ -584,4 +586,41 @@ test("the address of a task opens its card", () => {
     );
   expect(html("work")).toContain('aria-label="Close task"');
   expect(html()).not.toContain('aria-label="Close task"');
+});
+
+test("the card shows the task's files: given first, pictures and sound in place, everything downloads", () => {
+  const html = (files: React.ComponentProps<typeof TaskFileList>["files"]) =>
+    renderToStaticMarkup(
+      <LocaleProvider initial="en">
+        <TaskFileList taskId="t1" files={files} />
+      </LocaleProvider>,
+    );
+  expect(html([])).toBe("");
+  const id = (n: string) => n.repeat(32);
+  const shown = html([
+    { id: id("a"), name: "brief.pdf", type: "application/pdf", size: 2048, from: "used" },
+    { id: id("b"), name: "cover.png", type: "image/png", size: 4096, from: "made" },
+    { id: id("c"), name: "song.mp3", type: "audio/mpeg", size: 3 * 1024 * 1024, from: "made" },
+  ]);
+  expect(shown.indexOf("cover.png")).toBeLessThan(shown.indexOf("brief.pdf"));
+  expect(shown).toContain(`<img src="/api/shared/message-media/meeting%3Atask%2Ft1/media/${id("b")}"`);
+  expect(shown).toContain("<audio");
+  for (const name of ["brief.pdf", "cover.png", "song.mp3"]) expect(shown).toContain(`download="${name}"`);
+  expect(shown).toContain("3.0 MB");
+  expect(shown.match(/<small>Used<\/small>/g)).toHaveLength(1);
+});
+
+test("a file put on a task is uploaded to its conversation and then kept", async () => {
+  const id = "d".repeat(32);
+  const calls: string[] = [];
+  vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
+    calls.push(init.method + " " + path);
+    return path.endsWith("/keep")
+      ? new Response(null, { status: 204 })
+      : Response.json({ id, name: "a.txt", type: "text/plain", size: 1 }, { status: 201 });
+  });
+  await attachToTask("t1", new File(["a"], "a.txt", { type: "text/plain" }));
+  vi.unstubAllGlobals();
+  const at = "/api/shared/message-media/meeting%3Atask%2Ft1/media";
+  expect(calls).toEqual(["POST " + at, `POST ${at}/${id}/keep`]);
 });

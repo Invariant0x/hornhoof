@@ -292,7 +292,11 @@ mod tests {
                 .oneshot(request)
                 .await
                 .unwrap();
-            assert_eq!(reply.status(), refused, "POST /update for {owner:?}, external {external}");
+            assert_eq!(
+                reply.status(),
+                refused,
+                "POST /update for {owner:?}, external {external}"
+            );
         }
         // The installation is read without touching the data directory, so the local owner is asked over HTTP.
         assert_eq!(

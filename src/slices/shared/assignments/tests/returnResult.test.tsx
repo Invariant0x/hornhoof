@@ -24,9 +24,8 @@ const done: WorkItem = {
 const card = (item: WorkItem) =>
   renderToStaticMarkup(<TaskRun item={item} index={directoryIndex(directory, [item])} run={() => undefined} />);
 
-test("an ordinary task with a result can be returned with a remark; a development task cannot", () => {
+test("a task with a result can be returned with a remark", () => {
   expect(card(done)).toContain("<textarea");
   expect(card(done)).toContain("Return");
   expect(card({ ...done, output: undefined })).not.toContain("<textarea");
-  expect(card({ ...done, repository: { departmentId: "d", repositoryId: "r" } })).not.toContain("<textarea");
 });

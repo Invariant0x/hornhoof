@@ -94,6 +94,8 @@ test("acceptance fails closed unless owner is explicitly true, defaults to equal
   expect(canAcceptTask(ready, { canWrite: true })).toBe(false);
   expect(canAcceptTask(ready, { owner: false, canWrite: true })).toBe(false);
   expect(canAcceptTask(ready, { owner: true, canWrite: true })).toBe(true);
+  // Done by the first officer's word, the captain may still accept it.
+  expect(canAcceptTask({ ...ready, status: "done" }, { owner: true, canWrite: true })).toBe(true);
   expect(canAcceptTask(ready, { owner: true, canWrite: false })).toBe(false);
   expect(canAcceptTask({ ...ready, output: undefined }, { owner: true, canWrite: true })).toBe(false);
 

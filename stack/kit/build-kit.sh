@@ -165,8 +165,12 @@ info "Calculating image and launcher checksums"
 IMAGE_SHA="$(shasum -a 256 "${STAGE}/image/${IMAGE_FILE}" | awk '{print $1}')"
 LAUNCHER_SHA="$(shasum -a 256 "$LAUNCHER" | awk '{print $1}')"
 
-printf '{\n  "image_id": "%s",\n  "image_sha256": "%s",\n  "launcher_sha256": "%s"\n}\n' \
-  "$IMAGE_ID" "$IMAGE_SHA" "$LAUNCHER_SHA" > "${STAGE}/manifest.json"
+# Docker's classic store addresses the same image by its config, which the archive names.
+IMAGE_CONFIG="$(tar -xzOf "${STAGE}/image/${IMAGE_FILE}" manifest.json |
+  sed -nE 's/.*"Config"[[:space:]]*:[[:space:]]*"(blobs\/sha256\/)?([0-9a-f]{64})(\.json)?".*/sha256:\2/p')"
+[[ "$IMAGE_CONFIG" =~ ^sha256:[0-9a-f]{64}$ ]] || die "Invalid Docker archive identity."
+printf '{\n  "image_id": "%s",\n  "image_config": "%s",\n  "image_sha256": "%s",\n  "launcher_sha256": "%s"\n}\n' \
+  "$IMAGE_ID" "$IMAGE_CONFIG" "$IMAGE_SHA" "$LAUNCHER_SHA" > "${STAGE}/manifest.json"
 
 # Windows starts the launcher itself, from the installer.
 [ -n "$EXE" ] || { cp "${SCRIPT_DIR}/${LAUNCH_SCRIPT}" "${STAGE}/${LAUNCH_SCRIPT}" && chmod 755 "${STAGE}/${LAUNCH_SCRIPT}"; }

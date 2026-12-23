@@ -1,9 +1,10 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
-import type { Directory } from "@contract";
+import type { Directory, Member } from "@contract";
 import css from "../ui/web/roster.module.css";
 import { matches } from "../ui/web/directory";
 import View from "../ui/web/view";
+import { Flow } from "../ui/web/Flow";
 
 // The members' grid sits in the list column. With a card open beside it that column is narrow (452px at 1512×862)
 // while the crew panel and the page are wide, so its columns follow the grid's own width. The rule and its numbers
@@ -63,7 +64,7 @@ test("pending hires appear once under their subscription, without controls, unti
   // An answer no model could be taken from: the card says why, and nothing turns as if it were being asked.
   const unfit = render({ ...team, hiring: [{ id: "h", person: sofia, profileId: "p", unfit: true }] });
   expect(unfit).toContain("The first officer chose no model");
-  expect(unfit).not.toContain("Awaiting first officer approval");
+  expect(unfit).not.toContain("Choosing a model");
   expect(unfit).toMatch(/role="status"[^>]*data-unfit="true"/);
   // Only such a card can be taken away.
   expect(unfit).toMatch(/<button[^>]*>[\s\S]{0,200}?Remove<\/button>/);
@@ -71,4 +72,15 @@ test("pending hires appear once under their subscription, without controls, unti
   expect(approved).not.toContain('data-pending="true"');
   expect(approved).toContain('draggable="true"');
   expect(approved).toContain("Sofia");
+});
+
+test("a line with no agents is drawn first, so the shared way into the badge stays bright", () => {
+  const person = { id: "a" } as Member;
+  const html = renderToStaticMarkup(
+    <Flow label="x" opened={false} toggle={() => {}} lines={[
+      { id: "one", icon: null, name: "Antigravity", people: [person] },
+      { id: "none", icon: null, name: "Claude", people: [] },
+    ]} />,
+  );
+  expect([...html.matchAll(/<path data-off="(\w+)"/g)].map((found) => found[1])).toEqual(["true", "false"]);
 });

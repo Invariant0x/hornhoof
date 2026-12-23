@@ -62,6 +62,19 @@ fn a_subscription_at_its_limit_still_takes_the_hire_into_the_queue() {
     assert_eq!(next["hiring"][0]["id"], "hire-r1");
 }
 
+#[test]
+fn the_officer_says_whom_she_takes_and_not_her_order() {
+    let words = |order: &str| hire_words(&serde_json::from_str(order).unwrap(), "en");
+    assert_eq!(
+        words(ORDER),
+        "Taking on a new colleague: On-duty operations specialist. I will pick the model now."
+    );
+    assert_eq!(
+        words(r#"{"action":"hire","role":" Analyst "}"#),
+        "Taking on a new colleague: Analyst. I will pick the model now."
+    );
+}
+
 fn staged() -> Value {
     order(&crew(), ORDER, "hire-r1", "en").expect("staged")
 }
@@ -89,6 +102,21 @@ fn a_choice_from_the_list_makes_the_member_once() {
     assert_eq!(hired["prompt"], "Verify progress.");
     // The same answer again, or an older tab after the server: nothing more.
     assert_eq!(approve(&next, pending, &person), None);
+}
+
+/// A long brief is cut to what a member takes, never a reason to leave the newcomer out.
+#[test]
+fn a_long_brief_still_makes_the_member() {
+    let long = "a".repeat(9000);
+    let order_long = format!(
+        r#"{{"action":"hire","role":"Tester","subscriptionId":"main","instructions":"{long}"}}"#
+    );
+    let crew = order(&crew(), &order_long, "hire-r1", "en").expect("staged");
+    let pending = &crew["hiring"][0];
+    let models = [json!({ "id": "actual", "efforts": [] })];
+    let choice = r#"{"model":"actual","effort":null,"instructions":"Verify."}"#;
+    let person = chosen(pending, &models, choice).expect("chosen");
+    assert_eq!(person["prompt"], "a".repeat(8000));
 }
 
 #[test]
@@ -162,8 +190,7 @@ fn every_hire_that_can_be_configured_is_in_turn() {
 #[test]
 fn an_answer_is_not_taken_while_the_crew_cannot_be_read() {
     let who = app_platform::documents::crew_principal("inbox", "inbox");
-    let input = json!({ "do": "apply", "agent": "mira", "requestId": "r1", "text": ORDER,
-        "ownersWord": true });
+    let input = json!({ "do": "apply", "agent": "mira", "requestId": "r1", "text": ORDER });
     assert_eq!(
         step_on(&who, &input, || None),
         Err(app_platform::operations::OperationError::Internal)
@@ -181,13 +208,17 @@ fn an_unfit_answer_is_written_at_the_hire_and_not_asked_again() {
     assert_eq!(next["hiring"][0]["unfit"], true);
     assert_eq!(next["members"], crew["members"]);
     assert!(waiting(&next).is_empty());
+    let name = next["hiring"][0]["person"]["name"].as_str().unwrap();
+    assert!(!instruction(&next).contains(name));
+    assert!(instruction(&crew).contains(name));
 }
 
-/// The officer learns the order's format from the server, whatever the captain's word came by.
+/// The officer learns the order's format from the server.
 #[test]
 fn the_officer_is_told_how_to_order_a_hire_on_the_listed_subscriptions() {
     let told = instruction(&crew());
-    assert!(told.starts_with("Only if the captain's latest message explicitly orders a new hire"));
+    assert!(told.starts_with("You are here to find out what the captain wants"));
+    assert!(told.contains("somebody is needed"));
     assert!(told.contains(r#"{"action":"hire","role":"job title""#));
     let listed: Value = serde_json::from_str(told.lines().last().unwrap()).unwrap();
     assert_eq!(
@@ -198,5 +229,47 @@ fn the_officer_is_told_how_to_order_a_hire_on_the_listed_subscriptions() {
     assert!(!listed["duties"].as_array().unwrap().is_empty());
     let mut none = crew();
     none["subscriptions"] = json!([]);
-    assert_eq!(instruction(&none), "");
+    assert!(instruction(&none).starts_with(PLAN_ORDER.trim()));
+    assert!(instruction(&none).contains("\nAboard now: "));
+}
+
+/// Whatever reads the chat gets words: the block of a plan or an order is cut off, a broken one too.
+#[test]
+fn the_block_of_an_answer_is_never_shown() {
+    let plan = r#"{"title":"Site","result":"Up","branches":[{"title":"A","reason":"r","tasks":[{"title":"t","detail":"d","role":"x"}]}]}"#;
+    let shown = said(
+        &format!("Here is the plan.\n```json\n{plan}\n```"),
+        true,
+        "en",
+    );
+    assert_eq!(shown["text"], "Here is the plan.");
+    let kept: Value = serde_json::from_str(shown["plan"].as_str().unwrap()).unwrap();
+    assert_eq!(kept["title"], "Site");
+    assert_eq!(said(plan, false, "en")["text"], "Let me show you the plan.");
+    let broken = said(r#"Here. {"title":"Site","branches":[{"title":"#, true, "en");
+    assert_eq!(broken["text"], "Here.");
+    assert!(broken["refused"].is_string() && broken["plan"].is_null());
+    let empty = said(r#"{"title":"Site","branches":[]}"#, true, "en");
+    assert!(empty["refused"].is_string() && empty["plan"].is_null());
+    let hire = said(&format!("Taking them.\n{ORDER}"), false, "en");
+    assert_eq!(hire, json!({ "text": "Taking them." }));
+    assert_ne!(said(ORDER, false, "en")["text"], "");
+    assert!(order(&crew(), &format!("Taking them. {ORDER}"), "hire-r1", "en").is_some());
+    let yes = said(r#"Поехали. {"approve":true}"#, true, "ru");
+    assert_eq!(yes["text"], "Поехали.");
+    assert_eq!(yes["go"], true);
+    let no = said(r#"{"approve":true}"#, false, "en");
+    assert_eq!(no["go"], false);
+    assert_eq!(no["text"], "Waiting for the captain's yes.");
+    let change = said(r#"{"action":"tasks","change":[]}"#, false, "en");
+    assert_eq!(
+        (&change["text"], &change["tasks"]),
+        (&json!(""), &json!(r#"{"action":"tasks","change":[]}"#))
+    );
+    for talk in [
+        "What if {we} wait?",
+        r#"{"action":"crew","reply":"a","text":"b"}"#,
+    ] {
+        assert_eq!(said(talk, true, "en"), json!({}));
+    }
 }

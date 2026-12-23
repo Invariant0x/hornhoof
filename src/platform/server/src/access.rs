@@ -3,6 +3,9 @@
 use app_core::access::{Access, Principal};
 use axum::{Extension, http::StatusCode};
 
+/// A running line of an agent asks too: its token, its door.
+pub mod lines;
+
 /// What a slice answers a request that is not its local owner's: one text per case.
 #[derive(Clone, Copy, Debug)]
 pub struct OwnerOnly<'a> {

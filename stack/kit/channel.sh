@@ -18,24 +18,12 @@ trap 'rm -rf "$work"' EXIT
 cp "$zip" "$work/hornhoof.zip"
 [ -s "$work/hornhoof.zip" ] && [ "$(shasum -a 256 < "$work/hornhoof.zip" | awk '{print $1}')" = "$sha" ] ||
   { echo "ZIP SHA-256 mismatch." >&2; exit 1; }
-# Resolve the two content IDs from the exact Docker archive in this release.
 version=$(sed -nE 's/^version = "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' "$here/../../Cargo.toml")
-top="HornhoofTrading-$version-$platform"
-image="$top/image/hornhoof-trading-$version.tar.gz"
-manifest=""
-config=""
-if unzip -Z1 "$zip" | grep -Fx "$image" >/dev/null; then
-  manifest=$(unzip -p "$zip" "$top/manifest.json" | sed -nE 's/^[[:space:]]*"image_id"[[:space:]]*:[[:space:]]*"(sha256:[0-9a-f]{64})".*/\1/p')
-  config=$(unzip -p "$zip" "$image" | tar -xzOf - manifest.json | sed -nE 's/.*"Config"[[:space:]]*:[[:space:]]*"(blobs\/sha256\/)?([0-9a-f]{64})(\.json)?".*/sha256:\2/p')
-  [[ "$manifest" =~ ^sha256:[0-9a-f]{64}$ && "$config" =~ ^sha256:[0-9a-f]{64}$ ]] ||
-    { echo "Invalid Docker archive identity." >&2; exit 1; }
-fi
 case "$platform" in
   windows-*) installer=hornhoof.ps1 ;;
   *) installer=hornhoof.sh ;;
 esac
 sed -e "s/@VERSION@/$version/g" -e "s/@SHA256@/$sha/g" -e "s/@ARCH@/${platform##*-}/g" -e "s/@INSTANCE@/$instance/g" -e 's/@PLATFORM@/'"$platform"'/g' \
-  -e "s/@IMAGE_CONFIG@/$config/g" -e "s/@IMAGE_MANIFEST@/$manifest/g" \
   -e 's/@ARCHIVE@/hornhoof.zip/g' -e '/^@PAYLOAD@$/d' "$here/${installer/hornhoof/install}.in" > "$work/$installer"
 [ "$installer" != hornhoof.sh ] || sh -n "$work/$installer"
 chmod 755 "$work/$installer"

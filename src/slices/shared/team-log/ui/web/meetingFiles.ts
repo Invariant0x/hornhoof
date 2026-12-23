@@ -3,7 +3,7 @@
 
 import { useState, useSyncExternalStore } from "react";
 import { compose, type MediaFile, type MediaPorts } from "./attachments";
-import { plain, sensitive } from "./meeting";
+import { plain } from "./meeting";
 import { ChatStore } from "./workChatState";
 
 /** The journal takes this many characters of one line, its files' markers included. */
@@ -29,10 +29,9 @@ export function useMeetingFiles(
   return { files, thread, letter: meetingLetter(draft, files.ready(thread)) };
 }
 
-/** The text of the captain's line with its files, or nothing when it may not be sent (a secret, too long, empty). */
+/** The text of the captain's line with its files, or nothing when it may not be sent (too long, empty). */
 export function meetingLetter(draft: string, files: readonly MediaFile[]): string | undefined {
   const text = plain(draft);
-  if (sensitive(text)) return undefined;
   const line = compose(text, files);
   return line && line.length <= LINE_LIMIT ? line : undefined;
 }

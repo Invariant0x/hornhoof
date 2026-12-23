@@ -50,8 +50,7 @@ cleaned() {
   export GIT_INDEX_FILE="$scratch/index"
   git read-tree "$asked"
   # Of decisions/ only what the checks of the canon read stays; of the web app's proof only its place.
-  git ls-files -z decisions ':!decisions/canon-for-projects.md' ':!decisions/p4-finite-iterations.md' \
-    ':!decisions/contracts.lock.json' | git update-index --force-remove -z --stdin
+  git ls-files -z decisions ':!decisions/canon-for-projects.md' ':!decisions/p4-finite-iterations.md' | git update-index --force-remove -z --stdin
   # The canon takes no empty file, and canon-for-projects.md links to this one.
   place=$(printf '# Проверка Hornhoof\n\nЖурнал проверок в открытый репозиторий не входит.\n' | git hash-object -w --stdin)
   git update-index --add --cacheinfo "100644,$place,decisions/app-web/verification.md"
@@ -101,7 +100,8 @@ if [ "${1-}" = draft ]; then
   # A draft is what a run broken off left: it is filled again.
   case $(gh release view "v$version" --repo "$repo" --json isDraft --jq .isDraft 2>/dev/null || true) in
     "") gh release create "v$version" --repo "$repo" --target "$built" --draft --latest=false \
-          --title "Hornhoof $version" --notes "" "${made[@]}" ;;
+          --title "Hornhoof $version" \
+          --notes "$(sed -n '/^## Установка$/,/^## Работа/{/^## Работа/!p;}' "$root/README.md" | sed "s/<версия>/$version/g")" "${made[@]}" ;;
     true) gh release upload "v$version" --repo "$repo" --clobber "${made[@]}" ;;
     *) die "v$version is published already." ;;
   esac

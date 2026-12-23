@@ -5,6 +5,7 @@ import { allowStorageWrites, ApiError, subscribeStorageWait } from "#api";
 import type { Directory, Member } from "@contract";
 import type { CrewReads, RouteIntent } from "../ui/web/routing";
 import InboxView, {
+  formatTime,
   createInbox,
   resolveBinding,
   resolveRecipient,
@@ -938,6 +939,11 @@ describe("inbox pause", () => {
 });
 
 describe("InboxView", () => {
+  test("a letter's time is written in the language of the screen, not of the browser", () => {
+    expect(formatTime("2026-12-23T23:32:00Z", "ru")).toMatch(/^\d\d:32$/);
+    expect(formatTime("2026-12-23T23:32:00Z", "en")).toMatch(/[AP]M$/);
+  });
+
   test("renders compact empty state without demo messages", () => {
     const html = renderToStaticMarkup(
       <LocaleProvider initial="ru">

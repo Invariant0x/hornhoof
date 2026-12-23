@@ -1,152 +1,86 @@
-// F08 · the microphone in place of the arrow: hold records and releasing sends, a slide to the left throws away, a
-// slide up locks the recording, a short press only says to hold, and nothing is sent that the person did not release.
+// F08 · the microphone in place of the arrow: one press records, the next press sends, cancel throws away, and
+// nothing is sent that the person did not press send for.
 import { afterEach, expect, test, vi } from "vitest";
 import { VoicePress, micInstead } from "../ui/web/voicePress";
 import { voiceRig } from "./voiceRig";
 
-const { rig, fakeStream } = voiceRig(vi.fn);
+const { rig } = voiceRig(vi.fn);
 const flush = () => vi.advanceTimersByTimeAsync(0);
 afterEach(() => void vi.useRealTimers());
 
-function pressed(send: (file: File) => Promise<void> = async () => undefined, over: Parameters<typeof rig>[0] = {}) {
+function pressed(send: (file: File) => Promise<void> = async () => undefined) {
   vi.useFakeTimers();
-  const r = rig(over);
+  const r = rig();
   const sent = vi.fn(send);
   const lost = vi.fn();
-  const press = new VoicePress(r.voice, { send: sent, lost, now: r.deps.now });
+  const press = new VoicePress(r.voice, { send: sent, lost });
   const close = press.connect();
   const kind = () => r.voice.state().kind;
   return { ...r, press, sent, lost, close, kind };
 }
 
-async function held(send?: (file: File) => Promise<void>) {
+async function recording(send?: (file: File) => Promise<void>) {
   const p = pressed(send);
-  p.press.down(200, 500);
+  p.press.click();
   await flush();
   expect(p.kind()).toBe("recording");
   p.tick(2000);
   return p;
 }
 
-/** The recording is gone, the device is free and no letter went. */
-async function nothingWent(p: ReturnType<typeof pressed>, track: { stop: () => void }) {
-  await flush();
-  expect(p.kind()).toBe("idle");
-  expect(track.stop).toHaveBeenCalled();
+test("one press records and the next one sends, once", async () => {
+  const p = await recording();
   expect(p.sent).not.toHaveBeenCalled();
-}
-
-test("releasing after a hold stops the recording and sends it, once", async () => {
-  const p = await held();
-  p.press.up();
+  p.press.click();
   await flush();
   expect(p.sent).toHaveBeenCalledTimes(1);
   expect(p.sent.mock.calls[0]?.[0].type).toBe("audio/webm");
   expect(p.kind()).toBe("idle");
   expect(p.track.stop).toHaveBeenCalled();
-  p.press.click(false); // the click the browser adds after the release
-  await flush();
-  expect(p.sent).toHaveBeenCalledTimes(1);
 });
 
-test("a short press sends nothing and says to hold, briefly", async () => {
+test("a press while the microphone is still asked for does nothing; cancel then frees it and nothing goes", async () => {
   const p = pressed();
-  p.press.down(200, 500);
-  await flush();
-  p.tick(300);
-  p.press.up();
-  await flush();
-  expect(p.sent).not.toHaveBeenCalled();
-  expect(p.kind()).toBe("idle");
-  expect(p.press.view().hint).toBe(true);
-  await vi.advanceTimersByTimeAsync(3000);
-  expect(p.press.view().hint).toBe(false);
-});
-
-test("released while the microphone is still asked for: cancelled, the device is freed, nothing goes", async () => {
-  let grant: (s: ReturnType<typeof fakeStream>["stream"]) => void = () => undefined;
-  const device = fakeStream();
-  const p = pressed(undefined, { getUserMedia: () => new Promise((resolve) => (grant = resolve)) });
-  p.press.down(200, 500);
+  p.press.click();
   expect(p.kind()).toBe("asking");
-  p.press.up();
-  grant(device.stream);
-  await nothingWent(p, device.track);
-});
-
-test("a slide to the left throws the recording away: no file, the microphone is freed", async () => {
-  const p = await held();
-  p.press.move(150, 500);
-  expect(p.kind(), "50 px is not yet a cancel").toBe("recording");
-  p.press.move(120, 500);
-  p.press.up();
-  await nothingWent(p, p.track);
-});
-
-test("a slide up locks: the finger may go, and only the arrow sends", async () => {
-  const p = await held();
-  p.press.move(200, 440);
-  expect(p.press.view().locked).toBe(true);
-  p.press.up();
-  p.press.click(false);
+  p.press.click();
+  p.press.cancel();
   await flush();
-  expect(p.kind()).toBe("recording");
-  expect(p.sent).not.toHaveBeenCalled();
-  p.press.down(200, 500);
-  p.press.up();
-  p.press.click(false);
-  await flush();
-  expect(p.sent).toHaveBeenCalledTimes(1);
   expect(p.kind()).toBe("idle");
-  expect(p.press.view().locked).toBe(false);
-});
-
-test("a gesture the system takes over locks the recording instead of sending or losing it", async () => {
-  const p = await held();
-  p.press.interrupt();
-  p.press.up();
-  await flush();
-  expect(p.press.view().locked).toBe(true);
-  expect(p.kind()).toBe("recording");
+  expect(p.track.stop).toHaveBeenCalled();
   expect(p.sent).not.toHaveBeenCalled();
 });
 
-test("from the keyboard the recording starts locked, and the next press of the button sends it", async () => {
-  const p = pressed();
-  p.press.click(true);
+test("a cancelled recording is not sent and the microphone is free", async () => {
+  const p = await recording();
+  p.press.cancel();
   await flush();
-  expect(p.press.view().locked).toBe(true);
-  p.tick(2000);
-  p.press.click(true);
-  await flush();
-  expect(p.sent).toHaveBeenCalledTimes(1);
+  expect(p.kind()).toBe("idle");
+  expect(p.track.stop).toHaveBeenCalled();
+  expect(p.sent).not.toHaveBeenCalled();
 });
 
-test("a recording that reached ten minutes waits: letting go does not send it", async () => {
-  const p = await held();
+test("a recording that reached ten minutes waits for the press", async () => {
+  const p = await recording();
   await vi.advanceTimersByTimeAsync(600_000);
   expect(p.kind()).toBe("recorded");
-  p.press.up();
-  await flush();
   expect(p.sent).not.toHaveBeenCalled();
-  p.press.down(200, 500);
-  p.press.click(false);
+  p.press.click();
   await flush();
   expect(p.sent).toHaveBeenCalledTimes(1);
 });
 
-test("a refused send keeps the recording; the arrow sends the same file again", async () => {
+test("a refused send keeps the recording; the next press sends the same file again", async () => {
   let refuse = true;
-  const p = await held(async () => {
+  const p = await recording(async () => {
     if (refuse) throw new Error("no");
   });
-  p.press.up();
+  p.press.click();
   await flush();
   expect(p.kind()).toBe("recorded");
   expect(p.press.view().busy).toBe(false);
   refuse = false;
-  p.press.down(200, 500);
-  p.press.click(false);
+  p.press.click();
   await flush();
   expect(p.sent).toHaveBeenCalledTimes(2);
   expect(p.sent.mock.calls[1]?.[0]).toBe(p.sent.mock.calls[0]?.[0]);
@@ -154,12 +88,12 @@ test("a refused send keeps the recording; the arrow sends the same file again", 
 });
 
 test("a refused recording is handed back when the composer goes away; an unsent one is only dropped", async () => {
-  const p = await held(async () => Promise.reject(new Error("no")));
-  p.press.up();
+  const p = await recording(async () => Promise.reject(new Error("no")));
+  p.press.click();
   await flush();
   p.close();
   expect(p.lost).toHaveBeenCalledWith(p.sent.mock.calls[0]?.[0]);
-  const other = await held();
+  const other = await recording();
   other.close();
   expect(other.lost).not.toHaveBeenCalled();
 });

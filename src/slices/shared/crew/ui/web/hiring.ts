@@ -69,8 +69,7 @@ export async function configureHire(team: Directory, request: HireRequest, tasks
   if (!model) return;
   const effort = model.efforts.find(level => level === choice.effort);
   if (model.efforts.length ? !effort : choice.effort != null) return;
-  const promptText = [person.prompt?.trim(), choice.instructions.trim()].filter(Boolean).join("\n\n");
-  if (promptText.length > 4000) return;
+  const promptText = [person.prompt?.trim(), choice.instructions.trim()].filter(Boolean).join("\n\n").slice(0, 8000);
   const configured = {...person, model:model.id, effort, ...(promptText ? {prompt:promptText} : {})};
   if (agentPrompt(configured,"en").length > maxAgentPrompt) return;
   return configured;

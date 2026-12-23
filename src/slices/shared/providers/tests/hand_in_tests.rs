@@ -1,6 +1,5 @@
 //! Decision B, the lane's side: after the executor's work turn the task's branch of the agent's clone goes
-//! to task-copies as a bundle that Git made inside the proven boundary (enter → confine → git). Without
-//! the boundary nothing is made and nothing is asked. task-copies is a stand-in here; local Git only.
+//! to task-copies as a bundle that Git made entered into the copy. task-copies is a stand-in here; local Git only.
 use super::*;
 use app_core::access::Principal;
 use app_platform::operations::OperationError;
@@ -200,71 +199,7 @@ fn never_path_of(_: &Principal, _: &str, _: Value) -> Result<Value, OperationErr
     panic!("the hand-in asked path_of")
 }
 
-fn never_open(_: &Principal, _: &str, _: Value) -> Result<Lent, OperationError> {
-    panic!("the outbox was asked for without a boundary")
-}
-
-fn never_call(_: &Principal, _: &str, _: Value) -> Result<Value, OperationError> {
-    panic!("task-copies was asked to take work without a boundary")
-}
-
-/// No boundary here: the hand-in stops before anything is made or asked.
-fn no_boundary(
-    _: &Lent,
-    _: &Path,
-    _: &Path,
-    _: &[String],
-) -> Result<(PathBuf, Vec<String>), &'static str> {
-    Err("boundary_unavailable")
-}
-
-/// The test's stand-in for the proven boundary: the same entry into the lent copy, Git as it is (no
-/// Landlock or namespaces on this machine).
-fn entered_only(
-    copy: &Lent,
-    _: &Path,
-    git: &Path,
-    args: &[String],
-) -> Result<(PathBuf, Vec<String>), &'static str> {
-    let mut line = copy
-        .enter(git, args)
-        .map_err(|_| "unsafe_path")?
-        .into_iter()
-        .map(|piece| piece.into_string().map_err(|_| "unsafe_path"));
-    let program = line.next().ok_or("unsafe_path")??;
-    Ok((PathBuf::from(program), line.collect::<Result<_, _>>()?))
-}
-
-fn files_of(dir: &Path) -> Vec<String> {
-    let mut names: Vec<String> = std::fs::read_dir(dir)
-        .unwrap()
-        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-        .collect();
-    names.sort();
-    names
-}
-
-/// Without the proven boundary no bundle is made, task-copies is not asked (no outbox, no accept_work),
-/// and the clone is as it was.
-#[tokio::test]
-async fn without_the_boundary_nothing_is_made_and_nothing_is_asked() {
-    let (copy, lane, path, head) = prepared("hb-none");
-    let before = files_of(&path);
-    let copies = Copies {
-        path_of: never_path_of,
-        open: never_open,
-        call: never_call,
-    };
-    let done = run(&copy, &lane, HOME, "mira", "hb-none", &copies, no_boundary).await;
-    assert_eq!(done.err(), Some("boundary_unavailable"));
-    assert_eq!(files_of(&path), before);
-    assert_eq!(git(&path, &["rev-parse", "HEAD"]), head);
-    assert_eq!(git(&path, &["status", "--porcelain"]), "");
-    assert!(files_of(&shared().path().join("outbox-hb-none")).is_empty());
-    assert!(asked("hb-none").is_empty());
-}
-
-/// Inside the boundary the task's branch is bundled into the outbox lent to the work turn, and handed in
+/// The task's branch is bundled into the outbox lent to the work turn, and handed in
 /// at exactly its head as the member; the clone gets nothing of it. The same head again is `unchanged`.
 #[tokio::test]
 async fn the_branch_is_bundled_into_the_outbox_and_handed_in_at_its_head() {
@@ -274,7 +209,7 @@ async fn the_branch_is_bundled_into_the_outbox_and_handed_in_at_its_head() {
         open,
         call,
     };
-    let done = run(&copy, &lane, HOME, "mira", "hb-work", &copies, entered_only)
+    let done = run(&copy, &lane, HOME, "mira", "hb-work", &copies)
         .await
         .unwrap();
     assert_eq!(
@@ -307,7 +242,7 @@ async fn the_branch_is_bundled_into_the_outbox_and_handed_in_at_its_head() {
         json!({ "taskId": "hb-work", "taskTurn": "work", "commit": head })
     );
 
-    let again = run(&copy, &lane, HOME, "mira", "hb-work", &copies, entered_only)
+    let again = run(&copy, &lane, HOME, "mira", "hb-work", &copies)
         .await
         .unwrap();
     assert_eq!(again.outcome, "unchanged");
@@ -345,17 +280,9 @@ async fn a_large_history_does_not_stop_the_hand_in() {
         open,
         call,
     };
-    let done = run(
-        &copy,
-        &lane,
-        HOME,
-        "mira",
-        "hb-large",
-        &copies,
-        entered_only,
-    )
-    .await
-    .unwrap();
+    let done = run(&copy, &lane, HOME, "mira", "hb-large", &copies)
+        .await
+        .unwrap();
     assert_eq!(
         (done.outcome, done.commit),
         ("taken".to_owned(), head.clone())
@@ -363,18 +290,17 @@ async fn a_large_history_does_not_stop_the_hand_in() {
     HAVE.lock().unwrap().push(("hb-same".into(), head));
     git(&path, &["branch", "task-hb-same"]);
     shared().sub_create("outbox-hb-same", 0o700).unwrap();
-    let same = run(&copy, &lane, HOME, "mira", "hb-same", &copies, entered_only)
+    let same = run(&copy, &lane, HOME, "mira", "hb-same", &copies)
         .await
         .unwrap();
     assert_eq!(same.outcome, "taken");
 }
 
-/// Only the executor's work turn on a task hands in: the reviewer's turn and a turn without a task never.
+/// Only a turn on a task hands in.
 #[test]
 fn only_the_executors_work_turn_hands_in() {
     assert!(due(&json!({ "taskId": "t1", "taskTurn": "work" })));
     assert!(due(&json!({ "taskId": "t1" })), "work is the default turn");
-    assert!(!due(&json!({ "taskId": "t1", "taskTurn": "review" })));
     assert!(!due(&json!({ "message": "hello" })));
 }
 
@@ -408,8 +334,8 @@ fn the_hand_in_answer_is_taken_unchanged_or_refused_with_its_reason() {
         json!({ "outcome": "taken", "commit": "c".repeat(40) })
     );
     assert_eq!(
-        answer(Err("boundary_unavailable")),
-        json!({ "outcome": "refused", "reason": "boundary_unavailable" })
+        answer(Err("busy")),
+        json!({ "outcome": "refused", "reason": "busy" })
     );
 }
 
@@ -421,17 +347,17 @@ async fn each_refusal_of_a_hand_in_says_its_reason() {
         open,
         call,
     };
-    let mut seen = vec!["boundary_unavailable", "bundle_too_large"];
+    let mut seen = vec!["bundle_too_large"];
     for reason in ["no_room", "repository_changed", "busy", "forbidden"] {
         let task = format!("hb-refuse-{reason}");
         let (copy, lane, _, _) = prepared(&task);
-        let done = run(&copy, &lane, HOME, "mira", &task, &copies, entered_only).await;
+        let done = run(&copy, &lane, HOME, "mira", &task, &copies).await;
         assert_eq!(done.err(), Some(reason), "{task}");
         seen.push(reason);
     }
     // task-copies said something that is no answer of its: nothing is taken for sure.
     let (copy, lane, _, _) = prepared("hb-odd");
-    let done = run(&copy, &lane, HOME, "mira", "hb-odd", &copies, entered_only).await;
+    let done = run(&copy, &lane, HOME, "mira", "hb-odd", &copies).await;
     assert_eq!(done.err(), Some("copies_unavailable"));
     seen.push("copies_unavailable");
     // A copy whose Git makes no bundle of the task's branch.
@@ -441,16 +367,7 @@ async fn each_refusal_of_a_hand_in_says_its_reason() {
     }
     let copy = scene.lend("copy-hb-nogit").unwrap();
     let lane = scene.sub("lane-hb-nogit").unwrap();
-    let done = run(
-        &copy,
-        &lane,
-        HOME,
-        "mira",
-        "hb-nogit",
-        &copies,
-        entered_only,
-    )
-    .await;
+    let done = run(&copy, &lane, HOME, "mira", "hb-nogit", &copies).await;
     assert_eq!(done.err(), Some("bundle_failed"));
     seen.push("bundle_failed");
     assert!(
@@ -488,10 +405,6 @@ async fn each_refusal_of_a_hand_in_says_its_reason() {
 
 type Rig = super::super::tests::Rig;
 
-fn lanes_over(copies: Copies, confine: Confine) -> super::super::Lanes {
-    super::super::Lanes::over_hand_in(copies, confine)
-}
-
 fn ops(task: &str) -> Vec<String> {
     asked(task).into_iter().map(|(op, _, _)| op).collect()
 }
@@ -507,13 +420,12 @@ async fn a_hand_in_again_takes_what_the_clone_holds_without_a_cli_turn() {
         open,
         call,
     };
-    let lanes = lanes_over(copies, entered_only);
+    let lanes = super::super::Lanes::over_copies(copies);
     let (copy, _, _, head) = prepared("hb-once-live");
     let work = super::super::TaskWork {
         task: "hb-once-live".into(),
         dir: copy,
         token: "0".repeat(32),
-        picture: None,
     };
     let (lane, _) = lanes
         .ensure_in(&rig.target, "mira", rig.spec(), Some(work))
@@ -556,7 +468,7 @@ async fn a_hand_in_again_without_a_lane_opens_the_copy_and_ends_its_turn() {
         open,
         call,
     };
-    let lanes = lanes_over(copies, entered_only);
+    let lanes = super::super::Lanes::over_copies(copies);
     let (copy, _, _, head) = prepared("hb-again");
     drop(copy);
     assert_eq!(
@@ -573,48 +485,6 @@ async fn a_hand_in_again_without_a_lane_opens_the_copy_and_ends_its_turn() {
             "end_turn"
         ]
     );
-    let lanes = lanes_over(copies, no_boundary);
-    let (copy, _, _, _) = prepared("hb-again-none");
-    drop(copy);
-    assert_eq!(
-        lanes.hand_in_again("mira", "hb-again-none").await,
-        json!({ "outcome": "refused", "reason": "boundary_unavailable" })
-    );
-    assert_eq!(ops("hb-again-none"), ["open_copy", "end_turn"]);
-}
-
-/// A Docker installation is the workspace of whoever it runs: there the hand-in's Git runs as the agent's
-/// CLI runs, with no boundary of its own and no question about its seat. Outside one, as before.
-#[tokio::test]
-async fn in_a_container_work_is_handed_in_without_a_boundary() {
-    let copies = Copies {
-        path_of: never_path_of,
-        open,
-        call,
-    };
-    let crew = |agent: &str| {
-        json!({
-            "subscriptions": [{ "id": "s", "profileId": "p", "machineId": "local", "enabled": true }],
-            "members": [{ "id": agent, "kind": "agent", "subscriptionId": "s" }],
-        })
-    };
-    for (task, boxed, assigned, taken) in [
-        ("hb-boxed", true, "mira", true),
-        ("hb-boxed-other", true, "kai", true),
-        ("hb-unboxed", false, "mira", false),
-    ] {
-        let crew = crew(assigned);
-        let lanes = lanes_over(copies, no_boundary).with_crew(move || Some(crew.clone()));
-        let lanes = if boxed { lanes.containerised() } else { lanes };
-        let (copy, _, _, head) = prepared(task);
-        drop(copy);
-        let expected = if taken {
-            json!({ "outcome": "taken", "commit": head })
-        } else {
-            json!({ "outcome": "refused", "reason": "boundary_unavailable" })
-        };
-        assert_eq!(lanes.hand_in_again("mira", task).await, expected, "{task}");
-    }
 }
 
 /// Liza B (captain, 3): a turn that opened the copy (and so marked it) ends its mark when no lane holds the
@@ -628,7 +498,7 @@ async fn a_mark_no_lane_holds_ends_with_the_turn() {
         open,
         call,
     };
-    let lanes = lanes_over(copies, no_boundary);
+    let lanes = super::super::Lanes::over_copies(copies);
     // Refused before any lane (pause, busy, not allowed, the CLI's options).
     lanes.end_unheld("mira", "hb-unheld", &"1".repeat(32)).await;
     assert_eq!(ops("hb-unheld"), ["end_turn"]);
@@ -641,7 +511,6 @@ async fn a_mark_no_lane_holds_ends_with_the_turn() {
         task: "hb-nostart".into(),
         dir: copy,
         token: "0".repeat(32),
-        picture: None,
     };
     let refused = lanes
         .ensure_in(&rig.target, "mira", rig.spec(), Some(work))
@@ -659,7 +528,6 @@ async fn a_mark_no_lane_holds_ends_with_the_turn() {
         task: "hb-held".into(),
         dir: copy,
         token: "0".repeat(32),
-        picture: None,
     };
     let (lane, _) = lanes
         .ensure_in(&rig.target, "mira", rig.spec(), Some(work))
@@ -694,7 +562,7 @@ async fn a_turn_dropped_after_opening_the_copy_ends_its_mark() {
         open,
         call,
     };
-    let lanes = lanes_over(copies, no_boundary);
+    let lanes = super::super::Lanes::over_copies(copies);
     let turn = |task: &'static str| {
         let lanes = lanes.clone();
         async move {
@@ -730,7 +598,6 @@ async fn a_turn_dropped_after_opening_the_copy_ends_its_mark() {
         task: "hb-dropped-held".into(),
         dir: copy,
         token: "0".repeat(32),
-        picture: None,
     };
     let (lane, _) = lanes
         .ensure_in(&rig.target, "mira", rig.spec(), Some(work))
@@ -757,49 +624,6 @@ async fn a_turn_dropped_after_opening_the_copy_ends_its_mark() {
     assert!(marks("hb-dropped-held").is_empty());
 }
 
-/// The test's boundary that looks at Git's home: empty when Git comes, and left with a file of its own,
-/// which no other hand-in may see.
-static HOMES: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
-
-fn peeking(
-    copy: &Lent,
-    home: &Path,
-    git: &Path,
-    args: &[String],
-) -> Result<(PathBuf, Vec<String>), &'static str> {
-    let seen = std::fs::read_dir(home).map(Iterator::count).unwrap_or(0);
-    assert_eq!(
-        seen, 0,
-        "Git's home held something of another hand-in: {home:?}"
-    );
-    std::fs::write(home.join("left-behind"), "x").unwrap();
-    HOMES.lock().unwrap().push(home.to_path_buf());
-    entered_only(copy, home, git, args)
-}
-
-/// Liza H1 (F65): a hand-in without a lane gets a home of its own (writable inside the boundary), empty
-/// when it begins and gone when it ends: two hand-ins of different tasks see nothing of each other.
-#[tokio::test]
-async fn each_hand_in_without_a_lane_has_a_home_of_its_own_and_leaves_none() {
-    let copies = Copies {
-        path_of: never_path_of,
-        open,
-        call,
-    };
-    let lanes = lanes_over(copies, peeking);
-    for task in ["hb-home-1", "hb-home-2"] {
-        let (copy, _, _, _) = prepared(task);
-        drop(copy);
-        assert_eq!(lanes.hand_in_again("mira", task).await["outcome"], "taken");
-    }
-    let homes = HOMES.lock().unwrap().clone();
-    assert_eq!(homes.len(), 2);
-    assert_ne!(homes[0], homes[1], "one home for both");
-    for home in homes {
-        assert!(!home.exists(), "{home:?} stayed");
-    }
-}
-
 /// Liza H2 (F65): turn A opened the copy and its lane is not up yet; a hand-in again meanwhile (no lane)
 /// opens the copy as a turn of its own and ends only that: A's mark stays until A ends.
 #[tokio::test]
@@ -809,7 +633,7 @@ async fn a_hand_in_again_beside_a_starting_turn_leaves_that_turns_mark() {
         open,
         call,
     };
-    let lanes = lanes_over(copies, entered_only);
+    let lanes = super::super::Lanes::over_copies(copies);
     let (copy, _, _, _) = prepared("hb-h2");
     drop(copy);
     let mut opening = lanes.opening();
@@ -853,7 +677,7 @@ async fn a_turn_that_restarts_the_lane_keeps_its_own_mark() {
         open,
         call,
     };
-    let lanes = lanes_over(copies, no_boundary);
+    let lanes = super::super::Lanes::over_copies(copies);
     let (copy, _, _, _) = prepared("hb-restart");
     let old = "1".repeat(32);
     MARKS
@@ -864,7 +688,6 @@ async fn a_turn_that_restarts_the_lane_keeps_its_own_mark() {
         task: "hb-restart".into(),
         dir: copy,
         token: old.clone(),
-        picture: None,
     };
     let (first, _) = lanes
         .ensure_in(&rig.target, "mira", rig.spec(), Some(work))
@@ -882,7 +705,6 @@ async fn a_turn_that_restarts_the_lane_keeps_its_own_mark() {
         task: "hb-restart".into(),
         dir: copy_again("hb-restart"),
         token: new.clone(),
-        picture: None,
     };
     let (second, fresh) = lanes
         .ensure_in(&rig.target, "mira", rig.spec(), Some(work))
@@ -915,7 +737,7 @@ async fn a_turn_in_the_live_lane_hands_it_the_new_token_and_the_old_mark_goes() 
         open,
         call,
     };
-    let lanes = lanes_over(copies, no_boundary);
+    let lanes = super::super::Lanes::over_copies(copies);
     let (_, _, _, _) = prepared("hb-adopt");
     let old = "2".repeat(32);
     MARKS
@@ -927,7 +749,6 @@ async fn a_turn_in_the_live_lane_hands_it_the_new_token_and_the_old_mark_goes() 
         task: "hb-adopt".into(),
         dir: lend(),
         token: old.clone(),
-        picture: None,
     };
     let (first, _) = lanes
         .ensure_in(&rig.target, "mira", rig.spec(), Some(work))
@@ -944,7 +765,6 @@ async fn a_turn_in_the_live_lane_hands_it_the_new_token_and_the_old_mark_goes() 
         task: "hb-adopt".into(),
         dir: lend(),
         token: new.clone(),
-        picture: None,
     };
     let (again, fresh) = lanes
         .ensure_in(&rig.target, "mira", rig.spec(), Some(work))
@@ -957,54 +777,4 @@ async fn a_turn_in_the_live_lane_hands_it_the_new_token_and_the_old_mark_goes() 
     assert_eq!(marks("hb-adopt"), [new]);
     lanes.close_task("mira", "hb-adopt").await;
     assert!(marks("hb-adopt").is_empty());
-}
-
-/// The boundary's own temporary folder (`<copy>/.tmp`, made by the platform's confine): this test's makes
-/// it, empty for `hb-tmp`, with a file in it for `hb-tmp-full`.
-fn making_tmp(
-    copy: &Lent,
-    home: &Path,
-    git: &Path,
-    args: &[String],
-) -> Result<(PathBuf, Vec<String>), &'static str> {
-    let tmp = copy.path().join(".tmp");
-    std::fs::create_dir_all(&tmp).unwrap();
-    if copy.path().ends_with("copy-hb-tmp-full") {
-        std::fs::write(tmp.join("left"), "x").unwrap();
-    }
-    entered_only(copy, home, git, args)
-}
-
-/// Liza: after Git, the hand-in takes away the boundary's `.tmp` it left in the clone, when it is empty and
-/// was not there before; never what is in it, never one that was there already.
-#[tokio::test]
-async fn the_hand_in_takes_away_only_the_empty_tmp_its_boundary_left() {
-    let copies = Copies {
-        path_of: never_path_of,
-        open,
-        call,
-    };
-    for (task, stays) in [("hb-tmp", false), ("hb-tmp-full", true)] {
-        let (copy, lane, path, _) = prepared(task);
-        let done = run(&copy, &lane, HOME, "mira", task, &copies, making_tmp).await;
-        assert!(done.is_ok(), "{task}: {done:?}");
-        assert_eq!(path.join(".tmp").exists(), stays, "{task}");
-    }
-    let (copy, lane, path, _) = prepared("hb-tmp-before");
-    std::fs::create_dir(path.join(".tmp")).unwrap();
-    let done = run(
-        &copy,
-        &lane,
-        HOME,
-        "mira",
-        "hb-tmp-before",
-        &copies,
-        making_tmp,
-    )
-    .await;
-    assert!(done.is_ok());
-    assert!(
-        path.join(".tmp").is_dir(),
-        "a .tmp that was there before went"
-    );
 }

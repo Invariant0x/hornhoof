@@ -1,14 +1,15 @@
 // The one voice recorder of every composer: the work chat, the meeting and, handed over by the host through the
 // contract, a small chat that is not this slice's own. Its button stands where that composer's send arrow does; while
-// it records, a bar covers the field. No text is sent with a recording and nothing is transcribed.
-import { useEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type PointerEvent } from "react";
-import { Mic, SendHorizontal } from "lucide-react";
-import { Button } from "#controls";
+// it records, a row with the live wave covers the field. No text is sent with a recording and nothing is transcribed.
+import { useEffect, useRef, useState, useSyncExternalStore, type MouseEvent } from "react";
+import { Mic, SendHorizontal, Trash2 } from "lucide-react";
+import { Button, CutFrame } from "#controls";
 import { useCopy } from "#locale";
 import { split, type MediaPorts } from "./attachments";
-import { mediaCopy } from "./mediaCopy";
+import { mediaCopy, mmss } from "./mediaCopy";
 import { VoicePress, type PressView } from "./voicePress";
 import type { VoiceState } from "./voice";
+import { Wave } from "./Wave";
 import { Files, useSeconds, useVoice } from "./WorkChatMedia";
 import s from "./workChatMedia.module.css";
 
@@ -17,28 +18,22 @@ export { sendRecorded } from "./sendRecorded";
 /** There is something to lose: the microphone is being asked for or records, or a recording is not sent yet. */
 export const holds = (kind: VoiceState["kind"]) => kind === "asking" || kind === "recording" || kind === "recorded";
 
-type Press = Pick<VoicePress, "down" | "move" | "up" | "interrupt" | "click" | "cancel" | "retry">;
+type Press = Pick<VoicePress, "click" | "cancel" | "retry">;
 type ControlsProps = {
   state: VoiceState;
   seconds: number;
   view: PressView;
   press: Press;
+  stream?: MediaStream;
   disabled?: boolean;
 };
 
 /** What the recorder shows for its state; it only calls what it is given. */
-export function VoiceControls({ state, seconds, view, press, disabled }: ControlsProps) {
+export function VoiceControls({ state, seconds, view, press, stream, disabled }: ControlsProps) {
   const t = useCopy(mediaCopy);
-  // The arrow takes the microphone's picture once the finger is not what holds the recording.
-  const arrow = state.kind === "recorded" || (state.kind === "recording" && view.locked);
-  // A button disabled under the finger would never hear it let go, so only a button at rest is disabled.
+  const held = holds(state.kind);
+  // While sending is closed, a recording under way can still be ended; a finished one waits.
   const off = view.busy || (disabled && state.kind !== "recording" && state.kind !== "asking");
-  const down = (e: PointerEvent<HTMLButtonElement>) => {
-    if (e.button !== 0) return;
-    e.preventDefault();
-    e.currentTarget.setPointerCapture?.(e.pointerId);
-    press.down(e.clientX, e.clientY);
-  };
   return (
     <span className={s.voice}>
       {state.kind === "error" && (
@@ -51,56 +46,37 @@ export function VoiceControls({ state, seconds, view, press, disabled }: Control
           )}
         </span>
       )}
-      {view.hint && state.kind === "idle" && (
-        <span className={s.bar} role="status">
-          <small>{t.hold}</small>
-        </span>
+      {held && (
+        <CutFrame className={s.bar}>
+          <i className={s.halo} aria-hidden />
+          <Button
+            variant="ghost"
+            className={s.tool}
+            aria-label={t.cancelRecording}
+            title={t.cancelRecording}
+            disabled={view.busy}
+            onClick={() => press.cancel()}
+          >
+            <Trash2 aria-hidden />
+          </Button>
+          {state.kind !== "recorded" && <i className={s.dot} aria-hidden />}
+          <small className={s.time} role="status" aria-label={t.recording(state.kind === "recorded" ? state.seconds : seconds)}>
+            {mmss(state.kind === "recorded" ? state.seconds : seconds)}
+          </small>
+          <Wave stream={stream} />
+        </CutFrame>
       )}
-      <Bar state={state} seconds={seconds} view={view} press={press} />
       <Button
         variant="primary"
         className={s.mic}
-        aria-label={arrow ? t.send : t.record}
-        title={arrow ? t.send : t.record}
+        aria-label={held ? t.send : t.record}
+        title={held ? t.send : t.record}
         disabled={off}
-        onPointerDown={down}
-        onPointerMove={(e: PointerEvent) => press.move(e.clientX, e.clientY)}
-        onPointerUp={() => press.up()}
-        onPointerCancel={() => press.interrupt()}
-        onLostPointerCapture={() => press.interrupt()}
-        onClick={(e: MouseEvent) => press.click(e.detail === 0)}
+        // The second click of a double click would send what has only just begun.
+        onClick={(e: MouseEvent) => e.detail > 1 || press.click()}
         onKeyDown={(e) => e.repeat && e.preventDefault()}
-        onContextMenu={(e) => e.preventDefault()}
       >
-        {arrow ? <SendHorizontal aria-hidden /> : <Mic aria-hidden />}
-      </Button>
-    </span>
-  );
-}
-
-/** The line over the field: the time of a recording under way, or a finished one to listen to. */
-function Bar({ state, seconds, view, press }: Omit<ControlsProps, "disabled">) {
-  const t = useCopy(mediaCopy);
-  if (state.kind === "recording")
-    return (
-      <span className={s.bar}>
-        <i className={s.dot} aria-hidden />
-        <small role="status">{t.recording(seconds)}</small>
-        {view.locked ? (
-          <Button variant="ghost" className={s.action} aria-label={t.cancelRecording} onClick={() => press.cancel()}>
-            {t.cancel}
-          </Button>
-        ) : (
-          <small className={s.slide}>{t.slideCancel}</small>
-        )}
-      </span>
-    );
-  if (state.kind !== "recorded") return null;
-  return (
-    <span className={s.bar}>
-      <audio className={s.audio} src={state.url} controls aria-label={t.recording(state.seconds)} />
-      <Button variant="ghost" className={s.action} aria-label={t.discard} disabled={view.busy} onClick={() => press.cancel()}>
-        {t.delete}
+        {held ? <SendHorizontal aria-hidden /> : <Mic aria-hidden />}
       </Button>
     </span>
   );
@@ -119,7 +95,7 @@ export type VoiceReplyProps = {
 export function VoiceReply({ onSend, disabled, onHold, onLost }: VoiceReplyProps) {
   const { voice, state } = useVoice();
   const seconds = useSeconds(state);
-  // The finger lets go after later renders: what is called then must be the newest.
+  // A send ends after later renders: what is called then must be the newest.
   const latest = useRef({ onSend, onLost });
   latest.current = { onSend, onLost };
   const [press] = useState(
@@ -127,7 +103,6 @@ export function VoiceReply({ onSend, disabled, onHold, onLost }: VoiceReplyProps
       new VoicePress(voice, {
         send: (file) => latest.current.onSend(file),
         lost: (file) => latest.current.onLost?.(file),
-        now: () => Date.now(),
       }),
   );
   const view = useSyncExternalStore(press.subscribe, press.view, press.view);
@@ -138,7 +113,21 @@ export function VoiceReply({ onSend, disabled, onHold, onLost }: VoiceReplyProps
     onHold?.(true);
     return () => onHold?.(false);
   }, [held, onHold]);
-  return <VoiceControls state={state} seconds={seconds} view={view} press={press} disabled={disabled} />;
+  const live = state.kind === "asking" || state.kind === "recording";
+  useEffect(() => {
+    // A finished recording is not lost to an Esc meant for something else: only the bin removes it.
+    if (!live) return;
+    // Ahead of the chat around it: Esc ends the recording, not the chat.
+    const escape = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      press.cancel();
+    };
+    window.addEventListener("keydown", escape, true);
+    return () => window.removeEventListener("keydown", escape, true);
+  }, [live, press]);
+  return <VoiceControls {...{ state, seconds, view, press, disabled }} stream={voice.live()} />;
 }
 
 /** One of your own lines: its text as it is, and the files its letter carries (a voice reply plays in place). */

@@ -8,7 +8,7 @@
       "agent": "the crew member (an agent) the letter is for",
       "profile": "the profile the letter was sent to (the claimed batch's)",
       "request": "{id, task?}: the requestId and taskId the turn was asked with",
-      "turn": "optional: work | review, as the chat's taskTurn",
+      "turn": "optional: work, as the chat's taskTurn",
       "letter": "the letter's own text, as it stands inside the message that was sent",
       "since": "optional: ms; for a letter older than the marks the time it was made, else when it was first handed to this slice. Without it only a kept reply or a marked turn answers"
     },
@@ -110,5 +110,12 @@
     "input": { "profileId": "a confirmed profile of this server" },
     "output": { "models": "[{ id, name, efforts, default }]", "available": "false with an empty list" },
     "rule": "read only, the same answer as the models route; a profile that is unknown or not confirmed gives the empty list"
+  },
+  "forget_ship": {
+    "callers": ["shared/machines"],
+    "caller": "machines of a computer the ship has put out (F101), on the ship's signed answer `revoked`, and only where the installation has no captain of its own",
+    "input": {},
+    "output": {"outcome": "forgotten"},
+    "rule": "everything in the grants data, private and agent-runtime goes; downloaded clients stay"
   }
 }

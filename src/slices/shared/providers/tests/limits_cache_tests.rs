@@ -203,7 +203,10 @@ async fn the_last_figures_are_answered_at_once_after_a_restart_and_outlive_a_fai
     let first = server(&hand);
     assert!(first.stored("p1").is_none(), "nothing was ever read");
     first.read("p1", || async { figures(12.0) }).await;
-    assert!(first.stored("p1").is_none(), "the fresh answer is given itself");
+    assert!(
+        first.stored("p1").is_none(),
+        "the fresh answer is given itself"
+    );
 
     // The server starts again: the figures are there before any CLI is read.
     let second = server(&hand);
@@ -211,10 +214,11 @@ async fn the_last_figures_are_answered_at_once_after_a_restart_and_outlive_a_fai
     assert_eq!(shown["status"], "refreshing");
     assert_eq!(shown["windows"], figures(12.0)["windows"]);
     // The read behind them fails: they stay and say so, and no new read starts within the ttl.
-    let failed = second
-        .read("p1", || async { usage::unavailable() })
-        .await;
-    assert_eq!((&failed["status"], &failed["available"]), (&json!("kept"), &json!(true)));
+    let failed = second.read("p1", || async { usage::unavailable() }).await;
+    assert_eq!(
+        (&failed["status"], &failed["available"]),
+        (&json!("kept"), &json!(true))
+    );
     assert!(second.stored("p1").is_none());
     // An ended sign-in is said as it is, not hidden behind old figures.
     hand.advance(TTL);

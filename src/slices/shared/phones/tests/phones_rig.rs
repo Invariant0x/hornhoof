@@ -1,12 +1,11 @@
-//! Support of the phone registry and queue tests: a stand-in adb that lists what a test says, the owners of the work
-//! (turns, tasks, machines) that say what a test says, a clock of the test, the people of the project and the calls a client makes. Every serial, model and name here is made up, and
+//! Support of the phone registry and lending tests: a stand-in adb that lists what a test says, the machines that say what
+//! a test says, the people of the project and the calls a client makes. Every serial, model and name here is made up, and
 //! the records live in a temporary store of the test.
 use super::super::TempDir;
 use super::keys::Keys;
-use super::queue::{Agent, Queue};
+use super::lending::{Lending, Machine, Work};
 use super::registry::{Holds, Phone, Registry, SLICE_ID};
 use super::tests::{json_body, request};
-use super::work::{Machine, Task, Turn, Work};
 use super::*;
 use app_platform::storage::{DEFAULT_QUOTA_BYTES, Store};
 use serde_json::Value;
@@ -16,7 +15,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
 };
 use tower::ServiceExt;
@@ -40,6 +39,9 @@ pub(super) const UNAUTHORIZED: &str =
 pub(super) fn identity_of(transport: &str) -> Vec<u8> {
     match transport {
         "7" | "8" => b"PHONEAAA1\nBrand\n\n0\n".to_vec(),
+        // Two phones that call themselves the same.
+        "21" => b"PHONECCC3\nBrand\n\n0\nGalaxy S24+\n".to_vec(),
+        "22" => b"PHONEDDD4\nBrand\n\n0\nGalaxy S24+\n".to_vec(),
         // An emulator: the kernel says qemu.
         "9" => b"EMUPHONE01\nGoogle\n1\n0\n".to_vec(),
         // A crowd of phones, each its own: the serial is the transport's.
@@ -60,68 +62,28 @@ impl Keys for Made {
 pub(super) use super::phones_found::*;
 pub(super) use super::phones_stand::Stand;
 
-/// What the queue says of every phone in a registry test of its own: held or free, and how many wait.
+/// Whether an agent holds every phone of a registry test of its own.
 #[derive(Default)]
 pub(super) struct Fixed {
     pub(super) held: AtomicBool,
-    pub(super) waiting: AtomicUsize,
 }
 impl Holds for Fixed {
     fn held(&self, _: &str) -> bool {
         self.held.load(Ordering::SeqCst)
     }
-    fn waiting(&self, _: &str) -> usize {
-        self.waiting.load(Ordering::SeqCst)
-    }
 }
 
-/// What the owners of the work say (assignments, providers, crew, machines): whatever the test sets.
+/// What the machines say of themselves: whatever the test sets.
 #[derive(Default)]
 pub(super) struct Facts {
-    turns: Mutex<HashMap<(String, String), Turn>>,
-    tasks: Mutex<HashMap<String, Task>>,
     machines: Mutex<HashMap<String, Machine>>,
 }
 impl Facts {
-    /// The agent's turn runs, on this task or on none.
-    pub(super) fn run(&self, agent: &str, turn: &str, task: Option<&str>) {
-        let running = Turn::Running {
-            task: task.map(str::to_owned),
-        };
-        self.turns
-            .lock()
-            .unwrap()
-            .insert((agent.into(), turn.into()), running);
-    }
-    pub(super) fn end(&self, agent: &str, turn: &str, how: Turn) {
-        self.turns
-            .lock()
-            .unwrap()
-            .insert((agent.into(), turn.into()), how);
-    }
-    /// A task of the project; `assistants` are the personal assistants it belongs to.
-    pub(super) fn task(&self, id: &str, assistants: &[&str]) {
-        let task = Task {
-            id: id.into(),
-            assistants: assistants.iter().map(|a| (*a).to_owned()).collect(),
-        };
-        self.tasks.lock().unwrap().insert(id.into(), task);
-    }
     pub(super) fn machine(&self, id: &str, state: Machine) {
         self.machines.lock().unwrap().insert(id.into(), state);
     }
 }
 impl Work for Facts {
-    fn turn(&self, agent: &str, turn: &str) -> Turn {
-        let turns = self.turns.lock().unwrap();
-        turns
-            .get(&(agent.to_owned(), turn.to_owned()))
-            .cloned()
-            .unwrap_or(Turn::Over)
-    }
-    fn task(&self, reference: &str) -> Option<Task> {
-        self.tasks.lock().unwrap().get(reference).cloned()
-    }
     fn machine(&self, machine: &str) -> Machine {
         let machines = self.machines.lock().unwrap();
         machines.get(machine).copied().unwrap_or(Machine::Offline)
@@ -135,7 +97,6 @@ pub(super) struct Rig {
     pub(super) facts: Arc<Facts>,
     /// What this process has seen of how adb names the phones: shared by the registries of the rig, one process.
     names: Arc<registry::Names>,
-    now: Arc<AtomicU64>,
 }
 pub(super) fn rig() -> Rig {
     let rig = Rig {
@@ -144,7 +105,6 @@ pub(super) fn rig() -> Rig {
         fixed: Arc::default(),
         facts: Arc::default(),
         names: Arc::default(),
-        now: Arc::new(AtomicU64::new(1_000_000)),
     };
     rig.stand.show(TWO);
     rig
@@ -164,25 +124,15 @@ impl Rig {
     pub(super) fn cold(&self, project: &str) -> Registry {
         Registry::new(project, self.open(), self.fixed.clone())
     }
-    /// The queue of one project over this rig's store, the owners of the work and the clock of the test.
-    pub(super) fn queue(&self, project: &str) -> Queue {
-        self.queue_over(project, self.facts.clone())
+    /// The lending of one project over this rig's store and the machines of the test.
+    pub(super) fn lending(&self, project: &str) -> Lending {
+        self.lending_over(project, self.facts.clone())
     }
-    /// The same over other owners of the work (the machines joined to them).
-    pub(super) fn queue_over(&self, project: &str, work: Arc<dyn Work>) -> Queue {
-        let now = self.now.clone();
-        let mut queue = Queue::new(
-            project,
-            self.open(),
-            work,
-            Arc::new(move || now.load(Ordering::SeqCst)),
-        );
-        queue.registry.names = self.names.clone();
-        queue
-    }
-    /// A store over the folder of this rig, for what a test reads from the platform (the crew document).
-    pub(super) fn store(&self) -> Store {
-        Store::new(self.folder.path().to_path_buf(), DEFAULT_QUOTA_BYTES)
+    /// The same over other machines (the ones the bridge is joined to).
+    pub(super) fn lending_over(&self, project: &str, work: Arc<dyn Work>) -> Lending {
+        let mut lending = Lending::new(project, self.open(), work);
+        lending.registry.names = self.names.clone();
+        lending
     }
     /// The file the registry keeps its phones in, as the store has it.
     pub(super) fn stored(&self) -> String {
@@ -190,34 +140,21 @@ impl Rig {
         let book = store.read_json::<Value>(registry::PATH).unwrap();
         book.unwrap().to_string()
     }
-    /// Time passes, in milliseconds.
-    pub(super) fn wait(&self, ms: u64) {
-        self.now.fetch_add(ms, Ordering::SeqCst);
-    }
     pub(super) fn bridge(&self, registry: Registry) -> Bridge {
         let mut bridge = Bridge::with_pause(self.stand.adb(), session::PauseGate::isolated());
         bridge.registry = registry;
         bridge.keys = Arc::new(Made);
         bridge
     }
-    /// A bridge whose registry and queue are this one.
-    pub(super) fn bridge_on(&self, queue: &Queue) -> Bridge {
-        let mut bridge = self.bridge(queue.registry.clone());
-        bridge.queue = queue.clone();
+    /// A bridge whose registry and lending are this one.
+    pub(super) fn bridge_on(&self, lending: &Lending) -> Bridge {
+        let mut bridge = self.bridge(lending.registry.clone());
+        bridge.lending = lending.clone();
         bridge.connect();
         bridge
     }
     pub(super) fn local(&self) -> Bridge {
         self.bridge(self.registry(registry::LOCAL))
-    }
-}
-
-/// An agent of a project in its turn `turn-<id>`; `None`: not in a turn.
-pub(super) fn agent(id: &str, project: &str, turn: bool) -> Agent {
-    Agent {
-        id: id.into(),
-        project: project.into(),
-        turn: turn.then(|| format!("turn-{id}")),
     }
 }
 

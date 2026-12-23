@@ -33,6 +33,7 @@ export function renderMemo(file, rules) {
     if (screen) out.push(`У среза с экраном укажите \`"${screen.flag}": true\` и реализуйте \`${screen.file}\`. Серверному сценарию достаточно паспорта, API и тестов. Создайте его командой \`npm run feature -- add ${common}/report --no-screen\` или с \`"${screen.flag}": false\` в плане.`, "");
   }
   if (section === "places") {
+    out.push("### Работа через Git", "", ...rules.raw.git.map((rule, i) => `${i + 1}. ${rule}`), "");
     out.push("### Перед сдачей", "",
       "Проверьте ссылки на материалы в чистой копии. Утверждённый выпуск сверяет система вне редактируемого проекта. Изменение номера или файлов стандарта без принятого выпуска блокирует сдачу.",
       ...(Object.values(rules.memo).includes("boundaries") ? [
@@ -58,7 +59,7 @@ export function renderMemo(file, rules) {
       ...(deps.platformInternal.size ? ["- Только платформе и приложению доступны " + list([...deps.platformInternal]) + "."] : []),
       `- Срез обращается к чужому срезу только через ${list([`${deps.entryDir}/index`])} и \`${deps.contractDir}/\` (типы — через \`export type\`).`,
       `- Общие псевдонимы клиента: ${deps.publicImports.size ? `${list([...deps.publicImports])} и ` : ""}${list([deps.contractAlias])}; прочие запрещены.`,
-      ...(deps.platformModules.size ? [`- Платформу сервера срез берёт по пути крейта и только модули ${list([...deps.platformModules])}${[...deps.platformModulesRestricted].map(([module, ids]) => `; модуль \`${module}\` открыт только срезу ${list([...ids])}`).join("")}; приложение (\`crate::\`) недоступно срезу.`] : []),
+      ...(deps.platformInternal.size ? [`- Платформу сервера срез берёт по пути крейта: любой модуль, кроме внутренних${[...deps.platformModulesRestricted].map(([module, ids]) => ` и \`${module}\` (открыт только срезу ${list([...ids])})`).join("")}; приложение (\`crate::\`) недоступно срезу.`] : []),
       ...(deps.engineCore ? [`- Ядро движка (\`${deps.engineCore.dir}/\`) экспортирует ровно то, что перечислено в \`${deps.engineCore.contract}\`; контракт не называет типов срезов, ядро не импортирует срезы и приложение. ${deps.engineCore.boundary}`] : []),
       ...(deps.operations ? ["- В `contract/operations.json` у каждой операции непустой список `callers` с полными ID. Для служебного вызова укажите `serviceActors`. Сервер проверяет выдачу вызывающего среза и полномочия пользователя при каждом обращении. Ответ `returns` со значением `dir` доступен только через `operations::open`."] : []),
       ...(deps.sliceCycles ? ["- Срезы не образуют цикла: ребро — импорт публичного входа чужого среза или вызов его операции (`operations::call`, операция объявлена в `contract/operations.json` владельца). Импорты только `contract/` и чтения чужих записей (`read_records`) рёбрами не считаются: цикл через чтение записей канон не видит."] : []),

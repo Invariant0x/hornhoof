@@ -30,7 +30,7 @@ const license = [
   "src/platform/web/public/licenses/onest-OFL.txt",
   "src/platform/web/public/licenses/tektur-OFL.txt",
   "src/platform/web/public/licenses/hornhoof-v2-LICENSE.txt",
-  ...["lucide-react", "three", "react", "react-dom", "@xterm/xterm", "@xterm/addon-fit"].map(
+  ...["lucide-react", "three", "react", "react-dom", "@xterm/xterm", "@xterm/addon-fit", "uqr"].map(
     (name) => "node_modules/" + name + "/LICENSE",
   ),
 ]

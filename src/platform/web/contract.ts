@@ -221,11 +221,6 @@ export type Member = {
 export type ProviderName =
   | "Claude" | "Codex" | "Kimi" | "GLM" | "Antigravity" | "API" | "Local model"
   | "ChatGPT" | "OpenAI API" | "Codex API";
-// Small, closed JSON results for local runtimes supporting structured output.
-export type ReplySchema =
-  | { type: "string"; minLength: number; maxLength: number }
-  | { type: "array"; items: ReplySchema; minItems: number; maxItems: number }
-  | { type: "object"; properties: Record<string, ReplySchema>; required: string[]; additionalProperties: false };
 export type ModelOption = {
   id: string;
   name: string;
@@ -256,6 +251,8 @@ export type UsageLimits = {
   used?: number;
 };
 export type Connection = {
+  /** F100: the mail and the plan of its sign-in, as its computer tells them. Shown only, never saved with the crew. */
+  signIn?: { mail?: string; plan?: string };
   profileId?: string;
   id: string;
   name: string;
@@ -406,6 +403,8 @@ export type CrewPanelProps = Partial<Feature> & {
   paused?: boolean;
   /** F76: open the same live terminal the personal chat opens for this member (host decides the session). */
   onTerminal?: (id: string) => void;
+  /** Opens the personal talk with this agent in the communication centre. */
+  onChat?: (id: string) => void;
   /** F46: the live terminal is open over the panel; when it closes the open card reads its agent's facts again. */
   terminalOpen?: boolean;
   /** F76: ask the host to exclude this member; the host confirms once and the server decides. Given only to the owner. */
@@ -415,31 +414,6 @@ export type TaskContribution = {
   memberId: string;
   /** Positive integer share weight summing to 100 across confirmed contributions. */
   share: number;
-};
-/** F91: the independent review of a development task (one with a `repository`), bound to one version of
- * its result. The server writes the time and the models and annuls it on a new result or a changed model. */
-export type TaskReviewStatus = "assigned" | "reviewing" | "changes" | "approved";
-export type TaskReviewVersion = { resultHash: string; at: number; commit?: string };
-/** A review refused before the model call. Previous clients can ignore this additional field. */
-export type ReviewRefusalReason =
-  | "no_access" | "no_packet" | "sensitive_files"
-  | "submodule_changes" | "binary_files" | "non_text" | "too_large"
-  | "copies_unavailable" | "packet_facts_unavailable" | "not_on_machine";
-export type TaskReview = {
-  reviewerId: string;
-  status: TaskReviewStatus;
-  version?: TaskReviewVersion;
-  notes?: string;
-  /** Server-recorded: the commit whose packet the reviewer's turn was given. */
-  packet?: { commit: string };
-  /** Why a reviewer's turn ended without a verdict; only with `assigned`. */
-  code?: "reviewer_offline" | "limit" | "paused";
-  /** Only on an assigned review that could not start, mutually exclusive with code. */
-  refusal?: ReviewRefusalReason;
-  /** Server-recorded actual models of author and reviewer at the verdict. */
-  models?: { author: { provider: string; model: string }; reviewer: { provider: string; model: string } };
-  /** Server-stamped unix ms. */
-  at?: number;
 };
 export type TaskAcceptance = {
   /** Stable server-stamped acceptance ID (`acc:{scope_len}:{scope}:{task_id}`). */
@@ -460,14 +434,8 @@ export type TaskAcceptance = {
   goalId?: string;
   /** Confirmed participant contribution shares summing to 100, frozen at acceptance time. */
   contributions: TaskContribution[];
-  /** F91: the review the server took for a development task: reviewer, version and models. */
-  review?: { reviewerId: string; version: TaskReviewVersion; models?: TaskReview["models"] };
-  /** F91: the owner accepted a development task by hand without a valid review. A record of that
-   * decision only: it is never a passed review and never lets the work be integrated. On a request the
-   * client sends `{ reason }`; the server adds why the review did not count. */
-  acceptedWithoutReview?: { reason: string; review?: "none" | "not_approved" | "stale" };
 };
-/** The work turn's delivery report. Independent review and integration use the server's actual commit. */
+/** The work turn's delivery report. */
 export type HandIn = {
   outcome: "taken" | "unchanged" | "refused";
   reason?: string;
@@ -483,9 +451,6 @@ export type WorkItem = {
   detail: string;
   ownerIds: string[];
   status: "done" | "active" | "blocked" | "pending" | "cancelled" | "handed-off";
-  /** F91: when the task was last handed out (became `active`). Written by the server only; a value a
-   * client sends is ignored. Absent on older tasks. */
-  readonly turnAt?: number;
   /** F76: the assignee was excluded; the task waits for the orchestrator to reassign it, progress kept. */
   handoff?: { from: string; to: string; at: number; letter: string };
   /** Optional inclusive calendar deadline, YYYY-MM-DD. No time zone conversion. */
@@ -497,35 +462,19 @@ export type WorkItem = {
   acceptanceCriteria?: string;
   /** Server-verified immutable acceptance record. */
   acceptance?: TaskAcceptance;
-  /** The repository of its department the task works in (a development task, F55/F91). */
-  repository?: { departmentId: string; repositoryId: string };
-  /** A task with code: it gets its own copy of the ship's repository. A named `repository` means the same. */
+  /** A task with code: it gets its own copy of the ship's repository. */
   code?: boolean;
-  /** F91: the independent review of a development task. */
-  review?: TaskReview;
-  /** What the one who decides said about the approved commit; the server holds it for that commit only. */
-  decision?: { value: "merge" | "keep" | "return"; by?: string; head?: string; notes?: string };
   reason?: string;
   action?: { id: string; label: string };
 };
 export type Subgoal = { id: string; title: string; reason: string };
-/** The task form only needs names and references to repositories the user can select. */
-export type TaskDepartment = {
-  id: string;
-  name: string;
-  repositories?: readonly { id: string; name: string; branch: string }[];
-};
-export type TaskDepartments = (signal?: AbortSignal) => Promise<{ departments: readonly TaskDepartment[] }>;
 export type AssignmentsProps = Partial<Feature> & {
-  loadDepartments?: TaskDepartments;
-  /** Owner tools for this saved repository task. A locked task allows inspection only. */
-  copyTools?: (task: WorkItem, locked: boolean) => import("react").ReactNode;
   /** Retry delivery of the existing work without sending a second prompt. */
   retryHandIn?: (task: WorkItem) => Promise<HandIn>;
   subgoals?: readonly Subgoal[];
   onGoal?: (selected?: Subgoal) => void;
   onRun?: (taskId: string, agentId: string) => Promise<void>;
-  /** Gives an ordinary task's result back to the agent with the owner's remark. */
+  /** Gives a task's result back to the agent with the owner's remark. */
   onReturn?: (taskId: string, agentId: string, remark: string) => Promise<void>;
   onMeeting?: (task: WorkItem) => void;
   onSendToPhone?: (task: WorkItem) => void;
@@ -537,12 +486,12 @@ export type AssignmentsProps = Partial<Feature> & {
   paused?: boolean;
   /** Whether the active principal owns the project; acceptance controls fail closed unless explicitly true. */
   owner?: boolean;
+  /** The server takes this viewer's files: the same condition as the chat's paperclip. */
+  canAttach?: boolean;
   onChange?: (items: WorkItem[]) => void;
   /** A project may acknowledge saves. On refusal the task form retains its draft. */
   onSave?: (items: WorkItem[]) => Promise<boolean>;
   onAction?: (action: string, item: WorkItem) => void;
-  /** The explanation of a review refusal in the board's language, if known to the provider. */
-  reviewRefusalPhrase?: (reason: string, language: "en" | "ru" | "pt-BR") => string | null | undefined;
 };
 
 export type Identity = { id: string; name: string; email: string; owner: boolean; excluded?: { at: number; by: string } }; // excluded: removed from the team by the owner (membership)

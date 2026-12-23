@@ -317,9 +317,8 @@ export function acceptItem(
   items: readonly WorkItem[],
   original: WorkItem,
   contributions?: readonly TaskContribution[],
-  withoutReview?: string,
 ): WorkItem[] {
-  return buildAccepted(items, original, contributions, throwTaskError, withoutReview);
+  return buildAccepted(items, original, contributions, throwTaskError);
 }
 
 export type Workload = { id: string; person?: Member; now: Row[]; next: Row[] };

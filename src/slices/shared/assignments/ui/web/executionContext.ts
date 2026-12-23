@@ -5,7 +5,7 @@ const MAX_SKILL_CHARS = 1200;
 const MAX_BRIEF_TASKS = 8;
 
 const ADVISORY_SKILL_NOTE =
-  "Advisory only: consider the task content, readiness criteria, and difficulty (1-10). If helpful, note which skills from the existing project library fit best by content and difficulty (never auto-assign from the number alone and never assume extra permissions).";
+  "Advice: consider the task content, readiness criteria, and difficulty (1-10). If helpful, note which skills from the existing project library fit best by content and difficulty.";
 
 function boundedSkillLabels(source?: () => readonly { label: string }[]): string[] {
   if (!source) return [];

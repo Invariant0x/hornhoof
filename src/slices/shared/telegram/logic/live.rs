@@ -57,6 +57,27 @@ impl Keep for Files {
     }
 }
 
+/// The agents of the crew with the binding their letters carry. One whose subscription is switched off is
+/// there too: the letter waits in the queue, as one written in the app does.
+pub(crate) fn agents_from(members: &[Value], subscriptions: &[Value]) -> Vec<Agent> {
+    active_agents(members)
+        .filter_map(|m| {
+            let id = m["id"].as_str()?;
+            let subscription = m["subscriptionId"].as_str()?;
+            let sub = subscriptions.iter().find(|s| s["id"] == subscription)?;
+            Some(Agent {
+                id: id.to_owned(),
+                name: m["name"].as_str().unwrap_or(id).to_owned(),
+                binding: json!({
+                    "subscriptionId": subscription,
+                    "profileId": sub["profileId"],
+                    "machineId": sub["machineId"],
+                }),
+            })
+        })
+        .collect()
+}
+
 /// The company by the server's records: crew, departments (D1) and membership (M1), which alone answers
 /// who may write to whom.
 pub(crate) struct Records;
@@ -73,28 +94,9 @@ fn active_agents(members: &[Value]) -> impl Iterator<Item = &Value> {
 }
 
 impl Directory for Records {
-    fn agents(&self) -> Vec<Agent> {
-        let Some((members, subscriptions)) = crew() else {
-            return Vec::new();
-        };
-        active_agents(&members)
-            .filter_map(|m| {
-                let id = m["id"].as_str()?;
-                let subscription = m["subscriptionId"].as_str()?;
-                let sub = subscriptions
-                    .iter()
-                    .find(|s| s["id"] == subscription && s["enabled"].as_bool() != Some(false))?;
-                Some(Agent {
-                    id: id.to_owned(),
-                    name: m["name"].as_str().unwrap_or(id).to_owned(),
-                    binding: json!({
-                        "subscriptionId": subscription,
-                        "profileId": sub["profileId"],
-                        "machineId": sub["machineId"],
-                    }),
-                })
-            })
-            .collect()
+    fn agents(&self) -> Option<Vec<Agent>> {
+        let (members, subscriptions) = crew()?;
+        Some(agents_from(&members, &subscriptions))
     }
 
     /// Rights come from membership `person` alone; without its answer nobody is let through (fail closed).

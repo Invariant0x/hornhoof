@@ -96,17 +96,17 @@ fn interrupted_messages_survive_member_removal_without_rewriting_history() {
         .unwrap();
     assert_eq!(resumed.lines[2].status, Status::Pending);
     assert_eq!(resumed.lines[1].status, Status::Answered);
-    assert!(
-        restored
-            .update(
-                &owner,
-                update(
-                    5,
-                    answer(&resumed.lines[2].id, "Authorization: Bearer private")
-                )
-            )
-            .is_err()
-    );
+    // What an agent says is kept as said.
+    let kept = restored
+        .update(
+            &owner,
+            update(
+                5,
+                answer(&resumed.lines[2].id, "Authorization: Bearer private"),
+            ),
+        )
+        .unwrap();
+    assert_eq!(kept.lines[2].text, "Authorization: Bearer private");
 }
 
 fn session(owner: bool, external: bool) -> Access {

@@ -152,7 +152,8 @@ impl Port {
             .await
             .map_err(|_| StatusCode::BAD_GATEWAY)?;
         let status = response.status();
-        let limit = route.map_or(512 * 1024, |r| r.max_response);
+        // No route: an unchecked port of a test.
+        let limit = route.map_or(usize::MAX, |r| r.max_response);
         let bytes = to_bytes(response.into_body(), limit)
             .await
             .map_err(|_| StatusCode::BAD_GATEWAY)?;

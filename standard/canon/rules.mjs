@@ -42,7 +42,8 @@ export function validateRules(raw) {
     if (value.startsWith("/") || value.includes("..") || /[^\w./{}<>-]/.test(value.replaceAll("{target}", "").replaceAll("{name}", ""))) at(path, `недопустимый путь «${value}»`);
   };
 
-  if (!object(raw, "$", ["version", "kinds", "slices", "root", "nodes", "dependencies", "ownership", "sources", "release", "layout", "history", "quality", "resources"])) return errors;
+  if (!object(raw, "$", ["version", "kinds", "slices", "root", "nodes", "dependencies", "ownership", "sources", "release", "layout", "history", "quality", "resources", "git"])) return errors;
+  strings(raw.git, "$.git");
   const resourceKeys = ["testModules", "testFeatures", "compileEnv", "rustDatabase", "rustFiles", "rustEnv", "jsDrivers"];
   if (object(raw.resources, "$.resources", resourceKeys))
     for (const key of resourceKeys) strings(raw.resources[key], "$.resources." + key);
@@ -150,12 +151,11 @@ export function validateRules(raw) {
   }
   for (const [name, set] of Object.entries(raw.dependencies ?? {})) {
     const path = `$.dependencies.${name}`;
-    if (!object(set, path, ["publicImports", "contractAlias", "foreignSlice", "platformModulesForSlices", "platformModulesRestricted", "platformInternal", "coreDir", "containers", "engineCore", "sliceCycles", "operations"])) continue;
-    strings(set.publicImports, `${path}.publicImports`, { empty: true }); strings(set.platformModulesForSlices, `${path}.platformModulesForSlices`, { empty: true });
-    if (object(set.platformModulesRestricted, `${path}.platformModulesRestricted`)) for (const [module, ids] of Object.entries(set.platformModulesRestricted)) { strings(ids, `${path}.platformModulesRestricted.${module}`, { empty: true }); if (set.platformModulesForSlices?.includes(module)) at(`${path}.platformModulesRestricted.${module}`, "модуль уже открыт всем срезам"); } strings(set.containers, `${path}.containers`, { empty: true }, { empty: true });
+    if (!object(set, path, ["publicImports", "contractAlias", "foreignSlice", "platformModulesRestricted", "platformInternal", "coreDir", "containers", "engineCore", "sliceCycles", "operations"])) continue;
+    strings(set.publicImports, `${path}.publicImports`, { empty: true });
+    if (object(set.platformModulesRestricted, `${path}.platformModulesRestricted`)) for (const [module, ids] of Object.entries(set.platformModulesRestricted)) { strings(ids, `${path}.platformModulesRestricted.${module}`, { empty: true }); } strings(set.containers, `${path}.containers`, { empty: true }, { empty: true });
     strings(set.platformInternal, path + ".platformInternal", { empty: true });
     const services = [...(Array.isArray(set.platformInternal) ? set.platformInternal : []),
-      ...(Array.isArray(set.platformModulesForSlices) ? set.platformModulesForSlices : []),
       ...Object.keys(set.platformModulesRestricted ?? {})];
     if (new Set(services).size !== services.length || services.some((m) => !/^[a-z][a-z0-9_]*$/.test(m)))
       at(path, "у модуля платформы должен быть один уровень доступа и допустимое имя");
@@ -347,7 +347,6 @@ export function deriveRules(raw, kind, project = null) {
   const root = raw.root[spec.root];
   const tree = raw.nodes[spec.tree];
   const deps = raw.dependencies[spec.dependencies];
-  const services = [...deps.platformModulesForSlices, ...Object.keys(deps.platformModulesRestricted), ...deps.platformInternal];
   const own = raw.ownership[spec.ownership];
   const sources = raw.sources[spec.sources];
   const slice = tree.slice;
@@ -370,7 +369,6 @@ export function deriveRules(raw, kind, project = null) {
     },
     srcTree: tree.tree, places: tree.places, memo: tree.memo, scanned: tree.scanned, bannedNames: new Set(tree.bannedNames),
     appRuleFiles: new RegExp(tree.server.forbiddenRuleFiles),
-    platformServiceFiles: services.length ? new RegExp(`^src\\/app\\/server\\/src\\/(?:${services.join("|")})(?:\\.rs|\\/)`) : /^(?!)/,
     decisionFiles: new RegExp(`(?:${tree.decisions.extensions.map((e) => e.replace(".", "\\.")).join("|")})$`, "i"),
     decisionsRole: tree.decisions.role,
     slice: {
@@ -383,7 +381,7 @@ export function deriveRules(raw, kind, project = null) {
     },
     deps: {
       platformInternal: new Set(deps.platformInternal),
-      publicImports: new Set(deps.publicImports), contractAlias: deps.contractAlias, platformModules: new Set(deps.platformModulesForSlices), platformModulesRestricted: new Map(Object.entries(deps.platformModulesRestricted).map(([module, ids]) => [module, new Set(ids)])),
+      publicImports: new Set(deps.publicImports), contractAlias: deps.contractAlias, platformModulesRestricted: new Map(Object.entries(deps.platformModulesRestricted).map(([module, ids]) => [module, new Set(ids)])),
       coreDir: deps.coreDir, containers: deps.containers, engineCore: deps.engineCore ?? null, sliceCycles: deps.sliceCycles, operations: deps.operations ?? null, entryDir, entryPattern: new RegExp(`^${entryStem.replaceAll("/", "\\/")}(?:\\.[cm]?[tj]sx?)?$`),
       entryFolder: entryDir, contractDir: deps.foreignSlice.contract,
     },

@@ -66,7 +66,12 @@ impl Rig {
         fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
         let target = Target {
             // A real profile id: ^p[0-9a-f]{1,39}$ (filters::runtime_profile_id); a rig's own, so two run at once.
-            id: if tag == "consent" { "pf54c0" } else { "pf54c1" }.into(),
+            id: match tag {
+                "consent" => "pf54c0",
+                "consent-duty" => "pf54c2",
+                _ => "pf54c1",
+            }
+            .into(),
             kind: "antigravity".into(),
             home: root.join("home"),
         };
@@ -154,7 +159,7 @@ async fn the_consent_screen_waits_for_the_owner_and_the_line_comes_back_live_wit
     let hub = console::Hub::default();
     let turn = hub.reserve(&rig.target.id, "consent-agent").unwrap();
     let error = lane.ask("ещё").await.unwrap_err();
-    let reply = chat_answer(Err(error), &turn, "consent-agent", false, None, None);
+    let reply = chat_answer(Err(error), &turn, "consent-agent", false, None);
     assert_eq!(reply.status(), StatusCode::CONFLICT);
     let body = to_bytes(reply.into_body(), 1024).await.unwrap();
     assert_eq!(
@@ -206,7 +211,10 @@ async fn at_the_threshold_enter_still_answers_the_owners_screen() {
         .ensure(&rig.target, "mira", rig.spec())
         .await
         .unwrap();
-    assert_eq!(lane.ask("привет").await.err().as_deref(), Some(OWNER_ACTION));
+    assert_eq!(
+        lane.ask("привет").await.err().as_deref(),
+        Some(OWNER_ACTION)
+    );
     let view = attach(&app, &rig).await;
     let enter = |seq: i64| {
         json!({"agentId": "mira", "action": "input", "connection": view["connection"], "seq": seq,
@@ -228,4 +236,75 @@ async fn at_the_threshold_enter_still_answers_the_owners_screen() {
     let refused = typed(enter(2)).await.unwrap_err();
     assert_eq!(refused.1, "subscription_cap");
     app.lanes.revoke_profile(&rig.target.id).await;
+}
+
+/// F73: the duty engineer reads the owner's screen and presses a key with no view of its own, so the view the
+/// captain has open stays. Nothing but a single key goes this way.
+#[tokio::test]
+async fn the_duty_reads_the_screen_and_presses_a_key_without_a_view() {
+    let rig = Rig::new("consent-duty");
+    let app: Shared = Arc::new(Bridge {
+        crew: mirror::test_crew(&rig.target.id, &["mira"]),
+        ..Bridge::default()
+    });
+    let (lane, _) = app
+        .lanes
+        .ensure(&rig.target, "mira", rig.spec())
+        .await
+        .unwrap();
+    assert_eq!(
+        lane.ask("привет").await.err().as_deref(),
+        Some(OWNER_ACTION)
+    );
+    let view = attach(&app, &rig).await;
+
+    let ask = json!({"agentId": "mira", "action": "screen", "expectedProfile": rig.target.id});
+    let seen = mirror::handle_for(&app, &rig.target, ask).await.unwrap();
+    assert_eq!(seen["question"], "terms", "{seen}");
+    assert!(
+        seen["screen"]
+            .as_str()
+            .unwrap()
+            .contains("Terms of Service"),
+        "{seen}"
+    );
+
+    let press = |data: &str| json!({"agentId": "mira", "action": "press", "data": data, "expectedProfile": rig.target.id});
+    let typed = |v: Value| mirror::input_for(&app, &rig.target, v, mirror::Caller::Owner);
+    assert_eq!(typed(press("yes\r")).await.unwrap_err().1, "invalid_input");
+    typed(press("\r")).await.unwrap();
+    for _ in 0..40 {
+        if rig.file("consented").as_deref() == Some("\r") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(rig.file("consented").as_deref(), Some("\r"));
+    let read = json!({"agentId": "mira", "action": "read", "connection": view["connection"],
+        "cursor": 0, "expectedProfile": rig.target.id});
+    mirror::handle_for(&app, &rig.target, read).await.unwrap();
+    app.lanes.revoke_profile(&rig.target.id).await;
+}
+
+/// The screen of a sign-in holds its address and code: it is told as a sign-in and never read out.
+#[test]
+fn a_sign_in_screen_is_never_read_out() {
+    let screen = "Select login method:\nhttps://example.test/code=ABCD";
+    assert_eq!(
+        mirror::shot(
+            Some("login"),
+            screen,
+            &super::super::runtime::filters::Redactor::new(&[])
+        ),
+        json!({ "question": "login" })
+    );
+    let shown = mirror::shot(
+        Some("trust"),
+        "one\n\ntwo\n\n",
+        &super::super::runtime::filters::Redactor::new(&[]),
+    );
+    assert_eq!(
+        shown,
+        json!({ "question": "trust", "screen": "one\n\ntwo" })
+    );
 }

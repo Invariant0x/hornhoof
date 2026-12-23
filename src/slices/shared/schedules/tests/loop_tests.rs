@@ -4,7 +4,7 @@ const T0: i64 = 1_700_000_000_000;
 const MIN: i64 = 60_000;
 
 fn dev() -> Vec<WorkerInfo> {
-    vec![worker("dev-1", "developer", "bind-1", &[])]
+    vec![worker("dev-1", "developer", "bind-1")]
 }
 
 /// The plan of the first test: `dev-1` is asked to ping every five minutes.
@@ -107,7 +107,7 @@ async fn never_another_subscription_until_the_owner_binds_it_anew() {
     let h = Harness::new("binding", T0, dev());
     create_ping(&h, "dev-1").await;
     h.dispatch
-        .set_staff(vec![worker("dev-1", "developer", "bind-2", &[])]);
+        .set_staff(vec![worker("dev-1", "developer", "bind-2")]);
     h.clock.set(T0 + 5 * MIN);
     h.runtime.tick().await;
     assert!(h.mail.sent().is_empty());
@@ -187,7 +187,7 @@ async fn daily_time_survives_the_dst_change_and_downtime_without_a_double_or_a_c
 
 #[tokio::test]
 async fn the_operations_watch_of_an_old_file_is_dropped_and_not_made_again() {
-    let watcher = vec![worker("dev-1", "ops", "bind-1", &["ops-task-watch"])];
+    let watcher = vec![worker("dev-1", "ops", "bind-1")];
     let h = Harness::new("ops", T0, watcher);
     let mut watch = old_plan(
         "ops-watch:dev-1",

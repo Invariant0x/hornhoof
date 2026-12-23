@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Bot, Download, RotateCw, Smartphone, Users } from "lucide-react";
-import { Button, Notice, Field, Select } from "#controls";
+import { Button, Notice, Field, Select, Markdown } from "#controls";
 import { useCopy, useLocale } from "#locale";
 import type { WorkItem } from "@contract";
 import { copy } from "./copy";
@@ -32,18 +32,31 @@ export function wholeHtmlDocument(text: string): string | null {
 }
 
 // Runs only from an explicit click. The file is saved, never opened.
-function downloadHtml(html: string, id: string) {
-  const blob = new Blob([html], { type: "text/html;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
+function download(text: string, type: string, name: string) {
+  const url = URL.createObjectURL(new Blob([text], { type: type + ";charset=utf-8" }));
   const link = document.createElement("a");
   link.href = url;
-  link.download = "page-" + (id.replace(/[^\w-]+/g, "-").slice(0, 40) || "result") + ".html";
+  link.download = name;
   link.rel = "noopener";
   document.body.appendChild(link);
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 0);
 }
+
+/** The task's own title as a file name, without what a file system refuses. */
+export const fileName = (title: string) =>
+  title
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ")
+    .trim()
+    .slice(0, 80) || "result";
+
+// A whole page is saved as the page it is, anything else as the text the card shows.
+const save = (title: string, text: string, html: string | null) =>
+  html === null
+    ? download(text, "text/markdown", fileName(title) + ".md")
+    : download(html, "text/html", fileName(title) + ".html");
 
 export default function TaskRun({
   item,
@@ -76,12 +89,11 @@ export default function TaskRun({
   const html = output ? wholeHtmlDocument(output.text) : null;
   const showMeeting = !!onMeeting;
   const showPhone = !!onSendToPhone && hasText;
-  const showDownload = html !== null;
   return (
     <>
       {output && (
         <section className={s.output} aria-label={t.result}>
-          <div>
+          <div className={s.outputHead}>
             <strong>{t.result}</strong>
             <span>{index.people.get(output.agentId)?.name || output.agentId}</span>
             {date && Number.isFinite(date.getTime()) && (
@@ -89,11 +101,18 @@ export default function TaskRun({
                 {date.toLocaleString(language, { dateStyle: "short", timeStyle: "short" })}
               </time>
             )}
+            {hasText && (
+              <Button variant="ghost" aria-label={t.download} title={t.download} onClick={() => save(item.title, output.text, html)}>
+                <Download />
+                <span>{t.download}</span>
+              </Button>
+            )}
           </div>
-          <p dir="auto">{output.text}</p>
+          {/* A bare page is source, not Markdown. */}
+          <Markdown text={html === null ? output.text : FENCE + "html\n" + html + "\n" + FENCE} />
         </section>
       )}
-      {(showMeeting || showPhone || showDownload) && (
+      {(showMeeting || showPhone) && (
         <div className={s.askTeam} role="group" aria-label={t.taskActions}>
           {showMeeting && (
             <Button variant="secondary" disabled={paused} onClick={() => onMeeting?.(item)}>
@@ -105,12 +124,6 @@ export default function TaskRun({
             <Button variant="secondary" onClick={() => onSendToPhone?.(item)}>
               <Smartphone />
               {t.phone}
-            </Button>
-          )}
-          {showDownload && html !== null && (
-            <Button variant="secondary" onClick={() => downloadHtml(html, item.id)}>
-              <Download />
-              {t.downloadPage}
             </Button>
           )}
         </div>
@@ -151,7 +164,7 @@ export default function TaskRun({
             {output ? <RotateCw /> : <Bot />}
             {agent ? (output ? t.rerun : t.run) + " " + name : t.assignee}
           </Button>
-          {output && !item.repository && (
+          {output && (
             <>
               <Field
                 multiline

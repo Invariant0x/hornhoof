@@ -27,12 +27,12 @@ const reply = (text: string) => async () => new Response(JSON.stringify({ reply:
 
 test("a message too long, a request too big and an empty reply are ApiErrors with their own words", async () => {
   for (const [prompt, answer, status, words, requests] of [
-    ["я".repeat(24_001), reply("OK"), 400, "Введите сообщение до 24 000 символов.", 0],
+    ["я".repeat((1 << 20) + 1), reply("OK"), 400, "Введите сообщение до 1 МБ.", 0],
     [
-      "😀".repeat(20_000),
+      "😀".repeat(1 << 20),
       reply("OK"),
       413,
-      "Запрос превышает 65 536 байт. Сократите инструкции или приложенный контекст.",
+      "Запрос превышает 4 МБ. Сократите инструкции или приложенный контекст.",
       0,
     ],
     ["Привет", reply("   "), 502, "Провайдер вернул пустой ответ.", 1],

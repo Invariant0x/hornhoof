@@ -1,12 +1,9 @@
 import type { Brief, Directory, Subgoal, WorkItem } from "@contract";
 import { ARCHITECT_SKILL, DUTIES, SOFTWARE_AREA, WATCH_SKILL, dutyOf, openDuties, softwareTeam } from "../../../crew/ui/web";
 import {
-  ProposalError,
   fold,
-  restricted,
   type Edit,
   type Plan,
-  type ProposalIssue,
 } from "./decode";
 import { validDifficulty } from "./difficulty";
 import { classifyRole, isReservedSkillId, normalizeRoleKey } from "./roles";
@@ -32,7 +29,6 @@ export type Discussion = {
   plan?: PlanBrief;
   draft?: Plan | Edit;
   history?: readonly Line[];
-  repair?: ProposalIssue;
 };
 export type Locale = "en" | "ru" | "pt-BR";
 
@@ -78,7 +74,7 @@ export function collectSkillLibrary(
   const out: SkillBlockOption[] = [];
   const push = (id: string, rawLabel: string, source: "catalog" | "project") => {
     const label = rawLabel.normalize("NFC").replace(/\s+/gu, " ").trim();
-    if (!label || [...label].length > 48 || restricted(label) || isReservedSkillId(label)) return;
+    if (!label || [...label].length > 48 || isReservedSkillId(label)) return;
     const idKey = fold(id).replace(/\s+/g, "");
     if (
       idKey === WATCH ||
@@ -102,7 +98,6 @@ export function collectSkillLibrary(
   for (const member of team.members) {
     if (member.excluded) continue;
     for (const custom of member.customSkills ?? []) {
-      if (restricted(custom.instruction)) continue;
       push(custom.id, custom.label, "project");
     }
   }
@@ -152,7 +147,10 @@ export function proposal(
   team: Directory,
   locale: Locale = "en",
   library?: readonly SkillBlockOption[],
+  // The answer the plan came in: the same answer gives the same ids, so a hire asked twice is one hire.
+  seed?: string,
 ): PlanBrief {
+  const named = (name: string) => (seed ? `${seed.replace(/[^a-zA-Z0-9]/g, "").slice(-24)}-${name}` : key());
   const tasks: WorkItem[] = [];
   const roles: Brief["roles"] = [];
   // F06 P4: the areas named for a new role, beside Brief.roles (whose shape is locked), keyed by role id.
@@ -164,22 +162,24 @@ export function proposal(
   );
   const findActive = activeFinder(team);
   for (const branch of plan.branches) {
-    const sub = { id: key(), title: branch.title, reason: branch.reason };
+    const sub = { id: named(`s${subgoals.length + 1}`), title: branch.title, reason: branch.reason };
     subgoals.push(sub);
     for (const task of branch.tasks) {
-      const classified = classifyRole(task.role);
-      if (classified.kind === "invalid") throw new ProposalError("role");
+      // A role the words do not place is a role of its own, under its own name.
+      const match = classifyRole(task.role);
+      const classified = match.kind === "invalid" ? { kind: "specialist" as const, label: task.role, key: normalizeRoleKey(task.role) } : match;
       let id =
         classified.kind === "captain"
           ? "captain"
           : classified.kind === "officer"
             ? service
             : findActive(classified.key, task.area);
+      // The duty's own title is no newcomer: the duty is recommended below, its task stays with the officer.
+      if (!id && classified.kind === "specialist" && isDutyRoleTitle(classified.key)) id = service;
       if (!id && classified.kind === "specialist") {
-        if (isDutyRoleTitle(classified.key)) throw new ProposalError("role");
         let entry = roles.find((r) => normalizeRoleKey(r.role) === classified.key);
         if (!entry) {
-          entry = { id: key(), role: classified.label, skills: [], subscriptionId };
+          entry = { id: named(`r${tasks.length + 1}`), role: classified.label, skills: [], subscriptionId };
           roles.push(entry);
         }
         addArea(roleProfiles, entry.id, task.area);
@@ -190,8 +190,7 @@ export function proposal(
         }
         id = entry.id;
       }
-      if (!id) throw new ProposalError("role");
-      tasks.push(buildPlanTask(task, sub.id, id));
+      tasks.push({ ...buildPlanTask(task, sub.id, id!), id: named(`t${tasks.length + 1}`) });
     }
   }
   // Recommendations only: roles without any task, selected by default and freely deselectable.
@@ -199,14 +198,10 @@ export function proposal(
   const software = softwareTeam(team) || plan.branches.some((b) => b.tasks.some((task) => task.area === SOFTWARE_AREA));
   for (const duty of openDuties(team, software)) {
     if (roles.some((r) => dutyOf(r.skills) === duty)) continue;
-    roles.push({ id: key(), role: duty.title[locale], skills: [duty.skill], subscriptionId });
+    roles.push({ id: named(duty.skill), role: duty.title[locale], skills: [duty.skill], subscriptionId });
   }
   const departments = planDepartments(plan, tasks);
-  const now = plan.now?.map((n) => {
-    const id = tasks[n - 1]?.id;
-    if (!id) throw new ProposalError("now");
-    return id;
-  });
+  const now = plan.now?.map((n) => tasks[n - 1]!.id);
   return {
     title: plan.title,
     result: plan.result,
@@ -225,14 +220,11 @@ function planDepartments(plan: Plan, tasks: readonly WorkItem[]): PlanDepartment
   if (!plan.departments?.length) return;
   return plan.departments.map((draft) => {
     const owner = draft.lead === undefined ? undefined : tasks[draft.lead - 1]?.ownerIds[0];
-    if (draft.lead !== undefined && (!owner || owner === "captain")) throw new ProposalError("department");
-    const taskIds = draft.tasks.map((n) => tasks[n - 1]?.id);
-    if (taskIds.some((id) => !id)) throw new ProposalError("department");
     return {
       name: draft.name,
       purpose: draft.purpose,
-      ...(owner ? { leadId: owner } : {}),
-      taskIds: taskIds as string[],
+      ...(owner && owner !== "captain" ? { leadId: owner } : {}),
+      taskIds: draft.tasks.map((n) => tasks[n - 1]!.id),
     };
   });
 }
@@ -347,7 +339,7 @@ function sanitizeEditedSkills(
   for (const raw of edited) {
     if (out.length >= limit) break;
     const label = raw.normalize("NFC").replace(/\s+/gu, " ").trim();
-    if (!label || [...label].length > 48 || restricted(label) || isReservedSkillId(label)) continue;
+    if (!label || [...label].length > 48 || isReservedSkillId(label)) continue;
     const key = fold(label);
     if (seen.has(key)) continue;
     seen.add(key);

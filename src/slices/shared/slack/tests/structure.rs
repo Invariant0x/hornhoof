@@ -749,3 +749,17 @@ async fn a_round_that_stops_early_keeps_the_refused_invitations_and_tries_them_a
     assert_eq!(stand.fake.count("conversations.invite"), asked + 2);
     assert_eq!(refused_on_panel(&stand).await, named);
 }
+
+#[tokio::test]
+async fn a_channel_slack_refused_something_in_is_kept_and_not_made_anew() {
+    let stand = two_departments();
+    press(&stand).await;
+    let _ = stand.engine.change(|s| {
+        if let Some(c) = s.channels.get_mut("C1") {
+            c.blocked = Some("restricted_action".into());
+        }
+    });
+    assert_eq!(press(&stand).await, (200, json!({ "created": 0 })));
+    assert_eq!(stand.fake.count("conversations.create"), 2);
+    assert_eq!(state_of(&stand).channels["C1"].blocked, None);
+}

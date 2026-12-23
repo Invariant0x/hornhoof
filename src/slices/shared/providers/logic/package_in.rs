@@ -6,7 +6,7 @@
 
 use super::super::super::Lent;
 use super::super::task_copy::{self, Copies};
-use super::hand_in::{Confine, GIT, MAX_BUNDLE, bundled, head_of};
+use super::hand_in::{GIT, MAX_BUNDLE, bundled, head_of, line_of};
 use super::{Lanes, lanes_root};
 use app_platform::operations::OperationError;
 use serde_json::{Value, json};
@@ -49,7 +49,6 @@ pub(in super::super) async fn take(
     mail: &Lent,
     home: &Path,
     task: &str,
-    confine: Confine,
 ) -> Result<(), &'static str> {
     for stale in [BUNDLE, HEAD, CLEAN] {
         if mail.exists(stale) {
@@ -57,7 +56,7 @@ pub(in super::super) async fn take(
         }
     }
     let package = mail.read(PACKAGE).map_err(|_| "no_copy")?;
-    apply(copy, home, task, &package, confine).await
+    apply(copy, home, task, &package).await
 }
 
 /// After the turn: what is new goes to `mail` for the ship, and whether anything stays uncommitted.
@@ -66,18 +65,17 @@ pub(in super::super) async fn give(
     mail: &Lent,
     home: &Path,
     task: &str,
-    confine: Confine,
 ) -> Result<(), &'static str> {
     let store = |name: &str, bytes: &[u8]| mail.write(name, bytes, 0o600).map_err(|_| "storage");
     // Never a mark of an earlier look: the folder goes by it.
     if mail.exists(CLEAN) {
         mail.remove_file(CLEAN).map_err(|_| "storage")?;
     }
-    if let Some((bundle, commit)) = hand_up(copy, home, task, confine).await? {
+    if let Some((bundle, commit)) = hand_up(copy, home, task).await? {
         store(BUNDLE, &bundle)?;
         store(HEAD, commit.as_bytes())?;
     }
-    if clean(copy, home, confine).await? {
+    if clean(copy, home).await? {
         store(CLEAN, b"")?;
     }
     Ok(())
@@ -96,11 +94,10 @@ impl Lanes {
         let name = format!("{}-{}", super::hand_in::HOME, task_copy::new_token());
         root.create_dir_all(&name, 0o700).map_err(|_| "storage")?;
         let home = root.path().join(&name);
-        let confine = self.git_of();
         let done = if after {
-            give(copy, &mail, &home, task, confine).await
+            give(copy, &mail, &home, task).await
         } else {
-            take(copy, &mail, &home, task, confine).await
+            take(copy, &mail, &home, task).await
         };
         let _ = root.remove_dir_all(&name);
         done
@@ -123,7 +120,6 @@ fn named(commit: &str) -> bool {
 async fn git(
     copy: &Lent,
     home: &Path,
-    confine: Confine,
     args: &[&str],
     input: Vec<u8>,
 ) -> Result<Vec<u8>, &'static str> {
@@ -142,7 +138,7 @@ async fn git(
     .chain(args)
     .map(|piece| (*piece).to_owned())
     .collect::<Vec<_>>();
-    let (program, line) = confine(copy, home, &git, &line)?;
+    let (program, line) = line_of(copy.enter(&git, &line))?;
     bundled(&program, &line, home, input, MAX_BUNDLE).await
 }
 
@@ -152,7 +148,6 @@ pub(in super::super) async fn apply(
     home: &Path,
     task: &str,
     package: &[u8],
-    confine: Confine,
 ) -> Result<(), &'static str> {
     let line = package
         .iter()
@@ -171,34 +166,26 @@ pub(in super::super) async fn apply(
         git(
             copy,
             home,
-            confine,
             &["init", "-q", "--template=", "-b", &name],
             none(),
         )
         .await?;
     }
     let pack = package[line + 1..].to_vec();
-    git(copy, home, confine, &["index-pack", "--stdin"], pack).await?;
+    git(copy, home, &["index-pack", "--stdin"], pack).await?;
     if new {
         // The head alone came: it is where this copy's history starts.
         copy.write(".git/shallow", format!("{head}\n").as_bytes(), 0o600)
             .map_err(|_| "storage")?;
-        git(copy, home, confine, &["update-ref", &branch, head], none()).await?;
-        git(copy, home, confine, &["reset", "-q", "--hard"], none()).await?;
+        git(copy, home, &["update-ref", &branch, head], none()).await?;
+        git(copy, home, &["reset", "-q", "--hard"], none()).await?;
     }
-    git(copy, home, confine, &["update-ref", &ship, head], none()).await?;
+    git(copy, home, &["update-ref", &ship, head], none()).await?;
     // Last: a copy without it is made again from the start.
     copy.write(SHIP_HEAD, format!("{head}\n").as_bytes(), 0o600)
         .map_err(|_| "storage")?;
     if !new {
-        let _ = git(
-            copy,
-            home,
-            confine,
-            &["merge", "-q", "--ff-only", head],
-            none(),
-        )
-        .await;
+        let _ = git(copy, home, &["merge", "-q", "--ff-only", head], none()).await;
     }
     Ok(())
 }
@@ -208,37 +195,23 @@ pub(in super::super) async fn hand_up(
     copy: &Lent,
     home: &Path,
     task: &str,
-    confine: Confine,
 ) -> Result<Option<(Vec<u8>, String)>, &'static str> {
     let branch = format!("refs/heads/task-{task}");
     let not = format!("^refs/ship/task-{task}");
-    let new = git(
-        copy,
-        home,
-        confine,
-        &["rev-list", "-n1", &branch, &not],
-        Vec::new(),
-    )
-    .await?;
+    let new = git(copy, home, &["rev-list", "-n1", &branch, &not], Vec::new()).await?;
     if new.is_empty() {
         return Ok(None);
     }
     let args = ["bundle", "create", "--quiet", "-", &branch, &not];
-    let bundle = git(copy, home, confine, &args, Vec::new()).await?;
+    let bundle = git(copy, home, &args, Vec::new()).await?;
     let commit = head_of(&bundle, task).ok_or("bundle_failed")?;
     Ok(Some((bundle, commit)))
 }
 
 /// Nothing in the copy is left uncommitted.
-pub(in super::super) async fn clean(
-    copy: &Lent,
-    home: &Path,
-    confine: Confine,
-) -> Result<bool, &'static str> {
+pub(in super::super) async fn clean(copy: &Lent, home: &Path) -> Result<bool, &'static str> {
     let args = ["status", "--porcelain"];
-    Ok(git(copy, home, confine, &args, Vec::new())
-        .await?
-        .is_empty())
+    Ok(git(copy, home, &args, Vec::new()).await?.is_empty())
 }
 
 #[cfg(test)]

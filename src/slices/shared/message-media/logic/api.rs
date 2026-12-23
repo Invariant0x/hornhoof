@@ -10,7 +10,7 @@
 //! - `POST   /{thread}/media/take` `{thread,id}` of a sent file → `201 {id,name,type,size}`: a draft here that
 //!   points at the same bytes, no second copy
 //!
-//! `thread` is `direct:<agentId>` or `group:<departmentId>`. Only the local owner of the
+//! `thread` is `direct:<agentId>`, `group:<departmentId>` or `meeting:<scope>`. Only the local owner of the
 //! installation uses it, here and in `facts.rs`. A new file needs the other side of the
 //! conversation to exist; reading and removing do not, so the history of an excluded agent still
 //! opens. The type comes from the bytes; the name and the declared MIME of the request are never
@@ -27,6 +27,7 @@ pub(super) mod store;
 pub(super) use app_core::clock::now_ms;
 use std::sync::Arc;
 
+use super::operations::{self, lines};
 use app_core::access::Access;
 use app_platform::storage::{SliceStore, Store, StoreError};
 use axum::{
@@ -41,7 +42,7 @@ use axum::{
 use media::{Kind, MAX_BYTES, Thread};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use store::{Part, Pending};
+use store::{Part, Pending, write_new};
 
 const SLICE_ID: &str = "shared/message-media";
 
@@ -127,6 +128,28 @@ pub(crate) struct Source {
     pub id: String,
 }
 
+/// Writes `found` of `from` as a file of `to`, the same bytes. The mark says what took it; none leaves a draft.
+pub(super) fn refer(
+    store: &SliceStore,
+    from: &Thread,
+    found: &Attachment,
+    to: &Thread,
+    now: u64,
+    mark: Option<&str>,
+) -> Result<Attachment, StoreError> {
+    let mut copy = Attachment::draft(
+        to,
+        found.name.clone(),
+        found.mime.clone(),
+        found.size,
+        now,
+        Some(found.original(from)),
+    );
+    copy.attached_to = mark.map(str::to_owned);
+    store.write_json(&paths(to, &copy.id).1, &copy)?;
+    Ok(copy)
+}
+
 /// The path of a record's bytes: its own file, or the original it points at.
 pub(super) fn blob_of(a: &Attachment, thread: &Thread) -> Option<String> {
     let Some(source) = &a.source else {
@@ -147,7 +170,7 @@ pub(crate) struct Seat {
 
 impl Attachment {
     /// A new file of a conversation that no letter has taken yet.
-    fn draft(
+    pub(super) fn draft(
         thread: &Thread,
         name: String,
         mime: String,
@@ -171,6 +194,14 @@ impl Attachment {
             confirmed: Vec::new(),
             source,
         }
+    }
+
+    /// Where its bytes really are: itself, or what it already points at.
+    pub(super) fn original(&self, at: &Thread) -> Source {
+        self.source.clone().unwrap_or_else(|| Source {
+            thread: at.key(),
+            id: self.id.clone(),
+        })
     }
 
     /// Whether the file is part of a conversation: a letter with it was written. It is never removed from then on.
@@ -233,8 +264,10 @@ fn routes(state: MediaState) -> Router {
     Router::new()
         .route("/", get(|| async { Json(json!({ "ready": true })) }))
         .route("/files", get(library::list))
-        .route("/{thread}/media", post(upload))
+        .route("/{thread}/media", post(upload).get(of_thread))
+        .route("/{thread}/media/{id}/keep", post(keep))
         .route("/{thread}/media/take", post(library::take))
+        .route("/{thread}/media/pin", post(pin))
         .route("/{thread}/media/{id}", get(read).delete(remove))
         .route("/{thread}/media/{id}/delivery", get(delivery))
         // The handler reads the body itself and answers an oversized one with its own code.
@@ -329,6 +362,22 @@ fn owner(access: Option<Extension<Access>>) -> Result<(), Response> {
     }
 }
 
+/// The files of a task, not of a talk.
+fn of_task(thread: &Thread) -> bool {
+    matches!(thread, Thread::Meeting(scope) if scope.starts_with("task/"))
+}
+
+/// Who may look at a conversation's files: the owner as everywhere, and a task's files whoever sees the
+/// task (any signed-in member, from outside too). Says whether it is the owner.
+fn reader(access: Option<Extension<Access>>, thread: &Thread) -> Result<bool, Response> {
+    let member = access.as_ref().is_some_and(|Extension(a)| a.user.is_some());
+    match owner(access) {
+        Ok(()) => Ok(true),
+        Err(_) if member && of_task(thread) => Ok(false),
+        Err(r) => Err(r),
+    }
+}
+
 /// The conversation of the address, checked by its form; a new file also needs the other side.
 fn thread_of(state: &MediaState, raw: &str, new_file: bool) -> Result<Thread, Response> {
     let Some(thread) = Thread::parse(raw) else {
@@ -359,15 +408,6 @@ fn id_of(raw: &str) -> Result<&str, Response> {
 pub(super) fn paths(thread: &Thread, id: &str) -> (String, String) {
     let folder = thread.folder();
     (format!("{folder}/{id}.bin"), format!("{folder}/{id}.json"))
-}
-
-/// The record of a file of this conversation, for the operations other slices call.
-pub(super) fn stored(
-    slice: &SliceStore,
-    thread: &Thread,
-    id: &str,
-) -> std::io::Result<Option<Attachment>> {
-    store::record(slice, thread, id)
 }
 
 fn load(state: &MediaState, thread: &Thread, id: &str) -> Result<Option<Attachment>, Response> {
@@ -462,7 +502,7 @@ async fn upload(
         now,
         None,
     );
-    save(&state, thread, attachment, bytes, now).await
+    save(&state, thread, attachment, bytes).await
 }
 
 fn is_length_limit(err: &axum::Error) -> bool {
@@ -483,19 +523,12 @@ async fn save(
     thread: Thread,
     attachment: Attachment,
     bytes: axum::body::Bytes,
-    now: u64,
 ) -> Response {
     let (blob, record) = paths(&thread, &attachment.id);
-    let (pending, writer) = Pending::new(state.store.clone(), blob.clone(), record.clone());
+    let (pending, writer) = Pending::new(state.store.clone(), blob, record);
     let store = state.store.clone();
     let saved = tokio::task::spawn_blocking(move || {
-        store::sweep(&store, now);
-        let written = store.write_blob(&blob, &bytes).and_then(|()| {
-            store.write_json(&record, &attachment).inspect_err(|_| {
-                // Never leave bytes without their record: they would hold quota no one frees.
-                let _ = store.remove(&blob);
-            })
-        });
+        let written = write_new(&store, &thread, &attachment, &bytes);
         writer.finish(written.is_ok());
         written.map(|()| attachment)
     })
@@ -540,7 +573,8 @@ async fn remove(
     // Under the records lock: a letter never takes a file while it is being removed.
     let done = tokio::task::spawn_blocking(move || -> Result<bool, StoreError> {
         let _one = store::RECORDS.lock().unwrap_or_else(|e| e.into_inner());
-        if let Ok(Some(a)) = store::record(&slice, &thread, &id)
+        // A record that cannot be read may be of a sent file: nothing is removed.
+        if let Some(a) = store::record(&slice, &thread, &id)?
             && a.attached_to.is_some()
         {
             return Ok(false);
@@ -568,11 +602,12 @@ async fn read(
     Path((raw, id)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> Response {
-    if let Err(r) = owner(access) {
-        return r;
-    }
     let thread = match thread_of(&state, &raw, false) {
         Ok(t) => t,
+        Err(r) => return r,
+    };
+    let owned = match reader(access, &thread) {
+        Ok(owned) => owned,
         Err(r) => return r,
     };
     let id = match id_of(&id) {
@@ -584,6 +619,10 @@ async fn read(
         Ok(None) => return not_found(),
         Err(r) => return r,
     };
+    // A draft is still the owner's own: the task does not have it yet.
+    if !owned && !attachment.is_sent() {
+        return not_found();
+    }
     if attachment.attached_to.is_none() {
         // A draft the owner looks at is still wanted: it lives a day from now.
         let (slice, thread, id, now) = (
@@ -610,6 +649,120 @@ async fn read(
         }
     };
     respond(&attachment, opened)
+}
+
+/// `GET /{thread}/media`: the files of this conversation that are there for good, the newest first; `from` says
+/// whether an agent made the file or it was passed on. A task's card shows these.
+async fn of_thread(
+    State(state): State<MediaState>,
+    access: Option<Extension<Access>>,
+    Path(raw): Path<String>,
+) -> Response {
+    let thread = match thread_of(&state, &raw, false) {
+        Ok(t) => t,
+        Err(r) => return r,
+    };
+    if let Err(r) = reader(access, &thread) {
+        return r;
+    }
+    let slice = state.store.clone();
+    let found = tokio::task::spawn_blocking(move || store::records(&slice)).await;
+    let Ok(mut found) = found else {
+        return broken("Не удалось прочитать файлы");
+    };
+    found.retain(|(of, a)| *of == thread && a.is_sent());
+    found.sort_by_key(|(_, a)| std::cmp::Reverse(a.created_at_ms));
+    let files: Vec<_> = found
+        .iter()
+        .map(|(_, a)| {
+            let made = a
+                .attached_to
+                .as_deref()
+                .is_some_and(|m| m.starts_with(lines::MADE));
+            let from = if made { "made" } else { "used" };
+            json!({ "id": a.id, "name": a.name, "type": a.mime, "size": a.size, "from": from })
+        })
+        .collect();
+    Json(json!({ "files": files })).into_response()
+}
+
+/// `POST /{thread}/media/{id}/keep`: a draft the owner put on a task stays with it.
+async fn keep(
+    State(state): State<MediaState>,
+    access: Option<Extension<Access>>,
+    Path((raw, id)): Path<(String, String)>,
+) -> Response {
+    if let Err(r) = owner(access) {
+        return r;
+    }
+    let thread = match thread_of(&state, &raw, false) {
+        Ok(thread) if of_task(&thread) => thread,
+        Ok(_) => return not_found(),
+        Err(r) => return r,
+    };
+    let id = match id_of(&id) {
+        Ok(id) => id.to_owned(),
+        Err(r) => return r,
+    };
+    let slice = state.store.clone();
+    let done = tokio::task::spawn_blocking(move || -> Result<bool, StoreError> {
+        let _one = store::RECORDS.lock().unwrap_or_else(|e| e.into_inner());
+        let Ok(Some(mut a)) = store::record(&slice, &thread, &id) else {
+            return Ok(false);
+        };
+        if a.attached_to.is_none() {
+            a.attached_to = Some("task".to_owned());
+            slice.write_json(&paths(&thread, &id).1, &a)?;
+        }
+        Ok(true)
+    })
+    .await;
+    match done {
+        Ok(Ok(true)) => StatusCode::NO_CONTENT.into_response(),
+        Ok(Ok(false)) => not_found(),
+        Ok(Err(e)) => storage_failed(&e),
+        Err(_) => broken("Не удалось сохранить вложение"),
+    }
+}
+
+#[derive(Deserialize)]
+struct Tasks {
+    tasks: Vec<String>,
+}
+
+/// `POST /{thread}/media/pin` with `{tasks}`: the captain's new files of this talk go with these tasks.
+async fn pin(
+    State(state): State<MediaState>,
+    access: Option<Extension<Access>>,
+    Path(raw): Path<String>,
+    Json(Tasks { tasks }): Json<Tasks>,
+) -> Response {
+    if let Err(r) = owner(access) {
+        return r;
+    }
+    let talk = match thread_of(&state, &raw, false) {
+        Ok(t) => t,
+        Err(r) => return r,
+    };
+    let Some(tasks) = tasks
+        .iter()
+        .map(|id| lines::of_task(id))
+        .collect::<Option<Vec<_>>>()
+    else {
+        return not_found();
+    };
+    if (state.paused)() {
+        return paused();
+    }
+    let slice = state.store.clone();
+    let now = (state.now)();
+    let done =
+        tokio::task::spawn_blocking(move || operations::pin(&slice, &talk, &tasks, now)).await;
+    match done {
+        Ok(Ok(())) => StatusCode::NO_CONTENT.into_response(),
+        Ok(Err(e)) => storage_failed(&e),
+        Err(_) => broken("Не удалось приложить файлы к задачам"),
+    }
 }
 
 /// What the agent's CLI made of a sent file, for the owner's chat (asked once a turn has answered).

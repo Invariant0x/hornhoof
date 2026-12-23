@@ -139,38 +139,11 @@ pub(super) enum Event {
 }
 
 fn safe(s: &str, max: usize, optional: bool) -> bool {
-    if (!optional && s.trim().is_empty())
-        || s.encode_utf16().count() > max
-        || s.chars()
+    (optional || !s.trim().is_empty())
+        && s.encode_utf16().count() <= max
+        && !s
+            .chars()
             .any(|c| c.is_control() && !matches!(c, '\r' | '\n' | '\t'))
-    {
-        return false;
-    }
-    let lower = s.to_lowercase();
-    ![
-        "private key-----",
-        "bearer ",
-        "password=",
-        "password:",
-        "api_key=",
-        "api-key:",
-        "authorization:",
-        "access_token=",
-        "refresh_token=",
-        "пароль:",
-        "senha:",
-    ]
-    .iter()
-    .any(|key| lower.contains(key))
-        && !lower.split_whitespace().any(|s| {
-            s.len() > 20
-                && ["sk-", "ghp_", "github_pat_", "xoxb-", "akia"]
-                    .iter()
-                    .any(|p| {
-                        s.trim_start_matches(|c: char| !c.is_ascii_alphanumeric())
-                            .starts_with(p)
-                    })
-        })
 }
 
 impl Member {

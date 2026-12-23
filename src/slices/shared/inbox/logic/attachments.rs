@@ -108,6 +108,36 @@ fn refusal(status: StatusCode, code: &str, id: Option<&str>) -> Failure {
 
 /// The conversation the files belong to: a department's group, or the owner's direct
 /// conversation with the agent who receives the letter.
+/// The line that names a file in a letter. The chat reads the name percent-decoded and takes `]` for its end.
+fn line_of(id: &str, size: u64, mime: &str, name: &str) -> String {
+    let name = name.replace('%', "%25").replace(']', "%5D");
+    format!("{PREFIX}{id}:{size}:{mime}:{name}]]")
+}
+
+/// The files an agent names for a colleague or the crew: each is passed on into `thread` by message-media, and the
+/// text gets their lines. `Err` with the name that is not among the agent's files.
+pub(super) fn passed(
+    call: Call,
+    who: &Principal,
+    agent: &str,
+    files: &[String],
+    thread: &str,
+    mut text: String,
+) -> Result<String, String> {
+    for file in files {
+        let input = json!({ "agent": agent, "file": file, "thread": thread });
+        let out = call(who, "hand", input).ok();
+        let line = out.and_then(|out| {
+            let (id, size) = (out["id"].as_str()?, out["size"].as_u64()?);
+            let (mime, name) = (out["type"].as_str()?, out["name"].as_str()?);
+            Some(line_of(id, size, mime, name))
+        });
+        text.push('\n');
+        text.push_str(&line.ok_or_else(|| file.clone())?);
+    }
+    Ok(text)
+}
+
 fn thread_of(recipient: &str, scope: &str) -> String {
     if scope.starts_with("group:") {
         scope.to_owned()
@@ -277,7 +307,7 @@ fn lines_of(out: &Value, asked: usize) -> Result<Vec<String>, Failure> {
         ) else {
             return Err(broken());
         };
-        lines.push(format!("{PREFIX}{id}:{size}:{mime}:{name}]]"));
+        lines.push(line_of(id, size, mime, name));
     }
     if lines.len() == asked {
         Ok(lines)
@@ -423,6 +453,40 @@ mod tests {
         let bound = bound.unwrap();
         assert_eq!(bound.thread, "direct:mira");
         assert_eq!(bound.taken, vec![A.to_owned()]);
+    }
+
+    #[test]
+    fn a_name_that_would_break_its_line_is_written_encoded() {
+        fn odd(_: &Principal, _: &str, _: Value) -> Result<Value, OperationError> {
+            Ok(json!({
+                "outcome": "attached",
+                "files": [{ "id": A, "size": 5, "type": "image/png", "name": "50% [1].png" }],
+                "taken": [A],
+            }))
+        }
+        let text = format!("[[hh-file:{A}:5:image/png:a.png]]");
+        let (out, _) = bind(odd, &owner(), "mira", "direct:captain", "l1", text).unwrap();
+        assert_eq!(out, format!("[[hh-file:{A}:5:image/png:50%25 [1%5D.png]]"));
+    }
+
+    #[test]
+    fn a_file_passed_to_a_colleague_is_written_the_same_way() {
+        fn handed(_: &Principal, _: &str, _: Value) -> Result<Value, OperationError> {
+            Ok(json!({ "id": A, "size": 5, "type": "image/png", "name": "50% [1].png" }))
+        }
+        let files = ["a.png".to_owned()];
+        let text = passed(
+            handed,
+            &owner(),
+            "mira",
+            &files,
+            "direct:lev",
+            "look".into(),
+        );
+        assert_eq!(
+            text,
+            Ok(format!("look\n[[hh-file:{A}:5:image/png:50%25 [1%5D.png]]"))
+        );
     }
 
     #[test]

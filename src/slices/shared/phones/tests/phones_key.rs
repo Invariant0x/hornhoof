@@ -31,7 +31,7 @@ async fn the_key_of_a_phone_is_made_with_the_key_the_machines_give_and_without_i
     assert_eq!(made, Ok(VECTOR.to_owned()));
     let added = add_phone(&j.bridge, captain(), "Wifi Two", "Hall phone").await;
     assert_eq!(added.0, 201);
-    let kept = j.queue.registry.list().unwrap();
+    let kept = j.lending.registry.list().unwrap();
     let here = kept.iter().find(|p| p.machine.is_none()).unwrap();
     let expected = j.bridge.keys.key("maker", "PHONEBBB2");
     assert_eq!(expected, Ok(here.hardware_key.clone()));
@@ -47,7 +47,7 @@ async fn the_key_of_a_phone_is_made_with_the_key_the_machines_give_and_without_i
 async fn another_key_or_none_forgets_which_phone_of_adb_is_which_and_a_bad_one_changes_nothing_and_is_not_told()
  {
     let j = keyed().await;
-    let names = &j.queue.registry.names;
+    let names = &j.lending.registry.names;
     give(&j.bridge, json!({ "key": KEY })).unwrap();
     let added = add_phone(&j.bridge, captain(), "Usb One", "Kitchen phone").await;
     assert_eq!(added.0, 201);

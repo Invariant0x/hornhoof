@@ -49,9 +49,14 @@ async fn nothing_is_asked_of_the_registry_while_updating_is_off() {
 
     assert!(wanted().is_empty());
     let response = answer(Shared::default(), updater, Client::Claude, "mira").await;
-    let body = axum::body::to_bytes(response.into_body(), 4096).await.unwrap();
+    let body = axum::body::to_bytes(response.into_body(), 4096)
+        .await
+        .unwrap();
     let row: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!((&row["state"], &row["lane"]), (&json!("unsupported"), &json!("none")));
+    assert_eq!(
+        (&row["state"], &row["lane"]),
+        (&json!("unsupported"), &json!("none"))
+    );
     let asked = listener.accept().unwrap_err();
     assert_eq!(asked.kind(), std::io::ErrorKind::WouldBlock);
 }

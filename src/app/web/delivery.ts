@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import type { Directory, Receipt } from "@contract";
 import { useCopy } from "#locale";
 import { activeAccount, agentContext } from "../../slices/shared/crew/ui/web";
@@ -68,6 +68,8 @@ export function useCommsHost(p: {
   officerRevision?: string;
   actions?: ReactNode;
   projectToolChat: { sanitizeAssistantMessage: (text: string) => string };
+  /** Tells of every letter taken or answered: the summary, with who is writing, is asked again then. */
+  inbox?: { subscribe: (listener: () => void) => () => void } | null;
 }) {
   const userId = p.server?.session.user?.id;
   const officerId = p.mira?.id;
@@ -82,6 +84,7 @@ export function useCommsHost(p: {
   const { summary, refresh, read } = useInboxSummary(p.canLink && !!p.server?.session.user, userId, (agentId, body) =>
     publicLine(body, agentId === officerId, p.projectToolChat.sanitizeAssistantMessage),
   );
+  useEffect(() => p.inbox?.subscribe(refresh), [p.inbox, refresh]);
   const withRefresh = (run: Promise<string>) => {
     run.then(refresh, refresh);
     return run;
@@ -94,6 +97,7 @@ export function useCommsHost(p: {
     unread: summary?.unread,
     onReadConversation: read,
     fresh: freshFor(summary, workContact),
+    writing: summary?.writing,
     filesIn,
     media: userId ? media : undefined,
     onDialog: dialogTo(p.selectWorkId, p.groups.open),
@@ -124,5 +128,5 @@ export function useCommsHost(p: {
     onServiceBack: () => p.connect.open(undefined),
   };
   const bridge = { inboxSummary: summary, onReadConversation: read };
-  return { key: userId ?? "local", unread: summary?.unread, reply, officerReply, bridge, workChat };
+  return { key: userId ?? "local", unread: summary?.unread, plan: summary?.plan, reply, officerReply, bridge, workChat };
 }

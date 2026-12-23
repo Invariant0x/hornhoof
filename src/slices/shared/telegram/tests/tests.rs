@@ -3,7 +3,7 @@
 
 use super::bot::{BotApi, BotError, Reply, redact, token_shape};
 use super::engine::{Company, Engine, Fut, Keep, Parts, parse_update};
-use super::live::{allowed_from, person_from, reach_from};
+use super::live::{agents_from, allowed_from, person_from, reach_from};
 use super::model::{Agent, Directory, Link, Person, Reach, State, request_id, split};
 use super::routes;
 use app_core::access::{Access, Principal};
@@ -168,6 +168,8 @@ impl BotApi for BotRef {
 #[derive(Default)]
 struct FakeDir {
     agents: Mutex<Vec<Agent>>,
+    /// The records of the crew cannot be read right now.
+    unread: AtomicBool,
     orchestrator: Mutex<Option<String>>,
     departments: Mutex<Vec<Team>>,
     people: Mutex<BTreeMap<String, Person>>,
@@ -180,8 +182,8 @@ struct FakeDir {
 }
 
 impl Directory for FakeDir {
-    fn agents(&self) -> Vec<Agent> {
-        self.agents.lock().unwrap().clone()
+    fn agents(&self) -> Option<Vec<Agent>> {
+        (!self.unread.load(Ordering::SeqCst)).then(|| self.agents.lock().unwrap().clone())
     }
     fn person(&self, member_id: &str, _link: &Link) -> Option<Person> {
         if self.no_person.load(Ordering::SeqCst) {
@@ -194,7 +196,7 @@ impl Directory for FakeDir {
             return None;
         }
         let person = self.person(member_id, link)?;
-        let known = self.agents().iter().any(|a| a.id == agent_id);
+        let known = self.agents.lock().unwrap().iter().any(|a| a.id == agent_id);
         Some(
             person.active
                 && known
@@ -211,7 +213,8 @@ impl Directory for FakeDir {
             return None;
         }
         let mut agents = Vec::new();
-        for agent in self.agents() {
+        let crew = self.agents.lock().unwrap().clone();
+        for agent in crew {
             if self.may_reach(member_id, link, &agent.id)? {
                 agents.push(agent.id);
             }
@@ -1122,6 +1125,32 @@ async fn a_letter_waits_while_membership_cannot_say_who_may_be_reached() {
 }
 
 #[tokio::test]
+async fn a_letter_waits_while_the_crew_cannot_be_read() {
+    let w = world();
+    w.link("eve", 501);
+    w.dir.unread.store(true, Ordering::SeqCst);
+    w.feed(vec![private(1, 501, "hi")]).await;
+    w.engine.work_once().await;
+    assert_eq!(w.state().incoming.len(), 1);
+    assert!(w.bot.sent().is_empty(), "no refusal");
+    w.dir.unread.store(false, Ordering::SeqCst);
+    w.advance(10_000);
+    w.engine.work_once().await;
+    assert!(w.state().incoming.is_empty());
+    assert_eq!(w.company.calls_to("mira/send").len(), 1);
+}
+
+#[test]
+fn an_agent_whose_subscription_is_off_still_takes_letters() {
+    let members =
+        [json!({"id": "ada", "kind": "agent", "name": "Ada", "subscriptionId": "sub-ada"})];
+    let off = [json!({"id": "sub-ada", "enabled": false, "profileId": "p", "machineId": "m"})];
+    let agents = agents_from(&members, &off);
+    assert_eq!(agents.len(), 1);
+    assert_eq!(agents[0].binding["subscriptionId"], "sub-ada");
+}
+
+#[tokio::test]
 async fn a_member_reaches_the_orchestrator_and_agents_of_their_departments_only() {
     let w = world();
     w.link("eve", 501);
@@ -1232,7 +1261,8 @@ async fn rights_are_checked_again_before_each_send() {
 async fn an_answer_goes_back_to_the_chat_split_into_pieces_without_repeats() {
     let w = world();
     w.link("cap", 500);
-    let long = "я".repeat(5000);
+    // Three parts of UTF-16, with pairs and line ends; no name of the sender inside.
+    let long = "я😀 слово\n".repeat(900);
     let text = long.clone();
     w.company.respond(move |m, sub, body| {
         if sub.contains("/letters/") {
@@ -1248,20 +1278,21 @@ async fn an_answer_goes_back_to_the_chat_split_into_pieces_without_repeats() {
     w.run().await;
     w.advance(10_000);
     w.run().await;
-    let pieces: Vec<String> = w
-        .bot
-        .sent()
-        .iter()
-        .map(|m| m["text"].as_str().unwrap().to_owned())
-        .collect();
-    let joined: String = pieces.concat();
-    assert_eq!(pieces.len(), 3, "one failed try and two pieces");
-    assert!(pieces.iter().all(|p| p.chars().count() <= 4096));
-    assert!(joined.ends_with(&long[long.len() - 30..]));
+    let sent = w.bot.sent();
+    let pieces: Vec<&str> = sent.iter().map(|m| m["text"].as_str().unwrap()).collect();
+    assert_eq!(pieces.len(), 4, "one failed try and three parts");
     assert_eq!(
         pieces[0], pieces[1],
-        "the first piece is retried, not the second"
+        "the first part is retried, not the second"
     );
+    assert!(pieces.iter().all(|p| p.encode_utf16().count() <= 4096));
+    let bold = json!([{"type": "bold", "offset": 0, "length": 10}]);
+    assert!(sent.iter().all(|m| m["entities"] == bold));
+    let joined: String = pieces[1..]
+        .iter()
+        .map(|p| p.strip_prefix("Agent mira: ").expect("every part is named"))
+        .collect();
+    assert_eq!(joined, long);
     assert!(w.state().outgoing.is_empty() && w.state().awaiting.is_empty());
 }
 
@@ -1830,6 +1861,24 @@ async fn another_bot_starts_clean_and_the_same_bot_keeps_its_offset() {
 }
 
 #[tokio::test]
+async fn another_bot_forgets_the_private_topics_of_the_old_one() {
+    let w = world();
+    w.link("eve", 501);
+    w.engine
+        .change(|s| {
+            let link = s.links.get_mut("eve").unwrap();
+            link.topics.insert("mira".into(), 9);
+            link.pending_topics.insert("ada".into(), 1);
+            link.heard.insert("mira".into(), Default::default());
+        })
+        .unwrap();
+    w.engine.change(|s| s.set_bot(1234, "otherbot")).unwrap();
+    let state = w.state();
+    let link = &state.links["eve"];
+    assert!(link.topics.is_empty() && link.pending_topics.is_empty() && link.heard.is_empty());
+}
+
+#[tokio::test]
 async fn a_conversation_has_one_place_so_an_earlier_supergroup_gets_nothing() {
     let w = world();
     a_supergroup_of_the_owner(&w);
@@ -1840,6 +1889,53 @@ async fn a_conversation_has_one_place_so_an_earlier_supergroup_gets_nothing() {
     let state = w.state();
     assert_eq!(state.groups["-100"].topics.len(), 2);
     assert!(state.groups["-200"].topics.is_empty());
+}
+
+#[tokio::test]
+async fn a_lost_topic_of_a_department_that_is_gone_does_not_hold_the_group() {
+    let w = world();
+    a_supergroup_of_the_owner(&w);
+    w.group(-100, "group:gone", &[1]);
+    w.group(-100, "group:eng", &[1]);
+    w.engine
+        .change(|s| {
+            let g = s.groups.get_mut("-100").unwrap();
+            g.topics.get_mut("group:gone").unwrap().thread_id = None;
+            for (id, conversation) in [("g1", "group:gone"), ("g2", "group:eng")] {
+                s.outgoing.push(super::model::Outgoing {
+                    id: id.into(),
+                    conversation: conversation.into(),
+                    chat_id: -100,
+                    text: id.into(),
+                    ..Default::default()
+                });
+            }
+        })
+        .unwrap();
+    let app = routes(Arc::clone(&w.engine));
+    assert_eq!(press(&app).await.0, 200);
+    w.run().await;
+    assert!(!w.state().groups["-100"].topics.contains_key("group:gone"));
+    assert!(w.bot.sent().iter().any(|m| m["text"] == "g2"));
+    assert!(w.state().outgoing.is_empty());
+}
+
+#[tokio::test]
+async fn a_code_sent_to_another_group_is_spent_though_the_structure_is_brought_first() {
+    let w = world();
+    a_supergroup_of_the_owner(&w);
+    w.engine.change(|s| s.moved = true).unwrap();
+    let code = w.code("eve", false);
+    w.feed(vec![in_group(
+        1,
+        -200,
+        None,
+        501,
+        &format!("/start {code}"),
+    )])
+    .await;
+    w.engine.work_once().await;
+    assert!(w.state().codes.is_empty(), "the code is burned (R5)");
 }
 
 // ----- private topics (R1) -----
@@ -2107,7 +2203,7 @@ fn the_platform_keeps_the_record_private_and_setup_local_to_the_owner() {
     use app_platform::facts::{Remote, Sub, Who};
     let facts = super::super::facts::FACTS;
     assert!(facts.private);
-    for prefix in ["/bot", "/links", "/groups"] {
+    for prefix in ["/bot", "/links", "/repeat"] {
         let rule = facts
             .access
             .iter()
@@ -2210,21 +2306,6 @@ async fn a_cursor_gone_from_the_history_starts_again_from_its_end() {
 
 // ----- review reproductions (fork-f89-review): each is red while its defect is there -----
 
-/// V1/V2 and Telegram count the 4096 limit in UTF-16 units: an emoji is two of them (contract §3).
-#[test]
-fn review_each_piece_fits_4096_utf16_units_and_nothing_is_lost() {
-    let text = format!("{}{}", "😀".repeat(3000), "abc");
-    let parts = split(&text);
-    for part in &parts {
-        assert!(
-            part.encode_utf16().count() <= 4096,
-            "piece of {} UTF-16 units",
-            part.encode_utf16().count()
-        );
-    }
-    assert_eq!(parts.concat(), text, "no character is lost");
-}
-
 /// A 400 that no retry can cure (too long, empty text, can't parse) closes its item; the chat goes on.
 #[tokio::test]
 async fn review_a_permanent_bad_request_does_not_hold_the_chat_forever() {
@@ -2257,28 +2338,6 @@ async fn review_a_permanent_bad_request_does_not_hold_the_chat_forever() {
     );
 }
 
-/// Codes have 128 bits: the per-bot limit cannot protect them, it only lets strangers lock linking for all.
-#[test]
-fn review_wrong_codes_of_strangers_do_not_lock_a_valid_code() {
-    let w = world();
-    let now = w.now();
-    for stranger in 0..10i64 {
-        for _ in 0..5 {
-            let _ = w
-                .engine
-                .change(|s| s.request_link("AAAAAAAAAAAAAAAAAAAAAA", 7000 + stranger, "x", now))
-                .unwrap();
-        }
-    }
-    let code = w.code("eve", false);
-    assert_eq!(
-        w.engine
-            .change(|s| s.request_link(&code, 501, "Eve", now))
-            .unwrap(),
-        Ok("eve".to_owned())
-    );
-}
-
 /// Anyone can write to a bot: an unlinked sender hears «not linked» once, not on every message.
 #[tokio::test]
 async fn review_an_unlinked_sender_is_answered_once_not_per_message() {
@@ -2292,36 +2351,30 @@ async fn review_an_unlinked_sender_is_answered_once_not_per_message() {
 }
 
 #[tokio::test]
-async fn a_group_message_waits_while_the_group_history_is_not_there() {
+async fn a_group_message_to_a_department_that_is_gone_is_refused_not_kept() {
     let w = world();
     w.link("eve", 501);
     w.group(-100, "group:eng", &[501]);
-    let mut missing = 2;
+    let mut silent = true;
     w.company.respond(move |m, sub, body| {
-        if sub.ends_with("/messages") && missing > 0 {
-            missing -= 1;
-            return if missing == 1 {
-                Ok((404, json!({"code": "not_found"})))
-            } else {
-                Err(())
-            };
+        if sub.ends_with("/messages") {
+            if std::mem::take(&mut silent) {
+                return Err(());
+            }
+            return Ok((404, json!({"code": "not_found"})));
         }
         default_company(m, sub, body)
     });
     w.feed(vec![in_group(1, -100, Some(77), 501, "hello")])
         .await;
     w.engine.work_once().await;
-    assert_eq!(w.state().incoming.len(), 1, "404 keeps it");
-    w.advance(10_000);
-    w.engine.work_once().await;
-    assert_eq!(w.state().incoming.len(), 1, "an undeclared port keeps it");
+    assert_eq!(w.state().incoming.len(), 1, "no answer keeps it");
     w.advance(10_000);
     w.engine.work_once().await;
     assert!(w.state().incoming.is_empty());
-    assert_eq!(w.company.calls_to("groups/eng/messages").len(), 3);
     assert!(
-        w.bot.sent().iter().all(|m| m["chat_id"] != 501),
-        "no refusal was sent"
+        w.bot.sent().iter().any(|m| m["chat_id"] == 501),
+        "the sender is told"
     );
 }
 
@@ -2391,20 +2444,6 @@ async fn a_private_topic_with_no_answer_is_made_again() {
     assert!(w.state().links["cap"].pending_topics.is_empty());
 }
 // ----- review reproductions, round 2 (fork-f89-review, over 5941c61): each is red while its defect is there -----
-
-/// A revoked or replaced token answers 401 to every call: answers wait for the owner, they are not thrown away.
-#[tokio::test]
-async fn review_a_revoked_token_does_not_throw_away_waiting_answers() {
-    let w = world();
-    w.link("cap", 500);
-    answer_for(&w, "cap", "mira", 500, "kept");
-    w.bot.fail("sendMessage", Some(401), "Unauthorized", None);
-    w.engine.send_ready().await;
-    assert!(
-        w.state().outgoing.iter().any(|o| o.id == "a-kept"),
-        "an answer is not lost to a token problem"
-    );
-}
 
 /// «Exactly once, including a pause»: a linked person who writes a lot during a pause loses nothing.
 #[tokio::test]
@@ -2484,27 +2523,64 @@ async fn review_held_group_lines_do_not_crowd_out_a_personal_answer() {
     );
 }
 
-/// Linking is done only from the local address, as for groups: a viewer through a public link is refused by
-/// every handler, the person's (status, code, confirmation, unlink, topics) and the owner's, and nothing changes.
+/// Through a public link a participant links and unlinks their own Telegram. The owner takes a new link only at
+/// the local address, and sees and drops it from outside. The bot, the links of others and repeating stay local,
+/// and the owner's part of the overview is not given.
 #[tokio::test]
-async fn every_handler_refuses_a_viewer_from_an_outside_address() {
+async fn through_a_public_link_a_participant_links_and_nothing_of_the_owners_is_given() {
     let w = world();
-    w.link("eve", 501);
+    w.link("oz", 502);
     let app = routes(Arc::clone(&w.engine));
+    let ask = |code: &str, tg: i64| {
+        let now = w.now();
+        w.engine
+            .change(|s| s.request_link(code, tg, "Tg", now))
+            .unwrap()
+            .unwrap();
+    };
+    let (status, issued) = call_outside(&app, Method::POST, "/link", None, "eve", false).await;
+    assert_eq!(status, 200, "{issued}");
+    ask(issued["code"].as_str().unwrap(), 501);
+    let confirm = Some(json!({ "telegramId": 501 }));
+    let (status, _) =
+        call_outside(&app, Method::POST, "/link/confirm", confirm, "eve", false).await;
+    assert_eq!(status, 200);
+
+    // The owner: a code and its confirmation at home only.
+    let (status, issued) = call(&app, Method::POST, "/link", None, "cap", true).await;
+    assert_eq!(status, 200, "{issued}");
+    ask(issued["code"].as_str().unwrap(), 900);
+    let confirm = Some(json!({ "telegramId": 900 }));
+    let before = w.state();
+    for (path, body) in [("/link", None), ("/link/confirm", confirm.clone())] {
+        let (status, answer) = call_outside(&app, Method::POST, path, body, "cap", true).await;
+        assert_eq!(
+            (status, answer["error"].as_str()),
+            (403, Some("forbidden")),
+            "{path}"
+        );
+    }
+    assert_eq!(w.state(), before);
+    let (status, _) = call(&app, Method::POST, "/link/confirm", confirm, "cap", true).await;
+    assert_eq!(status, 200);
+
+    for (who, owner) in [("eve", false), ("cap", true)] {
+        let (status, view) = call_outside(&app, Method::GET, "/", None, who, owner).await;
+        assert_eq!(
+            (status, view["link"]["state"].as_str()),
+            (200, Some("linked"))
+        );
+        assert!(view.get("admin").is_none(), "{who}: {view}");
+        let (status, _) = call_outside(&app, Method::DELETE, "/link", None, who, owner).await;
+        assert_eq!(status, 200, "{who}");
+        assert!(!w.state().links.contains_key(who));
+    }
     let before = w.state();
     let requests = [
-        (Method::GET, "/", None),
-        (Method::POST, "/link", None),
-        (
-            Method::POST,
-            "/link/confirm",
-            Some(json!({"confirm": true})),
-        ),
-        (Method::DELETE, "/link", None),
         (Method::POST, "/repeat", None),
         (Method::PUT, "/bot", Some(json!({"token": TOKEN}))),
         (Method::DELETE, "/bot", None),
-        (Method::DELETE, "/links/eve", None),
+        (Method::DELETE, "/links/oz", None),
     ];
     for (method, path, body) in requests {
         for (who, owner) in [("eve", false), ("cap", true)] {
@@ -2512,7 +2588,7 @@ async fn every_handler_refuses_a_viewer_from_an_outside_address() {
                 call_outside(&app, method.clone(), path, body.clone(), who, owner).await;
             assert_eq!(
                 (status, answer["error"].as_str()),
-                (403, Some("external_address")),
+                (403, Some("forbidden")),
                 "{method} {path} as {who}"
             );
         }

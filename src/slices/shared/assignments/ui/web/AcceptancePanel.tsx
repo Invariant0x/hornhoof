@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { CheckCircle2, ShieldCheck } from "lucide-react";
 import type { TaskAcceptance, TaskContribution, WorkItem } from "@contract";
-import { Button, Field } from "#controls";
+import { Button } from "#controls";
 import { useCopy, useLocale } from "#locale";
 import { copy } from "./copy";
 import {
@@ -117,19 +117,14 @@ export function AcceptControls({
   disabled,
   onAccept,
   onError,
-  needsMark = false,
 }: {
   item: WorkItem;
   index: Index;
   disabled: boolean;
-  onAccept: (contributions?: TaskContribution[], withoutReview?: string) => void;
+  onAccept: (contributions?: TaskContribution[]) => void;
   onError: (key: "invalidShares" | "failed") => void;
-  /** F91: a development task without a valid review; the owner may accept it only by hand, with a reason. */
-  needsMark?: boolean;
 }) {
   const t = useCopy(copy);
-  const [reason, setReason] = useState("");
-  const mark = needsMark ? reason.trim() : undefined;
   const allowed = eligibleContributors(item);
   const equal = equalContributions(item.ownerIds, item.output?.agentId);
   const [adjusting, setAdjusting] = useState(false);
@@ -145,10 +140,10 @@ export function AcceptControls({
         onError("invalidShares");
         return;
       }
-      onAccept(draft, mark);
+      onAccept(draft);
       return;
     }
-    onAccept(undefined, mark);
+    onAccept();
   };
   return (
     <div className={s.acceptBox}>
@@ -167,38 +162,7 @@ export function AcceptControls({
           onChange={setShare}
         />
       )}
-      {needsMark && (
-        <div className={s.withoutReview}>
-          <p role="note">{t.noValidReview}</p>
-          <Field
-            multiline
-            label={t.withoutReviewReason}
-            rows={2}
-            value={reason}
-            maxLength={1000}
-            onChange={(e) => setReason(e.target.value)}
-          />
-        </div>
-      )}
-      <Button variant="primary" disabled={disabled || (needsMark && !mark)} onClick={submit}>
-        <CheckCircle2 />
-        {needsMark ? t.acceptWithoutReview : t.accept}
-      </Button>
-    </div>
-  );
-}
-
-/**
- * F07 (97, 103): a task with a repository is not accepted while nothing confirms the project's checks
- * (the executor does not run the tests) and never by hand past the review. The card says so and offers
- * no way round; where the work is merged and sent is told by the copy's card.
- */
-export function AcceptClosed() {
-  const t = useCopy(copy);
-  return (
-    <div className={s.acceptBox}>
-      <p role="note">{t.acceptClosed}</p>
-      <Button variant="primary" disabled onClick={() => undefined}>
+      <Button variant="primary" disabled={disabled} onClick={submit}>
         <CheckCircle2 />
         {t.accept}
       </Button>

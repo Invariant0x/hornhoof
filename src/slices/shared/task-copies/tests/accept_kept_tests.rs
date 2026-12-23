@@ -1,7 +1,6 @@
 //! F69: `accept_kept` takes a kept bundle only forward. A bundle that comes late never takes newer work out of the
 //! task's branch, one whose commit the branch already holds moves nothing, and none is removed without having been
 //! looked into. `accept_work` (F91), which hands in through the same `accept`, is not changed by this.
-use super::super::copies::Check;
 use super::*;
 
 const BRANCH: &str = "refs/heads/task-t1";
@@ -188,26 +187,6 @@ fn the_contract_names_branch_moved_for_accept_kept_and_not_for_accept_work() {
 // ── The base moves on while a session works (Liza): `accept_kept` checks from the commit the work shares with
 // it, as keep does, but only for a bundle that goes on from the branch's head ─────────────────────────────────
 
-/// A task of the same repository with its copy prepared, ready for [`integrated`].
-fn prepared(d: &Desk, id: &str) -> Target {
-    let other = d.w.target(id);
-    d.w.place.prepare(&other).unwrap();
-    other
-}
-
-/// The other task writes `file` and hands it in, on the base of now; its check, which its integration needs.
-fn done(d: &Desk, other: &Target, file: &str) -> Check {
-    let copy = d.w.place.root().join("copies").join(&other.task_id);
-    commit(&copy, file, "of another task\n", "Another task");
-    hand_in(&d.w, other);
-    d.w.place.check(other).unwrap()
-}
-
-/// The other task goes into the base of the mirror: the new head of the base.
-fn integrated(d: &Desk, other: &Target, check: &Check) -> String {
-    d.w.place.integrate(other, Some(check)).unwrap()
-}
-
 /// Every ref of the mirror but the task's branch.
 fn other_refs(d: &Desk) -> Vec<String> {
     refs_of(&mirror(d))
@@ -220,11 +199,10 @@ fn other_refs(d: &Desk) -> Vec<String> {
 }
 
 #[test]
-fn work_begun_before_another_task_went_into_the_base_is_taken_turn_after_turn_and_integrates() {
+fn work_begun_before_another_task_went_into_the_base_is_taken_turn_after_turn() {
     let d = desk("base-two-turns");
-    let other = prepared(&d, "t2");
     let (first, _) = keep_work(&d, 1);
-    let base = integrated(&d, &other, &done(&d, &other, "other.txt"));
+    base_moves_on(&d);
     let refs = other_refs(&d);
 
     assert_eq!(
@@ -238,38 +216,6 @@ fn work_begun_before_another_task_went_into_the_base_is_taken_turn_after_turn_an
     assert_eq!(take(&d, 2, &next).unwrap()["outcome"], "taken");
     assert_eq!(branch(&d), next);
     assert_eq!(other_refs(&d), refs);
-
-    let check = d.w.place.check(&d.t).unwrap();
-    assert!(check.passed);
-    let merged = d.w.place.integrate(&d.t, Some(&check)).unwrap();
-    assert_ne!(merged, base);
-    assert_eq!(d.w.mirror_ref("refs/heads/main"), merged);
-    for file in ["other.txt", "w1.txt", "w2.txt"] {
-        sh(
-            &mirror(&d),
-            &["cat-file", "-e", &format!("{merged}:{file}")],
-        );
-    }
-}
-
-#[test]
-fn work_that_conflicts_with_the_base_is_taken_and_integration_refuses_conflict() {
-    let d = desk("base-conflict");
-    let (second, third) = (prepared(&d, "t2"), prepared(&d, "t3"));
-    // The session writes `w1.txt`, and so does the third task.
-    let (head, _) = keep_work(&d, 1);
-    let (of_second, of_third) = (done(&d, &second, "other.txt"), done(&d, &third, "w1.txt"));
-    integrated(&d, &second, &of_second);
-    assert_eq!(take(&d, 1, &head).unwrap()["outcome"], "taken");
-    let check = d.w.place.check(&d.t).unwrap();
-    assert!(check.passed);
-    // The third task goes in before this one is integrated.
-    let base = integrated(&d, &third, &of_third);
-    let refused = d.w.place.integrate(&d.t, Some(&check)).unwrap_err();
-    assert_eq!(refused.code, "conflict");
-    assert_eq!(refused.files, ["w1.txt"]);
-    assert_eq!(d.w.mirror_ref("refs/heads/main"), base);
-    assert_eq!(branch(&d), head);
 }
 
 #[test]

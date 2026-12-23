@@ -10,7 +10,11 @@ ARG TARGETARCH
 RUN node clients.mjs "$TARGETARCH"
 
 FROM debian:12-slim AS base
-RUN apt-get update && apt-get install -y --no-install-recommends adb curl git tmux ca-certificates libstdc++6 \
+# adb from backports: the one of Debian 12 itself is version 29. A container of an older image stays with it, so the
+# words only a new adb knows are asked of the ADB server itself (shared/phones).
+RUN echo "deb http://deb.debian.org/debian bookworm-backports main" > /etc/apt/sources.list.d/backports.list \
+ && apt-get update && apt-get install -y --no-install-recommends -t bookworm-backports adb \
+ && apt-get install -y --no-install-recommends curl git tmux ca-certificates libstdc++6 \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=provider /usr/local/bin/codex /usr/local/bin/opencode /usr/local/bin/node /usr/local/bin/
 COPY --from=provider /opt/hornhoof/ /opt/hornhoof/
@@ -62,7 +66,9 @@ RUN groupadd --gid 65532 app \
  && mkdir -p /app /data/state /var/lib/hornhoof-private \
  && echo "hornhoof-trading" > /data/state/.initialized \
  && chown -R 65532:65532 /data /var/lib/hornhoof-private \
- && chmod -R u+rwX,go-rwx /data /var/lib/hornhoof-private
+ && chmod -R u+rwX,go-rwx /data /var/lib/hornhoof-private \
+# No setuid or setgid program: agents here run what others wrote, and the container has no `no-new-privileges`.
+ && find / -xdev -perm /6000 -type f -exec chmod a-s {} +
 WORKDIR /app
 # Same content-addressed relay binary as Hornhoof V2. Only an explicit
 # local-owner action starts a tunnel, and only to the restricted listener.

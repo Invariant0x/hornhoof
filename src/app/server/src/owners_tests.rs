@@ -492,7 +492,10 @@ fn only_the_execution_service_can_open_a_task_directory() {
     let open = |op, input| operations::open(copies, &member, op, input, from).err();
     assert_eq!(open("open_copy", json!({})), Some(Invalid("invalid_input")));
     let review = json!({ "taskId": "t1", "taskTurn": "review" });
-    assert_eq!(open("open_copy", review.clone()), Some(Forbidden));
+    assert_eq!(
+        open("open_copy", review.clone()),
+        Some(Invalid("invalid_input"))
+    );
     assert_eq!(open("path_of", review.clone()), Some(UnknownOperation));
     assert_eq!(
         operations::call(copies, &member, "open_copy", review, from).err(),

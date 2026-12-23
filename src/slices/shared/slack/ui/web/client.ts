@@ -3,17 +3,16 @@ import type { Language } from "#locale";
 
 export type LinkState =
   | { state: "none" }
-  | { state: "pending"; slackId: string; slackName: string; expiresAt: number }
-  | { state: "linked"; slackId: string; linkedAt: number; threads: number };
-
-export type Channel = { channelId: string; name: string; reason: string };
+  | { state: "pending"; slackId: string }
+  | { state: "linked" };
 
 export type Admin = {
   tokenStored: boolean;
   privateStorage: boolean;
-  links: { memberId: string; name: string; slackId: string; linkedAt: number }[];
-  channels: Channel[];
+  links: { memberId: string; name: string }[];
+  channels: { channelId: string; name: string; reason: string }[];
   stuck: { incoming: number; outgoing: number };
+  unknown: { id: string; to: string; at: number; text: string | null }[];
   refused: { name: string; reason: string }[];
 };
 
@@ -26,7 +25,7 @@ export type Overview = {
   admin?: Admin;
 };
 
-export type Code = { code: string; expiresAt: number; instruction: string };
+export type Code = { instruction: string };
 
 const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const text = (v: unknown): v is string => typeof v === "string";
@@ -35,10 +34,8 @@ const num = (v: unknown): v is number => typeof v === "number" && Number.isFinit
 function link(v: unknown): LinkState {
   if (!record(v)) throw new Error("bad_response");
   if (v.state === "none") return { state: "none" };
-  if (v.state === "pending" && text(v.slackId) && text(v.slackName) && num(v.expiresAt))
-    return { state: "pending", slackId: v.slackId, slackName: v.slackName, expiresAt: v.expiresAt };
-  if (v.state === "linked" && text(v.slackId) && num(v.linkedAt))
-    return { state: "linked", slackId: v.slackId, linkedAt: v.linkedAt, threads: num(v.threads) ? v.threads : 0 };
+  if (v.state === "pending" && text(v.slackId)) return { state: "pending", slackId: v.slackId };
+  if (v.state === "linked") return { state: "linked" };
   throw new Error("bad_response");
 }
 
@@ -57,11 +54,7 @@ function admin(v: unknown): Admin | undefined {
   return {
     tokenStored: v.tokenStored === true,
     privateStorage: v.privateStorage === true,
-    links: list(v.links, (x) =>
-      text(x.memberId) && text(x.slackId)
-        ? { memberId: x.memberId, name: text(x.name) ? x.name : x.memberId, slackId: x.slackId, linkedAt: num(x.linkedAt) ? x.linkedAt : 0 }
-        : null,
-    ),
+    links: list(v.links, (x) => (text(x.memberId) ? { memberId: x.memberId, name: text(x.name) ? x.name : x.memberId } : null)),
     channels: list(v.channels, (x) =>
       text(x.channelId)
         ? {
@@ -75,6 +68,7 @@ function admin(v: unknown): Admin | undefined {
       incoming: num(w.incoming) ? w.incoming : 0,
       outgoing: num(w.outgoing) ? w.outgoing : 0,
     },
+    unknown: list(v.unknown, (x) => (text(x.id) && text(x.to) && num(x.at) ? { id: x.id, to: x.to, at: x.at, text: text(x.text) ? x.text : null } : null)),
     refused: list(v.refused, (x) => (text(x.name) && text(x.reason) ? { name: x.name, reason: x.reason } : null)),
   };
 }
@@ -87,8 +81,8 @@ export function parseOverview(v: unknown): Overview {
 }
 
 export function parseCode(v: unknown): Code {
-  if (!record(v) || !text(v.code) || !num(v.expiresAt) || !text(v.instruction)) throw new Error("bad_response");
-  return { code: v.code, expiresAt: v.expiresAt, instruction: v.instruction };
+  if (!record(v) || !text(v.instruction)) throw new Error("bad_response");
+  return { instruction: v.instruction };
 }
 
 export function client(endpoint: string) {

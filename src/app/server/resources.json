@@ -59,6 +59,9 @@
       }
     }
   },
+  "shared/phones": {
+    "dirs": { "adb": { "root": "own-private", "sub": "", "write": true } }
+  },
   "shared/machines": {
     "ports": ["machine-door"],
     "env": [

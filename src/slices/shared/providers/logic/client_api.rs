@@ -20,7 +20,8 @@ use std::{collections::HashMap, path::PathBuf, time::Duration};
 const REGISTRY: &str = "https://registry.npmjs.org";
 const AGAIN: Duration = Duration::from_secs(24 * 60 * 60);
 
-// Off until a new version is tried by a whole turn (96b6174f).
+// Off until the whole-turn trial (client_turn.rs) has passed on the real clients:
+// `f94_the_real_clients_pass_the_trial` in client_trial_tests.rs.
 const UPDATES: bool = false;
 
 /// Whether a newer version of the client can be taken here; Antigravity publishes no checksums.

@@ -60,19 +60,5 @@
     "description": 180,
     "caption": 48,
     "answer": 800
-  },
-  "forbidden": [
-    "](",
-    "&#",
-    "&lt;",
-    "&gt;",
-    "https:",
-    "http:",
-    "javascript:",
-    "data:text/",
-    "data:image/",
-    "data:application/",
-    "file:",
-    "www."
-  ]
+  }
 }

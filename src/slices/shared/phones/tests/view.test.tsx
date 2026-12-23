@@ -4,6 +4,7 @@ import { ApiError } from "#api";
 import { LocaleProvider } from "#locale";
 import featureJson from "../feature.json?raw";
 import { gesture, point, problem, validInput } from "../ui/web/client";
+import { pictures } from "../ui/web/video";
 import { copy } from "../ui/web/copy";
 import { Draft } from "../ui/web/Draft";
 import screenSrc from "../ui/web/PhoneScreen.tsx?raw";
@@ -42,13 +43,14 @@ test("map touch positions into the real frame and clamp swipe duration", () => {
   const a = { x: 10, y: 30 },
     b = { x: 10, y: 60 };
   expect(gesture(a, b, 2, 500)).toEqual({ kind: "tap", ...a });
-  expect(gesture(a, b, 40, 3000)).toEqual({ kind: "swipe", ...a, toX: b.x, toY: b.y, ms: 1000 });
+  expect(gesture(a, b, 40, 3000)).toEqual({ kind: "swipe", ...a, toX: b.x, toY: b.y, ms: 3000 });
+  expect(gesture(a, b, 40, 9000)).toEqual({ kind: "swipe", ...a, toX: b.x, toY: b.y, ms: 5000 });
   expect(validInput("Hello 100%")).toBe(true);
   expect(validInput("Hello\n")).toBe(false);
-  expect(validInput("Привет")).toBe(false);
+  expect(validInput("Привет 👋")).toBe(true);
 });
 
-test("maps timeout and transport errors and keeps localized USB/Wi-Fi hints actionable", () => {
+test("maps timeout and transport errors, in the same words in every language, and says when paused", () => {
   expect(problem(new ApiError(504, "timeout"))).toBe("timeout");
   expect(problem(new ApiError(504, "gateway"))).toBe("timeout");
   expect(problem(new DOMException("timed out", "TimeoutError"))).toBe("timeout");
@@ -59,11 +61,6 @@ test("maps timeout and transport errors and keeps localized USB/Wi-Fi hints acti
   for (const language of ["en", "ru", "pt-BR"] as const) {
     expect(Object.keys(copy[language]).sort()).toEqual(keys);
     const dict = copy[language];
-    expect(dict.timeout.length).toBeGreaterThan(20);
-    expect(dict.unavailable.length).toBeGreaterThan(20);
-    expect(dict.onlyWireless.length).toBeGreaterThan(20);
-    expect(dict.usbHint).not.toBe(dict.wirelessHint);
-    expect(dict.connectUsb).not.toBe(dict.connectWireless);
     expect(Object.values(dict).join(" ")).not.toMatch(/LinkedIn|host\.docker\.internal|127\.0\.0\.1/);
     const pausedHtml = renderToStaticMarkup(
       <LocaleProvider initial={language}>
@@ -122,22 +119,41 @@ test("after the review the text is read-only, the photo cannot be changed and on
 
 test("the draft panel is offered only when the task gave a non-blank draft", () => {
   // The panel is on the screen of an opened phone, which a static render does not reach: pin its two conditions.
-  expect(viewSrc).toContain("const draftMode = !!draft?.trim();");
-  expect(viewSrc).toContain("draft={draftMode ? draft : undefined}");
-  expect(screenSrc).toContain("{draft !== undefined && <Draft ");
-  expect(viewSrc).toContain("open(device.id, draftMode, ctrl.signal)");
+  expect(viewSrc).toContain("draft={draft?.trim() ? draft : undefined}");
+  expect(screenSrc).toContain("{draft !== undefined && (");
+  expect(viewSrc).toContain("open(device, !!draft?.trim(), ctrl.signal)");
 });
 
-// The points of FEATURES#f70 (decisions/FEATURES.md), word for word: a slice may not read decisions/, so they are
-// copied here; the card of the slice must carry every one of them, in this order.
+// What the card of the slice says it does (F70), word for word and in order.
 const f70 = [
-  "В обычной Linux-системе и на macOS используется существующий локальный ADB, в Docker адрес выбирается по признаку контейнера. Нет публикации ADB вовне или запуска нового демона при отсутствии сервера.",
+  "В обычной Linux-системе и на macOS используется существующий локальный ADB, в Docker адрес выбирается по признаку контейнера. Нет публикации ADB вовне. Свой сервер ADB поднимается внутри контейнера только там, где у контейнера нет имени компьютера (Linux без Docker Desktop): телефон подключается по адресу и шести цифрам.",
   "Участник проекта видит только имеющиеся транспортные подключения ADB. Для управления нужно выбрать авторизованное USB или сопряжённое Wi-Fi устройство и отдельно открыть его экран.",
-  "Каждый участник может нажимать и проводить по изображению, использовать «Назад», «Домой» и вводить короткий однострочный текст ASCII. Переключение устройства, потеря связи и пауза прекращают управление.",
-  "Снимки остаются в памяти. Для действий проверяются сеанс, физический отпечаток, текущий пользователь Android и номер кадра.",
+  "Каждый участник может нажимать и проводить по изображению, использовать «Назад», «Домой» и вводить короткий однострочный текст на любом языке. Переключение устройства, потеря связи и пауза прекращают управление.",
+  "Снимки и видео экрана остаются в памяти. Открывая экран, программа проверяет сеанс, физический отпечаток и пользователя Android; нажатия идут сразу и по порядку, не дожидаясь картинки.",
   "Передача текста и локального фото через Android доступна только для черновика задачи после проверки участником. Автопубликации нет.",
+  "Агент работает с телефоном командой из любой своей линии: список, take, release, снимок экрана, любая команда shell, apk. Держит телефон сам агент, сколько нужно; другому отвечают «busy, ИМЯ has it». Свободен только по release, «Остановить» человека или удалению агента; пауза команды не пропускает.",
 ];
-test("feature.json carries every point of FEATURES#f70, word for word and in order", () => {
+test("feature.json carries every point of F70, word for word and in order", () => {
   const { acceptance } = JSON.parse(featureJson) as { acceptance: string[] };
   expect(acceptance).toEqual(f70);
+});
+
+test("the video is cut into whole pictures, whatever pieces it comes in", () => {
+  const got: [number, boolean, string | undefined][] = [];
+  const feed = pictures((data, key, codec) => got.push([data.length, key, codec]));
+  const start = [0, 0, 0, 1];
+  const sps = [...start, 0x67, 0x64, 0x00, 0x1f, 9];
+  const pps = [...start, 0x68, 1];
+  const whole = [...start, 0x65, 1, 2, 3];
+  const next = [...start, 0x41, 4];
+  const end = [...start, 9, 0x10];
+  const stream = [...sps, ...pps, ...whole, ...next, ...end];
+  for (const byte of stream) feed(Uint8Array.of(byte));
+  // The parameters go with the picture after them; the delimiter ends the last one without waiting.
+  expect(got).toEqual([
+    [sps.length + pps.length + whole.length, true, "avc1.64001f"],
+    [next.length, false, "avc1.64001f"],
+  ]);
+  feed(Uint8Array.of(...next, ...end));
+  expect(got).toHaveLength(3);
 });

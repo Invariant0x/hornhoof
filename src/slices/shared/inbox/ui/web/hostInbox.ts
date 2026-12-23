@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useLocale, type Language } from "#locale";
-import type { Connection, Directory, Member, ReplySchema } from "@contract";
+import type { Connection, Directory, Member } from "@contract";
 import { createInbox, type HistoryEntry, type InboxController } from "./delivery";
 import { joinPrompts } from "./prompts";
 export type { HistoryEntry };
@@ -24,7 +24,7 @@ type DirectedReply = string | { text: string; recipientId?: string };
 /** What the host delivery needs from other slices and from the host's wording; the host supplies it. */
 export type HostInboxPorts = {
   activeAccount: (directory: Directory, member?: Member) => Connection | undefined;
-  agentContext: (member: Member, language: Language) => string;
+  agentContext: (member: Member) => string;
   skillInstructions: (agentId: string, language: Language, signal?: AbortSignal) => Promise<string>;
   meetingToolPrompt: (directory: Directory, language: Language, senderId?: string) => string;
   parseMeetingTurnReply: (
@@ -58,7 +58,6 @@ type ExecutionBridge = {
     history?: readonly Msg[],
     displayMessage?: string,
     external?: AbortSignal,
-    responseSchema?: ReplySchema,
     requestId?: string,
   ) => Promise<string>;
 };
@@ -66,7 +65,7 @@ type ExecutionBridge = {
 // plan: подсказка для ask; command: полный промпт для call.
 type PromptOverride =
   | { kind: "plan" | "dialogue"; instructions: string }
-  | { kind: "command" | "dialogue" | "opening"; prompt: string; responseSchema?: ReplySchema };
+  | { kind: "command" | "dialogue" | "opening"; prompt: string };
 
 export type DirectDeliveryParams = {
   id: string;
@@ -90,7 +89,6 @@ export type OfficerMissionParams = {
   senderId?: string;
   dialogue?: boolean;
   opening?: boolean;
-  responseSchema?: ReplySchema;
   signal?: AbortSignal;
 };
 
@@ -215,9 +213,9 @@ export function useInboxDelivery({
           const actor = current.directory.members.find((m) => m.id === recipientId);
           const sub = activeAccount(current.directory, actor);
           if (!actor || !sub) throw Error(current.t.unavailable);
-          if (letter?.crewContext && !override.responseSchema)
-            override = { ...override, prompt: joinPrompts(override.prompt, letter.crewContext) };
-          return current.execution.call(sub, actor, override.prompt, history, entry, signal, override.responseSchema, letter?.requestId);
+          if (letter?.crewContext)
+            override = { ...override, prompt: joinPrompts(letter.crewContext, override.prompt) };
+          return current.execution.call(sub, actor, override.prompt, history, entry, signal, letter?.requestId);
         }
         return current.execution.ask(
           recipientId,
@@ -343,7 +341,6 @@ export function useInboxDelivery({
         {
           kind: params.opening ? "opening" : direct ? "dialogue" : "command",
           prompt: params.prompt,
-          ...(params.responseSchema ? { responseSchema: params.responseSchema } : {}),
         },
       );
     },
@@ -361,7 +358,7 @@ export function useInboxDelivery({
         ? await ports.skillInstructions(actor.id, "en", message.signal)
         : "";
       const prompt = [
-        agentContext(actor, current.language),
+        agentContext(actor),
         skillBlocks,
         message.entry,
         message.mode === "chat"

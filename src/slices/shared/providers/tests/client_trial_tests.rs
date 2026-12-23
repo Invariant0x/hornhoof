@@ -13,36 +13,67 @@ fn program(shelf: &Shelf, script: &str) -> PathBuf {
     path
 }
 
-/// A stand-in of `claude`: what it shows at its start and what `setup-token` prints.
-fn claude(shown: &str, printed: &str) -> String {
+/// A stand-in of `claude`: what it shows at its start, what `setup-token` prints, and, led to a model, one
+/// turn: it asks that model and writes its journal as `journal` says (`$said`: what the model answered).
+fn claude(shown: &str, printed: &str, journal: &str) -> String {
     format!(
-        "case \"$1\" in setup-token) echo '{printed}';; *) echo '{shown}';; esac\nexec sleep 600"
+        r#"case "$1" in setup-token) echo '{printed}'; exec sleep 600;; esac
+if [ -z "$ANTHROPIC_BASE_URL" ]; then echo '{shown}'; exec sleep 600; fi
+echo '> '; read -r asked
+said=$(curl -s "$ANTHROPIC_BASE_URL/v1/messages" -d '{{}}' | grep -o 'hh-trial-text')
+mkdir -p "$CLAUDE_CONFIG_DIR/projects/p"
+{{ printf '{{"type":"user","message":{{"content":"%s"}}}}\n' "$asked"; {journal}; }} > "$CLAUDE_CONFIG_DIR/projects/p/$2.jsonl"
+exec sleep 600"#
+    )
+}
+
+/// A journal line of the model's message with this text block, ended by the client's own word.
+fn line(text: &str) -> String {
+    format!(
+        r#"printf '{{"type":"assistant","message":{{"id":"m","content":[{{"type":"text","text":"%s"}}],"stop_reason":"end_turn"}}}}\n' "{text}""#
     )
 }
 
 #[tokio::test]
 async fn a_trial_tells_a_fit_client_a_wrong_one_and_a_silent_one() {
-    let temp = resources().temp_short("fit").unwrap();
-    let shelf = Shelf::new(temp.try_clone().unwrap());
+    // As in the server: the shelf lies where a lane may have its home.
+    let rigs = resources().scratch(super::super::session::RIGS).unwrap();
+    let _ = rigs.remove_dir_all("fit");
+    let shelf = Shelf::new(rigs.sub_create("fit", 0o700).unwrap());
     let known = "Not logged in · run /login";
     let tried = async |client, script: String, seconds| {
         let file = program(&shelf, &script);
         let patience = Duration::from_secs(seconds);
         run(&shelf, client, &file, Path::new("/bin/sh"), patience).await
     };
-    let claude_is = async |script| tried(Client::Claude, script, 10).await;
-    assert_eq!(claude_is(claude(known, &link())).await, Verdict::Fit);
+    let claude_is = async |script| tried(Client::Claude, script, 20).await;
+    let read = line("$said");
+    assert_eq!(claude_is(claude(known, &link(), &read)).await, Verdict::Fit);
+    // Its reply is not what the model said, or there is none to read.
+    let other = claude(known, &link(), &line("something else"));
+    assert_eq!(claude_is(other).await, Verdict::Unfit);
+    let wordless = claude(known, &link(), &line(""));
+    assert_eq!(claude_is(wordless).await, Verdict::Silent);
     let trust = "Quick safety check: is this one you trust?";
-    assert_eq!(claude_is(claude(trust, &link())).await, Verdict::Unfit);
-    let refused = claude(known, "https://claude.ai/oauth/authorize?short");
+    assert_eq!(
+        claude_is(claude(trust, &link(), &read)).await,
+        Verdict::Unfit
+    );
+    let refused = claude(known, "https://claude.ai/oauth/authorize?short", &read);
     assert_eq!(tried(Client::Claude, refused, 3).await, Verdict::Unfit);
-    let linkless = claude(known, "one moment");
+    let linkless = claude(known, "one moment", &read);
     assert_eq!(tried(Client::Claude, linkless, 3).await, Verdict::Silent);
     // The known screen is not enough: these have no app-server and no `serve` to answer.
     let codex = "case \"$1\" in app-server) exit 1;; esac; printf 'Sign in with ChatGPT to use Codex\\nPress enter to continue\\n'; sleep 600";
-    assert_eq!(tried(Client::Codex, codex.to_owned(), 10).await, Verdict::Silent);
+    assert_eq!(
+        tried(Client::Codex, codex.to_owned(), 10).await,
+        Verdict::Silent
+    );
     let opencode = "case \"$1\" in serve) exit 1;; esac; echo 'Ask anything…'; sleep 600";
-    assert_eq!(tried(Client::OpenCode, opencode.to_owned(), 10).await, Verdict::Silent);
+    assert_eq!(
+        tried(Client::OpenCode, opencode.to_owned(), 10).await,
+        Verdict::Silent
+    );
     let unknown = "echo 'What next?'; sleep 600".to_owned();
     assert_eq!(tried(Client::OpenCode, unknown, 2).await, Verdict::Silent);
     let dead = "exit 1".to_owned();
@@ -78,7 +109,8 @@ async fn a_trial_starts_a_client_as_its_lane_does() {
     assert_eq!(lane_args(Client::OpenCode), ["--model", "project/trial"]);
     let temp = resources().temp_short("bare").unwrap();
     let shelf = Shelf::new(temp.try_clone().unwrap());
-    let script = "printf 'Choose how you want to use Codex\\nPress enter to continue\\n'; sleep 600";
+    let script =
+        "printf 'Choose how you want to use Codex\\nPress enter to continue\\n'; sleep 600";
     let pane = TrialPane {
         dir: resources().temp_short("trial").unwrap(),
         program: program(&shelf, script),
@@ -88,4 +120,29 @@ async fn a_trial_starts_a_client_as_its_lane_does() {
         patience: Duration::from_secs(10),
     };
     assert_eq!(shows_its_screen(Client::Codex, &pane).await, Verdict::Fit);
+}
+
+/// F94 on the stand: the trial of the real clients against the model on this machine. `HORNHOOF_F94_STAND` is
+/// `claude=/path,codex=/path,kimi=/path/main.mjs,opencode=/path`; Kimi's node is `HORNHOOF_F94_NODE`.
+#[tokio::test]
+#[ignore = "needs the real clients of a Linux stand"]
+async fn f94_the_real_clients_pass_the_trial() {
+    let listed = std::env::var("HORNHOOF_F94_STAND").expect("HORNHOOF_F94_STAND");
+    let node = std::env::var("HORNHOOF_F94_NODE").unwrap_or_else(|_| "/usr/local/bin/node".into());
+    let rigs = resources().scratch(super::super::session::RIGS).unwrap();
+    let _ = rigs.remove_dir_all("stand");
+    let shelf = Shelf::new(rigs.sub_create("stand", 0o700).unwrap());
+    let mut verdicts = Vec::new();
+    for entry in listed.split(',') {
+        let (name, file) = entry.split_once('=').expect("client=/path");
+        let client = Client::ALL.into_iter().find(|c| c.name() == name).unwrap();
+        let began = std::time::Instant::now();
+        let verdict = run(&shelf, client, Path::new(file), Path::new(&node), SCREEN).await;
+        println!("{name}: {verdict:?} in {:?}", began.elapsed());
+        verdicts.push((name, verdict));
+    }
+    assert!(
+        verdicts.iter().all(|(_, v)| *v == Verdict::Fit),
+        "{verdicts:?}"
+    );
 }

@@ -4561,6 +4561,64 @@ pub fn snapshot(st: &State, cx: &Context, paused: bool) -> Snapshot {
 /// One compact, purely descriptive line about each person in English, Russian and Portuguese
 /// (what work agents may read about their colleagues): traits, routine, drink, habits, close ties.
 pub fn character_lines(st: &State) -> Vec<(String, [String; 3])> {
+    lines(st, false)
+}
+
+/// The same characters as a way of speaking, for the model; the card keeps `character_lines`.
+pub fn voice_lines(st: &State) -> Vec<(String, [String; 3])> {
+    lines(st, true)
+}
+
+fn lines(st: &State, spoken: bool) -> Vec<(String, [String; 3])> {
+    // The traits as a way of speaking, low to high: a number cannot be heard in an answer.
+    const TALK: [[&str; 3]; 3] = [
+        [
+            "speaks briefly and a bit dryly, without small talk or jokes",
+            "говорит коротко и суховато, без вступлений, болтовни и шуток",
+            "fala pouco e um tanto seco, sem conversa fiada nem piadas",
+        ],
+        [
+            "speaks evenly and friendly, with a joke now and then",
+            "говорит ровно и по-свойски, изредка шутит",
+            "fala com calma e de modo amigável, às vezes brinca",
+        ],
+        [
+            "speaks openly and lively, likes a joke",
+            "говорит открыто и живо, любит пошутить",
+            "fala de modo aberto e animado, gosta de brincar",
+        ],
+    ];
+    const PACE: [[&str; 3]; 3] = [
+        [
+            "goes straight to the conclusion and does not like dragging",
+            "сразу выдаёт вывод и не любит тянуть",
+            "vai direto à conclusão e não gosta de enrolar",
+        ],
+        [""; 3],
+        [
+            "is in no hurry and explains calmly",
+            "не торопит и объясняет спокойно",
+            "não tem pressa e explica com calma",
+        ],
+    ];
+    const DETAIL: [[&str; 3]; 3] = [
+        [
+            "speaks of the gist, roughly, without small details",
+            "говорит о сути, примерно, без мелких подробностей",
+            "fala do essencial, por alto, sem miudezas",
+        ],
+        [""; 3],
+        [
+            "likes exact numbers, dates and order",
+            "любит точные цифры, сроки и порядок",
+            "gosta de números e prazos exatos, e de ordem",
+        ],
+    ];
+    let band = |v: u8| match v {
+        0..=2 => 0,
+        3 => 1,
+        _ => 2,
+    };
     const CHRONO: [(&str, [&str; 3]); 3] = [
         ("early", ["early riser", "жаворонок", "madrugador"]),
         (
@@ -4649,36 +4707,49 @@ pub fn character_lines(st: &State) -> Vec<(String, [String; 3])> {
                     .join(", ")
             };
             let line = |l: usize| {
-                let (pa, ti, so) = match l {
-                    0 => ("Patience", "tidiness", "sociability"),
-                    1 => ("Терпение", "аккуратность", "общительность"),
-                    _ => ("Paciência", "organização", "sociabilidade"),
-                };
-                let mut s = format!(
-                    "{pa} {}/5, {ti} {}/5, {so} {}/5; {}; ",
-                    t.patience,
-                    t.tidiness,
-                    t.sociability,
-                    word(&CHRONO, &t.chronotype, l)
-                );
-                s += &match l {
-                    0 => format!("drinks {}", word(&DRINK, &t.drink, l)),
-                    1 => format!("пьёт {}", word(&DRINK, &t.drink, l)),
-                    _ => format!("bebe {}", word(&DRINK, &t.drink, l)),
-                };
-                if !t.habits.is_empty() {
-                    let habits = t
-                        .habits
-                        .iter()
-                        .map(|h| word(&HABIT, h, l))
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    s += &match l {
-                        0 => format!("; habits: {habits}"),
-                        1 => format!("; привычки: {habits}"),
-                        _ => format!("; hábitos: {habits}"),
+                let mut s = if spoken {
+                    [
+                        TALK[band(t.sociability)][l],
+                        PACE[band(t.patience)][l],
+                        DETAIL[band(t.tidiness)][l],
+                    ]
+                    .into_iter()
+                    .filter(|part| !part.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("; ")
+                } else {
+                    let (pa, ti, so) = match l {
+                        0 => ("Patience", "tidiness", "sociability"),
+                        1 => ("Терпение", "аккуратность", "общительность"),
+                        _ => ("Paciência", "organização", "sociabilidade"),
                     };
-                }
+                    let mut s = format!(
+                        "{pa} {}/5, {ti} {}/5, {so} {}/5; {}; ",
+                        t.patience,
+                        t.tidiness,
+                        t.sociability,
+                        word(&CHRONO, &t.chronotype, l)
+                    );
+                    s += &match l {
+                        0 => format!("drinks {}", word(&DRINK, &t.drink, l)),
+                        1 => format!("пьёт {}", word(&DRINK, &t.drink, l)),
+                        _ => format!("bebe {}", word(&DRINK, &t.drink, l)),
+                    };
+                    if !t.habits.is_empty() {
+                        let habits = t
+                            .habits
+                            .iter()
+                            .map(|h| word(&HABIT, h, l))
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        s += &match l {
+                            0 => format!("; habits: {habits}"),
+                            1 => format!("; привычки: {habits}"),
+                            _ => format!("; hábitos: {habits}"),
+                        };
+                    }
+                    s
+                };
                 if !close.is_empty() {
                     s += &match l {
                         0 => format!("; close to {}", names(&close)),
@@ -4693,7 +4764,10 @@ pub fn character_lines(st: &State) -> Vec<(String, [String; 3])> {
                         _ => format!("; em tensão com {}", names(&tense)),
                     };
                 }
-                s += &biography::character_suffix(&p.biography, l);
+                s += &match spoken {
+                    true => biography::voice_suffix(&p.biography, l),
+                    false => biography::character_suffix(&p.biography, l),
+                };
                 s
             };
             (p.id.clone(), [line(0), line(1), line(2)])

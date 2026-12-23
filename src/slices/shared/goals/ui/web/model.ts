@@ -2,7 +2,7 @@ import type { Member, Subgoal, WorkItem } from "@contract";
 import type { Language } from "#locale";
 import type { Block, Board } from "./display";
 
-export type Fact = Readonly<{
+type Fact = Readonly<{
   id: string;
   label: string;
   value: number;

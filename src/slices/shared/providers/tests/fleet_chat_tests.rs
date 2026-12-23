@@ -257,35 +257,6 @@ async fn a_chat_with_a_session_is_refused_before_the_line_and_the_model() {
     fs::write(root.join("passed"), []).unwrap();
 }
 
-/// A review is not run on a fleet machine, with a session or without, whatever else the request says: refused
-/// before anything is read or started, in the words of a refused review, as the server's path says them
-/// (reviewed.rs), so the screen has one way to read it.
-#[tokio::test]
-async fn a_review_asked_of_a_fleet_machine_is_a_refused_review() {
-    let Some(root) = own_process("HORNHOOF_FLEET_REVIEW") else {
-        return;
-    };
-    let (app, calls) = counted();
-    let _held = app.removal.write().await;
-    let mut alone = asked("http://127.0.0.1:4711");
-    alone["taskId"] = json!("t7");
-    let with_session = in_session("s-1");
-    let mut elsewhere = in_session("s-1");
-    elsewhere["runtime"]["endpoint"] = json!("http://10.0.0.5:4711");
-    for mut review in [alone, with_session, elsewhere] {
-        review["taskTurn"] = json!("review");
-        let (status, body) = status_and_body(fleet_chat(&app, true, review).await).await;
-        assert_eq!(status, StatusCode::CONFLICT, "{body}");
-        assert_eq!(body["code"], "review_refused", "{body}");
-        assert_eq!(body["reason"], "not_on_machine", "{body}");
-        assert_eq!(body["error"], "Рецензия на машинах пока не выполняется");
-        assert!(body.get("reply").is_none(), "{body}");
-    }
-    assert_eq!(calls.load(SeqCst), 0);
-    assert_eq!(app.fleet.folders_for_test(), 0);
-    fs::write(root.join("passed"), []).unwrap();
-}
-
 /// A machine's chat through the platform's port, as `shared/machines` calls it.
 async fn over_the_port(app: &Shared, request: Value) -> Result<StatusCode, StatusCode> {
     use app_platform::ports::{Caller, Port};
@@ -301,9 +272,9 @@ async fn over_the_port(app: &Shared, request: Value) -> Result<StatusCode, Statu
     .map(|(status, _)| status)
 }
 
-/// F69: the screen fills a request up to PROMPT_BYTES, and the server puts a file's text and the point into it, so
-/// a machine's request may be larger. It is read (`FLEET_BODY`) by the port and by the route; what goes to the model
-/// is still bounded by the prompt: the letter whole, the oldest history dropped. An ordinary chat stays as it was.
+/// F69: the server puts a file's text and the point into a machine's request, so it may be larger than the
+/// screen's. It is read (`FLEET_BODY`) by the port and by the route, and the letter reaches the model whole with
+/// its history.
 #[tokio::test]
 async fn a_machines_request_larger_than_a_chats_is_read_and_its_letter_reaches_the_model_whole() {
     let Some(root) = own_process("HORNHOOF_FLEET_BODY") else {
@@ -346,8 +317,6 @@ async fn a_machines_request_larger_than_a_chats_is_read_and_its_letter_reaches_t
         ]
         .map(|(role, letter)| json!({"role": role, "text": letter.repeat(5_000)}))
     );
-    assert!(request.to_string().len() > MAX_BODY);
-
     assert_eq!(over_the_port(&app, request).await, Ok(StatusCode::OK));
     {
         let seen = seen.lock().unwrap();
@@ -356,7 +325,7 @@ async fn a_machines_request_larger_than_a_chats_is_read_and_its_letter_reaches_t
             .find(|body| body.contains(&message))
             .expect("the letter, whole");
         assert!(turn.contains(&"г".repeat(5_000)));
-        assert!(!turn.contains(&"а".repeat(100)));
+        assert!(turn.contains(&"а".repeat(5_000)));
     }
 
     let mut huge = asked("http://127.0.0.1:4711");

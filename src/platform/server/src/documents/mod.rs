@@ -115,7 +115,7 @@ struct Record {
 pub fn resource(key: &'static str, rule: Rule) -> Router {
     Router::new()
         .route("/state", put(change))
-        .layer(DefaultBodyLimit::max(2_000_000))
+        .layer(DefaultBodyLimit::max(crate::BODY_BYTES))
         .with_state(Record { key, rule })
 }
 

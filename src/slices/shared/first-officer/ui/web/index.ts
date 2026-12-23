@@ -1,8 +1,6 @@
 export { Review } from "./Review";
 export { goalContinuationRule, useMission } from "./mission";
-export { planSchemaFor, bubbles, conversationOf, hasMissionButtons, isDialogue, mayOpenOfficer, mayRestoreThread, mayShowConversation, officerInstructions, officerReadiness, officerSeat, prepareGate, withOfficer, withoutOpeningLabel, queueOf, type NotReady, type OfficerBubble, type QueueState } from "./officerRules";
-export { proposalSchema } from "./protocol";
-export { canShowPreparePlan } from "./preparePlan";
+export { bubbles, conversationOf, isDialogue, mayOpenOfficer, mayRestoreThread, mayShowConversation, officerInstructions, officerReadiness, officerSeat, withOfficer, withoutOpeningLabel, queueOf, type NotReady, type OfficerBubble, type QueueState } from "./officerRules";
 export { attemptAnswered, attemptSignature, attemptTurnKey, forgetAttempt, settled, type Attempt } from "./attempt";
 export type { PlanBrief, PlanDepartment } from "./plan";
 export { officerWords } from "./words";

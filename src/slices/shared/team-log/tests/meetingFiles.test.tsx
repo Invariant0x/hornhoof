@@ -90,14 +90,14 @@ test("once the line is sent its files leave the composer and stay on the server;
   expect(r.media.remove).not.toHaveBeenCalled();
 });
 
-test("the line of a meeting is the text and then one marker per file; a secret, an empty line and a too long one are not sent", () => {
+test("the line of a meeting is the text and then one marker per file; an empty line and a too long one are not sent", () => {
   expect(meetingLetter("look", [ref(1), ref(2)])).toBe("look\n" + marker(ref(1)) + "\n" + marker(ref(2)));
   expect(meetingLetter("  look \r\n", [])).toBe("look");
   expect(meetingLetter("", [ref(1)])).toBe(marker(ref(1)));
   expect(meetingLetter("with\u0007 control", [])).toBe("with control");
   expect(meetingLetter("", [])).toBeUndefined();
   expect(meetingLetter("   ", [])).toBeUndefined();
-  expect(meetingLetter("password: hunter2", [ref(1)])).toBeUndefined();
+  expect(meetingLetter("password: hunter2", [])).toBe("password: hunter2");
   // The journal takes 1600 characters in all: the files count.
   const long = ref(3, { name: "n".repeat(200) });
   expect(meetingLetter("x".repeat(1600), [])).toHaveLength(1600);

@@ -119,7 +119,7 @@ pub(crate) struct Awaiting {
     pub thread_ts: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Outgoing {
     pub id: String,
@@ -130,11 +130,8 @@ pub(crate) struct Outgoing {
     #[serde(default)]
     pub thread_ts: Option<String>,
     pub text: String,
-    /// What the line is: `answer`, `line` (of a channel conversation), `notice` or `root` (the agent's thread).
+    /// What the line is: `answer`, `line` (of a channel conversation) or `notice`.
     pub kind: String,
-    /// For a `root`: the agent whose thread it opens.
-    #[serde(default)]
-    pub agent_id: Option<String>,
     #[serde(default)]
     pub sent_parts: usize,
     #[serde(default)]

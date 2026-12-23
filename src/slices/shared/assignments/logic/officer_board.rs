@@ -1,14 +1,33 @@
 //! F07: once the owner has agreed to the sub-goals and no task is waiting or under way, the first officer is asked
-//! for more. Pure: the letter he gets and the board his reply asks for. He only adds tasks to agreed sub-goals,
-//! each for someone of the team; a stopped task has its own letter. The board is written as its owner, so what he may do is limited here.
+//! for more. Pure: the letters' replies and the board they ask for. He changes the board as the captain does:
+//! sub-goals, tasks, executors, states. It is written by the board's own rule.
 
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 #[derive(Deserialize)]
 struct Answer {
+    #[serde(default)]
     add: Vec<Add>,
+    #[serde(default)]
+    change: Vec<Value>,
+    #[serde(default)]
+    goals: Vec<Value>,
 }
+
+/// What of a row a change sets: what the board's own forms edit, not results, reviews or acceptances.
+const FIELDS: [&str; 10] = [
+    "title",
+    "detail",
+    "acceptanceCriteria",
+    "ownerIds",
+    "status",
+    "goalId",
+    "priority",
+    "dueOn",
+    "remark",
+    "reason",
+];
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -23,6 +42,9 @@ struct Add {
     owner_ids: Vec<String>,
     #[serde(default)]
     code: bool,
+    /// Files of the officer's that go with the task, by id or name.
+    #[serde(default)]
+    files: Vec<String>,
 }
 
 fn rows<'a>(board: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
@@ -57,9 +79,7 @@ pub(super) fn letter(board: &Value, team: &[&Value]) -> Option<(String, String)>
             .join("\n")
     };
     let words = format!(
-        "No task is waiting in the queue.\nYour team:\n{}\nThe owner agreed to these sub-goals:\n{}\nTasks on the board:\n{}\nTo add tasks, reply with one JSON, in the language of the sub-goals: \
-         {{\"action\":\"tasks\",\"add\":[{{\"goalId\":\"…\",\"title\":\"…\",\"detail\":\"…\",\"acceptanceCriteria\":\"…\",\"ownerIds\":[\"…\"],\"code\":false}}]}}. \
-         Set code to true when the task changes the project's code. Give each task in ownerIds the id of at least one of the team. When nothing is to be done, say so in words.",
+        "No task is waiting in the queue.\nYour team:\n{}\nThe owner agreed to these sub-goals:\n{}\nTasks on the board:\n{}\nAdd tasks with the board's {{\"action\":\"tasks\"}} JSON, in the language of the sub-goals. When nothing is to be done, say so in words.",
         team.iter()
             .map(|m| format!(
                 "- {} «{}» {}",
@@ -75,24 +95,61 @@ pub(super) fn letter(board: &Value, team: &[&Value]) -> Option<(String, String)>
     Some((json!(goals).to_string(), words))
 }
 
-/// The board with the tasks the reply asks to add; a task for nobody of the team, or one the board does not take,
-/// is left out. `None` when none is added.
-pub(super) fn apply(reply: &str, board: &Value, team: &[&Value], stamp: u64) -> Option<Value> {
+fn answered(reply: &str) -> Option<Answer> {
     let json = reply.get(reply.find('{')?..=reply.rfind('}')?)?;
     let value: Value = serde_json::from_str(json).ok()?;
-    if value["action"] != "tasks" {
-        return None;
-    }
-    let answer: Answer = serde_json::from_value(value).ok()?;
+    (value["action"] == "tasks").then(|| serde_json::from_value(value).ok())?
+}
+
+fn row_id(stamp: u64, number: usize) -> String {
+    format!("officer-{stamp}-{number}")
+}
+
+/// The files the reply sets on its tasks: `(task id, ids or names)`.
+pub(super) fn files(reply: &str, stamp: u64) -> Vec<(String, Vec<String>)> {
+    let added = answered(reply).map(|a| a.add).unwrap_or_default();
+    let changed = answered(reply).map(|a| a.change).unwrap_or_default();
+    let changed = changed.into_iter().filter_map(|row| {
+        let named: Vec<String> = serde_json::from_value(row["files"].clone()).ok()?;
+        Some((row["id"].as_str()?.to_owned(), named))
+    });
+    added
+        .into_iter()
+        .enumerate()
+        .map(|(number, add)| (row_id(stamp, number), add.files))
+        .chain(changed)
+        .collect()
+}
+
+/// The board as the reply asks, `None` when nothing of it changes it; and why the rest was not taken.
+pub(super) fn apply(
+    reply: &str,
+    board: &Value,
+    team: &[&Value],
+    stamp: u64,
+) -> (Option<Value>, Vec<String>) {
+    let Some(answer) = answered(reply) else {
+        return (None, vec!["the act could not be read".to_owned()]);
+    };
     let mut next = board.clone();
+    let mut refused = Vec::new();
+    let goals = answer.goals.iter().map(|row| ("subgoals", row));
+    let changes = answer.change.iter().map(|row| ("items", row));
+    for (key, row) in goals.chain(changes) {
+        if let Err(why) = change(&mut next, board, key, row) {
+            refused.push(format!("{}: {why}", text(row, "id")));
+        }
+    }
     for (number, add) in answer.add.into_iter().enumerate() {
         let mut owners = add.owner_ids;
         owners.retain(|id| team.iter().any(|m| m["id"] == *id));
         if owners.is_empty() {
+            refused.push(format!("{}: ownerIds names nobody of the team", add.title));
             continue;
         }
+        let title = add.title.clone();
         let mut row = json!({
-            "id": format!("officer-{stamp}-{number}"),
+            "id": row_id(stamp, number),
             "goalId": add.goal_id,
             "title": add.title,
             "detail": add.detail,
@@ -106,12 +163,41 @@ pub(super) fn apply(reply: &str, board: &Value, team: &[&Value], stamp: u64) -> 
             row["code"] = json!(true);
         }
         let mut with = next.clone();
-        with["items"].as_array_mut()?.push(row);
-        if super::super::document::save(&super::tick(), board, with.clone()).is_ok() {
-            next = with;
+        if let Some(items) = with["items"].as_array_mut() {
+            items.push(row);
+        }
+        match super::super::document::save(&super::tick(), board, with.clone()) {
+            Ok(_) => next = with,
+            Err(why) => refused.push(format!("{title}: {why}")),
         }
     }
-    (next != *board).then_some(next)
+    ((next != *board).then_some(next), refused)
+}
+
+/// The row of `key` with the id of `given`, set by it; a sub-goal not there yet is added. A change the
+/// board does not take is left out.
+fn change(next: &mut Value, board: &Value, key: &str, given: &Value) -> Result<(), &'static str> {
+    let id = given["id"].as_str().ok_or("a change without id")?;
+    let mut with = next.clone();
+    let list = with[key].as_array_mut().ok_or("there is no board")?;
+    match list.iter_mut().find(|row| row["id"] == id) {
+        Some(row) => {
+            let back = !given["remark"].is_null() && given["remark"] != row["remark"];
+            for field in FIELDS {
+                if let Some(value) = given.get(field) {
+                    row[field] = value.clone();
+                }
+            }
+            if back {
+                super::turns::count_return(row);
+            }
+        }
+        None if key == "subgoals" => list.push(given.clone()),
+        None => return Err("no such task"),
+    }
+    super::super::document::save(&super::tick(), board, with.clone())?;
+    *next = with;
+    Ok(())
 }
 
 #[cfg(test)]

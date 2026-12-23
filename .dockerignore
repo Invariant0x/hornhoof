@@ -12,6 +12,9 @@
 !stack/kit/kimi-package.json
 !stack/kit/install.sh
 !stack/kit/install.ps1
+!stack/canon
+!standard
+!decisions/canon-for-projects.md
 **/node_modules
 **/target
 **/dist

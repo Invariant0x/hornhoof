@@ -207,7 +207,7 @@ async fn the_bot_answers_in_the_language_the_owner_moved_the_centre_in() {
     round(&stand).await;
     round(&stand).await;
     let expected = json!(
-        "Код не подошёл или истёк. Получите новый в приложении и пришлите сюда так: link <код>."
+        "Код не подошёл или истёк. Получите новый в приложении и пришлите сюда так: link &lt;код&gt;."
     );
     let posted = stand.posted();
     assert!(posted.iter().any(|p| p["text"] == expected), "{posted:?}");

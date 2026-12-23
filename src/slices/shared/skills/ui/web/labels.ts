@@ -70,25 +70,20 @@ export type SkillsCopy = {
   simOverdueDays: string;
   simBlockedCount: string;
   simMaterials: string;
-  simRequestedItems: string;
   simContextNote: string;
   simContextPlaceholder: string;
   simPaused: string;
   simGoalConfirmed: string;
-  simHasEvidence: string;
   runCheck: string;
   runningCheck: string;
   statusLabel: Record<"proposed" | "skipped" | "blocked", string>;
   proposalLabel: string;
   explanationLabel: string;
   fingerprintLabel: string;
-  captainApprovalBadge: string;
-  rosterLockedBadge: string;
   stepPassed: string;
   stepFailed: string;
   stepDisabled: string;
   genericError: string;
-  validationConstraint: string;
 };
 
 export const copy: Copy<SkillsCopy> = {
@@ -142,7 +137,7 @@ export const copy: Copy<SkillsCopy> = {
     signalSlot: "1. Signal",
     conditionSlot: "2. Condition",
     actionSlot: "3. Action",
-    constraintsSlot: "4. Constraints (at least one)",
+    constraintsSlot: "4. Constraints",
     thresholdLabel: "Threshold",
     blockActive: "Included",
     instructionBlocksTitle: "Named instruction blocks",
@@ -166,12 +161,10 @@ export const copy: Copy<SkillsCopy> = {
     simOverdueDays: "Overdue days",
     simBlockedCount: "Blocked tasks",
     simMaterials: "Ship materials",
-    simRequestedItems: "Items per run",
     simContextNote: "Context note",
     simContextPlaceholder: "Optional factual note…",
     simPaused: "Company paused",
     simGoalConfirmed: "Goal already confirmed",
-    simHasEvidence: "Verifiable evidence attached",
     runCheck: "Run local check",
     runningCheck: "Checking…",
     statusLabel: {
@@ -182,13 +175,10 @@ export const copy: Copy<SkillsCopy> = {
     proposalLabel: "Proposal",
     explanationLabel: "Explanation",
     fingerprintLabel: "Hash",
-    captainApprovalBadge: "Captain approval required",
-    rosterLockedBadge: "Roster controlled by captain",
     stepPassed: "Pass",
     stepFailed: "Stop",
     stepDisabled: "Off",
     genericError: "Request failed. Check your input and try again.",
-    validationConstraint: "Select at least one constraint.",
   },
   ru: {
     heading: "Блоки навыков",
@@ -240,7 +230,7 @@ export const copy: Copy<SkillsCopy> = {
     signalSlot: "1. Сигнал",
     conditionSlot: "2. Условие",
     actionSlot: "3. Действие",
-    constraintsSlot: "4. Ограничения (минимум одно)",
+    constraintsSlot: "4. Ограничения",
     thresholdLabel: "Порог",
     blockActive: "Включён",
     instructionBlocksTitle: "Именованные блоки инструкций",
@@ -264,12 +254,10 @@ export const copy: Copy<SkillsCopy> = {
     simOverdueDays: "Дней просрочки",
     simBlockedCount: "Заблокировано задач",
     simMaterials: "Материалы корабля",
-    simRequestedItems: "Элементов за запуск",
     simContextNote: "Заметка контекста",
     simContextPlaceholder: "Необязательное примечание…",
     simPaused: "Компания на паузе",
     simGoalConfirmed: "Цель уже утверждена",
-    simHasEvidence: "Есть проверяемые факты",
     runCheck: "Проверить локально",
     runningCheck: "Проверка…",
     statusLabel: {
@@ -280,13 +268,10 @@ export const copy: Copy<SkillsCopy> = {
     proposalLabel: "Предложение",
     explanationLabel: "Объяснение",
     fingerprintLabel: "Хеш",
-    captainApprovalBadge: "Утверждает капитан",
-    rosterLockedBadge: "Состав контролирует капитан",
     stepPassed: "Ок",
     stepFailed: "Стоп",
     stepDisabled: "Выкл",
     genericError: "Запрос отклонён. Проверьте параметры и повторите.",
-    validationConstraint: "Выберите хотя бы одно ограничение.",
   },
   "pt-BR": {
     heading: "Blocos de habilidades",
@@ -338,7 +323,7 @@ export const copy: Copy<SkillsCopy> = {
     signalSlot: "1. Sinal",
     conditionSlot: "2. Condição",
     actionSlot: "3. Ação",
-    constraintsSlot: "4. Restrições (pelo menos uma)",
+    constraintsSlot: "4. Restrições",
     thresholdLabel: "Limite",
     blockActive: "Ativo",
     instructionBlocksTitle: "Blocos de instrução nomeados",
@@ -362,12 +347,10 @@ export const copy: Copy<SkillsCopy> = {
     simOverdueDays: "Dias de atraso",
     simBlockedCount: "Tarefas bloqueadas",
     simMaterials: "Materiais da nave",
-    simRequestedItems: "Itens por execução",
     simContextNote: "Nota de contexto",
     simContextPlaceholder: "Nota factual opcional…",
     simPaused: "Empresa em pausa",
     simGoalConfirmed: "Objetivo já confirmado",
-    simHasEvidence: "Evidências verificáveis presentes",
     runCheck: "Executar verificação",
     runningCheck: "Verificando…",
     statusLabel: {
@@ -378,12 +361,9 @@ export const copy: Copy<SkillsCopy> = {
     proposalLabel: "Proposta",
     explanationLabel: "Explicação",
     fingerprintLabel: "Hash",
-    captainApprovalBadge: "Aprovação do capitão obrigatória",
-    rosterLockedBadge: "Equipe controlada pelo capitão",
     stepPassed: "Ok",
     stepFailed: "Parar",
     stepDisabled: "Off",
     genericError: "Solicitação rejeitada. Verifique os dados e tente novamente.",
-    validationConstraint: "Selecione pelo menos uma restrição.",
   },
 };

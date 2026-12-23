@@ -2,6 +2,7 @@ import { useCallback, useState } from "react";
 import { Button, Notice, useViewActions } from "#controls";
 import { useCopy } from "#locale";
 import type { Feature } from "@contract";
+import { press, withTool } from "./actions";
 import {
   fetchProjectTools,
   runActiveProjectTool,
@@ -10,7 +11,8 @@ import {
   type SandboxSnapshot,
 } from "./client";
 import { copy } from "./copy";
-import { ToolCard, TrialSummary } from "./ToolCard";
+import { ToolCard } from "./ToolCard";
+import { TrialSummary } from "./TrialSummary";
 import s from "./projectTools.module.css";
 
 export type ProjectToolsProps = Partial<Feature> & {
@@ -44,11 +46,7 @@ export default function ProjectToolsView({
     (rev: number, updated: ProjectTool) => {
       if (!calls.live) return;
       setRevision(rev);
-      setTools((prev) =>
-        prev.some((x) => x.id === updated.id)
-          ? prev.map((x) => (x.id === updated.id ? updated : x))
-          : [...prev, updated],
-      );
+      setTools((prev) => withTool(prev, updated));
       onMutated?.();
     },
     [onMutated],
@@ -91,17 +89,9 @@ export default function ProjectToolsView({
                     <Button
                       type="button"
                       disabled={busy || effectivePaused}
-                      onClick={() =>
-                        void runAction(async (signal) => {
-                          const res = await runActiveProjectTool(
-                            tool.id,
-                            revision,
-                            activeSnapshot,
-                            signal,
-                          );
-                          applyTool(res.revision, res.tool);
-                        })
-                      }
+                      onClick={press(runAction, applyTool, (signal) =>
+                        runActiveProjectTool(tool.id, revision, activeSnapshot, signal),
+                      )}
                     >
                       {t.refreshBtn}
                     </Button>
@@ -115,7 +105,7 @@ export default function ProjectToolsView({
                 {shownResult ? (
                   <div>
                     <p className={s.sub}>{t.lastGoodLabel}</p>
-                    <TrialSummary trial={shownResult} t={t} />
+                    <TrialSummary trial={shownResult} t={t} withSources />
                   </div>
                 ) : (
                   <p className={s.sub}>{t.noResultYet}</p>

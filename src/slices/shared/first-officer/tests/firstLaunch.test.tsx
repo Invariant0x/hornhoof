@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
 import { LocaleProvider } from "#locale";
 import type { Directory } from "@contract";
-import { discuss, instructions, preparePlan, proposalInstructions } from "../ui/web/mission";
+import { discuss, instructions } from "../ui/web/mission";
 import { mission } from "../ui/web/missionCopy";
 import { firstTask, initialChoices, proposal, selectedPlan, submitOnce, type Discussion } from "../ui/web/plan";
 import { Review } from "../ui/web/Review";
@@ -165,13 +165,10 @@ test("a task that needs a person or carries a prepared action is never launched 
   expect(firstTask(mine, team)).toEqual({ hold: "person" });
 });
 
-test("the conversation settles result, check and resources in the captain's own words, with no preset topic", async () => {
+test("the conversation imposes no preset topic, and a question starts nothing", async () => {
   const thread: Discussion = { kind: "main" };
   for (const language of ["en", "ru", "pt-BR"] as const) {
     const prompt = instructions(thread, language, "I want something better", "")!;
-    expect(prompt).toContain("how success will be checked");
-    expect(prompt).toContain("approving it starts the first task");
-    expect(prompt).toContain("never start work yourself");
     expect(prompt).not.toMatch(/hornhoof|terminal|trading|latency/i);
   }
   const send = vi.fn(async () => "What would count as success for you?");
@@ -183,18 +180,4 @@ test("the conversation settles result, check and resources in the captain's own 
     { role: "user", text: "make it faster" },
     { role: "assistant", text: "What would count as success for you?" },
   ]);
-});
-
-test("the proposal prompt makes approval the single start and asks for the smallest team", async () => {
-  const thread: Discussion = { kind: "main", history: [{ role: "user", text: "ship the report" }, { role: "assistant", text: "Ok." }] };
-  const prompt = proposalInstructions(thread, "en", "")!;
-  expect(prompt).toContain("single consent to start");
-  expect(prompt).toContain("existing task board");
-  expect(prompt).toContain("smallest team");
-  expect(prompt).not.toContain("does not change the project or start any work");
-  // An unclear goal still ends in a question, never a started plan.
-  const send = vi.fn(async () => "Which result do you need?");
-  const unclear = await preparePlan(thread, send, "", team, "en");
-  expect(unclear.next?.plan).toBeUndefined();
-  expect(unclear.show).toBeFalsy();
 });

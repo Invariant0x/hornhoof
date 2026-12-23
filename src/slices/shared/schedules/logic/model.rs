@@ -15,29 +15,10 @@ pub const MAX_INTERVAL_MINUTES: u32 = 43_200;
 pub const MAX_ORDER_CHARS: usize = 2_000;
 pub const MAX_INSTRUCTION_CHARS: usize = 2_000;
 pub const MAX_ID_LEN: usize = 128;
-pub const MAX_PLANS_PER_AGENT: usize = 16;
 pub const MAX_TOTAL_PLANS: usize = 256;
 pub const MAX_DEDUPE_ENTRIES: usize = 256;
 /// Grace window for normal tick jitter; older missed slots are skipped without catchup.
 pub const LATE_GRACE_MS: i64 = 120_000;
-
-const AUTHORIZED_DELEGATE_SKILLS: &[&str] = &[
-    "delegate-schedules",
-    "manage-crew",
-    "first-officer",
-    "captain",
-    "coordinator",
-    "ops-lead",
-    "ops-head",
-];
-
-const AUTHORIZED_DELEGATE_ROLES: &[&str] = &[
-    "captain",
-    "ops-head",
-    "head of operations",
-    "капитан",
-    "руководитель",
-];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkerInfo {
@@ -45,29 +26,6 @@ pub struct WorkerInfo {
     pub name: String,
     pub role: String,
     pub binding: String,
-    pub skills: Vec<String>,
-    /// Crew names this one the first officer (`first_officer`).
-    pub officer: bool,
-}
-
-impl WorkerInfo {
-    pub fn can_delegate(&self) -> bool {
-        if self.officer {
-            return true;
-        }
-        if self.skills.iter().any(|skill| {
-            let norm = skill.trim().to_ascii_lowercase();
-            AUTHORIZED_DELEGATE_SKILLS
-                .iter()
-                .any(|allowed| *allowed == norm)
-        }) {
-            return true;
-        }
-        let role = self.role.trim().to_lowercase();
-        AUTHORIZED_DELEGATE_ROLES
-            .iter()
-            .any(|allowed| *allowed == role)
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -184,7 +142,6 @@ pub struct StaffSummary {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ModelError {
     Invalid(&'static str),
-    Forbidden(&'static str),
     NotFound(&'static str),
     Conflict(&'static str),
 }
@@ -238,14 +195,8 @@ impl SchedulesStore {
         format!("{prefix}-{}", self.next_seq)
     }
 
+    /// Keeps the latest records. A known request id is answered before this and never comes here.
     pub fn record_dedupe(&mut self, record: DedupeRecord) {
-        if let Some(pos) = self
-            .dedupe
-            .iter()
-            .position(|existing| existing.request_id == record.request_id)
-        {
-            self.dedupe.remove(pos);
-        }
         self.dedupe.push(record);
         if self.dedupe.len() > MAX_DEDUPE_ENTRIES {
             let excess = self.dedupe.len() - MAX_DEDUPE_ENTRIES;
@@ -554,17 +505,6 @@ pub fn create_task_plan(
     if store.plans.len() >= MAX_TOTAL_PLANS {
         return Err(ModelError::Conflict("Достигнут предел числа расписаний"));
     }
-    let agent_plans = store
-        .plans
-        .iter()
-        .filter(|p| p.agent_id == agent_id)
-        .count();
-    if agent_plans >= MAX_PLANS_PER_AGENT {
-        return Err(ModelError::Conflict(
-            "Достигнут предел числа расписаний для сотрудника",
-        ));
-    }
-
     let next_due_at_ms = next_due_after(&schedule, now_ms)?;
     let id = store.next_id("sched");
     let plan = Plan {
@@ -595,10 +535,7 @@ pub fn create_task_plan(
     Ok((plan, false))
 }
 
-/// Validates and applies a model-initiated typed schedule intention.
-/// Requires an explicit non-empty `user_instruction` and enforces actor scope:
-/// an actor may always schedule for itself, or for an explicitly selected target
-/// only when the actor holds a captain/authorized leadership role or skill.
+/// Validates and applies a model-initiated typed schedule intention, for the actor itself or a named colleague.
 pub fn apply_schedule_intent(
     store: &mut SchedulesStore,
     staff: &[WorkerInfo],
@@ -625,12 +562,6 @@ pub fn apply_schedule_intent(
         Some(raw) => validate_id(raw, "Некорректный идентификатор целевого сотрудника")?,
         None => actor_id,
     };
-
-    if target_id != actor_id && !actor.can_delegate() {
-        return Err(ModelError::Forbidden(
-            "Сотрудник может планировать работу только в рамках собственной роли",
-        ));
-    }
 
     create_task_plan(
         store,

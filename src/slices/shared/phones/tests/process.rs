@@ -18,7 +18,8 @@ const PNG: &str =
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
 const DEVICES: &str =
     "List of devices attached\nFAKE0001 device usb:1-1 model:Test_Phone transport_id:7\n\n";
-const TYPE: &str = r#"while IFS= read -r line; do input text "$line" || exit 1; done"#;
+/// How the command that types a text begins.
+const TYPE: &str = "f=/data/local/tmp/hornhoof-type-$$.dex; ";
 // What this slice never asks of ADB: it borrows a server, it never starts, opens, stops or reroutes one.
 const FORBIDDEN: [&str; 8] = [
     "start-server",
@@ -278,20 +279,25 @@ async fn typed_text_reaches_adb_as_the_bytes_of_stdin_and_nothing_else_is_asked(
             .status(),
         200
     );
-    let text = json!({"session": session, "sequence": 1, "operation": {"kind": "text", "text": "hello world"}});
+    let text = json!({"session": session, "operation": {"kind": "text", "text": "hello world"}});
     assert_eq!(
         ask(Method::POST, "/action", text).await.unwrap().status(),
         204
     );
+    let typed = [
+        include_bytes!("../logic/type.dex").as_slice(),
+        b"hello world",
+    ]
+    .concat();
     assert_eq!(
         rig.stdin(),
-        b"hello%sworld\n",
-        "what adb read is the text and only the text"
+        typed,
+        "what adb read is the program and the text"
     );
     let runs = rig.runs();
     let typing = runs
         .iter()
-        .find(|r| r.last().map(String::as_str) == Some(TYPE));
+        .find(|r| r.last().is_some_and(|c| c.starts_with(TYPE)));
     let typing = typing.expect("the typing command was run");
     assert_eq!(
         typing[..8],
@@ -304,4 +310,21 @@ async fn typed_text_reaches_adb_as_the_bytes_of_stdin_and_nothing_else_is_asked(
     );
     assert!(rig.environment().iter().all(|n| OWN.contains(&n.as_str())));
     drop(server);
+}
+
+#[tokio::test]
+async fn a_container_with_no_name_for_its_computer_starts_an_adb_server_of_its_own() {
+    let _one = SERIAL.lock().await;
+    let rig = rig("exit 0\n");
+    let mut adb = adb::Adb::new(true);
+    adb.platform = Some(Platform::LinuxDocker);
+    adb.program = Some(rig.binary.clone());
+    // Nothing listens here, before or after: the stand-in opens no socket.
+    let gone = TcpListener::bind("127.0.0.1:0").unwrap();
+    adb.probe = gone.local_addr().unwrap();
+    drop(gone);
+    adb.own = Some(rig.folder.path().to_owned());
+    assert!(adb.list(&SALT).await.is_err());
+    assert_eq!(rig.runs(), [["-P", "5037", "start-server"]]);
+    assert!(rig.environment().contains(&"HOME".to_owned()));
 }

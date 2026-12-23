@@ -55,6 +55,12 @@ export function machinesFor(d: Directory, s: Connection) {
 
 export function providerSubtitle(s: Connection, localModel?: string) {
   const label = displayProvider(s.provider, localModel);
+  // F100: the plan and the mail of the sign-in, by which one subscription is told from another.
+  if (s.signIn) {
+    const { mail, plan } = s.signIn;
+    // The logo and the name say the program already.
+    return [plan && plan.charAt(0).toUpperCase() + plan.slice(1), mail].filter(Boolean).join(" · ");
+  }
   const name = displayName(s).trim().toLowerCase(),
     own = label.trim().toLowerCase();
   // A copy on another computer is named "Claude · Tablet": the provider is there already.

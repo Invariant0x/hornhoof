@@ -1,17 +1,16 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, test, vi } from "vitest";
 import { LocaleProvider } from "#locale";
-import View, {
-  keepFresh,
+import View, { keepFresh, requestForForm } from "../ui/web/view";
+import {
   deleteSchedule,
   getSchedules,
   parseSnapshot,
   proposeScheduleIntent,
-  requestForForm,
   scheduleTask,
   updateSchedule,
   type SchedulesSnapshot,
-} from "../ui/web/view";
+} from "../ui/web/client";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -35,7 +34,6 @@ const SAMPLE_PLAN = {
 const SAMPLE_SNAPSHOT: SchedulesSnapshot = {
   paused: false,
   workerConnected: true,
-  canManage: true,
   serverNowMs: 1_734_350_100_000,
   staff: [
     { id: "dev-1", name: "Ada", role: "developer" },

@@ -1,14 +1,7 @@
 //! What the machines of the project tell this slice and take from it, answered at once (`fleet_state`, `project_key`,
-//! the orders, as a turn is told of), and what the worker of the line settles after a snapshot: where the phones are now,
-//! who held what, who is next. A plain look at the phones never writes.
+//! the orders, as a turn is told of), and what the worker of the line settles after a snapshot: where the phones are now. A plain look at the phones never writes.
 use super::{
-    adb::Adb,
-    fleet::Sight,
-    machines::{Joined, Linked},
-    orders,
-    queue::Queue,
-    session::Bridge,
-    turns::Turns,
+    adb::Adb, fleet::Sight, lending::Lending, lines, machines::Linked, orders, session::Bridge,
 };
 use app_platform::operations::OperationError;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -17,14 +10,13 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 impl Bridge {
-    /// A bridge of the server, joined to the machines: what the queue is told of a machine is read from the same
-    /// snapshot as their reports.
+    /// A bridge of the server, joined to the machines: how a machine is, is read from the same snapshot as its
+    /// reports.
     pub fn joined(adb: Adb) -> Self {
-        let (mut bridge, turns) = (Self::new(adb), Arc::new(Turns::default()));
+        let mut bridge = Self::new(adb);
         let linked = Linked::default();
-        bridge.queue = Queue::local_over(Arc::new(Joined::new(turns.clone(), linked.clone())));
-        bridge.turns = Some(turns);
-        bridge.registry = bridge.queue.registry.clone();
+        bridge.lending = Lending::local_over(Arc::new(linked.clone()));
+        bridge.registry = bridge.lending.registry.clone();
         bridge.join(linked);
         bridge
     }
@@ -55,8 +47,10 @@ pub(super) fn at_once(bridge: &Bridge, op: &str, input: Value) -> Result<Value, 
         let linked = bridge.linked.as_ref().ok_or(OperationError::Internal)?;
         return linked.told(input);
     }
-    let turns = bridge.turns.as_ref().ok_or(OperationError::Internal)?;
-    turns.told(op, input)
+    if op == "line" || op == "line_end" {
+        return lines::told(bridge, op, input);
+    }
+    Err(OperationError::UnknownOperation)
 }
 
 /// `project_key {key: string|null}`: the key of the project the keys of phones are made with, as machines keeps it
@@ -88,13 +82,13 @@ fn project_key(bridge: &Bridge, input: Value) -> Result<Value, OperationError> {
 /// `fleet_moved`, the job the worker is given after a snapshot: the phones that moved are followed and settled. It
 /// writes, so it is not done on the caller's thread.
 pub(super) fn moved(bridge: &Bridge) -> Value {
-    let work = bridge.queue.work();
+    let work = bridge.lending.work();
     follow(bridge, &Sight::new(&*bridge.fleet, &*work));
     json!({})
 }
 
 /// A phone that exactly one machine reports, and not the one it is recorded on, is plugged in there now: the record
-/// follows it (the same phone, its machine is a current attribute) and what ran under the old machine is fenced off.
+/// follows it (the same phone, its machine is a current attribute).
 /// Two machines reporting it are not followed, they are a conflict.
 fn follow(bridge: &Bridge, sight: &Sight) {
     let Ok(phones) = bridge.registry.list() else {
@@ -102,12 +96,17 @@ fn follow(bridge: &Bridge, sight: &Sight) {
     };
     for phone in phones.iter().filter(|p| p.machine.is_some()) {
         let at = sight.reporting(&phone.hardware_key);
+        if let [(_, reported)] = at.as_slice()
+            && let Some(mark) = &reported.serial_mark
+            && phone.serial_mark.as_ref() != Some(mark)
+        {
+            let _ = bridge.registry.mark(&phone.id, mark.clone());
+        }
         if let [(machine, _)] = at.as_slice()
             && phone.machine.as_deref() != Some(machine.as_str())
-            && bridge.registry.attach(&phone.id, machine).is_ok()
         {
-            // Moved: what was given out under the old machine is over at once, and the next in line has the phone.
-            let _ = bridge.queue.refresh(&phone.id);
+            // A record that cannot be written now is followed after the next report.
+            let _ = bridge.registry.attach(&phone.id, machine);
         }
     }
 }

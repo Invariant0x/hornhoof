@@ -1,7 +1,7 @@
 {
   "person": {
-    "callers": ["shared/telegram", "shared/slack"],
-    "caller": "the server code of Telegram and Slack. There is no HTTP route",
+    "callers": ["shared/telegram", "shared/slack", "shared/machines"],
+    "caller": "the server code of Telegram and Slack, and of machines (F101: whether a computer has a captain of its own). There is no HTTP route",
     "input": { "id": "the account id, the same as `Principal.id` of a session" },
     "output": { "active": "true while the account belongs to the project", "owner": "when active: the owner of the installation", "name": "when active: the display name" },
     "rule": "reads the stored record on every call, so a removed person is inactive at once; an unknown id or a project without a record answers only {active: false}; emails, invitations, links and sessions never leave the slice"

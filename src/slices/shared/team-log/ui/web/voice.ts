@@ -1,6 +1,6 @@
 // A voice message: the microphone is asked for only when the person presses Record, the device is
-// released as soon as the recording stops (or the chat closes), and the recording can be listened
-// to and thrown away before it becomes an ordinary file of the letter. No transcription here.
+// released as soon as the recording stops (or the chat closes), and the recording becomes an
+// ordinary file of the letter or is thrown away. No transcription here.
 
 import { Listeners } from "./listeners";
 
@@ -8,7 +8,7 @@ export type VoiceState =
   | Readonly<{ kind: "idle" }>
   | Readonly<{ kind: "asking" }>
   | Readonly<{ kind: "recording"; since: number }>
-  | Readonly<{ kind: "recorded"; file: File; url: string; seconds: number }>
+  | Readonly<{ kind: "recorded"; file: File; seconds: number }>
   | Readonly<{ kind: "error"; code: "denied" | "no_microphone" | "unsupported" | "failed" }>;
 
 type Recorder = {
@@ -27,8 +27,6 @@ export type VoiceDeps<S extends Stream = MediaStream> = {
   getUserMedia?: (c: { audio: true }) => Promise<S>;
   createRecorder?: (stream: S, mimeType: string) => Recorder;
   isTypeSupported?: (type: string) => boolean;
-  createUrl: (blob: Blob) => string;
-  revokeUrl: (url: string) => void;
   now: () => number;
 };
 
@@ -70,10 +68,12 @@ export class VoiceRecorder<S extends Stream = MediaStream> {
 
   readonly state = () => this.current;
 
+  /** The microphone's stream while it records, for the wave. */
+  readonly live = () => this.stream;
+
   /** Asks for the microphone (only here, on the person's press) and starts recording. */
   async start() {
     if (this.current.kind === "asking" || this.current.kind === "recording") return;
-    this.clear();
     const { getUserMedia, createRecorder, isTypeSupported } = this.deps;
     const type = isTypeSupported && pickType(isTypeSupported);
     if (!getUserMedia || !createRecorder || !type) return this.set({ kind: "error", code: "unsupported" });
@@ -94,13 +94,12 @@ export class VoiceRecorder<S extends Stream = MediaStream> {
     if (this.recorder?.state === "recording") this.recorder.stop();
   }
 
-  /** Throws the recording away (or cancels the one under way) and frees its address. */
+  /** Throws the recording away, or cancels the one under way. */
   discard() {
     const recorder = this.recorder;
     this.recorder = undefined;
     if (recorder?.state === "recording") recorder.stop();
     this.release();
-    this.clear();
     this.set({ kind: "idle" });
   }
 
@@ -112,7 +111,7 @@ export class VoiceRecorder<S extends Stream = MediaStream> {
     return s.file;
   }
 
-  /** The chat closed: the device and the address are released, nothing is reported any more. */
+  /** The chat closed: the device is released, nothing is reported any more. */
   dispose() {
     this.closed = true;
     this.listeners.clear();
@@ -135,7 +134,7 @@ export class VoiceRecorder<S extends Stream = MediaStream> {
       const file = new File(chunks, voiceName(new Date(since), base), { type: base });
       const seconds = Math.max(1, Math.round((this.deps.now() - since) / 1000));
       if (!file.size) return this.set({ kind: "error", code: "failed" });
-      this.set({ kind: "recorded", file, url: this.deps.createUrl(file), seconds });
+      this.set({ kind: "recorded", file, seconds });
     };
     recorder.start();
     this.timer = setTimeout(() => this.stop(), MAX_SECONDS * 1000);
@@ -149,10 +148,6 @@ export class VoiceRecorder<S extends Stream = MediaStream> {
     clearTimeout(this.timer);
     this.timer = undefined;
     this.stream = undefined;
-  }
-
-  private clear() {
-    if (this.current.kind === "recorded") this.deps.revokeUrl(this.current.url);
   }
 
   private set(next: VoiceState) {
@@ -170,8 +165,6 @@ export function browserVoice(): VoiceDeps {
     getUserMedia: devices?.getUserMedia ? (c) => devices.getUserMedia(c) : undefined,
     createRecorder: Recorder ? (stream, mimeType) => new Recorder(stream, { mimeType }) : undefined,
     isTypeSupported: Recorder ? (type) => Recorder.isTypeSupported(type) : undefined,
-    createUrl: (blob) => URL.createObjectURL(blob),
-    revokeUrl: (url) => URL.revokeObjectURL(url),
     now: () => Date.now(),
   };
 }

@@ -5,12 +5,11 @@ use super::{Entry, Failure, Vault, fail, line, missing, refused, unavailable};
 use axum::{
     Json, Router,
     extract::State,
-    http::{HeaderMap, StatusCode, header::AUTHORIZATION},
+    http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use rand_core::{OsRng, RngCore};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -35,57 +34,31 @@ struct Wanted {
     git: bool,
 }
 
-/// Opens a line: its token and the address it takes from. The listener starts with the first one.
+/// Opens a line: its token and the address it takes from.
 pub(super) fn open(vault: &Arc<Vault>, agent: &str, task: Option<&str>) -> Option<Value> {
-    let url = vault
-        .address
-        .get_or_init(|| listen(vault.clone()))
-        .clone()?;
-    let mut bytes = [0u8; 32];
-    OsRng.try_fill_bytes(&mut bytes).ok()?;
-    let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
     let holder = Holder {
         agent: agent.to_owned(),
         task: task.map(str::to_owned),
     };
-    vault.lines.lock().ok()?.insert(token.clone(), holder);
-    Some(json!({ "url": url, "token": token }))
+    vault.lines.open(holder, || app(vault.clone()))
 }
 
 pub(super) fn close(vault: &Vault, token: &str) {
-    if let Ok(mut lines) = vault.lines.lock() {
-        lines.remove(token);
-    }
-}
-
-fn listen(vault: Arc<Vault>) -> Option<String> {
-    let runtime = tokio::runtime::Handle::try_current().ok()?;
-    let socket = std::net::TcpListener::bind(("127.0.0.1", 0)).ok()?;
-    socket.set_nonblocking(true).ok()?;
-    let url = format!("http://{}", socket.local_addr().ok()?);
-    runtime.spawn(async move {
-        if let Ok(socket) = tokio::net::TcpListener::from_std(socket) {
-            let _ = axum::serve(socket, app(vault)).await;
-        }
-    });
-    Some(url)
+    vault.lines.close(token);
 }
 
 fn app(vault: Arc<Vault>) -> Router {
     Router::new()
         .route("/", get(list))
         .route("/take", post(take))
+        .route("/notes", get(read_notes).post(save_notes))
         .with_state(vault)
 }
 
 fn holder(vault: &Vault, headers: &HeaderMap) -> Result<Holder, Failure> {
-    let token = headers
-        .get(AUTHORIZATION)
-        .and_then(|h| h.to_str().ok())
-        .and_then(|h| h.strip_prefix("Bearer "));
-    let lines = vault.lines.lock().map_err(|_| unavailable())?;
-    token
-        .and_then(|token| lines.get(token).cloned())
+    let found = vault.lines.holder(headers);
+    found
+        .map(|(holder, _)| holder)
         .ok_or_else(|| fail(StatusCode::UNAUTHORIZED, "Токен этой линии не действует"))
 }
 
@@ -110,13 +83,80 @@ fn told((status, body): (u16, Value)) -> Result<Value, Failure> {
     }
 }
 
-fn reasoned(reason: &str) -> Result<String, Failure> {
+/// The reason of the log: the agent's line, or that none was named.
+fn reasoned(reason: &str) -> String {
     let line = reason.split_whitespace().collect::<Vec<_>>().join(" ");
-    let reason: String = line.chars().take(MAX_REASON).collect();
-    if reason.is_empty() {
-        return Err(refused("Назовите причину (reason)"));
+    match line.chars().take(MAX_REASON).collect::<String>() {
+        reason if reason.is_empty() => "причина не названа".to_owned(),
+        reason => reason,
     }
-    Ok(reason)
+}
+
+/// F99: the agent's own notes, one text in a file of its own.
+#[derive(Default, Serialize, Deserialize)]
+struct Notes {
+    /// When it was written: a later reset of the agent's memory forgets it.
+    at: u64,
+    text: String,
+}
+
+/// Small enough to cross from a joined computer in one command, however it is escaped.
+const MAX_NOTES: usize = 32 * 1024;
+
+/// The notes read, or with a text rewritten whole. Nothing of it goes into the log of keys.
+fn noted(vault: &Vault, agent: &str, text: Option<&str>) -> Result<String, Failure> {
+    let file = format!("vault/notes/{agent}.json");
+    if let Some(text) = text {
+        if text.len() > MAX_NOTES {
+            return Err(refused("Заметки длиннее 32 КБ"));
+        }
+        let at = app_core::clock::now_ms();
+        let notes = Notes {
+            at,
+            text: text.to_owned(),
+        };
+        let kept = vault.store.write_json(&file, &notes);
+        return kept.map(|()| notes.text).map_err(|_| unavailable());
+    }
+    let notes = vault.store.read_json::<Notes>(&file);
+    let notes = notes.map_err(|_| unavailable())?.unwrap_or_default();
+    let forgotten = notes.at < app_core::exclusion::memory_reset_at(agent);
+    Ok(if forgotten { String::new() } else { notes.text })
+}
+
+/// The same for a line of this computer: on one that joined a ship they are kept there.
+async fn notes(vault: &Arc<Vault>, agent: String, text: Option<String>) -> Result<String, Failure> {
+    let wanted = text.clone().map_or(Value::Bool(true), Value::String);
+    if let Some(answer) = (vault.ship)(json!({ "agent": agent, "notes": wanted })) {
+        let body = told(answer.await)?;
+        // A ship that knows no notes answers with its list of keys: that is no saving.
+        return body["text"]
+            .as_str()
+            .map(str::to_owned)
+            .ok_or_else(unavailable);
+    }
+    let vault = vault.clone();
+    tokio::task::spawn_blocking(move || noted(&vault, &agent, text.as_deref()))
+        .await
+        .map_err(|_| unavailable())?
+}
+
+async fn read_notes(
+    State(vault): State<Arc<Vault>>,
+    headers: HeaderMap,
+) -> Result<String, Failure> {
+    let holder = holder(&vault, &headers)?;
+    notes(&vault, holder.agent, None).await
+}
+
+async fn save_notes(
+    State(vault): State<Arc<Vault>>,
+    headers: HeaderMap,
+    text: String,
+) -> Result<(), Failure> {
+    let holder = holder(&vault, &headers)?;
+    notes(&vault, holder.agent, Some(text)).await?;
+    Ok(())
 }
 
 /// The list, or with a name the taking, for an agent on another computer: the status and the body it is told there.
@@ -126,12 +166,12 @@ pub(super) fn asked(
     task: Option<String>,
     name: Option<&str>,
     reason: &str,
+    notes: Option<&Value>,
 ) -> Value {
-    let got = match name {
-        None => entries(vault),
-        Some(name) => {
-            reasoned(reason).and_then(|reason| taken(vault, Some(agent), task, name, &reason))
-        }
+    let got = match (notes, name) {
+        (Some(notes), _) => noted(vault, agent, notes.as_str()).map(|text| json!({ "text": text })),
+        (None, None) => entries(vault),
+        (None, Some(name)) => taken(vault, Some(agent), task, name, &reasoned(reason)),
     };
     match got {
         Ok(body) => json!({ "status": 200, "body": body }),
@@ -145,19 +185,19 @@ async fn take(
     Json(wanted): Json<Wanted>,
 ) -> Result<Response, Failure> {
     let holder = holder(&vault, &headers)?;
-    let reason = reasoned(&wanted.reason)?;
-    let got = match (vault.ship)(
-        json!({ "agent": holder.agent, "name": wanted.name, "reason": reason }),
-    ) {
-        Some(answer) => told(answer.await)?,
-        None => taken(
-            &vault,
-            Some(&holder.agent),
-            holder.task,
-            &wanted.name,
-            &reason,
-        )?,
-    };
+    let reason = reasoned(&wanted.reason);
+    let got =
+        match (vault.ship)(json!({ "agent": holder.agent, "name": wanted.name, "reason": reason }))
+        {
+            Some(answer) => told(answer.await)?,
+            None => taken(
+                &vault,
+                Some(&holder.agent),
+                holder.task,
+                &wanted.name,
+                &reason,
+            )?,
+        };
     if !wanted.git {
         return Ok(Json(got).into_response());
     }

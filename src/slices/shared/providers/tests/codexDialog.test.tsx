@@ -66,7 +66,7 @@ test("a new Codex API profile asks only for a key, with a short line of its own 
     expect([...line].length).toBeLessThanOrEqual(90);
     if (locale !== "ru") expect(line).not.toMatch(/[а-яё]/i);
   }
-  expect(words.ru.codex_api).toBe("Только для задач Codex, по ключу OpenAI API. Без чата и терминала.");
+  expect(words.ru.codex_api).toBe("Codex по ключу OpenAI API, оплата за запросы.");
   // The old dialogs keep their own words and their own sign-in.
   expect(form("Codex", empty)).not.toContain(words.en.codex_api);
   expect(form("OpenAI API", empty)).not.toContain(words.en.codex_api);

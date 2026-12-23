@@ -11,7 +11,7 @@ const THIRD: &str = "third-phone-key-made-up";
 
 /// A third machine, online, that reports a phone nobody has added.
 fn third(p: &Pair) {
-    p.l.rig.facts.machine("m3", super::work::Machine::Online);
+    p.l.rig.facts.machine("m3", super::lending::Machine::Online);
     p.fleet.report("m3", vec![wifi(THIRD.to_owned())]);
 }
 async fn offered(p: &Pair, access: Access) -> (u16, Value) {
@@ -55,13 +55,15 @@ async fn the_list_has_the_phones_machines_report_that_are_not_in_the_registry_an
         !text.contains(THIRD) && !text.contains("hardware"),
         "{text}"
     );
-    p.l.rig.facts.machine("m3", super::work::Machine::Offline);
+    p.l.rig
+        .facts
+        .machine("m3", super::lending::Machine::Offline);
     assert_eq!(
         offered(&p, captain()).await.1,
         json!([]),
         "its machine is away"
     );
-    p.l.rig.facts.machine("m3", super::work::Machine::Online);
+    p.l.rig.facts.machine("m3", super::lending::Machine::Online);
     p.fleet.report(
         "m3",
         vec![seen_as(
@@ -71,10 +73,12 @@ async fn the_list_has_the_phones_machines_report_that_are_not_in_the_registry_an
             Standing::Unauthorized,
         )],
     );
+    let waiting = offered(&p, captain()).await.1;
+    let waiting = waiting.as_array().unwrap();
+    assert_eq!(waiting.len(), 1, "a cable not allowed yet is shown");
     assert_eq!(
-        offered(&p, captain()).await.1,
-        json!([]),
-        "not ready, not offered"
+        (&waiting[0]["state"], &waiting[0]["model"]),
+        (&json!("unauthorized"), &Value::Null)
     );
 }
 

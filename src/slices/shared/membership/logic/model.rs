@@ -316,6 +316,17 @@ impl Membership {
         self.invitations.retain(|entry| entry.info.id != id);
     }
 
+    /// F101: the account goes with the invitations for its address; its sessions end with it, since a
+    /// session is good only while its account is there. `false`: there is none.
+    pub fn remove(&mut self, id: &str) -> bool {
+        let Some(at) = self.accounts.iter().position(|a| a.id == id) else {
+            return false;
+        };
+        let gone = self.accounts.remove(at);
+        self.invitations.retain(|i| i.info.email != gone.email);
+        true
+    }
+
     pub fn eligible(&self, email: &str, token: Option<&str>, now: u64) -> Result<()> {
         match token {
             None if self.new_installation() => Ok(()),

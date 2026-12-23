@@ -1,10 +1,9 @@
-//! A capture of a phone of another machine (F69): the machine that takes it answers with the picture, which is kept for the next
-//! turn of the agent as one of this computer is. The machines are the scene of phones_seam.rs; the picture is made up.
-use super::super::agent::{self, Who};
-use super::super::phones_agent::{crew_with, done};
+//! The screen of a phone of another machine (F69): the machine that takes the order answers with the picture, and the
+//! line is given it. The machines are the scene of phones_seam.rs; the picture is made up.
+use super::super::phones_agent::{Outcome, done};
 use super::super::phones_found::screen_png;
 use super::super::phones_seam::ORDERED;
-use super::{Joint, joint};
+use super::joint;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 
@@ -13,36 +12,22 @@ fn pictured(mime: &str, picture: &[u8]) -> Value {
     let frame = json!({"mime": mime, "base64": STANDARD.encode(picture)});
     json!({"status": "done", "frame": frame})
 }
-impl Joint {
-    /// The picture given to the next turn of the agent `a<n>` on the same task.
-    pub(super) async fn next_turn_takes(&self, n: u32) -> Option<Vec<u8>> {
-        let agent = format!("a{n}");
-        let token = format!("turn-{agent}-next");
-        self.rig.facts.run(&agent, &token, Some("task-1"));
-        let crew = crew_with(&[(agent.as_str(), "agent", "")]);
-        let task = "task-1".into();
-        let who = Who { agent, task, token };
-        agent::take(&self.bridge, Some(&crew), &who).await
-    }
-}
 
 #[tokio::test]
-async fn a_capture_of_a_phone_of_another_machine_is_ordered_and_its_picture_goes_to_the_next_turn()
-{
+async fn the_screen_of_a_phone_of_another_machine_is_ordered_and_given_to_the_line() {
     let j = joint().await;
     j.scene.orders_say(pictured("image/png", &screen_png()));
-    assert!(done(&j.asks(1, "capture", json!({})).await));
+    let shot = j.asks(1, "screen", json!({})).await;
+    assert_eq!(shot, Outcome::Png(screen_png()));
     let calls = j.scene.calls();
     let orders = calls.iter().filter(|c| c.op == ORDERED);
     let sent: Vec<_> = orders.map(|c| c.input["order"].clone()).collect();
     assert_eq!(sent, [json!({"capture": {}})]);
-    assert_eq!(j.next_turn_takes(1).await, Some(screen_png()));
-    assert_eq!(j.next_turn_takes(1).await, None, "once");
     assert_eq!(j.rig.stand.pictures(), 0, "no picture of this computer");
 }
 
 #[tokio::test]
-async fn an_answer_to_a_capture_without_a_png_of_at_most_eight_mib_keeps_no_picture() {
+async fn an_answer_to_a_capture_without_a_png_of_at_most_eight_mib_gives_no_picture() {
     let j = joint().await;
     let mut huge = screen_png();
     let end = huge.len() - 12;
@@ -55,8 +40,10 @@ async fn an_answer_to_a_capture_without_a_png_of_at_most_eight_mib_keeps_no_pict
     ];
     for (n, answer) in (1..).zip(answers) {
         j.scene.orders_say(answer);
-        let outcome = j.asks(n, "capture", json!({})).await;
-        assert!(!done(&outcome), "answer {n}");
-        assert_eq!(j.next_turn_takes(n).await, None, "answer {n}");
+        let outcome = j.asks(n, "screen", json!({})).await;
+        assert!(
+            !done(&outcome) && !matches!(outcome, Outcome::Png(_)),
+            "answer {n}"
+        );
     }
 }

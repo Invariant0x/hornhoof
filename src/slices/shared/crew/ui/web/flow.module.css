@@ -53,6 +53,9 @@
 .line[data-off="true"] {
   color: var(--soft);
 }
+.line[data-off="true"] i {
+  background: linear-gradient(90deg, transparent, var(--border) 60%);
+}
 .line[data-target="ready"] {
   color: var(--ice);
   background: #2b769339;
@@ -64,7 +67,7 @@
   overflow: visible;
 }
 .net [data-off="true"] {
-  stroke: #2c4659;
+  stroke: var(--border);
 }
 .net .tip {
   fill: var(--ice);

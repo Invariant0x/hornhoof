@@ -2079,7 +2079,7 @@ local paused owner POST /api/shared/departments -> 200
 local paused owner POST /api/shared/departments/ -> 200
 local paused owner POST /api/shared/departments/1 -> 200
 local paused owner POST /api/shared/departments/1/orders -> 200
-local paused owner POST /api/shared/departments/1/orders/1/start -> 503
+local paused owner POST /api/shared/departments/1/orders/1/start -> 200
 local paused owner POST /api/shared/departments/1/orders/1/complete -> 200
 local paused owner POST /api/shared/departments/1/orders/1/reassign -> 200
 local paused owner POST /api/shared/departments/1/workstation -> 200

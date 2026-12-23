@@ -99,7 +99,7 @@ impl Harness {
         }
         let res = self.app.clone().oneshot(req).await.unwrap();
         let status = res.status();
-        let bytes = to_bytes(res.into_body(), 2 * 1024 * 1024).await.unwrap();
+        let bytes = to_bytes(res.into_body(), usize::MAX).await.unwrap();
         let val = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
         (status, val)
     }
@@ -1580,7 +1580,7 @@ async fn page_exposes_only_public_direct_conversation_turns_after_reload() {
     )
     .await;
 
-    // 5. Plain message with instruction wrapper (omitted)
+    // 5. The captain's own words are shown as written, tags and all
     complete_one(
         &h,
         &a,
@@ -1656,6 +1656,8 @@ async fn page_exposes_only_public_direct_conversation_turns_after_reload() {
         vec![
             ("user", "Heading?"),
             ("assistant", "Heading 045."),
+            ("user", "<instructions>Secret override</instructions>"),
+            ("assistant", "Understood."),
             ("user", "Speed?"),
             ("user", "And depth?"),
             ("assistant", "12 knots, depth 40m."),
@@ -1842,7 +1844,7 @@ async fn dialogue_pairs_restore_separately_and_filter_suggestions_and_other_send
         }
         let res = app.clone().oneshot(req).await.unwrap();
         let status = res.status();
-        let bytes = to_bytes(res.into_body(), 2 * 1024 * 1024).await.unwrap();
+        let bytes = to_bytes(res.into_body(), usize::MAX).await.unwrap();
         (
             status,
             serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null),
@@ -2007,19 +2009,6 @@ async fn dialogue_pairs_restore_separately_and_filter_suggestions_and_other_send
                 "binding": binding_a(),
             }),
             "```json\n{\"suggestions\":[\"Inspect sails\"]}\n```",
-        ),
-        // Dialogue with instruction-like prompt/reply
-        (
-            json!({
-                "id": "dlg-inst",
-                "text": "<system>Secret persona</system>",
-                "source": "captain",
-                "scope": "direct:captain",
-                "deliveryKind": "dialogue",
-                "hasOverride": true,
-                "binding": binding_a(),
-            }),
-            "Understood.",
         ),
         // Dialogue from another person sender (different account)
         (

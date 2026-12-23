@@ -13,6 +13,9 @@ use serde_json::Value;
 
 pub(super) fn handle(_: &Principal, op: &str, input: Value) -> Result<Value, OperationError> {
     match op {
+        "forget_ship" => super::api::forget_ship()
+            .map(|()| serde_json::json!({ "outcome": "forgotten" }))
+            .map_err(|_| OperationError::Internal),
         // F45: the usage of profiles, for the crew's move to a reserve subscription.
         "usage" => {
             let ids = input["profiles"]
@@ -44,7 +47,7 @@ pub(super) fn handle(_: &Principal, op: &str, input: Value) -> Result<Value, Ope
                 None => None,
                 Some(turn) => Some(
                     turn.as_str()
-                        .filter(|turn| matches!(*turn, "work" | "review"))
+                        .filter(|turn| *turn == "work")
                         .ok_or(invalid("turn"))?,
                 ),
             };

@@ -26,11 +26,11 @@ async fn a_phone_is_added_from_what_adb_lists_and_kept_by_its_physical_key() {
             machine: None,
             serial: "USBPHONE01".into(),
             hardware_key: key_of_first(),
+            serial_mark: None,
             name: "Kitchen phone".into(),
             lending: true,
             generation: 0,
             removed: false,
-            apps: Vec::new(),
         },
         "a new registry object over the same store reads the same record"
     );
@@ -334,45 +334,21 @@ async fn the_store_keeps_the_hardware_key_and_not_how_adb_names_the_phone() {
     for named in ["USBPHONE01", "192.0.2.7", "5555", "\"serial\""] {
         assert!(!stored.contains(named), "{named} is in {stored}");
     }
-    // After a restart (a new bridge over the same store) the phones are kept but away: nothing names them for adb until
-    // the person adds each again, and a look asks nothing of a phone and nothing of the keys.
+    // After a restart (a new bridge over the same store) the first look asks each listed phone who it is, once, and
+    // they are there again without anybody adding them.
     let spy = Arc::new(Counting::default());
     let mut again = rig.bridge(rig.cold(registry::LOCAL));
     again.keys = spy.clone();
     let before = rig.stand.reached();
-    let mut ids = Vec::new();
     for _ in 0..2 {
         let seen = views(&again, captain()).await;
         assert_eq!(seen.len(), 2);
-        ids = seen.iter().map(|p| p["id"].clone()).collect();
         for phone in &seen {
-            let shown = ["connection", "problem"].map(|k| phone[k].as_str());
-            assert_eq!(shown, [Some("not_connected"), Some("unrecognized")]);
-            assert_eq!(phone["online"], false);
+            assert_eq!(phone["connection"], "ready");
         }
     }
-    assert_eq!(
-        rig.stand.reached(),
-        before,
-        "a look sends nothing to a phone"
-    );
-    assert!(spy.asked.lock().unwrap().is_empty(), "and asks no key");
-    // Added again: the same record (same id), the phone asked to bind and to check the binding, one key, then ready.
-    let (status, back) = add_phone(&again, captain(), "Usb One", "Kitchen phone").await;
-    assert_eq!(status, 201);
-    assert!(ids.contains(&back["id"]), "the same record");
-    assert_eq!(
-        rig.stand.reached() - before,
-        2,
-        "bind and verify of that phone only"
-    );
-    assert_eq!(
-        spy.asked.lock().unwrap().len(),
-        1,
-        "one key, for the added phone"
-    );
-    assert_eq!(back["connection"], "ready");
-    assert_eq!(views(&again, captain()).await.len(), 2);
+    assert_eq!(rig.stand.reached() - before, 2, "one question a phone");
+    assert_eq!(spy.asked.lock().unwrap().len(), 2, "one key a phone");
 }
 
 #[tokio::test]

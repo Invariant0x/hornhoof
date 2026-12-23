@@ -171,7 +171,7 @@ info 'Launcher checksum verified.\n'
 
 # Commands that do not require a running Docker daemon can execute immediately.
 case "${1-}" in
-  install-command|verify-release|doctor)
+  install-command|doctor)
     stage "3 of 4  Running bootstrap tool"
     exec "$LAUNCHER" "$@"
     ;;

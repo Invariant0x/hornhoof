@@ -89,8 +89,8 @@ pub(super) fn answer_of(
 }
 
 fn reason_of(reason: &Value) -> &'static str {
-    // The refusals of path_of and open_copy, the gates of a development task's turn (F91) among them.
-    const KNOWN: [&str; 16] = [
+    // The refusals of path_of and open_copy.
+    const KNOWN: [&str; 12] = [
         "forbidden",
         "no_task",
         "no_copy",
@@ -98,10 +98,6 @@ fn reason_of(reason: &Value) -> &'static str {
         "unsafe_path",
         "storage",
         "copies_unavailable",
-        "no_criteria",
-        "no_manager",
-        "manager_unknown",
-        "manager_excluded",
         "copy_key",
         "copy_not_found",
         "copy_branch",

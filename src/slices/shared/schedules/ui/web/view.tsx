@@ -16,29 +16,6 @@ import {
 import { browserZone } from "./action";
 import styles from "./schedules.module.css";
 
-export {
-  DEFAULT_ENDPOINT,
-  deleteSchedule,
-  getSchedules,
-  parsePlan,
-  parseSnapshot,
-  proposeScheduleIntent,
-  scheduleTask,
-  updateSchedule,
-} from "./client";
-export type {
-  HoldReason,
-  RequestOptions,
-  LetterState,
-  ScheduleIntentParams,
-  SchedulePlan,
-  ScheduleTaskParams,
-  ScheduleTaskResult,
-  SchedulesSnapshot,
-  StaffMember,
-  UpdateScheduleParams,
-} from "./client";
-
 export type SchedulesProps = Partial<Feature> & {
   memberId?: string;
   paused?: boolean;
@@ -55,7 +32,6 @@ type Dict = {
   pausedBanner: string;
   offlineWorker: string;
   talkAction: string;
-  addTitle: string;
   employeeLabel: string;
   modeLabel: string;
   modeInterval: string;
@@ -89,7 +65,6 @@ const COPY: Copy<Dict> = {
     pausedBanner: "Company work is paused: timers stop and missed runs are not made up.",
     offlineWorker: "Worker dispatch is not connected yet.",
     talkAction: "Open chat",
-    addTitle: "Add timer",
     employeeLabel: "Employee",
     modeLabel: "Schedule type",
     modeInterval: "Every N minutes",
@@ -130,7 +105,6 @@ const COPY: Copy<Dict> = {
     pausedBanner: "Работа компании на паузе: таймеры стоят, пропуски не догоняются.",
     offlineWorker: "Служба сотрудников пока не подключена.",
     talkAction: "Открыть чат",
-    addTitle: "Новый таймер",
     employeeLabel: "Сотрудник",
     modeLabel: "Режим",
     modeInterval: "Каждые N минут",
@@ -171,7 +145,6 @@ const COPY: Copy<Dict> = {
     pausedBanner: "Trabalho em pausa: os timers param e as execuções perdidas não são recuperadas.",
     offlineWorker: "O despachante de colaboradores ainda não está conectado.",
     talkAction: "Abrir conversa",
-    addTitle: "Novo temporizador",
     employeeLabel: "Colaborador",
     modeLabel: "Tipo",
     modeInterval: "A cada N minutos",
@@ -208,16 +181,12 @@ const COPY: Copy<Dict> = {
 };
 
 function formatTimestamp(ms: number, language: Language): string {
-  try {
-    return new Intl.DateTimeFormat(language, {
-      month: "short",
-      day: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    }).format(new Date(ms));
-  } catch {
-    return new Date(ms).toISOString();
-  }
+  return new Intl.DateTimeFormat(language, {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(new Date(ms));
 }
 
 function makeRequestId(): string {
@@ -265,7 +234,7 @@ export default function View({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const [selectedAgent, setSelectedAgent] = useState(memberId ?? "");
+  const [selectedAgent, setSelectedAgent] = useState("");
   const [mode, setMode] = useState<ScheduleMode>("interval");
   const [minutes, setMinutes] = useState("15");
   const [dailyAt, setDailyAt] = useState("09:00");
@@ -273,20 +242,13 @@ export default function View({
   const [order, setOrder] = useState("");
   const heldRequest = useRef<{ key: string; id: string } | null>(null);
 
-  useEffect(() => {
-    if (memberId) setSelectedAgent(memberId);
-  }, [memberId]);
-
   const reload = useCallback(
     async (signal?: AbortSignal) => {
       try {
         const snapshot = await getSchedules(signal, { endpoint, memberId });
         setData(snapshot);
         setError(null);
-        if (!memberId && snapshot.staff.length > 0) {
-          const firstId = snapshot.staff[0]?.id ?? "";
-          if (firstId) setSelectedAgent((prev) => prev || firstId);
-        }
+        if (!memberId) setSelectedAgent((prev) => prev || (snapshot.staff[0]?.id ?? ""));
       } catch (err) {
         if (signal?.aborted) return;
         setError(err instanceof Error ? err.message : t.loadFailed);
@@ -299,25 +261,14 @@ export default function View({
   useEffect(() => keepFresh(() => void reload()), [reload]);
 
   const effectivePaused = Boolean(paused ?? data?.paused);
-  const canManage = Boolean(data?.canManage);
   const targetAgentId = memberId ?? selectedAgent;
 
-  async function onSubmit(event: FormEvent) {
-    event.preventDefault();
-    if (!targetAgentId || !order.trim() || busy) return;
+  /** A change of the schedules: the screen is busy, the list is read again, a refusal is shown. */
+  async function run(change: () => Promise<void>) {
     setBusy(true);
     setError(null);
     try {
-      const parsedMinutes = Number.parseInt(minutes, 10);
-      const when =
-        mode === "interval"
-          ? { minutes: Number.isFinite(parsedMinutes) ? parsedMinutes : 1 }
-          : { at: dailyAt.trim(), timeZone: timeZone.trim() };
-      const form = { agentId: targetAgentId, order: order.trim(), ...when };
-      heldRequest.current = requestForForm(heldRequest.current, JSON.stringify(form));
-      await scheduleTask({ ...form, requestId: heldRequest.current.id }, { endpoint });
-      heldRequest.current = null;
-      setOrder("");
+      await change();
       await reload();
     } catch (err) {
       setError(err instanceof Error ? err.message : t.saveFailed);
@@ -326,10 +277,24 @@ export default function View({
     }
   }
 
-  async function onPatch(id: string, patch: Parameters<typeof updateSchedule>[1]) {
-    setBusy(true);
-    setError(null);
-    try {
+  async function onSubmit(event: FormEvent) {
+    event.preventDefault();
+    if (!targetAgentId || !order.trim() || busy) return;
+    const when =
+      mode === "interval"
+        ? { minutes: Number.parseInt(minutes, 10) }
+        : { at: dailyAt.trim(), timeZone: timeZone.trim() };
+    const form = { agentId: targetAgentId, order: order.trim(), ...when };
+    await run(async () => {
+      heldRequest.current = requestForForm(heldRequest.current, JSON.stringify(form));
+      await scheduleTask({ ...form, requestId: heldRequest.current.id }, { endpoint });
+      heldRequest.current = null;
+      setOrder("");
+    });
+  }
+
+  const onPatch = (id: string, patch: Parameters<typeof updateSchedule>[1]) =>
+    run(async () => {
       const updated = await updateSchedule(id, patch, { endpoint });
       setData((prev) =>
         prev
@@ -339,26 +304,9 @@ export default function View({
             }
           : prev,
       );
-      await reload();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t.saveFailed);
-    } finally {
-      setBusy(false);
-    }
-  }
+    });
 
-  async function onDelete(id: string) {
-    setBusy(true);
-    setError(null);
-    try {
-      await deleteSchedule(id, { endpoint });
-      await reload();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t.saveFailed);
-    } finally {
-      setBusy(false);
-    }
-  }
+  const onDelete = (id: string) => run(() => deleteSchedule(id, { endpoint }));
 
   return (
     <CutFrame as="section" className={styles.panel} aria-labelledby={`${baseId}-title`}>
@@ -387,9 +335,7 @@ export default function View({
       ) : (
         <ul className={styles.list}>
           {data.plans.map((plan) => {
-            const profileMismatch = plan.holdReason === "profile_changed" || plan.profileChanged;
-            const effectiveHold =
-              plan.holdReason ?? (profileMismatch ? "profile_changed" : undefined);
+            const effectiveHold = plan.holdReason ?? (plan.profileChanged ? "profile_changed" : undefined);
             return (
               <li
                 key={plan.id}
@@ -401,33 +347,31 @@ export default function View({
                     {!plan.enabled && <Badge>{t.disabled}</Badge>}
                     {plan.lastLetter && <Badge>{t.letter[plan.lastLetter]}</Badge>}
                   </div>
-                  {canManage && (
-                    <div className={styles.actions}>
-                      {profileMismatch && (
-                        <Button
-                          variant="primary"
-                          disabled={busy || !plan.workerConnected}
-                          onClick={() => void onPatch(plan.id, { rebind: true })}
-                        >
-                          {t.rebindPlan}
-                        </Button>
-                      )}
+                  <div className={styles.actions}>
+                    {plan.profileChanged && (
                       <Button
-                        variant="secondary"
-                        disabled={busy}
-                        onClick={() => void onPatch(plan.id, { enabled: !plan.enabled })}
+                        variant="primary"
+                        disabled={busy || !plan.workerConnected}
+                        onClick={() => void onPatch(plan.id, { rebind: true })}
                       >
-                        {plan.enabled ? t.pausePlan : t.resumePlan}
+                        {t.rebindPlan}
                       </Button>
-                      <Button
-                        variant="danger"
-                        disabled={busy}
-                        onClick={() => void onDelete(plan.id)}
-                      >
-                        {t.deletePlan}
-                      </Button>
-                    </div>
-                  )}
+                    )}
+                    <Button
+                      variant="secondary"
+                      disabled={busy}
+                      onClick={() => void onPatch(plan.id, { enabled: !plan.enabled })}
+                    >
+                      {plan.enabled ? t.pausePlan : t.resumePlan}
+                    </Button>
+                    <Button
+                      variant="danger"
+                      disabled={busy}
+                      onClick={() => void onDelete(plan.id)}
+                    >
+                      {t.deletePlan}
+                    </Button>
+                  </div>
                 </div>
 
                 {plan.order && <p className={styles.orderText}>{plan.order}</p>}
@@ -449,7 +393,7 @@ export default function View({
         </ul>
       )}
 
-      {data && canManage && (
+      {data && (
         <form className={styles.form} onSubmit={(e) => void onSubmit(e)}>
           <div className={styles.row}>
             {!memberId && data.staff.length > 0 && (
@@ -484,6 +428,7 @@ export default function View({
                 type="number"
                 min={1}
                 max={43200}
+                required
                 value={minutes}
                 disabled={busy}
                 onChange={(e) => setMinutes(e.target.value)}
@@ -493,6 +438,7 @@ export default function View({
                 <Field
                   label={t.timeLabel}
                   type="time"
+                  required
                   value={dailyAt}
                   disabled={busy}
                   onChange={(e) => setDailyAt(e.target.value)}

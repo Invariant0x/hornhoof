@@ -6,8 +6,6 @@ import { formatReading, hasActivity, reading, summary, type GoalProps } from "./
 import { copy } from "./labels";
 import styles from "./goals.module.css";
 
-export { hasActivity, type Goal, type Fact } from "./model";
-
 function Signal() {
   return (
     <svg className={styles.signal} aria-hidden="true" fill="none" viewBox="0 0 28 28">

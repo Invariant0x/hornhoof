@@ -26,13 +26,15 @@ export type ChatPorts = {
   parseSchedule: (raw: string) =>
     | { matched: false }
     | { matched: true; ok: false }
-    | { matched: true; ok: true; order: string; minutes?: number; at?: string; timeZone?: string };
+    | { matched: true; ok: true; order: string; minutes?: number; at?: string; timeZone?: string; for?: string };
 };
 
 export type ScheduleProposal = {
   kind: "schedule";
   id: string;
   actorId: string;
+  /** The colleague the schedule is for; absent when it is the actor's own. */
+  targetId?: string;
   userInstruction: string;
   order: string;
   minutes?: number;
@@ -80,12 +82,16 @@ export function parseChatAction(
   const schedule = ports.parseSchedule(raw);
   if (schedule.matched) {
     if (!schedule.ok || !ports.isConnectedAgent(directory, actorId)) return { kind: "invalid" };
+    const whom = schedule.for?.replace(/^@/, "").toLowerCase();
+    const target = whom ? directory.members.find((m) => m.id.toLowerCase() === whom || m.name.toLowerCase() === whom) : undefined;
+    if (whom && !target) return { kind: "invalid" };
     return {
       kind: "consent",
       proposal: {
         kind: "schedule",
         id: requestId,
         actorId,
+        ...(target && { targetId: target.id }),
         userInstruction: plain(userInstruction),
         order: schedule.order,
         minutes: schedule.minutes,

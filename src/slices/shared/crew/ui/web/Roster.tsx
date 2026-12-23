@@ -352,6 +352,9 @@ function Chips({ data, people, moves }: { data: Directory; people: Member[]; mov
   );
 }
 
+/** The words of a line that may be cut, whole on hover. */
+const textOf = (node: ReactNode) => (typeof node === "string" ? node : undefined);
+
 /** F100: the row of a subscription and of a computer: what it is, how it is, what runs together with it and the
  * agents of that, listed under the row by a press on their badge. `children` is the rest of the row. */
 function Row({
@@ -376,8 +379,8 @@ function Row({
     <span className={css.identifier}>
       {icon}
       <span>
-        <strong>{title}</strong>
-        {subtitle && <small>{subtitle}</small>}
+        <strong title={textOf(title)}>{title}</strong>
+        {subtitle && <small title={textOf(subtitle)}>{subtitle}</small>}
       </span>
     </span>
   );

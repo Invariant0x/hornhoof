@@ -256,8 +256,8 @@ describe("a skipped welcome still has its officer to talk to", () => {
 
 describe("one attempt of the captain is one request id", () => {
   it("the host takes its turn keys from the attempt on every send path and clears them when answered or saved", () => {
-    expect(previewSrc).not.toMatch(/stableRequestId\("(?:chat|direct|mission|prepare)", [^)]*nextTurnKey\(\)/);
-    expect(previewSrc.match(/attemptTurnKey\(/g)?.length).toBeGreaterThanOrEqual(4);
+    expect(previewSrc).not.toMatch(/stableRequestId\("(?:chat|direct|mission)", [^)]*nextTurnKey\(\)/);
+    expect(previewSrc.match(/attemptTurnKey\(/g)?.length).toBeGreaterThanOrEqual(3);
     expect(previewSrc.match(/attemptAnswered\(/g)?.length).toBeGreaterThanOrEqual(4);
     expect(previewSrc).toMatch(/deliverLetter\(/);
   });

@@ -41,6 +41,7 @@ type Words = {
   departments: string;
   members: (count: number) => string;
   outsider: string;
+  showAll: string;
   /** The way back from a messaging service's panel to the conversations. */
   toChats: string;
   /** The label of a group line from a linked messenger. */
@@ -89,6 +90,7 @@ export const workChatCopy: Copy<Words> = {
     departments: "Departments",
     members: (count) => (count === 1 ? "1 member" : count + " members"),
     outsider: "Not in this group",
+    showAll: "Show in full",
     toChats: "Back to chats",
     via: { telegram: "via Telegram", slack: "via Slack" },
     groupMeeting: "Meeting with the department",
@@ -136,6 +138,7 @@ export const workChatCopy: Copy<Words> = {
       return count + (rule === "one" ? " участник" : rule === "few" ? " участника" : " участников");
     },
     outsider: "Не из этой группы",
+    showAll: "Показать полностью",
     toChats: "К диалогам",
     via: { telegram: "из Telegram", slack: "из Slack" },
     groupMeeting: "Совещание отдела",
@@ -180,6 +183,7 @@ export const workChatCopy: Copy<Words> = {
     departments: "Departamentos",
     members: (count) => (count === 1 ? "1 participante" : count + " participantes"),
     outsider: "Fora deste grupo",
+    showAll: "Mostrar tudo",
     toChats: "Voltar às conversas",
     via: { telegram: "via Telegram", slack: "via Slack" },
     groupMeeting: "Reunião do departamento",

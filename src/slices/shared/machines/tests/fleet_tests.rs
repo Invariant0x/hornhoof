@@ -241,7 +241,10 @@ fn the_fleet_lives_in_the_book_and_an_old_book_without_it_still_reads() {
     )
     .unwrap();
     let written = serde_json::to_value(&old).unwrap();
-    assert!(written.get("remotes").is_none() && written.get("peers").is_none(), "{written}");
+    assert!(
+        written.get("remotes").is_none() && written.get("peers").is_none(),
+        "{written}"
+    );
     assert!(old.fleet.machines.is_empty() && old.fleet.codes.is_empty());
     let mut book = Book::default();
     add(&mut book.fleet, "alice", 'a');
@@ -778,6 +781,7 @@ fn phone(c: char, model: &str) -> PhoneReport {
         model: model.into(),
         transport: Transport::Usb,
         status: "device".into(),
+        serial_mark: None,
     }
 }
 fn spec(token: &str) -> StartSpec {
@@ -1020,6 +1024,7 @@ fn what_a_machine_tells_of_its_phones_is_bounded_and_of_one_shape() {
                 model: format!("P{n}"),
                 transport: Transport::Wifi,
                 status: "device".into(),
+                serial_mark: None,
             })
             .collect()
     };
@@ -1397,16 +1402,16 @@ fn a_reply_an_output_and_a_model_call_are_for_the_box_of_an_agent_the_crew_binds
     );
     // Too much at once is refused after the box is known to be its own.
     assert_eq!(
-        error_of(fleet.output(&crew, &first, "b1", &"x".repeat(64 * 1024 + 1))),
+        error_of(fleet.output(&crew, &first, "b1", &"x".repeat(MAX_BYTES + 1))),
         StatusCode::BAD_REQUEST
     );
     assert!(
         fleet
-            .output(&crew, &first, "b1", &"x".repeat(64 * 1024))
+            .output(&crew, &first, "b1", &"x".repeat(MAX_BYTES))
             .is_ok()
     );
     assert_eq!(
-        error_of(fleet.output(&crew, &second, "b1", &"x".repeat(64 * 1024 + 1))),
+        error_of(fleet.output(&crew, &second, "b1", &"x".repeat(MAX_BYTES + 1))),
         StatusCode::FORBIDDEN
     );
     fleet.reply(&crew, &first, &start, "ok", &ok).unwrap();

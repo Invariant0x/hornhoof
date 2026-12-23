@@ -1,6 +1,7 @@
 //! shared/telegram: personal dialogs with agents and department group conversations carried to Telegram.
-//! The bot, links and groups are the owner's to set up on the local address; each person links their own
-//! Telegram with a one-time code and confirms it here. Errors are machine codes: `{"error": "<code>"}`.
+//! The bot, links of others and groups are the owner's to set up on the local address; each person links their
+//! own Telegram with a one-time code and confirms it here; a participant also through a public link.
+//! Errors are machine codes: `{"error": "<code>"}`.
 
 #[path = "bot.rs"]
 pub(crate) mod bot;
@@ -139,27 +140,34 @@ async fn no_store(mut response: Response) -> Response {
     response
 }
 
-/// The signed-in person, only from the local address: linking and setting up the service through a
-/// public link (`access.external`) is refused, as for groups.
-fn person(access: Option<Extension<Access>>) -> Result<Principal, Failure> {
+/// The signed-in person and whether they came through a public link (`access.external`).
+fn person(access: Option<Extension<Access>>) -> Result<(Principal, bool), Failure> {
     let Some(Extension(access)) = access else {
         return Err(fail(StatusCode::UNAUTHORIZED, "unauthorized"));
     };
-    if access.external {
-        return Err(fail(StatusCode::FORBIDDEN, "external_address"));
-    }
     let user = access
         .user
         .ok_or_else(|| fail(StatusCode::UNAUTHORIZED, "unauthorized"))?;
     if user.id.starts_with(CREW_PREFIX) || user.id.trim().is_empty() {
         return Err(fail(StatusCode::FORBIDDEN, "forbidden"));
     }
+    Ok((user, access.external))
+}
+
+/// The owner, on the local address only: the bot, links of others and repeating the chats.
+fn owner(access: Option<Extension<Access>>) -> Result<Principal, Failure> {
+    let (user, external) = person(access)?;
+    if external || !user.owner {
+        return Err(fail(StatusCode::FORBIDDEN, "forbidden"));
+    }
     Ok(user)
 }
 
-fn owner(access: Option<Extension<Access>>) -> Result<Principal, Failure> {
-    let user = person(access)?;
-    if !user.owner {
+/// Who may take a new link: not the owner's profile through a public link. The owner's link gives the owner's
+/// rights in the messenger, and the owner's control is local only. Seeing and dropping a link adds no right.
+fn linker(access: Option<Extension<Access>>) -> Result<Principal, Failure> {
+    let (user, external) = person(access)?;
+    if external && user.owner {
         return Err(fail(StatusCode::FORBIDDEN, "forbidden"));
     }
     Ok(user)
@@ -172,7 +180,7 @@ fn body<T>(input: Result<Json<T>, JsonRejection>) -> Result<T, Failure> {
 }
 
 async fn overview(State(engine): State<Arc<Engine>>, access: Option<Extension<Access>>) -> Answer {
-    let me = person(access)?;
+    let (me, external) = person(access)?;
     let now = engine.now();
     let token = engine.keep().token().is_some();
     let mut out = engine
@@ -202,7 +210,7 @@ async fn overview(State(engine): State<Arc<Engine>>, access: Option<Extension<Ac
             })
         })
         .map_err(|_| storage())?;
-    if me.owner {
+    if me.owner && !external {
         let admin = engine
             .read(|s| {
                 json!({
@@ -229,7 +237,7 @@ async fn overview(State(engine): State<Arc<Engine>>, access: Option<Extension<Ac
 }
 
 async fn issue(State(engine): State<Arc<Engine>>, access: Option<Extension<Access>>) -> Answer {
-    let me = person(access)?;
+    let me = linker(access)?;
     let username = engine
         .read(|s| s.bot.as_ref().map(|b| b.username.clone()))
         .map_err(|_| storage())?
@@ -258,7 +266,7 @@ async fn confirm(
     access: Option<Extension<Access>>,
     input: Result<Json<Confirm>, JsonRejection>,
 ) -> Answer {
-    let me = person(access)?;
+    let me = linker(access)?;
     let input = body(input)?;
     let now = engine.now();
     engine
@@ -272,7 +280,7 @@ async fn unlink_self(
     State(engine): State<Arc<Engine>>,
     access: Option<Extension<Access>>,
 ) -> Answer {
-    let me = person(access)?;
+    let (me, _) = person(access)?;
     engine.change(|s| s.unlink(&me.id)).map_err(|_| storage())?;
     ok(json!({ "state": "none" }))
 }

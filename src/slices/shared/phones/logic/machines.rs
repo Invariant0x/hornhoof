@@ -1,11 +1,11 @@
 //! The machines of the project (F69). They tell this slice their state (`fleet_state`): it is kept in a snapshot that
-//! the queue and the registry read while they hold their locks, and a snapshot with nothing in it, or too old a one, is
+//! the lending and the registry read while they hold their locks, and a snapshot with nothing in it, or too old a one, is
 //! closed (a machine is offline, nothing is reported, nobody owns it). The orders to phones of theirs they take
 //! themselves (`orders.rs`). This slice calls nobody.
 use super::{
     fleet::{Answer, Fleet, Guard, Order, Reported, Standing, Transport},
+    lending::{Machine, Work},
     orders::Orders,
-    work::{Machine, Task, Turn, Work},
 };
 use app_platform::operations::OperationError;
 use serde::Deserialize;
@@ -143,6 +143,7 @@ fn reported_phone(phone: &Value) -> Option<Reported> {
         "device" => Standing::Device,
         "unauthorized" => Standing::Unauthorized,
         "offline" => Standing::Offline,
+        "unpaired" => Standing::Unpaired,
         _ => return None,
     };
     Some(Reported {
@@ -150,6 +151,7 @@ fn reported_phone(phone: &Value) -> Option<Reported> {
         model: phone["model"].as_str().map(str::to_owned),
         transport,
         standing,
+        serial_mark: phone["serialMark"].as_str().map(str::to_owned),
     })
 }
 impl Fleet for Linked {
@@ -169,26 +171,10 @@ impl Fleet for Linked {
         Box::pin(self.orders.ask(machine, key, order, guard))
     }
 }
-/// The owners of the work and the machines together: what the machines say of a machine, and the rest from the others.
-pub(super) struct Joined {
-    inner: Arc<dyn Work>,
-    linked: Linked,
-}
-impl Joined {
-    pub fn new(inner: Arc<dyn Work>, linked: Linked) -> Self {
-        Self { inner, linked }
-    }
-}
-impl Work for Joined {
-    fn turn(&self, agent: &str, turn: &str) -> Turn {
-        self.inner.turn(agent, turn)
-    }
-    fn task(&self, reference: &str) -> Option<Task> {
-        self.inner.task(reference)
-    }
+impl Work for Linked {
     /// A machine the last look did not name is not online.
     fn machine(&self, machine: &str) -> Machine {
-        let seen = self.linked.snapshot();
+        let seen = self.snapshot();
         seen.states
             .get(machine)
             .copied()

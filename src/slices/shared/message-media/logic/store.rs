@@ -1,10 +1,9 @@
 //! The slice's files on disk: records, streaming a file or one range of it, undoing an upload
 //! whose request went away, and removing drafts nobody sent.
 use std::io::{self, Read, Seek};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use app_platform::storage::SliceStore;
+use app_platform::storage::{SliceStore, StoreError};
 use axum::body::{Body, Bytes};
 
 use super::media::{self, Thread};
@@ -16,8 +15,6 @@ pub(crate) const DRAFT_TTL_MS: u64 = 24 * 60 * 60 * 1000;
 pub(crate) const PENDING_TTL_MS: u64 = 10 * 60 * 1000;
 /// A look at a draft is written down at most this often.
 const SEEN_EVERY_MS: u64 = 60 * 60 * 1000;
-/// Drafts are looked for at most this often.
-const SWEEP_EVERY_MS: u64 = 10 * 60 * 1000;
 /// Bytes read from disk per piece of a streamed answer.
 pub(crate) const CHUNK: usize = 64 * 1024;
 
@@ -184,18 +181,6 @@ impl Drop for Pending {
 /// drafts. A draft is never swept while a letter takes it.
 pub(crate) static RECORDS: Mutex<()> = Mutex::new(());
 
-static LAST_SWEEP: AtomicU64 = AtomicU64::new(0);
-
-/// Removes drafts older than a day that no letter took, at most every ten minutes.
-pub(crate) fn sweep(store: &SliceStore, now: u64) {
-    let last = LAST_SWEEP.load(Ordering::Relaxed);
-    if now < last.saturating_add(SWEEP_EVERY_MS) && last != 0 {
-        return;
-    }
-    LAST_SWEEP.store(now, Ordering::Relaxed);
-    sweep_now(store, now);
-}
-
 /// What the sweep does to one file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Due {
@@ -255,6 +240,55 @@ pub(crate) fn records(store: &SliceStore) -> Vec<(Thread, Attachment)> {
     found
 }
 
+/// Writes a new file: the record first. Bytes without one are what a stopped server left and the sweep removes
+/// them, so no file may lie so even for a moment. The record is taken away if the bytes fail.
+pub(crate) fn write_new(
+    store: &SliceStore,
+    thread: &Thread,
+    attachment: &Attachment,
+    bytes: &[u8],
+) -> Result<(), StoreError> {
+    let (blob, record) = paths(thread, &attachment.id);
+    store.write_json(&record, attachment)?;
+    store.write_blob(&blob, bytes).inspect_err(|_| {
+        let _ = store.remove(&record);
+    })
+}
+
+/// Removes bytes that have no record: the server stopped between the two writes, nothing names them and nothing
+/// else frees their space. A new file is written record first ([`write_new`]) and every removal takes the bytes first, so no file
+/// in use is ever without one.
+fn drop_orphans(store: &SliceStore) -> usize {
+    let Ok(folders) = store.list("message-media") else {
+        return 0;
+    };
+    let mut removed = 0;
+    for (folder, _) in folders.iter().filter(|(_, is_folder)| *is_folder) {
+        if Thread::from_folder(folder).is_none() {
+            continue;
+        }
+        let Ok(files) = store.list(&format!("message-media/{folder}")) else {
+            continue;
+        };
+        for (name, _) in files.iter().filter(|(_, is_folder)| !*is_folder) {
+            let Some(id) = name.strip_suffix(".bin").filter(|id| media::valid_id(id)) else {
+                continue;
+            };
+            if files.binary_search(&(format!("{id}.json"), false)).is_ok() {
+                continue;
+            }
+            let at = format!("message-media/{folder}/{id}");
+            // An upload may have begun after the listing; a record that cannot be read keeps its bytes.
+            let record = store.read_json::<serde_json::Value>(&format!("{at}.json"));
+            if matches!(record, Ok(None)) && matches!(store.remove(&format!("{at}.bin")), Ok(true))
+            {
+                removed += 1;
+            }
+        }
+    }
+    removed
+}
+
 /// Every file that looks due.
 pub(crate) fn candidates(store: &SliceStore, now: u64) -> Vec<(Thread, String)> {
     records(store)
@@ -296,10 +330,11 @@ pub(crate) fn settle(store: &SliceStore, thread: &Thread, id: &str, now: u64) ->
 /// One pass over all conversations; the lock is held for one file at a time, never for the walk.
 /// Returns how many files were removed or released.
 pub(crate) fn sweep_now(store: &SliceStore, now: u64) -> usize {
-    candidates(store, now)
+    let due = candidates(store, now)
         .iter()
         .filter(|(thread, id)| settle(store, thread, id, now).is_some())
-        .count()
+        .count();
+    due + drop_orphans(store)
 }
 
 /// A draft the owner looks at (GET or HEAD) lives a day from then; written at most once an hour.

@@ -16,12 +16,11 @@ const member: Member = {
   customSkills: [{ id: "custom-27", label: "Check list", instruction: "Read the brief first." }],
 };
 
-test("the agent receives built-in instructions in English and keeps the user's language for replies", () => {
-  const instructions = agentContext({ ...member, prompt: "Короткие ответы" }, "ru");
+test("the agent receives built-in instructions in English", () => {
+  const instructions = agentContext({ ...member, prompt: "Короткие ответы" });
   expect(instructions).toContain("Work planning");
   expect(instructions).not.toContain("Планирование");
   expect(instructions).toContain("Короткие ответы");
-  expect(instructions).toContain("locale ru");
 });
 
 test("legacy labels and IDs resolve to one instruction, disabled skills stay stored", () => {
@@ -113,9 +112,8 @@ test("operations prompt blocks are selectable, multilingual and independent", ()
     }
   }
   const watchOnly = agentPrompt({ ...base, skills: ["ops-task-watch"] }, "en");
-  expect(watchOnly).toMatch(/10-minute/i);
+  expect(watchOnly).toMatch(/every ten minutes/i);
   expect(watchOnly).toMatch(/actual incidents/i);
-  expect(watchOnly).toMatch(/automated trades/i);
   expect(watchOnly).not.toContain("Work schedule");
   expect(watchOnly).not.toContain("Team meetings");
 

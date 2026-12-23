@@ -1,9 +1,17 @@
 // Adapted from Hornhoof V1 ui/PhoneScreen.tsx. The local owner explicitly
-// opens live view; there are no background frames, recordings or auto-resume.
-import { useCallback, useEffect, useRef, useState, type PointerEvent } from "react";
-import { Eye, Home, ArrowLeft, ShieldCheck, MonitorSmartphone } from "lucide-react";
+// opens live view from the card of the phone; there is no video in the background, no recording and no auto-resume.
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+  type PointerEvent,
+  type RefObject,
+} from "react";
+import { Home, ArrowLeft, MonitorSmartphone } from "lucide-react";
 import { Button, Notice, Field } from "#controls";
-import { useCopy, useLocale } from "#locale";
+import { useCopy } from "#locale";
 import { copy } from "./copy";
 import {
   act,
@@ -12,262 +20,180 @@ import {
   point,
   problem,
   validInput,
+  video,
   type Opened,
   type Operation,
   type Point,
   type Problem,
 } from "./client";
 import { Draft } from "./Draft";
+import { draw } from "./video";
 import s from "./phones.module.css";
 
 type Props = { phone: Opened; onEnd: (reason?: Problem) => void; draft?: string };
-type Display = { sequence: number; url: string; at: Date };
-type Send = (op: Operation, from?: number) => Promise<boolean>;
+type Size = { width: number; height: number };
+type Send = (op: Operation) => Promise<boolean>;
+/** The video is drawn on the canvas; a browser or a phone that cannot do it gets pictures. */
+type Shown = { video: true; size: Size } | { video: false; url: string; size: Size };
 
 function PhoneFrame({
-  picture,
+  shown,
+  canvas,
   send,
-  hold,
-  failed,
-  disabled,
 }: {
-  picture: Display;
+  shown: Shown | undefined;
+  canvas: RefObject<HTMLCanvasElement | null>;
   send: Send;
-  hold: (on: boolean) => void;
-  failed: () => void;
-  disabled: boolean;
 }) {
-  const { language } = useLocale();
   const t = useCopy(copy);
-  const drag = useRef<
-    { id: number; at: number; start: Point; x: number; y: number; sequence: number } | undefined
-  >(undefined);
-  function where(e: PointerEvent<HTMLImageElement>) {
-    const el = e.currentTarget;
-    return point(el.getBoundingClientRect(), el.naturalWidth, el.naturalHeight, e.clientX, e.clientY);
+  const drag = useRef<{ id: number; at: number; start: Point; x: number; y: number } | undefined>(undefined);
+  function where(e: PointerEvent<HTMLElement>) {
+    if (!shown) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    return point(rect, shown.size.width, shown.size.height, e.clientX, e.clientY);
   }
-  function down(e: PointerEvent<HTMLImageElement>) {
-    if (disabled || !e.isPrimary || e.button !== 0) return;
+  function down(e: PointerEvent<HTMLElement>) {
+    if (!e.isPrimary || e.button !== 0) return;
     const start = where(e);
     if (!start) return;
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
-    hold(true);
-    drag.current = {
-      id: e.pointerId,
-      at: e.timeStamp,
-      start,
-      x: e.clientX,
-      y: e.clientY,
-      sequence: picture.sequence,
-    };
+    drag.current = { id: e.pointerId, at: e.timeStamp, start, x: e.clientX, y: e.clientY };
   }
-  function release(e: PointerEvent<HTMLImageElement>) {
+  function release(e: PointerEvent<HTMLElement>) {
     const d = drag.current;
     if (!d || e.pointerId !== d.id) return;
     drag.current = undefined;
-    hold(false);
     const end = where(e);
-    if (disabled || !end || e.type !== "pointerup") return;
-    void send(
-      gesture(d.start, end, Math.hypot(e.clientX - d.x, e.clientY - d.y), e.timeStamp - d.at),
-      d.sequence,
-    );
+    if (!end || e.type !== "pointerup") return;
+    void send(gesture(d.start, end, Math.hypot(e.clientX - d.x, e.clientY - d.y), e.timeStamp - d.at));
   }
+  const pointer = {
+    onContextMenu: (e: MouseEvent) => e.preventDefault(),
+    onPointerDown: down,
+    onPointerUp: release,
+    onPointerCancel: release,
+    onLostPointerCapture: release,
+  };
   return (
     <figure className={s.frame}>
-      <img
-        alt={t.live}
-        src={picture.url}
-        draggable={false}
-        referrerPolicy="no-referrer"
-        onError={failed}
-        onContextMenu={(e) => e.preventDefault()}
-        onPointerDown={down}
-        onPointerUp={release}
-        onPointerCancel={release}
-        onLostPointerCapture={release}
-      />
-      <figcaption>
-        {t.last}{" "}
-        <time dateTime={picture.at.toISOString()}>{picture.at.toLocaleTimeString(language)}</time>
-      </figcaption>
+      {shown?.video === false ? (
+        <img alt={t.live} src={shown.url} draggable={false} referrerPolicy="no-referrer" {...pointer} />
+      ) : (
+        <canvas role="img" aria-label={t.live} ref={canvas} hidden={!shown} {...pointer} />
+      )}
     </figure>
   );
 }
 
 export function PhoneScreen({ phone, onEnd, draft }: Props) {
   const t = useCopy(copy);
-  const [watching, setWatching] = useState(false);
-  const [picture, setPicture] = useState<Display>();
-  const [busy, setBusy] = useState(false);
+  const [shown, setShown] = useState<Shown>();
+  const [drafting, setDrafting] = useState(false);
   const [issue, setIssue] = useState<Problem>();
   const [text, setText] = useState("");
   const [notice, setNotice] = useState<"typed" | "opened">();
-  const drag = useRef(false);
+  const canvas = useRef<HTMLCanvasElement>(null);
   const sendRef = useRef<Send | undefined>(undefined);
-  const terminateRef = useRef<((reason?: Problem) => void) | undefined>(undefined);
-  const send = useCallback<Send>((op, seq) => sendRef.current?.(op, seq) ?? Promise.resolve(false), []);
+  const send = useCallback<Send>((op) => sendRef.current?.(op) ?? Promise.resolve(false), []);
 
   useEffect(() => {
-    if (!watching) {
-      const idle = window.setTimeout(() => onEnd("gone"), 30000);
-      return () => window.clearTimeout(idle);
-    }
     const controller = new AbortController();
     const signal = controller.signal;
     let pictureUrl = "";
-    let sequence = 0;
-    let next = 0;
-    let working = false;
-    let loading: Promise<void> | undefined;
     let stopped = false;
     const ended = () => stopped || signal.aborted || document.hidden;
     const terminate = (reason?: Problem) => {
       if (stopped) return;
       stopped = true;
-      window.clearTimeout(next);
       controller.abort();
       onEnd(reason);
     };
-    terminateRef.current = terminate;
-    function schedule(delay = 1500) {
-      window.clearTimeout(next);
-      if (!ended())
-        next = window.setTimeout(() => {
-          if (working || drag.current) schedule(250);
-          else void refresh();
-        }, delay);
-    }
-    async function load() {
-      if (ended()) return;
-      const latest = await frame(phone.session, signal);
-      if (ended()) return;
-      const url = URL.createObjectURL(latest.image);
-      const preview = new Image();
-      preview.src = url;
-      try {
-        await preview.decode();
-      } catch {
-        URL.revokeObjectURL(url);
-        if (!ended()) terminate("screen");
-        return;
-      }
-      if (ended()) {
-        URL.revokeObjectURL(url);
-        return;
-      }
-      if (pictureUrl) URL.revokeObjectURL(pictureUrl);
-      pictureUrl = url;
-      sequence = latest.sequence;
-      setPicture({ sequence, url, at: latest.at });
-    }
-    function refresh() {
-      if (loading) return loading;
-      loading = load()
-        .catch((error) => {
-          if (!ended()) terminate(problem(error));
-        })
-        .finally(() => {
-          loading = undefined;
-          if (!working && !ended()) schedule();
-        });
-      return loading;
-    }
-    sendRef.current = async (op, from) => {
-      if (working || !sequence || ended()) return false;
-      working = true;
-      setBusy(true);
+    // One press after another, in the order made; none waits for a picture.
+    let sent: Promise<unknown> = Promise.resolve();
+    sendRef.current = (op) => {
       setIssue(undefined);
       setNotice(undefined);
-      window.clearTimeout(next);
-      let needsFrame = false;
-      try {
-        if (loading) await loading;
+      const done = sent.then(async () => {
         if (ended()) return false;
-        if (from !== undefined && from !== sequence) {
-          setIssue("stale");
+        try {
+          await act(phone.session, op, signal);
+          if (op.kind === "text") setNotice("typed");
+          if (op.kind === "draft") setNotice("opened");
+          return true;
+        } catch (error) {
+          if (ended()) return false;
+          const code = problem(error);
+          if (["invalid", "text", "photo", "share"].includes(code)) setIssue(code);
+          else terminate(code);
           return false;
         }
-        needsFrame = true;
-        await act(phone.session, sequence, op, signal);
-        if (ended()) return false;
-        if (op.kind === "text") setNotice("typed");
-        if (op.kind === "draft") setNotice("opened");
-        return true;
-      } catch (error) {
-        if (ended()) return false;
-        const code = problem(error);
-        if (["invalid", "stale", "busy", "text", "photo", "share"].includes(code)) setIssue(code);
-        else {
-          needsFrame = false;
-          terminate(code);
-        }
-        return false;
-      } finally {
-        if (!ended() && needsFrame) await refresh();
-        working = false;
-        if (!ended()) {
-          setBusy(false);
-          schedule();
-        }
-      }
+      });
+      sent = done;
+      return done;
     };
-    void refresh();
+    async function watch() {
+      let moving = "VideoDecoder" in window;
+      while (!ended()) {
+        if (moving && canvas.current) {
+          // Another video after a turned or dropped one.
+          const stream = await video(phone.session, signal).catch((error) => {
+            if (problem(error) !== "screen") throw error;
+          });
+          if (!stream) {
+            moving = false;
+            continue;
+          }
+          const { width, height, body } = stream;
+          const size = { width, height };
+          moving = await draw(body, canvas.current, () => setShown({ video: true, size }));
+          void body.cancel().catch(() => {});
+          continue;
+        }
+        const image = await frame(phone.session, signal);
+        const url = URL.createObjectURL(image);
+        const preview = new Image();
+        preview.src = url;
+        try {
+          await preview.decode();
+        } catch {
+          URL.revokeObjectURL(url);
+          return terminate("screen");
+        }
+        if (ended()) return URL.revokeObjectURL(url);
+        if (pictureUrl) URL.revokeObjectURL(pictureUrl);
+        pictureUrl = url;
+        setShown({ video: false, url, size: { width: preview.naturalWidth, height: preview.naturalHeight } });
+      }
+    }
+    void watch().catch((error) => {
+      if (!ended()) terminate(problem(error));
+    });
     return () => {
       controller.abort();
-      window.clearTimeout(next);
       sendRef.current = undefined;
-      terminateRef.current = undefined;
-      drag.current = false;
       if (pictureUrl) URL.revokeObjectURL(pictureUrl);
     };
-  }, [phone.session, onEnd, watching]);
+  }, [phone.session, onEnd]);
 
-  if (!watching)
-    return (
-      <div className={s.ready}>
-        <ShieldCheck />
-        <div>
-          <strong>
-            {t.ready} · {phone.device.wireless ? t.wireless : t.usb}
-          </strong>
-          <p>{phone.device.wireless ? t.wirelessHint : t.usbHint}</p>
-          <p>{t.private}</p>
-        </div>
-        <Button variant="primary" onClick={() => setWatching(true)}>
-          <Eye />
-          {t.show}
-        </Button>
-      </div>
-    );
-  if (!picture)
-    return (
-      <div className={s.empty} role="status">
-        <MonitorSmartphone />
-        {t.loading}
-      </div>
-    );
   const allowed = validInput(text);
   return (
     <section className={s.control} aria-label={t.live}>
-      <PhoneFrame
-        picture={picture}
-        disabled={busy}
-        send={send}
-        hold={(on) => {
-          drag.current = on;
-        }}
-        failed={() => (terminateRef.current ?? onEnd)("screen")}
-      />
+      {!shown && (
+        <div className={s.empty} role="status">
+          <MonitorSmartphone />
+          {t.loading}
+        </div>
+      )}
+      <PhoneFrame shown={shown} canvas={canvas} send={send} />
       <div className={s.tools}>
         <p>{t.gesture}</p>
         <div className={s.row}>
-          <Button disabled={busy} onClick={() => void send({ kind: "key", key: "back" })}>
+          <Button onClick={() => void send({ kind: "key", key: "back" })}>
             <ArrowLeft />
             {t.back}
           </Button>
-          <Button disabled={busy} onClick={() => void send({ kind: "key", key: "home" })}>
+          <Button onClick={() => void send({ kind: "key", key: "home" })}>
             <Home />
             {t.home}
           </Button>
@@ -284,18 +210,32 @@ export function PhoneScreen({ phone, onEnd, draft }: Props) {
           maxLength={512}
           value={text}
           onChange={(e) => setText(e.target.value)}
-          readOnly={busy}
           hint={text && !allowed ? t.text : t.inputHint}
         />
         <Button
-          disabled={!allowed || busy}
+          disabled={!allowed}
           onClick={async () => {
-            if (await send({ kind: "text", text })) setText("");
+            // Cleared at once, so that a second press types nothing twice.
+            setText("");
+            if (!(await send({ kind: "text", text }))) setText((now) => now || text);
           }}
         >
           {t.enter}
         </Button>
-        {draft !== undefined && <Draft initial={draft} send={send} disabled={busy} />}
+        {draft !== undefined && (
+          <Draft
+            initial={draft}
+            disabled={drafting}
+            send={async (op) => {
+              setDrafting(true);
+              try {
+                return await send(op);
+              } finally {
+                setDrafting(false);
+              }
+            }}
+          />
+        )}
       </div>
     </section>
   );

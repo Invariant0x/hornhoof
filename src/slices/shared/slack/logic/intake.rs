@@ -21,6 +21,17 @@ fn forget(s: &mut State, item: &Incoming) {
         .retain(|i| !(i.channel == item.channel && i.ts == item.ts));
 }
 
+/// The message waits for a retry.
+fn postpone(s: &mut State, item: &Incoming, now: u64) {
+    if let Some(i) = s
+        .incoming
+        .iter_mut()
+        .find(|i| i.channel == item.channel && i.ts == item.ts)
+    {
+        relay::postpone(&mut i.attempts, &mut i.next_at, now, None);
+    }
+}
+
 /// The line of the group history that was written from Slack is remembered, so it is not carried back.
 fn remember_line(s: &mut State, channel: &str, line: Option<String>) {
     if let (Some(line), Some(c)) = (line, s.channels.get_mut(channel)) {
@@ -117,7 +128,9 @@ impl Engine {
                 let _ = self.change(|s| forget(s, &item));
             }
             Step::Stranger => self.stranger(&item).await,
-            Step::Wait => self.later(&item, now),
+            Step::Wait => {
+                let _ = self.change(|s| postpone(s, &item, now));
+            }
             Step::Letter {
                 principal,
                 agent,
@@ -133,7 +146,7 @@ impl Engine {
                 let answer = company
                     .ask(principal, INBOX, Method::POST, sub, Some(body))
                     .await;
-                self.after_delivery(&item, answer, false, |s| {
+                self.after_delivery(&item, answer, |s| {
                     s.awaiting.push(Awaiting {
                         request_id: id.clone(),
                         agent_id: agent.id.clone(),
@@ -161,7 +174,7 @@ impl Engine {
                     .as_ref()
                     .ok()
                     .and_then(|(_, v)| v["message"]["id"].as_str().map(str::to_owned));
-                self.after_delivery(&item, answer, true, |s| remember_line(s, &channel, line));
+                self.after_delivery(&item, answer, |s| remember_line(s, &channel, line));
             }
         }
         true
@@ -182,51 +195,25 @@ impl Engine {
         });
     }
 
-    fn later(&self, item: &Incoming, now: u64) {
-        let _ = self.change(|s| {
-            if let Some(i) = s
-                .incoming
-                .iter_mut()
-                .find(|i| i.channel == item.channel && i.ts == item.ts)
-            {
-                relay::postpone(&mut i.attempts, &mut i.next_at, now, None);
-            }
-        });
-    }
-
     /// 2xx keeps the message, a refusal tells the sender, anything else waits for a retry (a pause of the
-    /// company, 423, is not a refusal). With
-    /// `route_may_be_missing` a 404 or 405 also waits: the owner's route is not there yet.
+    /// company, 423, is not a refusal).
     fn after_delivery(
         &self,
         item: &Incoming,
         answer: Result<(u16, Value), ()>,
-        route_may_be_missing: bool,
         kept: impl FnOnce(&mut State),
     ) {
         let now = self.now();
-        let gone = |s: &mut State| {
-            s.incoming
-                .retain(|i| !(i.channel == item.channel && i.ts == item.ts))
-        };
-        let _ = self.change(|s| match relay::taken(&answer, route_may_be_missing) {
+        let _ = self.change(|s| match relay::taken(&answer, false) {
             relay::Taken::Kept => {
-                gone(s);
+                forget(s, item);
                 kept(s);
             }
             relay::Taken::Refused => {
-                gone(s);
+                forget(s, item);
                 self.notice(s, &item.user, &item.channel, "not_delivered");
             }
-            relay::Taken::Later => {
-                if let Some(i) = s
-                    .incoming
-                    .iter_mut()
-                    .find(|i| i.channel == item.channel && i.ts == item.ts)
-                {
-                    relay::postpone(&mut i.attempts, &mut i.next_at, now, None);
-                }
-            }
+            relay::Taken::Later => postpone(s, item, now),
         });
     }
 
@@ -249,7 +236,6 @@ impl Engine {
         }
     }
 
-    /// What to do with one message. Every right comes from the server's records now.
     /// «I do not know you», once per person and channel; in a channel it is shown to that person alone.
     async fn stranger(&self, item: &Incoming) {
         let key = (item.channel.clone(), item.user.clone());
@@ -273,6 +259,7 @@ impl Engine {
         }
     }
 
+    /// What to do with one message. Every right comes from the server's records now.
     fn route(&self, item: &Incoming) -> Step {
         let text = item.text.trim();
         let code = text
@@ -324,8 +311,10 @@ impl Engine {
             Verdict::Denied(_) => return Step::Refuse("not_allowed"),
             Verdict::Unavailable => return Step::Wait,
         }
-        let Some(agent) = self.directory.agent(&agent_id) else {
-            return Step::Refuse("no_agent");
+        let agent = match self.directory.agent(&agent_id) {
+            Ok(Some(agent)) => agent,
+            Ok(None) => return Step::Refuse("no_agent"),
+            Err(()) => return Step::Wait,
         };
         Step::Letter {
             principal: principal(&member, &link.name, person.owner),

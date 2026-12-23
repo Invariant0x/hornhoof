@@ -95,7 +95,13 @@ fn only_the_crew_asks_of_machines_and_no_service_account_is_let_in() {
     asked.sort();
     assert_eq!(
         asked,
-        ["fleet_machine", "fleet_machines", "holds_turn", "models", "usage"]
+        [
+            "fleet_machine",
+            "fleet_machines",
+            "holds_turn",
+            "models",
+            "usage"
+        ]
     );
     // The lookups, the usage and the models are the crew's, on behalf of a person, and the duty engineer (F73) reads the list; whether a
     // computer runs a turn is the inbox's question; no service account is let into them.

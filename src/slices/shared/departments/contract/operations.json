@@ -1,7 +1,7 @@
 {
   "roster": {
-    "callers": ["shared/inbox", "shared/membership", "shared/message-media", "shared/assignments"],
-    "caller": "assignments as its own writer of task turns, to know the head of a task's department (F54); the inbox and membership as the signed-in person they act for; message-media as the owner (attach) or the crew principal of the agent (export, delivered), to check that an agent is in the department now",
+    "callers": ["shared/inbox", "shared/membership", "shared/message-media"],
+    "caller": "the inbox and membership as the signed-in person they act for; message-media as the owner (attach) or the crew principal of the agent (export, delivered), to check that an agent is in the department now",
     "input": {},
     "output": "[{ id, name, leadId?, agentIds: string[], personIds: string[] }] in board order; ids without repeats, at most 150 of each",
     "rule": "read only; the lead is in agentIds when the crew knows it as an agent. Only who is in each group: no queue, permissions, repositories, history, names or contacts of people"
@@ -13,17 +13,5 @@
     "input": {},
     "output": "[[\"group:<department id>\", \"<department name>\"], …] in the board order of roster",
     "rule": "read only; only the conversation id and the department's name: no agentIds, personIds, lead, queue, permissions, repositories or history. A principal without an id is Forbidden, as for roster"
-  },
-  "repository_of": {
-    "callers": ["shared/assignments", "shared/task-copies"],
-    "caller": "any slice, as the principal it acts for (assignments on saving a task, task-copies before each step)",
-    "input": { "departmentId": "the department a task belongs to", "repositoryId": "the repository the task is given" },
-    "output": {
-      "outcome": "allowed | refused",
-      "repository": "when allowed: { id, name, url, branch, folder, checkImage?, checkCommand?, checkTimeoutSec? } — an https address without credentials, the base branch, the folder name; the three check fields only when the owner set them (see rule)",
-      "departmentName": "when allowed",
-      "reason": "when refused: unknown_department | not_allowed"
-    },
-    "rule": "read only; allowed only while the repository is in the department's list. No secret is stored or returned. The owner may give a repository the way its project is checked, all three or none: checkImage (a container image by digest: `sha256:` and 64 lowercase hex, never a tag, pulled by nobody), checkCommand (argv: a list of 1–32 strings of 1–256 characters, no shell, no NUL or control character), checkTimeoutSec (a whole number of seconds, 1 to 900); a value outside these is refused when the list is saved, never stored half. They are read only here and carry no secret"
   }
 }

@@ -4,7 +4,7 @@ import { resolvePortrait } from "./Dialog";
 import { Window } from "#controls";
 import { tr } from "./labels";
 import { mapText as t } from "./teamMapLabels";
-import { matchingBranches, teamGraph, type Branch, type Person, type Review, type Team, type TeamSource } from "./teamGraph";
+import { matchingBranches, teamGraph, type Branch, type Person, type Team, type TeamSource } from "./teamGraph";
 import type { Contact } from "./communications";
 import type { Directory } from "@contract";
 import s from "./TeamMap.module.css";
@@ -35,16 +35,6 @@ function Portrait({ person }: { person: Person }) {
   return <span className={s.portrait} aria-hidden>{initials.toUpperCase()}</span>;
 }
 
-function reviewLabel(status: Review["status"]) {
-  const titles = {
-    assigned: "Проверка назначена",
-    reviewing: "Идёт проверка",
-    changes: "Нужны исправления",
-    approved: "Проверка пройдена",
-  } as const;
-  return t(titles[status]);
-}
-
 function unitName(branch: Branch, team: Team) {
   const lead = branch.department?.leadId;
   const name = lead && team.people.get(lead)?.name;
@@ -52,9 +42,9 @@ function unitName(branch: Branch, team: Team) {
 }
 
 function PersonLabel({ person }: { person: Person }) {
-  const { contact, name, role, service, model, review } = person;
+  const { contact, name, role, service, model } = person;
   const setting = model && model !== "auto" ? model : service;
-  const status = review ? reviewLabel(review.status) : contact?.task;
+  const status = contact?.task;
   return (
     <>
       <Portrait person={person} />
@@ -115,7 +105,6 @@ function Details({ person, team }: { person: Person; team: Team }) {
   const manager = person.managerId && team.people.get(person.managerId);
   const owner = person.ownerId && team.people.get(person.ownerId);
   const unit = team.departments.find((d) => d.id === person.department);
-  const reviewer = person.review && team.people.get(person.review.reviewerId);
   const lead = unit?.leadId && team.people.get(unit.leadId);
   const model = person.model && person.model !== "auto" ? person.model : undefined;
   return (
@@ -125,7 +114,6 @@ function Details({ person, team }: { person: Person; team: Team }) {
       {lead && <span>{t("Ответственный")} · {lead.name}</span>}
       {owner && <span>{t("Владелец подписки")} · {owner.name}</span>}
       {manager && <span>{t("Руководитель")} · {manager.name}</span>}
-      {reviewer && <span>{t("Проверяет")} · {reviewer.name}</span>}
       {person.service && <span>{[person.service, model].filter(Boolean).join(" · ")}</span>}
       {person.kind === "agent" && <span>{person.contact?.task || t("Без активной задачи")}</span>}
     </div>
@@ -153,14 +141,14 @@ function Footer({ team, selected, units }: { team: Team; selected?: string; unit
   );
 }
 
-export function TeamMap({ teamDirectory, teamDepartments, teamReviews, contacts, close, motion }: Props) {
+export function TeamMap({ teamDirectory, teamDepartments, contacts, close, motion }: Props) {
   const [units, showUnits] = useState(false);
   const [search, find] = useState("");
   const [selected, select] = useState<string>();
   const viewport = useRef<HTMLDivElement>(null);
   const exit = useRef<HTMLButtonElement>(null);
-  const team = useMemo(() => teamGraph(teamDirectory, contacts, teamDepartments, teamReviews),
-    [teamDirectory, contacts, teamDepartments, teamReviews]);
+  const team = useMemo(() => teamGraph(teamDirectory, contacts, teamDepartments),
+    [teamDirectory, contacts, teamDepartments]);
   const canSearch = team.people.size > 5;
   const query = canSearch ? search.trim() : "";
   const branches = matchingBranches(units ? team.byDepartment : team.roots, query);

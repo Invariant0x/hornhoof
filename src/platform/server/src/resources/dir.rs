@@ -325,6 +325,18 @@ impl Dir {
         Ok(PathBuf::from(OsStr::from_bytes(target.to_bytes())))
     }
 
+    /// Everything in this folder goes; the folder stays.
+    pub fn empty(&self) -> io::Result<()> {
+        for entry in self.list("")? {
+            if entry.kind == Kind::Dir {
+                self.remove_dir_all(&entry.name)?;
+            } else {
+                self.remove_file(&entry.name)?;
+            }
+        }
+        Ok(())
+    }
+
     /// The names in a folder (this one for an empty name). Not recursive.
     pub fn list(&self, rel: impl AsRef<Path>) -> io::Result<Vec<Entry>> {
         let parts = self.steps_or_root(rel.as_ref())?;

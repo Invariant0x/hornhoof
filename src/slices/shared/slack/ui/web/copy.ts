@@ -29,6 +29,7 @@ export type Words = {
   nobody: string;
   refused: (name: string, why: string) => string;
   why: (code: string) => string;
+  unknown: (to: string, when: string, start: string | null) => string;
   people: string;
   revoke: string;
   notReady: string;
@@ -66,6 +67,7 @@ const en: Words = {
       membership_unavailable: "it is not known yet who may see it",
       restricted_action: "the settings of the workspace forbid it",
     })[code] ?? `Slack refused (${code})`,
+  unknown: (to, when, start) => `Unknown whether Slack got a message. To: ${to}, ${when}.${start ? ` “${start}”` : ""}`,
   notReady: "The server is still starting.",
   connector: "Slack",
   connectorSetup: "Connect Slack",
@@ -82,13 +84,8 @@ const en: Words = {
     slack_private_storage_missing: "This installation has no private folder for the token.",
     no_request: "Slack has not sent this code yet, or the request expired.",
     slack_taken: "This Slack account is linked to another profile.",
-    not_linked: "Link Slack first.",
-    link_revoked: "Your link was taken back.",
-    membership_unverified: "Your membership is not verified yet.",
-    membership_unavailable: "It is not known yet whom you may write to. Try again.",
     token_revoked: "The app token was revoked. Connect the app again; waiting messages are kept.",
     slack_unreachable: "Slack does not answer.",
-    delivery_unknown: "Slack did not say whether a message arrived. It is held, not sent twice.",
     forbidden: "No access.",
   },
 };
@@ -120,6 +117,7 @@ const ru: Words = {
       membership_unavailable: "пока неизвестно, кому это видно",
       restricted_action: "настройки рабочего пространства это запрещают",
     })[code] ?? `Slack отказал (${code})`,
+  unknown: (to, when, start) => `Неизвестно, дошло ли сообщение до Slack. Кому: ${to}, ${when}.${start ? ` «${start}»` : ""}`,
   notReady: "Сервер ещё запускается.",
   connector: "Slack",
   connectorSetup: "Подключить Slack",
@@ -136,13 +134,8 @@ const ru: Words = {
     slack_private_storage_missing: "В этой установке нет закрытой папки для токена.",
     no_request: "Slack ещё не прислал этот код, или запрос истёк.",
     slack_taken: "Этот аккаунт Slack привязан к другому профилю.",
-    not_linked: "Сначала привяжите Slack.",
-    link_revoked: "Привязка отозвана.",
-    membership_unverified: "Ваше участие пока не подтверждено.",
-    membership_unavailable: "Пока неизвестно, кому вы можете писать. Повторите.",
     token_revoked: "Токен приложения отозван. Подключите приложение заново — ожидающие сообщения сохранены.",
     slack_unreachable: "Slack не отвечает.",
-    delivery_unknown: "Slack не сказал, дошло ли сообщение. Оно задержано, второй раз не отправляется.",
     forbidden: "Нет доступа.",
   },
 };
@@ -174,6 +167,7 @@ const pt: Words = {
       membership_unavailable: "ainda não se sabe quem pode ver",
       restricted_action: "as configurações do workspace proíbem",
     })[code] ?? `o Slack recusou (${code})`,
+  unknown: (to, when, start) => `Não se sabe se a mensagem chegou ao Slack. Para: ${to}, ${when}.${start ? ` “${start}”` : ""}`,
   notReady: "O servidor ainda está iniciando.",
   connector: "Slack",
   connectorSetup: "Conectar Slack",
@@ -190,13 +184,8 @@ const pt: Words = {
     slack_private_storage_missing: "Esta instalação não tem pasta privada para o token.",
     no_request: "O Slack ainda não enviou este código, ou o pedido expirou.",
     slack_taken: "Esta conta do Slack está vinculada a outro perfil.",
-    not_linked: "Vincule o Slack primeiro.",
-    link_revoked: "Seu vínculo foi retirado.",
-    membership_unverified: "Sua participação ainda não foi verificada.",
-    membership_unavailable: "Ainda não se sabe com quem você pode falar. Tente de novo.",
     token_revoked: "O token do app foi revogado. Conecte o app de novo; as mensagens em espera são mantidas.",
     slack_unreachable: "O Slack não responde.",
-    delivery_unknown: "O Slack não disse se a mensagem chegou. Ela fica retida, não é enviada duas vezes.",
     forbidden: "Sem acesso.",
   },
 };

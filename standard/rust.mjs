@@ -419,11 +419,11 @@ function expressionPaths(tokens, ranges) {
  * - `super::` climbs at most `levels + inline depth` steps (`levels` = 0 switches the rule off);
  * - `crate::x` is the application: only the generated slice modules are named, and those are reported elsewhere;
  * - `app_server::` is the application;
- * - from `app_platform` only the `platformModules` may be taken; the crate root itself (a `use`, an alias, `{self as x}`,
+ * - from `app_platform` the `closedModules` may not be taken; the crate root itself (a `use`, an alias, `{self as x}`,
  *   `extern crate … as`) and a glob over it cannot be checked and are errors.
  * `slice` switches the application and platform rules on (the same file kinds as the cross-slice module rule).
  */
-export function rustPathErrors(tokens, { levels = 0, depths = [], slice = true, platformModules = new Set() } = {}) {
+export function rustPathErrors(tokens, { levels = 0, depths = [], slice = true, closedModules = new Set() } = {}) {
   const errors = [];
   const { entries, ranges } = parseUses(tokens);
   const resolve = resolver(entries);
@@ -444,7 +444,7 @@ export function rustPathErrors(tokens, { levels = 0, depths = [], slice = true, 
       errors.push("срез обращается к приложению: app_server::");
     } else if (head === "app_platform") {
       if (path.length === 1 && (isUse || glob)) errors.push("корень app_platform нельзя ни импортировать целиком, ни переименовать (use … as, {self as …}, extern crate … as): проверить нечего, берите модуль");
-      else if (path.length > 1 && !platformModules.has(second)) errors.push(`срез берёт из платформы недопустимое: app_platform::${second}`);
+      else if (path.length > 1 && closedModules.has(second)) errors.push(`срез берёт из платформы недопустимое: app_platform::${second}`);
     }
   };
   for (const entry of entries) check(entry.path, entry.start, { glob: entry.glob, isUse: true });

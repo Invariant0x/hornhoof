@@ -81,7 +81,13 @@ async fn a_good_version_is_taken_tried_and_kept() {
     let release = folder.latest(&at, None).await.unwrap();
     assert_eq!((release.version.as_str(), release.image), ("2.1.0", 1));
     folder.take(&at, &release).await.unwrap();
+    // A download of the next version, cut off by the end of the process.
+    write(
+        &temp.0.join("private/update/versions/part/package.tar.gz"),
+        "half",
+    );
     let dir = folder.start("2.0.0").unwrap().unwrap();
+    assert!(!temp.0.join("private/update/versions/part").exists());
     assert!(dir.join("app-server").is_file() && dir.join("dist/index.html").is_file());
     folder.ready().unwrap();
     assert!(!folder.on_trial());
@@ -133,7 +139,6 @@ async fn an_image_of_the_same_number_runs_itself_and_the_installers_are_lent() {
     let at = releases(&temp, "2.1.0", "#!/bin/sh\nexit 0\n", false).await;
     let release = folder.latest(&at, None).await.unwrap();
     folder.take(&at, &release).await.unwrap();
-    assert_eq!(folder.start("2.1.0").unwrap(), None);
     let dir = folder.start("2.0.9").unwrap().unwrap();
     let image = temp.0.join("image-dist");
     write(&image.join("install.sh"), "sh");
@@ -147,6 +152,8 @@ async fn an_image_of_the_same_number_runs_itself_and_the_installers_are_lent() {
         fs::read_to_string(dir.join("dist/kits/a.tgz")).unwrap(),
         "kit"
     );
+    assert_eq!(folder.start("2.1.0").unwrap(), None);
+    assert!(!dir.exists(), "an image as new leaves no download behind");
 }
 
 #[tokio::test]

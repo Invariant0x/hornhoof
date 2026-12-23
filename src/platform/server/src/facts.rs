@@ -4,7 +4,7 @@
 //! names no slice itself.
 
 use crate::documents::CrewSnapshot;
-use crate::storage::{SliceStore, Store};
+use crate::storage::SliceStore;
 use axum::http::{Method, StatusCode};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -230,77 +230,6 @@ pub type Headers = fn(&Value) -> Result<Vec<(&'static str, String)>, StatusCode>
 /// A projection of the project clock at the supplied instant, accounting for a pause.
 pub type Elapsed = fn(&crate::storage::SliceStore, u64, bool) -> Option<u64>;
 
-/// F91: which model ran one turn of a member for a task, the question of an independent review.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RanQuery {
-    pub agent_id: String,
-    /// The member's subscription now: a turn under another one is not this member's model now.
-    pub subscription_id: String,
-    pub task_id: String,
-    /// Ms since the epoch: a fact from before is not about this turn.
-    pub since: u64,
-}
-
-/// The answer: what the member's line reported for that turn, where it came from and when (ms since the epoch).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RanModel {
-    pub provider: String,
-    pub model: String,
-    pub source: String,
-    pub at: u64,
-}
-
-/// The model that ran a member's turn for a task, from the slice that declares it, read through that slice's
-/// own store. `None`: nobody declares it, its store cannot be had, or nothing confirms that very turn.
-pub fn ran_model(query: &RanQuery) -> Option<RanModel> {
-    crate::catalog::get().ran_model(&Store::current(), query)
-}
-
-/// F91 (R1): which packet an independent reviewer's turn was given for a task.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PacketQuery {
-    pub agent_id: String,
-    /// The member's subscription now: a turn under another one is not this member's review now.
-    pub subscription_id: String,
-    pub task_id: String,
-    /// Ms since the epoch: a fact from before is not about this turn.
-    pub since: u64,
-}
-
-/// The answer: the packet that the reviewer's turn of that member for that task received.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ReviewedPacket {
-    /// The commit under review.
-    pub commit: String,
-    /// The merge base the packet's diff was taken against.
-    pub merge_base: String,
-    /// The SHA-256 of the packet as built, before the redactor cut anything out of it.
-    pub packet_sha256: String,
-    /// How many places the redactor cut out of the packet.
-    pub redacted: u32,
-    /// When the packet was given to the turn (ms since the epoch).
-    pub at: u64,
-}
-
-/// The packet a member's reviewer turn received for a task, from the slice that declares it, read through that
-/// slice's own store. `None`: nobody declares it, its store cannot be had, or nothing confirms that very turn.
-///
-/// The answer is the packet of the member's **latest** reviewer turn for the task under this subscription,
-/// which began no earlier than `since`. `None` when there is no such turn, or when that latest turn did not
-/// receive a packet (no consent, too large, a failure to build it, and the like): the packet of an earlier
-/// turn does not answer for a later one. The reader learns of a turn when it starts, before the CLI runs,
-/// not after the reply.
-///
-/// The platform does no logic here: it hands over the query and the first declared reader's answer, and
-/// compares no commit, no SHA and no time. The reader is a pure read of its own slice's data (its store or
-/// file): it calls no operation and takes no lock that is held somewhere while another slice is called. For
-/// example task-copies holds `STEP_LOCK` and calls assignments (`review_state`), which asks this fact, whose
-/// reader is providers': if the reader took the lane's lock while the lane waits for `open_copy` under
-/// `STEP_LOCK`, the two would wait for each other for good.
-pub fn reviewed_packet(query: &PacketQuery) -> Option<ReviewedPacket> {
-    crate::catalog::get().reviewed_packet(&Store::current(), query)
-}
-
 /// A fresh read of the binding, supplied only to the command that is running locally.
 pub type ReadOwner = fn() -> std::io::Result<Option<app_core::access::Principal>>;
 
@@ -368,17 +297,6 @@ pub struct Facts {
     pub seat: Option<fn(&CrewSnapshot, &Value) -> Option<Seat>>,
     /// The ship modules that are built.
     pub ship_modules: Option<fn(&View) -> BTreeSet<u8>>,
-    /// The model that ran one turn of a member for a task (F91), read from this slice's own store.
-    pub ran_model: Option<fn(&SliceStore, &RanQuery) -> Option<RanModel>>,
-    /// The packet a member's reviewer turn received for a task (F91), read from this slice's own store: that
-    /// of the member's latest reviewer turn for the task under this subscription, begun no earlier than
-    /// `since`; `None` if there is no such turn or that latest turn received no packet (no consent, too
-    /// large, a failure to build it): an earlier turn's packet does not answer for a later one. The reader
-    /// learns of a turn when it starts, before the CLI runs, not after the reply. The reader is a pure read of its own slice's data (its store or file): it calls no operation and takes no
-    /// lock that is held somewhere while another slice is called (task-copies holds `STEP_LOCK`, calls
-    /// assignments' `review_state`, which asks this fact: a reader that took the lane's lock while the lane
-    /// waits for `open_copy` under `STEP_LOCK` would deadlock).
-    pub reviewed_packet: Option<fn(&SliceStore, &PacketQuery) -> Option<ReviewedPacket>>,
     /// A command of the installation that this slice runs in a process of its own (`app-server <name> …`).
     pub owner_command: Option<OwnerCommand>,
     /// What other slices may call in this slice's API through the in-process port.
@@ -402,8 +320,6 @@ impl Facts {
         crew_view: None,
         seat: None,
         ship_modules: None,
-        ran_model: None,
-        reviewed_packet: None,
         owner_command: None,
         ports: &[],
         primary_instructions: false,

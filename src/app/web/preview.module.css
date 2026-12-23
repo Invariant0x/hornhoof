@@ -66,61 +66,6 @@
   padding: 4px 11px;
   font-size: 12.5px;
 }
-.preparing {
-  font-size: 12.5px;
-}
-.prepareNote {
-  flex: 1 0 100%;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 7px 10px;
-  max-height: 180px;
-  overflow-y: auto;
-  font-size: 13px;
-  line-height: 1.4;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-/* The text takes the whole line beside the close mark; the action stands under it. */
-.prepareNote > span {
-  flex: 1 1 calc(100% - 32px);
-  min-width: 0;
-}
-.prepareNote > button:not(.prepareClose) {
-  order: 1;
-}
-/* A low window: the note keeps the composer on screen, and its action comes first so it needs no scrolling. */
-@media (max-height: 499px) {
-  .prepareNote {
-    max-height: 44px;
-    padding-block: 4px;
-  }
-  .prepareNote > button:not(.prepareClose) {
-    order: -1;
-  }
-  .prepareNote > .prepareClose {
-    order: -1;
-    margin-left: auto;
-  }
-}
-.prepareClose {
-  flex: none;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  opacity: 0.78;
-  cursor: pointer;
-  padding: 0 2px;
-  font: inherit;
-}
-.prepareClose:hover,
-.prepareClose:focus-visible {
-  opacity: 1;
-}
-
 .boardReview {
   display: flex;
   flex-direction: column;

@@ -26,9 +26,10 @@ fn tells_usage(kind: &str) -> bool {
 /// `None`: nothing is known.
 pub(super) fn used(figures: &Value, antigravity: bool, now: i64) -> Option<f64> {
     match figures["groups"].as_array().filter(|g| !g.is_empty()) {
-        Some(groups) if antigravity => {
-            fullest(&groups.iter().find(|g| is_gemini(&g["name"]))?["windows"], now)
-        }
+        Some(groups) if antigravity => fullest(
+            &groups.iter().find(|g| is_gemini(&g["name"]))?["windows"],
+            now,
+        ),
         Some(groups) => groups.iter().find_map(|g| fullest(&g["windows"], now)),
         None => fullest(&figures["windows"], now),
     }
@@ -100,7 +101,11 @@ fn refresh(limits: &Arc<LimitsCache>, target: &Target) {
         return;
     };
     let limits = limits.clone();
-    handle.spawn(async move { limits.behind(&target.id, &target, &Runtime::default()).await });
+    handle.spawn(async move {
+        limits
+            .behind(&target.id, &target, &Runtime::default())
+            .await
+    });
 }
 
 /// What the crew slice is told of each profile it asks about (`usage`): whether its sign-in is confirmed,

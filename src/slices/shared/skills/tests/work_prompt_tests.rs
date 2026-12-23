@@ -2,11 +2,10 @@
 //! language asked; the game's rules stay in the game view, and a store of an earlier shape reads whole.
 use super::*;
 
-const GAME_RULES: [&str; 5] = [
+const GAME_RULES: [&str; 4] = [
     "sig-task-blocked",
     "cond-blocked-count-gte",
     "act-escalate-blocker",
-    "cst-captain-approval",
     "cst-respect-pause",
 ];
 

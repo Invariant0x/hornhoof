@@ -117,8 +117,6 @@ export type EvalInput = {
   hasOwner: boolean;
   goalConfirmed: boolean;
   paused: boolean;
-  hasEvidence: boolean;
-  requestedItems: number;
   contextNote: string;
 };
 
@@ -136,8 +134,6 @@ export type EvaluationReport = {
   skillName: string;
   proposal: string;
   explanation: string;
-  requiresCaptainApproval: boolean;
-  rosterLocked: boolean;
   fingerprint: string;
   steps: EvalStep[];
 };

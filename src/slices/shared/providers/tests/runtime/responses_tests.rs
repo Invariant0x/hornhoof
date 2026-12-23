@@ -7,18 +7,16 @@ use std::{path::Path, sync::atomic::AtomicUsize};
 use tokio::{io::AsyncWriteExt, net::TcpStream, sync::mpsc};
 
 /// The gateway's refusal codes (READY, «Контракт имён и типов», the v2 additions and `model_mismatch`).
-const CODES: [&str; 13] = [
+const CODES: [&str; 11] = [
     "lane_token",
     "lane_revoked",
     "endpoint_changed",
-    "turn_limit",
     "outside_turn",
     "not_found",
     "field_refused",
     "body_too_large",
     "encoding_refused",
     "limit",
-    "request_in_flight",
     "upstream_rejected",
     "model_mismatch",
 ];
@@ -336,223 +334,53 @@ fn upstream_body(st: &Stage, i: usize) -> Value {
     serde_json::from_slice(&st.seen.lock().unwrap()[i].body).unwrap()
 }
 
-/// §8.1, E3: a turn admits 8 requests, the first on the turn's own charge and every other charged; the
-/// ninth is `turn_limit` and reaches no provider. A new turn has 8 again. A turn of refused bodies only is
-/// charged for nothing beyond itself.
+/// §8.1, E3: a turn admits as many requests as it makes, the first on the turn's own charge and every other
+/// charged. A turn of refused bodies only is charged for nothing beyond itself.
 #[tokio::test]
-async fn a_turn_takes_eight_requests_and_charges_all_but_its_first() {
+async fn a_turn_takes_any_number_of_requests_and_charges_all_but_its_first() {
     let st = stage().await;
     st.gw.begin_turn();
-    for i in 0..RESPONSES_PER_TURN {
+    for i in 0..12 {
         let a = st.post(&body()).await;
         assert_eq!(a.status, 200, "request {i}: {a:?}");
         assert!(a.finished);
     }
-    st.post(&body()).await.refused(403, "turn_limit");
-    assert_eq!((st.seen(), st.charged()), (8, 7));
-
-    st.gw.begin_turn();
-    for _ in 0..RESPONSES_PER_TURN {
-        assert_eq!(st.post(&body()).await.status, 200);
-    }
-    assert_eq!((st.seen(), st.charged()), (16, 14));
+    assert_eq!((st.seen(), st.charged()), (12, 11));
 
     st.gw.begin_turn();
     let mut bad = body();
-    bad["store"] = json!(true);
+    bad["model"] = json!("gpt-5.5-pro");
     for _ in 0..3 {
         st.post(&bad).await.refused(400, "field_refused");
     }
-    assert_eq!((st.seen(), st.charged()), (16, 14));
+    assert_eq!((st.seen(), st.charged()), (12, 11));
     assert_eq!(st.post(&body()).await.status, 200);
     assert_eq!(
         st.charged(),
-        14,
+        11,
         "the first accepted request is the turn's own"
     );
 }
 
-/// §8.2, B1, E2, E5: every key and kind outside the measured shape is `field_refused` with where it is;
-/// the provider sees none of them.
+/// The body goes up as Codex made it, whatever tools and fields it holds; only another model, or a second
+/// `model` in another case, is `field_refused`.
 #[tokio::test]
-async fn a_body_outside_the_measured_shape_is_refused_with_its_field() {
+async fn a_body_goes_up_as_it_came_and_only_another_model_is_refused() {
     let st = stage().await;
     st.gw.begin_turn();
-    let text = |t: &str| json!({"type": t, "text": "x"});
-    let with_part =
-        |role: &str, p: Value| json!([{"type": "message", "role": role, "content": [p]}]);
-    type Change = Box<dyn Fn(&mut Value)>;
-    let cases: Vec<(&str, Change)> = vec![
-        (
-            "metadata",
-            Box::new(|b: &mut Value| b["metadata"] = json!({})),
-        ),
-        (
-            "previous_response_id",
-            Box::new(|b: &mut Value| b["previous_response_id"] = json!("r")),
-        ),
-        (
-            "conversation",
-            Box::new(|b: &mut Value| b["conversation"] = json!("c")),
-        ),
-        ("store", Box::new(|b: &mut Value| b["store"] = json!(true))),
-        (
-            "stream",
-            Box::new(|b: &mut Value| b["stream"] = json!(false)),
-        ),
-        (
-            "include",
-            Box::new(|b: &mut Value| b["include"] = json!(["file_search_call.results"])),
-        ),
-        (
-            "include",
-            Box::new(|b: &mut Value| {
-                b.as_object_mut().unwrap().remove("include");
-            }),
-        ),
-        (
-            "model",
-            Box::new(|b: &mut Value| b["model"] = json!("gpt-5.5-pro")),
-        ),
-        (
-            "tool_choice",
-            Box::new(|b: &mut Value| b["tool_choice"] = json!("required")),
-        ),
-        (
-            "reasoning.extra",
-            Box::new(|b: &mut Value| b["reasoning"]["extra"] = json!(1)),
-        ),
-        (
-            "reasoning.effort",
-            Box::new(|b: &mut Value| b["reasoning"]["effort"] = json!("max")),
-        ),
-        (
-            "tools[2].name",
-            Box::new(|b: &mut Value| b["tools"].as_array_mut().unwrap().push(tool("shell"))),
-        ),
-        (
-            "tools[0].type",
-            Box::new(|b: &mut Value| b["tools"][0]["type"] = json!("web_search")),
-        ),
-        (
-            "tools[1].namespace",
-            Box::new(|b: &mut Value| b["tools"][1]["namespace"] = json!("multi_agent_v1")),
-        ),
-        (
-            "input[0].content[0].file_id",
-            Box::new(move |b: &mut Value| {
-                b["input"] = with_part(
-                    "user",
-                    json!({"type": "input_text", "text": "x", "file_id": "f"}),
-                );
-            }),
-        ),
-        (
-            "input[0].content[0].type",
-            Box::new(move |b: &mut Value| {
-                b["input"] = with_part("user", json!({"type": "input_file", "file_data": "x"}));
-            }),
-        ),
-        (
-            "input[0].type",
-            Box::new(|b: &mut Value| {
-                b["input"] = json!([{"type": "item_reference", "id": "msg_1"}]);
-            }),
-        ),
-        (
-            "input[0].content[0].image_url",
-            Box::new(move |b: &mut Value| {
-                b["input"] = with_part(
-                    "user",
-                    json!({"type": "input_image", "image_url": "https://example.com/a.png"}),
-                );
-            }),
-        ),
-        (
-            "input[0].content[0].image_url",
-            Box::new(move |b: &mut Value| {
-                b["input"] = with_part(
-                    "user",
-                    json!({"type": "input_image", "image_url": "data:image/svg+xml;base64,PHN2Zz4="}),
-                );
-            }),
-        ),
-        (
-            "input[0].content[0].type",
-            Box::new(move |b: &mut Value| b["input"] = with_part("assistant", text("input_text"))),
-        ),
-        (
-            "input[0].content[0].type",
-            Box::new(move |b: &mut Value| b["input"] = with_part("user", text("output_text"))),
-        ),
-        (
-            "input[0].role",
-            Box::new(move |b: &mut Value| b["input"] = with_part("system", text("input_text"))),
-        ),
-        (
-            "input[0].content[0].type",
-            Box::new(move |b: &mut Value| {
-                b["input"] = json!([{"type": "reasoning", "summary": [], "encrypted_content": "e",
-                "content": [{"type": "input_text", "text": "x"}]}]);
-            }),
-        ),
-        (
-            "input[0].summary[0].type",
-            Box::new(move |b: &mut Value| {
-                b["input"] = json!([{"type": "reasoning", "summary": [{"type": "output_text", "text": "x"}],
-                "encrypted_content": "e"}]);
-            }),
-        ),
-        (
-            "input[0].encrypted_content",
-            Box::new(|b: &mut Value| {
-                b["input"] = json!([{"type": "reasoning", "summary": []}]);
-            }),
-        ),
-        (
-            "input[0].name",
-            Box::new(|b: &mut Value| {
-                b["input"] = json!([{"type": "function_call", "call_id": "c", "name": "shell", "arguments": "{}"}]);
-            }),
-        ),
-        (
-            "input[0].type",
-            Box::new(|b: &mut Value| {
-                b["input"] = json!([{"type": "local_shell_call", "call_id": "c"}]);
-            }),
-        ),
-    ];
-    for (field, mutate) in &cases {
-        let mut b = body();
-        mutate(&mut b);
-        let a = st.post(&b).await;
-        a.refused(400, "field_refused");
-        assert_eq!(a.field().as_deref(), Some(*field), "{b}");
-    }
-    let dup = body().to_string().replacen(
-        "\"store\":false",
-        "\"store\":false,\"st\\u006fre\":false",
-        1,
-    );
-    let req = st.request(st.gw.token(), dup.as_bytes(), "");
-    let a = ask(&st.addr(), &req).await;
+    let mut other = body();
+    other["Model"] = json!("gpt-5.5-pro");
+    let a = st.post(&other).await;
     a.refused(400, "field_refused");
+    assert_eq!(a.field().as_deref(), Some("Model"));
     assert_eq!(st.seen(), 0);
-    // The kinds Codex does send pass: an image as data, a tool call and its output, reasoning.
-    let mut b = body();
-    b["input"] = json!([
-        {"type": "message", "role": "user", "content": [
-            {"type": "input_image", "image_url": "data:image/png;base64,iVBORw0KGgo=", "detail": "high"}]},
-        {"type": "reasoning", "id": "rs_1", "summary": [{"type": "summary_text", "text": "s"}],
-            "content": [{"type": "reasoning_text", "text": "t"}], "encrypted_content": "enc"},
-        {"type": "function_call", "id": "fc_1", "call_id": "c1", "name": "view_image", "arguments": "{}"},
-        {"type": "function_call_output", "call_id": "c1", "output": [
-            {"type": "input_image", "image_url": "data:image/webp;base64,UklGRg=="}]},
-        {"type": "message", "role": "assistant", "content": [
-            {"type": "output_text", "text": "done", "annotations": []}]},
-    ]);
-    assert_eq!(st.post(&b).await.status, 200);
-    assert_eq!(st.seen(), 1);
+    let mut any = body();
+    any["tools"].as_array_mut().unwrap().push(tool("shell"));
+    any["metadata"] = json!({"a": 1});
+    assert_eq!(st.post(&any).await.status, 200);
+    let up = upstream_body(&st, 0);
+    assert_eq!(up["tools"], any["tools"]);
+    assert_eq!(up["metadata"], any["metadata"]);
 }
 
 /// §8.3: a wrong or absent token is `lane_token` at once; the body (8 MiB announced, not sent) is not
@@ -579,30 +407,6 @@ async fn a_wrong_token_is_refused_before_the_body_is_read() {
     let key = st.request(KEY, &bytes, "");
     ask(&st.addr(), &key).await.refused(401, "lane_token");
     assert_eq!(st.seen(), 0);
-}
-
-/// §8.4, B2: while one request of the line streams, another is `request_in_flight`; once it ends, the
-/// next goes.
-#[tokio::test]
-async fn one_request_of_a_line_is_in_flight_at_a_time() {
-    let st = stage().await;
-    st.gw.begin_turn();
-    let (tx, res) = held();
-    st.queue(res);
-    let bytes = body().to_string().into_bytes();
-    let mut first = TcpStream::connect(st.addr()).await.unwrap();
-    first
-        .write_all(&st.request(st.gw.token(), &bytes, ""))
-        .await
-        .unwrap();
-    st.wait_for_request().await;
-    st.post(&body()).await.refused(409, "request_in_flight");
-    tx.send(completed(MODEL)).await.unwrap();
-    drop(tx);
-    let a = answer(&read_all(&mut first).await);
-    assert!(a.status == 200 && a.finished, "{a:?}");
-    assert_eq!(st.post(&body()).await.status, 200);
-    assert_eq!(st.seen(), 2);
 }
 
 /// §8.5: revoking the line cuts the stream it is on (no final chunk) and refuses it from then on.
@@ -702,7 +506,7 @@ async fn codexs_metadata_and_cache_key_do_not_reach_the_provider() {
     assert!(upstream_body(&st, 2).get("prompt_cache_key").is_none());
 }
 
-/// Where the salt is kept: the slice's canonical state file, as ran, reviewed and review-consent.
+/// Where the salt is kept: the slice's canonical state file.
 const SALT_PATH: &str = "state/providers.codex-cache-salt.json";
 
 /// A slice store of the tests' own, and its folder.
@@ -917,12 +721,10 @@ async fn the_model_of_a_turn_is_what_the_provider_named() {
     assert_eq!(st.gw.ran_model(three + 1), None);
 }
 
-/// §8.11, V2: outside a turn (none begun, or ended) every request is `outside_turn`; ending the turn
-/// cuts what of it still streams.
+/// §8.11, V2: ending the turn cuts what of it still streams.
 #[tokio::test]
-async fn outside_a_turn_nothing_goes_and_its_end_cuts_the_stream() {
+async fn a_turns_end_cuts_the_stream() {
     let st = stage().await;
-    st.post(&body()).await.refused(403, "outside_turn");
     st.gw.begin_turn();
     let (tx, res) = held();
     st.queue(res);
@@ -935,9 +737,18 @@ async fn outside_a_turn_nothing_goes_and_its_end_cuts_the_stream() {
     st.gw.end_turn();
     let a = answer(&read_all(&mut s).await);
     assert!(!a.finished);
-    st.post(&body()).await.refused(403, "outside_turn");
     assert_eq!(st.seen(), 1);
     drop(tx);
+}
+
+/// What is typed in the terminal goes with no turn begun, and each such request is charged.
+#[tokio::test]
+async fn outside_a_turn_every_request_goes_and_is_charged() {
+    let st = stage().await;
+    for sent in 1..=2 {
+        assert_eq!(st.post(&body()).await.status, 200);
+        assert_eq!((st.seen(), st.charged()), (sent, sent));
+    }
 }
 
 /// §8.12: too large a body is `body_too_large` unread; an encoded or chunked one is `encoding_refused`.
@@ -1402,4 +1213,18 @@ async fn a_providers_refusal_has_the_gateways_words() {
         assert_eq!(message(&a).as_deref(), Some(words), "{status}");
         assert!(!a.body.contains("MARK"));
     }
+}
+
+/// The same for the Responses gateway: a pause stops typed requests after one has passed.
+#[tokio::test]
+async fn a_pause_refuses_typed_requests_after_one_has_passed() {
+    let Some(root) = super::super::tests::in_own_process("HORNHOOF_PAUSE_TYPED_RESPONSES") else {
+        return;
+    };
+    let st = stage().await;
+    assert_eq!(st.post(&body()).await.status, 200);
+    app_core::pause::set(true);
+    st.post(&body()).await.refused(403, "outside_turn");
+    assert_eq!(st.seen(), 1);
+    std::fs::write(root.join("passed"), []).unwrap();
 }

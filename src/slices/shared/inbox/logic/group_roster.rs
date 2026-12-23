@@ -22,7 +22,7 @@ fn active(crew: &Value) -> impl Iterator<Item = &str> {
         .filter(|id| valid_agent_id(id))
 }
 
-fn lounge(crew: &Value) -> Department {
+pub(super) fn lounge(crew: &Value) -> Department {
     Department {
         id: CREW_ID.into(),
         name: "Курилка".into(),
@@ -41,9 +41,20 @@ pub(super) fn agents(group: &Department, crew: &Value) -> Vec<String> {
     ids
 }
 
-/// A message with no name is for every agent of the chat, a named one only for those named. Names are
-/// matched as complete words, including multi-word display names. An unknown or ambiguous name wakes nobody.
+/// A message of a person with no name is for every agent of the chat, a named one only for those named.
 pub(super) fn addressed(text: &str, members: &[String], crew: &Value) -> Vec<String> {
+    named(text, members, crew, true).unwrap_or_else(|| members.to_vec())
+}
+
+/// Who a text names with «@», `None` when it names nobody. With `all`, «@все» names every agent: in the words of
+/// a person, or of an agent that speaks first, not in an answer to a colleague. Names are matched as complete words, including
+/// multi-word display names. An unknown or ambiguous name wakes nobody.
+pub(super) fn named(
+    text: &str,
+    members: &[String],
+    crew: &Value,
+    all: bool,
+) -> Option<Vec<String>> {
     let text = text.to_lowercase();
     let mut mentioned = false;
     let mut to = Vec::new();
@@ -58,6 +69,13 @@ pub(super) fn addressed(text: &str, members: &[String], crew: &Value) -> Vec<Str
         }
         mentioned = true;
         let rest = &text[at + 1..];
+        let whole = |key: &str| {
+            rest.strip_prefix(key)
+                .is_some_and(|tail| tail.chars().next().is_none_or(boundary))
+        };
+        if all && (whole("все") || whole("all")) {
+            return Some(members.to_vec());
+        }
         let mut best = None;
         let mut length = 0;
         for member in crew["members"].as_array().into_iter().flatten() {
@@ -72,9 +90,7 @@ pub(super) fn addressed(text: &str, members: &[String], crew: &Value) -> Vec<Str
                 if key.is_empty() || key.len() < length {
                     continue;
                 }
-                if let Some(tail) = rest.strip_prefix(&key)
-                    && tail.chars().next().is_none_or(boundary)
-                {
+                if whole(&key) {
                     best = if key.len() == length && best != Some(id) {
                         None
                     } else {
@@ -90,7 +106,7 @@ pub(super) fn addressed(text: &str, members: &[String], crew: &Value) -> Vec<Str
             to.push(id.to_owned());
         }
     }
-    if mentioned { to } else { members.to_vec() }
+    mentioned.then_some(to)
 }
 
 /// The one rule of who sees a group, the same from the app and through a messenger of a linked person.

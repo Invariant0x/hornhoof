@@ -146,8 +146,17 @@ impl Folder {
             self.restore()?;
             record.unfit = self.drop_trial(&mut record);
             self.save(&record)?;
+        }
+        // Only what runs and what a trial may go back to stays: whatever a download or a removal cut off by
+        // the end of the process left goes now.
+        if record.trial.is_none() {
             let _ = fs::remove_dir_all(self.root.join("state"));
         }
+        let wanted = [&record.used, &record.former]
+            .into_iter()
+            .flatten()
+            .filter(|version| self.newer(version, own).is_some());
+        self.keep_only(&wanted.map(String::as_str).collect::<Vec<_>>());
         let Some(folder) = record.used.as_ref().and_then(|used| self.newer(used, own)) else {
             return Ok(None);
         };
@@ -186,16 +195,25 @@ impl Folder {
         record.former = None;
         self.save(&record)?;
         let _ = fs::remove_dir_all(self.root.join("state"));
+        self.keep_only(record.used.as_deref().as_slice());
+        Ok(())
+    }
+
+    /// Removes every folder of a version but those named, as far as they can be removed.
+    fn keep_only(&self, versions: &[&str]) {
         for entry in fs::read_dir(self.root.join("versions"))
             .into_iter()
             .flatten()
             .flatten()
         {
-            if entry.file_name().to_str() != record.used.as_deref() {
+            if !entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| versions.contains(&name))
+            {
                 let _ = fs::remove_dir_all(entry.path());
             }
         }
-        Ok(())
     }
 
     pub fn on_trial(&self) -> bool {

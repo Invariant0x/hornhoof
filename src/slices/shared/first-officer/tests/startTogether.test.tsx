@@ -1,9 +1,8 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
 import { LocaleProvider } from "#locale";
-import type { Directory, ReplySchema } from "@contract";
+import type { Directory } from "@contract";
 import { decodeReply } from "../ui/web/decode";
-import { proposalInstructions } from "../ui/web/mission";
 import { mission } from "../ui/web/missionCopy";
 import {
   firstTask,
@@ -13,10 +12,8 @@ import {
   selectedPlan,
   submitApproval,
   type AtOnce,
-  type Discussion,
   type PlanBrief,
 } from "../ui/web/plan";
-import { proposalSchema } from "../ui/web/protocol";
 import { Review } from "../ui/web/Review";
 
 // F54 S1-A: the plan may mark tasks that need no other task's result. Several start on the one approval only when the
@@ -82,42 +79,12 @@ export function receivers(plan: PlanBrief) {
   ];
 }
 
-test("marks are task numbers of this plan, at most three and each once; anything else refuses the proposal", () => {
+test("marks are the numbers of this plan's tasks, each once; the rest are left out", () => {
   expect(planOf(reply({ now: ["1", "3"] })).now).toEqual([1, 3]);
   expect(planOf(reply({ now: [2] })).now).toEqual([2]);
+  expect(planOf(reply({ now: ["1", 1, "x", "9", "0"] })).now).toEqual([1]);
   for (const none of [{}, { now: [] }, { now: null }]) expect(planOf(reply(none))).not.toHaveProperty("now");
-  const four = ["A", "B", "C", "D"];
-  for (const [now, roles] of [
-    [["4"]],
-    [["0"]],
-    [["1", "1"]],
-    [["1", 1]],
-    [["x"]],
-    ["1"],
-    [["1", "2", "3", "4"], four],
-  ] as const) {
-    expect(() => decodeReply(reply({ now }, roles ? [...roles] : undefined), "main")).toThrow(
-      expect.objectContaining({ issue: "now" }),
-    );
-  }
-  expect(() => decodeReply(reply({ now: ["1"] }, ["Researcher"]), "child")).toThrow(
-    expect.objectContaining({ issue: "now" }),
-  );
-});
-
-test("only the main proposal asks for marks, and says a check of another result is not one", () => {
-  const main = proposalSchema("main") as Extract<ReplySchema, { type: "object" }>;
-  expect(main.properties.now).toEqual({
-    type: "array",
-    items: { type: "string", minLength: 1, maxLength: 2 },
-    minItems: 0,
-    maxItems: 3,
-  });
-  expect(JSON.stringify(proposalSchema("child"))).not.toContain('"now"');
-  const prompt = (thread: Discussion) => proposalInstructions(thread, "en", "")!;
-  expect(prompt({ kind: "main" })).toContain("now is optional");
-  expect(prompt({ kind: "main" })).toContain("reviews or checks another task's result is not one");
-  expect(prompt({ kind: "child" })).not.toContain("now is optional");
+  expect(decodeReply(reply({ now: ["1"] }, ["Researcher"]), "child")).not.toHaveProperty("plan.now");
 });
 
 test("without marks the only launch is the first task, as before", () => {
@@ -232,7 +199,6 @@ test("a result of up to 240 characters saved earlier opens, is revised and is ac
   expect(draft.result).toBe(result);
   const plan = brief({}, ["Researcher"], result);
   expect(render(plan)).toContain(result);
-  expect(proposalInstructions({ kind: "main", draft }, "en", "")!).toContain(result);
   const onAccept = vi.fn(async (_brief: PlanBrief) => {});
   await submitApproval({ current: false }, approve(plan), { onAccept });
   expect(onAccept.mock.calls[0]![0].result).toBe(result);

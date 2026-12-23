@@ -1,7 +1,7 @@
 #Requires -Version 5.1
 # Hornhoof installer for Windows (PowerShell 5.1+ / PowerShell 7+).
-# Usage: powershell -NoProfile -ExecutionPolicy Bypass -File "$HOME\Downloads\hornhoof.ps1" [install|list|start|open|login|stop|restart|resources|storage|backup|restore|remove|status|doctor|install-command|verify-release|join]
-# Verifies platform, archive SHA-256 (and optional detached signature), and launcher SHA-256 strictly BEFORE execution.
+# Usage: powershell -NoProfile -ExecutionPolicy Bypass -File "$HOME\Downloads\hornhoof.ps1" [install|list|start|open|login|stop|restart|resources|storage|backup|restore|remove|status|doctor|install-command|join]
+# Verifies platform, archive SHA-256 and launcher SHA-256 strictly BEFORE execution.
 # Installs and starts Docker Desktop for Windows with WSL 2 (Linux containers) when it is missing.
 # Note: Do not add [CmdletBinding()] or param(...) here so PowerShell never intercepts launcher flags such as --once, --url, --delete-data, or --confirm.
 
@@ -31,7 +31,7 @@ $RunOnce = 'HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce'
 $AllowedCommands = @(
     'install', 'list', 'start', 'open', 'login', 'stop', 'restart',
     'resources', 'storage', 'backup', 'restore', 'remove', 'status',
-    'doctor', 'install-command', 'verify-release', 'join'
+    'doctor', 'install-command', 'join'
 )
 
 $Quiet = (@($LauncherArgs).Count -gt 0 -and $LauncherArgs[0] -eq 'login' -and $env:HORNHOOF_NO_OPEN -eq '1')
@@ -127,35 +127,6 @@ function Sanitize-DockerEnv {
     }
 }
 
-function Verify-ReleaseSignature {
-    param([string]$ZipPath, [string]$WorkDir)
-    if (-not $env:HORNHOOF_PUBKEY) { return }
-    if (-not (Test-Path -LiteralPath $env:HORNHOOF_PUBKEY -PathType Leaf)) {
-        Fail-Installer "Signing public key not found: $($env:HORNHOOF_PUBKEY)"
-    }
-    Assert-NotReparsePoint -Path $env:HORNHOOF_PUBKEY -Label 'signing public key'
-    if (-not $env:HORNHOOF_SIG_B64) {
-        Fail-Installer 'Release signature is missing while HORNHOOF_PUBKEY is set.'
-    }
-    $opensslCmd = Get-Command openssl -ErrorAction SilentlyContinue
-    if (-not $opensslCmd) {
-        Fail-Installer 'openssl is required to verify the detached release signature while HORNHOOF_PUBKEY is set.'
-    }
-    $sigPath = Join-Path $WorkDir 'kit.sig'
-    try {
-        $sigClean = $env:HORNHOOF_SIG_B64 -replace '\s+', ''
-        [IO.File]::WriteAllBytes($sigPath, [Convert]::FromBase64String($sigClean))
-    } catch {
-        Fail-Installer 'Cannot decode HORNHOOF_SIG_B64 release signature.'
-    }
-    $global:LASTEXITCODE = 0
-    & $opensslCmd.Source dgst -sha256 -verify $env:HORNHOOF_PUBKEY -signature $sigPath $ZipPath *> $null
-    if ($LASTEXITCODE -ne 0) {
-        Fail-Installer 'Release signature verification failed. Stopping before execution.'
-    }
-    Write-Say 'Release signature verified.'
-}
-
 function Get-KitRootDir {
     if (Test-LocalAbsolutePath $env:LOCALAPPDATA) {
         return Join-Path $env:LOCALAPPDATA 'Hornhoof Trading\kits'
@@ -169,7 +140,10 @@ function Get-KitRootDir {
 function Save-KitArchive {
     param([string]$Path)
     # A kit the ship does not have itself comes from the release; install.ps1 names it.
-    $url = if ($env:HORNHOOF_KIT_URL) { $env:HORNHOOF_KIT_URL } else { "$($env:HORNHOOF_KIT_ORIGIN)/kits/windows-$HH_ARCH/hornhoof.zip" }
+    # Downloaded from the release page, it is given neither address: the ZIP stands beside it there.
+    $url = if ($env:HORNHOOF_KIT_URL) { $env:HORNHOOF_KIT_URL }
+        elseif ($env:HORNHOOF_KIT_ORIGIN) { "$($env:HORNHOOF_KIT_ORIGIN)/kits/windows-$HH_ARCH/hornhoof.zip" }
+        else { "https://github.com/Invariant0x/hornhoof/releases/download/v$HH_VERSION/hornhoof-$HH_VERSION-windows-$HH_ARCH.zip" }
     if ($url -notmatch '^https://') {
         Fail-Installer 'Use the PowerShell command from Hornhoof to download this kit.'
     }
@@ -181,30 +155,6 @@ function Save-KitArchive {
     } catch {
         Fail-Installer 'Cannot download the kit. Try again.'
     }
-}
-
-# Docker's classic store addresses an image by the config, containerd by the manifest.
-# Both IDs come from the checked release. Never trust the current owner of a mutable tag.
-function Select-KitImage {
-    param([string]$ManifestPath, [string]$DockerExe)
-    $byManifest = '@IMAGE_MANIFEST@'
-    $byConfig = '@IMAGE_CONFIG@'
-    if ($byManifest -notmatch '^sha256:' -or $byConfig -notmatch '^sha256:' -or $byManifest -eq $byConfig) { return }
-    # Under Stop, Windows PowerShell 5.1 turns what a program writes to its error output into a failure.
-    $ErrorActionPreference = 'Continue'
-    $global:LASTEXITCODE = 0
-    $backend = (& $DockerExe info --format '{{json .DriverStatus}}' 2>$null) -join ''
-    if ($LASTEXITCODE -ne 0) { return }
-    if ($backend -match 'io\.containerd\.snapshotter') { $selected = $byManifest }
-    elseif ($backend -match '\[') { $selected = $byConfig }
-    else { return }
-    $text = [IO.File]::ReadAllText($ManifestPath)
-    if ($text -notmatch '"image_id"\s*:\s*"(sha256:[0-9a-f]{64})"') { Fail-Installer 'Invalid kit manifest.' }
-    $saved = $Matches[1]
-    if ($saved -eq $selected) { return }
-    if ($saved -ne $byManifest -and $saved -ne $byConfig) { Fail-Installer 'Kit image identity mismatch.' }
-    [IO.File]::WriteAllText($ManifestPath, $text.Replace($saved, $selected))
-    Write-Say 'Selected the verified image ID for this Docker installation.'
 }
 
 function Find-DockerExe {
@@ -406,7 +356,7 @@ function Ensure-DockerReady {
 
 function Remove-StaleWorkDirs {
     param([string]$KitsRoot)
-    # A run killed before its finally block (process killed, power loss) leaves its .tmp./.sig. folder with a
+    # A run killed before its finally block (process killed, power loss) leaves its .tmp. folder with a
     # full archive copy. Remove only real folders of exactly that shape, untouched for over an hour; a live run
     # writes into its folder within minutes. Mirrors hh_clean_stale_work in install.sh.in.
     # Not run on Windows yet: no PowerShell where this was written; checked by structure only.
@@ -415,7 +365,7 @@ function Remove-StaleWorkDirs {
     Get-ChildItem -LiteralPath $KitsRoot -Directory -Force -ErrorAction SilentlyContinue |
         Where-Object {
             ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0 -and
-            $_.Name -cmatch '^\.(tmp|sig)\.[0-9a-f]{32}$' -and
+            $_.Name -cmatch '^\.tmp\.[0-9a-f]{32}$' -and
             $_.LastWriteTimeUtc -lt $cutoff
         } |
         ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }
@@ -439,23 +389,6 @@ function Install-VerifiedKit {
         Assert-NotReparsePoint -Path $binDir -Label 'installed bin directory'
         Assert-NotReparsePoint -Path $manifestPath -Label 'installed manifest'
         Assert-NotReparsePoint -Path $launcherPath -Label 'installed launcher'
-        if ($env:HORNHOOF_PUBKEY) {
-            $sigWork = Join-Path $parent ('.sig.' + [Guid]::NewGuid().ToString('N'))
-            New-Item -ItemType Directory -Path $sigWork -Force | Out-Null
-            try {
-                $sigZip = Join-Path $sigWork 'kit.zip'
-                Save-KitArchive -Path $sigZip
-                $existingHash = (Get-FileHash -LiteralPath $sigZip -Algorithm SHA256).Hash.ToLowerInvariant()
-                if ($existingHash -ne $HH_SHA256.ToLowerInvariant()) {
-                    Fail-Installer "SHA-256 mismatch. Expected $HH_SHA256, got $existingHash."
-                }
-                Verify-ReleaseSignature -ZipPath $sigZip -WorkDir $sigWork
-            } finally {
-                if (Test-Path -LiteralPath $sigWork) {
-                    Remove-Item -LiteralPath $sigWork -Recurse -Force -ErrorAction SilentlyContinue
-                }
-            }
-        }
         Write-Say "Version $HH_VERSION is already installed."
         return $launcherPath
     }
@@ -471,7 +404,6 @@ function Install-VerifiedKit {
         if ($actualHash -ne $HH_SHA256.ToLowerInvariant()) {
             Fail-Installer "SHA-256 mismatch. Expected $HH_SHA256, got $actualHash. Stopping before unpack."
         }
-        Verify-ReleaseSignature -ZipPath $zipPath -WorkDir $work
         Write-Say 'Archive SHA-256 verified. Unpacking...'
         $kitStage = Join-Path $work 'kit'
         # Its progress bar makes Windows PowerShell many times slower on an archive this large.
@@ -565,14 +497,24 @@ if ($actualSha -ne $expectedSha) {
 }
 
 $firstCmd = if (@($LauncherArgs).Count -gt 0) { $LauncherArgs[0] } else { '' }
-if ($firstCmd -notin @('install-command', 'verify-release', 'doctor')) {
+if ($firstCmd -notin @('install-command', 'doctor')) {
     $docker = Ensure-DockerReady -FirstCmd $firstCmd -Words $LauncherArgs
-    if ($firstCmd -eq 'join') { Select-KitImage -ManifestPath $installedManifestPath -DockerExe $docker }
     # A command left for after a restart would only do again what this run does now.
     $null = Invoke-Reg delete $RunOnce /v Hornhoof /f
     Remove-Item -LiteralPath (Get-ResumeFile) -Force -ErrorAction SilentlyContinue
 }
 
 Write-Say "Starting Hornhoof $HH_VERSION..."
+# What the launcher tells the person to run again.
+$self = "powershell -ExecutionPolicy Bypass -File `"$PSCommandPath`""
+if ($env:HORNHOOF_INSTANCE -ne $HH_INSTANCE_DEFAULT) { $self = "`$env:HORNHOOF_INSTANCE='$env:HORNHOOF_INSTANCE'; $self" }
+# Run from the text of the ship's command there is no file to name.
+if ($PSCommandPath) { $env:HORNHOOF_INSTALLER = $self }
 & $launcherExe @LauncherArgs
-exit $LASTEXITCODE
+$code = $LASTEXITCODE
+# A running program cannot remove its own folder here: the kit goes after the launcher, with the last installation.
+if ($code -eq 0 -and $firstCmd -eq 'remove') {
+    $left = & $docker ps -a -q --filter label=app.hornhoof.kit=hornhoof-trading
+    if ($LASTEXITCODE -eq 0 -and -not $left) { Remove-Item -LiteralPath $kitsRoot -Recurse -Force -ErrorAction SilentlyContinue }
+}
+exit $code

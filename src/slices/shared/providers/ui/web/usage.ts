@@ -36,7 +36,7 @@ const WORDS = {
 };
 
 export function withNoTelemetry(team: Directory): Directory {
-  return { ...team, subscriptions: team.subscriptions.map(({ limits: _limits, limitsState: _state, ...record }) => record) };
+  return { ...team, subscriptions: team.subscriptions.map(({ limits: _limits, limitsState: _state, signIn: _signIn, ...record }) => record) };
 }
 
 function wordsFor(language: string) {

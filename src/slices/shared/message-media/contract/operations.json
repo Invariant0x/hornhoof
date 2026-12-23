@@ -33,7 +33,8 @@
     },
     "output": {
       "outcome": "confirmed | refused",
-      "ids": "the files bound to this letter (now sent)"
+      "ids": "the files bound to this letter (now sent)",
+      "reason": "when refused: invalid_thread"
     },
     "rule": "same sender rules as attach. Only files bound to exactly this letter (for a group or a meeting: this recipient's letter) change. Only a confirmed file is exported to the agent"
   },
@@ -50,7 +51,8 @@
     },
     "output": {
       "outcome": "released | refused",
-      "ids": "the files that are drafts again"
+      "ids": "the files that are drafts again",
+      "reason": "when refused: invalid_thread"
     },
     "rule": "same sender rules as attach. Only files bound to exactly this letter (for a group or a meeting: this recipient's letter, not yet confirmed) change; their draft day starts again, once no agent holds the file"
   },
@@ -89,9 +91,63 @@
     },
     "output": {
       "outcome": "recorded | refused",
-      "reason": "when refused: media_not_found | not_attached",
+      "reason": "when refused: media_not_found | not_attached | not_yours",
       "id": "when refused: the attachment the reason is about"
     },
     "rule": "only the agent of a direct conversation (principal crew:<agentId>, never the owner) writes it, only for a file that was sent to it (a file of its group or meeting counts when export would give it); the last turn's outcome replaces the one before. The owner reads it with GET /{thread}/media/{id}/delivery. Anything outside the closed sets is Invalid; another principal or a group thread is Forbidden"
+  },
+  "hand": {
+    "callers": ["shared/inbox", "shared/assignments"],
+    "caller": "who passes a file on for an agent: a letter or a task that names it",
+    "input": {
+      "agent": "the agent who passes it",
+      "file": "its id, or its name (the newest such)",
+      "thread": "where it goes: direct:<agentId>, group:<id> or meeting:task/<taskId>"
+    },
+    "output": {
+      "outcome": "handed | refused",
+      "id": "when handed: the new record, then size, name and type",
+      "reason": "when refused: media_not_found"
+    },
+    "rule": "only a sent file the agent may see: what it made, its own talk, the crew's, a group or a meeting where it receives it. The new record shows the same bytes and is there for good"
+  },
+  "names": {
+    "callers": ["shared/assignments"],
+    "caller": "shared/assignments, for the letter of a task",
+    "input": { "thread": "meeting:task/<taskId>" },
+    "output": { "names": "the names of the files that are there for good" },
+    "rule": "read only"
+  },
+  "line": {
+    "callers": ["shared/providers"],
+    "serviceActors": { "shared/providers": "providers" },
+    "caller": "shared/providers, as its service account, when a line of an agent is about to start",
+    "input": { "agent": "the agent of the line", "task": "the task of the line; absent for a line without one" },
+    "output": { "url": "the listener on this computer", "token": "the line's own, for Authorization: Bearer" },
+    "rule": "GET url gives {files: [{id, name, type, size, in}]}; GET url/get?id= the bytes; POST url/put?name= a file the agent made, kept with the line's task, else in the agent's own talk"
+  },
+  "on": {
+    "callers": ["shared/providers"],
+    "serviceActors": { "shared/providers": "providers" },
+    "caller": "shared/providers, as its service account, when a turn of an agent about a task starts and when it ends",
+    "input": { "agent": "the agent of the turn", "task": "the task of the turn; absent when the turn has ended" },
+    "output": {},
+    "rule": "a line of the agent that was told of no task works with this one: what it hands in goes to the task, its list starts with the task's files. A client's session keeps its line over many turns, so the task is told for each and taken away with it"
+  },
+  "line_end": {
+    "callers": ["shared/providers"],
+    "serviceActors": { "shared/providers": "providers" },
+    "caller": "shared/providers, as its service account, when the line ends",
+    "input": { "token": "as line gave it" },
+    "output": {},
+    "rule": "the token does nothing any more"
+  },
+  "agent": {
+    "callers": ["shared/machines"],
+    "serviceActors": { "shared/machines": "machines" },
+    "caller": "shared/machines, for a line of an agent on a joined computer",
+    "input": { "agent": "the agent", "task": "its task there, or null", "file": "{do: list} | {do: get, id, from} | {do: put, name, from, data, done}: pieces in base64" },
+    "output": { "status": "the HTTP status for the line", "body": "its body" },
+    "rule": "the same as the line's own requests"
   }
 }

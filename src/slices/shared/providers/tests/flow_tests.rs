@@ -441,7 +441,12 @@ async fn isolated_clients_and_attached_sessions() {
         StatusCode::FORBIDDEN
     );
     for _ in 0..2 {
-        assert_eq!(order(taken.clone(), true).await.status(), StatusCode::OK);
+        let answered = order(taken.clone(), true).await;
+        let status = answered.status();
+        let body = axum::body::to_bytes(answered.into_body(), MAX_BODY)
+            .await
+            .unwrap();
+        assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
     }
     let listed = profiles::list(&app.runtime).await.unwrap();
     let copies = listed["profiles"]
@@ -658,12 +663,6 @@ async fn isolated_clients_and_attached_sessions() {
     assert_eq!(up1["response_format"]["json_schema"]["strict"], true);
     assert_eq!(up1["response_format"]["json_schema"]["schema"], schema);
     assert_eq!(up1["temperature"], json!(0.1));
-    assert!(
-        up1["max_tokens"]
-            .as_u64()
-            .is_some_and(|n| (1..=2048).contains(&n))
-    );
-    assert!(up1.get("max_completion_tokens").is_none());
     assert_eq!(up1["stream"], true);
 
     assert_eq!(ask(&app, &local_oai, "hugo").await, "OpenCode answered");
@@ -680,271 +679,6 @@ async fn isolated_clients_and_attached_sessions() {
             "profile {other_id} must stay plain"
         );
     }
-    fs::write(root.join("passed"), []).unwrap();
-}
-
-/// The captain (R6) with F65 (T1): a reviewer's turn without its packet, end to end through chat_reply on a
-/// real profile (the fixture above: an `api` profile, the stub launcher, the model's answer through the
-/// runtime's test upstream, which counts every call): with a packet too
-/// large, 409 review_refused with the reason; the model is never called and no CLI session is opened for
-/// the agent; the profile's calls are not charged and nothing ran is recorded; a repeat of the same
-/// requestId is refused again (no reply was kept); the record of the reviewer's earlier turn with its
-/// packet stays the fact; the agent is not left working. F65 K0: the order is refusal, charge, record
-/// (F1), model. A turn with its packet whose record cannot be written is 503 and, charged before its record,
-/// counted; one over the profile's limit is 429 and leaves no record; a second one while the first holds the
-/// reservation is 409 and leaves nothing (a pin, F65). The next plain turn of that agent
-/// on that profile runs (the turn's reservation was freed) and is charged.
-#[tokio::test]
-async fn a_refused_reviewers_turn_reaches_no_model_and_is_not_charged() {
-    let Some(root) = own_process("HORNHOOF_MOCK_REVIEW_REFUSED") else {
-        return;
-    };
-    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
-    // Every call of the model (not the profile's own check when it is added).
-    let model_calls = Arc::new(AtomicUsize::new(0));
-    let counted = model_calls.clone();
-    let crew = Arc::new(std::sync::Mutex::new(Value::Null));
-    let crew_now = crew.clone();
-    /// task-copies: t-built has its packet, any other task's is too large.
-    fn too_large(
-        _: &app_core::access::Principal,
-        op: &str,
-        input: Value,
-    ) -> Result<Value, app_platform::operations::OperationError> {
-        assert_eq!(op, "review_packet");
-        if input["taskId"] == "t-built" {
-            return Ok(json!({
-                "outcome": "built",
-                "commit": "c".repeat(40),
-                "mergeBase": "b".repeat(40),
-                "packet": "Review packet\ntask: t-built\n+x\n",
-                "packetSha256": "d".repeat(64),
-            }));
-        }
-        Ok(json!({ "outcome": "too_large" }))
-    }
-    let app: Shared = Arc::new(Bridge {
-        crew: mirror::Crew(Arc::new(move || Some(crew_now.lock().unwrap().clone()))),
-        copies: task_copy::Copies {
-            call: too_large,
-            ..task_copy::Copies::default()
-        },
-        ..Bridge::with_runtime(runtime::Runtime::with_test_mock(Arc::new(move |req| {
-            let counted = counted.clone();
-            Box::pin(async move {
-                if !String::from_utf8_lossy(&req.body).contains("Reply OK.") {
-                    counted.fetch_add(1, SeqCst);
-                }
-                Some(runtime::gateway::MockRes {
-                    status: 200,
-                    content_type: "application/json".into(),
-                    chunks: vec![
-                        json!({"choices":[{"message":{"content": "OpenCode answered"}}]})
-                            .to_string()
-                            .into_bytes(),
-                    ],
-                })
-            })
-        })))
-    });
-    let id = add(
-        &app,
-        json!({"action":"add","kind":"api","key":"test","name":"Fixture"}),
-    )
-    .await;
-    *crew.lock().unwrap() = json!({
-        "members": [{"id": "rev", "kind": "agent", "subscriptionId": "s1"}],
-        "subscriptions": [
-            {"id": "s1", "provider": "OpenAI", "machineId": "local", "profileId": id, "enabled": true}
-        ]
-    });
-    // The reviewer's earlier turn of t1 carried its packet: its record is the fact.
-    let providers = app_platform::storage::Store::current()
-        .for_slice("shared/providers")
-        .unwrap();
-    let earlier = reviewed::ForTurn {
-        agent: "rev".into(),
-        task: "t1".into(),
-        status: "carried",
-        carried: Some(reviewed::Carried {
-            commit: "c".repeat(40),
-            merge_base: "b".repeat(40),
-            sha256: "a".repeat(64),
-            redacted: 0,
-        }),
-    };
-    let crew_value = crew.lock().unwrap().clone();
-    reviewed::keep(
-        &providers,
-        reviewed::of_turn(&crew_value, &id, &earlier, 7).unwrap(),
-    )
-    .unwrap();
-    let fact = || {
-        reviewed::read(
-            &providers,
-            &app_platform::facts::PacketQuery {
-                agent_id: "rev".into(),
-                subscription_id: "s1".into(),
-                task_id: "t1".into(),
-                since: 0,
-            },
-        )
-        .map(|p| (p.packet_sha256, p.at))
-    };
-    assert_eq!(fact(), Some(("a".repeat(64), 7)));
-
-    let ran = || {
-        providers
-            .read_json::<Value>("state/providers.ran.json")
-            .ok()
-            .flatten()
-    };
-    let (calls_before, charged_before, ran_before) =
-        (model_calls.load(SeqCst), charged_to(&app, &id).await, ran());
-    let review = |request_id: &str| {
-        json!({
-            "expectedProfile": id, "agentId": "rev", "message": "Review the task",
-            "taskId": "t1", "taskTurn": "review", "requestId": request_id,
-        })
-    };
-    let refused = |request: Value| {
-        let app = app.clone();
-        async move {
-            let res = chat_reply(State(app), Body::from(request.to_string())).await;
-            let status = res.status();
-            let bytes = to_bytes(res.into_body(), MAX_BODY).await.unwrap();
-            (status, serde_json::from_slice::<Value>(&bytes).unwrap())
-        }
-    };
-    {
-        let (request_id, reason, settings) = ("rv-too-large", "too_large", Value::Null);
-        for attempt in ["first", "repeat"] {
-            let (status, body) = refused(review(request_id)).await;
-            assert_eq!(status, StatusCode::CONFLICT, "{reason} {attempt}: {body}");
-            assert_eq!(
-                (&body["code"], &body["reason"], &body["settings"]),
-                (&json!("review_refused"), &json!(reason), &settings),
-                "{reason} {attempt}: {body}"
-            );
-            assert!(body.get("reply").is_none(), "{body}");
-        }
-    }
-    // Liza (R6, 1): a turn with its packet whose record (F1) cannot be written does not start: 503, no
-    // model. The fixture's platform holds no crew document, so the record of this reviewer's turn cannot
-    // be written.
-    assert!(
-        reviewed::record(&id, &earlier).is_err(),
-        "the record could be written here"
-    );
-    let mut unrecorded = review("rv-unrecorded");
-    unrecorded["taskId"] = json!("t-built");
-    let (status, body) = refused(unrecorded).await;
-    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
-    assert_eq!(
-        (&body["code"], &body["reason"]),
-        (
-            &json!("review_unavailable"),
-            &json!("packet_facts_unavailable")
-        ),
-        "{body}"
-    );
-    assert_eq!(
-        model_calls.load(SeqCst),
-        calls_before,
-        "the model was called"
-    );
-    let target = profiles::target(Some(id.as_str())).unwrap();
-    assert!(
-        !app.runtime.has_room_for_test(&target, "rev").await,
-        "a CLI session was opened for the refused reviewer"
-    );
-    // K0: charged before its record (the lesser harm); the refused ones (409) were not.
-    assert_eq!(
-        charged_to(&app, &id).await,
-        json!(charged_before.as_u64().unwrap() + 1),
-        "a refused turn was charged, or the unrecorded one was not"
-    );
-    assert_eq!(ran(), ran_before, "a refused turn recorded what ran");
-    let limit = |n: Value| {
-        let app = app.clone();
-        let id = id.clone();
-        async move {
-            let body = json!({"action": "limit", "id": id, "limit": n});
-            let res = profiles_change(State(app), None, None, Body::from(body.to_string())).await;
-            assert_eq!(res.status(), StatusCode::OK);
-        }
-    };
-    // F65 K0: the order is refusal, charge, record (F1), model. A turn refused by the profile's limit
-    // (429) writes no record, so no packet stands recorded that no model saw.
-    let charged_now = charged_to(&app, &id).await;
-    limit(charged_now.clone()).await;
-    let mut over = review("rv-over-limit");
-    over["taskId"] = json!("t-built");
-    let res = chat_reply(State(app.clone()), Body::from(over.to_string())).await;
-    assert_eq!(
-        res.status(),
-        StatusCode::TOO_MANY_REQUESTS,
-        "the record was tried before the limit"
-    );
-    assert_eq!(charged_to(&app, &id).await, charged_now);
-    assert_eq!(
-        model_calls.load(SeqCst),
-        calls_before,
-        "the model was called"
-    );
-    assert_eq!(
-        fact(),
-        Some(("a".repeat(64), 7)),
-        "a refused turn left a record"
-    );
-    limit(json!(0)).await;
-    // F65 (a pin): a second turn of the same reviewer on the same profile while one is running (its
-    // reservation held) is 409 before anything else: no packet built, no record, nothing ran, no model.
-    // Were the reservation ever moved below the record, two turns at once could leave a turn on P0
-    // answering after the other recorded P1; this fails first.
-    let reviewed_file = || {
-        providers
-            .read_json::<Value>("state/providers.reviewed.json")
-            .ok()
-            .flatten()
-    };
-    let (reviewed_before, ran_held) = (reviewed_file(), ran());
-    let Ok(running) = app.hub.reserve(&id, "rev") else {
-        panic!("the reviewer's turn could not be held running");
-    };
-    let mut second = review("rv-second");
-    second["taskId"] = json!("t-built");
-    let res = chat_reply(State(app.clone()), Body::from(second.to_string())).await;
-    assert_eq!(res.status(), StatusCode::CONFLICT);
-    drop(running);
-    assert_eq!(
-        reviewed_file(),
-        reviewed_before,
-        "the second turn wrote a record"
-    );
-    assert_eq!(ran(), ran_held, "the second turn recorded what ran");
-    assert_eq!(
-        model_calls.load(SeqCst),
-        calls_before,
-        "the model was called"
-    );
-    assert_eq!(charged_to(&app, &id).await, charged_now);
-    assert_eq!(
-        fact(),
-        Some(("a".repeat(64), 7)),
-        "the earlier turn's record was replaced"
-    );
-    let working = app_core::activity::snapshot().into_iter().any(|s| {
-        s.source == app_core::activity::Source::Agent
-            && s.subject == "rev"
-            && s.state == app_core::activity::State::Working
-    });
-    assert!(!working, "the refused reviewer was left working");
-
-    // The next plain turn of that agent on that profile runs, and is the one called and charged.
-    assert_eq!(ask(&app, &id, "rev").await, "OpenCode answered");
-    assert!(model_calls.load(SeqCst) > calls_before);
-    assert_ne!(charged_to(&app, &id).await, charged_before);
     fs::write(root.join("passed"), []).unwrap();
 }
 
@@ -1049,18 +783,16 @@ async fn a_call_the_pause_cut_in_flight_is_marked_started_with_its_own_text() {
 
 /// F65 H1, H2 (pins of the hook-up): on a profile of an OpenCode runtime (`api`) only a task's work turn
 /// with a repository goes to a task's lane. A task without a repository runs through the runtime as before
-/// (its upstream once more) and makes no task's lane; so does a reviewer's turn with its packet (at
-/// `chat::reply`: the route's record F1 needs a crew document this fixture cannot write). A reviewer's turn
-/// refused (no packet) reaches no model and makes no lane either.
+/// (its upstream once more) and makes no task's lane.
 #[tokio::test]
-async fn an_api_profiles_turn_without_a_repository_or_for_review_runs_through_the_runtime() {
+async fn an_api_profiles_turn_without_a_repository_runs_through_the_runtime() {
     let Some(root) = own_process("HORNHOOF_MOCK_API_NO_LANE") else {
         return;
     };
     use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
     let model_calls = Arc::new(AtomicUsize::new(0));
     let counted = model_calls.clone();
-    /// task-copies: no task has a repository, and no packet is built.
+    /// task-copies: no task has a repository.
     fn plain(
         _: &app_core::access::Principal,
         op: &str,
@@ -1068,7 +800,6 @@ async fn an_api_profiles_turn_without_a_repository_or_for_review_runs_through_th
     ) -> Result<Value, app_platform::operations::OperationError> {
         match op {
             "path_of" => Ok(json!({ "outcome": "none" })),
-            "review_packet" => Ok(json!({ "outcome": "too_large" })),
             other => panic!("task-copies was asked for {other}"),
         }
     }
@@ -1134,41 +865,6 @@ async fn an_api_profiles_turn_without_a_repository_or_for_review_runs_through_th
         "a task without a repository got a lane"
     );
 
-    // H2: a reviewer's turn without a packet: refused, no model, no lane.
-    let before = model_calls.load(SeqCst);
-    let review = json!({
-        "expectedProfile": id, "agentId": "rev", "message": "Review the task",
-        "taskId": "t1", "taskTurn": "review", "requestId": "h2-refused",
-    });
-    let res = chat_reply(State(app.clone()), Body::from(review.to_string())).await;
-    assert_eq!(res.status(), StatusCode::CONFLICT);
-    let bytes = to_bytes(res.into_body(), MAX_BODY).await.unwrap();
-    let body: Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(body["code"], "review_refused", "{body}");
-    assert_eq!(model_calls.load(SeqCst), before, "the model was called");
-    assert!(no_lane("t1").await, "a refused reviewer got a lane");
-
-    // H2: a reviewer's turn with its packet (as chat_turn hands it on): the runtime answers, no lane.
-    let target = profiles::target(Some(id.as_str())).unwrap();
-    let turn = app.hub.reserve(&id, "rev").ok().unwrap();
-    let carried = json!({
-        "agentId": "rev", "message": "Review the task\n\nReview packet\n+x\n",
-        "taskId": "t1", "taskTurn": "review",
-    });
-    let reply = chat::reply(
-        &target,
-        carried,
-        &app.runtime,
-        &app.codex,
-        &app.lanes,
-        &turn,
-        (None, &mut |_| Ok(())),
-    )
-    .await;
-    drop(turn);
-    assert_eq!(reply, Ok("OpenCode answered".to_owned()));
-    assert_eq!(model_calls.load(SeqCst), before + 1);
-    assert!(no_lane("t1").await, "a reviewer got a task's lane");
     fs::write(root.join("passed"), []).unwrap();
 }
 
@@ -1267,158 +963,23 @@ async fn a_task_turn_whose_lane_has_no_gateway_is_refused_before_it_is_charged()
     fs::write(root.join("passed"), []).unwrap();
 }
 
-/// P-1 (Liza): a task's turn on a Codex profile outside a container is refused by the route (409
-/// `codex_task_unavailable`) before it is held, charged or its copy opened.
+/// A `codex_api` profile is saved by the rules of `api` without an OpenCode check (no request reaches its
+/// provider), and the runtime never runs OpenCode for it (`call` refuses its chat and its lane, 400): Codex
+/// runs its turns.
 #[tokio::test]
-async fn a_codex_task_turn_outside_a_container_is_refused_before_it_is_charged() {
-    let Some(root) = own_process("HORNHOOF_MOCK_CODEX_NO_PIN_UNCHARGED") else {
-        return;
-    };
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
-    static OPENED_COPY: AtomicBool = AtomicBool::new(false);
-    let model_calls = Arc::new(AtomicUsize::new(0));
-    let counted = model_calls.clone();
-    /// task-copies: every task has its ready copy.
-    fn ready(
-        _: &app_core::access::Principal,
-        op: &str,
-        input: Value,
-    ) -> Result<Value, app_platform::operations::OperationError> {
-        assert_eq!(op, "path_of");
-        let task = input["taskId"].as_str().unwrap_or_default();
-        Ok(json!({ "outcome": "ready", "branch": format!("task-{task}") }))
-    }
-    /// task-copies' `open_copy`: never reached by a refused turn.
-    fn lend(
-        _: &app_core::access::Principal,
-        _: &str,
-        _: Value,
-    ) -> Result<super::super::Lent, app_platform::operations::OperationError> {
-        OPENED_COPY.store(true, SeqCst);
-        Err(app_platform::operations::OperationError::Internal)
-    }
-    let app: Shared = Arc::new(Bridge {
-        copies: task_copy::Copies {
-            path_of: ready,
-            open: lend,
-            call: ready,
-        },
-        ..Bridge::with_runtime(runtime::Runtime::with_test_mock(Arc::new(move |_| {
-            counted.fetch_add(1, SeqCst);
-            Box::pin(async {
-                Some(runtime::gateway::MockRes {
-                    status: 200,
-                    content_type: "application/json".into(),
-                    chunks: vec![
-                        json!({"choices":[{"message":{"content": "answered"}}]})
-                            .to_string()
-                            .into_bytes(),
-                    ],
-                })
-            })
-        })))
-    });
-    let id = add(
-        &app,
-        json!({"action":"add","kind":"codex_api","key":"test","name":"Codex"}),
-    )
-    .await;
-    let (charged_before, calls_before) = (charged_to(&app, &id).await, model_calls.load(SeqCst));
-    let work = json!({
-        "expectedProfile": id, "agentId": "mira", "message": "First question",
-        "taskId": "t-repo", "taskTurn": "work",
-    });
-    let res = chat_reply(State(app.clone()), Body::from(work.to_string())).await;
-    assert_eq!(res.status(), StatusCode::CONFLICT);
-    let bytes = to_bytes(res.into_body(), MAX_BODY).await.unwrap();
-    let body: Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(body["reason"], "codex_task_unavailable", "{body}");
-    assert_eq!(
-        charged_to(&app, &id).await,
-        charged_before,
-        "a refused turn was charged"
-    );
-    assert_eq!(
-        model_calls.load(SeqCst),
-        calls_before,
-        "the model was called"
-    );
-    assert!(!OPENED_COPY.load(SeqCst), "the copy was opened");
-    fs::write(root.join("passed"), []).unwrap();
-}
-
-/// Codex seam: a `codex_api` profile does tasks only. Its turn without one (an employee's chat, a reviewer's
-/// turn, the owner's own chat) and its terminal are 409 `profile_not_supported` before anything is charged,
-/// opened or asked. A `plan` task outside a container has no line (`codex_task_unavailable`), and its copy is
-/// not opened. A card's `facts` is not refused that way. A `codex_api` profile is saved by the rules of `api`
-/// without an OpenCode check (no request reaches its provider), and the runtime never runs OpenCode for it
-/// (`call` refuses its chat and its lane, 400).
-#[tokio::test]
-async fn a_codex_turn_on_a_profile_not_made_for_it_is_refused_before_it_is_charged() {
+async fn the_runtime_runs_no_opencode_for_a_codex_api_profile() {
     let Some(root) = own_process("HORNHOOF_MOCK_CODEX_PROFILE_NOT_SUPPORTED") else {
         return;
     };
-    // "Main" is a confirmed profile here (a chat goes only to one): its sign-in was probed before the turn.
-    profiles::set_connected("main", true).unwrap();
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
-    static OPENED: AtomicBool = AtomicBool::new(false);
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
     let upstream_calls = Arc::new(AtomicUsize::new(0));
     let counted = upstream_calls.clone();
-    /// task-copies: every task has its ready copy.
-    fn ready(
-        _: &app_core::access::Principal,
-        op: &str,
-        input: Value,
-    ) -> Result<Value, app_platform::operations::OperationError> {
-        assert_eq!(op, "path_of");
-        let task = input["taskId"].as_str().unwrap_or_default();
-        Ok(json!({ "outcome": "ready", "branch": format!("task-{task}") }))
-    }
-    /// task-copies' `open_copy`: never reached by a refused turn.
-    fn lend(
-        _: &app_core::access::Principal,
-        _: &str,
-        _: Value,
-    ) -> Result<super::super::Lent, app_platform::operations::OperationError> {
-        OPENED.store(true, SeqCst);
-        Err(app_platform::operations::OperationError::Internal)
-    }
-    let app: Shared = Arc::new(Bridge {
-        copies: task_copy::Copies {
-            path_of: ready,
-            open: lend,
-            call: ready,
-        },
-        ..Bridge::with_runtime(runtime::Runtime::with_test_mock(Arc::new(move |_| {
+    let app: Shared = Arc::new(Bridge::with_runtime(runtime::Runtime::with_test_mock(
+        Arc::new(move |_| {
             counted.fetch_add(1, SeqCst);
-            Box::pin(async {
-                Some(runtime::gateway::MockRes {
-                    status: 200,
-                    content_type: "application/json".into(),
-                    chunks: vec![
-                        json!({"choices":[{"message":{"content": "answered"}}]})
-                            .to_string()
-                            .into_bytes(),
-                    ],
-                })
-            })
-        })))
-    });
-    let refused = |res: Response| async move {
-        let status = res.status();
-        let bytes = to_bytes(res.into_body(), MAX_BODY).await.unwrap();
-        (status, serde_json::from_slice::<Value>(&bytes).unwrap())
-    };
-    // `plan` with a task outside a container: there is no line, and its copy is not opened.
-    let plan_work = json!({
-        "expectedProfile": "main", "agentId": "mira", "message": "First question",
-        "taskId": "t-repo", "taskTurn": "work",
-    });
-    let (status, body) =
-        refused(chat_reply(State(app.clone()), Body::from(plan_work.to_string())).await).await;
-    assert_eq!(status, StatusCode::CONFLICT, "{body}");
-    assert_eq!(body["reason"], "codex_task_unavailable", "{body}");
-    assert!(!OPENED.load(SeqCst), "the copy was opened");
+            Box::pin(async { None })
+        }),
+    )));
     // `codex_api`: saved by the rules of `api`, with no request to its provider (no OpenCode check).
     let id = add(
         &app,
@@ -1438,80 +999,6 @@ async fn a_codex_turn_on_a_profile_not_made_for_it_is_refused_before_it_is_charg
             "{op}"
         );
     }
-    let charged = charged_to(&app, &id).await;
-    for (case, asked) in [
-        (
-            "an employee's chat",
-            json!({"expectedProfile": id, "agentId": "mira", "message": "First question"}),
-        ),
-        (
-            "a reviewer's turn",
-            json!({
-                "expectedProfile": id, "agentId": "mira", "message": "First question",
-                "taskId": "t-repo", "taskTurn": "review",
-            }),
-        ),
-        (
-            "the owner's own chat",
-            json!({"expectedProfile": id, "message": "First question"}),
-        ),
-    ] {
-        let (status, body) =
-            refused(chat_reply(State(app.clone()), Body::from(asked.to_string())).await).await;
-        assert_eq!(status, StatusCode::CONFLICT, "{case}: {body}");
-        assert_eq!(body["reason"], "profile_not_supported", "{case}: {body}");
-    }
-    assert_eq!(
-        charged_to(&app, &id).await,
-        charged,
-        "a refused turn was charged"
-    );
-    assert_eq!(upstream_calls.load(SeqCst), 0, "the model was called");
-    assert!(!OPENED.load(SeqCst), "the copy was opened");
-    // Its terminal: refused for every caller's view and keystrokes; a card's facts is not refused so.
-    let owner = || {
-        Some(axum::Extension(app_core::access::Access {
-            user: Some(app_core::access::Principal {
-                id: "cap".into(),
-                name: "Captain".into(),
-                email: "cap@example.test".into(),
-                owner: true,
-            }),
-            external: false,
-            begin: Arc::new(|_| None),
-            end: Arc::new(String::new),
-        }))
-    };
-    for asked in [
-        json!({"expectedProfile": id, "agentId": "mira", "action": "attach", "start": true}),
-        json!({"expectedProfile": id, "agentId": "mira", "action": "input", "connection": "c1", "seq": 1, "data": "x"}),
-    ] {
-        let (status, body) = refused(
-            session_info(
-                State(app.clone()),
-                None,
-                owner(),
-                Body::from(asked.to_string()),
-            )
-            .await,
-        )
-        .await;
-        assert_eq!(status, StatusCode::CONFLICT, "{asked}: {body}");
-        assert_eq!(body["reason"], "profile_not_supported", "{asked}: {body}");
-    }
-    let facts = json!({"expectedProfile": id, "agentId": "mira", "action": "facts"});
-    let (_, body) = refused(
-        session_info(
-            State(app.clone()),
-            None,
-            owner(),
-            Body::from(facts.to_string()),
-        )
-        .await,
-    )
-    .await;
-    assert_ne!(body["reason"], "profile_not_supported", "{body}");
-    assert_eq!(upstream_calls.load(SeqCst), 0, "the model was called");
     fs::write(root.join("passed"), []).unwrap();
 }
 
@@ -1932,9 +1419,6 @@ mod fleet_chat_tests;
 
 #[path = "failure_reason_tests.rs"]
 mod failure_reason_tests;
-
-#[path = "turn_ring_tests.rs"]
-mod turn_ring_tests;
 
 /// F54: the turn is the server's own, not the request's. Whoever asked goes away (a closed tab, a cut
 /// connection) and the turn goes on; the same letter asked again gets that one paid answer.

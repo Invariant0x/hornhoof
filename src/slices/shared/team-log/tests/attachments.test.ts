@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
-import { compose, kindOf, marker, mediaCode, split, type MediaFile } from "../ui/web/attachments";
+import { compose, marker, mediaCode, split, type MediaFile } from "../ui/web/attachments";
+import { kindOf } from "#controls";
 
 const photo: MediaFile = { id: "a".repeat(32), name: "кот: рыжий].jpg", type: "image/jpeg", size: 2048 };
 const voice: MediaFile = { id: "b".repeat(32), name: "voice.webm", type: "audio/webm", size: 512 };

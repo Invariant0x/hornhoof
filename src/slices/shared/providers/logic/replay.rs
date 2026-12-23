@@ -31,7 +31,7 @@ use sha2::{Digest, Sha256};
 
 const MAX_KEPT: usize = 256;
 const MAX_KEPT_BYTES: u64 = 8 << 20;
-const MAX_REPLY_BYTES: usize = 1 << 20;
+const MAX_REPLY_BYTES: usize = app_platform::TEXT_BYTES;
 const LIFETIME_MS: u64 = 24 * 60 * 60 * 1000;
 const NOT_MARKED: &str = "Не удалось записать отметку о ходе, ход не начат";
 const FOLDER: &str = "replies";
@@ -88,13 +88,10 @@ impl Of {
 }
 
 /// The place of a turn in a Claude Code journal: the CLI's session and the journal's length before the letter.
-/// `own`: the journal is in the line's own home (a line on its own), else in the profile's.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Trace {
     pub(super) session: String,
     pub(super) offset: u64,
-    #[serde(default)]
-    pub(super) own: bool,
 }
 
 /// Liza (R6, 4): what a request id is given with beside its profile and agent (which are in the key):
@@ -288,7 +285,11 @@ impl Replays {
             .into_iter()
             .map(|entry| Path::new(FOLDER).join(entry.name))
             .filter(|path| path.extension().is_some_and(|e| e == "json"))
-            .filter_map(|path| serde_json::from_slice::<Kept>(&dir.read(path).ok()?).ok()?.of)
+            .filter_map(|path| {
+                serde_json::from_slice::<Kept>(&dir.read(path).ok()?)
+                    .ok()?
+                    .of
+            })
             .find(|of| of.agent == agent && of.request == request)
             .map(|of| of.profile)
     }
@@ -318,8 +319,7 @@ impl Replays {
         };
         self.marking_since().is_some_and(|from| since >= from)
             && (self.0.clock)().saturating_sub(since) < LIFETIME_MS
-            && (dir.stat(SWEPT).is_err()
-                || number(&dir, SWEPT).is_some_and(|swept| since > swept))
+            && (dir.stat(SWEPT).is_err() || number(&dir, SWEPT).is_some_and(|swept| since > swept))
     }
 
     pub(super) fn record(&self, key: &str, letter: &Letter) -> Record {

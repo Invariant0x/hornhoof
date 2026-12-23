@@ -1,6 +1,6 @@
 //! Session cookies belong to this installation, never to a game or API provider.
 use crate::facts::{Pause, Remote, Who};
-use app_core::access::{Access, Principal};
+use app_core::access::{Access, Principal, SignOut};
 use axum::{
     Json,
     extract::{Request, State},
@@ -51,6 +51,13 @@ fn lock_live(live: &Mutex<HashMap<Token, Session>>) -> MutexGuard<'_, HashMap<To
 
 fn notify_change(changed: &watch::Sender<u64>) {
     changed.send_modify(|seq| *seq = seq.wrapping_add(1));
+}
+
+/// The sessions of account `id` go, but those signed in exactly as `kept`, and the expired go with them.
+fn evict(table: &mut HashMap<Token, Session>, id: &str, kept: Option<&Principal>) -> bool {
+    let (now, before) = (SystemTime::now(), table.len());
+    table.retain(|_, s| s.expiry > now && (s.user.id != id || Some(&s.user) == kept));
+    table.len() != before
 }
 
 struct Session {
@@ -237,9 +244,7 @@ impl Sessions {
                     && s.user.owner == user.owner
             })
         });
-        let before = guard.len();
-        guard.retain(|_, s| s.expiry > now && (s.user.id != user.id || s.user == user));
-        let mut removed = guard.len() != before;
+        let mut removed = evict(&mut guard, &user.id, Some(&user));
         if let Some(id) = caller.old
             && guard.get(&id).is_some_and(|s| s.external == remote)
         {
@@ -262,7 +267,8 @@ impl Sessions {
                 replaces,
             },
         );
-        if (remote || removed) && !self.save_sessions(&guard) {
+        // The owner at their own computer gets in even when nothing can be written: there they repair it.
+        if !self.save_sessions(&guard) && (remote || removed) {
             guard.remove(&key);
             return None;
         }
@@ -281,13 +287,24 @@ impl Sessions {
             let before = table.len();
             table.retain(|key, s| s.external != remote || (*key != id && s.replaces != Some(id)));
             if table.len() != before {
-                if remote && !self.save_sessions(&table) {
+                if !self.save_sessions(&table) {
                     self.drop_saved();
                 }
                 notify_change(&self.changed);
             }
         }
         cookie(&caller.name, "", 0, remote)
+    }
+
+    /// Every sign-in of the account `id` ends now, and requests under way with it are cut.
+    fn end_account(&self, id: &str) {
+        let mut table = lock_live(&self.live);
+        if evict(&mut table, id, None) {
+            if !self.save_sessions(&table) {
+                self.drop_saved();
+            }
+            notify_change(&self.changed);
+        }
     }
 }
 
@@ -562,6 +579,9 @@ pub async fn guard(State(gate): State<Gate>, mut req: Request, next: Next) -> Re
     }
     req.extensions_mut().insert(access);
     req.extensions_mut().insert(gate.publication);
+    let sessions = gate.sessions.clone();
+    req.extensions_mut()
+        .insert(SignOut(Arc::new(move |id| sessions.end_account(id))));
     let mut response = dispatch_guarded(
         req,
         next,
@@ -1255,6 +1275,52 @@ mod tests {
             .status(),
             StatusCode::OK
         );
+    }
+
+    #[tokio::test]
+    async fn an_account_signed_out_everywhere_is_refused_at_once_and_the_other_goes_on() {
+        let _guard = crate::work::pause_test_guard().await;
+        let sessions = Sessions::default();
+        let captain = issue_cookie(&sessions, false, true);
+        let headers = HeaderMap::from_iter([(header::HOST, "127.0.0.1:3000".parse().unwrap())]);
+        let crew = Principal {
+            id: "u-crew".into(),
+            name: "Leo".into(),
+            email: "leo@example.test".into(),
+            owner: false,
+        };
+        let raw = (sessions.context(&headers, false).begin)(crew).unwrap();
+        let cookie = raw.split(';').next().unwrap().to_owned();
+        let cleaned = Arc::new(AtomicBool::new(false));
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let app = slow_guarded_app(
+            sessions.clone(),
+            "/api/shared/notes",
+            cleaned.clone(),
+            entered.clone(),
+        );
+        let ask = |cookie: &str| {
+            let request = build_request(Method::GET, "/api/shared/notes", false, Some(cookie));
+            app.clone().oneshot(request)
+        };
+        let request = build_request(Method::POST, "/api/shared/notes", false, Some(&cookie));
+        let inflight = tokio::spawn(app.clone().oneshot(request));
+        entered.notified().await;
+
+        sessions.end_account("u-crew");
+
+        let res = tokio::time::timeout(Duration::from_secs(1), inflight)
+            .await
+            .expect("the request under way is cut")
+            .unwrap()
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+        assert!(cleaned.load(Ordering::SeqCst));
+        assert_eq!(
+            ask(&cookie).await.unwrap().status(),
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(ask(&captain).await.unwrap().status(), StatusCode::OK);
     }
 
     #[tokio::test]

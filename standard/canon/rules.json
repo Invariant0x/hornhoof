@@ -1,5 +1,12 @@
 {
   "version": 2,
+  "git": [
+    "Без репозитория работа не начинается и не считается выполненной. Первым шагом руководитель проекта (старпом) предлагает завести репозиторий или назвать готовый. Пока удалённого репозитория нет, работа идёт в локальном Git, а руководитель настаивает на удалённом: локальный пропадёт вместе с компьютером.",
+    "У каждого исполнителя своя ветка. Как делить ветки, решает руководитель проекта.",
+    "Задача закончена, когда её результат отправлен в репозиторий: код, тексты, таблицы, решения. Принимают то, что лежит в ветке. Ключи и чужие личные данные туда не кладут, крупные материалы дают ссылкой.",
+    "Ветки не копятся: дежурный сводит принятые, слитые удаляет и из сведённого собирает версии. Непринятая и незаконченная работа не удаляется.",
+    "В каком порядке и как сливать, решает команда проекта."
+  ],
   "kinds": {
     "web-server": {
       "title": "Веб-клиент с сервером на Rust (Hornhoof)",
@@ -1178,18 +1185,6 @@
         "entry": "ui/web/index",
         "contract": "contract"
       },
-      "platformModulesForSlices": [
-        "storage",
-        "documents",
-        "work",
-        "owner_link",
-        "operations",
-        "ports",
-        "facts",
-        "activity",
-        "access",
-        "origin"
-      ],
       "platformModulesRestricted": {
         "system": [
           "shared/canon-approval"
@@ -1225,7 +1220,6 @@
         "entry": "ui/web/index",
         "contract": "contract"
       },
-      "platformModulesForSlices": [],
       "platformModulesRestricted": {},
       "coreDir": "src/platform/core",
       "containers": [],
@@ -1239,7 +1233,6 @@
         "entry": "ui/web/index",
         "contract": "contract"
       },
-      "platformModulesForSlices": [],
       "platformModulesRestricted": {},
       "coreDir": "src/platform/core",
       "containers": [],
@@ -1255,7 +1248,6 @@
         "entry": "ui/web/index",
         "contract": "contract"
       },
-      "platformModulesForSlices": [],
       "platformModulesRestricted": {},
       "coreDir": "src/platform/core",
       "containers": [],
@@ -1278,7 +1270,6 @@
         "entry": "ui/web/index",
         "contract": "contract"
       },
-      "platformModulesForSlices": [],
       "platformModulesRestricted": {},
       "coreDir": "src/platform/core",
       "containers": [],

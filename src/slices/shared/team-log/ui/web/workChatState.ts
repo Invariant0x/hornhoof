@@ -36,6 +36,8 @@ export type Thread = Readonly<{
   files: readonly Pending[];
   loading: boolean;
   sending: boolean;
+  /** Who of a group is at an answer now. */
+  writing?: readonly string[];
   error?: "load" | "send";
   /** The machine code of the last refusal, when the server gave one. */
   code?: string;
@@ -43,7 +45,7 @@ export type Thread = Readonly<{
 
 export type ChatPorts = {
   /** The latest lines; with `after`, only those that came after that line (a group). */
-  load: (key: string, after?: string) => Promise<Line[]>;
+  load: (key: string, after?: string) => Promise<Line[] & { writing?: readonly string[] }>;
   /** Sends once; resolves to the replies to append. `clientId` is one per send, for idempotency. `told` takes
       what becomes of this letter. */
   send: (key: string, text: string, history: Line[], clientId: string, told?: (r: Receipt) => void) => Promise<Line[]>;
@@ -140,7 +142,7 @@ export class ChatStore {
       const messages = await this.ports.load(id);
       if (this.loads.get(id) === token) {
         this.readTo.set(id, newest(messages));
-        this.put(id, { messages: [...messages], loading: false });
+        this.put(id, { messages: [...messages], writing: messages.writing, loading: false });
         this.check(id);
       }
     } catch {
@@ -153,7 +155,7 @@ export class ChatStore {
     const t = this.thread(id);
     if (!t.messages || t.loading || t.sending) return;
     const after = this.readTo.get(id);
-    let came: Line[];
+    let came: Line[] & { writing?: readonly string[] };
     try {
       came = await this.ports.load(id, after);
     } catch {
@@ -163,7 +165,7 @@ export class ChatStore {
     if (!now.messages || now.loading || now.sending) return;
     this.readTo.set(id, newest(came, after));
     const messages = joined(now.messages, came);
-    if (messages.length > now.messages.length) this.put(id, { messages });
+    if (messages.length > now.messages.length || String(came.writing ?? "") !== String(now.writing ?? "")) this.put(id, { messages, writing: came.writing });
   }
 
   draft(id: string, text: string) {

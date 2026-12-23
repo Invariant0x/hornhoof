@@ -177,7 +177,12 @@ pub(super) async fn bring(engine: &Engine) -> Result<(), &'static str> {
     // A conversation has one place: a supergroup used before gets nothing more.
     engine
         .change(|s| {
-            let earlier: Vec<String> = s.groups.keys().filter(|c| **c != chat).cloned().collect();
+            let earlier: Vec<String> = s
+                .groups
+                .iter()
+                .filter(|(c, g)| **c != chat && !g.topics.is_empty())
+                .map(|(c, _)| c.clone())
+                .collect();
             for other in earlier {
                 s.close_group(&other);
                 if let Some(g) = s.groups.get_mut(&other) {
@@ -187,7 +192,29 @@ pub(super) async fn bring(engine: &Engine) -> Result<(), &'static str> {
         })
         .map_err(|_| "storage_unavailable")?;
     let chat_id: i64 = chat.parse().map_err(|_| "storage_unavailable")?;
-    for (conversation, name) in groups(engine, owner, mine).await? {
+    let listed = groups(engine, owner, mine).await?;
+    // A conversation that is gone gets no new topic in place of a lost one: what waited for it is dropped,
+    // or it would hold the whole group.
+    engine
+        .change(|s| {
+            let Some(g) = s.groups.get_mut(&chat) else {
+                return;
+            };
+            let gone: Vec<String> = g
+                .topics
+                .iter()
+                .filter(|(c, t)| t.thread_id.is_none() && !listed.iter().any(|(l, _)| l == *c))
+                .map(|(c, _)| c.clone())
+                .collect();
+            for conversation in gone {
+                g.topics.remove(&conversation);
+                g.blocked = None;
+                s.outgoing
+                    .retain(|o| o.chat_id != chat_id || o.conversation != conversation);
+            }
+        })
+        .map_err(|_| "storage_unavailable")?;
+    for (conversation, name) in listed {
         let now = engine.now();
         let missing = engine
             .change(|s| {
@@ -278,7 +305,9 @@ impl Engine {
         if !relay::own_due(&self.heard_at, self.now()) {
             return;
         }
-        let agents = self.directory_agents();
+        let Some(agents) = self.directory_agents() else {
+            return;
+        };
         for (member, link) in links {
             let Some(person) = self.person(&member, &link).filter(|p| p.active) else {
                 continue;
@@ -316,9 +345,7 @@ impl Engine {
                             thread_id: Some(thread),
                             bold: line.who.encode_utf16().count(),
                             text: line.text,
-                            sent_parts: 0,
-                            attempts: 0,
-                            next_at: 0,
+                            ..Default::default()
                         });
                     }
                 });

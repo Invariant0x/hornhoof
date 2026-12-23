@@ -27,6 +27,8 @@ futures-util = { version = "0.3.34", default-features = false, features = ["sink
 
 [dev-dependencies]
 app-platform = { path = "../../platform/server", features = ["test-support"] }
+# The paused clock of the slice tests.
+tokio = { version = "1", features = ["test-util"] }
 
 [build-dependencies]
 app-core = { path = "../../platform/core" }

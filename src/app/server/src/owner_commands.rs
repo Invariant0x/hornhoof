@@ -4,10 +4,9 @@
 //! when no slice declares the name and 64 for a subcommand that is not listed, and the server never starts.
 use std::ffi::OsStr;
 
-/// The names the host serves itself: the platform's own confinement and module runner, and the commands of the
+/// The names the host serves itself: the platform's own module runner, and the commands of the
 /// owner's installation. No slice may declare one of them.
 pub(crate) const HOST_COMMANDS: &[&str] = &[
-    app_platform::work::confine::ARG,
     app_platform::work::module_runner::WORKER_ARG,
     "owner-link",
     "system-owner",
@@ -61,7 +60,7 @@ mod tests {
 
     #[test]
     fn any_other_name_is_an_owner_command_and_never_the_server() {
-        for name in ["work", "check-project", "nobody", "serve", "--port", ""] {
+        for name in ["work", "machines", "nobody", "serve", "--port", ""] {
             assert_eq!(start(name), Start::Owner(name), "{name}");
         }
     }
@@ -93,7 +92,7 @@ mod tests {
     }
 
     /// The owner commands the slices of this repository declare, with the slice that declares each.
-    const DECLARED: [(&str, &str); 1] = [("check-project", "shared/task-copies")];
+    const DECLARED: [(&str, &str); 1] = [("machines", "shared/machines")];
 
     /// Whether the build has this slice: every slice in the full build, the selected ones in a selective build
     /// (APP_SLICE).
@@ -130,7 +129,7 @@ mod tests {
                 assert_eq!(out, "", "{name}");
             }
         }
-        // The full build keeps the proof that names are registered: both declarations reach their slices.
+        // The full build keeps the proof that names are registered: every declaration reaches its slice.
         if option_env!("APP_SLICE").is_none() {
             assert_eq!(reached, DECLARED.len());
         }

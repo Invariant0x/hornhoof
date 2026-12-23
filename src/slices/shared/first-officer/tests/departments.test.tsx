@@ -1,12 +1,10 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { expect, test, vi } from "vitest";
+import { expect, test } from "vitest";
 import { LocaleProvider } from "#locale";
 import type { Directory } from "@contract";
 import { decodePlan, decodeReply } from "../ui/web/decode";
-import { preparePlan } from "../ui/web/mission";
 import { mission } from "../ui/web/missionCopy";
-import { initialChoices, proposal, selectedPlan, type Discussion } from "../ui/web/plan";
-import { proposalPrompt } from "../ui/web/protocol";
+import { initialChoices, proposal, selectedPlan } from "../ui/web/plan";
 import { Review } from "../ui/web/Review";
 import { officerWords } from "../ui/web/words";
 
@@ -42,7 +40,6 @@ const base = {
 };
 const department = { name: "Delivery", purpose: "Keeps the work moving.", lead: "2", tasks: ["1", "2"] };
 const decode = (extra: object) => decodePlan(JSON.stringify({ ...base, ...extra }));
-const refused = (extra: object) => expect(() => decode(extra)).toThrowError(/Invalid proposal/);
 
 test("a plan without departments is unchanged: no field, no section, no new control", () => {
   for (const extra of [{}, { departments: [] }, { departments: null }]) {
@@ -77,26 +74,15 @@ test("a proposed department keeps local ids and a lead taken from the plan's own
   expect(proposal(decode({ departments: [{ ...department, lead: 2, tasks: [1, 2] }] }), team).departments![0]!.taskIds).toHaveLength(2);
 });
 
-test("a wrong department refuses the whole proposal, like a wrong task", () => {
-  refused({ departments: [{ ...department, tasks: ["1", "9"] }] }); // not a task of the plan
-  refused({ departments: [{ ...department, tasks: ["0"], lead: "" }] });
-  refused({ departments: [{ ...department, tasks: [] }] }); // an empty department
-  refused({ departments: [{ ...department, tasks: ["1", "1"] }] });
-  refused({ departments: [department, { ...department, name: "Other", tasks: ["2"], lead: "" }] }); // a task in two
-  refused({ departments: [{ ...department, lead: "3" }] }); // a lead outside its own tasks
-  refused({ departments: [department, { ...department, name: "  delivery ", tasks: ["3"], lead: "" }] }); // a repeated name
-  refused({ departments: [{ ...department, name: "" }] });
-  refused({ departments: [{ ...department, purpose: "see https://example.com" }] });
-  // Nothing the host or F55 owns may ride along.
-  for (const key of ["orders", "firstOrder", "repositories", "agentIds", "leadId"]) {
-    refused({ departments: [{ ...department, [key]: ["x"] }] });
-  }
-  // A captain-owned task cannot lead: the proposal is refused when it is built.
-  const lead = decode({ departments: [{ ...department, tasks: ["3"], lead: "3" }] });
-  expect(() => proposal(lead, team)).toThrowError(/Invalid proposal/);
-  // A subgoal proposal never carries a department.
+test("a wrong department is left out and the plan stands", () => {
+  const left = (departments: unknown) => decode({ departments }).departments;
+  for (const wrong of [{ tasks: ["0"], lead: "" }, { tasks: [] }, { name: "" }]) expect(left([{ ...department, ...wrong }])).toBeUndefined();
+  expect(left([{ ...department, tasks: ["1", "1", "9"], lead: "3" }])![0]).toMatchObject({ tasks: [1] });
+  expect(left([department, { ...department, name: "  delivery ", tasks: ["3"], lead: "" }])).toHaveLength(1); // a repeated name
+  // A captain-owned task cannot lead, and a subgoal carries no department.
+  expect(proposal(decode({ departments: [{ ...department, tasks: ["3"], lead: "3" }] }), team).departments![0]).not.toHaveProperty("leadId");
   const child = JSON.stringify({ ...base, branches: [base.branches[0]], departments: [{ ...department, tasks: ["1"], lead: "" }] });
-  expect(() => decodeReply(child, "child")).toThrowError(/Invalid proposal/);
+  expect(decodeReply(child, "child")).not.toHaveProperty("plan.departments");
 });
 
 test("a task the captain declines leaves its department; the last one removes it; a declined role leaves no lead", () => {
@@ -145,27 +131,4 @@ test("Review shows a department as a plan line, with no new control, in every la
     </LocaleProvider>,
   );
   expect(html).not.toContain("Gather evidence, Build the part");
-});
-
-test("the prompt describes only the field's format and imposes no department or topic", () => {
-  const thread: Discussion = { kind: "main", history: [{ role: "user", text: "ship it" }, { role: "assistant", text: "Ok." }] };
-  const prompt = proposalPrompt(thread, "", "en");
-  expect(prompt).toContain("departments is optional");
-  expect(prompt).toContain("unless the conversation shows");
-  expect(prompt).not.toMatch(/orders|repositor|agentIds|firstOrder|hornhoof|terminal|trading/i);
-  expect(proposalPrompt({ kind: "child", history: thread.history }, "", "en")).not.toContain("departments");
-  expect(proposalPrompt({ kind: "edit", history: thread.history }, "", "en")).not.toContain("departments");
-});
-
-test("a bad department answer keeps the conversation, tells why and asks for a correction next time", async () => {
-  const thread: Discussion = { kind: "main", history: [{ role: "user", text: "ship it" }, { role: "assistant", text: "Ok." }] };
-  const bad = JSON.stringify({ ...base, departments: [{ ...department, tasks: ["7"] }] });
-  const send = vi.fn(async (_prompt: string) => bad);
-  const result = await preparePlan(thread, send, "", team, "en");
-  expect(result.next).toBeUndefined();
-  expect(result.issue).toBe("department");
-  expect(result.message).toBe(mission.en.invalidDepartment);
-  const retry = await preparePlan({ ...thread, repair: result.issue }, send, "", team, "en");
-  expect(send.mock.calls[1]![0]).toContain("in departments, name tasks only by their number");
-  expect(retry.issue).toBe("department");
 });

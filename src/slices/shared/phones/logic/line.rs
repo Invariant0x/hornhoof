@@ -4,12 +4,11 @@
 //! stopped waiting. A line is a value (its sender and its worker), and the one the handler uses is set once, where the
 //! routes build the bridge; every test has a line of its own.
 use super::{
-    agent::{self, Book},
     driver::{self, DEADLINE},
-    joint,
+    joint, lines, local,
     session::Bridge,
 };
-use app_platform::{operations::OperationError, storage::Store};
+use app_platform::operations::OperationError;
 use serde_json::{Value, json};
 use std::{
     future::Future,
@@ -50,7 +49,7 @@ impl Line {
         tokio::runtime::Handle::try_current().ok()?;
         let (jobs, mut waiting) = tokio::sync::mpsc::channel::<Job>(WAITING);
         // Every job is a task of its own, so a slow phone holds nobody else; at most `WAITING` are at hand at once, and
-        // who may have which phone is the queue's to say.
+        // who may have which phone is the lending's to say.
         let places = Arc::new(Semaphore::new(WAITING));
         tokio::spawn(async move {
             while let Some(Job {
@@ -74,9 +73,9 @@ impl Line {
     }
 }
 
-/// What the caller is told when there is no answer of the worker.
+/// The answer of `agent` when there is none of the worker, as `{status, body}`.
 fn refused(code: &str) -> Value {
-    json!({ "refused": { "code": code, "message": driver::message(code) } })
+    json!({ "status": 503, "body": { "error": driver::message(code) } })
 }
 /// The same in the answer of `phone_act`, whose refusal is in `status`.
 fn not_done(code: &str) -> Value {
@@ -93,8 +92,7 @@ fn not_taken(op: &str) -> Value {
 fn lost(op: &str) -> Value {
     match op {
         "phone_act" => not_done("timeout_delivered"),
-        "agent_turn_request" => refused("outcome_unknown"),
-        _ => refused("timeout"),
+        _ => refused("outcome_unknown"),
     }
 }
 
@@ -144,15 +142,15 @@ pub(super) fn post(line: Option<&Line>, op: &str, input: Value) -> Result<Value,
 
 /// What the handler of the platform does: one job to the line of this process.
 pub(super) fn call(op: &str, input: Value) -> Result<Value, OperationError> {
-    // At once, on the caller's thread: a turn is told of where nobody can wait, the key before any phone is asked, a
+    // At once, on the caller's thread: a line is opened and ended where nobody can wait, the key before any phone is asked, a
     // revoked machine is gone before the person who revoked it is answered, and a machine takes orders without waiting.
     let at_once = [
-        "turn_opened",
-        "turn_closed",
         "project_key",
         "fleet_state",
         "take_order",
         "finish_order",
+        "line",
+        "line_end",
     ];
     if at_once.contains(&op) {
         let bridge = NOW.get().ok_or(OperationError::Internal)?;
@@ -166,17 +164,30 @@ pub(super) fn call(op: &str, input: Value) -> Result<Value, OperationError> {
     ask(LINE.get(), op, input, WAIT)
 }
 
+/// The operations the worker does (`contract/operations.json`).
+pub(super) async fn operate(
+    bridge: &Bridge,
+    op: &str,
+    input: Value,
+) -> Result<Value, OperationError> {
+    let invalid = || OperationError::Invalid("the input of the operation");
+    match op {
+        "agent" => lines::of_machine(bridge, input).await.ok_or_else(invalid),
+        "fleet_moved" => Ok(joint::moved(bridge)),
+        "local_phones" => local::phones(bridge, input).await,
+        "phone_act" => Ok(local::act(bridge, input).await),
+        _ => Err(OperationError::UnknownOperation),
+    }
+}
+
 /// Sets the line of this process, once, over the bridge the routes use. Nothing is set (and the handler refuses) when
 /// there is no runtime here or the store is not configured.
 pub(super) fn install(bridge: &Bridge) {
     let _ = NOW.set(bridge.clone());
-    let Ok(store) = Store::try_configured() else {
-        return;
-    };
-    let (bridge, book) = (bridge.clone(), Arc::new(Book::default()));
+    let bridge = bridge.clone();
     let run = move |op: String, input: Value| {
-        let (bridge, book, store) = (bridge.clone(), book.clone(), store.clone());
-        async move { agent::operate(&bridge, &book, &store, &op, input).await }
+        let bridge = bridge.clone();
+        async move { operate(&bridge, &op, input).await }
     };
     if let Some(line) = Line::start(run) {
         let _ = LINE.set(line);

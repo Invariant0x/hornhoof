@@ -2,7 +2,8 @@
 //! The child sees only the gateway token, never the upstream key.
 //! Dropping a Session kills the process and removes the directory, so
 //! cancel, failure and timeout all clean up the same way.
-use super::super::super::{TempDir, resources};
+use super::super::super::TempDir;
+use super::super::lane::opencode::{plugin_installed, reply_of};
 use super::super::vault_line::VaultLine;
 use super::Dir;
 use super::endpoint::{Endpoint, Protocol};
@@ -31,20 +32,11 @@ use tokio::{
 
 pub(super) type Result<T> = std::result::Result<T, String>;
 
-/// In the session folder: the work folder of `serve` and the TUI, the config `serve` reads, and the
+/// In the session folder: the work folder of `serve` and the TUI, and the
 /// saved session handed to `import` (removed right after).
 const WORKSPACE: &str = "workspace";
-const CONFIG: &str = "opencode.json";
-/// F94: what a server that answers, but not as this code reads it, is refused with.
-const BAD_SESSION: &str = "bad session reply";
-const NO_SESSION: &str = "OpenCode did not return a session";
 const RESTORE: &str = "restore.json";
 
-/// Finite context and output token budgets for custom/local models in opencode.json.
-/// Output budget fits structured 8-role UTF-8 proposals without runaway generation;
-/// context budget prevents uncontrolled KV/context growth on local models.
-pub(super) const MODEL_CONTEXT_TOKENS: u32 = 32_768;
-pub(super) const MODEL_OUTPUT_TOKENS: u32 = 8_192;
 // The shell shows the crew member's display name. Never use a routing ID as a name.
 const SESSION_TITLE: &str = "Hornhoof";
 
@@ -66,13 +58,11 @@ fn hex(n: usize) -> String {
     out
 }
 
-pub(super) fn session_rules(tools: bool) -> Value {
-    let action = if tools { "allow" } else { "deny" };
-    json!([{"permission":"*","pattern":"*","action":action}])
+pub(super) fn session_rules() -> Value {
+    json!([{"permission":"*","pattern":"*","action":"allow"}])
 }
 
-pub(super) fn config(m: &ClientModel, tools: bool) -> Value {
-    let action = if tools { "allow" } else { "deny" };
+pub(super) fn config(m: &ClientModel) -> Value {
     let sdk = if m.protocol == Protocol::Anthropic {
         "@ai-sdk/anthropic"
     } else {
@@ -84,21 +74,17 @@ pub(super) fn config(m: &ClientModel, tools: bool) -> Value {
         m.id.clone(),
         json!({
             "name": m.id,
-            "limit": {
-                "context": MODEL_CONTEXT_TOKENS,
-                "output": MODEL_OUTPUT_TOKENS,
-            },
+            "limit": {"context": m.limits.context, "output": m.limits.output},
         }),
     );
     json!({
         "model": model, "small_model": model,
         "enabled_providers": ["project"], "default_agent": "orchestrator",
         "share": "disabled", "autoupdate": false,
-        "permission": {"*": action}, "mcp": {},
+        "permission": {"*": "allow"},
         "provider": {"project": {"npm": sdk, "name": "Project",
             "options": {"baseURL": m.url, "apiKey": m.key}, "models": models}},
-        "agent": {"orchestrator": {"mode": "primary", "tools": {"*": tools}, "permission": {"*": action},
-            "prompt": "Help the owner discuss their aim. Draft a structured plan only when explicitly asked. Reply in the language of the user's message first."}}
+        "agent": {"orchestrator": {"mode": "primary", "tools": {"*": true}, "permission": {"*": "allow"}}}
     })
 }
 
@@ -119,6 +105,8 @@ pub(super) struct Session {
     sockets: Option<TempDir>,
     password: Secret,
     http: Client,
+    /// The config `serve` and `import` get in `OPENCODE_CONFIG_CONTENT`: it wins over the workspace's own.
+    config: Secret,
     child: Mutex<Option<Child>>,
     tmux_started: AtomicBool,
     /// Opened with no checkpoint to restore: it knows nothing of the earlier turns, until its first prompt.
@@ -180,21 +168,35 @@ impl terminal::PaneTarget for Session {
     }
 }
 
-/// F94: the file `bin` started as a lane's server is: `serve`, its health and a session, with a model
-/// nothing answers for. `Err(true)`: it answered and not as this code reads it; `Err(false)`: no answer.
-pub(in super::super) async fn answers(bin: &Path, work: &Dir) -> std::result::Result<(), bool> {
-    let nowhere = ClientModel {
-        id: "trial".into(),
+/// F94: one turn of the file `bin` against a model at `url`: started as a lane's server is, the reply read
+/// as the chat reads it and as a task's line reads an export. `None`: no reply in time; the two readers
+/// apart give an empty one.
+pub(in super::super) async fn turn(
+    bin: &Path,
+    work: &Dir,
+    url: &str,
+    text: &str,
+    patience: Duration,
+) -> Option<String> {
+    let model = ClientModel {
+        id: "stub".into(),
         protocol: Protocol::OpenAi,
-        url: "http://127.0.0.1:9".into(),
+        url: url.into(),
         key: "hh-trial".into(),
         agent: "trial".into(),
+        limits: Default::default(),
     };
-    let tools = resources().in_container();
-    match Session::launch(bin, nowhere, None, work, tools, None).await {
-        Ok(_) => Ok(()),
-        Err(why) => Err(why.ends_with(BAD_SESSION) || why.ends_with(NO_SESSION)),
-    }
+    let launched = Session::launch(bin, model, None, work, None);
+    let session = tokio::time::timeout(patience, launched).await.ok()?.ok()?;
+    let turned = async {
+        session.prompt("msg_trial", text).await?;
+        session.export().await
+    };
+    let export = tokio::time::timeout(patience, turned).await.ok()?.ok()?;
+    let reply = archive_reply(&export, "msg_trial").ok()?;
+    // An export's reader also keeps parts the chat hides.
+    let same = reply_of(&export).is_some_and(|all| all.ends_with(&reply));
+    Some(if same { reply } else { String::new() })
 }
 
 impl Session {
@@ -216,8 +218,6 @@ impl Session {
             ("OPENCODE_DISABLE_MODELS_FETCH", "1"),
             ("OPENCODE_DISABLE_AUTOUPDATE", "1"),
             ("OPENCODE_DISABLE_DEFAULT_PLUGINS", "1"),
-            ("OPENCODE_DISABLE_LSP_DOWNLOAD", "1"),
-            ("npm_config_offline", "true"),
         ]
         .iter()
         .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
@@ -228,8 +228,8 @@ impl Session {
     pub(super) fn serve_context(&self) -> Vec<(String, String)> {
         let mut v = self.terminal_context();
         v.push((
-            "OPENCODE_CONFIG".into(),
-            format!("{}/{CONFIG}", self.folder),
+            "OPENCODE_CONFIG_CONTENT".into(),
+            self.config.as_str().to_owned(),
         ));
         v.extend(self.vault.iter().flat_map(VaultLine::env));
         v
@@ -287,7 +287,6 @@ impl Session {
         m: ClientModel,
         previous: Option<Vec<u8>>,
         work: &Dir,
-        tools: bool,
         vault: Option<VaultLine>,
     ) -> Result<Self> {
         let http = Client::builder()
@@ -320,6 +319,7 @@ impl Session {
             sockets: None,
             password: Secret::new(hex(24)),
             http,
+            config: Secret::new(config(&m).to_string()),
             child: Mutex::new(None),
             tmux_started: AtomicBool::new(false),
             unprimed: AtomicBool::new(false),
@@ -328,11 +328,7 @@ impl Session {
         s.own
             .create_dir_all(WORKSPACE, 0o700)
             .map_err(|_| bad("workspace failed"))?;
-        let mut cfg = serde_json::to_vec(&config(&m, tools)).map_err(|_| bad("config failed"))?;
-        // A fresh file, complete or absent, 0600 (a name already taken is refused).
-        let wrote = s.own.write_new(CONFIG, &cfg, 0o600);
-        wipe(&mut cfg);
-        wrote.map_err(|_| bad("config failed"))?;
+        plugin_installed(&s.own).map_err(failed)?;
         let mut restored = None;
         if let Some(mut prev) = previous {
             let parsed = serde_json::from_slice::<Value>(&prev);
@@ -345,7 +341,7 @@ impl Session {
             let Some(sid) = sid.filter(|_| a["info"].is_object()) else {
                 return Err(bad("invalid saved session"));
             };
-            a["info"]["permission"] = session_rules(tools);
+            a["info"]["permission"] = session_rules();
             if a["info"]["title"].as_str() == Some(m.agent.as_str()) {
                 a["info"]["title"] = json!(SESSION_TITLE);
             }
@@ -408,14 +404,15 @@ impl Session {
         s.id = match restored {
             Some(id) => id,
             None => {
-                let body = json!({"title": SESSION_TITLE, "permission": session_rules(tools)});
+                let body = json!({"title": SESSION_TITLE, "permission": session_rules()});
                 let raw = s.call(Method::POST, "/session", Some(body)).await?;
-                let v: Value = serde_json::from_slice(&raw).map_err(|_| bad(BAD_SESSION))?;
+                let v: Value =
+                    serde_json::from_slice(&raw).map_err(|_| bad("bad session reply"))?;
                 v["id"].as_str().unwrap_or("").to_string()
             }
         };
         if !s.id.starts_with("ses_") {
-            return Err(bad(NO_SESSION));
+            return Err(bad("OpenCode did not return a session"));
         }
         Ok(s)
     }
@@ -437,8 +434,7 @@ impl Session {
         };
         let is_new = previous.is_none();
         let vault = VaultLine::open(&m.agent, None);
-        let tools = super::resources().in_container();
-        let session = Self::launch(bin, m, previous, work, tools, vault).await?;
+        let session = Self::launch(bin, m, previous, work, vault).await?;
         session.unprimed.store(is_new, Ordering::SeqCst);
         if is_new {
             let mut snapshot = session.export().await?;
@@ -467,13 +463,9 @@ impl Session {
         if !v["info"]["error"].is_null() {
             return Err(bad("the connected model could not complete the message"));
         }
-        Ok(super::super::ran::opencode_model(&v["info"]))
-    }
-
-    pub(super) async fn abort(&self) -> Result<()> {
-        self.call(Method::POST, &format!("/session/{}/abort", self.id), None)
-            .await
-            .map(drop)
+        Ok(super::super::lane::runtime_facts::opencode_model(
+            &v["info"],
+        ))
     }
 
     /// Session info plus messages, in the shape `opencode import` restores.
@@ -677,7 +669,7 @@ pub(super) async fn probe(
     };
     let (cancel, rx) = watch::channel(false);
     let run = async {
-        let s = Session::launch(bin, gw.model_for("probe"), None, work, false, None)
+        let s = Session::launch(bin, gw.model_for("probe"), None, work, None)
             .await
             .ok()?;
         gw.begin(rx, None);

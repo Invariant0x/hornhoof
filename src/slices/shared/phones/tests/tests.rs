@@ -21,8 +21,12 @@ static ADB_SIGNAL_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new((
 
 const DEVICES: &str = "List of devices attached\nSIMULATED_USB device usb:1-2 model:Test_Phone transport_id:7\nadb-SIMULATED._adb-tls-connect._tcp device model:Wireless transport_id:9\nUNKNOWN unauthorized transport_id:3\nOFFLINE offline transport_id:4\nemulator-5554 device transport_id:5\n\n";
 
+const VIDEO: &[u8] = &[0, 0, 0, 1, 0x65, 1, 2, 3];
+
 struct Fake {
     switched: AtomicBool,
+    /// The video stays open instead of ending after `VIDEO`.
+    live: AtomicBool,
     android_user: AtomicU32,
     devices: Mutex<String>,
     list_error: Mutex<Option<Error>>,
@@ -34,6 +38,7 @@ impl Default for Fake {
     fn default() -> Self {
         Self {
             switched: AtomicBool::new(false),
+            live: AtomicBool::new(false),
             android_user: AtomicU32::new(0),
             devices: Mutex::new(DEVICES.to_owned()),
             list_error: Mutex::new(None),
@@ -64,6 +69,11 @@ impl Fake {
                 if !stdin.is_empty() {
                     fake.inputs.lock().unwrap().push(stdin.to_vec());
                 }
+                if args[6] == "exec-out" && args[7] == "screenrecord" {
+                    fake.calls.lock().unwrap().push(args[9..].join(" "));
+                    let live = fake.live.load(Ordering::SeqCst);
+                    return Ok(if live { Vec::new() } else { VIDEO.to_vec() });
+                }
                 if args[6] == "exec-out" {
                     assert_eq!(&args[7..], ["screencap", "-p"]);
                     return Ok(STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=").unwrap());
@@ -81,6 +91,8 @@ impl Fake {
                     } else {
                         format!("PHONE123\nBrand\n\n{user}\n")
                     }
+                } else if command.starts_with("dumpsys window") {
+                    "cur=1080x2401\n".to_owned()
                 } else if command.contains("android.intent.action.SEND") {
                     "Status: ok\n".to_owned()
                 } else if command.contains("--projection _id") {
@@ -163,7 +175,7 @@ async fn all_members_can_list_phones_but_not_cross_origins_or_run_shell() {
         .oneshot(request(
             Method::POST,
             "/action",
-            json!({"session":"x","sequence":1,"operation":op}),
+            json!({"session":"x","operation":op}),
         ))
         .await
         .unwrap();
@@ -204,21 +216,32 @@ async fn listing_open_and_stop_are_separate_from_frames_and_mutations() {
         .oneshot(request(Method::POST, "/frame", token.clone()))
         .await
         .unwrap();
-    assert_eq!(frame.headers()["x-phone-sequence"], "1");
     assert_eq!(frame.headers()[header::CONTENT_TYPE], "image/png");
     assert_eq!(frame.headers()[header::CACHE_CONTROL], "private, no-store");
-    let action =
-        json!({"session":bound["session"],"sequence":1,"operation":{"kind":"tap","x":0,"y":0}});
-    for expected in [204, 409] {
-        assert_eq!(
-            app.clone()
-                .oneshot(request(Method::POST, "/action", action.clone()))
-                .await
-                .unwrap()
-                .status(),
-            expected
-        );
-    }
+    let video = app
+        .clone()
+        .oneshot(request(Method::POST, "/video", token.clone()))
+        .await
+        .unwrap();
+    assert_eq!(video.headers()["x-phone-size"], "1080x2401");
+    assert_eq!(video.headers()[header::CACHE_CONTROL], "private, no-store");
+    assert_eq!(to_bytes(video.into_body(), 1024).await.unwrap(), VIDEO);
+    let action = json!({"session":bound["session"],"operation":{"kind":"tap","x":0,"y":0}});
+    let asked = fake.calls.lock().unwrap().len();
+    assert_eq!(
+        app.clone()
+            .oneshot(request(Method::POST, "/action", action))
+            .await
+            .unwrap()
+            .status(),
+        204
+    );
+    // A press is one command: who the phone is was asked when it was opened.
+    assert_eq!(fake.calls.lock().unwrap()[asked..], ["input tap 0 0"]);
+    let calls = fake.calls.lock().unwrap().join("\n");
+    // Woken when opened; the video is half the screen, even on both sides.
+    assert!(calls.contains("input keyevent KEYCODE_WAKEUP"));
+    assert!(calls.contains("--size 540x1200 "));
     assert_eq!(
         fake.calls
             .lock()
@@ -270,31 +293,61 @@ async fn new_selection_and_changed_physical_identity_end_old_control() {
         photo: None,
     };
     assert_eq!(
-        bridge.act("a", &b, 1, denied).await.unwrap_err(),
+        bridge.act("a", &b, denied).await.unwrap_err(),
         Error::Denied
     );
-    fake.switched.store(true, Ordering::SeqCst);
-    assert_eq!(
-        bridge
-            .act("a", &b, 1, actions::Operation::Tap { x: 0, y: 0 })
-            .await
-            .unwrap_err(),
-        Error::Changed
-    );
-    fake.switched.store(false, Ordering::SeqCst);
-    assert_eq!(bridge.frame("a", &b).await.unwrap_err(), Error::Gone);
     assert!(
         !fake
             .calls
             .lock()
             .unwrap()
             .iter()
-            .any(|s| s.starts_with("input "))
+            .any(|s| s.starts_with("input ") && !s.ends_with("WAKEUP"))
     );
 }
 
 #[tokio::test]
-async fn coordinates_are_bounded_and_text_is_data_without_enter() {
+async fn closing_the_screen_closes_an_open_video() {
+    let (fake, bridge, session) = open_usb_session(false).await;
+    fake.live.store(true, Ordering::SeqCst);
+    let (_, mut video) = bridge.video("a", &session).await.unwrap();
+    bridge.stop("a", &session).unwrap();
+    let end = async { while video.recv().await.is_some() {} };
+    tokio::time::timeout(Duration::from_secs(1), end)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_new_transport_is_the_same_phone_only_if_it_says_so() {
+    let (fake, bridge, session) = open_usb_session(false).await;
+    let moved = DEVICES
+        .replace("transport_id:7", "transport_id:9")
+        .replacen(
+            "model:Wireless transport_id:9",
+            "model:Wireless transport_id:8",
+            1,
+        );
+    *fake.devices.lock().unwrap() = moved.clone();
+    bridge.video("a", &session).await.unwrap();
+    // The phone behind a new transport says it is another one: the screen ends.
+    fake.switched.store(true, Ordering::SeqCst);
+    *fake.devices.lock().unwrap() = DEVICES.to_owned();
+    assert_eq!(
+        bridge.video("a", &session).await.map(|_| ()),
+        Err(Error::Changed)
+    );
+    let home = actions::Operation::Key {
+        key: actions::Key::Home,
+    };
+    assert_eq!(
+        bridge.act("a", &session, home).await.unwrap_err(),
+        Error::Gone
+    );
+}
+
+#[tokio::test]
+async fn text_goes_on_stdin_and_never_into_a_command() {
     let fake = Arc::new(Fake::default());
     let bridge = fake.bridge();
     let devices = bridge.adb.list(&bridge.salt).await.unwrap();
@@ -303,29 +356,20 @@ async fn coordinates_are_bounded_and_text_is_data_without_enter() {
         .await
         .unwrap()
         .session;
-    bridge.frame("a", &a).await.unwrap();
-    assert_eq!(
-        bridge
-            .act("a", &a, 1, actions::Operation::Tap { x: 1, y: 0 })
-            .await
-            .unwrap_err(),
-        Error::Invalid
-    );
-    bridge.frame("a", &a).await.unwrap();
     bridge
         .act(
             "a",
             &a,
-            2,
             actions::Operation::Text {
-                text: "Own 'draft' %s".into(),
+                text: "Свой 'draft' $HOME %s".into(),
             },
         )
         .await
         .unwrap();
     let commands = fake.calls.lock().unwrap().join("\n");
     assert!(!commands.contains("draft") && !commands.contains("ENTER"));
-    assert_eq!(fake.inputs.lock().unwrap()[0], b"Own%s'draft'%s%\ns\n");
+    let fed = fake.inputs.lock().unwrap()[0].clone();
+    assert!(fed.starts_with(b"dex\n") && fed.ends_with("Свой 'draft' $HOME %s".as_bytes()));
 }
 
 #[tokio::test]
@@ -342,12 +386,10 @@ async fn draft_handoff_uses_only_new_image_uri_and_never_taps_a_publish_button()
     photo.resize(34, 0);
     photo.extend([255, 217]);
     let text = "Привет!\nHello! ☀";
-    bridge.frame("a", &a).await.unwrap();
     bridge
         .act(
             "a",
             &a,
-            1,
             actions::Operation::Draft {
                 text: text.to_owned(),
                 photo: Some(STANDARD.encode(&photo)),
@@ -523,7 +565,7 @@ async fn read_only_list_timeout_and_unavailable_report_adb_and_recover_stale_sig
 }
 
 #[tokio::test]
-async fn device_timeout_revokes_control_reports_opaque_id_and_recovers_when_stale() {
+async fn device_timeout_ends_nothing_reports_opaque_id_and_recovers_when_stale() {
     let fake = Arc::new(Fake::default());
     let bridge = fake.bridge();
     let devices = bridge.list().await.unwrap();
@@ -534,32 +576,14 @@ async fn device_timeout_revokes_control_reports_opaque_id_and_recovers_when_stal
     *fake.action_error.lock().unwrap() = Some(Error::Timeout);
     assert_eq!(
         bridge
-            .act("a", &session, 1, actions::Operation::Tap { x: 0, y: 0 })
+            .act("a", &session, actions::Operation::Tap { x: 0, y: 0 })
             .await
             .unwrap_err(),
         Error::Timeout
     );
     assert_eq!(phone_signal(&dev_id), Some(ActivityState::Timeout));
 
-    // After timeout, session is revoked: no subsequent frame or input replay is allowed.
     *fake.action_error.lock().unwrap() = None;
-    let calls_before = fake.calls.lock().unwrap().len();
-    assert_eq!(bridge.frame("a", &session).await.unwrap_err(), Error::Gone);
-    assert_eq!(
-        bridge
-            .act(
-                "a",
-                &session,
-                1,
-                actions::Operation::Key {
-                    key: actions::Key::Back
-                }
-            )
-            .await
-            .unwrap_err(),
-        Error::Gone
-    );
-    assert_eq!(fake.calls.lock().unwrap().len(), calls_before);
 
     // A list that still shows the same device does not prematurely clear its fault.
     bridge.list().await.unwrap();
@@ -580,7 +604,7 @@ async fn pause_and_fast_resume_prevent_gesture_input_and_file_transfer_replay() 
     let dev_id = devices[0].id.clone();
     let session = bridge.open("a", &dev_id, true).await.unwrap().session;
     bridge.frame("a", &session).await.unwrap();
-    let calls_after_frame = fake.calls.lock().unwrap().len();
+    let calls_after_open = fake.calls.lock().unwrap().len();
 
     // Even a fast pause-then-resume invalidates the prior session and prevents replay.
     pause.set(true);
@@ -599,11 +623,11 @@ async fn pause_and_fast_resume_prevent_gesture_input_and_file_transfer_replay() 
         },
     ] {
         assert_eq!(
-            bridge.act("a", &session, 1, op).await.unwrap_err(),
+            bridge.act("a", &session, op).await.unwrap_err(),
             Error::Gone
         );
     }
-    assert_eq!(fake.calls.lock().unwrap().len(), calls_after_frame);
+    assert_eq!(fake.calls.lock().unwrap().len(), calls_after_open);
     assert_eq!(phone_signal(&dev_id), Some(ActivityState::Cancelled));
 
     // While actively paused, opening a new session is also rejected.
@@ -632,42 +656,6 @@ async fn open_usb_session(draft: bool) -> (Arc<Fake>, Bridge, String) {
     (fake, bridge, session)
 }
 
-async fn act_fresh(bridge: &Bridge, session: &str, op: actions::Operation) -> Result<()> {
-    let (seq, _) = bridge.frame("a", session).await?;
-    bridge.act("a", session, seq, op).await
-}
-
-#[tokio::test]
-async fn android_user_switch_revokes_control_without_running_input() {
-    let (fake, bridge, session) = open_usb_session(false).await;
-    bridge.frame("a", &session).await.unwrap();
-
-    // Switching Android user on the same physical phone must invalidate control and drop lease.
-    fake.android_user.store(10, Ordering::SeqCst);
-    let err = bridge
-        .act(
-            "a",
-            &session,
-            1,
-            actions::Operation::Key {
-                key: actions::Key::Home,
-            },
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(err, Error::Changed);
-    assert!(!bridge.debug_state_counts().0);
-    assert_eq!(bridge.frame("a", &session).await.unwrap_err(), Error::Gone);
-    assert!(
-        !fake
-            .calls
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|s| s.starts_with("input "))
-    );
-}
-
 #[tokio::test]
 async fn swipe_navigation_keys_and_ascii_text_bounds_are_enforced() {
     let (fake, bridge, session) = open_usb_session(false).await;
@@ -686,7 +674,7 @@ async fn swipe_navigation_keys_and_ascii_text_bounds_are_enforced() {
             key: actions::Key::Home,
         },
     ] {
-        act_fresh(&bridge, &session, op).await.unwrap();
+        bridge.act("a", &session, op).await.unwrap();
     }
     let ran = fake.calls.lock().unwrap().join("\n");
     assert!(ran.contains("input swipe 0 0 0 0 250"));
@@ -694,81 +682,70 @@ async fn swipe_navigation_keys_and_ascii_text_bounds_are_enforced() {
     assert!(ran.contains("input keyevent KEYCODE_HOME"));
 
     assert_eq!(
-        act_fresh(
-            &bridge,
-            &session,
-            actions::Operation::Swipe {
-                x: 0,
-                y: 0,
-                to_x: 0,
-                to_y: 0,
-                ms: 1500,
-            },
-        )
-        .await
-        .unwrap_err(),
-        Error::Invalid
-    );
-    for bad in ["", "Привет", "line1\nline2", &"a".repeat(513)] {
-        assert_eq!(
-            act_fresh(
-                &bridge,
+        bridge
+            .act(
+                "a",
                 &session,
-                actions::Operation::Text {
-                    text: bad.to_owned(),
+                actions::Operation::Swipe {
+                    x: 0,
+                    y: 0,
+                    to_x: 0,
+                    to_y: 0,
+                    ms: 6000,
                 },
             )
             .await
             .unwrap_err(),
+        Error::Invalid
+    );
+    for bad in ["", &"a".repeat(4097)] {
+        assert_eq!(
+            bridge
+                .act(
+                    "a",
+                    &session,
+                    actions::Operation::Text {
+                        text: bad.to_owned(),
+                    },
+                )
+                .await
+                .unwrap_err(),
             Error::Text
         );
     }
 }
 
 #[tokio::test]
-async fn stale_frame_sequence_is_rejected_without_touching_device() {
-    let (fake, bridge, session) = open_usb_session(false).await;
-    bridge.frame("a", &session).await.unwrap();
-    let before = fake.calls.lock().unwrap().len();
-    assert_eq!(
-        bridge
-            .act("a", &session, 99, actions::Operation::Tap { x: 0, y: 0 })
-            .await
-            .unwrap_err(),
-        Error::Stale
-    );
-    assert_eq!(fake.calls.lock().unwrap().len(), before);
-}
-
-#[tokio::test]
 async fn draft_text_only_and_photo_validation_block_exif_and_empty_drafts() {
     let (fake, bridge, session) = open_usb_session(true).await;
-    act_fresh(
-        &bridge,
-        &session,
-        actions::Operation::Draft {
-            text: "Черновик заметки для ручной проверки".into(),
-            photo: None,
-        },
-    )
-    .await
-    .unwrap();
+    bridge
+        .act(
+            "a",
+            &session,
+            actions::Operation::Draft {
+                text: "Черновик заметки для ручной проверки".into(),
+                photo: None,
+            },
+        )
+        .await
+        .unwrap();
     let cmds = fake.calls.lock().unwrap().join("\n");
     assert!(cmds.contains("android.intent.action.SEND") && cmds.contains("-t text/plain"));
     assert!(!cmds.contains("content insert"));
 
     for bad in ["   ".to_owned(), "x".repeat(3001)] {
         assert_eq!(
-            act_fresh(
-                &bridge,
-                &session,
-                actions::Operation::Draft {
-                    text: bad,
-                    photo: None,
-                },
-            )
-            .await
-            .unwrap_err(),
+            bridge
+                .act(
+                    "a",
+                    &session,
+                    actions::Operation::Draft {
+                        text: bad,
+                        photo: None,
+                    },
+                )
+                .await
+                .unwrap_err(),
             Error::Invalid
         );
     }
@@ -778,16 +755,17 @@ async fn draft_text_only_and_photo_validation_block_exif_and_empty_drafts() {
     exif_jpeg.resize(40, 0);
     exif_jpeg.extend([255, 217]);
     assert_eq!(
-        act_fresh(
-            &bridge,
-            &session,
-            actions::Operation::Draft {
-                text: "С фото".into(),
-                photo: Some(STANDARD.encode(&exif_jpeg)),
-            },
-        )
-        .await
-        .unwrap_err(),
+        bridge
+            .act(
+                "a",
+                &session,
+                actions::Operation::Draft {
+                    text: "С фото".into(),
+                    photo: Some(STANDARD.encode(&exif_jpeg)),
+                },
+            )
+            .await
+            .unwrap_err(),
         Error::Photo
     );
 }

@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from "vitest";
-import type { HandIn, TaskDepartments, WorkItem } from "@contract";
+import type { HandIn, WorkItem } from "@contract";
 import {
   editsAfter,
   formOf,
@@ -10,12 +10,11 @@ import {
   type BoardNow,
 } from "../ui/web/view";
 import { handInRetrier } from "../ui/web/handIn";
-import { taskSubmitter } from "../ui/web/repositories";
 
 // A task form and a hand-in retry wait while the board goes on. What they write is the person's own changes over the
 // board as it stands at the write, never over the board of the press.
 
-const opened: WorkItem = {
+const opened: WorkItem & { repository: object } = {
   id: "t1",
   title: "Fix the footer",
   detail: "",
@@ -24,7 +23,8 @@ const opened: WorkItem = {
   dueOn: "2026-12-31",
   repository: { departmentId: "web", repositoryId: "site" },
 };
-const arrived: WorkItem = {
+// `review` is what an earlier version wrote: the form keeps what it does not know.
+const arrived: WorkItem & { repository: object; review: object } = {
   ...opened,
   status: "active",
   output: { text: "Patch", agentId: "dev", at: 1000 },
@@ -41,7 +41,7 @@ const board = (items: WorkItem[], write = writer(), running?: string) => {
 const written = (write: ReturnType<typeof writer>) => write.mock.calls[0]?.[0] ?? [];
 
 describe("an edit of a task", () => {
-  test("keeps what arrived while the form was open: the result, its hand-in, the verdict and the status", async () => {
+  test("keeps what arrived while the form was open: the result, its hand-in, an old verdict and the status", async () => {
     const { now, write } = board([arrived]);
     const done = vi.fn();
     await writeForm(now, formOf(arrived, { title: "Fix the header" }), false, done);
@@ -64,20 +64,6 @@ describe("an edit of a task", () => {
     expect(running.write).not.toHaveBeenCalled();
     expect(done).not.toHaveBeenCalled();
   });
-});
-
-test("a new task with a repository is written over the list as it is after the departments answered", async () => {
-  const { now, write } = board([opened]);
-  const load: TaskDepartments = async () => {
-    // Another task got its result while the departments were asked.
-    now.current = { ...now.current, items: [arrived] };
-    return { departments: [{ id: "web", name: "Web", repositories: [{ id: "site", name: "Site", branch: "main" }] }] };
-  };
-  const draft: WorkItem = { ...other, id: "t3", repository: { departmentId: "web", repositoryId: "site" } };
-  const save = (form: WorkItem) => writeForm(now, form, false, () => undefined);
-  expect(await taskSubmitter().submit(draft, { draft: true, save, load })).toBeUndefined();
-  expect(written(write).map((row) => row.id)).toEqual(["t1", "t3"]);
-  expect(written(write)[0]).toEqual(arrived);
 });
 
 test("a retried hand-in is saved through the board's write of the time it answers", async () => {

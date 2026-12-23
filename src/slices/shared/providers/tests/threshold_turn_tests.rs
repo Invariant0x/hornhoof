@@ -40,7 +40,8 @@ async fn a_turn_at_the_threshold_is_refused_and_not_charged() {
     )
     .await;
     let reset = threshold::now() + 3600;
-    let figures = json!({"available": true, "windows": [{"minutes": 300, "percent": 60.0, "reset": reset}]});
+    let figures =
+        json!({"available": true, "windows": [{"minutes": 300, "percent": 60.0, "reset": reset}]});
     app.limits.read(&id, || async { figures }).await;
     let charged = charged_to(&app, &id).await;
 
@@ -60,7 +61,8 @@ async fn a_turn_at_the_threshold_is_refused_and_not_charged() {
     assert_ne!(charged_to(&app, &id).await, charged);
 
     // A fleet machine's line: the server's one cache holds the figures it is judged by.
-    let shared = json!({"available": true, "windows": [{"minutes": 300, "percent": 60.0, "reset": reset}]});
+    let shared =
+        json!({"available": true, "windows": [{"minutes": 300, "percent": 60.0, "reset": reset}]});
     limits_cache::shared().read(&id, || async { shared }).await;
     let counted = charged_to(&app, &id).await;
     assert_eq!(

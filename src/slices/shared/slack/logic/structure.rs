@@ -3,6 +3,7 @@
 
 use super::engine::{Engine, INBOX, Refusal};
 use super::model::Link;
+use super::outflow::escaped;
 use super::web::{WebApi, WebError};
 use super::{Answer, body, fail, ok, owner, storage};
 use app_core::access::Access;
@@ -38,7 +39,8 @@ fn channel_name(name: &str, conversation: &str) -> String {
     }
 }
 
-/// The private channel of one group, our own and kept by its id: the one already made, else a new one.
+/// The private channel of one group, our own and kept by its id: the one already made, else a new one. Only a
+/// channel that is gone is replaced; one that Slack refused something in stays ours.
 /// A channel of somebody else is never taken over by its name. The second answer is whether it was made now.
 async fn channel(
     engine: &Engine,
@@ -46,12 +48,20 @@ async fn channel(
     conversation: &str,
     name: &str,
 ) -> Result<(String, bool), WebError> {
+    let gone = |code: &String| {
+        WebError {
+            error: Some(code.clone()),
+            retry_after: None,
+        }
+        .channel_gone()
+    };
     let bound = engine
         .read(|s| {
             let mut channels = s.channels.iter();
             channels
                 .find(|(_, c)| {
-                    c.conversation.as_deref() == Some(conversation) && c.blocked.is_none()
+                    c.conversation.as_deref() == Some(conversation)
+                        && !c.blocked.as_ref().is_some_and(gone)
                 })
                 .map(|(id, _)| id.clone())
         })
@@ -254,7 +264,7 @@ async fn threads(
         let posted = api
             .call(
                 "chat.postMessage",
-                json!({ "channel": link.dm, "text": name }),
+                json!({ "channel": link.dm, "text": escaped(name) }),
             )
             .await;
         let posted = match posted {
@@ -364,7 +374,13 @@ async fn attempt(
         let group = async {
             let (id, new) = channel(engine, api, &conversation, &name).await?;
             *made += usize::from(new);
-            if new || again.contains(&id) || !engine.holds(&id, &seen.allowed(&conversation)) {
+            // A blocked channel is tried again: admitted, it is read once more.
+            let blocked = channels.get(&id).is_some_and(|c| c.blocked.is_some());
+            if new
+                || blocked
+                || again.contains(&id)
+                || !engine.holds(&id, &seen.allowed(&conversation))
+            {
                 Ok((Some(admit(engine, api, &id, &conversation).await?), id))
             } else {
                 Ok((None, id))
@@ -373,6 +389,11 @@ async fn attempt(
         match group.await {
             Ok((None, _)) => {}
             Ok((Some(turned_down), id)) => {
+                engine.change(|s| {
+                    if let Some(c) = s.channels.get_mut(&id) {
+                        c.blocked = None;
+                    }
+                })?;
                 invitations.retain(|r| r.channel.as_ref() != Some(&id));
                 for (user, code) in turned_down {
                     let link = links.values().find(|l| l.slack_id == user);
@@ -393,10 +414,12 @@ async fn attempt(
     Ok(())
 }
 
-/// Once a minute after the move: a new group, agent or person appears in Slack by itself.
+/// Once a minute after the move: a new group, agent or person appears in Slack by itself. Not while the company
+/// is paused; who lost the right to read is still removed by the reading of the channel.
 pub(super) async fn keep_up(engine: &Engine, api: &dyn WebApi) {
     let now = engine.now();
-    if !engine.read(|s| s.consent.send).unwrap_or(false)
+    if (engine.paused)()
+        || !engine.read(|s| s.consent.send).unwrap_or(false)
         || now.saturating_sub(engine.brought.load(Ordering::Relaxed)) < 60_000
     {
         return;

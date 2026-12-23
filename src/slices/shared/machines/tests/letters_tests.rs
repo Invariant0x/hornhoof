@@ -258,7 +258,9 @@ async fn an_order_that_was_not_queued_after_the_lane_is_told_unsent() {
     let _pause_guard = app_platform::work::pause_test_guard().await;
     let (w, slice) = numbering().await;
     let mut letter = numbered("l-1");
-    letter["message"] = json!("x".repeat(500_000));
+    // Each field within its bound, together more than one answer of the transport carries.
+    letter["message"] = json!("\"".repeat(app_platform::TEXT_BYTES));
+    letter["displayMessage"] = json!("😀".repeat(app_platform::TEXT_BYTES));
     let got = as_the_proxy(&w, slice.lanes(), "a1", letter).await;
     assert_eq!(got.err(), Some(Error::TOO_LARGE));
     assert_eq!(slice.inputs(), [unsent("a1", "l-1")]);
@@ -289,9 +291,10 @@ async fn an_order_put_back_for_a_phone_order_is_told_unsent_and_the_one_that_wen
     let _pause_guard = app_platform::work::pause_test_guard().await;
     let (w, slice) = numbering().await;
     // An id this long only makes the order of the phone large: a small order goes in one answer with it, a large one does not.
-    phones_with(&w.server, vec![tap(&"p".repeat(300_000), 5_000)], &yes());
+    let long = "p".repeat(protocol::orders_room() - 256 * 1024);
+    phones_with(&w.server, vec![tap(&long, 5_000)], &yes());
     let mut large = numbered("l-2");
-    large["message"] = json!("x".repeat(150_000));
+    large["message"] = json!("x".repeat(512 * 1024));
     let mut gone = Box::pin(as_the_proxy(&w, slice.lanes(), "a1", numbered("l-1")));
     assert!(tokio::time::timeout(A_WHILE, &mut gone).await.is_err());
     let mut put_back = Box::pin(as_the_proxy(&w, slice.lanes(), "a1", large));

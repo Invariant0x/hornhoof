@@ -145,7 +145,6 @@ pub(super) struct Kept {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub(super) struct Record {
     pub current: Option<Kept>,
-    pub previous: Option<Kept>,
     /// The version that failed its trial: not taken again.
     pub unfit: Option<String>,
     /// A version whose trial gave no answer, and how many times: the next run tries it again.
@@ -272,16 +271,31 @@ impl Shelf {
         triple(version).map(|_| version.to_owned())
     }
 
-    /// At the server's start: the current version, else the previous one, when its file is intact and it
-    /// is newer than the image's (`image`: that version, when it says one).
+    /// At the server's start: the current version, when its file is intact and it is newer than the image's
+    /// (`image`: that version, when it says one). No other version stays on the disk.
     pub(super) fn load(&self, client: Client, image: Option<&str>) {
-        let record = self.record(client);
+        // A record that cannot be read removes nothing.
+        let Some(record) = self.read(client) else {
+            return;
+        };
         let newer = |k: &Kept| triple(&k.version) > image.and_then(triple);
-        let kept = [record.current, record.previous]
-            .into_iter()
-            .flatten()
-            .find(|k| newer(k) && self.intact(client, k));
+        let kept = record
+            .current
+            .filter(|k| newer(k) && self.intact(client, k));
+        let version = kept.as_ref().map(|k| k.version.clone());
+        self.keep_only(client, version.as_slice());
         self.place(client, kept);
+    }
+
+    /// Removes every downloaded version of the client but those named, as far as it can be removed.
+    pub(super) fn keep_only(&self, client: Client, versions: &[String]) {
+        for entry in self.dir.list(client.name()).unwrap_or_default() {
+            if !versions.iter().any(|v| entry.name.to_str() == Some(v)) {
+                let _ = self
+                    .dir
+                    .remove_dir_all(Path::new(client.name()).join(&entry.name));
+            }
+        }
     }
 
     /// Where the image has none, the pinned version is the oldest that will do: an older download is fetched anew.
@@ -304,7 +318,7 @@ impl Shelf {
     }
 
     /// Before a new line: `false` when `path` is a downloaded client's file and is no longer what was
-    /// checked. It is then no longer given out; the next line takes the previous version or the image's.
+    /// checked. It is then no longer given out; the next line takes the image's.
     pub(super) fn usable(&self, path: &Path) -> bool {
         let Some(client) = Client::ALL
             .into_iter()
@@ -321,8 +335,7 @@ impl Shelf {
         if self.intact(client, &kept) {
             return true;
         }
-        let previous = self.record(client).previous;
-        self.place(client, previous.filter(|k| self.intact(client, k)));
+        self.place(client, None);
         false
     }
 }

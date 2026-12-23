@@ -55,7 +55,10 @@ async fn by_request(fx: &TestFixture, request: &str) -> Value {
 #[tokio::test]
 async fn a_failed_letter_waits_and_is_delivered_later_each_time_further_off() {
     let mut fx = TestFixture::new("wait-later");
-    stub(&mut fx, vec![said("not_sent"), said("not_sent"), said("not_sent")]);
+    stub(
+        &mut fx,
+        vec![said("not_sent"), said("not_sent"), said("not_sent")],
+    );
     let a = fx.send_plain("mira", "a", "One", binding_a()).await;
 
     let batch = take(&fx, binding_a()).await;
@@ -288,6 +291,8 @@ async fn an_answer_that_repeats_the_instruction_is_not_taken_from_providers() {
 
 async fn write(fx: &TestFixture, n: usize, scope: &str, who: usize) {
     let letter = Delivery {
+        step: 0,
+        origin: None,
         request: format!("m{n}"),
         text: format!("note {n}"),
         sender: Party {
@@ -695,7 +700,10 @@ async fn a_turn_cut_by_a_restart_goes_again_at_once_and_the_second_time_after_a_
 
     let again = cut_by_a_restart(&mut fx).await;
     let told = again.contexts.lock().unwrap()[0].clone();
-    assert!(told.contains("перезапуск") && told.contains("не повторяй"), "{told}");
+    assert!(
+        told.contains("перезапуск") && told.contains("не повторяй"),
+        "{told}"
+    );
 
     let third = MockRunner::new(&[("mira", binding_a())], |_, _| {
         Box::pin(async { Ok("Hello".to_owned()) })
@@ -730,17 +738,25 @@ async fn a_turn_ended_by_the_stop_is_judged_by_the_next_start() {
     fx.restart();
     let batch = take(&fx, binding_a()).await;
     assert_eq!(batch["letters"][0]["requestId"], "a", "at once: {batch}");
-    assert!(batch["crewContext"].as_str().unwrap().contains("перезапуск"), "{batch}");
+    assert!(
+        batch["crewContext"]
+            .as_str()
+            .unwrap()
+            .contains("перезапуск"),
+        "{batch}"
+    );
     fx.state.leaving = Arc::new(|| true);
     fx.restart_app();
-    let body = json!({ "claimId": batch["claimId"], "responseText": "Done", "binding": binding_a() });
+    let body =
+        json!({ "claimId": batch["claimId"], "responseText": "Done", "binding": binding_a() });
     assert_eq!(post(&fx, "/mira/complete", body).await.0, StatusCode::OK);
     assert_eq!(by_request(&fx, "a").await["deliveryState"], "completed");
 }
 
 /// The computer that ran the turn was restarted under it and says so: the same as a restart of the ship.
 #[tokio::test]
-async fn a_turn_its_computer_says_it_lost_goes_again_as_a_new_one_and_the_second_time_after_a_pause() {
+async fn a_turn_its_computer_says_it_lost_goes_again_as_a_new_one_and_the_second_time_after_a_pause()
+ {
     super::super::ensure_catalog();
     let mut fx = TestFixture::new("wait-air");
     // The ship itself sent nothing under the new number.
@@ -755,7 +771,10 @@ async fn a_turn_its_computer_says_it_lost_goes_again_as_a_new_one_and_the_second
     assert_eq!(lost.count(), 2, "at once the first time");
     assert_ne!(lost.request(0), lost.request(1), "a new number");
     let told = lost.contexts.lock().unwrap()[1].clone();
-    assert!(told.contains("перезапуск") && told.contains("не повторяй"), "{told}");
+    assert!(
+        told.contains("перезапуск") && told.contains("не повторяй"),
+        "{told}"
+    );
     fx.advance(MINUTE);
     run_tick(&fx, lost.clone()).await;
     assert_eq!(lost.count(), 2, "the second loss waits");
@@ -791,7 +810,10 @@ async fn a_tabs_claim_from_before_the_start_holds_nothing() {
     let batch = take(&fx, binding_a()).await;
     assert_eq!(batch["letters"][0]["id"], json!(a), "{batch}");
     // Taken after the start, it stays the tab's.
-    assert_eq!(fx.claim("mira", binding_a(), "tab").await.0, StatusCode::CONFLICT);
+    assert_eq!(
+        fx.claim("mira", binding_a(), "tab").await.0,
+        StatusCode::CONFLICT
+    );
 }
 
 /// A turn on another computer runs on there while the ship restarts: the letter waits until that computer
@@ -799,15 +821,23 @@ async fn a_tabs_claim_from_before_the_start_holds_nothing() {
 #[tokio::test]
 async fn a_turn_still_on_another_computer_is_not_given_again() {
     let mut fx = TestFixture::new("wait-away");
-    let away = json!({ "subscriptionId": "sub-1", "profileId": "prof-1", "machineId": "a".repeat(64) });
+    let away =
+        json!({ "subscriptionId": "sub-1", "profileId": "prof-1", "machineId": "a".repeat(64) });
     fx.send_plain("mira", "a", "One", away.clone()).await;
     take(&fx, away.clone()).await;
     fx.advance(MINUTE);
-    stub(&mut fx, vec![said("unknown"), said("unknown"), said("unknown")]);
+    stub(
+        &mut fx,
+        vec![said("unknown"), said("unknown"), said("unknown")],
+    );
     let said_holds = Arc::new(Mutex::new(vec![None, Some(true), Some(false)]));
     fx.state.holds = Arc::new(move |_, input| {
         assert_eq!(input["machine"], "a".repeat(64));
-        said_holds.lock().unwrap().remove(0).map(|holds: bool| json!({ "holds": holds }))
+        said_holds
+            .lock()
+            .unwrap()
+            .remove(0)
+            .map(|holds: bool| json!({ "holds": holds }))
     });
     fx.restart();
     for why in ["not heard from", "still has the order"] {
@@ -817,7 +847,13 @@ async fn a_turn_still_on_another_computer_is_not_given_again() {
     }
     let batch = take(&fx, away).await;
     assert_eq!(batch["letters"][0]["requestId"], "a", "{batch}");
-    assert!(batch["crewContext"].as_str().unwrap().contains("перезапуск"), "{batch}");
+    assert!(
+        batch["crewContext"]
+            .as_str()
+            .unwrap()
+            .contains("перезапуск"),
+        "{batch}"
+    );
 }
 
 /// An agent put on another computer meanwhile does not wait for the one they left.
@@ -825,7 +861,8 @@ async fn a_turn_still_on_another_computer_is_not_given_again() {
 async fn a_letter_of_an_agent_moved_to_another_computer_does_not_wait_for_the_old_one() {
     super::super::ensure_catalog();
     let mut fx = TestFixture::new("wait-moved-off");
-    let away = json!({ "subscriptionId": "sub-1", "profileId": "prof-1", "machineId": "a".repeat(64) });
+    let away =
+        json!({ "subscriptionId": "sub-1", "profileId": "prof-1", "machineId": "a".repeat(64) });
     let here = json!({ "subscriptionId": "sub-2", "profileId": "prof-2", "machineId": "local" });
     fx.send_plain("mira", "a", "One", away.clone()).await;
     take(&fx, away).await;

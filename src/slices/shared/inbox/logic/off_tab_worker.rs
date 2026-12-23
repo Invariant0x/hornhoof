@@ -5,7 +5,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use app_platform::documents::CrewSnapshot;
-use app_platform::work::{AgentBinding, ChatTurn, DeliveryError, Dispatch, TaskReply, TaskTurn};
+use app_platform::work::{AgentBinding, ChatTurn, DeliveryError, Dispatch, TaskReply};
 use axum::{Json, http::StatusCode};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -35,7 +35,7 @@ pub(in super::super) trait OffTabRunner: Send + Sync + 'static {
         history: &'a [ChatTurn],
         request_id: &'a str,
         context: &'a str,
-        task: Option<(&'a str, TaskTurn)>,
+        task: Option<&'a str>,
     ) -> BoxFuture<'a, Result<TaskReply, DeliveryError>>;
 }
 
@@ -127,7 +127,7 @@ impl OffTabRunner for DispatchRunner {
         history: &'a [ChatTurn],
         request_id: &'a str,
         context: &'a str,
-        task: Option<(&'a str, TaskTurn)>,
+        task: Option<&'a str>,
     ) -> BoxFuture<'a, Result<TaskReply, DeliveryError>> {
         Box::pin(async move {
             let bound = self
@@ -292,10 +292,12 @@ pub(in super::super) async fn tick_once(
     }
     let mut handles = Vec::new();
     for agent_id in state.off_tab.waiting(state).await {
-        if state.is_excluded(&agent_id)
-            || state.off_tab.is_running(&agent_id)
-            || state.off_tab.in_cooldown(&agent_id)
-        {
+        // Who asked one that left the crew hears of it.
+        if state.is_excluded(&agent_id) {
+            super::groups::turn::bounce(state, &agent_id).await;
+            continue;
+        }
+        if state.off_tab.is_running(&agent_id) || state.off_tab.in_cooldown(&agent_id) {
             continue;
         }
         if !state.off_tab.try_start(&agent_id) {
@@ -384,7 +386,7 @@ async fn process_agent(state: InboxState, runner: Arc<dyn OffTabRunner>, agent_i
             &history,
             &batch.request_id,
             &context,
-            batch.task.as_ref().map(|(id, turn)| (id.as_str(), *turn)),
+            batch.task.as_deref(),
         )
         .await;
     if outcome.as_ref().is_ok_and(|reply| {

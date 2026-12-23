@@ -3,13 +3,13 @@ import { api } from "#api";
 export type LinkState =
   | { state: "none" }
   | { state: "pending"; telegramId: number; telegramName: string; telegramUsername: string; expiresAt: number }
-  | { state: "linked"; telegramId: number; telegramName: string; linkedAt: number; topics: number };
+  | { state: "linked"; telegramName: string };
 
-export type Group = { chatId: string; title: string; topics: number; blocked: string | null };
+export type Group = { chatId: string; title: string; blocked: string | null };
 
 export type Admin = {
   tokenStored: boolean;
-  links: { memberId: string; name: string; account: string; telegramId: number; linkedAt: number }[];
+  links: { memberId: string; name: string; account: string }[];
   groups: Group[];
   moved: boolean;
   /** What the owner still has to do before the move can go on. */
@@ -25,7 +25,7 @@ export type Overview = {
   admin?: Admin;
 };
 
-export type Code = { code: string; expiresAt: number; deepLink: string };
+export type Code = { code: string; deepLink: string };
 
 const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const text = (v: unknown): v is string => typeof v === "string";
@@ -37,7 +37,7 @@ function link(v: unknown): LinkState {
   if (v.state === "pending" && num(v.telegramId) && text(v.telegramName) && num(v.expiresAt))
     return { state: "pending", telegramId: v.telegramId, telegramName: v.telegramName, telegramUsername: text(v.telegramUsername) ? v.telegramUsername : "", expiresAt: v.expiresAt };
   if (v.state === "linked" && num(v.telegramId) && num(v.linkedAt))
-    return { state: "linked", telegramId: v.telegramId, telegramName: text(v.telegramName) ? v.telegramName : "", linkedAt: v.linkedAt, topics: num(v.topics) ? v.topics : 0 };
+    return { state: "linked", telegramName: text(v.telegramName) ? v.telegramName : "" };
   throw new Error("bad_response");
 }
 
@@ -57,7 +57,7 @@ function admin(v: unknown): Admin | undefined {
     tokenStored: v.tokenStored === true,
     links: list(v.links, (x) =>
       text(x.memberId) && num(x.telegramId)
-        ? { memberId: x.memberId, name: text(x.name) ? x.name : x.memberId, account: text(x.account) ? x.account : "", telegramId: x.telegramId, linkedAt: num(x.linkedAt) ? x.linkedAt : 0 }
+        ? { memberId: x.memberId, name: text(x.name) ? x.name : x.memberId, account: text(x.account) ? x.account : "" }
         : null,
     ),
     groups: list(v.groups, (x) =>
@@ -65,7 +65,6 @@ function admin(v: unknown): Admin | undefined {
         ? {
             chatId: x.chatId,
             title: text(x.title) && x.title ? x.title : x.chatId,
-            topics: num(x.topics) ? x.topics : 0,
             blocked: text(x.blocked) ? x.blocked : null,
           }
         : null,
@@ -91,7 +90,7 @@ export function parseCode(v: unknown): Code {
   if (!record(v) || !text(v.code) || !num(v.expiresAt) || !text(v.deepLink)) throw new Error("bad_response");
   const url = new URL(v.deepLink);
   if (url.protocol !== "https:" || url.hostname !== "t.me") throw new Error("bad_response");
-  return { code: v.code, expiresAt: v.expiresAt, deepLink: url.toString() };
+  return { code: v.code, deepLink: url.toString() };
 }
 
 export function client(endpoint: string) {

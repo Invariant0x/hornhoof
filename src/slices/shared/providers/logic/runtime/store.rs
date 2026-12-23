@@ -27,7 +27,7 @@ fn bad() -> io::Error {
     io::Error::other("private storage unavailable")
 }
 
-fn hex(b: &[u8]) -> String {
+pub(in super::super) fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 

@@ -34,7 +34,12 @@ fn offer(order: &str, verb: &str, args: Value, limit_ms: u64) -> Value {
     json!({"order": order, "hardwareKey": print_of('1'), "verb": verb, "args": args, "limitMs": limit_ms})
 }
 fn tap(order: &str, limit_ms: u64) -> Value {
-    offer(order, "tap", json!({"x": 1, "y": 2}), limit_ms)
+    offer(
+        order,
+        "shell",
+        json!({"command": "input tap 1 2"}),
+        limit_ms,
+    )
 }
 fn refused_as(order: &str, code: &str) -> Value {
     json!({"order": order, "status": {"refused": {"code": code}}})
@@ -61,7 +66,7 @@ async fn an_order_taken_from_phones_is_given_once_and_its_end_is_told_once() {
     assert_eq!(
         polled(&server, &machine).await,
         json!([{"op": "phone", "order": "p-1", "machineId": id, "hardwareKey": print_of('1'),
-                "verb": "tap", "args": {"x": 1, "y": 2}, "limitMs": 5_000}])
+                "verb": "shell", "args": {"command": "input tap 1 2"}, "limitMs": 5_000}])
     );
     assert_eq!(heard_of(&heard, "take_order")[0], json!({"machine": id}));
     let done = reply_to(&server, &machine, "p-1", "done", json!({})).await;
@@ -276,6 +281,7 @@ async fn a_capture_goes_to_the_machine_and_back_through_its_rounds() {
     let made = bytes.clone();
     let asked = acting(&af, move |_, _| {
         Ok(acts::Done {
+            output: None,
             frame: Some(made.clone()),
         })
     });

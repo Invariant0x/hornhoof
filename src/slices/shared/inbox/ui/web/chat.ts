@@ -2,7 +2,7 @@ import type { Receipt } from "@contract";
 import type { HistoryEntry } from "./delivery";
 import { sanitizePublicHistory } from "./hostInbox";
 import { publicLine } from "./read";
-import { receiptOfLetter, type StoredLetter } from "./receipts";
+import { repairLetter, receiptOfLetter, type StoredLetter } from "./receipts";
 
 // How the saved conversation and the letters of the inbox become the lines of a chat.
 
@@ -58,7 +58,7 @@ export function savedDirectLines(
   const firstAt = lines.length >= CONVERSATION_WINDOW ? parseTime(lines[0]?.at) : undefined;
   const kept = [...byId.values()]
     .filter((l) => {
-      if (l.deliveryState === "abandoned" || shownIds.has(l.id) || l.sender.kind !== "person" || l.sender.id !== userId || l.scope !== scope) return false;
+      if (l.deliveryState === "abandoned" || repairLetter(l.requestId) || shownIds.has(l.id) || l.sender.kind !== "person" || l.sender.id !== userId || l.scope !== scope) return false;
       if (!PUBLIC_KINDS.has(l.deliveryKind) || !l.text.trim()) return false;
       if (ACTIVE_STATES.has(l.deliveryState)) return true;
       return firstAt === undefined || (parseTime(l.receivedAt) ?? Infinity) >= firstAt;

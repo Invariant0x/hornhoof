@@ -1,5 +1,6 @@
 import type { Connection, Directory, UsageLimits } from "@contract";
-import { displayProvider } from "./catalog";
+import { displayName, displayProvider } from "./catalog";
+import { crewCopyFor } from "./crewCopy";
 import { sameSubscription } from "./entries";
 
 // F45: the share of a subscription this project may use, and where its agents go past it.
@@ -56,4 +57,17 @@ export function capState(data: Directory, subscription: Connection) {
   if (reserve && (left === "free" || (left === "unknown" && movedOver(data, subscription, reserve))))
     return { spent, reserve };
   return { spent, waiting: left === "unknown" ? reserve : undefined };
+}
+
+/** Why a letter to this agent waits, when the cap is the reason: it stands at it with no reserve to go to. */
+export function capWait(data: Directory, agentId: string, language: Parameters<typeof crewCopyFor>[0]) {
+  const agent = data.members.find((m) => m.id === agentId);
+  const subscription = data.subscriptions.find((s) => s.id === agent?.subscriptionId);
+  const state = agent && subscription && capState(data, subscription);
+  if (!state || state.reserve) return undefined;
+  const words = crewCopyFor(language);
+  return (state.spent ? words.waitSpent : words.waitCap)
+    .replace("{name}", displayName(subscription))
+    .replace("{n}", String(capOf(subscription)))
+    .replace("{agent}", agent.name);
 }

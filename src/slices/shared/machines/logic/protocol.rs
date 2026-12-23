@@ -20,8 +20,8 @@ use super::super::Dir;
 pub const REQUEST: &str = "hornhoof.machine/1/request";
 pub const REPLY: &str = "hornhoof.machine/1/reply";
 pub const WINDOW: u64 = 90;
-/// The most bytes of a thing a machine sends up in one packet: signed and in base64 it fits the 128 KiB of the door and of `/inbound`.
-pub const UP_CHUNK: usize = app_platform::ports::door::MAX_BODY / 2;
+/// The most bytes of a thing a machine sends up in one packet of those that go in parts.
+pub const UP_CHUNK: usize = 64 * 1024;
 
 pub fn now() -> u64 {
     SystemTime::now()
@@ -218,6 +218,15 @@ pub enum Command {
         name: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
+        /// F99: the agent's own notes instead: true to read them, or their new text.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        notes: Option<Value>,
+        /// F70: what a line asks of the ship's phones instead: `{line, ask}`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        phone: Option<Value>,
+        /// What a line asks of the ship's files instead (`do: list | get | put`), a piece at a time.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        file: Option<Value>,
     },
     /// The next piece, from `offset`, of an answer of the model that did not fit one.
     Answer {
@@ -318,6 +327,9 @@ pub struct PhoneReport {
     pub model: String,
     pub transport: Transport,
     pub status: String,
+    /// The keyed mark of the hardware serial of a ready phone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub serial_mark: Option<String>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

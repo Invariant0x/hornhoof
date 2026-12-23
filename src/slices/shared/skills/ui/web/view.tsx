@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Blocks, Play, Plus, RefreshCw, Search, ShieldCheck, Trash2 } from "lucide-react";
 import type { Directory, Feature } from "@contract";
 import { Badge, Button, CutFrame, Field, Notice, Select, useInitialLoad, type SelectOption, Loading } from "#controls";
-import { useCopy, useLocale } from "#locale";
+import { useCopy, useLocale, type Language } from "#locale";
 import {
   DEFAULT_ENDPOINT,
   createSkill,
@@ -16,9 +16,12 @@ import {
   updateSkill,
   type BlockDef,
   type BlockKind,
+  type BlockRef,
   type ComposedSkill,
   type EvalInput,
   type EvaluationReport,
+  type InstructionBlock,
+  type MutationResponse,
   type PromptProjection,
   type SkillDraft,
   type SkillTemplate,
@@ -38,19 +41,35 @@ export type SkillsProps = Partial<Feature> & {
 
 type PaneTab = "skills" | "catalog" | "prompt";
 
+const GAME_ID = "hornhoof-ship";
+
+/** The threshold of a block that has one and was given none. */
+function fallbackThreshold(block: BlockDef): number {
+  return block.defaultThreshold ?? (block.kind === "condition" ? 1 : 3);
+}
+
+/** A catalog block as a skill takes it: switched on, with its usual threshold. */
+function blockRef(block: BlockDef): BlockRef {
+  return {
+    blockId: block.id,
+    gameId: block.gameId,
+    enabled: true,
+    threshold: block.supportsThreshold ? fallbackThreshold(block) : undefined,
+  };
+}
+
 function blankDraft(agentId: string | null = null): SkillDraft {
   return {
-    gameId: "hornhoof-ship",
+    gameId: GAME_ID,
     name: "",
     description: "",
     agentId,
     enabled: true,
-    signal: { blockId: "sig-task-blocked", gameId: "hornhoof-ship", enabled: true },
-    condition: { blockId: "cond-blocked-count-gte", gameId: "hornhoof-ship", enabled: true, threshold: 1 },
-    action: { blockId: "act-escalate-blocker", gameId: "hornhoof-ship", enabled: true },
+    signal: { blockId: "sig-task-blocked", gameId: GAME_ID, enabled: true },
+    condition: { blockId: "cond-blocked-count-gte", gameId: GAME_ID, enabled: true, threshold: 1 },
+    action: { blockId: "act-escalate-blocker", gameId: GAME_ID, enabled: true },
     constraints: [
-      { blockId: "cst-captain-approval", gameId: "hornhoof-ship", enabled: true },
-      { blockId: "cst-respect-pause", gameId: "hornhoof-ship", enabled: true },
+      { blockId: "cst-respect-pause", gameId: GAME_ID, enabled: true },
     ],
     instructionBlocks: [],
     customInstruction: "",
@@ -73,7 +92,7 @@ function draftFromSkill(skill: ComposedSkill): SkillDraft {
   };
 }
 
-function draftFromTemplate(tpl: SkillTemplate, lang: "en" | "ru" | "pt-BR", agentId: string | null = null): SkillDraft {
+function draftFromTemplate(tpl: SkillTemplate, lang: Language, agentId: string | null = null): SkillDraft {
   return {
     gameId: tpl.gameId,
     name: pickText(tpl.title, lang),
@@ -99,10 +118,67 @@ function defaultEvalInput(signalId: string, paused: boolean): EvalInput {
     hasOwner: true,
     goalConfirmed: false,
     paused,
-    hasEvidence: true,
-    requestedItems: 1,
     contextNote: "",
   };
+}
+
+function Check({ checked, disabled, onChange, children }: {
+  checked: boolean;
+  disabled?: boolean;
+  onChange: (checked: boolean) => void;
+  children: ReactNode;
+}) {
+  return (
+    <label className={styles.checkRow}>
+      <input type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange(e.currentTarget.checked)} />
+      {children}
+    </label>
+  );
+}
+
+function ThresholdInput({ label, disabled, value, onChange }: {
+  label?: string;
+  disabled: boolean;
+  value: number;
+  onChange: (value: number) => void;
+}) {
+  return (
+    <input
+      type="number"
+      className={styles.thresholdInput}
+      aria-label={label}
+      min={0}
+      max={100000}
+      disabled={disabled}
+      value={value}
+      onChange={(e) => onChange(Math.max(0, Number(e.currentTarget.value) || 0))}
+    />
+  );
+}
+
+/** One of the single places of a skill (signal, condition, action): its switch and the block in it. */
+function Slot({ title, activeLabel, block, options, disabled, onToggle, onPick, children }: {
+  title: string;
+  activeLabel: string;
+  block: BlockRef;
+  options: SelectOption[];
+  disabled: boolean;
+  onToggle: (enabled: boolean) => void;
+  onPick: (blockId: string) => void;
+  children?: ReactNode;
+}) {
+  return (
+    <div className={styles.slotCard}>
+      <div className={styles.slotHeader}>
+        <span>{title}</span>
+        <Check checked={block.enabled} disabled={disabled} onChange={onToggle}>
+          <span>{activeLabel}</span>
+        </Check>
+      </div>
+      <Select value={block.blockId} onChange={onPick} options={options} aria-label={title} disabled={disabled} />
+      {children}
+    </div>
+  );
 }
 
 function normalizeQuery(raw: string): string {
@@ -168,13 +244,11 @@ export default function Skills({
   const paused = hostPaused || Boolean(state?.paused);
   const canEdit = owner && !paused;
 
-  const selectedRealAgentId = useMemo(() => {
+  const promptAgentId = useMemo(() => {
     if (agentFilter !== "all" && agents.some((a) => a.id === agentFilter)) return agentFilter;
     if (draft.agentId && agents.some((a) => a.id === draft.agentId)) return draft.agentId;
     return agents[0]?.id ?? null;
   }, [agentFilter, agents, draft.agentId]);
-
-  const promptAgentId = selectedRealAgentId;
 
   const loadState = useCallback(
     async (signal?: AbortSignal) => {
@@ -209,34 +283,27 @@ export default function Skills({
 
   useInitialLoad(Boolean(initialState), loadState);
 
-  const refreshPrompt = useCallback(
-    async (agentId: string | null, signal?: AbortSignal) => {
-      if (!agentId) {
-        setPrompt(null);
-        setPromptError("");
-        return;
-      }
-      if (initialState && !state) return;
-      setPromptError("");
-      try {
-        const next = await fetchPromptProjection(agentId, language, endpoint, signal);
-        if (!signal?.aborted) setPrompt(next);
-      } catch (err) {
-        if (!signal?.aborted) {
-          setPrompt(null);
-          setPromptError(errorMessage(err, t.promptError));
-        }
-      }
-    },
-    [endpoint, initialState, language, state, t.promptError],
-  );
-
+  // Every successful save replaces `state`, so this is also the read after a save.
   useEffect(() => {
     if (!state || initialState) return;
+    setPromptError("");
+    if (!promptAgentId) {
+      setPrompt(null);
+      return;
+    }
     const ctrl = new AbortController();
-    void refreshPrompt(promptAgentId, ctrl.signal);
+    void fetchPromptProjection(promptAgentId, language, endpoint, ctrl.signal).then(
+      (next) => {
+        if (!ctrl.signal.aborted) setPrompt(next);
+      },
+      (err) => {
+        if (ctrl.signal.aborted) return;
+        setPrompt(null);
+        setPromptError(errorMessage(err, t.promptError));
+      },
+    );
     return () => ctrl.abort();
-  }, [state, initialState, promptAgentId, language, refreshPrompt]);
+  }, [state, initialState, promptAgentId, language, endpoint, t.promptError]);
 
   const catalogById = useMemo(() => {
     const map = new Map<string, BlockDef>();
@@ -324,208 +391,133 @@ export default function Skills({
     [state, language, t.chooseTemplate],
   );
 
-  const signalOptions: SelectOption[] = useMemo(
-    () =>
-      blocksByKind.signal.map((b) => ({
-        value: b.id,
-        label: pickText(b.title, language),
-      })),
-    [blocksByKind.signal, language],
-  );
+  const blockOptions = useMemo(() => {
+    const of = (kind: BlockKind): SelectOption[] =>
+      blocksByKind[kind].map((b) => ({ value: b.id, label: pickText(b.title, language) }));
+    return { signal: of("signal"), condition: of("condition"), action: of("action") };
+  }, [blocksByKind, language]);
 
-  const conditionOptions: SelectOption[] = useMemo(
-    () =>
-      blocksByKind.condition.map((b) => ({
-        value: b.id,
-        label: pickText(b.title, language),
-      })),
-    [blocksByKind.condition, language],
-  );
-
-  const actionOptions: SelectOption[] = useMemo(
-    () =>
-      blocksByKind.action.map((b) => ({
-        value: b.id,
-        label: pickText(b.title, language),
-      })),
-    [blocksByKind.action, language],
-  );
-
-  function selectSkillForEdit(skill: ComposedSkill) {
-    setEditingId(skill.id);
-    setDraft(draftFromSkill(skill));
-    setEvalInput((prev) => ({ ...prev, signalId: skill.signal.blockId }));
+  /** Puts a draft into the builder and the check, without the messages and the report of the one before. */
+  function openDraft(id: string | null, next: SkillDraft) {
+    setEditingId(id);
+    setDraft(next);
+    setEvalInput((prev) => ({ ...prev, signalId: next.signal.blockId }));
     setEvalReport(null);
     setError("");
     setNotice("");
+  }
+
+  const filteredAgentId = agents.some((a) => a.id === agentFilter) ? agentFilter : null;
+
+  function selectSkillForEdit(skill: ComposedSkill) {
+    openDraft(skill.id, draftFromSkill(skill));
   }
 
   function startNewSkill() {
-    setEditingId(null);
-    const targetAgent =
-      agentFilter !== "all" && agents.some((a) => a.id === agentFilter) ? agentFilter : null;
-    const next = blankDraft(targetAgent);
-    setDraft(next);
-    setEvalInput((prev) => ({ ...prev, signalId: next.signal.blockId }));
-    setEvalReport(null);
-    setError("");
-    setNotice("");
+    openDraft(null, blankDraft(filteredAgentId));
   }
 
   function applyTemplate(templateId: string) {
-    if (!templateId || !state) return;
-    const tpl = state.templates.find((item) => item.id === templateId);
-    if (!tpl) return;
-    setEditingId(null);
-    const targetAgent =
-      agentFilter !== "all" && agents.some((a) => a.id === agentFilter) ? agentFilter : null;
-    const next = draftFromTemplate(tpl, language, targetAgent);
-    setDraft(next);
-    setEvalInput((prev) => ({ ...prev, signalId: next.signal.blockId }));
-    setEvalReport(null);
-    setError("");
-    setNotice("");
+    const tpl = state?.templates.find((item) => item.id === templateId);
+    if (tpl) openDraft(null, draftFromTemplate(tpl, language, filteredAgentId));
   }
 
-  function useCatalogBlock(block: BlockDef) {
+  function applyCatalogBlock(block: BlockDef) {
     setError("");
     setNotice("");
+    if (block.kind === "signal") setEvalInput((prev) => ({ ...prev, signalId: block.id }));
     setDraft((prev) => {
-      if (block.kind === "signal") {
-        setEvalInput((sim) => ({ ...sim, signalId: block.id }));
-        return {
-          ...prev,
-          signal: { blockId: block.id, gameId: block.gameId, enabled: true },
-        };
-      }
-      if (block.kind === "condition") {
-        return {
-          ...prev,
-          condition: {
-            blockId: block.id,
-            gameId: block.gameId,
-            enabled: true,
-            threshold: block.supportsThreshold ? (block.defaultThreshold ?? 1) : undefined,
-          },
-        };
-      }
-      if (block.kind === "action") {
-        return {
-          ...prev,
-          action: { blockId: block.id, gameId: block.gameId, enabled: true },
-        };
-      }
-      const exists = prev.constraints.some((c) => c.blockId === block.id);
-      if (exists) return prev;
-      return {
-        ...prev,
-        constraints: [
-          ...prev.constraints,
-          {
-            blockId: block.id,
-            gameId: block.gameId,
-            enabled: true,
-            threshold: block.supportsThreshold ? (block.defaultThreshold ?? 3) : undefined,
-          },
-        ],
-      };
+      if (block.kind !== "constraint") return { ...prev, [block.kind]: blockRef(block) };
+      if (prev.constraints.some((c) => c.blockId === block.id)) return prev;
+      return { ...prev, constraints: [...prev.constraints, blockRef(block)] };
     });
   }
 
   function toggleConstraint(block: BlockDef) {
-    setDraft((prev) => {
-      const exists = prev.constraints.some((c) => c.blockId === block.id);
-      if (exists) {
-        return {
-          ...prev,
-          constraints: prev.constraints.filter((c) => c.blockId !== block.id),
-        };
-      }
-      return {
-        ...prev,
-        constraints: [
-          ...prev.constraints,
-          {
-            blockId: block.id,
-            gameId: block.gameId,
-            enabled: true,
-            threshold: block.supportsThreshold ? (block.defaultThreshold ?? 3) : undefined,
-          },
-        ],
-      };
+    setDraft((prev) => ({
+      ...prev,
+      constraints: prev.constraints.some((c) => c.blockId === block.id)
+        ? prev.constraints.filter((c) => c.blockId !== block.id)
+        : [...prev.constraints, blockRef(block)],
+    }));
+  }
+
+  function patchConstraint(blockId: string, patch: Partial<BlockRef>) {
+    setDraft({
+      ...draft,
+      constraints: draft.constraints.map((c) => (c.blockId === blockId ? { ...c, ...patch } : c)),
     });
+  }
+
+  function patchInstruction(index: number, patch: Partial<InstructionBlock>) {
+    setDraft({
+      ...draft,
+      instructionBlocks: draft.instructionBlocks.map((b, i) => (i === index ? { ...b, ...patch } : b)),
+    });
+  }
+
+  /** One change of the stored skills: the request, the new list, `done` for the form, then the notice. */
+  async function mutate(
+    request: (revision: number) => Promise<MutationResponse>,
+    done: (res: MutationResponse) => void,
+    success: string,
+  ) {
+    if (!state || !canEdit) return;
+    setSaving(true);
+    setError("");
+    setNotice("");
+    setConflict(false);
+    try {
+      const res = await request(state.revision);
+      setState((prev) => (prev ? { ...prev, revision: res.revision, skills: res.skills } : prev));
+      done(res);
+      setNotice(success);
+      onMutate?.();
+    } catch (err) {
+      if (isConflictError(err)) setConflict(true);
+      setError(errorMessage(err, t.genericError));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function patchSlot(slot: "signal" | "condition" | "action", patch: Partial<BlockRef>) {
+    setDraft({ ...draft, [slot]: { ...draft[slot], ...patch } });
   }
 
   async function handleSave() {
     if (!state || !canEdit) return;
-    if (draft.constraints.length === 0) {
-      setError(t.validationConstraint);
-      return;
-    }
-    setSaving(true);
-    setError("");
-    setNotice("");
-    setConflict(false);
-    try {
-      const res = editingId
-        ? await updateSkill(editingId, draft, state.revision, endpoint)
-        : await createSkill(draft, state.revision, endpoint);
-      setState((prev) =>
-        prev ? { ...prev, revision: res.revision, skills: res.skills } : prev,
-      );
-      if (res.skill) {
+    await mutate(
+      (revision) =>
+        editingId
+          ? updateSkill(editingId, draft, revision, endpoint)
+          : createSkill(draft, revision, endpoint),
+      (res) => {
+        if (!res.skill) return;
         setEditingId(res.skill.id);
         setDraft(draftFromSkill(res.skill));
-      }
-      setNotice(t.savedNotice);
-      onMutate?.();
-      if (!initialState) void refreshPrompt(promptAgentId);
-    } catch (err) {
-      if (isConflictError(err)) setConflict(true);
-      setError(errorMessage(err, t.genericError));
-    } finally {
-      setSaving(false);
-    }
+      },
+      t.savedNotice,
+    );
   }
 
   async function handleQuickToggle(skill: ComposedSkill) {
-    if (!state || !canEdit) return;
-    setSaving(true);
-    setError("");
-    setNotice("");
-    setConflict(false);
     const nextDraft = { ...draftFromSkill(skill), enabled: !skill.enabled };
-    try {
-      const res = await updateSkill(skill.id, nextDraft, state.revision, endpoint);
-      setState((prev) =>
-        prev ? { ...prev, revision: res.revision, skills: res.skills } : prev,
-      );
-      if (editingId === skill.id && res.skill) {
-        setDraft(draftFromSkill(res.skill));
-      }
-      setNotice(t.savedNotice);
-      onMutate?.();
-      if (!initialState) void refreshPrompt(promptAgentId);
-    } catch (err) {
-      if (isConflictError(err)) setConflict(true);
-      setError(errorMessage(err, t.genericError));
-    } finally {
-      setSaving(false);
-    }
+    await mutate(
+      (revision) => updateSkill(skill.id, nextDraft, revision, endpoint),
+      (res) => {
+        if (editingId === skill.id && res.skill) setDraft(draftFromSkill(res.skill));
+      },
+      t.savedNotice,
+    );
   }
 
   async function handleDelete(skill: ComposedSkill) {
-    if (!state || !canEdit || skill.builtIn) return;
-    setSaving(true);
-    setError("");
-    setNotice("");
-    setConflict(false);
-    try {
-      const res = await deleteSkill(skill.id, state.revision, endpoint);
-      setState((prev) =>
-        prev ? { ...prev, revision: res.revision, skills: res.skills } : prev,
-      );
-      if (editingId === skill.id) {
+    if (skill.builtIn) return;
+    await mutate(
+      (revision) => deleteSkill(skill.id, revision, endpoint),
+      (res) => {
+        if (editingId !== skill.id) return;
         const fallback = res.skills[0];
         if (fallback) {
           setEditingId(fallback.id);
@@ -533,16 +525,9 @@ export default function Skills({
         } else {
           startNewSkill();
         }
-      }
-      setNotice(t.deletedNotice);
-      onMutate?.();
-      if (!initialState) void refreshPrompt(promptAgentId);
-    } catch (err) {
-      if (isConflictError(err)) setConflict(true);
-      setError(errorMessage(err, t.genericError));
-    } finally {
-      setSaving(false);
-    }
+      },
+      t.deletedNotice,
+    );
   }
 
   async function handleEvaluate() {
@@ -566,6 +551,17 @@ export default function Skills({
   }
 
   const activeConditionDef = catalogById.get(draft.condition.blockId);
+
+  const simNumbers = [
+    { key: "severity", label: t.simSeverity, min: 1, max: 5 },
+    { key: "blockedCount", label: t.simBlockedCount, min: 0 },
+    { key: "overdueDays", label: t.simOverdueDays, min: 0 },
+    { key: "materials", label: t.simMaterials, min: 0 },
+  ] as const;
+  const simSwitches = [
+    { key: "paused", label: t.simPaused },
+    { key: "goalConfirmed", label: t.simGoalConfirmed },
+  ] as const;
 
   if (!state && (loading || loadError)) {
     return (
@@ -657,33 +653,24 @@ export default function Skills({
       <div className={styles.workspace}>
         <div className={styles.pane}>
           <div className={styles.tabs} role="tablist" aria-label={t.heading}>
-            <button
-              type="button"
-              role="tab"
-              className={styles.tab}
-              aria-selected={tab === "skills"}
-              onClick={() => setTab("skills")}
-            >
-              {t.tabSkills} ({filteredSkills.length})
-            </button>
-            <button
-              type="button"
-              role="tab"
-              className={styles.tab}
-              aria-selected={tab === "catalog"}
-              onClick={() => setTab("catalog")}
-            >
-              {t.tabCatalog} ({filteredCatalog.length})
-            </button>
-            <button
-              type="button"
-              role="tab"
-              className={styles.tab}
-              aria-selected={tab === "prompt"}
-              onClick={() => setTab("prompt")}
-            >
-              {t.tabPrompt}
-            </button>
+            {(
+              [
+                ["skills", `${t.tabSkills} (${filteredSkills.length})`],
+                ["catalog", `${t.tabCatalog} (${filteredCatalog.length})`],
+                ["prompt", t.tabPrompt],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                className={styles.tab}
+                aria-selected={tab === id}
+                onClick={() => setTab(id)}
+              >
+                {label}
+              </button>
+            ))}
           </div>
 
           {tab === "skills" && (
@@ -787,7 +774,7 @@ export default function Skills({
                       <Button
                         variant="secondary"
                         disabled={!canEdit}
-                        onClick={() => useCatalogBlock(block)}
+                        onClick={() => applyCatalogBlock(block)}
                       >
                         <Blocks size={14} aria-hidden />
                         {t.useBlock}
@@ -829,7 +816,7 @@ export default function Skills({
               <h3 className={styles.sectionTitle}>
                 {editingId ? t.builderTitleEdit : t.builderTitleNew}
               </h3>
-              <Badge>{state?.gameId ?? "hornhoof-ship"}</Badge>
+              <Badge>{state?.gameId ?? GAME_ID}</Badge>
             </div>
 
             <Field
@@ -863,143 +850,61 @@ export default function Skills({
               </div>
               <div className={styles.slotCard}>
                 <span className={styles.slotHeader}>{t.enabledBadge}</span>
-                <label className={styles.checkRow}>
-                  <input
-                    type="checkbox"
-                    checked={draft.enabled}
-                    disabled={!canEdit}
-                    onChange={(e) => setDraft({ ...draft, enabled: e.currentTarget.checked })}
-                  />
+                <Check checked={draft.enabled} disabled={!canEdit} onChange={(enabled) => setDraft({ ...draft, enabled })}>
                   <span>{t.skillEnabled}</span>
-                </label>
+                </Check>
               </div>
             </div>
 
             <div className={styles.slotGrid}>
-              <div className={styles.slotCard}>
-                <div className={styles.slotHeader}>
-                  <span>{t.signalSlot}</span>
-                  <label className={styles.checkRow}>
-                    <input
-                      type="checkbox"
-                      checked={draft.signal.enabled}
-                      disabled={!canEdit}
-                      onChange={(e) =>
-                        setDraft({
-                          ...draft,
-                          signal: { ...draft.signal, enabled: e.currentTarget.checked },
-                        })
-                      }
-                    />
-                    <span>{t.blockActive}</span>
-                  </label>
-                </div>
-                <Select
-                  value={draft.signal.blockId}
-                  onChange={(id) => {
-                    setDraft({
-                      ...draft,
-                      signal: { ...draft.signal, blockId: id, gameId: "hornhoof-ship" },
-                    });
-                    setEvalInput((prev) => ({ ...prev, signalId: id }));
-                  }}
-                  options={signalOptions}
-                  aria-label={t.signalSlot}
-                  disabled={!canEdit}
-                />
-              </div>
-
-              <div className={styles.slotCard}>
-                <div className={styles.slotHeader}>
-                  <span>{t.conditionSlot}</span>
-                  <label className={styles.checkRow}>
-                    <input
-                      type="checkbox"
-                      checked={draft.condition.enabled}
-                      disabled={!canEdit}
-                      onChange={(e) =>
-                        setDraft({
-                          ...draft,
-                          condition: { ...draft.condition, enabled: e.currentTarget.checked },
-                        })
-                      }
-                    />
-                    <span>{t.blockActive}</span>
-                  </label>
-                </div>
-                <Select
-                  value={draft.condition.blockId}
-                  onChange={(id) => {
-                    const def = catalogById.get(id);
-                    setDraft({
-                      ...draft,
-                      condition: {
-                        ...draft.condition,
-                        blockId: id,
-                        gameId: "hornhoof-ship",
-                        threshold: def?.supportsThreshold ? (def.defaultThreshold ?? 1) : undefined,
-                      },
-                    });
-                  }}
-                  options={conditionOptions}
-                  aria-label={t.conditionSlot}
-                  disabled={!canEdit}
-                />
+              <Slot
+                title={t.signalSlot}
+                activeLabel={t.blockActive}
+                block={draft.signal}
+                options={blockOptions.signal}
+                disabled={!canEdit}
+                onToggle={(enabled) => patchSlot("signal", { enabled })}
+                onPick={(id) => {
+                  patchSlot("signal", { blockId: id, gameId: GAME_ID });
+                  setEvalInput((prev) => ({ ...prev, signalId: id }));
+                }}
+              />
+              <Slot
+                title={t.conditionSlot}
+                activeLabel={t.blockActive}
+                block={draft.condition}
+                options={blockOptions.condition}
+                disabled={!canEdit}
+                onToggle={(enabled) => patchSlot("condition", { enabled })}
+                onPick={(id) => {
+                  const def = catalogById.get(id);
+                  patchSlot("condition", {
+                    blockId: id,
+                    gameId: GAME_ID,
+                    threshold: def?.supportsThreshold ? fallbackThreshold(def) : undefined,
+                  });
+                }}
+              >
                 {activeConditionDef?.supportsThreshold && (
                   <label className={styles.checkRow}>
                     <span>{t.thresholdLabel}</span>
-                    <input
-                      type="number"
-                      className={styles.thresholdInput}
-                      min={0}
-                      max={100000}
+                    <ThresholdInput
                       disabled={!canEdit}
-                      value={draft.condition.threshold ?? activeConditionDef.defaultThreshold ?? 1}
-                      onChange={(e) =>
-                        setDraft({
-                          ...draft,
-                          condition: {
-                            ...draft.condition,
-                            threshold: Math.max(0, Number(e.currentTarget.value) || 0),
-                          },
-                        })
-                      }
+                      value={draft.condition.threshold ?? fallbackThreshold(activeConditionDef)}
+                      onChange={(threshold) => patchSlot("condition", { threshold })}
                     />
                   </label>
                 )}
-              </div>
-
-              <div className={styles.slotCard}>
-                <div className={styles.slotHeader}>
-                  <span>{t.actionSlot}</span>
-                  <label className={styles.checkRow}>
-                    <input
-                      type="checkbox"
-                      checked={draft.action.enabled}
-                      disabled={!canEdit}
-                      onChange={(e) =>
-                        setDraft({
-                          ...draft,
-                          action: { ...draft.action, enabled: e.currentTarget.checked },
-                        })
-                      }
-                    />
-                    <span>{t.blockActive}</span>
-                  </label>
-                </div>
-                <Select
-                  value={draft.action.blockId}
-                  onChange={(id) =>
-                    setDraft({
-                      ...draft,
-                      action: { ...draft.action, blockId: id, gameId: "hornhoof-ship" },
-                    })
-                  }
-                  options={actionOptions}
-                  aria-label={t.actionSlot}
-                  disabled={!canEdit}
-                />
-              </div>
+              </Slot>
+              <Slot
+                title={t.actionSlot}
+                activeLabel={t.blockActive}
+                block={draft.action}
+                options={blockOptions.action}
+                disabled={!canEdit}
+                onToggle={(enabled) => patchSlot("action", { enabled })}
+                onPick={(id) => patchSlot("action", { blockId: id, gameId: GAME_ID })}
+              />
             </div>
 
             <div className={styles.constraintList}>
@@ -1008,57 +913,25 @@ export default function Skills({
                 const selected = draft.constraints.find((c) => c.blockId === block.id);
                 return (
                   <div key={block.id} className={styles.constraintItem}>
-                    <label className={styles.checkRow}>
-                      <input
-                        type="checkbox"
-                        checked={Boolean(selected)}
-                        disabled={!canEdit}
-                        onChange={() => toggleConstraint(block)}
-                      />
+                    <Check checked={Boolean(selected)} disabled={!canEdit} onChange={() => toggleConstraint(block)}>
                       <span className={styles.constraintText}>
                         <strong>{pickText(block.title, language)}</strong>
                         <small>{pickText(block.instruction, language)}</small>
                       </span>
-                    </label>
+                    </Check>
                     {selected && (
                       <div className={styles.cardMeta}>
                         {block.supportsThreshold && (
-                          <input
-                            type="number"
-                            className={styles.thresholdInput}
-                            aria-label={`${pickText(block.title, language)} · ${t.thresholdLabel}`}
-                            min={0}
-                            max={100000}
+                          <ThresholdInput
+                            label={`${pickText(block.title, language)} · ${t.thresholdLabel}`}
                             disabled={!canEdit}
-                            value={selected.threshold ?? block.defaultThreshold ?? 3}
-                            onChange={(e) => {
-                              const nextVal = Math.max(0, Number(e.currentTarget.value) || 0);
-                              setDraft({
-                                ...draft,
-                                constraints: draft.constraints.map((c) =>
-                                  c.blockId === block.id ? { ...c, threshold: nextVal } : c,
-                                ),
-                              });
-                            }}
+                            value={selected.threshold ?? fallbackThreshold(block)}
+                            onChange={(threshold) => patchConstraint(block.id, { threshold })}
                           />
                         )}
-                        <label className={styles.checkRow}>
-                          <input
-                            type="checkbox"
-                            checked={selected.enabled}
-                            disabled={!canEdit}
-                            onChange={(e) => {
-                              const nextEnabled = e.currentTarget.checked;
-                              setDraft({
-                                ...draft,
-                                constraints: draft.constraints.map((c) =>
-                                  c.blockId === block.id ? { ...c, enabled: nextEnabled } : c,
-                                ),
-                              });
-                            }}
-                          />
+                        <Check checked={selected.enabled} disabled={!canEdit} onChange={(enabled) => patchConstraint(block.id, { enabled })}>
                           <span>{t.blockActive}</span>
-                        </label>
+                        </Check>
                       </div>
                     )}
                   </div>
@@ -1100,33 +973,11 @@ export default function Skills({
                       disabled={!canEdit}
                       placeholder={t.instructionTitlePlaceholder}
                       aria-label={t.instructionTitlePlaceholder}
-                      onChange={(e) => {
-                        const val = e.currentTarget.value;
-                        setDraft({
-                          ...draft,
-                          instructionBlocks: draft.instructionBlocks.map((item, i) =>
-                            i === idx ? { ...item, title: val } : item,
-                          ),
-                        });
-                      }}
+                      onChange={(e) => patchInstruction(idx, { title: e.currentTarget.value })}
                     />
-                    <label className={styles.checkRow}>
-                      <input
-                        type="checkbox"
-                        checked={ib.enabled}
-                        disabled={!canEdit}
-                        onChange={(e) => {
-                          const checked = e.currentTarget.checked;
-                          setDraft({
-                            ...draft,
-                            instructionBlocks: draft.instructionBlocks.map((item, i) =>
-                              i === idx ? { ...item, enabled: checked } : item,
-                            ),
-                          });
-                        }}
-                      />
+                    <Check checked={ib.enabled} disabled={!canEdit} onChange={(enabled) => patchInstruction(idx, { enabled })}>
                       <span>{t.blockActive}</span>
-                    </label>
+                    </Check>
                     <Button
                       variant="ghost"
                       disabled={!canEdit}
@@ -1147,15 +998,7 @@ export default function Skills({
                     disabled={!canEdit}
                     placeholder={t.instructionTextPlaceholder}
                     aria-label={t.instructionTextPlaceholder}
-                    onChange={(e) => {
-                      const val = e.currentTarget.value;
-                      setDraft({
-                        ...draft,
-                        instructionBlocks: draft.instructionBlocks.map((item, i) =>
-                          i === idx ? { ...item, text: val } : item,
-                        ),
-                      });
-                    }}
+                    onChange={(e) => patchInstruction(idx, { text: e.currentTarget.value })}
                   />
                 </div>
               ))}
@@ -1194,59 +1037,24 @@ export default function Skills({
                 <Select
                   value={evalInput.signalId}
                   onChange={(val) => setEvalInput({ ...evalInput, signalId: val })}
-                  options={signalOptions}
+                  options={blockOptions.signal}
                   aria-label={t.simSignal}
                 />
               </div>
-              <Field
-                label={t.simSeverity}
-                type="number"
-                min={1}
-                max={5}
-                value={evalInput.severity}
-                onChange={(e) =>
-                  setEvalInput({
-                    ...evalInput,
-                    severity: Math.min(5, Math.max(1, Number(e.currentTarget.value) || 1)),
-                  })
-                }
-              />
-              <Field
-                label={t.simBlockedCount}
-                type="number"
-                min={0}
-                value={evalInput.blockedCount}
-                onChange={(e) =>
-                  setEvalInput({ ...evalInput, blockedCount: Math.max(0, Number(e.currentTarget.value) || 0) })
-                }
-              />
-              <Field
-                label={t.simOverdueDays}
-                type="number"
-                min={0}
-                value={evalInput.overdueDays}
-                onChange={(e) =>
-                  setEvalInput({ ...evalInput, overdueDays: Math.max(0, Number(e.currentTarget.value) || 0) })
-                }
-              />
-              <Field
-                label={t.simMaterials}
-                type="number"
-                min={0}
-                value={evalInput.materials}
-                onChange={(e) =>
-                  setEvalInput({ ...evalInput, materials: Math.max(0, Number(e.currentTarget.value) || 0) })
-                }
-              />
-              <Field
-                label={t.simRequestedItems}
-                type="number"
-                min={1}
-                value={evalInput.requestedItems}
-                onChange={(e) =>
-                  setEvalInput({ ...evalInput, requestedItems: Math.max(1, Number(e.currentTarget.value) || 1) })
-                }
-              />
+              {simNumbers.map((field) => (
+                <Field
+                  key={field.key}
+                  label={field.label}
+                  type="number"
+                  min={field.min}
+                  max={"max" in field ? field.max : undefined}
+                  value={evalInput[field.key]}
+                  onChange={(e) => {
+                    const value = Math.max(field.min, Number(e.currentTarget.value) || field.min);
+                    setEvalInput({ ...evalInput, [field.key]: "max" in field ? Math.min(field.max, value) : value });
+                  }}
+                />
+              ))}
             </div>
 
             <Field
@@ -1257,30 +1065,11 @@ export default function Skills({
             />
 
             <div className={styles.simChecks}>
-              <label className={styles.checkRow}>
-                <input
-                  type="checkbox"
-                  checked={evalInput.paused}
-                  onChange={(e) => setEvalInput({ ...evalInput, paused: e.currentTarget.checked })}
-                />
-                <span>{t.simPaused}</span>
-              </label>
-              <label className={styles.checkRow}>
-                <input
-                  type="checkbox"
-                  checked={evalInput.goalConfirmed}
-                  onChange={(e) => setEvalInput({ ...evalInput, goalConfirmed: e.currentTarget.checked })}
-                />
-                <span>{t.simGoalConfirmed}</span>
-              </label>
-              <label className={styles.checkRow}>
-                <input
-                  type="checkbox"
-                  checked={evalInput.hasEvidence}
-                  onChange={(e) => setEvalInput({ ...evalInput, hasEvidence: e.currentTarget.checked })}
-                />
-                <span>{t.simHasEvidence}</span>
-              </label>
+              {simSwitches.map((item) => (
+                <Check key={item.key} checked={evalInput[item.key]} onChange={(on) => setEvalInput({ ...evalInput, [item.key]: on })}>
+                  <span>{item.label}</span>
+                </Check>
+              ))}
             </div>
 
             <div className={styles.formActions}>
@@ -1295,8 +1084,6 @@ export default function Skills({
                 <div className={styles.cardHead}>
                   <strong>{t.statusLabel[evalReport.status]}</strong>
                   <div className={styles.cardMeta}>
-                    {evalReport.requiresCaptainApproval && <Badge>{t.captainApprovalBadge}</Badge>}
-                    {evalReport.rosterLocked && <Badge>{t.rosterLockedBadge}</Badge>}
                   </div>
                 </div>
                 {evalReport.proposal && (

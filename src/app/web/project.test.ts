@@ -27,7 +27,7 @@ it("starts a project with only the records it is given", async () => {
   expect(Object.keys(initialize.mock.calls[0]![0]).sort()).toEqual(["shared/crew", "shared/goals"]);
 });
 
-it("waits out a full disk at the project, every record's state, mailbox sends, and department/tool writes — and nowhere else", () => {
+it("waits out a full disk at the project, every record's state, mailbox sends, and department creation and tool writes — and nowhere else", () => {
   for (const path of [
     "/api/project",
     "/api/shared/crew/state",
@@ -36,9 +36,6 @@ it("waits out a full disk at the project, every record's state, mailbox sends, a
     "/api/shared/inbox/send",
     "/api/shared/inbox/m1/complete",
     "/api/shared/departments",
-    "/api/shared/departments/d1",
-    "/api/shared/departments/d1/orders",
-    "/api/shared/departments/d1/orders/o1/start",
     "/api/shared/project-tools",
     "/api/shared/project-tools/t1/versions",
     "/api/shared/project-tools/t1/versions/1/activate",

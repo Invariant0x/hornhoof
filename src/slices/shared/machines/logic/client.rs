@@ -602,10 +602,20 @@ impl Directory {
         }
     }
     /// A server that ended this machine wants none of its turns.
-    fn ended_by_server(&self, receipt: &Receipt) {
+    pub(super) fn ended_by_server(&self, receipt: &Receipt) {
         if receipt.data["error"] == "revoked" {
             for held in self.holds() {
                 self.break_off(&held.order);
+            }
+            // F101: what the ship put on a computer that was only its computer goes with it. F69: then it forgets
+            // that it joined, so that a new line joins it again; while anything is left it does not, and the
+            // ship's next answer asks once more.
+            let tasks = self.tasks();
+            if (tasks.captain)() || (tasks.clear)() {
+                let _ = self.update(|book| {
+                    book.client = None;
+                    Ok(())
+                });
             }
         }
     }

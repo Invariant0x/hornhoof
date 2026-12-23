@@ -328,14 +328,15 @@ impl Updater {
         let _ = self.shelf.dir.remove_dir_all(&folder);
         let taken = self.fetch_file(client, &pin).await;
         let mut record = self.shelf.read(client).ok_or(DOWNLOAD)?;
+        let former = record.current.clone();
         record.available = Some(pin.version.clone());
         match taken {
             Ok(kept) => {
-                record.previous = record.current.replace(kept.clone());
+                record.current = Some(kept.clone());
                 record.error = None;
                 self.shelf.save(client, &record).ok_or(DOWNLOAD)?;
                 self.shelf.place(client, Some(kept));
-                self.sweep(client);
+                self.sweep(client, former);
                 Ok(())
             }
             Err(code) => {
@@ -395,9 +396,10 @@ impl Updater {
         }
         let taken = self.fetch(client, &release).await;
         let mut record = self.shelf.read(client).ok_or(DOWNLOAD)?;
+        let former = record.current.clone();
         let switched = match taken {
             Ok(kept) => {
-                record.previous = record.current.replace(kept.clone());
+                record.current = Some(kept.clone());
                 record.error = None;
                 self.shelf.save(client, &record).ok_or(DOWNLOAD)?;
                 self.shelf.place(client, Some(kept));
@@ -410,29 +412,22 @@ impl Updater {
                 Err(code)
             }
         };
-        self.sweep(client);
+        self.sweep(client, former);
         switched
     }
 
-    /// Only the current and the previous version stay.
-    fn sweep(&self, client: Client) {
+    /// The version in use stays, and the one that was in use until now: a turn that runs may work from its
+    /// folder. That one goes at the next start of the server or the next update.
+    fn sweep(&self, client: Client, former: Option<Kept>) {
         let Some(record) = self.shelf.read(client) else {
             return;
         };
-        let keep: Vec<_> = [record.current, record.previous]
+        let keep: Vec<_> = [record.current, former]
             .into_iter()
             .flatten()
             .map(|k| k.version)
             .collect();
-        for entry in self.shelf.dir.list(client.name()).unwrap_or_default() {
-            let name = entry.name.to_string_lossy().into_owned();
-            if !keep.contains(&name) {
-                let _ = self
-                    .shelf
-                    .dir
-                    .remove_dir_all(Path::new(client.name()).join(name));
-            }
-        }
+        self.shelf.keep_only(client, &keep);
     }
 
     async fn fetch(&self, client: Client, release: &Release) -> Result<Kept, Failure> {

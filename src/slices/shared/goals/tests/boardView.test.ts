@@ -1,5 +1,16 @@
 import { expect, test } from "vitest";
-import { boardProposalKey, boardShown, goalOf, type Purpose } from "../ui/web";
+import {
+  boardProposalKey,
+  boardShown,
+  confirmedTitle,
+  goalOf,
+  hasStarted,
+  initialGoal,
+  isConfirmed,
+  overviewShown,
+  startTitle,
+  type Purpose,
+} from "../ui/web";
 
 const purpose = {
   title: "T",
@@ -24,23 +35,20 @@ test("a board proposal depends on the officer's account only when it can show th
   expect(boardProposalKey(true, account, undefined)).toBe("");
 });
 
-test("the overview shows only with blocks and activity", async () => {
-  const { overviewShown } = await import("../ui/web");
+test("the overview shows only with blocks and activity", () => {
   const board = { v: 2, label: "", glyph: "overview", blocks: [{ id: "b" }] } as never;
   expect(overviewShown(board, true)).toBe(true);
   expect(overviewShown(board, false)).toBe(false);
   expect(overviewShown({ v: 2, label: "", glyph: "overview", blocks: [] } as never, true)).toBe(false);
 });
 
-test("a new ship's goal record is named, empty and not yet onboarded", async () => {
-  const { initialGoal } = await import("../ui/web");
+test("a new ship's goal record is named, empty and not yet onboarded", () => {
   const goal = initialGoal("Keel");
   expect(goal).toMatchObject({ name: "Keel", title: "", onboarded: false });
   expect(goal.board.blocks).toHaveLength(0);
 });
 
-test("the start state: title, started and confirmed come from the project, else from this browser", async () => {
-  const { hasStarted, isConfirmed, startTitle } = await import("../ui/web");
+test("the start state: title, started and confirmed come from the project, else from this browser", () => {
   expect(startTitle(true, { title: "T" }, () => "mem")).toBe("T");
   expect(startTitle(true, undefined, () => "mem")).toBe("");
   expect(startTitle(false, { title: "T" }, () => "mem")).toBe("mem");
@@ -54,8 +62,7 @@ test("the start state: title, started and confirmed come from the project, else 
   expect(isConfirmed(undefined)).toBe(false);
 });
 
-test("the title shows only for a confirmed, non-empty purpose", async () => {
-  const { confirmedTitle } = await import("../ui/web");
+test("the title shows only for a confirmed, non-empty purpose", () => {
   expect(confirmedTitle({ title: "T" } as never, true)).toBe("T");
   expect(confirmedTitle({ title: "T" } as never, false)).toBeUndefined();
   expect(confirmedTitle({ title: "" } as never, true)).toBeUndefined();

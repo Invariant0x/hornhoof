@@ -7,7 +7,6 @@ import s from "./tracker.module.css";
 
 /** F91: the reasons the server gives for work it did not hand in; any other is said in general words. */
 type Reason =
-  | "boundary_unavailable"
   | "git_unavailable"
   | "bundle_too_large"
   | "bundle_failed"
@@ -23,10 +22,6 @@ type Reason =
   | "copies_unavailable"
   | "storage"
   | "no_task"
-  | "no_criteria"
-  | "no_manager"
-  | "manager_unknown"
-  | "manager_excluded"
   | "no_copy"
   | "removed";
 
@@ -36,12 +31,10 @@ type Words = Record<Reason, string> & {
   retrying: string;
   retryFailed: string;
   unsaved: string;
-  unchanged: string;
 };
 
 const en: Words = {
   general: "The work was not handed in.",
-  boundary_unavailable: "The agent's isolation is unavailable — not handed in, changes kept in the copy.",
   git_unavailable: "Git is unavailable on the server — not handed in, changes kept in the copy.",
   bundle_too_large: "The changes are too large to hand in — not handed in, changes kept in the copy.",
   bundle_failed: "The changes could not be packed — not handed in, changes kept in the copy.",
@@ -57,22 +50,16 @@ const en: Words = {
   copies_unavailable: "The task's copies are unavailable — not handed in, changes kept in the copy.",
   storage: "The server could not save the changes — not handed in, changes kept in the copy.",
   no_task: "The task is no longer on the board.",
-  no_criteria: "The task has no acceptance criteria — fill them in and retry the hand-in.",
-  no_manager: "The executor has no manager, or the task has no executor — assign one and retry the hand-in.",
-  manager_unknown: "The executor's manager is no longer in the crew — pick an existing manager and retry the hand-in.",
-  manager_excluded: "The executor's manager is excluded — assign another manager or bring this one back, then retry the hand-in.",
   no_copy: "The task has no prepared copy or no committed work yet — prepare the copy and run the executor's turn again.",
   removed: "The task's copy was removed — prepare it again and run the executor's turn.",
   retry: "Retry hand-in",
   retrying: "Handing in…",
   retryFailed: "The hand-in could not be retried. Try again.",
   unsaved: "The result of the hand-in could not be saved",
-  unchanged: "No new commits.",
 };
 
 const ru: Words = {
   general: "Работа не сдана.",
-  boundary_unavailable: "Изоляция агента недоступна — не сдано, изменения в копии",
   git_unavailable: "Git на сервере недоступен — не сдано, изменения в копии",
   bundle_too_large: "Изменения слишком велики для сдачи — не сдано, изменения в копии",
   bundle_failed: "Изменения не удалось упаковать — не сдано, изменения в копии",
@@ -88,22 +75,16 @@ const ru: Words = {
   copies_unavailable: "Копии задач недоступны — не сдано, изменения в копии",
   storage: "Сервер не смог сохранить изменения — не сдано, изменения в копии",
   no_task: "Задачи больше нет на доске.",
-  no_criteria: "У задачи нет критерия готовности — впишите его и повторите сдачу",
-  no_manager: "У исполнителя нет руководителя или у задачи нет исполнителя — назначьте и повторите сдачу",
-  manager_unknown: "Руководителя исполнителя больше нет в экипаже — выберите существующего и повторите сдачу",
-  manager_excluded: "Руководитель исполнителя исключён — назначьте другого или верните этого, затем повторите сдачу",
   no_copy: "У задачи нет подготовленной копии или в ней ещё нет сделанной работы — подготовьте копию и запустите ход исполнителя заново",
   removed: "Копия задачи удалена — подготовьте её заново и запустите ход исполнителя",
   retry: "Повторить сдачу",
   retrying: "Сдаём…",
   retryFailed: "Повторить сдачу не удалось. Попробуйте ещё раз.",
   unsaved: "Не удалось сохранить результат сдачи",
-  unchanged: "Новых коммитов нет.",
 };
 
 const pt: Words = {
   general: "O trabalho não foi entregue.",
-  boundary_unavailable: "O isolamento do agente está indisponível — não entregue, alterações na cópia.",
   git_unavailable: "O Git está indisponível no servidor — não entregue, alterações na cópia.",
   bundle_too_large: "As alterações são grandes demais para entregar — não entregue, alterações na cópia.",
   bundle_failed: "Não foi possível empacotar as alterações — não entregue, alterações na cópia.",
@@ -119,23 +100,17 @@ const pt: Words = {
   copies_unavailable: "As cópias das tarefas estão indisponíveis — não entregue, alterações na cópia.",
   storage: "O servidor não conseguiu salvar as alterações — não entregue, alterações na cópia.",
   no_task: "A tarefa não está mais no quadro.",
-  no_criteria: "A tarefa não tem critérios de aceitação — preencha-os e repita a entrega.",
-  no_manager: "O executor não tem gestor, ou a tarefa não tem executor — atribua um e repita a entrega.",
-  manager_unknown: "O gestor do executor não está mais na equipe — escolha um gestor existente e repita a entrega.",
-  manager_excluded: "O gestor do executor foi excluído — atribua outro gestor ou traga este de volta, depois repita a entrega.",
   no_copy: "A tarefa não tem cópia preparada ou ainda não tem trabalho registrado — prepare a cópia e execute o turno do executor novamente.",
   removed: "A cópia da tarefa foi removida — prepare-a novamente e execute o turno do executor.",
   retry: "Repetir entrega",
   retrying: "Entregando…",
   retryFailed: "Não foi possível repetir a entrega. Tente novamente.",
   unsaved: "Não foi possível salvar o resultado da entrega",
-  unchanged: "Sem commits novos.",
 };
 
 export const handInWords: Copy<Words> = { en, ru, "pt-BR": pt };
 
 const reasons: readonly Reason[] = [
-  "boundary_unavailable",
   "git_unavailable",
   "bundle_too_large",
   "bundle_failed",
@@ -151,10 +126,6 @@ const reasons: readonly Reason[] = [
   "copies_unavailable",
   "storage",
   "no_task",
-  "no_criteria",
-  "no_manager",
-  "manager_unknown",
-  "manager_excluded",
   "no_copy",
   "removed",
 ];
@@ -248,8 +219,6 @@ export function HandInStatus({ item, retry, locked }: { item: WorkItem; retry?: 
   const [failed, setFailed] = useState<"retry" | "save" | null>(null);
   useEffect(() => () => retrier.cancel(), [retrier]);
   const handIn = item.handIn;
-  // The agent's words may tell of a commit that never came: the owner is told what the server saw.
-  if (handIn?.outcome === "unchanged" && item.repository) return <Notice>{t.unchanged}</Notice>;
   if (!handIn || handIn.outcome !== "refused") return null;
   const press = async () => {
     if (!retry) return;

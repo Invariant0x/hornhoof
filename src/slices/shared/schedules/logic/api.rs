@@ -134,7 +134,6 @@ fn placed_plan<I>(runtime: &Runtime, request: Result<I, Failure>, place: Place<I
 fn map_model_error(err: ModelError) -> Failure {
     match err {
         ModelError::Invalid(msg) => (StatusCode::UNPROCESSABLE_ENTITY, msg),
-        ModelError::Forbidden(msg) => (StatusCode::FORBIDDEN, msg),
         ModelError::NotFound(msg) => (StatusCode::NOT_FOUND, msg),
         ModelError::Conflict(msg) => (StatusCode::CONFLICT, msg),
     }
@@ -194,7 +193,6 @@ struct UpdateRequest {
 struct SnapshotResponse {
     paused: bool,
     worker_connected: bool,
-    can_manage: bool,
     server_now_ms: i64,
     staff: Vec<StaffSummary>,
     plans: Vec<PlanView>,
@@ -216,7 +214,6 @@ async fn list_schedules(
     if let Err(err) = OWNER_ONLY.check(access) {
         return fail(err);
     }
-    let can_manage = true;
     let member_id = match query.member_id.as_deref() {
         Some(raw) => match validate_id(raw, "Некорректный идентификатор сотрудника")
         {
@@ -261,7 +258,6 @@ async fn list_schedules(
     Json(SnapshotResponse {
         paused: runtime.is_paused(),
         worker_connected,
-        can_manage,
         server_now_ms: now_ms,
         staff: staff_summary,
         plans,
@@ -500,14 +496,12 @@ mod tests {
         }
     }
 
-    fn worker(id: &str, role: &str, binding: &str, skills: &[&str]) -> WorkerInfo {
+    fn worker(id: &str, role: &str, binding: &str) -> WorkerInfo {
         WorkerInfo {
             id: id.to_owned(),
             name: id.to_owned(),
             role: role.to_owned(),
             binding: binding.to_owned(),
-            skills: skills.iter().map(|s| (*s).to_owned()).collect(),
-            officer: false,
         }
     }
 
@@ -660,7 +654,7 @@ mod tests {
         let h = Harness::new(
             "auth",
             1_700_000_000_000,
-            vec![worker("dev-1", "developer", "sha256-secret-bind-1", &[])],
+            vec![worker("dev-1", "developer", "sha256-secret-bind-1")],
         );
 
         let (status, headers, _) = send(h.router(), "GET", "/", None, None).await;
@@ -710,7 +704,7 @@ mod tests {
         let h = Harness::new(
             "multi",
             now_ms,
-            vec![worker("dev-1", "developer", "bind-1", &[])],
+            vec![worker("dev-1", "developer", "bind-1")],
         );
 
         let (s1, _, p1) = send(
@@ -855,9 +849,9 @@ mod tests {
             "intent",
             1_700_000_000_000,
             vec![
-                worker("dev-1", "developer", "b-dev", &[]),
-                worker("cap-1", "First Officer", "b-cap", &["first-officer"]),
-                worker("qa-1", "qa", "b-qa", &[]),
+                worker("dev-1", "developer", "b-dev"),
+                worker("cap-1", "First Officer", "b-cap"),
+                worker("qa-1", "qa", "b-qa"),
             ],
         );
 
@@ -897,7 +891,7 @@ mod tests {
         assert_eq!(body["agentId"], "dev-1");
         assert_eq!(body["createdByActor"], "dev-1");
 
-        // Developer trying to schedule for QA -> 403 Forbidden
+        // A developer schedules for QA, as a person in the crew would
         let (s, _, _) = send(
             h.router(),
             "POST",
@@ -913,7 +907,7 @@ mod tests {
             })),
         )
         .await;
-        assert_eq!(s, StatusCode::FORBIDDEN);
+        assert_eq!(s, StatusCode::CREATED);
 
         // Authorized First Officer targeting explicitly selected QA -> allowed
         let (s, _, body) = send(

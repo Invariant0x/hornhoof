@@ -4,8 +4,9 @@
 //! needs no extra features. SSE is relayed chunk by chunk in bounded frames.
 use super::endpoint::{Endpoint, Protocol, bounded_fields, completion_path, headers};
 use super::filters::{BODY, FRAME, Secret, ct_eq, wipe};
+use app_core::pause;
 use rand_core::{OsRng, RngCore};
-use reqwest::Client;
+use reqwest::{Client, RequestBuilder};
 use serde_json::{Map, Value, json};
 use std::{
     io,
@@ -29,7 +30,6 @@ use std::{future::Future, pin::Pin};
 const HEAD_MAX: usize = 16 << 10;
 const IO: Duration = Duration::from_secs(20);
 pub(super) const REJECTED: &str = r#"{"error":{"message":"The provider rejected the request."}}"#;
-const STRUCTURED_MAX_TOKENS: u64 = 2048;
 const STRUCTURED_TEMPERATURE: f64 = 0.1;
 
 #[cfg(test)]
@@ -71,15 +71,107 @@ pub(super) struct ClientModel {
     pub(super) url: String,
     pub(super) key: String,
     pub(super) agent: String,
+    pub(super) limits: Limits,
 }
 
+/// What a model takes and answers, in tokens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in super::super) struct Limits {
+    pub(in super::super) context: u64,
+    pub(in super::super) output: u64,
+}
+
+/// Generous, for a model whose list says nothing.
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            context: 200_000,
+            output: 32_000,
+        }
+    }
+}
+
+/// The JSON a provider answers about itself with; `Null` when it does not.
+async fn asked(e: &Endpoint, request: RequestBuilder) -> Value {
+    let answer = async {
+        let reply = headers(e, request).send().await.ok()?;
+        let body = reply.error_for_status().ok()?.bytes().await.ok()?;
+        serde_json::from_slice(&body).ok()
+    };
+    let answer = timeout(Duration::from_secs(5), answer).await;
+    answer.ok().flatten().unwrap_or_default()
+}
+
+/// The context in Ollama's `/api/show`: `model_info` names it `<arch>.context_length`.
+pub(super) fn shown_context(shown: &Value) -> Option<u64> {
+    shown["model_info"]
+        .as_object()?
+        .iter()
+        .find(|(name, _)| name.ends_with(".context_length"))?
+        .1
+        .as_u64()
+        .filter(|n| *n > 0)
+}
+
+/// The sizes of `model` in a provider's list of models, under the names OpenRouter, Anthropic, vLLM,
+/// LM Studio and llama.cpp give them.
+pub(super) fn limits_of(list: &Value, model: &str) -> Limits {
+    let entry = list["data"]
+        .as_array()
+        .and_then(|all| all.iter().find(|m| m["id"] == model));
+    let first = |names: &[&str]| {
+        names
+            .iter()
+            .find_map(|n| entry?.pointer(n)?.as_u64().filter(|n| *n > 0))
+    };
+    let guess = Limits::default();
+    let context = first(&[
+        "/context_length",
+        "/max_model_len",
+        "/max_context_length",
+        "/max_input_tokens",
+        "/meta/n_ctx_train",
+    ])
+    .unwrap_or(guess.context);
+    let output = first(&[
+        "/top_provider/max_completion_tokens",
+        "/max_completion_tokens",
+        "/max_tokens",
+    ])
+    .unwrap_or(guess.output.min(context / 4));
+    Limits { context, output }
+}
+
+/// Counts one request against the profile's limit; `Err`: the limit is reached.
+pub(in super::super) type Charge = Arc<dyn Fn() -> Result<(), ()> + Send + Sync>;
+
+pub(in super::super) fn charge_of(profile: &str) -> Charge {
+    let profile = profile.to_owned();
+    Arc::new(move || super::super::profiles::charge(&profile).map_err(|_| ()))
+}
+
+/// Every request that goes to the provider counts, in both gateways: a turn's first one is the turn's own
+/// charge, taken before it began; each further one, a client's retry included, is charged here.
+pub(super) async fn within_limit(charge: &Charge, first: &AtomicBool) -> bool {
+    if first.swap(false, SeqCst) {
+        return true;
+    }
+    let charge = charge.clone();
+    tokio::task::spawn_blocking(move || charge())
+        .await
+        .is_ok_and(|r| r.is_ok())
+}
+
+/// What the client and the person read when the limit stops a turn.
+pub(super) const LIMIT_WORDS: &str = "Недельный лимит запросов профиля исчерпан";
+
 struct Turn {
+    first: AtomicBool,
     cancel: watch::Receiver<bool>,
-    /// How many more upstream requests the turn admits.
-    left: AtomicU16,
-    tool_results: bool,
     status: AtomicU16,
     schema: Option<Arc<Value>>,
+    /// The signal's sender of a turn nobody here began ([`Turn::typed`]).
+    _own: Option<watch::Sender<bool>>,
 }
 
 struct Inner {
@@ -96,9 +188,22 @@ struct Inner {
     slot: Mutex<Option<Arc<Turn>>>,
     /// The profile folder the tokens of its answers are counted to.
     spent: std::sync::OnceLock<std::path::PathBuf>,
+    charge: std::sync::OnceLock<Charge>,
 }
 
 impl Turn {
+    /// What a person types in the terminal goes out with no turn of ours begun: every request of it is charged.
+    fn typed() -> Self {
+        let (own, cancel) = watch::channel(false);
+        Self {
+            first: AtomicBool::new(false),
+            cancel,
+            status: AtomicU16::new(0),
+            schema: None,
+            _own: Some(own),
+        }
+    }
+
     /// An upstream status of the turn: a failure stays; a success follows a success.
     fn record(&self, status: u16) {
         let _ = self.status.fetch_update(SeqCst, SeqCst, |old| {
@@ -174,6 +279,7 @@ impl Gateway {
             current,
             slot: Mutex::new(None),
             spent: Default::default(),
+            charge: Default::default(),
         });
         let (down, rx) = watch::channel(false);
         let shared = inner.clone();
@@ -197,8 +303,10 @@ impl Gateway {
         Ok(Self { inner, down })
     }
 
-    pub(super) fn count_for(&self, home: &std::path::Path) {
+    /// Its answers' tokens go to the profile folder `home`, its requests to `charge`.
+    pub(super) fn count_for(&self, home: &std::path::Path, charge: Charge) {
         let _ = self.inner.spent.set(home.to_owned());
+        let _ = self.inner.charge.set(charge);
     }
 
     pub(super) fn model_for(&self, agent: &str) -> ClientModel {
@@ -213,30 +321,51 @@ impl Gateway {
             url,
             key: self.inner.token.as_str().to_string(),
             agent: agent.to_string(),
+            limits: Limits::default(),
         }
     }
 
-    /// Opens a one-shot admission for the next upstream request; cancel (or a dropped sender) aborts it.
-    pub(super) fn begin(&self, cancel: watch::Receiver<bool>, schema: Option<Arc<Value>>) {
-        self.begin_calls(cancel, schema, 1, false);
+    /// The model's sizes, asked of the provider's own list.
+    pub(super) async fn limits(&self) -> Limits {
+        let m = &self.inner.model;
+        let path = match m.protocol {
+            Protocol::Anthropic => "v1/models?limit=1000",
+            Protocol::OpenAi => "models",
+        };
+        match &self.inner.upstream {
+            Upstream::Http(client) => {
+                let get = client.get(format!("{}/{path}", m.base_url));
+                let listed = limits_of(&asked(m, get).await, &m.model);
+                if listed != Limits::default() {
+                    return listed;
+                }
+                // Ollama's list tells no sizes, and it silently cuts the start of a longer prompt.
+                let root = m.base_url.strip_suffix("/v1").unwrap_or(&m.base_url);
+                let show = client
+                    .post(format!("{root}/api/show"))
+                    .body(json!({"model": m.model}).to_string());
+                match shown_context(&asked(m, show).await) {
+                    Some(context) => {
+                        let entry = json!({"id": m.model, "context_length": context});
+                        limits_of(&json!({"data": [entry]}), &m.model)
+                    }
+                    None => listed,
+                }
+            }
+            #[cfg(test)]
+            Upstream::Mock(_) => Limits::default(),
+        }
     }
 
-    /// Like [`Gateway::begin`], for up to `calls` upstream requests of one turn (an OpenCode lane's TUI:
-    /// its answer, and the title of a new session's first message). The turn's status is the first
-    /// failure, else the last success.
-    pub(super) fn begin_calls(
-        &self,
-        cancel: watch::Receiver<bool>,
-        schema: Option<Arc<Value>>,
-        calls: u16,
-        tool_results: bool,
-    ) {
+    /// Opens the turn of a letter: its requests are admitted until [`Gateway::end`]; cancel (or a dropped sender)
+    /// aborts them. The turn's status is the first failure, else the last success.
+    pub(super) fn begin(&self, cancel: watch::Receiver<bool>, schema: Option<Arc<Value>>) {
         let turn = Turn {
+            first: AtomicBool::new(true),
             cancel,
-            left: AtomicU16::new(calls),
-            tool_results,
             status: AtomicU16::new(0),
             schema,
+            _own: None,
         };
         *self.inner.slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(turn));
     }
@@ -396,14 +525,6 @@ async fn write_chunks(s: &mut TcpStream, bytes: &[u8]) -> bool {
 }
 
 fn structured_body(mut fields: Map<String, Value>, schema: &Value) -> Option<Vec<u8>> {
-    let cap = fields
-        .remove("max_tokens")
-        .and_then(|v| v.as_u64())
-        .or_else(|| fields.get("max_completion_tokens").and_then(Value::as_u64))
-        .filter(|&n| n > 0)
-        .map_or(STRUCTURED_MAX_TOKENS, |n| n.min(STRUCTURED_MAX_TOKENS));
-    fields.remove("max_completion_tokens");
-    fields.insert("max_tokens".into(), json!(cap));
     fields.insert("temperature".into(), json!(STRUCTURED_TEMPERATURE));
     fields.insert(
         "response_format".into(),
@@ -430,23 +551,6 @@ pub(super) fn mock_auth(e: &Endpoint) -> Option<(String, String)> {
     } else {
         Some(("authorization".into(), format!("Bearer {}", e.key.as_str())))
     }
-}
-
-/// A tool result is part of the current OpenCode turn. Ordinary extra requests
-/// still consume the existing admission, as do all requests from a native host.
-fn tool_result(fields: &Map<String, Value>) -> bool {
-    let Some(last) = fields
-        .get("messages")
-        .and_then(Value::as_array)
-        .and_then(|a| a.last())
-    else {
-        return false;
-    };
-    last["role"] == "tool"
-        || (last["role"] == "user"
-            && last["content"]
-                .as_array()
-                .is_some_and(|parts| parts.iter().any(|part| part["type"] == "tool_result")))
 }
 
 async fn serve(g: Arc<Inner>, mut s: TcpStream) {
@@ -497,14 +601,12 @@ async fn serve(g: Arc<Inner>, mut s: TcpStream) {
     if !model_ok {
         return reply(&mut s, 400, "").await;
     }
-    let turn = g.slot.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    let Some(turn) = turn.filter(|t| {
-        !*t.cancel.borrow()
-            && ((t.tool_results && tool_result(&fields))
-                || t.left
-                    .fetch_update(SeqCst, SeqCst, |n| n.checked_sub(1))
-                    .is_ok())
-    }) else {
+    let turn = {
+        let mut slot = g.slot.lock().unwrap_or_else(|e| e.into_inner());
+        slot.get_or_insert_with(|| Arc::new(Turn::typed())).clone()
+    };
+    // In a pause nothing goes, whoever asks.
+    let Some(turn) = Some(turn).filter(|t| !pause::is_paused() && !*t.cancel.borrow()) else {
         return reply(&mut s, 403, "").await;
     };
     let body = match (&turn.schema, g.model.protocol) {
@@ -516,6 +618,14 @@ async fn serve(g: Arc<Inner>, mut s: TcpStream) {
         }
         _ => r.body,
     };
+    if let Some(charge) = g.charge.get()
+        && !within_limit(charge, &turn.first).await
+    {
+        turn.record(429);
+        // Not 429: OpenCode would wait and ask again.
+        let error = json!({"type": "error", "error": {"type": "insufficient_quota", "message": LIMIT_WORDS}});
+        return reply(&mut s, 402, &error.to_string()).await;
+    }
     let mut cancel = turn.cancel.clone();
     let url = format!("{}/{}", g.model.base_url, completion_path(g.model.protocol));
     match &g.upstream {

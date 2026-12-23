@@ -36,7 +36,10 @@ impl terminal::PaneTarget for SignInPane {
     fn command(&self) -> (PathBuf, Vec<String>) {
         let binary = self.binary.to_string_lossy().into_owned();
         let args = ["-c", RUN, "sh"].map(str::to_owned);
-        (PathBuf::from("/bin/sh"), args.into_iter().chain([binary]).collect())
+        (
+            PathBuf::from("/bin/sh"),
+            args.into_iter().chain([binary]).collect(),
+        )
     }
     fn env(&self) -> Vec<(String, String)> {
         let home = self.home.to_string_lossy();
@@ -88,7 +91,9 @@ impl SignInPane {
         loop {
             tokio::time::sleep(POLL).await;
             let screen = self.screen().await?;
-            let link = screen.split_whitespace().find(|word| verification_link(word));
+            let link = screen
+                .split_whitespace()
+                .find(|word| verification_link(word));
             if link.is_some() && link == seen.as_deref() {
                 return seen;
             }

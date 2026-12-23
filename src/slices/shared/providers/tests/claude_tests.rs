@@ -132,7 +132,10 @@ async fn private_login_can_be_cancelled_retried_and_used_without_tools() {
     assert!(client.signed_in(&home).await.unwrap());
     let kept = home.join("claude-oauth-token");
     assert_eq!(fs::read_to_string(&kept).unwrap(), TOKEN);
-    assert_eq!(fs::metadata(&kept).unwrap().permissions().mode() & 0o777, 0o600);
+    assert_eq!(
+        fs::metadata(&kept).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
     assert!(!home.join(".credentials.json").exists());
     assert!(
         !client
@@ -143,7 +146,10 @@ async fn private_login_can_be_cancelled_retried_and_used_without_tools() {
     let (_, bad) = client.clone().login(&home).await.unwrap();
     let (tx, rx) = mpsc::channel(1);
     tx.send("rejected-input".into()).await.unwrap();
-    let Err(refused) = timeout(Duration::from_secs(5), bad.finish(rx)).await.unwrap() else {
+    let Err(refused) = timeout(Duration::from_secs(5), bad.finish(rx))
+        .await
+        .unwrap()
+    else {
         panic!("a wrong code signed in");
     };
     assert_eq!(refused, SIGNIN);
@@ -280,7 +286,8 @@ echo 'Logged in using ChatGPT'
         let id = added["active"].as_str().unwrap();
         assert_eq!(profiles::list(&state.runtime).await.unwrap(), empty);
         let ticket = json!({"expectedProfile":id,"attempt":format!("local-attempt-{attempt:04}")});
-        let waiting = read(operate(state.clone(), ticket.clone(), Operation::Start, false).await).await;
+        let waiting =
+            read(operate(state.clone(), ticket.clone(), Operation::Start, false).await).await;
         assert_eq!(waiting["status"], "waiting");
         assert_eq!(profiles::list(&state.runtime).await.unwrap(), empty);
         if attempt < 11 {
@@ -296,8 +303,13 @@ echo 'Logged in using ChatGPT'
         });
         // An earlier attempt's expiry (3 s in tests) may hold the state for a moment: then ask again.
         let confirmed = loop {
-            let answer =
-                operate(state.clone(), code.clone(), Operation::Confirm(String::new()), false).await;
+            let answer = operate(
+                state.clone(),
+                code.clone(),
+                Operation::Confirm(String::new()),
+                false,
+            )
+            .await;
             if answer.status() != 409 {
                 break answer;
             }

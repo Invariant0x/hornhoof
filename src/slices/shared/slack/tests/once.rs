@@ -245,6 +245,40 @@ async fn when_the_history_cannot_be_read_nothing_is_posted_and_the_owner_sees_de
         .filter(|f| f.code == "delivery_unknown")
         .count();
     assert_eq!(unknown, 1, "shown to the owner once: {:?}", held.failed);
+    // Another person's private talk: the owner learns whom and when, not what.
+    let (_, shown) = call(&stand, "GET", "/", Value::Null, captain()).await;
+    let row = &shown["admin"]["unknown"][0];
+    assert_eq!((&row["to"], &row["text"]), (&json!("anna"), &Value::Null));
+    assert!(row["at"].is_u64(), "{shown}");
+    let (_, own) = call(&stand, "GET", "/", Value::Null, who("anna", false, false)).await;
+    assert!(own.get("admin").is_none(), "{own}");
+    // In the owner's own direct channel the start of the text is shown.
+    let _ = stand.engine.change(|s| {
+        if let Some(l) = s.links.get_mut("anna") {
+            l.owner = true;
+        }
+    });
+    let (_, shown) = call(&stand, "GET", "/", Value::Null, captain()).await;
+    assert_eq!(shown["admin"]["unknown"][0]["text"], "first");
+    assert!(stand.posted().is_empty(), "showing it sends nothing");
+    // The history says it is not there and Slack then refuses for good: nothing is unknown any more.
+    stand.fake.set(
+        "conversations.history#D1",
+        Ok(json!({ "ok": true, "messages": [] })),
+    );
+    let refusal = WebError {
+        error: Some("channel_not_found".into()),
+        retry_after: None,
+    };
+    stand.fake.set("chat.postMessage", Err(refusal));
+    stand.advance(600_000);
+    stand.engine.work_once().await;
+    assert!(state_of(&stand).outgoing.is_empty());
+    let (_, shown) = call(&stand, "GET", "/", Value::Null, captain()).await;
+    assert_eq!(shown["admin"]["unknown"], json!([]));
+    // Disconnecting forgets it with the rest of the workspace.
+    let _ = stand.engine.change(|s| s.forget_workspace());
+    assert!(state_of(&stand).failed.is_empty());
 }
 
 #[tokio::test]
@@ -254,4 +288,20 @@ async fn a_mark_that_cannot_be_saved_means_no_post() {
     stand.memory.fail_save.store(true, Ordering::Relaxed);
     stand.engine.work_once().await;
     assert!(stand.posted().is_empty());
+}
+
+#[tokio::test]
+async fn a_limit_on_the_look_into_the_history_is_waited_out_as_slack_asks() {
+    let stand = sending_stand();
+    queue_answer(&stand, "a-x", "first");
+    mark_as_in_flight(&stand, 0);
+    let limit = WebError {
+        error: Some("ratelimited".into()),
+        retry_after: Some(30),
+    };
+    stand.fake.set("conversations.history#D1", Err(limit));
+    stand.engine.work_once().await;
+    stand.advance(29_000);
+    stand.engine.work_once().await;
+    assert_eq!(stand.fake.count("conversations.history"), 1);
 }

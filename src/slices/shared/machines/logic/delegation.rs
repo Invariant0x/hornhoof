@@ -208,7 +208,7 @@ pub(super) fn validate_for(path: &str, body: &Value, on_machine: bool) -> Result
             permitted(&chat_fields(), body)?;
             let message = field(body, "message")?;
             if message.trim().is_empty()
-                || message.chars().count() > 24_000
+                || message.len() > app_platform::TEXT_BYTES
                 || message
                     .chars()
                     .any(|c| c.is_control() && !matches!(c, '\t' | '\r' | '\n'))
@@ -216,7 +216,9 @@ pub(super) fn validate_for(path: &str, body: &Value, on_machine: bool) -> Result
                 return Err(Error::INVALID);
             }
             if let Some(text) = body.get("displayMessage")
-                && !text.as_str().is_some_and(|s| bounded(s, 24_000))
+                && !text
+                    .as_str()
+                    .is_some_and(|s| bounded(s, app_platform::TEXT_BYTES))
             {
                 return Err(Error::INVALID);
             }
@@ -231,9 +233,8 @@ pub(super) fn validate_for(path: &str, body: &Value, on_machine: bool) -> Result
                     if !matches!(field(item, "role")?, "user" | "assistant") {
                         return Err(Error::INVALID);
                     }
-                    let n = field(item, "text")?.chars().count();
-                    total += n;
-                    if n > 24_000 || total > 32_000 {
+                    total += field(item, "text")?.chars().count();
+                    if total > 32_000 {
                         return Err(Error::INVALID);
                     }
                 }
@@ -254,7 +255,7 @@ pub(super) fn validate_for(path: &str, body: &Value, on_machine: bool) -> Result
                 return Err(Error::INVALID);
             }
             // A task of the borrower's board (F91): the same shape providers accepts, and only with the agent
-            // who takes the turn; whose turn it is, work or review, only with the task.
+            // who takes the turn; that it is the work, only with the task.
             if let Some(task) = body.get("taskId")
                 && !(task.as_str().is_some_and(|s| {
                     !s.is_empty() && s.chars().count() <= 100 && !s.chars().any(char::is_control)
@@ -263,15 +264,13 @@ pub(super) fn validate_for(path: &str, body: &Value, on_machine: bool) -> Result
                 return Err(Error::INVALID);
             }
             if let Some(turn) = body.get("taskTurn")
-                && !(matches!(turn.as_str(), Some("work" | "review"))
-                    && body.get("taskId").is_some())
+                && !(turn.as_str() == Some("work") && body.get("taskId").is_some())
             {
                 return Err(Error::INVALID);
             }
-            // Real development is never lent: the executor's work turn (the default with a task) would run on
-            // the other computer without the task's copy, an ordinary chat posing as development. The reviewer's
-            // turn needs no copy and goes the ordinary way, as it does at home.
-            if !on_machine && body.get("taskId").is_some() && body["taskTurn"] != "review" {
+            // Real development is never lent: a turn on a task would run on the other computer without the
+            // task's copy, an ordinary chat posing as development.
+            if !on_machine && body.get("taskId").is_some() {
                 return Err(Error::TASK_WORK);
             }
             // The reply schema (F72): the lender validates its depth and shape; only an object of the lender's own
@@ -332,6 +331,15 @@ pub(super) fn validate_for(path: &str, body: &Value, on_machine: bool) -> Result
                     "seq",
                     "data",
                     "paste",
+                    "atThreshold",
+                ],
+                // F73: the ship's duty engineer, on its own machine of the fleet only.
+                "screen" if on_machine => &["action", "expectedProfile", "agentId"],
+                "press" if on_machine => &[
+                    "action",
+                    "expectedProfile",
+                    "agentId",
+                    "data",
                     "atThreshold",
                 ],
                 _ => return Err(Error::DENIED),
@@ -545,17 +553,23 @@ mod tests {
             "responseSchema": {"type":"object","properties":{"t":{"type":"string","maxLength":40}},"required":["t"],"additionalProperties":false},
             "requestId": "mission_ca5cfae3b7db222f",
             "taskId": "t-17",
-            "taskTurn": "review",
+            "taskTurn": "work",
         })
     }
 
     #[test]
     fn a_task_and_its_turn_are_checked_as_providers_checks_them() {
-        assert!(validate("chat", &client_chat()).is_ok(), "a review turn");
+        assert!(
+            validate_for("chat", &client_chat(), true).is_ok(),
+            "a work turn"
+        );
         let mut no_task = client_chat();
         no_task.as_object_mut().unwrap().remove("taskId");
         no_task.as_object_mut().unwrap().remove("taskTurn");
-        assert!(validate("chat", &no_task).is_ok(), "a chat names no task");
+        assert!(
+            validate_for("chat", &no_task, true).is_ok(),
+            "a chat names no task"
+        );
         for (key, bad) in [
             ("taskId", json!("")),
             ("taskId", json!("t".repeat(101))),
@@ -569,21 +583,21 @@ mod tests {
         ] {
             let mut body = client_chat();
             body[key] = bad.clone();
-            assert!(validate("chat", &body).is_err(), "{key} {bad}");
+            assert!(validate_for("chat", &body, true).is_err(), "{key} {bad}");
         }
         let mut long = client_chat();
         long["taskId"] = json!("t".repeat(100));
-        assert!(validate("chat", &long).is_ok());
+        assert!(validate_for("chat", &long, true).is_ok());
         let mut without_agent = client_chat();
         without_agent.as_object_mut().unwrap().remove("agentId");
         assert!(
-            validate("chat", &without_agent).is_err(),
+            validate_for("chat", &without_agent, true).is_err(),
             "a task only with its agent"
         );
         let mut turn_alone = client_chat();
         turn_alone.as_object_mut().unwrap().remove("taskId");
         assert!(
-            validate("chat", &turn_alone).is_err(),
+            validate_for("chat", &turn_alone, true).is_err(),
             "a turn only with its task"
         );
     }
@@ -612,18 +626,14 @@ mod tests {
 
     #[test]
     fn a_lent_turn_never_names_a_task_on_the_lender() {
-        for turn in ["work", "review"] {
-            let mut body = client_chat();
-            body["taskTurn"] = json!(turn);
+        {
+            let body = client_chat();
             let lent = lent_body(&body, "peer_abc");
             assert!(
                 lent.get("taskId").is_none(),
-                "{turn}: no local task of the same name"
+                "no local task of the same name"
             );
-            assert!(
-                lent.get("taskTurn").is_none(),
-                "{turn}: no turn in a task's copy"
-            );
+            assert!(lent.get("taskTurn").is_none(), "no turn in a task's copy");
             assert_eq!(lent["agentId"], "peer_abc", "the lender's own alias");
             let mut rest = body.clone();
             let rest = rest.as_object_mut().unwrap();
@@ -641,7 +651,7 @@ mod tests {
 
     #[test]
     fn the_chat_body_with_every_contract_field_passes() {
-        assert!(validate("chat", &client_chat()).is_ok());
+        assert!(validate_for("chat", &client_chat(), true).is_ok());
         // client_chat() names exactly the fields of the shared contract: a field added there must get a sample here.
         let body = client_chat();
         let mut sample: Vec<&str> = body
@@ -672,11 +682,12 @@ mod tests {
         ] {
             let mut body = client_chat();
             body[key] = bad.clone();
-            assert!(validate("chat", &body).is_err(), "{key} {bad}");
+            assert!(validate_for("chat", &body, true).is_err(), "{key} {bad}");
         }
         let mut ok = client_chat();
+        ok["message"] = json!("Экипаж и навыки. ".repeat(6_000));
         ok["requestId"] = json!("x".repeat(80));
-        assert!(validate("chat", &ok).is_ok());
+        assert!(validate_for("chat", &ok, true).is_ok());
     }
 
     #[test]

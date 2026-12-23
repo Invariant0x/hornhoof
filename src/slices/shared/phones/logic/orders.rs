@@ -7,6 +7,7 @@ use super::{
     driver::DEADLINE,
     fleet::{Guard, Order, Sight, Standing},
     machines::{FRAME_MOST, ORDER_MAX_MS},
+    pairing,
     presence::Problem,
     session::Bridge,
 };
@@ -127,18 +128,13 @@ impl Orders {
 }
 /// The order as the machines take it: the verb and its arguments.
 fn wire(order: &Order) -> (String, Value) {
-    match order {
-        Order::Tap(x, y) => ("tap".to_owned(), json!({ "x": x, "y": y })),
-        Order::Do(said) => said
-            .as_object()
-            .and_then(|o| o.iter().next())
-            .map_or_else(Default::default, |(verb, args)| {
-                (verb.clone(), args.clone())
-            }),
-    }
+    let said = order.as_object().and_then(|o| o.iter().next());
+    said.map_or_else(Default::default, |(verb, args)| {
+        (verb.clone(), args.clone())
+    })
 }
 
-/// `take_order {machine}` and `finish_order {order, status, frame?}`: memory only, at once.
+/// `take_order {machine}` and `finish_order {order, status, frame?, output?}`: memory only, at once.
 pub(super) fn told(
     bridge: &Bridge,
     op: &str,
@@ -155,7 +151,11 @@ pub(super) fn told(
         let Take { machine } = serde_json::from_value(input).map_err(bad)?;
         // The machine is online, it alone reports the phone and the phone is ready there, as the last snapshot says.
         let may = |key: &str| {
-            let work = bridge.queue.work();
+            // An order to pair is for the computer itself.
+            if key == pairing::NO_PHONE {
+                return Ok(());
+            }
+            let work = bridge.lending.work();
             match Sight::new(&*bridge.fleet, &*work).reporting(key).as_slice() {
                 [(one, phone)] if *one == machine && phone.standing == Standing::Device => Ok(()),
                 [] | [_] => Err(Error::NotThere(Problem::NotListed)),
@@ -171,20 +171,26 @@ pub(super) fn told(
         status: Value,
         #[serde(default)]
         frame: Value,
+        /// What a command of the shell printed.
+        #[serde(default)]
+        output: Option<String>,
     }
     let Finish {
         order,
         status,
         frame,
+        output,
     } = serde_json::from_value(input).map_err(bad)?;
-    linked.orders.finish(&order, outcome(&status, &frame));
+    linked
+        .orders
+        .finish(&order, outcome(&status, &frame, output));
     Ok(json!({}))
 }
-/// What the machine said of an order: done (with the picture of a capture, else nothing), or why not. The order is in the
+/// What the machine said of an order: done (with what was printed or the picture of the screen), or why not. The order is in the
 /// machine's hands, so a word nobody knows does not say that nothing was done: `outcome_unknown`.
-fn outcome(status: &Value, frame: &Value) -> Result<Vec<u8>> {
+fn outcome(status: &Value, frame: &Value, output: Option<String>) -> Result<Vec<u8>> {
     if status == "done" {
-        return picture_of(frame);
+        return output.map_or_else(|| picture_of(frame), |said| Ok(said.into_bytes()));
     }
     Err(match status["refused"]["code"].as_str() {
         Some("timeout") => Error::Timeout,

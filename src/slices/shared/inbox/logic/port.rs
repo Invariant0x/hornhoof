@@ -63,9 +63,7 @@ pub(super) async fn run(
                 None
             } else {
                 let id = task["id"].as_str().filter(|id| request(id));
-                let turn = task["turn"]
-                    .as_str()
-                    .filter(|t| ["work", "review"].contains(t));
+                let turn = task["turn"].as_str().filter(|t| *t == "work");
                 let (Some(id), Some(turn)) = (id, turn) else {
                     return Err(OperationError::Invalid("task"));
                 };
@@ -152,7 +150,7 @@ fn bound_now(state: &InboxState, agent: &str) -> Result<(Binding, Option<String>
 }
 
 /// One letter on the subscription the crew gives the agent now; a repeat of the id puts none.
-async fn send(
+pub(super) async fn send(
     state: &InboxState,
     sender: &str,
     agent: &str,
@@ -163,6 +161,8 @@ async fn send(
     let (binding, locale) = bound_now(state, agent)?;
     let name = name_of(sender, locale.as_deref());
     let letter = Delivery {
+        step: 0,
+        origin: None,
         request: id.to_owned(),
         text: text.to_owned(),
         sender: Party {
@@ -238,6 +238,8 @@ impl InboxState {
             return false;
         };
         let letter = Delivery {
+            step: 0,
+            origin: None,
             request: id.to_owned(),
             text: text.to_owned(),
             sender: Party {
@@ -253,6 +255,41 @@ impl InboxState {
             delivery_kind: DeliveryKind::Plan,
             has_override: false,
             instruction: Some(json!({ "kind": "plan", "instructions": instructions })),
+            task: None,
+            once: true,
+            owners_word: false,
+        };
+        deliver(self, agent, letter).await.is_ok()
+    }
+}
+
+impl InboxState {
+    /// A letter in the captain's own talk that only the officer reads: why the block of their answer was not taken.
+    pub(super) async fn put_repair_letter(
+        &self,
+        agent: &str,
+        captain: Party,
+        id: &str,
+        why: &str,
+    ) -> bool {
+        let Ok((binding, _)) = bound_now(self, agent) else {
+            return false;
+        };
+        let instructions = format!(
+            "The block of your last answer was not taken: {why}. Send it again with a few words."
+        );
+        let letter = Delivery {
+            step: 0,
+            origin: None,
+            request: id.to_owned(),
+            text: "Your block was not taken.".to_owned(),
+            scope: format!("direct:{}", captain.id),
+            sender: captain,
+            source: "captain".into(),
+            binding,
+            delivery_kind: DeliveryKind::Dialogue,
+            has_override: true,
+            instruction: Some(json!({ "kind": "dialogue", "instructions": instructions })),
             task: None,
             once: true,
             owners_word: false,
@@ -302,7 +339,20 @@ fn answer(doc: &MailboxFile, sender: &str, request: &str, now: u64) -> Value {
     let Some((id, meta)) = found else {
         return json!({ "state": "absent" });
     };
-    let (word, said) = match doc.shown_state(id, meta, now) {
+    // Given up in the turn that finishes what this letter asked for, the letter is given up too.
+    let asked = meta.awaits.is_some();
+    let lost = asked.then(|| {
+        doc.meta.iter().find(|(other, m)| {
+            m.origin.as_ref() == Some(id)
+                && doc.shown_state(other, m, now) == DeliveryState::Abandoned
+        })
+    });
+    let (state, meta) = match lost.flatten() {
+        Some((_, lost)) => (DeliveryState::Abandoned, lost),
+        None if asked => (DeliveryState::Pending, meta),
+        None => (doc.shown_state(id, meta, now), meta),
+    };
+    let (word, said) = match state {
         DeliveryState::Completed => (
             "completed",
             [
@@ -430,6 +480,11 @@ async fn drop_waiting(state: &InboxState, agent: &str, id: &str) -> Result<bool,
         let mut mailbox = doc.load_mailbox().map_err(failed)?;
         close(&mut doc, &mut mailbox, &[id.to_owned()], now).map_err(failed)?;
         state.save_doc(agent, doc).await.map_err(failed)?;
+    }
+    drop(_guard);
+    if waits {
+        // Here and now: this runtime ends with the operation, what is spawned on it never runs.
+        groups::turn::bounce(state, agent).await;
     }
     Ok(waits)
 }

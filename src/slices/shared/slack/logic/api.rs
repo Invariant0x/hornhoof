@@ -1,7 +1,7 @@
 //! shared/slack: personal dialogs with agents and department group conversations carried to Slack.
-//! The app, links, channels and decisions are the owner's to set up on the local address; each person links
-//! their own Slack account with a one-time code and confirms it here. Errors are machine codes:
-//! `{"error": "<code>"}`.
+//! The app, links of others, channels and decisions are the owner's to set up on the local address; each person
+//! links their own Slack account with a one-time code and confirms it here; a participant also through a public link.
+//! Errors are machine codes: `{"error": "<code>"}`.
 
 #[path = "admin.rs"]
 mod admin;
@@ -162,7 +162,8 @@ async fn no_store(mut response: Response) -> Response {
     response
 }
 
-pub(super) fn person(access: Option<Extension<Access>>) -> Result<(Principal, bool), Failure> {
+/// The signed-in person and whether they came through a public link (`access.external`).
+fn person(access: Option<Extension<Access>>) -> Result<(Principal, bool), Failure> {
     let access = access
         .map(|Extension(a)| a)
         .ok_or_else(|| fail(StatusCode::UNAUTHORIZED, "unauthorized"))?;
@@ -175,19 +176,20 @@ pub(super) fn person(access: Option<Extension<Access>>) -> Result<(Principal, bo
     Ok((user, access.external))
 }
 
-/// A signed-in person on the local address only: the link of a person is made where the person is known.
-pub(super) fn local_person(access: Option<Extension<Access>>) -> Result<Principal, Failure> {
-    let (user, external) = person(access)?;
-    if external {
-        return Err(fail(StatusCode::FORBIDDEN, "external_address"));
-    }
-    Ok(user)
-}
-
 /// The owner, on the local address only: the app, links of others, channels and decisions.
 pub(super) fn owner(access: Option<Extension<Access>>) -> Result<Principal, Failure> {
     let (user, external) = person(access)?;
     if external || !user.owner {
+        return Err(fail(StatusCode::FORBIDDEN, "forbidden"));
+    }
+    Ok(user)
+}
+
+/// Who may take a new link: not the owner's profile through a public link. The owner's link gives the owner's
+/// rights in the messenger, and the owner's control is local only. Seeing and dropping a link adds no right.
+fn linker(access: Option<Extension<Access>>) -> Result<Principal, Failure> {
+    let (user, external) = person(access)?;
+    if external && user.owner {
         return Err(fail(StatusCode::FORBIDDEN, "forbidden"));
     }
     Ok(user)
@@ -200,7 +202,7 @@ pub(super) fn body<T>(input: Result<Json<T>, JsonRejection>) -> Result<T, Failur
 }
 
 async fn overview(State(engine): State<Arc<Engine>>, access: Option<Extension<Access>>) -> Answer {
-    let me = local_person(access)?;
+    let (me, external) = person(access)?;
     let now = engine.now();
     let token = engine.keep().token().is_some();
     let mut out = engine
@@ -223,14 +225,14 @@ async fn overview(State(engine): State<Arc<Engine>>, access: Option<Extension<Ac
             })
         })
         .map_err(|_| storage())?;
-    if me.owner {
+    if me.owner && !external {
         out["admin"] = admin::panel(&engine, token).map_err(|_| storage())?;
     }
     ok(out)
 }
 
 async fn issue(State(engine): State<Arc<Engine>>, access: Option<Extension<Access>>) -> Answer {
-    let me = local_person(access)?;
+    let me = linker(access)?;
     let ready =
         engine.read(|s| s.app.is_some()).map_err(|_| storage())? && engine.keep().token().is_some();
     if !ready {
@@ -254,7 +256,7 @@ async fn confirm(
     access: Option<Extension<Access>>,
     input: Result<Json<Confirm>, JsonRejection>,
 ) -> Answer {
-    let me = local_person(access)?;
+    let me = linker(access)?;
     let input = body(input)?;
     let now = engine.now();
     engine
@@ -268,7 +270,7 @@ async fn unlink_self(
     State(engine): State<Arc<Engine>>,
     access: Option<Extension<Access>>,
 ) -> Answer {
-    let me = local_person(access)?;
+    let (me, _) = person(access)?;
     engine.change(|s| s.unlink(&me.id)).map_err(|_| storage())?;
     structure::admit_all(&engine).await;
     ok(json!({ "state": "none" }))

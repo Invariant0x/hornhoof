@@ -17,13 +17,13 @@ test("a chat body with every option carries exactly the fields of the shared con
       undefined,
       "mira",
       "Hi",
-      { type: "object", properties: {}, required: [], additionalProperties: false } as never,
       "mission_ca5cfae3b7db222f",
       "task-1",
-      "review",
+      "work",
     );
     const body = JSON.parse(String(send.mock.calls[0]![1].body));
-    expect(Object.keys(body).sort()).toEqual([...chatRequest.fields].sort());
+    // The server still takes a reply grammar; no screen asks for one.
+    expect(Object.keys(body).sort()).toEqual(chatRequest.fields.filter((field) => field !== "responseSchema").sort());
   } finally {
     vi.unstubAllGlobals();
   }
@@ -35,7 +35,7 @@ test("a request id that is not valid fails before any request; a valid one goes 
   vi.stubGlobal("fetch", send);
   try {
     const turn = (requestId: string) =>
-      chatAt("/api/shared/providers", "main", "Hello", [], undefined, undefined, undefined, undefined, undefined, requestId);
+      chatAt("/api/shared/providers", "main", "Hello", [], undefined, undefined, undefined, undefined, requestId);
     for (const bad of ["x".repeat(chatRequest.requestIdMax + 1), "mission\u0007", "mission\u007f", ""])
       await expect(turn(bad), JSON.stringify(bad)).rejects.toThrow();
     expect(send).not.toHaveBeenCalled();
@@ -53,7 +53,7 @@ test("a task is named only with the agent who takes the turn, and only as a shor
   vi.stubGlobal("fetch", send);
   try {
     const turn = (agent: string | undefined, task: string) =>
-      chatAt("/api/shared/providers", "main", "Hello", [], undefined, undefined, agent, undefined, undefined, undefined, task);
+      chatAt("/api/shared/providers", "main", "Hello", [], undefined, undefined, agent, undefined, undefined, task);
     await expect(turn(undefined, "t-1")).rejects.toThrow();
     await expect(turn("mira", "")).rejects.toThrow();
     await expect(turn("mira", "x".repeat(101))).rejects.toThrow();
@@ -66,18 +66,16 @@ test("a task is named only with the agent who takes the turn, and only as a shor
   }
 });
 
-test("a turn on a task says whether it is the work or the review, and only with its task", async () => {
+test("a turn on a task may say it is the work, only with its task", async () => {
   const send = vi.fn(async (_url: string, _init: RequestInit) => new Response(JSON.stringify({ reply: "ok" })));
   vi.stubGlobal("fetch", send);
   try {
-    const turn = (task: string | undefined, kind: "work" | "review") =>
-      chatAt("/api/shared/providers", "main", "Hello", [], undefined, undefined, "rita", undefined, undefined, undefined, task, kind);
-    await expect(turn(undefined, "review")).rejects.toThrow();
+    const turn = (task: string | undefined) =>
+      chatAt("/api/shared/providers", "main", "Hello", [], undefined, undefined, "rita", undefined, undefined, task, "work");
+    await expect(turn(undefined)).rejects.toThrow();
     expect(send).not.toHaveBeenCalled();
-    await turn("t-1", "review");
-    expect(JSON.parse(String(send.mock.calls.at(0)?.[1].body)).taskTurn).toBe("review");
-    await turn("t-1", "work");
-    expect(JSON.parse(String(send.mock.calls.at(1)?.[1].body)).taskTurn).toBe("work");
+    await turn("t-1");
+    expect(JSON.parse(String(send.mock.calls.at(0)?.[1].body)).taskTurn).toBe("work");
   } finally {
     vi.unstubAllGlobals();
   }

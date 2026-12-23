@@ -2,21 +2,14 @@ import type { Directory, Member } from "@contract";
 import type { Contact } from "./communications";
 
 export type Department = { id: string; name: string; leadId?: string };
-export type Review = {
-  agentId: string;
-  reviewerId: string;
-  status: "assigned" | "reviewing" | "changes" | "approved";
-};
 export type TeamSource = {
   teamDirectory?: Directory;
   teamDepartments?: readonly Department[];
-  teamReviews?: readonly Review[];
 };
 export type Person = Pick<Member, "kind" | "name" | "id" | "role" | "model" | "managerId"> & {
   ownerId?: string;
   service?: string;
   department?: string;
-  review?: Review;
   contact?: Contact;
 };
 export type Branch = {
@@ -36,7 +29,7 @@ export type Team = {
 const individual = (person: Person): Branch => ({ key: "member:" + person.id, person, children: [] });
 
 /** The chain of command is explicit. A subscription owner is a separate,
- * dashed link, never a substitute for a missing supervisor or reviewer. */
+ * dashed link, never a substitute for a missing supervisor. */
 function reportingLines(people: Map<string, Person>): Branch[] {
   const nodes = new Map(Array.from(people, ([id, person]) => [id, individual(person)]));
   const roots: Branch[] = [];
@@ -87,7 +80,6 @@ export function teamGraph(
   directory: Directory,
   contacts: Record<string, Contact>,
   departments: readonly Department[] = [],
-  reviews: readonly Review[] = [],
 ): Team {
   const visible = directory.members.filter((p) => !p.excluded && (p.kind === "human" || Object.hasOwn(contacts, p.id)));
   const ids = new Set(visible.map((p) => p.id));
@@ -104,10 +96,9 @@ export function teamGraph(
       unit = { id: department, name: department, leadId: undefined };
       units.push(unit);
     }
-    const review = reviews.find((r) => r.agentId === id && r.reviewerId !== id && ids.has(r.reviewerId));
     people.set(id, {
       id, name, role, kind, model, managerId, ownerId, service: plan?.name, department: unit?.id,
-      contact: kind === "agent" ? contacts[id] : undefined, review,
+      contact: kind === "agent" ? contacts[id] : undefined,
     });
   }
   return { people, departments: units, roots: reportingLines(people), byDepartment: departmentLines(people, units) };

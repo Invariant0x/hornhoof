@@ -290,8 +290,8 @@ export function Detail({ data, item, go, edit, change, locked, machineResources,
       <div className={styles.head}>
         <Emblem item={item} />
         <div className={styles.identity}>
-          <h3>{itemName(item)}</h3>
-          {subtitle && <p>{subtitle}</p>}
+          <h3 title={"provider" in item ? itemName(item) : undefined}>{itemName(item)}</h3>
+          {subtitle && <p title={"provider" in item ? String(subtitle) : undefined}>{subtitle}</p>}
           <span className={styles.state} data-on={status.ok} data-warn={"warn" in status ? status.warn : undefined}>
             <i data-on={status.ok} />
             {status.text}
@@ -388,6 +388,7 @@ export default function View({
   onDeleteSignIn,
   periodLabel,
   onTerminal,
+  onChat,
   onExclude,
   machineResources,
   onlinePhones = 0,
@@ -769,7 +770,7 @@ export default function View({
                     repositoryConnected={repositoryConnected}
                     data={data}
                     member={screen === "add" || !current || !("kind" in current) ? undefined : current}
-                    {...{ onLive, canLink, memberTools, memberLife, loadModels, loadRuntime, terminalOpen, locked, onTerminal, onExclude }}
+                    {...{ onLive, canLink, memberTools, memberLife, loadModels, loadRuntime, terminalOpen, locked, onTerminal, onChat, onExclude }}
                     save={save}
                     cancel={back}
                   />

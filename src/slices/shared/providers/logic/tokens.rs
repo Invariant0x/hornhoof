@@ -2,8 +2,8 @@
 //! folder, older ones folded together.
 //!
 //! Claude's and Codex's are read from their own journals, from the mark of the last reading, so what a person
-//! types in a terminal counts too. Codex's one-shot `exec` keeps no journal, and a model over a key or a local
-//! one has none: theirs come from the answer. A count a program does not tell stays null.
+//! types in a terminal counts too. A model over a key or a local one keeps no
+//! journal: its counts come from the answer. A count a program does not tell stays null.
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, BufReader, ErrorKind, Seek, SeekFrom};

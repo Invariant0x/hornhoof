@@ -5,14 +5,13 @@ import {
   parseChatAction as parseChat,
   parseMeetingTurnReply as parseTurnReply,
   plain,
-  sensitive,
   type ChatPorts,
   type ConsentPorts,
   type Mode,
 } from "../../slices/shared/team-log/ui/web";
 import { parseScheduleAction as readScheduleAction, scheduleToolPrompt, type ParsedSchedule } from "../../slices/shared/schedules/ui/web";
 
-export const parseScheduleAction = (raw: string): ParsedSchedule => readScheduleAction(raw, { plain, sensitive });
+export const parseScheduleAction = (raw: string): ParsedSchedule => readScheduleAction(raw, { plain });
 export { scheduleToolPrompt };
 
 /** Bind the same roster and inbox lookup to chat, meeting replies and consent checks. */

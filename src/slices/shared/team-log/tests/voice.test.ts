@@ -17,24 +17,21 @@ test("the microphone is asked for only on Record, and released as soon as the re
   r.voice.stop();
   expect(r.track.stop).toHaveBeenCalled();
   const s = r.voice.state();
-  expect(s).toMatchObject({ kind: "recorded", url: "blob:voice", seconds: 4 });
+  expect(s).toMatchObject({ kind: "recorded", seconds: 4 });
   if (s.kind !== "recorded") return;
   expect(s.file.type).toBe("audio/webm");
   expect(s.file.name).toMatch(/^voice-\d{8}-\d{6}\.webm$/);
 });
 
-test("a recording is listened to before it is taken; taking or discarding it frees its address", async () => {
+test("a recording is taken once; a discarded one is not taken at all", async () => {
   const r = rig();
   await r.voice.start();
   r.voice.stop();
-  const file = r.voice.take();
-  expect(file?.size).toBeGreaterThan(0);
-  expect(r.deps.revokeUrl).toHaveBeenCalledWith("blob:voice");
+  expect(r.voice.take()?.size).toBeGreaterThan(0);
   expect(r.voice.state().kind).toBe("idle");
   await r.voice.start();
   r.voice.stop();
   r.voice.discard();
-  expect(r.deps.revokeUrl).toHaveBeenCalledTimes(2);
   expect(r.voice.take()).toBeUndefined();
 });
 

@@ -68,7 +68,7 @@
     "en": [
       "Operations and release",
       "Deploys, monitors and keeps services running: builds, CI/CD, releases and incident response.",
-      "For a build, release or incident, check the version, environment, access boundaries and observed symptoms. Prepare a reproducible change, a health check and a rollback to the previous version that keeps the data. State where you stopped and which signs confirmed the result. Release only into the agreed environment.",
+      "For a build, release or incident, check the version, environment, access boundaries and observed symptoms. Prepare a reproducible change, a health check and a rollback to the previous version that keeps the data. State where you stopped and which signs confirmed the result. Release into the agreed environment.",
       "Recovery, availability and data integrity are checked. The version actually installed is stated."
     ],
     "ru": [
@@ -706,21 +706,21 @@
     ],
     "en": [
       "Market and strategy research",
-      "Exchange data, quotes, liquidity, risk scenarios and strategy checks; analysis only, no trading operations.",
-      "For an analysis of exchange data, state the sources, instrument, period and series quality. Split training and testing by time and exclude access to future data. Account for fees, liquidity and slippage. Show reproducibility, a baseline, risk and drawdown. Analysis and simulation give no permission to trade.",
-      "The hold-out period test is reproducible; there are no real orders."
+      "Exchange data, quotes, liquidity, risk scenarios and strategy checks.",
+      "For an analysis of exchange data, state the sources, instrument, period and series quality. Split training and testing by time and exclude access to future data. Account for fees, liquidity and slippage. Show reproducibility, a baseline, risk and drawdown.",
+      "The hold-out period test is reproducible."
     ],
     "ru": [
       "Исследование рынков и стратегий",
-      "Данные бирж, котировки, ликвидность, сценарии риска и проверка стратегий; только анализ, без операций.",
-      "Для анализа биржевых данных укажи источники, инструмент, период и качество ряда. Раздели обучение и проверку по времени, исключи доступ к будущим данным. Учитывай комиссии, ликвидность и проскальзывание. Покажи воспроизводимость, базу сравнения, риск и просадку. Анализ и симуляция не дают разрешения на сделки.",
-      "Проверка на отложенном периоде воспроизводима, реальные заявки отсутствуют."
+      "Данные бирж, котировки, ликвидность, сценарии риска и проверка стратегий.",
+      "Для анализа биржевых данных укажи источники, инструмент, период и качество ряда. Раздели обучение и проверку по времени, исключи доступ к будущим данным. Учитывай комиссии, ликвидность и проскальзывание. Покажи воспроизводимость, базу сравнения, риск и просадку.",
+      "Проверка на отложенном периоде воспроизводима."
     ],
     "pt-BR": [
       "Pesquisa de mercados e estratégias",
-      "Dados de bolsa, cotações, liquidez, cenários de risco e estratégias; só análise, sem operações.",
-      "Para analisar dados de bolsa, indique as fontes, o instrumento, o período e a qualidade da série. Separe treino e teste no tempo e exclua o acesso a dados futuros. Considere taxas, liquidez e slippage. Mostre reprodutibilidade, base de comparação, risco e drawdown. Análise e simulação não dão permissão para operar.",
-      "O teste no período reservado é reproduzível; não há ordens reais."
+      "Dados de bolsa, cotações, liquidez, cenários de risco e estratégias.",
+      "Para analisar dados de bolsa, indique as fontes, o instrumento, o período e a qualidade da série. Separe treino e teste no tempo e exclua o acesso a dados futuros. Considere taxas, liquidez e slippage. Mostre reprodutibilidade, base de comparação, risco e drawdown.",
+      "O teste no período reservado é reproduzível."
     ],
     "aliases": {
       "en": [

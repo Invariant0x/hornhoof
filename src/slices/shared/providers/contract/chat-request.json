@@ -16,7 +16,6 @@
   "requestIdMax": 80,
   "fleet": {
     "who": "only the installation acting for a fleet machine (a delegated caller); any other: 403",
-    "review": "a fleet machine runs no review: taskTurn review, with a session or without, is 409 {error, code: review_refused, reason: not_on_machine}, a refused review as the server's path says it, before the point is read or the model is asked",
     "files": "the line of a fleet machine gets no files: a message that ends with a file line is 409 {error, reason: attachments_unsupported}, before the line and the model; a file in the history stays text and closes nothing. The same letter asked of fleet_lane (operations.json) is refused before the turn is counted",
     "runtime": "the machine's own relay: {endpoint, token, kind, protocol, model, session?}. endpoint is http://127.0.0.1:<port> or http://[::1]:<port> and nothing else (400); kind is one OpenCode runs; the token is the session's. session (optional; absent or null: none) is 1 to 128 letters, digits, - and _, anything else 400; the format is agreed with F74. No path is ever taken from the body",
     "line": "OpenCode in an empty private folder of the session; no profile, crew, charge, hub mark, settle or replay of this installation is read or held for it",

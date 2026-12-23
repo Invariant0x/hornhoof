@@ -19,6 +19,7 @@ const EPOCH: &str = "inbox/read-epoch.json";
 pub(super) fn routes() -> Router<InboxState> {
     Router::new()
         .route("/read-through", post(read_through))
+        .route("/plan-closed", post(plan_closed))
         .route("/summary", get(summary))
         .route("/{recipient}/history", get(history))
         .route("/{recipient}/recent", get(recent))
@@ -56,6 +57,9 @@ async fn recent(
     const TURNS: usize = 40;
     const BYTES: usize = 256 * 1024;
     let Json(mut turns) = history(state, access, recipient).await?;
+    for turn in &mut turns {
+        turn.text = shortened(&turn.text).to_owned();
+    }
     let mut size = 0;
     let newest = turns.iter().rev().take(TURNS);
     let kept = newest
@@ -73,6 +77,9 @@ async fn recent(
 struct Readers {
     #[serde(default)]
     conversations: BTreeMap<String, Cursor>,
+    /// The answer whose plan the person closed, by conversation.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    closed: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -109,6 +116,8 @@ struct Answer {
     position: usize,
     body: String,
     at_ms: u64,
+    plan: Option<String>,
+    go: bool,
 }
 
 /// The answer the bridge shows: the newest one by time among the person's conversations.
@@ -143,11 +152,11 @@ impl Dialogue {
                 continue;
             }
             let position = asked.take().map_or(at, |asked| asked.max(at));
-            let at_ms = doc
-                .meta
-                .get(&turn.letter_id)
-                .and_then(|m| m.completed_at_ms);
+            let meta = doc.meta.get(&turn.letter_id);
+            let at_ms = meta.and_then(|m| m.completed_at_ms);
             answers.push(Answer {
+                plan: meta.and_then(|m| m.plan.clone()),
+                go: meta.is_some_and(|m| m.go),
                 // The text of the history line itself: the host cleans it and shows its beginning.
                 body: turn.text,
                 id: turn.letter_id,
@@ -281,6 +290,60 @@ async fn read_through(
     })))
 }
 
+/// "Cancel" on the card: this plan is not offered again, and a yes no longer starts it.
+async fn plan_closed(
+    State(state): State<InboxState>,
+    access: Option<Extension<Access>>,
+    body: Result<Json<ReadThroughBody>, JsonRejection>,
+) -> Result<Json<Value>, Failure> {
+    let person = reader(&state, access)?.ok_or_else(not_member)?;
+    let Json(body) = body.map_err(|_| {
+        refusal(
+            StatusCode::BAD_REQUEST,
+            "bad_request",
+            "Некорректный запрос",
+        )
+    })?;
+    body.conversation
+        .strip_prefix("direct:")
+        .filter(|agent: &&str| valid_agent_id(agent) && may_reach(&state, &person, agent))
+        .ok_or_else(unknown_conversation)?;
+    let key = readers_path(&person.id);
+    let _guard = state.locks.lock(&format!("reader:{key}")).await?;
+    let mut readers: Readers = read_json(&state, &key).await?.unwrap_or_default();
+    readers.closed.insert(body.conversation, body.through);
+    write_json(&state, &key, &readers).await?;
+    Ok(Json(json!({})))
+}
+
+/// Whether a plan is shown in this talk and not closed by the person.
+pub(super) async fn plan_open(
+    state: &InboxState,
+    doc: &MailboxFile,
+    scope: &str,
+) -> Result<bool, Failure> {
+    let Some(person) = scope.strip_prefix("direct:") else {
+        return Ok(false);
+    };
+    let readers: Readers = read_json(state, &readers_path(person))
+        .await?
+        .unwrap_or_default();
+    let shown = doc
+        .meta
+        .values()
+        .filter(|m| m.scope == scope && m.plan.is_some())
+        .filter_map(|m| m.completed_at_ms)
+        .max();
+    // The box is one agent's, the closed plan is named by conversation: any of them that is here.
+    let closed = readers
+        .closed
+        .values()
+        .filter_map(|id| doc.meta.get(id))
+        .filter_map(|m| m.completed_at_ms)
+        .max();
+    Ok(shown.is_some_and(|at| closed.is_none_or(|closed| at > closed)))
+}
+
 async fn summary(
     State(state): State<InboxState>,
     access: Option<Extension<Access>>,
@@ -295,16 +358,40 @@ async fn summary(
     let recipients = recipients(&state).await?;
     let mut unread = 0;
     let mut latest: Option<Latest> = None;
+    let mut writing = Vec::new();
+    // The newest plan shown to the person, however many words were said after it, and the yes to it.
+    let mut plan: Option<(u64, String, String, Option<String>)> = None;
+    let (own, now) = (format!("direct:{}", person.id), state.now());
     for agent in recipients
         .iter()
         .filter(|agent| may_reach(&state, &person, agent))
     {
         let doc = state.load_doc(agent).await?;
+        if doc.writing(&own, now) {
+            writing.push(agent);
+        }
         let mailbox = doc.load_mailbox()?;
         let dialogue = Dialogue::of(&doc, &mailbox, &person.id, epoch_ms);
         let cursor = readers.conversations.get(&format!("direct:{agent}"));
         let seen = dialogue.seen(cursor, &mailbox);
         unread += dialogue.unread_count(seen);
+        let closed = readers
+            .closed
+            .get(&format!("direct:{agent}"))
+            .and_then(|id| dialogue.answers.iter().find(|a| a.id == *id))
+            .map_or(0, |a| a.at_ms);
+        for answer in dialogue.answers.iter().filter(|a| a.at_ms > closed) {
+            let newer = plan.as_ref().is_none_or(|p| answer.at_ms > p.0);
+            if let (true, Some(block)) = (newer, &answer.plan) {
+                plan = Some((answer.at_ms, answer.id.clone(), block.clone(), None));
+            } else if answer.plan.is_none()
+                && answer.go
+                && let Some(shown) = plan.as_mut()
+                && answer.at_ms > shown.0
+            {
+                shown.3 = Some(answer.id.clone());
+            }
+        }
         if let Some(answer) = dialogue.waiting() {
             let unread = dialogue.unread(answer, seen);
             if latest.as_ref().is_none_or(|best| answer.at_ms > best.at_ms) {
@@ -318,7 +405,13 @@ async fn summary(
             }
         }
     }
-    let mut out = json!({ "unread": unread });
+    let mut out = json!({ "unread": unread, "writing": writing });
+    if let Some((_, id, block, go)) = plan {
+        out["plan"] = json!({ "id": id, "block": block });
+        if let Some(go) = go {
+            out["plan"]["go"] = go.into();
+        }
+    }
     if let Some(latest) = latest {
         out["latest"] = json!({
             "agentId": latest.agent,

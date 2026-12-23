@@ -43,7 +43,8 @@
       "agent": "the agent of the turn",
       "task": "the task of the turn; absent for a turn without one",
       "name": "the entry to take; absent for the list",
-      "reason": "what for, one line"
+      "reason": "what for, one line",
+      "notes": "instead of the two above: true to read the agent's own notes, or their new text"
     },
     "output": {
       "status": "as the listener of a line would answer",

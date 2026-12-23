@@ -2,7 +2,7 @@
 
 fn phone_order_json(me: &str) -> Value {
     json!({"op": "phone", "order": "o1", "machineId": me, "hardwareKey": print_of('1'),
-           "verb": "tap", "args": {"x": 1, "y": 2}, "limitMs": 5000})
+           "verb": "shell", "args": {"command": "input tap 1 2"}, "limitMs": 5000})
 }
 fn changed(mut order: Value, field: &str, to: Value) -> Value {
     order[field] = to;
@@ -18,19 +18,19 @@ fn an_order_for_a_phone_is_taken_only_whole_for_this_machine() {
         acts::Act {
             order: "o1".into(),
             hardware_key: print_of('1'),
-            verb: "tap",
-            args: json!({"x": 1, "y": 2}),
+            verb: "shell",
+            args: json!({"command": "input tap 1 2"}),
             limit_ms: 5000
         }
     );
     // Every verb with its own arguments; the most and the least of the limit.
     for (verb, args) in [
-        ("swipe", json!({"x1": 0, "y1": 0, "x2": 10000, "y2": 10000})),
-        ("key", json!({"key": "back"})),
-        ("text", json!({"text": "hi"})),
-        ("app", json!({"package": "com.example.app"})),
-        ("url", json!({"url": "http://example.com"})),
+        (
+            "shell",
+            json!({"command": "am start -d 'http://example.com'"}),
+        ),
         ("capture", json!({})),
+        ("pair", json!({"code": "123456", "service": "hornhoof-ab"})),
     ] {
         let order = changed(
             changed(phone_order_json(&me), "verb", json!(verb)),
@@ -63,9 +63,9 @@ fn an_order_for_a_phone_is_taken_only_whole_for_this_machine() {
         changed(base.clone(), "hardwareKey", json!("A".repeat(64))),
         changed(base.clone(), "verb", json!("reboot")),
         changed(base.clone(), "args", json!({"x": 1})),
-        changed(base.clone(), "args", json!({"x": 1, "y": 2, "z": 3})),
+        changed(base.clone(), "args", json!({"command": "ls", "z": 3})),
         changed(base.clone(), "args", json!([1, 2])),
-        changed(base.clone(), "args", json!({"x": 10001, "y": 2})),
+        changed(base.clone(), "args", json!({"command": ""})),
         changed(base.clone(), "limitMs", json!(0)),
         changed(base.clone(), "limitMs", json!(15_001)),
         changed(base.clone(), "limitMs", json!("5000")),
@@ -90,7 +90,7 @@ fn acting(
             .lock()
             .unwrap()
             .push((key.to_owned(), verb.to_owned(), args.clone(), limit));
-        how(key, verb)
+        how(key, args["command"].as_str().unwrap_or(verb))
     }));
     asked
 }
@@ -118,35 +118,39 @@ async fn order_for(af: &Afleet, key: char, order: Value, limit: u64) -> Value {
 async fn the_machine_does_the_act_through_its_acts_and_answers_done_or_the_word_it_was_refused_with()
  {
     let af = afleet(None).await;
-    let asked = acting(&af, |_, verb| match verb {
-        "key" => Err(acts::ActError::NotConnected),
-        "text" => Err(acts::ActError::Invalid),
-        "url" => Err(acts::ActError::NotSupported),
-        "app" => panic!("the phone fell over"),
-        "swipe" => Err(acts::ActError::Timeout),
+    let asked = acting(&af, |_, word| match word {
+        "away" => Err(acts::ActError::NotConnected),
+        "bad" => Err(acts::ActError::Invalid),
+        "unknown" => Err(acts::ActError::NotSupported),
+        "falls" => panic!("the phone fell over"),
+        "slow" => Err(acts::ActError::Timeout),
         "capture" => Err(acts::ActError::TimeoutDelivered),
+        "say" => Ok(acts::Done {
+            output: Some("hello".to_owned()),
+            frame: None,
+        }),
         _ => Ok(acts::Done::default()),
     });
     let _rounds = ready(&af).await;
-    let tap = order_for(&af, '1', json!({"tap": {"x": 7, "y": 9}}), 5000).await;
+    let tap = order_for(
+        &af,
+        '1',
+        json!({"shell": {"command": "input tap 7 9"}}),
+        5000,
+    )
+    .await;
     assert_eq!(tap, json!({"status": "done"}));
+    let said = order_for(&af, '1', json!({"shell": {"command": "say"}}), 5000).await;
+    assert_eq!(said, json!({"status": "done", "output": "hello"}));
+    let shell = |word: &str| json!({"shell": {"command": word}});
     for (order, code) in [
-        (json!({"key": {"key": "home"}}), "not_connected"),
-        (json!({"text": {"text": "a"}}), "invalid"),
-        (
-            json!({"url": {"url": "https://example.com"}}),
-            "not_supported",
-        ),
+        (shell("away"), "not_connected"),
+        (shell("bad"), "invalid"),
+        (shell("unknown"), "not_supported"),
         // An act that panics may have reached the phone.
-        (
-            json!({"app": {"package": "com.example.app"}}),
-            "timeout_delivered",
-        ),
+        (shell("falls"), "timeout_delivered"),
         // Nothing went to the phone, or it may have been done: the phones slice says which.
-        (
-            json!({"swipe": {"x1": 1, "y1": 1, "x2": 2, "y2": 2}}),
-            "timeout",
-        ),
+        (shell("slow"), "timeout"),
         (json!({"capture": {}}), "timeout_delivered"),
     ] {
         let said = order_for(&af, '2', order.clone(), 5000).await;
@@ -158,17 +162,17 @@ async fn the_machine_does_the_act_through_its_acts_and_answers_done_or_the_word_
     }
     // The acts were asked the fingerprint, the verb, the arguments and the limit of the order, and nothing else.
     let asked = asked.lock().unwrap().clone();
-    assert_eq!(asked.len(), 7);
+    assert_eq!(asked.len(), 8);
     assert_eq!(
         asked[0],
         (
             print_of('1'),
-            "tap".to_owned(),
-            json!({"x": 7, "y": 9}),
+            "shell".to_owned(),
+            json!({"command": "input tap 7 9"}),
             5000
         )
     );
-    assert_eq!(asked[1].0, print_of('2'));
+    assert_eq!(asked[2].0, print_of('2'));
 }
 
 #[tokio::test]
@@ -193,7 +197,7 @@ async fn orders_for_two_phones_are_done_at_the_same_time_each_on_its_own() {
         .iter()
         .zip(['1', '2'])
         .map(|(id, key)| {
-            let mut order = offer(id, "tap", json!({"x": 1, "y": 1}), 5000);
+            let mut order = offer(id, "shell", json!({"command": "input tap 1 1"}), 5000);
             order["hardwareKey"] = json!(print_of(key));
             order
         })
@@ -233,7 +237,13 @@ async fn an_act_that_is_not_over_in_its_limit_is_not_answered_and_the_machine_go
         "{:?}",
         sent_with(&af, "reply")
     );
-    let next = order_for(&af, '1', json!({"tap": {"x": 1, "y": 1}}), 5000).await;
+    let next = order_for(
+        &af,
+        '1',
+        json!({"shell": {"command": "input tap 1 1"}}),
+        5000,
+    )
+    .await;
     assert_eq!(next, json!({"status": "done"}));
     assert_eq!(asked.lock().unwrap().len(), 2);
 }
@@ -492,7 +502,13 @@ async fn the_key_of_the_project_is_in_no_packet_of_the_machine_no_answer_of_the_
     let _asked = acting(&af, |_, _| Ok(acts::Done::default()));
     af.machine.client_round().await.unwrap();
     let _rounds = rounds(&af);
-    let said = order_for(&af, '7', json!({"tap": {"x": 1, "y": 1}}), 5000).await;
+    let said = order_for(
+        &af,
+        '7',
+        json!({"shell": {"command": "input tap 1 1"}}),
+        5000,
+    )
+    .await;
     assert_eq!(said, json!({"status": "done"}));
     let sent: Vec<String> = af
         .sent
@@ -555,6 +571,7 @@ fn capturing(af: &Afleet, picture: Option<Vec<u8>>) -> ActsAsked {
         // The order is out and no chunk of it has gone: its end is put off before the picture goes up.
         no_hurry(&server);
         Ok(acts::Done {
+            output: None,
             frame: if verb == "capture" {
                 picture.clone()
             } else {
@@ -632,11 +649,18 @@ async fn a_capture_without_a_picture_or_with_one_past_8_mib_is_refused_invalid_a
     let before = sent_with(&af, "frame").len();
     let _asked = acting(&af, |_, _| {
         Ok(acts::Done {
+            output: None,
             frame: Some(vec![1, 2, 3]),
         })
     });
     assert_eq!(
-        order_for(&af, '1', json!({"tap": {"x": 1, "y": 1}}), 5000).await,
+        order_for(
+            &af,
+            '1',
+            json!({"shell": {"command": "input tap 1 1"}}),
+            5000
+        )
+        .await,
         json!({"status": "done"})
     );
     assert_eq!(sent_with(&af, "frame").len(), before);
@@ -655,6 +679,7 @@ async fn a_capture_that_the_server_has_given_up_stops_at_the_first_chunk_and_say
                 .recv_timeout(std::time::Duration::from_secs(10));
         }
         Ok(acts::Done {
+            output: None,
             frame: Some(picture(1_000_000)),
         })
     });
@@ -698,7 +723,8 @@ fn the_answer_of_the_phones_slice_is_read_in_the_form_of_phone_order_and_only_a_
     assert_eq!(
         acts::done_of(&done(json!({"mime": "image/png", "base64": b64(&png)}))),
         Ok(acts::Done {
-            frame: Some(png.clone())
+            frame: Some(png.clone()),
+            output: None
         })
     );
     let most = picture(8 * 1024 * 1024);

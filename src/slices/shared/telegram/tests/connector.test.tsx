@@ -1,7 +1,7 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { parseOverview } from "../ui/web/client";
-import { connectorFor, readConnector } from "../ui/web/connector";
+import { connectorFor, readOverview } from "../ui/web/connector";
 import { words } from "../ui/web/copy";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -27,13 +27,11 @@ test("there is no connector until the integration works", () => {
   expect(connectorFor({ ...working, status: "token_revoked" }, open)).toBeUndefined();
 });
 
-test("a viewer without rights or on an outside address gets no connector", async () => {
+test("a viewer without rights gets no connector", async () => {
   answer(403, { code: "forbidden" });
-  await expect(readConnector("/api/shared/telegram", open)).resolves.toBeUndefined();
-  answer(403, { error: "external_address" });
-  await expect(readConnector("/api/shared/telegram", open)).resolves.toBeUndefined();
+  await expect(readOverview("/api/shared/telegram")).resolves.toBeUndefined();
   answer(401, { code: "unauthorized" });
-  await expect(readConnector("/api/shared/telegram", open)).resolves.toBeUndefined();
+  await expect(readOverview("/api/shared/telegram")).resolves.toBeUndefined();
 });
 
 test("the connector follows the viewer's link and the bot's faults, and the logo is decorative", async () => {
@@ -48,7 +46,7 @@ test("the connector follows the viewer's link and the bot's faults, and the logo
   const Mark = ready?.Logo;
   expect(Mark && renderToStaticMarkup(<Mark />)).toContain('aria-hidden="true"');
   answer(200, { ready: true, status: "running", bot: { username: "hornbot" }, link: { state: "none" } });
-  await expect(readConnector("/api/shared/telegram", open)).resolves.toMatchObject({ id: "telegram", state: "ready" });
+  expect(connectorFor(await readOverview("/api/shared/telegram"), open)).toMatchObject({ id: "telegram", state: "ready" });
 });
 
 const admin = {
@@ -81,9 +79,4 @@ test("the local owner always has the connector: setup until the bot works, then 
 test("someone who is not the owner gets no connector while the bot does not work", () => {
   expect(connectorFor(parseOverview(unset), open)).toBeUndefined();
   expect(connectorFor(parseOverview({ ...unset, status: "token_revoked", bot: { username: "hornbot" } }), open)).toBeUndefined();
-});
-
-test("the owner on an outside address gets no connector: the server refuses the overview", async () => {
-  answer(403, { error: "external_address" });
-  await expect(readConnector("/api/shared/telegram", open)).resolves.toBeUndefined();
 });

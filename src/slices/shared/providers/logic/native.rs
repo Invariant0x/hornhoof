@@ -21,8 +21,6 @@ use tokio::{
 
 const MISSING: &str = "Provider client unavailable";
 const SIGNIN: &str = "Sign-in was not confirmed";
-const FAILED: &str = "Provider did not return a reply";
-const CAP: u64 = 2 * 1024 * 1024;
 
 /// What a native TUI lane of Kimi or Antigravity runs: the CLI binary (Kimi: node and the script
 /// it runs) and the model and effort the request names. A task's OpenCode lane (the hook-up) runs the
@@ -358,51 +356,6 @@ pub(super) async fn query_antigravity(target: &Target, models: bool) -> Option<V
     } else {
         super::antigravity::usage(&bytes)
     }
-}
-
-pub(super) async fn records(
-    mut cmd: Command,
-    input: &str,
-    mut consume: impl FnMut(Value),
-) -> Result<bool, String> {
-    let mut child = cmd
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|_| MISSING)?;
-    let mut stdin = child.stdin.take().ok_or(FAILED)?;
-    let mut stdout = BufReader::new(child.stdout.take().ok_or(FAILED)?.take(CAP + 1));
-    // A turn: no clock ends it. Dropping this future kills the client.
-    let future = async move {
-        let send = async move {
-            stdin.write_all(input.as_bytes()).await?;
-            stdin.shutdown().await
-        };
-        let receive = async {
-            let mut line = String::new();
-            let mut bytes = 0;
-            loop {
-                let n = stdout.read_line(&mut line).await?;
-                if n == 0 {
-                    break;
-                }
-                bytes += n as u64;
-                if bytes > CAP {
-                    return Err(std::io::ErrorKind::InvalidData.into());
-                }
-                if !line.trim().is_empty() {
-                    consume(serde_json::from_str(&line)?);
-                }
-                line.clear();
-            }
-            Ok::<_, std::io::Error>(())
-        };
-        tokio::try_join!(send, receive)?;
-        child.wait().await
-    };
-    Ok(future.await.map_err(|_| FAILED)?.success())
 }
 
 #[cfg(test)]

@@ -5,7 +5,7 @@ import { currentLanguage } from "#locale";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import Bridge, { dispatchChatReply, latestDeckEvents, resolveContact, resolveDeckPick } from "../../ui/web/bridge/Bridge";
 import { isHumanContact, type Contact } from "../../ui/web/bridge/communications";
-import { Clock, formatFlightDistance, formatFlightTime, readFlightSeconds } from "../../ui/web/bridge/Console";
+import { Clock, formatFlightDistance, formatFlightTime, odometer, readFlightSeconds } from "../../ui/web/bridge/Console";
 import { Dialog, resolvePortrait } from "../../ui/web/bridge/Dialog";
 import { tr } from "../../ui/web/bridge/labels";
 import { resolvePlan } from "../../ui/web/bridge/plan";
@@ -783,4 +783,13 @@ test("the scene mounted once still acts on agents hired, dismissed or reconnecte
   scene.onExit("bo");
   scene.onExit("cy");
   expect(exits).toEqual(["cy"]);
+});
+
+test("a tick of the server never turns the kilometres back; no time at all starts them over", () => {
+  const advance = odometer();
+  expect(advance(10.9)).toBe(10.9);
+  expect(advance(10)).toBe(10.9);
+  expect(advance(11.2)).toBe(11.2);
+  expect(advance(0)).toBe(0);
+  expect(advance(1)).toBe(1);
 });

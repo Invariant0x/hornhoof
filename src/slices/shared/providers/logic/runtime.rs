@@ -78,7 +78,8 @@ fn hex(n: usize) -> String {
     out
 }
 
-pub(super) use opencode::answers as opencode_answers;
+pub(super) use opencode::turn as opencode_turn;
+pub(super) use store::hex as hex_of;
 
 /// `HORNHOOF_OPENCODE_BIN` when it is set (and then only that), else the installed default: an absolute
 /// executable regular file, or `FAILED_DEPENDENCY`.
@@ -118,6 +119,8 @@ struct Room {
     binding: Endpoint,
     /// The profile folder its tokens are counted to.
     spent: PathBuf,
+    /// Whose limit its requests count against.
+    profile: String,
     archive: Checkpoints,
     life: watch::Sender<bool>,
     busy: Mutex<()>,
@@ -131,6 +134,7 @@ impl Room {
         kind: Kind,
         binding: Endpoint,
         spent: PathBuf,
+        profile: String,
         archive: Checkpoints,
     ) -> Self {
         let (life, _) = watch::channel(false);
@@ -139,6 +143,7 @@ impl Room {
             kind,
             binding,
             spent,
+            profile,
             archive,
             life,
             busy: Mutex::new(()),
@@ -214,8 +219,9 @@ impl Room {
                 .await
                 .map_err(|why| lost("gateway", why))?,
         );
-        gw.count_for(&self.spent);
-        let model = gw.model_for(&self.agent);
+        gw.count_for(&self.spent, rt.charge_of(&self.profile));
+        let mut model = gw.model_for(&self.agent);
+        model.limits = gw.limits().await;
         let life_check = self.life.subscribe();
         let mut life_rx = self.life.subscribe();
         let open_res = tokio::select! {
@@ -303,7 +309,7 @@ impl Room {
             && self.binding.protocol == Protocol::OpenAi)
             .then_some(schema)
             .flatten();
-        gw.begin_calls(turn_rx, response_schema, 1, resources().in_container());
+        gw.begin(turn_rx, response_schema);
         let mut guard = TurnGuard {
             cancel: turn_cancel.clone(),
             life: self.life.clone(),
@@ -324,19 +330,26 @@ impl Room {
         let status = gw.end();
 
         if prompt_result.is_none() || *self.life.borrow() || pause::paused_since(pause_gen) {
-            if !*self.life.borrow()
-                && !matches!(
-                    timeout(Duration::from_secs(3), session.abort()).await,
-                    Ok(Ok(()))
-                )
-            {
-                self.life.send_replace(true);
-            }
+            // A server whose turn did not end properly is not used again: a cut first turn leaves it
+            // failing every prompt after. Killed here, so that no tool it started goes on.
+            self.life.send_replace(true);
+            session.stop().await;
             cancel_activity.active = false;
             activity::report(Source::Agent, &self.agent, State::Cancelled);
             return Err(StatusCode::CONFLICT);
         }
 
+        // The limit reached in the middle of a turn: what the turn did is kept.
+        if status == 429
+            && let Ok(mut snapshot) = session.export().await
+        {
+            let _ = self.archive.write(&snapshot);
+            wipe(&mut snapshot);
+        }
+        // No model was asked: the server itself failed the turn. A provider's refusal has its own status.
+        if status == 0 {
+            self.life.send_replace(true);
+        }
         if !(200..300).contains(&status) {
             let code = endpoint::provider_error(status);
             cancel_activity.active = false;
@@ -346,6 +359,7 @@ impl Room {
         let model = match prompt_result {
             Some(Ok(model)) => model,
             failed => {
+                self.life.send_replace(true);
                 cancel_activity.active = false;
                 activity::report(Source::Agent, &self.agent, State::Failure);
                 let why = failed.and_then(Result::err).map(|why| why.to_string());
@@ -594,17 +608,10 @@ impl Drop for TurnGuard {
         if self.active {
             self.cancel.send_replace(true);
             let _ = self.gateway.end();
+            self.life.send_replace(true);
             let session = self.session.clone();
-            let life = self.life.clone();
             if let Ok(handle) = tokio::runtime::Handle::try_current() {
-                handle.spawn(async move {
-                    if !matches!(
-                        timeout(Duration::from_secs(3), session.abort()).await,
-                        Ok(Ok(()))
-                    ) {
-                        life.send_replace(true);
-                    }
-                });
+                handle.spawn(async move { session.stop().await });
             }
         }
     }
@@ -804,10 +811,6 @@ impl super::codex::TaskAccess for CodexAccess {
     }
 }
 
-/// A new OpenCode session asks for a title as well as its answer. In Docker the same
-/// turn can also send the model the results of its tools.
-const FIRST_TURN_CALLS: u16 = 2;
-
 /// F07/F66 O5: the gateway of one task's OpenCode lane ([`Runtime::lane_gateway`]). Its token is the lane's
 /// own: another lane's gateway refuses it, and [`LaneGateway::stop`] (or dropping it) revokes it.
 pub(super) struct LaneGateway {
@@ -815,6 +818,7 @@ pub(super) struct LaneGateway {
     url: String,
     model: String,
     anthropic: bool,
+    limits: gateway::Limits,
 }
 
 impl LaneGateway {
@@ -831,7 +835,9 @@ impl LaneGateway {
         );
         let gateway = Gateway::start_checked(upstream, endpoint, &id, Some(current)).await?;
         let seen = gateway.model_for("");
+        let limits = gateway.limits().await;
         Ok(Self {
+            limits,
             gateway,
             url: seen.url,
             model: seen.id,
@@ -842,6 +848,11 @@ impl LaneGateway {
     /// The base address the lane's OpenCode config names.
     pub(super) fn url(&self) -> &str {
         &self.url
+    }
+
+    /// The sizes of that model.
+    pub(super) fn limits(&self) -> gateway::Limits {
+        self.limits
     }
 
     /// The lane's own token (its config's `apiKey`).
@@ -863,17 +874,11 @@ impl LaneGateway {
         self.gateway.stop();
     }
 
-    /// Opens the lane's turn: [`FIRST_TURN_CALLS`] requests for the first turn of a new session (`first`),
-    /// one for any other, plus tool results on a Docker node, until [`Self::end_turn`], or until the returned sender says
-    /// cancel (or is dropped).
-    pub(super) fn begin_turn(&self, first: bool) -> watch::Sender<bool> {
+    /// Opens the lane's turn, until [`Self::end_turn`], or until the returned sender says cancel (or is
+    /// dropped).
+    pub(super) fn begin_turn(&self) -> watch::Sender<bool> {
         let (tx, rx) = watch::channel(false);
-        self.gateway.begin_calls(
-            rx,
-            None,
-            if first { FIRST_TURN_CALLS } else { 1 },
-            resources().in_container(),
-        );
+        self.gateway.begin(rx, None);
         tx
     }
 
@@ -881,14 +886,6 @@ impl LaneGateway {
     /// nothing reached it).
     pub(super) fn end_turn(&self) -> u16 {
         self.gateway.end()
-    }
-
-    /// For tests: a turn open on the gateway while the returned sender lives.
-    #[cfg(test)]
-    pub(super) fn open_turn_for_test(&self) -> watch::Sender<bool> {
-        let (tx, rx) = watch::channel(false);
-        self.gateway.begin(rx, None);
-        tx
     }
 
     /// For tests: a lane gateway of model `lane-model` (OpenAI protocol) over a test upstream that counts
@@ -1049,6 +1046,15 @@ impl Runtime {
     pub(super) fn with_upstream(mut self, mock: Option<gateway::MockHandler>) -> Self {
         self.mock_upstream = mock;
         self
+    }
+
+    /// What counts the requests of this runtime's gateways against `profile`'s limit. A fleet machine's session
+    /// ([`Runtime::over`]) has no profile here: the server counts what it spends.
+    fn charge_of(&self, profile: &str) -> gateway::Charge {
+        match self.host {
+            Some(_) => Arc::new(|| Ok(())),
+            None => gateway::charge_of(profile),
+        }
     }
 
     /// How this runtime reads the addresses of its points.
@@ -1423,6 +1429,7 @@ impl Runtime {
             ctx.loc.kind,
             model,
             ctx.target.home.clone(),
+            ctx.target.id.clone(),
             archive,
         ));
         rooms.insert(ctx.agent.to_string(), room.clone());
@@ -1531,6 +1538,7 @@ impl Runtime {
         t: &Target,
         agent: &str,
         request: &Value,
+        charge: impl FnOnce() -> bool,
     ) -> Result<relay::Relayed, relay::Refused> {
         let endpoint = self
             .profile_endpoint(t, agent)
@@ -1540,7 +1548,7 @@ impl Runtime {
             .await
             .map_err(|_| relay::Refused::Unavailable)?;
         let relayed = tokio::select! {
-            sent = relay::send(&upstream, &endpoint, request) => sent,
+            sent = relay::send(&upstream, &endpoint, request, charge) => sent,
             () = called_off(pause::epoch(), agent) => Err(relay::Refused::Unavailable),
         }?;
         super::tokens::Meter::new(Some(&t.home)).push(relayed.body.as_bytes());
@@ -1583,7 +1591,7 @@ impl Runtime {
         let lane = LaneGateway::start(upstream, endpoint, current)
             .await
             .map_err(|_| StatusCode::BAD_GATEWAY)?;
-        lane.gateway.count_for(&t.home);
+        lane.gateway.count_for(&t.home, gateway::charge_of(&t.id));
         let mut held = LANE_GATEWAYS.lock().unwrap_or_else(|e| e.into_inner());
         held.retain(|h| !h.revoke.gone());
         held.push(Held {
@@ -1624,9 +1632,7 @@ impl Runtime {
             sealed(&roots_of, &target, &who)
                 .is_some_and(|now| now.revision == revision && now.model == model)
         });
-        let profile = t.id.clone();
-        let charge: responses::Charge =
-            Arc::new(move || super::profiles::charge(&profile).map_err(|_| ()));
+        let charge = gateway::charge_of(&t.id);
         let line = responses::Line {
             profile: t.id.clone(),
             agent: agent.to_owned(),
@@ -1784,11 +1790,6 @@ impl Runtime {
         let entry = self.profile_entry(loc.profile());
         let rooms = entry.rooms.lock().await;
         rooms.get(agent).cloned()
-    }
-
-    #[cfg(test)]
-    pub(super) async fn has_room_for_test(&self, target: &Target, agent: &str) -> bool {
-        self.room_for_test(target, agent).await.is_some()
     }
 
     pub(super) async fn shutdown(&self) {

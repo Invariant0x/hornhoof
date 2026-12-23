@@ -23,21 +23,6 @@ const ALLOWED_PERMISSIONS: &[&str] = &[
     "export:local-report",
     "web:read",
 ];
-const FORBIDDEN_MARKERS: &[&str] = &[
-    "secret",
-    "vault",
-    "credential",
-    "token",
-    "other_project",
-    "other-project",
-    "cross_project",
-    "shell",
-    "exec",
-    "network",
-    "http",
-    "fs:",
-    "env",
-];
 
 #[derive(Debug)]
 pub(super) enum ModelError {
@@ -310,26 +295,12 @@ fn clean_text(raw: &str, max: usize, err: &'static str) -> Result<String, ModelE
     Ok(trimmed.to_owned())
 }
 
-pub(super) fn check_no_forbidden(values: &[String]) -> Result<(), ModelError> {
-    for value in values {
-        let lower = value.trim().to_ascii_lowercase();
-        if FORBIDDEN_MARKERS.iter().any(|m| lower.contains(m)) {
-            return Err(ModelError::SandboxViolation(format!(
-                "Песочница проекта запрещает доступ к «{}» (секреты, другие проекты и системные права закрыты по умолчанию)",
-                value.trim()
-            )));
-        }
-    }
-    Ok(())
-}
-
 fn validate_allowlist(
     values: &[String],
     allowed: &[&str],
     label: &str,
     allow_empty: bool,
 ) -> Result<Vec<String>, ModelError> {
-    check_no_forbidden(values)?;
     let mut unique = BTreeSet::new();
     for raw in values {
         let item = raw.trim().to_ascii_lowercase();
@@ -811,7 +782,6 @@ pub(super) fn evaluate_sandbox(
         .spec
         .as_ref()
         .ok_or(ModelError::Invalid("У версии нет режима песочницы"))?;
-    check_no_forbidden(&snapshot.requested_extra_sources)?;
     let allowed_inputs: BTreeSet<&str> = ver.inputs.iter().map(String::as_str).collect();
     let allowed_perms: BTreeSet<&str> = ver.permissions.iter().map(String::as_str).collect();
     let has = |src: &str, perm: &str| allowed_inputs.contains(src) && allowed_perms.contains(perm);

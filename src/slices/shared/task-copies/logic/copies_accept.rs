@@ -200,6 +200,13 @@ impl Place {
         Ok(())
     }
 
+    /// Everything in the folder of copies goes; the folder stays.
+    pub(in super::super) fn forget(&self) -> Result<(), Refusal> {
+        self.root
+            .empty()
+            .map_err(|_| refuse("storage", "the copies cannot be removed"))
+    }
+
     /// The task's outbox as the server reads it; none is `no_bundle`.
     pub(in super::super) fn outbox(&self, task_id: &str) -> Result<Dir, Refusal> {
         let rel = self.under(&[OUTBOX, task_id])?;

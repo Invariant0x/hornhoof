@@ -1151,3 +1151,13 @@
     padding-bottom: 40px;
   }
 }
+
+/* F100: a subscription's name may be a mail: cut with dots, whole on hover. */
+.identity {
+  min-width: 0;
+}
+.identity :is(h3, p)[title] {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}

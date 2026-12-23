@@ -7,7 +7,7 @@ type Proposal = { board: Board; scope: string };
 export function useBoardProposal(goal: Goal, current: Board, actor: string) {
   const [pending, setPending] = useState<Proposal>();
   const scope = JSON.stringify([actor, goal.title, current]);
-  const active = hasActivity(goal) && !!goal.title && !!actor;
+  const active = hasActivity(goal) && !!actor;
   const latest = useRef(scope);
   latest.current = scope;
   const draft = active && scope === pending?.scope ? pending.board : undefined;

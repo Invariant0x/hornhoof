@@ -293,7 +293,7 @@ async fn one_summary_counts_every_conversation_and_its_latest_is_the_newest_answ
 #[tokio::test]
 async fn a_long_answer_is_the_text_of_its_line_in_the_history_under_the_same_id() {
     let h = Harness::new("read-long");
-    let reply = format!("Report.\n\n  Line two:{}", " detail".repeat(80));
+    let reply = format!("Report.\n\n  Line two:{}", " detail".repeat(3000));
     let id = exchange(&h, "nav", "l1", "Report?", &reply).await;
     let (_, body) = summary(&h, owner_access()).await;
     let (_, page) = h
@@ -433,4 +433,22 @@ async fn history_rejects_excluded_people_and_agents() {
             .await;
         assert_eq!(status, StatusCode::FORBIDDEN);
     }
+}
+
+#[tokio::test]
+async fn an_agent_is_shown_writing_from_the_claim_to_the_answer() {
+    let h = Harness::new("read-writing");
+    let letter = json!({ "id": "w1", "text": "Heading?", "binding": binding_a() });
+    post(&h, owner_access(), "/nav/send", letter).await;
+    assert_eq!(summary(&h, owner_access()).await.1["writing"], json!([]));
+    let claim = json!({ "binding": binding_a() });
+    let (_, claimed) = post(&h, owner_access(), "/nav/claim", claim).await;
+    assert_eq!(
+        summary(&h, owner_access()).await.1["writing"],
+        json!(["nav"])
+    );
+    let claim_id = claimed["batch"]["claimId"].as_str().unwrap().to_owned();
+    let done = json!({ "claimId": claim_id, "responseText": "045.", "binding": binding_a() });
+    post(&h, owner_access(), "/nav/complete", done).await;
+    assert_eq!(summary(&h, owner_access()).await.1["writing"], json!([]));
 }

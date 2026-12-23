@@ -38,10 +38,15 @@ pub(super) fn block(id: &str, kind: &str, lang: &str) -> String {
         return String::new();
     }
     match app_core::character::of(id) {
-        Some(c) if !c.line(lang).trim().is_empty() => {
-            format!("{}\n{}", header(lang), c.line(lang).trim())
-        }
-        _ => String::new(),
+        Some(c) => headed(lang, c.line(lang)),
+        None => String::new(),
+    }
+}
+
+pub(super) fn headed(lang: &str, line: &str) -> String {
+    match line.trim() {
+        "" => String::new(),
+        line => format!("{}\n{line}", header(lang)),
     }
 }
 

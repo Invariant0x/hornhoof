@@ -4,8 +4,7 @@
 
 use super::bot::{BotApi, BotError, Bots, updates_params};
 use super::model::{
-    Agent, Awaiting, Directory, Incoming, Kept, KeptWhat, Link, Outgoing, Person, State,
-    request_id, split,
+    Agent, Awaiting, Directory, Incoming, Kept, KeptWhat, Link, Outgoing, Person, State, request_id,
 };
 use app_core::access::Principal;
 use app_core::relay;
@@ -275,16 +274,11 @@ impl Engine {
         }
         s.push_notice(Outgoing {
             id: unique,
-            member_id: None,
-            agent_id: None,
             conversation: "notice".into(),
             chat_id: to,
             thread_id: thread,
             text: linking::notice_text(key, lang, "Telegram"),
-            bold: 0,
-            sent_parts: 0,
-            attempts: 0,
-            next_at: 0,
+            ..Default::default()
         });
     }
 
@@ -370,7 +364,7 @@ impl Engine {
                 let answer = company
                     .ask(principal, INBOX, Method::POST, sub, Some(body))
                     .await;
-                self.after_delivery(&item, answer, false, |s| {
+                self.after_delivery(&item, answer, |s| {
                     s.awaiting.push(Awaiting {
                         request_id: id.clone(),
                         agent_id: agent.id.clone(),
@@ -394,25 +388,22 @@ impl Engine {
                 let answer = company
                     .ask(principal, INBOX, Method::POST, sub, Some(body))
                     .await;
-                // Until the group history answers (G1), a person's group message waits in the queue (K5).
-                self.after_delivery(&item, answer, true, |_| {});
+                self.after_delivery(&item, answer, |_| {});
             }
         }
         true
     }
 
-    /// 2xx keeps the message, a refusal tells the sender; anything else waits for a retry. With `route_may_be_missing`
-    /// a 404 or 405 also waits: the owner's route is not there yet.
+    /// 2xx keeps the message, a refusal tells the sender; anything else waits for a retry.
     fn after_delivery(
         &self,
         item: &Incoming,
         answer: Result<(u16, Value), ()>,
-        route_may_be_missing: bool,
         kept: impl FnOnce(&mut State),
     ) {
         let update = item.update_id;
         let now = self.now();
-        let _ = self.change(|s| match relay::taken(&answer, route_may_be_missing) {
+        let _ = self.change(|s| match relay::taken(&answer, false) {
             relay::Taken::Kept => {
                 s.incoming.retain(|i| i.update_id != update);
                 kept(s);
@@ -452,8 +443,16 @@ impl Engine {
             }
             return Step::Start(code);
         }
+        self.if_linked(item.from_id, |member, link, person| {
+            self.route_letter(item, member, link, person)
+        })
+    }
+
+    /// The step for a message of a linked person who is active by the server's records now; a stranger, a person
+    /// not allowed and records that do not answer have their own.
+    fn if_linked(&self, from_id: i64, step: impl FnOnce(String, Link, Person) -> Step) -> Step {
         let Ok(Some((member, link))) = self.read(|s| {
-            s.member_by_telegram(item.from_id)
+            s.member_by_telegram(from_id)
                 .map(|(m, l)| (m.clone(), l.clone()))
         }) else {
             return Step::Stranger;
@@ -464,6 +463,11 @@ impl Engine {
         if !person.active {
             return Step::Refuse("not_allowed");
         }
+        step(member, link, person)
+    }
+
+    /// A private message goes to the agent of its topic or of the message it replies to, else to the orchestrator.
+    fn route_letter(&self, item: &Incoming, member: String, link: Link, person: Person) -> Step {
         let chosen = item
             .thread_id
             .and_then(|t| {
@@ -489,7 +493,9 @@ impl Engine {
                 },
             },
         };
-        let agents = self.directory.agents();
+        let Some(agents) = self.directory.agents() else {
+            return Step::Wait;
+        };
         let Some(agent) = agents.into_iter().find(|a| a.id == wanted) else {
             return Step::Refuse("no_agent");
         };
@@ -518,24 +524,12 @@ impl Engine {
         }) else {
             return Step::Drop;
         };
-        let Ok(Some((member, link))) = self.read(|s| {
-            s.member_by_telegram(item.from_id)
-                .map(|(m, l)| (m.clone(), l.clone()))
-        }) else {
-            return Step::Stranger;
-        };
-        let Some(person) = self.person(&member, &link) else {
-            return Step::Wait;
-        };
-        if !person.active {
-            return Step::Refuse("not_allowed");
-        }
         // Whether they may write here is the history's to say, with the message itself.
         let department = conversation.trim_start_matches("group:").to_owned();
-        Step::Group {
+        self.if_linked(item.from_id, |member, link, person| Step::Group {
             principal: principal(&member, &link.name, person.owner),
             department,
-        }
+        })
     }
 
     /// Answers of the agents to letters from Telegram go back to the same chat (I2).
@@ -601,12 +595,11 @@ impl Engine {
                 }
                 relay::Page::Skip => continue,
             };
-            let names: std::collections::BTreeMap<String, String> = self
-                .directory
-                .agents()
-                .into_iter()
-                .map(|a| (a.id, a.name))
-                .collect();
+            let Some(agents) = self.directory.agents() else {
+                continue;
+            };
+            let names: std::collections::BTreeMap<String, String> =
+                agents.into_iter().map(|a| (a.id, a.name)).collect();
             let cursor = feed["cursor"].as_str().map(str::to_owned);
             let lines: Vec<Value> = feed["messages"].as_array().cloned().unwrap_or_default();
             let _ = self.change(|s| {
@@ -642,20 +635,15 @@ impl Engine {
                         .unwrap_or("");
                     s.outgoing.push(Outgoing {
                         id,
-                        member_id: None,
-                        agent_id: None,
                         conversation: conversation.clone(),
                         chat_id,
-                        thread_id: None,
                         text: if name.is_empty() {
                             text.to_owned()
                         } else {
                             format!("{name}: {text}")
                         },
                         bold: name.encode_utf16().count(),
-                        sent_parts: 0,
-                        attempts: 0,
-                        next_at: 0,
+                        ..Default::default()
                     });
                 }
             });
@@ -763,13 +751,13 @@ impl Engine {
             }
         }
         // One part a call: the pace of the chat holds between the parts of a long text too.
-        let pieces = split(&item.text);
+        let pieces = item.pieces();
         if let Some((at, piece)) = pieces.iter().enumerate().nth(item.sent_parts) {
             let mut params = json!({"chat_id": item.chat_id, "text": piece});
             if let Some(t) = thread {
                 params["message_thread_id"] = json!(t);
             }
-            if at == 0 && item.bold > 0 {
+            if item.bold > 0 {
                 params["entities"] = json!([{"type": "bold", "offset": 0, "length": item.bold}]);
             }
             // The part is marked in flight before it goes; a mark that cannot be kept sends nothing.
@@ -896,7 +884,7 @@ impl Engine {
         topic.and_then(|t| t.thread_id).ok_or(Some("topic_gone"))
     }
 
-    pub(super) fn directory_agents(&self) -> Vec<Agent> {
+    pub(super) fn directory_agents(&self) -> Option<Vec<Agent>> {
         self.directory.agents()
     }
 
@@ -904,7 +892,7 @@ impl Engine {
     /// chat. `None` when membership gives no answer.
     pub fn reachable(&self, member: &str, link: &Link) -> Option<Vec<Agent>> {
         let reach = self.directory.reachable(member, link)?;
-        let agents = self.directory.agents().into_iter();
+        let agents = self.directory.agents()?.into_iter();
         Some(agents.filter(|a| reach.agents.contains(&a.id)).collect())
     }
 }
@@ -958,6 +946,7 @@ impl relay::Answers for Waiting<'_> {
             .directory
             .agents()
             .into_iter()
+            .flatten()
             .find(|a| a.id == item.agent_id)
             .map_or_else(|| item.agent_id.clone(), |a| a.name)
     }
@@ -981,9 +970,7 @@ impl relay::Answers for Waiting<'_> {
                     thread_id: entry.thread_id,
                     text,
                     bold,
-                    sent_parts: 0,
-                    attempts: 0,
-                    next_at: 0,
+                    ..Default::default()
                 });
             }
         });

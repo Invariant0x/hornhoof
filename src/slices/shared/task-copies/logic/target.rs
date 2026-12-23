@@ -1,7 +1,6 @@
-//! Which repository a task works in. A department's `repository` named by the task, confirmed by the department
-//! (`repository_of`), else for a task with `code` (of `shared/assignments`) the ship's repository (operation
-//! `source` of `shared/repository`). No slice is imported; the record is read and operations are called through
-//! the platform.
+//! Which repository a task works in: a task with `code` (of `shared/assignments`) works in the ship's
+//! repository (operation `source` of `shared/repository`). No slice is imported; the record is read and
+//! operations are called through the platform.
 
 use super::copies::{Refusal, Target};
 use app_core::access::Principal;
@@ -9,7 +8,6 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 pub(super) const TASKS: &str = "shared/assignments";
-const DEPARTMENTS: &str = "shared/departments";
 const REPOSITORY: &str = "shared/repository";
 const VAULT: &str = "shared/vault";
 /// The `departmentId` and `repositoryId` of a copy of the ship's own repository.
@@ -64,7 +62,7 @@ pub(super) fn key(target: &Target) -> Option<(String, String)> {
     ))
 }
 
-fn task_of<'a>(board: &'a Value, task_id: &str) -> Result<&'a Value, Refusal> {
+pub(super) fn task_of<'a>(board: &'a Value, task_id: &str) -> Result<&'a Value, Refusal> {
     board["items"]
         .as_array()
         .into_iter()
@@ -73,19 +71,12 @@ fn task_of<'a>(board: &'a Value, task_id: &str) -> Result<&'a Value, Refusal> {
         .ok_or_else(|| refuse("no_task", "Такой задачи нет"))
 }
 
-/// The ship's target for a task with `code` and no repository of its own; `None` when the task names a
-/// department's one.
-pub(super) fn choose(
-    board: &Value,
-    task_id: &str,
-    ship: Option<Ship>,
-) -> Result<Option<Target>, Refusal> {
+/// The ship's target for a task with `code`. A task that names a repository of a department (an earlier
+/// version's) has none, like a task without code: `no_repository`.
+pub(super) fn choose(board: &Value, task_id: &str, ship: Option<Ship>) -> Result<Target, Refusal> {
     let task = task_of(board, task_id)?;
-    if task["repository"].is_object() {
-        return Ok(None);
-    }
     match ship {
-        Some(ship) if task["code"] == true => Ok(Some(Target {
+        Some(ship) if task["code"] == true && !task["repository"].is_object() => Ok(Target {
             task_id: task_id.to_owned(),
             department_id: SHIP.to_owned(),
             repository_id: SHIP.to_owned(),
@@ -95,7 +86,7 @@ pub(super) fn choose(
                 .fold("r".to_owned(), |name, byte| format!("{name}{byte:02x}")),
             url: ship.url,
             base: ship.branch,
-        })),
+        }),
         _ => Err(refuse("no_repository", "Задаче не задан репозиторий")),
     }
 }
@@ -114,80 +105,11 @@ fn refuse(code: &'static str, message: &str) -> Refusal {
     }
 }
 
-pub(super) fn resolve(who: &Principal, task_id: &str) -> Result<Target, Refusal> {
+pub(super) fn resolve(_: &Principal, task_id: &str) -> Result<Target, Refusal> {
     let records = app_platform::documents::read_records(&[TASKS])
         .ok_or_else(|| refuse("storage", "Задачи не читаются"))?;
     let board = records.values.get(TASKS).cloned().unwrap_or(Value::Null);
-    if let Some(target) = choose(&board, task_id, ship())? {
-        return Ok(target);
-    }
-    let (department_id, repository_id) = binding(&board, task_id)?;
-    let answer = app_platform::operations::call(
-        DEPARTMENTS,
-        who,
-        "repository_of",
-        json!({ "departmentId": department_id, "repositoryId": repository_id }),
-        super::super::resources(),
-    )
-    .map_err(|_| refuse("not_allowed", "Отдел не подтвердил репозиторий задачи"))?;
-    target(task_id, &department_id, &answer)
-}
-
-/// The rules of the project's checks the department gives the task's repository now: asked again of
-/// `repository_of`, as the principal the step acts for; none when the department gives none, does not
-/// answer, or gives anything but a whole valid rule.
-pub(super) fn rules(who: &Principal, target: &Target) -> Option<super::checks::CheckRule> {
-    let answer = app_platform::operations::call(
-        DEPARTMENTS,
-        who,
-        "repository_of",
-        json!({ "departmentId": target.department_id, "repositoryId": target.repository_id }),
-        super::super::resources(),
-    )
-    .ok()?;
-    if answer["outcome"] != "allowed" {
-        return None;
-    }
-    super::checks::rule_of(&answer["repository"])
-}
-
-/// The department and repository a task names.
-pub(super) fn binding(board: &Value, task_id: &str) -> Result<(String, String), Refusal> {
-    let task = task_of(board, task_id)?;
-    let link = &task["repository"];
-    match (link["departmentId"].as_str(), link["repositoryId"].as_str()) {
-        (Some(d), Some(r)) => Ok((d.to_owned(), r.to_owned())),
-        _ => Err(refuse("no_repository", "Задаче не задан репозиторий")),
-    }
-}
-
-/// The target from the department's answer; anything but `allowed` with a full repository is a refusal.
-pub(super) fn target(
-    task_id: &str,
-    department_id: &str,
-    answer: &Value,
-) -> Result<Target, Refusal> {
-    if answer["outcome"] != "allowed" {
-        return Err(refuse(
-            "not_allowed",
-            "Репозиторий не разрешён отделу задачи",
-        ));
-    }
-    let repo = &answer["repository"];
-    let field = |name: &str| {
-        repo[name]
-            .as_str()
-            .map(str::to_owned)
-            .ok_or_else(|| refuse("not_allowed", "Отдел вернул неполный репозиторий"))
-    };
-    Ok(Target {
-        task_id: task_id.to_owned(),
-        department_id: department_id.to_owned(),
-        repository_id: field("id")?,
-        url: field("url")?,
-        base: field("branch")?,
-        folder: field("folder")?,
-    })
+    choose(&board, task_id, ship())
 }
 
 /// The board of tasks as stored (empty when there is none yet), when the records can be read.

@@ -8,7 +8,6 @@ import {
   author,
   participants,
   scopeOf,
-  sensitive,
   type MeetingProps,
   type Runtime,
 } from "./meeting";
@@ -60,7 +59,6 @@ function Room(props: MeetingProps) {
   const locked = readonly || pending || !!fault || !loaded;
   const blocked = locked || stale || lost;
   const addressed = target ? ids.filter((id) => id === target) : ids;
-  const unsafe = sensitive(draft);
   const enroll = invite || !members.length;
   const rosterVersion = JSON.stringify(ids.map((id) => roster.find((p) => p.id === id)?.identity));
   const presentVersion = JSON.stringify(present.map((p) => p.id));
@@ -174,7 +172,7 @@ function Room(props: MeetingProps) {
   function post() {
     if (summary !== undefined) return;
     const text = meetingLetter(draft, files.ready(thread));
-    if (!text || files.busy(thread) || unsafe || !addressed.length || blocked) return;
+    if (!text || files.busy(thread) || !addressed.length || blocked) return;
     void send({ type: "send", mode: "chat", text, to: addressed }).then((ok) => {
       if (ok) {
         files.settle(thread);
@@ -400,20 +398,16 @@ function Room(props: MeetingProps) {
                         variant="primary"
                         aria-label={t.send}
                         title={t.send}
-                        disabled={blocked || unsafe || !letter || files.busy(thread) || !addressed.length}
+                        disabled={blocked || !letter || files.busy(thread) || !addressed.length}
                       >
                         <Send />
                       </Button>
                     )}
                   </div>
-                  {unsafe ? (
-                    <Notice error>{t.secret}</Notice>
-                  ) : (
-                    <small>
+                  <small>
                       {t.cost} · {addressed.length}.{" "}
                       {members.length > 1 && props.deliver ? t.extra : t.saved}
                     </small>
-                  )}
                 </>
               )}
             </form>

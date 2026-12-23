@@ -1,7 +1,6 @@
 //! F08, the room at the limit of space: `make_room` removes the copies of finished tasks, the oldest first, and only
 //! where nothing is lost. Each prohibition is asked with a copy that only it keeps, beside a newer one that may go:
 //! the first stays with every file, the second goes.
-use super::super::copies::Check;
 use super::super::room::{Paused, follow, make_room};
 use super::*;
 use app_platform::storage::OverLimit;
@@ -148,21 +147,11 @@ async fn the_copy_left_alone_the_longest_goes_first() {
 }
 
 #[tokio::test]
-async fn the_age_is_the_latest_of_preparing_check_integration_and_send() {
-    for step in ["check", "integrated", "sent"] {
+async fn the_age_is_the_latest_of_preparing_merge_and_send() {
+    for step in ["integrated", "sent"] {
         let room = Room::new(&format!("room-age-{step}"), &[("t1", 100), ("t2", 200)]);
         let head = room.rig.world.mirror_ref("refs/heads/task-t1");
         room.change("t1", |e| match step {
-            "check" => {
-                e.check = Some(Checked {
-                    check: Check {
-                        head: head.clone(),
-                        passed: true,
-                        items: Vec::new(),
-                    },
-                    at: 500,
-                });
-            }
             "integrated" => {
                 e.integrated = Some(mark(&head, 500));
                 e.sent = Some(mark(&head, 50));
@@ -319,43 +308,7 @@ async fn a_task_whose_kept_bundles_cannot_be_read_keeps_its_copy() {
     room.only_the_other_goes().await;
 }
 
-// ── 5: the project's checks in progress ──────────────────────────────────────────────────────────────────────
-
-fn run_file(task: &str, expires_at: u64, result: Option<&str>) -> Value {
-    json!({
-        "taskId": task, "seq": 1, "run": "r", "round": 1, "commit": "c", "baseHead": "b", "head": "h",
-        "image": "i", "argv": ["test"], "timeout": 60, "issuedAt": 1, "expiresAt": expires_at,
-        "result": result,
-    })
-}
-
-fn write_run(room: &Room, task: &str, file: &Value) {
-    let store = (room.deps.store)().unwrap();
-    store.write_json(&check_run::run_path(task), file).unwrap();
-}
-
-#[tokio::test]
-async fn a_copy_whose_checks_are_running_stays() {
-    // Beside it: a run that is over by its result, and one that is over by its time.
-    for (name, other) in [
-        ("finished", run_file("t2", NOW + 1, Some("passed"))),
-        ("expired", run_file("t2", NOW, None)),
-    ] {
-        let room = Room::pair(&format!("room-checks-{name}"));
-        write_run(&room, "t1", &run_file("t1", NOW + 1, None));
-        write_run(&room, "t2", &other);
-        room.only_the_other_goes().await;
-    }
-}
-
-#[tokio::test]
-async fn a_copy_whose_file_of_checks_cannot_be_read_stays() {
-    let room = Room::pair("room-checks-unread");
-    write_run(&room, "t1", &json!("spoiled"));
-    room.only_the_other_goes().await;
-}
-
-// ── 6: the repository the department allows ──────────────────────────────────────────────────────────────────
+// ── 6: the repository the task is given now ──────────────────────────────────────────────────────────────────
 
 #[tokio::test]
 async fn a_repository_that_is_refused_or_is_another_now_keeps_the_copy() {
@@ -502,7 +455,7 @@ async fn target_goes_only_with_the_tag_of_a_cache_as_a_plain_file() {
     }
 }
 
-// ── 11 and 12: what the mirror holds, not what the record says ───────────────────────────────────────────────
+// ── 11: what the mirror holds, not what the clone names ──────────────────────────────────────────────────────
 
 impl Room {
     /// A commit of `file` in the task's copy, taken by the server. Returns the new head.
@@ -511,89 +464,9 @@ impl Room {
         hand_in(&self.rig.world, &self.rig.world.target(id))
     }
 
-    /// The task's head checked and merged into the mirror's base.
-    fn merges(&self, id: &str) -> String {
-        let target = self.rig.world.target(id);
-        let check = self.rig.world.place.check(&target).unwrap();
-        self.rig
-            .world
-            .place
-            .integrate(&target, Some(&check))
-            .unwrap()
-    }
-
-    /// `merge` sent to the repository for real.
-    fn sends(&self, id: &str, merge: &str) {
-        let target = self.rig.world.target(id);
-        assert_eq!(
-            self.rig.world.place.send(&target, merge).unwrap(),
-            Sent::Pushed
-        );
-    }
-
-    /// The record's marks of the merge and of the send.
-    fn marked(&self, id: &str, integrated: &str, sent: &str) {
-        self.change(id, |e| {
-            e.integrated = Some(mark(integrated, 100));
-            e.sent = Some(mark(sent, 100));
-        });
-    }
-
     fn mirror(&self) -> PathBuf {
         self.rig.world.place.root().join("mirrors/dept-1/shop.git")
     }
-
-    /// The owner removes the copy the room left, as ever.
-    async fn the_owner_removes(&self, id: &str) {
-        let (status, body) = self
-            .rig
-            .call(Method::DELETE, &format!("/{id}"), Some(access(true, false)))
-            .await;
-        assert_eq!(status, StatusCode::OK, "{body}");
-        assert!(!self.here(id));
-    }
-}
-
-#[tokio::test]
-async fn a_task_opened_again_keeps_its_copy_while_the_later_work_is_not_in_the_repository() {
-    let room = Room::pair("room-later-work");
-    room.hands_in("t1", "one.txt");
-    room.hands_in("t2", "two.txt");
-    let first = room.merges("t1");
-    room.sends("t1", &first);
-    let other = room.merges("t2");
-    room.sends("t2", &other);
-    room.marked("t2", &other, &other);
-    // The task is opened again: its copy goes on from the base as it is now.
-    let mirror = room.mirror();
-    sh(
-        &room.copy("t1"),
-        &["fetch", "-q", mirror.to_str().unwrap(), "main"],
-    );
-    sh(
-        &room.copy("t1"),
-        &["merge", "-q", "--ff-only", "FETCH_HEAD"],
-    );
-    room.hands_in("t1", "three.txt");
-    let later = room.merges("t1");
-    // The send's mark is still the first merge's.
-    room.marked("t1", &later, &first);
-    room.only_the_other_goes().await;
-    room.the_owner_removes("t1").await;
-}
-
-#[tokio::test]
-async fn a_merge_the_record_does_not_know_of_keeps_the_copy() {
-    let room = Room::pair("room-unrecorded");
-    room.hands_in("t1", "one.txt");
-    room.hands_in("t2", "two.txt");
-    let other = room.merges("t2");
-    room.sends("t2", &other);
-    room.marked("t2", &other, &other);
-    // Merged here, neither recorded nor sent.
-    room.merges("t1");
-    room.only_the_other_goes().await;
-    room.the_owner_removes("t1").await;
 }
 
 #[tokio::test]
@@ -610,29 +483,21 @@ async fn a_commit_the_clone_names_and_no_ref_of_the_mirror_reaches_keeps_the_cop
     room.hands_in("t2", "two.txt");
     room.hands_in("t2", "three.txt");
     for id in ["t1", "t2"] {
-        let merge = room.merges(id);
-        room.sends(id, &merge);
-        room.marked(id, &merge, &merge);
+        room.rig.world.place.push_task(&room.rig.world.target(id));
     }
     // The mirror still has the commit the amend left behind.
     sh(&room.mirror(), &["cat-file", "-e", &first]);
     room.only_the_other_goes().await;
-    room.the_owner_removes("t1").await;
 }
 
-// ── What stays after, and the captain's own removal ──────────────────────────────────────────────────────────
+// ── What stays after ─────────────────────────────────────────────────────────────────────────────────────────
 
 #[tokio::test]
 async fn a_copy_removed_for_room_says_why() {
     let room = Room::new("room-why", &[("t1", 100)]);
     room.make(u64::MAX).await;
     assert_eq!(room.record("t1").removed_why, Some(Why::Space));
-    let (status, body) = room
-        .rig
-        .call(Method::GET, "/", Some(access(true, false)))
-        .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["copies"][0]["removedWhy"], "space");
+    assert_eq!(json!(room.record("t1"))["removedWhy"], "space");
 }
 
 #[test]
@@ -644,6 +509,24 @@ fn a_record_written_before_the_reason_of_removal_is_read() {
     let record: Entry = serde_json::from_value(old).unwrap();
     assert_eq!((record.removed_at, record.removed_why), (Some(2), None));
     assert!(json!(record).get("removedWhy").is_none());
+}
+
+/// A record of an earlier version with its check, merge and send: read, and what holds the copy is kept.
+#[test]
+fn a_record_with_the_steps_of_an_earlier_version_is_read_and_keeps_its_marks() {
+    let old = json!({
+        "taskId": "t1", "departmentId": "dept-1", "repositoryId": "repo-1", "url": "u",
+        "base": "main", "folder": "shop", "branch": "task-t1", "preparedAt": 1,
+        "check": { "head": "h", "passed": true, "items": [], "at": 2 },
+        "integrated": { "commit": "c", "at": 3 }, "merged": { "baseHead": "b", "head": "h" },
+        "rule": { "image": "i", "argv": ["test"], "timeout": 60 }, "round": 1,
+        "checks": { "run": "r", "seq": 1, "commit": "c", "round": 1, "result": "passed", "at": 4 },
+        "executors": ["mira"], "sent": { "commit": "c", "at": 5 },
+    });
+    let record: Entry = serde_json::from_value(old).unwrap();
+    let written = json!(record);
+    assert_eq!(written["integrated"], json!({ "commit": "c", "at": 3 }));
+    assert_eq!(written["sent"], json!({ "commit": "c", "at": 5 }));
 }
 
 // ── The task's branch in the repository lets an unfinished task's copy go ──────────────────────────────────────
@@ -758,33 +641,24 @@ async fn a_removed_copy_is_prepared_again_on_the_tasks_branch() {
             .join("mirrors/dept-1/shop.git/HEAD")
             .is_file()
     );
-    let (status, body) = room
-        .rig
-        .call(Method::POST, "/t1/prepare", Some(access(true, false)))
-        .await;
-    assert_eq!(status, StatusCode::CREATED, "{body}");
-    assert_eq!(body["copy"]["branch"], "task-t1");
-    assert!(body["copy"].get("removedWhy").is_none(), "{body}");
-    assert!(body["copy"]["removedAt"].is_null(), "{body}");
+    let store = (room.deps.store)().unwrap();
+    let mira = app_platform::documents::crew_principal("mira", "Mira");
+    let again = prepare_for(
+        &store,
+        &room.rig.world.place,
+        &*room.deps.resolve,
+        &ready_turn(),
+        &mira,
+        "t1",
+        NOW,
+    );
+    assert_eq!(again, Ok(()));
+    assert_eq!(room.record("t1").removed_at, None);
+    assert_eq!(room.record("t1").removed_why, None);
     assert_eq!(
         sh(&room.copy("t1"), &["symbolic-ref", "HEAD"]),
         "refs/heads/task-t1"
     );
-}
-
-#[tokio::test]
-async fn the_captain_removes_a_copy_with_build_output_as_before() {
-    let room = Room::new("room-captain", &[("t1", 100)]);
-    write(&room.copy("t1").join("dist/app.js"), "built\n");
-    let (status, body) = room
-        .rig
-        .call(Method::DELETE, "/t1", Some(access(true, false)))
-        .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["skipped"][0]["dir"], "dist");
-    assert!(body.get("bytes").is_none(), "{body}");
-    assert!(body["copy"].get("removedWhy").is_none(), "{body}");
-    assert!(!room.here("t1"));
 }
 
 // ── As the storage monitor asks ──────────────────────────────────────────────────────────────────────────────

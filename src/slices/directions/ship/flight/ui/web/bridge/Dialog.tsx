@@ -1,7 +1,7 @@
 import { tr } from "./labels";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ArrowUpRight } from "lucide-react";
-import { Notice } from "#controls";
+import { Notice, Typing } from "#controls";
 import type { BridgeVoice, Receipt } from "@contract";
 import panel from "../assets/bridge/panel.svg";
 import type { Contact, Transcript } from "./communications";
@@ -270,12 +270,12 @@ export function Dialog({
               <ReceiptMark receipt={going} />
             </div>
           )}
+          {sending ? <div><Typing /></div> : null}
         </div>
         {/* The system's words are nobody's line: they stay out of the log. The status region is always there, so that
             what appears in it is announced. */}
         <div className={styles.connection} role="status" aria-live="polite">
           {notice ? <p>{notice}</p> : null}
-          {sending ? <p>{tr("Печатает…")}</p> : null}
         </div>
         <Notice error>{failure}</Notice>
         {actionBar}

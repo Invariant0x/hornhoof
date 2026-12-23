@@ -380,5 +380,8 @@ fn a_page_that_answers_is_never_asked_a_question() {
     for status in ["limited", "unavailable", "signed_out"] {
         assert!(!to_ask(true, &without(status)), "{status}");
     }
-    assert!(!to_ask(true, &serde_json::json!({"available":true,"windows":[]})));
+    assert!(!to_ask(
+        true,
+        &serde_json::json!({"available":true,"windows":[]})
+    ));
 }

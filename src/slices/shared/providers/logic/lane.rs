@@ -49,13 +49,8 @@ mod antigravity_journal;
 mod antigravity_resume;
 #[path = "assignment.rs"]
 pub(super) mod assignment;
-#[path = "autonomy.rs"]
-pub(super) mod autonomy;
 #[path = "facts_cache.rs"]
 pub(super) mod facts_cache;
-/// F70: the picture of a phone's screen in a line, and clearing what it left.
-#[path = "frame.rs"]
-mod frame;
 /// Decision B: the work turn's hand-in of the clone's branch, made inside the boundary.
 #[path = "hand_in.rs"]
 pub(super) mod hand_in;
@@ -108,10 +103,9 @@ const OPENCODE_POLL: Duration = Duration::from_millis(500);
 /// How long one run of `session list` or `export` may take.
 const OPENCODE_RUN: Duration = Duration::from_secs(20);
 const SETTLE: Duration = Duration::from_millis(300);
-/// F70: the CLI shows the picture as attached within this time, or the turn's message is not sent.
-const ATTACH: Duration = Duration::from_secs(10);
-const KIMI_AGENT: &str = "---\nname: hornhoof-chat\ndescription: Text response only\ntools: []\nsubagents: []\n---\nReply without tools. Never run a shell or open files.";
-const CAP: usize = 4 * 1024 * 1024;
+const CAP: usize = 64 * 1024 * 1024;
+/// The home of the usage pane, inside its own folder.
+pub(super) const HOME: &str = "home";
 const LANES: usize = 64;
 
 /// Which CLI the lane runs; decides the command line, the first-start dialogs and the journal format.
@@ -457,6 +451,26 @@ pub(super) fn since_in(bytes: &[u8], now: i64) -> Since {
     since
 }
 
+/// F94: one turn of a downloaded client's lane, started as a container agent's with `env` added.
+/// `None`: it did not start, or no reply was read in time.
+pub(super) async fn trial(
+    spec: Spec,
+    target: &Target,
+    env: Vec<(String, String)>,
+    text: &str,
+    patience: Duration,
+) -> Option<String> {
+    let lanes = Lanes {
+        trial: Some(env),
+        ..Lanes::default()
+    };
+    let started = NativeLane::start(&target.id, "trial", target, spec, None, &lanes);
+    let lane = tokio::time::timeout(patience, started).await.ok()?.ok()?;
+    let reply = tokio::time::timeout(patience, lane.ask(text)).await;
+    lane.stop().await;
+    reply.ok()?.ok()
+}
+
 /// F91: the executor's turn on a task with a repository. Its lane runs in the task's copy, lent by
 /// task-copies (`Lent`, decision A); everything else of the lane (socket, home, the CLI's own files) stays in the lane's folder. A
 /// CLI keeps the folder it started in, so a task has a lane of its own: (profile, employee, CLI, task).
@@ -465,9 +479,6 @@ pub(super) struct TaskWork {
     pub(super) dir: Lent,
     /// H2: the token of the turn that opened the copy; the lane ends that mark when it stops.
     pub(super) token: String,
-    /// F70: the picture of a phone's screen that goes with this turn ([`NativeLane::ask_with`]); only a Claude
-    /// line's turn is given one.
-    pub(super) picture: Option<Vec<u8>>,
 }
 
 /// Everything a lane needs to start; built by the caller from the profile and the request.
@@ -521,18 +532,13 @@ pub(super) struct NativeLane {
     session: String,
     model: Option<String>,
     effort: Option<String>,
-    /// F07/F45/F66: set for a local assignment with a working boundary (`autonomy::decide`);
-    /// the CLI then works on its own inside its copy, otherwise it keeps `plan`.
-    docker: bool,
-    autonomy: Option<(autonomy::Boundary, &'static [&'static str])>,
-    #[cfg(test)]
-    forced: AtomicBool,
     redactor: Redactor,
     started: AtomicBool,
     revoked: AtomicBool,
-    /// This lane serves no further turn: it was given a picture (F70: what it left goes when it stops) or
-    /// holds a sign-in since renewed (F45).
+    /// This lane serves no further turn: it holds a sign-in since renewed (F45).
     spent: AtomicBool,
+    /// F94: a trial's variables ([`Lanes::trial`]).
+    added: Vec<(String, String)>,
     busy: AtomicBool,
     /// Offset of a reply that was started and abandoned; a new message waits until it ends.
     abandoned: Mutex<Option<u64>>,
@@ -683,50 +689,23 @@ impl PaneTarget for NativeLane {
     fn env(&self) -> Vec<(String, String)> {
         let mut env = self.client_env();
         env.extend(self.vault.iter().flat_map(|line| line.env()));
+        env.extend(self.added.clone());
         env
     }
     fn command(&self) -> (PathBuf, Vec<String>) {
-        let own = self
-            .autonomy
-            .as_ref()
-            .map(|(_, f)| f.iter().map(|x| (*x).to_owned()));
         let mut a: Vec<String> = self.lead.clone();
         match self.cli {
             Cli::Kimi => {
-                match own {
-                    _ if self.docker => a.extend(owned(contained_args(self.cli))),
-                    Some(f) => a.extend(f),
-                    None => a.push("--plan".into()),
-                }
+                a.extend(owned(contained_args(self.cli)));
                 if let Some(m) = &self.model {
                     a.extend(["-m".into(), m.clone()]);
-                }
-                if !self.docker {
-                    a.extend([
-                        "--agent-file".into(),
-                        self.work
-                            .path()
-                            .join("chat.md")
-                            .to_string_lossy()
-                            .into_owned(),
-                        "--skills-dir".into(),
-                        self.work
-                            .path()
-                            .join("empty")
-                            .to_string_lossy()
-                            .into_owned(),
-                    ]);
                 }
             }
             Cli::Antigravity => {
                 if let Some(id) = self.agy_conversation() {
                     a.extend(["--conversation".into(), id]);
                 }
-                match own {
-                    _ if self.docker => a.extend(owned(contained_args(self.cli))),
-                    Some(f) => a.extend(f),
-                    None => a.extend(["--mode".into(), "plan".into(), "--sandbox".into()]),
-                }
+                a.extend(owned(contained_args(self.cli)));
                 if let Some(m) = &self.model {
                     a.extend(["--model".into(), m.clone()]);
                 }
@@ -747,40 +726,11 @@ impl PaneTarget for NativeLane {
             }
             Cli::Claude => {
                 a.extend(["--session-id".into(), self.session.clone()]);
-                // F70: a turn's picture is put in the lane's own `work`, which is not a task line's working
-                // folder (its copy is): the CLI takes a file from there only when the folder is given.
-                if self.copy.is_some() {
-                    let work = self.work.path().to_string_lossy().into_owned();
-                    a.extend(["--add-dir".into(), work]);
-                }
-                if self.docker {
-                    a.extend(owned(contained_args(self.cli)));
-                    // The status line goes into the settings the line already has: a second `--settings`
-                    // would take their place.
-                    if let Some(settings) = a.last_mut() {
-                        *settings = super::usage::with_status_line(settings, self.sockets.path());
-                    }
-                } else {
-                    match own {
-                        Some(f) => a.extend(f),
-                        None => a.extend(
-                            ["--permission-mode", "plan", "--tools", ""].map(str::to_owned),
-                        ),
-                    }
-                    for x in [
-                        "--disallowedTools",
-                        "mcp__*",
-                        "--strict-mcp-config",
-                        "--mcp-config",
-                        r#"{"mcpServers":{}}"#,
-                        "--restricted",
-                        "--disable-slash-commands",
-                        "--no-chrome",
-                        "--settings",
-                        r#"{"disableAllHooks":true,"autoMemoryEnabled":false}"#,
-                    ] {
-                        a.push(x.to_owned());
-                    }
+                a.extend(owned(contained_args(self.cli)));
+                // The status line goes into the settings the line already has: a second `--settings`
+                // would take their place.
+                if let Some(settings) = a.last_mut() {
+                    *settings = super::usage::with_status_line(settings, self.sockets.path());
                 }
                 if let Some(m) = &self.model {
                     a.extend(["--model".into(), m.clone()]);
@@ -791,10 +741,9 @@ impl PaneTarget for NativeLane {
             }
         }
         // F91 A: a task's lane starts its CLI through the entry of its lent copy, made in `start`.
-        match (&self.entered, &self.autonomy) {
-            (Some(line), _) => line.clone(),
-            (None, Some((b, _))) => autonomy::wrap(b, &self.bin, &a),
-            (None, None) => (self.bin.clone(), a),
+        match &self.entered {
+            Some(line) => line.clone(),
+            None => (self.bin.clone(), a),
         }
     }
     fn mark_tmux_started(&self) {
@@ -863,123 +812,12 @@ fn local_assignment(crew: Option<&Value>, profile: &str, agent: &str) -> bool {
         })
 }
 
-/// CLI permission flags are selected automatically for this agent's own isolated workspace.
-fn autonomy_for(
-    assigned: bool,
-    agent: &str,
-    spec: &Spec,
-    root: &Dir,
-    sockets: &Dir,
-    work: &Dir,
-    profile_home: (&Dir, &Path),
-) -> Option<(autonomy::Boundary, &'static [&'static str])> {
-    let copy = autonomy::checked_copy(sockets, work);
-    // F1 (F65): a lane on its own runs with its own home inside its lane folder, never the profile's.
-    let own_home = sockets.join(autonomy::HOME);
-    let boundary = match (&copy, &own_home, assigned, autonomy::flags(spec.cli)) {
-        (Ok(c), Ok(home), true, Some(_)) => {
-            let roots = boundary_roots(root);
-            let mut files = vec![spec.bin.clone()];
-            files.extend(
-                spec.lead
-                    .iter()
-                    .map(PathBuf::from)
-                    .filter(|p| p.is_absolute() && p.is_file()),
-            );
-            autonomy::boundary(&files, c, home, &roots)
-        }
-        _ => Err("not_tried"),
-    };
-    let mut decided = autonomy::decide(spec.cli, assigned, copy, boundary);
-    // Its own home: made and given the CLI's sign-in when on its own, removed otherwise.
-    let (from, rel) = profile_home;
-    let settled = autonomy::settle_home(sockets, decided.is_ok());
-    if decided.is_ok()
-        && settled
-            .and_then(|()| autonomy::seed(spec.cli, from, rel, sockets))
-            .is_err()
-    {
-        let _ = autonomy::settle_home(sockets, false);
-        decided = Err(autonomy::Refusal::HomeUnavailable);
-    }
-    // The lane says why it is or is not on its own: `on` or the refusal code, beside its socket.
-    let said = match &decided {
-        Ok(_) => "on".to_owned(),
-        Err(r) => r.code(),
-    };
-    let _ = sockets.write("autonomy", said.as_bytes(), 0o600);
-    if assigned && decided.is_err() {
-        eprintln!("lane autonomy refused for {agent}: {said}");
-    }
-    decided.ok()
-}
-
-/// The server's folders a boundary keeps from what runs in it: `/tmp`, the temp folder, the lanes root
-/// and the data, private and runtime roots the slice's own grants lie in.
-fn boundary_roots(root: &Dir) -> Vec<PathBuf> {
-    let mut roots = vec![
-        PathBuf::from("/tmp"),
-        std::env::temp_dir(),
-        root.path().to_path_buf(),
-    ];
-    let granted_dirs = super::super::resources();
-    for name in ["data", "private", "runtime"] {
-        if let Ok(d) = granted_dirs.dir(name) {
-            roots.extend(d.path().parent().map(Path::to_path_buf));
-        }
-    }
-    roots
-}
-
-/// Decision B (Liza C): the line that runs Git in a task's lent copy inside the lane's proven boundary,
-/// entered as that very folder: enter → confine → git. Git's own folders are readable, the copy and
-/// `home` writable, nothing else of the server's. No boundary here: `boundary_unavailable`.
-fn confined_git(
-    copy: &Lent,
-    home: &Path,
-    git: &Path,
-    args: &[String],
-) -> Result<(PathBuf, Vec<String>), &'static str> {
-    let root = lanes_root().map_err(|_| "boundary_unavailable")?;
-    let roots = boundary_roots(&root);
-    let boundary = autonomy::boundary(&[git.to_path_buf()], copy.path(), home, &roots)
-        .map_err(|_| "boundary_unavailable")?;
-    let (program, line) = autonomy::wrap(&boundary, git, args);
-    hand_in::line_of(copy.enter(&program, &line))
-}
-
-/// The hand-in's Git with no boundary of its own: entered into the lent copy, as the lane's CLI is.
-pub(super) fn open_git(
-    copy: &Lent,
-    _: &Path,
-    git: &Path,
-    args: &[String],
-) -> Result<(PathBuf, Vec<String>), &'static str> {
-    hand_in::line_of(copy.enter(git, args))
-}
-
-/// A lane on its own may take another turn only while its assignment and its boundary
-/// still hold, both asked anew now; a lane in plan is held to neither (nothing is asked).
-fn keeps_autonomy(
-    own: Option<&autonomy::Boundary>,
-    assigned: impl FnOnce() -> bool,
-    holds: impl FnOnce(&autonomy::Boundary) -> bool,
-) -> bool {
-    own.is_none_or(|b| assigned() && holds(b))
-}
-
-/// Rule (a): a lane in a lent copy keeps plan, has no home of its own, and says so beside its socket.
-fn lent_copy_keeps_plan(sockets: &Dir) {
-    let _ = autonomy::settle_home(sockets, false);
-    let _ = sockets.write("autonomy", b"lent_copy", 0o600);
-}
-
 pub(super) fn prepare_usage(profile: &Path, dir: &Dir, work: &Dir) -> Option<PathBuf> {
     // The sign-in is not copied: the CLI reads and renews it in the profile itself (`usage::UsagePane::env`).
     grant_of(profile)?;
-    autonomy::settle_home(dir, true).ok()?;
-    prepare_claude_config(dir, Path::new(autonomy::HOME), work.path()).ok()?;
-    dir.join(autonomy::HOME).ok()
+    dir.create_dir_all(HOME, 0o700).ok()?;
+    prepare_claude_config(dir, Path::new(HOME), work.path()).ok()?;
+    dir.join(HOME).ok()
 }
 
 /// Antigravity's own mark of its passed first run (1.5.28). A home new to this computer has none, and
@@ -1077,7 +915,9 @@ impl NativeLane {
             }
             // Exactly OpenCode's own set (fork-f07, O3), in the lane's folder: nothing of the above.
             Cli::OpenCode => {
-                return opencode::env(self.own.path());
+                return self.gateway.as_ref().map_or_else(Vec::new, |lent| {
+                    opencode::env(self.own.path(), &signed(lent))
+                });
             }
         }
         v.into_iter().map(|(k, x)| (k.to_owned(), x)).collect()
@@ -1180,34 +1020,6 @@ impl NativeLane {
     pub(super) fn revoked(&self) -> bool {
         self.revoked.load(Ordering::SeqCst)
     }
-    /// Whether the CLI of this lane works on its own (its boundary and local assignment hold).
-    pub(super) fn autonomous(&self) -> bool {
-        #[cfg(test)]
-        if self.forced.load(Ordering::SeqCst) {
-            return true;
-        }
-        self.docker || self.autonomy.is_some()
-    }
-    /// For tests: a lane that counts as one on its own, where the machine holds no boundary.
-    #[cfg(test)]
-    pub(super) fn force_autonomous(&self) {
-        self.forced.store(true, Ordering::SeqCst);
-    }
-    /// Rule (c), F66: whether this lane may serve another turn as it is: one on its own only while the
-    /// assignment and its boundary hold, both asked anew now; a lane in plan is held to neither (the
-    /// assignment is not even asked). A lane forced to count as one on its own in a test has no boundary to ask.
-    fn keeps(&self, assigned: impl FnOnce() -> bool) -> bool {
-        #[cfg(test)]
-        if self.forced.load(Ordering::SeqCst) {
-            return assigned();
-        }
-        if self.docker {
-            return true;
-        }
-        keeps_autonomy(self.autonomy.as_ref().map(|(b, _)| b), assigned, |b| {
-            autonomy::works(b).is_ok()
-        })
-    }
     pub(super) fn redactor(&self) -> Redactor {
         self.redactor.clone()
     }
@@ -1249,23 +1061,14 @@ impl NativeLane {
         let work_dir = sockets.sub("work").map_err(|_| PREPARE.to_owned())?;
         let (home_dir, home_rel) = grant_of(&target.home).ok_or(PREPARE)?;
         private_in(&home_dir, &home_rel)?;
-        // A Docker installation is the workspace of whoever it runs: no gates inside the own ship.
-        let docker = lanes.in_container();
         let mut gateway = None;
-        let mut own = temp_dir(&rel)?;
+        let own = temp_dir(&rel)?;
         match spec.cli {
             Cli::Claude => prepare_claude_config(&home_dir, &home_rel, work_dir.path())?,
-            Cli::Kimi if docker => {}
-            Cli::Kimi => {
-                // A text-only agent and an empty skills folder, as the earlier one-shot run used.
-                work_dir
-                    .write("chat.md", KIMI_AGENT.as_bytes(), 0o600)
-                    .map_err(|_| BROKEN)?;
-                private_in(&work_dir, Path::new("empty"))?;
-            }
+            Cli::Kimi => {}
             Cli::Antigravity => {}
             // F07/F66: OpenCode runs only in a task's lent copy. Its own folder beside the socket and its
-            // deny-all config, nothing in the copy. O5: the config signs in to a gateway of the lane's own
+            // own config, nothing in the copy. O5: the config signs in to a gateway of the lane's own
             // (its address and a token of its own, never the upstream key) and runs the gateway's model;
             // `stop` revokes the token. The gateway admits nothing but a turn opened on it
             // (`opencode_turn`), and holds only while the profile's endpoint is the same (G1).
@@ -1278,60 +1081,30 @@ impl NativeLane {
                     None => runtime_gateway(target, agent).await,
                 }
                 .ok_or(OPENCODE_NO_GATEWAY)?;
-                let signed = opencode::Gateway {
-                    url: lent.url().to_owned(),
-                    token: lent.token().to_owned(),
-                    model: lent.model().to_owned(),
-                    anthropic: lent.anthropic(),
-                };
                 // On an error the gateway is dropped here, and its token with it.
-                opencode::seed(&own, &signed).map_err(|_| BROKEN)?;
+                opencode::seed(&own).map_err(|_| BROKEN)?;
                 gateway = Some(lent);
             }
         }
-        let autonomy = if docker {
-            None
-        } else if task.is_some() {
-            lent_copy_keeps_plan(&sockets);
-            None
-        } else {
-            autonomy_for(
-                lanes.assigned_now(profile, agent).ok_or(PREPARE)?,
-                agent,
-                &spec,
-                &root,
-                &sockets,
-                &work_dir,
-                (&home_dir, home_rel.as_path()),
-            )
-        };
-        // On its own the CLI's home is the lane's own (F1): its config and journals are looked up there.
-        let (home, home_dir, home_rel) = match &autonomy {
-            Some((b, _)) => {
-                let own = sockets.try_clone().map_err(|_| PREPARE.to_owned())?;
-                if spec.cli == Cli::Claude {
-                    prepare_claude_config(&own, Path::new(autonomy::HOME), work_dir.path())?;
-                }
-                (b.home.clone(), own, PathBuf::from(autonomy::HOME))
-            }
-            None => (target.home.clone(), home_dir, home_rel),
-        };
+        let home = target.home.clone();
         if spec.cli == Cli::Antigravity {
             prepare_antigravity_home(&home_dir, &home_rel)?;
         }
         if let (Cli::Claude, Some(t)) = (spec.cli, &task) {
             prepare_claude_config(&home_dir, &home_rel, t.dir.path())?;
         }
-        if autonomy.is_some() {
-            own = work_dir.try_clone().map_err(|_| PREPARE.to_owned())?;
-        }
         let task_copies = task.as_ref().map(|t| LaneTask {
             task: t.task.clone(),
             token: Mutex::new(t.token.clone()),
             way: lanes.copies,
         });
-        let vault =
-            super::vault_line::VaultLine::open(agent, task.as_ref().map(|t| t.task.as_str()));
+        // A trial's client is given nothing of the ship's: no vault line.
+        let vault = match lanes.trial {
+            Some(_) => None,
+            None => {
+                super::vault_line::VaultLine::open(agent, task.as_ref().map(|t| t.task.as_str()))
+            }
+        };
         let copy = task.map(|t| t.dir);
         let copy_path = copy
             .as_ref()
@@ -1371,14 +1144,11 @@ impl NativeLane {
             session: uuid(),
             model,
             effort: spec.effort,
-            docker,
-            autonomy,
-            #[cfg(test)]
-            forced: AtomicBool::new(false),
             redactor,
             started: AtomicBool::new(false),
             revoked: AtomicBool::new(false),
             spent: AtomicBool::new(false),
+            added: lanes.trial.clone().unwrap_or_default(),
             busy: AtomicBool::new(false),
             abandoned: Mutex::new(None),
             turn: tokio::sync::Mutex::new(()),
@@ -1402,13 +1172,6 @@ impl NativeLane {
         if !terminal::kill_server(lane.as_ref()).await {
             return Err(OLD_TMUX.into());
         }
-        // F70: what a turn with a picture left here (a server that stopped within it) goes before the CLI runs.
-        frame::sweep(
-            &lane.work,
-            &lane.own,
-            &[(&lane.home_dir, lane.home_rel.as_path())],
-            None,
-        );
         terminal::start(lane.as_ref(), COLS, ROWS)
             .await
             .map_err(|_| lane.cli.says(Said::Missing))?;
@@ -1490,14 +1253,9 @@ impl NativeLane {
             gateway.stop();
         }
         self.life.send_replace(true);
-        // F70: a CLI that did not end could still write what is removed here: its file then stays for the start.
         if terminal::kill_server(self).await {
             // The socket is the next line's from now on: letting this one go later (`Drop`) kills nothing.
             self.started.store(false, Ordering::SeqCst);
-            if self.spent.load(Ordering::SeqCst) {
-                let home = (&self.home_dir, self.home_rel.as_path());
-                frame::sweep(&self.work, &self.own, &[home], None);
-            }
         }
         // Liza B: the turn in the task's copy ended with the lane; task-copies takes its mark away, that
         // turn's own (H2). N4: the lane is revoked and its CLI killed before, so no turn of it runs on
@@ -1511,7 +1269,7 @@ impl NativeLane {
             return;
         };
         if let Some(LaneTask { task, way, .. }) = &self.task_copies {
-            self.end_token(way.copies.call, task, token).await;
+            self.end_token(way.call, task, token).await;
         }
     }
 
@@ -1544,7 +1302,7 @@ impl NativeLane {
             _ => None,
         };
         if let Some(earlier) = earlier {
-            self.end_token(way.copies.call, task, earlier).await;
+            self.end_token(way.call, task, earlier).await;
         }
     }
 
@@ -1552,21 +1310,13 @@ impl NativeLane {
     /// lane's proven boundary ([`hand_in::run`]), as the turn's answer says it (`handIn`). Never beside a
     /// turn of the CLI: while one runs (or another hand-in) it is `busy`. `None` for a lane that works in
     /// no task's copy.
-    async fn hand_in(&self, confine: hand_in::Confine) -> Option<Value> {
+    async fn hand_in(&self) -> Option<Value> {
         let copy = self.copy.as_ref()?;
         let LaneTask { task, way, .. } = self.task_copies.as_ref()?;
         let Ok(_turn) = self.turn.try_lock() else {
             return Some(hand_in::answer(Err("busy")));
         };
-        let done = hand_in::run(
-            copy,
-            &self.sockets,
-            hand_in::HOME,
-            &self.agent,
-            task,
-            &way.copies,
-            confine,
-        );
+        let done = hand_in::run(copy, &self.sockets, hand_in::HOME, &self.agent, task, way);
         Some(hand_in::answer(done.await))
     }
 
@@ -1821,36 +1571,6 @@ impl NativeLane {
             .map_err(|why| self.failed(&format!("Enter did not go: {why}")))
     }
 
-    /// How many pictures the CLI's screen shows as attached.
-    async fn pictures_shown(&self) -> usize {
-        terminal::run(self, &["capture-pane", "-p", "-t", terminal::SESSION], None)
-            .await
-            .map_or(0, |screen| {
-                String::from_utf8_lossy(&screen).matches("[Image #").count()
-            })
-    }
-
-    /// F70: writes the picture and pastes its path alone, which is how the CLI takes a file as a picture;
-    /// returns once the screen shows one more. From here on the line is this turn's alone, however it ends.
-    async fn attach(&self, png: &[u8]) -> Result<(), String> {
-        self.spent.store(true, Ordering::SeqCst);
-        let path = frame::put(&self.work, &self.session, png)
-            .map_err(|_| self.failed("the picture was not written"))?;
-        let before = self.pictures_shown().await;
-        self.insert(&path.to_string_lossy()).await?;
-        let deadline = Instant::now() + ATTACH;
-        while self.pictures_shown().await <= before {
-            if pause::is_paused() {
-                return Err(PAUSED.into());
-            }
-            if Instant::now() >= deadline {
-                return Err(self.failed("the CLI did not attach the picture"));
-            }
-            tokio::time::sleep(POLL).await;
-        }
-        Ok(())
-    }
-
     /// F45: the limits the status line was told with the last answer; only a Claude lane in a container has one.
     pub(super) fn limits(&self) -> Option<Value> {
         super::usage::told(&self.sockets, chrono::Utc::now().timestamp())
@@ -1876,39 +1596,25 @@ impl NativeLane {
         }
     }
 
-    /// [`NativeLane::ask_with`] with no picture, for tests.
-    #[cfg(test)]
+    /// [`NativeLane::ask_marked`] with nothing to mark: a client's trial (F94) and tests.
     pub(super) async fn ask(&self, text: &str) -> Result<String, String> {
-        self.ask_with(text, None).await
-    }
-
-    /// [`Self::ask_marked`] with nothing to mark, for tests.
-    #[cfg(test)]
-    pub(super) async fn ask_with(
-        &self,
-        text: &str,
-        picture: Option<&[u8]>,
-    ) -> Result<String, String> {
-        self.ask_marked(text, picture, &mut |_| Ok(())).await
+        self.ask_marked(text, &mut |_| Ok(())).await
     }
 
     /// Hands one work message to the TUI and returns the reply the CLI wrote to its journal.
     /// The model is asked once, by the lane's own CLI; nothing here re-asks it.
-    /// With a picture of a phone's screen (F70) the CLI is given the picture first, then the message. A line that
-    /// was given one serves that turn alone ([`Lanes::one_turn`]).
     /// `sent` is called once nothing but the paste is left, with where the answer will be written when the CLI's
     /// journal tells it ([`Trace`]); on its `Err` nothing is pasted.
     pub(super) async fn ask_marked(
         &self,
         text: &str,
-        picture: Option<&[u8]>,
         sent: &mut Sent<'_>,
     ) -> Result<String, String> {
         // F54: while the CLI waits for the owner's decision nothing is pasted into its screen.
         if let Some(kind) = super::consent::seen(self, self.cli.name(), true).await {
             return Err(super::consent::refusal(kind));
         }
-        let result = self.turn_of(text, picture, sent).await;
+        let result = self.turn_of(text, sent).await;
         // The operations watch hears of a turn that failed, and of one that worked again. A busy
         // lane and a pause are neither.
         match &result {
@@ -1919,12 +1625,7 @@ impl NativeLane {
         result
     }
 
-    async fn turn_of(
-        &self,
-        text: &str,
-        picture: Option<&[u8]>,
-        sent: &mut Sent<'_>,
-    ) -> Result<String, String> {
+    async fn turn_of(&self, text: &str, sent: &mut Sent<'_>) -> Result<String, String> {
         let Ok(_turn) = self.turn.try_lock() else {
             return Err(BUSY.into());
         };
@@ -1962,24 +1663,16 @@ impl NativeLane {
             from: start,
             armed: true,
         };
-        if let Some(png) = picture {
-            self.attach(png).await?;
-        }
         let marked = sent((self.cli == Cli::Claude).then(|| Trace {
             session: self.session.clone(),
             offset: start,
-            own: self.autonomy.is_some(),
         }));
         if let Err(error) = marked {
             // Nothing was pasted: no reply is to be waited for.
             abandon.armed = false;
             return Err(error);
         }
-        match picture {
-            // The message starts its own line after the attached picture.
-            Some(_) => self.paste(&format!("\n{text}")).await?,
-            None => self.paste(text).await?,
-        }
+        self.paste(text).await?;
         let reply = self.read_reply(start, &mut abandon).await;
         if reply.is_err() && self.cli == Cli::Claude {
             let since = self.since(start);
@@ -2029,13 +1722,10 @@ impl NativeLane {
         let _busy = Busy(&self.busy);
         self.touch();
         let known = self.opencode_session.lock().map_err(|_| BROKEN)?.clone();
-        // F65 L1: only a new session's first turn (no session known yet) may ask for its title too.
         let first = known.is_none();
         let result = self.opencode_turn_in(gateway, copy, text, known).await;
         // F65 L1 (the edge): after any end of a first turn (answered, failed, paused, timed out), its
-        // session is read once more, so a later turn is not a first one. Unread, the next turn still
-        // admits two: OpenCode would ask for the title then, and its refusal would leave the lane
-        // without an answer for good.
+        // session is read once more, so a later turn does not take an answer of this one for its own.
         if first
             && self
                 .opencode_session
@@ -2060,7 +1750,6 @@ impl NativeLane {
         text: &str,
         known: Option<String>,
     ) -> Result<String, String> {
-        let first = known.is_none();
         let before = match known {
             Some(id) => {
                 let export = self
@@ -2073,7 +1762,7 @@ impl NativeLane {
         };
         let turn = LaneTurn {
             gateway,
-            cancel: gateway.begin_turn(first),
+            cancel: gateway.begin_turn(),
             open: true,
         };
         self.paste(text).await?;
@@ -2441,9 +2130,16 @@ pub(super) enum Status {
 
 type Key = (String, String, Cli, Option<String>);
 
-/// Where the crew record is read for the assignment of an agent: by default anew on every call, as the
-/// server's own `Bridge.crew` does.
-type CrewOf = Arc<dyn Fn() -> Option<Value> + Send + Sync>;
+/// What the lane's OpenCode config signs in with.
+fn signed(lent: &LaneGateway) -> opencode::Gateway {
+    opencode::Gateway {
+        url: lent.url().to_owned(),
+        token: lent.token().to_owned(),
+        model: lent.model().to_owned(),
+        anthropic: lent.anthropic(),
+        limits: lent.limits(),
+    }
+}
 
 /// O5: how an OpenCode lane gets a gateway of its own (`None`: the profile is not connected).
 type GatewayOf = Pin<Box<dyn Future<Output = Option<LaneGateway>> + Send>>;
@@ -2465,15 +2161,12 @@ pub(super) struct Lanes {
     /// Held over the start of a key's line, so the map is only held to look and to put.
     starting: Arc<Mutex<HashMap<Key, Turn>>>,
     ended: Arc<Mutex<HashMap<Key, End>>>,
-    /// The crew record the assignment is read from; `None` is the stored crew, read anew each time.
-    crew: Option<CrewOf>,
     /// How task-copies is asked by a task's lane: its hand-in and the end of its turn (tests give theirs).
-    copies: TaskCopies,
+    copies: task_copy::Copies,
     /// O5: the gateways of OpenCode lanes; `None` is the slice's runtime (tests give theirs).
     gateways: Option<Gateways>,
-    /// For tests: lanes that count this machine as a container.
-    #[cfg(test)]
-    container: bool,
+    /// F94: the lanes of a downloaded client's trial are a container agent's, with these variables too.
+    trial: Option<Vec<(String, String)>>,
 }
 
 /// Liza B (captain, 3, "when a run closes"): a chat turn that opened (and so marked) a task's copy. However
@@ -2537,94 +2230,25 @@ impl Drop for Opening {
     }
 }
 
-/// F70: a turn that may give its line a picture ([`Lanes::one_turn`]).
-pub(super) struct OneTurn {
-    lanes: Lanes,
-    /// The agent, the task and the turn's token; none once closing has begun.
-    of: Option<(String, String, String)>,
-}
-
-impl OneTurn {
-    /// Closing goes on by itself, on the runtime the turn ran on, whoever stops waiting for it.
-    fn closing(&mut self) -> Option<tokio::task::JoinHandle<()>> {
-        let (agent, task, token) = self.of.take()?;
-        let runtime = tokio::runtime::Handle::try_current().ok()?;
-        let lanes = self.lanes.clone();
-        Some(runtime.spawn(async move { lanes.close_pictured(&agent, &task, &token).await }))
-    }
-
-    /// The turn is over: closes its line and waits for it.
-    pub(super) async fn close(mut self) {
-        if let Some(closing) = self.closing() {
-            let _ = closing.await;
-        }
-    }
-}
-
-impl Drop for OneTurn {
-    fn drop(&mut self) {
-        drop(self.closing());
-    }
-}
-
 /// A lane's task: the task, the token of the turn it started with (H2), and how it reaches task-copies.
 struct LaneTask {
     task: String,
     /// H2b: the token of the turn the lane goes on under; a later turn in it hands it its own.
     token: Mutex<String>,
-    way: TaskCopies,
-}
-
-/// How a task's lane reaches task-copies (its hand-in, the end of its turn) and where its Git runs (the
-/// proven boundary; tests give theirs).
-#[derive(Clone, Copy)]
-pub(super) struct TaskCopies {
-    copies: task_copy::Copies,
-    confine: hand_in::Confine,
-}
-
-impl Default for TaskCopies {
-    fn default() -> Self {
-        Self {
-            copies: task_copy::Copies::default(),
-            confine: confined_git,
-        }
-    }
+    way: task_copy::Copies,
 }
 
 /// A lane nobody works with or looks at this long ends; one with a reply running never does.
 const IDLE: Duration = Duration::from_secs(30 * 60);
 
 impl Lanes {
-    /// For tests: a crew of the test's own that can change between turns.
-    #[cfg(test)]
-    pub(super) fn with_crew(
-        mut self,
-        crew: impl Fn() -> Option<Value> + Send + Sync + 'static,
-    ) -> Self {
-        self.crew = Some(Arc::new(crew));
-        self
-    }
-
-    /// For tests: lanes of a server that runs in a container.
-    #[cfg(test)]
-    pub(super) fn containerised(mut self) -> Self {
-        self.container = true;
-        self
-    }
-
-    fn in_container(&self) -> bool {
-        #[cfg(test)]
-        if self.container {
-            return true;
-        }
-        super::super::resources().in_container()
-    }
-
     /// For tests: lanes that ask a task-copies of the test's own.
     #[cfg(test)]
     pub(super) fn over_copies(copies: task_copy::Copies) -> Self {
-        Self::over_hand_in(copies, confined_git)
+        Self {
+            copies,
+            ..Self::default()
+        }
     }
 
     /// For tests: lanes whose OpenCode lanes get their gateways from `of` (a test upstream of the test's own).
@@ -2638,15 +2262,6 @@ impl Lanes {
             gateways: Some(Arc::new(move |target: &Target, agent: &str| -> GatewayOf {
                 Box::pin(of(target, agent))
             })),
-            ..Self::default()
-        }
-    }
-
-    /// For tests: lanes that ask a task-copies of the test's own and run Git within a boundary of theirs.
-    #[cfg(test)]
-    pub(super) fn over_hand_in(copies: task_copy::Copies, confine: hand_in::Confine) -> Self {
-        Self {
-            copies: TaskCopies { copies, confine },
             ..Self::default()
         }
     }
@@ -2694,24 +2309,12 @@ impl Lanes {
     /// lane works in the task's copy.
     pub(super) async fn hand_in(&self, agent: &str, task: &str) -> Option<Value> {
         let lane = self.task_lane(agent, task).await?;
-        lane.hand_in(self.git_of()).await
+        lane.hand_in().await
     }
 
     /// The task-copies the lanes ask, for a hand-in outside a lane (a Codex line's).
     pub(super) fn copies(&self) -> task_copy::Copies {
-        self.copies.copies
-    }
-
-    /// Where the hand-in's Git runs for `agent`, asked anew each time. A Docker installation is the
-    /// workspace of its assigned agents, so there their Git runs as their CLI does; elsewhere inside the
-    /// boundary, and without one nowhere.
-    pub(super) fn git_of(&self) -> hand_in::Confine {
-        // No gates inside the own ship.
-        if self.in_container() {
-            open_git
-        } else {
-            self.copies.confine
-        }
+        self.copies
     }
 
     /// Liza B (captain, 2): the hand-in again, never a turn of the CLI. The task's live lane hands in
@@ -2720,11 +2323,11 @@ impl Lanes {
     pub(super) async fn hand_in_again(&self, agent: &str, task: &str) -> Value {
         if let Some(lane) = self.task_lane(agent, task).await {
             return lane
-                .hand_in(self.git_of())
+                .hand_in()
                 .await
                 .unwrap_or_else(|| hand_in::answer(Err("no_copy")));
         }
-        let (copies, confine) = (self.copies.copies, self.git_of());
+        let copies = self.copies;
         let ready = task_copy::Ready {
             task: task.to_owned(),
             agent: agent.to_owned(),
@@ -2743,7 +2346,7 @@ impl Lanes {
         let done = match lanes_root() {
             Ok(root) => {
                 let home = format!("{}-{token}", hand_in::HOME);
-                hand_in::run(&copy, &root, &home, agent, task, &copies, confine).await
+                hand_in::run(&copy, &root, &home, agent, task, &copies).await
             }
             Err(_) => Err("storage"),
         };
@@ -2782,68 +2385,11 @@ impl Lanes {
         if held.is_some_and(|lane| lane.task_token().as_deref() == Some(token)) {
             return;
         }
-        let call = self.copies.copies.call;
+        let call = self.copies.call;
         let (agent, task, token) = (agent.to_owned(), task.to_owned(), token.to_owned());
         let _ =
             tokio::task::spawn_blocking(move || task_copy::end_turn(call, &agent, &task, &token))
                 .await;
-    }
-
-    /// F70: the guard of a turn that takes a picture, held until its hand-in is done: the line that was given
-    /// the picture is closed, also when the request is dropped.
-    pub(super) fn one_turn(&self, agent: &str, task: &str, token: &str) -> OneTurn {
-        OneTurn {
-            lanes: self.clone(),
-            of: Some((agent.to_owned(), task.to_owned(), token.to_owned())),
-        }
-    }
-
-    /// Stops the line of the task that goes on under `token` and was given a picture; a line that took none
-    /// stays.
-    async fn close_pictured(&self, agent: &str, task: &str, token: &str) {
-        let gone: Vec<_> = {
-            let mut map = self.map.lock().await;
-            let keys: Vec<_> = map
-                .iter()
-                .filter(|((_, a, _, t), lane)| {
-                    a == agent
-                        && t.as_deref() == Some(task)
-                        && lane.spent.load(Ordering::SeqCst)
-                        && lane.task_token().as_deref() == Some(token)
-                })
-                .map(|(key, _)| key.clone())
-                .collect();
-            keys.into_iter()
-                .filter_map(|k| map.remove(&k).map(|l| (k, l)))
-                .collect()
-        };
-        for (key, lane) in gone {
-            lane.stop().await;
-            self.mark(key, End::Stopped);
-        }
-    }
-
-    /// F70: once at the start of the server, what turns with a picture left when it stopped within them; `homes`
-    /// are the Claude profiles', `before` the time this process started.
-    pub(super) fn sweep_left(homes: &[PathBuf], before: std::time::SystemTime) {
-        if let Ok(root) = lanes_root() {
-            frame::sweep_all(&root, homes, before);
-        }
-    }
-
-    /// `None`: the crew could not be read, which is no «not assigned». No record at all assigns nobody.
-    fn assigned_now(&self, profile: &str, agent: &str) -> Option<bool> {
-        self.crew_now()
-            .map(|crew| local_assignment(Some(&crew), profile, agent))
-    }
-
-    /// The crew record as it is now; `None` when it cannot be read.
-    fn crew_now(&self) -> Option<Value> {
-        match &self.crew {
-            Some(of) => of(),
-            None => app_platform::documents::read_records(&["shared/crew"])
-                .map(|r| r.values.get("shared/crew").cloned().unwrap_or(Value::Null)),
-        }
     }
 
     fn mark(&self, key: Key, end: End) {
@@ -2895,10 +2441,7 @@ impl Lanes {
                 (Some(held), Some(now)) => held.identity() == now.dir.identity(),
                 (held, now) => held.is_none() && now.is_none(),
             };
-            // Rule (c), F66: on its own only while the assignment and the boundary hold, asked anew each turn.
-            // A crew that cannot be read now leaves the line as it is.
-            let keeps = existing.keeps(|| self.assigned_now(&key.0, agent) != Some(false));
-            let fit = same_copy && keeps && !existing.spent.load(Ordering::SeqCst);
+            let fit = same_copy && !existing.spent.load(Ordering::SeqCst);
             if fit && existing.alive().await {
                 // H2b: this turn's token is the lane's from now on; its earlier mark ends after that.
                 if let Some(work) = task {
@@ -3217,8 +2760,15 @@ impl Lanes {
 
     /// The same crew snapshot that reconciles profiles also ends unmanned or moved lanes.
     pub(super) async fn stop_unassigned(&self, crew: Option<&Value>) {
-        self.revoke_where(|(profile, agent, _, _), lane| {
-            lane.autonomous() && !local_assignment(crew, profile, agent)
+        self.revoke_where(|(profile, agent, _, _), _| {
+            // Full work does not hang on the assignment: only a removed or moved agent ends.
+            let gone = || {
+                crew.is_none_or(|crew| {
+                    assignment::assignment(crew, agent).is_none()
+                        || super::machine::bound_elsewhere(crew, agent)
+                })
+            };
+            !local_assignment(crew, profile, agent) && gone()
         })
         .await;
     }
@@ -3248,10 +2798,6 @@ impl Lanes {
         count
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/frame_tests.rs"]
-mod frame_tests;
 
 #[cfg(test)]
 #[path = "../tests/lane_tests.rs"]

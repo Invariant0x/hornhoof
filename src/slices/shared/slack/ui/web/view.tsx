@@ -7,8 +7,6 @@ import { OwnerPanel } from "./owner";
 import { useSlack, type SlackProps } from "./state";
 import s from "./slack.module.css";
 
-export { ENDPOINT };
-
 /** The person's own link: the button, the code to send in Slack, the confirmation and unlinking. */
 export function SlackLink({ endpoint = ENDPOINT, paused = false }: SlackProps) {
   const t = useSlackText();
@@ -27,7 +25,7 @@ export function SlackLink({ endpoint = ENDPOINT, paused = false }: SlackProps) {
           </Button>
           {code && (
             <div className={s.code}>
-              <p>{t.linkHint(`link ${code.code}`)}</p>
+              <p>{t.linkHint(code.instruction)}</p>
               <p className={s.muted}>{t.expires}</p>
             </div>
           )}
@@ -68,6 +66,4 @@ export function ConnectPanel({ endpoint = ENDPOINT, paused = false }: SlackProps
   );
 }
 
-export default function View(props: SlackProps) {
-  return <ConnectPanel {...props} />;
-}
+export default ConnectPanel;

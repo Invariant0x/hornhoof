@@ -196,28 +196,25 @@ async fn two_members_can_stop_and_resume_a_shared_phone() {
     );
 }
 
-/// What a member sees of the one phone: its state, how many wait and whether adb lists it.
-async fn state_of(bridge: &Bridge) -> (String, u64, bool) {
+/// What a member sees of the one phone: its state and whether adb lists it.
+async fn state_of(bridge: &Bridge) -> (String, bool) {
     let all = views(bridge, who("mate", false)).await;
     (
         all[0]["state"].as_str().unwrap().to_owned(),
-        all[0]["queued"].as_u64().unwrap(),
         all[0]["online"].as_bool().unwrap(),
     )
 }
 
 #[tokio::test]
-async fn the_state_of_a_phone_follows_adb_the_lending_and_the_queue() {
+async fn the_state_of_a_phone_follows_adb_the_lending_and_its_holder() {
     let rig = rig();
     let bridge = rig.local();
     let added = add_phone(&bridge, captain(), "Usb One", "Kitchen phone").await;
     let id = added.1["id"].as_str().unwrap().to_owned();
-    assert_eq!(state_of(&bridge).await, ("available".into(), 0, true));
+    assert_eq!(state_of(&bridge).await, ("available".into(), true));
     rig.fixed.held.store(true, Ordering::SeqCst);
-    rig.fixed.waiting.store(2, Ordering::SeqCst);
-    assert_eq!(state_of(&bridge).await, ("busy".into(), 2, true));
+    assert_eq!(state_of(&bridge).await, ("busy".into(), true));
     rig.fixed.held.store(false, Ordering::SeqCst);
-    rig.fixed.waiting.store(0, Ordering::SeqCst);
     call(
         &bridge,
         captain(),
@@ -226,7 +223,7 @@ async fn the_state_of_a_phone_follows_adb_the_lending_and_the_queue() {
         json!({}),
     )
     .await;
-    assert_eq!(state_of(&bridge).await, ("owner".into(), 0, true));
+    assert_eq!(state_of(&bridge).await, ("owner".into(), true));
     call(
         &bridge,
         captain(),
@@ -238,11 +235,7 @@ async fn the_state_of_a_phone_follows_adb_the_lending_and_the_queue() {
     assert_eq!(state_of(&bridge).await.0, "available");
     for list in [NO_PHONE, UNAUTHORIZED] {
         rig.stand.show(list);
-        assert_eq!(
-            state_of(&bridge).await,
-            ("offline".into(), 0, false),
-            "{list}"
-        );
+        assert_eq!(state_of(&bridge).await, ("offline".into(), false), "{list}");
     }
 }
 

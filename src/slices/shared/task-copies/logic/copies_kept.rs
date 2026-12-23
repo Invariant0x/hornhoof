@@ -170,13 +170,7 @@ impl Place {
     }
 
     /// The package of `export` with `have`, written at `to`.
-    fn package(
-        &self,
-        mirror_rel: &Path,
-        to: &Path,
-        head: &str,
-        have: &str,
-    ) -> Result<(), Refusal> {
+    fn package(&self, mirror_rel: &Path, to: &Path, head: &str, have: &str) -> Result<(), Refusal> {
         let mirror = self.abs(mirror_rel)?;
         let known = !have.is_empty() && self.commit_of(&mirror, have)?.is_some();
         let not = format!("^{have}");
@@ -188,9 +182,7 @@ impl Place {
         let failed = |why: &str| refuse("git", why.to_owned());
         let bytes = |from: &mut dyn std::io::BufRead| {
             let mut all = Vec::new();
-            from.take(MAX_BUNDLE + 1)
-                .read_to_end(&mut all)
-                .map(|_| all)
+            from.take(MAX_BUNDLE + 1).read_to_end(&mut all).map(|_| all)
         };
         let git = |args: &[&str], input: Vec<u8>| {
             self.guarded(mirror_rel, || {

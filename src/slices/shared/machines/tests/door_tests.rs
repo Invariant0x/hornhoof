@@ -238,15 +238,7 @@ async fn the_door_listens_when_turned_on_and_is_closed_when_turned_off_with_the_
         ),
         (true, "127.0.0.1", "127.0.0.0/8", port)
     );
-    let (_, listing) = call(
-        &app,
-        person_access("alice", false),
-        false,
-        "GET",
-        "/",
-        None,
-    )
-    .await;
+    let (_, listing) = call(&app, person_access("alice", false), false, "GET", "/", None).await;
     let (_, state) = call(&app, the_owner(), false, "GET", "/fleet/door", None).await;
     assert_eq!(state, told, "what is told is what is the case");
     let book_file =

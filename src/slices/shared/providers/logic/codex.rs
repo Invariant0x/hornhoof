@@ -285,92 +285,46 @@ fn reap_child_sync(child: &mut Child, wait: Duration) {
     }
 }
 
-/// An agent can use the tools of its Docker node: a subscription's always, a task's line of any profile. The
-/// native host keeps the read-only policy.
-#[derive(Clone, Copy)]
-struct CodexPolicy {
-    tools: bool,
-}
+/// Full mode: the container is the border, so every line has the shell, the network and search, and asks nothing.
+const SANDBOX: &str = "danger-full-access";
 
-impl CodexPolicy {
-    fn for_agent(in_container: bool, subscription: bool) -> Self {
-        Self {
-            tools: in_container && subscription,
-        }
-    }
-
-    fn sandbox(self) -> &'static str {
-        if self.tools {
-            "danger-full-access"
-        } else {
-            "read-only"
-        }
-    }
-
-    fn search(self) -> &'static str {
-        if self.tools { "live" } else { "disabled" }
-    }
-
-    fn turn(self) -> Value {
-        if self.tools {
-            json!({"type": "dangerFullAccess"})
-        } else {
-            json!({"type": "readOnly", "networkAccess": false})
-        }
-    }
-
-    fn thread(self) -> Value {
-        json!({
-            "cli_auth_credentials_store": "file",
-            "sandbox_mode": self.sandbox(),
-            "approval_policy": "never",
-            "web_search": self.search(),
-            "features": {
-                "shell_tool": self.tools,
-                "unified_exec": self.tools,
-                "plugins": false,
-                "multi_agent": false,
-                "goals": false
-            },
-            "mcp_servers": {}
-        })
-    }
-}
-
-const PLAN: [&str; 8] = [
+const SETTINGS: [&str; 7] = [
     "cli_auth_credentials_store=\"file\"",
     "approval_policy=\"never\"",
-    "features.plugins=false",
-    "features.multi_agent=false",
-    "features.goals=false",
+    "sandbox_mode=\"danger-full-access\"",
+    "web_search=\"live\"",
     "notify=[]",
     "otel.exporter=\"none\"",
     "otel.log_user_prompt=false",
 ];
 
-fn server_args(listen_uri: &str, policy: CodexPolicy) -> Vec<String> {
+fn thread_config() -> Value {
+    json!({
+        "cli_auth_credentials_store": "file",
+        "sandbox_mode": SANDBOX,
+        "approval_policy": "never",
+        "web_search": "live"
+    })
+}
+
+fn turn_policy() -> Value {
+    json!({"type": "dangerFullAccess"})
+}
+
+fn server_args(listen_uri: &str) -> Vec<String> {
     let mut args = vec![
         "app-server".to_owned(),
         "--listen".to_owned(),
         listen_uri.to_owned(),
     ];
-    args.extend(config_args(policy));
+    args.extend(contained_config());
     args
 }
 
-fn config_args(policy: CodexPolicy) -> Vec<String> {
-    let settings = PLAN.map(str::to_owned).into_iter().chain([
-        format!("sandbox_mode=\"{}\"", policy.sandbox()),
-        format!("web_search=\"{}\"", policy.search()),
-        format!("features.shell_tool={}", policy.tools),
-        format!("features.unified_exec={}", policy.tools),
-    ]);
-    settings.flat_map(|s| ["-c".to_owned(), s]).collect()
-}
-
-/// F94: the settings a subscription's line in the container runs with, for the trial of a new Codex.
+/// The settings every line runs with; F94 tries a new Codex with them too.
 pub(super) fn contained_config() -> Vec<String> {
-    config_args(CodexPolicy::for_agent(true, true))
+    let settings = SETTINGS.into_iter().map(str::to_owned);
+    settings.flat_map(|s| ["-c".to_owned(), s]).collect()
 }
 
 /// The line that runs `bin args…` in a task's copy (F91 A): the copy's own entry (`Lent::enter`), which
@@ -447,25 +401,55 @@ fn tui_line(
     Ok((PathBuf::from(program), line.collect::<Result<_, _>>()?))
 }
 
-/// Ends the gateway's turn of a task's line when dropped (V2): the slot closes and what still streams is
+/// Ends the gateway's turn of a line when dropped (V2): the slot closes and what still streams is
 /// cut, before the next turn can begin.
-struct TurnEnd<'a>(Option<&'a TaskLine>);
+struct TurnEnd<'a>(Option<&'a Gate>);
 
 impl Drop for TurnEnd<'_> {
     fn drop(&mut self) {
-        if let Some(access) = self.0.and_then(|task| task.access.as_ref()) {
-            access.end_turn();
+        if let Some(gate) = self.0 {
+            gate.access.end_turn();
         }
     }
 }
 
-/// A task's line: the lent copy it works in, and its gateway if it has one.
-struct TaskLine {
-    dir: Lent,
-    /// The gateway of a `codex_api` line; a subscription's line has none.
-    access: Option<Arc<dyn TaskAccess>>,
+/// A `codex_api` line's gateway; a subscription's line has none.
+struct Gate {
+    access: Arc<dyn TaskAccess>,
     /// The gateway's mark of the line's turn begun last; 0 before the first.
     turn: AtomicU64,
+}
+
+impl Gate {
+    fn new(access: Arc<dyn TaskAccess>) -> Self {
+        Self {
+            access,
+            turn: AtomicU64::new(0),
+        }
+    }
+
+    /// A turn of the line begins: the gateway marks it, and from here on the line's model is this turn's.
+    fn begin_turn(&self) {
+        self.turn.store(self.access.begin_turn(), Ordering::SeqCst);
+    }
+
+    /// F91: the model of the turn is the gateway's word for that very turn (V2), never a setting, what
+    /// Codex said at its start, or an earlier turn's; `None` when the gateway did not say, and
+    /// independence is then not confirmed. V1: the contract has no source for the gateway's word yet, and
+    /// it is not the CLI's, so the model has no source until fork-repos adds one.
+    fn facts(&self, mut facts: super::lane::RuntimeFacts) -> super::lane::RuntimeFacts {
+        facts.model = match self.turn.load(Ordering::SeqCst) {
+            0 => None,
+            turn => self.access.ran_model(turn),
+        };
+        facts.model_source = None;
+        facts
+    }
+}
+
+/// A task's line: the lent copy it works in.
+struct TaskLine {
+    dir: Lent,
     /// Seam 3 (H2): the line's employee and task, and the token of the turn it goes on under: task-copies
     /// marks the copy with it, and the line holds that mark while its server lives. `None` once ended.
     agent: String,
@@ -478,16 +462,9 @@ struct TaskLine {
 }
 
 impl TaskLine {
-    fn new(
-        work: super::lane::TaskWork,
-        agent: &str,
-        access: Option<Arc<dyn TaskAccess>>,
-        marks: super::task_copy::Call,
-    ) -> Self {
+    fn new(work: super::lane::TaskWork, agent: &str, marks: super::task_copy::Call) -> Self {
         Self {
             dir: work.dir,
-            access,
-            turn: AtomicU64::new(0),
             agent: agent.to_owned(),
             task: work.task,
             token: StdMutex::new(Some(work.token)),
@@ -531,33 +508,9 @@ impl TaskLine {
             self.end_mark(&token);
         }
     }
-
-    /// A turn of the line begins: the gateway marks it, and from here on the line's model is this turn's.
-    fn begin_turn(&self) {
-        if let Some(access) = &self.access {
-            self.turn.store(access.begin_turn(), Ordering::SeqCst);
-        }
-    }
-
-    /// F91: the model of the task's turn is the gateway's word for that very turn (V2), never a setting,
-    /// what Codex said at its start, or an earlier turn's; `None` when the gateway did not say, and
-    /// independence is then not confirmed. V1: the contract has no source for the gateway's word yet, and
-    /// it is not the CLI's, so the model has no source until fork-repos adds one.
-    fn facts(&self, mut facts: super::lane::RuntimeFacts) -> super::lane::RuntimeFacts {
-        // A subscription's line says what it runs as the line without a task does.
-        let Some(access) = &self.access else {
-            return facts;
-        };
-        facts.model = match self.turn.load(Ordering::SeqCst) {
-            0 => None,
-            turn => access.ran_model(turn),
-        };
-        facts.model_source = None;
-        facts
-    }
 }
 
-/// A task's Codex line is not there: outside a container, or with no gateway for a `codex_api` profile.
+/// A task's Codex line is not there: no gateway for a `codex_api` profile.
 /// Nothing was started.
 pub(super) const TASK_UNAVAILABLE: &str = "codex_task_unavailable";
 
@@ -688,7 +641,6 @@ impl Drop for Temp {
 }
 
 struct Server {
-    policy: CodexPolicy,
     bin: PathBuf,
     codex_home: PathBuf,
     work_dir: PathBuf,
@@ -937,13 +889,14 @@ impl Server {
         prefs: &Prefs,
         lane_life: &watch::Receiver<bool>,
         task: Option<&TaskLine>,
+        gate: Option<&Gate>,
         vault: Option<super::vault_line::VaultLine>,
     ) -> Result<Self, String> {
         let bin = session::codex_bin_path()?;
-        if task.is_none() {
+        if task.is_none() && gate.is_none() {
             session::private_dir(&target.home)?;
         }
-        let server = Self::connect(bin, target, prefs, lane_life, task, vault).await?;
+        let server = Self::connect(bin, target, prefs, lane_life, task, gate, vault).await?;
         server.open_thread(prefs, task).await
     }
 
@@ -954,6 +907,7 @@ impl Server {
         prefs: &Prefs,
         lane_life: &watch::Receiver<bool>,
         task: Option<&TaskLine>,
+        gate: Option<&Gate>,
         vault: Option<super::vault_line::VaultLine>,
     ) -> Result<Self, String> {
         if *lane_life.borrow() {
@@ -965,25 +919,34 @@ impl Server {
         let temp = Some(Temp::make(&socket_dir)?);
         let sock_path = socket_dir.join("app.sock");
         let listen_uri = format!("unix://{}", sock_path.display());
-        // A task's line exists only in a container ([`Manager::reply_in`]).
-        let policy = CodexPolicy::for_agent(
-            task.is_some() || resources().in_container(),
-            target.kind == "plan" || task.is_some(),
-        );
-        let args = server_args(&listen_uri, policy);
+        let mut args = server_args(&listen_uri);
+        let mut key = None;
+        // With a gateway the line has a home of its own that holds no sign-in; else the profile's.
+        let home = match gate {
+            Some(gate) => {
+                let (base_url, secret) = gate.access.gateway();
+                args.extend(through_gateway(&base_url));
+                key = Some(secret);
+                socket
+                    .create_dir_all(LINE_HOME, 0o700)
+                    .map_err(|_| MSG_START_FAILED.to_string())?;
+                socket_dir.join(LINE_HOME)
+            }
+            None if task.is_none() && target.kind != "plan" => {
+                return Err("Codex profile required".into());
+            }
+            None => target.home.clone(),
+        };
 
         let (mut cmd, work_dir, codex_home, git_ceiling) = match task {
             None => {
                 let work_dir = session::codex_work_dir()?;
-                if target.kind != "plan" {
-                    return Err("Codex profile required".into());
-                }
-                let mut cmd = session::cli_of(&bin, &target.home)?;
+                let mut cmd = session::cli_of(&bin, &home)?;
                 if let Some(temp) = &temp {
                     cmd.env("TMPDIR", &temp.path);
                 }
                 cmd.args(&args);
-                (cmd, work_dir, target.home.clone(), None)
+                (cmd, work_dir, home, None)
             }
             Some(task) => {
                 probe(&task.dir).await?;
@@ -993,35 +956,20 @@ impl Server {
                     .parent()
                     .map(Path::to_path_buf)
                     .ok_or(COPY_MOVED)?;
-                let mut args = args.clone();
-                let mut key = None;
-                // With a gateway the line has a home of its own that holds no sign-in; else the profile's.
-                let home = match &task.access {
-                    Some(access) => {
-                        let (base_url, secret) = access.gateway();
-                        args.extend(through_gateway(&base_url));
-                        key = Some(secret);
-                        socket
-                            .create_dir_all(LINE_HOME, 0o700)
-                            .map_err(|_| MSG_START_FAILED.to_string())?;
-                        socket_dir.join(LINE_HOME)
-                    }
-                    None => target.home.clone(),
-                };
                 let entered = server_line(&task.dir, &bin, &args)?;
                 let (program, rest) = entered.split_first().ok_or(COPY_MOVED)?;
                 let mut cmd = session::cli_of(Path::new(program), &home)?;
                 if let Some(temp) = &temp {
                     cmd.env("TMPDIR", &temp.path);
                 }
-                if let Some(key) = key {
-                    cmd.env(LINE_KEY_ENV, key);
-                }
                 cmd.args(rest).env("GIT_CEILING_DIRECTORIES", &ceiling);
                 let work_dir = task.dir.path().to_path_buf();
                 (cmd, work_dir, home, Some(ceiling))
             }
         };
+        if let Some(key) = key {
+            cmd.env(LINE_KEY_ENV, key);
+        }
         let pane_cwd = match task {
             Some(_) => socket_dir.clone(),
             None => work_dir.clone(),
@@ -1041,7 +989,6 @@ impl Server {
 
         // From here on, Drop owns cleanup of the child process and private socket dir.
         let server = Server {
-            policy,
             bin,
             codex_home,
             work_dir: work_dir.clone(),
@@ -1242,16 +1189,15 @@ impl Server {
 
     /// Opens the line's thread on a server just connected, and for a task makes its TUI's line.
     async fn open_thread(mut self, prefs: &Prefs, task: Option<&TaskLine>) -> Result<Self, String> {
-        let policy = self.policy;
         let server = &mut self;
         let work_dir = server.work_dir.clone();
-        let mut cfg = policy.thread();
+        let mut cfg = thread_config();
         if let Some(effort) = prefs.effort.as_deref() {
             cfg["model_reasoning_effort"] = json!(effort);
         }
         let mut start_params = json!({
             "cwd": work_dir.to_string_lossy(),
-            "sandbox": policy.sandbox(),
+            "sandbox": SANDBOX,
             "approvalPolicy": "never",
             "config": cfg,
         });
@@ -1385,7 +1331,7 @@ impl Server {
             "threadId": self.thread_id,
             "input": turn_input(public_message, images),
             "approvalPolicy": "never",
-            "sandboxPolicy": self.policy.turn()
+            "sandboxPolicy": turn_policy()
         });
         if let Some(model) = prefs.model.as_deref() {
             turn_params["model"] = json!(model);
@@ -1520,9 +1466,10 @@ struct Live {
 
 struct Lane {
     agent: String,
-    /// F91: the task's copy, lent, and its access; the line's server is entered into it (`Lent::enter`)
+    /// F91: the task's copy, lent; the line's server is entered into it (`Lent::enter`).
     /// `None`: the line without a task, in its own empty folder.
     copy: Option<TaskLine>,
+    gate: Option<Gate>,
     prefs: StdMutex<Prefs>,
     life: watch::Sender<bool>,
     busy: Mutex<()>,
@@ -1533,14 +1480,15 @@ struct Lane {
 impl Lane {
     #[cfg(test)]
     fn new(agent: String, prefs: Prefs) -> Self {
-        Self::with_copy(agent, prefs, None)
+        Self::with_copy(agent, prefs, None, None)
     }
 
-    fn with_copy(agent: String, prefs: Prefs, copy: Option<TaskLine>) -> Self {
+    fn with_copy(agent: String, prefs: Prefs, copy: Option<TaskLine>, gate: Option<Gate>) -> Self {
         let (life, _) = watch::channel(false);
         Self {
             agent,
             copy,
+            gate,
             prefs: StdMutex::new(prefs),
             life,
             busy: Mutex::new(()),
@@ -1588,11 +1536,11 @@ impl Lane {
         Some(self.facts(&server))
     }
 
-    /// What the line runs with (F46); a task's line has the model of its turn from the gateway (F91).
+    /// What the line runs with (F46); a gateway's line has the model of its turn from it (F91).
     fn facts(&self, server: &Server) -> super::lane::RuntimeFacts {
         let facts = runtime_facts(&self.prefs(), &server.launched, &server.started);
-        match &self.copy {
-            Some(task) => task.facts(facts),
+        match &self.gate {
+            Some(gate) => gate.facts(facts),
             None => facts,
         }
     }
@@ -1621,7 +1569,8 @@ impl Lane {
         let lane_life = self.life.subscribe();
         let task = self.copy.as_ref().map(|line| line.task.as_str());
         let vault = super::vault_line::VaultLine::open(&self.agent, task);
-        let server = Server::launch(target, &prefs, &lane_life, self.copy.as_ref(), vault)
+        let (copy, gate) = (self.copy.as_ref(), self.gate.as_ref());
+        let server = Server::launch(target, &prefs, &lane_life, copy, gate, vault)
             .await
             .map_err(|e| {
                 if e == COPY_MOVED {
@@ -1814,23 +1763,43 @@ fn end_lines(removed: Vec<(Key, Arc<Lane>)>) {
     }
 }
 
-/// F94: whether the file `bin` starts the app-server Hornhoof talks to and answers `initialize`, in an
-/// empty `home`: no account, no thread, no turn.
-pub(super) async fn answers(bin: &Path, home: &Path) -> bool {
+/// F94: one turn of the file `bin` in the folder `home`, whose config names a model on this machine: the
+/// app-server Hornhoof talks to, a thread, and the reply as a line reads it. `None`: no reply in time.
+pub(super) async fn turn(
+    bin: &Path,
+    home: &Path,
+    text: &str,
+    patience: Duration,
+) -> Option<String> {
     let target = Target {
         id: "trial".into(),
         kind: "plan".into(),
         home: home.to_owned(),
     };
     let (_life, lane_life) = watch::channel(false);
-    let bin = bin.to_owned();
-    match Server::connect(bin, &target, &Prefs::default(), &lane_life, None, None).await {
-        Ok(server) => {
-            server.stop().await;
-            true
-        }
-        Err(_) => false,
-    }
+    let prefs = Prefs::default();
+    let started = async {
+        let server = Server::connect(
+            bin.to_owned(),
+            &target,
+            &prefs,
+            &lane_life,
+            None,
+            None,
+            None,
+        )
+        .await?;
+        server.open_thread(&prefs, None).await
+    };
+    let server = timeout(patience, started).await.ok()?.ok()?;
+    let said = Said {
+        developer_context: "",
+        public_message: text,
+        images: &[],
+    };
+    let reply = timeout(patience, server.chat_turn(said, &prefs, &lane_life)).await;
+    server.stop().await;
+    reply.ok()?.ok()
 }
 
 pub(super) struct Manager {
@@ -1839,8 +1808,6 @@ pub(super) struct Manager {
     access: Access,
     /// How a task's line ends its copy's mark (task-copies' `end_turn`; tests give theirs).
     marks: super::task_copy::Call,
-    #[cfg(test)]
-    container: bool,
 }
 
 impl Default for Manager {
@@ -1856,24 +1823,7 @@ impl Manager {
             lanes: StdMutex::new(HashMap::new()),
             access,
             marks: super::task_copy::copies_op,
-            #[cfg(test)]
-            container: false,
         }
-    }
-
-    /// For tests: the lines of a server that runs in a container.
-    #[cfg(test)]
-    pub(super) fn containerised(mut self) -> Self {
-        self.container = true;
-        self
-    }
-
-    fn in_container(&self) -> bool {
-        #[cfg(test)]
-        if self.container {
-            return true;
-        }
-        resources().in_container()
     }
 
     /// For tests: task lines end their copies' marks through `marks` (a task-copies of the test's own).
@@ -1956,11 +1906,6 @@ impl Manager {
         end_lines(self.take(|(p, a, _)| a == agent && Some(p.as_str()) != keep));
     }
 
-    /// Whether a task's line could be had at all, asked by the route before the turn is held or charged.
-    pub(super) fn task_ready(&self) -> bool {
-        self.in_container()
-    }
-
     /// Decision B: the hand-in of `agent`'s line on `task`, by the very function a CLI's lane calls. Never
     /// beside a turn of the line (`busy`); `None` when no Codex line works in the task's copy.
     pub(super) async fn hand_in(
@@ -1968,7 +1913,6 @@ impl Manager {
         agent: &str,
         task: &str,
         copies: super::task_copy::Copies,
-        confine: hand_in::Confine,
     ) -> Option<Value> {
         let lane = self
             .lanes
@@ -1989,7 +1933,6 @@ impl Manager {
             agent,
             task,
             &copies,
-            confine,
         );
         Some(hand_in::answer(done.await))
     }
@@ -2043,16 +1986,6 @@ impl Manager {
         })
     }
 
-    fn select_or_insert(
-        &self,
-        profile_id: &str,
-        agent: &str,
-        prefs: Prefs,
-        replace_if_different: Option<(&Setting, &Setting)>,
-    ) -> Result<Selected, StatusCode> {
-        self.select_or_insert_in(profile_id, agent, None, prefs, replace_if_different)
-    }
-
     /// The line of this work, made when there is none. With `task`, the line of that task in its copy: rule
     /// (b), a line serves only the folder it entered, so another folder lent now (the copy moved, made again
     /// or swapped) replaces it, and the caller stops the old one.
@@ -2060,7 +1993,7 @@ impl Manager {
         &self,
         profile_id: &str,
         agent: &str,
-        task: Option<(&str, TaskLine)>,
+        (task, gate): (Option<(&str, TaskLine)>, Option<Gate>),
         prefs: Prefs,
         replace_if_different: Option<(&Setting, &Setting)>,
     ) -> Result<Selected, StatusCode> {
@@ -2095,7 +2028,7 @@ impl Manager {
                 ),
             };
             let copy = task.map(|(_, line)| line);
-            let fresh = Arc::new(Lane::with_copy(agent.to_owned(), new_prefs, copy));
+            let fresh = Arc::new(Lane::with_copy(agent.to_owned(), new_prefs, copy, gate));
             map.insert(key, fresh.clone());
             return Ok((fresh, old, true));
         }
@@ -2126,9 +2059,26 @@ impl Manager {
             agent.to_owned(),
             prefs,
             task.map(|(_, line)| line),
+            gate,
         ));
         map.insert(key, fresh.clone());
         Ok((fresh, evicted, true))
+    }
+
+    /// The gateway of a `codex_api` line of (profile, agent, task); `task` is empty without one.
+    async fn gate(
+        &self,
+        target: &Target,
+        agent: &str,
+        task: &str,
+    ) -> Result<Option<Gate>, &'static str> {
+        if target.kind == "plan" {
+            return Ok(None);
+        }
+        let access = (self.access)(target, agent, task)
+            .await
+            .map_err(|_| TASK_UNAVAILABLE)?;
+        Ok(Some(Gate::new(access)))
     }
 
     /// Opening the terminal starts the work's lane (TERMINAL-ETA 1): Codex, its thread and the TUI
@@ -2142,7 +2092,7 @@ impl Manager {
         model: Option<String>,
         effort: Option<String>,
     ) -> Result<(), StatusCode> {
-        if target.kind != "plan" {
+        if !takes_copy(&target.kind) {
             return Err(StatusCode::BAD_REQUEST);
         }
         if pause::is_paused() {
@@ -2152,7 +2102,12 @@ impl Manager {
             &Setting::from_model(model.as_deref()),
             &Setting::from_effort(effort.as_deref()),
         );
-        let (lane, old, _) = self.select_or_insert(&target.id, agent, prefs, None)?;
+        let gate = self
+            .gate(target, agent, "")
+            .await
+            .map_err(|_| StatusCode::BAD_GATEWAY)?;
+        let (lane, old, _) =
+            self.select_or_insert_in(&target.id, agent, (None, gate), prefs, None)?;
         if let Some(old_lane) = old {
             old_lane.stop().await;
         }
@@ -2172,32 +2127,19 @@ impl Manager {
         turn: &Turn,
         task: Option<super::lane::TaskWork>,
     ) -> Result<String, String> {
-        // An employee's line is `plan`'s; a task's line is either's; `codex_api` has no line without a task.
-        // The routes refuse that before this.
-        if super::chat::profile_not_supported(&target.kind, task.is_some()) {
-            return Err(super::chat::PROFILE_NOT_SUPPORTED.into());
-        }
         if !takes_copy(&target.kind) {
             return Err("Codex profile required".into());
         }
-        // A task's line has the rights of the container, so there is none outside one.
         let token = task.as_ref().map(|work| work.token.clone());
+        let work_task = task.as_ref().map_or("", |work| work.task.as_str());
+        let gate = self
+            .gate(target, &turn.agent, work_task)
+            .await
+            .map_err(str::to_owned)?;
         let (name, line) = match task {
             Some(work) => {
-                if !self.in_container() {
-                    return Err(TASK_UNAVAILABLE.to_owned());
-                }
-                // A subscription's line signs in by the profile's home; `codex_api`'s goes through a gateway.
-                let access = match target.kind.as_str() {
-                    "plan" => None,
-                    _ => Some(
-                        (self.access)(target, &turn.agent, &work.task)
-                            .await
-                            .map_err(|_| TASK_UNAVAILABLE.to_owned())?,
-                    ),
-                };
                 let name = work.task.clone();
-                let line = TaskLine::new(work, &turn.agent, access, self.marks);
+                let line = TaskLine::new(work, &turn.agent, self.marks);
                 (Some(name), Some(line))
             }
             None => (None, None),
@@ -2207,7 +2149,7 @@ impl Manager {
             .select_or_insert_in(
                 &target.id,
                 &turn.agent,
-                name.as_deref().zip(line),
+                (name.as_deref().zip(line), gate),
                 initial_prefs,
                 None,
             )
@@ -2238,12 +2180,12 @@ impl Manager {
             _ => MSG_START_FAILED.to_string(),
         })?;
         let lane_life = lane.life.subscribe();
-        if let Some(task) = &lane.copy {
-            task.begin_turn();
+        if let Some(gate) = &lane.gate {
+            gate.begin_turn();
         }
         // V2: the gateway's turn ends when this one does, however it ends (an answer, an error, or the
         // turn dropped while it waits).
-        let _turn_end = TurnEnd(lane.copy.as_ref());
+        let _turn_end = TurnEnd(lane.gate.as_ref());
         watch_mark(&lane);
         let result = server.chat_turn(said, &effective, &lane_life).await;
         lane.touch();
@@ -2479,7 +2421,7 @@ mod tests {
         let manager = &app.codex;
         assert!(!manager.starting("p1", "mira"));
         let (lane, _, _) = manager
-            .select_or_insert("p1", "mira", Prefs::default(), None)
+            .select_or_insert_in("p1", "mira", (None, None), Prefs::default(), None)
             .unwrap();
         // A lane with no Codex and nobody starting one is not starting.
         assert!(!manager.starting("p1", "mira"));
@@ -2503,10 +2445,10 @@ mod tests {
         let app: Shared = Arc::new(Bridge::default());
         let manager = &app.codex;
         manager
-            .select_or_insert("p1", "zed-excluded", Prefs::default(), None)
+            .select_or_insert_in("p1", "zed-excluded", (None, None), Prefs::default(), None)
             .unwrap();
         manager
-            .select_or_insert("p1", "zed-kept", Prefs::default(), None)
+            .select_or_insert_in("p1", "zed-kept", (None, None), Prefs::default(), None)
             .unwrap();
         assert_eq!(manager.lane_count(), 2);
         app_core::exclusion::publish_excluded(["zed-excluded".to_owned()].into());
@@ -2544,7 +2486,7 @@ mod tests {
             ("p3", "outsider"),
         ] {
             manager
-                .select_or_insert(profile, agent, Prefs::default(), None)
+                .select_or_insert_in(profile, agent, (None, None), Prefs::default(), None)
                 .unwrap();
         }
         assert_eq!(manager.lane_count(), 5);
@@ -2569,38 +2511,6 @@ mod tests {
         // the same crew again changes nothing
         app.close_old_lines(&crew).await;
         assert_eq!(manager.lane_count(), 3);
-    }
-
-    #[test]
-    fn only_container_subscription_agents_run_tools_on_every_turn() {
-        for (container, subscription, tools) in [
-            (false, true, false),
-            (true, false, false),
-            (true, true, true),
-        ] {
-            let policy = CodexPolicy::for_agent(container, subscription);
-            let sandbox = if tools {
-                "danger-full-access"
-            } else {
-                "read-only"
-            };
-            let args = server_args("unix:///test", policy);
-            assert!(args.contains(&format!("sandbox_mode=\"{sandbox}\"")));
-            assert!(args.contains(&format!("features.shell_tool={tools}")));
-            let cfg = policy.thread();
-            assert_eq!(cfg["sandbox_mode"], sandbox);
-            assert_eq!(cfg["approval_policy"], "never");
-            assert_eq!(cfg["features"]["shell_tool"], tools);
-            assert_eq!(cfg["features"]["unified_exec"], tools);
-            assert_eq!(
-                policy.turn()["type"],
-                if tools {
-                    "dangerFullAccess"
-                } else {
-                    "readOnly"
-                }
-            );
-        }
     }
 
     #[test]
@@ -2659,22 +2569,8 @@ mod tests {
                 assert_eq!(cli_args.get(1).map(String::as_str), Some("status"));
                 println!("Logged in using ChatGPT");
             }
-            "exec" => {
-                assert!(cli_args.iter().any(|a| a == "--ephemeral"));
-                let _ = fs::write(log_dir.join("exec.used"), "1");
-                println!(
-                    r#"{{"type":"item.completed","item":{{"type":"agent_message","text":"Standalone exec reply"}}}}"#
-                );
-            }
             "app-server" => {
-                // What the line was started with says which policy it must hold to: a test stands for a
-                // server in a container without being in one.
-                let policy = CodexPolicy {
-                    tools: cli_args
-                        .iter()
-                        .any(|a| a == "sandbox_mode=\"danger-full-access\""),
-                };
-                for arg in server_args("", policy).into_iter().skip(3) {
+                for arg in server_args("").into_iter().skip(3) {
                     assert!(cli_args.contains(&arg), "{arg}");
                 }
                 // F65 K3: no program gets the turn's messages and no telemetry carries its text out,
@@ -2737,7 +2633,7 @@ mod tests {
                         "initialized" => {}
                         "thread/start" => {
                             assert!(saw_experimental);
-                            assert_eq!(v["params"]["sandbox"], policy.sandbox());
+                            assert_eq!(v["params"]["sandbox"], SANDBOX);
                             assert_eq!(v["params"]["approvalPolicy"], "never");
                             let _ = fs::write(
                                 log_dir.join(format!("thread-{seq}.json")),
@@ -2790,7 +2686,7 @@ mod tests {
                             turn_n += 1;
                             assert_eq!(v["params"]["threadId"], thread_id);
                             assert_eq!(v["params"]["approvalPolicy"], "never");
-                            assert_eq!(v["params"]["sandboxPolicy"], policy.turn());
+                            assert_eq!(v["params"]["sandboxPolicy"], turn_policy());
                             let pub_text = v["params"]["input"][0]["text"]
                                 .as_str()
                                 .unwrap_or("")
@@ -3095,12 +2991,10 @@ mod tests {
         assert_eq!(input.len(), 2, "{turn}");
         let text = input[0]["text"].as_str().unwrap();
         assert!(!text.contains("[[hh-file:"), "{text}");
-        assert!(text.contains(
-            "[attachment: image фото.png (image/png, 5 bytes), attached to this message]"
-        ));
-        assert!(
-            text.contains("[attachment not delivered: голос.webm — this CLI receives only images]")
-        );
+        assert!(text.contains(&format!(
+            "attachments/{PHOTO}/фото.png (image/png, 5 bytes), attached to this message]"
+        )));
+        assert!(text.contains("(audio/webm, 4 bytes); a voice message as a file, no transcript]"));
         assert_eq!(input[1]["type"], "localImage");
         let path = PathBuf::from(input[1]["path"].as_str().unwrap());
         assert!(path.is_absolute());
@@ -3108,7 +3002,7 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), b"\x89PNG!");
         let told = TOLD.lock().unwrap().clone();
         assert!(told.contains(&json!({"who": "crew:mira", "thread": "direct:mira", "id": PHOTO, "cli": "codex", "outcome": "received"})), "{told:?}");
-        assert!(told.contains(&json!({"who": "crew:mira", "thread": "direct:mira", "id": VOICE, "cli": "codex", "outcome": "not_delivered"})), "{told:?}");
+        assert!(told.contains(&json!({"who": "crew:mira", "thread": "direct:mira", "id": VOICE, "cli": "codex", "outcome": "voice_file"})), "{told:?}");
     }
 
     #[test]
@@ -3143,14 +3037,17 @@ mod tests {
 
     /// F94: the trial of a downloaded Codex asks its app-server to `initialize`, as a line does.
     #[tokio::test]
-    async fn f94_a_trial_of_codex_asks_its_app_server_to_initialize() {
+    async fn f94_a_trial_of_codex_takes_a_turn_through_the_app_server() {
         let Some(root) = in_codex_sandbox().await else {
             return;
         };
         let bin = session::codex_bin_path().unwrap();
         let home = resources().temp("cx94").unwrap();
-        assert!(answers(&bin, home.path()).await);
-        assert!(!answers(Path::new("/usr/bin/false"), home.path()).await);
+        let second = Duration::from_secs(30);
+        let reply = turn(&bin, home.path(), "one", second).await;
+        assert!(reply.is_some_and(|r| !r.is_empty()));
+        let none = turn(Path::new("/usr/bin/false"), home.path(), "one", second).await;
+        assert_eq!(none, None);
         fs::write(root.join("passed"), "1").unwrap();
     }
 
@@ -3179,8 +3076,8 @@ mod tests {
         let codex_bin = temp.join("codex");
         let env_exports = ARG_EXPORTS;
         let codex_script = format!(
-            "#!/bin/sh\nset -eu\ncase \"${{1-}}\" in\n  login)\n    test \"${{2-}}\" = \"status\"\n    echo 'Logged in using ChatGPT'\n    exit 0\n    ;;\n  exec)\n    case \"$*\" in *--ephemeral*) ;; *) exit 9 ;; esac\n    cat >/dev/null\n    touch {log}/exec.used\n    echo '{{\"type\":\"item.completed\",\"item\":{{\"type\":\"agent_message\",\"text\":\"Standalone exec reply\"}}}}'\n    exit 0\n    ;;\nesac\nexport HORNHOOF_CX_MOCK=1\nexport HORNHOOF_CX_LOG_DIR={log}\n{env_exports}exec {exe:?} --exact {test:?} --nocapture\n",
-            log = format!("{:?}", log_dir.to_string_lossy()),
+            "#!/bin/sh\nset -eu\ncase \"${{1-}}\" in\n  login)\n    test \"${{2-}}\" = \"status\"\n    echo 'Logged in using ChatGPT'\n    exit 0\n    ;;\nesac\nexport HORNHOOF_CX_MOCK=1\nexport HORNHOOF_CX_LOG_DIR={log:?}\n{env_exports}exec {exe:?} --exact {test:?} --nocapture\n",
+            log = log_dir.to_string_lossy(),
             exe = exe.to_string_lossy(),
             test = test_name
         );
@@ -3495,25 +3392,7 @@ esac
 
         kept_facts_after_a_restart_and_a_new_assignment().await;
 
-        // 5. Standalone no-agent chat preserves existing `exec --ephemeral` behavior.
-        let solo = chat_reply(
-            State(app.clone()),
-            Body::from(
-                json!({
-                    "expectedProfile": "main",
-                    "message": "Standalone consult"
-                })
-                .to_string(),
-            ),
-        )
-        .await;
-        assert!(solo.status().is_success());
-        let solo_json: Value =
-            serde_json::from_slice(&to_bytes(solo.into_body(), 65536).await.unwrap()).unwrap();
-        assert_eq!(solo_json["reply"], "Standalone exec reply");
-        assert!(log_dir.join("exec.used").exists());
-
-        // 6. The owner opens the terminal through the mirror: the lane starts, nothing is asked.
+        // 5. The owner opens the terminal through the mirror: the lane starts, nothing is asked.
         opening_the_terminal_from_the_mirror_starts_the_lane(&app, &log_dir).await;
 
         fs::write(root.join("passed"), []).unwrap();

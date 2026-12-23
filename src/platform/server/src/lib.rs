@@ -1,6 +1,13 @@
 //! Platform services of the server: documents, sessions, storage, work dispatch, the owner link
 //! and the in-process ports. Slices reach them by this crate's path; the platform reaches slices
 //! only through the [`catalog::Catalog`] the application installs at start.
+/// The longest text of a letter or of an answer, in bytes: a technical size only, so that the answer of a
+/// paid turn is not lost.
+pub const TEXT_BYTES: usize = 1 << 20;
+/// The most a JSON body that carries answers is, on every way of theirs: one of [`TEXT_BYTES`] escaped, with
+/// what goes around it. No slice sets a smaller limit of its own on such a way.
+pub const BODY_BYTES: usize = 8 * TEXT_BYTES;
+
 pub mod access;
 pub mod activity;
 pub mod catalog;

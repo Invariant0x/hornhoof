@@ -341,6 +341,57 @@ const TEMP_LABELS: [(&str, [&str; 3]); 6] = [
     ("pragmatic", ["pragmatic", "практичный", "pragmático"]),
 ];
 
+const TEMP_VOICE: [(&str, [&str; 3]); 6] = [
+    (
+        "steady",
+        [
+            "stays calm and does not dramatise",
+            "держится спокойно и не драматизирует",
+            "mantém a calma e não dramatiza",
+        ],
+    ),
+    (
+        "methodical",
+        [
+            "says first what is done, then what comes next",
+            "сначала говорит, что уже сделано, потом что дальше",
+            "diz primeiro o que foi feito, depois o que vem",
+        ],
+    ),
+    (
+        "warm",
+        [
+            "is gentle and supportive",
+            "мягко поддерживает и ободряет",
+            "é gentil e dá apoio",
+        ],
+    ),
+    (
+        "inquisitive",
+        [
+            "is curious, wants to know why and what for",
+            "всё интересно: зачем и почему, расспрашивает",
+            "tem curiosidade, quer saber o porquê e para quê",
+        ],
+    ),
+    (
+        "vigilant",
+        [
+            "notices the risk first",
+            "первым делом замечает риск",
+            "repara primeiro no risco",
+        ],
+    ),
+    (
+        "pragmatic",
+        [
+            "gets to what it gives in practice",
+            "сразу к тому, что это даёт на деле",
+            "vai ao que isso dá na prática",
+        ],
+    ),
+];
+
 const MOTIV_LABELS: [(&str, [&str; 3]); 8] = [
     (
         "map-quiet-routes",
@@ -411,4 +462,11 @@ pub fn character_suffix(bio: &Biography, lang: usize) -> String {
     } else {
         format!("; {}", parts.join("; "))
     }
+}
+
+/// The temperament as a way of speaking, for the model.
+pub fn voice_suffix(bio: &Biography, lang: usize) -> String {
+    lookup(&TEMP_VOICE, &bio.temperament, lang.min(2))
+        .map(|phrase| format!("; {phrase}"))
+        .unwrap_or_default()
 }

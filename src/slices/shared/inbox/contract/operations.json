@@ -3,7 +3,7 @@
     "callers": ["shared/schedules", "shared/task-turns", "shared/operations"],
     "serviceActors": { "shared/schedules": "schedules", "shared/task-turns": "task-turns" },
     "caller": "shared/schedules and shared/task-turns as their service accounts; shared/operations for the duty engineer",
-    "input": { "agent": "the recipient", "id": "the caller's own id of the letter: up to 80 letters, digits, - or _", "text": "the letter", "task": "optional {id, turn: work | review}: a turn on that task; the letter goes alone" },
+    "input": { "agent": "the recipient", "id": "the caller's own id of the letter: up to 80 letters, digits, - or _", "text": "the letter", "task": "optional {id, turn: work}: a turn on that task; the letter goes alone" },
     "output": "as answer",
     "rule": "puts one letter on the agent's current subscription; the same id again puts none. An agent who is not in the crew or is excluded is Invalid"
   },

@@ -14,7 +14,7 @@ async function refused(language: string, body: unknown) {
   const send = vi.fn(async () => new Response(JSON.stringify(body), { status: 409, headers: { "Content-Type": "application/json" } }));
   vi.stubGlobal("fetch", send);
   vi.stubGlobal("document", { documentElement: { lang: language } });
-  const error = await chatAt(endpoint, "main", "hello", [], undefined, undefined, "mira", undefined, undefined, "letter-1").then(
+  const error = await chatAt(endpoint, "main", "hello", [], undefined, undefined, "mira", undefined, "letter-1").then(
     () => undefined,
     (caught: unknown) => caught,
   );

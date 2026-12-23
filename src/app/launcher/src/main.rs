@@ -1,9 +1,5 @@
 mod backup;
 mod bootstrap;
-mod check_box;
-mod check_cmd;
-mod check_flow;
-mod check_head;
 mod docker;
 mod door;
 mod host_os;
@@ -24,7 +20,7 @@ use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "Usage: hornhoof-launcher [install [CPU% RAM% [DISK_GiB]] | list | start | open | login | stop | restart | resources [CPU% RAM% [DISK_GiB]] | storage | backup [DIR] | restore <DIR> | check <TASK> | join <origin> <server> <code> [<fingerprint>] <cpu%> <ram%> | remove [--delete-data [--confirm <NAME>]] | status | doctor [--once] | install-command [macos|linux|windows] [--url <URL>] | verify-release <MANIFEST> <ARTIFACT> [--pubkey <PEM>]]";
+const USAGE: &str = "Usage: hornhoof-launcher [install [CPU% RAM% [DISK_GiB]] | list | start | open | login | stop | restart | resources [CPU% RAM% [DISK_GiB]] | storage | backup [DIR] | restore <DIR> | join <origin> <server> <code> [<fingerprint>] <cpu%> <ram%> | remove [--delete-data [--confirm <NAME>]] | status | doctor [--once] | install-command [macos|linux|windows] [--url <URL>]]";
 
 /// The launcher lives at <kit>/bin/hornhoof-launcher.
 fn kit_root() -> Result<PathBuf> {
@@ -124,13 +120,6 @@ fn restart_locked(d: &dyn Docker, root: &Path) -> Result<()> {
     Ok(())
 }
 
-/// The check of a task is run to its end, with the lock held throughout (one check at a time).
-fn check_locked(d: &dyn Docker, root: &Path, task: &str) -> Result<()> {
-    let _held = lock()?;
-    let image_id = integrity::verify(root)?;
-    check_cmd::run(d, &image_id, task)
-}
-
 fn deploy(d: &dyn Docker, root: &Path, limits: &Limits) -> Result<()> {
     let _lock = lock()?;
     lifecycle::install(d, root, limits)?;
@@ -195,6 +184,13 @@ fn remove_locked(d: &dyn Docker, delete_data: bool, confirm: Option<&str>) -> Re
     lifecycle::remove(d, delete_data, confirm)?;
     #[cfg(unix)]
     phones_adb::after_remove(docker::instance());
+    // The launcher runs from this folder: Unix lets it go, Windows does not, so there its installer removes it.
+    #[cfg(unix)]
+    if !lifecycle::any_installed(d)?
+        && std::fs::remove_dir_all(host_os::app_data_dir()?.join("kits")).is_ok()
+    {
+        println!("Removed the downloaded kit.");
+    }
     Ok(())
 }
 
@@ -252,8 +248,9 @@ fn interactive(d: &dyn Docker, root: &Path) -> Result<()> {
             docker::instance(),
         ],
     )?;
-    let expected = integrity::verify(root)?;
-    let outdated = installed.trim() != expected.trim();
+    let outdated = !integrity::verify(root)?
+        .iter()
+        .any(|id| id == installed.trim());
     println!("Hornhoof is installed.");
     if outdated {
         println!("  1 / Enter  Update and open with current limits and data");
@@ -381,30 +378,6 @@ fn try_bootstrap_command(args: &[&str]) -> Result<bool> {
                 bootstrap::install_commands(bootstrap::parse_os_arg(os)?, Some(url))?
             );
         }
-        ["verify-release", manifest, artifact]
-        | ["verify-release", manifest, artifact, "--pubkey", _] => {
-            let explicit_pubkey = args.get(4).map(Path::new);
-            let pubkey = bootstrap::resolve_release_pubkey(
-                explicit_pubkey,
-                std::env::var_os("HORNHOOF_PUBKEY"),
-            )?;
-            let verified = bootstrap::verify_release_with_pubkey_for(
-                Path::new(manifest),
-                Path::new(artifact),
-                host_os::HostOs::current(),
-                host_os::ContainerArch::current(),
-                pubkey.as_deref(),
-            )?;
-            let sig_note = if pubkey.is_some() {
-                " Signature verified."
-            } else {
-                ""
-            };
-            println!(
-                "Verified {} ({}/{}) SHA-256 {}.{}",
-                verified.artifact, verified.platform, verified.arch, verified.sha256, sig_note
-            );
-        }
         _ => return Ok(false),
     }
     Ok(true)
@@ -450,7 +423,6 @@ fn run(args: &[String]) -> Result<()> {
         ["remove", "--delete-data"] => remove_locked(d, true, None),
         ["remove", "--delete-data", "--confirm", token] => remove_locked(d, true, Some(token)),
         ["status"] => show_status(d),
-        ["check", task] => check_locked(d, &root, task),
         _ => Err(USAGE.to_string()),
     }
 }

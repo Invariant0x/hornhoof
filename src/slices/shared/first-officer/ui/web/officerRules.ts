@@ -1,5 +1,5 @@
 import type { Directory, Member, Receipt } from "@contract";
-import type { QueueLetter } from "../../../inbox/ui/web";
+import { repairLetter, type QueueLetter } from "../../../inbox/ui/web";
 import { mission } from "./missionCopy";
 
 /** The officer's prompt: its own role text and the instructions of its skills, blank parts left out. */
@@ -45,22 +45,6 @@ export function withOfficer(directory: Directory, gone: readonly string[], make:
 export function mayShowConversation(isOfficer: boolean, thread: Thread | undefined, confirmed: boolean): boolean {
   if (!isOfficer) return true;
   return !thread || (thread.kind === "main" && !confirmed);
-}
-
-/** What preparing the plan does when asked: nothing, a refusal (paused, unlinked) or go ahead. */
-export function prepareGate(state: {
-  hasThread: boolean;
-  hasOfficer: boolean;
-  busy: boolean;
-  preparing: boolean;
-  canPrepare: boolean;
-  paused: boolean;
-  linked: boolean;
-}): "skip" | "paused" | "unavailable" | "go" {
-  if (!state.hasThread || !state.hasOfficer || state.busy || state.preparing || !state.canPrepare) return "skip";
-  if (state.paused) return "paused";
-  if (!state.linked) return "unavailable";
-  return "go";
 }
 
 /** The conversation lines of this captain in this scope (direct chat): only own, text-bearing letters. */
@@ -162,21 +146,6 @@ export function isDialogue(confirmed: boolean, thread: { kind: string; draft?: u
   return !confirmed && thread?.kind === "main";
 }
 
-/** Whether the mission buttons show: a thread with something to prepare, preparing, a plan, or an accepted purpose. */
-export function hasMissionButtons(state: {
-  thread: { plan?: unknown } | undefined;
-  canPrepare: boolean;
-  preparing: boolean;
-  confirmed: boolean;
-}): boolean {
-  return Boolean(state.thread && (state.canPrepare || state.preparing || state.thread.plan || state.confirmed));
-}
-
-/** The response schema asked for a plan: only a local model is held to the closed grammar of the proposal. */
-export function planSchemaFor<K extends string, S>(provider: string, kind: K, schema: (kind: K) => S): S | undefined {
-  return provider === "Local model" ? schema(kind) : undefined;
-}
-
 /** What the captain's own letters in the first officer's queue say: lines of theirs that still wait, and due letters. */
 export type QueueState = {
   /** The captain's own waiting letters of the conversation, oldest first; they are shown as the captain's lines. */
@@ -201,7 +170,7 @@ export function queueOf(
   scope: string,
 ): QueueState {
   const mine = (page.letters ?? []).filter(
-    (l) => l.sender.kind === "person" && l.sender.id === userId && WAITING.has(l.deliveryState) && (l.scope === scope || l.scope === "mission"),
+    (l) => l.sender.kind === "person" && l.sender.id === userId && WAITING.has(l.deliveryState) && !repairLetter(l.requestId) && (l.scope === scope || l.scope === "mission"),
   );
   const said = mine.filter((l) => l.deliveryKind !== "opening" && l.text.trim()).sort((a, b) => Date.parse(a.receivedAt) - Date.parse(b.receivedAt));
   const waiting = said.filter((l) => l.scope === scope).map((l) => ({ id: l.id, text: l.text.trim() }));

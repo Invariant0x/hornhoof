@@ -1,6 +1,8 @@
 //! What this slice tells the platform: private record, owner-only and local-only API except the signed
 //! machine-to-machine door and the fleet (any signed-in person, by any way in), and the address workers chat through on a paired machine.
-use app_platform::facts::{Facts, Methods, Pause, Route, Sub, Who};
+use app_platform::facts::{
+    Acting, Facts, Methods, Pause, PortBody, PortRoute, PortSub, Route, Sub, Who,
+};
 use axum::http::Method;
 
 pub(super) const FACTS: Facts = Facts {
@@ -22,5 +24,20 @@ pub(super) const FACTS: Facts = Facts {
         "agent-chat-remote",
         "/api/shared/machines/{machine}/providers/chat",
     )],
+    // F73: the duty engineer of shared/operations looks at the screen of a line on a joined computer and
+    // presses a key there, by the road of the owner's own terminal.
+    ports: &[PortRoute {
+        method: Method::POST,
+        sub: PortSub::Token {
+            tail: "/providers/session",
+            valid: app_platform::work::is_hex64,
+        },
+        body: PortBody::Json,
+        acting: Acting::Caller,
+        max_body: 4096,
+        max_response: 64 * 1024,
+        allow: Some(|body| matches!(body["action"].as_str(), Some("screen" | "press"))),
+        headers: None,
+    }],
     ..Facts::NONE
 };

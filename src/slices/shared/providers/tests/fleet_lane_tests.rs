@@ -127,8 +127,8 @@ async fn a_lane_found_costs_one_turn_and_no_lane_or_a_refusal_costs_none() {
     fs::write(root.join("passed"), []).unwrap();
 }
 
-/// F69: a fleet machine's line opens no file, so the letter carries the text of its files (`attachments::inlined`):
-/// `{lane, message, files}`. One that cannot is refused before the turn is counted:
+/// F69: the letter for a fleet machine carries the text of its files and names the others (`attachments::inlined`):
+/// `{lane, message, files}`. A file the agent may not have refuses it before the turn is counted:
 /// `{refused: {code: "attachments_unsupported", error}}`. With no file line the answer is as before; an agent with
 /// no lane is told `lane: null` and no file is read; a `message` that is no string is bad input.
 #[tokio::test]
@@ -159,11 +159,6 @@ async fn a_fleet_lane_carries_the_text_of_a_letters_files_and_counts_no_refused_
     assert_eq!(
         ask("mira", Some(&letter)),
         json!({"refused": {"code": "attachments_unsupported", "error": attachments::UNAVAILABLE}})
-    );
-    let huge = line(attachments::tests::HUGE);
-    assert_eq!(
-        ask("mira", Some(&huge)),
-        json!({"refused": {"code": "attachments_unsupported", "error": attachments::TOO_LARGE}})
     );
     assert_eq!(charged_to(&app, &sealed).await, 0);
     let before = asked();

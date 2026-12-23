@@ -154,34 +154,6 @@ impl Catalog {
             .and_then(|seat| seat(crew, member))
     }
 
-    /// The model that ran a turn ([`crate::facts::ran_model`]): the first slice that declares a reader answers,
-    /// through its own store; nobody declaring one, or a store that cannot be had, is `None`.
-    pub fn ran_model(
-        &self,
-        store: &crate::storage::Store,
-        query: &crate::facts::RanQuery,
-    ) -> Option<crate::facts::RanModel> {
-        let (id, read) = self
-            .facts
-            .iter()
-            .find_map(|(id, f)| f.ran_model.map(|read| (*id, read)))?;
-        read(&store.for_slice(id).ok()?, query)
-    }
-
-    /// The packet a reviewer turn received ([`crate::facts::reviewed_packet`]): the first slice that declares a
-    /// reader answers, through its own store; nobody declaring one, or a store that cannot be had, is `None`.
-    pub fn reviewed_packet(
-        &self,
-        store: &crate::storage::Store,
-        query: &crate::facts::PacketQuery,
-    ) -> Option<crate::facts::ReviewedPacket> {
-        let (id, read) = self
-            .facts
-            .iter()
-            .find_map(|(id, f)| f.reviewed_packet.map(|read| (*id, read)))?;
-        read(&store.for_slice(id).ok()?, query)
-    }
-
     /// The command of the installation with this name, from the slice that declares it.
     pub fn owner_command(&self, name: &str) -> Option<crate::facts::OwnerCommand> {
         self.facts

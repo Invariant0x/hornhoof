@@ -2,13 +2,7 @@
 //! ship's package comes down into the task's `mail` here, after it the work goes up, both by the session of
 //! the order; the copy and Git are providers' and task-copies'. What the ship has not taken, or what is not
 //! committed, stays here; no record of the task is kept.
-use super::{
-    super::Lent,
-    Error,
-    client::Client,
-    copies::service_account,
-    directory::Directory,
-};
+use super::{super::Lent, Error, client::Client, copies::service_account, directory::Directory};
 use app_platform::operations::OperationError;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -24,6 +18,10 @@ pub(super) struct Tasks {
     pub(super) folder: fn(&str, &str) -> Result<Lent, OperationError>,
     /// `drop_received`.
     pub(super) drop: fn(&str),
+    /// F101: whether this installation has a captain of its own; what cannot be asked is taken as yes.
+    pub(super) captain: fn() -> bool,
+    /// F101: everything the ship put here goes (`forget_ship` of the slices that hold it); `false`: not all.
+    pub(super) clear: fn() -> bool,
 }
 
 impl Default for Tasks {
@@ -66,6 +64,34 @@ impl Default for Tasks {
                     json!({ "taskId": task }),
                     super::super::resources(),
                 );
+            },
+            captain: || {
+                app_platform::operations::call(
+                    "shared/membership",
+                    &service_account(),
+                    "person",
+                    json!({ "id": "captain" }),
+                    super::super::resources(),
+                )
+                .map_or(true, |person| person["active"] != false)
+            },
+            clear: || {
+                // Both are asked, whatever the first answers.
+                let providers = app_platform::operations::call(
+                    "shared/providers",
+                    &service_account(),
+                    "forget_ship",
+                    json!({}),
+                    super::super::resources(),
+                );
+                let copies = app_platform::operations::call(
+                    COPIES,
+                    &service_account(),
+                    "forget_ship",
+                    json!({}),
+                    super::super::resources(),
+                );
+                providers.is_ok() && copies.is_ok()
             },
         }
     }

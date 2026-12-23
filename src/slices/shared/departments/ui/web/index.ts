@@ -1,4 +1,3 @@
-export { default, type DepartmentsProps } from "./view";
 export {
   createDepartment,
   fetchDepartments,

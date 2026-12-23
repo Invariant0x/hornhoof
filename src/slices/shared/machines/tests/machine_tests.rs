@@ -557,7 +557,10 @@ async fn a_machine_that_has_no_port_refuses_runtime_not_ready_and_a_line_that_fa
         "{told}"
     );
     // More than a reply may carry is said so by the machine itself, and the call ends at once.
-    let big = lane_runtime_line(Line::Says(200, json!({"reply": "x".repeat(70_000)})));
+    let big = lane_runtime_line(Line::Says(
+        200,
+        json!({"reply": "x".repeat(super::fleet::MAX_BYTES)}),
+    ));
     af.machine.set_port(big.port.clone());
     let (status, told) = chat_through(&af, chat_body()).await;
     assert_eq!(

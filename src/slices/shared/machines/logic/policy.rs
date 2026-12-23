@@ -132,7 +132,14 @@ pub fn profiles(catalog: &Value) -> Value {
         .flatten()
         // Only the kinds another computer can use: a profile of any other kind (codex_api) is neither offered nor listed.
         .filter(|p| p["kind"].as_str().is_some_and(delegation::provider))
-        .map(|p| fields(p, &["id", "name", "kind", "calls", "limit", "week"]))
+        .map(|p| {
+            fields(
+                p,
+                &[
+                    "id", "name", "kind", "calls", "limit", "week", "account", "mail", "plan",
+                ],
+            )
+        })
         .collect();
     let active = catalog["active"]
         .as_str()
@@ -207,6 +214,10 @@ async fn profile_request(
             let answer = invoke(port, path, Some(private)).await?;
             if path == "chat" {
                 json!({"reply":field(&answer,"reply")?})
+            } else if body["action"] == "screen" {
+                fields(&answer, &["question", "screen"])
+            } else if body["action"] == "press" {
+                json!({"pressed":answer["pressed"] == true})
             } else if body["action"] == "input" {
                 json!({"accepted":answer["accepted"].as_u64(),"seq":answer["seq"].as_u64()})
             } else {
@@ -271,9 +282,9 @@ impl Directory {
             // F98: a sign-in goes out and comes in as it is; nothing of it is written down on the way.
             let keys: Option<&[&str]> = match body["action"].as_str() {
                 Some("take" | "drop") => Some(&["action", "id"]),
-                Some("put") => Some(&[
-                    "action", "id", "kind", "name", "limit", "files", "settings",
-                ]),
+                Some("put") => {
+                    Some(&["action", "id", "kind", "name", "limit", "files", "settings"])
+                }
                 _ => None,
             };
             if let Some(keys) = keys {

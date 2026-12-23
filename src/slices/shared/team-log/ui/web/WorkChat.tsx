@@ -47,6 +47,8 @@ export type WorkChatProps = {
   onSend: (id: string, text: string, history: Messages, told?: (r: Receipt) => void) => Promise<string>;
   actions?: ReactNode;
   meeting?: ReactNode;
+  /** Why a letter to this agent waits, in the host's words; nothing when it has nothing to say. */
+  waitNote?: (agentId: string) => string | undefined;
   /** Delivery 2: department groups of this user, by department id, with members from the server. */
   groups?: Readonly<Record<string, Group>>;
   onCreateGroup?: CreateGroup;
@@ -78,6 +80,8 @@ export type WorkChatProps = {
   /** READ: the newest line id of the open direct dialog, from the host's one summary. A new id that is
       not shown yet loads the dialog once; ids are passed through unchanged. */
   fresh?: string;
+  /** The agents at an answer to this user's own letter now. */
+  writing?: readonly string[];
   /** The host keeps the chat mounted when hidden. Re-read on return or a change to this thread. */
   visible?: boolean;
   revision?: string;

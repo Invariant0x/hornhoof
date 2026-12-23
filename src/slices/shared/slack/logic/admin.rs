@@ -2,7 +2,8 @@
 //! Everything here is on the local address and the owner's.
 
 use super::engine::Engine;
-use super::model::Consent;
+use super::model;
+use super::outflow::UNKNOWN;
 use super::structure::admit_all;
 use super::web::token_shape;
 use super::{Answer, body, fail, ok, owner, slack_failure, storage};
@@ -15,6 +16,34 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
+
+/// The messages Slack could not say anything about, while they are still held with their mark: to whom and
+/// when. The start of the text is given only for a group channel and the owner's own direct one, never for another person's private talk.
+fn unknown(s: &model::State) -> Vec<Value> {
+    s.failed
+        .iter()
+        .filter(|f| f.code == UNKNOWN)
+        .filter_map(|f| {
+            let item = s
+                .outgoing
+                .iter()
+                .find(|o| o.id == f.id && o.inflight.is_some())?;
+            let channel = s.channels.get(&f.channel);
+            let person = s
+                .links
+                .values()
+                .find(|l| l.dm == f.channel || l.slack_id == f.channel);
+            let to = match (channel, person) {
+                (Some(c), _) => format!("#{}", c.name),
+                (None, Some(l)) => l.name.clone(),
+                (None, None) => f.channel.clone(),
+            };
+            let readable = channel.is_some() || person.is_some_and(|l| l.owner);
+            let text = readable.then(|| item.text.chars().take(80).collect::<String>());
+            Some(json!({ "id": f.id, "to": to, "at": f.at, "text": text }))
+        })
+        .collect()
+}
 
 pub(super) fn panel(engine: &Engine, token: bool) -> Result<Value, ()> {
     let refused: Vec<Value> = engine
@@ -39,6 +68,7 @@ pub(super) fn panel(engine: &Engine, token: bool) -> Result<Value, ()> {
                 "incoming": s.incoming.iter().filter(|i| i.attempts > 0).count(),
                 "outgoing": s.outgoing.iter().filter(|o| o.attempts > 0).count(),
             },
+            "unknown": unknown(s),
             "refused": refused,
         })
     })
@@ -101,19 +131,7 @@ pub(super) async fn disconnect(
     engine
         .change(|s| {
             s.app = None;
-            s.consent = Consent::default();
-            s.codes.clear();
-            s.pending.clear();
-            s.channels.clear();
-            s.cursors.clear();
-            s.seen.clear();
-            s.incoming.clear();
-            s.awaiting.clear();
-            s.outgoing.clear();
-            for link in s.links.values_mut() {
-                link.threads.clear();
-                link.heard.clear();
-            }
+            s.forget_workspace();
         })
         .map_err(|_| storage())?;
     ok(json!({ "app": null }))

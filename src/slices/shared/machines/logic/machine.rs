@@ -398,6 +398,9 @@ impl Directory {
             agent: text("agent").unwrap_or_default(),
             name: text("name"),
             reason: text("reason"),
+            notes: input.get("notes").cloned(),
+            phone: input.get("phone").cloned(),
+            file: input.get("file").cloned(),
         };
         let remote = client.server_remote();
         match self.exchange(&client.server, &remote, command).await {
@@ -569,8 +572,7 @@ impl Directory {
                 if bundle.len() as u64 > MAX_PACKAGE || !is_commit(&commit) {
                     return Err(failure(502, "bad-package"));
                 }
-                self
-                    .hand_in(client, &order.session, &order.token, &bundle, &commit)
+                self.hand_in(client, &order.session, &order.token, &bundle, &commit)
                     .await?;
             }
         }

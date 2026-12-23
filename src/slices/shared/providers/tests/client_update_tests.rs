@@ -106,7 +106,13 @@ async fn a_newer_client_is_taken_only_whole_fit_and_fitting() {
     assert_eq!(used(&updater).as_deref(), Some("1.0.3"));
     assert_eq!(take(&updater).await, Ok(false), "the same version again");
     let versions = shelf.dir.list("claude").unwrap().len();
-    assert_eq!(versions, 2, "the current and the previous version stay");
+    assert_eq!(
+        versions, 2,
+        "the one a turn may still work from, and none older"
+    );
+    shelf.load(Client::Claude, None);
+    let kept = shelf.dir.list("claude").unwrap().len();
+    assert_eq!(kept, 1, "at the next start only the one in use");
 
     // Another file than the registry names, another version than it says, a failed trial, no room.
     publish(&published, &work, "1.0.4", "1.0.4");
@@ -171,7 +177,7 @@ async fn no_answer_is_tried_again(updater: &mut Updater, published: &Published, 
     assert_eq!(used(updater).as_deref(), Some("1.0.7"));
 }
 
-/// The digest is checked at the start and before a new line: the previous version, then the image's.
+/// The digest is checked at the start and before a new line: a changed file gives way to the image's.
 fn changed_files_are_not_given_out(shelf: &Arc<Shelf>) {
     let spoil = || {
         let path = shelf.path(Client::Claude).unwrap();
@@ -183,14 +189,12 @@ fn changed_files_are_not_given_out(shelf: &Arc<Shelf>) {
     assert!(shelf.usable(&path) && shelf.usable(Path::new("/bin/sh")));
     spoil();
     assert!(!shelf.usable(&path));
-    assert_eq!(shelf.placed(Client::Claude).unwrap().version, "1.0.6");
-    let previous = spoil();
-    shelf.load(Client::Claude, None);
     assert!(shelf.placed(Client::Claude).is_none());
-    assert!(!shelf.usable(&previous));
-    // An image newer than what was downloaded wins.
+    // At the start nothing but the version in use stays; an image newer than it wins, and it goes.
+    shelf.dir.create_dir_all("claude/0.9.0", 0o700).unwrap();
     shelf.load(Client::Claude, Some("2.0.0"));
     assert!(shelf.placed(Client::Claude).is_none());
+    assert!(shelf.dir.list("claude").unwrap().is_empty());
 }
 
 /// Kimi's script asks its package file what it is, so the publisher's own comes with it.
@@ -244,7 +248,7 @@ async fn an_unread_record_removes_no_version() {
         image,
         node: "/bin/sh".into(),
     };
-    updater.sweep(Client::Claude);
+    updater.sweep(Client::Claude, None);
     assert_eq!(shelf.dir.list("claude").unwrap().len(), 1);
 }
 

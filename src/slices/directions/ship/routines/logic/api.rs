@@ -192,7 +192,7 @@ impl Service {
 
     /// The people's character lines when they differ from what was last published.
     pub(super) fn characters_changed(&mut self) -> Option<Vec<app_core::character::Character>> {
-        let now = model::character_lines(&self.state);
+        let now = model::voice_lines(&self.state);
         if now == self.published || (self.published.is_empty() && now.is_empty()) {
             return None;
         }
@@ -549,7 +549,7 @@ struct CharacterQuery {
     lang: Option<String>,
 }
 
-/// The block that goes last into an agent's work instructions (tone only), as `instructions.rs` compiles it.
+/// The character as the card shows it, under the header of the block in the work instructions.
 /// Readable by the owner and by the member themself.
 async fn get_character(
     State(shared): State<Shared>,
@@ -575,7 +575,14 @@ async fn get_character(
             .map(|p| p.kind.clone())
             .unwrap_or_default();
         let lang = q.lang.unwrap_or_else(|| "en".into());
-        Ok(json!({ "id": id, "lang": lang, "text": super::instructions::block(&id, &kind, &lang) }))
+        let card = model::character_lines(&guard.state)
+            .into_iter()
+            .find(|(of, _)| *of == id && kind == "agent")
+            .map(|(id, lines)| app_core::character::Character { id, lines });
+        let text = card.map_or_else(String::new, |c| {
+            super::instructions::headed(&lang, c.line(&lang))
+        });
+        Ok(json!({ "id": id, "lang": lang, "text": text }))
     };
     run().map(|v| Json(v).into_response()).unwrap_or_else(fail)
 }

@@ -2,9 +2,9 @@ import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type R
 import { mayMark, type ReadMarks } from "./readMarks";
 import { answered, type DeliveryNotes } from "./deliveryNotes";
 import { MessagesSquare, RotateCw, SendHorizontal, SquareTerminal, UserMinus } from "lucide-react";
-import { Button, CutFrame, MemberSettingsIcon } from "#controls";
+import { Button, CutFrame, MemberSettingsIcon, Typing } from "#controls";
 import { useCopy } from "#locale";
-import { LETTER_CODES, MAX_FILES, split, type MediaPorts } from "./attachments";
+import { LETTER_CODES, split, type MediaPorts } from "./attachments";
 import { author, keyOf, type ChatStore, type Contact, type Group, type Line, type ThreadKey } from "./workChatState";
 import { BackButton, Face } from "./WorkChatList";
 import { Files, Tray, pasteLink } from "./WorkChatMedia";
@@ -33,6 +33,8 @@ type DialogProps = {
   onExclude?: (id: string) => void;
   onMeeting: (ids: string[]) => void;
   media?: MediaPorts;
+  writing?: readonly string[];
+  waitNote?: (agentId: string) => string | undefined;
 };
 
 export function Dialog(p: DialogProps) {
@@ -58,18 +60,13 @@ export function Dialog(p: DialogProps) {
     input.current?.focus();
   };
   const whose = group ? { members: group.members } : { direct: p.open.id };
-  const drop = async (e: DragEvent) => {
+  // Dropped files only join the letter: it goes by Enter or the button, so the cursor is left in the field.
+  const drop = (e: DragEvent) => {
     e.preventDefault();
     drag(false);
     if (!p.store.canAttach(key)) return;
-    const files = Array.from(e.dataTransfer.files);
-    const before = p.store.thread(key);
-    const sendNow = !before.draft.trim() && !before.files.length && files.length <= MAX_FILES;
-    await Promise.all(files.map((file) => p.store.attach(key, file)));
-    const current = p.store.thread(key);
-    if (sendNow && !current.draft.trim() && current.files.length === files.length && p.store.canSend(key)) {
-      await p.store.send(key);
-    }
+    for (const file of Array.from(e.dataTransfer.files)) void p.store.attach(key, file);
+    input.current?.focus();
   };
   return (
     <div className={s.dialog} data-focus="dialog" data-dragging={dragging || undefined}
@@ -82,7 +79,7 @@ export function Dialog(p: DialogProps) {
       onDrop={drop}>
       {contact && <Head {...p} id={p.open.id} contact={contact} />}
       {group && <GroupHead {...p} group={group} mention={key === "group:crew" && !paused ? mention : undefined} />}
-      <Feed id={key} store={p.store} whose={whose} contacts={p.contacts} media={p.media} marks={p.marks} notes={p.notes} />
+      <Feed id={key} store={p.store} whose={whose} contacts={p.contacts} media={p.media} marks={p.marks} notes={p.notes} waiting={contact && p.waitNote?.(p.open.id)} writing={contact && p.writing?.includes(p.open.id)} />
       <Composer input={input} id={key} store={p.store} paused={paused} actions={group ? undefined : p.actions} />
     </div>
   );
@@ -160,6 +157,10 @@ type FeedProps = {
   media?: MediaPorts;
   marks?: ReadMarks;
   notes?: DeliveryNotes;
+  /** Said under a letter still on its way. */
+  waiting?: string;
+  /** The agent of a direct dialog is at an answer; a group tells its own. */
+  writing?: boolean;
 };
 
 /** Marks the shown dialog read while the page is visible and the end of the feed is in view. Without
@@ -185,14 +186,16 @@ function useReadWhenShown(id: string, lines: readonly Line[] | undefined, end: R
   }, [id, lines, end, marks]);
 }
 
-function Feed({ id, store, whose, contacts, media, marks, notes }: FeedProps) {
+function Feed({ id, store, whose, contacts, media, marks, notes, waiting, writing }: FeedProps) {
   const t = useCopy(workChatCopy);
   const thread = store.thread(id);
   const end = useRef<HTMLDivElement>(null);
   const count = thread.messages?.length ?? 0;
   useEffect(() => {
     end.current?.scrollIntoView?.({ block: "end" });
-  }, [id, count]);
+  }, [id, count, writing, thread.writing]);
+  const writers = writing ? [id.slice(id.indexOf(":") + 1)] : (thread.writing ?? []);
+  const sole = writers.length === 1 ? contacts[writers[0]!] : undefined;
   useReadWhenShown(id, thread.messages, end, marks);
   return (
     <div className={s.feed} role="log" aria-live="polite">
@@ -215,6 +218,19 @@ function Feed({ id, store, whose, contacts, media, marks, notes }: FeedProps) {
       {thread.messages?.map((m, i, all) => (
         <Bubble key={i} line={m} whose={whose} contacts={contacts} thread={id} media={media} notes={notes} hasAnswer={answered(all, i)} />
       ))}
+      {waiting && (thread.sending || thread.messages?.some((m) => "receipt" in m && m.receipt === "deferred")) && (
+        <p className={s.waiting}>{waiting}</p>
+      )}
+      {/* The row and the bubble of the message that is coming: the answer takes the place of the dots. */}
+      {writers.length > 0 && (
+        <div className={s.row} data-who="agent">
+          {sole && <Face contact={sole} />}
+          <CutFrame as="div" className={s.bubble} data-who="agent">
+            {whose.members && <small className={s.by}>{writers.map((agent) => contacts[agent]?.name ?? agent).join(", ")}</small>}
+            <Typing />
+          </CutFrame>
+        </div>
+      )}
       {count > 0 && <div ref={end} />}
     </div>
   );
@@ -231,6 +247,9 @@ type BubbleProps = {
   hasAnswer: boolean;
 };
 
+/** A longer line is folded until the person asks for all of it. */
+const SHOWN_CHARS = 4000;
+
 /** A line with its author's portrait. Only your own letters carry files: inbox checked their markers. */
 function Bubble({ line, whose, contacts, thread, media, notes, hasAnswer }: BubbleProps) {
   const t = useCopy(workChatCopy);
@@ -238,6 +257,8 @@ function Bubble({ line, whose, contacts, thread, media, notes, hasAnswer }: Bubb
   const via = "via" in line ? line.via : undefined;
   const { text, files } = line.who === "me" ? split(line.body) : { text: line.body, files: [] };
   const ids = files.map((f) => f.id).join(" ");
+  const [whole, setWhole] = useState(false);
+  const folded = !whole && text.length > SHOWN_CHARS;
   useEffect(() => {
     if (hasAnswer && ids) notes?.answered(thread, ids.split(" "));
   }, [hasAnswer, ids, notes, thread]);
@@ -251,7 +272,12 @@ function Bubble({ line, whose, contacts, thread, media, notes, hasAnswer }: Bubb
           whose.members && <small className={s.by}>{by.kind === "name" ? by.name : t.outsider}</small>
         )}
         {via && <small className={s.via}>{t.via[via]}</small>}
-        {text}
+        {folded ? text.slice(0, SHOWN_CHARS) + "…" : text}
+        {folded && (
+          <button type="button" className={s.more} onClick={() => setWhole(true)}>
+            {t.showAll}
+          </button>
+        )}
         {files.length > 0 && <Files files={files} thread={thread} media={media} notes={notes} />}
         {line.who === "me" && "receipt" in line && line.receipt && <ReceiptMark receipt={line.receipt} />}
       </CutFrame>

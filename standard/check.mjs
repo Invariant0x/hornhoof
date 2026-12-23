@@ -81,7 +81,7 @@ async function check(targets) {
   if (plan.mode === "canon") {
     validateCanon();
     validateBoundaries(["all"]);
-    console.log("Дерево, владение данными, контракты и повторы кода прошли проверку");
+    console.log("Дерево, владение данными и повторы кода прошли проверку");
     const frozen = frozenReport().lines;
     console.log(frozen.length ? "Заморожено (standard/frozen.json):\n  " + frozen.join("\n  ") : "Заморожено (standard/frozen.json): нет");
     return;

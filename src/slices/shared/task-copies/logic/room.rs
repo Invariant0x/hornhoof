@@ -57,8 +57,7 @@ pub(super) async fn make_room(
     }
     let now = (deps.clock)();
     put_off.retain(|_, until| now < *until);
-    let Ok((_, oldest_first)) = step(deps.clone(), |_, _, data| Ok((by_age(data), false))).await
-    else {
+    let Ok(oldest_first) = step(deps.clone(), |_, _, data| Ok((by_age(data), false))).await else {
         return 0;
     };
     let mut freed = 0u64;
@@ -75,7 +74,7 @@ pub(super) async fn make_room(
         })
         .await;
         match tried {
-            Ok((_, Tried::Removed(bytes))) => {
+            Ok(Tried::Removed(bytes)) => {
                 eprintln!(
                     "task-copies: removed the copy of task {task} to free space, {bytes} bytes"
                 );
@@ -84,12 +83,12 @@ pub(super) async fn make_room(
                     break;
                 }
             }
-            Ok((_, Tried::Refused)) => {
+            Ok(Tried::Refused) => {
                 put_off.insert(task, now.saturating_add(PUT_OFF_MS));
             }
-            Ok((_, Tried::Held)) => {}
+            Ok(Tried::Held) => {}
             // Paused, or the record cannot be had or written.
-            Ok((_, Tried::Paused)) | Err(_) => break,
+            Ok(Tried::Paused) | Err(_) => break,
         }
     }
     freed
@@ -110,7 +109,7 @@ fn try_one(
     if !may_go(deps, place, data, task) {
         return (Tried::Held, false);
     }
-    match remove_entry_as(place, data, task, (deps.clock)(), Remover::Room) {
+    match remove_entry(place, data, task, (deps.clock)()) {
         Ok(removed) => {
             if let Some(entry) = data.copies.get_mut(task) {
                 entry.removed_why = Some(Why::Space);
@@ -123,7 +122,7 @@ fn try_one(
 
 /// What `remove_entry` does not ask: the task is finished, nothing of it waits here to leave, and its
 /// repository is still the one the copy was made from. The record is read first, then the files, the board and
-/// the department, asked as this slice and never as the owner.
+/// the repository, asked as this slice and never as the owner.
 fn may_go(deps: &Deps, place: &Place, data: &Copies, task: &str) -> bool {
     let Some(entry) = data.copies.get(task).filter(|e| e.removed_at.is_none()) else {
         return false;
@@ -131,22 +130,9 @@ fn may_go(deps: &Deps, place: &Place, data: &Copies, task: &str) -> bool {
     let not_sent = entry.integrated.is_some() && entry.sent.is_none();
     !not_sent
         && matches!(place.kept_of(task), Ok((0, _)))
-        && checks_are_over(deps, task)
         && (finished(deps, task) || matches!(place.waits_in_repository(&entry.target), Ok(true)))
         && (deps.resolve)(&crew_principal("task-copies", "Task copies"), task)
             .is_ok_and(|now| now == entry.target)
-}
-
-/// No run of the project's checks is in force; a file of runs that cannot be read counts as one that is.
-fn checks_are_over(deps: &Deps, task: &str) -> bool {
-    let Ok(store) = (deps.store)() else {
-        return false;
-    };
-    match check_run::read_file(&store, task) {
-        Ok(Some(run)) => run.result.is_some() || (deps.clock)() >= run.expires_at,
-        Ok(None) => true,
-        Err(()) => false,
-    }
 }
 
 /// Whether the board says the task is done or cancelled; a board that cannot be read says neither.
@@ -173,11 +159,11 @@ fn by_age(data: &Copies) -> Vec<String> {
     rows.into_iter().map(|(_, task)| task.clone()).collect()
 }
 
-/// When a step was last made with the copy: the latest of its preparing, check, integration and send. The
+/// When a step was last made with the copy: the latest of its preparing and, in an earlier version's record,
+/// its merge and send. The
 /// times of files are not looked at.
 fn touched(entry: &Entry) -> u64 {
     [
-        entry.check.as_ref().map(|c| c.at),
         entry.integrated.as_ref().map(|m| m.at),
         entry.sent.as_ref().map(|m| m.at),
     ]

@@ -102,7 +102,7 @@ fn print_header<W: Write>(out: &mut W, st: Style, host: &HostInfo) -> Result<()>
     let mut s = format!("\n{rule}\n  {}\n{rule}\n\n", st.bold_amber("HORNHOOF"));
     s.push_str("  Choose how much of Docker to use.\n");
     s.push_str("  Run this installer again to change your limits.\n\n");
-    s.push_str(&section(st, "Available in Docker Desktop"));
+    s.push_str(&section(st, "Available in Docker"));
     s.push_str(&format!(
         "\n\n  CPU      {}\n",
         fmt_cpu_amount(f64::from(host.cpus))

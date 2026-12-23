@@ -1,7 +1,6 @@
-//! Internal in-process worker dispatch for scheduled and operations tasks.
+//! Internal in-process dispatch of agents' turns.
 //! Never exposes external HTTP routes or credential payloads.
 
-pub mod confine;
 pub mod module_runner;
 pub mod stopping;
 
@@ -32,12 +31,8 @@ const INSTALLATION_PATH: &str = "state/installation.json";
 const BINDING_DOMAIN: &[u8] = b"hornhoof/work/binding/v1";
 const MAX_ID_LEN: usize = 128;
 const MAX_PROFILE_LEN: usize = 64;
-const MAX_ORDER_CHARS: usize = 2_000;
-const MAX_CHAT_MESSAGE_CHARS: usize = 16_000;
 const MAX_CHAT_HISTORY: usize = 200;
 const MAX_REQUEST_ID_LEN: usize = 80;
-const MAX_PAYLOAD_BYTES: usize = 64 * 1024;
-const MAX_RESPONSE_BYTES: usize = 512 * 1024;
 const PAUSE_POLL_INTERVAL: Duration = Duration::from_millis(25);
 
 /// Pure per-slice instruction compiler registered via the optional
@@ -95,7 +90,6 @@ pub struct Worker {
     pub name: String,
     pub role: String,
     pub binding: String,
-    pub skills: Vec<String>,
 }
 
 /// What permissions of an agent are bound to, not necessarily what it runs on now.
@@ -139,13 +133,6 @@ impl DeliveryError {
             Self::Interrupted => StatusCode::SERVICE_UNAVAILABLE,
         }
     }
-}
-
-/// Whose turn on a task a letter asks for: the executor's work in the task's copy, or the reviewer's.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TaskTurn {
-    Work,
-    Review,
 }
 
 /// What a turn on a task answered: its text and, of a work turn, what became of the hand-in.
@@ -215,7 +202,6 @@ struct InstallationRecord {
 struct BoundAgent {
     worker: Worker,
     member: Value,
-    locale: Option<String>,
     machine_id: Option<String>,
     profile_id: String,
     /// What `binding` was computed from: the subscription the crew bound it to, otherwise the current one.
@@ -314,44 +300,8 @@ impl Dispatch {
             }))
     }
 
-    /// Dispatches a single validated task order to a bound agent.
-    /// Verifies identity/binding at dispatch time; never switches profiles or retries.
-    #[allow(dead_code)]
-    pub async fn ask(&self, agent: &str, binding: &str, order: &str) -> Result<String, StatusCode> {
-        let generation = pause::epoch();
-        if pause::paused_since(generation) {
-            return Err(StatusCode::SERVICE_UNAVAILABLE);
-        }
-
-        let agent_id = valid_id(agent).ok_or(StatusCode::BAD_REQUEST)?;
-        if !is_hex64(binding) {
-            return Err(StatusCode::BAD_REQUEST);
-        }
-        let cleaned_order = clean_order(order).ok_or(StatusCode::BAD_REQUEST)?;
-
-        let bound = self.resolve_bound(agent_id, binding)?;
-        let (message, display_message) = self.store.scoped(|| {
-            synthesize_job(
-                &bound,
-                &cleaned_order,
-                self.compile_instructions,
-                &self.extra_compilers,
-            )
-        })?;
-
-        let body = build_chat_body(&bound, &message, &display_message, &[], None, None)?;
-        if pause::paused_since(generation) {
-            return Err(StatusCode::SERVICE_UNAVAILABLE);
-        }
-
-        self.send_chat(&bound, body, generation, false)
-            .await
-            .map(|reply| reply.text)
-            .map_err(|err| err.status())
-    }
-
-    /// Delivers a conversation turn with explicit `request_id` and public `history`,
-    /// without the scheduled-task prefix. Distinguishes `409 owner_action_required` from plain `409`.
+    /// Delivers a conversation turn with explicit `request_id` and public `history`.
+    /// Distinguishes `409 owner_action_required` from plain `409`.
     #[allow(dead_code)]
     pub async fn deliver(
         &self,
@@ -392,7 +342,7 @@ impl Dispatch {
         history: &[ChatTurn],
         request_id: &str,
         context: &str,
-        task: (&str, TaskTurn),
+        task: &str,
     ) -> Result<TaskReply, DeliveryError> {
         self.deliver_turn(
             agent,
@@ -415,7 +365,7 @@ impl Dispatch {
         history: &[ChatTurn],
         request_id: &str,
         context: &str,
-        task: Option<(&str, TaskTurn)>,
+        task: Option<&str>,
     ) -> Result<TaskReply, DeliveryError> {
         let generation = pause::epoch();
         if pause::paused_since(generation) {
@@ -468,7 +418,7 @@ impl Dispatch {
             return Err(DeliveryError::Status(StatusCode::SERVICE_UNAVAILABLE));
         }
 
-        self.send_chat(&bound, body, generation, true).await
+        self.send_chat(&bound, body, generation).await
     }
 
     async fn send_chat(
@@ -476,7 +426,6 @@ impl Dispatch {
         bound: &BoundAgent,
         body: String,
         generation: u64,
-        detect_owner_action: bool,
     ) -> Result<TaskReply, DeliveryError> {
         let uri = match &bound.machine_id {
             None => agent_chat_route(),
@@ -498,8 +447,7 @@ impl Dispatch {
                     return Err(DeliveryError::Interrupted);
                 }
                 if !status.is_success() {
-                    if detect_owner_action
-                        && status == StatusCode::CONFLICT
+                    if status == StatusCode::CONFLICT
                         && let Some(kind) = parse_owner_action(&bytes)
                     {
                         guard.finish(State::Waiting);
@@ -514,10 +462,12 @@ impl Dispatch {
                     {
                         return Err(DeliveryError::Refused(why));
                     }
-                    // Only an explicit refusal before model execution is safe to repeat.
+                    // Only an explicit refusal before model execution is safe to repeat: a pause, or a
+                    // computer that never took the order.
                     if status == StatusCode::SERVICE_UNAVAILABLE
-                        && !serde_json::from_slice::<Value>(&bytes)
-                            .is_ok_and(|v| v["error"] == pause::REFUSED_MESSAGE)
+                        && !serde_json::from_slice::<Value>(&bytes).is_ok_and(|v| {
+                            v["error"] == pause::REFUSED_MESSAGE || v["code"] == "machine-offline"
+                        })
                     {
                         return Err(DeliveryError::Interrupted);
                     }
@@ -585,8 +535,6 @@ impl Dispatch {
             };
             let model = model_of(member.get("model"));
             let effort = effort_of(member.get("effort"));
-            let locale = explicit_locale(member).or_else(|| crew.locale.clone());
-            let skills = parse_skills(member.get("skills"));
 
             let install = match install_id.as_deref() {
                 Some(id) => id,
@@ -624,10 +572,8 @@ impl Dispatch {
                     name,
                     role,
                     binding,
-                    skills,
                 },
                 member: member.clone(),
-                locale,
                 machine_id,
                 profile_id: subscription.profile_id,
                 bound_subscription,
@@ -683,7 +629,7 @@ impl Dispatch {
             biased;
             _ = wait_paused_since(generation) => return Err(DispatchError::Paused),
             _ = &mut deadline => return Err(DispatchError::Timeout),
-            res = to_bytes(response.into_body(), MAX_RESPONSE_BYTES) => {
+            res = to_bytes(response.into_body(), crate::BODY_BYTES) => {
                 res.map_err(|_| DispatchError::Transport(StatusCode::BAD_GATEWAY))?
             }
         };
@@ -787,7 +733,7 @@ fn synthesize_delivery(
     } else {
         format!("{compiled}\n\n{text}")
     };
-    if message.chars().count() > MAX_CHAT_MESSAGE_CHARS {
+    if message.len() > crate::TEXT_BYTES {
         return Err(StatusCode::PAYLOAD_TOO_LARGE);
     }
     Ok(message)
@@ -799,7 +745,7 @@ fn build_chat_body(
     display_message: &str,
     history: &[Value],
     request_id: Option<&str>,
-    task: Option<(&str, TaskTurn)>,
+    task: Option<&str>,
 ) -> Result<String, StatusCode> {
     let mut payload = Map::new();
     payload.insert("expectedProfile".into(), json!(bound.profile_id));
@@ -810,13 +756,9 @@ fn build_chat_body(
     if let Some(id) = request_id {
         payload.insert("requestId".into(), json!(id));
     }
-    if let Some((id, turn)) = task {
-        let turn = match turn {
-            TaskTurn::Work => "work",
-            TaskTurn::Review => "review",
-        };
+    if let Some(id) = task {
         payload.insert("taskId".into(), json!(id));
-        payload.insert("taskTurn".into(), json!(turn));
+        payload.insert("taskTurn".into(), json!("work"));
     }
     if let Some(model) = &bound.model {
         payload.insert("model".into(), json!(model));
@@ -825,7 +767,7 @@ fn build_chat_body(
         payload.insert("effort".into(), json!(effort));
     }
     let body = Value::Object(payload).to_string();
-    if body.len() > MAX_PAYLOAD_BYTES {
+    if body.len() > crate::BODY_BYTES {
         return Err(StatusCode::PAYLOAD_TOO_LARGE);
     }
     Ok(body)
@@ -864,55 +806,6 @@ fn parse_refusal(bytes: &[u8]) -> Option<String> {
 
 fn lost_turn(bytes: &[u8]) -> bool {
     serde_json::from_slice::<Value>(bytes).is_ok_and(|v| v["code"] == "outcome_unknown")
-}
-
-fn synthesize_job(
-    agent: &BoundAgent,
-    order: &str,
-    compiler: Option<InstructionCompiler>,
-    extra_compilers: &[InstructionCompiler],
-) -> Result<(String, String), StatusCode> {
-    let _ = compiler.ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
-    let compiled = compile_instructions_text(agent, compiler, extra_compilers)?;
-
-    let mut message = format!(
-        "Scheduled task.\nYou are {}, {}.\nRespond in the language of the task order below, regardless of the language of these system instructions.",
-        agent.worker.name, agent.worker.role
-    );
-    if let Some(locale) = &agent.locale {
-        message.push_str(&format!(
-            " If the task order does not specify a language, use locale {locale}."
-        ));
-    }
-    if !compiled.is_empty() {
-        message.push_str("\n\nAgent instructions:\n");
-        message.push_str(&compiled);
-    }
-    message.push_str("\n\nTask order:\n");
-    message.push_str(order);
-
-    if message.trim().is_empty() {
-        return Err(StatusCode::UNPROCESSABLE_ENTITY);
-    }
-    if message.chars().count() > MAX_CHAT_MESSAGE_CHARS {
-        return Err(StatusCode::PAYLOAD_TOO_LARGE);
-    }
-    Ok((message, order.to_owned()))
-}
-
-fn explicit_locale(value: &Value) -> Option<String> {
-    value
-        .get("locale")
-        .or_else(|| value.get("language"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| {
-            !s.is_empty()
-                && s.len() <= 32
-                && s.bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-        })
-        .map(str::to_owned)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1145,20 +1038,6 @@ fn member_id_of(member: &Value) -> Option<&str> {
     member.get("id").and_then(Value::as_str).and_then(valid_id)
 }
 
-fn parse_skills(value: Option<&Value>) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut seen = HashSet::new();
-    for item in value.and_then(Value::as_array).into_iter().flatten() {
-        if let Some(raw) = item.as_str() {
-            let skill = clean_line(raw);
-            if !skill.is_empty() && skill.chars().count() <= 64 && seen.insert(skill.clone()) {
-                out.push(skill);
-            }
-        }
-    }
-    out
-}
-
 pub fn clean_line(s: &str) -> String {
     s.chars()
         .filter(|c| !c.is_control())
@@ -1188,7 +1067,7 @@ fn valid_request_id(raw: &str) -> Option<&str> {
 
 fn clean_chat_text(s: &str) -> Option<String> {
     let cleaned = clean_multiline(s);
-    if cleaned.is_empty() || cleaned.chars().count() > MAX_CHAT_MESSAGE_CHARS {
+    if cleaned.is_empty() || cleaned.len() > crate::TEXT_BYTES {
         return None;
     }
     Some(cleaned)
@@ -1200,7 +1079,11 @@ fn clean_chat_history(history: &[ChatTurn]) -> Option<Vec<Value>> {
     }
     let mut out = Vec::with_capacity(history.len());
     for turn in history {
-        let text = clean_chat_text(&turn.text)?;
+        // The sender bounds a turn of the past: an earlier answer is not refused here for its length.
+        let text = clean_multiline(&turn.text);
+        if text.is_empty() {
+            return None;
+        }
         let role = match turn.role {
             ChatRole::User => "user",
             ChatRole::Assistant => "assistant",
@@ -1208,14 +1091,6 @@ fn clean_chat_history(history: &[ChatTurn]) -> Option<Vec<Value>> {
         out.push(json!({ "role": role, "text": text }));
     }
     Some(out)
-}
-
-fn clean_order(s: &str) -> Option<String> {
-    let cleaned = clean_multiline(s);
-    if cleaned.is_empty() || cleaned.chars().count() > MAX_ORDER_CHARS {
-        return None;
-    }
-    Some(cleaned)
 }
 
 /// The company Stop is one switch for the whole process, and tests of one binary run in parallel.
@@ -1585,10 +1460,8 @@ mod tests {
                 name: "Mira".into(),
                 role: "Pilot".into(),
                 binding: String::new(),
-                skills: Vec::new(),
             },
             member: serde_json::json!({"id":"a","kind":"agent"}),
-            locale: None,
             bound_subscription: "sub".into(),
             bound_profile: "prof".into(),
             machine_id: None,
@@ -1596,12 +1469,13 @@ mod tests {
             model: None,
             effort: None,
         };
-        let (message, _) =
-            synthesize_job(&agent, "Plot the course.", Some(base), &[skills, character]).unwrap();
+        let message =
+            synthesize_delivery(&agent, "Plot the course.", Some(base), &[skills, character])
+                .unwrap();
         let at = |needle: &str| message.find(needle).unwrap();
         assert!(at("Base prompt") < at("Skill block"));
         assert!(at("Skill block") < at("Character aboard"));
-        assert!(at("Character aboard") < at("Task order:\nPlot the course."));
+        assert!(at("Character aboard") < at("Plot the course."));
     }
 
     fn test_compiler(member: &Value, _lang: &str) -> Result<String, &'static str> {
@@ -1615,6 +1489,18 @@ mod tests {
     fn dispatch_with_compiler(router: Router, store: Store) -> Dispatch {
         let compiler: Option<InstructionCompiler> = Some(test_compiler);
         Dispatch::for_test(router, store).with_instruction_compiler(compiler)
+    }
+
+    /// A turn with nothing but its text, told by its status.
+    async fn say(
+        d: &Dispatch,
+        agent: &str,
+        binding: &str,
+        text: &str,
+    ) -> Result<String, StatusCode> {
+        d.deliver(agent, binding, text, &[], "r1")
+            .await
+            .map_err(|err| err.status())
     }
 
     fn agent_state(agent_id: &str) -> Option<State> {
@@ -1641,8 +1527,7 @@ mod tests {
         );
         assert!(ghost_dispatch.staff().unwrap().is_empty());
         assert_eq!(
-            ghost_dispatch
-                .ask("agent-local", &"0".repeat(64), "status")
+            say(&ghost_dispatch, "agent-local", &"0".repeat(64), "status")
                 .await
                 .unwrap_err(),
             StatusCode::NOT_FOUND
@@ -1669,7 +1554,6 @@ mod tests {
         let online_staff = dispatch.staff().unwrap();
         assert_eq!(online_staff.len(), 2);
         assert_eq!(online_staff[0].id, "agent-local");
-        assert_eq!(online_staff[0].skills, vec!["ops-task-watch", "summary"]);
         assert!(is_hex64(&online_staff[0].binding));
         assert_eq!(online_staff[1].id, "agent-remote");
 
@@ -1680,7 +1564,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn ask_dispatches_local_and_remote_with_fixed_headers_and_strict_bindings() {
+    async fn turns_go_local_and_remote_with_fixed_headers_and_strict_bindings() {
         let _guard = pause_test_guard().await;
         let tmp = TempStore::new();
         tmp.write_crew(sample_crew(false));
@@ -1734,14 +1618,12 @@ mod tests {
         let local = &staff[0];
         let remote = &staff[1];
 
-        let reply = dispatch
-            .ask(&local.id, &local.binding, "Собери сводку дня")
+        let reply = say(&dispatch, &local.id, &local.binding, "Собери сводку дня")
             .await
             .unwrap();
         assert_eq!(reply, "Готово, капитан.");
 
-        let remote_reply = dispatch
-            .ask(&remote.id, &remote.binding, "Проверь горизонт")
+        let remote_reply = say(&dispatch, &remote.id, &remote.binding, "Проверь горизонт")
             .await
             .unwrap();
         assert_eq!(remote_reply, "Удалённый ответ.");
@@ -1756,9 +1638,6 @@ mod tests {
             assert_eq!(calls[0].1["model"], "gpt-5");
             assert_eq!(calls[0].1["effort"], "high");
             let synthesized = calls[0].1["message"].as_str().unwrap();
-            assert!(synthesized.contains("Scheduled task."));
-            assert!(!synthesized.contains("Системное задание"));
-            assert!(synthesized.contains("First Officer"));
             assert!(synthesized.contains("Отвечай кратко и по делу."));
             assert!(synthesized.contains("Собери сводку дня"));
             assert_ne!(synthesized, calls[0].1["displayMessage"].as_str().unwrap());
@@ -1779,8 +1658,7 @@ mod tests {
             let mut mutated = sample_crew(false);
             mutate(&mut mutated);
             tmp.write_crew(mutated);
-            let err = dispatch
-                .ask(&local.id, &local.binding, "Собери сводку дня")
+            let err = say(&dispatch, &local.id, &local.binding, "Собери сводку дня")
                 .await
                 .unwrap_err();
             assert_eq!(err, StatusCode::CONFLICT);
@@ -1788,8 +1666,55 @@ mod tests {
         assert_eq!(captured.lock().unwrap().len(), 2);
     }
 
+    /// The instructions, the crew's context and the letter go to the model as one text, whole.
     #[tokio::test]
-    async fn ask_fails_before_charging_without_truncation_on_bounds_or_assembly_error() {
+    async fn a_large_context_reaches_the_chat_whole_with_the_letter() {
+        let _guard = pause_test_guard().await;
+        let tmp = TempStore::new();
+        tmp.write_crew(sample_crew(true));
+        let got = Arc::new(Mutex::new(Value::Null));
+        let kept = got.clone();
+        let router = Router::new().route(
+            "/api/shared/providers/chat",
+            post(move |Json(body): Json<Value>| {
+                *kept.lock().unwrap() = body;
+                async { Json(json!({ "reply": "ok" })) }
+            }),
+        );
+        let dispatch = dispatch_with_compiler(router, tmp.store.clone());
+        let worker = dispatch.staff().unwrap()[0].clone();
+        let context = "Экипаж и навыки. ".repeat(7_000);
+        assert!(context.len() > 180_000);
+        dispatch
+            .deliver_with_context(&worker.id, &worker.binding, "Письмо", &[], "r1", &context)
+            .await
+            .unwrap();
+        let body = got.lock().unwrap().clone();
+        let message = body["message"].as_str().unwrap();
+        assert!(message.contains(context.trim()), "{}", message.len());
+        assert!(message.ends_with("Письмо"));
+        assert_eq!(body["displayMessage"], "Письмо");
+    }
+
+    #[tokio::test]
+    async fn the_longest_reply_of_a_paid_turn_comes_back_whole() {
+        let _guard = pause_test_guard().await;
+        let tmp = TempStore::new();
+        tmp.write_crew(sample_crew(true));
+        let router = Router::new().route(
+            "/api/shared/providers/chat",
+            post(|| async { Json(json!({ "reply": "\"".repeat(crate::TEXT_BYTES) })) }),
+        );
+        let dispatch = dispatch_with_compiler(router, tmp.store.clone());
+        let worker = dispatch.staff().unwrap()[0].clone();
+        let reply = say(&dispatch, &worker.id, &worker.binding, "Check status")
+            .await
+            .unwrap();
+        assert_eq!(reply.len(), crate::TEXT_BYTES);
+    }
+
+    #[tokio::test]
+    async fn a_turn_fails_before_charging_without_truncation_on_bounds_or_assembly_error() {
         let _guard = pause_test_guard().await;
         let tmp = TempStore::new();
         tmp.write_crew(sample_crew(true));
@@ -1811,28 +1736,15 @@ mod tests {
             }),
         );
 
-        // Missing compiler must refuse before charging (no silent fallback ignoring skills).
-        let no_compiler =
-            Dispatch::for_test(router.clone(), tmp.store.clone()).with_instruction_compiler(None);
-        let worker = no_compiler.staff().unwrap()[0].clone();
-        assert_eq!(
-            no_compiler
-                .ask(&worker.id, &worker.binding, "Check status")
-                .await
-                .unwrap_err(),
-            StatusCode::SERVICE_UNAVAILABLE
-        );
-        assert_eq!(hits.load(Ordering::SeqCst), 0);
-
         // Compiler assembly error must fail before charging (never sends empty).
         fn fail_compile(_: &Value, _: &str) -> Result<String, &'static str> {
             Err("too long")
         }
         let failing = Dispatch::for_test(router.clone(), tmp.store.clone())
             .with_instruction_compiler(Some(fail_compile));
+        let worker = failing.staff().unwrap()[0].clone();
         assert_eq!(
-            failing
-                .ask(&worker.id, &worker.binding, "Check status")
+            say(&failing, &worker.id, &worker.binding, "Check status")
                 .await
                 .unwrap_err(),
             StatusCode::UNPROCESSABLE_ENTITY
@@ -1841,38 +1753,36 @@ mod tests {
 
         // Oversized compiled message must fail with 413 instead of silently clipping.
         fn huge_compile(_: &Value, _: &str) -> Result<String, &'static str> {
-            Ok("x".repeat(MAX_CHAT_MESSAGE_CHARS + 1))
+            Ok("x".repeat(crate::TEXT_BYTES + 1))
         }
         let oversized = Dispatch::for_test(router.clone(), tmp.store.clone())
             .with_instruction_compiler(Some(huge_compile));
         assert_eq!(
-            oversized
-                .ask(&worker.id, &worker.binding, "Check status")
+            say(&oversized, &worker.id, &worker.binding, "Check status")
                 .await
                 .unwrap_err(),
             StatusCode::PAYLOAD_TOO_LARGE
         );
         assert_eq!(hits.load(Ordering::SeqCst), 0);
 
-        // Order over MAX_ORDER_CHARS fails with 400 before charging.
+        // A text over TEXT_BYTES fails with 400 before charging.
         let dispatch = dispatch_with_compiler(router, tmp.store.clone());
         assert_eq!(
-            dispatch
-                .ask(
-                    &worker.id,
-                    &worker.binding,
-                    &"z".repeat(MAX_ORDER_CHARS + 1)
-                )
-                .await
-                .unwrap_err(),
+            say(
+                &dispatch,
+                &worker.id,
+                &worker.binding,
+                &"z".repeat(crate::TEXT_BYTES + 1)
+            )
+            .await
+            .unwrap_err(),
             StatusCode::BAD_REQUEST
         );
         assert_eq!(hits.load(Ordering::SeqCst), 0);
 
-        // Valid 1500-char order is preserved completely in both message and displayMessage (never clipped to 1000).
+        // A long text is preserved completely in both message and displayMessage.
         let long_order = "q".repeat(1500);
-        dispatch
-            .ask(&worker.id, &worker.binding, &long_order)
+        say(&dispatch, &worker.id, &worker.binding, &long_order)
             .await
             .unwrap();
         assert_eq!(hits.load(Ordering::SeqCst), 1);
@@ -1926,8 +1836,7 @@ mod tests {
         pause::set(true);
         sync_pause_watch();
         assert_eq!(
-            dispatch
-                .ask(&local.id, &local.binding, "Plan")
+            say(&dispatch, &local.id, &local.binding, "Plan")
                 .await
                 .unwrap_err(),
             StatusCode::SERVICE_UNAVAILABLE
@@ -1943,8 +1852,8 @@ mod tests {
         let l_bind = local.binding.clone();
         let r_id = remote.id.clone();
         let r_bind = remote.binding.clone();
-        let h_local = tokio::spawn(async move { d_local.ask(&l_id, &l_bind, "Plan").await });
-        let h_remote = tokio::spawn(async move { d_remote.ask(&r_id, &r_bind, "Scan").await });
+        let h_local = tokio::spawn(async move { say(&d_local, &l_id, &l_bind, "Plan").await });
+        let h_remote = tokio::spawn(async move { say(&d_remote, &r_id, &r_bind, "Scan").await });
 
         tokio::time::sleep(Duration::from_millis(40)).await;
         assert_eq!(agent_state(&local.id), Some(State::Working));
@@ -2029,7 +1938,7 @@ mod tests {
         let d_busy = dispatch.clone();
         let id = local.id.clone();
         let bind = local.binding.clone();
-        let task = tokio::spawn(async move { d_busy.ask(&id, &bind, "Work").await });
+        let task = tokio::spawn(async move { say(&d_busy, &id, &bind, "Work").await });
         tokio::time::sleep(Duration::from_millis(25)).await;
         assert_eq!(agent_state(&local.id), Some(State::Working));
         assert_eq!(task.await.unwrap().unwrap(), "done");
@@ -2042,16 +1951,14 @@ mod tests {
             ("busy", StatusCode::CONFLICT, State::Failure),
         ] {
             *mode.lock().unwrap() = m;
-            let status = dispatch
-                .ask(&local.id, &local.binding, "Check")
+            let status = say(&dispatch, &local.id, &local.binding, "Check")
                 .await
                 .unwrap_err();
             assert_eq!(status, expected_status);
             assert_eq!(agent_state(&local.id), Some(expected_state));
         }
         assert_eq!(
-            dispatch
-                .ask(&remote.id, &remote.binding, "Check")
+            say(&dispatch, &remote.id, &remote.binding, "Check")
                 .await
                 .unwrap_err(),
             StatusCode::SERVICE_UNAVAILABLE
@@ -2100,9 +2007,9 @@ mod tests {
         );
         let w = dispatch.staff().unwrap()[0].clone();
 
-        // Abort ask() mid-flight -> Cancelled + slot released.
+        // Abort a turn mid-flight -> Cancelled + slot released.
         let (d, id, bind) = (dispatch.clone(), w.id.clone(), w.binding.clone());
-        let ask_task = tokio::spawn(async move { d.ask(&id, &bind, "Abort me").await });
+        let ask_task = tokio::spawn(async move { say(&d, &id, &bind, "Abort me").await });
         entered.notified().await;
         assert_eq!(agent_state(&w.id), Some(State::Working));
         ask_task.abort();
@@ -2110,7 +2017,9 @@ mod tests {
         assert_eq!(agent_state(&w.id), Some(State::Cancelled));
         stall.store(false, Ordering::SeqCst);
         assert_eq!(
-            dispatch.ask(&w.id, &w.binding, "After drop").await.unwrap(),
+            say(&dispatch, &w.id, &w.binding, "After drop")
+                .await
+                .unwrap(),
             "recovered-ask"
         );
         assert_eq!(agent_state(&w.id), Some(State::Finished));
@@ -2129,7 +2038,7 @@ mod tests {
         let w = dispatch.staff().unwrap()[0].clone();
 
         let (d, id, bind) = (dispatch.clone(), w.id.clone(), w.binding.clone());
-        let paused_task = tokio::spawn(async move { d.ask(&id, &bind, "Before pause").await });
+        let paused_task = tokio::spawn(async move { say(&d, &id, &bind, "Before pause").await });
         entered.notified().await;
         pause::set(true);
         sync_pause_watch();
@@ -2143,8 +2052,7 @@ mod tests {
 
         stall.store(false, Ordering::SeqCst);
         assert_eq!(
-            dispatch
-                .ask(&w.id, &w.binding, "After resume")
+            say(&dispatch, &w.id, &w.binding, "After resume")
                 .await
                 .unwrap(),
             "recovered-ask"
@@ -2187,12 +2095,11 @@ mod tests {
         let (local, remote) = (staff[0].clone(), staff[1].clone());
 
         let (d, id, bind) = (dispatch.clone(), local.id.clone(), local.binding.clone());
-        let first = tokio::spawn(async move { d.ask(&id, &bind, "Primary").await });
+        let first = tokio::spawn(async move { say(&d, &id, &bind, "Primary").await });
         entered.notified().await;
 
         assert_eq!(
-            dispatch
-                .ask(&local.id, &local.binding, "Duplicate")
+            say(&dispatch, &local.id, &local.binding, "Duplicate")
                 .await
                 .unwrap_err(),
             StatusCode::LOCKED
@@ -2201,8 +2108,7 @@ mod tests {
         assert_eq!(agent_state(&local.id), Some(State::Working));
 
         assert_eq!(
-            dispatch
-                .ask(&remote.id, &remote.binding, "Parallel")
+            say(&dispatch, &remote.id, &remote.binding, "Parallel")
                 .await
                 .unwrap(),
             "remote-ok"
@@ -2213,8 +2119,7 @@ mod tests {
         assert_eq!(first.await.unwrap().unwrap(), "ok-0");
         assert_eq!(agent_state(&local.id), Some(State::Finished));
         assert_eq!(
-            dispatch
-                .ask(&local.id, &local.binding, "Next")
+            say(&dispatch, &local.id, &local.binding, "Next")
                 .await
                 .unwrap(),
             "ok-1"
@@ -2327,7 +2232,9 @@ mod tests {
 
         tmp.write_crew(two_seats(true));
         assert_eq!(d.bound_agent("agent-1").unwrap().unwrap(), at_main);
-        d.ask("agent-1", &at_main.binding, "report").await.unwrap();
+        say(&d, "agent-1", &at_main.binding, "report")
+            .await
+            .unwrap();
         let sent = captured.lock().unwrap()[0].1.clone();
         assert_eq!(
             (&sent["expectedProfile"], &sent["model"]),
@@ -2342,7 +2249,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn deliver_sends_request_id_and_history_without_scheduled_prefix_local_and_remote() {
+    async fn deliver_sends_request_id_and_history_local_and_remote() {
         let _guard = pause_test_guard().await;
         let tmp = TempStore::new();
         tmp.write_crew(sample_crew(false));
@@ -2399,11 +2306,7 @@ mod tests {
             json!([{"role":"user","text":"Привет"},{"role":"assistant","text":"Слушаю."}])
         );
         let msg = calls[0].1["message"].as_str().unwrap();
-        assert!(
-            !msg.contains("Scheduled task.")
-                && msg.contains("Отвечай кратко и по делу.")
-                && msg.ends_with("План")
-        );
+        assert!(msg.contains("Отвечай кратко и по делу.") && msg.ends_with("План"));
         assert_eq!(
             (&calls[1].1["history"], &calls[1].1["message"]),
             (&json!([]), &json!("Статус"))
@@ -2435,7 +2338,7 @@ mod tests {
                 &[],
                 "req-task",
                 "",
-                ("t-1", TaskTurn::Work),
+                "t-1",
             )
             .await
             .unwrap();
@@ -2477,8 +2380,14 @@ mod tests {
             call("refused").await.unwrap_err(),
             DeliveryError::Status(StatusCode::SERVICE_UNAVAILABLE)
         );
+        // A computer that is offline never had the turn: nothing of it can be running.
+        status.lock().unwrap().1 = json!({"error":"machine-offline","code":"machine-offline"});
+        assert_eq!(
+            call("offline").await.unwrap_err(),
+            DeliveryError::Status(StatusCode::SERVICE_UNAVAILABLE)
+        );
         let calls = captured.lock().unwrap();
-        assert_eq!(calls.len(), 2);
+        assert_eq!(calls.len(), 3);
         for (_, payload) in calls.iter() {
             assert_eq!(payload["displayMessage"], "Visible");
             assert_eq!(payload["history"], json!([]));

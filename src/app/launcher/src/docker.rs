@@ -47,23 +47,8 @@ pub const CONTAINER_PORT: &str = "8080/tcp";
 const APP_BIN: &str = "/Applications/Docker.app/Contents/Resources/bin";
 const STDERR_LINES: usize = 12;
 
-/// A process of docker that runs on, with its standard input and output taken by the caller (`spawn`): the box
-/// that is run with `-i` and the relay that is run with `exec -i`. Its standard error is nobody's.
-pub trait Piped: Send {
-    fn take_stdin(&mut self) -> Option<Box<dyn std::io::Write + Send>>;
-    fn take_stdout(&mut self) -> Option<Box<dyn std::io::Read + Send>>;
-    /// `Some(exit code)` when it has ended (-1: by a signal), `None` while it goes on.
-    fn try_wait(&mut self) -> std::io::Result<Option<i32>>;
-}
-
 pub trait Docker {
     fn run(&self, args: &[&str]) -> std::io::Result<Output>;
-
-    /// Starts docker with `args` and gives it back at once, with the standard input and output as pipes. A docker
-    /// that cannot do it says so.
-    fn spawn(&self, _args: &[&str]) -> std::io::Result<Box<dyn Piped>> {
-        Err(std::io::Error::other("no processes that go on"))
-    }
 
     fn run_to_file(&self, args: &[&str], mut out: std::fs::File) -> std::io::Result<Output> {
         use std::io::Write;
@@ -151,20 +136,6 @@ impl Docker for RealDocker {
             .output()
     }
 
-    fn spawn(&self, args: &[&str]) -> std::io::Result<Box<dyn Piped>> {
-        let mut child = self
-            .command(args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()?;
-        Ok(Box::new(Running {
-            stdin: child.stdin.take(),
-            stdout: child.stdout.take(),
-            child,
-        }))
-    }
-
     fn run_from_file(&self, args: &[&str], input: std::fs::File) -> std::io::Result<Output> {
         self.command(args)
             .stdin(Stdio::from(input))
@@ -186,35 +157,6 @@ impl Docker for RealDocker {
             let _ = stdin.write_all(input);
         }
         child.wait_with_output()
-    }
-}
-
-/// A process that `RealDocker::spawn` started.
-struct Running {
-    child: std::process::Child,
-    stdin: Option<std::process::ChildStdin>,
-    stdout: Option<std::process::ChildStdout>,
-}
-
-fn code_of(status: std::process::ExitStatus) -> i32 {
-    status.code().unwrap_or(-1)
-}
-
-impl Piped for Running {
-    fn take_stdin(&mut self) -> Option<Box<dyn std::io::Write + Send>> {
-        self.stdin
-            .take()
-            .map(|s| Box::new(s) as Box<dyn std::io::Write + Send>)
-    }
-
-    fn take_stdout(&mut self) -> Option<Box<dyn std::io::Read + Send>> {
-        self.stdout
-            .take()
-            .map(|s| Box::new(s) as Box<dyn std::io::Read + Send>)
-    }
-
-    fn try_wait(&mut self) -> std::io::Result<Option<i32>> {
-        Ok(self.child.try_wait()?.map(code_of))
     }
 }
 

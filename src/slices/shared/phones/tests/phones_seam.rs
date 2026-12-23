@@ -62,6 +62,7 @@ fn wire(phone: &Reported) -> Value {
         Standing::Device => "device",
         Standing::Unauthorized => "unauthorized",
         Standing::Offline => "offline",
+        Standing::Unpaired => "unpaired",
     };
     json!({
         "hardwareKey": phone.hardware_key,

@@ -49,7 +49,7 @@ describe("U4: the terminal is a page of the host", () => {
   it("lies over the screen it came from, which stays mounted and out of reach", () => {
     expect(panelAt).toBeGreaterThan(0);
     expect(pageAt).toBeGreaterThan(panelAt);
-    expect(previewSrc.slice(panelAt)).toMatch(/^\{shownPanel && shownPanel !== "chat" && !showGuide && \(\s*<div inert=\{panel === "terminal"\}>\s*<Window\s/);
+    expect(previewSrc.slice(panelAt)).toMatch(/^\{shownPanel && shownPanel !== "chat" && !showGuide && \(\s*<div inert=\{panel === "terminal"\} hidden=\{panel === "chat"\}>\s*<Window\s/);
   });
 
   it("keeps the chat of the communication centre mounted under it, however the chat was opened", () => {
@@ -68,6 +68,13 @@ describe("U4: the terminal is a page of the host", () => {
     expect(ways).toHaveLength(3);
     expect(previewSrc).toMatch(/useSetupTerminal\(\{[\s\S]*?open: openAgentTerminal,/);
     expect(pageSrc).toMatch(/s\.open\(id, "setup"\)/);
+  });
+
+  it("opens the personal talk with the agent of the card in the centre, over the card", () => {
+    expect(previewSrc).toContain("onChat={openAgentChat}");
+    expect(previewSrc).toMatch(/function openAgentChat\(id: string\) \{[\s\S]{0,200}comms\.workChat\.onSelectThread\(\{ kind: "direct", id \}\);\s+go\("chat"\);/);
+    expect(previewSrc).toContain('(panel === "terminal" || panel === "chat") && panels.at(-2) === "crew"');
+    expect(previewSrc).toContain('if (panel !== "crew" && !overCard) openProfile(undefined);');
   });
 
   it("has no big text button to the terminal on the home screen", () => {

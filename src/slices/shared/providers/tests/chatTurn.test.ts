@@ -22,7 +22,7 @@ function server(status: number, body: unknown) {
   });
   return asked;
 }
-const turn = (): Promise<ChatTurn> => chatTurnAt(base, "main", "Do the task", [], undefined, undefined, "lara", undefined, undefined, "req-1", "task-7");
+const turn = (): Promise<ChatTurn> => chatTurnAt(base, "main", "Do the task", [], undefined, undefined, "lara", undefined, "req-1", "task-7");
 
 test("a turn with handIn gives the text and the handIn read; one request", async () => {
   const asked = server(200, { reply: "  Done.  ", handIn: { outcome: "taken", commit: "abc1234" } });

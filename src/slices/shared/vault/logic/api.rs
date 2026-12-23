@@ -12,10 +12,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{
-    collections::BTreeMap,
-    sync::{Arc, Mutex, OnceLock},
-};
+use std::sync::{Arc, Mutex, OnceLock};
 
 #[path = "lines.rs"]
 mod lines;
@@ -104,10 +101,8 @@ pub(super) struct Vault {
     store: SliceStore,
     secret: Option<Dir>,
     writing: Mutex<()>,
-    /// The listener agents take from, once one line was opened.
-    address: OnceLock<Option<String>>,
-    /// The tokens of the running lines.
-    lines: Mutex<BTreeMap<String, lines::Holder>>,
+    /// The running lines and whose each is.
+    lines: app_platform::access::lines::Lines<lines::Holder>,
     /// Where the lines take from when this installation joined a ship: the book above is then not theirs.
     ship: Box<Ship>,
 }
@@ -120,8 +115,7 @@ impl Vault {
             store,
             secret,
             writing: Mutex::new(()),
-            address: OnceLock::new(),
-            lines: Mutex::default(),
+            lines: Default::default(),
             ship: Box::new(app_platform::ports::ship_vault::ask),
         }
     }
@@ -299,8 +293,14 @@ pub(super) fn end_line(token: &str) {
 }
 
 /// What an agent on another computer of the fleet asks, for `operations.rs`.
-pub(super) fn asked(agent: &str, task: Option<String>, name: Option<&str>, reason: &str) -> Value {
-    lines::asked(&vault(), agent, task, name, reason)
+pub(super) fn asked(
+    agent: &str,
+    task: Option<String>,
+    name: Option<&str>,
+    reason: &str,
+    notes: Option<&Value>,
+) -> Value {
+    lines::asked(&vault(), agent, task, name, reason, notes)
 }
 
 /// An entry's key taken for the owner, written in its log like every taking.

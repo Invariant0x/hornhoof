@@ -1,14 +1,12 @@
 //! The orders to a phone of another machine (contract v2, part 3): the machine takes them (`take_order`, which never
 //! waits) and says what became of each (`finish_order`). Here the test is the machine. Every name here is made up.
-use super::super::agent;
 use super::super::driver::DEADLINE;
 use super::super::fleet::Standing;
 use super::super::joint::at_once;
-use super::super::phones_agent::{code, done};
+use super::super::phones_agent::{Outcome, code, done};
 use super::super::phones_fleet::usb;
 use super::super::phones_rig::*;
 use super::super::phones_seam::ORDERED;
-use super::super::work::Turn;
 use super::super::*;
 use super::{Joint, joint};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -68,7 +66,7 @@ async fn an_order_is_given_once_out_of_time_before_that_it_is_timeout_after_it_o
     assert_eq!(order["hardwareKey"], key_of_first());
     assert_eq!(
         (&order["verb"], &order["args"]),
-        (&json!("tap"), &json!({"x": 10, "y": 20}))
+        (&json!("shell"), &json!({"command": "input tap 10 20"}))
     );
     let left = order["limitMs"].as_u64().unwrap_or(0);
     assert!((1..=15_000).contains(&left), "{order}");
@@ -95,29 +93,26 @@ async fn each_word_of_a_refusal_is_its_own_for_the_agent_and_a_captured_frame_go
         });
         assert_eq!(code(&outcome), Some(told), "{said}");
     }
-    let (outcome, ()) = tokio::join!(j.asks(7, "capture", json!({})), async {
+    let (outcome, ()) = tokio::join!(j.asks(7, "screen", json!({})), async {
         j.up().await;
         let order = j.take();
         assert_eq!(order["verb"], "capture");
         let frame = json!({"mime": "image/png", "base64": STANDARD.encode(screen_png())});
         j.finish(&order, json!({"status": "done", "frame": frame}));
     });
-    assert!(done(&outcome));
-    assert_eq!(j.next_turn_takes(7).await, Some(screen_png()));
+    assert_eq!(outcome, Outcome::Png(screen_png()));
 }
 
 #[tokio::test]
-async fn an_order_is_not_given_when_the_turn_closed_the_server_paused_the_machine_went_or_the_phone_was_stopped()
- {
+async fn an_order_is_not_given_when_the_server_paused_the_machine_went_or_the_phone_was_stopped() {
     let j = joint().await;
     j.scene.hold();
     let stop = format!("/phones/{}/stop", j.phone);
-    for (n, what) in (1..).zip(["turn", "pause", "machine", "stop"]) {
+    for (n, what) in (1..).zip(["pause", "machine", "stop"]) {
         let asked = DEADLINE.scope(within(2000), j.taps(n));
         let (outcome, ()) = tokio::join!(asked, async {
             j.up().await;
             match what {
-                "turn" => j.rig.facts.end("a1", "turn-a1", Turn::Over),
                 "pause" => j.bridge.pause.set(true),
                 "machine" => j.scene.machine("m1", "offline", Some("mate")),
                 _ => {
@@ -145,7 +140,7 @@ async fn an_order_is_not_given_for_a_phone_its_machine_does_not_report_ready() {
         phone.standing = standing;
         j.scene.reports("m1", Some(vec![phone]));
     };
-    let refused = |outcome: &Option<agent::Outcome>| {
+    let refused = |outcome: &Outcome| {
         let refused = code(outcome);
         assert!(refused.is_some_and(|c| c != "timeout"), "{refused:?}");
     };

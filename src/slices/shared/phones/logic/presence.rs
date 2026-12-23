@@ -3,14 +3,14 @@
 //! offline, not listed). computer_offline: the machine of a phone plugged into another computer is not online. A phone of
 //! another machine is there by what its machine reports of its key (F69); two machines that report it are a conflict.
 //!
-//! The queue asks about a phone through `Links`, and the bridge answers from the last list of adb it took (every look at
-//! the phones of the panel takes one) and from the reports of the machines; nothing in the queue reaches adb.
+//! The lending asks about a phone through `Links`, and the bridge answers from the last list of adb it took (every look at
+//! the phones of the panel takes one) and from the reports of the machines; nothing in the lending reaches adb.
 use super::{
     adb::Device,
     fleet::{Fleet, Sight, Standing},
+    lending::{Machine, Work},
     registry::Phone,
     session::Bridge,
-    work::{Machine, Work},
 };
 use std::sync::{Arc, Mutex};
 
@@ -150,7 +150,9 @@ pub(super) fn remote(phone: &Phone, sight: &Sight) -> Link {
         [(_, reported)] => match reported.standing {
             Standing::Device => Link::READY,
             Standing::Unauthorized => trouble(Connection::NotConnected, Problem::Unauthorized),
-            Standing::Offline => trouble(Connection::NotConnected, Problem::Offline),
+            Standing::Offline | Standing::Unpaired => {
+                trouble(Connection::NotConnected, Problem::Offline)
+            }
         },
         _ => trouble(Connection::Conflict, Problem::Conflict),
     }
@@ -175,11 +177,11 @@ pub(super) fn kind(
     })
 }
 
-/// How the queue asks whether a phone of this computer is there.
+/// How the lending asks whether a phone of this computer is there.
 pub(super) trait Links: Send + Sync {
     fn of(&self, phone: &Phone) -> Link;
 }
-/// The question, once the bridge has told the queue how to answer it; before that nothing says a phone is away.
+/// The question, once the bridge has said how to answer it; before that nothing says a phone is away.
 #[derive(Default)]
 pub(super) struct Ask(Mutex<Option<Arc<dyn Links>>>);
 impl Ask {
@@ -207,7 +209,7 @@ impl Latest {
         Self {
             seen: bridge.seen.clone(),
             fleet: bridge.fleet.clone(),
-            work: bridge.queue.work(),
+            work: bridge.lending.work(),
         }
     }
 }

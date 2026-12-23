@@ -5,6 +5,8 @@ import {
   ArrowUpRight,
   ChevronRight,
   ChevronsUp,
+  Maximize2,
+  Minimize2,
   SearchX,
   CirclePause,
   Columns3,
@@ -26,7 +28,6 @@ import type {
   Directory,
   Member,
   TaskContribution,
-  TaskDepartments,
   HandIn,
   WorkItem,
   Subgoal,
@@ -58,15 +59,12 @@ import {
   type Status,
 } from "./model";
 import { Button, Checkbox, CutFrame, Select, Tabs } from "#controls";
-import { AcceptClosed, AcceptControls } from "./AcceptancePanel";
+import { AcceptControls } from "./AcceptancePanel";
 import Goals from "./Goals";
 import { Avatar, DifficultyBadge, DifficultySelect, Due, TaskMeta, Who, State } from "./TaskParts";
 import TaskRun, { type Execution } from "./TaskRun";
-import ReviewPanel from "./ReviewPanel";
-import { postDecision } from "./decision";
-import { assignReviewer, isDevelopment } from "./review";
-import { RepositoryField, useRepositoryChoices } from "./RepositoryField";
-import { boardSave, taskSubmitter, whenSaved, type SaveFailure } from "./repositories";
+import TaskFiles from "./TaskFiles";
+import { boardSave, taskSubmitter, whenSaved, type SaveFailure } from "./save";
 import { HandInStatus, withHandIn, type HandInRetry } from "./handIn";
 import { useCopy, useLocale } from "#locale";
 import { copy } from "./copy";
@@ -393,32 +391,17 @@ type PanelProps = Execution & {
   index: Index;
   canWrite: boolean;
   owner: boolean;
+  /** The server takes this viewer's files. */
+  canAttach?: boolean;
   guided: boolean;
   close: () => void;
   save: (draft: WorkItem, statusSeen?: Status) => void | Promise<boolean>;
-  loadDepartments?: TaskDepartments;
-  accept: (item: WorkItem, contributions?: readonly TaskContribution[], withoutReview?: string) => void;
-  /** The owner's «слить» or «оставить веткой»; absent when the viewer may not. */
-  decide?: (taskId: string, value: "merge" | "keep", head: string) => void;
-  /** F91: puts a development task on review; absent when the viewer may not. */
-  review?: (taskId: string, reviewerId: string) => void;
-  /** F91: runs the assigned reviewer's turn; absent when the host gives none. */
-  runReview?: (taskId: string) => void;
-  /** F91 R6: the host's words for a refused reviewer's turn (`AssignmentsProps.reviewRefusalPhrase`). */
-  refusalPhrase?: AssignmentsProps["reviewRefusalPhrase"];
-  directory: Directory;
+  accept: (item: WorkItem, contributions?: readonly TaskContribution[]) => void;
   jump?: Jump;
-  /** F07: the host's tools for a saved task's copy (its repository); none without the port. */
-  copyTools?: AssignmentsProps["copyTools"];
   /** F91: retrying the hand-in of the task's prepared work, when the host offers it. */
   handIn?: HandInRetry;
 };
 
-/** F07: the copy tools wait while the work is paused, while this task runs or a save is under way, and
- * without the right to write. */
-export function copyToolsLocked(state: { paused?: boolean; saving: boolean; running: boolean; canWrite: boolean }) {
-  return !!state.paused || state.saving || state.running || !state.canWrite;
-}
 /** What the board writes over and through, read at the time of a write: a save or a retried hand-in may come after
  * a wait, so neither takes them from the render that started it. */
 export type BoardNow = {
@@ -488,16 +471,12 @@ export function Panel({
   index,
   canWrite,
   owner,
+  canAttach,
   guided,
   paused,
   close,
   save,
   accept,
-  decide,
-  review,
-  runReview,
-  refusalPhrase,
-  directory,
   jump,
   draft,
   assignOnly,
@@ -506,13 +485,12 @@ export function Panel({
   failure,
   onMeeting,
   onSendToPhone,
-  loadDepartments,
-  copyTools,
   handIn,
 }: PanelProps) {
   const t = useCopy(copy);
   const dueId = useId();
   const [editing, edit] = useState(draft || assignOnly);
+  const [wide, widen] = useState(false);
   // Only what the person changed is kept: every other field is the task's own at the time it is shown or saved.
   const [edits, change] = useState<FormEdits>({});
   const [owners, mark] = useState<OwnerMarks>({});
@@ -527,11 +505,12 @@ export function Panel({
   const statusOptions = allowedStatuses(draft ? undefined : item, runningTask === item.id);
   const canAccept = canAcceptTask(item, { owner, locked, draft, canWrite });
   const people = [...index.people.values()];
-  // F07: a new task may be given a repository its department allows (read when the form opens).
-  const repositories = useRepositoryChoices(loadDepartments, draft && !locked);
   // One save per press; closing the form cancels the request still under way.
   const [submitter] = useState(taskSubmitter);
-  useEffect(() => () => submitter.cancel(), [submitter]);
+  useEffect(() => {
+    submitter.open();
+    return () => submitter.cancel();
+  }, [submitter]);
   const goalTitle = subgoals.find((g) => g.id === item.goalId)?.title;
   const patch = (next: FormEdits) => {
     change((prev) => editsAfter(item, prev, next));
@@ -549,12 +528,8 @@ export function Panel({
     focused.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setSaving(true);
     try {
-      // A refusal leaves the form as it is: the draft and its repository stay to be corrected.
-      const refused = await submitter.submit(form, {
-        draft,
-        save: (next) => save(next, statusSeen),
-        load: loadDepartments,
-      });
+      // A refusal leaves the form as it is: the draft stays to be corrected.
+      const refused = await submitter.submit(form, (next) => save(next, statusSeen));
       if (refused === "busy" || refused === "cancelled") return;
       if (refused) return fail(refused);
       edit(false);
@@ -599,6 +574,7 @@ export function Panel({
     >
       <aside
         className={s.panel}
+        data-wide={wide && !assignOnly}
         role="dialog"
         aria-label={assignOnly ? t.assign : draft ? t.newTask : t.details}
         aria-modal="true"
@@ -606,6 +582,11 @@ export function Panel({
       >
         <header>
           {assignOnly ? <h3>{t.who}</h3> : <State status={item.status} />}
+          {!assignOnly && (
+            <button type="button" className={`${s.icon} ${s.widen}`} aria-label={wide ? t.narrow : t.widen} onClick={() => widen(!wide)}>
+              {wide ? <Minimize2 /> : <Maximize2 />}
+            </button>
+          )}
           <button type="button" className={s.icon} aria-label={t.close} onClick={close}>
             <X />
           </button>
@@ -657,18 +638,10 @@ export function Panel({
                       />
                     </label>
                   )}
-                  {draft && (
-                    <RepositoryField
-                      choices={repositories}
-                      value={form.repository}
-                      disabled={!canWrite || saving}
-                      onChange={(repository) => patch({ repository })}
-                    />
-                  )}
                   <Checkbox
                     className={s.tick}
-                    checked={!!form.code || !!form.repository}
-                    disabled={!canWrite || saving || locked || !!form.repository}
+                    checked={!!form.code}
+                    disabled={!canWrite || saving || locked}
                     onChange={(e) => patch({ code: e.target.checked || undefined })}
                   >
                     {t.withCode}
@@ -820,24 +793,7 @@ export function Panel({
                 runningTask={runningTask}
                 failure={failure}
               />
-              {isDevelopment(item) && !draft && (
-                <ReviewPanel
-                  item={item}
-                  index={index}
-                  directory={directory}
-                  onAssign={review && canWrite && !item.acceptance ? (id) => review(item.id, id) : undefined}
-                  onDecide={decide && canWrite && !item.acceptance ? (value, head) => decide(item.id, value, head) : undefined}
-                  onRun={runReview && canWrite && !item.acceptance ? () => runReview(item.id) : undefined}
-                  running={!!runningTask}
-                  refusalPhrase={refusalPhrase}
-                />
-              )}
-              {!draft &&
-                item.repository &&
-                copyTools?.(
-                  item,
-                  copyToolsLocked({ paused, saving, running: runningTask === item.id, canWrite }),
-                )}
+              {!draft && <TaskFiles key={item.id} taskId={item.id} changed={item.output?.at} canAttach={!!canAttach && canWrite} />}
               {!draft && (
                 <HandInStatus
                   item={item}
@@ -869,23 +825,19 @@ export function Panel({
                   </Button>
                 )}
                 {canAccept && (
-                  isDevelopment(item) ? (
-                    <AcceptClosed />
-                  ) : (
-                    <AcceptControls
-                      item={item}
-                      index={index}
-                      disabled={!!runningTask}
-                      onAccept={(contributions, withoutReview) => {
-                        try {
-                          accept(item, contributions, withoutReview);
-                        } catch (e) {
-                          fail(e instanceof TaskError ? e.key : "failed");
-                        }
-                      }}
-                      onError={(key) => fail(key)}
-                    />
-                  )
+                  <AcceptControls
+                    item={item}
+                    index={index}
+                    disabled={!!runningTask}
+                    onAccept={(contributions) => {
+                      try {
+                        accept(item, contributions);
+                      } catch (e) {
+                        fail(e instanceof TaskError ? e.key : "failed");
+                      }
+                    }}
+                    onError={(key) => fail(key)}
+                  />
                 )}
                 <Action item={item} jump={jump} paused={paused} />
               </footer>
@@ -906,6 +858,7 @@ export default function View({
   guided = false,
   paused,
   owner,
+  canAttach,
   onChange: localChange,
   onSave,
   onAction,
@@ -914,10 +867,7 @@ export default function View({
   onReturn,
   onMeeting,
   onSendToPhone,
-  loadDepartments,
-  copyTools,
   retryHandIn,
-  reviewRefusalPhrase,
   openId,
   onOpen,
 }: AssignmentsProps & {
@@ -1014,31 +964,6 @@ export default function View({
       setPending(undefined);
     }
   }
-  async function decide(taskId: string, value: "merge" | "keep", head: string) {
-    setFailure(undefined);
-    try {
-      await postDecision(taskId, value, head);
-    } catch (e) {
-      setFailure({ taskId, message: e instanceof Error && e.message ? e.message : t.runFailed });
-    }
-  }
-  /** F91: the reviewer's turn, like a run: one at a time, its failure shown on the task. */
-  async function reviewRun(taskId: string) {
-    const reviewerId = items.find((t) => t.id === taskId)?.review?.reviewerId;
-    if (!onRun || !reviewerId || paused || guided || running || requesting.current) return;
-    requesting.current = true;
-    setPending(taskId);
-    setFailure(undefined);
-    try {
-      await onRun(taskId, reviewerId);
-    } catch (e) {
-      const message = e instanceof Error ? e.message : typeof e === "string" ? e : "";
-      setFailure({ taskId, message: message.trim() || t.runFailed });
-    } finally {
-      requesting.current = false;
-      setPending(undefined);
-    }
-  }
   const save = (draft: WorkItem, statusSeen?: Status): void | Promise<boolean> => {
     if (!canWrite || !selected) return;
     const { draft: isNew, assignOnly } = selected;
@@ -1051,9 +976,9 @@ export default function View({
     return writeForm(latest, draft, guided || !!assignOnly, done, statusSeen);
   };
   const ownerCanAccept = owner === true;
-  const accept = (target: WorkItem, contributions?: readonly TaskContribution[], withoutReview?: string) => {
+  const accept = (target: WorkItem, contributions?: readonly TaskContribution[]) => {
     if (!canWrite || !ownerCanAccept || !selected || target.id === running) return;
-    const outcome: unknown = write(acceptItem(items, target, contributions, withoutReview));
+    const outcome: unknown = write(acceptItem(items, target, contributions));
     // An acceptance closes the panel as before; a refusal is the host's to show (it puts its list back).
     if (outcome instanceof Promise) outcome.catch(() => undefined);
     select(null);
@@ -1298,6 +1223,7 @@ export default function View({
           subgoals={subgoals}
           canWrite={canWrite && running !== chosen.id}
           owner={ownerCanAccept}
+          canAttach={canAttach}
           paused={paused}
           run={onRun ? request : undefined}
           onMeeting={meet}
@@ -1312,13 +1238,6 @@ export default function View({
           jump={jump}
           save={save}
           accept={accept}
-          decide={ownerCanAccept && write ? (taskId, value, head) => void decide(taskId, value, head) : undefined}
-          review={ownerCanAccept && write ? (taskId, reviewerId) => write(assignReviewer(items, taskId, reviewerId)) : undefined}
-          runReview={ownerCanAccept && onRun ? (taskId) => void reviewRun(taskId) : undefined}
-          refusalPhrase={reviewRefusalPhrase}
-          directory={directory}
-          loadDepartments={loadDepartments}
-          copyTools={copyTools}
           handIn={handIn}
         />
       )}

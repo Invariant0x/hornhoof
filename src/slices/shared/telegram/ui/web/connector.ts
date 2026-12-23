@@ -33,31 +33,20 @@ function stateOf(overview: Overview): Connector["state"] | undefined {
 export function connectorFor(
   overview: Overview | undefined,
   open: () => void,
-  label: string = words.en.title,
-  setupLabel: string = words.en.connectSetup,
+  copy: { title: string; connectSetup: string } = words.en,
 ): Connector | undefined {
   if (!overview) return undefined;
   const state = stateOf(overview);
-  return state && { id: "telegram", label: state === "setup" ? setupLabel : label, Logo, state, open };
+  return state && { id: "telegram", label: state === "setup" ? copy.connectSetup : copy.title, Logo, state, open };
 }
 
-/** Reads `GET /` once; a viewer the server refuses (signed out, outside address, no rights) gets nothing. */
+/** Reads `GET /` once; a viewer the server refuses (signed out, no rights) gets nothing. */
 export async function readOverview(endpoint: string): Promise<Overview | undefined> {
   try {
     return await client(endpoint).overview();
   } catch {
     return undefined;
   }
-}
-
-/** The connector from one reading of `GET /`. */
-export async function readConnector(
-  endpoint: string,
-  open: () => void,
-  label: string = words.en.title,
-  setupLabel: string = words.en.connectSetup,
-): Promise<Connector | undefined> {
-  return connectorFor(await readOverview(endpoint), open, label, setupLabel);
 }
 
 const REFRESH_MS = 30_000;
@@ -79,5 +68,5 @@ export function useConnector({ paused = false, open }: { paused?: boolean; open:
       window.clearInterval(timer);
     };
   }, [paused]);
-  return connectorFor(overview, open, t.title, t.connectSetup);
+  return connectorFor(overview, open, t);
 }

@@ -532,6 +532,16 @@
 .panel header {
   border-bottom: 1px solid var(--line);
 }
+.panel header .widen {
+  margin-left: auto;
+}
+.panel[data-wide="true"] {
+  width: calc(100% - 24px);
+}
+/* The text keeps a line a person can read, in the middle of a wide card. */
+.panel[data-wide="true"] .scroll {
+  padding-inline: max(22px, calc((100% - 800px) / 2));
+}
 .panel footer {
   justify-content: flex-end;
   border-top: 1px solid var(--line);
@@ -723,6 +733,10 @@
   }
 }
 @container tasks (max-width:650px) {
+  /* The card is as wide as the screen here. */
+  .panel header .widen {
+    display: none;
+  }
   .main {
     gap: 10px;
   }
@@ -1336,27 +1350,36 @@
   border-left: 2px solid #78c7bb;
   overflow-wrap: anywhere;
 }
-.output > div {
+.outputHead {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   flex-wrap: wrap;
   gap: 4px 10px;
   font-size: 13px;
 }
-.output strong {
+.outputHead strong {
   color: var(--live);
   font: 530 14px/1.4 Tektur, sans-serif;
 }
-.output time {
-  margin-left: auto;
+.outputHead time {
   color: var(--soft);
   font-size: 12px;
 }
-.output p {
-  white-space: pre-wrap;
-  user-select: text;
-  font-size: 15px;
-  line-height: 1.56;
+.outputHead button {
+  margin: -8px 0 -8px auto;
+}
+/* A narrow card keeps the sign alone, in the row with the name and the date. */
+@container tasks (max-width:650px) {
+  .outputHead {
+    column-gap: 7px;
+  }
+  .outputHead button {
+    min-width: 0;
+    padding-inline: 3px;
+  }
+  .outputHead button span {
+    display: none;
+  }
 }
 .runBusy, .runError {
   display: flex;
@@ -1587,44 +1610,24 @@
   font-size: 11.5px;
 }
 
-/* F91: the independent review of a development task. */
-.review {
-  margin-top: 16px;
-  display: grid;
-  gap: 6px;
-}
-.review h4 {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.review h4 svg {
-  width: 16px;
-  height: 16px;
-}
-.review p,
-.review blockquote {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-.review blockquote {
-  padding-left: 10px;
-  border-left: 2px solid currentColor;
-  opacity: 0.85;
-  white-space: pre-wrap;
-}
-.reviewAssign {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-}
 .withoutReview {
   display: grid;
   gap: 6px;
   min-width: 0;
 }
-.withoutReview p {
-  margin: 0;
-  overflow-wrap: anywhere;
+.taskFiles {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+.taskFiles > button {
+  margin-top: 10px;
+  justify-self: start;
+}
+.fileGroup {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.fileGroup > small {
+  margin-top: 8px;
 }

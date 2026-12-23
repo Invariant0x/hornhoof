@@ -1,1 +1,1 @@
-export { default, AddEntry, listEntries, type Entry } from "./view";
+export { AddEntry, listEntries, type Entry } from "./entries";

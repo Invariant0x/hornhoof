@@ -102,7 +102,11 @@ fn an_answer_with_files_is_read_in_one_form_only() {
 #[tokio::test]
 async fn a_letter_the_machine_could_not_be_sent_is_runtime_not_ready_and_nothing_is_queued() {
     let _pause_guard = app_platform::work::pause_test_guard().await;
-    for message in ["x".repeat(24_001), "bell \u{7}".to_owned(), "  ".to_owned()] {
+    for message in [
+        "x".repeat(app_platform::TEXT_BYTES + 1),
+        "bell \u{7}".to_owned(),
+        "  ".to_owned(),
+    ] {
         let w = work(lane_answering(with_files(&message, &[file_id('a')]))).await;
         let (status, told) = chat_with(&w, chat_body()).await;
         assert_eq!(

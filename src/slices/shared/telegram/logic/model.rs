@@ -135,7 +135,7 @@ pub(crate) struct Awaiting {
     pub thread_id: Option<i64>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Outgoing {
     pub id: String,
@@ -159,6 +159,30 @@ pub(crate) struct Outgoing {
     pub attempts: u32,
     #[serde(default)]
     pub next_at: u64,
+}
+
+impl Outgoing {
+    /// The messages the text goes in, each beginning with the author's name when it has one (F89). Such a
+    /// text is built as the name, `bold` UTF-16 units long, then `": "` and the words.
+    pub fn pieces(&self) -> Vec<String> {
+        if self.bold > 0 {
+            let head_units = self.bold + 2;
+            let mut units = 0;
+            let body_at = self.text.char_indices().find(|(_, c)| {
+                units += c.len_utf16();
+                units > head_units
+            });
+            let (head, body) = self
+                .text
+                .split_at(body_at.map_or(self.text.len(), |(at, _)| at));
+            let room = MAX_TEXT.saturating_sub(head_units);
+            let pieces = relay::split(body, room, char::len_utf16);
+            if !pieces.is_empty() {
+                return pieces.iter().map(|p| format!("{head}{p}")).collect();
+            }
+        }
+        split(&self.text)
+    }
 }
 
 /// Lines remembered per group as already carried: far more than one portion of the history (200).
@@ -237,7 +261,7 @@ pub(crate) struct Reach {
 /// `may_reach`, `reachable`, R6): Telegram keeps no copy of the rule. `None` is no answer,
 /// and the step waits.
 pub(crate) trait Directory: Send + Sync {
-    fn agents(&self) -> Vec<Agent>;
+    fn agents(&self) -> Option<Vec<Agent>>;
     fn person(&self, member_id: &str, link: &Link) -> Option<Person>;
     fn may_reach(&self, member_id: &str, link: &Link, agent_id: &str) -> Option<bool>;
     fn reachable(&self, member_id: &str, link: &Link) -> Option<Reach>;
@@ -391,7 +415,8 @@ impl State {
             .find(|(_, l)| l.telegram_id == telegram_id)
     }
 
-    /// Another bot means other chats: links stay (they are people), the rest of the old bot is dropped (E1, R7).
+    /// Another bot means other chats: links stay (they are people), the rest of the old bot is dropped, the
+    /// topics of the private chats with it (E1, R7).
     pub fn set_bot(&mut self, id: i64, username: &str) -> bool {
         let same_bot = self.bot.as_ref().is_some_and(|b| b.id == id);
         if !same_bot {
@@ -400,6 +425,11 @@ impl State {
             self.awaiting.clear();
             self.outgoing.clear();
             self.replies.clear();
+            for link in self.links.values_mut() {
+                link.topics.clear();
+                link.pending_topics.clear();
+                link.heard.clear();
+            }
         }
         let offset = self
             .bot

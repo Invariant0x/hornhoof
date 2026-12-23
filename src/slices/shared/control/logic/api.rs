@@ -39,6 +39,9 @@ const MAX_IMPORT_SECONDS: u64 = 100 * 365 * 24 * 3600;
 
 type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
 type Shared = Arc<Mutex<Service>>;
+/// What the project's public records say of the launch: `None` when they could not be read; then `None` while no
+/// plan is approved; inside, when the first work was handed out or came back, `None` while there is no such trace.
+type Launch = Arc<dyn Fn() -> Option<Option<Option<u64>>> + Send + Sync>;
 type Failure = (StatusCode, Value);
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -54,6 +57,10 @@ struct Persisted {
     /// server; a file written before this rule has no mark and refuses the import (fail-closed).
     #[serde(default)]
     legacy: bool,
+    /// When the first approved plan was launched: the count runs from here. Unset until then, and in a file of an
+    /// older version, whose clock ran since the ship's birth.
+    #[serde(default)]
+    launched_at_ms: Option<u64>,
 }
 
 enum Storage {
@@ -106,18 +113,45 @@ struct Service {
     slot: Slot,
     clock: Clock,
     publish_global: bool,
+    launch: Launch,
 }
 
 impl Service {
     /// `existed`: the project had work before this clock was born. Asked only when no state is saved yet.
-    fn restore(storage: Storage, clock: Clock, publish_global: bool, existed: bool) -> Self {
+    fn restore(
+        storage: Storage,
+        clock: Clock,
+        publish_global: bool,
+        existed: bool,
+        launch: Launch,
+    ) -> Self {
         let slot = Self::read_slot(&storage, clock(), publish_global, existed);
-        Self {
+        let mut service = Self {
             storage,
             slot,
             clock,
             publish_global,
+            launch,
+        };
+        // At once after an update: what reads the record sees the cut clock before anyone looks at it.
+        if service.refresh()
+            && let Slot::Ready { state, persisted } = &mut service.slot
+        {
+            *persisted = service.storage.write(state).is_ok();
         }
+        service
+    }
+
+    /// The record as a request is to see it: read, and counted from the launch. Whether the count changed it.
+    fn refresh(&mut self) -> bool {
+        self.reread();
+        let now_ms = (self.clock)();
+        let Slot::Ready { state, persisted } = &mut self.slot else {
+            return false;
+        };
+        let changed = count_from_launch(state, &self.launch, now_ms);
+        *persisted &= !changed;
+        changed
     }
 
     /// A record that could not be read is read again: a busy disk at the start must not stop the company until a restart.
@@ -165,6 +199,7 @@ impl Service {
                     generation: 0,
                     imported: false,
                     legacy: existed,
+                    launched_at_ms: None,
                 };
                 // Until this record is on disk the decision lives only in memory: a restart would decide it
                 // again from whatever the project holds by then. So the import stays closed until a later
@@ -193,13 +228,13 @@ impl Service {
     }
 
     fn snapshot(&mut self, can_control: bool) -> Result<Snapshot, Failure> {
-        self.reread();
+        self.refresh();
         let now_ms = (self.clock)();
         let Slot::Ready { state, persisted } = &mut self.slot else {
             return Err(storage_corrupted());
         };
-        if !state.paused && state.started_at_ms.is_none() {
-            // The clock starts on the first look; the birth record was saved without a start, so save it again.
+        if state.launched_at_ms.is_some() && !state.paused && state.started_at_ms.is_none() {
+            // The clock starts on the first look after the launch; the birth record was saved without a start, so save it again.
             state.started_at_ms = Some(now_ms);
             *persisted = false;
         }
@@ -214,7 +249,7 @@ impl Service {
         target_paused: bool,
         expected_generation: u64,
     ) -> Result<Snapshot, Failure> {
-        self.reread();
+        self.refresh();
         let now_ms = (self.clock)();
         let Slot::Ready { state, persisted } = &mut self.slot else {
             return Err(storage_corrupted());
@@ -238,6 +273,7 @@ impl Service {
                 generation: state.generation.saturating_add(1),
                 imported: state.imported,
                 legacy: state.legacy,
+                launched_at_ms: state.launched_at_ms,
             }
         } else {
             Persisted {
@@ -247,6 +283,7 @@ impl Service {
                 generation: state.generation.saturating_add(1),
                 imported: state.imported,
                 legacy: state.legacy,
+                launched_at_ms: state.launched_at_ms,
             }
         };
         if target_paused {
@@ -275,6 +312,7 @@ impl Service {
                 "Некорректное значение накопленного времени",
             ));
         }
+        self.refresh();
         let now_ms = (self.clock)();
         let Slot::Ready { state, persisted } = &mut self.slot else {
             return Err(storage_corrupted());
@@ -303,12 +341,70 @@ impl Service {
             generation: state.generation.saturating_add(1),
             imported: true,
             legacy: state.legacy,
+            launched_at_ms: state.launched_at_ms,
         };
         save_to_storage(&self.storage, &next)?;
         *state = next;
         *persisted = true;
         Ok(make_snapshot(state, now_ms, true, true))
     }
+}
+
+/// The time of the flight begins with the launch of the first approved plan: until then the clock stands at zero.
+/// The moment is written once. Where no record of it exists yet, it is the first trace of work, and now without one:
+/// no work, no flight. A clock of an older version is cut to the time since then. Whether the state changed.
+fn count_from_launch(state: &mut Persisted, launch: &Launch, now_ms: u64) -> bool {
+    if state.launched_at_ms.is_some() {
+        return false;
+    }
+    // Not read is not «no plan»: the counted time stays as it is until the records answer.
+    let Some(said) = launch() else {
+        return false;
+    };
+    let Some(first) = said else {
+        let ran = state.elapsed_ms > 0 || state.started_at_ms.is_some();
+        state.elapsed_ms = 0;
+        state.started_at_ms = None;
+        return ran;
+    };
+    let at = first.map_or(now_ms, |at| at.min(now_ms));
+    if elapsed_ms(state, now_ms) > now_ms - at {
+        state.elapsed_ms = now_ms - at;
+        state.started_at_ms = (!state.paused).then_some(now_ms);
+    }
+    state.launched_at_ms = Some(at);
+    true
+}
+
+/// [`Launch`] from the goal record (the plan is approved) and the assignments record (the traces of its work).
+fn launch_of(goal: &Value, work: &Value) -> Option<Option<u64>> {
+    if goal["confirmed"] != true {
+        return None;
+    }
+    let tasks = work["items"].as_array().into_iter().flatten();
+    Some(
+        tasks
+            .flat_map(|task| {
+                [
+                    &task["turnAt"],
+                    &task["output"]["at"],
+                    &task["acceptance"]["outputAt"],
+                ]
+            })
+            .filter_map(Value::as_u64)
+            .filter(|&at| at > 0)
+            .min(),
+    )
+}
+
+#[cfg(not(test))]
+fn recorded_launch() -> Option<Option<Option<u64>>> {
+    let records = app_platform::documents::read_records(&["shared/goals", "shared/assignments"])?;
+    let record = |key: &str| records.values.get(key).unwrap_or(&Value::Null);
+    Some(launch_of(
+        record("shared/goals"),
+        record("shared/assignments"),
+    ))
 }
 
 #[derive(Debug, Serialize)]
@@ -398,6 +494,7 @@ pub(super) fn router() -> Router {
             Arc::new(app_core::clock::now_ms),
             true,
             project_existed(),
+            Arc::new(recorded_launch),
         );
         build_router(service)
     }
@@ -408,6 +505,7 @@ pub(super) fn router() -> Router {
             Arc::new(app_core::clock::now_ms),
             false,
             false,
+            Arc::new(|| Some(Some(None))),
         );
         build_router(service)
     }
@@ -747,6 +845,7 @@ mod tests {
             generation: 1,
             imported: false,
             legacy: false,
+            launched_at_ms: Some(0),
         };
         store.write_json(STATE_PATH, &running).unwrap();
         assert_eq!(read_elapsed_ms(&store, 4_000, false), Some(8_000));
@@ -816,6 +915,131 @@ mod tests {
         }
     }
 
+    /// A project launched long ago, as every older test assumes: nothing it counted is cut.
+    fn launched() -> Launch {
+        Arc::new(|| Some(Some(Some(0))))
+    }
+
+    /// A service over `store` whose records say what `told` holds.
+    fn flight(
+        store: &SliceStore,
+        clock: &Clock,
+        told: &Arc<Mutex<Option<Option<Option<u64>>>>>,
+    ) -> Service {
+        let told = told.clone();
+        Service::restore(
+            Storage::Disk(store.clone()),
+            clock.clone(),
+            false,
+            false,
+            Arc::new(move || *told.lock().unwrap()),
+        )
+    }
+
+    fn seconds(service: &mut Service) -> u64 {
+        service.snapshot(true).map(|s| s.seconds).unwrap()
+    }
+
+    #[test]
+    fn the_clock_stands_at_zero_until_the_launch_and_counts_from_it() {
+        let dir = TempDir::new("launch");
+        let store = dir.store(1 << 20);
+        let (now, clock) = fake_clock(1_000_000);
+        let told = Arc::new(Mutex::new(Some(None)));
+        let mut service = flight(&store, &clock, &told);
+        assert_eq!(seconds(&mut service), 0);
+        now.fetch_add(3_600_000, Ordering::SeqCst);
+        assert_eq!(seconds(&mut service), 0, "an hour of standing was counted");
+        *told.lock().unwrap() = Some(Some(None));
+        assert_eq!(seconds(&mut service), 0);
+        now.fetch_add(5_000, Ordering::SeqCst);
+        assert_eq!(seconds(&mut service), 5);
+        now.fetch_add(2_000, Ordering::SeqCst);
+        assert_eq!(
+            seconds(&mut flight(&store, &clock, &told)),
+            7,
+            "a restart began again"
+        );
+        let saved: Persisted = store.read_json(STATE_PATH).unwrap().unwrap();
+        assert_eq!(
+            saved.launched_at_ms,
+            Some(4_600_000),
+            "the moment of the launch"
+        );
+    }
+
+    #[test]
+    fn an_older_clock_is_cut_once_to_the_time_since_the_first_work() {
+        let dir = TempDir::new("older-clock");
+        let store = dir.store(1 << 20);
+        let (now, clock) = fake_clock(1_000_000);
+        // Written by a version that counted from the ship's birth: no moment of the launch.
+        store
+            .write_json(
+                STATE_PATH,
+                &json!({"paused": false, "elapsed_ms": 500_000, "started_at_ms": 1_000_000, "generation": 2}),
+            )
+            .unwrap();
+        let told = Arc::new(Mutex::new(Some(Some(Some(940_000)))));
+        assert_eq!(seconds(&mut flight(&store, &clock, &told)), 60);
+        now.fetch_add(10_000, Ordering::SeqCst);
+        *told.lock().unwrap() = Some(Some(Some(1_000_000)));
+        assert_eq!(
+            seconds(&mut flight(&store, &clock, &told)),
+            70,
+            "cut a second time"
+        );
+    }
+
+    #[test]
+    fn an_approved_plan_with_no_work_has_not_flown() {
+        let dir = TempDir::new("no-work");
+        let store = dir.store(1 << 20);
+        let (now, clock) = fake_clock(1_000_000);
+        store
+            .write_json(
+                STATE_PATH,
+                &json!({"paused": false, "elapsed_ms": 500_000, "started_at_ms": 1_000_000, "generation": 2}),
+            )
+            .unwrap();
+        let told = Arc::new(Mutex::new(Some(Some(None))));
+        assert_eq!(seconds(&mut flight(&store, &clock, &told)), 0);
+        now.fetch_add(3_000, Ordering::SeqCst);
+        assert_eq!(seconds(&mut flight(&store, &clock, &told)), 3);
+    }
+
+    #[test]
+    fn records_that_could_not_be_read_touch_no_counted_time() {
+        let dir = TempDir::new("unread-records");
+        let store = dir.store(1 << 20);
+        let (_, clock) = fake_clock(1_000_000);
+        store
+            .write_json(
+                STATE_PATH,
+                &json!({"paused": true, "elapsed_ms": 500_000, "started_at_ms": null, "generation": 1}),
+            )
+            .unwrap();
+        let told = Arc::new(Mutex::new(None));
+        assert_eq!(seconds(&mut flight(&store, &clock, &told)), 500);
+        *told.lock().unwrap() = Some(Some(Some(0)));
+        assert_eq!(seconds(&mut flight(&store, &clock, &told)), 500);
+    }
+
+    #[test]
+    fn the_launch_is_an_approved_plan_and_its_first_trace_of_work() {
+        let work = json!({"items": [{"turnAt": 900}, {"output": {"at": 700}}, {"acceptance": {"outputAt": 800}}]});
+        assert_eq!(launch_of(&json!({"confirmed": false}), &work), None);
+        assert_eq!(launch_of(&Value::Null, &work), None);
+        assert_eq!(
+            launch_of(&json!({"confirmed": true}), &work),
+            Some(Some(700))
+        );
+        assert_eq!(
+            launch_of(&json!({"confirmed": true}), &Value::Null),
+            Some(None)
+        );
+    }
+
     /// An upgraded project (it existed before the clock), as every older test assumes.
     fn test_router(store: SliceStore, clock: Clock, publish_global: bool) -> Router {
         build_router(Service::restore(
@@ -823,6 +1047,7 @@ mod tests {
             clock,
             publish_global,
             true,
+            launched(),
         ))
     }
 
@@ -1205,6 +1430,7 @@ mod tests {
             clock,
             false,
             existed,
+            launched(),
         ))
     }
 
@@ -1304,6 +1530,7 @@ mod tests {
             clock,
             false,
             true,
+            launched(),
         ));
         let state_file = tmp.0.join(STATE_PATH);
         let get = || {
@@ -1597,6 +1824,7 @@ mod tests {
             generation,
             imported,
             legacy: false,
+            launched_at_ms: Some(0),
         };
         assert_eq!(resume_mark(&p(false, Some(5), 0, false)), None);
         assert_eq!(resume_mark(&p(false, Some(5), 1, true)), None);

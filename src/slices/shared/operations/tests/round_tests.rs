@@ -9,6 +9,8 @@ struct Ship {
     usage: Value,
     machines: Value,
     signals: Vec<Signal>,
+    /// What each agent's line shows, by agent.
+    screens: Value,
     /// The operation that refuses.
     refused: &'static str,
     asked: RefCell<Vec<(String, Value)>>,
@@ -27,7 +29,7 @@ fn crew() -> Value {
 impl Ship {
     fn round(&self, crew: &Value, now: u64, duty: &mut Duty) -> Vec<(String, Value)> {
         let call = |op: &str, input: Value| {
-            self.asked.borrow_mut().push((op.to_owned(), input));
+            self.asked.borrow_mut().push((op.to_owned(), input.clone()));
             if op == self.refused {
                 return None;
             }
@@ -36,6 +38,7 @@ impl Ship {
                 "answer" => json!({ "answers": [self.answer.clone()] }),
                 "usage" => self.usage.clone(),
                 "fleet_machines" => self.machines.clone(),
+                "screen" => self.screens[input["agent"].as_str().unwrap()].clone(),
                 _ => json!({ "state": "pending" }),
             })
         };
@@ -48,7 +51,7 @@ impl Ship {
             &call,
             duty,
         );
-        let acts = ["send", "drop", "note"];
+        let acts = ["send", "drop", "note", "press"];
         self.asked
             .take()
             .into_iter()
@@ -225,4 +228,106 @@ fn a_letter_taken_off_unanswered_is_told_again() {
         assert_eq!(acts.len(), 1, "{state}: {acts:?}");
         assert_eq!(acts[0].1["agent"], "eng");
     }
+}
+
+fn asked_to_trust() -> Value {
+    json!({ "mira": { "question": "trust", "screen": "Trust this folder?\n> Yes" } })
+}
+
+#[test]
+fn a_line_at_a_question_is_shown_to_the_engineer_and_the_named_key_is_pressed_once() {
+    let mut ship = Ship {
+        screens: asked_to_trust(),
+        answer: json!({ "state": "waiting" }),
+        ..Ship::default()
+    };
+    let mut duty = Duty::default();
+    let acts = ship.round(&crew(), NOW, &mut duty);
+    let text = acts[0].1["text"].as_str().unwrap();
+    for part in ["Экран Мира", "Trust this folder?", "нажать"] {
+        assert!(text.contains(part), "{part} in {text}");
+    }
+    ship.answer = json!({ "state": "completed", "text": "Доверяю.\nнажать Мира: Down\nнажать Мира: Enter.\nнажать Мира: rm -rf /\nнажать Лев: Enter" });
+    let acts = ship.round(&crew(), NOW + 1, &mut duty);
+    let pressed: Vec<_> = acts.iter().filter(|a| a.0 == "press").collect();
+    assert_eq!(
+        pressed
+            .iter()
+            .map(|a| a.1["data"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["\u{1b}[B", "\r", "rm -rf /"],
+        "{acts:?}"
+    );
+    assert_eq!(
+        (&pressed[0].1["agent"], &pressed[0].1["profile"]),
+        (&json!("mira"), &json!("p1"))
+    );
+    let notes: Vec<&str> = acts
+        .iter()
+        .filter(|a| a.0 == "note")
+        .filter_map(|a| a.1["text"].as_str())
+        .collect();
+    assert_eq!(
+        notes,
+        [
+            "Эли: на экране Мира нажата клавиша Down.",
+            "Эли: на экране Мира нажата клавиша Enter.",
+            "Эли: на экране Мира нажата клавиша rm -rf /."
+        ]
+    );
+}
+
+#[test]
+fn a_screen_that_changed_since_the_letter_is_not_pressed() {
+    let mut ship = Ship {
+        screens: asked_to_trust(),
+        answer: json!({ "state": "waiting" }),
+        ..Ship::default()
+    };
+    let mut duty = Duty::default();
+    ship.round(&crew(), NOW, &mut duty);
+    ship.screens["mira"]["screen"] = json!("Delete everything?\n> Yes");
+    ship.answer = json!({ "state": "completed", "text": "нажать Мира: Enter" });
+    let acts = ship.round(&crew(), NOW + 1, &mut duty);
+    assert!(acts.iter().all(|a| a.0 != "press"), "{acts:?}");
+    let new = acts.iter().find(|a| a.0 == "send").expect("the new screen");
+    assert!(
+        new.1["text"]
+            .as_str()
+            .unwrap()
+            .contains("Delete everything?")
+    );
+}
+
+#[test]
+fn a_sign_in_is_told_to_the_owner_once_and_never_shown_to_the_engineer() {
+    let ship = Ship {
+        screens: json!({ "mira": { "question": "login" } }),
+        ..Ship::default()
+    };
+    let mut duty = Duty::default();
+    let acts = ship.round(&crew(), NOW, &mut duty);
+    assert_eq!(acts.len(), 1, "{acts:?}");
+    assert_eq!(
+        (acts[0].0.as_str(), acts[0].1["text"].as_str()),
+        ("note", Some("Мира: нужен вход."))
+    );
+    assert!(ship.round(&crew(), NOW + 1, &mut duty).is_empty());
+}
+
+#[test]
+fn a_late_letter_carries_the_screen_and_a_screen_that_ticks_is_not_news() {
+    let mut ship = Ship {
+        waiting: json!({ "letters": [letter("mira", "l1", 1)] }),
+        screens: json!({ "mira": { "question": null, "screen": "working 1s" } }),
+        answer: json!({ "state": "completed", "text": "Вижу." }),
+        ..Ship::default()
+    };
+    let mut duty = Duty::default();
+    let acts = ship.round(&crew(), NOW, &mut duty);
+    let sent = acts.iter().find(|a| a.0 == "send").unwrap();
+    assert!(sent.1["text"].as_str().unwrap().contains("working 1s"));
+    ship.screens["mira"]["screen"] = json!("working 601s");
+    let again = ship.round(&crew(), NOW + 600_000, &mut duty);
+    assert!(again.iter().all(|a| a.0 != "send"), "{again:?}");
 }

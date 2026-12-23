@@ -72,7 +72,7 @@ describe("useTaskExecution difficulty, criteria, and advisory skills", () => {
     const miraMsg = ratedHook.chatAt.mock.calls[1]![2];
     expect(miraMsg).toContain("Audit sensors (difficulty 6/10) criteria: Zero gaps");
     expect(miraMsg).toContain("Sensor diagnostics");
-    expect(miraMsg).toContain("never assume extra permissions");
+    expect(miraMsg).toContain("Advice: consider the task content");
   });
 });
 
@@ -83,7 +83,6 @@ describe("F91: a chat or a meeting names no task", () => {
     detail: "Make CI green",
     ownerIds: ["dev"],
     status: "active",
-    repository: { departmentId: "d1", repositoryId: "site" },
   };
 
   test("a chat or a meeting with the same agent names no task", async () => {
@@ -96,13 +95,12 @@ describe("F91: a chat or a meeting names no task", () => {
       [],
       "Meeting turn",
       undefined,
-      undefined,
       "meeting-1",
     );
     expect(chatAt).toHaveBeenCalledTimes(2);
     for (const sent of chatAt.mock.calls) {
+      expect(sent[9]).toBeUndefined();
       expect(sent[10]).toBeUndefined();
-      expect(sent[11]).toBeUndefined();
     }
   });
 });

@@ -223,6 +223,8 @@ pub struct MaintenanceInfo {
     pub total_used_bytes: u64,
     pub atomic_write_reserve_bytes: u64,
     pub available_headroom_bytes: u64,
+    /// What the disk itself can still take, whoever filled it; `None` when it cannot be read.
+    pub physical_free_bytes: Option<u64>,
     pub last_cleanup: Option<CleanupReport>,
     pub limitation: &'static str,
 }
@@ -438,7 +440,8 @@ impl Store {
         let coord = coordinator_for(&self.dir);
         let mut state = coord.lock();
         let totals = state.measure(&self.dir, self.private_dir.as_deref(), true)?;
-        let room = self.headroom_of(totals);
+        let free = self.physical_free();
+        let room = StorageHeadroom::from_totals(self.quota_bytes, totals, free);
         Ok(MaintenanceInfo {
             quota_bytes: self.quota_bytes,
             data_used_bytes: totals.data_bytes,
@@ -448,6 +451,7 @@ impl Store {
             total_used_bytes: room.total_used_bytes,
             atomic_write_reserve_bytes: room.atomic_write_reserve_bytes,
             available_headroom_bytes: room.available_bytes,
+            physical_free_bytes: free,
             last_cleanup: state.last_cleanup.clone(),
             limitation: LOGICAL_QUOTA_LIMITATION,
         })

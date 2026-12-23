@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ChangeEvent, type ClipboardEvent } from "react";
-import { FileText, Paperclip, X } from "lucide-react";
-import { Button } from "#controls";
+import { Paperclip, X } from "lucide-react";
+import { Button, Files as FileList } from "#controls";
 import { useCopy } from "#locale";
 import { AttachDialog } from "./AttachDialog";
-import { MAX_FILES, kindOf, type MediaFile, type MediaPorts } from "./attachments";
+import { MAX_FILES, type MediaFile, type MediaPorts } from "./attachments";
 import type { DeliveryNotes } from "./deliveryNotes";
 import { VoiceRecorder, browserVoice, type VoiceState } from "./voice";
 import type { ChatStore, Pending } from "./workChatState";
@@ -47,32 +47,12 @@ function Delivered({ files, thread, notes }: { files: readonly MediaFile[]; thre
 
 type FilesProps = { files: readonly MediaFile[]; thread: string; media?: MediaPorts; notes?: DeliveryNotes };
 
-/** The files of a sent letter: pictures, video and sound play in place, the rest is a download. */
+/** The files of a sent letter, with what the agent's CLI made of each. */
 export function Files({ files, thread, media, notes }: FilesProps) {
-  const t = useCopy(mediaCopy);
   return (
-    <div className={s.files}>
-      {files.map((f) => {
-        const url = address(media, thread, f.id);
-        const kind = url ? kindOf(f.type) : "file";
-        if (kind === "image")
-          return (
-            <a key={f.id} className={s.picture} href={url} target="_blank" rel="noopener noreferrer" aria-label={t.open(f.name)}>
-              <img src={url} alt={f.name} loading="lazy" />
-            </a>
-          );
-        if (kind === "video") return <video key={f.id} className={s.video} src={url} controls preload="metadata" aria-label={f.name} />;
-        if (kind === "audio") return <audio key={f.id} className={s.audio} src={url} controls preload="metadata" aria-label={f.name} />;
-        return (
-          <a key={f.id} className={s.file} href={url} download={f.name} rel="noopener noreferrer" data-missing={!url || undefined}>
-            <FileText aria-hidden />
-            <span>{f.name}</span>
-            <small>{t.size(f.size)}</small>
-          </a>
-        );
-      })}
+    <FileList files={files} url={(id) => address(media, thread, id)}>
       <Delivered files={files} thread={thread} notes={notes} />
-    </div>
+    </FileList>
   );
 }
 

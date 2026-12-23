@@ -112,7 +112,7 @@ impl Phone {
         let calls = self.calls.lock().unwrap();
         calls
             .iter()
-            .filter(|c| !c.starts_with("getprop"))
+            .filter(|c| !c.starts_with("getprop") && !c.contains("KEYCODE_WAKEUP"))
             .cloned()
             .collect()
     }
@@ -137,8 +137,7 @@ async fn selected(bridge: &session::Bridge) -> (String, String) {
 }
 
 async fn act(bridge: &session::Bridge, session: &str, op: actions::Operation) -> Result<()> {
-    let (frame, _) = bridge.frame("a", session).await?;
-    bridge.act("a", session, frame, op).await
+    bridge.act("a", session, op).await
 }
 
 #[test]
@@ -147,7 +146,7 @@ fn captured_output_is_accepted_and_keeps_the_serial_private() {
     assert!(w > 0 && h > w, "a portrait phone: {w}x{h}");
     assert_eq!((w, h), (750, 1500));
     assert_ne!(physical(), (w, h), "the phone runs with an Override size");
-    assert_eq!(actions::dimensions(&png()), Ok(actions::Size(w, h)));
+    assert_eq!(actions::dimensions(&png()), Ok(()));
     let listing = fixture(DEVICES);
     assert!(listing.contains(SERIAL) && listing.contains("usb:"));
     assert!(!DEVICES.contains(SERIAL) && !IDENTITY.contains(SERIAL));
@@ -169,32 +168,16 @@ async fn usb_phone_is_listed_ready_and_bound_by_its_physical_identity() {
 }
 
 #[tokio::test]
-async fn official_actions_use_only_the_fixed_input_forms_one_frame_each() {
+async fn official_actions_use_only_the_fixed_input_forms() {
     let (phone, bridge) = plugged_phone();
     let (_, session) = selected(&bridge).await;
-    let (frame, _) = bridge.frame("a", &session).await.unwrap();
-    let home = key(actions::Key::Home);
-    bridge.act("a", &session, frame, home).await.unwrap();
-    // The frame was consumed by the action: the same number is not reusable.
-    let again = key(actions::Key::Back);
-    assert_eq!(
-        bridge.act("a", &session, frame, again).await.unwrap_err(),
-        Error::Stale
-    );
+    act(&bridge, &session, key(actions::Key::Home))
+        .await
+        .unwrap();
     act(&bridge, &session, key(actions::Key::Back))
         .await
         .unwrap();
     let (w, h) = screen();
-    // Inside the physical panel but outside the logical space `input` uses.
-    let (pw, ph) = physical();
-    let (ox, oy) = (900_u16, 1800_u16);
-    assert!(u32::from(ox) < pw && u32::from(oy) < ph && u32::from(ox) >= w);
-    let outside = actions::Operation::Tap { x: ox, y: oy };
-    assert_eq!(
-        act(&bridge, &session, outside).await.unwrap_err(),
-        Error::Invalid
-    );
-    assert!(phone.inputs().iter().all(|c| !c.starts_with("input tap")));
     let (x, y) = (w as u16 / 2, h as u16 / 2);
     act(&bridge, &session, actions::Operation::Tap { x, y })
         .await
@@ -218,7 +201,10 @@ async fn official_actions_use_only_the_fixed_input_forms_one_frame_each() {
             "input keyevent KEYCODE_BACK".to_owned(),
             format!("input tap {x} {y}"),
             format!("input swipe {x} {y} {x} {} 300", y / 2),
-            r#"while IFS= read -r line; do input text "$line" || exit 1; done"#.to_owned(),
+            format!(
+                "f=/data/local/tmp/hornhoof-type-$$.dex; dd bs=1 count={} of=$f 2>/dev/null; CLASSPATH=$f app_process / Type; e=$?; rm -f $f; exit $e",
+                include_bytes!("../logic/type.dex").len()
+            ),
         ]
     );
 }
@@ -233,7 +219,7 @@ async fn unplugging_ends_control_and_a_new_plug_needs_a_new_selection() {
     assert!(bridge.list().await.unwrap().is_empty());
     assert_eq!(
         bridge.frame("a", &session).await.unwrap_err(),
-        Error::Changed
+        Error::Unavailable
     );
     assert_eq!(bridge.frame("a", &session).await.unwrap_err(), Error::Gone);
     assert_eq!(

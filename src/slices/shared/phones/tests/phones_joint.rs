@@ -1,16 +1,14 @@
 //! The phones' side of the joint with the machines of the project (F69): what they tell of their state, the order to a
 //! phone of theirs that they take, the two words for an order that took too long, and that a plain look at the phones
 //! writes nothing. The machines are the scene of phones_seam.rs; every key, name and machine here is made up.
-use super::agent::{self, Book, Outcome, Who};
 use super::keys::Keys;
+use super::lending::Lending;
 use super::line;
-use super::machines::{Joined, ORDER_MAX_MS};
-use super::phones_agent::{code, crew_with, done, envelope, way};
+use super::machines::ORDER_MAX_MS;
+use super::phones_agent::{Outcome, asked, code, done, envelope, tap_at, way};
 use super::phones_fleet::{pair, usb, wifi};
 use super::phones_rig::*;
 use super::phones_seam::*;
-use super::queue::{Queue, Status};
-use super::work::Turn;
 use super::*;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -31,30 +29,32 @@ struct Joint {
     rig: Rig,
     scene: Arc<Scene>,
     bridge: Bridge,
-    queue: Queue,
+    lending: Lending,
     phone: String,
 }
 /// A project whose phone is on machine `m1` (its owner is `mate`), the bridge asking the machines through the scene.
 async fn joint() -> Joint {
     let rig = rig();
-    rig.facts.task("task-1", &[]);
     let scene = Scene::new();
     scene.machine("m1", "online", Some("mate"));
     scene.reports("m1", Some(vec![usb(key_of_first())]));
     let linked = scene.linked();
-    let work = Joined::new(rig.facts.clone(), linked.clone());
-    let queue = rig.queue_over(registry::LOCAL, Arc::new(work));
-    let mut bridge = rig.bridge_on(&queue);
+    let lending = rig.lending_over(registry::LOCAL, Arc::new(linked.clone()));
+    let mut bridge = rig.bridge_on(&lending);
     bridge.join(linked);
     scene.serve(&bridge);
     let owner = principal("captain", true);
     let found = found_on("m1", "USBPHONE01");
-    let phone = queue.registry.register(&owner, found, "First").unwrap().id;
+    let phone = lending
+        .registry
+        .register(&owner, found, "First")
+        .unwrap()
+        .id;
     Joint {
         rig,
         scene,
         bridge,
-        queue,
+        lending,
         phone,
     }
 }
@@ -65,24 +65,15 @@ impl Joint {
         let phone = phone.expect("the phone is listed");
         ["connection", "problem"].map(|k| phone[k].as_str().map(str::to_owned))
     }
-    async fn taps(&self, n: u32) -> Option<Outcome> {
-        self.asks(n, "tap", json!({"x": 10, "y": 20})).await
+    async fn taps(&self, n: u32) -> Outcome {
+        self.asks(n, "shell", tap_at()).await
     }
-    /// An agent of its own, in a turn of its own, asks one thing of the phone; the turn is over after.
-    async fn asks(&self, n: u32, verb: &str, args: Value) -> Option<Outcome> {
+    /// An agent of its own asks one thing of the phone, and gives it back.
+    async fn asks(&self, n: u32, verb: &str, args: Value) -> Outcome {
         let agent = format!("a{n}");
-        let token = format!("turn-{agent}");
-        self.rig.facts.run(&agent, &token, Some("task-1"));
-        let who = Who {
-            agent: agent.clone(),
-            task: "task-1".into(),
-            token: token.clone(),
-        };
-        let crew = crew_with(&[(agent.as_str(), "agent", "")]);
-        let reply = envelope(&self.phone, verb, args);
-        let outcome =
-            agent::request(&self.bridge, &Book::default(), Some(&crew), &who, &reply).await;
-        self.rig.facts.end(&agent, &token, Turn::Over);
+        let body = envelope(&self.phone, verb, args);
+        let outcome = asked(&self.bridge, &agent, &body).await;
+        self.lending.release(&self.phone, &agent);
         outcome
     }
 }
@@ -117,6 +108,8 @@ async fn all_team_members_can_add_reported_phones() {
     j.scene.reports("m1", Some(seen));
     j.scene.machine("m2", "online", None);
     j.scene.reports("m2", Some(vec![usb(key_of_third())]));
+    // Only the other computers have phones here.
+    j.rig.stand.show(NO_PHONE);
     let (mate, other) = (who("mate", false), who("other", false));
     let offers = |access: Access| {
         call(
@@ -159,7 +152,7 @@ async fn an_order_goes_to_the_machine_by_the_key_with_a_limit_and_done_is_done()
     let input = &orders[0].input;
     assert_eq!(input["machine"], "m1");
     assert_eq!(input["hardwareKey"], key_of_first());
-    assert_eq!(input["order"], json!({"tap": {"x": 10, "y": 20}}));
+    assert_eq!(input["order"], json!({ "shell": tap_at() }));
     let limit = input["limitMs"].as_u64().unwrap_or(0);
     assert!((1..=ORDER_MAX_MS).contains(&limit), "{input}");
 }
@@ -182,20 +175,16 @@ async fn an_order_that_timed_out_is_a_timeout_and_one_that_may_have_gone_is_outc
 async fn a_look_at_the_phones_writes_nothing_though_a_phone_is_reported_somewhere_else() {
     let p = pair();
     let l = &p.l;
-    let (a1, a2) = (l.works("a1"), l.works("a2"));
-    let (first, second) = (l.take(&a1), l.take(&a2));
-    let before = l.queue.registry.get(&l.phone).unwrap();
+    let before = l.take("a1").unwrap();
     p.fleet.report("m1", vec![]);
     p.fleet
         .report("m2", vec![wifi(key_of_second()), usb(key_of_first())]);
     assert_eq!(p.look().await.len(), 2);
-    let now = l.queue.registry.get(&l.phone).unwrap();
+    let now = l.lending.registry.get(&l.phone).unwrap();
     assert_eq!(
         (&now.machine, now.generation),
         (&before.machine, before.generation)
     );
-    assert_eq!(l.seen(&a1, &first).status, Status::Active);
-    assert_eq!(l.seen(&a2, &second).status, Status::Queued);
     assert!(p.fleet.ordered().is_empty());
 }
 
@@ -228,8 +217,7 @@ impl Keys for Picky {
     }
 }
 async fn local_phones(p: &super::phones_agent::Way) -> Value {
-    let store = p.l.rig.store();
-    let told = agent::operate(&p.bridge, &p.book, &store, "local_phones", json!({})).await;
+    let told = line::operate(&p.bridge, "local_phones", json!({})).await;
     told.unwrap()
 }
 
@@ -245,8 +233,8 @@ async fn local_phones_tells_the_machines_each_phone_of_this_computer_once_by_key
     p.l.rig.stand.show(list);
     let key = |maker: &str, serial: &str| Made.key(maker, serial).unwrap();
     let told = local_phones(&p).await;
-    let usb = json!({"hardwareKey": key("brand", "PHONEAAA1"), "model": "Usb One", "transport": "usb", "status": "device"});
-    let wifi = json!({"hardwareKey": key("maker", "PHONEBBB2"), "model": "Wifi Two", "transport": "wifi", "status": "device"});
+    let usb = json!({"hardwareKey": key("brand", "PHONEAAA1"), "model": "Usb One", "transport": "usb", "status": "device", "serialMark": key("serial", "PHONEAAA1")});
+    let wifi = json!({"hardwareKey": key("maker", "PHONEBBB2"), "model": "Wifi Two", "transport": "wifi", "status": "device", "serialMark": key("serial", "PHONEBBB2")});
     assert_eq!(
         told,
         json!([usb, wifi]),
@@ -285,43 +273,4 @@ async fn local_phones_leaves_out_a_phone_whose_key_cannot_be_made_and_tells_no_m
         .show(&format!("List of devices attached\n{crowd}\n"));
     p.bridge.keys = Arc::new(Made);
     assert_eq!(local_phones(&p).await.as_array().map(Vec::len), Some(32));
-}
-
-const NOTES: &str = "com.example.notes";
-
-#[tokio::test]
-async fn every_verb_but_a_capture_goes_to_the_machine_of_the_phone_as_its_contract_takes_it() {
-    let j = joint().await;
-    let apps = [NOTES.to_owned(), "com.android.chrome".to_owned()];
-    let owner = principal("captain", true);
-    j.queue.registry.set_apps(&owner, &j.phone, &apps).unwrap();
-    let asked = [
-        ("swipe", json!({"x1": 1, "y1": 2, "x2": 3, "y2": 4})),
-        ("key", json!({"key": "home"})),
-        ("text", json!({"text": "hello"})),
-        ("app", json!({"package": NOTES})),
-        ("url", json!({"url": "https://example.test/"})),
-    ];
-    for (n, (verb, args)) in (1..).zip(&asked) {
-        assert!(done(&j.asks(n, verb, args.clone()).await), "{verb}");
-    }
-    let calls = j.scene.calls();
-    let orders = calls.iter().filter(|c| c.op == ORDERED);
-    let sent: Vec<_> = orders.map(|c| c.input["order"].clone()).collect();
-    let expected = asked.map(|(verb, args)| json!({ verb: args }));
-    assert_eq!(sent, expected);
-}
-
-#[tokio::test]
-async fn an_app_the_phones_person_did_not_allow_is_refused_before_anything_is_sent_to_its_machine()
-{
-    let j = joint().await;
-    for (n, verb, args) in [
-        (1, "app", json!({"package": NOTES})),
-        (2, "url", json!({"url": "https://example.test/"})),
-    ] {
-        let outcome = j.asks(n, verb, args).await;
-        assert_eq!(code(&outcome), Some("app_not_allowed"), "{verb}");
-    }
-    assert_eq!(j.scene.count(ORDERED), 0);
 }

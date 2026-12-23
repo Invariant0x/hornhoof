@@ -2,7 +2,8 @@ import { afterEach, expect, test, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { LocaleProvider } from "#locale";
 import { words } from "../ui/web/copy";
-import View, { EntryForm, Log } from "../ui/web/view";
+import { EntryForm } from "../ui/web/entries";
+import View, { Log } from "../ui/web/view";
 
 afterEach(() => vi.unstubAllGlobals());
 

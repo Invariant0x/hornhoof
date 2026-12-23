@@ -209,7 +209,7 @@ async fn send(
         .await
         .unwrap();
     let status = response.status();
-    let raw = to_bytes(response.into_body(), 512 * 1024).await.unwrap();
+    let raw = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     (status, serde_json::from_slice(&raw).unwrap_or(Value::Null))
 }
 
@@ -367,7 +367,7 @@ async fn call_hosts(
     }
     let response = app.oneshot(request).await.unwrap();
     let status = response.status();
-    let raw = to_bytes(response.into_body(), 512 * 1024).await.unwrap();
+    let raw = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     (status, serde_json::from_slice(&raw).unwrap_or(Value::Null))
 }
 async fn call(
@@ -874,28 +874,12 @@ async fn the_list_of_the_fleet_shows_every_member_the_machines_with_their_agents
         assert!(!listing.to_string().contains("on-pair"));
     }
     // The viewer is told who they are, so that the screen offers what the rules allow.
-    let (_, listing) = call(
-        &app,
-        person_access("bob", false),
-        false,
-        "GET",
-        "/",
-        None,
-    )
-    .await;
+    let (_, listing) = call(&app, person_access("bob", false), false, "GET", "/", None).await;
     assert_eq!(listing["you"], json!({"id":"bob","owner":false}));
     // Without a crew to read, the machines are still listed, with no agents.
     let bare =
         routes(Some(source.clone())).layer(Extension(Publication::new(443, Some(ORIGIN.into()))));
-    let (status, listing) = call(
-        &bare,
-        person_access("bob", false),
-        false,
-        "GET",
-        "/",
-        None,
-    )
-    .await;
+    let (status, listing) = call(&bare, person_access("bob", false), false, "GET", "/", None).await;
     assert_eq!(status, StatusCode::OK);
     assert!(
         listing["machines"]
@@ -1134,15 +1118,7 @@ async fn a_person_who_came_by_the_published_address_has_the_fleet_for_the_publis
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     // An agent acting for the person, and nobody signed in, stay refused on this way in too.
-    let (status, _) = call(
-        &app,
-        external_access("bob", false),
-        true,
-        "GET",
-        "/",
-        None,
-    )
-    .await;
+    let (status, _) = call(&app, external_access("bob", false), true, "GET", "/", None).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     let signed_out_external = Access {
         external: true,
@@ -1285,6 +1261,7 @@ fn reported(c: char, model: &str) -> protocol::PhoneReport {
         model: model.into(),
         transport: protocol::Transport::Usb,
         status: "device".into(),
+        serial_mark: None,
     }
 }
 /// A code of the person for their computer, got the way a person gets it: from the route, on the published address.
@@ -1694,15 +1671,7 @@ async fn a_machine_that_leaves_is_revoked_from_its_own_side_and_the_fleet_shows_
         (403, json!({"error": "revoked"}))
     );
     assert_eq!(ask(&server, &machine, Command::Leave).await.0, 403);
-    let (_, listed) = call(
-        &app,
-        person_access("alice", false),
-        false,
-        "GET",
-        "/",
-        None,
-    )
-    .await;
+    let (_, listed) = call(&app, person_access("alice", false), false, "GET", "/", None).await;
     let revoked = |id: &str| {
         listed["machines"]
             .as_array()
@@ -1867,6 +1836,7 @@ async fn a_list_of_phones_that_is_too_long_or_has_a_serial_or_an_address_in_it_i
             model: format!("P{n}"),
             transport: protocol::Transport::Wifi,
             status: "device".into(),
+            serial_mark: None,
         })
         .collect();
     assert_eq!(ask(&server, &machine, poll(Some(many))).await.0, 400);
@@ -2051,8 +2021,8 @@ async fn an_output_is_refused_for_a_box_that_is_not_this_machines_before_it_is_t
         ask(&b.server, &b.first, say("hello")).await,
         (503, json!({"error": "output-not-connected"}))
     );
-    // At most 64 KiB at a time, and only after the box is known to be its own.
-    let big = "x".repeat(64 * 1024 + 1);
+    // At most `MAX_BYTES` at a time, and only after the box is known to be its own.
+    let big = "x".repeat(fleet::MAX_BYTES + 1);
     let at = |text: &str| Command::Output {
         r#box: "b1".into(),
         data: text.into(),
@@ -2064,7 +2034,9 @@ async fn an_output_is_refused_for_a_box_that_is_not_this_machines_before_it_is_t
         "not its box: refused before the size is looked at"
     );
     assert_eq!(
-        ask(&b.server, &b.first, at(&"x".repeat(64 * 1024))).await.0,
+        ask(&b.server, &b.first, at(&"x".repeat(fleet::MAX_BYTES)))
+            .await
+            .0,
         503
     );
 }
@@ -2465,7 +2437,10 @@ async fn what_a_computer_waits_for_from_the_owner_keeps_its_name() {
         let told = policy::invoke(&Port::unchecked(providers), "chat", Some(json!({})))
             .await
             .unwrap_err();
-        assert_eq!(told.message(), json!({"error": "owner_action_required", "kind": kind}));
+        assert_eq!(
+            told.message(),
+            json!({"error": "owner_action_required", "kind": kind})
+        );
     }
 }
 
@@ -2473,10 +2448,17 @@ async fn what_a_computer_waits_for_from_the_owner_keeps_its_name() {
 #[tokio::test]
 async fn a_failed_download_of_the_provider_program_keeps_its_name() {
     let providers = Router::new().fallback(|| async {
-        (StatusCode::BAD_GATEWAY, Json(json!({"error":"words","code":"client_update_integrity"}))).into_response()
+        (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({"error":"words","code":"client_update_integrity"})),
+        )
+            .into_response()
     });
     let told = policy::invoke(&Port::unchecked(providers), "login", Some(json!({})))
         .await
         .unwrap_err();
-    assert_eq!(told.message(), json!({"error":"client_update_download","code":"client_update_download"}));
+    assert_eq!(
+        told.message(),
+        json!({"error":"client_update_download","code":"client_update_download"})
+    );
 }

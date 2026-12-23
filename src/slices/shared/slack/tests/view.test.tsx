@@ -3,32 +3,17 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { ApiError, errorCode } from "#api";
 import { LocaleProvider } from "#locale";
 import { client, parseCode, parseOverview } from "../ui/web/client";
-import { connectorFor } from "../ui/web/connector";
 import { errorText, words } from "../ui/web/copy";
 import { Logo } from "../ui/web/logo";
-import { CREATE_APP } from "../ui/web/owner";
+import { CREATE_APP, Unknown } from "../ui/web/owner";
 import View, { SlackLink } from "../ui/web/view";
 
 afterEach(() => vi.unstubAllGlobals());
 
-const open = () => {};
 const none = { state: "none" } as const;
 const working = { ready: true, status: "running", sending: true, app: { team: "Acme", botName: "Horn", url: "" }, link: none };
 
-test("there is no connector until the integration works", () => {
-  expect(connectorFor(undefined, open)).toBeUndefined();
-  expect(connectorFor({ ...working, app: null }, open)).toBeUndefined();
-  expect(connectorFor({ ...working, ready: false }, open)).toBeUndefined();
-  expect(connectorFor({ ...working, sending: false }, open)).toBeUndefined();
-  expect(connectorFor({ ...working, status: "token_revoked" }, open)).toBeUndefined();
-  expect(connectorFor({ ...working, status: "idle" }, open)).toBeUndefined();
-});
-
-test("the connector state follows the viewer and the logo is decorative", () => {
-  expect(connectorFor(working, open)?.state).toBe("ready");
-  const linked = { ...working, link: { state: "linked", slackId: "U1", linkedAt: 1, threads: 0 } } as const;
-  expect(connectorFor(linked, open)?.state).toBe("linked");
-  expect(connectorFor({ ...working, status: "slack_unreachable" }, open)?.state).toBe("error");
+test("the connector is named Slack and the logo is decorative", () => {
   for (const language of ["en", "ru", "pt-BR"] as const) expect(words[language].connector).toBe("Slack");
   const svg = renderToStaticMarkup(<Logo />);
   expect(svg).toContain("<svg");
@@ -53,12 +38,12 @@ test("every code has words in three languages", () => {
 });
 
 test("the answers are checked before anything is shown", () => {
-  const view = parseOverview({ ...working, link: { state: "pending", slackId: "U1", slackName: "Eve", expiresAt: 1 } });
+  const view = parseOverview({ ...working, link: { state: "pending", slackId: "U1" } });
   expect(view.link.state).toBe("pending");
   expect(parseOverview(working).admin).toBeUndefined();
   expect(() => parseOverview({ ready: "yes", status: "idle", link: none })).toThrow();
-  expect(() => parseOverview({ ...working, link: { state: "linked" } })).toThrow();
-  expect(parseCode({ code: "abc", expiresAt: 1, instruction: "link abc" }).instruction).toBe("link abc");
+  expect(() => parseOverview({ ...working, link: { state: "pending" } })).toThrow();
+  expect(parseCode({ instruction: "link abc" }).instruction).toBe("link abc");
   expect(() => parseCode({ code: "abc" })).toThrow();
 });
 
@@ -103,4 +88,20 @@ test("the press that moves the centre tells the bot the language of the screen",
   vi.stubGlobal("fetch", sent);
   await client("/api/shared/slack").repeat("ru");
   expect(sent.mock.calls[0]![1]!.body).toBe(JSON.stringify({ language: "ru" }));
+});
+
+test("the card says whom a message of unknown fate was for, with its start only when it may be read", () => {
+  const list = [
+    { id: "a", to: "#ops", at: 0, text: "deploy at noon" },
+    { id: "b", to: "Anna", at: 0, text: null },
+  ];
+  const html = renderToStaticMarkup(
+    <LocaleProvider initial="en">
+      <Unknown list={list} />
+    </LocaleProvider>,
+  );
+  expect(html).toContain("To: #ops");
+  expect(html).toContain("deploy at noon");
+  expect(html).toContain("To: Anna");
+  expect(html.match(/“/g)).toHaveLength(1);
 });

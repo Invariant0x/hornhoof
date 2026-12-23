@@ -3,7 +3,7 @@ import type { Brief, Directory } from "@contract";
 import { migrateProfiles } from "../ui/web/migrate";
 import { staffPlan } from "../ui/web/staffing";
 
-// F06 P4 (Liza 21.12; the captain's contract lock): Brief.roles stays exactly as before; the plan's chosen profiles
+// F06 P4 (Liza 21.12): Brief.roles stays exactly as before; the plan's chosen profiles
 // travel beside it in Brief.roleProfiles, keyed by role id. The hire gets them (catalog ids, once each, never the
 // coordination) and skillsetVersion 3, so the read-time migration never guesses for it. A role from the plan gives
 // the hire only its id, role, skills and subscription: no managerId or any other field through a spread.

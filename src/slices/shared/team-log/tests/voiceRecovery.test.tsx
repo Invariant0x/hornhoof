@@ -19,11 +19,10 @@ const words = (language: Language) => mediaCopy[language] as unknown as Record<s
 const sentence = (language: Language, code: string) => mediaCopy[language].voice(code);
 
 function show(state: VoiceState, over: Partial<Controls> = {}, language: Language = "en") {
-  const press = { down: vi.fn(), move: vi.fn(), up: vi.fn(), interrupt: vi.fn(), click: vi.fn(), cancel: vi.fn(), retry: vi.fn() };
-  const view = { locked: state.kind === "recording", hint: false, busy: false };
+  const press = { click: vi.fn(), cancel: vi.fn(), retry: vi.fn() };
   const html = renderToStaticMarkup(
     <LocaleProvider initial={language}>
-      <VoiceControls state={state} seconds={3} view={view} press={press} {...over} />
+      <VoiceControls state={state} seconds={3} view={{ busy: false }} press={press} {...over} />
     </LocaleProvider>,
   );
   return { html, press };
@@ -38,28 +37,29 @@ test("R3: a recording under way can be cancelled: the microphone is freed and no
   expect(r.recorder.stop).toHaveBeenCalledTimes(1);
   expect(r.voice.state().kind).toBe("idle");
   expect(r.voice.take(), "a cancelled recording became a file").toBeUndefined();
-  expect(r.deps.createUrl).not.toHaveBeenCalled();
 });
 
-test("R3: a locked recording has a button to cancel it and an arrow to send it; Cancel only cancels", () => {
-  const { press: calls } = show({ kind: "recording", since: 0 });
-  expect(buttonLabels(), "no Cancel button while recording").toContain(String(words("en")["cancelRecording"]));
-  press(String(words("en")["cancelRecording"]));
-  expect(buttonLabels()).toContain(mediaCopy.en.send);
+test("R3: a recording under way has the bin, the time, the wave and the send button, and no words of a gesture", () => {
+  const { html, press: calls } = show({ kind: "recording", since: 0 }, {}, "ru");
+  expect(html).toContain(">0:03</small>");
+  expect(html).toContain("<canvas");
+  expect(buttonLabels()).toContain(mediaCopy.ru.send);
+  press(mediaCopy.ru.cancelRecording);
   expect(calls.cancel).toHaveBeenCalledTimes(1);
   expect(calls.click).not.toHaveBeenCalled();
 });
 
-test("a recording held by the finger shows the time and how to cancel, and the arrow is not there yet", () => {
-  const { html } = show({ kind: "recording", since: 0 }, { view: { locked: false, hint: false, busy: false } }, "ru");
-  expect(html).toContain("Запись 0:03");
-  expect(html).toContain("‹ Влево — отмена");
-  expect(buttonLabels()).toContain("Записать голосовое");
+test("while sending is closed a recording under way can be ended, and a finished one waits", () => {
+  const send = `aria-label="${mediaCopy.en.send}"`;
+  const button = (state: VoiceState) => show(state, { disabled: true }).html.split("<button").find((b) => b.includes(send));
+  expect(button({ kind: "recording", since: 0 })).not.toContain("disabled");
+  expect(button({ kind: "recorded", file: new File(["x"], "a.webm"), seconds: 3 })).toContain("disabled");
 });
 
-test("a short press leaves the words to hold", () => {
-  const { html } = show({ kind: "idle" }, { view: { locked: false, hint: true, busy: false } }, "ru");
-  expect(html).toContain("Удерживайте, чтобы записать");
+test("at rest there is the microphone alone", () => {
+  const { html } = show({ kind: "idle" });
+  expect(buttonLabels()).toEqual([mediaCopy.en.record]);
+  expect(html).not.toContain("<canvas");
 });
 
 test("R3: a recording that is thrown away sends no file, and the text goes without one", async () => {
@@ -78,7 +78,7 @@ test("R3: a recording that is thrown away sends no file, and the text goes witho
   r.voice.stop();
   expect(r.voice.state().kind).toBe("recorded");
   const { press: calls } = show(r.voice.state());
-  press(mediaCopy.en.discard);
+  press(mediaCopy.en.cancelRecording);
   expect(calls.cancel).toHaveBeenCalledTimes(1);
   expect(calls.click).not.toHaveBeenCalled();
   r.voice.discard();

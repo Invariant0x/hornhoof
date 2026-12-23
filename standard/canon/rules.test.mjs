@@ -32,9 +32,9 @@ test("a damaged rules file is an error that names the place", () => {
     ["a document that is not a root file", (r) => { r.root["web-server"].documents.push("NOTES.md"); }, /documents: «NOTES.md» не входит в files/],
     ["an upward path", (r) => { r.dependencies["web-server"].coreDir = "../core"; }, /coreDir: недопустимый путь/],
     ["a wrong version", (r) => { r.version += 1; }, /\$\.version/],
-    ["two access levels", (r) => { r.dependencies["web-server"].platformInternal.push("storage"); }, /один уровень доступа/],
+    ["two access levels", (r) => { r.dependencies["web-server"].platformInternal.push("system"); }, /один уровень доступа/],
     ["invalid metric", (r) => { r.quality.thresholds.functionLines = 0; }, /functionLines/],
-    ["test-only adapter", (r) => { r.dependencies["web-server"].platformModulesForSlices.push("test_support"); }, /тестов/],
+    ["test-only adapter", (r) => { r.dependencies["web-server"].platformModulesRestricted.test_support = []; }, /тестов/],
     ["unEnforced copies", (r) => { r.quality.crossOwnerCopies = "ignore"; }, /копии между владельцами/],
     ["an unknown repeat marker", (r) => { r.nodes["web-server"].slice.nodes.ui.each = "everything"; }, /ui\.each: допустимо только «targets»/],
   ];

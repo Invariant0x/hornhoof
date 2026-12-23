@@ -14,9 +14,16 @@ const MAX_TEXT: usize = 3900;
 /// The mark every part of ours carries as metadata, with its id and number.
 const OUT_EVENT: &str = "hornhoof_out";
 /// The code the owner sees for a part that Slack could not say anything about.
-const UNKNOWN: &str = "delivery_unknown";
+pub(super) const UNKNOWN: &str = "delivery_unknown";
 /// How many pages of history are read to find a part.
 const LOOKUP_PAGES: usize = 5;
+
+/// Slack reads `<…>` as its own markup and `&` as the start of an entity: the three are sent as entities.
+pub(super) fn escaped(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
 
 fn is_ours(m: &Value, bot: &str, id: &str, part: usize) -> bool {
     let mark = &m["metadata"];
@@ -54,16 +61,10 @@ impl Engine {
         }
         s.push_notice(Outgoing {
             id,
-            member_id: None,
             channel: to.to_owned(),
-            thread_ts: None,
             text: text.to_owned(),
             kind: "notice".into(),
-            agent_id: None,
-            sent_parts: 0,
-            attempts: 0,
-            next_at: 0,
-            inflight: None,
+            ..Default::default()
         });
     }
 
@@ -157,7 +158,7 @@ impl Engine {
                         continue;
                     }
                     Ok(false) => {}
-                    Err(_) => return self.delivery_unknown(&item, now),
+                    Err(e) => return self.delivery_unknown(&item, now, e.retry_after),
                 }
             }
             // The mark is kept before the call. A mark that could not be kept means no call.
@@ -171,7 +172,7 @@ impl Engine {
             }
             let mut params = json!({
                 "channel": item.channel,
-                "text": part,
+                "text": escaped(part),
                 "metadata": { "event_type": OUT_EVENT, "event_payload": { "id": id, "part": n } },
             });
             if let Some(thread) = &item.thread_ts {
@@ -246,7 +247,7 @@ impl Engine {
     }
 
     /// Slack could not say whether the part is there: it is kept, not sent, and the owner sees why.
-    fn delivery_unknown(&self, item: &Outgoing, now: u64) {
+    fn delivery_unknown(&self, item: &Outgoing, now: u64, retry_after: Option<u64>) {
         let _ = self.change(|s| {
             if !s
                 .failed
@@ -256,7 +257,7 @@ impl Engine {
                 s.record_failure(&item.id, &item.channel, UNKNOWN, now);
             }
             if let Some(o) = s.outgoing.iter_mut().find(|o| o.id == item.id) {
-                relay::postpone(&mut o.attempts, &mut o.next_at, now, None);
+                relay::postpone(&mut o.attempts, &mut o.next_at, now, retry_after);
             }
         });
     }

@@ -10,8 +10,16 @@ const PATH: &str = "state/browser-sessions.json";
 struct Saved {
     token: Token,
     account: Token,
+    /// The kind of the sign-in; a file written before it was kept holds outside ones only.
+    #[serde(default = "outside")]
+    external: bool,
+    /// Empty for a local one: a version before this reads the file and matches the row to no sign-in.
     origin: String,
     expires: SystemTime,
+}
+
+fn outside() -> bool {
+    true
 }
 
 fn account(user: &Principal) -> Token {
@@ -59,8 +67,8 @@ impl Sessions {
                     row.token,
                     Session {
                         user: user.clone(),
-                        external: true,
-                        lease: Some(row.origin),
+                        external: row.external,
+                        lease: Some(row.origin).filter(|_| row.external),
                         expiry: row.expires,
                         replaces: None,
                     },
@@ -82,13 +90,14 @@ impl Sessions {
         let rows: Vec<_> = table
             .iter()
             .filter_map(|(token, s)| {
-                if !s.external || s.expiry <= now {
+                if s.expiry <= now || (s.external && s.lease.is_none()) {
                     return None;
                 }
                 Some(Saved {
                     token: *token,
                     account: account(&s.user),
-                    origin: s.lease.clone()?,
+                    external: s.external,
+                    origin: s.lease.clone().unwrap_or_default(),
                     expires: s.expiry,
                 })
             })
@@ -157,6 +166,53 @@ mod tests {
         records[0].expires = SystemTime::UNIX_EPOCH;
         store.write_json(PATH, &records).unwrap();
         assert!(open().context(&headers, true).user.is_none());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_sign_in_on_the_own_computer_outlives_a_restart_in_its_own_scope_only() {
+        let root = std::env::temp_dir().join(format!("hh-session-local-{}", std::process::id()));
+        let store = Store::new(root.clone(), 1024 * 1024);
+        let person = Principal {
+            id: "u".into(),
+            name: "Mira".into(),
+            email: "mira@example.test".into(),
+            owner: true,
+        };
+        let open = || Sessions::restore(store.clone(), vec![person.clone()]);
+        let sign_in = |remote| {
+            let cookie = (open().context(&HeaderMap::new(), remote).begin)(person.clone()).unwrap();
+            let mut headers = HeaderMap::new();
+            let pair = cookie.split(';').next().unwrap();
+            headers.insert(header::COOKIE, pair.parse().unwrap());
+            headers
+        };
+        let local = sign_in(false);
+        let outside = sign_in(true);
+        let restored = open();
+        assert_eq!(restored.context(&local, false).user, Some(person.clone()));
+        assert!(restored.context(&local, true).user.is_none());
+        assert_eq!(restored.context(&outside, true).user, Some(person.clone()));
+        assert!(restored.context(&outside, false).user.is_none());
+        (restored.context(&local, false).end)();
+        assert!(open().context(&local, false).user.is_none());
+        // The version before this one, after a roll back, reads what is written here.
+        #[derive(Deserialize)]
+        struct Before {
+            #[serde(rename = "origin")]
+            _origin: String,
+        }
+        assert!(store.read_json::<Vec<Before>>(PATH).unwrap().is_some());
+        // A row written before the kind was kept is an outside one.
+        let mut rows = store
+            .read_json::<Vec<serde_json::Value>>(PATH)
+            .unwrap()
+            .unwrap();
+        for row in &mut rows {
+            row.as_object_mut().unwrap().remove("external");
+        }
+        store.write_json(PATH, &rows).unwrap();
+        assert_eq!(open().context(&outside, true).user, Some(person.clone()));
         std::fs::remove_dir_all(root).unwrap();
     }
 

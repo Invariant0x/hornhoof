@@ -69,7 +69,8 @@ jobs:
           case ${{ matrix.cache }} in
             clippy) ;;
             server) cargo test --locked -p app-server --no-run && cargo build --locked -p app-server ;;
-            rest) cargo test --locked --workspace --exclude app-server --no-run ;;
+            # The platform's tests of scripts start the built server.
+            rest) cargo test --locked --workspace --exclude app-server --no-run && cargo build --locked -p app-server ;;
           esac
       - if: matrix.cache != 'clippy' && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -121,3 +122,37 @@ jobs:
           vitest run --config stack/vite.config.mjs --maxWorkers=4 --exclude '**/*.{balance,heavy,slow,long}.test.*' --exclude '**/balance/**' || failed=1
           vite build --config stack/vite.config.mjs || failed=1
           exit $failed
+
+  # The reference builds: the project without the ship and other optional parts still builds and passes its tests.
+  configs:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: |
+          rustup toolchain install 1.92 --profile minimal
+          rustup default 1.92
+      - id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: configs-${{ hashFiles('Cargo.lock') }}
+      - run: npm ci --no-audit --no-fund
+      # The check gives every cargo step three minutes: the libraries are compiled before it, in the folder it builds in.
+      - run: CARGO_TARGET_DIR="$PWD/target/isolated-cargo" cargo test --locked -p app-server --no-run
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+      - run: npm run check -- configs

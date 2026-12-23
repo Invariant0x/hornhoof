@@ -3,7 +3,6 @@
 
 use std::sync::Arc;
 
-use app_platform::documents::read_records;
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 
@@ -13,22 +12,14 @@ struct LiveDispatch(app_platform::work::Dispatch);
 
 impl WorkerDispatch for LiveDispatch {
     fn staff(&self) -> Result<Vec<WorkerInfo>, StatusCode> {
-        // Not known now who the first officer is: no staff list, the question is asked again.
-        let record = read_records(&["shared/crew"]).ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
-        let officer = record
-            .values
-            .get("shared/crew")
-            .and_then(app_platform::documents::officer_of);
         self.0.staff().map(|workers| {
             workers
                 .into_iter()
                 .map(|w| WorkerInfo {
-                    officer: officer == Some(w.id.as_str()),
                     id: w.id,
                     name: w.name,
                     role: w.role,
                     binding: w.binding,
-                    skills: w.skills,
                 })
                 .collect()
         })

@@ -39,6 +39,9 @@ type Props = Receiver & {
   choices?: Choices;
   onChoices?: (value: Choices) => void;
   skills?: readonly SkillBlockOption[];
+  /** The captain already said yes in words: the card approves itself, as if pressed. */
+  go?: boolean;
+  onGo?: () => void;
   disabled?: boolean;
   canRun?: boolean;
 };
@@ -174,6 +177,8 @@ export function Review({
   choices,
   onChoices,
   skills,
+  go,
+  onGo,
   disabled,
   canRun = true,
   atOnce,
@@ -299,6 +304,12 @@ export function Review({
       }
     }
   }
+
+  useEffect(() => {
+    if (!go || blocked) return;
+    onGo?.();
+    void accept();
+  }, [go, blocked]);
 
   return (
     <div className={s.review} aria-busy={!!pending}>

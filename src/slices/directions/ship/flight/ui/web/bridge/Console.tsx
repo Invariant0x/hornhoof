@@ -1,7 +1,7 @@
 import { languageFor, useLocale } from "#locale";
 import { KM_PER_SECOND } from "./cosmos/types";
 import { tr } from "./labels";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Pilot } from "./orbit";
 import styles from "./Bridge.module.css";
 
@@ -64,6 +64,43 @@ export function formatFlightTime(seconds: number): string {
 export function formatFlightDistance(seconds: number, language: string): string {
   const active = Math.max(0, seconds);
   return new Intl.NumberFormat(language).format(Math.floor(active * KM_PER_SECOND)) + tr(" км", languageFor(language));
+}
+
+/** The distance on the screen: it never turns back, whatever second the server says. No time at all is a new flight. */
+export function odometer() {
+  let shown = 0;
+  return (seconds: number) => (shown = seconds > 0 ? Math.max(shown, seconds) : 0);
+}
+
+/**
+ * The kilometres run between two ticks of the clock by the real time, written straight into the element at each
+ * frame. A hidden tab has no frames; with reduced motion they move with the clock, once a second.
+ */
+function Distance({ seconds, running }: { seconds: number; running: boolean }) {
+  const { language } = useLocale();
+  const element = useRef<HTMLSpanElement>(null);
+  const [advance] = useState(odometer);
+  // What React puts there, once: everything after it is written by hand.
+  const [first] = useState(() => formatFlightDistance(seconds, language));
+  useLayoutEffect(() => {
+    const write = (value: number) => {
+      if (element.current) element.current.textContent = formatFlightDistance(advance(value), language);
+    };
+    write(seconds);
+    if (!running || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    const since = performance.now();
+    // Never past the second the clock is about to say.
+    let frame = requestAnimationFrame(function run(now) {
+      write(seconds + Math.min(1, Math.max(0, now - since) / 1000));
+      frame = requestAnimationFrame(run);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [seconds, running, language, advance]);
+  return (
+    <span ref={element} title={tr("Пройденное расстояние")}>
+      {first}
+    </span>
+  );
 }
 
 // Single authoritative active-flight-seconds source shared by Clock and the 3D scene/route arc.
@@ -137,7 +174,6 @@ export function Clock({
   seconds?: number;
   canPause?: boolean;
 }) {
-  const { language } = useLocale();
   const controlled = seconds ?? elapsedSeconds;
   const active = useFlightSeconds(paused, controlled, state.flightStarted);
   return (
@@ -167,7 +203,7 @@ export function Clock({
       <div>
         <time title={tr("Время в игре")}>{formatFlightTime(active)}</time>
       </div>
-      <span title={tr("Пройденное расстояние")}>{formatFlightDistance(active, language)}</span>
+      <Distance seconds={active} running={!paused && state.flightStarted !== false} />
     </div>
   );
 }

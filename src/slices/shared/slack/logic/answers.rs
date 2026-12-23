@@ -62,6 +62,8 @@ impl relay::Answers for Waiting<'_> {
         self.engine
             .directory
             .agent(&item.agent_id)
+            .ok()
+            .flatten()
             .map_or_else(|| item.agent_id.clone(), |a| a.name)
     }
 
@@ -80,11 +82,7 @@ impl relay::Answers for Waiting<'_> {
                     thread_ts: entry.thread_ts,
                     text,
                     kind: "answer".into(),
-                    agent_id: Some(entry.agent_id),
-                    sent_parts: 0,
-                    attempts: 0,
-                    next_at: 0,
-                    inflight: None,
+                    ..Default::default()
                 });
             }
         });
@@ -146,11 +144,7 @@ impl Engine {
                             thread_ts: Some(thread_ts.clone()),
                             text: line.text,
                             kind: "answer".into(),
-                            agent_id: None,
-                            sent_parts: 0,
-                            attempts: 0,
-                            next_at: 0,
-                            inflight: None,
+                            ..Default::default()
                         });
                     }
                 });
@@ -254,26 +248,20 @@ impl Engine {
                     .map(str::to_owned)
                     .or_else(|| {
                         line.agent
-                            .and_then(|a| self.directory.agent(a))
+                            .and_then(|a| self.directory.agent(a).ok().flatten())
                             .map(|a| a.name)
                     })
                     .unwrap_or_default();
                 s.outgoing.push(Outgoing {
                     id: out_id,
-                    member_id: None,
                     channel: id.to_owned(),
-                    thread_ts: None,
                     text: if name.is_empty() {
                         text.to_owned()
                     } else {
                         format!("{name}: {text}")
                     },
                     kind: "line".into(),
-                    agent_id: None,
-                    sent_parts: 0,
-                    attempts: 0,
-                    next_at: 0,
-                    inflight: None,
+                    ..Default::default()
                 });
             }
         });

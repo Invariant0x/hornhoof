@@ -20,12 +20,20 @@ export function mergePeople(team: Directory, session?: Session): Directory {
     ownerId: "captain",
   };
   const machines = [local, ...team.machines.filter((m) => isMachine(m.id))];
+  // F101: a person whose account is gone stays while anything is theirs, so that the removal can be pressed again.
+  const left = team.members.filter(
+    (m) =>
+      m.kind === "human" &&
+      !m.excluded &&
+      !session.members.some((user) => user.id === m.id) &&
+      (machines.some((c) => isMachine(c.id) && c.ownerId === m.id) || team.subscriptions.some((s) => s.ownerId === m.id)),
+  );
   const subscriptions = team.subscriptions.filter(
     (s) =>
       s.profileId &&
       s.machineId &&
       machines.some((m) => m.id === s.machineId) &&
-      session.members.some((m) => m.id === s.ownerId) &&
+      [...session.members, ...left].some((m) => m.id === s.ownerId) &&
       !!providerId(s.provider),
   );
   const members = [
@@ -41,6 +49,7 @@ export function mergePeople(team: Directory, session?: Session): Directory {
         ...(user.excluded ? { excluded: user.excluded } : {}),
       };
     }),
+    ...left,
     ...team.members.filter(
       (m) =>
         m.kind === "agent" &&

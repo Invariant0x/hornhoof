@@ -2,7 +2,7 @@
 
 use super::engine::Engine;
 use super::model::Incoming;
-use super::queue::ts_after;
+use super::queue::{ts_after, ts_key};
 use super::structure::{Seen, admit, keep_up, seen};
 use super::web::{WebApi, WebError};
 use serde_json::{Value, json};
@@ -33,9 +33,17 @@ fn next_page(answer: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// A message a person wrote, not one of Slack's or a bot's.
+/// The text as the person typed it: Slack gives `&`, `<` and `>` as entities.
+fn typed(text: &str) -> String {
+    text.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+}
+
+/// A message a person wrote, not one of Slack's or a bot's. A reply also sent to the channel is one.
 fn plain(m: &Value, bot: &str) -> Option<(String, String, String, Option<String>)> {
-    if m.get("bot_id").is_some() || m.get("subtype").is_some_and(|s| !s.is_null()) {
+    let other = |s: &Value| !s.is_null() && s != "thread_broadcast";
+    if m.get("bot_id").is_some() || m.get("subtype").is_some_and(other) {
         return None;
     }
     let (ts, user, text) = (m["ts"].as_str()?, m["user"].as_str()?, m["text"].as_str()?);
@@ -43,7 +51,7 @@ fn plain(m: &Value, bot: &str) -> Option<(String, String, String, Option<String>
         (
             ts.to_owned(),
             user.to_owned(),
-            text.to_owned(),
+            typed(text),
             m["thread_ts"].as_str().map(str::to_owned),
         )
     })
@@ -78,6 +86,7 @@ impl Engine {
     async fn read_all(&self, api: &dyn WebApi, bot: &str, since: u64) -> Result<usize, WebError> {
         let mut total = 0;
         let list = self.dialogs(api).await?;
+        self.follow_dialogs(&list)?;
         let links = self
             .read(|s| s.links.clone())
             .map_err(|_| WebError::unreachable())?;
@@ -141,6 +150,26 @@ impl Engine {
         }
         self.cut_at(0);
         Ok(total)
+    }
+
+    /// Another app has another direct channel with the same person: the link follows the one Slack lists, and
+    /// the roots posted in the earlier one are made anew.
+    fn follow_dialogs(&self, list: &Value) -> Result<(), WebError> {
+        self.change(|s| {
+            for channel in list["channels"].as_array().into_iter().flatten() {
+                let (Some(id), Some(user)) = (channel["id"].as_str(), channel["user"].as_str())
+                else {
+                    continue;
+                };
+                for link in s.links.values_mut() {
+                    if link.slack_id == user && link.dm != id {
+                        link.dm = id.to_owned();
+                        link.threads.clear();
+                    }
+                }
+            }
+        })
+        .map_err(|_| WebError::unreachable())
     }
 
     fn cut_at(&self, place: usize) {
@@ -294,11 +323,7 @@ impl Engine {
         channel: &str,
         since: u64,
     ) -> Result<Value, WebError> {
-        let oldest = self
-            .read(|s| s.cursors.get(channel).cloned())
-            .ok()
-            .flatten()
-            .unwrap_or_else(|| seconds(since));
+        let oldest = self.read_to(channel).unwrap_or_else(|| seconds(since));
         // Slack gives the newest first: the run is read to its end before the cursor moves.
         let mut messages = Vec::new();
         let mut next: Option<String> = None;
@@ -327,11 +352,7 @@ impl Engine {
         bot: &str,
     ) -> Result<usize, WebError> {
         let key = format!("{dm}/{root}");
-        let oldest = self
-            .read(|s| s.cursors.get(&key).cloned())
-            .ok()
-            .flatten()
-            .unwrap_or_else(|| root.to_owned());
+        let oldest = self.read_to(&key).unwrap_or_else(|| root.to_owned());
         let page = api
             .call(
                 "conversations.replies",
@@ -378,29 +399,20 @@ impl Engine {
                 }
             })
             .collect();
-        found.sort_by(|a, b| match (a.ts == b.ts, ts_after(&a.ts, &b.ts)) {
-            (true, _) => std::cmp::Ordering::Equal,
-            (_, true) => std::cmp::Ordering::Greater,
-            _ => std::cmp::Ordering::Less,
-        });
+        found.sort_by_key(|m| ts_key(&m.ts));
         // The cursor passes the bot's own messages too, so an answered thread is quiet again.
         let newest = messages.as_array().into_iter().flatten();
         let newest = newest
             .filter_map(|m| m["ts"].as_str())
             .filter(|ts| root != Some(*ts))
-            .fold(None, |a: Option<&str>, b| match a {
-                Some(a) if !ts_after(b, a) => Some(a),
-                _ => Some(b),
-            });
+            .max_by_key(|ts| ts_key(ts));
         let mut kept = 0;
         self.change(|s| {
             for m in found {
                 kept += usize::from(s.keep(cursor, m));
             }
-            if let Some(ts) = newest
-                && s.cursors.get(cursor).is_none_or(|c| ts_after(ts, c))
-            {
-                s.cursors.insert(cursor.to_owned(), ts.to_owned());
+            if let Some(ts) = newest {
+                s.advance(cursor, ts);
             }
         })
         .map_err(|_| WebError::unreachable())?;

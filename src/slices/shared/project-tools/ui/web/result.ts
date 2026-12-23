@@ -19,16 +19,11 @@ function isRichShape(raw: unknown): boolean {
   return typeof obj.summary === "string" || Array.isArray(obj.rows);
 }
 
-function safeJsonPreview(value: unknown): string | undefined {
-  if (value === undefined) return undefined;
-  try {
-    const serialized = JSON.stringify(value, null, 2);
-    if (serialized === undefined) return undefined;
-    if (serialized.length <= MAX_RAW_JSON_CHARS) return serialized;
-    return serialized.slice(0, MAX_RAW_JSON_CHARS) + "\n…";
-  } catch {
-    return String(value).slice(0, MAX_RAW_JSON_CHARS);
-  }
+/** `value` comes from the server's JSON, so it always has a text. */
+function jsonPreview(value: unknown): string {
+  const serialized = JSON.stringify(value, null, 2);
+  if (serialized.length <= MAX_RAW_JSON_CHARS) return serialized;
+  return serialized.slice(0, MAX_RAW_JSON_CHARS) + "\n…";
 }
 
 /** Format a sandbox trial or live module result strictly as safe plain text and rows (no HTML). */
@@ -38,17 +33,15 @@ export function formatModuleOutput(report: TrialReport): FormattedModuleOutput {
     value: String(r.value),
   }));
   const showRaw = report.rawOutput !== undefined && (rows.length === 0 || !isRichShape(report.rawOutput));
-  const rawJson = showRaw ? safeJsonPreview(report.rawOutput) : undefined;
+  const rawJson = showRaw ? jsonPreview(report.rawOutput) : undefined;
   const truncated =
-    Boolean(report.truncated) ||
-    report.rows.length > MAX_DISPLAY_ROWS ||
-    (rawJson !== undefined && rawJson.endsWith("\n…"));
+    Boolean(report.truncated) || report.rows.length > MAX_DISPLAY_ROWS || Boolean(rawJson?.endsWith("\n…"));
 
   return {
     passed: report.passed,
     summary: String(report.summary),
     rows,
-    ...(rawJson !== undefined ? { rawJson } : {}),
+    rawJson,
     usedSources: [...report.usedSources],
     blockedSources: [...report.blockedSources],
     truncated,

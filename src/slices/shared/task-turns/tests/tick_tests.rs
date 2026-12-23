@@ -55,8 +55,7 @@ impl Calls for Ship {
                 let id = input["id"].as_str()?.to_owned();
                 // As the mailbox: a task goes with the kind of its turn or not at all.
                 let turn = input["task"]["turn"].as_str();
-                if id == "refused"
-                    || (input.get("task").is_some() && !matches!(turn, Some("work" | "review")))
+                if id == "refused" || (input.get("task").is_some() && !matches!(turn, Some("work")))
                 {
                     return None;
                 }
@@ -252,26 +251,4 @@ fn a_letter_put_to_another_assignee_is_not_doubled_and_its_answer_is_read() {
     ship.stands("a", json!({ "state": "completed", "text": "Report" }));
     tick(&ship, false);
     assert_eq!(ship.told.borrow().last().unwrap()["agent"], "qa");
-}
-
-#[test]
-fn the_reply_to_a_letter_about_the_board_is_told_once() {
-    let ship = Ship::of(vec![
-        json!({ "agent": "mira", "id": "b", "text": "The queue is empty", "send": "free", "board": true }),
-    ]);
-    ship.stands(
-        "b",
-        json!({ "state": "completed", "text": "{\"action\":\"tasks\"}" }),
-    );
-    tick(&ship, false);
-    assert_eq!(
-        *ship.told.borrow(),
-        [
-            json!({ "agent": "mira", "id": "b", "end": "answered", "answer": "{\"action\":\"tasks\"}" })
-        ]
-    );
-    assert_eq!(
-        *ship.dropped.borrow(),
-        [json!({ "agent": "mira", "id": "b" })]
-    );
 }

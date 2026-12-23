@@ -1,6 +1,7 @@
 //! A person can see their own read marks. The owner manages the mailbox.
 //! Other slices deliver a letter and retrieve its answer on behalf of its sender.
 //! Groups use their own membership. Crew calls and external services share the same ports.
+use app_platform::BODY_BYTES;
 use app_platform::facts::{Acting, Facts, Methods, PortBody, PortRoute, PortSub, Route, Sub, Who};
 use axum::http::Method;
 
@@ -55,7 +56,7 @@ pub(super) const FACTS: Facts = Facts {
             body: PortBody::Json,
             acting: Acting::Caller,
             max_body: 64 * 1024,
-            max_response: 256 * 1024,
+            max_response: BODY_BYTES,
             allow: None,
             headers: None,
         },
@@ -69,7 +70,7 @@ pub(super) const FACTS: Facts = Facts {
             body: PortBody::Absent,
             acting: Acting::Caller,
             max_body: 0,
-            max_response: 256 * 1024,
+            max_response: BODY_BYTES,
             allow: None,
             headers: None,
         },
@@ -83,7 +84,7 @@ pub(super) const FACTS: Facts = Facts {
             body: PortBody::Absent,
             acting: Acting::Caller,
             max_body: 0,
-            max_response: 512 * 1024,
+            max_response: BODY_BYTES,
             allow: None,
             headers: None,
         },
@@ -98,7 +99,7 @@ pub(super) const FACTS: Facts = Facts {
             body: PortBody::Json,
             acting: Acting::Caller,
             max_body: 32 * 1024,
-            max_response: 64 * 1024,
+            max_response: BODY_BYTES,
             allow: Some(from_service),
             headers: None,
         },
@@ -109,7 +110,7 @@ pub(super) const FACTS: Facts = Facts {
             body: PortBody::Absent,
             acting: Acting::Caller,
             max_body: 0,
-            max_response: 256 * 1024,
+            max_response: BODY_BYTES,
             allow: None,
             headers: None,
         },
@@ -123,10 +124,25 @@ pub(super) const FACTS: Facts = Facts {
             body: PortBody::Json,
             acting: Acting::Caller,
             max_body: 1024,
-            max_response: 512 * 1024,
+            max_response: BODY_BYTES,
             allow: Some(from_service),
             headers: None,
         },
     ],
     ..Facts::NONE
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_port_carries_the_longest_answer() {
+        for port in FACTS.ports {
+            assert!(
+                port.max_response >= 2 * app_platform::TEXT_BYTES,
+                "{port:?}"
+            );
+        }
+    }
+}

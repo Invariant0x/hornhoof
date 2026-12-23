@@ -129,25 +129,3 @@ async fn a_task_has_one_live_call_at_a_time_and_another_task_or_none_is_not_in_i
     );
     assert_eq!(held(&work.server), (0, 0, 0));
 }
-
-#[tokio::test]
-async fn a_review_turn_is_not_run_on_a_machine_of_the_fleet_and_takes_no_turn_of_the_profile() {
-    let _pause_guard = app_platform::work::pause_test_guard().await;
-    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let counted = asked.clone();
-    let lanes = fleet::LaneOf(Arc::new(move |_, _, _, _| {
-        counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        Ok(Some(lane().into()))
-    }));
-    let work = work(lanes).await;
-    assert_eq!(
-        chat_with(&work, chat_for_task("t-1", Some("review"))).await,
-        (
-            StatusCode::CONFLICT,
-            json!({"error": "review-not-on-machine", "code": "review_refused", "reason": "not_on_machine"})
-        )
-    );
-    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 0);
-    // No order, no slot, no token; and no session.
-    assert_eq!((held(&work.server), tags(&work.server)), ((0, 0, 0), 0));
-}

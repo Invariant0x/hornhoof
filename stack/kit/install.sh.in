@@ -1,16 +1,14 @@
 #!/bin/sh
 # Hornhoof installer for macOS and Linux.
-# Usage: sh ~/Downloads/hornhoof.sh [install|list|start|open|login|stop|restart|resources|storage|backup|restore|remove|status|doctor|install-command|verify-release|join]
+# Usage: sh ~/Downloads/hornhoof.sh [install|list|start|open|login|stop|restart|resources|storage|backup|restore|remove|status|doctor|install-command|join]
 # A local file can also be piped to sh. Without a terminal, specify a
 # command, for example: curl -fsS file:///path/hornhoof.sh | sh -s status
-# No sudo is needed. Checksum (and optional signature) is verified before unpacking.
+# No sudo is needed. Checksum is verified before unpacking.
 
 export HORNHOOF_INSTANCE="${HORNHOOF_INSTANCE-@INSTANCE@}"
 HH_VERSION=@VERSION@
 HH_SHA256='@SHA256@'
 HH_ARCHIVE='@ARCHIVE@'
-HH_SIG_B64="${HORNHOOF_SIG_B64-}"
-HH_PUBKEY="${HORNHOOF_PUBKEY-}"
 HH_DEFAULT_PLATFORM='@PLATFORM@'
 if [ "$HH_DEFAULT_PLATFORM" = '@'PLATFORM'@' ]; then HH_DEFAULT_PLATFORM='macos-arm64'; fi
 HH_PLATFORM="${HORNHOOF_KIT_PLATFORM-$HH_DEFAULT_PLATFORM}"
@@ -87,24 +85,13 @@ hh_unpack() {
 	fi
 }
 
-hh_verify_signature() {
-	zip_file="$1"
-	[ -n "$HH_PUBKEY" ] || return 0
-	[ -f "$HH_PUBKEY" ] && [ ! -L "$HH_PUBKEY" ] || die "Signing public key not found or invalid: $HH_PUBKEY"
-	[ -n "$HH_SIG_B64" ] || die "Release signature is missing while HORNHOOF_PUBKEY is set."
-	command -v openssl >/dev/null 2>&1 || die "openssl is required to verify release signature."
-	sig_bin="$work/kit.sig"
-	printf '%s\n' "$HH_SIG_B64" | hh_base64_decode >"$sig_bin" || die "Cannot decode release signature."
-	openssl dgst -sha256 -verify "$HH_PUBKEY" -signature "$sig_bin" "$zip_file" >/dev/null 2>&1 ||
-		die "Release signature verification failed. Stopping before unpacking."
-	say "Release signature verified."
-}
-
 hh_get_archive() {
 	zip="$work/kit.zip"
 	if [ "$HH_ARCHIVE" = 'hornhoof.zip' ]; then
 		# A kit the ship does not have itself comes from the release; install.sh names it.
-		url=${HORNHOOF_KIT_URL:-${HORNHOOF_KIT_ORIGIN-}/kits/$HH_DEFAULT_PLATFORM/$HH_ARCHIVE}
+		# Downloaded from the release page, it is given neither address: the ZIP stands beside it there.
+		url=${HORNHOOF_KIT_URL:-${HORNHOOF_KIT_ORIGIN:+$HORNHOOF_KIT_ORIGIN/kits/$HH_DEFAULT_PLATFORM/$HH_ARCHIVE}}
+		url=${url:-https://github.com/Invariant0x/hornhoof/releases/download/v$HH_VERSION/hornhoof-$HH_VERSION-$HH_DEFAULT_PLATFORM.zip}
 		case "$url" in
 		https://*) ;;
 		*) die "Use the terminal command from Hornhoof to download this kit." ;;
@@ -121,39 +108,6 @@ hh_get_archive() {
 	got=$(hh_sha256 "$zip")
 	[ "$got" = "$HH_SHA256" ] ||
 		die "SHA-256 mismatch. Expected $HH_SHA256, got ${got:-nothing}. Download the installer again."
-	hh_verify_signature "$zip"
-}
-
-# Docker's classic store addresses an image by the config, containerd by the manifest.
-# Both IDs come from the checked release. Never trust the current owner of a mutable tag.
-hh_select_image() {
-    image_manifest='@IMAGE_MANIFEST@'
-    image_config='@IMAGE_CONFIG@'
-    case "$image_manifest:$image_config" in
-        sha256:*:sha256:*) ;;
-        *) return 0 ;;
-    esac
-    [ "$image_config" != "$image_manifest" ] || return 0
-    folder="$dest/$HH_TOP"
-    meta="$folder/manifest.json"
-    [ -f "$meta" ] && [ ! -L "$meta" ] || die "Invalid kit manifest."
-    docker_bin=${HORNHOOF_DOCKER_BIN:-docker}
-    if [ "$hh_os" = macos ] && [ -z "${HORNHOOF_DOCKER_BIN-}" ] && [ -x /Applications/Docker.app/Contents/Resources/bin/docker ]; then
-        docker_bin=/Applications/Docker.app/Contents/Resources/bin/docker
-    fi
-    backend=$("$docker_bin" info --format '{{json .DriverStatus}}' 2>/dev/null) || return 0
-    case "$backend" in
-        *io.containerd.snapshotter*) selected=$image_manifest ;;
-        *'['*) selected=$image_config ;;
-        *) return 0 ;;
-    esac
-    saved=$(sed -nE 's/^[[:space:]]*"image_id"[[:space:]]*:[[:space:]]*"(sha256:[0-9a-f]{64})".*/\1/p' "$meta")
-    [ "$saved" = "$selected" ] && return 0
-    [ "$saved" = "$image_manifest" ] || [ "$saved" = "$image_config" ] || die "Kit image identity mismatch."
-    tmp_meta=$(mktemp "$folder/.manifest.XXXXXX") || die "Cannot prepare kit manifest."
-    sed "/^[[:space:]]*\"image_id\"/s/$saved/$selected/" "$meta" > "$tmp_meta" &&
-        mv -f "$tmp_meta" "$meta" || { rm -f "$tmp_meta"; die "Cannot select the Docker image."; }
-    say "Selected the verified image ID for this Docker installation."
 }
 
 hh_piped() {
@@ -164,11 +118,11 @@ hh_piped() {
 hh_has_tty() { [ -c /dev/tty ] && ( : </dev/tty ) 2>/dev/null; }
 
 hh_clean_stale_work() {
-	# A run killed without its EXIT trap (SIGKILL, power loss) leaves its .tmp./.sig. folder with a
+	# A run killed without its EXIT trap (SIGKILL, power loss) leaves its .tmp. folder with a
 	# full archive copy. Remove only real folders of exactly that shape, untouched for over an hour;
 	# a live run writes into its folder within minutes. find without -L never follows symlinks.
 	[ -d "$root" ] || return 0
-	find "$root" -mindepth 1 -maxdepth 1 -type d \( -name '.tmp.??????' -o -name '.sig.??????' \) \
+	find "$root" -mindepth 1 -maxdepth 1 -type d -name '.tmp.??????' \
 		-mmin +60 -exec rm -rf -- {} + 2>/dev/null || true
 }
 
@@ -185,16 +139,6 @@ hh_install() {
 		[ ! -L "$dest/$HH_TOP/$HH_CMD" ] || die "Refusing to use symlinked launch script: $dest/$HH_TOP/$HH_CMD"
 	fi
 	if [ ! -L "$dest" ] && [ ! -L "$dest/.complete" ] && [ -f "$dest/.complete" ] && [ -f "$dest/$HH_TOP/bin/hornhoof-launcher" ] && [ ! -L "$dest/$HH_TOP" ] && [ ! -L "$dest/$HH_TOP/bin" ] && [ ! -L "$dest/$HH_TOP/bin/hornhoof-launcher" ] && [ ! -L "$dest/$HH_TOP/$HH_CMD" ] && [ -f "$dest/$HH_TOP/$HH_CMD" ]; then
-		if [ -n "$HH_PUBKEY" ]; then
-			mkdir -p "$root" || die "Cannot create $root."
-			[ ! -L "$root" ] || die "Refusing to use symlinked kits root: $root"
-			work=$(mktemp -d "$root/.sig.XXXXXX") || die "Cannot create a temporary folder in $root."
-			trap 'rm -rf "$work"' EXIT
-			trap 'exit 130' INT TERM HUP
-			hh_get_archive
-			rm -rf "$work"
-			trap - EXIT INT TERM HUP
-		fi
 		say "Version $HH_VERSION is already installed."
 		return 0
 	fi
@@ -256,8 +200,8 @@ main() {
 	fi
 	if [ "$#" -gt 0 ]; then
 		case "$1" in
-		status|stop|install|list|start|open|login|restart|resources|storage|backup|restore|remove|doctor|install-command|verify-release|join) ;;
-		*) die "Unknown command. Choose install, list, start, open, login, stop, restart, resources, storage, backup, restore, remove, status, doctor, install-command, verify-release, or join." ;;
+		status|stop|install|list|start|open|login|restart|resources|storage|backup|restore|remove|doctor|install-command|join) ;;
+		*) die "Unknown command. Choose install, list, start, open, login, stop, restart, resources, storage, backup, restore, remove, status, doctor, install-command, or join." ;;
 		esac
 	fi
 	hh_detect_platform
@@ -296,7 +240,12 @@ main() {
 		fi
 	fi
 	hh_install
-	if [ "${1-}" = join ]; then hh_select_image; fi
+	if ! hh_piped; then
+		# What the launcher tells the person to run again.
+		hh_self="sh '$(cd "$(dirname "$0")" && pwd -P)/${0##*/}'"
+		[ "$HORNHOOF_INSTANCE" = '@INSTANCE@' ] || hh_self="HORNHOOF_INSTANCE=$HORNHOOF_INSTANCE $hh_self"
+		export HORNHOOF_INSTALLER="$hh_self"
+	fi
 	cmd="$dest/$HH_TOP/$HH_CMD"
 	command -v bash >/dev/null 2>&1 || die "bash is required to launch Hornhoof. Install bash and try again."
 	say "Starting Hornhoof $HH_VERSION${1:+ ($1)}..."

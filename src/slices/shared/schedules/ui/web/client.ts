@@ -40,7 +40,6 @@ export type StaffMember = {
 export type SchedulesSnapshot = {
   paused: boolean;
   workerConnected: boolean;
-  canManage: boolean;
   serverNowMs: number;
   staff: StaffMember[];
   plans: SchedulePlan[];
@@ -135,7 +134,6 @@ export function parseSnapshot(raw: unknown): SchedulesSnapshot {
   return {
     paused: Boolean(raw.paused),
     workerConnected: Boolean(raw.workerConnected),
-    canManage: Boolean(raw.canManage),
     serverNowMs: fields.number(raw.serverNowMs, "serverNowMs"),
     staff,
     plans: raw.plans.map(parsePlan),
@@ -151,54 +149,29 @@ export async function getSchedules(
   return parseSnapshot(data);
 }
 
-export async function scheduleTask(
+/** A new plan and a repeat of an already answered request come back the same way; `JSON` leaves out what is not set. */
+async function postPlan(
+  url: string,
+  params: ScheduleTaskParams | ScheduleIntentParams,
+  signal?: AbortSignal,
+): Promise<ScheduleTaskResult> {
+  const data = await api<unknown>(url, { method: "POST", body: JSON.stringify(params), signal });
+  const plan = parsePlan(data);
+  return { ...plan, deduplicated: Boolean((data as { deduplicated?: unknown }).deduplicated) };
+}
+
+export function scheduleTask(
   params: ScheduleTaskParams,
   options: RequestOptions = {},
 ): Promise<ScheduleTaskResult> {
-  const endpoint = options.endpoint ?? DEFAULT_ENDPOINT;
-  const payload: Record<string, unknown> = {
-    agentId: params.agentId,
-    order: params.order,
-    requestId: params.requestId,
-  };
-  if (params.minutes !== undefined) payload.minutes = params.minutes;
-  if (params.at !== undefined) payload.at = params.at;
-  if (params.timeZone !== undefined) payload.timeZone = params.timeZone;
-
-  const data = await api<unknown>(endpoint, {
-    method: "POST",
-    body: JSON.stringify(payload),
-    signal: options.signal,
-  });
-  const plan = parsePlan(data);
-  const deduplicated = isRecord(data) ? Boolean(data.deduplicated) : false;
-  return { ...plan, deduplicated };
+  return postPlan(options.endpoint ?? DEFAULT_ENDPOINT, params, options.signal);
 }
 
-export async function proposeScheduleIntent(
+export function proposeScheduleIntent(
   params: ScheduleIntentParams,
   options: RequestOptions = {},
 ): Promise<ScheduleTaskResult> {
-  const endpoint = options.endpoint ?? DEFAULT_ENDPOINT;
-  const payload: Record<string, unknown> = {
-    requestId: params.requestId,
-    actorId: params.actorId,
-    userInstruction: params.userInstruction,
-    order: params.order,
-  };
-  if (params.targetAgentId !== undefined) payload.targetAgentId = params.targetAgentId;
-  if (params.minutes !== undefined) payload.minutes = params.minutes;
-  if (params.at !== undefined) payload.at = params.at;
-  if (params.timeZone !== undefined) payload.timeZone = params.timeZone;
-
-  const data = await api<unknown>(`${endpoint}/intent`, {
-    method: "POST",
-    body: JSON.stringify(payload),
-    signal: options.signal,
-  });
-  const plan = parsePlan(data);
-  const deduplicated = isRecord(data) ? Boolean(data.deduplicated) : false;
-  return { ...plan, deduplicated };
+  return postPlan(`${options.endpoint ?? DEFAULT_ENDPOINT}/intent`, params, options.signal);
 }
 
 export async function updateSchedule(

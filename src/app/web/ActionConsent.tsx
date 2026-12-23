@@ -1,4 +1,4 @@
-import { type ComponentProps, useLayoutEffect, useState } from "react";
+import { type ComponentProps, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button, Notice, Window, dialogStyles } from "#controls";
 import { useCopy } from "#locale";
 import {
@@ -12,7 +12,8 @@ type Props = Omit<ComponentProps<typeof ConsentDialog>, "onConfirm"> & {
   onConfirm: (plan: ConsentPlan) => void;
 };
 
-/** The host mounts one prompt per request id. A later roster change cannot revive a stale prompt. */
+/** What an agent asks for simply happens, once per request id; the window is only for what could not: stale, paused
+    or failed. */
 export function ActionConsent({ meetingIds, ports, onConfirm, ...dialog }: Props) {
   const words = useCopy(consentWords);
   const plan = planConsent(dialog.proposal, dialog.directory, meetingIds, ports);
@@ -22,7 +23,15 @@ export function ActionConsent({ meetingIds, ports, onConfirm, ...dialog }: Props
     if (refusal && !closed) setClosed(refusal);
   }, [refusal, closed]);
 
-  if (!refusal) return <ConsentDialog {...dialog} onConfirm={() => onConfirm(plan)} />;
+  const held = dialog.paused || Boolean(dialog.error);
+  const applied = useRef(false);
+  useEffect(() => {
+    // Another one being applied is waited out: the host takes one at a time.
+    if (refusal || held || dialog.busy || applied.current) return;
+    applied.current = true;
+    onConfirm(plan);
+  });
+  if (!refusal) return held ? <ConsentDialog {...dialog} onConfirm={() => onConfirm(plan)} /> : null;
   return (
     <Window title={words.staleTitle} size="note" onClose={dialog.onCancel}>
       <div className={dialogStyles.consent}>

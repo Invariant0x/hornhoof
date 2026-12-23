@@ -1,14 +1,13 @@
 //! V1 phone sessions adapted to a single local operator. Each selection fences the previous one; work is cancelled when it is revoked.
 use super::{
     Error, Result,
-    actions::{Operation, Size, dimensions},
-    adb::{Adb, Binding, Device},
+    actions::{Operation, dimensions},
+    adb::{Adb, Binding, Device, Video},
     fleet::{Fleet, Silent},
     keys::{Keys, ProjectKey},
+    lending::Lending,
     presence,
-    queue::Queue,
     registry::Registry,
-    screen::Screen,
 };
 use app_core::{
     activity::{self, Source, State as ActivityState},
@@ -24,12 +23,22 @@ use std::{
     },
 };
 use tokio::{
-    sync::{Mutex as AsyncMutex, watch},
-    time::{Duration, Instant, timeout_at},
+    io::AsyncReadExt,
+    sync::{Mutex as AsyncMutex, mpsc, watch},
+    time::{Duration, Instant, interval, sleep, timeout_at},
 };
 
 const TTL: Duration = Duration::from_secs(30);
-const FRAME_AGE: Duration = Duration::from_secs(10);
+/// While the video goes: how often the pause and a revocation are looked at, and the size of the screen.
+const TICK: Duration = Duration::from_millis(200);
+const ROTATION: Duration = Duration::from_secs(2);
+/// The encoder writes a picture at once; silence this long means the last one is whole. Longer than a gap of Wi-Fi.
+const QUIET: Duration = Duration::from_millis(150);
+/// On a screen that stands still, the same word now and then finds out a reader that went away.
+const IDLE: Duration = Duration::from_secs(2);
+const WAKE: &str = "dumpsys power 2>/dev/null | grep -q mWakefulness=Awake || { input keyevent KEYCODE_WAKEUP; sleep 1; }";
+/// An access unit delimiter: ends the picture before it, so the browser need not wait for the next one.
+const WHOLE: &[u8] = &[0, 0, 0, 1, 9, 0x10];
 const ADB_SUBJECT: &str = "adb";
 const MAX_FAULTED: usize = 64;
 
@@ -108,22 +117,21 @@ pub(super) struct Bridge {
     pub salt: [u8; 32],
     pub pause: PauseGate,
     pub registry: Registry,
-    pub queue: Queue,
+    pub lending: Lending,
     pub(super) current: Slot,
-    /// The last list of adb that was taken; the queue answers from it whether a phone is there.
+    /// The last list of adb that was taken; a taking is answered from it, whether a phone is there.
     pub seen: presence::Seen,
     /// The machines of the project: the keys of phones, what they report, the orders they carry out (`join`).
     pub keys: Arc<dyn Keys>,
     pub fleet: Arc<dyn Fleet>,
     pub(super) linked: Option<super::machines::Linked>,
-    pub(super) turns: Option<Arc<super::turns::Turns>>,
+    /// The lines of agents that ask this computer for the phones.
+    pub(super) lines: super::lines::Lines,
     faulted: Arc<Mutex<HashMap<String, (u64, ActivityState)>>>,
     faulted_seq: Arc<AtomicU64>,
 }
 pub(super) struct Lease {
     owner: String,
-    /// The phone of this computer the screen was opened on, as adb names it; known once the device is found.
-    serial: Mutex<Option<String>>,
     id: String,
     pause_epoch: u64,
     cancel: watch::Sender<bool>,
@@ -133,9 +141,29 @@ pub(super) struct Lease {
 struct State {
     expires: Instant,
     bound: Option<Binding>,
-    current: Option<(u64, Instant, Size)>,
-    counter: u64,
     draft: bool,
+}
+
+/// The bytes of the video to their reader, with the word that a picture is whole after each silence.
+async fn pump(mut out: Video, tx: &mpsc::Sender<Vec<u8>>) {
+    let mut buf = vec![0; 64 * 1024];
+    let mut open = false;
+    loop {
+        let piece = tokio::select! {
+            read = out.read(&mut buf) => {
+                let Ok(n @ 1..) = read else { return };
+                open = true;
+                buf[..n].to_vec()
+            }
+            _ = sleep(if open { QUIET } else { IDLE }) => {
+                open = false;
+                WHOLE.to_vec()
+            }
+        };
+        if tx.send(piece).await.is_err() {
+            return;
+        }
+    }
 }
 
 pub(super) struct Opened {
@@ -149,15 +177,12 @@ impl Lease {
         OsRng.fill_bytes(&mut token);
         Self {
             owner: owner.to_owned(),
-            serial: Mutex::new(None),
             id: URL_SAFE_NO_PAD.encode(token),
             pause_epoch,
             cancel: watch::channel(false).0,
             state: AsyncMutex::new(State {
                 expires: Instant::now() + TTL,
                 bound: None,
-                current: None,
-                counter: 0,
                 draft,
             }),
         }
@@ -165,12 +190,6 @@ impl Lease {
 
     fn revoke(&self) {
         self.cancel.send_replace(true);
-    }
-
-    /// The screen is on the phone adb calls `serial`.
-    pub(super) fn on(&self, serial: &str) -> bool {
-        let opened = self.serial.lock().unwrap_or_else(|e| e.into_inner());
-        opened.as_deref() == Some(serial)
     }
 
     /// Not revoked, and either in use or not yet expired.
@@ -213,10 +232,10 @@ impl Lease {
             self.revoke();
             return Err(Error::Gone);
         }
+        // A command that was not answered in time ends nothing: the person goes on.
         if matches!(
             result,
             Err(Error::Unavailable
-                | Error::Timeout
                 | Error::Unverified
                 | Error::Gone
                 | Error::Changed
@@ -232,30 +251,29 @@ impl Bridge {
     pub fn new(adb: Adb) -> Self {
         let mut salt = [0_u8; 32];
         OsRng.fill_bytes(&mut salt);
-        let queue = Queue::local();
+        let lending = Lending::local();
         let bridge = Self {
             adb,
             salt,
             pause: PauseGate::default(),
-            registry: queue.registry.clone(),
-            queue,
+            registry: lending.registry.clone(),
+            lending,
             current: Arc::default(),
             seen: Arc::default(),
             keys: Arc::new(ProjectKey::default()),
             fleet: Arc::new(Silent),
             linked: None,
-            turns: None,
+            lines: Default::default(),
             faulted: Arc::default(),
             faulted_seq: Arc::default(),
         };
         bridge.connect();
         bridge
     }
-    /// The queue asks the bridge, through one question, whether a person's screen holds a phone.
+    /// The lending asks the bridge, through one question, whether a person's screen holds a phone.
     pub fn connect(&self) {
-        let screen = Screen::new(self.current.clone(), self.pause.clone());
-        self.queue.watch(Arc::new(screen));
-        self.queue.watch_links(Arc::new(presence::Latest::of(self)));
+        self.lending
+            .watch_links(Arc::new(presence::Latest::of(self)));
     }
 
     #[cfg(test)]
@@ -353,16 +371,18 @@ impl Bridge {
             | Error::Invalid
             | Error::Gone
             | Error::Busy
-            | Error::Stale
             | Error::NotAllowed
             | Error::Unknown
             | Error::PhoneBusy
             | Error::SessionGone
-            | Error::TaskNeeded
             | Error::Stopped
             | Error::NotThere(_)
-            | Error::NoKey => return,
-            Error::Text | Error::App | Error::Delivered => return,
+            | Error::NoKey
+            | Error::Code
+            | Error::NotSeen
+            | Error::PairedUnseen
+            | Error::NoQr => return,
+            Error::Text | Error::Delivered => return,
         };
         self.report_fault(device_id, state);
     }
@@ -432,14 +452,6 @@ impl Bridge {
             self.clear_lease(&lease.id);
             return Err(Error::Changed);
         };
-        // The phone of an agent's session is not taken from it by a person.
-        *lease.serial.lock().unwrap_or_else(|e| e.into_inner()) = Some(current.serial.clone());
-        if self.queue.holding(&current.serial) {
-            lease.revoke();
-            self.clear_lease(&lease.id);
-            return Err(Error::Busy);
-        }
-        self.queue.registry.screen_opened(&current.serial);
         let binding = match lease
             .run(state.expires, &self.pause, self.adb.bind_device(current))
             .await
@@ -454,6 +466,12 @@ impl Bridge {
                 return Err(err);
             }
         };
+        // A dozing phone gives no video, and its display takes a moment to come on.
+        let _ = self.adb.shell(binding.device.transport, WAKE, &[]).await;
+        if lease.is_revoked(&self.pause) {
+            self.clear_lease(&lease.id);
+            return Err(Error::Gone);
+        }
         state.bound = Some(binding.clone());
         state.expires = Instant::now() + TTL;
         Ok(Opened {
@@ -481,48 +499,136 @@ impl Bridge {
         }
         Ok(())
     }
-    pub async fn frame(&self, owner: &str, id: &str) -> Result<(u64, Vec<u8>)> {
+    /// The open screen: its lease, the phone it is bound to and whether it may draft. Never waits for a picture.
+    async fn screen(&self, owner: &str, id: &str) -> Result<(Arc<Lease>, Binding, bool, Instant)> {
         let lease = self.lease(owner, id)?;
-        let mut state = lease.state.try_lock().map_err(|_| Error::Busy)?;
-        let binding = state.bound.as_ref().ok_or(Error::Gone)?;
-        let device_id = binding.device.id.clone();
+        let state = lease.state.lock().await;
+        let binding = state.bound.clone().ok_or(Error::Gone)?;
+        let (draft, expires) = (state.draft, state.expires);
+        drop(state);
         if lease.is_revoked(&self.pause) {
             self.clear_lease(&lease.id);
             if self.pause.paused_since(lease.pause_epoch) {
-                self.report_fault(&device_id, ActivityState::Cancelled);
+                self.report_fault(&binding.device.id, ActivityState::Cancelled);
             }
             return Err(Error::Gone);
         }
-        let (size, png) = match lease
-            .run(state.expires, &self.pause, async {
-                self.adb.verify(binding).await?;
+        Ok((lease, binding, draft, expires))
+    }
+
+    fn failed(&self, lease: &Lease, device_id: &str, err: Error) -> Error {
+        if lease.is_revoked(&self.pause) {
+            self.clear_lease(&lease.id);
+        }
+        self.report_device_error(device_id, lease, err);
+        err
+    }
+
+    /// One picture, for a browser or a phone that cannot do video.
+    pub async fn frame(&self, owner: &str, id: &str) -> Result<Vec<u8>> {
+        let (lease, binding, _, expires) = self.screen(owner, id).await?;
+        let device_id = binding.device.id.clone();
+        let png = lease
+            .run(expires, &self.pause, async {
                 let png = self.adb.image(binding.device.transport).await?;
-                self.adb.verify(binding).await?;
-                Ok((dimensions(&png)?, png))
+                dimensions(&png)?;
+                Ok(png)
             })
             .await
-        {
-            Ok(result) => {
-                self.recover_subject(&device_id);
-                result
-            }
-            Err(err) => {
-                if lease.is_revoked(&self.pause) {
-                    self.clear_lease(&lease.id);
-                }
-                self.report_device_error(&device_id, &lease, err);
-                return Err(err);
-            }
-        };
-        state.counter += 1;
-        state.current = Some((state.counter, Instant::now(), size));
-        state.expires = Instant::now() + TTL;
-        Ok((state.counter, png))
+            .map_err(|err| self.failed(&lease, &device_id, err))?;
+        self.recover_subject(&device_id);
+        lease.state.lock().await.expires = Instant::now() + TTL;
+        Ok(png)
     }
-    pub async fn act(&self, owner: &str, id: &str, sequence: u64, op: Operation) -> Result<()> {
+
+    /// The transport of adb changed (Wi-Fi came back): the same phone is found again, and asked who it is.
+    async fn rebind(&self, lease: &Lease, bound: Binding) -> Result<Binding> {
+        let devices = self.adb.list(&self.salt).await?;
+        let ready = |d: &Device| d.status == "device" && d.serial == bound.device.serial;
+        let now = devices.into_iter().find(ready).ok_or(Error::Changed)?;
+        if now.transport == bound.device.transport {
+            return Ok(bound);
+        }
+        let identity = self.adb.identity(now.transport).await?;
+        if identity != bound.identity {
+            return Err(Error::Changed);
+        }
+        let mut state = lease.state.lock().await;
+        // The id the person chose stays the one the screen has.
+        let device = Device {
+            id: bound.device.id,
+            ..now
+        };
+        let binding = Binding { device, identity };
+        state.bound = Some(binding.clone());
+        Ok(binding)
+    }
+
+    /// The video of the phone (H.264, Annex B) as it comes, and the size of its screen as it is turned now. It ends
+    /// when the screen is closed, the phone is turned, or the reader goes away.
+    pub async fn video(
+        &self,
+        owner: &str,
+        id: &str,
+    ) -> Result<((u32, u32), mpsc::Receiver<Vec<u8>>)> {
+        let (lease, binding, ..) = self.screen(owner, id).await?;
+        let device_id = binding.device.id.clone();
+        let binding = self.rebind(&lease, binding).await.map_err(|err| {
+            // Another phone, or none, is behind the transport now: nothing more goes to it.
+            if err == Error::Changed {
+                lease.revoke();
+                return self.failed(&lease, &device_id, err);
+            }
+            err
+        })?;
+        let transport = binding.device.transport;
+        let size = self.adb.screen_size(transport).await?;
+        let out = self.adb.video(transport, size).await?;
+        let (tx, rx) = mpsc::channel(8);
+        let bridge = self.clone();
+        tokio::spawn(async move {
+            let mut stop = lease.cancel.subscribe();
+            // Whichever ends first ends the video; a reader that takes nothing holds up none of the others.
+            tokio::select! {
+                _ = stop.changed() => {}
+                _ = tx.closed() => {}
+                _ = bridge.watched(&lease) => {}
+                _ = bridge.turned(transport, size) => {}
+                _ = pump(out, &tx) => {}
+            }
+        });
+        Ok((size, rx))
+    }
+
+    /// Returns when the screen was closed or paused.
+    async fn watched(&self, lease: &Lease) {
+        let mut tick = interval(TICK);
+        while !lease.is_revoked(&self.pause) {
+            tick.tick().await;
+            // Somebody is reading: the screen is in use.
+            if let Ok(mut state) = lease.state.try_lock() {
+                state.expires = Instant::now() + TTL;
+            }
+        }
+    }
+
+    /// Returns when the phone was turned: its video no longer has the shape of its screen.
+    async fn turned(&self, transport: u64, size: (u32, u32)) {
+        loop {
+            sleep(ROTATION).await;
+            let now = self.adb.screen_size(transport).await;
+            if now.is_ok_and(|now| now != size) {
+                return;
+            }
+        }
+    }
+
+    /// Sent at once, one after another in the order asked.
+    pub async fn act(&self, owner: &str, id: &str, op: Operation) -> Result<()> {
         let lease = self.lease(owner, id)?;
-        let mut state = lease.state.try_lock().map_err(|_| Error::Busy)?;
-        let binding = state.bound.as_ref().ok_or(Error::Gone)?;
+        // Held while the command goes: the lock is fair, so presses reach the phone in order.
+        let mut state = lease.state.lock().await;
+        let binding = state.bound.clone().ok_or(Error::Gone)?;
         let device_id = binding.device.id.clone();
         if lease.is_revoked(&self.pause) {
             self.clear_lease(&lease.id);
@@ -534,28 +640,11 @@ impl Bridge {
         if matches!(op, Operation::Draft { .. }) && !state.draft {
             return Err(Error::Denied);
         }
-        let (n, at, size) = state.current.ok_or(Error::Stale)?;
-        if n != sequence || at.elapsed() > FRAME_AGE {
-            return Err(Error::Stale);
-        }
-        // A submitted action consumes its frame even if the app rejects it.
-        state.current = None;
-        let binding = state.bound.as_ref().ok_or(Error::Gone)?;
-        if let Err(err) = lease
-            .run(
-                state.expires,
-                &self.pause,
-                self.adb
-                    .act(binding, size, op, &self.pause, lease.pause_epoch),
-            )
+        let work = self.adb.act(&binding, op, &self.pause, lease.pause_epoch);
+        lease
+            .run(state.expires, &self.pause, work)
             .await
-        {
-            if lease.is_revoked(&self.pause) {
-                self.clear_lease(&lease.id);
-            }
-            self.report_device_error(&device_id, &lease, err);
-            return Err(err);
-        }
+            .map_err(|err| self.failed(&lease, &device_id, err))?;
         self.recover_subject(&device_id);
         state.expires = Instant::now() + TTL;
         Ok(())

@@ -70,10 +70,10 @@ async fn posted(server: &Shared, machine: &Shared, command: Command) -> (StatusC
     (status, receipt, size)
 }
 /// The most the door of the platform and `/inbound` take.
-const DOOR_BODY: usize = 128 * 1024;
+const DOOR_BODY: usize = app_platform::ports::door::MAX_BODY;
 
 #[tokio::test]
-async fn the_largest_piece_of_each_kind_a_machine_sends_up_passes_inbound_and_one_of_256_kib_does_not()
+async fn the_largest_piece_of_each_kind_a_machine_sends_up_passes_inbound_and_one_past_the_door_does_not()
  {
     let _pause_guard = app_platform::work::pause_test_guard().await;
     let work = work(lane_of(Ok(Some(lane())))).await;
@@ -92,7 +92,7 @@ async fn the_largest_piece_of_each_kind_a_machine_sends_up_passes_inbound_and_on
                 data: STANDARD.encode(vec![7u8; len]),
                 done: None,
             };
-            let (wire, told, size) = posted(&w.server, &w.machine, chunk(256 * 1024)).await;
+            let (wire, told, size) = posted(&w.server, &w.machine, chunk(DOOR_BODY)).await;
             assert_eq!((wire, told), (StatusCode::PAYLOAD_TOO_LARGE, 0), "{size}");
             let (wire, told, size) = posted(&w.server, &w.machine, chunk(protocol::UP_CHUNK)).await;
             assert_eq!((wire, told), (StatusCode::OK, 200), "{size}");
@@ -167,8 +167,8 @@ async fn a_model_request_comes_up_in_parts_and_the_gateway_is_asked_once_with_th
 }
 
 #[tokio::test]
-async fn a_part_that_is_not_the_next_too_big_or_past_2_mib_is_refused_and_the_gateway_is_not_asked()
-{
+async fn a_part_that_is_not_the_next_too_big_or_past_the_most_is_refused_and_the_gateway_is_not_asked()
+ {
     let _pause_guard = app_platform::work::pause_test_guard().await;
     let work = work(lane_of(Ok(Some(lane())))).await;
     let w = &work;
@@ -210,7 +210,7 @@ async fn a_part_that_is_not_the_next_too_big_or_past_2_mib_is_refused_and_the_ga
                     .0,
                 409
             );
-            // A request past 2 MiB is too large, and what was held of it goes.
+            // A request past `MODEL_MOST` is too large, and what was held of it goes.
             w.server.forget(|book| {
                 book.fleet.asks.insert(
                     (session.clone(), "big".into()),
@@ -230,7 +230,7 @@ async fn a_part_that_is_not_the_next_too_big_or_past_2_mib_is_refused_and_the_ga
 }
 
 #[test]
-fn the_requests_and_answers_being_held_take_at_most_32_mib_together() {
+fn the_requests_and_answers_being_held_take_at_most_sixteen_of_the_largest_together() {
     let (_root, server) = fleet_server();
     server.forget(|book| {
         for n in 0..8 {
@@ -557,7 +557,7 @@ async fn while_the_gateway_answers_the_same_request_is_409_and_the_room_goes_how
 }
 
 #[tokio::test]
-async fn a_request_of_exactly_2_mib_from_the_line_passes_and_one_byte_more_is_413_with_no_part_sent()
+async fn a_request_of_exactly_the_most_from_the_line_passes_and_one_byte_more_is_413_with_no_part_sent()
  {
     let _pause_guard = app_platform::work::pause_test_guard().await;
     let (started, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
@@ -582,7 +582,10 @@ async fn a_request_of_exactly_2_mib_from_the_line_passes_and_one_byte_more_is_41
             .unwrap();
         assert_eq!(code, 200, "{text}");
         assert_eq!(asked.lock().unwrap()[0].1["request"].to_string(), exact);
-        assert_eq!(sent_with(&af, "model").len(), 32);
+        assert_eq!(
+            sent_with(&af, "model").len(),
+            fleet::MODEL_MOST / protocol::UP_CHUNK
+        );
         let too_long = format!("Content-Length: {}\r\n", fleet::MODEL_MOST + 1);
         assert_eq!(raw_to_relay(&runtime, &token, &too_long, &[]).await, 413);
         let mut chunked = format!("{:x}\r\n", fleet::MODEL_MOST + 1).into_bytes();
@@ -590,7 +593,10 @@ async fn a_request_of_exactly_2_mib_from_the_line_passes_and_one_byte_more_is_41
         chunked.extend(b"\r\n0\r\n\r\n");
         let head = "Transfer-Encoding: chunked\r\n";
         assert_eq!(raw_to_relay(&runtime, &token, head, &chunked).await, 413);
-        assert_eq!(sent_with(&af, "model").len(), 32);
+        assert_eq!(
+            sent_with(&af, "model").len(),
+            fleet::MODEL_MOST / protocol::UP_CHUNK
+        );
         release.notify_one();
     };
     let ((status, told), ()) = tokio::join!(call, line);
@@ -620,6 +626,7 @@ async fn the_servers_refusal_of_a_request_of_the_model_is_told_to_the_line_by_it
             ("sign-in-profile", 409, "sign-in-profile"),
             ("invalid", 400, "invalid"),
             ("too-large", 413, "too-large"),
+            ("limit", 429, "limit"),
             ("unavailable", 503, "unavailable"),
             ("something-else", 502, "bad-reply"),
         ] {
@@ -783,12 +790,7 @@ async fn a_command_of_a_call_that_no_longer_lives_is_told_the_full_window_at_onc
     let server = af.server.identity.id.clone();
     let receipt = af
         .machine
-        .exchange_waiting(
-            &server,
-            &client::spoken_by(ORIGIN),
-            || false,
-            || poll(None),
-        )
+        .exchange_waiting(&server, &client::spoken_by(ORIGIN), || false, || poll(None))
         .await
         .unwrap();
     assert_eq!(

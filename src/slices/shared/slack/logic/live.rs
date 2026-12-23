@@ -117,6 +117,21 @@ pub(super) fn reach_of(answer: Result<Value, OperationError>) -> Option<Reach> {
     })
 }
 
+/// The agent of the crew with the binding its letters carry. One whose subscription is switched off is there
+/// too: the letter waits in the queue, as one written in the app does.
+pub(super) fn agent_from(members: &[Value], subscriptions: &[Value], id: &str) -> Option<Agent> {
+    let m = members.iter().find(|m| {
+        m["kind"] == "agent" && m["id"] == id && m.get("excluded").is_none_or(Value::is_null)
+    })?;
+    let subscription = m["subscriptionId"].as_str()?;
+    let sub = subscriptions.iter().find(|s| s["id"] == subscription)?;
+    Some(Agent {
+        id: id.to_owned(),
+        name: m["name"].as_str().unwrap_or(id).to_owned(),
+        binding: json!({ "subscriptionId": subscription, "profileId": sub["profileId"], "machineId": sub["machineId"] }),
+    })
+}
+
 impl Directory for Records {
     /// Until membership answers `person`, nobody is let through (fail closed): the message waits.
     fn person(&self, member_id: &str, link: &Link) -> Option<Person> {
@@ -142,20 +157,11 @@ impl Directory for Records {
         reach_of(asked(member, "", "reachable", json!({ "person": member })))
     }
 
-    fn agent(&self, id: &str) -> Option<Agent> {
-        let snapshot = crew_snapshot(&Store::configured()).ok()??;
-        let m = snapshot.members.iter().find(|m| {
-            m["kind"] == "agent" && m["id"] == id && m.get("excluded").is_none_or(Value::is_null)
-        })?;
-        let subscription = m["subscriptionId"].as_str()?;
-        let sub = snapshot
-            .subscriptions
-            .iter()
-            .find(|s| s["id"] == subscription && s["enabled"].as_bool() != Some(false))?;
-        Some(Agent {
-            id: id.to_owned(),
-            name: m["name"].as_str().unwrap_or(id).to_owned(),
-            binding: json!({ "subscriptionId": subscription, "profileId": sub["profileId"], "machineId": sub["machineId"] }),
-        })
+    fn agent(&self, id: &str) -> Result<Option<Agent>, ()> {
+        let snapshot = crew_snapshot(&Store::configured())
+            .ok()
+            .flatten()
+            .ok_or(())?;
+        Ok(agent_from(&snapshot.members, &snapshot.subscriptions, id))
     }
 }

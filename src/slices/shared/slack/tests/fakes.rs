@@ -188,6 +188,8 @@ pub struct People {
     pub join: Mutex<BTreeMap<(String, String), Verdict>>,
     pub reachable: Mutex<BTreeMap<String, Reach>>,
     pub agents: Mutex<Vec<Agent>>,
+    /// The records of the crew cannot be read right now.
+    pub unread: AtomicBool,
     pub groups: Mutex<Vec<(String, String)>>,
 }
 
@@ -255,8 +257,11 @@ impl Directory for People {
         lock(&self.reachable).get(member).cloned()
     }
 
-    fn agent(&self, id: &str) -> Option<Agent> {
-        lock(&self.agents).iter().find(|a| a.id == id).cloned()
+    fn agent(&self, id: &str) -> Result<Option<Agent>, ()> {
+        if self.unread.load(Ordering::Relaxed) {
+            return Err(());
+        }
+        Ok(lock(&self.agents).iter().find(|a| a.id == id).cloned())
     }
 }
 

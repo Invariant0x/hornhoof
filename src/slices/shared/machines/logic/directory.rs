@@ -2,8 +2,7 @@ use super::{
     Error, Result,
     fleet::Fleet,
     protocol::{
-        self, Command, Envelope, Identity, Packet, REPLY, REQUEST, Receipt, WINDOW,
-        nonce, now,
+        self, Command, Envelope, Identity, Packet, REPLY, REQUEST, Receipt, WINDOW, nonce, now,
     },
     transport::{self, Transport},
 };

@@ -2,11 +2,11 @@
 //! its terminal start shows the screen Hornhoof knows and no other question, and Claude's `setup-token` gives
 //! the sign-in link Hornhoof accepts. What the pinned versions were measured for is measured again here.
 use super::super::{Dir, TempDir, resources};
+use super::client_turn;
 use super::client_update::Verdict;
 use super::clients::{Client, Shelf};
 use super::codex;
 use super::consent::owner_action;
-use super::runtime;
 use super::lane::{Cli, contained_args, opencode, uuid};
 use super::runtime::terminal;
 use super::setup_token::SignInPane;
@@ -29,7 +29,10 @@ fn expected(client: Client, screen: &str) -> Option<bool> {
         Client::Codex => "plan",
         Client::Kimi => "kimi",
         Client::OpenCode => {
-            return screen.to_lowercase().contains("ask anything").then_some(true);
+            return screen
+                .to_lowercase()
+                .contains("ask anything")
+                .then_some(true);
         }
         Client::Antigravity => return Some(false),
     };
@@ -100,7 +103,8 @@ fn lane_args(client: Client) -> Vec<String> {
             .chain(contained(Cli::Claude))
             .collect(),
         Client::Kimi => contained(Cli::Kimi).collect(),
-        Client::Codex => codex::contained_config(),
+        // The TUI's own shared server would stay behind the trial (and update itself).
+        Client::Codex => [vec!["--no-daemon".to_owned()], codex::contained_config()].concat(),
         Client::OpenCode => opencode::args(None, TRIAL_MODEL),
         Client::Antigravity => vec![],
     }
@@ -113,9 +117,10 @@ fn opencode_lane(lane: &Dir, path: &Path) -> Option<Vec<(String, String)>> {
         token: "trial".into(),
         model: TRIAL_MODEL.into(),
         anthropic: false,
+        limits: Default::default(),
     };
-    opencode::seed(lane, &nowhere).ok()?;
-    Some(opencode::env(path))
+    opencode::seed(lane).ok()?;
+    Some(opencode::env(path, &nowhere))
 }
 
 impl Drop for TrialPane {
@@ -212,23 +217,19 @@ async fn run_in(
     if shown != Verdict::Fit {
         return Some(shown);
     }
-    // What Hornhoof itself talks to the client by, where that is not its screen.
-    Some(match client {
-        Client::Claude => gives_its_link(file, &root.join("signin"), &work, patience).await,
-        Client::Codex => match codex::answers(file, &root.join("signin")).await {
-            true => Verdict::Fit,
-            false => Verdict::Silent,
-        },
-        Client::OpenCode => {
-            let serve = shelf.dir.sub(rel.join("signin")).ok()?;
-            match runtime::opencode_answers(file, &serve).await {
-                Ok(()) => Verdict::Fit,
-                Err(true) => Verdict::Unfit,
-                Err(false) => Verdict::Silent,
-            }
+    // What Hornhoof itself asks of the client where that is not its screen: the sign-in link, and a whole turn.
+    if client == Client::Claude {
+        let link = gives_its_link(file, &root.join("signin"), &work, patience).await;
+        if link != Verdict::Fit {
+            return Some(link);
         }
-        _ => shown,
-    })
+    }
+    let places = client_turn::Places {
+        home: root.join("home"),
+        held: shelf.dir.sub(rel.join("home")).ok()?,
+        serve: shelf.dir.sub(rel.join("signin")).ok()?,
+    };
+    Some(client_turn::run(client, file, node, places, patience).await)
 }
 
 #[cfg(test)]

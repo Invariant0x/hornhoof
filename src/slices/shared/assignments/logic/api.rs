@@ -1,56 +1,8 @@
-use app_core::access::Access;
-use app_platform::access::OwnerOnly;
-use axum::{
-    Extension, Json, Router,
-    extract::Path,
-    http::StatusCode,
-    response::{IntoResponse, Response},
-    routing::{get, post},
-};
-use serde::Deserialize;
+use axum::{Json, Router, routing::get};
 use serde_json::{Value, json};
 
-const OWNER_ONLY: OwnerOnly<'static> = OwnerOnly {
-    sign_in: "Требуется локальный вход",
-    local_only: "Решение по результату принимается только в локальном интерфейсе",
-    no_user: "Войдите в проект",
-    owner_only: "Решает о слиянии только капитан (владелец)",
-};
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Decide {
-    value: String,
-    head: String,
-}
-
 pub(super) fn router() -> Router {
-    Router::new()
-        .route("/", get(capabilities))
-        .route("/{task}/decide", post(decide))
-}
-
-/// F54: a person who decides about a reviewed result answers on the task's card.
-async fn decide(
-    Path(task): Path<String>,
-    access: Option<Extension<Access>>,
-    Json(input): Json<Decide>,
-) -> Response {
-    let refuse =
-        |status: StatusCode, error: &str| (status, Json(json!({ "error": error }))).into_response();
-    if let Err((status, error)) = OWNER_ONLY.check(access) {
-        return refuse(status, error);
-    }
-    if !matches!(input.value.as_str(), "merge" | "keep") {
-        return refuse(StatusCode::BAD_REQUEST, "Слить или оставить веткой");
-    }
-    match super::operations::decide(&task, &input.value, &input.head)["outcome"].as_str() {
-        Some("written") => StatusCode::NO_CONTENT.into_response(),
-        _ => refuse(
-            StatusCode::CONFLICT,
-            "Результат изменился: посмотрите карточку ещё раз",
-        ),
-    }
+    Router::new().route("/", get(capabilities))
 }
 
 async fn capabilities() -> Json<Value> {

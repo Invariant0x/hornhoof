@@ -102,3 +102,6 @@ export async function deliverLetter({
     throw savedError(error);
   }
 }
+
+/** The server's own letter telling the officer why no plan card opened: its words are shown to nobody. */
+export const repairLetter = (requestId?: string): boolean => !!requestId?.startsWith("refused-");

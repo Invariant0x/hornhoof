@@ -43,6 +43,18 @@ fn now_week() -> u64 {
 
 const STORAGE: &str = "Storage path unavailable";
 
+/// F101: the ship put this computer out: the profiles with their sign-ins and the rooms of its agents go.
+/// The downloaded clients stay.
+pub(in super::super) fn forget_ship() -> Result<(), String> {
+    for grant in ["data", "private", "runtime"] {
+        let dir = super::super::resources()
+            .dir(grant)
+            .map_err(|_| STORAGE.to_owned())?;
+        dir.empty().map_err(|_| STORAGE.to_owned())?;
+    }
+    Ok(())
+}
+
 /// The provider's data folder: the `data` grant, `<data>/provider`, by its real path.
 fn data() -> Result<Dir, String> {
     super::super::resources()
@@ -273,16 +285,6 @@ pub(super) fn target(id: Option<&str>) -> Result<Target, String> {
     target_for(profile)
 }
 
-/// F70: the homes of the Claude profiles, where the journals of their lines are.
-pub(super) fn claude_homes() -> Result<Vec<PathBuf>, String> {
-    load()?
-        .profiles
-        .iter()
-        .filter(|profile| profile.kind == "claude")
-        .map(|profile| target_for(profile).map(|target| target.home))
-        .collect()
-}
-
 /// The kinds of the profiles whose sign-in is confirmed.
 pub(super) fn connected_kinds() -> Vec<String> {
     load().map_or_else(
@@ -419,7 +421,19 @@ async fn settle_with(
 }
 
 pub(super) async fn list(runtime: &Runtime) -> Result<Value, String> {
-    Ok(view(&migrated(runtime).await?, None))
+    let meta = migrated(runtime).await?;
+    let mut listed = view(&meta, None);
+    // F100: whose account each listed sign-in is, where it tells.
+    for row in listed["profiles"].as_array_mut().into_iter().flatten() {
+        let Some(row) = row.as_object_mut() else {
+            continue;
+        };
+        let profile = meta.profiles.iter().find(|p| row["id"] == p.id.as_str());
+        if let Some(Ok(target)) = profile.map(target_for) {
+            super::account::describe(&target, row);
+        }
+    }
+    Ok(listed)
 }
 
 // The form receives the opaque ID it needs to continue, but the candidate

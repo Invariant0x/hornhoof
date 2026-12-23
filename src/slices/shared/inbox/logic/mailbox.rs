@@ -10,7 +10,7 @@ use serde_json::Value;
 use std::collections::HashSet;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const MAX_TEXT: usize = 16384;
+pub(super) const MAX_TEXT: usize = 16384;
 const MAX_REQUEST: usize = 80;
 const MAX_STATE_BYTES: usize = 16 << 20;
 const MAX_PAGE: usize = 200;

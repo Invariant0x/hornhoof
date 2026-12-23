@@ -7,10 +7,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "acceptance.rs"]
 mod acceptance;
-#[path = "integration.rs"]
-mod integration;
-#[path = "review.rs"]
-mod review;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -32,22 +28,23 @@ struct Task {
     reason: Option<String>,
     #[serde(default, deserialize_with = "object_only")]
     handoff: Option<Mark>,
-    /// The repository the task works in, from the list its department allows (checked in [`check_repositories`]).
-    #[serde(default, deserialize_with = "object_only")]
-    repository: Option<RepoRef>,
     /// The task is one with code: it works in its own copy of the ship's repository (shared/task-copies).
     #[serde(default, rename = "code")]
     _code: Option<bool>,
-    /// F91: the review of a development task, checked raw in [`review::check`].
-    review: Option<Value>,
-    /// F91: when the task was last handed out to its assignees (it became `active`), written only by the
-    /// server (see [`turn_starts`]); a client's value is ignored. Older documents have none.
-    #[serde(default)]
-    turn_at: Option<u64>,
-    /// F07: the mark of the task's integration and send, written only by the server (operation
-    /// `integration`, see [`integration::settle`]); what a client sends back is not taken.
-    #[serde(default, deserialize_with = "object_only")]
-    integration: Option<Value>,
+    /// Written by earlier versions (a department's repository, its review and merge): kept as it is, read
+    /// by nobody here.
+    #[serde(default, rename = "repository")]
+    _repository: Option<Value>,
+    #[serde(default, rename = "review")]
+    _review: Option<Value>,
+    #[serde(default, rename = "integration")]
+    _integration: Option<Value>,
+    #[serde(default, rename = "turnAt")]
+    _turn_at: Option<u64>,
+    #[serde(default, rename = "returns")]
+    _returns: Option<u64>,
+    #[serde(default, rename = "decision")]
+    _decision: Option<Value>,
     /// F91: how the work of the last turn was handed into the task's branch, as the client got it. Shown
     /// only: nothing the server decides stands on it; dropped with a new result or a new turn.
     #[serde(default, deserialize_with = "object_only")]
@@ -56,14 +53,15 @@ struct Task {
     /// only by the report of a turn ([`TICK_ACTOR`]).
     #[serde(default)]
     tries: Option<u64>,
-    returns: Option<u64>,
-    decision: Option<Value>,
+    /// What the first officer gave the result back with, until the next one.
+    #[serde(default, rename = "remark")]
+    _remark: Option<String>,
 }
 
 /// The principal a reported turn is written as.
 pub(super) const TICK_ACTOR: &str = "assignments";
 
-/// A nested part of a task (output, acceptance, handoff, repository, hand-in) is an object or nothing: a
+/// A nested part of a task (output, acceptance, handoff, hand-in) is an object or nothing: a
 /// derived struct would also take a sequence (`["taken"]`, its fields by position), which
 /// `deny_unknown_fields` does not reach, so only an object is read as `T`; anything else is a shape the
 /// board refuses.
@@ -105,63 +103,6 @@ fn hand_in_ok(hand_in: &HandIn) -> bool {
                 && c.chars().count() <= 100
                 && !c.chars().any(|ch| ch.is_whitespace() || ch.is_control())
         })
-}
-/// Fixes the stored shape only; `check_repositories` reads the JSON itself.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct RepoRef {
-    #[allow(dead_code)]
-    department_id: String,
-    repository_id: String,
-}
-
-const REPOSITORY_REFUSED: &str = "Репозиторий не разрешён этому отделу";
-
-/// A task works only in a repository its department allows. A new or changed choice is asked once through
-/// `allowed(department, repository)`; an unchanged one is not asked again, so a repository the department
-/// removed later does not block editing the task's other fields (the execution refuses it by itself).
-fn check_repositories(
-    old: &Value,
-    value: &Value,
-    allowed: impl Fn(&str, &str) -> bool,
-) -> Result<(), &'static str> {
-    let before: BTreeMap<&str, &Value> = old["items"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|item| Some((item["id"].as_str()?, item.get("repository")?)))
-        .collect();
-    for item in value["items"].as_array().into_iter().flatten() {
-        let Some(chosen) = item.get("repository").filter(|r| !r.is_null()) else {
-            continue;
-        };
-        if item["id"].as_str().and_then(|id| before.get(id)) == Some(&chosen) {
-            continue;
-        }
-        let (Some(department), Some(repository)) = (
-            chosen["departmentId"].as_str(),
-            chosen["repositoryId"].as_str(),
-        ) else {
-            return Err(REPOSITORY_REFUSED);
-        };
-        if !allowed(department, repository) {
-            return Err(REPOSITORY_REFUSED);
-        }
-    }
-    Ok(())
-}
-
-/// The owner of the list answers: `shared/departments`, operation `repository_of`. Anything but
-/// `outcome: "allowed"` (a refusal, an unknown owner or operation) is a refusal.
-fn repository_allowed(actor: &Principal, department: &str, repository: &str) -> bool {
-    app_platform::operations::call(
-        "shared/departments",
-        actor,
-        "repository_of",
-        serde_json::json!({ "departmentId": department, "repositoryId": repository }),
-        super::resources(),
-    )
-    .is_ok_and(|answer| answer["outcome"] == "allowed")
 }
 /// F76: the excluded assignee's task was handed to the orchestrator (see [`reconcile`]).
 #[derive(Deserialize)]
@@ -231,23 +172,6 @@ fn same_outputs(a: &BTreeMap<&str, &Value>, b: &BTreeMap<&str, &Value>) -> bool 
 /// Who the task rules see: the crew member behind a crew principal, otherwise the account itself.
 fn acting_id(actor: &Principal) -> &str {
     app_platform::documents::crew_actor(actor).unwrap_or(&actor.id)
-}
-
-/// The owners of a stored task, by task id.
-fn owners(value: &Value) -> BTreeMap<&str, Vec<&str>> {
-    value["items"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|item| {
-            let ids = item["ownerIds"]
-                .as_array()?
-                .iter()
-                .filter_map(Value::as_str)
-                .collect();
-            Some((item["id"].as_str()?, ids))
-        })
-        .collect()
 }
 
 #[derive(Deserialize)]
@@ -381,228 +305,10 @@ pub(super) fn reconcile(
     changed.then_some(next)
 }
 
-/// F91 operation `review_state`: whether the stored review of a development task is valid now, with the
-/// models of now and the packet of the reviewer's turn (R4: [`review::packet_holds`]), whose model answered
-/// after that packet (K0: [`review::answered_after`]). `valid` names the reviewer and the commit whose
-/// packet that turn carried; otherwise the outcome is `none`, `not_approved`, `stale`, `model_unconfirmed`
-/// (also a packet the model never answered on), `model_facts_unavailable`, `review_unverified` (with its
-/// `reason`), `not_development` or `no_task`. A manual acceptance without a review is never `valid`.
-fn review_state(
-    board: &Value,
-    task_id: &str,
-    models: review::Models<'_>,
-    reviewed: review::Reviewed<'_>,
-    now: review::PacketNow<'_>,
-) -> Value {
-    let Some(task) = board["items"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|t| t["id"].as_str() == Some(task_id))
-    else {
-        return serde_json::json!({ "outcome": "no_task" });
-    };
-    if !task["repository"].is_object() {
-        return serde_json::json!({ "outcome": "not_development" });
-    }
-    let output = &task["output"];
-    let hash = output["text"]
-        .as_str()
-        .map(acceptance::normalize_and_hash)
-        .unwrap_or_default();
-    let author = output["agentId"].as_str().unwrap_or("");
-    let at = output["at"].as_u64().unwrap_or(0);
-    let of = review::Task {
-        id: task_id,
-        turn_at: task["turnAt"].as_u64(),
-    };
-    match review::approves(task.get("review"), &hash, at, author, of, models) {
-        Ok(answered) => match review::packet_holds(&task["review"], task_id, reviewed, now) {
-            Ok(packet) if review::answered_after(answered, &packet) => serde_json::json!({
-                "outcome": "valid",
-                "reviewerId": task["review"]["reviewerId"],
-                "commit": packet.commit,
-                "executorIds": executors_of(task),
-            }),
-            // K0: the turn that got the packet never reached the model (its model fact is earlier).
-            Ok(_) => serde_json::json!({ "outcome": "model_unconfirmed" }),
-            Err(reason) => serde_json::json!({ "outcome": "review_unverified", "reason": reason }),
-        },
-        Err(why) => serde_json::json!({ "outcome": why }),
-    }
-}
-
-/// The members whose work a valid review covers: the assignees of the task and the author of its result, each once,
-/// in order. Read from the stored task alone (never from the crew or a fact, and no machine is known here): the
-/// platform says where each one runs, and task-copies asks it. At most 101 (the document keeps 100 assignees).
-fn executors_of(task: &Value) -> Vec<String> {
-    let mut ids: BTreeSet<String> = task["ownerIds"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .filter(|id| !id.is_empty())
-        .map(str::to_owned)
-        .collect();
-    if let Some(author) = task["output"]["agentId"]
-        .as_str()
-        .filter(|id| !id.is_empty())
-    {
-        ids.insert(author.to_owned());
-    }
-    ids.into_iter().collect()
-}
-
-/// F07 operation `integration` (see `integration.rs`): the server mark of a task's integration and send.
-pub(super) fn integration_answer(
-    who: &Principal,
-    input: &Value,
-) -> Result<Value, app_platform::operations::OperationError> {
-    integration::answer(who, input, &|department, repository| {
-        repository_allowed(who, department, repository)
-    })
-}
-
-/// A decision holds for the approved commit it was said about: of another commit, or with no approval, it
-/// is gone.
-fn settle_decision(row: &mut Value) {
-    let head = row["review"]["packet"]["commit"].clone();
-    // The reviewer who also decides says both at once, before this save names the commit of the packet.
-    if row["review"]["status"] == "approved"
-        && head.is_string()
-        && row["decision"].is_object()
-        && row["decision"]["head"].is_null()
-    {
-        row["decision"]["head"] = head.clone();
-    }
-    let head = head.as_str();
-    if row["decision"].is_object()
-        && (row["review"]["status"] != "approved"
-            || head.is_none()
-            || row["decision"]["head"].as_str() != head)
-        && let Some(fields) = row.as_object_mut()
-    {
-        fields.remove("decision");
-    }
-}
-
-/// «Оставить веткой», said about the commit the stored review approves: the result is the branch, and it is
-/// accepted as it is.
-fn kept(task: Option<&Value>, review: Option<&Value>) -> bool {
-    let head = review.and_then(|r| r["packet"]["commit"].as_str());
-    task.is_some_and(|t| {
-        t["decision"]["value"] == "keep" && head.is_some() && t["decision"]["head"].as_str() == head
-    })
-}
-
-/// A verdict refused for the models themselves (not known, or one and the same): asking again changes nothing.
-/// Facts that only cannot be read now are not of these.
-pub(super) fn model_refusal(why: &str) -> bool {
-    [
-        review::MODEL_UNKNOWN,
-        review::MODEL_UNREPORTED,
-        review::SAME_MODEL,
-    ]
-    .contains(&why)
-}
-
-/// The hash a verdict names a result by.
-pub(super) fn result_hash(text: &str) -> String {
-    acceptance::normalize_and_hash(text)
-}
-
-/// [`review_state`] of the stored board with the live models (crew record and the facts of the lines) and the
-/// packet task-copies built for the branch's `head` and gave with the question.
-pub(super) fn review_state_now(task_id: &str, head: Option<&str>, packet: &Value) -> Option<Value> {
-    let records = app_platform::documents::read_records(&["shared/assignments"])?;
-    let board = records
-        .values
-        .get("shared/assignments")
-        .cloned()
-        .unwrap_or(Value::Null);
-    let mut answer = review_state(
-        &board,
-        task_id,
-        &review::live_models(),
-        &review::live_reviewed(),
-        &review::given_packet(head, packet),
-    );
-    // Told with or without a packet: the merge is asked about first, the packet is built for it after.
-    let task = board["items"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|t| t["id"] == task_id);
-    if let Some(decision) = task.map(|t| &t["decision"])
-        && head.is_some_and(|head| decision["head"] == head)
-    {
-        answer["decision"] = decision["value"].clone();
-    }
-    Some(answer)
-}
-
-/// F91: the start of each task's turn after this save (`turnAt`), by the server only. A task that becomes
-/// `active` (new, from another status, or given back to its author after `changes`, listed in
-/// `returned`) gets `stamp`; any other keeps what was stored, and a task stored without one gets none:
-/// nothing is made up for the past, and what a client sends is never taken.
-fn turn_starts(
-    old: &Value,
-    value: &Value,
-    returned: &BTreeSet<String>,
-    stamp: u64,
-) -> BTreeMap<String, u64> {
-    let stored: BTreeMap<&str, (&str, Option<u64>)> = old["items"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|item| {
-            let id = item["id"].as_str()?;
-            Some((
-                id,
-                (
-                    item["status"].as_str().unwrap_or(""),
-                    item["turnAt"].as_u64(),
-                ),
-            ))
-        })
-        .collect();
-    value["items"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|item| {
-            let id = item["id"].as_str()?;
-            let (was, kept) = stored.get(id).copied().unwrap_or(("", None));
-            let becomes_active = returned.contains(id)
-                || (item["status"].as_str() == Some("active") && was != "active");
-            let at = if becomes_active { Some(stamp) } else { kept };
-            Some((id.to_owned(), at?))
-        })
-        .collect()
-}
-
-pub(super) fn save(actor: &Principal, old: &Value, value: Value) -> Result<Change, &'static str> {
-    save_with(actor, old, value, &review::live_models())
-}
-
-/// [`save`] with the models (F91) given: the live ones (crew record and the facts of the lines), or a test's;
-/// the packets of the reviewers' turns are the live ones.
-fn save_with(
-    actor: &Principal,
-    old: &Value,
-    value: Value,
-    models: review::Models<'_>,
-) -> Result<Change, &'static str> {
-    save_checked(actor, old, value, models, &review::live_reviewed())
-}
-
-/// [`save_with`] with the packets of the reviewers' turns (F91 R3) given too.
-fn save_checked(
+pub(super) fn save(
     actor: &Principal,
     old: &Value,
     mut value: Value,
-    models: review::Models<'_>,
-    reviewed: review::Reviewed<'_>,
 ) -> Result<Change, &'static str> {
     // Store the exact JSON the preview consumes. Serde structs by themselves
     // would also accept positional arrays, which do not expose named fields.
@@ -616,16 +322,18 @@ fn save_checked(
     {
         return Err("Проверьте формат задач и подцелей");
     }
-    // The counts and the decision are the server's own: whatever another writer sends is not taken.
+    // The count of given-up letters is the server's own: whatever another writer sends is not taken.
     if actor.id != TICK_ACTOR {
-        let before: BTreeMap<&str, &Value> = integration::items_of(old).into_iter().collect();
         for row in value["items"].as_array_mut().into_iter().flatten() {
-            let was = row["id"].as_str().and_then(|id| before.get(id).copied());
-            for key in ["tries", "returns", "decision"] {
-                match was.and_then(|was| was.get(key)) {
-                    Some(kept) => row[key] = kept.clone(),
-                    None => drop(row.as_object_mut().and_then(|r| r.remove(key))),
-                }
+            let kept = old["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|was| was["id"] == row["id"])
+                .and_then(|was| was.get("tries"));
+            match kept {
+                Some(kept) => row["tries"] = kept.clone(),
+                None => drop(row.as_object_mut().and_then(|r| r.remove("tries"))),
             }
         }
     }
@@ -644,7 +352,7 @@ fn save_checked(
         return Err("Результат работы агента меняет владелец");
     }
     if !actor.owner {
-        // Only the project owner removes a task. A member cancels (or reopens) only a task of their own.
+        // Only the project owner removes a task: it would take its work with it.
         let kept: BTreeSet<&str> = value["items"]
             .as_array()
             .into_iter()
@@ -653,20 +361,6 @@ fn save_checked(
             .collect();
         if statuses.keys().any(|id| !kept.contains(id)) {
             return Err("Задачу удаляет владелец проекта");
-        }
-        let mine = owners(old);
-        let me = acting_id(actor);
-        for item in value["items"].as_array().into_iter().flatten() {
-            let (Some(id), Some(now)) = (item["id"].as_str(), item["status"].as_str()) else {
-                continue;
-            };
-            let was = statuses.get(id).copied();
-            if was.is_some()
-                && (was == Some("cancelled")) != (now == "cancelled")
-                && !mine.get(id).is_some_and(|ids| ids.contains(&me))
-            {
-                return Err("Отменить или вернуть можно только свою задачу");
-            }
         }
     }
     if record.scope.trim().is_empty() || record.scope.len() > 640 {
@@ -715,29 +409,8 @@ fn save_checked(
     if record.items.len() > 500 {
         return Err("Слишком много задач");
     }
-    check_repositories(old, &value, |department, repository| {
-        repository_allowed(actor, department, repository)
-    })?;
     let stamp = now_ms().max(1);
     let mut pass = acceptance::BoardPass::begin(old, &value);
-    let reviews_of = |board: &Value| -> BTreeMap<String, Value> {
-        board["items"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|item| Some((item["id"].as_str()?.to_owned(), item.get("review")?.clone())))
-            .collect()
-    };
-    let (old_reviews, new_reviews) = (reviews_of(old), reviews_of(&value));
-    let stored_turns: BTreeMap<&str, u64> = old["items"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|item| Some((item["id"].as_str()?, item["turnAt"].as_u64()?)))
-        .collect();
-    let before = integration::items_of(old);
-    let mut reviews = BTreeMap::new();
-    let mut returned = BTreeSet::new();
     let mut ids = BTreeSet::new();
     let mut grants = vec![];
     for task in record.items {
@@ -771,28 +444,11 @@ fn save_checked(
         {
             return Err("Проверьте название, статус и исполнителей");
         }
-        let _ = task.difficulty;
-        let _ = (
-            &task.repository,
-            &task.review,
-            task.turn_at,
-            &task.integration,
-            task.tries,
-            task.returns,
-        );
-        if task
-            .decision
-            .as_ref()
-            .is_some_and(|d| !matches!(d["value"].as_str(), Some("merge" | "keep" | "return")))
-        {
-            return Err("Решение по результату: слить, оставить веткой или вернуть");
-        }
+        let _ = (task.difficulty, task.tries);
         if task.hand_in.as_ref().is_some_and(|h| !hand_in_ok(h)) {
             return Err(HAND_IN_FORMAT);
         }
         let was = statuses.get(task.id.as_str()).copied();
-        // The author's turn: as stored before this save (a client's `turnAt` is not taken).
-        let turn_at = stored_turns.get(task.id.as_str()).copied();
         // Waiting needs an explanation. A task that already waited without one (older data) is left alone.
         if task.status == "blocked"
             && task.reason.as_deref().is_none_or(|r| r.trim().is_empty())
@@ -821,7 +477,7 @@ fn save_checked(
                 .is_none_or(|p| core(p) != core(raw));
             if !raw.is_object()
                 || output.text.trim().is_empty()
-                || output.text.chars().count() > 20_000
+                || output.text.len() > app_platform::TEXT_BYTES
                 || output.agent_id.trim().is_empty()
                 || output.agent_id.trim() != output.agent_id
                 || output.agent_id.chars().count() > 100
@@ -832,29 +488,12 @@ fn save_checked(
                 return Err("Проверьте результат работы, автора и время");
             }
         }
-        let review = review::check(review::Item {
-            task: review::Task {
-                id: &task.id,
-                turn_at,
-            },
-            is_owner: actor.owner,
-            stamp,
-            has_repository: task.repository.is_some(),
-            owner_ids: &task.owner_ids,
-            old_review: old_reviews.get(&task.id),
-            new_review: new_reviews.get(&task.id),
-            prev_output: previous.get(task.id.as_str()).copied(),
-            new_output: results.get(task.id.as_str()).copied(),
-            models,
-            reviewed,
-        })?;
         pass.validate_and_stamp(acceptance::StampInput {
             is_owner: actor.owner,
             acting_id: acting_id(actor),
             scope,
             stamp,
             task_id: &task.id,
-            task_turn_at: turn_at,
             task_status: &task.status,
             task_owner_ids: &task.owner_ids,
             task_goal_id: task.goal_id.as_deref(),
@@ -862,27 +501,7 @@ fn save_checked(
             prev_output: previous.get(task.id.as_str()).copied(),
             new_output: results.get(task.id.as_str()).copied(),
             req: task.acceptance.as_ref(),
-            has_repository: task.repository.is_some(),
-            kept: kept(before.get(task.id.as_str()).copied(), review.as_ref()),
-            integration_stands: integration::stands_for(
-                before.get(task.id.as_str()).copied(),
-                review.as_ref(),
-                task.repository.as_ref().map(|r| r.repository_id.as_str()),
-            ),
-            checks_confirmed: integration::checks_confirmed_for(
-                before.get(task.id.as_str()).copied(),
-                review.as_ref(),
-                task.repository.as_ref().map(|r| r.repository_id.as_str()),
-            ),
-            review: review.as_ref(),
-            models,
         })?;
-        if review::returns(old_reviews.get(&task.id), review.as_ref()) {
-            returned.insert(task.id.clone());
-        }
-        if let Some(review) = review {
-            reviews.insert(task.id.clone(), review);
-        }
         if task.status == "done" {
             // Moving or renaming a branch never changes a task's reward key.
             grants.push((format!("{}:{scope}:{}", scope.len(), task.id), 3));
@@ -893,27 +512,16 @@ fn save_checked(
         .into_iter()
         .map(|goal| format!("{}:{scope}:goal:{goal}", scope.len()))
         .collect();
-    let mut turns = turn_starts(old, &value, &returned, stamp);
     // The time of a result is the server's: a new or replaced result is stamped now, an unchanged one keeps its time.
     if let Some(rows) = value["items"].as_array_mut() {
         for row in rows {
             let Some(id) = row["id"].as_str().map(str::to_owned) else {
                 continue;
             };
-            if let Some(review) = reviews.remove(&id) {
-                row["review"] = review;
-            }
-            integration::settle(&before, row);
-            settle_decision(row);
-            if returned.contains(&id) && row["status"] != "blocked" {
-                // Back to the author: assignees, result and work stay as they are.
-                row["status"] = Value::from("active");
-            }
             // F91: a hand-in tells of the result of the last turn: a new result or a new turn drops it (the
             // client writes the turn's hand-in over its stored result in a save of its own).
-            let new_turn = turns
-                .get(&id)
-                .is_some_and(|at| stored_turns.get(id.as_str()) != Some(at));
+            let new_turn =
+                row["status"] == "active" && statuses.get(id.as_str()) != Some(&"active");
             let new_result = match (
                 previous.get(id.as_str()),
                 row.get("output").filter(|o| o.is_object()),
@@ -929,15 +537,6 @@ fn save_checked(
                 && let Some(fields) = row.as_object_mut()
             {
                 fields.remove("handIn");
-            }
-            match (turns.remove(&id), row.as_object_mut()) {
-                (Some(at), Some(fields)) => {
-                    fields.insert("turnAt".into(), Value::from(at));
-                }
-                (None, Some(fields)) => {
-                    fields.remove("turnAt");
-                }
-                _ => {}
             }
             let Some(output) = row.get_mut("output").filter(|o| o.is_object()) else {
                 continue;
@@ -962,10 +561,6 @@ fn save_checked(
 #[cfg(test)]
 #[path = "../tests/acceptance_tests.rs"]
 mod acceptance_tests;
-
-#[cfg(test)]
-#[path = "../tests/review_tests.rs"]
-mod review_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1038,29 +633,6 @@ mod tests {
         assert_eq!(dropped.value["items"][0]["tries"], 2);
         let invented = save(&user(true), &old, board(json!([counted]))).unwrap();
         assert!(invented.value["items"][0].get("tries").is_none());
-    }
-
-    #[test]
-    fn a_decision_stands_on_the_approved_commit_only() {
-        let mut row = json!({"id": "t", "decision": {"value": "keep", "head": "abc"},
-            "review": {"status": "approved", "packet": {"commit": "abc"}}});
-        settle_decision(&mut row);
-        assert!(kept(Some(&row), row.get("review")));
-        row["review"]["packet"]["commit"] = json!("def");
-        assert!(!kept(Some(&row), row.get("review")));
-        settle_decision(&mut row);
-        assert!(row.get("decision").is_none());
-        // A screen's save does not write one.
-        let before = task();
-        let mut invented = before.clone();
-        invented["decision"] = json!({"value": "merge", "head": "abc"});
-        let saved = save(
-            &user(true),
-            &board(json!([before])),
-            board(json!([invented])),
-        )
-        .unwrap();
-        assert!(saved.value["items"][0].get("decision").is_none());
     }
 
     #[test]
@@ -1374,11 +946,11 @@ mod tests {
     #[test]
     fn output_checks_unicode_size_time_shape_and_assigned_author() {
         let mut task = completed_work();
-        task["items"][0]["output"]["text"] = json!("ю".repeat(20_000));
+        task["items"][0]["output"]["text"] = json!("ю".repeat(app_platform::TEXT_BYTES / 2));
         let owner = user(true);
         assert!(save(&owner, &project(), task.clone()).is_ok());
         for (field, bad) in [
-            ("text", json!("ю".repeat(20_001))),
+            ("text", json!("ю".repeat(app_platform::TEXT_BYTES / 2 + 1))),
             ("text", json!("   ")),
             ("agentId", json!("unknown")),
             ("at", json!(0)),
@@ -1547,7 +1119,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_owner_removes_a_task_and_a_member_cancels_only_their_own() {
+    fn only_the_owner_removes_a_task_and_a_member_cancels_any() {
         let me = member("anna");
         let board = owned("anna", "pending");
         // Deleting any task: the owner only (even a task without a result).
@@ -1558,25 +1130,15 @@ mod tests {
             Some("Задачу удаляет владелец проекта")
         );
         assert!(save(&user(true), &board, without).is_ok());
-        // Cancelling: own task yes, someone else's no.
+        // Cancelling and returning are any member's, whoever's task it is.
         let mut cancel_mine = board.clone();
         cancel_mine["items"][0]["status"] = json!("cancelled");
-        assert!(save(&me, &board, cancel_mine.clone()).is_ok());
         let mut cancel_other = board.clone();
         cancel_other["items"][1]["status"] = json!("cancelled");
-        assert_eq!(
-            save(&me, &board, cancel_other.clone()).err(),
-            Some("Отменить или вернуть можно только свою задачу")
-        );
-        assert!(save(&user(true), &board, cancel_other.clone()).is_ok());
-        // Returning a cancelled task to the queue follows the same rule.
+        assert!(save(&me, &board, cancel_other.clone()).is_ok());
         let mut back = cancel_other.clone();
         back["items"][1]["status"] = json!("pending");
-        assert!(save(&me, &cancel_other, back.clone()).is_err());
-        assert!(save(&user(true), &cancel_other, back).is_ok());
-        let mut back_mine = cancel_mine.clone();
-        back_mine["items"][0]["status"] = json!("pending");
-        assert!(save(&me, &cancel_mine, back_mine).is_ok());
+        assert!(save(&me, &cancel_other, back).is_ok());
         // Other changes of someone else's task stay open to a member (status, assignees): F07 §5.
         let mut done = board.clone();
         done["items"][1]["status"] = json!("done");
@@ -1611,7 +1173,6 @@ mod tests {
 
     #[test]
     fn a_task_may_be_marked_as_one_with_code() {
-        super::super::ensure_catalog();
         let mut board = with_repository(Value::Null);
         board["items"][0]["code"] = json!(true);
         // Stored under this very name: shared/task-copies reads it from the saved board.
@@ -1621,56 +1182,5 @@ mod tests {
         assert_eq!(stored["items"][0]["code"], true);
         board["items"][0]["code"] = json!("yes");
         assert!(save(&user(true), &Value::Null, board).is_err());
-    }
-
-    #[test]
-    fn a_repository_must_be_allowed_by_the_department_and_is_asked_only_when_chosen() {
-        // Repositories belong to departments (handoff20/agents/repos-contract.md, B): a new or changed choice is asked
-        // through the `repository_of` operation of shared/departments; without an `allowed` answer it is refused.
-        super::super::ensure_catalog();
-        let owner = user(true);
-        let chosen = json!({"departmentId":"eng","repositoryId":"site"});
-        assert_eq!(
-            save(&owner, &Value::Null, with_repository(chosen.clone())).err(),
-            Some("Репозиторий не разрешён этому отделу")
-        );
-        // A stored choice (allowed earlier) is not asked again when other fields change, even if the
-        // department no longer allows it: the execution refuses it by itself.
-        let stored = with_repository(chosen.clone());
-        let mut renamed = stored.clone();
-        renamed["items"][0]["title"] = json!("Fix the footer");
-        assert_eq!(
-            save(&owner, &stored, renamed).unwrap().value["items"][0]["repository"],
-            chosen
-        );
-        // An allowed choice is stored; only new or changed choices are asked (`check_repositories`).
-        let asked = std::cell::RefCell::new(Vec::new());
-        let allow = |d: &str, r: &str| {
-            asked.borrow_mut().push(format!("{d}/{r}"));
-            d == "eng" && r == "site"
-        };
-        assert!(check_repositories(&Value::Null, &stored, allow).is_ok());
-        assert!(check_repositories(&stored, &stored, allow).is_ok());
-        let mut other = stored.clone();
-        other["items"][0]["repository"]["departmentId"] = json!("ops");
-        assert_eq!(
-            check_repositories(&stored, &other, allow),
-            Err("Репозиторий не разрешён этому отделу")
-        );
-        let mut cleared = stored.clone();
-        cleared["items"][0]["repository"] = Value::Null;
-        assert!(check_repositories(&stored, &cleared, allow).is_ok());
-        assert_eq!(
-            asked.into_inner(),
-            vec!["eng/site", "ops/site"],
-            "an unchanged or cleared choice is not asked"
-        );
-        // A changed choice is asked again.
-        let mut moved = stored.clone();
-        moved["items"][0]["repository"]["repositoryId"] = json!("docs");
-        assert_eq!(
-            save(&owner, &stored, moved).err(),
-            Some("Репозиторий не разрешён этому отделу")
-        );
     }
 }

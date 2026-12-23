@@ -1,6 +1,6 @@
 import { expect, test, vi } from "vitest";
 import type { Subgoal, WorkItem } from "@contract";
-import { taskSubmitter, whenSaved } from "../ui/web/repositories";
+import { taskSubmitter, whenSaved } from "../ui/web/save";
 import { awardTasks, readTasks, saveTasks } from "../ui/web/tasks";
 import { first } from "./support";
 
@@ -39,7 +39,7 @@ test("an edited task list goes to the project when there is one, else into the b
 test("saving answers whether the project took the list: false when it refused it (422), true offline", async () => {
   const { saveTasks } = await import("../ui/web/tasks");
   const purpose = { title: "T", tasks: [] as WorkItem[] };
-  const tasks = [task({ repository: { departmentId: "web", repositoryId: "gone" } })];
+  const tasks = [task()];
   const quiet = { update: vi.fn(), remember: vi.fn(), collect: vi.fn() };
   const refused = vi.fn(async () => false);
   const server = { put: refused, assignments: (next: typeof purpose) => ({ items: next.tasks }) };
@@ -51,7 +51,7 @@ test("saving answers whether the project took the list: false when it refused it
 test("a refused save puts the board back as it was: no unsaved task stays on it", async () => {
   const { saveTasks } = await import("../ui/web/tasks");
   const purpose = { title: "T", tasks: [task()] };
-  const tasks = [...purpose.tasks, task({ id: "t-new", repository: { departmentId: "web", repositoryId: "gone" } })];
+  const tasks = [...purpose.tasks, task({ id: "t-new" })];
   const update = vi.fn();
   const quiet = { remember: vi.fn(), collect: vi.fn() };
   const assignments = (next: typeof purpose) => ({ items: next.tasks });
@@ -116,9 +116,10 @@ test("readTasks clears invalid difficulty and readiness criteria while preservin
   expect(kept.find((t) => t.id === "badCriteria")).not.toHaveProperty("acceptanceCriteria");
 });
 
-test("F91: reading and saving a task list keep the repository and the review as stored", async () => {
+test("F91: reading and saving a task list keep what an earlier version wrote for a repository and its review", async () => {
   const { saveTasks } = await import("../ui/web/tasks");
-  const stored = task({
+  const stored = {
+    ...task(),
     repository: { departmentId: "d1", repositoryId: "r1" },
     review: {
       reviewerId: "r",
@@ -127,10 +128,10 @@ test("F91: reading and saving a task list keep the repository and the review as 
       models: { author: { provider: "Claude", model: "opus" }, reviewer: { provider: "Codex", model: "gpt" } },
       at: 1001,
     },
-  });
+  };
   const read = first(readTasks([stored]), "the stored task");
-  expect(read.repository).toEqual(stored.repository);
-  expect(read.review).toEqual(stored.review);
+  expect((read as typeof stored).repository).toEqual(stored.repository);
+  expect((read as typeof stored).review).toEqual(stored.review);
   const put = vi.fn(async () => true);
   const none: WorkItem[] = [];
   saveTasks({
@@ -237,10 +238,10 @@ test("the form of a task whose save was refused or failed stays as it was and sa
   const closed = vi.fn();
   const save = (draft: WorkItem) => whenSaved(edit(shown, server, draft.id, draft.detail), closed);
 
-  const refused = taskSubmitter().submit(form, { draft: false, save });
+  const refused = taskSubmitter().submit(form, save);
   answer().resolve(false);
   expect(await refused).toBe("notSaved");
-  const failed = taskSubmitter().submit(form, { draft: false, save });
+  const failed = taskSubmitter().submit(form, save);
   answer().reject(new Error("offline"));
   await expect(failed).rejects.toThrow("offline");
   expect(closed).not.toHaveBeenCalled();

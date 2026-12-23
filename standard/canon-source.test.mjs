@@ -72,7 +72,7 @@ const GENERIC = new Set(["core", "server", "web", "app", "platform", "slices", "
 /** What a source file keeps of the canon on its own: a declaration of a known list, or a quoted value that only the rules file should hold. */
 export function hardcodedLists(source, rules) {
   const distinctive = new Set([
-    ...Object.values(rules.srcTree).flat(), ...rules.deps.publicImports, ...rules.deps.platformModules, ...rules.ownership.writers,
+    ...Object.values(rules.srcTree).flat(), ...rules.deps.publicImports, ...rules.ownership.writers,
     ...rules.ownership.dataBinders, ...rules.ownership.privateBinders, ...rules.ownership.pathWriters,
     ...rules.slice.logicRootFiles, ...rules.bannedNames, ...rules.slice.bannedNames, ...rules.root.files,
   ]);
@@ -231,9 +231,6 @@ test("a restricted platform module (app_platform::system) is open to the slice t
   // The permission lives in rules.json: without the slice in the list the owner of the module loses it too.
   const closed = withRules((r) => { r.dependencies["web-server"].platformModulesRestricted = { system: [] }; });
   assert.throws(() => validateBoundaries(["all"], { root: own, rules: closed }), /app_platform::system/);
-  // A module that is neither common nor restricted stays forbidden for everyone.
-  const nothing = withRules((r) => { delete r.dependencies["web-server"].platformModulesRestricted.system; });
-  assert.throws(() => validateBoundaries(["all"], { root: own, rules: nothing }), /app_platform::system/);
 });
 
 test("generated guidance and checks use the same module roles and review thresholds", () => {
@@ -242,8 +239,6 @@ test("generated guidance and checks use the same module roles and review thresho
   next.quality.thresholds.functionLines++;
   next.dependencies["web-server"].platformInternal.push("private_engine");
   const result = deriveRules(next, "web-server");
-  assert.ok(result.platformServiceFiles.test("src/app/server/src/private_engine.rs"));
-  assert.ok(!result.deps.platformModules.has("private_engine"));
   const memo = renderMemo("ARCHITECTURE.md", result);
   assert.ok(memo.includes("private_engine"));
   assert.ok(memo.includes("это " + next.quality.thresholds.functionLines + " строк"));

@@ -148,7 +148,7 @@ async fn a_chunk_that_is_not_the_next_or_too_big_or_for_no_capture_is_refused_an
     assert_eq!(end_of(&p.heard, &id).await, refused_with("invalid"));
     nothing_left(&p.server);
     // An order that is not a capture has no picture; one that is answered has no more room.
-    let tap = put(&p, "tap", json!({"x": 1, "y": 1}), 10_000);
+    let tap = put(&p, "shell", json!({"command": "input tap 1 1"}), 10_000);
     assert_eq!(orders_taken(&p).await[0]["order"], tap.as_str());
     assert_eq!(
         ask(&p.server, &p.machine, frame_to(&tap, 0, &bytes[..10]))
@@ -241,7 +241,7 @@ async fn an_answer_that_does_not_name_the_picture_that_was_sent_is_refused_and_t
     );
     assert_eq!(end_of(&p.heard, &id).await, refused_with("not_connected"));
     nothing_left(&p.server);
-    let tap = put(&p, "tap", json!({"x": 1, "y": 1}), 10_000);
+    let tap = put(&p, "shell", json!({"command": "input tap 1 1"}), 10_000);
     assert_eq!(orders_taken(&p).await[0]["order"], tap.as_str());
     assert_eq!(
         ask(&p.server, &p.machine, reply_with(&tap, "done", named(10)))
@@ -270,7 +270,7 @@ async fn the_room_for_pictures_is_32_mib_and_a_capture_that_does_not_fit_is_not_
     assert!(orders_taken(&p).await.is_empty());
     assert_eq!(end_of(&p.heard, &fifth).await, refused_with("timeout"));
     // Another verb does not need room.
-    let tap = put(&p, "tap", json!({"x": 1, "y": 1}), 10_000);
+    let tap = put(&p, "shell", json!({"command": "input tap 1 1"}), 10_000);
     assert_eq!(orders_taken(&p).await[0]["order"], tap.as_str());
     // The room of one that is over is free again.
     let refused = || json!({"code": "not_connected"});

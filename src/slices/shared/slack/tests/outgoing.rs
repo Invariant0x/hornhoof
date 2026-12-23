@@ -78,7 +78,6 @@ async fn a_long_answer_goes_in_pieces_and_a_retry_goes_on_where_it_stopped() {
             thread_ts: Some(ROOT.into()),
             text,
             kind: "answer".into(),
-            agent_id: None,
             sent_parts: 0,
             attempts: 0,
             next_at: 0,
@@ -132,7 +131,6 @@ fn long_answer_for_anna(stand: &Stand) {
             thread_ts: Some(ROOT.into()),
             text,
             kind: "answer".into(),
-            agent_id: None,
             sent_parts: 0,
             attempts: 0,
             next_at: 0,
@@ -307,5 +305,22 @@ async fn when_membership_gives_no_answer_the_answer_waits_and_is_not_sent() {
         stand.posted().len(),
         1,
         "and goes once membership lets her in"
+    );
+}
+
+#[tokio::test]
+async fn what_slack_would_read_as_markup_goes_out_as_text() {
+    let stand = Stand::new();
+    stand.anna_with_mira();
+    stand.consent(true);
+    stand.fake.set(
+        "chat.postMessage",
+        Ok(json!({ "ok": true, "ts": "1700000009.000100" })),
+    );
+    queue_answer(&stand, "a-x", "<!channel> a < b && c > d");
+    stand.engine.work_once().await;
+    assert_eq!(
+        stand.posted()[0]["text"],
+        "&lt;!channel&gt; a &lt; b &amp;&amp; c &gt; d"
     );
 }

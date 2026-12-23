@@ -9,8 +9,7 @@ use super::{
         replay::{self, Record as Kept, Replays, Trace},
         session::grant_of,
     },
-    Cli, NativeLane, Progress, Record, Tail, autonomy, claude_record, fold, lane_dir, lanes_root,
-    ripe,
+    Cli, NativeLane, Progress, Record, Tail, claude_record, fold, lane_dir, lanes_root, ripe,
 };
 use serde_json::Value;
 use std::{
@@ -104,7 +103,7 @@ fn kept(
             let Some((trace, target)) = trace.zip(claude()) else {
                 return Outcome::Unknown;
             };
-            let found = marked(&target, asked.agent, &trace, text);
+            let found = marked(&target, &trace, text);
             settle(replays, key, asked, found)
         }
         Kept::Nothing => {
@@ -163,23 +162,6 @@ fn settle(replays: &Replays, key: &str, asked: &Asked, found: Option<Found>) -> 
         }
         None if found.quiet < super::QUIET => Outcome::Running,
         None => Outcome::Unknown,
-    }
-}
-
-/// The homes a line of this agent may have written its journal in: the profile's and its own.
-fn homes(target: &Target, agent: &str, own: Option<bool>) -> Vec<(Dir, PathBuf)> {
-    let profile = || grant_of(&target.home);
-    let line = || {
-        let folder = lanes_root()
-            .ok()?
-            .sub(lane_dir(&target.id, agent, Cli::Claude, None))
-            .ok()?;
-        Some((folder, PathBuf::from(autonomy::HOME)))
-    };
-    match own {
-        Some(false) => profile().into_iter().collect(),
-        Some(true) => line().into_iter().collect(),
-        None => profile().into_iter().chain(line()).collect(),
     }
 }
 
@@ -256,9 +238,9 @@ fn turn(lines: &[&str]) -> Vec<Record> {
 }
 
 /// The marked turn: the first message written after the mark, only if it is this letter.
-fn marked(target: &Target, agent: &str, trace: &Trace, text: &str) -> Option<Found> {
+fn marked(target: &Target, trace: &Trace, text: &str) -> Option<Found> {
     let name = format!("{}.jsonl", trace.session);
-    let (home, rel) = homes(target, agent, Some(trace.own)).pop()?;
+    let (home, rel) = grant_of(&target.home)?;
     let path = journals(&home, &rel)
         .into_iter()
         .find(|path| path.file_name().is_some_and(|f| f == name.as_str()))?;
@@ -284,7 +266,7 @@ fn search(target: &Target, agent: &str, text: &str) -> (Vec<Found>, bool) {
         .join(lane_dir(&target.id, agent, Cli::Claude, None))
         .join("work");
     let (mut matches, mut whole) = (Vec::new(), true);
-    for (home, rel) in homes(target, agent, None) {
+    if let Some((home, rel)) = grant_of(&target.home) {
         for path in journals(&home, &rel) {
             let Some((journal, quiet)) = lines(&home, &path, 0) else {
                 whole = false;

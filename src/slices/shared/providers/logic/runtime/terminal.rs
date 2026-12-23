@@ -977,7 +977,11 @@ pub(in super::super) async fn keys(
 /// `ESC[201~` round the bytes only when the program in the pane asked for them (`ESC[?2004h`). When it did not,
 /// they go as plain text, line breaks included. The bytes are not looked at here: what is pasted has already
 /// lost what would close the paste (`mirror::pasted`).
-async fn put_in(t: &dyn PaneTarget, bytes: &[u8], paste: bool) -> std::result::Result<(), String> {
+pub(in super::super) async fn put_in(
+    t: &dyn PaneTarget,
+    bytes: &[u8],
+    paste: bool,
+) -> std::result::Result<(), String> {
     if bytes.is_empty() {
         return Err("nothing to send".into());
     }

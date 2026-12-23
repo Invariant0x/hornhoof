@@ -3,6 +3,7 @@ import { expect, test, vi } from "vitest";
 import { LocaleProvider, type Language } from "#locale";
 import { WorkChat, type WorkChatProps } from "../ui/web";
 import { workChatCopy } from "../ui/web/workChatCopy";
+import { Dialog as ChatDialog } from "../ui/web/WorkChatDialog";
 
 const contacts: WorkChatProps["contacts"] = {
   mira: { name: "Mira Vale", role: "First officer", online: true, subscription: "Codex", task: "Plan the release" },
@@ -103,4 +104,32 @@ test("on a narrow screen the chat starts on the list and the dialog has a Back t
   const out = html(props());
   expect(out).toContain('data-pane="list"');
   expect(out.match(/aria-label="Back"/g)?.length).toBeGreaterThanOrEqual(1);
+});
+
+test("why a waiting letter gets no answer stands under it, and only while one waits", () => {
+  const feed = (receipt: "deferred" | "read", waitNote?: (id: string) => string) => {
+    const thread = { messages: [{ who: "me" as const, body: "Hello", receipt }], draft: "", files: [], loading: false, sending: false };
+    return renderToStaticMarkup(
+      <ChatDialog open={{ kind: "direct", id: "mira" }} contacts={props().contacts} store={new Proxy({ thread: () => thread }, { get: (own, key) => (key === "thread" ? own.thread : () => false) }) as never}
+        paused={false} waitNote={waitNote} onBack={() => undefined} onTerminal={() => undefined} onProfile={() => undefined} onMeeting={() => undefined} />,
+    );
+  };
+  const why = (id: string) => id + " is at the cap";
+  expect(feed("deferred", why)).toContain("mira is at the cap");
+  expect(feed("read", why)).not.toContain("is at the cap");
+});
+
+test("an agent at an answer shows running dots, several of a group under all their names, and nobody else any", () => {
+  const feed = (id: string, kind: "direct" | "group", writing?: string[], inGroup?: string[]) => {
+    const thread = { messages: [], draft: "", files: [], loading: false, sending: false, ...(inGroup ? { writing: inGroup } : {}) };
+    return renderToStaticMarkup(
+      <ChatDialog open={{ kind, id }} contacts={{ ...props().contacts, lara: { name: "Lara", role: "", online: true, subscription: "" } }}
+        groups={{ crew: { name: "Crew", members: ["mira", "lara"] } }} store={new Proxy({ thread: () => thread }, { get: (own, key) => (key === "thread" ? own.thread : () => false) }) as never}
+        paused={false} writing={writing} onBack={() => undefined} onTerminal={() => undefined} onProfile={() => undefined} onMeeting={() => undefined} />,
+    );
+  };
+  expect(feed("mira", "direct", ["mira"])).toContain("Writing");
+  expect(feed("mira", "direct", ["lara"])).not.toContain("Writing");
+  expect(feed("crew", "group", undefined, ["mira", "lara"])).toContain(">Mira Vale, Lara</small>");
+  expect(feed("crew", "group")).not.toContain("Writing");
 });

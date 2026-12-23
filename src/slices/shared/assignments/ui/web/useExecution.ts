@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { useCopy, useLocale, type Language } from "#locale";
-import type { Directory, HandIn, Member, Connection, ReplySchema, WorkItem } from "@contract";
+import type { Directory, HandIn, Member, Connection, WorkItem } from "@contract";
 import { chatTaskContext } from "./executionContext";
 
 type Msg = { role: "user" | "assistant"; text: string };
@@ -23,16 +23,14 @@ export type ExecutionPorts = {
     signal: AbortSignal,
     agentId: string,
     displayMessage?: string,
-    responseSchema?: ReplySchema,
     requestId?: string,
     /** F91: named only by a turn on a development task (one with a `repository`); an ordinary task, a chat
      * or a meeting never names it. */
     taskId?: string,
-    /** F91: `review` for the reviewer's turn on the task (never a turn in the author's copy); none means work. */
-    taskTurn?: "work" | "review",
+    taskTurn?: "work",
   ) => Promise<string | ChatTurn>;
   activeAccount: (directory: Directory, member?: Member) => Connection | undefined;
-  agentContext: (member: Member, language: Language) => string;
+  agentContext: (member: Member) => string;
   /** The first officer (crew `officerOf`). */
   officer: (directory: Directory) => Member | undefined;
   skillInstructions: (agentId: string, language: Language, signal?: AbortSignal) => Promise<string>;
@@ -106,16 +104,15 @@ export function useTaskExecution<P extends ExecPurpose>(context: Context<P>, por
     history: readonly Msg[] = [],
     displayMessage?: string,
     external?: AbortSignal,
-    responseSchema?: ReplySchema,
     requestId?: string,
     taskId?: string,
-    taskTurn?: "work" | "review",
+    taskTurn?: "work",
   ) {
     if (live.current.paused) throw Error(t.paused);
     if (external?.aborted) throw makeAbortError(t.cancelled);
     if (!live.current.server?.localOwner || !account.profileId || person.kind !== "agent")
       throw Error(t.unavailable);
-    if (Array.from(message).length > 24000) throw Error(n.limit);
+    if (Array.from(message).length > 1 << 20) throw Error(n.limit);
     const signal = new AbortController();
     const requestSignal = external ? AbortSignal.any([signal.signal, external]) : signal.signal;
     const route = backend(account.machineId);
@@ -131,7 +128,6 @@ export function useTaskExecution<P extends ExecPurpose>(context: Context<P>, por
         requestSignal,
         person.id,
         visible,
-        responseSchema,
         requestId,
         taskId,
         taskTurn,
@@ -178,7 +174,7 @@ export function useTaskExecution<P extends ExecPurpose>(context: Context<P>, por
       ? await ports.skillInstructions(actor.id, language, signal)
       : "";
     const message = [
-      agentContext(actor, language),
+      agentContext(actor),
       skillBlocks,
       confirmed && purpose.title && "Goal: " + purpose.title,
       confirmed && purpose.result && "Outcome: " + purpose.result,
@@ -188,7 +184,7 @@ export function useTaskExecution<P extends ExecPurpose>(context: Context<P>, por
     ]
       .filter(Boolean)
       .join("\n");
-    return call(source, actor, message, history, displayMessage, signal, undefined, requestId);
+    return call(source, actor, message, history, displayMessage, signal, requestId);
   }
   return { ask, call };
 }

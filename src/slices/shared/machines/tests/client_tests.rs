@@ -819,3 +819,39 @@ async fn a_turn_in_hand_is_named_and_broken_off_and_a_lost_reply_is_sent_again()
     assert_eq!(sent, Err(Error::DENIED));
     assert_eq!(replies.load(std::sync::atomic::Ordering::SeqCst), 2);
 }
+
+/// F96: a computer removed in the interface and given a new line is connected as new.
+#[tokio::test]
+async fn a_removed_computer_given_a_new_line_is_connected_again() {
+    let (_root, server) = fleet_server();
+    let own = Fixture::new();
+    let computer = joining_computer(&own, &server, &Kept::default());
+    let join = |code: String| {
+        let (computer, line) = (computer.clone(), line_for(&server, &code));
+        async move { client::begin(&computer, &source_of(Some(line), &reads())).await }
+    };
+    let first = join(code_for(&server, "alice")).await;
+    assert_eq!(first, client::Begun::Joined);
+    let id = computer.client().unwrap().unwrap().machine_id;
+    let owner = Principal {
+        id: "alice".into(),
+        name: "alice".into(),
+        email: String::new(),
+        owner: true,
+    };
+    server
+        .update(|book| book.fleet.revoke(&owner, &id))
+        .unwrap();
+    assert!(computer.client_round().await.is_err());
+    assert!(computer.client().unwrap().is_none(), "it knows it is out");
+    assert_eq!(
+        join(code_for(&server, "alice")).await,
+        client::Begun::Joined
+    );
+    computer.client_round().await.unwrap();
+    assert!(
+        !server
+            .read(|book| book.fleet.machines[&id].revoked)
+            .unwrap()
+    );
+}

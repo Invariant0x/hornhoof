@@ -44,14 +44,14 @@ const team: Directory = {
   machines: [{ id: "home", name: "Workstation", platform: "mac", online: true }],
 };
 const task = (title: string, role: string) => ({ title, role, detail: "Collect the facts.", criteria: "Done", difficulty: "4", skills: [], area: "" });
+const gather = task("Gather evidence", "Researcher");
+const write = task("Write the note", "Writer");
+// A subgoal has one branch; its plan is read from the answer by the page.
 const plan = (title: string) =>
   JSON.stringify({
     title,
     result: "One observable outcome",
-    branches: [
-      { title: "Facts", reason: "Needed.", tasks: [task("Gather evidence", "Researcher")] },
-      { title: "Text", reason: "Needed.", tasks: [task("Write the note", "Writer")] },
-    ],
+    branches: [{ title: "Facts", reason: "Needed.", tasks: [gather, write] }],
   });
 
 function mission() {
@@ -60,11 +60,11 @@ function mission() {
   rig.effects.splice(0).forEach((run) => run());
   return value;
 }
-/** A goal talked over, a plan proposed and its window closed again. */
+/** A subgoal talked over, a plan proposed and its window closed again. */
 async function proposed() {
-  mission().start();
+  mission().start("Goal");
   await mission().reply("goal", async () => "What for?");
-  await mission().prepare(async () => plan("First plan"));
+  await mission().reply("go", async () => plan("First plan"));
   mission().review(false);
 }
 const letters = [
@@ -150,4 +150,99 @@ it("a task the captain unchecked stays unchecked in the revised plan", async () 
   const revised = after.thread!.plan!.tasks;
   expect(revised.map((t) => t.title)).toEqual([kept!.title, dropped!.title]);
   expect(revised.map((t) => after.reviewProps.choices!.tasks.has(t.id))).toEqual([true, false]);
+});
+
+// The goal's plan comes from the talk: the server cuts its JSON block off and the page takes it.
+const goalPlan = (title: string) =>
+  JSON.stringify({
+    title,
+    result: "One observable outcome",
+    branches: [
+      { title: "Facts", reason: "Needed.", tasks: [gather] },
+      { title: "Text", reason: "Needed.", tasks: [write] },
+    ],
+  });
+const take = (id: string, block: string) => {
+  mission().take({ id, block });
+  return mission();
+};
+const keepFirstTask = () => {
+  const now = mission();
+  const choices = now.reviewProps.choices!;
+  now.reviewProps.onChoices({ ...choices, tasks: new Set([now.thread!.plan!.tasks[0]!.id]) });
+};
+
+it("take draws the card from a block and shows it", () => {
+  mission().start();
+  const now = take("one", goalPlan("First plan"));
+  expect(now.thread!.plan!.title).toBe("First plan");
+  expect(now.thread!.plan!.tasks).toHaveLength(2);
+  expect(now.reviewProps.choices!.tasks.size).toBe(2);
+  expect(now.visible).toBe(true);
+});
+
+it("the same id taken twice keeps the captain's changed choices", () => {
+  mission().start();
+  take("one", goalPlan("First plan"));
+  keepFirstTask();
+  const now = take("one", goalPlan("First plan"));
+  expect(now.reviewProps.choices!.tasks.size).toBe(1);
+});
+
+it("a newer id replaces the plan, and an unchecked task stays unchecked", () => {
+  mission().start();
+  take("one", goalPlan("First plan"));
+  keepFirstTask();
+  const now = take("two", goalPlan("Second plan"));
+  expect(now.thread!.plan!.title).toBe("Second plan");
+  expect(now.thread!.plan!.tasks.map((item) => now.reviewProps.choices!.tasks.has(item.id))).toEqual([true, false]);
+});
+
+it("a block that does not decode draws nothing", () => {
+  mission().start();
+  for (const [i, block] of ['{"branches":[]}', "Just words."].entries()) {
+    const now = take(`bad-${i}`, block);
+    expect(now.thread!.plan).toBeUndefined();
+    expect(now.reviewProps.choices).toBeUndefined();
+  }
+});
+
+it("words handed over on the goal thread leave the taken plan as it is", async () => {
+  mission().start();
+  take("one", goalPlan("First plan"));
+  await handOver("Which name?", "Done.");
+  expect(mission().thread!.plan!.title).toBe("First plan");
+});
+
+it("a yes in words draws the card once and presses it once", async () => {
+  mission().start();
+  const block = goalPlan("First plan");
+  mission().take({ id: "one", block });
+  expect(mission().reviewProps.go).toBe(false);
+  mission().take({ id: "one", block, go: "yes-1" });
+  expect(mission().visible).toBe(true);
+  expect(mission().reviewProps.go).toBe(true);
+  mission().reviewProps.onGo();
+  mission().take({ id: "one", block, go: "yes-1" });
+  expect(mission().reviewProps.go).toBe(false);
+});
+
+it("a plan taken before the chat loaded still gets the saved history", () => {
+  mission().start();
+  const serial = mission().serial;
+  take("one", goalPlan("First plan"));
+  mission().restore([{ role: "user", text: "Хочу сайт" }], serial);
+  expect(mission().thread!.history).toHaveLength(1);
+  expect(mission().thread!.plan!.title).toBe("First plan");
+});
+
+it("the same answer read twice names the same newcomers and tasks, so a hire asked twice is one", () => {
+  const ids = () => {
+    mission().start();
+    const plan = take("l-7f3a", goalPlan("First plan")).thread!.plan!;
+    return [...plan.tasks, ...plan.roles, ...plan.subgoals!].map((item) => item.id);
+  };
+  const first = ids();
+  mission().stop();
+  expect(first.every((id) => id.startsWith("l7f3a-"))).toBe(true);
 });

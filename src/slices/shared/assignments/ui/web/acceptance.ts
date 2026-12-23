@@ -90,7 +90,8 @@ export function canAcceptTask(
     !flags.draft &&
     Boolean(flags.canWrite) &&
     flags.owner === true &&
-    (item.status === "active" || item.status === "pending")
+    // Done by the first officer's word, it still waits for the captain's.
+    (item.status === "active" || item.status === "pending" || item.status === "done")
   );
 }
 
@@ -118,8 +119,6 @@ export function acceptItem(
   original: WorkItem,
   contributions?: readonly TaskContribution[],
   fail?: (key: "invalidStatus" | "invalidShares") => never,
-  /** F91: the owner's reason to accept a development task without a valid review (a record only). */
-  withoutReview?: string,
 ): WorkItem[] {
   const throwErr = (key: "invalidStatus" | "invalidShares"): never => {
     if (fail) fail(key);
@@ -143,7 +142,6 @@ export function acceptItem(
     ...(stored.difficulty !== undefined ? { difficulty: stored.difficulty } : {}),
     ...(stored.goalId ? { goalId: stored.goalId } : {}),
     contributions: chosen,
-    ...(withoutReview?.trim() ? { acceptedWithoutReview: { reason: withoutReview.trim() } } : {}),
   };
   return items.map((t) => (t.id === stored.id ? { ...t, status: "done" as const, acceptance } : t));
 }

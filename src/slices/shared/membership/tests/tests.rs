@@ -44,6 +44,7 @@ async fn call(
     .unwrap();
     let response = app
         .clone()
+        .layer(Extension(SignOut(Arc::new(|_| {}))))
         .layer(Extension(user.clone()))
         .oneshot(req)
         .await
@@ -555,9 +556,7 @@ async fn only_the_local_browser_can_open_an_existing_installation_without_a_tick
     let f = Fixture::new();
     let app = routes(f.store(), None);
     let local = access(None, false);
-    let desktop = app
-        .clone()
-        .layer(Extension(app_core::access::LocalBrowser));
+    let desktop = app.clone().layer(Extension(app_core::access::LocalBrowser));
     assert_eq!(
         call(&desktop, &local, "/local", Some(json!({}))).await.0,
         403
@@ -574,4 +573,44 @@ async fn only_the_local_browser_can_open_an_existing_installation_without_a_tick
     assert_eq!(status, 200);
     assert!(session["user"]["owner"].as_bool().unwrap());
     assert!(headers.contains_key(header::SET_COOKIE));
+}
+
+/// F101: a person the captain removed is no member any more: their session and links end, a new invitation
+/// makes a new account. Only the captain removes, never themselves; a repeat is not a refusal.
+#[tokio::test]
+async fn the_captain_removes_a_person() {
+    let f = Fixture::new();
+    let out = Arc::new(Mutex::new(Vec::new()));
+    let ended = out.clone();
+    let sign_out = SignOut(Arc::new(move |id| {
+        ended.lock().unwrap().push(id.to_owned())
+    }));
+    let app = routes(f.store(), None).layer(Extension(sign_out));
+    let local = access(None, false);
+    let first = call(&app, &local, "/setup", Some(owner())).await.1;
+    let captain = access(Some(principal(&first)), false);
+    let join = || async {
+        let body = json!({"email":"leo@example.test"});
+        let invite = call(&app, &captain, "/invitations", Some(body)).await.1;
+        let body = json!({"email":"leo@example.test","name":"Leo","token":invite["token"]});
+        call(&app, &local, "/accept", Some(body)).await.1
+    };
+    let joined = join().await;
+    let leo = access(Some(principal(&joined)), false);
+    let remove = |who: &Access, id: &Value| {
+        let (app, who, body) = (app.clone(), who.clone(), json!({ "id": id }));
+        async move { call(&app, &who, "/remove", Some(body)).await.0 }
+    };
+    let id = joined["user"]["id"].clone();
+    assert_eq!(remove(&leo, &id).await, 403);
+    assert_eq!(remove(&captain, &first["user"]["id"]).await, 403);
+    assert!(out.lock().unwrap().is_empty());
+    assert_eq!(remove(&captain, &id).await, 204);
+    assert_eq!(out.lock().unwrap().as_slice(), [id.as_str().unwrap()]);
+    assert_eq!(remove(&captain, &id).await, 204);
+    let seen = call(&app, &leo, "/", None).await.1;
+    assert_eq!(seen["user"], Value::Null);
+    let seen = call(&app, &captain, "/", None).await.1;
+    assert_eq!(seen["members"].as_array().unwrap().len(), 1);
+    assert_ne!(join().await["user"]["id"], id);
 }

@@ -1,5 +1,5 @@
 import { useCopy, useLocale } from "#locale";
-import { Button, Select } from "#controls";
+import { Button, Select, Typing } from "#controls";
 import { CornerDownRight, RotateCcw } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { copy } from "./copy";
@@ -52,8 +52,8 @@ function Bubble({ line, runtime, snapshot, locked, send, address }: { line: Line
   const caption =
     line.status === "captain" || line.status === "answered"
       ? ""
-      : line.status === "pending" && !pending
-        ? t.interrupted
+      : line.status === "pending"
+        ? pending ? "" : t.interrupted
         : gone && line.status === "unavailable"
           ? t.gone
           : t[line.status];
@@ -99,6 +99,7 @@ function Bubble({ line, runtime, snapshot, locked, send, address }: { line: Line
         <Words line={line} scope={meeting.scope} media={runtime.media} />
         {line.truncated && <small>{t.truncated}</small>}
         {caption && <span className={s.caption}>{caption}</span>}
+        {pending && <Typing />}
         {canRetry && (
           <Button
             variant="ghost"

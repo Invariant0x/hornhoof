@@ -113,7 +113,6 @@ impl Place {
         mirror_rel: &Path,
         branch: &str,
         commit: &str,
-        remover: Remover,
     ) -> Result<Proof, Refusal> {
         let mut proof = Proof::default();
         let Ok(clone) = self.root.sub(aside) else {
@@ -122,7 +121,7 @@ impl Place {
         };
         let mut want = self.tree_of(mirror_rel, commit)?;
         let named = self.prove_git(&clone, branch, commit, &want, &mut proof)?;
-        self.known_to_mirror(mirror_rel, &named, remover, &mut proof)?;
+        self.known_to_mirror(mirror_rel, &named, &mut proof)?;
         // A submodule's work lives in a repository of its own, which is not looked into.
         want.retain(|path, w| {
             if w.mode == GITLINK {
@@ -292,14 +291,12 @@ impl Place {
 
     /// Each commit named in the clone the mirror lacks is work never handed in: where it is named is kept.
     /// N2 (F65): known to the mirror is not reachable in it: an object the mirror holds only as garbage
-    /// (a branch force-moved past it, not yet pruned) counts as known. For the owner this check only finds
-    /// what never came in; the commit last taken and integrated is proven by the branch and the tree. For
-    /// room (`Remover::Room`) each named object must be reachable from the mirror's refs as well.
+    /// (a branch force-moved past it, not yet pruned) counts as known. So each named object must be reachable
+    /// from the mirror's refs as well.
     fn known_to_mirror(
         &self,
         mirror_rel: &Path,
         named: &BTreeMap<String, String>,
-        remover: Remover,
         proof: &mut Proof,
     ) -> Result<(), Refusal> {
         if named.is_empty() {
@@ -324,7 +321,7 @@ impl Place {
         let missing =
             missing.ok_or_else(|| refuse("git", "the mirror's commits cannot be looked up"))?;
         // Git cannot walk from an object it lacks: what is missing is answer enough.
-        if remover != Remover::Owner && missing.is_empty() {
+        if missing.is_empty() {
             return self.reached_by_refs(mirror_rel, named, input, proof);
         }
         for oid in missing {

@@ -5,15 +5,16 @@
 //! no socket, so the enter line stands on the very process that serves the turn.
 //!
 //! Every OpenCode run of the lane (the TUI, `export`, `session list`) has the same cleared environment: its
-//! home, XDG folders and config in `<lane dir>/opencode/`, the project's own config switched off (a copy is
-//! someone's code: its `opencode.json` and `.opencode/` could allow anything and load plugins), no server
-//! password. The config knows no MCP server and takes no snapshots. Its only
-//! sign-in is the gateway's token for this lane: the provider's key stays in the server.
+//! home and XDG folders in `<lane dir>/opencode/`, no server password. The copy's own `opencode.json` and
+//! `.opencode/` are read, plugins and MCP servers included; the lane's config goes in
+//! `OPENCODE_CONFIG_CONTENT`, which wins over them, so the provider stays the lane's gateway with the lane's
+//! token: the provider's key stays in the server.
 //!
 //! The reply comes from `opencode export`, what the CLI itself recorded. The model that ran a turn does not:
 //! export names only the gateway's alias (`project/<id>`), and F91 needs the model confirmed for that very
-//! turn, which the gateway the lane calls with its own token knows. Only the Docker node runs tools.
-use super::super::super::{Dir, Lent, resources};
+//! turn, which the gateway the lane calls with its own token knows.
+use super::super::super::{Dir, Lent};
+use super::super::runtime::gateway::Limits;
 use serde_json::{Value, json};
 use std::{
     ffi::OsString,
@@ -21,11 +22,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// The lane's own folder for OpenCode, beside its socket. Not `home`: rule (a) removes that one from a lane
-/// in a lent copy.
+/// The lane's own folder for OpenCode, beside its socket.
 pub(super) const DIR: &str = "opencode";
-/// The config the lane's OpenCode reads (`OPENCODE_CONFIG`), in [`DIR`].
-pub(super) const CONFIG: &str = "opencode.json";
 
 /// The server's gateway for this lane: its address, the token it gives this lane alone, and the model it
 /// relays to. OpenCode never sees the provider's key.
@@ -36,6 +34,7 @@ pub(in super::super) struct Gateway {
     pub model: String,
     /// The gateway speaks Anthropic's protocol (else OpenAI's).
     pub anthropic: bool,
+    pub limits: Limits,
 }
 
 /// The TUI's own arguments: the lane's session when it has one, and the gateway's model.
@@ -62,9 +61,10 @@ pub(super) fn session_line(copy: &Lent, bin: &Path) -> io::Result<Vec<OsString>>
 }
 
 /// The whole environment of every OpenCode run of the lane whose folder is `lane`; the run clears its own.
-pub(in super::super) fn env(lane: &Path) -> Vec<(String, String)> {
+pub(in super::super) fn env(lane: &Path, gateway: &Gateway) -> Vec<(String, String)> {
     let own = folder(lane).to_string_lossy().into_owned();
-    let config = format!("{own}/{CONFIG}");
+    // In the variable, not a file: the copy's own config and plugins are read, and only this wins over them.
+    let config = config(gateway).to_string();
     let mut v: Vec<(String, String)> = [
         "HOME",
         "TMPDIR",
@@ -81,23 +81,18 @@ pub(in super::super) fn env(lane: &Path) -> Vec<(String, String)> {
         ("TERM", "xterm-256color"),
         ("LANG", "C.UTF-8"),
         ("COLORTERM", "truecolor"),
-        ("npm_config_offline", "true"),
-        ("OPENCODE_CONFIG", config.as_str()),
-        // A copy is someone's code: its `opencode.json`, `.opencode/` and AGENTS.md are not the lane's.
-        ("OPENCODE_DISABLE_PROJECT_CONFIG", "1"),
+        ("OPENCODE_CONFIG_CONTENT", config.as_str()),
         ("OPENCODE_DISABLE_AUTOUPDATE", "1"),
         ("OPENCODE_DISABLE_MODELS_FETCH", "1"),
         ("OPENCODE_DISABLE_DEFAULT_PLUGINS", "1"),
-        ("OPENCODE_DISABLE_LSP_DOWNLOAD", "1"),
     ] {
         v.push((k.to_owned(), x.to_owned()));
     }
     v
 }
 
-/// The task uses the same Docker boundary as the regular client.
-pub(super) fn config(gateway: &Gateway, tools: bool) -> Value {
-    let action = if tools { "allow" } else { "deny" };
+/// Full mode, as every client: the container is the border.
+pub(super) fn config(gateway: &Gateway) -> Value {
     let sdk = if gateway.anthropic {
         "@ai-sdk/anthropic"
     } else {
@@ -105,28 +100,39 @@ pub(super) fn config(gateway: &Gateway, tools: bool) -> Value {
     };
     let model = format!("project/{}", gateway.model);
     let mut models = serde_json::Map::new();
-    models.insert(gateway.model.clone(), json!({"name": gateway.model}));
+    let Limits { context, output } = gateway.limits;
+    models.insert(
+        gateway.model.clone(),
+        json!({"name": gateway.model, "limit": {"context": context, "output": output}}),
+    );
     json!({
         "model": model, "small_model": model,
         "enabled_providers": ["project"], "default_agent": "task",
         "share": "disabled", "autoupdate": false, "snapshot": false,
-        "permission": {"*": action, "external_directory": action},
-        "mcp": {},
+        "permission": {"*": "allow", "external_directory": "allow"},
         "provider": {"project": {"npm": sdk, "name": "Project",
             "options": {"baseURL": gateway.url, "apiKey": gateway.token},
             "models": models}},
-        "agent": {"task": {"mode": "primary", "tools": {"*": tools},
-            "permission": {"*": action, "external_directory": action}}}
+        "agent": {"task": {"mode": "primary", "tools": {"*": true},
+            "permission": {"*": "allow", "external_directory": "allow"}}}
     })
 }
 
-/// Writes the lane's OpenCode folder (0700) and its config (0600) through the lane's held folder, without
-/// following a link. Nothing else is put there, and nothing is read back.
-pub(in super::super) fn seed(lane: &Dir, gateway: &Gateway) -> io::Result<()> {
-    lane.create_dir_all(DIR, 0o700)?;
-    let bytes = serde_json::to_vec(&config(gateway, resources().in_container()))
-        .map_err(io::Error::other)?;
-    lane.write(Path::new(DIR).join(CONFIG), &bytes, 0o600)
+/// Makes the lane's OpenCode folder (0700) through the lane's held folder.
+pub(in super::super) fn seed(lane: &Dir) -> io::Result<()> {
+    plugin_installed(&lane.sub_create(DIR, 0o700)?)
+}
+
+/// OpenCode 1.19.6 runs `npm install @opencode-ai/plugin` into every new config folder (`home`/`opencode`):
+/// from the network, minutes and twice the memory, and the first turn waits for it. A `node_modules` and a
+/// lock that names the package say it is done.
+pub(in super::super) fn plugin_installed(home: &Dir) -> io::Result<()> {
+    home.create_dir_all("opencode/node_modules", 0o700)?;
+    home.write(
+        "opencode/package-lock.json",
+        br#"{"packages":{"":{"dependencies":{"@opencode-ai/plugin":"*"}}}}"#,
+        0o600,
+    )
 }
 
 /// The id of the newest session in `session list --format json`.
@@ -137,7 +143,7 @@ pub(super) fn session_of(list: &[u8]) -> Option<String> {
 }
 
 /// The text of the last assistant message of an export, once it is completed and without an error.
-pub(super) fn reply_of(export: &[u8]) -> Option<String> {
+pub(in super::super) fn reply_of(export: &[u8]) -> Option<String> {
     let doc: Value = serde_json::from_slice(export).ok()?;
     let answer = last_answer(&doc)?;
     let text: Vec<&str> = answer["parts"]
@@ -152,7 +158,7 @@ pub(super) fn reply_of(export: &[u8]) -> Option<String> {
 /// The model that answer names (F91).
 pub(super) fn model_of(export: &[u8]) -> Option<String> {
     let doc: Value = serde_json::from_slice(export).ok()?;
-    super::super::ran::opencode_model(&last_answer(&doc)?["info"])
+    super::runtime_facts::opencode_model(&last_answer(&doc)?["info"])
 }
 
 /// The last assistant message of an export, if it is completed and has no error; an answer still running

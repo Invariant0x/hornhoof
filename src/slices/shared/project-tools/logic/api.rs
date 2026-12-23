@@ -30,9 +30,9 @@ use axum::{
 use model::{
     CreateToolInput, ModelError, ProjectToolsStore, ProposeVersionInput, SandboxSnapshotInput,
     ToolVersion, TrialReport, VersionStatus, activate_version, apply_active_run_error,
-    apply_active_run_result, apply_trial_report, check_no_forbidden, compare_versions,
-    create_tool_plan, disable_tool, evaluate_sandbox, find_by_request_id, find_tool,
-    find_version_idx, propose_version_plan, reject_version, rollback_tool,
+    apply_active_run_result, apply_trial_report, compare_versions, create_tool_plan, disable_tool,
+    evaluate_sandbox, find_by_request_id, find_tool, find_version_idx, propose_version_plan,
+    reject_version, rollback_tool,
 };
 use module::{
     build_filtered_input, cleanup_orphan_modules, load_module_artifact, output_to_trial_report,
@@ -425,7 +425,6 @@ fn prepare_execution(
     snapshot: SandboxSnapshotInput,
 ) -> Result<ExecutionPlan, ApiErr> {
     if let Some(rel) = ver.source_file.as_deref() {
-        check_no_forbidden(&snapshot.requested_extra_sources)?;
         let (input, used_sources, blocked_sources) = build_filtered_input(ver, &snapshot)?;
         let total_tasks = if used_sources.iter().any(|s| s == "tasks") {
             snapshot.tasks.len()

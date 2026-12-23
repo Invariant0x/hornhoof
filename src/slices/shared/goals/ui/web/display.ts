@@ -1,8 +1,7 @@
 import schema from "../../contract/schema.json";
 
-export type Glyph = keyof typeof schema.glyphs;
-export const glyphs = Object.keys(schema.glyphs) as Glyph[];
-export type Source = keyof typeof schema.sources;
+type Glyph = keyof typeof schema.glyphs;
+type Source = keyof typeof schema.sources;
 export type Block = {
   id: string;
   kind: "metric" | "progress" | "list" | "group";
@@ -23,27 +22,12 @@ const blockKeys = ["id", "title", "description", "caption", "kind", "source", "f
 const boardKeys = ["v", "label", "glyph", "primary", "blocks"];
 const identifier = (id: unknown): id is string =>
   typeof id === "string" && /^[a-z][a-z0-9_-]{0,31}$/.test(id);
+// Markup, control characters, lone surrogates and the invisible marks that reorder or hide text.
+const unsafe = /[<>\x60\p{Cc}\p{Cs}\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/u;
 function plain(value: unknown, max: number): value is string {
   if (typeof value !== "string" || !value.trim() || value.trim() !== value || [...value].length > max)
     return false;
-  const lower = value.toLowerCase();
-  if (/[<>\x60]/.test(value) || schema.forbidden.some((fragment) => lower.includes(fragment)))
-    return false;
-  for (const ch of value) {
-    const n = ch.codePointAt(0)!;
-    if (
-      n < 32 ||
-      (n >= 127 && n <= 159) ||
-      (n >= 0x200b && n <= 0x200f) ||
-      (n >= 0x2028 && n <= 0x202e) ||
-      (n >= 0x2066 && n <= 0x2069) ||
-      (n >= 0xd800 && n <= 0xdfff) ||
-      n === 0xfeff ||
-      n === 0x061c
-    )
-      return false;
-  }
-  return true;
+  return !unsafe.test(value);
 }
 function object(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
   return (
@@ -112,13 +96,10 @@ function normalizeProposal(board: unknown): unknown {
   });
   const next: Record<string, unknown> = { ...board, blocks };
   const kind = board.primary;
-  if (
-    (kind === "metric" || kind === "progress") &&
-    !blocks.some((b) => object(b, blockKeys) && b.id === kind)
-  ) {
-    const same = blocks.filter((b) => object(b, blockKeys) && b.kind === kind);
-    const only = same.length === 1 ? same[0] : undefined;
-    if (object(only, blockKeys) && typeof only.id === "string") next.primary = only.id;
+  const known = blocks.filter((b) => object(b, blockKeys));
+  if ((kind === "metric" || kind === "progress") && !known.some((b) => b.id === kind)) {
+    const same = known.filter((b) => b.kind === kind);
+    if (same.length === 1 && typeof same[0]!.id === "string") next.primary = same[0]!.id;
   }
   return next;
 }
@@ -142,17 +123,17 @@ export function decodeBoard(text: string): { answer: string; board: Board } {
 
 export function boardInstructions(): string {
   return [
-    "Answer ordinary messages in plain text. Only when proposing a dashboard or revising one at the user's request, return exactly one JSON object with keys answer and board. No markdown.",
-    "answer: short message in the user's language asking for approval. Do not claim that changes were applied.",
+    "Answer ordinary messages in plain text. To propose a dashboard or revise one at the user's request, return one JSON object with keys answer and board. No markdown.",
+    "answer: short message in the user's language asking for approval. The change applies after approval.",
     "board: {v:2,label:string,glyph:string,primary?:string,blocks:Block[]}. Block: {id:string,title:string,kind:string,source:string,description?:string,caption?:string,fact?:string}. Required: v, label, glyph, blocks, and in every block id, title, kind, source. No other keys.",
-    "Use only relevant sources. Allowed source → kinds: " + JSON.stringify(schema.sources) + ".",
+    "Pick the relevant sources. Allowed source → kinds: " + JSON.stringify(schema.sources) + ".",
     "metric counts the source rows. tasks progress is completed / total. results are tasks with saved output. owners are assigned people and agents. Groups use actual membership. fact requires an explicitly supplied fact ID. Use its progress only when a positive target exists. Omit fact for all other sources.",
     "Optional keys description, caption, primary and fact: leave them out when not needed. Never return empty strings or placeholders for them. primary, if present, is the exact id of one metric or progress block of this board, not a kind name or a title. Use unique lowercase IDs matching [a-z][a-z0-9_-]{0,31}. Glyphs: " +
-      glyphs.join(", ") +
+      Object.keys(schema.glyphs).join(", ") +
       ".",
     "From 1 to 8 blocks. Limits: " +
       JSON.stringify(limits) +
-      ". Plain single-line text. Labels describe the measure, never invent values, targets, dates, formulas or progress. No links, markup or code.",
-    "Only to clear every block explicitly, return board " + JSON.stringify(emptyBoard()) + ".",
+      ". Plain single-line text. Labels describe the measure; values, targets, dates, formulas and progress come from the sources. No markup or code.",
+    "To clear every block, return board " + JSON.stringify(emptyBoard()) + ".",
   ].join("\n");
 }

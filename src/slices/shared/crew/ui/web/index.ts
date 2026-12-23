@@ -17,3 +17,4 @@ export { captainOf, isConnectedMember, renameCaptain, connectedAgent, dismissedI
 export { moveMember } from "./directory";
 export { chatGate } from "./chatGate";
 export { ARCHITECT_SKILL, DUTIES, SOFTWARE_AREA, WATCH_SKILL, declineDuties, dutyFields, dutyOf, openDuties, vacantDuties, softwareTeam, type Duty, type ProjectTeam } from "./duties";
+export { capWait } from "./cap";

@@ -10,8 +10,11 @@
 //!
 //! The local owner types into the pane of the view they attached (`input`): the exact bytes go
 //! to that lane's tmux pane and nowhere else; nothing of them is logged, kept or replayed.
+//!
+//! F73: the duty engineer reads what a live line shows (`screen`, `shot`) and presses one key into it
+//! (`press`), through the same checks as `input` and with no view of its own.
 use super::{
-    Shared, lane,
+    Shared, codex, lane,
     profiles::{self, Target},
     runtime::{
         self,
@@ -268,6 +271,23 @@ fn parameters(v: &Value) -> Result<Request, StatusCode> {
                 && req.rows.is_none()
                 && !req.takeover
         }
+        "screen" => {
+            !typing
+                && !open
+                && req.cursor.is_none()
+                && req.cols.is_none()
+                && req.rows.is_none()
+                && !req.takeover
+        }
+        "press" => {
+            !open
+                && req.seq.is_none()
+                && req.data.as_deref().is_some_and(key)
+                && req.cursor.is_none()
+                && req.cols.is_none()
+                && req.rows.is_none()
+                && !req.takeover
+        }
         "input" => {
             open && req.seq.is_some()
                 && req
@@ -285,6 +305,29 @@ fn parameters(v: &Value) -> Result<Request, StatusCode> {
         return Err(INVALID);
     }
     Ok(req)
+}
+
+/// One key `press` takes: Enter, Esc, Tab, an arrow or a digit. No text: a prompt is a letter.
+fn key(data: &str) -> bool {
+    matches!(
+        data,
+        "\r" | "\x1b" | "\t" | "\x1b[A" | "\x1b[B" | "\x1b[C" | "\x1b[D"
+    ) || (data.len() == 1 && data.as_bytes()[0].is_ascii_digit())
+}
+
+/// How many lines of a screen `screen` answers.
+const SHOT: usize = 20;
+
+/// What `screen` answers: the question the CLI stands at and the last lines of its pane, secrets masked.
+/// A sign-in screen holds its address and code, so only its kind is told.
+pub(super) fn shot(question: Option<&str>, screen: &str, redactor: &Redactor) -> Value {
+    if question == Some("login") {
+        return json!({ "question": "login" });
+    }
+    let lines: Vec<&str> = screen.trim_end().lines().collect();
+    let last = lines[lines.len().saturating_sub(SHOT)..].join("\n");
+    let masked = Redactor::with_token_scrub(&[]).scrub(&redactor.scrub(&last));
+    json!({ "question": question, "screen": masked })
 }
 
 /// The text of a paste as it goes to the pane: its line ends as LF and no control character but LF and TAB, so
@@ -354,7 +397,7 @@ async fn lookup(state: &Shared, t: &Target, agent: &str) -> Found {
             lane::Status::None => Found::Gone("no-lane"),
         };
     }
-    if t.kind == "plan" {
+    if codex::takes_copy(&t.kind) {
         return match state.codex.pane(&t.id, agent) {
             Some(p) => Found::Pane(Box::new(p)),
             None if state.codex.starting(&t.id, agent) => Found::Gone("starting"),
@@ -433,7 +476,7 @@ pub(super) async fn handle(state: &Shared, v: Value) -> Result<Value, StatusCode
 /// this crew; its work is the line of this profile under the alias the machine derived from the pair's grant.
 pub(super) async fn handle_with(state: &Shared, v: Value, caller: Caller) -> Reply {
     // Keystrokes have their own entry (`input`) with their own answers.
-    if v["action"] == "input" {
+    if matches!(v["action"].as_str(), Some("input" | "press")) {
         return Err(DENIED);
     }
     let req = parameters(&v)?;
@@ -528,7 +571,7 @@ async fn member_of(state: &Shared, agent: &str) -> (Value, Option<String>) {
 /// The kinds whose line an open terminal starts.
 fn opens(kind: &str) -> bool {
     // Codex (`plan`) and OpenCode (`runtime::handles`): fork-f02's `open_lane`, one arm each below.
-    lane::Cli::of(kind).is_some() || kind == "plan" || runtime::handles(kind)
+    lane::Cli::of(kind).is_some() || codex::takes_copy(kind) || runtime::handles(kind)
 }
 
 /// Starts this work's line in the background for its owner's terminal, unless a start runs. The
@@ -646,7 +689,7 @@ async fn open_lane(
             UNAVAILABLE
         }
     };
-    if t.kind == "plan" {
+    if codex::takes_copy(&t.kind) {
         return state
             .codex
             .open_lane(t, agent, model, effort)
@@ -692,7 +735,7 @@ async fn live_facts(state: &Shared, t: &Target, agent: &str) -> Option<lane::Run
             _ => None,
         };
     }
-    if t.kind == "plan" {
+    if codex::takes_copy(&t.kind) {
         return state.codex.actual(&t.id, agent);
     }
     // OpenCode reports nothing of its own: the setting its line runs with.
@@ -736,7 +779,7 @@ async fn keystrokes(state: &Shared, v: &Value, caller: Caller) -> Result<Request
     }
     let req = parameters(v)
         .ok()
-        .filter(|r| r.action == "input")
+        .filter(|r| matches!(r.action.as_str(), "input" | "press"))
         .ok_or(INPUT_INVALID)?;
     state.reconcile_memory(&req.agent_id).await;
     if app_core::exclusion::is_excluded(&req.agent_id) {
@@ -790,9 +833,7 @@ async fn type_in(
         }
         tokio::time::sleep(std::time::Duration::from_millis(40)).await;
     };
-    let (Some(seq), Some(data), Some(connection)) =
-        (req.seq, req.data.as_deref(), req.connection.as_deref())
-    else {
+    let Some(data) = req.data.as_deref() else {
         return Err(INPUT_INVALID);
     };
     // F45: at the project's threshold no new turn is typed in; a running one is still answered, and so is
@@ -810,6 +851,23 @@ async fn type_in(
     // This work's keystrokes one after another; nothing else waits for them.
     let turn = state.mirrors.typing(&key).await;
     let _turn = turn.lock().await;
+    if req.action == "press" {
+        // Nobody presses anything on a sign-in: it is the owner's.
+        if super::consent::seen(pane.target.as_ref(), &t.kind, true).await == Some("login") {
+            return Err(INPUT_DENIED);
+        }
+        if let Err(why) = terminal::put_in(pane.target.as_ref(), data.as_bytes(), false).await {
+            #[cfg(test)]
+            eprintln!("input_failed: {why}");
+            #[cfg(not(test))]
+            let _ = why;
+            return Err(INPUT_FAILED);
+        }
+        return Ok(json!({ "pressed": true }));
+    }
+    let (Some(seq), Some(connection)) = (req.seq, req.connection.as_deref()) else {
+        return Err(INPUT_INVALID);
+    };
     let viewer = {
         // The shared list only for the check and the seq, never across the send.
         let mut slots = state.mirrors.slots.lock().await;
@@ -1067,6 +1125,23 @@ async fn serve(state: &Shared, t: &Target, req: Request, caller: Caller) -> Repl
     }
     if req.action == "facts" {
         return Ok(facts_of(state, t, &req.agent_id).await);
+    }
+    // F73: nothing is started for a look; no live line, `{}`.
+    if req.action == "screen" {
+        let Found::Pane(pane) = lookup(state, t, &req.agent_id).await else {
+            return Ok(json!({}));
+        };
+        let target = pane.target.as_ref();
+        let question = super::consent::seen(target, &t.kind, true).await;
+        let screen = terminal::run(
+            target,
+            &["capture-pane", "-p", "-t", terminal::SESSION],
+            None,
+        )
+        .await
+        .ok_or(FAILED)?;
+        let screen = String::from_utf8_lossy(&screen);
+        return Ok(shot(question, &screen, &pane.redactor));
     }
     let key = (t.id.clone(), req.agent_id.clone());
     let gate = state.mirrors.gate(&key).await;

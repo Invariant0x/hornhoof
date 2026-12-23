@@ -1,112 +1,127 @@
-// Every member can use the controls for a shared phone.
-import { useContext, useState } from "react";
-import { Smartphone } from "lucide-react";
+// One card for each phone, in one of two groups: connected to the project, or near and not connected. Every member
+// can use the buttons of a shared phone.
+import { Eye, PlugZap, Smartphone } from "lucide-react";
 import { Button, Notice } from "#controls";
 import { useCopy } from "#locale";
-import { appsText, type Registered } from "./client";
-import { Book, type Again, type Said } from "./book";
+import type { Offered, Registered } from "./client";
+import type { Shelved } from "./book";
 import { copy } from "./copy";
 import s from "./phones.module.css";
 
-export type ShelfProps = {
-  phones: Registered[];
-  busy: string;
-  notice?: Said;
-  paused: boolean;
-  onLend: (id: string, lending: boolean) => void;
-  onSave: (id: string, text: string) => void;
-  again?: Again;
-  onAgain?: (again: Again) => void;
+export type ShelfProps = Shelved & {
+  off: boolean;
+  /** The phone whose screen is being opened. */
+  opening: string;
+  onOpen: (phone: Registered) => void;
+  /** Opens the window of connecting, for a phone that is seen and not paired. */
+  onPair: () => void;
 };
 
-type MineProps = { phone: Registered; off: boolean } & Pick<
-  ShelfProps,
-  "notice" | "again" | "onAgain" | "onLend" | "onSave"
->;
-
-/** A phone of this computer the server no longer knows by any of its list, as after a restart. */
-function Lost({ phone, off, again, onAgain }: Omit<MineProps, "notice" | "onLend" | "onSave">) {
+function Connected({ phone, ...shelf }: ShelfProps & { phone: Registered }) {
   const t = useCopy(copy);
-  if (phone.problem !== "unrecognized") return null;
   return (
-    <>
-      <small>{t.lost}</small>
-      {again?.phone.id === phone.id && (
-        <Button disabled={off} onClick={() => onAgain?.(again)}>
-          {t.addAgain}
+    <article className={s.card} data-connected>
+      <div className={s.icon}>
+        <Smartphone />
+      </div>
+      <div className={s.bio}>
+        <strong>{phone.name}</strong>
+        <span data-ready={phone.online}>{phone.online ? t.online : t.notOnline}</span>
+        {phone.holder && <small>{t.holder.replace("{name}", phone.holder)}</small>}
+        <Notice error>{shelf.failed?.id === phone.id && t[shelf.failed.problem]}</Notice>
+      </div>
+      <div className={s.cardActions}>
+        {phone.screen && (
+          <Button variant="primary" disabled={shelf.off || !!shelf.opening} onClick={() => shelf.onOpen(phone)}>
+            <Eye />
+            {shelf.opening === phone.id ? t.checking : t.show}
+          </Button>
+        )}
+        {!phone.online && (
+          <Button disabled={shelf.off} onClick={shelf.onPair}>
+            {t.connect}
+          </Button>
+        )}
+        <Button disabled={shelf.off || shelf.busy !== ""} onClick={() => shelf.onLend(phone.id, false)}>
+          <PlugZap />
+          {t.disconnect}
+        </Button>
+      </div>
+    </article>
+  );
+}
+
+type NearProps = ShelfProps & {
+  id: string;
+  name: string;
+  /** What the person is told under the name: an address, or what to do on the phone. */
+  note?: string;
+  onConnect?: () => void;
+};
+
+function Near({ id, name, note, onConnect, ...shelf }: NearProps) {
+  const t = useCopy(copy);
+  return (
+    <article className={s.card + " " + s.near}>
+      <div className={s.bio}>
+        <strong>{name}</strong>
+        {note && <small>{note}</small>}
+        <Notice error>{shelf.failed?.id === id && t[shelf.failed.problem]}</Notice>
+      </div>
+      {onConnect && (
+        <Button disabled={shelf.off || shelf.busy !== ""} onClick={onConnect}>
+          {t.connect}
         </Button>
       )}
-    </>
+    </article>
   );
 }
 
-function Mine({ phone, off, notice, again, onAgain, onLend, onSave }: MineProps) {
+/** A phone the project does not have: what stands under its name and what its button does, by how far it is. */
+function Found({ found, ...shelf }: ShelfProps & { found: Offered }) {
   const t = useCopy(copy);
-  const [text, setText] = useState(appsText(phone.apps ?? []));
-  const lending = phone.lending;
-  const shown = notice?.id === phone.id ? notice : undefined;
-  return (
-    <div className={s.mine}>
-      <Lost phone={phone} off={off} again={again} onAgain={onAgain} />
-      <Button variant={lending ? "danger" : "primary"} disabled={off} onClick={() => onLend(phone.id, !lending)}>
-        {lending ? t.lendStop : t.lendResume}
-      </Button>
-      {!lending && <small>{t.stopped}</small>}
-      <details className={s.apps}>
-        <summary>{t.appsTitle}</summary>
-        <textarea
-          aria-label={t.appsTitle}
-          rows={4}
-          spellCheck={false}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-        />
-        <small>{t.appsHint}</small>
-        <Button disabled={off} onClick={() => onSave(phone.id, text)}>
-          {t.appsSave}
-        </Button>
-      </details>
-      <Notice error={shown?.error}>{shown?.text}</Notice>
-    </div>
-  );
+  const name = found.model || t.unnamed;
+  if (found.state === "unauthorized")
+    return <Near {...shelf} id={found.ref} name={name} note={t.allow} />;
+  if (found.state === "unpaired") {
+    const several = shelf.nearby.filter((other) => other.state === "unpaired").length > 1;
+    return <Near {...shelf} id={found.ref} name={name} note={several ? found.address : ""} onConnect={shelf.onPair} />;
+  }
+  return <Near {...shelf} id={found.ref} name={name} onConnect={() => shelf.onAdd(found)} />;
 }
 
-/** The project's phones as they are shown, with nothing fetched. */
 export function Shelf(props: ShelfProps) {
   const t = useCopy(copy);
-  const off = props.paused || props.busy !== "";
+  const connected = props.phones.filter((phone) => phone.lending);
+  const stopped = props.phones.filter((phone) => !phone.lending);
   return (
-    <div className={s.phones + " " + s.registry}>
-      <small>{t.frameNotice}</small>
-      {props.phones.length > 0 && <h4>{t.others}</h4>}
-      <div className={s.devices}>
-        {props.phones.map((phone) => (
-          <article key={phone.id} className={s.card}>
-            <div className={s.icon}>
-              <Smartphone />
-            </div>
-            <div className={s.bio}>
-              <strong>{phone.name}</strong>
-              <small>{phone.owner.name}</small>
-              {phone.problem === "not_listed" && <small>{t.notListed}</small>}
-              <Mine
-                phone={phone}
-                off={off}
-                notice={props.notice}
-                again={props.again}
-                onAgain={props.onAgain}
-                onLend={props.onLend}
-                onSave={props.onSave}
-              />
-            </div>
-          </article>
+    <>
+      {connected.length > 0 && (
+        <>
+          <h4 className={s.group}>{t.connectedGroup}</h4>
+          <div className={s.devices}>
+            {connected.map((phone) => (
+              <Connected key={phone.id} {...props} phone={phone} />
+            ))}
+          </div>
+        </>
+      )}
+      <h4 className={s.group}>{t.nearGroup}</h4>
+      <div className={s.pool}>
+        {stopped.map((phone) => (
+          <Near
+            key={phone.id}
+            {...props}
+            id={phone.id}
+            name={phone.name}
+            onConnect={() => props.onLend(phone.id, true)}
+          />
         ))}
+        {props.nearby.map((found) => (
+          <Found key={found.ref} {...props} found={found} />
+        ))}
+        {stopped.length + props.nearby.length === 0 && <p>{t.poolEmpty}</p>}
       </div>
-    </div>
+    </>
   );
-}
-
-/** The registry of the project: the lists `Project` has read, shown in `Shelf`. */
-export function Registry({ paused = false }: { paused?: boolean }) {
-  return <Shelf {...useContext(Book)} paused={paused} />;
 }

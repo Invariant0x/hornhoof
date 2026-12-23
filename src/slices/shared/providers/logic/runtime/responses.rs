@@ -1,25 +1,25 @@
 //! The Responses gateway of a Codex task line (agents/codex-responses-contract-v2.md, §10 first). Codex
 //! reaches its model only here: one route, `POST <path>/v1/responses`, streamed back as SSE. The line has a
 //! token of its own; the endpoint is the one the owner consented to, read anew on every request (G1), and
-//! its key never leaves this module. The body is a closed set of fields; a turn admits at most
-//! [`RESPONSES_PER_TURN`] requests, every one but its first charged before it is sent; one request of a line
-//! is in flight at a time. HTTP/1.1 is read by hand, one request per connection, and the head is checked
+//! its key never leaves this module. The model is the sealed one; every request of a turn but its first is
+//! charged before it is sent. HTTP/1.1 is read by hand, one request per connection, and the head is checked
 //! before a byte of the body is read.
 use super::endpoint::{Endpoint, bounded_fields};
 use super::filters::{FRAME, Secret, ct_eq};
-use super::gateway::Current;
+use super::gateway::{Charge, Current, LIMIT_WORDS, within_limit};
+use app_core::pause;
 use app_platform::storage::SliceStore;
 use rand_core::{OsRng, RngCore};
 use reqwest::Client;
 use ring::hmac;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
     io,
     net::{IpAddr, Ipv4Addr},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::SeqCst},
+        atomic::{AtomicBool, AtomicU64, Ordering::SeqCst},
     },
     time::Duration,
 };
@@ -33,9 +33,6 @@ use tokio::{
 #[cfg(test)]
 use std::{future::Future, pin::Pin};
 
-/// Upstream requests one turn of Codex admits (the captain's measure: a greeting 1, three reads of
-/// `view_image` 4, a failure 1 with no retry; room for more reads and one compaction).
-pub(in super::super) const RESPONSES_PER_TURN: u32 = 8;
 /// The largest body: Codex sends the whole history with every request (`store:false`), images of
 /// `view_image` included as data URLs (214 KB measured on a tenth turn without images).
 pub(in super::super) const CODEX_BODY: usize = 8 * 1024 * 1024;
@@ -48,42 +45,9 @@ const IO: Duration = Duration::from_secs(20);
 const ROUTE: &str = "/v1/responses";
 /// What Codex reads instead of any error message of the provider.
 const PROVIDER_ERROR: &str = "The provider reported an error.";
-/// The tools of plan as measured (`features.multi_agent=false`, `features.goals=false`).
-const TOOLS: [&str; 2] = ["request_user_input", "view_image"];
-/// The top-level keys of Codex 0.175.0's body, as measured; nothing else is taken.
-const TOP: [&str; 11] = [
-    "client_metadata",
-    "include",
-    "input",
-    "model",
-    "parallel_tool_calls",
-    "prompt_cache_key",
-    "reasoning",
-    "store",
-    "stream",
-    "tool_choice",
-    "tools",
-];
-const REQUIRED: [&str; 5] = ["model", "input", "store", "stream", "include"];
-/// Keys refused at any depth (B1): what would make the provider fetch or keep something.
-const NEVER: [&str; 4] = [
-    "file_id",
-    "file_url",
-    "previous_response_id",
-    "conversation",
-];
-const IMAGES: [&str; 4] = [
-    "data:image/png;base64,",
-    "data:image/jpeg;base64,",
-    "data:image/gif;base64,",
-    "data:image/webp;base64,",
-];
-const EFFORTS: [&str; 6] = ["none", "minimal", "low", "medium", "high", "xhigh"];
-const SUMMARIES: [&str; 4] = ["auto", "concise", "detailed", "none"];
-const DETAILS: [&str; 3] = ["auto", "low", "high"];
-/// Turns whose model is kept for `ran_model`.
+/// Turns whose model is kept for the line's card.
 const KEPT_RUNS: usize = 16;
-/// The salt's file: the slice's canonical state file, as ran, reviewed and review-consent.
+/// The salt's file: the slice's canonical state file.
 const SALT_FILE: &str = "state/providers.codex-cache-salt.json";
 
 /// A refusal: the status and the JSON `error.code` (with the refused field for `field_refused`).
@@ -198,220 +162,8 @@ pub(in super::super) fn cache_salt(store: &SliceStore) -> Option<Vec<u8>> {
     Some(salt.to_vec())
 }
 
-fn at(path: &str, key: &str) -> String {
-    if path.is_empty() {
-        key.to_owned()
-    } else {
-        format!("{path}.{key}")
-    }
-}
-
-fn image_ok(url: &str) -> bool {
-    IMAGES
-        .iter()
-        .any(|p| url.len() > p.len() && url.starts_with(p))
-}
-
-/// B1: on any depth, no object of type `input_file` or `item_reference`, none of [`NEVER`], and no
-/// `image_url` but a data URL of an image of the four kinds (E5).
-fn forbidden(v: &Value, path: &str) -> Result<(), Refusal> {
-    match v {
-        Value::Object(m) => {
-            if let Some(kind) = m.get("type").and_then(Value::as_str)
-                && (kind == "input_file" || kind == "item_reference")
-            {
-                return Err(Refusal::field(at(path, "type")));
-            }
-            for (k, x) in m {
-                let here = at(path, k);
-                if NEVER.contains(&k.as_str()) {
-                    return Err(Refusal::field(here));
-                }
-                if k == "image_url" && !x.as_str().is_some_and(image_ok) {
-                    return Err(Refusal::field(here));
-                }
-                forbidden(x, &here)?;
-            }
-        }
-        Value::Array(items) => {
-            for (i, x) in items.iter().enumerate() {
-                forbidden(x, &format!("{path}[{i}]"))?;
-            }
-        }
-        _ => {}
-    }
-    Ok(())
-}
-
-/// The object at `path` with keys only of `keys` (type included).
-fn closed<'a>(v: &'a Value, keys: &[&str], path: &str) -> Result<&'a Map<String, Value>, Refusal> {
-    let m = v.as_object().ok_or_else(|| Refusal::field(path))?;
-    if let Some(k) = m.keys().find(|k| !keys.contains(&k.as_str())) {
-        return Err(Refusal::field(at(path, k)));
-    }
-    Ok(m)
-}
-
-fn string(m: &Map<String, Value>, key: &str, path: &str, required: bool) -> Result<(), Refusal> {
-    match m.get(key) {
-        Some(Value::String(_)) => Ok(()),
-        None if !required => Ok(()),
-        _ => Err(Refusal::field(at(path, key))),
-    }
-}
-
-fn one_of(
-    m: &Map<String, Value>,
-    key: &str,
-    set: &[&str],
-    path: &str,
-    nullable: bool,
-) -> Result<(), Refusal> {
-    match m.get(key) {
-        None => Ok(()),
-        Some(Value::Null) if nullable => Ok(()),
-        Some(Value::String(s)) if set.contains(&s.as_str()) => Ok(()),
-        _ => Err(Refusal::field(at(path, key))),
-    }
-}
-
-fn empty_array(m: &Map<String, Value>, key: &str, path: &str) -> Result<(), Refusal> {
-    match m.get(key) {
-        None => Ok(()),
-        Some(Value::Array(a)) if a.is_empty() => Ok(()),
-        _ => Err(Refusal::field(at(path, key))),
-    }
-}
-
-/// A part of a message, a tool's output or a reasoning: only the kinds `allowed`, each with its keys (E2).
-fn part(v: &Value, allowed: &[&str], path: &str) -> Result<(), Refusal> {
-    let kind = v
-        .get("type")
-        .and_then(Value::as_str)
-        .filter(|k| allowed.contains(k))
-        .ok_or_else(|| Refusal::field(at(path, "type")))?;
-    match kind {
-        "input_text" | "summary_text" | "reasoning_text" => {
-            let m = closed(v, &["type", "text"], path)?;
-            string(m, "text", path, true)
-        }
-        "output_text" => {
-            let m = closed(v, &["type", "text", "annotations", "logprobs"], path)?;
-            string(m, "text", path, true)?;
-            empty_array(m, "annotations", path)?;
-            empty_array(m, "logprobs", path)
-        }
-        "input_image" => {
-            let m = closed(v, &["type", "image_url", "detail"], path)?;
-            string(m, "image_url", path, true)?;
-            one_of(m, "detail", &DETAILS, path, false)
-        }
-        _ => Err(Refusal::field(at(path, "type"))),
-    }
-}
-
-fn parts(v: Option<&Value>, allowed: &[&str], path: &str, text: bool) -> Result<(), Refusal> {
-    match v {
-        Some(Value::String(_)) if text => Ok(()),
-        Some(Value::Array(items)) => {
-            for (i, x) in items.iter().enumerate() {
-                part(x, allowed, &format!("{path}[{i}]"))?;
-            }
-            Ok(())
-        }
-        _ => Err(Refusal::field(path)),
-    }
-}
-
-/// One item of `input`, of the four kinds Codex sends (E2).
-fn item(v: &Value, path: &str) -> Result<(), Refusal> {
-    let kind = v.get("type").and_then(Value::as_str).unwrap_or_default();
-    match kind {
-        "message" => {
-            let m = closed(v, &["type", "role", "content", "id", "status"], path)?;
-            string(m, "id", path, false)?;
-            string(m, "status", path, false)?;
-            let allowed: &[&str] = match m.get("role").and_then(Value::as_str) {
-                Some("user" | "developer") => &["input_text", "input_image"],
-                Some("assistant") => &["output_text"],
-                _ => return Err(Refusal::field(at(path, "role"))),
-            };
-            parts(m.get("content"), allowed, &at(path, "content"), true)
-        }
-        "reasoning" => {
-            let m = closed(
-                v,
-                &["type", "id", "summary", "content", "encrypted_content"],
-                path,
-            )?;
-            string(m, "id", path, false)?;
-            string(m, "encrypted_content", path, true)?;
-            parts(
-                m.get("summary"),
-                &["summary_text"],
-                &at(path, "summary"),
-                false,
-            )?;
-            match m.get("content") {
-                None | Some(Value::Null) => Ok(()),
-                content => parts(content, &["reasoning_text"], &at(path, "content"), false),
-            }
-        }
-        "function_call" => {
-            let m = closed(
-                v,
-                &["type", "id", "call_id", "name", "arguments", "status"],
-                path,
-            )?;
-            string(m, "id", path, false)?;
-            string(m, "status", path, false)?;
-            string(m, "call_id", path, true)?;
-            string(m, "arguments", path, true)?;
-            one_of(m, "name", &TOOLS, path, false)?;
-            string(m, "name", path, true)
-        }
-        "function_call_output" => {
-            let m = closed(v, &["type", "call_id", "output"], path)?;
-            string(m, "call_id", path, true)?;
-            parts(
-                m.get("output"),
-                &["input_text", "input_image"],
-                &at(path, "output"),
-                true,
-            )
-        }
-        _ => Err(Refusal::field(at(path, "type"))),
-    }
-}
-
-/// `tools`: only plan's two functions, as measured.
-fn tools(v: &Value) -> Result<(), Refusal> {
-    let items = v.as_array().ok_or_else(|| Refusal::field("tools"))?;
-    for (i, x) in items.iter().enumerate() {
-        let path = format!("tools[{i}]");
-        let m = closed(
-            x,
-            &["type", "name", "description", "strict", "parameters"],
-            &path,
-        )?;
-        if m.get("type").and_then(Value::as_str) != Some("function") {
-            return Err(Refusal::field(at(&path, "type")));
-        }
-        one_of(m, "name", &TOOLS, &path, false)?;
-        string(m, "name", &path, true)?;
-        string(m, "description", &path, false)?;
-        if m.get("strict").is_some_and(|s| !s.is_boolean()) {
-            return Err(Refusal::field(at(&path, "strict")));
-        }
-        if m.get("parameters").is_some_and(|p| !p.is_object()) {
-            return Err(Refusal::field(at(&path, "parameters")));
-        }
-    }
-    Ok(())
-}
-
-/// The body Codex sent, checked whole, and the body that goes up: `client_metadata` taken off,
-/// `prompt_cache_key` the line's own. Any other key, kind or value: `field_refused` with where.
+/// The body Codex sent as it goes up: `client_metadata` taken off, `prompt_cache_key` the line's own, all
+/// else as it came. A body that is no single object, or names another model: `field_refused` with where.
 pub(in super::super) fn admit_body(
     body: &[u8],
     model: &str,
@@ -419,68 +171,17 @@ pub(in super::super) fn admit_body(
     line: &Line,
 ) -> Result<Vec<u8>, Refusal> {
     let mut fields = bounded_fields(body).ok_or_else(|| Refusal::field("body"))?;
-    let mut seen: Vec<String> = Vec::new();
-    for k in fields.keys() {
-        let lower = k.to_ascii_lowercase();
-        if seen.contains(&lower) || !TOP.contains(&k.as_str()) {
-            return Err(Refusal::field(k.clone()));
-        }
-        seen.push(lower);
+    if let Some(k) = fields
+        .keys()
+        .find(|k| *k != "model" && k.eq_ignore_ascii_case("model"))
+    {
+        return Err(Refusal::field(k.clone()));
     }
-    if let Some(k) = REQUIRED.iter().find(|k| !fields.contains_key(**k)) {
-        return Err(Refusal::field(*k));
-    }
-    for (k, v) in &fields {
-        forbidden(v, k)?;
-    }
-    let is = |k: &str, want: &Value| fields.get(k) == Some(want);
     if fields.get("model").and_then(Value::as_str) != Some(model) {
         return Err(Refusal::field("model"));
     }
-    if !is("store", &json!(false)) {
-        return Err(Refusal::field("store"));
-    }
-    if !is("stream", &json!(true)) {
-        return Err(Refusal::field("stream"));
-    }
-    if !is("include", &json!(["reasoning.encrypted_content"])) {
-        return Err(Refusal::field("include"));
-    }
-    if fields.get("tool_choice").is_some_and(|v| v != "auto") {
-        return Err(Refusal::field("tool_choice"));
-    }
-    if fields
-        .get("parallel_tool_calls")
-        .is_some_and(|v| !v.is_boolean())
-    {
-        return Err(Refusal::field("parallel_tool_calls"));
-    }
-    if let Some(r) = fields.get("reasoning") {
-        let m = closed(r, &["effort", "summary"], "reasoning")?;
-        one_of(m, "effort", &EFFORTS, "reasoning", true)?;
-        one_of(m, "summary", &SUMMARIES, "reasoning", true)?;
-    }
-    if let Some(t) = fields.get("tools") {
-        tools(t)?;
-    }
-    let input = fields
-        .get("input")
-        .and_then(Value::as_array)
-        .ok_or_else(|| Refusal::field("input"))?;
-    for (i, x) in input.iter().enumerate() {
-        item(x, &format!("input[{i}]"))?;
-    }
-    if fields
-        .get("client_metadata")
-        .is_some_and(|v| !v.is_object())
-    {
-        return Err(Refusal::field("client_metadata"));
-    }
     fields.remove("client_metadata");
-    if let Some(v) = fields.get("prompt_cache_key") {
-        if v.as_str().is_none_or(|s| s.len() > 256) {
-            return Err(Refusal::field("prompt_cache_key"));
-        }
+    if fields.contains_key("prompt_cache_key") {
         fields.insert("prompt_cache_key".into(), json!(cache_key(salt, line)));
     }
     serde_json::to_vec(&Value::Object(fields)).map_err(|_| Refusal::field("body"))
@@ -621,14 +322,10 @@ pub(in super::super) enum Upstream {
     Mock(MockHandler),
 }
 
-/// Charges the profile for one request (`profiles::charge`); `Err`: its limit is reached.
-pub(in super::super) type Charge = Arc<dyn Fn() -> Result<(), ()> + Send + Sync>;
-
-/// A turn of the line, from `begin_turn` to `end_turn` (V2, E3): its mark, what it still admits, whether
-/// its first request was taken, and the signal that ends whatever of it is still streaming.
+/// A turn of the line, from `begin_turn` to `end_turn` (V2, E3), or one the terminal opened by itself: its mark (0 then), whether its first request was
+/// taken, and the signal that ends whatever of it is still streaming.
 struct Turn {
     mark: u64,
-    left: AtomicU32,
     first: AtomicBool,
     cancel: watch::Sender<bool>,
 }
@@ -652,7 +349,6 @@ struct Inner {
     line: Line,
     slot: Mutex<Option<Arc<Turn>>>,
     marks: AtomicU64,
-    in_flight: AtomicBool,
     /// The profile folder the tokens of its answers are counted to.
     spent: std::sync::OnceLock<std::path::PathBuf>,
     runs: Mutex<VecDeque<Run>>,
@@ -671,23 +367,6 @@ impl Inner {
         if let Some(run) = runs.iter_mut().find(|r| r.mark == mark) {
             run.models.push(model.to_owned());
         }
-    }
-}
-
-/// One request of the line in flight (B2): taken atomically, given back on drop whatever ends it.
-struct Flight<'a>(&'a AtomicBool);
-
-impl<'a> Flight<'a> {
-    fn take(flag: &'a AtomicBool) -> Option<Self> {
-        flag.compare_exchange(false, true, SeqCst, SeqCst)
-            .ok()
-            .map(|_| Self(flag))
-    }
-}
-
-impl Drop for Flight<'_> {
-    fn drop(&mut self) {
-        self.0.store(false, SeqCst);
     }
 }
 
@@ -738,7 +417,6 @@ impl Responses {
             line,
             slot: Mutex::new(None),
             marks: AtomicU64::new(0),
-            in_flight: AtomicBool::new(false),
             spent: Default::default(),
             runs: Mutex::new(VecDeque::new()),
         });
@@ -773,8 +451,7 @@ impl Responses {
         self.inner.token.as_str()
     }
 
-    /// A turn begins: a new mark, the slot open with [`RESPONSES_PER_TURN`] requests; a turn still open
-    /// ends first.
+    /// A turn begins: a new mark, the slot open; a turn still open ends first.
     pub(in super::super) fn begin_turn(&self) -> u64 {
         let mark = self.inner.marks.fetch_add(1, SeqCst) + 1;
         {
@@ -790,7 +467,6 @@ impl Responses {
         let (cancel, _) = watch::channel(false);
         let turn = Arc::new(Turn {
             mark,
-            left: AtomicU32::new(RESPONSES_PER_TURN),
             first: AtomicBool::new(true),
             cancel,
         });
@@ -929,7 +605,6 @@ fn reason(status: u16) -> &'static str {
         401 => "Unauthorized",
         403 => "Forbidden",
         404 => "Not Found",
-        409 => "Conflict",
         413 => "Payload Too Large",
         415 => "Unsupported Media Type",
         429 => "Too Many Requests",
@@ -1002,16 +677,20 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(g: Arc<Inner>, mut s: S) {
         g.end_turn();
         return refuse(&mut s, &Refusal::new(403, "endpoint_changed")).await;
     }
-    let Some(_flight) = Flight::take(&g.in_flight) else {
-        return refuse(&mut s, &Refusal::new(409, "request_in_flight")).await;
-    };
-    let turn = g
-        .slot
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
+    // What a person types in the terminal goes out with no turn of ours begun: every request of it is charged.
+    let turn = {
+        let mut slot = g.slot.lock().unwrap_or_else(|e| e.into_inner());
+        slot.get_or_insert_with(|| {
+            Arc::new(Turn {
+                mark: 0,
+                first: AtomicBool::new(false),
+                cancel: watch::channel(false).0,
+            })
+        })
         .clone()
-        .filter(|t| !*t.cancel.borrow());
-    let Some(turn) = turn else {
+    };
+    // In a pause nothing goes, whoever asks.
+    let Some(turn) = Some(turn).filter(|t| !pause::is_paused() && !*t.cancel.borrow()) else {
         return refuse(&mut s, &Refusal::new(403, "outside_turn")).await;
     };
     let encoded = req
@@ -1048,22 +727,13 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(g: Arc<Inner>, mut s: S) {
         Ok(up) => up,
         Err(r) => return refuse(&mut s, &r).await,
     };
-    // V1, E3: only a body that passed takes a place of the turn; its first one is the turn's own charge.
-    if turn
-        .left
-        .fetch_update(SeqCst, SeqCst, |n| n.checked_sub(1))
-        .is_err()
-    {
-        return refuse(&mut s, &Refusal::new(403, "turn_limit")).await;
-    }
-    if !turn.first.swap(false, SeqCst) {
-        let charge = g.charge.clone();
-        let charged = tokio::task::spawn_blocking(move || charge())
-            .await
-            .is_ok_and(|r| r.is_ok());
-        if !charged {
-            return refuse(&mut s, &Refusal::new(429, "limit")).await;
-        }
+    // V1, E3: only a body that passed is charged.
+    if !within_limit(&g.charge, &turn.first).await {
+        let refusal = Refusal {
+            message: Some(LIMIT_WORDS),
+            ..Refusal::new(429, "limit")
+        };
+        return refuse(&mut s, &refusal).await;
     }
     relay(&g, &turn, &mut s, up).await;
 }

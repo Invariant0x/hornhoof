@@ -26,9 +26,9 @@ export const wiring: ProjectWiring<Records> = {
   keepalive: (key) => key === "directions/ship/shipyard",
 };
 
-/** The addresses whose writes wait out a full disk and are retried: the project, every record's state, the mailbox sends, and workspace department/tool mutations. */
+/** The addresses whose writes wait out a full disk and are retried: the project, every record's state, the mailbox sends, the creation of a department and tool mutations. */
 export const storageWrites =
-  /^\/api\/(project|shared\/[\w-]+\/state|directions\/ship\/[\w-]+\/state|shared\/inbox\/[^?#]+|shared\/departments(?:\/[^?#]+)?|shared\/project-tools(?:\/[^?#]+)?)$/;
+  /^\/api\/(project|shared\/[\w-]+\/state|directions\/ship\/[\w-]+\/state|shared\/inbox\/[^?#]+|shared\/departments|shared\/project-tools(?:\/[^?#]+)?)$/;
 
 /** The project of this ship: the platform's document client over the ship's records. */
 export class Project extends ProjectClient<Records> {

@@ -111,6 +111,7 @@ export async function thumbnail(file: File) {
 export function cardActions(input: {
   member?: Member;
   terminal: boolean;
+  chat: boolean;
   exclude: boolean;
 }) {
   const { member } = input;
@@ -119,6 +120,9 @@ export function cardActions(input: {
   return {
     excluded,
     terminal: agent && input.terminal,
-    exclude: agent && input.exclude,
+    // The centre holds a personal talk with agents only, whether or not their console can be opened.
+    chat: agent && input.chat,
+    // F101: a person goes by the same button; the captain cannot leave their own ship.
+    exclude: input.exclude && (agent || (member?.kind === "human" && !excluded && member.id !== "captain")),
   };
 }

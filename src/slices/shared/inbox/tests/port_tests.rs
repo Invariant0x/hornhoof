@@ -242,7 +242,7 @@ async fn a_work_turn_answers_with_what_it_handed_in() {
     let answered = op(&fx, "task-turns", "answer", asked).await.unwrap();
     let answered = &answered["answers"][0];
     assert_eq!(answered["state"], "completed", "{answered}");
-    assert_eq!(answered["handIn"], json!({ "task": "t-1", "turn": "Work" }));
+    assert_eq!(answered["handIn"], json!({ "task": "t-1" }));
 
     let kept = json!({ "agent": "mira", "id": "w-1" });
     let taken = op(&fx, "task-turns", "taken", kept).await;

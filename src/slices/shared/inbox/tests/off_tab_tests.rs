@@ -8,9 +8,7 @@ use super::tests::{Harness, TempDir, binding_a, make_access, owner_access};
 use super::*;
 use app_core::access::Principal;
 use app_platform::documents::CrewSnapshot;
-use app_platform::work::{
-    AgentBinding, ChatRole, ChatTurn, DeliveryError, Dispatch, TaskReply, TaskTurn,
-};
+use app_platform::work::{AgentBinding, ChatRole, ChatTurn, DeliveryError, Dispatch, TaskReply};
 use axum::http::Method;
 use std::future::Future;
 use std::pin::Pin;
@@ -207,7 +205,7 @@ impl OffTabRunner for MockRunner {
         h: &'a [ChatTurn],
         r: &'a str,
         context: &'a str,
-        task: Option<(&'a str, TaskTurn)>,
+        task: Option<&'a str>,
     ) -> Pin<Box<dyn Future<Output = Result<TaskReply, DeliveryError>> + Send + 'a>> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         self.contexts.lock().unwrap().push(context.into());
@@ -217,7 +215,7 @@ impl OffTabRunner for MockRunner {
             .push((r.into(), h.to_vec(), t.into()));
         let (id, t) = (id.to_owned(), t.to_owned());
         // A turn on a task hands in what names it.
-        let hand_in = task.map(|(task, turn)| json!({ "task": task, "turn": format!("{turn:?}") }));
+        let hand_in = task.map(|task| json!({ "task": task }));
         Box::pin(async move {
             let text = (self.handler)(id, t).await?;
             Ok(TaskReply { text, hand_in })
@@ -314,6 +312,8 @@ async fn off_tab_system_letter_gets_empty_history() {
         department: None,
     };
     let msg = Delivery {
+        step: 0,
+        origin: None,
         request: "sys-1".into(),
         text: "Handoff".into(),
         sender,
@@ -781,18 +781,15 @@ async fn a_settled_answer_is_told_once_with_the_agent_and_the_request_id() {
     );
 }
 
-/// An answer may order something (a hire) only when it answers the owner's own word in a direct talk.
+/// A yes to a plan is taken only from the answer to the owner's own word in a direct talk.
 #[tokio::test]
 async fn only_the_owners_own_direct_word_makes_an_answer_the_owners() {
     let mut fx = TestFixture::new("owners-word");
-    let told: Arc<Mutex<Vec<(String, bool)>>> = Arc::default();
+    let told: Arc<Mutex<Vec<bool>>> = Arc::default();
     let sink = told.clone();
     fx.state.hiring = Arc::new(move |input| {
-        if input["do"] == "apply" {
-            let request = input["requestId"].as_str().unwrap_or_default().to_owned();
-            sink.lock()
-                .unwrap()
-                .push((request, input["ownersWord"] == true));
+        if input["do"] == "said" {
+            sink.lock().unwrap().push(input["ownersWord"] == true);
         }
         json!({})
     });
@@ -880,11 +877,9 @@ async fn only_the_owners_own_direct_word_makes_an_answer_the_owners() {
     .unwrap();
     run_tick(&fx, runner.clone()).await;
     off_tab_worker::hire_round(fx.state.clone()).await;
-    let told = told.lock().unwrap();
-    let owners: Vec<&str> = told.iter().filter(|t| t.1).map(|t| t.0.as_str()).collect();
-    assert_eq!(told.len(), 7, "{told:?}");
-    assert!(told.iter().any(|t| t.0 == "timer"), "{told:?}");
-    assert_eq!(owners, ["own", "telegram"]);
+    // One answer per letter, in the order of the letters.
+    let owners = [true, true, false, false, false, false, false];
+    assert_eq!(*told.lock().unwrap(), owners);
 }
 
 /// The queue of hiring needs no tab and no answer: the round puts the officer a letter for each hire once,
@@ -1050,11 +1045,10 @@ async fn a_slow_hire_holds_no_other() {
     first.await.unwrap();
 }
 
-/// The owner's word from a messenger orders a hire as one from the page does: the server tells the officer
-/// how, keeps the crew's words for the order instead of the raw JSON, and tells the crew the order itself.
-/// Nobody else's letter carries the rule.
+/// Whatever a letter to the officer came by, the server tells them how to order a hire, keeps the crew's
+/// words for the order instead of the raw JSON, and tells the crew the order itself.
 #[tokio::test]
-async fn the_owners_word_from_a_messenger_carries_the_hiring_rule_and_reads_as_words() {
+async fn any_letter_to_the_officer_carries_the_hiring_order_and_reads_as_words() {
     let mut fx = TestFixture::new("hire-anywhere");
     fx.set_crew(
         vec![json!({ "id": "mira", "subscriptionId": "sub-1", "machineId": "local" })],
@@ -1104,6 +1098,41 @@ async fn the_owners_word_from_a_messenger_carries_the_hiring_rule_and_reads_as_w
     assert_eq!(status, StatusCode::CREATED, "{sent}");
     let letter = sent["letter"]["id"].as_str().unwrap().to_owned();
     run_tick(&fx, runner.clone()).await;
-    assert!(!runner.contexts.lock().unwrap()[1].contains("HIRE-RULE"));
-    assert_eq!(fx.letter("mira", &letter).await["responseText"], order);
+    assert!(runner.contexts.lock().unwrap()[1].contains("HIRE-RULE"));
+    off_tab_worker::hire_round(fx.state.clone()).await;
+    assert_eq!(*applied.lock().unwrap(), [json!(order), json!(order)]);
+    // The officer's act is cut out of any answer in one place: a colleague reads words too.
+    assert_eq!(
+        fx.letter("mira", &letter).await["responseText"],
+        "Waiting for the officer"
+    );
+}
+
+/// The longest answer of a turn lies in the letter and on the page whole, and the next letter still goes.
+#[tokio::test]
+async fn the_longest_answer_goes_whole_from_the_turn_to_the_page() {
+    let fx = TestFixture::new("longest-answer");
+    let first = fx.send_plain("mira", "a", "One", binding_a()).await;
+    // Quotes are twice as long as JSON.
+    let runner = MockRunner::new(&[("mira", binding_a())], |_, _| {
+        Box::pin(async { Ok("\"".repeat(app_platform::TEXT_BYTES)) })
+    });
+    run_tick(&fx, runner.clone()).await;
+    let answer = "\"".repeat(app_platform::TEXT_BYTES);
+    assert_eq!(
+        fx.letter("mira", &first).await["responseText"],
+        json!(answer)
+    );
+    let access = Some(super::tests::owner_access());
+    let (_, page) = fx.call(Method::GET, "/mira/history", access, None).await;
+    let page = page.to_string();
+    assert!(page.contains(&json!(answer).to_string()), "{}", page.len());
+    fx.send_plain("mira", "b", "Two", binding_a()).await;
+    run_tick(&fx, runner.clone()).await;
+    let past: usize = runner.rec()[1]
+        .1
+        .iter()
+        .map(|t| t.text.chars().count())
+        .sum();
+    assert!(past <= 32_000, "{past}");
 }

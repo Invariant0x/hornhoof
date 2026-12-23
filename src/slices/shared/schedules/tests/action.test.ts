@@ -4,11 +4,10 @@ import { parseScheduleAction, scheduleToolPrompt } from "../ui/web/action";
 // The slice reads the agent's JSON; text hygiene is the host's and arrives as a parameter.
 const guards = {
   plain: (text: string) => text.replace(/\r\n?/g, "\n").trim(),
-  sensitive: (text: string) => /password[:=]|bearer |api_key=/i.test(text),
 };
 const read = (raw: string) => parseScheduleAction(raw, guards);
 
-test("leaves plain text untouched and rejects extra keys or secrets on schedule proposals", () => {
+test("leaves plain text untouched and rejects extra keys on schedule proposals", () => {
   expect(read("I can check the build every 15 minutes.")).toEqual({ matched: false });
   expect(
     read(JSON.stringify({ action: "schedule", order: "Check builds", minutes: 15 })),
@@ -33,7 +32,7 @@ test("leaves plain text untouched and rejects extra keys or secrets on schedule 
     read(
       JSON.stringify({ action: "schedule", order: "password: secret", minutes: 15 }),
     ),
-  ).toEqual({ matched: true, ok: false });
+  ).toEqual({ matched: true, ok: true, order: "password: secret", minutes: 15 });
   expect(scheduleToolPrompt("en")).toContain('"action":"schedule"');
 });
 

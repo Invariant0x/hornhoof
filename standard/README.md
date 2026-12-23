@@ -97,7 +97,6 @@ src/slices/<id>/        срезы
 | `npm run check -- changed [база]` / `quality [база]` | затронутые срезы по diff / аудит качества |
 | `npm run check -- iteration start\|record\|finish\|review\|gate\|status\|queue` | конечные итерации: паспорт, бюджет, остановка без прогресса, эскалация на 3-м повторе первопричины и шлюз сдачи (`HORNHOOF_ITERATION=<id>` подключает автоконтроль в `check`/`feature`) |
 | `npm run check -- canon-skill [путь] [--system <папка>]` | сверка привязки версии канона, машинных правил `rules.json`, действующих решений, владельцев срезов и инструкций/навыка (`AGENTS.md`, `SKILL.md`) без обхода доверенной системы |
-| `node standard/contracts.mjs --update` | зафиксировать форму `contract/` (только человек, осознанно) |
 
 ## Проверки
 
@@ -106,7 +105,6 @@ src/slices/<id>/        срезы
 | `tree.mjs` | корень по перечню; узлы `src/` и срезов; обязательные `feature.json`, `logic/api.rs`, `ui/web/view.tsx`, `tests/`; запрет `helpers/`, `misc/`, свалок в срезе, правил данных в `src/app/server`, пустых папок и заглушек |
 | `boundaries.mjs` | изоляция срезов (импорты, `#[path]`, `include!`, симлинки, CSS), чистота `app_core`, общий слой без импорта срезов, импорт чужого среза только через публичный вход |
 | `ownership.mjs` | срез пишет (`resource`, `commit_as`, `for_slice`, `open_private_slice`, `write_json`) только в записи и пути со своим ID; читать можно любые. Известные нарушения и legacy-пути — в `frozen.json` |
-| `contracts.mjs` | форма `contract/` в `decisions/contracts.lock.json`: поля добавлять можно, удалять и менять обязательность нельзя |
 | `canon.mjs` | собирает три проверки выше; `validateMerged` проверяет результат слияния |
 | `packages.mjs`, `configurations.mjs`, `quality.mjs`, `cycle.mjs`, `affected.mjs` | пакеты npm и Cargo, четыре эталонные сборки, качество кода, состав цикла проверки, затронутые срезы |
 

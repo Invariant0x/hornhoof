@@ -30,14 +30,14 @@
     "serviceActors": { "shared/inbox": "inbox" },
     "caller": "the mailbox of this server: with each settled answer of the first officer and on its own round, never while the work is paused",
     "input": {
-      "do": "apply | due | letter",
+      "do": "said | apply | due | letter",
       "agent": "with apply: who answered; only the first officer's answer counts",
       "requestId": "with apply: the request id of the letter the officer answered",
-      "text": "with apply: the answer",
+      "text": "with said and apply: the answer",
       "id": "with letter: one of the ids `due` told",
-      "ownersWord": "with apply: the answer is to the owner's own words in their direct talk, and to nothing else"
+      "ownersWord": "with said: the answer is to the owner's own words in their direct talk, and to nothing else"
     },
-    "output": { "ids": "with due: the ids of the letters that configure the hires of the queue that wait for a choice, in order", "id": "with letter: the id asked for; absent when this hire cannot be configured now", "text": "with letter", "instructions": "with letter: the private instructions of the officer's turn" },
-    "rule": "nothing without a first officer on a working subscription. apply: an order to hire counts only with ownersWord; the answer to a hire's own letter makes the member, or marks the hire unfit when no model can be taken from it; it fails, to be repeated, while the models cannot be asked. due: a hire on a connection that names its own model joins at once"
+    "output": { "ids": "with due: the ids of the letters that configure the hires of the queue that wait for a choice, in order", "id": "with letter: the id asked for; absent when this hire cannot be configured now", "text": "with letter; with said: what people read when a block was cut out", "plan": "with said: the plan of the answer", "go": "with said: the captain's yes was taken", "tasks": "with said: the change of the board, applied by the mailbox", "done": "with tasks: the words of a change the board took that came without them", "kept": "with tasks: the words when the board did not take it", "instructions": "with letter: the private instructions of the officer's turn" },
+    "rule": "nothing without a first officer on a working subscription. said: the one place acts are cut out of an answer; a change of the board from any answer, a yes is taken only with ownersWord. apply: an order to hire counts from any answer; the answer to a hire's own letter makes the member, or marks the hire unfit when no model can be taken from it; it fails, to be repeated, while the models cannot be asked. due: a hire on a connection that names its own model joins at once"
   }
 }

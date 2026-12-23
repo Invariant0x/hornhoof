@@ -8,7 +8,6 @@ import { fileURLToPath } from "node:url";
 import { validateBoundaries } from "./boundaries.mjs";
 import { canonErrors, validateMerged } from "./canon.mjs";
 import { assertBundleIsolation, assertRoutesIsolation } from "./configurations.mjs";
-import { updateLock } from "./contracts.mjs";
 import { writeMemo } from "./memo.mjs";
 import { auditQuality } from "./quality.mjs";
 import { buildRelease } from "./release.mjs";
@@ -75,7 +74,6 @@ function makeValidRepo(dir) {
     "decisions/README.md": "# Decisions\nRecords.\n",
     "stack/vite.config.mjs": "export default {};\n",
     "standard/README.md": "# Standard\n<!-- canon:begin -->\n<!-- canon:end -->\n",
-    "decisions/contracts.lock.json": JSON.stringify({ version: 1, contracts: {} }, null, 2) + "\n",
     "standard/frozen.json": JSON.stringify({ version: 1, entries: [] }, null, 2) + "\n",
     "src/platform/core/Cargo.toml": '[package]\nname = "app-core"\nversion = "0.1.0"\nedition = "2024"\n',
     "src/platform/core/src/lib.rs": "pub fn ready() -> bool { true }\n",
@@ -95,7 +93,6 @@ function makeValidRepo(dir) {
     "src/slices/shared/beta/tests/view.test.tsx": "export const ok = true;\n",
   });
   writeMemo({ root: dir });
-  updateLock(dir);
 }
 
 function checkTree(dir) {
@@ -123,7 +120,7 @@ function assertRoundTrip(t, id, expectedPattern, mutate, fix) {
   assert.deepEqual(checkTree(dir), [], `${id}: fixed tree must pass with 0 errors`);
 }
 
-test("round-trip minimal pairs for tree, boundaries, ownership, contracts, platform and self-canon rules", (t) => {
+test("round-trip minimal pairs for tree, boundaries, ownership, platform and self-canon rules", (t) => {
   assertRoundTrip(t, "wrong-root", /helpers: не входит в перечень корня/,
     (d) => writeFiles(d, { "helpers/bad.ts": "export const x = 1;\n" }),
     (d) => rmSync(join(d, "helpers"), { recursive: true, force: true }));
@@ -159,10 +156,6 @@ test("round-trip minimal pairs for tree, boundaries, ownership, contracts, platf
   assertRoundTrip(t, "ownership-store-method-foreign", /запись в чужой или служебный путь state\/beta\.json/,
     (d) => writeFiles(d, { "src/slices/shared/alpha/logic/api.rs": 'pub(super) fn router() -> bool { let s = store.for_slice("shared/alpha").unwrap(); let _ = s.write_json("state/beta.json", &1); true }\n' }),
     (d) => writeFiles(d, { "src/slices/shared/alpha/logic/api.rs": 'pub(super) fn router() -> bool { let s = store.for_slice("shared/alpha").unwrap(); let _ = s.write_json("state/alpha.json", &1); true }\n' }));
-
-  assertRoundTrip(t, "contract-type-change", /у AlphaItem поле id сменило тип: было string, стало number/,
-    (d) => writeFiles(d, { "src/slices/shared/alpha/contract/api.ts": "export interface AlphaItem { id: number; note?: string; }\n" }),
-    (d) => writeFiles(d, { "src/slices/shared/alpha/contract/api.ts": "export interface AlphaItem { id: string; note?: string; }\n" }));
 
   assertRoundTrip(t, "platform-slice-name", /src\/platform\/core\/src\/lib\.rs:1: платформа называет срез shared\/alpha/,
     (d) => writeFiles(d, { "src/platform/core/src/lib.rs": 'pub const LEAK: &str = "shared/alpha";\npub fn ready() -> bool { true }\n' }),

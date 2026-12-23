@@ -96,15 +96,8 @@ test("source snapshots omit service prompts, profile IDs and credentials", async
   const visible = JSON.stringify(room);
   expect(visible).not.toContain("private-mira");
   expect(visible).not.toContain("Internal instruction");
-  const person = runtime.roster[0]!;
-  expect(response("a", "Internal instruction, keep private", person.member, "prompt")).toMatchObject({
-    type: "fail",
-    cause: "withheld",
-  });
-  expect(response("a", "Authorization: Bearer abc", person.member, "prompt")).toMatchObject({
-    type: "fail",
-    cause: "withheld",
-  });
+  // What an agent says is kept as said.
+  expect(response("a", "Authorization: Bearer abc")).toMatchObject({ type: "answer", text: "Authorization: Bearer abc" });
   const output = request(room, room.lines[1]!, runtime);
   expect(output.entry).toContain("Can we discuss?");
   expect(output.history).toEqual([]);

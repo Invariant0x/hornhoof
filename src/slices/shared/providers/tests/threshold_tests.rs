@@ -28,9 +28,7 @@ fn the_fullest_window_counts_one_past_its_reset_does_not_and_one_without_a_reset
 
 #[test]
 fn only_the_primary_group_counts() {
-    let group = |name: &str, percent: f64| {
-        json!({"name": name, "windows": [window(percent, json!(NOW + 10))]})
-    };
+    let group = |name: &str, percent: f64| json!({"name": name, "windows": [window(percent, json!(NOW + 10))]});
     let figures = json!({
         "windows": [window(100.0, json!(NOW + 10))],
         "groups": [group("Claude and GPT", 90.0), group("GEMINI models", 20.0)],
@@ -86,7 +84,8 @@ async fn a_turn_is_held_at_the_cap_and_by_default_at_the_whole_subscription() {
 #[tokio::test]
 async fn unknown_usage_and_an_unknown_subscription_hold_nothing() {
     let limits = Arc::new(LimitsCache::default());
-    let crew = json!({"subscriptions": [{"id": "s1", "machineId": "local", "profileId": "p1", "cap": 1}]});
+    let crew =
+        json!({"subscriptions": [{"id": "s1", "machineId": "local", "profileId": "p1", "cap": 1}]});
     assert!(!holds(Some(&crew), &limits, &target("p1")));
     let figures = json!({"available": true, "windows": [window(90.0, json!(now() + 3600))]});
     limits.read("p2", || async { figures }).await;
@@ -127,10 +126,16 @@ async fn a_profile_the_limit_refused_is_held_until_its_reset() {
 
 #[test]
 fn another_computers_figures_come_to_a_percent_by_the_same_rule_and_unknown_to_none() {
-    let told = judged(&json!({"windows": [{"percent": 81}, {"percent": 44}]}), "Claude");
+    let told = judged(
+        &json!({"windows": [{"percent": 81}, {"percent": 44}]}),
+        "Claude",
+    );
     assert_eq!(told["percent"], 81.0);
     assert_eq!(told["figures"], true);
-    assert_eq!((&told["error"], &told["code"]), (&json!(REACHED), &json!(REACHED_CODE)));
+    assert_eq!(
+        (&told["error"], &told["code"]),
+        (&json!(REACHED), &json!(REACHED_CODE))
+    );
     let unknown = judged(&json!({"available": false}), "OpenRouter");
     assert_eq!(unknown["percent"], Value::Null);
     assert_eq!(unknown["figures"], false);

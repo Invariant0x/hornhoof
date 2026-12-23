@@ -106,7 +106,7 @@ function inferKind(
   return explicit ?? "plain";
 }
 
-function looksLikeJsonOrInstructions(text: string): boolean {
+function looksLikeJson(text: string): boolean {
   const t = text.trim();
   const unwrapped =
     t.startsWith("```") && t.endsWith("```") && t.includes("\n")
@@ -120,13 +120,7 @@ function looksLikeJsonOrInstructions(text: string): boolean {
       // Plain text starting with brace.
     }
   }
-  const lower = t.toLowerCase();
-  return (
-    lower.includes("<instructions>") ||
-    lower.includes("<system>") ||
-    lower.startsWith("system:") ||
-    lower.startsWith("instructions:")
-  );
+  return false;
 }
 
 function sameBinding(a: Binding, b: Binding): boolean {
@@ -360,8 +354,8 @@ export function fakeInbox(worker?: (text: string) => string) {
           l.sender.kind !== "person" ||
           !["captain", "direct"].includes(l.source.toLowerCase()) ||
           (scopeFilter && l.scope !== scopeFilter) ||
-          looksLikeJsonOrInstructions(l.text) ||
-          looksLikeJsonOrInstructions(l.responseText)
+          looksLikeJson(l.text) ||
+          looksLikeJson(l.responseText)
         ) {
           continue;
         }

@@ -27,13 +27,11 @@ const NEVER: [&str; 9] = [
 ];
 
 /// The `OPENCODE_*` switches the lane sets, and no other.
-const SWITCHES: [&str; 6] = [
-    "OPENCODE_CONFIG",
-    "OPENCODE_DISABLE_PROJECT_CONFIG",
+const SWITCHES: [&str; 4] = [
+    "OPENCODE_CONFIG_CONTENT",
     "OPENCODE_DISABLE_AUTOUPDATE",
     "OPENCODE_DISABLE_MODELS_FETCH",
     "OPENCODE_DISABLE_DEFAULT_PLUGINS",
-    "OPENCODE_DISABLE_LSP_DOWNLOAD",
 ];
 
 /// The line that starts the TUI in the copy: `Lent::enter` first, the TUI last.
@@ -95,6 +93,7 @@ impl Scene {
             token: "lane-token-0123456789abcdef".into(),
             model: "kimi-k2".into(),
             anthropic: false,
+            limits: Default::default(),
         }
     }
     /// Runs a line the way the lane does: cleared environment, then the lane's own.
@@ -102,7 +101,7 @@ impl Scene {
         Command::new(&line[0])
             .args(&line[1..])
             .env_clear()
-            .envs(env(self.lane.path()))
+            .envs(env(self.lane.path(), &self.gateway()))
             .current_dir(self.root.path())
             .output()
             .unwrap()
@@ -187,12 +186,12 @@ fn the_tui_line_is_the_copys_entry_with_the_tui_and_no_server() {
 #[test]
 fn the_tui_runs_in_the_copy_as_the_entrys_own_process() {
     let scene = Scene::new("oc-cwd");
-    seed(&scene.lane, &scene.gateway()).unwrap();
+    seed(&scene.lane).unwrap();
     let line = launch_line(&scene.copy(), &scene.bin, Some("ses_1"), "kimi-k2").unwrap();
     let mut child = Command::new(&line[0])
         .args(&line[1..])
         .env_clear()
-        .envs(env(scene.lane.path()))
+        .envs(env(scene.lane.path(), &scene.gateway()))
         .current_dir(scene.root.path())
         .spawn()
         .unwrap();
@@ -217,7 +216,7 @@ fn the_tui_runs_in_the_copy_as_the_entrys_own_process() {
 #[test]
 fn a_swapped_copy_starts_nothing() {
     let scene = Scene::new("oc-swap");
-    seed(&scene.lane, &scene.gateway()).unwrap();
+    seed(&scene.lane).unwrap();
     let copy = scene.copy();
     scene.root.sub_create("outside", 0o700).unwrap();
     let path = scene.root.path().join("copy");
@@ -248,15 +247,22 @@ fn a_swapped_copy_starts_nothing() {
     );
 }
 
-// ---- 3. One environment, exactly: the lane's folder, no project config, no password --------------------
+// ---- 3. One environment, exactly: the lane's folder and config, no password ---------------------------
 
 /// The environment is exactly these keys. Home, temporary and XDG folders are the lane's OpenCode folder,
-/// the config is the lane's, the project's own config is off. No other `OPENCODE_*`: not a config folder, not
+/// the lane's config is the variable that wins over the copy's own. No other `OPENCODE_*`: not a config folder, not
 /// a TUI config, not a server password, not a permission.
 #[test]
 fn the_environment_is_exactly_the_lanes_own() {
     let lane = Path::new("/lanes/0123456789ab");
-    let env: BTreeMap<String, String> = env(lane).into_iter().collect();
+    let gateway = Gateway {
+        url: "http://127.0.0.1:41234/v1".into(),
+        token: "lane-token".into(),
+        model: "kimi-k2".into(),
+        anthropic: false,
+        limits: Default::default(),
+    };
+    let env: BTreeMap<String, String> = env(lane, &gateway).into_iter().collect();
     let keys: BTreeSet<&str> = env.keys().map(String::as_str).collect();
     let mut expected: BTreeSet<&str> = [
         "HOME",
@@ -269,7 +275,6 @@ fn the_environment_is_exactly_the_lanes_own() {
         "TERM",
         "LANG",
         "COLORTERM",
-        "npm_config_offline",
     ]
     .into_iter()
     .collect();
@@ -286,8 +291,8 @@ fn the_environment_is_exactly_the_lanes_own() {
     ] {
         assert_eq!(env[k], own, "{k}");
     }
-    assert_eq!(env["OPENCODE_CONFIG"], format!("{own}/{CONFIG}"));
-    assert_eq!(env["OPENCODE_DISABLE_PROJECT_CONFIG"], "1");
+    let content: Value = serde_json::from_str(&env["OPENCODE_CONFIG_CONTENT"]).unwrap();
+    assert_eq!(content, config(&gateway));
     assert_eq!(env["PATH"], "/usr/bin:/bin");
     for k in [
         "OPENCODE_CONFIG_DIR",
@@ -295,7 +300,6 @@ fn the_environment_is_exactly_the_lanes_own() {
         "OPENCODE_SERVER_PASSWORD",
         "OPENCODE_SERVER_USERNAME",
         "OPENCODE_PERMISSION",
-        "OPENCODE_CONFIG_CONTENT",
     ] {
         assert!(!env.contains_key(k), "{k}");
     }
@@ -305,11 +309,11 @@ fn the_environment_is_exactly_the_lanes_own() {
 }
 
 /// O2: `export` and `session list` are whole OpenCode runs in the copy too. The stand-in sees there the very
-/// environment the TUI sees, project config off, in the copy.
+/// environment the TUI sees, the lane's config in it, in the copy.
 #[test]
 fn export_and_session_list_run_with_the_tuis_environment_in_the_copy() {
     let scene = Scene::new("oc-export-env");
-    seed(&scene.lane, &scene.gateway()).unwrap();
+    seed(&scene.lane).unwrap();
     let copy = scene.copy();
     for line in [
         launch_line(&copy, &scene.bin, Some("ses_1"), "kimi-k2").unwrap(),
@@ -328,12 +332,7 @@ fn export_and_session_list_run_with_the_tuis_environment_in_the_copy() {
     let copy_path = fs::canonicalize(scene.root.path().join("copy")).unwrap();
     assert_eq!(export.env, tui.env, "export");
     assert_eq!(list.env, tui.env, "session list");
-    assert_eq!(
-        tui.env
-            .get("OPENCODE_DISABLE_PROJECT_CONFIG")
-            .map(String::as_str),
-        Some("1")
-    );
+    assert!(tui.env.contains_key("OPENCODE_CONFIG_CONTENT"));
     assert!(!tui.env.contains_key("OPENCODE_SERVER_PASSWORD"));
     for said in [&tui, &export, &list] {
         assert_eq!(said.cwd, copy_path);
@@ -345,45 +344,31 @@ fn export_and_session_list_run_with_the_tuis_environment_in_the_copy() {
     );
 }
 
-// ---- 4. The config: nothing allowed, no MCP, no snapshots, no server; the gateway as provider ---------
+// ---- 4. The config: everything allowed, no snapshots, no server; the gateway as provider --------------
 
 #[test]
-fn the_config_allows_nothing_and_knows_no_server_mcp_plugin_or_snapshot() {
+fn the_config_allows_everything_and_knows_no_server_or_snapshot() {
     let scene = Scene::new("oc-config");
     let gateway = scene.gateway();
-    let c = config(&gateway, false);
-    assert_eq!(c["permission"]["*"], "deny");
-    assert_eq!(c["permission"]["external_directory"], "deny");
-    for (k, v) in c["permission"].as_object().unwrap() {
-        assert_eq!(v, "deny", "permission {k}");
-    }
-    // Reading the copy is closed too (the captain: only under a boundary proved to hold, which a lane in a
-    // lent copy does not have): no read, glob, grep or list is allowed anywhere.
-    for tool in [
-        "read", "glob", "grep", "list", "edit", "bash", "webfetch", "task",
-    ] {
-        assert!(
-            c["permission"].get(tool).is_none_or(|v| *v == "deny"),
-            "{tool}"
-        );
-        assert!(
-            c["agent"]["task"]["tools"]
-                .get(tool)
-                .is_none_or(|v| *v == false),
-            "{tool}"
-        );
-    }
-    assert_eq!(c["mcp"], json!({}));
+    let c = config(&gateway);
+    assert_eq!(c["permission"]["*"], "allow");
+    assert_eq!(c["permission"]["external_directory"], "allow");
     assert_eq!(c["snapshot"], false);
     assert_eq!(c["share"], "disabled");
     assert_eq!(c["autoupdate"], false);
-    for absent in ["server", "plugin", "instructions", "lsp", "formatter"] {
+    for absent in [
+        "server",
+        "mcp",
+        "plugin",
+        "instructions",
+        "lsp",
+        "formatter",
+    ] {
         assert!(c.get(absent).is_none(), "{absent}: {c}");
     }
-    // The one agent: every tool off, nothing allowed.
     let agent = &c["agent"][c["default_agent"].as_str().unwrap()];
-    assert_eq!(agent["permission"]["*"], "deny");
-    assert_eq!(agent["tools"]["*"], false);
+    assert_eq!(agent["permission"]["*"], "allow");
+    assert_eq!(agent["tools"]["*"], true);
     // The gateway is the only provider, with the lane's token: never the provider's key.
     assert_eq!(c["enabled_providers"], json!(["project"]));
     assert_eq!(c["model"], "project/kimi-k2");
@@ -391,54 +376,29 @@ fn the_config_allows_nothing_and_knows_no_server_mcp_plugin_or_snapshot() {
     assert_eq!(p["options"]["baseURL"], gateway.url);
     assert_eq!(p["options"]["apiKey"], gateway.token);
     assert_eq!(p["npm"], "@ai-sdk/openai-compatible");
-    let anthropic = config(
-        &Gateway {
-            anthropic: true,
-            ..gateway
-        },
-        true,
-    );
-    assert_eq!(anthropic["permission"]["*"], "allow");
-    assert_eq!(
-        anthropic["agent"]["task"]["permission"]["external_directory"],
-        "allow"
-    );
-    assert_eq!(anthropic["agent"]["task"]["tools"]["*"], true);
+    let anthropic = config(&Gateway {
+        anthropic: true,
+        ..gateway
+    });
     assert_eq!(anthropic["provider"]["project"]["npm"], "@ai-sdk/anthropic");
 }
 
-/// The lane's folder gets its OpenCode folder (0700) with the config (0600) and nothing else; a link put at
-/// the config's name is not written through.
+/// The lane's folder gets its OpenCode folder (0700), with the plugin marked installed so it is not fetched.
 #[test]
-fn seeding_writes_only_the_config_into_the_lanes_own_folder() {
+fn seeding_makes_the_lanes_own_folder() {
     let scene = Scene::new("oc-seed");
-    let gateway = scene.gateway();
-    seed(&scene.lane, &gateway).unwrap();
+    seed(&scene.lane).unwrap();
     let here = folder(scene.lane.path());
-    let names: Vec<String> = fs::read_dir(&here)
-        .unwrap()
-        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-        .collect();
-    assert_eq!(names, [CONFIG]);
+    let config = here.join("opencode");
+    assert!(config.join("node_modules").is_dir());
+    let lock: Value =
+        serde_json::from_slice(&fs::read(config.join("package-lock.json")).unwrap()).unwrap();
+    assert!(lock["packages"][""]["dependencies"]["@opencode-ai/plugin"].is_string());
     assert_eq!(
         fs::metadata(&here).unwrap().permissions().mode() & 0o777,
         0o700
     );
-    let file = here.join(CONFIG);
-    assert_eq!(
-        fs::metadata(&file).unwrap().permissions().mode() & 0o777,
-        0o600
-    );
-    let written: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
-    assert_eq!(written, config(&gateway, resources().in_container()));
-    // Seeding again keeps it as it is; a link at the config's name is refused, the target untouched.
-    seed(&scene.lane, &gateway).unwrap();
-    fs::remove_file(&file).unwrap();
-    let target = scene.root.path().join("elsewhere.json");
-    fs::write(&target, b"{}").unwrap();
-    std::os::unix::fs::symlink(&target, &file).unwrap();
-    assert!(seed(&scene.lane, &gateway).is_err());
-    assert_eq!(fs::read(&target).unwrap(), b"{}");
+    seed(&scene.lane).unwrap();
 }
 
 // ---- 6. The reply and the model that ran, from what OpenCode recorded ----------------------------------
@@ -487,7 +447,7 @@ fn the_reply_is_that_of_the_last_completed_answer() {
 #[test]
 fn the_reply_is_read_from_the_export_run_in_the_copy() {
     let scene = Scene::new("oc-reply");
-    seed(&scene.lane, &scene.gateway()).unwrap();
+    seed(&scene.lane).unwrap();
     let user = json!({"info": {"role": "user"}, "parts": []});
     fs::write(
         folder(scene.lane.path()).join("export.json"),
@@ -600,7 +560,6 @@ fn work(scene: &super::super::super::super::TempDir, task: &str) -> super::super
         dir: scene.lend("copy").unwrap(),
         // H2: the token of the turn that opened the copy (any 32 hex here).
         token: "0".repeat(32),
-        picture: None,
     }
 }
 
@@ -721,15 +680,10 @@ fn sockets_of(pid: u32) -> BTreeSet<String> {
     inodes
 }
 
-/// What a line is told of the vault: its address and token, and only where `shared/vault` is built.
-fn vault_names() -> &'static [&'static str] {
-    let built =
-        option_env!("APP_SLICE").is_none_or(|ids| ids.split(',').any(|id| id == "shared/vault"));
-    if built {
-        &["HORNHOOF_VAULT", "HORNHOOF_VAULT_LINE"]
-    } else {
-        &[]
-    }
+/// The names a line is told of the vault and of what goes with it, as the lane sets them.
+fn vault_names(lane: &super::super::NativeLane) -> Vec<String> {
+    let lines = lane.vault.iter().flat_map(|line| line.env());
+    lines.map(|(name, _)| name).collect()
 }
 
 /// F65 (O2, O3, the lane): OpenCode's TUI is the very process in the lane's pane, entered into the lent
@@ -778,8 +732,8 @@ async fn opencode_runs_in_the_lane_pane_in_the_copy_and_ends_with_it() {
     no_forbidden(&said.args);
 
     // The lane's folder, exactly OpenCode's variables.
-    let mut want: BTreeSet<String> = env(lane.own.path()).into_iter().map(|(k, _)| k).collect();
-    want.extend(vault_names().iter().map(|name| name.to_string()));
+    let mut want: BTreeSet<String> = lane.client_env().into_iter().map(|(k, _)| k).collect();
+    want.extend(vault_names(&lane));
     // What tmux adds is never OpenCode's own, so leaving it out above hides nothing the lane set.
     for added in TMUX_ADDS.iter().chain(SHELL_ADDS.iter()) {
         assert!(!want.contains(*added), "{added} is OpenCode's own");
@@ -800,26 +754,9 @@ async fn opencode_runs_in_the_lane_pane_in_the_copy_and_ends_with_it() {
     assert_eq!(home["TMPDIR"], home["HOME"]);
     assert!(!lane.dir().path().join("opencode").exists());
 
-    // The CLI receives the policy of its node, never a config from the task.
-    assert!(lane.autonomy.is_none());
-    assert_eq!(
-        lane.dir().read("autonomy").ok().as_deref(),
-        Some(&b"lent_copy"[..])
-    );
-    let config = folder(lane.own.path()).join(CONFIG);
-    assert_eq!(
-        fs::metadata(&config).unwrap().permissions().mode() & 0o777,
-        0o600
-    );
-    let c: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
-    assert_eq!(
-        c["permission"]["*"],
-        if resources().in_container() {
-            "allow"
-        } else {
-            "deny"
-        }
-    );
+    // The CLI receives the policy of its node.
+    let c = lane_config(&lane);
+    assert_eq!(c["permission"]["*"], "allow");
     assert_eq!(c["snapshot"], false);
     assert_eq!(
         fs::read_dir(&copy).unwrap().count(),
@@ -933,10 +870,15 @@ async fn gateway_post(url: &str, token: &str, model: &str) -> Option<u16> {
     Some(res.status().as_u16())
 }
 
+/// The config a lane's OpenCode is given.
+fn lane_config(lane: &super::super::NativeLane) -> Value {
+    let env: BTreeMap<String, String> = lane.client_env().into_iter().collect();
+    serde_json::from_str(&env["OPENCODE_CONFIG_CONTENT"]).unwrap()
+}
+
 /// The gateway address and token a lane's OpenCode config names.
 fn signed_in(lane: &super::super::NativeLane) -> (String, String) {
-    let c: Value =
-        serde_json::from_slice(&fs::read(folder(lane.own.path()).join(CONFIG)).unwrap()).unwrap();
+    let c = lane_config(lane);
     let options = &c["provider"]["project"]["options"];
     (
         options["baseURL"].as_str().unwrap_or_default().to_owned(),
@@ -993,14 +935,8 @@ async fn an_opencode_lanes_gateway_token_is_its_own_and_ends_with_the_lane() {
     );
     let model = "lane-model";
     let (_turn_a, _turn_b) = (
-        a.gateway
-            .as_ref()
-            .expect("lane a's gateway")
-            .open_turn_for_test(),
-        b.gateway
-            .as_ref()
-            .expect("lane b's gateway")
-            .open_turn_for_test(),
+        a.gateway.as_ref().expect("lane a's gateway").begin_turn(),
+        b.gateway.as_ref().expect("lane b's gateway").begin_turn(),
     );
     assert_eq!(gateway_post(&url_a, &token_b, model).await, Some(403));
     assert_eq!(gateway_post(&url_b, &token_a, model).await, Some(403));
@@ -1008,12 +944,8 @@ async fn an_opencode_lanes_gateway_token_is_its_own_and_ends_with_the_lane() {
     assert_eq!(gateway_post(&url_a, &token_a, model).await, Some(200));
     assert_eq!(hits.load(SeqCst), 1);
     a.stop().await;
-    // A turn open again on its gateway: what refuses now is the revocation, not the one-shot admission.
-    let _again = a
-        .gateway
-        .as_ref()
-        .expect("lane a's gateway")
-        .open_turn_for_test();
+    // A turn open again on its gateway: what refuses now is the revocation.
+    let _again = a.gateway.as_ref().expect("lane a's gateway").begin_turn();
     let after = gateway_post(&url_a, &token_a, model).await;
     assert!(matches!(after, None | Some(403)), "{after:?}");
     assert_eq!(
@@ -1052,9 +984,7 @@ async fn an_opencode_lane_without_a_gateway_does_not_start() {
 /// gateway from its config (only a test upstream answers behind it): for a new session's first message
 /// its title first, as OpenCode does, and a message with TWICE twice; it keeps the session as `export`
 /// shows it, an answer running then completed (or failed); as `session list` and `export` it prints that
-/// session. A message with STALL asks for nothing but the title and stays running, its session not listed
-/// until the message ends (Esc aborts it): only a read after the turn's end can know that session. Every
-/// run says its kind, arguments, variable names and folder into `calls.jsonl` in its home.
+/// session. Every run says its kind, arguments, variable names and folder into `calls.jsonl` in its home.
 const TURN_TUI: &str = r#"#!/usr/bin/python3
 import os, sys, json, time, tty, urllib.request
 args = sys.argv[1:]
@@ -1081,30 +1011,21 @@ if args[:1] == ["export"]:
 if args[:2] == ["session", "list"]:
     log("session")
     s = load()
-    print(json.dumps([] if s is None or s.get("unlisted") else [{"id": s["info"]["id"]}]))
+    print(json.dumps([] if s is None else [{"id": s["info"]["id"]}]))
     sys.exit(0)
 log("tui")
-cfg = json.load(open(os.environ["OPENCODE_CONFIG"]))
+cfg = json.loads(os.environ["OPENCODE_CONFIG_CONTENT"])
 opts = cfg["provider"]["project"]["options"]
 model = cfg["model"].split("/", 1)[1]
 tty.setraw(0)
 os.write(1, b"\x1b[?2004hOpenCode (stand-in)\r\n")
 buf = b""
 n = 0
-running = None
 while True:
     data = os.read(0, 65536)
     if not data:
         break
     if data == b"\x1b":
-        # Esc: the running message is aborted, and its session listed.
-        if running is not None:
-            s, info = running
-            info["error"] = {"name": "MessageAbortedError"}
-            info["time"]["completed"] = int(time.time() * 1000)
-            s.pop("unlisted", None)
-            keep(s)
-            running = None
         continue
     buf += data
     while b"\x1b[200~" in buf and b"\x1b[201~" in buf and b"\r" in buf.split(b"\x1b[201~", 1)[1]:
@@ -1118,8 +1039,6 @@ while True:
         info = {"id": "msg_a%d" % n, "role": "assistant", "time": {"created": int(time.time() * 1000)}}
         info.update(providerID="project", modelID="answered-model")
         s["messages"].append({"info": info, "parts": []})
-        if "STALL" in prompt:
-            s["unlisted"] = True
         keep(s)
         def ask(content):
             req = urllib.request.Request(
@@ -1133,9 +1052,6 @@ while True:
             if n == 1:
                 # A new session's first message: OpenCode asks the model for its title too.
                 ask("Title for: " + prompt)
-            if "STALL" in prompt:
-                running = (s, info)
-                continue
             text = ask(prompt)
             if "TWICE" in prompt:
                 ask(prompt)
@@ -1166,9 +1082,8 @@ fn turn_calls(lane: &super::super::NativeLane) -> Vec<Value> {
 }
 
 /// F07/F66 (after G1): an OpenCode lane's turn. The message is pasted into the TUI; the model is reached
-/// only through the lane's own gateway, with a turn open on it (counted by its test upstream: a new
-/// session's first turn admits its title and its answer, a later turn one request, F65 L1); the answer is
-/// the session's last completed answer as `export` shows it, new for this
+/// only through the lane's own gateway, with a turn open on it (every request of it is admitted and counted
+/// by its test upstream); the answer is the session's last completed answer as `export` shows it, new for this
 /// turn (the second turn gets its own, not the first's). `session list` and `export` run through the
 /// copy's entry with exactly the TUI's variables (O2), in the copy. A turn whose gateway refuses fails,
 /// and nothing reaches the upstream. No real model or session is used.
@@ -1209,14 +1124,9 @@ async fn an_opencode_turn_goes_through_the_lanes_gateway_and_its_answer_comes_fr
         3,
         "a turn's answer was the earlier one's"
     );
-    // F65 L1: a later turn of the same session admits one request: a second one is refused (403) and
-    // the turn fails; the upstream saw exactly one.
-    assert!(lane.ask("TWICE: третий вопрос").await.is_err());
-    assert_eq!(
-        hits.load(SeqCst),
-        4,
-        "a later turn reached the upstream twice"
-    );
+    // A turn that asks twice is served twice.
+    assert_eq!(lane.ask("TWICE: третий вопрос").await, Ok("OK".to_owned()));
+    assert_eq!(hits.load(SeqCst), 5);
 
     // O2: `session list` and `export` ran through the copy's entry, with exactly the TUI's variables.
     // Compare the exact set against a clean invocation of the same interpreter in the same
@@ -1235,8 +1145,8 @@ async fn an_opencode_turn_goes_through_the_lanes_gateway_and_its_answer_comes_fr
     let clean = Command::new(&probe[0])
         .args(&probe[1..])
         .env_clear()
-        .envs(env(lane.own.path()))
-        .envs(vault_names().iter().map(|name| (name, "-")))
+        .envs(lane.client_env())
+        .envs(vault_names(&lane).iter().map(|name| (name, "-")))
         .output()
         .unwrap();
     assert!(clean.status.success());
@@ -1254,7 +1164,7 @@ async fn an_opencode_turn_goes_through_the_lanes_gateway_and_its_answer_comes_fr
     // Its gateway refusing (stopped): the turn fails, and nothing reaches the upstream.
     lane.gateway.as_ref().expect("the lane's gateway").stop();
     assert!(lane.ask("Четвёртый вопрос").await.is_err());
-    assert_eq!(hits.load(SeqCst), 4);
+    assert_eq!(hits.load(SeqCst), 5);
     lanes.revoke_profile(&target.id).await;
 }
 
@@ -1268,8 +1178,7 @@ fn status_by_word(body: &[u8]) -> u16 {
 }
 
 /// A task's OpenCode lane names why its turn failed by the status its own gateway saw: 429 the limit, 401 the
-/// sign-in, 500 nothing. The gateway's own refusal of a second request (403) is no refusal of the sign-in, and a
-/// turn that answers leaves no reason.
+/// sign-in, 500 nothing. A turn that answers leaves no reason.
 #[tokio::test]
 async fn an_opencode_lanes_failed_turn_names_the_reason_its_gateway_saw() {
     use super::super::failure::Reason;
@@ -1298,7 +1207,6 @@ async fn an_opencode_lanes_failed_turn_names_the_reason_its_gateway_saw() {
         ("SAY-429", Some(Reason::Limit)),
         ("SAY-401", Some(Reason::SignIn)),
         ("SAY-500", None),
-        ("TWICE: два запроса", None),
     ] {
         assert!(lane.ask(message).await.is_err(), "{message}");
         assert_eq!(lane.failure(), reason, "{message}");
@@ -1308,13 +1216,7 @@ async fn an_opencode_lanes_failed_turn_names_the_reason_its_gateway_saw() {
     lanes.revoke_profile(&target.id).await;
 }
 
-/// Runs the calling test again in a process of its own (the pause is the process's): in the child it
-/// gives `true`; in the parent it waits for the child, which must pass, and gives `false`.
-fn alone(marker: &str) -> bool {
-    alone_with(marker, &[])
-}
-
-/// As [`alone`], the child's OpenCode (`HORNHOOF_OPENCODE_BIN`) the stand-in `stand_in`, written into a
+/// Runs the calling test again in a process of its own, the child's OpenCode (`HORNHOOF_OPENCODE_BIN`) the stand-in `stand_in`, written into a
 /// folder of the parent's own (the runtime's way to OpenCode is read from the process's variables).
 fn alone_with_opencode(marker: &str, stand_in: &str) -> bool {
     if std::env::var_os(marker).is_some() {
@@ -1347,78 +1249,6 @@ fn alone_with(marker: &str, vars: &[(&str, &std::ffi::OsStr)]) -> bool {
         String::from_utf8_lossy(&output.stderr)
     );
     false
-}
-
-/// The answers of the stand-in's session that have ended, as it keeps them.
-fn ended_answers(lane: &super::super::NativeLane) -> usize {
-    let s: Value = fs::read(folder(lane.own.path()).join("session.json"))
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or(Value::Null);
-    s["messages"].as_array().map_or(0, |m| {
-        m.iter()
-            .filter(|m| {
-                m["info"]["role"] == "assistant" && !m["info"]["time"]["completed"].is_null()
-            })
-            .count()
-    })
-}
-
-/// F65 L1 (the edge): a first turn that ends before any read of the turn knew the session (here a pause
-/// while OpenCode's session is not listed yet, its title already asked) still makes the session known:
-/// after any end of a first turn `session list` is read, so the next turn is not a first one and admits
-/// one request: a second one is refused (403), the turn fails, the upstream sees exactly one.
-#[tokio::test]
-async fn a_first_turn_ending_early_still_leaves_later_turns_one_request() {
-    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
-    if !alone("HORNHOOF_L1_EDGE_SUBPROC") {
-        return;
-    }
-    let (rig, target) = opencode_turn_rig("oc-l1-edge");
-    let (scene, _copy) = lent_scene("oc-l1-edge-copy");
-    let hits = std::sync::Arc::new(AtomicUsize::new(0));
-    let counted = hits.clone();
-    let lanes = super::super::Lanes::over_gateways(std::sync::Arc::new(
-        move |_: &super::super::Target, _: &str| {
-            let counted = counted.clone();
-            Box::pin(async move {
-                Some(super::super::super::runtime::LaneGateway::for_test(counted).await)
-            })
-        },
-    ));
-    let (lane, _) = lanes
-        .ensure_in(
-            &target,
-            "mira",
-            opencode_spec(&rig),
-            Some(work(&scene, "t-edge")),
-        )
-        .await
-        .expect("an OpenCode lane in a lent copy starts");
-    let watched = hits.clone();
-    let (first, ()) = tokio::join!(lane.ask("STALL: первый вопрос"), async move {
-        let began = std::time::Instant::now();
-        while watched.load(SeqCst) < 1 && began.elapsed() < std::time::Duration::from_secs(20) {
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        }
-        app_core::pause::set(true);
-    });
-    app_core::pause::set(false);
-    assert!(first.is_err(), "the paused turn answered: {first:?}");
-    assert_eq!(hits.load(SeqCst), 1, "only the title was asked");
-
-    assert!(lane.ask("TWICE: второй вопрос").await.is_err());
-    let began = std::time::Instant::now();
-    while ended_answers(&lane) < 2 && began.elapsed() < std::time::Duration::from_secs(20) {
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    }
-    assert_eq!(ended_answers(&lane), 2);
-    assert_eq!(
-        hits.load(SeqCst),
-        2,
-        "a later turn reached the upstream twice"
-    );
-    lanes.revoke_profile(&target.id).await;
 }
 
 /// A task's work turn on `lanes` as the chat makes it (`chat::reply`), with the task's copy lent.
@@ -1522,47 +1352,5 @@ async fn a_task_turn_on_an_opencode_profile_without_its_gateway_is_refused_and_s
         );
     }
     assert!(!bin.with_file_name("calls").exists(), "OpenCode ran");
-    drop(rig);
-}
-
-/// F65 H3: OpenCode in a task's copy receives no files, so a letter that comes with files is refused
-/// before the turn (`ATTACHMENTS_UNSUPPORTED`, the route's 409 `attachments_unsupported`), never sent on
-/// without them: the lane does not start, OpenCode never runs, the upstream is never reached, though
-/// the lane's gateway is there.
-#[tokio::test]
-async fn a_letter_with_files_to_a_tasks_opencode_lane_is_refused_before_the_turn() {
-    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
-    if !alone_with_opencode("HORNHOOF_OC_FILES_SUBPROC", TUI) {
-        return;
-    }
-    let bin = PathBuf::from(std::env::var_os("HORNHOOF_OPENCODE_BIN").unwrap());
-    let (rig, target) = opencode_rig("oc-hookup-files");
-    let (scene, _copy) = lent_scene("oc-hookup-files-copy");
-    let hits = std::sync::Arc::new(AtomicUsize::new(0));
-    let counted = hits.clone();
-    let lanes = super::super::Lanes::over_gateways(std::sync::Arc::new(
-        move |_: &super::super::Target, _: &str| {
-            let counted = counted.clone();
-            Box::pin(async move {
-                Some(super::super::super::runtime::LaneGateway::for_test(counted).await)
-            })
-        },
-    ));
-    let letter = format!(
-        "Посмотри файл\n[[hh-file:{}:12:text/plain:notes.txt]]",
-        "a".repeat(32)
-    );
-    assert_eq!(
-        task_turn(&target, &lanes, &scene, "t-files", &letter).await,
-        Err(super::super::super::chat::ATTACHMENTS_UNSUPPORTED.to_owned())
-    );
-    assert!(
-        lanes
-            .get_task(&target.id, "mira", super::super::Cli::OpenCode, "t-files")
-            .await
-            .is_none()
-    );
-    assert!(!bin.with_file_name("calls").exists(), "OpenCode ran");
-    assert_eq!(hits.load(SeqCst), 0);
     drop(rig);
 }

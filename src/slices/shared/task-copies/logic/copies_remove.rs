@@ -4,7 +4,7 @@
 use super::*;
 
 impl Place {
-    /// [`Place::remove_as`] as the owner removes a copy (the tests call the place without a record).
+    /// [`Place::remove_as`] without a record (the tests call the place alone).
     #[cfg(test)]
     pub(in super::super) fn remove(&self, target: &Target) -> Result<Removed, Refusal> {
         self.remove_between(target, |_| {})
@@ -18,21 +18,19 @@ impl Place {
         target: &Target,
         between: impl FnOnce(&Path),
     ) -> Result<Removed, Refusal> {
-        self.remove_as(target, Remover::Owner, between)
+        self.remove_as(target, between)
     }
 
-    /// Removes the task's copy and branch, unless something would be lost: commits of the task taken but
-    /// not integrated into the base, or anything in the agent's clone the mirror does not hold (proven
+    /// Removes the task's copy and branch, unless something would be lost: commits of the task taken that
+    /// are neither in the base nor in the repository, or anything in the agent's clone the mirror does not hold (proven
     /// by reading it as data, `proof`). A copy made by an earlier version is never removed by the server
     /// (`copy_outdated`): the owner moves its work over and removes it by hand. Other copies and the
     /// mirror are untouched. The task's slot marks go with the copy unless a live process holds one
     /// (`drop_incoming`); its kept bundles stay.
-    /// `remover` says who removes (for room more must be proven); `between` is run on the clone moved aside
-    /// between the two passes of its proof.
+    /// `between` is run on the clone moved aside between the two passes of its proof.
     pub(in super::super) fn remove_as(
         &self,
         target: &Target,
-        remover: Remover,
         between: impl FnOnce(&Path),
     ) -> Result<Removed, Refusal> {
         let kind = self.copy_kind(target)?;
@@ -51,19 +49,16 @@ impl Place {
         let unmerged = !status.head.is_empty()
             && !status.base_head.is_empty()
             && !self.is_ancestor(&mirror, &status.head, &status.base_head)?;
-        // For room, work the repository holds under the task's own branch is safe there: its copy may go
-        // before the merge, and the mirror keeps the branch the copy is taken from again.
-        let waits = remover == Remover::Renew
-            || remover == Remover::Room
-                && unmerged
-                && self.on_remote(&mirror, &target.branch(), &status.head)?;
+        // Work the repository holds under the task's own branch is safe there: its copy may go before the
+        // merge, and the mirror keeps the branch the copy is taken from again.
+        let waits = unmerged && self.on_remote(&mirror, &target.branch(), &status.head)?;
         if unmerged && !waits {
             return Err(refuse(
                 "copy_has_work",
                 "the task has commits that are not integrated into the base",
             ));
         }
-        if remover == Remover::Room && !waits {
+        if !waits {
             self.require_in_repository(target, &mirror, &status.head)?;
         }
         let mut removed = Removed::default();
@@ -76,8 +71,7 @@ impl Place {
             }
             CopyKind::Clone => {
                 removed.bytes = self.bytes_of(&self.copy_rel(&target.task_id)?);
-                removed.skipped =
-                    self.remove_clone(target, &mirror_rel, &status.head, remover, between)?;
+                removed.skipped = self.remove_clone(target, &mirror_rel, &status.head, between)?;
             }
             CopyKind::Worktree => {}
             CopyKind::None => {
@@ -99,7 +93,7 @@ impl Place {
         Ok(removed)
     }
 
-    /// For room the record's marks are not taken: the mirror's own record of the repository must hold the
+    /// The record's marks are not taken: the mirror's own record of the repository must hold the
     /// task's `head` (a task opened again keeps the earlier send's mark; a merge may be in no record), else
     /// `copy_has_work`. A branch that is gone is left to the proof of the clone.
     fn require_in_repository(
@@ -143,17 +137,9 @@ impl Place {
         bytes
     }
 
-    /// Keeps the clone at `clone` from the pass for room when a folder of its build output that is not made
+    /// Keeps the clone at `clone` when a folder of its build output that is not made
     /// again holds a file the commit lacks: `copy_has_work`, naming the folders.
-    fn hold_output(
-        &self,
-        clone: &Path,
-        remover: Remover,
-        skipped: &[Skipped],
-    ) -> Result<(), Refusal> {
-        if remover == Remover::Owner {
-            return Ok(());
-        }
+    fn hold_output(&self, clone: &Path, skipped: &[Skipped]) -> Result<(), Refusal> {
         let held: Vec<String> = skipped
             .iter()
             .filter(|s| s.files > 0 && !self.made_again(clone, &s.dir))
@@ -199,7 +185,6 @@ impl Place {
         target: &Target,
         mirror_rel: &Path,
         commit: &str,
-        remover: Remover,
         between: impl FnOnce(&Path),
     ) -> Result<Vec<Skipped>, Refusal> {
         let copy_rel = self.copy_rel(&target.task_id)?;
@@ -222,12 +207,12 @@ impl Place {
             .map_err(|_| refuse("storage", "the copy cannot be moved aside to be looked at"))?;
         let branch = target.branch();
         let proven = self
-            .prove(&aside_rel, mirror_rel, &branch, commit, remover)
+            .prove(&aside_rel, mirror_rel, &branch, commit)
             .and_then(super::proof::Proof::clean)
             .and_then(|first| {
                 between(&self.abs(&aside_rel)?);
                 let second = self
-                    .prove(&aside_rel, mirror_rel, &branch, commit, remover)
+                    .prove(&aside_rel, mirror_rel, &branch, commit)
                     .and_then(super::proof::Proof::clean)?;
                 if !first.same_as(&second) {
                     return Err(refuse(
@@ -235,7 +220,7 @@ impl Place {
                         "the clone changed while it was looked at",
                     ));
                 }
-                self.hold_output(&aside_rel, remover, &second.skipped)?;
+                self.hold_output(&aside_rel, &second.skipped)?;
                 Ok(second)
             });
         let proof = match proven {

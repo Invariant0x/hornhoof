@@ -253,6 +253,24 @@ export function targetBranchErrors({ root = ".", rules } = {}) {
   return errors;
 }
 
+/** What may not lie in the application: rules over data and services of the platform. */
+function checkApp(src, errors) {
+  // A module the platform already has is a service of the platform: no list of names to keep up.
+  const platform = join(src, "platform", "server", "src");
+  const services = new Set(existsSync(platform) ? entries(platform).map((entry) => entry.name.replace(/\.rs$/, "")) : []);
+  services.delete("lib");
+  services.delete("main");
+  for (const file of walkFiles(join(src, "app"), "src/app")) {
+    if (R.appRuleFiles.test(file.name) && file.rel.startsWith("src/app/server/")) {
+      errors.push(`${file.rel}: правило данных принадлежит срезу (logic/), а не серверу`);
+    }
+    const module = file.rel.match(/^src\/app\/server\/src\/([^/]+?)(?:\.rs$|\/)/)?.[1];
+    if (services.has(module)) {
+      errors.push(`${file.rel}: платформенный сервис сервера принадлежит src/platform/server, а не приложению`);
+    }
+  }
+}
+
 export function treeErrors({ root = ".", rules } = {}) {
   try {
     R = rulesFor(root, { rules });
@@ -280,15 +298,7 @@ export function treeErrors({ root = ".", rules } = {}) {
     }
     const ids = new Map();
     for (const id of sliceFolders(root, R.raw, errors)) checkSlice(root, id, errors, ids);
-    for (const file of walkFiles(join(src, "app"), "src/app")) {
-      if (R.appRuleFiles.test(file.name) && file.rel.startsWith("src/app/server/")) {
-        errors.push(`${file.rel}: правило данных принадлежит срезу (logic/), а не серверу`);
-      }
-      // The platform services of the server live in src/platform/server (app-platform), not in the application.
-      if (R.platformServiceFiles.test(file.rel)) {
-        errors.push(`${file.rel}: платформенный сервис сервера принадлежит src/platform/server, а не приложению`);
-      }
-    }
+    checkApp(src, errors);
   }
 
   for (const top of R.scanned.filter((dir) => existsSync(join(root, dir)))) scanTop(root, top, errors);

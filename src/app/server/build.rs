@@ -234,6 +234,11 @@ fn access_code(id: &str, grants: Option<&Grants>) -> String {
 /// The host's side of the rule: every slice holds its own ID, what was not granted is refused, the grants of
 /// different slices never meet, and the platform's storage prefix is the one this script used for them.
 fn resource_grants_test(checks: &str) -> String {
+    // A build without that slice does not name it: then nobody holds the door.
+    let door = match checks.contains("(\"shared/machines\",") {
+        true => "shared/machines",
+        false => "",
+    };
     format!(
         "#[cfg(test)] mod resource_grants {{
             type Check = (&'static str, fn() -> &'static app_platform::resources::Resources, &'static str);
@@ -262,7 +267,7 @@ fn resource_grants_test(checks: &str) -> String {
             }}
             #[test] fn only_machines_hold_the_door_of_the_machines() {{
                 for (id, granted, _) in all() {{
-                    assert_eq!(granted().door().is_ok(), id == \"shared/machines\", \"{{id}}\");
+                    assert_eq!(granted().door().is_ok(), id == {door:?}, \"{{id}}\");
                 }}
             }}
             #[test] fn the_build_and_the_platform_name_every_slice_folder_alike() {{

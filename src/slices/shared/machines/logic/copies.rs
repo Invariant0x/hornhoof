@@ -160,9 +160,9 @@ impl Directory {
                 let made = tokio::task::spawn_blocking(move || {
                     (source.0)(&who, &task, &agent, have.as_deref())
                 })
-                    .await
-                    .map_err(|_| Error::COPIES_NOT_CONNECTED)?
-                    .map_err(Error::of_copies)?;
+                .await
+                .map_err(|_| Error::COPIES_NOT_CONNECTED)?
+                .map_err(Error::of_copies)?;
                 // The call may have ended while the bundle was made: it is held only when it still lives, and the check and the insert are
                 // one step under the lock that the ending of a call takes after it has finished the call.
                 let mut exports = self.exports.lock().map_err(|_| Error::STORAGE)?;

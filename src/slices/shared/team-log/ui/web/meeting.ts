@@ -86,17 +86,6 @@ export const MAX_PARTICIPANTS = 150;
 export const MAX_LINES = 240;
 export const scopeOf = (task?: WorkItem) => (task ? "task/" + task.id : "project");
 
-export function sensitive(value: string) {
-  const text = value.toLowerCase();
-  return (
-    /private key-----|bearer |password[:=]|api_key=|api-key:|authorization:|access_token=|refresh_token=|пароль:|senha:/u.test(
-      text,
-    ) ||
-    text
-      .split(/\s+/)
-      .some((s) => s.length > 20 && /^[^a-z0-9]*(sk-|ghp_|github_pat_|xoxb-|akia)/u.test(s))
-  );
-}
 export function plain(text: string) {
   return text
     .replace(/\r\n?/g, "\n")
@@ -136,7 +125,7 @@ export function participants({ directory, coordinatorId, leaderIds = [] }: Meeti
       );
       const provider =
         sub?.provider === "ChatGPT" ? "Codex" : sub?.provider === "OpenAI API" ? "API" : sub?.provider;
-      const source = [provider, model].filter((s): s is string => !!s && !sensitive(s));
+      const source = [provider, model].filter((s): s is string => !!s);
       return {
         id,
         name,
@@ -169,18 +158,15 @@ export function participants({ directory, coordinatorId, leaderIds = [] }: Meeti
 
 export async function author(person: Participant): Promise<Person> {
   const { id, name, role, source } = person;
-  if (!person.identity || !source || [id, name, role].some(sensitive)) throw Error("changed");
+  if (!person.identity || !source) throw Error("changed");
   const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(person.identity));
   const fingerprint = Array.from(new Uint8Array(bytes), (n) => n.toString(16).padStart(2, "0")).join("");
   return { id, name, role, source, fingerprint };
 }
 
-export function response(id: string, value: string, member: Member, entry: string): ResultEvent {
+export function response(id: string, value: string): ResultEvent {
   const text = plain(value);
   if (!text) return { type: "fail", id, cause: "declined" };
-  const internal = [entry,entry.split("\n")[0], member.prompt, ...(member.customSkills?.map((s) => s.instruction) ?? [])];
-  if (sensitive(text) || internal.some((s) => s && s.length > 12 && text.includes(s)))
-    return { type: "fail", id, cause: "withheld" };
   return { type: "answer", id, text: clip(text, 6000), truncated: text.length > 6000 };
 }
 

@@ -61,7 +61,7 @@ fn lend(who: &Principal, op: &str, input: Value) -> Result<Lent, OperationError>
         (Some("mira"), "t-gone") => Err(OperationError::Invalid("removed")),
         (Some("mira"), "t-odd") => Err(OperationError::Invalid("something else")),
         (Some("mira"), "t-down") => Err(OperationError::Internal),
-        (Some("mira"), "t-held") => Err(OperationError::Invalid("manager_excluded")),
+        (Some("mira"), "t-held") => Err(OperationError::Invalid("busy")),
         _ => Err(OperationError::Forbidden),
     }
 }
@@ -123,20 +123,14 @@ async fn a_turn_on_a_task_without_its_copy_does_not_start() {
     assert!(body.get("reason").is_none(), "{body}");
 }
 
-/// F91: a turn the gates of task-copies hold (path_of, and open_copy again at the opening) does not start,
-/// and says which gate.
+/// F91: a turn task-copies refuses (path_of, and open_copy again at the opening) does not start, and says why.
 #[tokio::test]
-async fn a_turn_held_by_a_gate_of_its_task_does_not_start_and_says_why() {
+async fn a_turn_task_copies_refuses_does_not_start_and_says_why() {
     let app = app();
-    for gate in [
-        "no_criteria",
-        "no_manager",
-        "manager_unknown",
-        "manager_excluded",
-    ] {
-        let (status, body) = chat(&app, "mira", Some(&format!("t-gate-{gate}"))).await;
-        assert_eq!(status, StatusCode::CONFLICT, "{gate}: {body}");
-        assert_eq!(body["reason"], gate, "{gate}: {body}");
+    for why in ["removed", "copy_branch"] {
+        let (status, body) = chat(&app, "mira", Some(&format!("t-gate-{why}"))).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{why}: {body}");
+        assert_eq!(body["reason"], why, "{why}: {body}");
     }
 }
 
@@ -225,7 +219,7 @@ fn a_turn_on_a_task_gets_the_folder_of_its_copy() {
     );
     assert_eq!(
         folder(lend, &ready("t-held", "mira"), &new_token()).err(),
-        Some("manager_excluded")
+        Some("busy")
     );
     for odd in ["t-odd", "t-down"] {
         assert_eq!(
@@ -250,14 +244,6 @@ async fn a_copy_moved_before_its_lane_starts_refuses_the_turn() {
     let (status, body) = answer(closed).await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(body["reason"], "opencode_task_unavailable");
-    // F65 H3: a letter with files to a lane that takes none is refused before the turn, never sent on
-    // without them.
-    let files =
-        super::super::copy_moved(&Err(super::super::chat::ATTACHMENTS_UNSUPPORTED.to_owned()))
-            .expect("refused");
-    let (status, body) = answer(files).await;
-    assert_eq!(status, StatusCode::CONFLICT);
-    assert_eq!(body["reason"], "attachments_unsupported");
     // Seam 1: a task's Codex line without Hornhoof's gateway and boundary is not there.
     let codex = super::super::copy_moved(&Err(super::super::codex::TASK_UNAVAILABLE.to_owned()))
         .expect("refused");
@@ -273,23 +259,17 @@ async fn a_copy_moved_before_its_lane_starts_refuses_the_turn() {
 #[tokio::test]
 async fn a_work_turns_answer_carries_its_hand_in_and_no_other_turn_has_one() {
     let hub = super::super::console::Hub::default();
-    let handed = json!({ "outcome": "refused", "reason": "boundary_unavailable" });
+    let handed = json!({ "outcome": "refused", "reason": "busy" });
     let turn = hub.reserve("p-hand-in", "mira").ok().unwrap();
-    let with = super::super::chat_answer(
-        Ok("done".into()),
-        &turn,
-        "mira",
-        true,
-        Some(handed.clone()),
-        None,
-    );
+    let with =
+        super::super::chat_answer(Ok("done".into()), &turn, "mira", true, Some(handed.clone()));
     assert_eq!(
         answer(with).await,
         (StatusCode::OK, json!({ "reply": "done", "handIn": handed }))
     );
     drop(turn);
     let turn = hub.reserve("p-hand-in", "lev").ok().unwrap();
-    let without = super::super::chat_answer(Ok("done".into()), &turn, "lev", true, None, None);
+    let without = super::super::chat_answer(Ok("done".into()), &turn, "lev", true, None);
     assert_eq!(
         answer(without).await,
         (StatusCode::OK, json!({ "reply": "done" }))

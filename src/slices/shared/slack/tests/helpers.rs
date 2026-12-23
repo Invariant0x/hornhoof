@@ -32,7 +32,6 @@ pub fn queue_answer(stand: &Stand, id: &str, text: &str) {
             thread_ts: None,
             text: text.into(),
             kind: "answer".into(),
-            agent_id: None,
             sent_parts: 0,
             attempts: 0,
             next_at: 0,

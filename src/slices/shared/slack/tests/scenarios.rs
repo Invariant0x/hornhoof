@@ -183,3 +183,73 @@ async fn when_the_company_cannot_answer_a_message_waits_and_is_neither_lost_nor_
     assert_eq!(stand.inbox.sends(), 1);
     assert_eq!(stand.engine.read(|s| s.incoming.len()).unwrap_or(1), 0);
 }
+
+#[tokio::test]
+async fn a_letter_waits_while_the_crew_cannot_be_read() {
+    let stand = Stand::new();
+    stand.anna_with_mira();
+    stand.in_thread(&[("1700000001.000100", "hello Mira")]);
+    stand.people.unread.store(true, Ordering::Relaxed);
+    round(&stand).await;
+    assert_eq!(stand.inbox.sends(), 0);
+    assert_eq!(state_of(&stand).incoming.len(), 1);
+    assert!(state_of(&stand).outgoing.is_empty(), "no refusal");
+    stand.people.unread.store(false, Ordering::Relaxed);
+    stand.advance(120_000);
+    stand.engine.work_once().await;
+    assert_eq!(stand.inbox.sends(), 1);
+    assert!(state_of(&stand).incoming.is_empty());
+}
+
+#[tokio::test]
+async fn a_letter_carries_the_characters_the_person_typed_not_the_entities_of_slack() {
+    let stand = Stand::new();
+    stand.anna_with_mira();
+    stand.in_thread(&[(
+        "1700000001.000100",
+        "if a &lt; b &amp;&amp; c &gt; d, write &amp;lt;",
+    )]);
+    round(&stand).await;
+    let sent = stand.inbox.sent_to("mira/send");
+    let body = sent[0].3.clone().unwrap_or(Value::Null);
+    assert_eq!(body["text"], "if a < b && c > d, write &lt;");
+}
+
+#[tokio::test]
+async fn a_reply_also_sent_to_the_channel_is_a_letter_like_any_other() {
+    let stand = Stand::new();
+    stand.anna_with_mira();
+    stand.fake.set(
+        "conversations.history#D1",
+        Ok(json!({ "ok": true, "messages": [{
+            "ts": "1700000001.000100", "user": "U1", "text": "hello Mira",
+            "thread_ts": ROOT, "subtype": "thread_broadcast",
+        }] })),
+    );
+    round(&stand).await;
+    assert_eq!(stand.inbox.sent_to("mira/send").len(), 1);
+}
+
+#[tokio::test]
+async fn a_link_follows_the_direct_channel_of_another_app_and_the_answer_is_still_waited_for() {
+    let stand = Stand::new();
+    stand.anna_with_mira();
+    // `D0` was the direct channel with the app connected before.
+    let _ = stand.engine.change(|s| {
+        if let Some(link) = s.links.get_mut("anna") {
+            link.dm = "D0".into();
+        }
+    });
+    stand.fake.set(
+        "conversations.history#D1",
+        Ok(json!({ "ok": true, "messages": [{ "ts": "1700000001.000100", "user": "U1", "text": "hello" }] })),
+    );
+    round(&stand).await;
+    let held = state_of(&stand);
+    assert_eq!(held.links["anna"].dm, "D1");
+    assert!(
+        held.links["anna"].threads.is_empty(),
+        "the old roots are gone"
+    );
+    assert_eq!(held.awaiting.len(), 1, "the answer has somewhere to go");
+}

@@ -145,7 +145,6 @@ export const tr = labels({
   "На связи": ["Available", "Disponível"],
   "Скрыть сообщение": ["Hide message", "Ocultar mensagem"],
   "История чата": ["Chat history", "Histórico do chat"],
-  "Печатает…": ["Typing…", "Digitando…"],
   "Открыть терминал": ["Open terminal", "Abrir terminal"],
   "Терминал · ": ["Terminal · ", "Terminal · "],
   "Сообщение · ": ["Message · ", "Mensagem · "],

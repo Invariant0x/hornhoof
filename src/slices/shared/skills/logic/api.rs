@@ -708,8 +708,6 @@ mod tests {
                 "severity": 4,
                 "blockedCount": 3,
                 "paused": false,
-                "hasEvidence": true,
-                "requestedItems": 1,
                 "contextNote": "Relay check"
             }
         });
@@ -732,7 +730,6 @@ mod tests {
         let e2 = read_json(app.clone().oneshot(req2).await.unwrap()).await;
         assert_eq!(e1, e2);
         assert_eq!(e1["status"], "proposed");
-        assert_eq!(e1["requiresCaptainApproval"], true);
 
         // 7. Pause blocks mutations
         paused.store(true, Ordering::Release);

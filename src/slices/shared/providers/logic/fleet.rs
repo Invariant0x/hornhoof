@@ -15,6 +15,15 @@ use super::{
 };
 use app_core::activity::{self, Source, State};
 use serde_json::{Value, json};
+use std::{collections::BTreeSet, sync::Mutex};
+
+/// Turns [`lane`] gave whose first model request is still to come: the turn's own charge covers it, every
+/// further request is counted as it comes, like the lane's gateway on this server counts.
+static PAID: Mutex<BTreeSet<(String, String)>> = Mutex::new(BTreeSet::new());
+
+fn paid() -> std::sync::MutexGuard<'static, BTreeSet<(String, String)>> {
+    PAID.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 /// Whether the agent on this profile reaches its model only through a sealed point of the runtime (an API
 /// profile, GLM, a custom API, a local model, with the address and key sealed in the runtime's store). A
@@ -63,9 +72,9 @@ impl Asked<'_> {
 /// `{lane: {kind, protocol, model}}`: no address, no key, no revision. A lane given is one turn of the profile,
 /// counted against its limit as a chat's turn is (the machine asks once before each of its turns); past the limit
 /// it is `{refused: {code: "limit"}}`. No lane counts nothing. `message` is the letter of the turn asked for, when
-/// the caller says it: one that names files is answered with `message`, the letter with their text in it, and
-/// `files`, their ids, since the line of a fleet machine opens no file (`attachments::inlined`); a file that cannot
-/// go is `{refused: {code: "attachments_unsupported", error}}` before the turn is counted.
+/// the caller says it: one that names files is answered with `message`, the letter with the text of those that fit
+/// and the command that takes each of the others, and `files`, the ids of the former (`attachments::inlined`); a file
+/// the agent may not have is `{refused: {code: "attachments_unsupported", error}}` before the turn is counted.
 ///
 /// With `asked`, what is kept of that letter answers first, before anything of a lane: `{reply}`, or
 /// `{refused: {code: "request_mismatch" | "outcome_unknown", error}}`, with nothing counted. A lane is given only
@@ -119,6 +128,7 @@ pub(super) fn lane(
         activity::report(Source::Subscription, &target.id, State::Limit);
         return refused("limit");
     }
+    paid().insert((target.id.clone(), agent.to_owned()));
     let mut given =
         json!({ "lane": { "kind": target.kind, "protocol": protocol, "model": model } });
     if let Some(letter) = letter {
@@ -161,7 +171,7 @@ pub(super) fn done(
 
 /// One model request of an agent's line on a fleet machine, relayed to the sealed point of the agent's profile
 /// and answered whole: `{status, contentType, body}`, or `{refused: {code}}` (`sign-in-profile`: this agent's
-/// line is not one a fleet machine may have; `invalid`, `too-large`, `unavailable`). `files` are those `lane` put
+/// line is not one a fleet machine may have; `limit`: the profile's; `invalid`, `too-large`, `unavailable`). `files` are those `lane` put
 /// into the letter: what this request came to is told of each it holds, and an answer with a `status` says
 /// `received: true` once all of them are received.
 pub(super) async fn relay(
@@ -173,12 +183,24 @@ pub(super) async fn relay(
 ) -> Value {
     let mut answer = match reachable(crew, agent) {
         None => refused("sign-in-profile"),
-        Some(target) => match runtime.relay(&target, agent, request).await {
-            Ok(answer) => json!({
-                "status": answer.status, "contentType": answer.content_type, "body": answer.body,
-            }),
-            Err(why) => refused(why.code()),
-        },
+        Some(target) => {
+            // Past the captain's limit nothing is sent.
+            let charge = || {
+                paid().remove(&(target.id.clone(), agent.to_owned()))
+                    || profiles::charge(&target.id).is_ok()
+            };
+            match runtime.relay(&target, agent, request, charge).await {
+                Ok(answer) => json!({
+                    "status": answer.status, "contentType": answer.content_type, "body": answer.body,
+                }),
+                Err(why) => {
+                    if why.code() == "limit" {
+                        activity::report(Source::Subscription, &target.id, State::Limit);
+                    }
+                    refused(why.code())
+                }
+            }
+        }
     };
     if files.is_empty() {
         return answer;

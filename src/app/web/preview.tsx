@@ -1,8 +1,9 @@
 import Phones, { useOnlinePhones } from "../../slices/shared/phones/ui/web/view";
+import { flushSync } from "react-dom";
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { useCopy, useLocale } from "#locale";
 import { Button, Notice, Window } from "#controls";
-import { listModels, periodLabel, readTokens, retryHandIn, runtimeFacts, useClientUpdates, useUsage, withNoTelemetry, ProviderLink, request } from "../../slices/shared/providers/ui/web";
+import { listModels, periodLabel, readTokens, retryHandIn, runtimeFacts, useClientUpdates, useUsage, useSignIns, sameKind, twinOf, withNoTelemetry, ProviderLink, request } from "../../slices/shared/providers/ui/web";
 import { backend } from "./route";
 import { firstPanels, knownOf, talkOf, useAddressHost, useAddressStart } from "./hostAddress";
 import CanonApproval from "../../slices/shared/canon-approval/ui/web";
@@ -10,7 +11,7 @@ import Settings, { config, normalise, startingSettings, UpdateWindow } from "../
 import { useExecution } from "./execution";
 import { useQuietStatus } from "../../platform/web/ui/status";
 import { words } from "./words";
-import Crew, { configureHire, queueNewMembers, agentPrompt, skillIds, skillLibraryOptions, PROVIDER_NAMES, providerId, activeAccount, confirmSubscription, staffPlan, galleryCast, localizeTeam, leaders, FirstConnection, savedTeam, saveTeam, inLanguage, profileChanged, startingCrew, chatGate, renameCaptain, captainOf, connectedAgent, localMachine, namesById, officer, OFFICER_ID, reachable, keepHidden, firstAgentId, officerOf, dismissedIds, goneIds, rosterOf, namedCrew, buildHostContacts, useExclusion } from "../../slices/shared/crew/ui/web";
+import Crew, { configureHire, queueNewMembers, agentPrompt, skillIds, skillLibraryOptions, PROVIDER_NAMES, providerId, activeAccount, confirmSubscription, staffPlan, galleryCast, localizeTeam, leaders, FirstConnection, savedTeam, saveTeam, inLanguage, profileChanged, startingCrew, chatGate, renameCaptain, captainOf, connectedAgent, localMachine, namesById, officer, OFFICER_ID, reachable, keepHidden, firstAgentId, officerOf, dismissedIds, goneIds, rosterOf, namedCrew, buildHostContacts, useExclusion, capWait } from "../../slices/shared/crew/ui/web";
 import { createDepartment, fetchDepartments, type Department, createPlanDepartments } from "../../slices/shared/departments/ui/web";
 import ProjectTools, {
   ProjectToolProposalDialog,
@@ -22,14 +23,14 @@ import { portraitUrl } from "../../platform/web/portrait";
 import { type Project } from "./project";
 import { currentPurpose } from "./expedition";
 import { earnedMaterials, localLedger, mayLaunch, phoneText, saveTasks, taskWords } from "../../slices/shared/assignments/ui/web";
-import Membership, { AccountEmail, updateProfile } from "../../slices/shared/membership/ui/web";
-import Machines, { allOffline, keepMachines, listingInterval, listMachines } from "../../slices/shared/machines/ui/web";
+import Membership, { AccountEmail, updateProfile, removePerson } from "../../slices/shared/membership/ui/web";
+import Machines, { allOffline, keepMachines, listingInterval, listMachines, revokeMachine } from "../../slices/shared/machines/ui/web";
 import PublicLink, { ensureAddress } from "../../slices/shared/public-link/ui/web/view";
 import Repository, { readRepository } from "../../slices/shared/repository/ui/web/view";
-import { Review, useMission, proposalSchema, canShowPreparePlan, goalContinuationRule, planSchemaFor, hasMissionButtons, isDialogue, mayOpenOfficer, officerReadiness, officerSeat, officerWords, withOfficer, officerInstructions, prepareGate, conversationOf, withoutOpeningLabel, type QueueState, attemptAnswered, attemptTurnKey, forgetAttempt, heldChances, openingRequestId, redeliver, releasedOpening, heldDelivery, heldKey, holdMore, heldRequestId, opensOfficerChat, releaseHeld, resumesOfficerThread, withFiles } from "../../slices/shared/first-officer/ui/web";
+import { Review, useMission, goalContinuationRule, isDialogue, mayOpenOfficer, officerReadiness, officerSeat, officerWords, withOfficer, officerInstructions, conversationOf, withoutOpeningLabel, type QueueState, attemptAnswered, attemptTurnKey, forgetAttempt, heldChances, openingRequestId, redeliver, releasedOpening, heldDelivery, heldKey, holdMore, heldRequestId, opensOfficerChat, releaseHeld, resumesOfficerThread, withFiles } from "../../slices/shared/first-officer/ui/web";
 import { useCompanyClock } from "../../slices/shared/control/ui/web";
 import { proposeScheduleIntent } from "../../slices/shared/schedules/ui/web";
-import { awaitDecision, directScope, historyFromLog, joinPrompts, readDirectHistory, createTurnKeyGenerator, stableRequestId, deliverLetter, savedError, wasSavedError } from "../../slices/shared/inbox/ui/web";
+import { awaitDecision, directScope, historyFromLog, joinPrompts, readDirectHistory, closePlan, createTurnKeyGenerator, stableRequestId, deliverLetter, savedError, wasSavedError } from "../../slices/shared/inbox/ui/web";
 import TeamLog, { WorkChat, keepParticipants, consentWords, type MeetingSession, meetingSession, refusalText, meetingToolPrompt, chatAnswer } from "../../slices/shared/team-log/ui/web";
 import type {
   Brief,
@@ -68,7 +69,6 @@ import { afterWizard, guideStep, Intro, opensGuide, shipNameOf, type Profile } f
 import Vault from "../../slices/shared/vault/ui/web/view";
 import { fetchAgentSkillInstructions } from "../../slices/shared/skills/ui/web";
 import Assignments from "../../slices/shared/assignments/ui/web";
-import { useReviewHost } from "./reviewLetter";
 import { saveBoard } from "./boardApproval";
 import { read, save } from "#storage";
 import { type Panel, windowOf } from "./panel";
@@ -80,13 +80,13 @@ import { profileOptions } from "../../slices/shared/crew/ui/web";
 import type { ConsentPlan, PendingConsent } from "../../slices/shared/team-log/ui/web";
 import { ActionConsent } from "./ActionConsent";
 import { useCentreGroups } from "./centreGroups";
-import { useCommsHost, useHostInbox, type HistoryEntry } from "./delivery";
+import { useCommsHost, useHostInbox } from "./delivery";
 import { bridgeVoice, voiceTo } from "./bridgeVoice";
 import { loadChatOf } from "./officerChat";
 import { MemberTools } from "./MemberTools";
-import { taskCopyTools } from "./TaskCopyTools";
 import { teamDepartmentsOf, teamDirectoryOf } from "./teamMap";
 import { acceptedPlan } from "./acceptPlan";
+import { pinFiles } from "../../slices/shared/message-media/ui/web";
 import { afterSignIn, renewedProfile, repeatSignIn, type Pending } from "./signInAgain";
 import { MessengerLinks } from "./services";
 import { TerminalPage, useSetupTerminal, signInFor, ownAccount } from "./TerminalPage";
@@ -161,7 +161,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
   const panels: Panel[] = world === false && stack.length === 0 ? ["tasks"] : stack;
   const panel = panels.at(-1);
   const listingMachines = panel === "crew" || panel === "add";
-  const rosterDirectory = useUsage(directory, canLink && panel === "crew", backend);
+  const rosterDirectory = useSignIns(useUsage(directory, canLink && panel === "crew", backend), canLink && panel === "crew", backend);
   // A local viewer's previous trip must never seed a new hosted ship.
   const inFlight = artOnly || (started && confirmed && !!purpose.title.trim());
   const [initialElapsed] = useState(() => hosted ? 0 : readFlightSeconds());
@@ -223,14 +223,12 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
   const [consentBusy, setConsentBusy] = useState(false);
   const [consentError, setConsentError] = useState("");
   const [officerBusy, setOfficerBusy] = useState(false);
-  const [prepareNote, setPrepareNote] = useState<string>();
   // Request ids this page handed to the inbox, and the captain's letters the queue reports as waiting for a sender.
   const sentRef = useRef(new Set<string>());
   const [due, setDue] = useState<QueueState["due"]>([]);
   const triedDueRef = useRef<QueueState["due"]>(undefined);
   const nextTurnKey = useRef(createTurnKeyGenerator()).current;
   const officerBusyRef = useRef(false);
-  const prepareInflightRef = useRef(false);
   // Remembered across reloads in the host's storage (like «started»): the officer's first chat is opened once, not at every entry.
   const prompted = useRef(read("officerPrompted") === true);
 
@@ -248,7 +246,9 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
   };
   const back = () => setPanels((stack) => stack.slice(0, -1));
   // The window under an open terminal: only the crew card stays mounted there, so its draft survives (F76).
-  const shownPanel = panel === "terminal" ? (panels.at(-2) === "crew" ? "crew" : undefined) : panel;
+  // A chat opened from a card leaves the card mounted too, so back finds it as it was.
+  const overCard = (panel === "terminal" || panel === "chat") && panels.at(-2) === "crew";
+  const shownPanel = overCard ? "crew" : panel === "terminal" ? undefined : panel;
   const close = () => {
     setPanels([]);
     setPending(undefined);
@@ -322,7 +322,6 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
   const subscription = activeAccount(directory, mira);
   const connected = !!subscription;
   useEffect(() => {
-    setPrepareNote(undefined);
   }, [mission.serial, hasMissionThread]);
 
   useEffect(() => {
@@ -357,7 +356,6 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
   const clientsShown = panel === "terminal" && !!ownAccount(directory, terminalId, canLink);
   const clientUpdates = useClientUpdates(backend("local"), terminalId, clientsShown);
   const items = purpose.tasks;
-  const review = useReviewHost({ items, execution, canLink, meet: openMeeting });
   const life = useLife(!!server && world === true && (!panel || panel === "crew"));
   const crewNames = useMemo(
     () => namesById(directory),
@@ -427,15 +425,6 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
   };
   const rosterIds = useMemo(() => rosterOf(directory, gone), [directory, gone]);
   const leaderIds = useMemo(() => leaders(directory.members), [directory.members]);
-  const exclusion = useExclusion({
-    directory,
-    owner,
-    server,
-    newRequestId: (id) => stableRequestId("exclude", id, nextTurnKey(), id),
-    excluded: (id) => {
-      if (panel === "terminal" && terminalId === id) back();
-    },
-  });
   const { contacts, bridgeContacts, workingIds } = buildHostContacts({
     directory,
     roster,
@@ -444,6 +433,18 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     labels: { off: t.off, away: t.away, board: t.board },
     artOnly,
     fallbackPortrait: artOnly ? { sheet: portraits, pictures } : undefined,
+  });
+  const exclusion = useExclusion({
+    directory,
+    owner,
+    server,
+    newRequestId: (id) => stableRequestId("exclude", id, nextTurnKey(), id),
+    excluded: (id) => {
+      if (panel === "terminal" && terminalId === id) back();
+    },
+    person: canLink
+      ? { working: workingIds, signOut: (account) => deleteSignIn(account), disconnect: revokeMachine, save: commitDirectory, remove: removePerson }
+      : undefined,
   });
   const project: Goal = goalOf(purpose, confirmed, directory.members);
   const sandboxSnapshot: SandboxSnapshot = useMemo(() => {
@@ -500,8 +501,8 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
   const reload = useRef({ receive, language });
   reload.current = { receive, language };
   useEffect(() => {
-    // The card under an open terminal keeps its member (F76).
-    if (panel !== "crew" && !(panel === "terminal" && panels.at(-2) === "crew")) openProfile(undefined);
+    // The card under an open terminal or talk keeps its member (F76).
+    if (panel !== "crew" && !overCard) openProfile(undefined);
   }, [panel, panels]);
   useEffect(
     () =>
@@ -659,7 +660,19 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
       setPending(undefined);
       back();
     };
-    afterSignIn(pending, close, () => connect(pending, profileId));
+    afterSignIn(pending, close, () => {
+      // F100: the same account as a record that is there joins it instead of standing beside it.
+      if (!sameKind(hiringTeam.current, pending.account).length) return connect(pending, profileId);
+      void twinOf(hiringTeam.current, pending.account, profileId, backend).then((twin) => {
+        if (!twin) return connect(pending, profileId);
+        // Signed in there already: that record takes the fresh sign-in and nothing else. The old one stays on the
+        // computer: removing it would take its conversations' history with it.
+        if (twin.machineId === pending.account.machineId) return connect({ ...pending, account: twin }, profileId);
+        const { name, cap, enabled } = twin;
+        const account = { ...pending.account, name, cap, enabled, group: twin.group ?? twin.id };
+        connect({ ...pending, account }, profileId);
+      });
+    });
   }
   function connect(pending: Pending, profileId: string) {
     const linked = confirmSubscription(hiringTeam.current, pending.account, profileId, language, pending.target, gone);
@@ -714,6 +727,8 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     // Read after the plan: the stored crew, too, is the one of now.
     const data = keepHidden(server?.crew(), plan.crew);
     const next = plan.purpose;
+    // The captain's files of this talk are on the tasks before the first letter of a task is written.
+    if (server) await pinFiles(`direct:${officerId}`, brief.tasks.map((task) => task.id));
     if (server)
       await server.start({
         crew: data,
@@ -736,6 +751,11 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     if (brief.departments?.length) void setUpDepartments(brief.departments);
   }
 
+  // Another tab or device approved the goal: its talk of the goal is over here too, and nothing is complained of.
+  useEffect(() => {
+    if (confirmed && mission.thread?.kind === "main") mission.stop();
+  }, [confirmed]);
+
   // The departments of the approved plan. A failure is told and changes nothing about the plan or its launch.
   async function setUpDepartments(planned: NonNullable<Brief["departments"]>) {
     try {
@@ -755,6 +775,8 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
       return;
     }
     setConsentBusy(true);
+    // Only the one applied goes: another may have come meanwhile and still waits.
+    const done = () => setPendingConsent((now) => (now === pendingConsent ? undefined : now));
     setConsentError("");
     try {
       switch (plan.kind) {
@@ -763,20 +785,20 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
           await proposeScheduleIntent({
             requestId: consent.id,
             actorId: consent.actorId,
-            targetAgentId: consent.actorId,
+            targetAgentId: consent.targetId ?? consent.actorId,
             userInstruction: consent.userInstruction,
             order: consent.order,
             minutes: consent.minutes,
             at: consent.at,
             timeZone: consent.timeZone,
           });
-          setPendingConsent(undefined);
+          done();
           inform("");
           announce(t.consentApplySchedule);
           break;
         }
         case "meeting":
-          setPendingConsent(undefined);
+          done();
           openMeeting(plan.ids, plan.options);
           break;
         case "direct": {
@@ -790,7 +812,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
             scope: directScope(consent.actorId),
             source: "colleague",
           });
-          setPendingConsent(undefined);
+          done();
           inform("");
           announce(t.consentSent);
           break;
@@ -803,71 +825,12 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     }
   }
 
-  async function preparePlan() {
-    const gate = prepareGate({
-      hasThread: !!mission.thread,
-      hasOfficer: !!mira,
-      busy: officerBusyRef.current || prepareInflightRef.current,
-      preparing: mission.preparing,
-      canPrepare: mission.canPrepare,
-      paused,
-      linked: canLink && !!subscription,
-    });
-    if (gate !== "go") return;
-    if (!mission.thread || !mira || !subscription) return;
-    setPrepareNote(undefined);
-    prepareInflightRef.current = true;
-    const serial = mission.serial;
-    let attempt: Parameters<typeof attemptAnswered>[1] | undefined;
-    const responseSchema =
-      planSchemaFor(subscription.provider, mission.thread.kind, proposalSchema);
-    try {
-      const skillBlocks = await fetchAgentSkillInstructions(mira.id, "en");
-      const instructions = officerInstructions(agentPrompt(mira, "en"), skillBlocks);
-      const reply = await mission.prepare(
-        (prompt: string, history: readonly HistoryEntry[], visible: string) => {
-          const publicInput = visible.trim() || mission.text.prepare;
-          attempt = { kind: "prepare", recipient: mira.id, scope: heldAtRef.current };
-          const turnKey = attemptTurnKey({ read, save }, { ...attempt, text: publicInput }, nextTurnKey);
-          const reqId = markSent(stableRequestId("prepare", mira.id, turnKey, publicInput));
-          return deliverLetter({
-            recipientId: mira.id,
-            requestId: reqId,
-            scope: "mission",
-            inbox,
-            onSaved: () => attempt && attemptAnswered({ read, save }, attempt),
-            run: () =>
-              deliverOfficerMission({
-                id: reqId,
-                recipientId: mira.id,
-                prompt,
-                visible: publicInput,
-                responseSchema,
-                history,
-                senderId: server?.session.user?.id,
-              }),
-          });
-        },
-        instructions,
-      );
-      if (attempt) attemptAnswered({ read, save }, attempt);
-      if (missionSerialRef.current !== serial || !missionActiveRef.current) return;
-      const text = reply.trim();
-      if (text) setPrepareNote(text);
-    } catch {
-      // No technical or queue complaint banner in chat; the button stays ready for another try.
-    } finally {
-      prepareInflightRef.current = false;
-    }
-  }
-
   const missionReply =
     mission.thread && mira && seat === "present"
       ? async (input: string, told?: (receipt: Receipt) => void) => {
           if (paused) throw Error(t.paused);
           if (officerBusyRef.current && !confirmed) chances.renew();
           if (!canLink || !subscription || (officerBusyRef.current && !confirmed)) return hold(input);
-          setPrepareNote(undefined);
           const attempt = { kind: "mission" as const, recipient: mira.id, scope: heldAtRef.current };
           const turnKey = attemptTurnKey({ read, save }, { ...attempt, text: input }, nextTurnKey);
           const answer = await askOfficer(
@@ -1132,70 +1095,33 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
   };
   const restoreRef = useRef(restoreState);
   restoreRef.current = restoreState;
+  const waitNote = (id: string) => capWait(directory, id, language);
   // The officer's chat holds only what was said; its first turn is the model's own (`open`).
   const loadConversation = useCallback((id: string) => loadChatOf(id, () => restoreRef.current), []);
 
-  const canPrepareNow = canShowPreparePlan({
-    hasThread: hasMissionThread,
-    hasOfficer: !!mira,
-    canLink,
-    connected,
-    paused,
-    canPrepare: mission.canPrepare,
-    preparing: mission.preparing,
-    officerBusy,
-  });
-  const showMissionButtons = hasMissionButtons({
-    thread: mission.thread,
-    canPrepare: canPrepareNow,
-    preparing: mission.preparing,
-    confirmed,
-  });
   const actions =
-    (mission.thread && showMissionButtons) || prepareNote ? (
-      <>
-        {prepareNote && (
-          <div className={styles.prepareNote} role="status">
-            <span>{prepareNote}</span>
-            <button
-              type="button"
-              className={styles.prepareClose}
-              aria-label={t.dismiss}
-              onClick={() => setPrepareNote(undefined)}
-            >
-              ×
-            </button>
-          </div>
-        )}
-        {mission.thread && showMissionButtons && (
-          <div className={styles.discussion}>
-            {canPrepareNow && (
-              <Button variant="secondary" onClick={() => void preparePlan()}>
-                {mission.text.prepare}
-              </Button>
-            )}
-            {mission.preparing && (
-              <span className={styles.preparing} role="status">
-                {t.preparing}
-              </span>
-            )}
+    mission.thread && (mission.thread.plan || confirmed) ? (
+      <div className={styles.discussion}>
             {mission.thread.plan && (
               <Button
                 variant="primary"
-                disabled={mission.preparing || officerBusy}
+                disabled={officerBusy}
                 onClick={() => mission.review(true)}
               >
                 {mission.text.review}
               </Button>
             )}
-            {(confirmed || mission.thread.plan) && (
-              <Button variant="ghost" onClick={mission.stop}>
-                {mission.text.cancel}
-              </Button>
-            )}
-          </div>
-        )}
-      </>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                // The closed plan stays closed: the server keeps that, not this tab.
+                if (comms.plan && mira) void closePlan(mira.id, comms.plan.id);
+                mission.stop();
+              }}
+            >
+              {mission.text.cancel}
+            </Button>
+      </div>
     ) : board.draft ? (
       <div className={styles.discussion}>
         <Button variant="primary" onClick={() => setPreviewBoard(true)}>
@@ -1355,8 +1281,18 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     sendChat(id, text, log, undefined, told);
   const officerRevision = `${mission.serial}:${chatVersion}`;
   const comms = useCommsHost({ canLink, server, mira, workId, bridgeContacts, groups, selectWorkId, closeMeeting, sendChat: sendDirectChat, officerReply: missionReply, actions,
-    projectToolChat, paused, connect: address.connect, officerRevision });
+    projectToolChat, paused, connect: address.connect, officerRevision, inbox });
+  // The plan the officer showed in the talk, wherever it was asked from, becomes the card to look at and approve.
+  useEffect(() => {
+    if (comms.plan && !confirmed) mission.take(comms.plan);
+  }, [comms.plan?.id, comms.plan?.go, mission.serial, hasMissionThread, officerBusy, confirmed]);
   const { officerReply } = comms;
+  function openAgentChat(id: string) {
+    // Named anew: a narrow chat left on its list shows the talk again.
+    flushSync(() => selectWorkId(undefined));
+    comms.workChat.onSelectThread({ kind: "direct", id });
+    go("chat");
+  }
   function openAgentTerminal(id: string, from: typeof terminalFrom) {
     openTerminal(id);
     setTerminalFrom(from);
@@ -1443,7 +1379,6 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
         elapsedSeconds={inFlight ? clock.seconds : 0}
         canPause={inFlight && clock.canControl}
         meetingIds={meetingIds}
-        teamReviews={review.reviews}
         voice={canLink && server?.session.user ? bridgeVoice : undefined}
         sendVoice={voiceTo({ officerId: mira?.id, officerReply, reply: comms.reply })}
         onProfile={(id) => {
@@ -1531,7 +1466,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
       {clock.dialog}
       {(workOpened || meeting) && (
         <div hidden={panel !== "chat"}>
-          <Window title={t.chat} onClose={() => { if (panel === "chat") close(); }}>
+          <Window title={t.chat} onClose={() => { if (panel === "chat") close(); }} back={panel === "chat" && overCard ? back : undefined}>
             <WorkChat
               key={comms.key + resetVersion}
               visible={panel === "chat"}
@@ -1543,6 +1478,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
               onConnect={() => go("add")}
               loadConversation={loadConversation}
               {...comms.workChat}
+              waitNote={waitNote}
               meeting={meeting ? (
                 <TeamLog
                   directory={directory}
@@ -1673,14 +1609,15 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
         </Window>
       )}
       {shownPanel && shownPanel !== "chat" && !showGuide && (
-        <div inert={panel === "terminal"}>
+        <div inert={panel === "terminal"} hidden={panel === "chat"}>
           <Window
             key={windowOf(shownPanel)}
             title={shownPanel === "dashboard" ? label : t[shownPanel]}
-            onClose={close}
+            onClose={() => { if (panel !== "chat") close(); }}
             back={
               panels.length > 1
                 ? () => {
+                    if (panel === "chat") return;
                     setPending(undefined);
                     if (shownPanel === "phone") setPhoneDraft(undefined);
                     back();
@@ -1752,10 +1689,11 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
                 }
                 guided={false}
                 paused={paused}
-                {...review.assignments}
+                onRun={canLink ? execution.run : undefined}
+                onReturn={canLink ? execution.run : undefined}
+                onMeeting={canLink ? (task) => openMeeting(task.ownerIds, { task }) : undefined}
                 owner={owner}
-                loadDepartments={server && !server.session.external ? fetchDepartments : undefined}
-                copyTools={canLink ? taskCopyTools : undefined}
+                canAttach={canLink}
                 retryHandIn={canLink ? retryHandIn : undefined}
                 onSave={editItems}
               />
@@ -1805,6 +1743,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
                   onSignIn={canLink ? signInAgain : undefined}
                   onDeleteSignIn={canLink && owner ? deleteSignIn : undefined}
                   onTerminal={(id) => openAgentTerminal(id, "profile")}
+                  onChat={openAgentChat}
                   onExclude={owner && server ? exclusion.request : undefined}
                 />
               </>

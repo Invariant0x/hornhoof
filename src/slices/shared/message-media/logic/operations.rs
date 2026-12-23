@@ -4,13 +4,16 @@
 //! its CLI made of it in the turn (`delivered`).
 use app_core::access::Principal;
 use app_platform::operations::OperationError;
-use app_platform::storage::SliceStore;
+use app_platform::storage::{SliceStore, StoreError};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 
 use super::api::media::{self, Thread};
-use super::api::{Attachment, Delivery, paths};
+use super::api::{Attachment, Delivery, paths, refer};
 
+const PASSED: &str = "passed";
+
+pub(super) mod lines;
 mod rooms;
 
 const MAX_FILES: usize = 4;
@@ -25,8 +28,103 @@ pub(super) fn handle(who: &Principal, op: &str, input: Value) -> Result<Value, O
         "release" => release(&store, who, &input),
         "export" => export(&store, who, &input),
         "delivered" => delivered(&store, who, &input),
+        "hand" => hand(&store, &input),
+        "names" => names(&store, &input),
+        "line" => input["agent"]
+            .as_str()
+            .and_then(|agent| lines::open(agent, input["task"].as_str()))
+            .ok_or(OperationError::Internal),
+        "line_end" => {
+            lines::close(input["token"].as_str().unwrap_or_default());
+            Ok(json!({}))
+        }
+        "on" => {
+            let agent = input["agent"]
+                .as_str()
+                .ok_or(OperationError::Invalid("agent"))?;
+            lines::on(agent, input["task"].as_str());
+            Ok(json!({}))
+        }
+        "agent" => lines::of_machine(&store, input),
         _ => Err(OperationError::UnknownOperation),
     }
+}
+
+/// `{agent, file, thread}`: the file the agent names (by id or name, of those it may see) as a file of another
+/// conversation, the same bytes, there for good: a letter or a task names it next.
+fn hand(store: &SliceStore, input: &Value) -> Result<Value, OperationError> {
+    let word = |key: &'static str| input[key].as_str().ok_or(OperationError::Invalid(key));
+    let (agent, wanted) = (word("agent")?, word("file")?);
+    let thread = Thread::parse(word("thread")?).ok_or(OperationError::Invalid("thread"))?;
+    let Some((from, found)) = lines::named(store, agent, None, wanted) else {
+        return Ok(refused("media_not_found", None));
+    };
+    let copy = refer(
+        store,
+        &from,
+        &found,
+        &thread,
+        super::api::now_ms(),
+        Some(PASSED),
+    )
+    .map_err(|_| OperationError::Internal)?;
+    Ok(
+        json!({ "outcome": "handed", "id": copy.id, "name": copy.name, "type": copy.mime, "size": copy.size }),
+    )
+}
+
+/// `{thread}`: the names of the files that are there for good in this conversation.
+fn names(store: &SliceStore, input: &Value) -> Result<Value, OperationError> {
+    let thread = input["thread"]
+        .as_str()
+        .and_then(Thread::parse)
+        .ok_or(OperationError::Invalid("thread"))?;
+    let names: Vec<String> = super::api::store::records(store)
+        .into_iter()
+        .filter(|(of, a)| *of == thread && a.is_sent())
+        .map(|(_, a)| a.name)
+        .collect();
+    Ok(json!({ "names": names }))
+}
+
+/// The captain's files of a talk that stand on no task yet go with these tasks, as references to the same bytes.
+pub(super) fn pin(
+    store: &SliceStore,
+    talk: &Thread,
+    tasks: &[Thread],
+    now: u64,
+) -> Result<(), StoreError> {
+    let _one = super::api::store::RECORDS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let all = super::api::store::records(store);
+    for (of, file) in &all {
+        // An agent's file in the talk, its own or passed by a colleague, is not the captain's.
+        let agents = file
+            .attached_to
+            .as_deref()
+            .is_some_and(|mark| mark == PASSED || mark.starts_with(lines::MADE));
+        if of != talk || agents || !file.is_sent() {
+            continue;
+        }
+        let original = file.original(talk);
+        let on: Vec<&Thread> = all
+            .iter()
+            .filter(|(at, a)| {
+                matches!(at, Thread::Meeting(scope) if scope.starts_with("task/"))
+                    && a.source.as_ref() == Some(&original)
+            })
+            .map(|(at, _)| at)
+            .collect();
+        // On a task of another plan: it went with that one. On some of these: a repeat finishes the rest.
+        if on.iter().any(|at| !tasks.contains(at)) {
+            continue;
+        }
+        for task in tasks.iter().filter(|task| !on.contains(task)) {
+            refer(store, talk, file, task, now, Some("task"))?;
+        }
+    }
+    Ok(())
 }
 
 fn refused(reason: &str, id: Option<&str>) -> Value {
@@ -41,7 +139,7 @@ fn record(
     thread: &Thread,
     id: &str,
 ) -> Result<Option<Attachment>, OperationError> {
-    super::api::stored(store, thread, id).map_err(|_| OperationError::Internal)
+    super::api::store::record(store, thread, id).map_err(|_| OperationError::Internal)
 }
 
 pub(super) fn attach(
@@ -120,8 +218,6 @@ pub(super) fn attach(
     Ok(json!({ "outcome": "attached", "files": files, "taken": taken }))
 }
 
-/// The letter that took these files was not written after all: they are drafts again. Only the
-/// files bound to exactly this letter change.
 /// The letter that took these files was written: they are sent. Only files bound to exactly this
 /// letter change.
 pub(super) fn confirm(
@@ -239,6 +335,38 @@ fn let_go(
     Ok(released)
 }
 
+/// The agent of this direct conversation, when `who` is its line: the crew principal `crew:<agentId>`, never the
+/// owner, of an agent who was not excluded.
+fn lane_agent<'a>(who: &Principal, thread: &'a Thread) -> Option<&'a str> {
+    let Thread::Direct(agent) = thread else {
+        return None;
+    };
+    let own = !who.owner
+        && app_platform::documents::crew_actor(who) == Some(agent.as_str())
+        && !app_core::exclusion::is_excluded(agent);
+    own.then_some(agent.as_str())
+}
+
+/// A file that was sent to the agent, with the conversation that holds it: its own, or a room's. `Err`: why not.
+fn sent_to(
+    store: &SliceStore,
+    who: &Principal,
+    thread: &Thread,
+    id: &str,
+    agent: &str,
+) -> Result<Result<(Thread, Attachment), &'static str>, OperationError> {
+    Ok(match record(store, thread, id)? {
+        // Only a file whose letter was written: not a draft, not one still being bound.
+        Some(a) if !a.is_sent() => Err("not_attached"),
+        Some(a) => Ok((thread.clone(), a)),
+        None => match rooms::find(store, id)? {
+            Some((room, a)) if rooms::receives(who, &room, &a, agent)? => Ok((room, a)),
+            Some(_) => Err("not_yours"),
+            None => Err("media_not_found"),
+        },
+    })
+}
+
 pub(super) fn export(
     store: &SliceStore,
     who: &Principal,
@@ -251,32 +379,18 @@ pub(super) fn export(
         .as_str()
         .filter(|id| media::valid_id(id))
         .ok_or(OperationError::Invalid("id"))?;
-    // The agent's line acts as its crew principal (`crew:<agentId>`, never the owner).
-    let agent = match &thread {
-        Thread::Direct(agent)
-            if !who.owner
-                && app_platform::documents::crew_actor(who) == Some(agent.as_str())
-                && !app_core::exclusion::is_excluded(agent) =>
-        {
-            agent.as_str()
-        }
-        Thread::Direct(_) => return Ok(refused("not_yours", Some(id))),
+    let Some(agent) = lane_agent(who, &thread) else {
         // A room's file is asked for in the agent's own direct thread, as every file is.
-        Thread::Group(_) | Thread::Meeting(_) => {
-            return Ok(refused("invalid_thread", Some(id)));
-        }
+        let reason = if thread.is_room() {
+            "invalid_thread"
+        } else {
+            "not_yours"
+        };
+        return Ok(refused(reason, Some(id)));
     };
-    let (from, a) = match record(store, &thread, id)? {
-        // Only a file whose letter was written: not a draft, not one still being bound.
-        Some(a) if a.attached_to.is_none() || a.pending_since_ms.is_some() => {
-            return Ok(refused("not_attached", Some(id)));
-        }
-        Some(a) => (thread.clone(), a),
-        None => match rooms::find(store, id)? {
-            Some((room, a)) if rooms::receives(who, &room, &a, agent)? => (room, a),
-            Some(_) => return Ok(refused("not_yours", Some(id))),
-            None => return Ok(refused("media_not_found", Some(id))),
-        },
+    let (from, a) = match sent_to(store, who, &thread, id, agent)? {
+        Ok(found) => found,
+        Err(reason) => return Ok(refused(reason, Some(id))),
     };
     let (offset, len) = piece_of(input, a.size)?;
     let Some(blob) = super::api::blob_of(&a, &from) else {
@@ -321,16 +435,7 @@ pub(super) fn delivered(
         .as_str()
         .filter(|id| media::valid_id(id))
         .ok_or(OperationError::Invalid("id"))?;
-    let agent = match &thread {
-        Thread::Direct(agent)
-            if !who.owner
-                && app_platform::documents::crew_actor(who) == Some(agent.as_str())
-                && !app_core::exclusion::is_excluded(agent) =>
-        {
-            agent.as_str()
-        }
-        _ => return Err(OperationError::Forbidden),
-    };
+    let agent = lane_agent(who, &thread).ok_or(OperationError::Forbidden)?;
     let cli = input["cli"]
         .as_str()
         .filter(|c| CLIS.contains(c))
@@ -342,16 +447,9 @@ pub(super) fn delivered(
     let _one = super::api::store::RECORDS
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    let (from, mut a) = match record(store, &thread, id)? {
-        Some(a) if a.attached_to.is_none() || a.pending_since_ms.is_some() => {
-            return Ok(refused("not_attached", Some(id)));
-        }
-        Some(a) => (thread.clone(), a),
-        None => match rooms::find(store, id)? {
-            Some((room, a)) if rooms::receives(who, &room, &a, agent)? => (room, a),
-            Some(_) => return Ok(refused("not_yours", Some(id))),
-            None => return Ok(refused("media_not_found", Some(id))),
-        },
+    let (from, mut a) = match sent_to(store, who, &thread, id, agent)? {
+        Ok(found) => found,
+        Err(reason) => return Ok(refused(reason, Some(id))),
     };
     a.delivery = Some(Delivery {
         cli: cli.to_owned(),

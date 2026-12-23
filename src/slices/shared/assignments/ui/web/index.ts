@@ -2,11 +2,3 @@ export { earnedMaterials, mayLaunch, phoneText, readTasks, localLedger, saveTask
 export { default } from "./view";
 export { useTaskExecution, type ExecutionPorts } from "./useExecution";
 export { taskWords } from "./words";
-export {
-  assignReviewer,
-  eligibleReviewers,
-  isDevelopment,
-  reviewOf,
-  reviewPassed,
-  teamReviews,
-} from "./review";

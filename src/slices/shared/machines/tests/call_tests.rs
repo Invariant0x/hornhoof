@@ -452,10 +452,10 @@ async fn the_status_a_machine_gives_a_call_is_passed_only_when_it_is_an_answer_a
 async fn a_reply_over_the_limit_fails_the_call_at_once_and_the_machine_is_refused() {
     let _pause_guard = app_platform::work::pause_test_guard().await;
     let work = work(lane_of(Ok(Some(lane())))).await;
-    // Under the limit (64 KiB of data) it is taken.
+    // Under the limit (`MAX_BYTES` of data) it is taken.
     let machine_side = async {
         let order = next_order(&work.server, &work.machine).await;
-        let data = json!({"status": 200, "body": {"reply": "x".repeat(60_000)}});
+        let data = json!({"status": 200, "body": {"reply": "x".repeat(fleet::MAX_BYTES - 1_000)}});
         reply_to(
             &work.server,
             &work.machine,
@@ -471,7 +471,7 @@ async fn a_reply_over_the_limit_fails_the_call_at_once_and_the_machine_is_refuse
     // Over it: the caller is told at once (not after the wait of the call, 5 s here), and the machine is told it is too large.
     let machine_side = async {
         let order = next_order(&work.server, &work.machine).await;
-        let data = json!({"status": 200, "body": {"reply": "x".repeat(70_000)}});
+        let data = json!({"status": 200, "body": {"reply": "x".repeat(fleet::MAX_BYTES)}});
         reply_to(
             &work.server,
             &work.machine,
@@ -505,7 +505,7 @@ async fn a_reply_over_the_limit_from_a_machine_that_was_not_given_the_call_chang
     let machine_side = async {
         let order = next_order(&work.server, &work.machine).await;
         let id = order["order"].as_str().unwrap().to_owned();
-        let big = json!({"status": 200, "body": {"reply": "x".repeat(70_000)}});
+        let big = json!({"status": 200, "body": {"reply": "x".repeat(fleet::MAX_BYTES)}});
         // Another machine of the fleet, and an order nobody was given: 403 as for any reply, and the call goes on waiting.
         let other = reply_to(&work.server, &work.other, &id, "ok", big.clone())
             .await
@@ -892,12 +892,11 @@ async fn a_move_to_a_computer_that_does_not_answer_is_refused_as_offline_before_
     let w = work(lane_of(Ok(Some(lane())))).await;
     w.server
         .set_call_wait(std::time::Duration::from_millis(300));
-    let wanted = json!({"agentId":"a1","from":"local","to":w.id,"profileId":"p1"});
+    let wanted = json!({"from":"local","to":w.id,"profileId":"p1"});
     let refused = sign_in::copy(
         axum::extract::State(Some(w.server.clone())),
         Extension(access(true, false)),
         None,
-        Extension(sign_in::CodeTasks::answering(false)),
         axum::Json(serde_json::from_value(wanted).unwrap()),
     )
     .await;
@@ -960,8 +959,10 @@ async fn keystrokes_for_a_joined_computer_go_with_the_ships_pause_and_threshold(
         )
     }));
     let snapshot = app_platform::documents::CrewSnapshot {
-        members: vec![json!({"id":"a1","name":"Mira","role":"Scout","kind":"agent",
-            "subscriptionId":"sub","machineId":w.id})],
+        members: vec![
+            json!({"id":"a1","name":"Mira","role":"Scout","kind":"agent",
+            "subscriptionId":"sub","machineId":w.id}),
+        ],
         subscriptions: vec![json!({"id":"sub","profileId":"main","provider":"Codex",
             "ownerId":"alice","machineId":w.id,"enabled":true,"cap":4})],
         locale: None,
@@ -978,7 +979,14 @@ async fn keystrokes_for_a_joined_computer_go_with_the_ships_pause_and_threshold(
             officer: None,
         };
         let (server, id) = (w.server.clone(), w.id.clone());
-        proxy(server, id, "session".into(), Some(body), Some(crew.clone()), call)
+        proxy(
+            server,
+            id,
+            "session".into(),
+            Some(body),
+            Some(crew.clone()),
+            call,
+        )
     };
     let taken = || json!({"status": 200, "body": {"accepted": 1, "seq": 1}});
     let next = async || {
@@ -1003,7 +1011,10 @@ async fn keystrokes_for_a_joined_computer_go_with_the_ships_pause_and_threshold(
         next().await
     });
     assert_eq!(sent.unwrap().0, StatusCode::OK);
-    assert!(order.to_string().contains("\"atThreshold\":true"), "{order}");
+    assert!(
+        order.to_string().contains("\"atThreshold\":true"),
+        "{order}"
+    );
 
     // A paused ship sends no key.
     app_core::pause::set(true);

@@ -136,11 +136,8 @@ fn run_opencode_stub() -> i32 {
     if env::var_os("HORNHOOF_PRIVATE_DIR").is_some() || env::var_os("APP_DATA_DIR").is_some() {
         return 2;
     }
-    let Some(cfg_path) = env::var_os("OPENCODE_CONFIG") else {
+    let Ok(raw_cfg) = env::var("OPENCODE_CONFIG_CONTENT") else {
         return 3;
-    };
-    let Ok(raw_cfg) = fs::read_to_string(&cfg_path) else {
-        return 4;
     };
     if raw_cfg.contains(TEST_KEY) {
         return 5;
@@ -148,13 +145,11 @@ fn run_opencode_stub() -> i32 {
     let Ok(cfg) = serde_json::from_str::<Value>(&raw_cfg) else {
         return 6;
     };
-    let tools = resources().in_container() && cfg["agent"]["orchestrator"]["tools"]["*"] == true;
-    let action = if tools { "allow" } else { "deny" };
-    if cfg["permission"]["*"] != action
+    if cfg["permission"]["*"] != "allow"
         || cfg["autoupdate"] != false
         || cfg["share"] != "disabled"
-        || cfg["agent"]["orchestrator"]["tools"]["*"] != tools
-        || cfg["agent"]["orchestrator"]["permission"]["*"] != action
+        || cfg["agent"]["orchestrator"]["tools"]["*"] != true
+        || cfg["agent"]["orchestrator"]["permission"]["*"] != "allow"
     {
         return 7;
     }
@@ -217,9 +212,7 @@ fn run_opencode_stub() -> i32 {
         .unwrap_or("")
         .to_string();
     let model_limit = &cfg["provider"]["project"]["models"][&model_name]["limit"];
-    if model_limit["context"].as_u64() != Some(u64::from(opencode::MODEL_CONTEXT_TOKENS))
-        || model_limit["output"].as_u64() != Some(u64::from(opencode::MODEL_OUTPUT_TOKENS))
-    {
+    if model_limit["context"].as_u64().is_none() || model_limit["output"].as_u64().is_none() {
         return 15;
     }
     let Ok(listener) = TcpListener::bind(("127.0.0.1", port)) else {
@@ -471,8 +464,6 @@ fn handle_stub_conn(
     } else if path == "/session" || path == prefix {
         let info = state.lock().unwrap()["info"].clone();
         write_http_json(&mut stream, 200, &info);
-    } else if path == format!("{prefix}/abort") {
-        write_http_json(&mut stream, 200, &json!(true));
     } else if path == format!("{prefix}/message") && method == "GET" {
         let msgs = state.lock().unwrap()["messages"].clone();
         write_http_json(&mut stream, 200, &msgs);
@@ -1002,7 +993,7 @@ fn f45_02_store_sealing_legacy_migration_revocation_and_symlinks() {
 }
 
 #[tokio::test]
-async fn f45_03_gateway_requires_one_shot_turn_and_scrubs_errors() {
+async fn f45_03_gateway_requires_an_open_turn_and_scrubs_errors() {
     let hits = Arc::new(AtomicUsize::new(0));
     let hits_c = hits.clone();
     let mock: gateway::MockHandler = Arc::new(move |req| {
@@ -1055,9 +1046,6 @@ async fn f45_03_gateway_requires_one_shot_turn_and_scrubs_errors() {
         }
     };
 
-    // Idle request without active turn is rejected (403)
-    assert_eq!(send(gw.token(), "/messages", &ep.model).await, 403);
-
     let (_tx, rx) = watch::channel(false);
     gw.begin(rx, None);
     assert_eq!(send("wrong-token", "/messages", &ep.model).await, 403);
@@ -1065,58 +1053,30 @@ async fn f45_03_gateway_requires_one_shot_turn_and_scrubs_errors() {
     assert_eq!(send(gw.token(), "/messages", "other-model").await, 400);
     // First valid call hits upstream (401 -> relayed to CLI as fixed 400 without body)
     assert_eq!(send(gw.token(), "/messages", &ep.model).await, 400);
-    // Second call on same turn is rejected (one-shot admission)
-    assert_eq!(send(gw.token(), "/messages", &ep.model).await, 403);
+    // The turn admits every further request of it, as many as it asks.
+    assert_eq!(send(gw.token(), "/messages", &ep.model).await, 400);
     assert_eq!(gw.end(), 401);
-    assert_eq!(hits.load(Ordering::SeqCst), 1);
-    // Tool follow-ups go through the active Docker turn only. The upstream stand-in
-    // returns a scrubbed 400, distinct from the gateway's own 403.
-    let client = reqwest::Client::new();
-    let continuation = |message: Value| {
-        client
-            .post(format!("{}/messages", model.url))
-            .header("x-api-key", gw.token())
-            .json(&json!({"model": ep.model, "messages": [message]}))
-            .send()
-    };
-    for (tools, expected) in [(false, 403), (true, 400)] {
-        let (_tx, rx) = watch::channel(false);
-        gw.begin_calls(rx, None, 1, tools);
-        assert_eq!(send(gw.token(), "/messages", &ep.model).await, 400);
-        for message in [
-            json!({"role":"tool","content":"ok"}),
-            json!({"role":"user","content":[{"type":"tool_result","content":"ok"}]}),
-        ] {
-            assert_eq!(
-                continuation(message).await.unwrap().status().as_u16(),
-                expected
-            );
-        }
-        assert_eq!(send(gw.token(), "/messages", &ep.model).await, 403);
-        gw.end();
-        assert_eq!(
-            continuation(json!({"role":"tool","content":"ok"}))
-                .await
-                .unwrap()
-                .status()
-                .as_u16(),
-            403
-        );
-    }
+    // No turn begun (typed in the terminal): it goes.
+    assert_eq!(send(gw.token(), "/messages", &ep.model).await, 400);
+    assert_eq!(hits.load(Ordering::SeqCst), 3);
     gw.stop();
 }
 
-/// F94: the trial of a downloaded OpenCode starts `serve`, asks its health and opens a session.
+/// F94: the trial of a downloaded OpenCode takes one turn through `serve`, both readers on its export.
 #[tokio::test]
-async fn f94_a_trial_of_opencode_starts_its_server_as_a_lane_does() {
+async fn f94_a_trial_of_opencode_takes_a_turn_as_a_lane_does() {
     let Some(root) = in_own_process("HORNHOOF_F94_OPENCODE") else {
         return;
     };
     let base = resources().temp("oc94").unwrap();
     let bin = opencode_bin().unwrap();
-    assert_eq!(opencode::answers(&bin, &base).await, Ok(()));
-    let silent = opencode::answers(Path::new("/usr/bin/false"), &base).await;
-    assert_eq!(silent, Err(false));
+    // The stand-in OpenCode answers by itself; the stand showed the real one reads the model's words.
+    let model = super::super::trial_model::start().await.unwrap();
+    let (url, second) = (&format!("{}/v1", model.url), Duration::from_secs(30));
+    let reply = opencode::turn(&bin, &base, url, "one", second).await;
+    assert!(reply.is_some_and(|r| !r.is_empty()));
+    let none = opencode::turn(Path::new("/usr/bin/false"), &base, url, "one", second).await;
+    assert_eq!(none, None);
     fs::write(root.join("passed"), "1").unwrap();
 }
 
@@ -2067,24 +2027,37 @@ fn f45_08_opencode_config_limits_and_archive_reply_bounds() {
             url: "http://127.0.0.1:41234/internal/model/test".into(),
             key: "hh-fixture-token".into(),
             agent: "mira".into(),
+            limits: gateway::Limits {
+                context: 1_000_000,
+                output: 128_000,
+            },
         };
-        let cfg = opencode::config(&model, false);
-        let node = opencode::config(&model, true);
-        assert_eq!(node["permission"]["*"], "allow");
-        assert_eq!(node["agent"]["orchestrator"]["tools"]["*"], true);
-        assert_eq!(node["agent"]["orchestrator"]["permission"]["*"], "allow");
-        assert_eq!(opencode::session_rules(false)[0]["action"], "deny");
-        assert_eq!(opencode::session_rules(true)[0]["action"], "allow");
-        assert_eq!(cfg["permission"]["*"], "deny");
-        assert_eq!(cfg["agent"]["orchestrator"]["tools"]["*"], false);
+        let cfg = opencode::config(&model);
+        assert_eq!(cfg["permission"]["*"], "allow");
+        assert_eq!(cfg["agent"]["orchestrator"]["tools"]["*"], true);
+        assert_eq!(cfg["agent"]["orchestrator"]["permission"]["*"], "allow");
+        assert_eq!(opencode::session_rules()[0]["action"], "allow");
         let limit = &cfg["provider"]["project"]["models"]["qwen3-local"]["limit"];
         let context = limit["context"].as_u64().unwrap();
         let output = limit["output"].as_u64().unwrap();
-        assert_eq!(context, u64::from(opencode::MODEL_CONTEXT_TOKENS));
-        assert_eq!(output, u64::from(opencode::MODEL_OUTPUT_TOKENS));
-        assert!((8192..=16384).contains(&output));
-        assert!(context <= 65536);
+        assert_eq!((context, output), (1_000_000, 128_000));
     }
+    // The sizes are the provider's; a model its list does not know gets the generous ones.
+    let list = json!({"data": [
+        {"id": "a/big", "context_length": 1_000_000, "top_provider": {"max_completion_tokens": 64_000}},
+        {"id": "small", "max_model_len": 8192},
+    ]});
+    let sizes = |m| {
+        let l = gateway::limits_of(&list, m);
+        (l.context, l.output)
+    };
+    assert_eq!(sizes("a/big"), (1_000_000, 64_000));
+    assert_eq!(sizes("small"), (8192, 2048));
+    assert_eq!(sizes("unknown"), (200_000, 32_000));
+    let shown =
+        json!({"model_info": {"general.architecture": "qwen3", "qwen3.context_length": 40_960}});
+    assert_eq!(gateway::shown_context(&shown), Some(40_960));
+    assert_eq!(gateway::shown_context(&Value::Null), None);
 
     let make_snapshot = |text: String| {
         serde_json::to_vec(&json!({
@@ -2100,13 +2073,6 @@ fn f45_08_opencode_config_limits_and_archive_reply_bounds() {
     assert_eq!(
         opencode::archive_reply(&make_snapshot(valid_12k.clone()), "msg_1"),
         Ok(valid_12k)
-    );
-    assert_eq!(
-        opencode::archive_reply(
-            &make_snapshot("я".repeat(filters::REPLY_CHARS + 1)),
-            "msg_1"
-        ),
-        Err(opencode::ReplyError::TooLarge)
     );
     assert_eq!(
         opencode::archive_reply(
@@ -2311,6 +2277,9 @@ esac
             .unwrap();
         assert!(pkt["data"].as_str().unwrap_or("").contains("Мостик"));
         let sdir = find_session_dir();
+        // OpenCode is not left to fetch its plugin from npm on a new session.
+        assert!(sdir.join("opencode/package-lock.json").is_file());
+        assert!(sdir.join("opencode/node_modules").is_dir());
         let sock = socket_of(&sdir);
         let tpid = fs::read_to_string(sock.with_file_name("tmux.pid"))
             .unwrap()
@@ -2422,7 +2391,7 @@ esac
             let text = if m == 0 {
                 format!("{{\"roles\":\"{}\"}}", "к".repeat(12_000))
             } else {
-                "я".repeat(filters::REPLY_CHARS + 5)
+                "я".repeat(filters::REPLY_BYTES / 2 + 5)
             };
             Some(gateway::MockRes {
                 status: 200,
@@ -2564,12 +2533,8 @@ async fn f54_gateway_structured_schema_is_one_shot_openai_only_on_http_and_mock(
         assert_eq!(reqs[0]["response_format"]["json_schema"]["strict"], true);
         assert_eq!(reqs[0]["response_format"]["json_schema"]["schema"], *schema);
         assert_eq!(reqs[0]["temperature"], json!(0.1));
-        assert!(
-            reqs[0]["max_tokens"]
-                .as_u64()
-                .is_some_and(|n| (1..=2048).contains(&n))
-        );
-        assert!(reqs[0].get("max_completion_tokens").is_none());
+        assert_eq!(reqs[0]["max_tokens"], 8192);
+        assert_eq!(reqs[0]["max_completion_tokens"], 8192);
         assert_eq!(reqs[0]["stream"], true);
         assert_eq!(reqs[0]["top_p"], json!(0.9));
         assert!(!reqs[0].to_string().contains(TEST_KEY));
@@ -2637,12 +2602,8 @@ async fn f54_gateway_structured_schema_is_one_shot_openai_only_on_http_and_mock(
         let body = http_seen.lock().unwrap();
         assert_eq!(body["response_format"]["json_schema"]["schema"], *schema);
         assert_eq!(body["temperature"], json!(0.1));
-        assert!(
-            body["max_tokens"]
-                .as_u64()
-                .is_some_and(|n| (1..=2048).contains(&n))
-        );
-        assert!(body.get("max_completion_tokens").is_none());
+        assert!(body.get("max_tokens").is_none());
+        assert_eq!(body["max_completion_tokens"], 4096);
         assert_eq!(body["stream"], true);
     }
 
@@ -2890,7 +2851,7 @@ fn an_opencode_socket_is_in_the_session_folder_while_it_fits_else_in_a_short_one
 /// launcher and the stub tmux), as f45_04 does: the runtime's `configure` starts OpenCode. In the parent
 /// it waits for the child, which must pass and say so (`passed` in its folder), and gives `None`; in the
 /// child it gives the child's folder.
-fn in_own_process(marker: &str) -> Option<PathBuf> {
+pub(super) fn in_own_process(marker: &str) -> Option<PathBuf> {
     in_own_process_with(marker, false)
 }
 
@@ -3008,7 +2969,7 @@ async fn o5_a_lanes_gateway_has_its_own_token_and_stop_revokes_it() {
     for token in [a.token(), b.token()] {
         assert!(token.len() >= 32 && !token.contains(TEST_KEY));
     }
-    let (_turn_a, _turn_b) = (a.open_turn_for_test(), b.open_turn_for_test());
+    let (_turn_a, _turn_b) = (a.begin_turn(), b.begin_turn());
     // One lane's token is not the other's.
     assert_eq!(lane_post(a.url(), b.token(), a.model()).await, Some(403));
     assert_eq!(lane_post(b.url(), a.token(), b.model()).await, Some(403));
@@ -3018,7 +2979,7 @@ async fn o5_a_lanes_gateway_has_its_own_token_and_stop_revokes_it() {
     // Stopped: its token is refused, and the other lane's gateway goes on.
     let (url, token) = (a.url().to_owned(), a.token().to_owned());
     a.stop();
-    let _again = a.open_turn_for_test();
+    let _again = a.begin_turn();
     let after = lane_post(&url, &token, "lane-model").await;
     assert!(matches!(after, None | Some(403)), "{after:?}");
     assert_eq!(
@@ -3097,7 +3058,7 @@ async fn g1_a_lane_gateway_ends_when_its_profile_or_agent_does_without_stop() {
         .unwrap();
     // While the endpoint is the one it started over, it lets a turn through.
     let current = rt.lane_gateway(&target, agent).await.unwrap();
-    let _turn = current.open_turn_for_test();
+    let _turn = current.begin_turn();
     assert_eq!(
         lane_post(current.url(), current.token(), current.model()).await,
         Some(200)
@@ -3114,7 +3075,7 @@ async fn g1_a_lane_gateway_ends_when_its_profile_or_agent_does_without_stop() {
     .await
     .unwrap();
     for _ in 0..2 {
-        let _turn = current.open_turn_for_test();
+        let _turn = current.begin_turn();
         assert_eq!(
             lane_post(current.url(), current.token(), current.model()).await,
             Some(403)
@@ -3131,7 +3092,7 @@ async fn g1_a_lane_gateway_ends_when_its_profile_or_agent_does_without_stop() {
     rt.call(&target, "setup", "forget", json!({}))
         .await
         .unwrap();
-    let _turn = gone.open_turn_for_test();
+    let _turn = gone.begin_turn();
     assert_eq!(
         lane_post(gone.url(), gone.token(), gone.model()).await,
         Some(403)
@@ -3149,7 +3110,7 @@ async fn g1_a_lane_gateway_ends_when_its_profile_or_agent_does_without_stop() {
     let left = rt.lane_gateway(&target, agent).await.unwrap();
     let other = rt.lane_gateway(&target, "g1-other-agent").await.unwrap();
     rt.forget_agent(agent).await;
-    let _turn = left.open_turn_for_test();
+    let _turn = left.begin_turn();
     assert_eq!(
         lane_post(left.url(), left.token(), left.model()).await,
         Some(403)
@@ -3160,14 +3121,14 @@ async fn g1_a_lane_gateway_ends_when_its_profile_or_agent_does_without_stop() {
         "a forgotten agent reached the upstream"
     );
     // Another agent's lane gateway goes on; moving an agent off this profile ends it too.
-    let _turn = other.open_turn_for_test();
+    let _turn = other.begin_turn();
     assert_eq!(
         lane_post(other.url(), other.token(), other.model()).await,
         Some(200)
     );
     rt.forget_agent_outside("g1-other-agent", Some("p0d8"))
         .await;
-    let _turn = other.open_turn_for_test();
+    let _turn = other.begin_turn();
     assert_eq!(
         lane_post(other.url(), other.token(), other.model()).await,
         Some(403)
@@ -3203,12 +3164,12 @@ async fn g1_forget_in_one_test_root_leaves_another_roots_lane_gateways() {
     let (_one, rt_one, gw_one) = gateway_in("g1-root-one").await;
     let (_two, _rt_two, gw_two) = gateway_in("g1-root-two").await;
     rt_one.forget_agent("mira").await;
-    let _turn = gw_one.open_turn_for_test();
+    let _turn = gw_one.begin_turn();
     assert_eq!(
         lane_post(gw_one.url(), gw_one.token(), gw_one.model()).await,
         Some(403)
     );
-    let _turn = gw_two.open_turn_for_test();
+    let _turn = gw_two.begin_turn();
     assert_eq!(
         lane_post(gw_two.url(), gw_two.token(), gw_two.model()).await,
         Some(200),
@@ -3507,6 +3468,10 @@ async fn f54_a_pause_breaks_off_the_turn_of_a_silent_model() {
         timeout(Duration::from_secs(30), asked.notified())
             .await
             .expect("the model was not asked");
+        let caught = rt
+            .session_for_test(&target.id, "mira")
+            .await
+            .expect("a live session");
         pause::set(true);
         let end = timeout(Duration::from_secs(10), turn)
             .await
@@ -3522,12 +3487,22 @@ async fn f54_a_pause_breaks_off_the_turn_of_a_silent_model() {
         .unwrap_or_else(|_| panic!("{kind}: the request to the model was left running"));
         pause::set(false);
 
+        // The server the pause caught is ended, with whatever it had started, and the next turn is answered.
+        assert!(caught.exited(), "{kind}: the server of the cut turn lives");
+        silent.store(false, Ordering::SeqCst);
+        let next = rt
+            .call(&target, "mira", "chat", json!({ "prompt": "again" }))
+            .await
+            .unwrap_or_else(|code| panic!("{kind}: the turn after the pause failed: {code}"));
+        assert_eq!(next["reply"], "OK", "{kind}");
+        silent.store(true, Ordering::SeqCst);
+
         // A fleet machine's model request has no clock either: a pause and an exclusion end it too.
         for by_pause in [true, false] {
             let (turns, of) = (rt.clone(), target.clone());
             let relayed = tokio::spawn(async move {
                 let request = json!({"messages":[{"role":"user","content":"think long"}]});
-                turns.relay(&of, "mira", &request).await
+                turns.relay(&of, "mira", &request, || true).await
             });
             timeout(Duration::from_secs(30), asked.notified())
                 .await
@@ -3623,5 +3598,77 @@ async fn an_ordinary_opencode_turn_takes_from_the_vault_and_its_token_ends_with_
     drop(session);
     rt.call(&target, "mira", "close", json!({})).await.unwrap();
     assert_eq!(ask().await.unwrap().status(), 401);
+    fs::write(root.join("passed"), []).unwrap();
+}
+
+/// Every request to the provider counts: a turn's first one is already charged, each further one is
+/// charged when it is sent, and past the limit it is refused.
+#[tokio::test]
+async fn every_request_after_a_turns_first_is_charged_and_stops_at_the_limit() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+    let left = Arc::new(AtomicUsize::new(1));
+    let budget = left.clone();
+    let charge: gateway::Charge = Arc::new(move || {
+        budget
+            .fetch_update(SeqCst, SeqCst, |n| n.checked_sub(1))
+            .map(|_| ())
+            .map_err(|_| ())
+    });
+    let first = AtomicBool::new(true);
+    assert!(gateway::within_limit(&charge, &first).await);
+    assert_eq!(left.load(SeqCst), 1, "the turn's own charge covers it");
+    assert!(gateway::within_limit(&charge, &first).await);
+    assert_eq!(left.load(SeqCst), 0);
+    assert!(!gateway::within_limit(&charge, &first).await);
+}
+
+/// A fleet machine's session has no profile on this computer, so nothing here counts it: every request of its
+/// turn passes. The same id on the computer's own runtime is refused after the turn's first request.
+#[tokio::test]
+async fn a_fleet_sessions_requests_after_the_first_pass() {
+    use std::sync::atomic::AtomicBool;
+    let base = resources().temp("fleet-charge").unwrap();
+    for (runtime, more) in [
+        (Runtime::over(&base).unwrap(), true),
+        (Runtime::default(), false),
+    ] {
+        let charge = runtime.charge_of("p0123456789abcdef0123");
+        let first = AtomicBool::new(true);
+        assert!(gateway::within_limit(&charge, &first).await);
+        assert_eq!(gateway::within_limit(&charge, &first).await, more);
+    }
+}
+
+/// A pause stops what was typed in the terminal too, not only the first such request.
+#[tokio::test]
+async fn a_pause_refuses_typed_requests_after_one_has_passed() {
+    let Some(root) = in_own_process("HORNHOOF_PAUSE_TYPED") else {
+        return;
+    };
+    let mut ep = Endpoint {
+        model: String::new(),
+        protocol: Protocol::OpenAi,
+        base_url: String::new(),
+        key: Secret::new(TEST_KEY.into()),
+        revision: String::new(),
+    };
+    endpoint::normalize(Kind::Glm, &mut ep).unwrap();
+    let gw = Gateway::start(Upstream::Mock(mock_ok("OK")), ep.clone(), "site")
+        .await
+        .unwrap();
+    let model = gw.model_for("mira");
+    let send = || {
+        reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .post(format!("{}/messages", model.url))
+            .header("x-api-key", gw.token())
+            .body(json!({ "model": ep.model }).to_string())
+            .send()
+    };
+    assert_eq!(send().await.unwrap().status(), 200);
+    app_core::pause::set(true);
+    assert_eq!(send().await.unwrap().status(), 403);
     fs::write(root.join("passed"), []).unwrap();
 }

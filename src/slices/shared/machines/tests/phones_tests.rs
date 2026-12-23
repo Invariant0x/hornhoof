@@ -11,6 +11,7 @@ fn the_report_of_a_machine_is_in_memory_only_and_an_old_book_that_has_one_opens_
         model: "Pixel 8".into(),
         transport: protocol::Transport::Wifi,
         status: "device".into(),
+        serial_mark: None,
     }];
     source
         .update(|book| book.fleet.poll(&a, Some(&report)))
@@ -308,13 +309,11 @@ fn reply_with(order: &str, status: &str, data: Value) -> Command {
 async fn every_verb_goes_to_the_machine_as_an_order_and_its_reply_is_told_to_phones() {
     let p = phoned().await;
     for (verb, args) in [
-        ("tap", json!({"x": 10, "y": 10000})),
-        ("swipe", json!({"x1": 0, "y1": 2, "x2": 3, "y2": 4})),
-        ("key", json!({"key": "home"})),
-        ("key", json!({"key": "back"})),
-        ("text", json!({"text": "hello, world 1"})),
-        ("app", json!({"package": "com.example.app_1"})),
-        ("url", json!({"url": "https://example.com/a?b=1#c"})),
+        ("shell", json!({"command": "input tap 10 20"})),
+        (
+            "shell",
+            json!({"command": "am start -d 'https://example.com'"}),
+        ),
     ] {
         // (A capture is answered with a picture: tests/frames_tests.rs.)
         let id = put(&p, verb, args.clone(), 5000);
@@ -370,35 +369,20 @@ async fn what_the_machine_refuses_is_told_in_its_word_and_a_word_nobody_knows_ma
 fn an_order_of_a_wrong_form_is_no_order() {
     let long = |n: usize, c: char| c.to_string().repeat(n);
     let bad_orders = vec![
-        json!("tap"),
+        json!("shell"),
         json!([]),
         json!(null),
         json!({}),
-        json!({"tap": {"x": 1, "y": 1}, "key": {"key": "home"}}),
+        json!({"shell": {"command": "ls"}, "capture": {}}),
         json!({"launch": {}}),
-        json!({"tap": {"x": 10001, "y": 1}}),
-        json!({"tap": {"x": -1, "y": 1}}),
-        json!({"tap": {"x": 1.5, "y": 1}}),
-        json!({"tap": {"x": "1", "y": 1}}),
-        json!({"tap": {"x": 1}}),
-        json!({"tap": {"x": 1, "y": 1, "z": 1}}),
-        json!({"tap": null}),
-        json!({"swipe": {"x1": 1, "y1": 1, "x2": 1}}),
-        json!({"swipe": {"x1": 1, "y1": 1, "x2": 1, "y2": 10001}}),
-        json!({"key": {"key": "menu"}}),
-        json!({"key": {"key": "home", "more": 1}}),
-        json!({"text": {"text": ""}}),
-        json!({"text": {"text": "é"}}),
-        json!({"text": {"text": "a\nb"}}),
-        json!({"text": {"text": long(513, 'a')}}),
-        json!({"app": {"package": "nodots"}}),
-        json!({"app": {"package": "1a.b"}}),
-        json!({"app": {"package": "a..b"}}),
-        json!({"app": {"package": format!("a.{}", long(200, 'b'))}}),
-        json!({"url": {"url": "ftp://example.com"}}),
-        json!({"url": {"url": "https://a b"}}),
-        json!({"url": {"url": "https://a\\b"}}),
-        json!({"url": {"url": format!("https://a.example/{}", long(2048, 'x'))}}),
+        json!({"tap": {"x": 1, "y": 1}}),
+        json!({"shell": {}}),
+        json!({"shell": {"command": ""}}),
+        json!({"shell": {"command": 7}}),
+        json!({"shell": {"command": "ls", "more": 1}}),
+        json!({"shell": {"command": "a\u{0}b"}}),
+        json!({"shell": {"command": long(32 * 1024 + 1, 'a')}}),
+        json!({"shell": null}),
         json!({"capture": {"a": 1}}),
         json!({"capture": null}),
     ];
@@ -406,7 +390,7 @@ fn an_order_of_a_wrong_form_is_no_order() {
         assert!(fleet::check_phone_order(&order).is_none(), "{order}");
     }
     // The longest that is right is one.
-    let longest = json!({"text": {"text": long(512, 'a')}});
+    let longest = json!({"shell": {"command": long(32 * 1024, 'a')}});
     assert!(fleet::check_phone_order(&longest).is_some());
 }
 
@@ -457,7 +441,7 @@ async fn what_phones_gives_of_a_wrong_form_is_told_invalid_and_the_machine_is_gi
 async fn the_limit_of_an_order_goes_to_the_machine_and_one_whose_time_is_out_is_let_go() {
     let p = phoned().await;
     // The longest there is.
-    let id = put(&p, "tap", json!({"x": 1, "y": 1}), 15_000);
+    let id = put(&p, "shell", json!({"command": "input tap 1 1"}), 15_000);
     assert_eq!(orders_taken(&p).await[0]["limitMs"], 15_000);
     assert_eq!(
         ask(&p.server, &p.machine, reply_with(&id, "done", json!({})))
@@ -467,7 +451,7 @@ async fn the_limit_of_an_order_goes_to_the_machine_and_one_whose_time_is_out_is_
     );
     assert_eq!(end_of(&p.heard, &id).await, json!({"status": "done"}));
     // Given, no answer in its time: it is let go. A reply after it is refused and changes nothing.
-    let id = put(&p, "tap", json!({"x": 5, "y": 5}), 120);
+    let id = put(&p, "shell", json!({"command": "input tap 5 5"}), 120);
     assert_eq!(orders_taken(&p).await[0]["order"], id.as_str());
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     assert_eq!(
@@ -486,7 +470,7 @@ async fn only_the_machine_that_was_given_the_order_answers_it_and_once() {
     let p = phoned().await;
     let app = fleet_app(&p.server, crew_source(&[]));
     let (_root, other, _) = enrolled(&p.server, &app, "bob").await;
-    let id = put(&p, "tap", json!({"x": 1, "y": 1}), 5000);
+    let id = put(&p, "shell", json!({"command": "input tap 1 1"}), 5000);
     assert_eq!(orders_taken(&p).await[0]["order"], id.as_str());
     // Another machine of the fleet; an answer that is not done or refused; a refusal that has no word: nothing is taken, the order waits on.
     assert_eq!(
@@ -550,7 +534,7 @@ async fn a_machine_that_is_revoked_with_an_order_out_ends_it_as_maybe_done_and_t
     );
     nothing_left(&p.server);
     // What phones has for it now is not asked for.
-    let next = put(&p, "tap", json!({"x": 1, "y": 1}), 5000);
+    let next = put(&p, "shell", json!({"command": "input tap 1 1"}), 5000);
     assert_eq!(ask(&p.server, &machine, poll(None)).await.0, 403);
     assert_eq!(p.offers.lock().unwrap()[0]["order"], next.as_str());
 }

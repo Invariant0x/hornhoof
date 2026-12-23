@@ -9,7 +9,14 @@ type ExcludeCopy = {
   confirm: string;
   cancel: string;
   applying: string;
+  person: string;
+  leaves: (computers: number, subscriptions: number) => string;
+  working: (agents: number) => string;
 };
+
+/** The count with the form of its word, by the language's plural rules. */
+const counted = (language: string, n: number, forms: Partial<Record<Intl.LDMLPluralRule, string>>) =>
+  `${n} ${forms[new Intl.PluralRules(language).select(n)] ?? forms.other}`;
 
 const copy: Copy<ExcludeCopy> = {
   en: {
@@ -19,6 +26,15 @@ const copy: Copy<ExcludeCopy> = {
     confirm: "Remove from crew",
     cancel: "Cancel",
     applying: "Removing…",
+    person: "Remove",
+    leaves: (c, s) => {
+      const gone = [
+        c && counted("en", c, { one: "computer", other: "computers" }),
+        s && counted("en", s, { one: "subscription", other: "subscriptions" }),
+      ].filter(Boolean);
+      return gone.length ? `${gone.join(" and ")} ${c + s === 1 ? "goes" : "go"}.` : "";
+    },
+    working: (n) => `${counted("en", n, { one: "agent is", other: "agents are" })} working there now; work not handed in is lost.`,
   },
   ru: {
     title: "Исключить из команды",
@@ -27,6 +43,19 @@ const copy: Copy<ExcludeCopy> = {
     confirm: "Исключить из команды",
     cancel: "Отмена",
     applying: "Исключение…",
+    person: "Исключить",
+    leaves: (c, s) => {
+      const gone = [
+        c && counted("ru", c, { one: "компьютер", few: "компьютера", other: "компьютеров" }),
+        s && counted("ru", s, { one: "подписка", few: "подписки", other: "подписок" }),
+      ].filter(Boolean);
+      const one = gone.length === 1 && new Intl.PluralRules("ru").select(c + s) === "one";
+      return gone.length ? `${one ? "Уйдёт" : "Уйдут"} ${gone.join(" и ")}.` : "";
+    },
+    working: (n) => {
+      const verb = new Intl.PluralRules("ru").select(n) === "one" ? "работает" : "работают";
+      return `Сейчас там ${verb} ${counted("ru", n, { one: "агент", few: "агента", other: "агентов" })}, несданное пропадёт.`;
+    },
   },
   "pt-BR": {
     title: "Remover da equipe",
@@ -35,6 +64,15 @@ const copy: Copy<ExcludeCopy> = {
     confirm: "Remover da equipe",
     cancel: "Cancelar",
     applying: "Removendo…",
+    person: "Remover",
+    leaves: (c, s) => {
+      const gone = [
+        c && counted("pt-BR", c, { one: "computador", other: "computadores" }),
+        s && counted("pt-BR", s, { one: "assinatura", other: "assinaturas" }),
+      ].filter(Boolean);
+      return gone.length ? `${c + s === 1 ? "Sai" : "Saem"} ${gone.join(" e ")}.` : "";
+    },
+    working: (n) => `Há ${counted("pt-BR", n, { one: "agente", other: "agentes" })} trabalhando lá agora; o que não foi entregue se perde.`,
   },
 };
 
@@ -44,26 +82,31 @@ export function ExcludeDialog({
   error,
   onCancel,
   onConfirm,
+  person,
 }: {
   name: string;
+  /** F101: a person goes, with what is theirs; `working`: agents busy on their computers now. */
+  person?: { computers: number; subscriptions: number; working: number };
   busy: boolean;
   error: string;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
   const t = useCopy(copy);
+  const second = person ? t.leaves(person.computers, person.subscriptions) : t.kept;
   return (
     <Window size="note" title={t.title} onClose={busy ? () => {} : onCancel}>
       <div className={dialogStyles.consent}>
         <p className={dialogStyles.consentMeta}>{t.body(name)}</p>
-        <p className={dialogStyles.consentMeta}>{t.kept}</p>
+        {second && <p className={dialogStyles.consentMeta}>{second}</p>}
+        {!!person?.working && <p className={dialogStyles.consentMeta}>{t.working(person.working)}</p>}
         {error && <Notice error>{error}</Notice>}
         <div className={dialogStyles.consentActions}>
           <Button variant="ghost" disabled={busy} onClick={onCancel}>
             {t.cancel}
           </Button>
           <Button variant="danger" disabled={busy} onClick={onConfirm}>
-            {busy ? t.applying : t.confirm}
+            {busy ? t.applying : person ? t.person : t.confirm}
           </Button>
         </div>
       </div>

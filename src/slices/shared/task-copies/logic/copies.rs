@@ -1,6 +1,4 @@
-//! A task's own working copy of its department's repository, and the steps after the work:
-//! check, integration into the base and sending. One bare mirror per department and folder, the
-//! server's alone. Decision B (F91): each task gets a clone of its own, on branch `task-<id>` from
+//! A task's own working copy of the ship's repository. One bare mirror per folder, the server's alone. Decision B (F91): each task gets a clone of its own, on branch `task-<id>` from
 //! the base, with no way back to the mirror (no remote, no alternates, no worktree of it); once the
 //! clone stands in its place the server never runs Git in it again. The agent's work comes back only
 //! as a bundle of that branch, taken through a quarantine (`Place::accept`). Copies made by earlier
@@ -28,13 +26,6 @@ mod clone;
 #[path = "copies_kept.rs"]
 mod kept;
 pub(super) use kept::hex_id;
-/// Whether this thread is inside a step (holds step.lock): the one mark of "this call is made inside a step".
-#[cfg(test)]
-pub(super) fn in_step() -> bool {
-    kept::in_step()
-}
-#[path = "copies_packet.rs"]
-mod packet;
 #[path = "copies_proof.rs"]
 mod proof;
 #[path = "copies_remove.rs"]
@@ -65,8 +56,6 @@ const MAX_LISTED: usize = 50;
 /// The largest bundle taken (A3, F65): the bundle, its pack and the repacked pack stay well inside the
 /// room a hand-in needs.
 pub(super) const MAX_BUNDLE: u64 = 256 << 20;
-/// The largest review packet (R1): past it the review stays open (`too_large`), never a part of it sent.
-pub(super) const MAX_PACKET: usize = 200_000;
 /// A copy's `.git` and the mirror's note of it are one short line each.
 const MAX_GIT_FILE: u64 = 4096;
 /// What a mirror's config may hold when the server takes a mirror it has no fingerprint of (G1b): the
@@ -97,7 +86,7 @@ pub(super) struct Place {
 /// The login and key a target's remote is reached with, when the ship holds one.
 type Keys = fn(&Target) -> Option<(String, String)>;
 
-/// The repository a task was given, as its department allows it (operation `repository_of`).
+/// The repository a copy was made from.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Target {
@@ -124,19 +113,6 @@ const MADE_AGAIN: &[&str] = &[
 
 /// How a `CACHEDIR.TAG` of a cache begins (the Cache Directory Tagging Specification).
 const CACHE_TAG: &[u8; 43] = b"Signature: 8a477f597d28d172789f06886806bc55";
-
-/// Who removes a copy, which decides how much must be proven first.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Remover {
-    /// The owner: every folder of `REBUILDABLE` leaves with the clone, and work merged into the base here is
-    /// safe.
-    Owner,
-    /// The pass that makes room, which nobody looks at: only what is made again (`MADE_AGAIN`) leaves, the
-    /// task's work must be in the repository, and all the clone names must be reachable in the mirror.
-    Room,
-    /// The copy made anew after a merge that did not go: proven as for room, the unmerged branch stays.
-    Renew,
-}
 
 /// What a removal let go (R4): build output in a folder at the top of the agent's clone.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
@@ -173,7 +149,7 @@ pub(super) struct Refusal {
     pub(super) code: &'static str,
     pub(super) message: String,
     pub(super) files: Vec<String>,
-    /// The one code that says why, when the refusal has one (`review_required`: review_state's reason).
+    /// The one code that says why, when the refusal has one (`fetch_failed`: one of `COPY_WHY`).
     pub(super) reason: Option<String>,
 }
 
@@ -225,24 +201,6 @@ pub(super) fn why_not_fetched(err: &str) -> Option<&'static str> {
     }
 }
 
-/// One item of the built-in check.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct CheckItem {
-    pub(super) name: String,
-    pub(super) ok: bool,
-    pub(super) detail: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct Check {
-    /// The commit the check looked at: integration needs a passed check of the current one.
-    pub(super) head: String,
-    pub(super) passed: bool,
-    pub(super) items: Vec<CheckItem>,
-}
-
 /// What stands in a task's copy's place, looked at without Git and without following a link.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CopyKind {
@@ -270,13 +228,6 @@ pub(super) struct Status {
     pub(super) base_head: String,
     pub(super) ahead: u64,
     pub(super) uncommitted: Vec<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct Review {
-    pub(super) commits: Vec<String>,
-    pub(super) files: Vec<String>,
 }
 
 /// The mirrors of an earlier version this process took as plain outside a step (F65), by absolute name,
@@ -925,7 +876,10 @@ impl Place {
             )
             // Git did not come back at all: the repository did not answer in time.
             .map_err(|mut r| {
-                r.reason = r.message.contains("took too long").then(|| "copy_silent".to_owned());
+                r.reason = r
+                    .message
+                    .contains("took too long")
+                    .then(|| "copy_silent".to_owned());
                 r
             })?;
         if !fetched.ok() {
@@ -956,7 +910,7 @@ impl Place {
             }
             Some(local) => {
                 // Integrated here and moved on the remote: bring the remote's work in when it merges
-                // cleanly; otherwise the base stays as it is and sending keeps refusing.
+                // cleanly; otherwise the base stays as it is.
                 if let Ok(tree) = self.merge(&mirror, &local, &origin)? {
                     let message = format!("Merge origin/{base} into {base}");
                     let commit = self.must(
@@ -1089,87 +1043,6 @@ impl Place {
             .collect())
     }
 
-    /// The submodules in a copy's index: their work is not looked into here, so a copy holding one is
-    /// never removed.
-    /// What the branch adds to the base: commits and changed files, for the owner's review.
-    pub(super) fn review(&self, target: &Target) -> Result<Review, Refusal> {
-        let status = self.status(target)?;
-        if status.head.is_empty() {
-            return Err(refuse("no_copy", "the task has no copy"));
-        }
-        let mirror = self.mirror(target)?;
-        let range = format!("{}..{}", status.base_head, status.head);
-        let log = self.must(
-            &mirror,
-            &["log", "--no-color", "--format=%h %s", "-n", "50", &range],
-        )?;
-        let merge_base = self.must(&mirror, &["merge-base", &status.base_head, &status.head])?;
-        let stat = self.must(
-            &mirror,
-            &[
-                "diff",
-                "--no-color",
-                "--stat=120",
-                &merge_base,
-                &status.head,
-            ],
-        )?;
-        Ok(Review {
-            commits: log.lines().map(str::to_owned).collect(),
-            files: stat.lines().take(MAX_LISTED).map(str::to_owned).collect(),
-        })
-    }
-
-    /// The built-in check: work is committed, the copy has nothing left uncommitted, the diff has no
-    /// whitespace errors or conflict markers, and the branch merges into the base without conflicts.
-    /// No code of the project runs.
-    pub(super) fn check(&self, target: &Target) -> Result<Check, Refusal> {
-        let status = self.status(target)?;
-        if status.head.is_empty() {
-            return Err(refuse("no_copy", "the task has no copy"));
-        }
-        let mirror = self.mirror(target)?;
-        let mut items = vec![
-            CheckItem {
-                name: "committed".into(),
-                ok: status.ahead > 0,
-                detail: format!("{} commit(s) ahead of {}", status.ahead, target.base),
-            },
-            CheckItem {
-                name: "clean".into(),
-                ok: status.uncommitted.is_empty(),
-                detail: listed(&status.uncommitted),
-            },
-        ];
-        let merge_base = self.must(&mirror, &["merge-base", &status.base_head, &status.head])?;
-        let diff = self.run(
-            &mirror,
-            Reach::Local,
-            &["diff", "--no-color", "--check", &merge_base, &status.head],
-        )?;
-        items.push(CheckItem {
-            name: "whitespace".into(),
-            ok: diff.ok(),
-            detail: diff
-                .out
-                .lines()
-                .take(MAX_LISTED)
-                .collect::<Vec<_>>()
-                .join("\n"),
-        });
-        let merged = self.merge(&mirror, &status.base_head, &status.head)?;
-        items.push(CheckItem {
-            name: "merges".into(),
-            ok: merged.is_ok(),
-            detail: merged.err().map(|files| listed(&files)).unwrap_or_default(),
-        });
-        Ok(Check {
-            head: status.head,
-            passed: items.iter().all(|i| i.ok),
-            items,
-        })
-    }
-
     /// The tree of `ours` merged with `theirs`, or the conflicting files. Writes objects only, no ref.
     fn merge(
         &self,
@@ -1201,340 +1074,6 @@ impl Place {
             _ => Err(refuse("git", first_line(&run.err))),
         }
     }
-
-    /// Merges the task's branch into the base of the mirror. Needs a passed check of the current head.
-    /// A conflict, or a base moved meanwhile, changes nothing. Returns the new base commit.
-    pub(super) fn integrate(
-        &self,
-        target: &Target,
-        check: Option<&Check>,
-    ) -> Result<String, Refusal> {
-        self.merge_into_base(target, check, false)
-    }
-
-    /// The merge of the task's checked head into the base of the mirror; `again` lets a head that is already
-    /// in the base be merged once more (its merge could not go, the remote having moved).
-    fn merge_into_base(
-        &self,
-        target: &Target,
-        check: Option<&Check>,
-        again: bool,
-    ) -> Result<String, Refusal> {
-        let status = self.status(target)?;
-        if status.head.is_empty() {
-            return Err(refuse("no_copy", "the task has no copy"));
-        }
-        require_check(check, &status.head)?;
-        let mirror = self.mirror(target)?;
-        if !again && self.is_ancestor(&mirror, &status.head, &status.base_head)? {
-            return Err(refuse(
-                "already_integrated",
-                "the task's work is already in the base",
-            ));
-        }
-        let tree = match self.merge(&mirror, &status.base_head, &status.head)? {
-            Ok(tree) => tree,
-            Err(files) => {
-                return Err(Refusal {
-                    code: "conflict",
-                    message: format!(
-                        "the task conflicts with {}; nothing was changed",
-                        target.base
-                    ),
-                    files,
-                    reason: None,
-                });
-            }
-        };
-        let message = format!("Merge {} into {}", target.branch(), target.base);
-        let commit = self.must(
-            &mirror,
-            &[
-                "-c",
-                "user.name=Hornhoof",
-                "-c",
-                "user.email=hornhoof@localhost",
-                "commit-tree",
-                &tree,
-                "-p",
-                &status.base_head,
-                "-p",
-                &status.head,
-                "-m",
-                &message,
-            ],
-        )?;
-        let base_ref = format!("refs/heads/{}", target.base);
-        let moved = self.run(
-            &mirror,
-            Reach::Local,
-            &["update-ref", &base_ref, &commit, &status.base_head],
-        )?;
-        if !moved.ok() {
-            return Err(refuse(
-                "base_moved",
-                "the base changed meanwhile; check again",
-            ));
-        }
-        Ok(commit)
-    }
-
-    /// F07: whether the task's merge commit can no longer go to the remote as it is: the remote (as the mirror
-    /// last fetched it, which prepare does) holds work the merge does not contain, and does not hold the merge.
-    pub(super) fn needs_again(&self, target: &Target, commit: &str) -> Result<bool, Refusal> {
-        self.check_target(target)?;
-        self.take_mirror(target)?;
-        let mirror = self.mirror(target)?;
-        let base = &target.base;
-        let Some(origin) = self.commit_of(&mirror, &format!("refs/remotes/origin/{base}"))? else {
-            return Ok(false);
-        };
-        let Some(own) = self.commit_of(&mirror, commit)? else {
-            return Ok(false);
-        };
-        Ok(!self.is_ancestor(&mirror, &own, &origin)?
-            && !self.is_ancestor(&mirror, &origin, &own)?)
-    }
-
-    /// F07: the size of `git archive --format=tar <commit>` on the mirror, counted without keeping a byte;
-    /// `too_large` when it is more than `limit`.
-    pub(super) fn archive_len(
-        &self,
-        target: &Target,
-        commit: &str,
-        limit: u64,
-    ) -> Result<u64, Refusal> {
-        let mut counted = 0u64;
-        let done = self.archive(target, commit, &mut |bytes: &[u8]| {
-            counted += bytes.len() as u64;
-            if counted > limit {
-                Err(io::Error::other("too large"))
-            } else {
-                Ok(())
-            }
-        });
-        match done {
-            Err(_) if counted > limit => Err(refuse("too_large", "the archive is over the limit")),
-            Err(e) => Err(e),
-            Ok(()) => Ok(counted),
-        }
-    }
-
-    /// F07: `git archive --format=tar <commit>` of the mirror written to `out` as it comes.
-    pub(super) fn archive_to(
-        &self,
-        target: &Target,
-        commit: &str,
-        out: &mut dyn std::io::Write,
-    ) -> Result<(), Refusal> {
-        self.archive(target, commit, &mut |bytes: &[u8]| out.write_all(bytes))
-    }
-
-    fn archive(
-        &self,
-        target: &Target,
-        commit: &str,
-        sink: &mut dyn FnMut(&[u8]) -> io::Result<()>,
-    ) -> Result<(), Refusal> {
-        self.check_target(target)?;
-        self.take_mirror(target)?;
-        let mirror = self.mirror(target)?;
-        let plain = matches!(commit.len(), 40 | 64)
-            && commit
-                .bytes()
-                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
-        if !plain || self.commit_of(&mirror, commit)?.as_deref() != Some(commit) {
-            return Err(refuse("no_copy", "this commit is not in the mirror"));
-        }
-        let (copied, ended) = super::git::git_mirror_stream(
-            &mirror,
-            self.transports,
-            &["archive", "--format=tar", commit],
-            Vec::new(),
-            |reader| {
-                let mut buffer = [0u8; 64 * 1024];
-                loop {
-                    match io::Read::read(reader, &mut buffer) {
-                        Ok(0) => return Ok(()),
-                        Ok(n) => sink(&buffer[..n])?,
-                        Err(e) => return Err(e),
-                    }
-                }
-            },
-        )
-        .map_err(|message| refuse("git", message))?;
-        match (copied, ended) {
-            (Ok(()), true) => Ok(()),
-            (Err(_), _) => Err(refuse("git", "the archive could not be written")),
-            (Ok(()), false) => Err(refuse("git", "git could not make the archive")),
-        }
-    }
-
-    /// F07: the merge of the task's head that is already in the base, when the step that made it did not
-    /// record it: the first commit on the base's first-parent line whose second parent is `head`, with its
-    /// first parent. `None` when the head is not in the base or came into it another way (no merge of its own).
-    pub(super) fn recover_merge(
-        &self,
-        target: &Target,
-        head: &str,
-    ) -> Result<Option<(String, String)>, Refusal> {
-        self.check_target(target)?;
-        self.take_mirror(target)?;
-        let mirror = self.mirror(target)?;
-        let base = format!("refs/heads/{}", target.base);
-        let Some(tip) = self.commit_of(&mirror, &base)? else {
-            return Ok(None);
-        };
-        if !self.is_ancestor(&mirror, head, &tip)? {
-            return Ok(None);
-        }
-        let found = self.run(
-            &mirror,
-            Reach::Local,
-            &[
-                "log",
-                "--first-parent",
-                "--merges",
-                "--format=%H %P",
-                "-n",
-                "1000",
-                &base,
-            ],
-        )?;
-        if !found.ok() {
-            return Err(refuse("git", first_line(&found.err)));
-        }
-        Ok(found.out.lines().find_map(|line| {
-            let mut words = line.split_whitespace();
-            let (commit, first, second) = (words.next()?, words.next()?, words.next()?);
-            (words.next().is_none() && second == head)
-                .then(|| (commit.to_owned(), first.to_owned()))
-        }))
-    }
-
-    /// F07: integrates the task's head again on the base as it is now (the remote's work brought in by
-    /// prepare), when `previous`, its merge commit, cannot go as it is: a new merge commit whose parents are
-    /// that base and the task's head. Refused (`already_integrated`) when the merge can still go.
-    pub(super) fn integrate_again(
-        &self,
-        target: &Target,
-        check: Option<&Check>,
-        previous: &str,
-    ) -> Result<String, Refusal> {
-        if !self.needs_again(target, previous)? {
-            return Err(refuse(
-                "already_integrated",
-                "the task's merge can still go to the repository as it is",
-            ));
-        }
-        self.merge_into_base(target, check, true)
-    }
-
-    /// Sends the task's own merge commit to the repository's remote, and nothing else: not the base of the
-    /// mirror, which may hold the merge of another task that is not sent. Only fast-forward, never forced: a
-    /// remote that moved ahead refuses (`remote_moved`) and nothing changes. A commit the remote already holds
-    /// is not pushed again (`Sent::Already`). The commit must be in the base of the mirror (`not_in_base`).
-    pub(super) fn send(&self, target: &Target, commit: &str) -> Result<Sent, Refusal> {
-        self.check_target(target)?;
-        self.take_mirror(target)?;
-        let mirror = self.mirror(target)?;
-        let base = &target.base;
-        let not_in_base = || {
-            refuse(
-                "not_in_base",
-                "this commit is not in the base of the repository",
-            )
-        };
-        let plain = matches!(commit.len(), 40 | 64)
-            && commit
-                .bytes()
-                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
-        if !plain {
-            return Err(not_in_base());
-        }
-        let local = self
-            .commit_of(&mirror, &format!("refs/heads/{base}"))?
-            .ok_or_else(|| refuse("no_copy", "nothing was prepared for this repository"))?;
-        let own = self.commit_of(&mirror, commit)?.ok_or_else(not_in_base)?;
-        if own != commit || !self.is_ancestor(&mirror, &own, &local)? {
-            return Err(not_in_base());
-        }
-        let origin = self.commit_of(&mirror, &format!("refs/remotes/origin/{base}"))?;
-        if let Some(origin) = &origin
-            && self.is_ancestor(&mirror, &own, origin)?
-        {
-            return Ok(Sent::Already);
-        }
-        let url = self.must(&mirror, &["remote", "get-url", "origin"])?;
-        if url != target.url || !self.url_ok(&url) {
-            return Err(refuse(
-                "mirror_mismatch",
-                "the mirror points to another address",
-            ));
-        }
-        let spec = format!("{own}:refs/heads/{base}");
-        let pushed = self.remote(&mirror, target, &["push", "--porcelain", "origin", &spec])?;
-        if !pushed.ok() {
-            let rejected = pushed.out.contains("[rejected]") || pushed.err.contains("rejected");
-            return Err(refuse(
-                if rejected {
-                    "remote_moved"
-                } else {
-                    "send_failed"
-                },
-                if rejected {
-                    "the repository has newer work on the base; prepare again and integrate"
-                        .to_owned()
-                } else {
-                    first_line(&pushed.err)
-                },
-            ));
-        }
-        // The push has gone out: nothing below may turn it into a refusal. A push through a remote with a
-        // fetch refspec moves refs/remotes/origin/<base> itself, so what stands there now is what is compared,
-        // not what stood before. When the mirror cannot read or move its record, the work is still on the
-        // remote and the answer says the mirror is stale (it learns the truth at its next fetch).
-        let tracking = format!("refs/remotes/origin/{base}");
-        let noted = match self.commit_of(&mirror, &tracking) {
-            Ok(now) if now.as_deref() == Some(own.as_str()) => true,
-            Ok(now) => self
-                .run(
-                    &mirror,
-                    Reach::Local,
-                    &["update-ref", &tracking, &own, &now.unwrap_or_default()],
-                )
-                .is_ok_and(|moved| moved.ok()),
-            Err(_) => false,
-        };
-        Ok(if noted {
-            Sent::Pushed
-        } else {
-            Sent::PushedMirrorStale
-        })
-    }
-}
-
-/// The gate of an integration: a passed check of exactly the task's current head. One function for the merge
-/// itself and for taking over a merge of that head already in the base.
-pub(super) fn require_check(check: Option<&Check>, head: &str) -> Result<(), Refusal> {
-    if check.is_some_and(|c| c.passed && c.head == head) {
-        Ok(())
-    } else {
-        Err(refuse(
-            "check_required",
-            "check the current state of the task first",
-        ))
-    }
-}
-
-/// What a send did: put the commit on the remote, or found it there already.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Sent {
-    Pushed,
-    /// The push went out, but the mirror's own record of the remote's branch could not be brought up to date:
-    /// the work is on the remote, the mirror will learn it at its next fetch.
-    PushedMirrorStale,
-    Already,
 }
 
 /// A config value the server's `init` writes: a boolean or a number (empty is `true`).
@@ -1567,15 +1106,6 @@ impl Target {
     fn folder_git(&self) -> String {
         format!("{}.git", self.folder)
     }
-}
-
-fn listed(files: &[String]) -> String {
-    files
-        .iter()
-        .take(MAX_LISTED)
-        .cloned()
-        .collect::<Vec<_>>()
-        .join("\n")
 }
 
 fn first_line(text: &str) -> String {

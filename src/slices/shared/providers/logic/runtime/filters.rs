@@ -8,13 +8,11 @@ use std::{
     sync::atomic::{Ordering, compiler_fence},
 };
 
-pub(in super::super) const PROMPT_BYTES: usize = 65536;
-pub(in super::super) const INSTRUCTION_CHARS: usize = 24000;
-pub(in super::super) const REPLY_CHARS: usize = 20_000;
-pub(in super::super) const REPLY_BYTES: usize = 65_536;
+pub(in super::super) const PROMPT_BYTES: usize = app_platform::TEXT_BYTES;
+pub(in super::super) const REPLY_BYTES: usize = app_platform::TEXT_BYTES;
 pub(super) const CAPTURE_MAX: usize = 128 << 10;
 pub(super) const FRAME: usize = 16384;
-pub(super) const BODY: usize = 2 << 20;
+pub(super) const BODY: usize = 32 << 20;
 pub(super) const ARCHIVE: usize = 34 << 20;
 
 const MASK: &str = "[private]";
@@ -71,9 +69,9 @@ pub(super) fn prompt(s: &str) -> bool {
             .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
 }
 
-/// One explicit character and UTF-8 byte upper bound shared by CLI and API replies.
+/// One UTF-8 byte upper bound shared by CLI and API replies.
 pub(in super::super) fn reply_within_bounds(s: &str) -> bool {
-    s.len() <= REPLY_BYTES && s.chars().count() <= REPLY_CHARS
+    s.len() <= REPLY_BYTES
 }
 
 /// Secret value. Zeroed safely on drop, constant-time compared, never printed.
@@ -223,16 +221,6 @@ impl Redactor {
         self.scrub_with(t, false)
     }
 
-    /// F91 R3 (F65 (5)): [`Self::scrub`], and how many places it cut (masks it added).
-    pub(in super::super) fn scrub_counting(&self, t: &str) -> (String, usize) {
-        let out = self.scrub(t);
-        let cut = out
-            .matches(MASK)
-            .count()
-            .saturating_sub(t.matches(MASK).count());
-        (out, cut)
-    }
-
     /// For a screen: a private path that is longer than the mask is replaced by the mask plus
     /// spaces of the same width, so the CLI's own column layout (status lines, borders) holds.
     pub(in super::super) fn scrub_screen(&self, t: &str) -> String {
@@ -309,9 +297,7 @@ mod tests {
     }
 
     #[test]
-    fn reply_bounds_enforce_chars_and_utf8_bytes() {
-        assert!(reply_within_bounds(&"я".repeat(REPLY_CHARS)));
-        assert!(!reply_within_bounds(&"я".repeat(REPLY_CHARS + 1)));
+    fn a_reply_is_bounded_in_utf8_bytes_only() {
         assert!(reply_within_bounds(&"🚀".repeat(REPLY_BYTES / 4)));
         assert!(!reply_within_bounds(&"🚀".repeat(REPLY_BYTES / 4 + 1)));
     }

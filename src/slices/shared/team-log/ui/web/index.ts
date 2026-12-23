@@ -1,4 +1,4 @@
-export { plain, sensitive, type Delivery, type DirectedReply, type Mode } from "./meeting";
+export { plain, type Delivery, type DirectedReply, type Mode } from "./meeting";
 export { meetingToolPrompt, parseMeetingCommand } from "./meetingCommand";
 export { default } from "./view";
 export { type MeetingAction } from "./view";

@@ -1,6 +1,6 @@
 import { balancedObjects } from "#api";
 import { parseDifficulty } from "./difficulty";
-import { classifyRole, cleanRoleLabel, fold, isReservedSkillId } from "./roles";
+import { cleanRoleLabel, fold, isReservedSkillId } from "./roles";
 
 export { fold, parseDifficulty };
 
@@ -35,15 +35,8 @@ export type Plan = {
 export type ProposalIssue =
   | "format"
   | "structure"
-  | "role"
-  | "skill"
-  | "difficulty"
   | "branch-count"
-  | "duplicate"
-  | "department"
-  | "now"
-  | "unsafe"
-  | "length";
+  | "unsafe";
 
 export class ProposalError extends Error {
   readonly issue: ProposalIssue;
@@ -58,31 +51,10 @@ export function issueOf(error: unknown): ProposalIssue | undefined {
   return error instanceof ProposalError ? error.issue : undefined;
 }
 
-// Common public http(s)/www source URLs are allowed in normal conversation as
-// plain text only (never loaded). Internal hosts, non-web schemes, credentials,
-// query secrets and contact details remain blocked everywhere.
-const sensitive =
-  /(?:ftp|file|javascript|vbscript|mailto|blob|ssh):|data:(?:image|text|application)\/|localhost\b|\.(?:local|localhost|internal|invalid|lan|home\.arpa)\b|\/api\/|\[[0-9a-f]*:[0-9a-f]*:[0-9a-f:]*\]|(?:\d{1,3}\.){3}\d{1,3}|[\w.+-]+@[\w.-]+|[?&#](?:access_?token|id_?token|refresh_?token|auth|api_?key|key|token|secret|password|passcode|pass|pwd|session|sid|jwt|sig|signature|credential|private_?key)=|(?:api[\s_-]?key|password|passcode|secret|token|пароль|токен|секрет|ключ\s*(?:api|доступа)|senha|chave\s*(?:de\s+)?(?:api|acesso))\s*[:=]|(?:private key|seed phrase|фраза восстановления|chave privada|frase de recuperação)|(?:sk-|ghp_|github_pat_|xox[baprs]-)[\w-]{10,}|bearer\s+[\w.-]+|[a-f\d]{40,}|(?:\d[ ()+-]*){10}/iu;
-const link = /(?:https?|ftp):|www\./iu;
-
-export function restricted(value: string): boolean {
-  if (sensitive.test(value.normalize("NFKC"))) return true;
-  for (const ch of value) {
-    const n = ch.codePointAt(0)!;
-    if (
-      (n < 32 && n !== 9 && n !== 10) ||
-      (n >= 127 && n <= 159) ||
-      (n >= 0x200b && n <= 0x200f) ||
-      (n >= 0x2028 && n <= 0x202e) ||
-      (n >= 0x2066 && n <= 0x2069) ||
-      (n >= 0xd800 && n <= 0xdfff) ||
-      n === 0xfeff ||
-      n === 0x061c
-    )
-      return true;
-  }
-  return false;
-}
+// Nothing the captain writes is checked. Of the officer's text on the card only a real key is masked, by its
+// known form, and the signs that would turn a line around or hide in it are dropped.
+const key = /(?<![\w-])(?:sk-|ghp_|github_pat_|xox[baprs]-)[\w-]{10,}/g;
+const hidden = /[^\P{Cc}\t\n]|[\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff\p{Cs}]/gu;
 
 function bad(issue: ProposalIssue = "format"): never {
   throw new ProposalError(issue);
@@ -94,31 +66,26 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
 
 // Accept display text only. No action, identity, status or URL supplied by
 // the model can be attached to a task or role.
-function obj(v: unknown, keys: string[], optional: string[] = []): Record<string, unknown> {
+function obj(v: unknown, keys: string[]): Record<string, unknown> {
   if (!isPlainObject(v)) bad("structure");
-  const fields = Object.keys(v);
+  // Other keys are never read: nothing but display text reaches a task or a role.
   if (keys.some((k) => !Object.hasOwn(v, k))) bad("structure");
-  if (fields.some((k) => !keys.includes(k) && !optional.includes(k))) bad("structure");
   return v;
 }
 
+// Whatever can be kept is taken: a key is masked, markup and signs out of place are dropped, a long text is cut.
 function text(v: unknown, max: number, multiline = false) {
   if (typeof v !== "string") bad("structure");
-  if (restricted(v) || link.test(v.normalize("NFKC"))) bad("unsafe");
-  const s = v.normalize("NFC").trim();
+  let s = v.normalize("NFC").replace(key, "…").replace(/[<>\x60]/g, "").replace(hidden, "");
+  if (!multiline) s = s.replace(/[\n\t]+/g, " ");
+  s = s.trim();
   if (!s) bad("structure");
-  if ([...s].length > max) bad("length");
-  if (/[<>\x60]|\]\s*\(|&#?\w+;/.test(s) || (!multiline && /[\n\t]/.test(s))) bad("unsafe");
-  return s;
+  return [...s].slice(0, max).join("").trim();
 }
 
-function arr(v: unknown, min: number, max: number, issue: ProposalIssue = "structure"): unknown[] {
-  if (!Array.isArray(v) || v.length < min || v.length > max) bad(issue);
+function arr(v: unknown, min = 0): unknown[] {
+  if (!Array.isArray(v) || v.length < min) bad("structure");
   return v;
-}
-
-function unique(a: string[]) {
-  if (new Set(a.map(fold)).size !== a.length) bad("duplicate");
 }
 
 // Remove harmless trailing commas and NBSP outside string literals so minor
@@ -160,7 +127,7 @@ function repairJsonSyntax(input: string): string {
 }
 
 function parse(raw: string) {
-  if (typeof raw !== "string" || raw.length > 8000) bad("length");
+  if (typeof raw !== "string") bad("format");
   const source = raw.trim();
   const fence = /^\x60{3}(?:json)?[ \t]*(?:\r?\n|\s)([\s\S]*?)\r?\n?[ \t]*\x60{3}$/i.exec(source);
   const body = (fence ? fence[1]! : source).trim();
@@ -192,14 +159,12 @@ function unwrap(data: unknown, wrappers: string[]): unknown {
   return inner;
 }
 
-function envelope(raw: string, keys: string[], wrappers: string[] = [], optional: string[] = []) {
-  const data = unwrap(parse(raw), wrappers);
-  const message = isPlainObject(data) && Object.hasOwn(data, "message");
-  return obj(data, message ? [...keys, "message"] : keys, optional);
+function envelope(raw: string, keys: string[], wrappers: string[] = []) {
+  return obj(unwrap(parse(raw), wrappers), keys);
 }
 
 function speech(record: Record<string, unknown>) {
-  return Object.hasOwn(record, "message") ? { message: text(record.message, 700, true) } : {};
+  return typeof record.message === "string" && record.message.trim() ? { message: text(record.message, 700, true) } : {};
 }
 
 export function decodeEdit(raw: string): Edit {
@@ -207,75 +172,61 @@ export function decodeEdit(raw: string): Edit {
   return { title: text(edit.title, 140), reason: text(edit.reason, 360, true), ...speech(edit) };
 }
 
+// The model's taste is taken as it is; only what cannot be kept is left out.
 function decodeSkills(value: unknown): string[] {
-  if (value === undefined || value === null) return [];
-  const rawList = typeof value === "string" ? (value.trim() ? [value] : []) : arr(value, 0, 3, "skill");
-  const skills = rawList.map((s) => {
-    const rawText = text(s, 48);
-    if (isReservedSkillId(rawText)) bad("skill");
-    const clean = rawText.replace(/_+/g, " ").trim();
-    if (!clean || isReservedSkillId(clean)) bad("skill");
-    return clean;
-  });
-  unique(skills);
-  return skills;
+  const list = Array.isArray(value) ? value : typeof value === "string" && value.trim() ? [value] : [];
+  const skills = new Map<string, string>();
+  for (const item of list) {
+    if (typeof item !== "string" || !item.trim()) continue;
+    const raw = text(item, 48);
+    const clean = raw.replace(/_+/g, " ").trim();
+    // A reserved name would hand the newcomer a right of the ship.
+    if (clean && !isReservedSkillId(raw) && !isReservedSkillId(clean)) skills.set(fold(clean), clean);
+  }
+  return [...skills.values()];
 }
 
-// A reference to a task of this plan: its 1-based number, as a number or digits. Anything else refuses the proposal.
-function taskNumber(value: unknown, count: number, issue: ProposalIssue = "department"): number {
-  const n = typeof value === "number" ? value : typeof value === "string" && /^\d{1,2}$/.test(value.trim()) ? Number(value) : NaN;
-  if (!Number.isInteger(n) || n < 1 || n > count) bad(issue);
-  return n;
+// The numbers of this plan's tasks named in `value`, 1-based, each once.
+function taskNumbers(value: unknown, count: number): number[] {
+  const numbers = (Array.isArray(value) ? value : [value]).map((ref) => Number(typeof ref === "string" && !ref.trim() ? NaN : ref));
+  return [...new Set(numbers.filter((n) => Number.isInteger(n) && n >= 1 && n <= count))];
 }
 
-// Marks are optional. A number that is not a task of the plan, a repeat or a fourth one refuses the whole proposal.
-function decodeNow(value: unknown, count: number): number[] | undefined {
-  if (value === undefined || value === null) return;
-  const marks = arr(value, 0, 3, "now").map((ref) => taskNumber(ref, count, "now"));
-  if (new Set(marks).size !== marks.length) bad("now");
-  return marks.length ? marks : undefined;
-}
-
-// Departments are optional. A name repeated (folded), a task in two departments, a lead outside its own tasks or a
-// reference that is not a task of the plan refuses the whole proposal, as a wrong task does.
+// A department without a name or tasks of its own is left out; a task stays in the first one naming it.
 function decodeDepartments(value: unknown, count: number): PlanDepartmentDraft[] | undefined {
-  if (value === undefined || value === null) return;
-  const list = arr(value, 0, 3, "department");
-  if (!list.length) return;
+  if (!Array.isArray(value)) return;
   const used = new Set<number>();
-  const departments = list.map((item) => {
-    const department = obj(item, ["name", "purpose", "tasks"], ["lead"]);
-    const tasks = arr(department.tasks, 1, 8, "department").map((ref) => taskNumber(ref, count));
-    if (new Set(tasks).size !== tasks.length || tasks.some((n) => used.has(n))) bad("department");
+  const names = new Set<string>();
+  const departments: PlanDepartmentDraft[] = [];
+  for (const item of value) {
+    if (!isPlainObject(item) || typeof item.name !== "string" || !item.name.trim()) continue;
+    const tasks = taskNumbers(item.tasks, count).filter((n) => !used.has(n));
+    const name = text(item.name, 80);
+    if (!tasks.length || names.has(fold(name))) continue;
+    names.add(fold(name));
     for (const n of tasks) used.add(n);
-    const blank = department.lead === undefined || department.lead === null || department.lead === "";
-    const lead = blank ? undefined : taskNumber(department.lead, count);
-    if (lead !== undefined && !tasks.includes(lead)) bad("department");
-    return {
-      name: text(department.name, 80),
-      purpose: text(department.purpose, 400, true),
+    const lead = taskNumbers(item.lead, count).find((n) => tasks.includes(n));
+    departments.push({
+      name,
+      purpose: typeof item.purpose === "string" && item.purpose.trim() ? text(item.purpose, 400, true) : name,
       ...(lead !== undefined ? { lead } : {}),
       tasks,
-    };
-  });
-  unique(departments.map((d) => d.name));
-  return departments;
+    });
+  }
+  return departments.length ? departments : undefined;
 }
 
 export function decodePlan(raw: string): Plan {
-  const plan = envelope(raw, ["title", "result", "branches"], ["plan", "proposal"], ["departments", "now"]);
-  const branches = arr(plan.branches, 1, 4).map((b) => {
+  const plan = envelope(raw, ["title", "result", "branches"], ["plan", "proposal"]);
+  const branches = arr(plan.branches, 1).map((b) => {
     const branch = obj(b, ["title", "reason", "tasks"]);
-    const tasks = arr(branch.tasks, 1, 3).map((t) => {
-      const task = obj(t, ["title", "detail", "role", "difficulty"], ["skills", "criteria", "area"]);
+    const tasks = arr(branch.tasks, 1).map((t) => {
+      const task = obj(t, ["title", "detail", "role"]);
       const difficulty = parseDifficulty(task.difficulty);
-      if (difficulty === undefined) bad("difficulty");
-      const criteria = task.criteria !== undefined ? text(task.criteria, 300, true) : undefined;
+      const criteria = typeof task.criteria === "string" && task.criteria.trim() ? text(task.criteria, 300, true) : undefined;
       const skills = decodeSkills(task.skills);
       const rawRole = text(task.role, 64);
-      if (classifyRole(rawRole).kind === "invalid") bad("role");
-      const role = cleanRoleLabel(rawRole);
-      if (!role || classifyRole(role).kind === "invalid") bad("role");
+      const role = cleanRoleLabel(rawRole) || rawRole;
       // Optional and never fatal: only an id-shaped value is kept.
       const area = typeof task.area === "string" ? task.area.trim().toLowerCase() : "";
       return {
@@ -283,7 +234,7 @@ export function decodePlan(raw: string): Plan {
         detail: text(task.detail, 500, true),
         role,
         skills,
-        difficulty,
+        ...(difficulty !== undefined ? { difficulty } : {}),
         ...(criteria !== undefined ? { criteria } : {}),
         ...(/^[a-z0-9][a-z0-9-]{0,39}$/.test(area) ? { area } : {}),
       };
@@ -291,17 +242,14 @@ export function decodePlan(raw: string): Plan {
     return { title: text(branch.title, 140), reason: text(branch.reason, 360, true), tasks };
   });
   const tasks = branches.flatMap((branch) => branch.tasks);
-  if (tasks.length > 8) bad("structure");
-  unique(tasks.map((t) => t.title));
-  unique(branches.map((b) => b.title));
   const departments = decodeDepartments(plan.departments, tasks.length);
-  const now = decodeNow(plan.now, tasks.length);
+  const now = plan.now === undefined ? [] : taskNumbers(plan.now, tasks.length);
   return {
     title: text(plan.title, 140),
     result: text(plan.result, 700, true),
     branches,
     ...(departments ? { departments } : {}),
-    ...(now ? { now } : {}),
+    ...(now.length ? { now } : {}),
     ...speech(plan),
   };
 }
@@ -313,14 +261,7 @@ const CHAT_WRAPPER_KEYS = new Set(["message", "reply", "text", "answer", "respon
 function validSafeMessage(value: unknown): string | undefined {
   if (typeof value !== "string") return;
   const message = value.replace(/\r\n?/g, "\n").trim();
-  if (
-    !message ||
-    [...message].length > 8000 ||
-    restricted(message) ||
-    analysis.test(message) ||
-    jsonLike.test(message)
-  )
-    return;
+  if (!message || analysis.test(message) || jsonLike.test(message)) return;
   return message;
 }
 
@@ -350,11 +291,11 @@ function extractMessage(answer: string, strictKeys: boolean): string | undefined
 // returning a JSON wrapper, only its own safe message field is used — never
 // analysis tokens, schema fields or unvalidated proposals.
 export function decodeChat(raw: string): string {
-  if (typeof raw !== "string" || [...raw].length > 8000) bad("length");
+  if (typeof raw !== "string") bad("format");
   const answer = raw.replace(/\r\n?/g, "\n").trim();
   if (!answer) bad("format");
   if (!jsonLike.test(answer)) {
-    if (restricted(answer) || analysis.test(answer)) bad("unsafe");
+    if (analysis.test(answer)) bad("unsafe");
     return answer;
   }
   const message = extractMessage(answer, false);
@@ -363,7 +304,7 @@ export function decodeChat(raw: string): string {
 }
 
 export function decodeMessageWrapper(raw: string): string | undefined {
-  if (typeof raw !== "string" || [...raw].length > 8000) return;
+  if (typeof raw !== "string") return;
   const answer = raw.replace(/\r\n?/g, "\n").trim();
   if (!answer) return;
   if (jsonLike.test(answer)) return extractMessage(answer, true);
@@ -387,7 +328,7 @@ function extractSingleRootObject(answer: string): string | undefined {
   const outside = [before, after].filter(Boolean).join(" ");
   if (!outside) return;
   // Never scan long prose or prose with multiple brace blocks.
-  if ([...outside].length > 240 || /[{}[\]\x60]/.test(outside) || restricted(outside) || analysis.test(outside)) {
+  if ([...outside].length > 240 || /[{}[\]\x60]/.test(outside) || analysis.test(outside)) {
     return;
   }
   if (!/"(?:branches|title|plan|proposal|edit|subgoal)"\s*:/i.test(candidate)) return;
@@ -407,7 +348,7 @@ function extractSingleFencedJson(answer: string): string | undefined {
   const isJsonFence = tag === "json" || ((tag === "" || tag === "javascript") && (inner.startsWith("{") || inner.startsWith("[")));
   if (!isJsonFence) return;
   const outside = (answer.slice(0, match.index) + answer.slice(match.index! + match[0].length)).trim();
-  if (outside && (/[{}\x60]/.test(outside) || restricted(outside) || analysis.test(outside))) {
+  if (outside && (/[{}\x60]/.test(outside) || analysis.test(outside))) {
     bad("format");
   }
   return inner;
@@ -420,18 +361,21 @@ function decodeStructured(source: string, kind: "main" | "child" | "edit") {
   }
   const plan = decodePlan(source);
   if (kind === "child" && plan.branches.length !== 1) bad("branch-count");
-  if (kind === "child" && plan.departments) bad("department");
-  if (kind === "child" && plan.now) bad("now");
+  // A subgoal has no departments and no marks of its own.
+  if (kind === "child") {
+    delete plan.departments;
+    delete plan.now;
+  }
   return { kind: "plan", message: plan.message ?? plan.title, plan } as const;
 }
 
 // Only a complete response in the proposal format may open Review.
 // Never scan ordinary prose for fragments that happen to resemble tasks.
 export function decodeReply(raw: string, kind: "main" | "child" | "edit") {
-  if (typeof raw !== "string" || [...raw].length > 8000) bad("length");
+  if (typeof raw !== "string") bad("format");
   const answer = raw.replace(/\r\n?/g, "\n").trim();
   if (!answer) bad("format");
-  if (restricted(answer) || analysis.test(answer)) bad("unsafe");
+  if (analysis.test(answer)) bad("unsafe");
   const fenced = extractSingleFencedJson(answer);
   if (fenced !== undefined) {
     return decodeStructured(fenced, kind);

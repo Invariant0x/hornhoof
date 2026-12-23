@@ -301,6 +301,8 @@
 
 .clock > span {
   font: 460 11px/1.15 Tektur;
+  /* The shorthand above takes it off: the running digits are of one width. */
+  font-variant-numeric: tabular-nums;
   color: #829cb2;
   letter-spacing: 0.06em;
   padding-left: calc(var(--dial-size) + 8px);

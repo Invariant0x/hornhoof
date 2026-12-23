@@ -3,10 +3,7 @@
 /// The orders of one poll of the machine; its signed answer is within what the transport takes.
 async fn answered_within_limit(server: &Shared, machine: &Shared) -> Vec<Value> {
     let wire = fleet_wire(machine, server, poll(None));
-    let reply = server
-        .receive(ORIGIN, wire)
-        .await
-        .unwrap();
+    let reply = server.receive(ORIGIN, wire).await.unwrap();
     let size = serde_json::to_vec(&reply).unwrap().len();
     assert!(
         size <= transport::LIMIT,
@@ -37,7 +34,9 @@ fn queued(work: &Work, letter: usize) -> Result<String> {
 #[tokio::test]
 async fn large_orders_come_over_several_polls_in_order_and_each_once() {
     let w = work(lane_of(Ok(Some(lane())))).await;
-    let sent: Vec<String> = (0..6).map(|_| queued(&w, 150_000).unwrap()).collect();
+    let sent: Vec<String> = (0..6)
+        .map(|_| queued(&w, protocol::orders_room() * 2 / 5).unwrap())
+        .collect();
     // One whose call is over before it goes is not given at all.
     w.server.forget(|book| book.fleet.finish_call(&sent[3]));
     // A poll with something left for it is not held.
@@ -69,7 +68,10 @@ async fn small_orders_still_come_in_one_answer() {
 #[tokio::test]
 async fn an_order_that_cannot_go_even_alone_is_not_queued_and_holds_nobody_up() {
     let w = work(lane_of(Ok(Some(lane())))).await;
-    assert_eq!(queued(&w, 500_000).err(), Some(Error::TOO_LARGE));
+    assert_eq!(
+        queued(&w, protocol::orders_room()).err(),
+        Some(Error::TOO_LARGE)
+    );
     assert_eq!(held(&w.server), (0, 0, 0));
     let tokens = w.server.read(|book| book.fleet.tokens.len()).unwrap();
     assert_eq!(tokens, 0);
@@ -82,8 +84,12 @@ async fn an_order_that_cannot_go_even_alone_is_not_queued_and_holds_nobody_up() 
 async fn a_phone_order_takes_its_place_and_the_queue_gets_back_what_it_leaves_no_room_for() {
     let w = work(lane_of(Ok(Some(lane())))).await;
     // An id this long only makes the order large: each of the two fits an answer alone, not both.
-    phones_with(&w.server, vec![tap(&"p".repeat(300_000), 5_000)], &yes());
-    let call = queued(&w, 150_000).unwrap();
+    phones_with(
+        &w.server,
+        vec![tap(&"p".repeat(protocol::orders_room() * 3 / 4), 5_000)],
+        &yes(),
+    );
+    let call = queued(&w, protocol::orders_room() * 2 / 5).unwrap();
     let first = answered_within_limit(&w.server, &w.machine).await;
     assert_eq!(first.len(), 1);
     assert_eq!(first[0]["op"], "phone");
@@ -95,7 +101,7 @@ async fn a_phone_order_takes_its_place_and_the_queue_gets_back_what_it_leaves_no
 #[tokio::test]
 async fn a_phone_order_that_no_answer_could_carry_is_refused_to_phones() {
     let ((_server_root, server), (_root, machine)) = a_machine().await;
-    let id = "p".repeat(500_000);
+    let id = "p".repeat(protocol::orders_room());
     let (heard, _) = phones_with(&server, vec![tap(&id, 5_000)], &yes());
     assert!(answered_within_limit(&server, &machine).await.is_empty());
     assert_eq!(

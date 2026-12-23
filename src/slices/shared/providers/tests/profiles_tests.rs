@@ -173,7 +173,9 @@ fn a_call_is_given_back_in_the_week_it_was_marked_in_only() {
 async fn a_moved_codex_sign_in_is_written_without_running_the_client() {
     const MOVE: &str = "HORNHOOF_PROFILES_MOVE_ROOT";
     let Some(root) = env::var_os(MOVE).map(PathBuf::from) else {
-        let temp = super::super::super::resources().temp("profiles-move").unwrap();
+        let temp = super::super::super::resources()
+            .temp("profiles-move")
+            .unwrap();
         temp.create_dir_all("bin", 0o700).unwrap();
         // The fake renews the token it is run with, as Codex does.
         let fake = "#!/bin/sh\necho rotated > \"$CODEX_HOME/auth.json\"\n";
@@ -206,10 +208,14 @@ async fn a_moved_codex_sign_in_is_written_without_running_the_client() {
     transfer::put(&order, &runtime).await.unwrap();
     let home = target_for(&profile("pab2", "plan")).unwrap().home;
     assert!(home.starts_with(root.canonicalize().unwrap()));
-    assert_eq!(std::fs::read_to_string(home.join("auth.json")).unwrap(), token);
+    assert_eq!(
+        std::fs::read_to_string(home.join("auth.json")).unwrap(),
+        token
+    );
     let taken = transfer::take("pab2", &runtime).await.unwrap();
     assert_eq!(taken["files"]["auth.json"], token);
-    let stray = json!({"action":"put","id":"pab3","kind":"plan","name":"x","files":{"config.toml":"a"}});
+    let stray =
+        json!({"action":"put","id":"pab3","kind":"plan","name":"x","files":{"config.toml":"a"}});
     assert!(transfer::put(&stray, &runtime).await.is_err());
     assert!(!target_for(&profile("pab3", "plan")).unwrap().home.exists());
 }

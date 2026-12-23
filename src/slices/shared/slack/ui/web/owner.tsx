@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { MessengerCard, Notice, SecretForm } from "#controls";
 import { useLocale } from "#locale";
+import type { Admin } from "./client";
 import { errorText, useSlackText } from "./copy";
 import { useSlack } from "./state";
 import s from "./slack.module.css";
@@ -19,6 +20,17 @@ const MANIFEST = {
   },
 };
 export const CREATE_APP = `https://api.slack.com/apps?new_app=1&manifest_json=${encodeURIComponent(JSON.stringify(MANIFEST))}`;
+
+/** Messages that may or may not be in Slack: they are not sent again by themselves. */
+export function Unknown({ list }: { list: Admin["unknown"] }) {
+  const t = useSlackText();
+  const { language } = useLocale();
+  return list.map((m) => (
+    <p key={m.id} className={s.warn}>
+      {t.unknown(m.to, new Date(m.at).toLocaleString(language, { dateStyle: "short", timeStyle: "short" }), m.text)}
+    </p>
+  ));
+}
 
 /** The owner's setup: the app and its token, the move to Slack, linked people and the queue. */
 export function OwnerPanel({ endpoint, paused }: { endpoint: string; paused: boolean }) {
@@ -94,6 +106,7 @@ export function OwnerPanel({ endpoint, paused }: { endpoint: string; paused: boo
             #{c.name}: {errorText(t, c.reason)}
           </p>
         ))}
+      <Unknown list={admin.unknown} />
     </MessengerCard>
   );
 }

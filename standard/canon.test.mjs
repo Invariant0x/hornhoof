@@ -12,7 +12,6 @@ import { writeMemo } from "./memo.mjs";
 // The slice root Rust files are data of the canon (rules.json), no longer a constant of the check.
 const SLICE_ROOT_RUST_FILES = deriveRules(loadRules(), "web-server").slice.logicRootFiles;
 import { canonErrors, validateCanon, validateClean, validateMerged } from "./canon.mjs";
-import { contractErrors, updateLock } from "./contracts.mjs";
 import { isFrozenRead } from "./frozen.mjs";
 import { treeErrors } from "./tree.mjs";
 
@@ -130,7 +129,7 @@ test("sample 2: importing the inside of another slice fails; the public entry an
   assert.doesNotThrow(() => validateBoundaries(["all"], { root: good }));
 });
 
-test("sample 6: a slice does not reach into the application; the platform comes from app_platform and only the listed modules", (t) => {
+test("sample 6: a slice does not reach into the application; the platform comes from app_platform, its internal modules stay closed", (t) => {
   const rust = (body) => fixture(t, { "src/slices/shared/a/logic/api.rs": body });
   for (const [what, body, pattern] of [
     ["crate::storage", "use crate::storage::Store;\n", /срез обращается к приложению: crate::storage/],
@@ -144,8 +143,16 @@ test("sample 6: a slice does not reach into the application; the platform comes 
   }
   const good = rust("use app_platform::{documents, operations::OperationError, storage::{Store, StoreError}};\nfn f() { app_platform::work::pause_test_guard; }\n");
   assert.doesNotThrow(() => validateBoundaries(["all"], { root: good }));
+  // A new module of the platform is open to a slice without asking anyone.
+  assert.doesNotThrow(() => validateBoundaries(["all"], { root: rust("use app_platform::brand_new::Thing;\n") }));
   // The platform services do not come back to the application folder.
   const back = fixture(t, { "src/app/server/src/storage.rs": "pub struct Store;\n" });
+  assert.deepEqual(canonErrors({ root: back }), []);
+  mkdirSync(join(back, "src/platform/server/src"), { recursive: true });
+  writeFileSync(join(back, "src/platform/server/src/storage.rs"), "pub struct Store;\n");
+  // The crate roots are not services: each of the two folders has its own.
+  writeFileSync(join(back, "src/platform/server/src/lib.rs"), "pub mod storage;\n");
+  writeFileSync(join(back, "src/app/server/src/lib.rs"), "fn app() {}\n");
   failing(canonErrors({ root: back }), /src\/app\/server\/src\/storage\.rs: платформенный сервис сервера принадлежит src\/platform\/server/);
   // Ownership still sees a write through the platform crate path.
   const foreignWrite = fixture(t, { "src/slices/shared/a/logic/api.rs": 'fn w() { app_platform::documents::commit_as("shared/b", user, |old| old); }\n' });
@@ -634,64 +641,6 @@ test("sample 3: writing a record owned by another slice fails; own key, reads an
     ...slice("a", "directions/ship/a"),
   });
   failing(canonErrors({ root: collision }), /префикс хранилища «ship-a» совпадает/);
-});
-
-test("sample 4: removing or flipping a field of contract/ fails; adding a field passes", (t) => {
-  const root = fixture(t);
-  updateLock(root);
-  assert.deepEqual(contractErrors({ root }), []);
-  const shape = join(root, "src/slices/shared/a/contract/shape.ts");
-
-  writeFileSync(shape, "export interface Reading { id: string; value: number; note?: string; extra: boolean }\n");
-  assert.deepEqual(contractErrors({ root }), [], "adding a field is allowed");
-
-  writeFileSync(shape, "export interface Reading { id: string; note?: string }\n");
-  failing(contractErrors({ root }), /у Reading удалено поле value/);
-
-  writeFileSync(shape, "export interface Reading { id: string; value: number; note: string }\n");
-  failing(contractErrors({ root }), /поле note стало обязательным/);
-
-  writeFileSync(shape, "export interface Other { id: string }\n");
-  failing(contractErrors({ root }), /тип Reading удалён/);
-
-  rmSync(shape);
-  failing(contractErrors({ root }), /файл контракта удалён/);
-});
-
-test("sample 4c: a field that changes its type fails; the shared web contract and arrays of plain values are locked", (t) => {
-  const root = fixture(t, {
-    "src/platform/web/contract.ts": "export type Feature = Readonly<{ id: string; title: string }>;\n",
-    "src/slices/shared/a/contract/names.json": JSON.stringify(["x", "y"]),
-  });
-  updateLock(root);
-  const lock = JSON.parse(readFileSync(join(root, "decisions/contracts.lock.json"), "utf8")).contracts;
-  assert.deepEqual(lock["a/names.json"] ?? lock["shared/a/names.json"], { "(item)": { "(element)": "required string" } });
-  assert.ok(lock["platform/web/contract.ts"], "the shared contract is locked");
-  assert.deepEqual(contractErrors({ root }), []);
-  const shape = join(root, "src/slices/shared/a/contract/shape.ts");
-  writeFileSync(shape, "export interface Reading { id: number; value: number; note?: string }\n");
-  failing(contractErrors({ root }), /у Reading поле id сменило тип: было string, стало number/);
-  writeFileSync(shape, "export interface Reading { id: string; value: number; note?: string }\n");
-  assert.deepEqual(contractErrors({ root }), []);
-  const shared = join(root, "src/platform/web/contract.ts");
-  writeFileSync(shared, "export type Feature = Readonly<{ id: number; title: string }>;\n");
-  failing(contractErrors({ root }), /platform\/web\/contract\.ts: у Feature поле id сменило тип/);
-  writeFileSync(shared, "export type Feature = Readonly<{ id: string; title: string; extra?: boolean }>;\n");
-  assert.deepEqual(contractErrors({ root }), [], "adding a field is allowed");
-  writeFileSync(join(root, "src/slices/shared/a/contract/names.json"), JSON.stringify([1, 2]));
-  failing(contractErrors({ root }), /сменило тип: было string, стало number/);
-});
-
-test("sample 4b: removing a field from the records of a JSON array contract fails", (t) => {
-  const records = (extra) => JSON.stringify([{ id: "x", group: "g", en: ["a"], ...extra }, { id: "y", group: "g", en: ["b"], ...extra }]);
-  const root = fixture(t, { "src/slices/shared/a/contract/catalog.json": records({ ru: ["а"] }) });
-  updateLock(root);
-  assert.deepEqual(contractErrors({ root }), []);
-  const file = join(root, "src/slices/shared/a/contract/catalog.json");
-  writeFileSync(file, records({ ru: ["а"], extra: 1 }));
-  assert.deepEqual(contractErrors({ root }), [], "adding a field is allowed");
-  writeFileSync(file, records({}));
-  failing(contractErrors({ root }), /\(item\)|у \(item\) удалено поле ru/);
 });
 
 test("sample 5: two branches green on their own, red merged", (t) => {

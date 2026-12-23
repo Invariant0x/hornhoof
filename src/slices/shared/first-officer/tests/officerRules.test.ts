@@ -1,6 +1,6 @@
 import { describe, expect, it, test } from "vitest";
 import type { QueueLetter } from "../../inbox/ui/web";
-import { mayShowConversation, officerInstructions, prepareGate, queueOf } from "../ui/web/officerRules";
+import { mayShowConversation, officerInstructions, queueOf } from "../ui/web/officerRules";
 import { officerWords } from "../ui/web/words";
 
 const LANGUAGES = ["en", "ru", "pt-BR"] as const;
@@ -16,21 +16,6 @@ test("only the officer's conversation depends on the thread", () => {
   expect(mayShowConversation(true, { kind: "main" }, false)).toBe(true);
   expect(mayShowConversation(true, { kind: "main", draft: {} }, false)).toBe(true);
   expect(mayShowConversation(true, { kind: "main" }, true)).toBe(false);
-});
-
-test("preparing the plan skips, refuses or goes", () => {
-  const ok = { hasThread: true, hasOfficer: true, busy: false, preparing: false, canPrepare: true, paused: false, linked: true };
-  expect(prepareGate(ok)).toBe("go");
-  expect(prepareGate({ ...ok, busy: true })).toBe("skip");
-  expect(prepareGate({ ...ok, canPrepare: false })).toBe("skip");
-  expect(prepareGate({ ...ok, paused: true })).toBe("paused");
-  expect(prepareGate({ ...ok, linked: false })).toBe("unavailable");
-});
-
-test("only a local model is held to the closed plan grammar", async () => {
-  const { planSchemaFor } = await import("../ui/web/officerRules");
-  expect(planSchemaFor("Local model", "main", (k) => `schema:${k}`)).toBe("schema:main");
-  expect(planSchemaFor("Codex", "main", () => "x")).toBeUndefined();
 });
 
 test("officer copy has no queue complaints, unblock wording or technical readiness notices", () => {
