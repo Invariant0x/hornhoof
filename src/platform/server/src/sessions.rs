@@ -3,12 +3,14 @@ use crate::facts::{Pause, Remote, Who};
 use app_core::access::{Access, Principal, SignOut};
 use axum::{
     Json,
+    body::{Body, HttpBody},
     extract::{Request, State},
     http::{HeaderMap, HeaderValue, Method, StatusCode, header},
     middleware::Next,
     response::{IntoResponse, Response},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use futures_util::StreamExt;
 use rand_core::{OsRng, RngCore};
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -582,6 +584,9 @@ pub async fn guard(State(gate): State<Gate>, mut req: Request, next: Next) -> Re
     let sessions = gate.sessions.clone();
     req.extensions_mut()
         .insert(SignOut(Arc::new(move |id| sessions.end_account(id))));
+    let held = watched
+        .clone()
+        .map(|own| (gate.sessions.clone(), own, lease.clone()));
     let mut response = dispatch_guarded(
         req,
         next,
@@ -592,6 +597,15 @@ pub async fn guard(State(gate): State<Gate>, mut req: Request, next: Next) -> Re
         control_mutation,
     )
     .await;
+    // A body with no length of its own (a phone's screen, a file) is written long after this: it ends with the session.
+    if let Some((sessions, own, lease)) = held
+        && response.body().size_hint().exact().is_none()
+    {
+        let scope = Scope { remote, lease };
+        let body = std::mem::take(response.body_mut()).into_data_stream();
+        let body = body.take_until(async move { sessions.wait_revoked(&own, &scope).await });
+        *response.body_mut() = Body::from_stream(body);
+    }
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
@@ -1321,6 +1335,44 @@ mod tests {
             StatusCode::UNAUTHORIZED
         );
         assert_eq!(ask(&captain).await.unwrap().status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn an_answer_still_being_read_ends_with_its_session() {
+        let _guard = crate::work::pause_test_guard().await;
+        let sessions = Sessions::default();
+        let cookie = issue_cookie(&sessions, false, true);
+        // As a phone's screen: the answer is there at once and its body goes on.
+        let endless = || async {
+            Body::from_stream(futures_util::stream::pending::<
+                Result<Vec<u8>, std::io::Error>,
+            >())
+        };
+        let app = Router::new()
+            .route("/api/shared/notes", get(endless))
+            .layer(from_fn_with_state(
+                Gate {
+                    sessions: sessions.clone(),
+                    external: false,
+                    publication: app_core::access::Publication::default(),
+                },
+                guard,
+            ));
+        let request = build_request(Method::GET, "/api/shared/notes", false, Some(&cookie));
+        let res = app.oneshot(request).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let mut read = tokio::spawn(axum::body::to_bytes(res.into_body(), 1024));
+        let early = tokio::time::timeout(Duration::from_millis(100), &mut read).await;
+        assert!(early.is_err(), "the body goes on while signed in");
+
+        let _ = logout_cookie(&sessions, &cookie);
+
+        let bytes = tokio::time::timeout(Duration::from_secs(1), read)
+            .await
+            .expect("the body ends with the session")
+            .unwrap()
+            .unwrap();
+        assert!(bytes.is_empty());
     }
 
     #[tokio::test]

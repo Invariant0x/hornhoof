@@ -64,6 +64,7 @@ dependencies = [
  "app-core",
  "axum",
  "base64 0.22.1",
+ "futures-util",
  "rand_core 0.6.4",
  "reqwest",
  "rquickjs",
