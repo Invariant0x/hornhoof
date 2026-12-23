@@ -1,0 +1,32 @@
+{
+  "line": {
+    "callers": [
+      "shared/providers"
+    ],
+    "serviceActors": {
+      "shared/providers": "providers"
+    },
+    "caller": "shared/providers, as its service account, when a line of an agent is about to start",
+    "input": {},
+    "output": {
+      "env": "variables of the line: the repository's link and branch, and git told to take the key from the vault; {} when the ship has none"
+    },
+    "rule": "no key is in the answer"
+  },
+  "source": {
+    "callers": [
+      "shared/task-copies"
+    ],
+    "serviceActors": {
+      "shared/task-copies": "task-copies"
+    },
+    "caller": "shared/task-copies, as its service account, when it asks where a task with code works",
+    "input": {},
+    "output": {
+      "url": "the link of the ship's repository",
+      "branch": "its branch",
+      "entry": "the vault's entry that holds its key"
+    },
+    "rule": "no key is in the answer; {} when the ship has no repository"
+  }
+}

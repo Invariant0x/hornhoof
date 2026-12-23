@@ -1,0 +1,71 @@
+{
+  "fleet_machine": {
+    "callers": [
+      "shared/crew"
+    ],
+    "caller": "the person on whose request the crew checks or writes an assignment",
+    "input": {
+      "id": "the 64-hex id of a machine"
+    },
+    "output": {
+      "owner": "the id of the person the machine belongs to",
+      "name": "its name",
+      "revoked": "true when it was ended"
+    },
+    "rule": "read only; the answer is null for an id that is not a machine of the fleet; nothing is written and nothing about the machine but these three fields is told; when the fleet cannot be read the operation fails, it does not answer null"
+  },
+  "holds_turn": {
+    "callers": [
+      "shared/inbox"
+    ],
+    "caller": "the inbox of this server, before it gives again a letter whose turn was lost on another computer",
+    "input": {
+      "machine": "the 64-hex id of the computer",
+      "agent": "the id of the agent"
+    },
+    "output": {
+      "holds": "true while the computer named a turn of this agent at its last poll"
+    },
+    "rule": "read only; the answer is null while the computer has not polled since this server started; a computer that is no machine of the fleet, or an ended one, holds nothing"
+  },
+  "usage": {
+    "callers": [
+      "shared/crew"
+    ],
+    "caller": "the crew slice of this server, about once a minute, when it decides whether an agent moves to a reserve subscription of another computer or back",
+    "input": {
+      "machine": "the 64-hex id of the computer",
+      "subscriptions": "at most 150 of {profileId, provider}"
+    },
+    "output": {
+      "usage": "by profile id: {confirmed, figures, percent}, as `usage` of shared/providers tells for this computer"
+    },
+    "rule": "read only: the computer is asked its figures now; one that does not answer is left out, which is unknown"
+  },
+  "models": {
+    "callers": [
+      "shared/crew"
+    ],
+    "caller": "the crew slice of this server, when the officer configures a hire on a subscription of another computer",
+    "input": {
+      "machine": "the 64-hex id of the computer",
+      "profileId": "a profile of that computer"
+    },
+    "output": {
+      "models": "of {id, name, efforts, default}, as `models` of shared/providers tells for this computer; empty when the computer cannot be asked"
+    },
+    "rule": "read only: the computer is asked now; nothing is kept"
+  },
+  "fleet_machines": {
+    "callers": [
+      "shared/crew",
+      "shared/operations"
+    ],
+    "caller": "the owner of the project, on whose request the crew lists the machines an agent may be put on",
+    "input": {},
+    "output": {
+      "list of": "{id, name, owner, revoked}: every machine of the fleet, an ended one included"
+    },
+    "rule": "read only; nothing about a machine but these four fields is told; when the fleet cannot be read the operation fails, it does not answer an empty list"
+  }
+}

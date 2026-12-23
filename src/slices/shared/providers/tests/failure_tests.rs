@@ -1,0 +1,13 @@
+use super::*;
+
+#[test]
+fn only_a_turn_with_nothing_done_is_given_again() {
+    let waits = waits(1_796_540_400, "You've hit your weekly limit · resets Dec 6");
+    assert_eq!(waiting(&waits).unwrap().0, 1_796_540_400);
+    assert!(nothing_done(&waits, true) && nothing_done(&waits, false));
+    let chat = marked(Some(Reason::Limit), "limit".into());
+    assert!(nothing_done(&chat, false) && !nothing_done(&chat, true));
+    let worked = left(true, None, Some(Reason::Limit), "limit".into());
+    assert!(!nothing_done(&worked, false) && !nothing_done(&worked, true));
+    assert_eq!(of(&worked), None);
+}

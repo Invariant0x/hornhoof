@@ -1,0 +1,200 @@
+[
+ {
+  "room": 1,
+  "x": 4.37,
+  "y": -2.414,
+  "r": 0.17,
+  "z0": 0.9495,
+  "z1": 1.115,
+  "note": "cabin_detail.py:593 mess teacup on cork foot",
+  "shadow": 0.09
+ },
+ {
+  "room": 1,
+  "x": 4.642,
+  "y": -2.656,
+  "r": 0.17,
+  "z0": 0.9495,
+  "z1": 1.115,
+  "note": "cabin_detail.py:593 mess teacup on cork foot",
+  "shadow": 0.09
+ },
+ {
+  "room": 1,
+  "x": 5.074,
+  "y": -2.472,
+  "r": 0.17,
+  "z0": 0.9495,
+  "z1": 1.115,
+  "note": "cabin_detail.py:593 mess teacup on cork foot",
+  "shadow": 0.09
+ },
+ {
+  "room": 1,
+  "x": 4.922,
+  "y": -2.255,
+  "r": 0.1,
+  "z0": 0.9425,
+  "z1": 1.31,
+  "note": "cabin_detail.py:595 flask",
+  "shadow": 0.085
+ },
+ {
+  "room": 1,
+  "x": 4.183,
+  "y": -0.65,
+  "r": 0.17,
+  "z0": 1.0545,
+  "z1": 1.23,
+  "note": "cabin_detail.py:542 shelf teacup",
+  "shadow": 0.052
+ },
+ {
+  "room": 1,
+  "x": 4.935,
+  "y": -0.694,
+  "r": 0.3,
+  "z0": 1.122,
+  "z1": 1.47,
+  "note": "cabin_detail.py:348 pressure kettle"
+ },
+ {
+  "room": 10,
+  "x": -5.641,
+  "y": -3.029,
+  "r": 0.17,
+  "z0": 0.9545,
+  "z1": 1.12,
+  "note": "core.py:101 build.py:945 berth mug",
+  "shadow": 0.095
+ },
+ {
+  "room": 10,
+  "x": -5.642,
+  "y": -3.473,
+  "r": 0.17,
+  "z0": 0.9545,
+  "z1": 1.12,
+  "note": "core.py:101 build.py:945 berth mug",
+  "shadow": 0.095
+ },
+ {
+  "room": 10,
+  "x": -5.156,
+  "y": -3.511,
+  "r": 0.17,
+  "z0": 0.9545,
+  "z1": 1.12,
+  "note": "core.py:101 build.py:945 berth mug",
+  "shadow": 0.095
+ },
+ {
+  "room": 10,
+  "x": -4.541,
+  "y": -3.291,
+  "r": 0.17,
+  "z0": 0.9545,
+  "z1": 1.12,
+  "note": "core.py:101 build.py:945 berth mug",
+  "shadow": 0.095
+ },
+ {
+  "room": 10,
+  "x": -4.891,
+  "y": -3.635,
+  "r": 0.105,
+  "z0": 0.9465,
+  "z1": 1.4,
+  "note": "core.py:102 build.py:1039 thermos",
+  "shadow": 0.095
+ },
+ {
+  "room": 12,
+  "x": -4.492,
+  "y": 11.875,
+  "r": 0.17,
+  "z0": 0.7375,
+  "z1": 0.92,
+  "note": "rooms.py:1052 small table mug (room-centre offset)",
+  "shadow": 0.08
+ },
+ {
+  "room": 12,
+  "x": -5.079,
+  "y": 11.597,
+  "r": 0.17,
+  "z0": 0.7375,
+  "z1": 0.92,
+  "note": "rooms.py:1052 small table mug (room-centre offset)",
+  "shadow": 0.08
+ },
+ {
+  "room": 12,
+  "x": -0.838,
+  "y": 11.875,
+  "r": 0.17,
+  "z0": 0.7375,
+  "z1": 0.92,
+  "note": "rooms.py:1052 small table mug (room-centre offset)",
+  "shadow": 0.08
+ },
+ {
+  "room": 12,
+  "x": -1.425,
+  "y": 11.597,
+  "r": 0.17,
+  "z0": 0.7375,
+  "z1": 0.92,
+  "note": "rooms.py:1052 small table mug (room-centre offset)",
+  "shadow": 0.08
+ },
+ {
+  "room": 12,
+  "x": -4.106,
+  "y": 14.478,
+  "r": 0.17,
+  "z0": 0.8215,
+  "z1": 1.0,
+  "note": "rooms.py:1030 long table mug (room-centre offset)",
+  "shadow": 0.08
+ },
+ {
+  "room": 12,
+  "x": -3.095,
+  "y": 14.478,
+  "r": 0.17,
+  "z0": 0.8215,
+  "z1": 1.0,
+  "note": "rooms.py:1030 long table mug (room-centre offset)",
+  "shadow": 0.08
+ },
+ {
+  "room": 12,
+  "x": -2.084,
+  "y": 14.478,
+  "r": 0.17,
+  "z0": 0.8215,
+  "z1": 1.0,
+  "note": "rooms.py:1030 long table mug (room-centre offset)",
+  "shadow": 0.08
+ },
+ {
+  "room": 12,
+  "x": -1.073,
+  "y": 14.478,
+  "r": 0.17,
+  "z0": 0.8215,
+  "z1": 1.0,
+  "note": "rooms.py:1030 long table mug (room-centre offset)",
+  "shadow": 0.08
+ },
+ {
+  "room": 1,
+  "x": 5.044,
+  "y": -2.73,
+  "r": 0.115,
+  "z0": 0.9455,
+  "z1": 0.975,
+  "note": "cabin_detail.py:597-599 spoon"
+ }
+]

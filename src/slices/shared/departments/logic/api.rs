@@ -1,0 +1,283 @@
+//! Срез shared/departments (F55): отделы, которые создаёт старпом, их группы и разрешённые репозитории.
+
+#[path = "model.rs"]
+pub(super) mod model;
+
+#[cfg(test)]
+#[path = "../tests/tests.rs"]
+mod tests;
+
+use app_core::clock::now_ms;
+use std::sync::{Arc, Mutex};
+
+use app_core::access::{Access, Principal};
+use app_platform::storage::{SliceStore, Store, StoreError};
+use axum::{
+    Extension, Json, Router,
+    extract::{DefaultBodyLimit, State},
+    http::{HeaderValue, StatusCode, header},
+    middleware,
+    response::{IntoResponse, Response},
+    routing::get,
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use model::{DepartmentDraft, DepartmentsStore, ModelError, ensure_department};
+
+const SLICE_ID: &str = "shared/departments";
+const STORE_PATH: &str = "state/departments.json";
+/// The crew record, read only to know whether a lead is an agent (operation `roster`).
+const CREW: &str = "shared/crew";
+const MAX_BODY: usize = 64 * 1024;
+static STORE_LOCK: Mutex<()> = Mutex::new(());
+
+type StoreSource = Arc<dyn Fn() -> Result<SliceStore, StoreError> + Send + Sync>;
+type ClockSource = Arc<dyn Fn() -> u64 + Send + Sync>;
+
+#[derive(Clone)]
+struct Deps {
+    store: StoreSource,
+    clock: ClockSource,
+}
+
+impl Deps {
+    fn production() -> Self {
+        Self {
+            store: Arc::new(|| Store::configured().for_slice(SLICE_ID)),
+            clock: Arc::new(now_ms),
+        }
+    }
+}
+
+struct ApiErr {
+    status: StatusCode,
+    code: &'static str,
+    message: String,
+}
+
+impl IntoResponse for ApiErr {
+    fn into_response(self) -> Response {
+        (
+            self.status,
+            Json(json!({ "error": self.message, "code": self.code })),
+        )
+            .into_response()
+    }
+}
+
+impl From<ModelError> for ApiErr {
+    fn from(err: ModelError) -> Self {
+        match err {
+            ModelError::BadRequest(msg) => Self {
+                status: StatusCode::BAD_REQUEST,
+                code: "bad_request",
+                message: msg.to_owned(),
+            },
+            ModelError::Conflict(code, message) => Self {
+                status: StatusCode::CONFLICT,
+                code,
+                message,
+            },
+        }
+    }
+}
+
+fn storage_err(err: StoreError) -> ApiErr {
+    let status = if err.is_quota() {
+        StatusCode::INSUFFICIENT_STORAGE
+    } else {
+        StatusCode::INTERNAL_SERVER_ERROR
+    };
+    ApiErr {
+        status,
+        code: "storage_error",
+        message: err.to_string(),
+    }
+}
+
+/// The signed-in member of this installation; nobody at the external address.
+fn local_user(access: Option<Extension<Access>>) -> Option<Principal> {
+    access.and_then(|Extension(a)| (!a.external).then_some(a.user).flatten())
+}
+
+fn forbidden(message: &str) -> ApiErr {
+    ApiErr {
+        status: StatusCode::FORBIDDEN,
+        code: "forbidden",
+        message: message.into(),
+    }
+}
+
+fn require_member(access: Option<Extension<Access>>) -> Result<(), ApiErr> {
+    local_user(access)
+        .map(drop)
+        .ok_or_else(|| forbidden("Доступ только для вошедшего локального участника"))
+}
+
+fn require_owner(access: Option<Extension<Access>>) -> Result<(), ApiErr> {
+    local_user(access)
+        .filter(|u| u.owner)
+        .map(drop)
+        .ok_or_else(|| forbidden("Управление отделами доступно только локальному владельцу"))
+}
+
+fn load_store(store: &SliceStore) -> Result<DepartmentsStore, ApiErr> {
+    match store.read_json::<DepartmentsStore>(STORE_PATH) {
+        Ok(Some(data)) => Ok(data),
+        Ok(None) => Ok(DepartmentsStore::default()),
+        Err(err) => Err(storage_err(StoreError::Io(err))),
+    }
+}
+
+fn mutate<T, F>(deps: &Deps, expected_revision: u64, f: F) -> Result<(u64, T), ApiErr>
+where
+    F: FnOnce(&mut DepartmentsStore) -> Result<T, ModelError>,
+{
+    let _guard = STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let storage = (deps.store)().map_err(storage_err)?;
+    let mut data = load_store(&storage)?;
+    if data.revision != expected_revision {
+        return Err(ApiErr {
+            status: StatusCode::CONFLICT,
+            code: "revision_conflict",
+            message: format!(
+                "Состояние отделов изменилось (ожидалась ревизия {expected_revision}, текущая {})",
+                data.revision
+            ),
+        });
+    }
+    let before = data.clone();
+    let output = f(&mut data)?;
+    // A call that changed nothing (a repeated creation that reused a department) writes nothing.
+    if data != before {
+        storage.write_json(STORE_PATH, &data).map_err(storage_err)?;
+    }
+    Ok((data.revision, output))
+}
+
+pub(super) fn router() -> Router {
+    routes(Deps::production())
+}
+
+fn routes(deps: Deps) -> Router {
+    Router::new()
+        .route("/", get(get_state).post(create_one))
+        .layer(DefaultBodyLimit::max(MAX_BODY))
+        .layer(middleware::map_response(no_store))
+        .with_state(deps)
+}
+
+async fn no_store(mut res: Response) -> Response {
+    let headers = res.headers_mut();
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    res
+}
+
+async fn get_state(
+    State(deps): State<Deps>,
+    access: Option<Extension<Access>>,
+) -> Result<Json<Value>, ApiErr> {
+    require_member(access)?;
+    let _guard = STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let data = load_store(&(deps.store)().map_err(storage_err)?)?;
+    Ok(Json(json!({
+        "revision": data.revision,
+        "departments": data.departments,
+    })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CreatePayload {
+    expected_revision: u64,
+    department: DepartmentDraft,
+}
+
+async fn create_one(
+    State(deps): State<Deps>,
+    access: Option<Extension<Access>>,
+    Json(body): Json<CreatePayload>,
+) -> Result<(StatusCode, Json<Value>), ApiErr> {
+    require_owner(access)?;
+    let now = (deps.clock)();
+    let (revision, (department, created)) = mutate(&deps, body.expected_revision, |data| {
+        ensure_department(data, body.department, now)
+    })?;
+    // 201 for a department made now, 200 for the one that was there.
+    let status = if created {
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    };
+    let answer = json!({ "revision": revision, "department": department, "created": created });
+    Ok((status, Json(answer)))
+}
+
+/// The departments as stored, for the operations of other slices.
+fn stored() -> Option<DepartmentsStore> {
+    let store = (Deps::production().store)().ok()?;
+    load_store(&store).ok()
+}
+
+/// Operation `roster` (`contract/operations.json`): every department with its group, for inbox groups and telegram.
+pub(super) fn roster() -> Option<Value> {
+    let data = stored()?;
+    let crew = app_platform::documents::read_records(&[CREW])
+        .and_then(|records| records.values.get(CREW).cloned())
+        .unwrap_or(Value::Null);
+    Some(roster_answer(&data, &crew))
+}
+
+/// The group conversations of the departments for outside services, in board order (the order of
+/// `roster`): `[["group:<id>", "<name>"], …]`. Nothing about who is in them.
+pub(super) fn conversations() -> Option<Value> {
+    stored().map(|data| conversations_answer(&data))
+}
+
+fn conversations_answer(data: &DepartmentsStore) -> Value {
+    data.departments
+        .iter()
+        .map(|dept| json!([format!("group:{}", dept.id), dept.name]))
+        .collect()
+}
+
+/// Only who is in each group: ids and the department's name. The lead, when the crew knows it as an
+/// agent, is always in the group. No repositories or anything else about a person.
+fn roster_answer(data: &DepartmentsStore, crew: &Value) -> Value {
+    let is_agent = |id: &str| {
+        crew["members"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|m| m["id"].as_str() == Some(id) && m["kind"] == "agent")
+    };
+    let rows: Vec<Value> = data
+        .departments
+        .iter()
+        .map(|dept| {
+            let mut agents = dept.agent_ids.clone();
+            if let Some(lead) = dept.lead_id.as_deref()
+                && is_agent(lead)
+                && !agents.iter().any(|a| a == lead)
+            {
+                agents.push(lead.to_owned());
+            }
+            let mut row = json!({
+                "id": dept.id,
+                "name": dept.name,
+                "agentIds": agents,
+                "personIds": dept.person_ids,
+            });
+            if let Some(lead) = &dept.lead_id {
+                row["leadId"] = json!(lead);
+            }
+            row
+        })
+        .collect();
+    Value::Array(rows)
+}
