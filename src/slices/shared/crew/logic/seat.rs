@@ -26,7 +26,12 @@ pub(super) fn seat(crew: &CrewSnapshot, member: &Value) -> Option<Seat> {
         .filter(|s| s.get("enabled").and_then(Value::as_bool) == Some(true))
         .filter_map(subscription_of)
         .find(|(s, _)| s.id == wanted)?;
-    let machine_id = agreed_machine(named, member.get("machineId")).ok()?;
+    // Beside a subscription of this installation a computer the agent names is left of an assignment of an earlier
+    // version and is not read.
+    let machine_id = match named.and_then(Value::as_str).map(str::trim) {
+        Some("local") => None,
+        _ => agreed_machine(parse_machine_id(named).ok()?, member.get("machineId")).ok()?,
+    };
     // The one the permissions are bound to need not be enabled.
     let bound = member
         .get("boundSubscriptionId")
@@ -43,14 +48,14 @@ pub(super) fn seat(crew: &CrewSnapshot, member: &Value) -> Option<Seat> {
     })
 }
 
-/// A subscription with a valid id and profile and a `machineId` that can be read, and the machine it names.
-fn subscription_of(sub: &Value) -> Option<(SeatSubscription, Option<&str>)> {
+/// A subscription with a valid id and profile and a `machineId` that can be read, and that `machineId` as written.
+fn subscription_of(sub: &Value) -> Option<(SeatSubscription, Option<&Value>)> {
     let id = sub.get("id").and_then(Value::as_str).and_then(valid_id)?;
     let profile_id = sub
         .get("profileId")
         .and_then(Value::as_str)
         .and_then(valid_profile_id)?;
-    let machine_id = parse_machine_id(sub.get("machineId")).ok()?;
+    parse_machine_id(sub.get("machineId")).ok()?;
     let text = |key: &str| {
         let value = sub.get(key).and_then(Value::as_str).map(str::trim);
         value.unwrap_or("").to_owned()
@@ -61,7 +66,7 @@ fn subscription_of(sub: &Value) -> Option<(SeatSubscription, Option<&str>)> {
         provider: text("provider"),
         owner_id: text("ownerId"),
     };
-    Some((subscription, machine_id))
+    Some((subscription, sub.get("machineId")))
 }
 
 fn parse_machine_id(value: Option<&Value>) -> Result<Option<&str>, ()> {

@@ -95,7 +95,7 @@ fn scenarios() -> Vec<(String, Value, MachineOfMember)> {
             "the subscription is local",
             Some(json!(a)),
             Some(json!("local")),
-            machine(&a),
+            MachineOfMember::Local,
         ),
         (
             "the agent is local",

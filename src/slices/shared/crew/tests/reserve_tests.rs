@@ -1,6 +1,6 @@
 //! F45: the threshold's and reserve's rules in the crew record, and the server's moves. Usage is what the
 //! providers slice would answer, given by hand: no CLI, no clock.
-use super::super::save_with;
+use super::super::save;
 use super::*;
 use serde_json::json;
 
@@ -46,7 +46,7 @@ fn mira(crew: &Value) -> &Value {
 }
 
 fn write(old: &Value, value: Value) -> Result<Value, &'static str> {
-    save_with(&owner(), old, value, &|_| None).map(|change| change.value)
+    save(&owner(), old, value).map(|change| change.value)
 }
 
 #[test]
@@ -307,10 +307,7 @@ fn only_the_owner_chooses_a_threshold_and_a_reserve() {
     for (field, value) in [("cap", json!(90)), ("reserveId", json!("third"))] {
         let mut next = record.clone();
         next["subscriptions"][0][field] = value;
-        assert!(
-            save_with(&member, &record, next, &|_| None).is_err(),
-            "{field}"
-        );
+        assert!(save(&member, &record, next).is_err(), "{field}");
     }
 }
 

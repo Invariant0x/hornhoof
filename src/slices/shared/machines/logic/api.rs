@@ -250,18 +250,6 @@ fn operating() -> Option<Shared> {
         .unwrap_or_else(|e| e.into_inner())
         .upgrade()
 }
-/// `fleet_machine` of the operations: what the crew is told of a machine of the fleet, `null` for an id that is none. When the fleet cannot
-/// be read (no directory, or its book) that is an error: `null` would be taken as true.
-pub(super) fn found(id: &str) -> std::result::Result<Value, OperationError> {
-    found_in(operating(), id)
-}
-fn found_in(dir: Option<Shared>, id: &str) -> std::result::Result<Value, OperationError> {
-    let dir = dir.ok_or(OperationError::Internal)?;
-    let machine = dir
-        .fleet_machine(id)
-        .map_err(|_| OperationError::Internal)?;
-    serde_json::to_value(machine).map_err(|_| OperationError::Internal)
-}
 /// `holds_turn` of the operations: `{holds}`, `null` while the machine has not been heard from since the start.
 pub(super) fn holds_turn(input: &Value) -> std::result::Result<Value, OperationError> {
     let field = |name| input[name].as_str().ok_or(OperationError::Invalid(name));
@@ -272,7 +260,7 @@ pub(super) fn holds_turn(input: &Value) -> std::result::Result<Value, OperationE
         .map_err(|_| OperationError::Internal)?;
     Ok(holds.map_or(Value::Null, |holds| json!({ "holds": holds })))
 }
-/// `fleet_machines` of the operations: the machines of the fleet for the crew. An error when they cannot be read, and an empty list only
+/// `fleet_machines` of the operations: the machines of the fleet. An error when they cannot be read, and an empty list only
 /// for a fleet with none.
 pub(super) fn listed() -> std::result::Result<Value, OperationError> {
     listed_in(operating())

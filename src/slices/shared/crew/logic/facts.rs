@@ -119,10 +119,16 @@ fn crew_view(view: &View) -> Option<CrewSnapshot> {
     })
 }
 
+/// The crew record as it is read: with its first officer named and no computer pinned to an agent of this installation.
+fn as_read(crew: &mut Value) {
+    super::document::unpin(crew);
+    super::document::officer::mark(crew);
+}
+
 pub(super) const FACTS: Facts = Facts {
     primary_instructions: true,
     working_set: Some(working_set),
-    derived: Some(super::document::officer::mark),
+    derived: Some(as_read),
     crew_view: Some(crew_view),
     seat: Some(seat::seat),
     ..Facts::NONE
@@ -177,4 +183,19 @@ fn a_stay_on_a_reserve_is_bound_as_the_cases_say() {
         assert_eq!(read("boundModel", "model"), expect["model"], "{name}");
         assert_eq!(read("boundEffort", "effort"), expect["effort"], "{name}");
     }
+}
+
+#[test]
+fn a_computer_pinned_to_an_agent_of_this_installation_names_no_place() {
+    let far = "a".repeat(64);
+    let mut crew = json!({
+        "subscriptions": [{"id":"s", "machineId":"local"}, {"id":"far", "machineId":far}],
+        "members": [
+            {"id":"here", "kind":"agent", "subscriptionId":"s", "machineId":far},
+            {"id":"there", "kind":"agent", "subscriptionId":"far", "machineId":far}
+        ]
+    });
+    as_read(&mut crew);
+    assert_eq!(crew["members"][0].get("machineId"), None);
+    assert_eq!(crew["members"][1]["machineId"], json!(far));
 }

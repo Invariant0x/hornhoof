@@ -142,7 +142,8 @@ fn bound_now(state: &InboxState, agent: &str) -> Result<(Binding, Option<String>
     let binding = Binding {
         subscription_id: text_of(&subscription["id"]).unwrap_or_default(),
         profile_id: text_of(&subscription["profileId"]),
-        machine_id: text_of(&member["machineId"]).or_else(|| text_of(&subscription["machineId"])),
+        // The subscription first: beside one of this installation a computer the agent still names is not read.
+        machine_id: text_of(&subscription["machineId"]).or_else(|| text_of(&member["machineId"])),
     }
     .normalized()
     .map_err(failed)?;

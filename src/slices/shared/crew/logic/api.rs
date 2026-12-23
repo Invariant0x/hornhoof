@@ -50,37 +50,14 @@ fn live() -> Ports {
 }
 const KEY: &str = "shared/crew";
 
-/// What the assignment route asks of the fleet, on behalf of the person it asks for (the machines slice answers; the tests give a fixed fleet).
-#[derive(Clone)]
-struct FleetLookup(Arc<AskFound>);
-type AskFound = dyn Fn(&Principal, &str) -> Option<super::document::Found> + Send + Sync;
-impl FleetLookup {
-    fn live() -> Self {
-        Self(Arc::new(super::document::ask_fleet))
-    }
-}
-
-/// What `GET /assign` asks of the fleet: every machine, on behalf of the person it asks for (the tests give a fixed fleet).
-#[derive(Clone)]
-struct FleetList(Arc<AskList>);
-type AskList = dyn Fn(&Principal) -> Option<Vec<super::document::Listed>> + Send + Sync;
-impl FleetList {
-    fn live() -> Self {
-        Self(Arc::new(super::document::list_fleet))
-    }
-}
-
 pub(super) fn router() -> Router {
     routes(live())
-        .layer(Extension(FleetLookup::live()))
-        .layer(Extension(FleetList::live()))
 }
 fn routes(ports: Ports) -> Router {
     Router::new()
         .route("/", get(capabilities))
         .route("/exclude", post(exclude))
         .route("/reset-memory", post(decisions::reset))
-        .route("/assign", post(assign).get(machines))
         .layer(DefaultBodyLimit::max(2048))
         .with_state(ports)
 }
@@ -212,193 +189,6 @@ async fn exclude(
     Ok(Json(
         json!({"memberId": body.member_id, "excluded": done, "already": already}),
     ))
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct Assignment {
-    member_id: String,
-    /// The 64-hex id of a machine of the fleet, or null: back on `local`.
-    machine_id: Option<String>,
-    request_id: String,
-}
-enum Assigned {
-    /// The agent is where the request puts her: nothing to write.
-    Already(Option<String>),
-    /// The record with her there, and what the fleet said of the machine (once, to this route).
-    Set(Value, Option<super::document::Found>),
-}
-/// The subscription an agent of the record is bound to, when the record has it.
-fn subscription_of<'a>(doc: &'a Value, agent: &Value) -> Option<&'a Value> {
-    let id = agent["subscriptionId"].as_str()?;
-    doc["subscriptions"]
-        .as_array()?
-        .iter()
-        .find(|s| s["id"] == id)
-}
-/// The route works only with agents on a `local` subscription: one on a subscription of another computer is where that computer is.
-fn on_local(doc: &Value, agent: &Value) -> bool {
-    subscription_of(doc, agent).is_some_and(|s| s["machineId"] == "local")
-}
-/// The machine of the fleet an agent is on in the record: a 64-hex `machineId` of an agent on a `local` subscription; none for `local`,
-/// none at all, an agent on a subscription of another computer and an agent that is not there.
-fn machine_of(doc: &Value, member: &str) -> Option<String> {
-    let agent = doc["members"]
-        .as_array()?
-        .iter()
-        .find(|m| m["id"] == member)?;
-    if !on_local(doc, agent) {
-        return None;
-    }
-    agent["machineId"]
-        .as_str()
-        .filter(|id| super::document::is_machine_id(id))
-        .map(str::to_owned)
-}
-/// A person of the crew: a member of the record by the id of the person who signed in.
-fn of_the_crew(doc: &Value, user: &Principal) -> bool {
-    doc["members"]
-        .as_array()
-        .is_some_and(|rows| rows.iter().any(|m| m["id"] == user.id))
-}
-
-/// What the request may do with the record as it is now: who may, and what the target must be. The right is the one to edit an agent in
-/// the crew: the owner of the project (403 for anybody else, the owner of the machine too). Then the agent, where she sits, the machine.
-fn assignment(
-    doc: &Value,
-    body: &Assignment,
-    user: &Principal,
-    fleet: &FleetLookup,
-) -> Result<Assigned, Failure> {
-    let ask = |id: &str| (fleet.0)(user, id);
-    let member = doc["members"]
-        .as_array()
-        .and_then(|rows| rows.iter().find(|m| m["id"] == body.member_id));
-    if !user.owner {
-        return Err(fail(StatusCode::FORBIDDEN, "denied"));
-    }
-    let agent = member.ok_or_else(|| fail(StatusCode::NOT_FOUND, "member-not-found"))?;
-    if agent["kind"] != "agent" {
-        return Err(fail(StatusCode::BAD_REQUEST, "not-an-agent"));
-    }
-    if agent.get("excluded").is_some_and(Value::is_object) {
-        return Err(fail(StatusCode::CONFLICT, "excluded"));
-    }
-    // One without a subscription cannot be put on a machine (409), but the owner
-    // may take her off the machine she was left on (none): then it is her own `machineId` that says where she is.
-    let subscription = subscription_of(doc, agent);
-    if subscription.is_none() && body.machine_id.is_some() {
-        return Err(fail(StatusCode::CONFLICT, "no-subscription"));
-    }
-    let now = match subscription {
-        Some(_) => machine_of(doc, &body.member_id),
-        None => agent["machineId"]
-            .as_str()
-            .filter(|id| super::document::is_machine_id(id))
-            .map(str::to_owned),
-    };
-    if now == body.machine_id {
-        return Ok(Assigned::Already(now));
-    }
-    let mut told = None;
-    if let Some(machine) = &body.machine_id {
-        let found = ask(machine).ok_or_else(|| fail(StatusCode::NOT_FOUND, "machine-not-found"))?;
-        if found.revoked {
-            return Err(fail(StatusCode::CONFLICT, "revoked"));
-        }
-        told = Some(found);
-    }
-    let said = |id: &str| {
-        told.clone()
-            .filter(|_| body.machine_id.as_deref() == Some(id))
-    };
-    super::document::assign_in(doc, &body.member_id, body.machine_id.as_deref(), &said)
-        .map(|next| Assigned::Set(next, told.clone()))
-        .map_err(|_| fail(StatusCode::CONFLICT, "conflict"))
-}
-
-/// `POST /assign` `{memberId, machineId | null, requestId}`: puts an agent on a machine of the fleet, or (null) back on `local`. Entry and
-/// role first (403), then the body (400), then `assignment` on the record as it is, and again on the fresh value inside the write; the
-/// answer is what the record says after the write, so a lost race is never told as done.
-async fn assign(
-    State(ports): State<Ports>,
-    Extension(access): Extension<Access>,
-    Extension(fleet): Extension<FleetLookup>,
-    body: Result<Json<Assignment>, JsonRejection>,
-) -> Result<Json<Value>, Failure> {
-    let denied = || fail(StatusCode::FORBIDDEN, "denied");
-    let Some(user) = access.user.as_ref().filter(|_| !access.external) else {
-        return Err(denied());
-    };
-    let read = || {
-        (ports.read)().ok_or_else(|| {
-            fail(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "Не удалось прочитать экипаж",
-            )
-        })
-    };
-    let first = read()?;
-    if !user.owner && !of_the_crew(&first, user) {
-        return Err(denied());
-    }
-    let Json(body) = body.map_err(|_| fail(StatusCode::BAD_REQUEST, "Неверный запрос"))?;
-    if !sound(&body.member_id)
-        || !sound(&body.request_id)
-        || body
-            .machine_id
-            .as_deref()
-            .is_some_and(|id| !super::document::is_machine_id(id))
-    {
-        return Err(fail(StatusCode::BAD_REQUEST, "Неверный запрос"));
-    }
-    let (machine, already) = match assignment(&first, &body, user, &fleet)? {
-        Assigned::Already(machine) => (machine, true),
-        Assigned::Set(_, found) => {
-            let edit = |current: &Value| match assignment(current, &body, user, &fleet) {
-                Ok(Assigned::Set(next, _)) => Some(next),
-                _ => None,
-            };
-            let expected = super::document::Expected {
-                member: body.member_id.clone(),
-                machine: body.machine_id.clone(),
-                found,
-            };
-            // The rule runs on this thread inside the guard: nothing is awaited between the guard and the end of the write.
-            super::document::allow_assignment(expected, || (ports.commit)(user, &edit))
-                .map_err(|(status, text)| fail(status, &text))?;
-            let machine = machine_of(&read()?, &body.member_id);
-            if machine != body.machine_id {
-                return Err(fail(StatusCode::CONFLICT, "conflict"));
-            }
-            (machine, false)
-        }
-    };
-    Ok(Json(
-        json!({"memberId": body.member_id, "machineId": machine, "already": already}),
-    ))
-}
-
-/// `GET /assign` `{machines: [{id, name, ownerId, revoked}]}`: the machines of the fleet an agent may be put on, for the owner of the
-/// project alone (not external); the ended ones are in it, marked. The crew record is not written and no lock of the documents is taken.
-async fn machines(
-    Extension(access): Extension<Access>,
-    Extension(fleet): Extension<FleetList>,
-) -> Result<Json<Value>, Failure> {
-    let Some(user) = access.user.as_ref().filter(|u| u.owner && !access.external) else {
-        return Err(fail(StatusCode::FORBIDDEN, "denied"));
-    };
-    // A fleet that cannot be asked is not an empty one: the owner is told, and the server is not offered as the only place.
-    let Some(listed) = (fleet.0)(user) else {
-        return Err(fail(StatusCode::SERVICE_UNAVAILABLE, "fleet-unavailable"));
-    };
-    let machines: Vec<Value> = listed
-        .into_iter()
-        .map(|machine| {
-            json!({"id": machine.id, "name": machine.name, "ownerId": machine.owner, "revoked": machine.revoked})
-        })
-        .collect();
-    Ok(Json(json!({"machines": machines})))
 }
 
 async fn capabilities() -> Json<Value> {
@@ -706,14 +496,6 @@ mod tests {
         assert!(excluded_ids(&Value::Null).is_empty());
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/assign_tests.rs"]
-mod assign_tests;
-
-#[cfg(test)]
-#[path = "../tests/assign_list_tests.rs"]
-mod assign_list_tests;
 
 #[path = "hire.rs"]
 pub(super) mod hire;

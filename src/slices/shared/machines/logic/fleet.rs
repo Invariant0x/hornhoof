@@ -277,13 +277,6 @@ pub struct FleetMachine {
     #[serde(skip)]
     pub version: Option<String>,
 }
-/// What the crew is told of a machine of the fleet: whose it is, its name, and whether it was ended.
-#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
-pub struct Found {
-    pub owner: String,
-    pub name: String,
-    pub revoked: bool,
-}
 /// One machine of the fleet as the crew lists it for the owner of the project.
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
 pub struct Listing {
@@ -855,14 +848,6 @@ impl Fleet {
                 revoked: machine.revoked,
             })
             .collect()
-    }
-    /// A machine of the fleet, ended or not; none for any other id.
-    pub fn found(&self, machine: &str) -> Option<Found> {
-        self.machines.get(machine).map(|found| Found {
-            owner: found.owner_id.clone(),
-            name: found.name.clone(),
-            revoked: found.revoked,
-        })
     }
     /// A machine of the fleet that may act now: it is known and not revoked.
     /// Whether the machine still runs a turn of the agent: `None` while it has not polled since this server started.
