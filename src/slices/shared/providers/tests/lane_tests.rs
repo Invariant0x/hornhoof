@@ -4280,6 +4280,35 @@ async fn another_folder_for_the_same_task_stops_the_lane_and_starts_anew() {
     lanes.revoke_profile(&rig.target.id).await;
 }
 
+/// The line of a finished task ends at once, so that it keeps neither memory nor the task's copy (a live
+/// lane holds the turn's mark). A task still open keeps its line, and so does a command still running.
+#[tokio::test]
+async fn the_line_of_a_finished_task_ends_at_once() {
+    let rig = Rig::new("task-done");
+    let lanes = Lanes::default();
+    let (scene, _copy) = lent_copy();
+    let work = |task: &str| TaskWork {
+        task: task.into(),
+        dir: scene.lend("copy").unwrap(),
+        token: "0".repeat(32),
+    };
+    let start =
+        |task: &'static str| lanes.ensure_in(&rig.target, "mira", rig.spec(), Some(work(task)));
+    let (done, _) = start("t-done").await.unwrap();
+    let (open, _) = start("t-open").await.unwrap();
+    let (running, _) = start("t-running").await.unwrap();
+    let (plain, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
+    // The request gave up while the CLI is still at its command.
+    let left = tokio::time::timeout(Duration::from_millis(900), running.ask("SLOW первое")).await;
+    assert!(left.is_err());
+    let finished = ["t-done", "t-running"].map(String::from).into();
+    lanes.end_finished(&finished).await;
+    assert!(!done.alive().await, "the finished task's line still runs");
+    assert!(open.alive().await && plain.alive().await);
+    assert!(running.alive().await, "a running command was cut");
+    lanes.revoke_profile(&rig.target.id).await;
+}
+
 /// A crew in which `agent` is on the enabled subscription `sub-t` of `profile`, on this machine.
 fn crew_of(profile: &str, agent: &str) -> Value {
     serde_json::json!({

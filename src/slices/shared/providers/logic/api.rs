@@ -303,6 +303,17 @@ pub(super) fn router() -> Router {
     routes(state)
 }
 
+/// The tasks the board says are done or cancelled.
+fn finished_tasks(board: &Value) -> std::collections::HashSet<String> {
+    board["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|t| matches!(t["status"].as_str(), Some("done" | "cancelled")))
+        .filter_map(|t| t["id"].as_str().map(str::to_owned))
+        .collect()
+}
+
 /// The server's own round over the lines: once at start, then on a short cycle, until the server stops and
 /// every line is ended.
 async fn keep_lines(
@@ -316,13 +327,17 @@ async fn keep_lines(
         let fleet = state.clone();
         let _ = tokio::task::spawn_blocking(move || fleet.fleet.tidy()).await;
         state.stop_excluded().await;
-        let crew = tokio::task::spawn_blocking(|| {
-            app_platform::documents::read_records(&["shared/crew"])
-                .and_then(|r| r.values.get("shared/crew").cloned())
+        let (crew, board) = tokio::task::spawn_blocking(|| {
+            let read =
+                app_platform::documents::read_records(&["shared/crew", "shared/assignments"]);
+            let of = |name| read.as_ref().and_then(|r| r.values.get(name).cloned());
+            (of("shared/crew"), of("shared/assignments"))
         })
         .await
-        .ok()
-        .flatten();
+        .unwrap_or_default();
+        if let Some(board) = board {
+            state.lanes.end_finished(&finished_tasks(&board)).await;
+        }
         // A crew that could not be read ends no line.
         if let Some(crew) = crew {
             state.lanes.stop_unassigned(Some(&crew)).await;
