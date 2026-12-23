@@ -1,0 +1,708 @@
+{
+  "version": 1,
+  "contracts": {
+    "shared/assignments/operations.json": {
+      "(json)": {
+        "suspend_tasks": "required",
+        "restore_tasks": "required",
+        "review_state": "required",
+        "integration": "required"
+      }
+    },
+    "shared/crew/operations.json": {
+      "(json)": {
+        "enroll_agent": "required",
+        "remove_unsubscribed_agent": "required"
+      }
+    },
+    "shared/crew/profile-catalog.json": {
+      "(item)": {
+        "id": "required string",
+        "skills": "required array",
+        "en": "required array",
+        "ru": "required array",
+        "pt-BR": "required array",
+        "aliases": "required object",
+        "officerOnly": "optional boolean"
+      }
+    },
+    "shared/crew/skill-catalog.json": {
+      "(item)": {
+        "id": "required string",
+        "group": "required string",
+        "en": "required array",
+        "ru": "required array",
+        "pt-BR": "required array"
+      }
+    },
+    "shared/departments/operations.json": {
+      "(json)": {
+        "roster": "required",
+        "conversations": "required",
+        "repository_of": "required"
+      }
+    },
+    "shared/goals/schema.json": {
+      "(json)": {
+        "version": "required",
+        "glyphs": "required",
+        "sources": "required",
+        "limits": "required",
+        "forbidden": "required"
+      }
+    },
+    "shared/membership/operations.json": {
+      "(json)": {
+        "person": "required",
+        "may_reach": "required",
+        "may_join": "required",
+        "reachable": "required"
+      }
+    },
+    "shared/message-media/operations.json": {
+      "(json)": {
+        "attach": "required",
+        "confirm": "required",
+        "release": "required",
+        "export": "required",
+        "delivered": "required"
+      }
+    },
+    "shared/providers/chat-request.json": {
+      "(json)": {
+        "fields": "required",
+        "requestIdMax": "required",
+        "requestId": "required"
+      }
+    },
+    "shared/providers/chat-response.json": {
+      "(json)": {
+        "reply": "required",
+        "bridge": "required",
+        "handIn": "required",
+        "packet": "required",
+        "reviewRefused": "required"
+      }
+    },
+    "shared/providers/review-consent.json": {
+      "(json)": {
+        "route": "required",
+        "about": "required",
+        "who": "required",
+        "file": "required",
+        "consent": "required",
+        "states": "required",
+        "stateMeans": "required",
+        "GET": "required",
+        "PUT": "required",
+        "DELETE": "required",
+        "ids": "required",
+        "refusal": "required",
+        "codes": "required",
+        "turn": "required"
+      }
+    },
+    "shared/task-copies/check-project.json": {
+      "(json)": {
+        "command": "required",
+        "declared": "required",
+        "start": "required",
+        "finish": "required",
+        "exit": "required",
+        "delivery": "required",
+        "rule": "required"
+      }
+    },
+    "shared/task-copies/deliver-answer.json": {
+      "(json)": {
+        "route": "required",
+        "does": "required",
+        "locks": "required",
+        "refusals": "required",
+        "answer": "required",
+        "get": "required"
+      }
+    },
+    "shared/task-copies/integrate-refusal.json": {
+      "(json)": {
+        "route": "required",
+        "refusal": "required",
+        "reasons": "required",
+        "reviewStateInput": "required",
+        "integrated_unrecorded": "required",
+        "reintegration": "required",
+        "order": "required"
+      }
+    },
+    "shared/task-copies/operations.json": {
+      "(json)": {
+        "path_of": "required",
+        "head": "required",
+        "open_copy": "required",
+        "open_outbox": "required",
+        "accept_work": "required",
+        "review_packet": "required",
+        "end_turn": "required"
+      }
+    },
+    "shared/task-copies/send-answer.json": {
+      "(json)": {
+        "route": "required",
+        "sends": "required",
+        "refusals": "required",
+        "answer": "required",
+        "rule": "required"
+      }
+    },
+    "directions/ship/decor/deck.json": {
+      "(json)": {
+        "1.0": "required",
+        "1.1": "required",
+        "1.2": "required",
+        "1.3": "required",
+        "2.0": "required",
+        "3.0": "required",
+        "4.0": "required",
+        "5.0": "required",
+        "6.0": "required",
+        "7.0": "required",
+        "8.0": "required",
+        "9.0": "required",
+        "10.0": "required",
+        "10.2": "required",
+        "11.0": "required",
+        "12.0": "required",
+        "13.0": "required",
+        "14.0": "required",
+        "15.0": "required",
+        "16.0": "required",
+        "17.0": "required",
+        "18.0": "required",
+        "19.0": "required",
+        "20.0": "required",
+        "21.0": "required",
+        "22.0": "required",
+        "23.0": "required",
+        "24.0": "required",
+        "25.0": "required",
+        "26.0": "required"
+      }
+    },
+    "directions/ship/decor/furniture.json": {
+      "(json)": {
+        "entries": "required"
+      }
+    },
+    "directions/ship/decor/operations.json": {
+      "(json)": {
+        "crew_move": "required",
+        "revert": "required"
+      }
+    },
+    "directions/ship/decor/space.json": {
+      "(item)": {
+        "id": "required number",
+        "x": "required number",
+        "y": "required number",
+        "w": "required number",
+        "d": "required number",
+        "ports": "required array"
+      }
+    },
+    "directions/ship/routines/life.ts": {
+      "WardrobeStyle": {},
+      "MemoryEntry": {
+        "id": "required string",
+        "at": "required number",
+        "kind": "required \"decision\" | \"relation\" | \"life\" | \"milestone\"",
+        "key": "required string",
+        "title": "optional string",
+        "goal": "optional string",
+        "with": "optional string[]",
+        "level": "optional number"
+      },
+      "PersonBiography": {
+        "origin": "required string",
+        "motivation": "required string",
+        "temperament": "required string",
+        "wardrobeStyle": "required WardrobeStyle",
+        "joinedAt": "required number",
+        "memory": "required MemoryEntry[]"
+      },
+      "XpAward": {
+        "id": "required string",
+        "at": "required number",
+        "xp": "required number",
+        "poolXp": "required number",
+        "reason": "required \"task_lead\" | \"task_support\" | \"task_coauthor\" | \"subgoal_completed\"",
+        "difficulty": "required \"routine\" | \"standard\" | \"medium\" | \"high\" | \"milestone\"",
+        "difficultyLevel": "optional number",
+        "taskId": "optional string",
+        "taskTitle": "optional string",
+        "goalId": "optional string",
+        "goalTitle": "optional string",
+        "participants": "required string[]",
+        "capped": "required boolean"
+      },
+      "PersonProgress": {
+        "level": "required number",
+        "tier": "required number",
+        "xp": "required number",
+        "acceptedTasks": "required number",
+        "levelFloorXp": "required number",
+        "nextLevelXp": "optional number",
+        "xpInLevel": "required number",
+        "xpToNext": "optional number",
+        "history": "required XpAward[]"
+      },
+      "LifePersonWithProfile": {
+        "biography": "optional PersonBiography",
+        "progress": "optional PersonProgress"
+      },
+      "LifeSnapshotWithProfiles": {
+        "people": "required LifePersonWithProfile[]"
+      }
+    },
+    "directions/ship/shipyard/rules.json": {
+      "(json)": {
+        "duration": "required",
+        "prices": "required",
+        "milestones": "required"
+      }
+    },
+    "directions/ship/sound/tracks.json": {
+      "(item)": {
+        "(element)": "required string"
+      }
+    },
+    "platform/web/contract.ts": {
+      "Feature": {
+        "id": "required string",
+        "title": "required string",
+        "endpoint": "required string"
+      },
+      "FlightProps": {
+        "entered": "optional boolean",
+        "paused": "optional boolean",
+        "talk": "optional boolean",
+        "onTalk": "optional () => void",
+        "onFallback": "optional () => void"
+      },
+      "OfficerProps": {
+        "shipName": "optional string",
+        "onScreen": "optional (full: boolean) => void",
+        "onClose": "optional () => void"
+      },
+      "BridgeProps": {
+        "Flight": "optional import(\"react\").ComponentType<FlightProps>",
+        "Officer": "optional import(\"react\").ComponentType<OfficerProps>",
+        "connection": "optional Feature"
+      },
+      "Furnishing": {
+        "code": "required number",
+        "key": "required string",
+        "room": "required number",
+        "gate": "required number",
+        "pivot": "required [number, number]",
+        "bounds": "required [number, number, number, number]",
+        "seats": "required string[]"
+      },
+      "FurniturePlacement": {
+        "code": "required number",
+        "room": "required number",
+        "x": "required number",
+        "y": "required number",
+        "turn": "required number",
+        "hidden": "optional boolean"
+      },
+      "FurnitureMove": {
+        "source": "required Furnishing"
+      },
+      "CrewPlacement": {
+        "by": "optional string"
+      },
+      "LifeSurfaceKind": {},
+      "LifeSurface": {
+        "id": "required string",
+        "room": "required number",
+        "kind": "required LifeSurfaceKind",
+        "furniture": "optional number",
+        "slots": "required [number, number, number][]",
+        "approach": "required [number, number]",
+        "seats": "required string[]"
+      },
+      "LifeItemKind": {},
+      "LifeItemState": {},
+      "LifeItem": {
+        "id": "required string",
+        "kind": "required LifeItemKind",
+        "home": "required string",
+        "owner": "optional string",
+        "state": "required LifeItemState",
+        "at": "required { surface: string; slot: number } | { person: string }"
+      },
+      "LifeTraits": {
+        "patience": "required 1 | 2 | 3 | 4 | 5",
+        "tidiness": "required 1 | 2 | 3 | 4 | 5",
+        "sociability": "required 1 | 2 | 3 | 4 | 5",
+        "chronotype": "required \"early\" | \"even\" | \"late\"",
+        "drink": "required \"tea\" | \"cocoa\" | \"water\"",
+        "habits": "required string[]"
+      },
+      "LifeNeeds": {
+        "energy": "required number",
+        "nourishment": "required number",
+        "social": "required number",
+        "comfort": "required number"
+      },
+      "LifeActivityKind": {},
+      "LifeStep": {
+        "kind": "required \"go\" | \"pick\" | \"fill\" | \"use\" | \"put\" | \"wash\" | \"wait\" | \"move-furniture\" | \"give\"",
+        "room": "required number",
+        "surface": "optional string",
+        "seat": "optional string",
+        "item": "optional string",
+        "with": "optional string",
+        "since": "required number",
+        "until": "required number"
+      },
+      "LifeRelation": {
+        "with": "required string",
+        "affinity": "required number",
+        "helped": "required number"
+      },
+      "LifePerson": {
+        "id": "required string",
+        "name": "required string",
+        "traits": "required LifeTraits",
+        "needs": "required LifeNeeds",
+        "room": "required number",
+        "holding": "optional string",
+        "activity": "required LifeActivityKind",
+        "motive": "required string",
+        "step": "optional LifeStep",
+        "relations": "optional LifeRelation[]"
+      },
+      "LifeEvent": {
+        "at": "required number",
+        "who": "required string",
+        "key": "required string",
+        "params": "optional Record<string, string | number>",
+        "room": "optional number",
+        "item": "optional string"
+      },
+      "CrewInitiative": {
+        "id": "required string",
+        "by": "required string",
+        "code": "required number",
+        "reason": "required \"route\" | \"social\"",
+        "from": "required FurniturePlacement | null",
+        "to": "required FurniturePlacement",
+        "gain": "required number",
+        "at": "required number",
+        "state": "required \"done\" | \"reverted\""
+      },
+      "LifeGoods": {
+        "tea": "required number",
+        "cocoa": "required number",
+        "rations": "required number",
+        "reserve": "required number",
+        "order": "required number"
+      },
+      "LifeSnapshot": {
+        "revision": "required number",
+        "seconds": "required number",
+        "paused": "required boolean",
+        "initiative": "required boolean",
+        "people": "required LifePerson[]",
+        "items": "required LifeItem[]",
+        "surfaces": "required LifeSurface[]",
+        "goods": "required LifeGoods",
+        "social": "optional { surface: string; room: number }",
+        "alarm": "optional { id: number; rooms: number[]; safe?: number; reason: string; by: string }",
+        "events": "required LifeEvent[]",
+        "initiatives": "required CrewInitiative[]"
+      },
+      "LifeProps": {
+        "life": "optional LifeSnapshot",
+        "directory": "optional Directory",
+        "owner": "optional boolean",
+        "paused": "optional boolean",
+        "memberId": "optional string",
+        "onChange": "optional (next: LifeSnapshot) => void"
+      },
+      "FurnitureLayout": {
+        "rooms": "required number[]",
+        "items": "required FurniturePlacement[]"
+      },
+      "SoundProps": {
+        "paused": "optional boolean"
+      },
+      "Member": {
+        "id": "required string",
+        "name": "required string",
+        "role": "required string",
+        "kind": "required \"human\" | \"agent\"",
+        "subscriptionId": "optional string",
+        "machineId": "optional string",
+        "department": "optional string",
+        "managerId": "optional string",
+        "skillsetVersion": "optional number",
+        "skillsetFrom": "optional number",
+        "model": "optional string",
+        "effort": "optional \"auto\" | \"low\" | \"medium\" | \"high\" | \"xhigh\"",
+        "prompt": "optional string",
+        "customSkills": "optional { id: string; label: string; instruction: string }[]",
+        "skills": "optional string[]",
+        "profiles": "optional string[]",
+        "photo": "optional string",
+        "avatar": "optional number",
+        "excluded": "optional { at: number; by: string }"
+      },
+      "ProviderName": {},
+      "ReplySchema": {},
+      "ModelOption": {
+        "id": "required string",
+        "name": "required string",
+        "efforts": "required readonly Exclude<NonNullable<Member[\"effort\"]>, \"auto\">[]",
+        "default": "optional boolean"
+      },
+      "FactSource": {},
+      "RuntimeFacts": {
+        "model": "optional string",
+        "effort": "optional string",
+        "modelSource": "optional FactSource",
+        "effortSource": "optional FactSource",
+        "via": "optional \"protocol\" | \"journal\" | \"status-line\"",
+        "confirmedAt": "optional number"
+      },
+      "UsageLimits": {
+        "window": "optional number",
+        "week": "optional number",
+        "windowReset": "optional string",
+        "weekReset": "optional string",
+        "windowMinutes": "optional number",
+        "weekMinutes": "optional number"
+      },
+      "Connection": {
+        "profileId": "optional string",
+        "id": "required string",
+        "name": "required string",
+        "provider": "required string",
+        "ownerId": "required string",
+        "machineId": "optional string",
+        "enabled": "required boolean",
+        "limits": "optional UsageLimits & { groups?: (UsageLimits & { name: string })[] }"
+      },
+      "Machine": {
+        "id": "required string",
+        "name": "required string",
+        "platform": "required string",
+        "online": "required boolean",
+        "ownerId": "optional string"
+      },
+      "MachinesProps": {
+        "local": "optional Machine",
+        "publication": "optional import(\"react\").ReactNode",
+        "onChange": "optional (remotes: Machine[]) => void"
+      },
+      "Directory": {
+        "members": "required Member[]",
+        "subscriptions": "required Connection[]",
+        "machines": "required Machine[]"
+      },
+      "CrewPanelProps": {
+        "loadModels": "optional (account: Connection, signal: AbortSignal) => Promise<readonly ModelOption[]>",
+        "periodLabel": "optional (minutes: number, language: \"en\" | \"ru\" | \"pt-BR\") => string",
+        "loadRuntime": "optional (account: Connection, agentId: string, signal: AbortSignal) => Promise<RuntimeFacts>",
+        "machinePanel": "optional import(\"react\").ReactNode",
+        "phonePanel": "optional import(\"react\").ReactNode",
+        "lifePanel": "optional import(\"react\").ReactNode",
+        "extraDepartments": "optional readonly string[]",
+        "onMeeting": "optional (ids?: readonly string[]) => void",
+        "memberTools": "optional (member: Member) => import(\"react\").ReactNode",
+        "subscriptionTools": "optional (account: Connection, agents: readonly Member[]) => import(\"react\").ReactNode",
+        "memberLife": "optional (member: Member) => import(\"react\").ReactNode",
+        "directory": "optional Directory",
+        "onChange": "optional (next: Directory) => void",
+        "startAdding": "optional boolean",
+        "initialMemberId": "optional string",
+        "onOpenMember": "optional (id: string | undefined) => void",
+        "tab": "optional \"members\" | \"subscriptions\" | \"machines\"",
+        "onTab": "optional (tab: \"members\" | \"subscriptions\" | \"machines\") => void",
+        "onInvite": "optional () => void",
+        "onLive": "optional (provider: string, data: Directory, account: Connection, targetMemberId?: string) => void",
+        "canLink": "optional boolean",
+        "profiles": "optional Record< string, { image?: string; position?: string; department?: string; room?: string; task?: string; status?: string; } >",
+        "onTalk": "optional (id: string) => void",
+        "paused": "optional boolean",
+        "onTerminal": "optional (id: string) => void",
+        "terminalOpen": "optional boolean",
+        "onExclude": "optional (id: string) => void"
+      },
+      "TaskContribution": {
+        "memberId": "required string",
+        "share": "required number"
+      },
+      "TaskReviewStatus": {},
+      "TaskReviewVersion": {
+        "resultHash": "required string",
+        "at": "required number",
+        "commit": "optional string"
+      },
+      "ReviewRefusalReason": {},
+      "TaskReview": {
+        "reviewerId": "required string",
+        "status": "required TaskReviewStatus",
+        "version": "optional TaskReviewVersion",
+        "notes": "optional string",
+        "code": "optional \"reviewer_offline\" | \"limit\" | \"paused\"",
+        "refusal": "optional ReviewRefusalReason",
+        "models": "optional { author: { provider: string; model: string }; reviewer: { provider: string; model: string } }",
+        "at": "optional number"
+      },
+      "TaskAcceptance": {
+        "id": "required string",
+        "acceptedBy": "required string",
+        "acceptedAt": "required number",
+        "resultHash": "required string",
+        "outputAgentId": "required string",
+        "outputAt": "required number",
+        "difficulty": "optional number",
+        "goalId": "optional string",
+        "contributions": "required TaskContribution[]",
+        "review": "optional { reviewerId: string; version: TaskReviewVersion; models?: TaskReview[\"models\"] }",
+        "acceptedWithoutReview": "optional { reason: string; review?: \"none\" | \"not_approved\" | \"stale\" }"
+      },
+      "HandIn": {
+        "outcome": "required \"taken\" | \"unchanged\" | \"refused\"",
+        "reason": "optional string",
+        "commit": "optional string"
+      },
+      "WorkItem": {
+        "id": "required string",
+        "goalId": "optional string",
+        "output": "optional { text: string; agentId: string; at: number }",
+        "handIn": "optional HandIn",
+        "title": "required string",
+        "detail": "required string",
+        "ownerIds": "required string[]",
+        "status": "required \"done\" | \"active\" | \"blocked\" | \"pending\" | \"cancelled\" | \"handed-off\"",
+        "turnAt": "optional number",
+        "handoff": "optional { from: string; to: string; at: number; letter: string }",
+        "dueOn": "optional string",
+        "priority": "optional \"normal\" | \"high\"",
+        "difficulty": "optional number",
+        "acceptanceCriteria": "optional string",
+        "acceptance": "optional TaskAcceptance",
+        "repository": "optional { departmentId: string; repositoryId: string }",
+        "review": "optional TaskReview",
+        "reason": "optional string",
+        "action": "optional { id: string; label: string }"
+      },
+      "Subgoal": {
+        "id": "required string",
+        "title": "required string",
+        "reason": "required string"
+      },
+      "TaskDepartment": {
+        "id": "required string",
+        "name": "required string",
+        "repositories": "optional readonly { id: string; name: string; branch: string }[]"
+      },
+      "TaskDepartments": {},
+      "AssignmentsProps": {
+        "loadDepartments": "optional TaskDepartments",
+        "copyTools": "optional (task: WorkItem, locked: boolean) => import(\"react\").ReactNode",
+        "retryHandIn": "optional (task: WorkItem) => Promise<HandIn>",
+        "subgoals": "optional readonly Subgoal[]",
+        "onGoal": "optional (selected?: Subgoal) => void",
+        "onRun": "optional (taskId: string, agentId: string) => Promise<void>",
+        "onMeeting": "optional (task: WorkItem) => void",
+        "onSendToPhone": "optional (task: WorkItem) => void",
+        "onTalk": "optional (id: string) => void",
+        "directory": "optional Directory",
+        "items": "optional readonly WorkItem[]",
+        "goal": "optional string",
+        "guided": "optional boolean",
+        "paused": "optional boolean",
+        "owner": "optional boolean",
+        "onChange": "optional (items: WorkItem[]) => void",
+        "onSave": "optional (items: WorkItem[]) => Promise<boolean>",
+        "onAction": "optional (action: string, item: WorkItem) => void",
+        "reviewRefusalPhrase": "optional (reason: string, language: \"en\" | \"ru\" | \"pt-BR\") => string | null | undefined"
+      },
+      "Identity": {
+        "id": "required string",
+        "name": "required string",
+        "email": "required string",
+        "owner": "required boolean",
+        "excluded": "optional { at: number; by: string }"
+      },
+      "Session": {
+        "user": "required Identity | null",
+        "setup": "required boolean",
+        "external": "required boolean",
+        "members": "required Identity[]",
+        "mailReady": "optional boolean",
+        "instance": "optional string",
+        "machineName": "optional string"
+      },
+      "MembershipProps": {
+        "session": "optional Session",
+        "token": "optional string",
+        "onSession": "optional (session: Session) => void",
+        "mode": "optional \"login\" | \"invite\"",
+        "publicUrl": "optional string",
+        "externalLink": "optional import(\"react\").ReactNode",
+        "onBack": "optional () => void"
+      },
+      "Brief": {
+        "title": "required string",
+        "result": "required string",
+        "subgoals": "optional Subgoal[]",
+        "roles": "required { id: string; role: string; skills: string[]; subscriptionId?: string }[]",
+        "tasks": "required WorkItem[]",
+        "roleProfiles": "optional Record<string, string[]>"
+      },
+      "ProviderLinkProps": {
+        "endpoint": "optional string",
+        "provider": "required ProviderName",
+        "name": "required string",
+        "onConnected": "required (profileId: string) => void",
+        "onCancel": "required () => void",
+        "embedded": "optional boolean"
+      },
+      "TerminalLaneState": {},
+      "TerminalLaneKind": {},
+      "TerminalMirror": {
+        "state": "required TerminalLaneState",
+        "profileId": "required string",
+        "agentId": "required string",
+        "kind": "required TerminalLaneKind",
+        "machineId": "optional string",
+        "model": "optional string",
+        "effort": "optional string",
+        "cols": "required number",
+        "rows": "required number",
+        "historyLines": "optional number",
+        "busy": "required boolean",
+        "write": "required boolean",
+        "connection": "optional string",
+        "cursor": "optional number",
+        "data": "optional string"
+      },
+      "GroupMessage": {
+        "body": "required string",
+        "via": "optional \"telegram\" | \"slack\"",
+        "id": "optional string"
+      },
+      "GroupMessages": {}
+    },
+    "shared/team-log/operations.json": {
+      "(json)": {
+        "meeting_line": "required"
+      }
+    }
+  }
+}

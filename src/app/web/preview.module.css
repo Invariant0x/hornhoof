@@ -1,0 +1,173 @@
+.yard {
+  position: fixed;
+  bottom: clamp(111px, 7.1vw, 280px);
+  width: min(1100px, calc(100vw - 32px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 4;
+  pointer-events: auto;
+}
+@media (max-width: 1049px) {
+  .yard {
+    bottom: 121px;
+  }
+}
+@media (max-width: 699px) {
+  .yard {
+    bottom: 170px;
+    width: calc(100vw - 20px);
+  }
+}
+@media (max-height: 530px) {
+  .yard {
+    bottom: 12px;
+    width: calc(100vw - 20px);
+  }
+}
+
+.feedback {
+  position: fixed;
+  top: 12vh;
+  left: 50%;
+  max-width: 90vw;
+  transform: translateX(-50%);
+  z-index: 15;
+  padding: 10px;
+  background: #102438;
+  border: 1px solid #48677f;
+  display: flex;
+  gap: 10px;
+  color: #c3e7f4;
+  cursor: pointer;
+}
+/* Quiet success confirmation: a small strip in the bottom corner that never
+   takes clicks or covers the centre of a window. */
+.status {
+  position: fixed;
+  left: 12px;
+  bottom: max(12px, env(safe-area-inset-bottom));
+  max-width: min(360px, calc(100vw - 24px));
+  z-index: 15;
+  padding: 6px 10px;
+  background: rgba(16, 36, 56, 0.88);
+  pointer-events: none;
+}
+.status > * {
+  font-size: 13px;
+}
+.discussion {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.discussion button {
+  min-height: 30px;
+  padding: 4px 11px;
+  font-size: 12.5px;
+}
+.preparing {
+  font-size: 12.5px;
+}
+.prepareNote {
+  flex: 1 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  max-height: 180px;
+  overflow-y: auto;
+  font-size: 13px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* The text takes the whole line beside the close mark; the action stands under it. */
+.prepareNote > span {
+  flex: 1 1 calc(100% - 32px);
+  min-width: 0;
+}
+.prepareNote > button:not(.prepareClose) {
+  order: 1;
+}
+/* A low window: the note keeps the composer on screen, and its action comes first so it needs no scrolling. */
+@media (max-height: 499px) {
+  .prepareNote {
+    max-height: 44px;
+    padding-block: 4px;
+  }
+  .prepareNote > button:not(.prepareClose) {
+    order: -1;
+  }
+  .prepareNote > .prepareClose {
+    order: -1;
+    margin-left: auto;
+  }
+}
+.prepareClose {
+  flex: none;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  opacity: 0.78;
+  cursor: pointer;
+  padding: 0 2px;
+  font: inherit;
+}
+.prepareClose:hover,
+.prepareClose:focus-visible {
+  opacity: 1;
+}
+
+.boardReview {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+  gap: 16px;
+}
+.boardReview > div:first-child {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.phoneWindow {
+  height: 100%;
+  overflow: auto;
+}
+
+.dashboardStack {
+  display: grid;
+  gap: 16px;
+  align-content: start;
+  height: 100%;
+  overflow: auto;
+}
+
+/* The row of tabs of a host without a world: the existing pages, nothing else. */
+.worldlessNav {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 16;
+  display: flex;
+  gap: 6px;
+  padding: max(8px, env(safe-area-inset-top)) 12px 8px;
+  background: rgba(16, 36, 56, 0.88);
+}
+.worldlessNav button {
+  min-height: 36px;
+  padding: 0 12px;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+.worldlessNav button[aria-current="page"] {
+  background: rgba(255, 255, 255, 0.12);
+}

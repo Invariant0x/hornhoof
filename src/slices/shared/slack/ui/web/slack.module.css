@@ -1,0 +1,31 @@
+.panel {
+  display: grid;
+  gap: 16px;
+}
+
+.card {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  /* A button keeps its own width instead of filling the column. */
+  justify-items: start;
+}
+
+.code {
+  display: grid;
+  gap: 4px;
+}
+
+.muted {
+  margin: 0;
+  opacity: 0.7;
+}
+
+.warn {
+  margin: 0;
+  color: var(--danger, #b3261e);
+}
+
+.card a {
+  color: var(--ui-accent);
+}

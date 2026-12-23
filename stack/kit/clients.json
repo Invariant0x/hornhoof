@@ -1,0 +1,90 @@
+{
+  "codex-arm64": {
+    "version": "0.175.0",
+    "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.175.0-linux-arm64.tgz",
+    "archive_sha256": "7acd68a257913d62da95f547c90f5cfe6cab14c4c23e174186a6035f90217423",
+    "member": "package/vendor/aarch64-unknown-linux-musl/bin/codex",
+    "sha256": "923388e6efdfe5aad451cbbbbbdb6942e4cb56d760f440a7c412ace24e77a752",
+    "bytes": 289943712
+  },
+  "node-arm64": {
+    "version": "24.15.0",
+    "url": "https://registry.npmjs.org/node-linux-arm64/-/node-linux-arm64-24.15.0.tgz",
+    "archive_sha256": "426dc089924c1333cd68ef05f626140f6b590afffcd18d577b2c7e818aefd84a",
+    "member": "package/bin/node",
+    "sha256": "d0b9f94a9771bba3c30a54f0aee622fa0bee37be684cc1df6da2d3448606d98d",
+    "bytes": 120702160
+  },
+  "codex-amd64": {
+    "version": "0.175.0",
+    "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.175.0-linux-x64.tgz",
+    "archive_sha256": "ed34e2289ae637f7bf2bb7a128d6598ff8e14f1ee2b6949256bedd57d16fcce7",
+    "member": "package/vendor/x86_64-unknown-linux-musl/bin/codex",
+    "sha256": "fa832e9d70ff4dd36ae29ac1fa3bfa58f37d4a54e5c0ebfa7b05829bdadf28b0",
+    "bytes": 293550904
+  },
+  "node-amd64": {
+    "version": "24.15.0",
+    "url": "https://registry.npmjs.org/node-linux-x64/-/node-linux-x64-24.15.0.tgz",
+    "archive_sha256": "f978dc4ad24fe49855eb5c0e228ffed868c93d360e8fa6ea27fc591bc13e757a",
+    "member": "package/bin/node",
+    "sha256": "d1de76d8edf2fededf6f8b30d244e2c0529ac607923a018283b77e9c74bd932c",
+    "bytes": 122889056
+  },
+  "kimi": {
+    "version": "2.10.0",
+    "url": "https://registry.npmjs.org/@moonshot-ai/kimi-code/-/kimi-code-2.10.0.tgz",
+    "archive_sha256": "aed98f6f2c12c0bda46e7727c430b43835c585dde312e8058a12a5d2eb9a1710",
+    "member": "package/dist/main.mjs",
+    "sha256": "a557f23402c9157f24f868e543b8d8f8abf11fc68311ec2adbaefb7fc107f8c3",
+    "bytes": 26224819
+  },
+  "claude-arm64": {
+    "version": "2.1.355",
+    "url": "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-arm64/-/claude-code-linux-arm64-2.1.355.tgz",
+    "archive_sha256": "eae57362424a75a9fea45cbaa5fa3f932f88e512c9b36296136be90abb3ef4e2",
+    "member": "package/claude",
+    "sha256": "9122e782be1afe2477fc686d38ef821670a92d5a9ae1b7a24835bf924b4d9947",
+    "bytes": 350545480
+  },
+  "claude-amd64": {
+    "version": "2.1.355",
+    "url": "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.355.tgz",
+    "archive_sha256": "b117921a1b74f2c6a3f97325ec3ca185cdc0180ab8d83eeba8441947632f831f",
+    "member": "package/claude",
+    "sha256": "74c5538dddbdbacc701f55ada9b49f5b28790929678fcefe7e2e0c0331e48eb2",
+    "bytes": 326361776
+  },
+  "antigravity-arm64": {
+    "version": "1.5.28",
+    "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/linux-arm/cli_linux_arm64.tar.gz",
+    "archive_sha256": "5080e164544c0fd2f94bb2734e8a510d93793f0d7f0a58e62e5b9542540d7479",
+    "member": "antigravity",
+    "sha256": "3939d744421f1dc2a201064330fc7b861d1647ea0ba6b76a8cb5641171b70932",
+    "bytes": 307516416
+  },
+  "antigravity-amd64": {
+    "version": "1.5.28",
+    "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/linux-x64/cli_linux_x64.tar.gz",
+    "archive_sha256": "b648a39bbab6d15c9b8516395cc59a14e39ae6c3ead23dc7f9d98cfe37371613",
+    "member": "antigravity",
+    "sha256": "ac7c7ffdd49aad6a38cf7c71177782c29d2e8d6d7c7508951ba8674cca3dfb16",
+    "bytes": 327418880
+  },
+  "opencode-arm64": {
+    "version": "1.19.6",
+    "url": "https://registry.npmjs.org/opencode-linux-arm64/-/opencode-linux-arm64-1.19.6.tgz",
+    "archive_sha256": "a5931cbf47a2ddd72b966e2e46b7752902026f54d088736337a524ee198232e3",
+    "member": "package/bin/opencode",
+    "sha256": "0dc19cfbfaa07fbde5a8b574aab2319e898e2215a138618d7a7bd41ae7dee567",
+    "bytes": 212651000
+  },
+  "opencode-amd64": {
+    "version": "1.19.6",
+    "url": "https://registry.npmjs.org/opencode-linux-x64-baseline/-/opencode-linux-x64-baseline-1.19.6.tgz",
+    "archive_sha256": "99493c1b96d102faa5e3807c5f2e20f7f1dfc2e5915f0c03c37663adc308a5be",
+    "member": "package/bin/opencode",
+    "sha256": "aab0a58cd7fc5a1f17495b76c08e79989d331653d8b63156aca2f6e9e36d1173",
+    "bytes": 215845040
+  }
+}

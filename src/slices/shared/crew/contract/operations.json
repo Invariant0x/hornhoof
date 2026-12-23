@@ -1,0 +1,43 @@
+{
+  "vote": {
+    "callers": ["shared/inbox"],
+    "caller": "The authenticated agent author of a published crew lounge reply. Never a voter supplied in text.",
+    "input": {"target": "active colleague ID", "decision": "reset, exclude or keep", "round": "target memoryResetAt or zero", "event": "published reply time in ms"},
+    "output": {"outcome": "recorded, reset, excluded, unchanged or refused"},
+    "rule": "One current vote per other active agent. A strict majority for the same action executes immediately. Old rounds cannot act again."
+  },
+  "enroll_agent": {
+    "callers": ["directions/ship/ark"],
+    "caller": "the owner (the principal of the request that asks)",
+    "input": {
+      "member": "the whole record to add: id, name, kind \"agent\", role, avatar, prompt, skills",
+      "nameSuffix": "appended as ` (<suffix>)` when the name is already taken (case and spaces ignored)",
+      "originPrefix": "an existing agent with the same id counts as the same one when its prompt starts with this",
+      "originContains": "... and contains this"
+    },
+    "output": { "outcome": "enrolled | exists | collision | unchanged | refused", "name": "final name, when enrolled", "status": "when refused", "message": "when refused" },
+    "rule": "exists = idempotent repeat (nothing written); collision = the id belongs to someone else; unchanged = the crew record is unusable"
+  },
+  "remove_unsubscribed_agent": {
+    "callers": ["directions/ship/ark"],
+    "caller": "the owner",
+    "input": { "id": "member id", "promptPrefix": "the agent's prompt must start with this" },
+    "output": { "outcome": "removed | not_removable | refused", "status": "when refused", "message": "when refused" },
+    "rule": "removes only an agent without a subscription whose prompt starts with promptPrefix; the people it managed lose managerId"
+  },
+  "hire_step": {
+    "callers": ["shared/inbox"],
+    "serviceActors": { "shared/inbox": "inbox" },
+    "caller": "the mailbox of this server: with each settled answer of the first officer and on its own round, never while the work is paused",
+    "input": {
+      "do": "apply | due | letter",
+      "agent": "with apply: who answered; only the first officer's answer counts",
+      "requestId": "with apply: the request id of the letter the officer answered",
+      "text": "with apply: the answer",
+      "id": "with letter: one of the ids `due` told",
+      "ownersWord": "with apply: the answer is to the owner's own words in their direct talk, and to nothing else"
+    },
+    "output": { "ids": "with due: the ids of the letters that configure the hires of the queue that wait for a choice, in order", "id": "with letter: the id asked for; absent when this hire cannot be configured now", "text": "with letter", "instructions": "with letter: the private instructions of the officer's turn" },
+    "rule": "nothing without a first officer on a working subscription. apply: an order to hire counts only with ownersWord; the answer to a hire's own letter makes the member, or marks the hire unfit when no model can be taken from it; it fails, to be repeated, while the models cannot be asked. due: a hire on a connection that names its own model joins at once"
+  }
+}

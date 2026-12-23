@@ -1,0 +1,217 @@
+/* Files of the work chat: pictures and video in the bubble, sound with its player, other files as
+   a download row; the composer's tray of waiting files and the voice recorder. */
+.files {
+  display: grid;
+  gap: 6px;
+  margin-top: 6px;
+}
+.files:first-child {
+  margin-top: 0;
+}
+.picture {
+  display: block;
+  max-width: 320px;
+  border: 1px solid var(--ui-line, #294356);
+}
+.picture img,
+.video {
+  display: block;
+  width: 100%;
+  max-width: 320px;
+  max-height: 320px;
+  object-fit: contain;
+  background: #071723;
+}
+.audio {
+  width: 280px;
+  max-width: 100%;
+  height: 36px;
+}
+.file {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--ui-line, #294356);
+  color: var(--ui-accent, #9ae7ff);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.file span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.delivery {
+  color: var(--ui-muted, #a3bdcf);
+}
+.delivery[data-outcome="not_delivered"] {
+  color: var(--ui-attention, #f2ba7f);
+}
+.file[data-missing] {
+  color: var(--ui-muted, #a3bdcf);
+  pointer-events: none;
+}
+.tray {
+  display: contents;
+}
+.tray .pending {
+  order: -1;
+  flex-basis: 100%;
+}
+.tray .tools { min-height: 43px; }
+.pending {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.chip {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  column-gap: 6px;
+  max-width: 240px;
+  padding: 4px 4px 4px 8px;
+  border: 1px solid var(--ui-line, #294356);
+  background: var(--ui-elevated, #102133);
+}
+.chip .tool {
+  grid-row: 1 / 3;
+  grid-column: 2;
+}
+.chip[data-state="failed"] {
+  border-color: var(--ui-error, #ffa2a3);
+}
+.chip[data-state="failed"] small {
+  color: var(--ui-error, #ffa2a3);
+}
+.name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+/* The recorder's parts are items of the composer's own row, which is positioned and wraps. */
+.voice {
+  display: contents;
+}
+/* The microphone, later the arrow, above the bar. A composer with its own send button gives it that look. */
+button.mic {
+  position: relative;
+  z-index: 2;
+  flex: none;
+  width: 43px;
+  padding: 0;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.bar {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 68px 0 10px;
+  background: var(--ui-elevated, #102133);
+}
+.bar small {
+  white-space: nowrap;
+}
+.bar .slide {
+  min-width: 0;
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ui-muted, #a3bdcf);
+}
+.bar .audio {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+}
+.dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ui-error, #ffa2a3);
+  animation: live 1.2s ease-in-out infinite;
+}
+@keyframes live {
+  50% {
+    opacity: 0.25;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dot {
+    animation: none;
+  }
+}
+/* A refusal takes a line of its own above the field: nothing of it is cut. */
+.problem {
+  display: flex;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  order: -1;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+  padding: 4px 6px;
+  color: var(--ui-error, #ffa2a3);
+}
+/* A button with words, whatever the composer around it gives its send button. */
+.bar button.action,
+.problem button.action {
+  flex: none;
+  width: auto;
+  height: auto;
+  min-height: 32px;
+  padding: 0 10px;
+  clip-path: none;
+}
+/* Clip and chip actions are Hornhoof's ghost buttons (#controls); here only their square size. */
+button.tool {
+  width: 36px;
+  min-height: 36px;
+  padding: 0;
+}
+
+/* The choice of where a file comes from, and the project's files to choose from. */
+.choices {
+  display: grid;
+  gap: 10px;
+}
+/* The view takes the keyboard only to pass it on: no frame of its own. */
+.choices:focus {
+  outline: none;
+}
+.library {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+button.stored {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: 2px;
+  width: 100%;
+  padding: 6px 10px;
+  text-align: left;
+}
+button.stored .name {
+  max-width: 100%;
+}

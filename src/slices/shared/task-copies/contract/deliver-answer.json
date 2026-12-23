@@ -1,0 +1,19 @@
+{
+  "route": "POST /api/shared/task-copies/{taskId}/deliver",
+  "does": "delivers the receipt of the task's last finished run of the project's checks (the file `task-copies/check-runs/<taskId>.json`, written by `check-project finish`) to assignments (`integration` with `checks`: { taskId, checks: { run, seq, commit, result, at } }) and records in the task's record (`checks`) that it was delivered. The same delivery is made first inside `POST .../send` when a receipt waits; every result is delivered (passed, failed, timeout, error), and only a delivered `passed` receipt for the merge commit and the round the record holds opens send (`tests_unconfirmed` until then)",
+  "locks": "what other slices say (the department's rules of the checks, the review of the merged head) is read before the step, with no lock; under the lock the snapshot of the record is only compared with it and with the file; assignments is told after the step, outside the lock; the record of the delivery is written in a step of its own. A delivery that failed is made again by the same call",
+  "refusals": {
+    "other_machine": "409, with `reason` (no_crew | executors_unknown | no_agent | unbound | foreign | offline | revoked): the agents of the task's merge (`executors` of the record: the members the review named when integrate made the merge; integrate itself refuses nothing for a machine, it is git on the host) are not all on this installation, or nothing is known of them; the crew document is read before the step, nothing is told or recorded",
+    "no_receipt": "409: no run has finished (none issued, or one still in force or expired without a result)",
+    "receipt_stale": "409: the receipt is not for what the record holds now (another round, merge commit, base, head or rules of the snapshot, or a newer run since the tell): nothing is told or recorded",
+    "rules_changed": "409: the department's rules of the checks now (image, argv, timeout) are not the snapshot's, or it gives none (repository, department or right withdrawn)",
+    "review_required | review_stale": "409: the review of the merged head no longer stands, or its answer is too old; try again",
+    "mark_refused | mark_unsent": "409 | 502: assignments refused the receipt with a reason of its contract (checks_other_commit | checks_differ | stale_run | stale_round | no_mark | repository_revoked ...), or could not be told: nothing is recorded, the same call tells the same receipt"
+  },
+  "answer": {
+    "outcome": "delivered | unchanged (the record already held this receipt: nothing was told)",
+    "checks": "{ run, seq, commit, round, result, at }",
+    "revision": "the record's revision"
+  },
+  "get": "GET / and GET /{taskId} give each copy with `checkRun`, read from the record and the file and writing nothing: none | running (a run in force) | expired (its time is up without a result) | waits (a finished receipt not yet delivered) | delivered:passed | delivered:failed | delivered:timeout | delivered:error | refused:receipt_stale (the file is not for the record's snapshot); for a merge that is integrated and not sent whose agents are not all on this installation (or of whom nothing is known) the value is waits_machine:<reason> instead, whatever the file says"
+}

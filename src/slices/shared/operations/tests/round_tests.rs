@@ -1,0 +1,228 @@
+use super::*;
+use std::cell::RefCell;
+
+/// The neighbours: what waits, what the engineer answered, and every operation asked.
+#[derive(Default)]
+struct Ship {
+    waiting: Value,
+    answer: Value,
+    usage: Value,
+    machines: Value,
+    signals: Vec<Signal>,
+    /// The operation that refuses.
+    refused: &'static str,
+    asked: RefCell<Vec<(String, Value)>>,
+}
+
+const NOW: u64 = 10_000_000;
+
+fn crew() -> Value {
+    json!({ "locale": "ru", "firstOfficer": "mira", "members": [
+        { "id": "mira", "kind": "agent", "name": "Мира", "subscriptionId": "s1" },
+        { "id": "eng", "kind": "agent", "name": "Эли", "skills": [SKILL] },
+        { "id": "lev", "kind": "agent", "name": "Лев", "machineId": "m1" },
+    ], "subscriptions": [{ "id": "s1", "profileId": "p1", "name": "Claude" }] })
+}
+
+impl Ship {
+    fn round(&self, crew: &Value, now: u64, duty: &mut Duty) -> Vec<(String, Value)> {
+        let call = |op: &str, input: Value| {
+            self.asked.borrow_mut().push((op.to_owned(), input));
+            if op == self.refused {
+                return None;
+            }
+            Some(match op {
+                "waiting" => self.waiting.clone(),
+                "answer" => json!({ "answers": [self.answer.clone()] }),
+                "usage" => self.usage.clone(),
+                "fleet_machines" => self.machines.clone(),
+                _ => json!({ "state": "pending" }),
+            })
+        };
+        patrol(
+            &Seen {
+                crew,
+                signals: &self.signals,
+                now,
+            },
+            &call,
+            duty,
+        );
+        let acts = ["send", "drop", "note"];
+        self.asked
+            .take()
+            .into_iter()
+            .filter(|a| acts.contains(&a.0.as_str()))
+            .collect()
+    }
+}
+
+fn letter(agent: &str, id: &str, since: u64) -> Value {
+    json!({ "agent": agent, "id": id, "sender": "Капитан", "sinceMs": since })
+}
+
+fn signal(subject: &str, state: State) -> Signal {
+    Signal {
+        source: Source::Agent,
+        subject: subject.into(),
+        state,
+        since_ms: 5,
+        at_ms: 5,
+    }
+}
+
+#[test]
+fn what_stands_goes_to_the_engineer_in_one_letter_and_only_once() {
+    let ship = Ship {
+        waiting: json!({ "letters": [letter("lev", "l1", 1), letter("lev", "l2", NOW - 1)] }),
+        usage: json!({ "usage": { "p1": { "confirmed": false } } }),
+        machines: json!([{ "id": "m1", "name": "Mac mini", "revoked": true }]),
+        signals: vec![signal("lev", State::Failure)],
+        answer: json!({ "state": "completed", "text": "Вижу." }),
+        ..Ship::default()
+    };
+    let mut duty = Duty::default();
+    let acts = ship.round(&crew(), NOW, &mut duty);
+    assert_eq!(acts.len(), 1, "{acts:?}");
+    assert_eq!(acts[0].1["agent"], "eng");
+    let text = acts[0].1["text"].as_str().unwrap();
+    for part in [
+        "письмо 1: для Лев от Капитан",
+        "Лев: ход кончился ошибкой",
+        "подписка «Claude»",
+        "Mac mini",
+    ] {
+        assert!(text.contains(part), "{part} in {text}");
+    }
+    assert!(
+        !text.contains("письмо 2"),
+        "a fresh letter is no trouble: {text}"
+    );
+    assert!(
+        ship.round(&crew(), NOW + 600_000, &mut duty).is_empty(),
+        "told once"
+    );
+}
+
+#[test]
+fn a_long_turn_is_no_trouble_and_a_ship_without_an_engineer_is_left_alone() {
+    let ship = Ship {
+        waiting: json!({ "letters": [{ "agent": "mira", "id": "l1", "sender": "Капитан", "sinceMs": 1, "busy": true }] }),
+        ..Ship::default()
+    };
+    assert!(ship.round(&crew(), NOW, &mut Duty::default()).is_empty());
+    let nobody = json!({ "members": [{ "id": "mira", "kind": "agent" }] });
+    let failed = Ship {
+        signals: vec![signal("mira", State::Failure)],
+        ..Ship::default()
+    };
+    assert!(failed.round(&nobody, NOW, &mut Duty::default()).is_empty());
+}
+
+#[test]
+fn the_answer_takes_a_letter_off_and_writes_to_somebody() {
+    let mut ship = Ship {
+        waiting: json!({ "letters": [letter("lev", "l1", 1)] }),
+        answer: json!({ "state": "waiting" }),
+        ..Ship::default()
+    };
+    let mut duty = Duty::default();
+    ship.round(&crew(), NOW, &mut duty);
+    assert!(
+        ship.round(&crew(), NOW + 1, &mut duty).is_empty(),
+        "nothing while the engineer reads"
+    );
+    ship.answer = json!({ "state": "completed", "text": "Снимаю.\nснять письмо 1\nснять письмо 9\nнаписать Мира: повтори задачу" });
+    ship.waiting = json!({ "letters": [] });
+    let acts = ship.round(&crew(), NOW + 2, &mut duty);
+    assert_eq!(
+        acts[0],
+        ("drop".into(), json!({ "agent": "lev", "id": "l1" }))
+    );
+    assert_eq!(
+        (acts[1].1["agent"].as_str(), acts[1].1["text"].as_str()),
+        (Some("mira"), Some("повтори задачу"))
+    );
+    assert_eq!(acts.len(), 2);
+    assert!(duty.open.is_none());
+}
+
+#[test]
+fn the_owner_is_told_once_that_the_first_officer_is_silent() {
+    let ship = Ship {
+        waiting: json!({ "letters": [letter("mira", "l1", 1)] }),
+        answer: json!({ "state": "waiting" }),
+        ..Ship::default()
+    };
+    let mut duty = Duty::default();
+    let notes = |acts: Vec<(String, Value)>| acts.into_iter().filter(|a| a.0 == "note").count();
+    assert_eq!(notes(ship.round(&crew(), NOW, &mut duty)), 1);
+    assert_eq!(notes(ship.round(&crew(), NOW + 1, &mut duty)), 0);
+}
+
+#[test]
+fn the_engineers_own_silence_is_told_too() {
+    let ship = Ship {
+        waiting: json!({ "letters": [letter("eng", "duty-1", 1)] }),
+        answer: json!({ "state": "waiting" }),
+        ..Ship::default()
+    };
+    let mut duty = Duty::default();
+    let acts = ship.round(&crew(), NOW, &mut duty);
+    let notes: Vec<_> = acts.iter().filter(|a| a.0 == "note").collect();
+    assert_eq!(notes.len(), 1, "{acts:?}");
+    assert_eq!(
+        notes[0].1["text"],
+        "Эли: письмо ждёт ответа больше 30 минут."
+    );
+    assert!(
+        ship.round(&crew(), NOW + 1, &mut duty)
+            .iter()
+            .all(|a| a.0 != "note")
+    );
+}
+
+#[test]
+fn a_round_that_could_not_read_changes_nothing() {
+    let mut ship = Ship {
+        waiting: json!({ "letters": [letter("mira", "l1", 1)] }),
+        answer: json!({ "state": "completed", "text": "Вижу." }),
+        usage: json!({ "usage": { "p1": { "confirmed": false } } }),
+        machines: json!([]),
+        ..Ship::default()
+    };
+    let mut duty = Duty::default();
+    let mut acts = ship.round(&crew(), NOW, &mut duty);
+    for (n, op) in ["waiting", "usage", "fleet_machines"]
+        .into_iter()
+        .enumerate()
+    {
+        ship.refused = op;
+        assert!(
+            ship.round(&crew(), NOW + n as u64 + 1, &mut duty)
+                .is_empty(),
+            "{op}"
+        );
+    }
+    ship.refused = "";
+    acts.extend(ship.round(&crew(), NOW + 10, &mut duty));
+    let done: Vec<&str> = acts.iter().map(|a| a.0.as_str()).collect();
+    assert_eq!(done, ["note", "send"]);
+}
+
+#[test]
+fn a_letter_taken_off_unanswered_is_told_again() {
+    for state in ["gone", "absent"] {
+        let mut ship = Ship {
+            waiting: json!({ "letters": [letter("lev", "l1", 1)] }),
+            answer: json!({ "state": "waiting" }),
+            ..Ship::default()
+        };
+        let mut duty = Duty::default();
+        ship.round(&crew(), NOW, &mut duty);
+        ship.answer = json!({ "state": state });
+        let acts = ship.round(&crew(), NOW + 1, &mut duty);
+        assert_eq!(acts.len(), 1, "{state}: {acts:?}");
+        assert_eq!(acts[0].1["agent"], "eng");
+    }
+}

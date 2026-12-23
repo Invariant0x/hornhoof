@@ -1,0 +1,9 @@
+/target/
+# Server tests keep their local data under the crate's own target/ (src/app/server/target/local-data).
+src/app/server/target/
+/dist/
+/node_modules/
+.DS_Store
+.env
+.env.local
+/.history/
