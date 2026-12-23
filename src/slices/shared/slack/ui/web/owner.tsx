@@ -15,7 +15,7 @@ const MANIFEST = {
   },
   oauth_config: {
     scopes: {
-      bot: ["chat:write", "im:history", "im:read", "im:write", "groups:history", "groups:read", "groups:write", "groups:write.invites"],
+      bot: ["chat:write", "im:history", "im:read", "im:write", "groups:history", "groups:read", "groups:write", "groups:write.invites", "files:read", "reactions:read"],
     },
   },
 };

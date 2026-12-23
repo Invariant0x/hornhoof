@@ -7,6 +7,7 @@
 
 pub mod company;
 pub mod door;
+pub mod incoming;
 /// F96: what a slice may ask of the installation's updates.
 pub mod update {
     pub use crate::update::{after_ready, follow, install_now, leave, set_auto, status};

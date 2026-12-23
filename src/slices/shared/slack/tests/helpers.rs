@@ -60,6 +60,8 @@ pub fn incoming(channel: &str, ts: &str, user: &str, text: &str) -> super::super
         thread_ts: None,
         user: user.into(),
         text: text.into(),
+        rest: Value::Null,
+        files: Vec::new(),
         direct: true,
         attempts: 0,
         next_at: 0,

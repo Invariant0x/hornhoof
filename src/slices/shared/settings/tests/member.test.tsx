@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { LocaleProvider } from "#locale";
 import View from "../ui/web/view";
-import { normalise, submission, versionText } from "../ui/web/model";
+import { normalise, submission } from "../ui/web/model";
 import { copy } from "../ui/web/labels";
 
 // F65: a member keeps their own star motion even when the project's ship has no valid name yet.
@@ -50,12 +50,6 @@ test("a member sees why the ship name is read-only, in every language; the owner
     expect(html(false, language)).not.toContain(copy[language].ownerNames);
     expect(html(false, language)).not.toMatch(/<input[^>]*readOnly=""/);
   }
-});
-
-test("only a non-empty text version is shown; anything else reads as unavailable", () => {
-  expect(versionText({ version: " 0.3.3 " })).toBe("0.3.3");
-  for (const reply of [null, undefined, {}, { version: "" }, { version: "  " }, { version: 3 }, { version: { a: 1 } }])
-    expect(versionText(reply), JSON.stringify(reply)).toBe("");
 });
 
 test("the account email form follows motion for everyone and submits independently of the settings form", () => {

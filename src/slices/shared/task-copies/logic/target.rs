@@ -1,9 +1,11 @@
-//! Which repository a task works in: a task with `code` (of `shared/assignments`) works in the ship's
-//! repository (operation `source` of `shared/repository`). No slice is imported; the record is read and
-//! operations are called through the platform.
+//! Which repository a task works in: every task of `shared/assignments` works in the ship's
+//! repository: the one the owner named (operation `source` of `shared/repository`) or, with none named,
+//! the ship's own, which is the mirror itself. No slice is imported; the record is read and operations are
+//! called through the platform.
 
 use super::copies::{Refusal, Target};
 use app_core::access::Principal;
+use app_platform::operations::OperationError;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -12,6 +14,9 @@ const REPOSITORY: &str = "shared/repository";
 const VAULT: &str = "shared/vault";
 /// The `departmentId` and `repositoryId` of a copy of the ship's own repository.
 pub(super) const SHIP: &str = "ship";
+/// The mirror's folder and the base of the ship's own repository, which has no address.
+const OWN: &str = "own";
+const OWN_BASE: &str = "main";
 
 /// The ship's repository: its link, its branch and the vault's entry that holds its key.
 pub(super) struct Ship {
@@ -20,25 +25,47 @@ pub(super) struct Ship {
     pub(super) entry: String,
 }
 
-fn service() -> Principal {
+pub(super) fn service() -> Principal {
     app_platform::documents::crew_principal("task-copies", "Service")
 }
 
-fn ship() -> Option<Ship> {
-    let answer = app_platform::operations::call(
+/// The repository the owner named; none, when the ship has none or the build has no such slice. A record
+/// that cannot be read is not "none": a ship with an address must not get a second repository.
+fn ship() -> Result<Option<Ship>, Refusal> {
+    let answer = match app_platform::operations::call(
         REPOSITORY,
         &service(),
         "source",
         json!({}),
         super::super::resources(),
-    )
-    .ok()?;
+    ) {
+        Ok(answer) => answer,
+        Err(OperationError::UnknownOwner) => return Ok(None),
+        Err(_) => return Err(refuse("storage", "Репозиторий корабля не читается")),
+    };
     let word = |name: &str| answer[name].as_str().map(str::to_owned);
-    Some(Ship {
-        url: word("url")?,
-        branch: word("branch")?,
-        entry: word("entry")?,
-    })
+    Ok(word("url").and_then(|url| {
+        Some(Ship {
+            url,
+            branch: word("branch")?,
+            entry: word("entry")?,
+        })
+    }))
+}
+
+/// What the address made of what the ship had kept before it was named, for the page of the repository.
+pub(super) fn told(target: &Target, sent: Result<bool, &str>) {
+    let (aside, refused) = match sent {
+        Ok(apart) => (apart.then(|| format!("hornhoof-{}", target.base)), None),
+        Err(why) => (None, Some(why)),
+    };
+    let _ = app_platform::operations::call(
+        REPOSITORY,
+        &service(),
+        "pushed",
+        json!({ "url": target.url, "aside": aside, "refused": refused }),
+        super::super::resources(),
+    );
 }
 
 /// The login and key the server's own git reaches the ship's repository with; the vault writes it down.
@@ -46,7 +73,7 @@ pub(super) fn key(target: &Target) -> Option<(String, String)> {
     if target.department_id != SHIP {
         return None;
     }
-    let ship = ship().filter(|ship| ship.url == target.url)?;
+    let ship = ship().ok()?.filter(|ship| ship.url == target.url)?;
     let reason = format!("git: копия задачи {}", target.task_id);
     let got = app_platform::operations::call(
         VAULT,
@@ -71,29 +98,33 @@ pub(super) fn task_of<'a>(board: &'a Value, task_id: &str) -> Result<&'a Value, 
         .ok_or_else(|| refuse("no_task", "Такой задачи нет"))
 }
 
-/// The ship's target for a task with `code`. A task that names a repository of a department (an earlier
-/// version's) has none, like a task without code: `no_repository`.
+/// The ship's target for a task of the board.
 pub(super) fn choose(board: &Value, task_id: &str, ship: Option<Ship>) -> Result<Target, Refusal> {
-    let task = task_of(board, task_id)?;
-    match ship {
-        Some(ship) if task["code"] == true && !task["repository"].is_object() => Ok(Target {
-            task_id: task_id.to_owned(),
-            department_id: SHIP.to_owned(),
-            repository_id: SHIP.to_owned(),
-            // Another address is another mirror: the folder is named after it.
-            folder: Sha256::digest(ship.url.as_bytes())[..8]
+    task_of(board, task_id)?;
+    // Another address is another mirror: the folder is named after it.
+    let (folder, url, base) = match ship {
+        Some(ship) => (
+            Sha256::digest(ship.url.as_bytes())[..8]
                 .iter()
                 .fold("r".to_owned(), |name, byte| format!("{name}{byte:02x}")),
-            url: ship.url,
-            base: ship.branch,
-        }),
-        _ => Err(refuse("no_repository", "Задаче не задан репозиторий")),
-    }
+            ship.url,
+            ship.branch,
+        ),
+        None => (OWN.to_owned(), String::new(), OWN_BASE.to_owned()),
+    };
+    Ok(Target {
+        task_id: task_id.to_owned(),
+        department_id: SHIP.to_owned(),
+        repository_id: SHIP.to_owned(),
+        url,
+        base,
+        folder,
+    })
 }
 
 /// Whether the task has a repository to work in at all.
 pub(super) fn works(board: &Value, task_id: &str) -> Result<(), Refusal> {
-    choose(board, task_id, ship()).map(drop)
+    choose(board, task_id, ship()?).map(drop)
 }
 
 fn refuse(code: &'static str, message: &str) -> Refusal {
@@ -105,11 +136,20 @@ fn refuse(code: &'static str, message: &str) -> Refusal {
     }
 }
 
+/// The ship's own repository and, when an address is named, the target of that address: what an adoption
+/// goes from and to. `None` without an address.
+pub(super) fn named_later() -> Option<(Target, Target)> {
+    let board = json!({ "items": [{ "id": "ship" }] });
+    let to = choose(&board, "ship", Some(ship().ok()??)).ok()?;
+    let from = choose(&board, "ship", None).ok()?;
+    Some((from, to))
+}
+
 pub(super) fn resolve(_: &Principal, task_id: &str) -> Result<Target, Refusal> {
     let records = app_platform::documents::read_records(&[TASKS])
         .ok_or_else(|| refuse("storage", "Задачи не читаются"))?;
     let board = records.values.get(TASKS).cloned().unwrap_or(Value::Null);
-    choose(&board, task_id, ship())
+    choose(&board, task_id, ship()?)
 }
 
 /// The board of tasks as stored (empty when there is none yet), when the records can be read.

@@ -123,6 +123,17 @@ async fn the_live_client_against_a_fake_bot_api_on_loopback() {
     let broken = bot.call("getChatMemberCount", json!({})).await.unwrap_err();
     assert_eq!(broken.code, None);
 
+    // A file that does not come says so without the token, which its address holds.
+    let missing = bot.download("photos/1.jpg").await.unwrap_err();
+    assert!(!missing.description.contains("AAH-secret-part"));
+    let gone = (live_at("http://127.0.0.1:1"))(TOKEN);
+    let unreached = gone.download("photos/1.jpg").await.unwrap_err();
+    assert!(
+        !unreached.description.contains("AAH-secret-part"),
+        "{}",
+        unreached.description
+    );
+
     let seen = seen.lock().unwrap();
     assert!(
         seen.iter().all(|(path, _)| path != "/elsewhere"),

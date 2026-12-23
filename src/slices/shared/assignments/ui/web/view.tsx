@@ -638,14 +638,6 @@ export function Panel({
                       />
                     </label>
                   )}
-                  <Checkbox
-                    className={s.tick}
-                    checked={!!form.code}
-                    disabled={!canWrite || saving || locked}
-                    onChange={(e) => patch({ code: e.target.checked || undefined })}
-                  >
-                    {t.withCode}
-                  </Checkbox>
                   <div className={s.trio}>
                     <label>
                       {t.status}

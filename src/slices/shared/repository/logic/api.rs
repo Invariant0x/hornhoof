@@ -20,6 +20,12 @@ struct Record {
     branch: String,
     /// The vault's entry that holds the key.
     entry: String,
+    /// The branch of the repository the ship's own base went to, when its base would not take it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    aside: Option<String>,
+    /// What the repository said when it would not take what the ship had kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    refused: Option<String>,
 }
 
 /// The login (it may be empty) and the key of an entry, taken for a reason the vault writes down.
@@ -173,6 +179,8 @@ async fn save(ship: &Ship, record: Record) -> Result<Json<Value>, Failure> {
         url: record.url.trim().trim_end_matches('/').to_owned(),
         branch: record.branch.trim().to_owned(),
         entry: record.entry,
+        aside: None,
+        refused: None,
     };
     let branch = &record.branch;
     if branch.is_empty() || branch.len() > 200 || branch.chars().any(|c| c.is_control() || c == ' ')
@@ -197,9 +205,25 @@ async fn save(ship: &Ship, record: Record) -> Result<Json<Value>, Failure> {
     Ok(Json(json!(record)))
 }
 
+/// What the address made of what the ship had kept before it was named, for `operations.rs`; the page says
+/// it until the next save.
+pub(super) fn pushed(said: &Value) -> Option<()> {
+    let store = store();
+    let Some(mut record) = store.read_json::<Record>(RECORD).ok()? else {
+        return Some(());
+    };
+    if said["url"].as_str() != Some(&record.url) {
+        return Some(());
+    }
+    record.aside = said["aside"].as_str().map(str::to_owned);
+    record.refused = said["refused"].as_str().map(str::to_owned);
+    store.write_json(RECORD, &record).ok()
+}
+
 /// Where the ship's repository is, for `operations.rs`; `{}` when the ship has none.
-pub(super) fn source() -> Value {
-    load(&store()).map_or_else(|| json!({}), |record| json!(record))
+pub(super) fn source() -> Option<Value> {
+    let record = store().read_json::<Record>(RECORD).ok()?;
+    Some(record.map_or_else(|| json!({}), |record| json!(record)))
 }
 
 /// What an agent's line is given for the ship's repository, for `operations.rs`: its link and branch, and

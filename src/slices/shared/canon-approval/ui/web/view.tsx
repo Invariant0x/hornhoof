@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Badge, Button, CutFrame, Field, Notice, Loading } from "#controls";
 import { ApiError } from "#api";
 import { useCopy } from "#locale";
@@ -171,18 +171,24 @@ export default function CanonApproval() {
     return () => controller.abort();
   }, [load]);
 
+  // An answer for a pick that a later pick or a decision overtook is dropped.
+  const latest = useRef(0);
   const pick = async (id: string) => {
+    const turn = ++latest.current;
     setTyped("");
     setResult(undefined);
     try {
-      setDiff(await fetchDiff(id));
+      const next = await fetchDiff(id);
+      if (turn === latest.current) setDiff(next);
     } catch (error) {
+      if (turn !== latest.current) return;
       setDiff(undefined);
       setResult(fill(t.actionError, { message: error instanceof Error ? error.message : "" }));
     }
   };
   const decide = async (act: (d: Diff) => Promise<{ already: boolean }>, done: string, again: string) => {
     if (!diff) return;
+    latest.current++;
     setBusy(true);
     try {
       const { already } = await act(diff);

@@ -118,6 +118,10 @@ pub(crate) struct Attachment {
     /// A file taken from the project: the sent original whose bytes this record shows. It has none of its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<Source>,
+    /// The person who brought the file from outside, when not the owner: it is theirs alone to send, and no
+    /// file of the project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
 }
 
 /// Where the bytes of a taken file are: always an original, never another taken record.
@@ -193,6 +197,7 @@ impl Attachment {
             recipients: Vec::new(),
             confirmed: Vec::new(),
             source,
+            by: None,
         }
     }
 
@@ -822,7 +827,7 @@ fn respond(attachment: &Attachment, (body, len, part): (Body, u64, Part)) -> Res
 
 /// The other side of a conversation in the project: an agent of the crew who was not excluded; a group or a
 /// meeting has no one side.
-fn known_in_project(thread: &Thread) -> bool {
+pub(super) fn known_in_project(thread: &Thread) -> bool {
     let Thread::Direct(agent) = thread else {
         // A draft of a group or a meeting is only a draft: who is in it is asked when a letter takes the file.
         return true;

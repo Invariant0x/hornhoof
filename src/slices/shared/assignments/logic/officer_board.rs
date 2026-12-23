@@ -40,8 +40,6 @@ struct Add {
     acceptance_criteria: String,
     #[serde(default)]
     owner_ids: Vec<String>,
-    #[serde(default)]
-    code: bool,
     /// Files of the officer's that go with the task, by id or name.
     #[serde(default)]
     files: Vec<String>,
@@ -158,9 +156,6 @@ pub(super) fn apply(
         });
         if !add.acceptance_criteria.is_empty() {
             row["acceptanceCriteria"] = json!(add.acceptance_criteria);
-        }
-        if add.code {
-            row["code"] = json!(true);
         }
         let mut with = next.clone();
         if let Some(items) = with["items"].as_array_mut() {

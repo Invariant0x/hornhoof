@@ -127,6 +127,8 @@ async fn git_of_a_line_takes_the_key_from_the_vault_when_it_asks() {
         url: "https://git.example/o/r.git".into(),
         branch: "main".into(),
         entry: "ab12".into(),
+        aside: None,
+        refused: None,
     });
     let fill = |host: &str| {
         let mut git = std::process::Command::new("git");

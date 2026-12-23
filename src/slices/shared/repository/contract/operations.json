@@ -27,6 +27,22 @@
       "branch": "its branch",
       "entry": "the vault's entry that holds its key"
     },
-    "rule": "no key is in the answer; {} when the ship has no repository"
+    "rule": "no key is in the answer; {} when the ship has no repository; Internal when the record cannot be read"
+  },
+  "pushed": {
+    "callers": [
+      "shared/task-copies"
+    ],
+    "serviceActors": {
+      "shared/task-copies": "task-copies"
+    },
+    "caller": "shared/task-copies, as its service account, after sending to an address what the ship had kept before it was named",
+    "input": {
+      "url": "the address it was sent to",
+      "aside": "the branch the own base went to when the base would not take it, or null",
+      "refused": "what the repository said when it would not take it, or null"
+    },
+    "output": {},
+    "rule": "kept beside the record of the same url, for the page to say; the next save clears it"
   }
 }

@@ -2,6 +2,7 @@
 //! incoming and outgoing queues and who may read what. Every function takes `now` (ms) so tests drive time.
 
 use app_core::relay;
+use app_platform::ports::incoming::{File, MAX_EXCERPT};
 use app_platform::ports::linking::{self, Code, Expires, Linking, PENDING_TTL_MS, hex};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -115,7 +116,14 @@ pub(crate) struct Incoming {
     pub lang: String,
     pub text: String,
     #[serde(default)]
+    pub message_id: i64,
+    #[serde(default)]
     pub reply_to: Option<i64>,
+    /// What the message held besides words and envelope.
+    #[serde(default)]
+    pub rest: serde_json::Value,
+    #[serde(default)]
+    pub files: Vec<File>,
     #[serde(default)]
     pub attempts: u32,
     #[serde(default)]
@@ -188,12 +196,18 @@ impl Outgoing {
 /// Lines remembered per group as already carried: far more than one portion of the history (200).
 const MAX_CARRIED: usize = 1024;
 
+/// A message seen in a chat: where a reply or a reaction to it goes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ReplyRoute {
     pub chat_id: i64,
     pub message_id: i64,
+    /// Empty when the message is no agent's.
     pub agent_id: String,
+    #[serde(default)]
+    pub thread_id: Option<i64>,
+    #[serde(default)]
+    pub text: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -459,6 +473,17 @@ impl State {
 
     fn keep_one(&mut self, what: KeptWhat) {
         match what {
+            // A reaction has no topic of its own: it is where the message it is put on is.
+            KeptWhat::Reaction(mut m) => {
+                let on = m.reply_to.and_then(|id| self.route_of(m.chat_id, id));
+                if let Some((thread_id, text)) = on.map(|r| (r.thread_id, r.text.clone())) {
+                    m.thread_id = thread_id;
+                    if !text.is_empty() {
+                        m.rest["message"] = text.into();
+                    }
+                }
+                self.keep_one(KeptWhat::Message(m));
+            }
             KeptWhat::Message(mut m) => {
                 let bound = self
                     .groups
@@ -472,9 +497,13 @@ impl State {
                 }
                 let own = self.member_by_telegram(m.from_id).is_some();
                 // What a stranger says is not kept at all: only that there was somebody to answer.
-                if !own && !m.text.trim_start().starts_with("/start") {
-                    m.text.clear();
-                    m.reply_to = None;
+                if !own {
+                    m.rest = Default::default();
+                    m.files.clear();
+                    if !m.text.trim_start().starts_with("/start") {
+                        m.text.clear();
+                        m.reply_to = None;
+                    }
                 }
                 let from_sender = self
                     .incoming
@@ -558,22 +587,41 @@ impl State {
         true
     }
 
-    pub fn remember_reply(&mut self, chat_id: i64, message_id: i64, agent_id: &str) {
+    pub fn remember(
+        &mut self,
+        chat_id: i64,
+        message_id: i64,
+        agent_id: &str,
+        thread_id: Option<i64>,
+        text: &str,
+    ) {
         self.replies.push(ReplyRoute {
             chat_id,
             message_id,
             agent_id: agent_id.to_owned(),
+            thread_id,
+            text: text.chars().take(MAX_EXCERPT).collect(),
         });
-        let extra = self.replies.len().saturating_sub(MAX_REPLY_ROUTES);
-        self.replies.drain(..extra);
+        // The bound is per chat: the lines of a busy group push out nothing of anybody's direct chat.
+        let mut of_chat = self.replies.iter().filter(|r| r.chat_id == chat_id).count();
+        self.replies.retain(|r| {
+            let old = r.chat_id == chat_id && of_chat > MAX_REPLY_ROUTES;
+            of_chat -= usize::from(old);
+            !old
+        });
     }
 
-    pub fn reply_agent(&self, chat_id: i64, message_id: i64) -> Option<&str> {
+    fn route_of(&self, chat_id: i64, message_id: i64) -> Option<&ReplyRoute> {
         self.replies
             .iter()
             .rev()
             .find(|r| r.chat_id == chat_id && r.message_id == message_id)
+    }
+
+    pub fn reply_agent(&self, chat_id: i64, message_id: i64) -> Option<&str> {
+        self.route_of(chat_id, message_id)
             .map(|r| r.agent_id.as_str())
+            .filter(|agent| !agent.is_empty())
     }
 }
 
@@ -584,6 +632,7 @@ pub(crate) struct Kept {
 
 pub(crate) enum KeptWhat {
     Message(Incoming),
+    Reaction(Incoming),
     Group {
         chat_id: i64,
         title: String,

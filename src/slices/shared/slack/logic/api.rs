@@ -7,6 +7,8 @@
 mod admin;
 #[path = "answers.rs"]
 mod answers;
+#[path = "content.rs"]
+mod content;
 #[path = "engine.rs"]
 pub(crate) mod engine;
 #[path = "flow.rs"]
@@ -21,6 +23,8 @@ pub(crate) mod model;
 mod outflow;
 #[path = "queue.rs"]
 pub(crate) mod queue;
+#[path = "reactions.rs"]
+mod reactions;
 #[path = "structure.rs"]
 mod structure;
 #[path = "web.rs"]
@@ -97,6 +101,10 @@ fn shared() -> Option<Arc<Engine>> {
                 clock: Arc::new(now_ms),
                 random: Arc::new(random16),
                 paused: Arc::new(app_core::pause::is_paused),
+                receive: app_platform::ports::incoming::receiver(
+                    "shared/message-media",
+                    super::resources(),
+                ),
             })
             .ok()
         })

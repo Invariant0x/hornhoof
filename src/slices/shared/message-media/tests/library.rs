@@ -6,7 +6,9 @@ use super::*;
 use axum::http::Request;
 use serde_json::{Value, json};
 
-use super::super::operations::{attach, confirm, export};
+use super::super::operations::{attach, confirm, export, receive};
+use app_platform::operations::OperationError;
+use base64::{Engine, engine::general_purpose::STANDARD};
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR a picture";
 
@@ -366,4 +368,41 @@ async fn the_list_carries_the_newest_two_hundred_and_passes_over_a_broken_record
         answer(&rig, get("direct:mira", &id)).await.0,
         StatusCode::NOT_FOUND
     );
+}
+
+#[tokio::test]
+async fn a_file_a_member_brought_is_theirs_alone_and_no_file_of_the_project() {
+    let rig = rig();
+    let eve = person("eve", false);
+    let input = json!({
+        "thread": "direct:mira", "name": "../a.bin", "type": "",
+        "data": STANDARD.encode([0u8, 1, 2]),
+    });
+    let got = receive(&rig.store, &|_| true, &eve, &input).unwrap();
+    assert_eq!(
+        (&got["outcome"], &got["name"], &got["type"]),
+        (
+            &json!("received"),
+            &json!("a.bin"),
+            &json!("application/octet-stream")
+        )
+    );
+    let id = got["id"].as_str().unwrap();
+    let ask = |file: &str, size: u64| json!({ "thread": "direct:mira", "letter": "l1", "files": [{ "id": file, "size": size }] });
+    for other in [person("oz", false), person("captain", true)] {
+        let refused = attach(&rig.store, &other, &ask(id, 3));
+        assert_eq!(refused, Err(OperationError::Forbidden), "{}", other.id);
+    }
+    // Nor does the member bind a file of somebody else.
+    let owners = upload(&rig, "direct:mira").await;
+    let refused = attach(&rig.store, &eve, &ask(&owners, PNG.len() as u64));
+    assert_eq!(refused, Err(OperationError::Forbidden));
+    let attached = attach(&rig.store, &eve, &ask(id, 3)).unwrap();
+    assert_eq!(attached["outcome"], "attached");
+    let written = json!({ "thread": "direct:mira", "letter": "l1", "ids": [id] });
+    let confirmed = confirm(&rig.store, &eve, &written).unwrap();
+    assert_eq!(confirmed["ids"], json!([id]));
+    assert!(listed(&rig).await.is_empty());
+    let (status, _) = json_answer(&rig, take_request("direct:lev", "direct:mira", id)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }

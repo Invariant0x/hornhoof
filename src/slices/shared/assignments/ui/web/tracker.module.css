@@ -607,11 +607,6 @@
   gap: 6px;
   margin: 13px 0;
 }
-/* A tick and its words stand in one line, unlike a field under its name. */
-.form label.tick {
-  flex-direction: row;
-  gap: 8px;
-}
 .form :is(input, textarea) {
   color: var(--ink);
   font-size: 14px;

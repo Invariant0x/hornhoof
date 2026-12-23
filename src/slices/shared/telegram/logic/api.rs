@@ -5,6 +5,8 @@
 
 #[path = "bot.rs"]
 pub(crate) mod bot;
+#[path = "content.rs"]
+mod content;
 #[path = "engine.rs"]
 pub(crate) mod engine;
 #[path = "live.rs"]
@@ -71,6 +73,10 @@ fn shared() -> Option<Arc<Engine>> {
                 keep: Arc::new(files),
                 bots: bot::live(),
                 directory: Arc::new(live::Records),
+                receive: app_platform::ports::incoming::receiver(
+                    "shared/message-media",
+                    super::resources(),
+                ),
                 clock: Arc::new(now_ms),
                 random: Arc::new(random16),
                 paused: Arc::new(app_core::pause::is_paused),

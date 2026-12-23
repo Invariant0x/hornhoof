@@ -1172,9 +1172,8 @@ fn uses_node_profile(
     Ok(true)
 }
 
-async fn ask_node(dir: &Shared, id: &str, path: &str, mut body: Value) -> DataResult {
-    // F91: a work turn on a task with code goes with a session for its package; a task with no code goes
-    // as an ordinary turn, never with a number the machine knows nothing of.
+async fn ask_node(dir: &Shared, id: &str, path: &str, body: Value) -> DataResult {
+    // F91: a work turn on a task goes with a session for its package.
     let mut task = None;
     let named = body["taskId"].as_str();
     if let (true, Some(named), Some(agent)) = (path == "chat", named, body["agentId"].as_str()) {
@@ -1184,13 +1183,7 @@ async fn ask_node(dir: &Shared, id: &str, path: &str, mut body: Value) -> DataRe
             .await
             .map_err(|_| Error::STORAGE)?;
         match answer {
-            Ok(true) => task = Some(named),
-            Ok(false) => {
-                if let Some(fields) = body.as_object_mut() {
-                    fields.remove("taskId");
-                    fields.remove("taskTurn");
-                }
-            }
+            Ok(()) => task = Some(named),
             Err(reason) => {
                 let told = json!({"error": "task-copy-unavailable", "reason": reason});
                 return Ok((StatusCode::CONFLICT, Json(told)));

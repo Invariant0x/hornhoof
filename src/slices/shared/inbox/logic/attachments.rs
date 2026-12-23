@@ -5,6 +5,7 @@
 //! the server's own records, so a name or a type in the request is never trusted.
 use app_core::access::Principal;
 use app_platform::operations::OperationError;
+use app_platform::ports::incoming::{LINE, line};
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -12,7 +13,6 @@ use std::collections::HashMap;
 use super::{Failure, fail_code};
 
 const MEDIA: &str = "shared/message-media";
-const PREFIX: &str = "[[hh-file:";
 const MAX_FILES: usize = 4;
 
 /// How an operation of message-media is called: [`media_op`] in the server, a stand-in in tests.
@@ -39,7 +39,7 @@ pub(super) struct Bound {
 
 /// One `[[hh-file:…]]` line: the id and the size it names. The type and the name are not used.
 fn parse(line: &str) -> Option<(String, u64)> {
-    let inner = line.strip_prefix(PREFIX)?.strip_suffix("]]")?;
+    let inner = line.strip_prefix(LINE)?.strip_suffix("]]")?;
     let mut parts = inner.splitn(4, ':');
     let id = parts.next()?;
     let size = parts.next()?;
@@ -63,7 +63,7 @@ fn trailing(text: &str) -> Result<(&str, FileLines), Failure> {
     loop {
         let (before, last) = rest.rsplit_once('\n').unwrap_or(("", rest));
         let line = last.trim();
-        if !line.starts_with(PREFIX) {
+        if !line.starts_with(LINE) {
             break;
         }
         let Some(file) = parse(line) else {
@@ -106,14 +106,6 @@ fn refusal(status: StatusCode, code: &str, id: Option<&str>) -> Failure {
     fail_code(status, code, message, extra)
 }
 
-/// The conversation the files belong to: a department's group, or the owner's direct
-/// conversation with the agent who receives the letter.
-/// The line that names a file in a letter. The chat reads the name percent-decoded and takes `]` for its end.
-fn line_of(id: &str, size: u64, mime: &str, name: &str) -> String {
-    let name = name.replace('%', "%25").replace(']', "%5D");
-    format!("{PREFIX}{id}:{size}:{mime}:{name}]]")
-}
-
 /// The files an agent names for a colleague or the crew: each is passed on into `thread` by message-media, and the
 /// text gets their lines. `Err` with the name that is not among the agent's files.
 pub(super) fn passed(
@@ -127,17 +119,14 @@ pub(super) fn passed(
     for file in files {
         let input = json!({ "agent": agent, "file": file, "thread": thread });
         let out = call(who, "hand", input).ok();
-        let line = out.and_then(|out| {
-            let (id, size) = (out["id"].as_str()?, out["size"].as_u64()?);
-            let (mime, name) = (out["type"].as_str()?, out["name"].as_str()?);
-            Some(line_of(id, size, mime, name))
-        });
         text.push('\n');
-        text.push_str(&line.ok_or_else(|| file.clone())?);
+        text.push_str(&out.as_ref().and_then(line).ok_or_else(|| file.clone())?);
     }
     Ok(text)
 }
 
+/// The conversation the files belong to: a department's group, or the owner's direct
+/// conversation with the agent who receives the letter.
 fn thread_of(recipient: &str, scope: &str) -> String {
     if scope.starts_with("group:") {
         scope.to_owned()
@@ -299,15 +288,7 @@ fn lines_of(out: &Value, asked: usize) -> Result<Vec<String>, Failure> {
     };
     let mut lines = Vec::with_capacity(asked);
     for f in out["files"].as_array().into_iter().flatten() {
-        let (Some(id), Some(size), Some(mime), Some(name)) = (
-            f["id"].as_str(),
-            f["size"].as_u64(),
-            f["type"].as_str(),
-            f["name"].as_str(),
-        ) else {
-            return Err(broken());
-        };
-        lines.push(line_of(id, size, mime, name));
+        lines.push(line(f).ok_or_else(broken)?);
     }
     if lines.len() == asked {
         Ok(lines)

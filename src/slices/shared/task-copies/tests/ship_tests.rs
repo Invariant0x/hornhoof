@@ -1,4 +1,4 @@
-//! A task marked "with code" works in the ship's repository, and the server's git takes the vault's key.
+//! Every task works in the ship's repository, and the server's git takes the vault's key.
 use super::*;
 use serde_json::json;
 use std::io::{Read, Write};
@@ -21,30 +21,26 @@ fn ship() -> Ship {
 }
 
 #[test]
-fn a_task_with_code_and_no_repository_of_its_own_works_in_the_ships() {
-    let target = choose(&board(), "marked", Some(ship())).unwrap();
-    assert_eq!(target.url, ship().url);
-    assert_eq!(target.base, "main");
-    assert_eq!(target.department_id, SHIP);
-    assert_eq!(
-        choose(&board(), "plain", Some(ship())).unwrap_err().code,
-        "no_repository"
-    );
+fn every_task_of_the_board_works_in_the_ships_repository() {
+    for task in ["marked", "named", "plain"] {
+        let target = choose(&board(), task, Some(ship())).unwrap();
+        assert_eq!(target.url, ship().url);
+        assert_eq!(target.base, "main");
+        assert_eq!(target.department_id, SHIP);
+    }
     assert_eq!(
         choose(&board(), "absent", Some(ship())).unwrap_err().code,
         "no_task"
     );
 }
 
-/// A task that names a repository of a department (an earlier version's) gets no copy.
+/// With no address named the task works in the ship's own repository.
 #[test]
-fn a_named_repository_gets_no_copy_and_neither_does_code_without_the_ships() {
-    for (task, ship) in [("named", Some(ship())), ("named", None), ("marked", None)] {
-        assert_eq!(
-            choose(&board(), task, ship).unwrap_err().code,
-            "no_repository"
-        );
-    }
+fn without_an_address_the_ships_own_repository_is_the_mirror() {
+    let target = choose(&board(), "marked", None).unwrap();
+    assert!(target.is_own());
+    assert_eq!(target.base, "main");
+    assert_eq!(target.department_id, SHIP);
 }
 
 #[test]

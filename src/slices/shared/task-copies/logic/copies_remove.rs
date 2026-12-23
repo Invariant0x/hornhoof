@@ -21,6 +21,19 @@ impl Place {
         self.remove_as(target, between)
     }
 
+    /// Whether the task has a branch and the base holds all of it.
+    pub(in super::super) fn merged(&self, target: &Target) -> bool {
+        let Ok(status) = self.status(target) else {
+            return false;
+        };
+        !status.tip.is_empty()
+            && !status.base_head.is_empty()
+            && self
+                .mirror(target)
+                .and_then(|mirror| self.is_ancestor(&mirror, &status.tip, &status.base_head))
+                .unwrap_or(false)
+    }
+
     /// Removes the task's copy and branch, unless something would be lost: commits of the task taken that
     /// are neither in the base nor in the repository, or anything in the agent's clone the mirror does not hold (proven
     /// by reading it as data, `proof`). A copy made by an earlier version is never removed by the server
@@ -46,12 +59,12 @@ impl Place {
         let status = self.status(target)?;
         let mirror_rel = self.mirror_rel(target)?;
         let mirror = self.abs(&mirror_rel)?;
-        let unmerged = !status.head.is_empty()
+        let unmerged = !status.tip.is_empty()
             && !status.base_head.is_empty()
-            && !self.is_ancestor(&mirror, &status.head, &status.base_head)?;
+            && !self.is_ancestor(&mirror, &status.tip, &status.base_head)?;
         // Work the repository holds under the task's own branch is safe there: its copy may go before the
         // merge, and the mirror keeps the branch the copy is taken from again.
-        let waits = unmerged && self.on_remote(&mirror, &target.branch(), &status.head)?;
+        let waits = unmerged && self.on_remote(target, &mirror, &status.tip)?;
         if unmerged && !waits {
             return Err(refuse(
                 "copy_has_work",
@@ -59,7 +72,7 @@ impl Place {
             ));
         }
         if !waits {
-            self.require_in_repository(target, &mirror, &status.head)?;
+            self.require_in_repository(target, &mirror, &status.tip)?;
         }
         let mut removed = Removed::default();
         match kind {
@@ -86,7 +99,7 @@ impl Place {
         }
         if !status.head.is_empty() && !waits {
             let branch_ref = format!("refs/heads/{}", target.branch());
-            self.must(&mirror, &["update-ref", "-d", &branch_ref, &status.head])?;
+            self.must(&mirror, &["update-ref", "-d", &branch_ref, &status.tip])?;
         }
         self.drop_incoming(&target.task_id);
         self.drop_exports(&target.task_id);
@@ -102,7 +115,7 @@ impl Place {
         mirror: &Path,
         head: &str,
     ) -> Result<(), Refusal> {
-        if head.is_empty() {
+        if head.is_empty() || target.is_own() {
             return Ok(());
         }
         let tracking = format!("refs/remotes/origin/{}", target.base);

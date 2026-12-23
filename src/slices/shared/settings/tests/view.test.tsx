@@ -42,16 +42,6 @@ test("only validated installation names and whole limits can enter the command",
   );
   for (const id of [null, "a--b", "test-", "-test", "3ship", "bad;env", "a\n", "$(id)", "a".repeat(33)])
     expect(installCommand(id, values)).toBeUndefined();
-  for (const patch of [
-    { cpu: "9" },
-    { memory: "101" },
-    { disk: "4097" },
-    { disk: "0" },
-    { disk: "1.5" },
-    { disk: "1e2" },
-    { cpu: "20\n" },
-  ])
-    expect(installCommand("keel", { ...values, ...patch })).toBeUndefined();
 });
 
 test("a save is reported only after the host confirms it; a refusal or an exception reads as not saved", async () => {
@@ -84,10 +74,10 @@ test("the command boundaries: 9/10/100/101 percent, 0/1/4096/4097 GiB, fractions
   const command = (patch: Partial<typeof ok>) => installCommand("keel", { ...ok, ...patch });
   expect(command({})).toBe("HORNHOOF_INSTANCE=keel sh ~/Downloads/hornhoof-keel.sh install 10 10 1");
   expect(command({ cpu: "100", memory: "100", disk: "4096" })).toContain("install 100 100 4096");
-  for (const cpu of ["9", "101", "0", "-10", "+10", "10.0", "1e1", " 10", "10 ", "", "١٠"])
+  for (const cpu of ["9", "101", "0", "-10", "+10", "10.0", "1e1", " 10", "10 ", "20\n", "", "١٠"])
     expect(command({ cpu }), `cpu ${cpu}`).toBeUndefined();
   for (const memory of ["9", "101", "99.5", "0x20"]) expect(command({ memory }), `memory ${memory}`).toBeUndefined();
-  for (const disk of ["0", "4097", "-1", "1.0", "4096.5", "1 "]) expect(command({ disk }), `disk ${disk}`).toBeUndefined();
+  for (const disk of ["0", "4097", "-1", "1.0", "1.5", "1e2", "4096.5", "1 "]) expect(command({ disk }), `disk ${disk}`).toBeUndefined();
   expect(installCommand("a" + "b".repeat(31), ok)).toBeDefined();
   expect(installCommand("a" + "b".repeat(32), ok)).toBeUndefined();
 });

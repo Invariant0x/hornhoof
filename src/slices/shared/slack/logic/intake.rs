@@ -5,15 +5,17 @@
 use super::engine::{Agent, Company, Engine, INBOX, Verdict};
 use super::model::{Awaiting, Incoming, Link, Person, State};
 use super::queue::request_id;
+use super::web::WebApi;
 use app_core::{
     access::Principal,
     relay::{self, Gate},
 };
 use app_platform::ports::company::principal;
+use app_platform::ports::incoming::{Brought, File, Message, Miss};
 use app_platform::ports::linking;
 use axum::http::Method;
 use serde_json::{Value, json};
-use std::future::Future;
+use std::{future::Future, sync::Arc};
 
 /// The message is done with: taken in, refused or dropped.
 fn forget(s: &mut State, item: &Incoming) {
@@ -105,6 +107,39 @@ impl Engine {
         .await;
     }
 
+    /// The text of the letter a message becomes, its files put first into the conversation the step is for.
+    /// `None`: it waits. A step that writes no letter has no text.
+    async fn compose(&self, item: &Incoming, step: &Step) -> Option<String> {
+        let (person, thread) = match step {
+            Step::Letter {
+                principal, agent, ..
+            } => (principal, format!("direct:{}", agent.id)),
+            Step::Group {
+                principal,
+                department,
+                ..
+            } => (principal, format!("group:{department}")),
+            _ => return Some(String::new()),
+        };
+        let message = Message::new("Slack", &item.text, &item.rest, &item.files, item.attempts);
+        let get = |file: &File| download(self.api(), file.source.clone(), file.mime.clone());
+        let save = |brought| self.keep_files(item, brought);
+        message
+            .letter(&thread, person, &self.receive, get, save)
+            .await
+    }
+
+    fn keep_files(&self, item: &Incoming, brought: Brought) -> bool {
+        let now = self.now();
+        let kept = self.change(|s| {
+            let mut all = s.incoming.iter_mut();
+            if let Some(i) = all.find(|i| i.channel == item.channel && i.ts == item.ts) {
+                brought.keep(&mut i.files, &mut i.attempts, &mut i.next_at, now);
+            }
+        });
+        kept.is_ok()
+    }
+
     /// Takes the next incoming message; `false` when nothing is ready.
     async fn incoming_once(&self, company: &dyn Company) -> bool {
         let now = self.now();
@@ -116,7 +151,11 @@ impl Engine {
         }) else {
             return false;
         };
-        match self.route(&item) {
+        let step = self.route(&item);
+        let Some(text) = self.compose(&item, &step).await else {
+            return false;
+        };
+        match step {
             Step::Link(code) => self.link_request(&item, &code, now),
             Step::Refuse(key) => {
                 let _ = self.change(|s| {
@@ -138,7 +177,7 @@ impl Engine {
             } => {
                 let id = request_id(&team, &item.channel, &item.ts);
                 let body = json!({
-                    "id": id, "text": item.text,
+                    "id": id, "text": text,
                     "sender": { "kind": "person", "id": member, "name": principal.name },
                     "source": "slack", "scope": format!("direct:{member}"), "binding": agent.binding,
                 });
@@ -162,7 +201,7 @@ impl Engine {
                 channel,
             } => {
                 let body = json!({
-                    "text": item.text,
+                    "text": text,
                     "clientId": request_id(&team, &item.channel, &item.ts),
                     "via": "slack",
                 });
@@ -342,4 +381,20 @@ impl Engine {
             channel: item.channel.clone(),
         }
     }
+}
+
+/// One file of Slack. The message has named it, so there is no other name to give.
+async fn download(
+    api: Option<Arc<dyn WebApi>>,
+    url: String,
+    mime: String,
+) -> Result<(String, Vec<u8>), Miss> {
+    let api = api.ok_or_else(|| Miss::Later {
+        reason: "Slack is not connected".to_owned(),
+        retry_after: None,
+    })?;
+    let bytes = api.download(&url, &mime).await?;
+    let address = url.split(['?', '#']).next().unwrap_or_default();
+    let name = address.rsplit('/').next().unwrap_or_default();
+    Ok((name.to_owned(), bytes))
 }

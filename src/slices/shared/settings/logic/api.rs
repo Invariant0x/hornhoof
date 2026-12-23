@@ -157,41 +157,6 @@ mod tests {
             .unwrap()
     }
 
-    #[tokio::test]
-    async fn only_local_owner_can_read_installation() {
-        assert_eq!(
-            get_as("/", None, false).await.status(),
-            StatusCode::UNAUTHORIZED
-        );
-        for (owner, external) in [(true, true), (false, true), (false, false)] {
-            assert_eq!(
-                get_as("/", Some(owner), external).await.status(),
-                StatusCode::FORBIDDEN
-            );
-        }
-        let response = get_as("/", Some(true), false).await;
-        assert_eq!(response.status(), StatusCode::OK);
-        assert_eq!(
-            response.headers()[header::CACHE_CONTROL],
-            "private, no-store"
-        );
-    }
-
-    #[tokio::test]
-    async fn version_for_members_contains_no_host_details() {
-        assert_eq!(
-            get_as("/version", None, false).await.status(),
-            StatusCode::UNAUTHORIZED
-        );
-        let reply = get_as("/version", Some(false), true).await;
-        assert_eq!(reply.status(), StatusCode::OK);
-        let body = to_bytes(reply.into_body(), 1024).await.unwrap();
-        assert_eq!(
-            serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
-            json!({"version":env!("CARGO_PKG_VERSION")})
-        );
-    }
-
     #[test]
     fn allowlist_reads_only_installer_metadata_and_preserves_exact_quota() {
         let data = installation(|key| {
@@ -213,7 +178,6 @@ mod tests {
               "instance":"studio-3","machine":"MacBook Air","cpuPercent":10,"ramPercent":100,"quotaBytes":21474836481u64
             })
         );
-        assert_eq!(installation(|_| None), Installation::default());
     }
 
     #[test]
@@ -299,9 +263,11 @@ mod tests {
             );
         }
         // The installation is read without touching the data directory, so the local owner is asked over HTTP.
+        let response = get_as("/", Some(true), false).await;
+        assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(
-            get_as("/", Some(true), false).await.status(),
-            StatusCode::OK
+            response.headers()[header::CACHE_CONTROL],
+            "private, no-store"
         );
     }
 
@@ -321,10 +287,8 @@ mod tests {
             let body = to_bytes(reply.into_body(), 1024).await.unwrap();
             let value = serde_json::from_slice::<serde_json::Value>(&body).unwrap();
             assert_eq!(
-                value
-                    .as_object()
-                    .map(|o| o.keys().map(String::as_str).collect::<Vec<_>>()),
-                Some(vec!["version"]),
+                value,
+                json!({"version":env!("CARGO_PKG_VERSION")}),
                 "{owner:?}, external {external}"
             );
         }

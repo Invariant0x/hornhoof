@@ -1,6 +1,6 @@
 //! F91: the executor's turn on a task asks shared/task-copies for the task's copy (a stand-in here)
 //! as the crew member who takes the turn. No profile, CLI or model is involved: a refused turn stops
-//! before any of them, and a turn that runs as before reaches the same answer as one without a task.
+//! before any of them.
 use super::super::{Bridge, Shared, chat_reply};
 use super::*;
 use axum::{body::Body, extract::State, http::StatusCode, response::Response};
@@ -15,7 +15,6 @@ fn copies(who: &Principal, op: &str, input: Value) -> Result<Value, OperationErr
     let task = input["taskId"].as_str().unwrap_or_default();
     let refused = |reason: &str| Ok(json!({ "outcome": "refused", "reason": reason }));
     match (member, task) {
-        (Some("mira"), "t-plain") => Ok(json!({ "outcome": "none" })),
         (Some("mira"), "t-unprepared") => refused("no_copy"),
         (Some("mira"), "t-removed") => refused("removed"),
         (Some("mira"), "t-link") => refused("unsafe_path"),
@@ -142,15 +141,6 @@ async fn an_agent_the_task_is_not_assigned_to_gets_no_copy() {
 }
 
 #[tokio::test]
-async fn a_task_without_a_repository_runs_as_before() {
-    let app = app();
-    let before = chat(&app, "mira", None).await;
-    let plain = chat(&app, "mira", Some("t-plain")).await;
-    assert_eq!(plain, before);
-    assert!(plain.1.get("reason").is_none(), "{}", plain.1);
-}
-
-#[tokio::test]
 async fn a_chat_or_a_meeting_never_asks_for_a_copy() {
     // The chat and the meetings send no `taskId` (assignments' `ask`): task-copies is never asked.
     let app = Arc::new(Bridge {
@@ -178,14 +168,10 @@ fn the_answer_of_task_copies_is_read_strictly() {
     let ready = json!({ "outcome": "ready", "branch": "task-t1" });
     assert_eq!(
         answer_of("mira", "t1", &ready),
-        Ok(Some(Ready {
+        Ok(Ready {
             task: "t1".into(),
             agent: "mira".into(),
-        }))
-    );
-    assert_eq!(
-        answer_of("mira", "t1", &json!({ "outcome": "none" })),
-        Ok(None)
+        })
     );
     let other_branch = json!({ "outcome": "ready", "branch": "main" });
     assert_eq!(answer_of("mira", "t1", &other_branch), Err("unsafe_path"));

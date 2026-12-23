@@ -22,7 +22,7 @@ export function submission(draft: Config, saved: Config, participant: boolean): 
 }
 
 /** The server version as text, or "" when the reply is not a usable version. */
-export function versionText(reply: { version?: unknown } | null | undefined): string {
+function versionText(reply: { version?: unknown } | null | undefined): string {
   return typeof reply?.version === "string" ? reply.version.trim() : "";
 }
 

@@ -28,7 +28,7 @@ struct Task {
     reason: Option<String>,
     #[serde(default, deserialize_with = "object_only")]
     handoff: Option<Mark>,
-    /// The task is one with code: it works in its own copy of the ship's repository (shared/task-copies).
+    /// Written by earlier versions ("with code"): kept as it is; every task now works in a copy.
     #[serde(default, rename = "code")]
     _code: Option<bool>,
     /// Written by earlier versions (a department's repository, its review and merge): kept as it is, read

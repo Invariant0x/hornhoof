@@ -39,6 +39,7 @@ pub struct Stand {
     pub clock: Arc<AtomicU64>,
     pub paused: Arc<AtomicBool>,
     pub app: Router,
+    pub brought: Brought,
 }
 
 impl Stand {
@@ -56,6 +57,7 @@ impl Stand {
         let clock = Arc::new(AtomicU64::new(START));
         let paused = Arc::new(AtomicBool::new(false));
         let (tick, flag, count) = (clock.clone(), paused.clone(), Arc::new(AtomicU64::new(0)));
+        let brought = Brought::default();
         let engine = Engine::new(Parts {
             keep: memory.clone(),
             clients: clients(&fake),
@@ -63,6 +65,7 @@ impl Stand {
             clock: Arc::new(move || tick.load(Ordering::Relaxed)),
             random: Arc::new(move || [(count.fetch_add(1, Ordering::Relaxed) % 200) as u8 + 1; 16]),
             paused: Arc::new(move || flag.load(Ordering::Relaxed)),
+            receive: attachments(&brought),
         })
         .unwrap_or_else(|_| panic!("the stand's memory always loads"));
         engine.attach(inbox.clone());
@@ -76,6 +79,7 @@ impl Stand {
             clock,
             paused,
             app,
+            brought,
         }
     }
 
@@ -85,6 +89,8 @@ impl Stand {
 
     /// Anna and the other members, owner and not, are people of the company before a test begins.
     pub fn connect_app(&self) {
+        self.fake
+            .set("reactions.list", Ok(json!({ "ok": true, "items": [] })));
         self.memory
             .set_token(Some(TOKEN))
             .unwrap_or_else(|_| panic!("the stand holds secrets"));
@@ -115,6 +121,7 @@ impl Stand {
                     linked_at: START,
                     threads: BTreeMap::new(),
                     heard: Default::default(),
+                    reactions: None,
                 },
             );
         });
@@ -208,6 +215,7 @@ impl Stand {
             clock: Arc::new(move || tick.load(Ordering::Relaxed)),
             random: Arc::new(|| [7; 16]),
             paused: Arc::new(move || flag.load(Ordering::Relaxed)),
+            receive: attachments(&self.brought),
         })
         .unwrap_or_else(|_| panic!("the stand's memory always loads"));
         engine.attach(self.inbox.clone());

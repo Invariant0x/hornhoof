@@ -207,6 +207,7 @@ impl Place {
                     }
                     named.entry(oid).or_insert_with(|| lossy_path(&rel));
                 }
+                None if remote_head(&name, &bytes) => {}
                 None => proof.unproven.push(lossy_path(&rel)),
             }
         }
@@ -630,6 +631,19 @@ fn files_under(
 fn one_id(bytes: &[u8]) -> Option<String> {
     let text = std::str::from_utf8(bytes).ok()?.strip_suffix('\n')?;
     object_id(text).then(|| text.to_owned())
+}
+
+/// `refs/remotes/<remote>/HEAD` naming a branch of that remote, which Git 2.48 and newer write at a
+/// fetch: it holds no work of its own.
+fn remote_head(name: &str, bytes: &[u8]) -> bool {
+    name.strip_prefix("refs/remotes/")
+        .and_then(|rest| rest.strip_suffix("/HEAD"))
+        .is_some_and(|remote| {
+            bytes
+                .strip_prefix(format!("ref: refs/remotes/{remote}/").as_bytes())
+                .and_then(|rest| rest.strip_suffix(b"\n"))
+                .is_some_and(|branch| !branch.is_empty() && !branch.contains(&b'\n'))
+        })
 }
 
 fn object_id(text: &str) -> bool {

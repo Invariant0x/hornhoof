@@ -42,18 +42,14 @@ type ClockSource = Arc<dyn Fn() -> u64 + Send + Sync>;
 /// A folder of the system store this slice was granted: `canon` (read and write) or `evidence` (read only).
 type DirSource = Arc<dyn Fn() -> io::Result<super::Dir> + Send + Sync>;
 
-/// What the slice keeps in memory: nothing but the lock that serialises the decisions. The counts of the refusals over
-/// the limit are on disk (`pending.json`).
-#[derive(Default)]
-struct State_;
-
 #[derive(Clone)]
 struct Deps {
     system: SystemSource,
     clock: ClockSource,
     canon: DirSource,
     evidence: DirSource,
-    state: Arc<Mutex<State_>>,
+    /// Serialises the decisions.
+    lock: Arc<Mutex<()>>,
 }
 
 impl Deps {
@@ -76,7 +72,7 @@ impl Deps {
             clock,
             canon,
             evidence,
-            state: Arc::default(),
+            lock: Arc::default(),
         }
     }
 }
@@ -198,14 +194,7 @@ fn gate(deps: &Deps, access: Option<Access>, delegated: bool) -> Result<Verified
 
 /// Leaves a refusal in the history without the body of the request; over the hourly limit of one principal the
 /// refusals are counted and written as one `suppressed` link.
-fn note(
-    deps: &Deps,
-    _state: &mut State_,
-    canon: &super::Dir,
-    who: Option<&str>,
-    release: Option<&str>,
-    code: &str,
-) {
+fn note(deps: &Deps, canon: &super::Dir, who: Option<&str>, release: Option<&str>, code: &str) {
     let Ok(chain) = chain::read(canon) else {
         return;
     };
@@ -269,8 +258,8 @@ pub(super) fn flush_pending_at_start() {
 
 /// Writes every count that waits in `pending.json` as a `suppressed` link of its principal (at the start of the server).
 fn flush_pending(canon: &super::Dir, at: u64) {
-    let counts = pending::load(canon);
-    for (principal, count) in &counts {
+    let mut counts = pending::load(canon);
+    while let Some((principal, count)) = counts.first_key_value() {
         let who = (principal != "-").then(|| principal.clone());
         if chain::append(
             canon,
@@ -287,19 +276,21 @@ fn flush_pending(canon: &super::Dir, at: u64) {
         {
             return;
         }
+        // Written is written: it leaves the file at once, so a failure of the next one does not write it again.
+        counts.pop_first();
+        let _ = pending::store(canon, &counts);
     }
-    let _ = pending::store(canon, &std::collections::BTreeMap::new());
 }
 
-fn denied(deps: &Deps, state: &mut State_, d: Denied) -> Response {
+fn denied(deps: &Deps, d: Denied) -> Response {
     if let Some(canon) = &d.canon {
-        note(deps, state, canon, d.who.as_deref(), None, d.refusal.code);
+        note(deps, canon, d.who.as_deref(), None, d.refusal.code);
     }
     d.refusal.reply()
 }
 
-fn lock(deps: &Deps) -> std::sync::MutexGuard<'_, State_> {
-    deps.state.lock().unwrap_or_else(|e| e.into_inner())
+fn lock(deps: &Deps) -> std::sync::MutexGuard<'_, ()> {
+    deps.lock.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 fn broken_reply(b: &chain::Broken) -> Response {
@@ -311,20 +302,19 @@ fn broken_reply(b: &chain::Broken) -> Response {
 }
 
 fn read_active(canon: &super::Dir) -> Result<Option<Value>, Refusal> {
-    match canon.read("active.json") {
-        Ok(bytes) => serde_json::from_slice(&bytes).map(Some).map_err(|_| {
-            refusal(
-                StatusCode::CONFLICT,
-                "active_unreadable",
-                "Действующая редакция не читается",
-            )
-        }),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(_) => Err(refusal(
+    let unreadable = || {
+        refusal(
             StatusCode::CONFLICT,
             "active_unreadable",
             "Действующая редакция не читается",
-        )),
+        )
+    };
+    match canon.read("active.json") {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .map(Some)
+            .map_err(|_| unreadable()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(unreadable()),
     }
 }
 
@@ -347,6 +337,60 @@ fn active_id(active: &Option<Value>) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// The last decision the history holds about a release: a refusal decides nothing.
+fn last_decision<'a>(chain: &'a chain::Chain, id: &str) -> Option<&'a chain::Line> {
+    chain
+        .lines
+        .iter()
+        .rev()
+        .find(|l| l.kind != "refuse" && l.release_id.as_deref() == Some(id))
+}
+
+/// Puts the edition of an approval record into force: the one place `active.json` is written.
+fn activate(canon: &super::Dir, record: &Value) -> io::Result<()> {
+    let active = json!({
+        "release_id": record["release_id"], "since": record["approved_at"],
+        "approved_by": record["approved_by"], "history_line": record["history_line"],
+    });
+    system::replace_file(
+        &canon.join("active.json")?,
+        &serde_json::to_vec_pretty(&active).map_err(io::Error::other)?,
+    )
+}
+
+/// The answer to an approval that has just taken effect.
+fn approved(done: io::Result<Value>) -> Response {
+    match done {
+        Ok(record) => (
+            StatusCode::CREATED,
+            Json(json!({ "approval": record, "already": false })),
+        )
+            .into_response(),
+        Err(_) => refusal(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "write_failed",
+            "Не удалось записать подтверждение",
+        )
+        .reply(),
+    }
+}
+
+fn hash_mismatch() -> Refusal {
+    refusal(
+        StatusCode::CONFLICT,
+        "hash_mismatch",
+        "Хеш редакции не совпал: она подменена",
+    )
+}
+
+fn stale_active() -> Refusal {
+    refusal(
+        StatusCode::CONFLICT,
+        "stale_active",
+        "Действующая редакция уже сменилась: откройте экран заново",
+    )
+}
+
 fn fault(f: Fault) -> Refusal {
     match f {
         Fault::Unknown => refusal(
@@ -354,7 +398,7 @@ fn fault(f: Fault) -> Refusal {
             "unknown_release",
             "Такого выпуска нет в системе",
         ),
-        Fault::Tampered(_) => refusal(
+        Fault::Tampered => refusal(
             StatusCode::CONFLICT,
             "release_tampered",
             "Файлы выпуска изменены: он не совпадает со своим хешем",
@@ -375,10 +419,10 @@ async fn overview(
     access: Option<Extension<Access>>,
     delegated: Option<Extension<Delegated>>,
 ) -> Response {
-    let mut state = lock(&deps);
+    let _turn = lock(&deps);
     let who = match gate_for(&deps, access, delegated) {
         Ok(v) => v,
-        Err(d) => return denied(&deps, &mut state, d),
+        Err(d) => return denied(&deps, d),
     };
     let canon = &who.canon;
     let integrity = match chain::verified(canon) {
@@ -408,10 +452,10 @@ async fn diff(
     delegated: Option<Extension<Delegated>>,
     RawQuery(query): RawQuery,
 ) -> Response {
-    let mut state = lock(&deps);
+    let _turn = lock(&deps);
     let who = match gate_for(&deps, access, delegated) {
         Ok(v) => v,
-        Err(d) => return denied(&deps, &mut state, d),
+        Err(d) => return denied(&deps, d),
     };
     let canon = &who.canon;
     let wanted = query
@@ -445,10 +489,9 @@ async fn diff(
     };
     let after = match release::rules(canon, &manifest) {
         Ok(rules) => rules,
-        Err(_) => return fault(Fault::Tampered(String::new())).reply(),
+        Err(_) => return fault(Fault::Tampered).reply(),
     };
     let change = release::compare(before.as_ref(), &after);
-    let touched = change.added.len() + change.changed.len() + change.removed.len();
     let projects = active_id
         .as_deref()
         .map(|id| release::pinned_to((deps.evidence)().ok().as_ref(), id))
@@ -462,7 +505,7 @@ async fn diff(
         "rules": change,
         "projects": projects,
         // A rule added or changed is checked from the first check on: every pinned project meets it.
-        "becomes_errors": { "rules": change.added.len() + change.changed.len(), "removed": change.removed.len(), "touched": touched, "projects": projects.len() },
+        "becomes_errors": { "rules": change.added.len() + change.changed.len(), "removed": change.removed.len() },
         "migration": manifest.migration,
         "compat": manifest.compat,
     }))
@@ -492,10 +535,10 @@ async fn approve(
     delegated: Option<Extension<Delegated>>,
     body: Bytes,
 ) -> Response {
-    let mut state = lock(&deps);
+    let _turn = lock(&deps);
     let who = match gate_for(&deps, access, delegated) {
         Ok(v) => v,
-        Err(d) => return denied(&deps, &mut state, d),
+        Err(d) => return denied(&deps, d),
     };
     let Ok(body) = serde_json::from_slice::<ApproveBody>(&body) else {
         return refusal(
@@ -512,80 +555,66 @@ async fn approve(
         Err(b) => return broken_reply(&b),
     };
     let id = body.release_id.clone();
-    let fail = |state: &mut State_, r: Refusal| {
-        note(&deps, state, canon, Some(&who.user.id), Some(&id), r.code);
+    let fail = |r: Refusal| {
+        note(&deps, canon, Some(&who.user.id), Some(&id), r.code);
         r.reply()
     };
     let (manifest, hash) = match release::load(canon, &id) {
         Ok(found) => found,
-        Err(f) => return fail(&mut state, fault(f)),
+        Err(f) => return fail(fault(f)),
     };
     if body.confirm != id {
-        return fail(
-            &mut state,
-            refusal(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "confirm_mismatch",
-                "Идентификатор введён неверно",
-            ),
-        );
+        return fail(refusal(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "confirm_mismatch",
+            "Идентификатор введён неверно",
+        ));
     }
     if body.sha256 != hash {
-        return fail(
-            &mut state,
-            refusal(
-                StatusCode::CONFLICT,
-                "hash_mismatch",
-                "Хеш редакции не совпал: она подменена",
-            ),
-        );
+        return fail(hash_mismatch());
     }
     let approval_file = approval_of(&id);
     if let Ok(bytes) = canon.read(&approval_file) {
         let Ok(record) = serde_json::from_slice::<Value>(&bytes) else {
-            return fail(
-                &mut state,
-                refusal(
-                    StatusCode::CONFLICT,
-                    "approval_unreadable",
-                    "Запись подтверждения не читается",
-                ),
-            );
+            return fail(refusal(
+                StatusCode::CONFLICT,
+                "approval_unreadable",
+                "Запись подтверждения не читается",
+            ));
         };
         if record["sha256"] != json!(hash) {
-            return fail(
-                &mut state,
-                refusal(
-                    StatusCode::CONFLICT,
-                    "hash_mismatch",
-                    "Хеш редакции не совпал: она подменена",
-                ),
-            );
+            return fail(hash_mismatch());
+        }
+        // A stop or a failed write between the record and `active.json` leaves the edition approved and not in
+        // force: the record of the last approval, over the edition it was to replace, is finished now.
+        let last = chain.lines.iter().rev().find(|l| l.kind == "approve");
+        let newest = last.and_then(|l| chain.anchor(l.seq));
+        if newest.is_some() && chain::anchor_of(&record) == newest {
+            let current = match read_active(canon) {
+                Ok(active) => active_id(&active),
+                Err(r) => return fail(r),
+            };
+            if record["previous_active"] == json!(current) {
+                if body.expected_active != current {
+                    return fail(stale_active());
+                }
+                return approved(activate(canon, &record).map(|()| record));
+            }
         }
         return Json(json!({ "approval": record, "already": true })).into_response();
     }
     let active = match read_active(canon) {
         Ok(active) => active,
-        Err(r) => return fail(&mut state, r),
+        Err(r) => return fail(r),
     };
     let current = active_id(&active);
     if body.expected_active != current {
-        return fail(
-            &mut state,
-            refusal(
-                StatusCode::CONFLICT,
-                "stale_active",
-                "Действующая редакция уже сменилась: откройте экран заново",
-            ),
-        );
+        return fail(stale_active());
     }
-    // A link a crash left without its record is the one the retry takes; otherwise the link is written first, so the
-    // record can carry it.
-    let reuse = chain.lines.iter().rev().find(|l| {
-        l.kind == "approve"
-            && l.release_id.as_deref() == Some(&id)
-            && l.sha256.as_deref() == Some(&hash)
-            && l.expected_active == current
+    // A link a crash left without its record is the one the retry takes, unless a later decision about this release
+    // came after it; otherwise the link is written first, so the record can carry it.
+    let reuse = last_decision(&chain, &id).filter(|l| {
+        l.kind == "approve" && l.sha256.as_deref() == Some(&hash) && l.expected_active == current
     });
     let write = || -> io::Result<Value> {
         let anchor = match reuse.and_then(|l| chain.anchor(l.seq)) {
@@ -616,28 +645,10 @@ async fn approve(
             &serde_json::to_vec_pretty(&record).map_err(io::Error::other)?,
             RECORD_MODE,
         )?;
-        system::replace_file(
-            &canon.join("active.json")?,
-            &serde_json::to_vec_pretty(
-                &json!({ "release_id": id, "since": at, "approved_by": who.user.id, "history_line": anchor }),
-            )
-            .map_err(io::Error::other)?,
-        )?;
+        activate(canon, &record)?;
         Ok(record)
     };
-    match write() {
-        Ok(record) => (
-            StatusCode::CREATED,
-            Json(json!({ "approval": record, "already": false })),
-        )
-            .into_response(),
-        Err(_) => refusal(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "write_failed",
-            "Не удалось записать подтверждение",
-        )
-        .reply(),
-    }
+    approved(write())
 }
 
 async fn decline(
@@ -646,10 +657,10 @@ async fn decline(
     delegated: Option<Extension<Delegated>>,
     body: Bytes,
 ) -> Response {
-    let mut state = lock(&deps);
+    let _turn = lock(&deps);
     let who = match gate_for(&deps, access, delegated) {
         Ok(v) => v,
-        Err(d) => return denied(&deps, &mut state, d),
+        Err(d) => return denied(&deps, d),
     };
     let Ok(body) = serde_json::from_slice::<DeclineBody>(&body) else {
         return refusal(
@@ -666,53 +677,31 @@ async fn decline(
         Err(b) => return broken_reply(&b),
     };
     let id = body.release_id.clone();
-    let fail = |state: &mut State_, r: Refusal| {
-        note(&deps, state, canon, Some(&who.user.id), Some(&id), r.code);
+    let fail = |r: Refusal| {
+        note(&deps, canon, Some(&who.user.id), Some(&id), r.code);
         r.reply()
     };
     let (_, hash) = match release::load(canon, &id) {
         Ok(found) => found,
-        Err(f) => return fail(&mut state, fault(f)),
+        Err(f) => return fail(fault(f)),
     };
     if body.sha256 != hash {
-        return fail(
-            &mut state,
-            refusal(
-                StatusCode::CONFLICT,
-                "hash_mismatch",
-                "Хеш редакции не совпал: она подменена",
-            ),
-        );
+        return fail(hash_mismatch());
     }
     let active = match read_active(canon) {
         Ok(active) => active,
-        Err(r) => return fail(&mut state, r),
+        Err(r) => return fail(r),
     };
     if body.expected_active != active_id(&active) {
-        return fail(
-            &mut state,
-            refusal(
-                StatusCode::CONFLICT,
-                "stale_active",
-                "Действующая редакция уже сменилась: откройте экран заново",
-            ),
-        );
+        return fail(stale_active());
     }
     if is_file(canon, &approval_of(&id)) {
-        return fail(
-            &mut state,
-            refusal(
-                StatusCode::CONFLICT,
-                "already_approved",
-                "Выпуск уже утверждён",
-            ),
-        );
+        return fail(refusal(
+            StatusCode::CONFLICT,
+            "already_approved",
+            "Выпуск уже утверждён",
+        ));
     }
-    let last = chain
-        .lines
-        .iter()
-        .rev()
-        .find(|l| l.kind != "refuse" && l.release_id.as_deref() == Some(&id));
     let declined_file = format!("declines/{id}.json");
     let record_of = |line: &chain::Line, anchor: chain::Anchor| {
         json!({
@@ -727,7 +716,7 @@ async fn decline(
             RECORD_MODE,
         )
     };
-    if let Some(line) = last.filter(|l| l.kind == "decline") {
+    if let Some(line) = last_decision(&chain, &id).filter(|l| l.kind == "decline") {
         // The same decline again writes no new link; a record a crash left unwritten is written now.
         if !is_file(canon, &declined_file)
             && let Some(anchor) = chain.anchor(line.seq)

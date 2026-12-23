@@ -61,6 +61,27 @@ fn package(ship: &Path, have: Option<&str>) -> Vec<u8> {
     out
 }
 
+/// The same of a ship whose repository is its own: the base and every branch, with their history.
+fn own_package(ship: &Path) -> Vec<u8> {
+    let head = git(ship, &["rev-parse", "task-t1"]);
+    let format = "--format=%(objectname) %(refname)";
+    let heads = git(ship, &["for-each-ref", format, "refs/heads"]);
+    let objects = git(ship, &["rev-list", "--objects", "--all"]);
+    let file = ship.join(".git/objects-list");
+    std::fs::write(&file, format!("{objects}\n")).unwrap();
+    let pack = Command::new("git")
+        .arg("-C")
+        .arg(ship)
+        .args(["pack-objects", "-q", "--stdout"])
+        .stdin(std::fs::File::open(&file).unwrap())
+        .output()
+        .unwrap();
+    assert!(pack.status.success());
+    let mut out = format!("{head}\nbase main\n{heads}\n\n").into_bytes();
+    out.extend(pack.stdout);
+    out
+}
+
 fn scene(name: &str) -> (Scene, PathBuf, PathBuf, Lent) {
     super::super::super::super::ensure_catalog();
     let scene = super::super::super::super::resources().temp(name).unwrap();
@@ -107,6 +128,34 @@ async fn a_package_becomes_the_copy_and_only_new_work_goes_up() {
         .unwrap();
     assert_eq!(git(&copy, &["rev-parse", "HEAD"]), next);
     assert!(copy.join("draft.txt").is_file());
+}
+
+#[tokio::test]
+async fn a_joined_computer_gets_the_base_and_the_branches_and_folds_them() {
+    let (scene, ship, copy, lent) = scene("package-own");
+    let home = scene.path().join("home");
+    git(&ship, &["branch", "main"]);
+    git(&ship, &["switch", "-q", "-c", "task-other", "main"]);
+    commit(&ship, "other.txt");
+    git(&ship, &["switch", "-q", "task-t1"]);
+    apply(&lent, &home, "t1", &own_package(&ship))
+        .await
+        .unwrap();
+    assert!(hand_up(&lent, &home, "t1").await.unwrap().is_none());
+
+    git(&copy, &["fetch", "-q", "origin"]);
+    git(
+        &copy,
+        &["merge", "-q", "--no-ff", "-m", "fold", "origin/task-other"],
+    );
+    git(&copy, &["push", "-q", "origin", "HEAD:main"]);
+    let (bundle, at) = hand_up(&lent, &home, "t1").await.unwrap().unwrap();
+    assert_eq!(at, git(&copy, &["rev-parse", "HEAD"]));
+    let file = scene.path().join("up.bundle");
+    std::fs::write(&file, &bundle).unwrap();
+    let file = file.to_str().unwrap();
+    git(&ship, &["fetch", "-q", file, "main"]);
+    assert_eq!(git(&ship, &["rev-parse", "FETCH_HEAD"]), at);
 }
 
 #[tokio::test]

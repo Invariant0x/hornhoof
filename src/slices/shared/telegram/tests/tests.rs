@@ -68,6 +68,8 @@ struct FakeBot {
     /// Results that replace the default ones, by method.
     results: Mutex<BTreeMap<String, Value>>,
     next_id: AtomicI64,
+    /// Bytes `download` gives, whatever the path.
+    file: Mutex<Vec<u8>>,
     /// Every call gives way to other tasks first, so concurrent requests interleave.
     slow: AtomicBool,
     /// Runs right after Telegram accepted a `sendMessage`, before the engine can keep that it did.
@@ -136,6 +138,7 @@ impl FakeBot {
                 )
             }
             "createForumTopic" => json!({"message_thread_id": next}),
+            "getFile" => json!({"file_path": "photos/file_7.jpg"}),
             _ => json!(true),
         })
     }
@@ -143,6 +146,9 @@ impl FakeBot {
 
 struct BotRef(Arc<FakeBot>);
 impl BotApi for BotRef {
+    fn download<'a>(&'a self, _path: &'a str) -> super::bot::Bytes<'a> {
+        Box::pin(async { Ok(self.0.file.lock().unwrap().clone()) })
+    }
     fn call<'a>(&'a self, method: &'static str, params: Value) -> Reply<'a> {
         Box::pin(async move {
             if self.0.slow.load(Ordering::SeqCst) {
@@ -317,7 +323,23 @@ impl Company for CompanyRef {
     }
 }
 
+/// message-media as it answers `receive`: who brought what, and every file taken.
+type Brought = Arc<Mutex<Vec<(String, Value)>>>;
+
+fn attachments(brought: &Brought) -> app_platform::ports::incoming::Receive {
+    let brought = Arc::clone(brought);
+    Arc::new(move |person: &Principal, input: Value| {
+        let mut all = brought.lock().unwrap();
+        all.push((person.id.clone(), input.clone()));
+        Ok(json!({
+            "outcome": "received", "id": format!("{:032x}", all.len()), "name": input["name"],
+            "type": "image/jpeg", "size": 3,
+        }))
+    })
+}
+
 struct World {
+    brought: Brought,
     engine: Arc<Engine>,
     keep: Arc<MemKeep>,
     bot: Arc<FakeBot>,
@@ -371,6 +393,8 @@ fn world() -> World {
     let c = Arc::clone(&clock);
     let p = Arc::clone(&paused);
     let counter = Arc::new(AtomicU64::new(0));
+    let brought = Brought::default();
+    *bot.file.lock().unwrap() = vec![1, 2, 3];
     let engine = Engine::new(Parts {
         keep: keep.clone(),
         bots: Arc::new(move |token: &str| {
@@ -378,6 +402,7 @@ fn world() -> World {
             Arc::new(BotRef(Arc::clone(&b))) as Arc<dyn BotApi>
         }),
         directory: dir.clone(),
+        receive: attachments(&brought),
         clock: Arc::new(move || c.load(Ordering::SeqCst)),
         random: Arc::new(move || {
             let n = counter.fetch_add(1, Ordering::SeqCst);
@@ -392,6 +417,7 @@ fn world() -> World {
     engine.change(|s| s.set_bot(BOT, "hornbot")).unwrap();
     engine.attach(Arc::new(CompanyRef(Arc::clone(&company))));
     World {
+        brought,
         engine,
         keep,
         bot,
@@ -415,6 +441,7 @@ impl World {
             keep: self.keep.clone(),
             bots,
             directory: self.dir.clone(),
+            receive: attachments(&self.brought),
             clock: Arc::new(move || clock.load(Ordering::SeqCst)),
             random: Arc::new(|| [9u8; 16]),
             paused: Arc::new(move || paused.load(Ordering::SeqCst)),
@@ -901,7 +928,7 @@ async fn polling_asks_for_member_changes_and_from_the_offset() {
     let polls = w.bot.of("getUpdates");
     assert_eq!(polls[1]["offset"], 42);
     let wanted = polls[0]["allowed_updates"].as_array().unwrap();
-    for kind in ["message", "my_chat_member"] {
+    for kind in ["message", "message_reaction", "my_chat_member"] {
         assert!(wanted.contains(&json!(kind)));
     }
 }
@@ -988,6 +1015,7 @@ async fn without_the_port_the_worker_waits_and_keeps_everything() {
         keep: keep.clone(),
         bots: Arc::new(move |_: &str| Arc::new(BotRef(Arc::clone(&b))) as Arc<dyn BotApi>),
         directory: Arc::new(FakeDir::default()),
+        receive: attachments(&Brought::default()),
         clock: Arc::new(|| 1),
         random: Arc::new(|| [1; 16]),
         paused: Arc::new(|| false),
@@ -1156,8 +1184,8 @@ async fn a_member_reaches_the_orchestrator_and_agents_of_their_departments_only(
     w.link("eve", 501);
     w.engine
         .change(|s| {
-            s.remember_reply(501, 40, "ada");
-            s.remember_reply(501, 41, "bo");
+            s.remember(501, 40, "ada", None, "");
+            s.remember(501, 41, "bo", None, "");
         })
         .unwrap();
     let mut to_ada = private(1, 501, "to ada");
@@ -2745,4 +2773,213 @@ async fn the_request_shows_the_username_when_the_account_has_one() {
     let app = routes(Arc::clone(&w.engine));
     let (_, view) = call(&app, Method::GET, "/", None, "eve", false).await;
     assert_eq!(view["link"]["telegramUsername"], "eve_at");
+}
+
+// ----- anything that comes in reaches the agent (F89) -----
+
+/// A private message that holds `content` instead of words.
+fn holding(update_id: i64, from: i64, content: Value) -> Value {
+    let mut update = private(update_id, from, "");
+    let message = update["message"].as_object_mut().unwrap();
+    message.remove("text");
+    message.extend(content.as_object().unwrap().clone());
+    update
+}
+
+fn photo() -> Value {
+    json!({"caption": "look", "photo": [
+        {"file_id": "small", "file_unique_id": "s", "width": 9, "height": 9},
+        {"file_id": "large", "file_unique_id": "l", "width": 90, "height": 90},
+    ]})
+}
+
+fn letters(w: &World) -> Vec<String> {
+    w.company
+        .calls_to("/send")
+        .into_iter()
+        .map(|(_, body)| body.unwrap()["text"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_members_photo_arrives_with_its_caption_content_and_metadata() {
+    let w = world();
+    w.link("eve", 501);
+    w.feed(vec![holding(1, 501, photo())]).await;
+    w.run().await;
+    let brought = w.brought.lock().unwrap().clone();
+    assert_eq!(brought.len(), 1, "one photo in two sizes is one file");
+    assert_eq!(brought[0].0, "eve");
+    assert_eq!(brought[0].1["thread"], "direct:mira");
+    assert_eq!(brought[0].1["name"], "file_7.jpg");
+    assert_eq!(w.bot.of("getFile"), [json!({"file_id": "large"})]);
+    let text = letters(&w).remove(0);
+    let parts: Vec<&str> = text.split("\n\n").collect();
+    assert_eq!(parts[0], "look");
+    assert!(parts[1].starts_with(r#"[Telegram] {"photo":["#), "{text}");
+    assert!(
+        !text.contains("file_id") && !text.contains("large"),
+        "{text}"
+    );
+    let id = format!("{:032x}", 1);
+    assert_eq!(
+        parts[2],
+        format!("[[hh-file:{id}:3:image/jpeg:file_7.jpg]]")
+    );
+}
+
+#[tokio::test]
+async fn a_kind_nobody_named_arrives_without_words_and_plain_words_arrive_as_they_were() {
+    let w = world();
+    w.link("cap", 500);
+    w.feed(vec![
+        holding(1, 500, json!({"hologram": {"depth": 3}})),
+        private(2, 500, "plain words"),
+    ])
+    .await;
+    w.run().await;
+    assert_eq!(
+        letters(&w),
+        [r#"[Telegram] {"hologram":{"depth":3}}"#, "plain words"]
+    );
+}
+
+#[tokio::test]
+async fn a_line_about_the_group_itself_costs_no_turn_and_fetches_no_file() {
+    let w = world();
+    w.link("eve", 501);
+    w.group(-100, "group:eng", &[501]);
+    let lines = [
+        json!({"new_chat_members": [{"id": 502, "first_name": "Oz"}]}),
+        json!({"left_chat_member": {"id": 502, "first_name": "Oz"}}),
+        json!({"pinned_message": {"message_id": 3, "caption": "look", "photo": photo()["photo"]}}),
+        json!({"new_chat_title": "Crew"}),
+        json!({"new_chat_photo": photo()["photo"]}),
+        json!({"migrate_to_chat_id": -200}),
+    ];
+    let mut updates: Vec<Value> = (1..).zip(lines).map(|(n, l)| holding(n, 501, l)).collect();
+    updates.push(holding(9, 501, photo()));
+    for update in &mut updates {
+        let message = &mut update["message"];
+        message["chat"] = json!({"id": -100, "type": "supergroup", "title": "Crew"});
+        message["is_topic_message"] = json!(true);
+        message["message_thread_id"] = json!(77);
+    }
+    w.feed(updates).await;
+    w.run().await;
+    let posts = w.company.calls_to("groups/eng/messages");
+    assert_eq!(posts.len(), 1, "the photo alone: {posts:?}");
+    assert_eq!(w.bot.of("getFile"), [json!({"file_id": "large"})]);
+}
+
+#[tokio::test]
+async fn a_reaction_goes_to_the_agent_and_the_topic_of_its_message() {
+    let w = world();
+    w.link("eve", 501);
+    w.group(-100, "group:eng", &[501]);
+    w.engine
+        .change(|s| {
+            s.remember(501, 40, "ada", None, "the plan");
+            s.remember(-100, 41, "", Some(77), "in the topic");
+        })
+        .unwrap();
+    let reaction = |update_id: i64, chat: i64, kind: &str, message: i64| {
+        json!({"update_id": update_id, "message_reaction": {
+            "chat": {"id": chat, "type": kind}, "message_id": message,
+            "user": {"id": 501, "first_name": "Name"}, "old_reaction": [],
+            "new_reaction": [{"type": "emoji", "emoji": "+"}],
+        }})
+    };
+    w.feed(vec![
+        reaction(1, 501, "private", 40),
+        reaction(2, -100, "supergroup", 41),
+    ])
+    .await;
+    w.run().await;
+    let (_, sub, body) = {
+        let calls = w.company.calls.lock().unwrap();
+        let sent = calls.iter().find(|c| c.2.ends_with("/send")).unwrap();
+        (sent.0.clone(), sent.2.clone(), sent.3.clone().unwrap())
+    };
+    assert_eq!(sub, "ada/send");
+    assert!(
+        body["text"]
+            .as_str()
+            .unwrap()
+            .contains(r#""message":"the plan""#)
+    );
+    let posts = w.company.calls_to("groups/eng/messages");
+    let text = posts[0].1.clone().unwrap();
+    assert!(text["text"].as_str().unwrap().contains("in the topic"));
+}
+
+#[tokio::test]
+async fn a_file_telegram_will_not_give_leaves_with_the_reason() {
+    let w = world();
+    w.link("cap", 500);
+    w.bot
+        .fail("getFile", Some(400), "Bad Request: file is too big", None);
+    let video = json!({"video": {"file_id": "v", "file_unique_id": "v", "file_size": 30_000_000}});
+    w.feed(vec![holding(1, 500, video)]).await;
+    w.run().await;
+    let text = letters(&w).remove(0);
+    assert!(
+        text.contains(r#""content":"not received: Bad Request: file is too big""#),
+        "{text}"
+    );
+    assert!(w.brought.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_letter_tried_again_stores_its_file_once() {
+    let w = world();
+    w.link("cap", 500);
+    let mut refused = true;
+    w.company.respond(move |m, sub, body| {
+        if sub.ends_with("/send") && std::mem::take(&mut refused) {
+            return Ok((503, json!({})));
+        }
+        default_company(m, sub, body)
+    });
+    w.feed(vec![holding(1, 500, photo())]).await;
+    w.run().await;
+    w.advance(600_000);
+    w.run().await;
+    let sent = letters(&w);
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0], sent[1]);
+    assert_eq!(w.brought.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn nothing_of_a_strangers_message_is_kept() {
+    let w = world();
+    let content = json!({"caption": "secret", "document": {"file_id": "secret-id", "file_name": "secret.txt"}});
+    w.feed(vec![holding(1, 999, content)]).await;
+    let kept = serde_json::to_string(&w.state()).unwrap();
+    assert!(!kept.contains("secret"), "{kept}");
+    w.run().await;
+    assert!(w.bot.of("getFile").is_empty() && w.brought.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_message_and_a_route_kept_before_are_read() {
+    let kept = r#"{"incoming":[{"updateId":1,"chatId":2,"private":true,"fromId":2,"fromName":"n","text":"hi"}],
+        "replies":[{"chatId":2,"messageId":3,"agentId":"ada"}]}"#;
+    let state: State = serde_json::from_str(kept).unwrap();
+    assert!(state.incoming[0].files.is_empty() && state.incoming[0].rest.is_null());
+    assert_eq!(state.reply_agent(2, 3), Some("ada"));
+}
+
+#[test]
+fn the_lines_of_a_group_push_out_no_line_of_a_direct_chat() {
+    let mut state = State::default();
+    state.remember(501, 1, "ada", None, "answer");
+    for id in 0..600 {
+        state.remember(-100, id, "", None, "noise");
+    }
+    assert_eq!(state.reply_agent(501, 1), Some("ada"));
+    let of_group = state.replies.iter().filter(|r| r.chat_id == -100);
+    assert_eq!(of_group.clone().count(), 500);
+    assert_eq!(of_group.map(|r| r.message_id).min(), Some(100));
 }

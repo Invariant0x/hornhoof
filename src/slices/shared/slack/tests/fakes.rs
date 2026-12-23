@@ -4,7 +4,7 @@
 use super::super::{
     engine::{Agent, Company, Directory, Fut, Keep, Reach, Verdict},
     model::{Link, Person, State},
-    web::{Clients, Reply, WebApi, WebError},
+    web::{Bytes, Clients, Reply, WebApi, WebError, refused_file},
 };
 use app_core::access::Principal;
 use axum::http::Method;
@@ -33,6 +33,9 @@ pub struct Fake {
     unexpected: AtomicUsize,
     tokens: Mutex<Vec<String>>,
     hook: Mutex<Option<Callback>>,
+    /// What Slack answers for a file at this address, as (status, is it HTML); 200 with bytes otherwise.
+    files: Mutex<BTreeMap<String, (u16, bool)>>,
+    downloads: Mutex<Vec<String>>,
 }
 
 impl Fake {
@@ -69,6 +72,15 @@ impl Fake {
         self.unexpected.load(Ordering::Relaxed)
     }
 
+    pub fn file(&self, url: &str, status: u16, html: bool) {
+        lock(&self.files).insert(url.to_owned(), (status, html));
+    }
+
+    /// The addresses the token was sent to for a file.
+    pub fn downloads(&self) -> Vec<String> {
+        lock(&self.downloads).clone()
+    }
+
     pub fn tokens(&self) -> Vec<String> {
         lock(&self.tokens).clone()
     }
@@ -103,6 +115,17 @@ impl WebApi for Fake {
                 error: Some("unexpected_call".into()),
                 retry_after: None,
             })
+        })
+    }
+
+    fn download<'a>(&'a self, url: &'a str, mime: &'a str) -> Bytes<'a> {
+        Box::pin(async move {
+            lock(&self.downloads).push(url.to_owned());
+            let (status, html) = lock(&self.files).get(url).copied().unwrap_or((200, false));
+            match refused_file(status, None, html, mime) {
+                Some(miss) => Err(miss),
+                None => Ok(b"abc".to_vec()),
+            }
         })
     }
 }
@@ -323,4 +346,19 @@ impl Company for Inbox {
             Ok(lock(&self.otherwise).clone().unwrap_or((200, json!({}))))
         })
     }
+}
+
+/// message-media as it answers `receive`: who brought what, and every file taken.
+pub type Brought = Arc<Mutex<Vec<(String, Value)>>>;
+
+pub fn attachments(brought: &Brought) -> app_platform::ports::incoming::Receive {
+    let brought = Arc::clone(brought);
+    Arc::new(move |person: &Principal, input: Value| {
+        let mut all = lock(&brought);
+        all.push((person.id.clone(), input.clone()));
+        Ok(json!({
+            "outcome": "received", "id": format!("{:032x}", all.len()), "name": input["name"],
+            "type": "image/png", "size": 3,
+        }))
+    })
 }

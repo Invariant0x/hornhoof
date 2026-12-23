@@ -114,6 +114,13 @@ fn told(input: &Value) -> Result<Value, OperationError> {
     let owner = tick();
     let now = app_core::clock::now_ms().max(1);
     let answered = matches!(end, turns::End::Answered(..));
+    // The answer and the files go onto the task's branch first. What passes by itself is asked again; a
+    // result the repository will not take stops the task and is told.
+    if answered && let Some(why) = keep_result(task, &input["answer"])? {
+        return Ok(write(&owner, |old| {
+            turns::turn(old, task, agent, id, end, now).map(|next| turns::unkept(next, task, &why))
+        }));
+    }
     let written = write(&owner, |old| turns::turn(old, task, agent, id, end, now));
     // A rule that refuses the answer would refuse it at every tick: it is a failed turn instead. A
     // conflict and a failure of the server are asked again.
@@ -123,6 +130,22 @@ fn told(input: &Value) -> Result<Value, OperationError> {
         return Ok(write(&owner, |old| turns::refused(old, task, why)));
     }
     Ok(written)
+}
+
+/// `Some(why)`: the result is refused for good.
+fn keep_result(task: &str, answer: &Value) -> Result<Option<String>, OperationError> {
+    match app_platform::operations::call(
+        "shared/task-copies",
+        &tick(),
+        "keep_result",
+        json!({ "taskId": task, "answer": answer }),
+        super::resources(),
+    ) {
+        // A build without copies has no branch to keep it on.
+        Ok(_) | Err(OperationError::UnknownOwner) => Ok(None),
+        Err(OperationError::Invalid(why)) if why != "busy" => Ok(Some(why.to_owned())),
+        Err(_) => Err(OperationError::Internal),
+    }
 }
 
 /// The first officer's change from any answer of theirs, which the mailbox has cut out.

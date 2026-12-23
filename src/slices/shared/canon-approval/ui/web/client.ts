@@ -27,7 +27,7 @@ export type Diff = {
   active: string | null;
   rules: { added: RuleChange[]; removed: RuleChange[]; changed: RuleChange[] };
   projects: string[];
-  becomes_errors: { rules: number; removed: number; touched: number; projects: number };
+  becomes_errors: { rules: number; removed: number };
   migration: string;
   compat: string[];
 };

@@ -40,14 +40,13 @@ fn a_reply_adds_what_is_allowed_and_leaves_out_the_rest() {
     let reply = r#"Here: {"action":"tasks","add":[{"goalId":"new","title":"Outside","ownerIds":["dev"]},
         {"goalId":"data","title":"","ownerIds":["dev"]},{"goalId":"data","title":"Nobody"},
         {"goalId":"data","title":"Stranger","ownerIds":["ghost"]},
-        {"goalId":"data","title":"Check","acceptanceCriteria":"Totals match","ownerIds":["ghost","dev"],"code":true}],
+        {"goalId":"data","title":"Check","acceptanceCriteria":"Totals match","ownerIds":["ghost","dev"]}],
         "cancel":["a"]}"#;
     let next = apply(reply, &board(), &[&dev()], 7).0.unwrap();
     assert_eq!(rows(&next, "items").count(), 2);
     assert_eq!(next["items"][0]["status"], "done");
     assert_eq!(next["items"][1]["title"], "Check");
     assert_eq!(next["items"][1]["ownerIds"], json!(["dev"]));
-    assert_eq!(next["items"][1]["code"], true);
     assert_eq!(next["items"][1]["acceptanceCriteria"], "Totals match");
 }
 

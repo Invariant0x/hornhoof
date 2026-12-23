@@ -20,6 +20,8 @@ mod records;
 mod review;
 #[path = "scenarios.rs"]
 mod scenarios;
+#[path = "signals.rs"]
+mod signals;
 #[path = "stand.rs"]
 pub(super) mod stand;
 #[path = "structure.rs"]

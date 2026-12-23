@@ -5,7 +5,7 @@ import { useCopy, type Copy } from "#locale";
 import { AddEntry, listEntries, type Entry } from "../../../vault/ui/web";
 import s from "./repository.module.css";
 
-type Record = { url: string; branch: string; entry: string };
+type Record = { url: string; branch: string; entry: string; aside?: string; refused?: string };
 
 const en = {
   title: "Repository",
@@ -18,6 +18,8 @@ const en = {
   saving: "Asking the repository…",
   saved: "The repository answered. Saved.",
   failed: "That did not work. Try again.",
+  aside: "The repository would not take the ship's main branch into its own, it is there as a separate branch",
+  refused: "The repository does not take what the ship has kept:",
 };
 
 export const words: Copy<typeof en> = {
@@ -33,6 +35,8 @@ export const words: Copy<typeof en> = {
     saving: "Спрашиваю репозиторий…",
     saved: "Репозиторий ответил. Сохранено.",
     failed: "Не получилось. Попробуйте ещё раз.",
+    aside: "Репозиторий не принял основную ветку корабля в свою, она лежит там отдельной веткой",
+    refused: "Репозиторий не принимает накопленное кораблём:",
   },
   "pt-BR": {
     title: "Repositório",
@@ -45,6 +49,8 @@ export const words: Copy<typeof en> = {
     saving: "Perguntando ao repositório…",
     saved: "O repositório respondeu. Salvo.",
     failed: "Não deu certo. Tente de novo.",
+    aside: "O repositório não aceitou o ramo principal da nave no dele, ele está lá no ramo separado",
+    refused: "O repositório não aceita o que a nave guardou:",
   },
 };
 
@@ -112,6 +118,16 @@ export default function Repository() {
             ]}
           />
           <Button onClick={() => setAdding(true)}>{t.add}</Button>
+          {record.aside && (
+            <Notice>
+              {t.aside} {record.aside}
+            </Notice>
+          )}
+          {record.refused && (
+            <Notice error>
+              {t.refused} {record.refused}
+            </Notice>
+          )}
           {said && <Notice error={said.error}>{said.text}</Notice>}
           <Button type="submit" variant="primary" disabled={busy || !record.entry}>
             {busy ? t.saving : t.save}
