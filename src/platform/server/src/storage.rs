@@ -348,6 +348,13 @@ impl Store {
         Ok(totals.total_bytes())
     }
 
+    /// Whether the disk itself can take `required_bytes` more, the quota aside: what a CLI is launched under.
+    /// The quota holds files; started work and talk go on past it, or nothing would ever be finished or said.
+    pub fn disk_has(&self, required_bytes: u64) -> bool {
+        self.physical_free()
+            .is_none_or(|free| free >= required_bytes)
+    }
+
     /// Measures current headroom under the logical quota after reserving room
     /// for one atomic replacement write.
     #[allow(dead_code)]
@@ -388,6 +395,19 @@ impl Store {
                 state.pending_bytes = required_bytes;
             }
             Err(StoreError::Quota)
+        }
+    }
+
+    /// Room asked for and not had, `short_by` bytes of it: reported by [`Self::storage_shortfall`] as a refused
+    /// write is.
+    pub fn short_of_room(&self, short_by: u64) {
+        let coord = coordinator_for(&self.dir);
+        let mut state = coord.lock();
+        if let Ok(totals) = state.measure(&self.dir, self.private_dir.as_deref(), true) {
+            state.pending_bytes = self
+                .headroom_of(totals)
+                .available_bytes
+                .saturating_add(short_by);
         }
     }
 
@@ -537,6 +557,12 @@ impl Store {
         })
     }
 
+    /// The bytes a record of `value` would take, written as a file is: held by the quota.
+    #[cfg(test)]
+    pub(crate) fn write_held<T: Serialize>(&self, rel: &str, value: &T) -> Result<(), StoreError> {
+        self.write_bytes(rel, &serde_json::to_vec_pretty(value).expect("a value"))
+    }
+
     /// Platform-internal unrestricted write. Slices must write through [`SliceStore`].
     pub(crate) fn write_json<T: Serialize>(&self, rel: &str, value: &T) -> Result<(), StoreError> {
         self.write_json_with_writer(rel, value, write_atomic)
@@ -578,14 +604,16 @@ impl Store {
                 format!("Не удалось подготовить данные для «{rel}»: {e}"),
             ))
         })?;
-        self.write_bytes_with_writer(rel, &data, writer)
+        // A record is small and says what happened: the quota holds files, not this.
+        self.write_bytes_with_writer(rel, &data, false, writer)
     }
 
-    /// One atomic, quota-accounted replacement of the file at `rel` with `data`.
+    /// One atomic, quota-accounted replacement of the file at `rel` with `data`. `held`: refused past the quota.
     fn write_bytes_with_writer<F>(
         &self,
         rel: &str,
         data: &[u8],
+        held: bool,
         mut writer: F,
     ) -> Result<(), StoreError>
     where
@@ -599,7 +627,7 @@ impl Store {
 
         self.check_root_if_present()?;
 
-        if new_len > self.quota_bytes {
+        if held && new_len > self.quota_bytes {
             state.pending_bytes = new_len;
             return Err(StoreError::Quota);
         }
@@ -613,7 +641,7 @@ impl Store {
                     .is_some_and(|peak| peak <= self.quota_bytes)
         };
 
-        if !fits(totals) {
+        if held && !fits(totals) {
             totals = state.measure(&self.dir, self.private_dir.as_deref(), true)?;
             if !fits(totals) {
                 cleaned_for_pressure = true;
@@ -884,6 +912,19 @@ impl Store {
     }
 }
 
+/// For tests: the disk takes nothing more under `root` and its `state/`, or takes again. A record is held back
+/// by the disk alone, and a folder made earlier takes a write though `root` does not.
+#[cfg(any(test, feature = "test-support"))]
+pub fn disk_takes(root: &Path, takes: bool) {
+    use std::os::unix::fs::PermissionsExt;
+    let state = root.join("state");
+    fs::create_dir_all(&state).expect("the folder of the records");
+    let mode = fs::Permissions::from_mode(if takes { 0o700 } else { 0o500 });
+    for dir in [root, &state] {
+        fs::set_permissions(dir, mode.clone()).expect("a folder of this test");
+    }
+}
+
 /// Runtime-confined storage handle bound to a single slice's [`FeatureId`].
 /// Every write is checked against the owner's allowed path space before
 /// touching disk; platform service files and foreign slice paths fail closed
@@ -897,6 +938,10 @@ pub struct SliceStore {
 
 #[allow(dead_code)]
 impl SliceStore {
+    pub fn short_of_room(&self, short_by: u64) {
+        self.store.short_of_room(short_by);
+    }
+
     pub fn owner(&self) -> &FeatureId {
         &self.owner
     }

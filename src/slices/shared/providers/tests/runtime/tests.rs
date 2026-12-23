@@ -1554,13 +1554,6 @@ async fn f45_04_runtime_isolated_lifecycle_checkpoints_terminal_cancel_pause_and
     assert!(!archive.path().exists());
     assert!(!rt_arc.connected(&target).await.unwrap());
 
-    // 9. Storage headroom check rejects launch when quota is exhausted (isolated temp dir only).
-    let tiny = resources().temp("tiny").unwrap();
-    let tiny_rt = Runtime::with_test_roots(&tiny, Some(mock_ok("OK")));
-    // Verify headroom check works cleanly with default quota and refuses under tiny quota via storage API.
-    let tiny_store = app_platform::storage::Store::new(root.join("quota-check"), 1024);
-    assert!(tiny_store.ensure_headroom(LAUNCH_HEADROOM_BYTES).is_err());
-    tiny_rt.shutdown().await;
     rt_arc.shutdown().await;
 
     fs::write(root.join("f45-ok"), []).unwrap();

@@ -1027,6 +1027,7 @@ async fn append_event(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use app_platform::storage::disk_takes;
     use axum::body::{Body, to_bytes};
     use axum::http::Request;
     use std::path::PathBuf;
@@ -1046,7 +1047,6 @@ mod tests {
         time: Arc<Mutex<Option<Clock>>>,
         now: Arc<AtomicU64>,
         paused: Arc<AtomicBool>,
-        quota: Arc<AtomicU64>,
         modules: Arc<Mutex<BTreeSet<u8>>>,
         crew: Arc<Mutex<Vec<ActivePerson>>>,
         fail_enroll: Arc<AtomicBool>,
@@ -1063,7 +1063,6 @@ mod tests {
             std::fs::create_dir_all(&dir).unwrap();
             let now = Arc::new(AtomicU64::new(10_000));
             let paused = Arc::new(AtomicBool::new(false));
-            let quota = Arc::new(AtomicU64::new(10 * 1024 * 1024));
             let modules_arc = Arc::new(Mutex::new(modules));
             let crew_arc = Arc::new(Mutex::new(crew));
             let fail_enroll = Arc::new(AtomicBool::new(false));
@@ -1073,7 +1072,6 @@ mod tests {
             let dir_c = dir.clone();
             let now_c = Arc::clone(&now);
             let paused_c = Arc::clone(&paused);
-            let quota_c = Arc::clone(&quota);
             let mod_c = Arc::clone(&modules_arc);
             let crew_read_c = Arc::clone(&crew_arc);
             let crew_enroll_c = Arc::clone(&crew_arc);
@@ -1082,7 +1080,7 @@ mod tests {
 
             let deps = Deps {
                 store: Arc::new(move || {
-                    Store::new(dir_c.clone(), quota_c.load(Ordering::SeqCst))
+                    Store::new(dir_c.clone(), 10 * 1024 * 1024)
                         .for_slice(SLICE_ID)
                         .unwrap()
                 }),
@@ -1140,7 +1138,6 @@ mod tests {
                 time,
                 now,
                 paused,
-                quota,
                 modules: modules_arc,
                 crew: crew_arc,
                 fail_enroll,
@@ -1532,13 +1529,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn full_disk_quota_error_protects_crew_on_awaken_and_record_loss_then_retry_succeeds() {
+    async fn a_disk_that_takes_nothing_protects_crew_on_awaken_and_record_loss_then_retry_succeeds()
+    {
         let stand = Stand::new(8888, captain_crew(), BTreeSet::from([1]));
         let (st, _) = stand.call("GET", "/", None, Some(access(true))).await;
         assert_eq!(st, StatusCode::OK);
 
-        // Simulate full disk (quota = 1 byte) before awakening -> 507 storage_quota, crew untouched.
-        stand.quota.store(1, Ordering::SeqCst);
+        // The disk takes nothing before awakening -> 500 storage_error, crew untouched.
+        disk_takes(&stand.dir, false);
         let (st, err) = stand
             .call(
                 "POST",
@@ -1547,12 +1545,12 @@ mod tests {
                 Some(access(true)),
             )
             .await;
-        assert_eq!(st, StatusCode::INSUFFICIENT_STORAGE);
-        assert_eq!(err["code"], "storage_quota");
+        assert_eq!(st, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(err["code"], "storage_error");
         assert_eq!(stand.crew.lock().unwrap().len(), 1);
 
         // Free disk -> retry succeeds with 1 member, zero duplicates.
-        stand.quota.store(10 * 1024 * 1024, Ordering::SeqCst);
+        disk_takes(&stand.dir, true);
         let (st, ok) = stand
             .call(
                 "POST",
@@ -1565,8 +1563,8 @@ mod tests {
         assert_eq!(ok["counts"]["awake"], 2);
         assert_eq!(stand.crew.lock().unwrap().len(), 2);
 
-        // Full disk before record_loss -> 507 storage_quota, cryo-01 MUST NOT be removed from crew!
-        stand.quota.store(1, Ordering::SeqCst);
+        // The same before record_loss -> 500 storage_error, cryo-01 MUST NOT be removed from crew!
+        disk_takes(&stand.dir, false);
         let (st, err) = stand
             .call(
                 "POST",
@@ -1575,8 +1573,9 @@ mod tests {
                 Some(access(true)),
             )
             .await;
-        assert_eq!(st, StatusCode::INSUFFICIENT_STORAGE);
-        assert_eq!(err["code"], "storage_quota");
+        assert_eq!(st, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(err["code"], "storage_error");
         assert_eq!(stand.crew.lock().unwrap().len(), 2);
+        disk_takes(&stand.dir, true);
     }
 }

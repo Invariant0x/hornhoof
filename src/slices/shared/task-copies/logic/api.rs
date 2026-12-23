@@ -188,29 +188,6 @@ fn save(store: &SliceStore, data: &mut Copies) -> Result<(), Refusal> {
         .map_err(|err| copies::refuse("storage", err.to_string()))
 }
 
-/// Runs one step off the async runtime, under the step lock, with the record loaded and saved around it.
-async fn step<T: Send + 'static>(
-    deps: Deps,
-    f: impl FnOnce(&Deps, &Place, &mut Copies) -> Result<(T, bool), Refusal> + Send + 'static,
-) -> Result<T, Refusal> {
-    tokio::task::spawn_blocking(move || {
-        // T4 (F65): the lock between processes first, then this process's own; let go the other way.
-        let place = (deps.place)()?;
-        let _between = place.step_lock()?;
-        let _guard = STEP_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-        let store = (deps.store)()
-            .map_err(|_| copies::refuse("storage", "the record of the copies cannot be had"))?;
-        let mut data = load(&store)?;
-        let (out, changed) = f(&deps, &place, &mut data)?;
-        if changed {
-            save(&store, &mut data)?;
-        }
-        Ok(out)
-    })
-    .await
-    .map_err(|_| copies::refuse("storage", "the step was interrupted"))?
-}
-
 pub(super) fn router() -> axum::Router {
     axum::Router::new()
 }
@@ -626,6 +603,7 @@ fn prepare_for(
         old.is_none_or(|e| e.target == target).then_some(target)
     };
     let refused = |r: Refusal| OperationError::Invalid(r.code);
+    let over = || store.over_now().map_err(|_| OperationError::Internal);
     let data = load(store).map_err(|_| OperationError::Internal)?;
     let Some(target) = wanted(&data) else {
         return Ok(());
@@ -637,9 +615,32 @@ fn prepare_for(
             .find(|why| r.reason.as_deref() == Some(*why));
         OperationError::Invalid(why.unwrap_or(r.code))
     })?;
+    // A new copy is made below the warning level: what may go goes first.
+    let short = over()?;
+    let asked = room::Asked {
+        resolve,
+        board: &|| Some(turn.board.clone()),
+        now: &|| now,
+    };
+    let paused: room::Paused = Arc::new(app_core::pause::is_paused);
+    room::free(store, place, &asked, short.bytes, short.complete, &paused);
+    // Still over with all that may go gone: the first officer hears of it, as of a refused file.
+    let left = over()?.bytes;
+    if left > 0 {
+        store.short_of_room(left);
+    }
     record_step(store, place, |data| {
         if wanted(data).as_ref() != Some(&target) {
             return Ok(((), false));
+        }
+        // Measured again in the step: of those who ask at once, each sees the copies made before it. It waits
+        // only for work that is going on: a copy nobody works in may never go.
+        let working = data
+            .copies
+            .values()
+            .any(|e| e.removed_at.is_none() && turn_running(e));
+        if working && over()?.bytes > 0 {
+            return Err(OperationError::Invalid("busy"));
         }
         place.place_copy(&target).map_err(refused)?;
         match data.copies.get_mut(task) {

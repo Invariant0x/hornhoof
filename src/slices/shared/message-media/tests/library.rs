@@ -293,11 +293,6 @@ async fn only_the_captain_takes_and_lists_and_a_paused_project_or_a_failed_write
         (status, body["code"].as_str()),
         (StatusCode::SERVICE_UNAVAILABLE, Some("paused"))
     );
-    let (status, body) = asked_of(router(&rig, 1, false), take(), owner_access()).await;
-    assert_eq!(
-        (status, body["code"].as_str()),
-        (StatusCode::INSUFFICIENT_STORAGE, Some("quota_exceeded"))
-    );
     assert!(files_on_disk(&rig, "direct-lev").is_empty());
     // A letter that took the source but is not written yet: not a sent file.
     let pending = upload(&rig, "direct:mira").await;

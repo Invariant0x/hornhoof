@@ -1,5 +1,6 @@
 use super::*;
 use app_core::access::Principal;
+use app_platform::storage::disk_takes;
 use axum::{
     body::{Body, to_bytes},
     http::Request,
@@ -315,9 +316,13 @@ async fn storage_failure_rolls_back_the_reservation_and_no_url_survives_exit() {
     let fake = Arc::new(Example::default());
     let publication = Publication::new(9817, None);
     let vault = Vault::new(
-        Store::new(data.0.clone(), 1).for_slice(SLICE_ID).unwrap(),
+        Store::new(data.0.clone(), 1 << 20)
+            .for_slice(SLICE_ID)
+            .unwrap(),
         Some(STANDARD.encode([7; 32])),
     );
+    // The disk takes nothing: the address cannot be saved.
+    disk_takes(&data.0, false);
     let app = routes(fake.clone(), vault).layer(Extension(publication.clone()));
     let result = call(
         &app,
@@ -334,6 +339,7 @@ async fn storage_failure_rolls_back_the_reservation_and_no_url_survives_exit() {
     tokio::task::yield_now().await;
     running.shutdown().await;
     assert!(publication.origin().is_none());
+    disk_takes(&data.0, true);
 }
 
 #[test]

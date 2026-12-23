@@ -116,6 +116,7 @@ impl Sessions {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::storage::disk_takes;
     use axum::http::{HeaderMap, header};
 
     #[test]
@@ -225,14 +226,16 @@ mod tests {
             email: "mira@example.test".into(),
             owner: false,
         };
-        let sign_in = |quota| {
-            let sessions = Sessions::restore(Store::new(root.clone(), quota), vec![person.clone()]);
+        let sign_in = || {
+            let store = Store::new(root.clone(), 1024 * 1024);
+            let sessions = Sessions::restore(store, vec![person.clone()]);
             (sessions.context(&HeaderMap::new(), true).begin)(person.clone())
         };
-        assert!(sign_in(1024 * 1024).is_some());
+        assert!(sign_in().is_some());
         let saved = std::fs::read(root.join(PATH)).unwrap();
-        // Room for an empty list, none for the two sessions.
-        assert!(sign_in(2 * saved.len() as u64 + 10).is_none());
+        disk_takes(&root, false);
+        assert!(sign_in().is_none());
+        disk_takes(&root, true);
         assert_eq!(std::fs::read(root.join(PATH)).unwrap(), saved);
         std::fs::remove_dir_all(root).unwrap();
     }

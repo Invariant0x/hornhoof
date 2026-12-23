@@ -55,7 +55,6 @@ const IDLE_TTL: Duration = Duration::from_secs(5 * 60);
 const RPC_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_WS_FRAME: usize = 2 * 1024 * 1024;
 const MAX_BUFFERED_ITEMS: usize = 32;
-const LAUNCH_HEADROOM_BYTES: u64 = 4 * 1024 * 1024;
 
 const MSG_UNAVAILABLE: &str = "Codex CLI недоступен";
 const MSG_START_FAILED: &str = "Не удалось запустить сессию Codex";
@@ -1563,7 +1562,7 @@ impl Lane {
         if pause::is_paused() {
             return Err(StatusCode::CONFLICT);
         }
-        ensure_headroom().await?;
+        super::room_to_launch().await?;
         if !super::capacity::room().await {
             return Err(super::capacity::FULL);
         }
@@ -1701,22 +1700,6 @@ impl Drop for Lane {
             line.end_now();
         }
     }
-}
-
-async fn ensure_headroom() -> Result<(), StatusCode> {
-    tokio::task::spawn_blocking(|| {
-        app_platform::storage::Store::configured().ensure_headroom(LAUNCH_HEADROOM_BYTES)
-    })
-    .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-    .map(|_| ())
-    .map_err(|e| {
-        if e.is_quota() {
-            StatusCode::INSUFFICIENT_STORAGE
-        } else {
-            StatusCode::INTERNAL_SERVER_ERROR
-        }
-    })
 }
 
 /// A line: (profile, employee, and the task when the line works in that task's copy). The manager holds Codex

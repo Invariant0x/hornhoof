@@ -714,6 +714,7 @@ fn handle_transition(
 mod tests {
     use super::*;
     use app_core::access::Principal;
+    use app_platform::storage::disk_takes;
     use axum::{
         body::{Body, to_bytes},
         http::Request,
@@ -1329,10 +1330,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn quota_failure_returns_507_and_does_not_mutate_state() {
+    async fn a_pause_holds_and_a_resume_stays_refused_when_nothing_can_be_saved() {
         let tmp = TempDir::new("quota");
         let (_now, clock) = fake_clock(10_000);
-        let app = test_router(tmp.store(8), clock, false);
+        let app = test_router(tmp.store(1 << 20), clock, false);
+        disk_takes(&tmp.0, false);
 
         let (status, _, _) = read_json_response(
             app.clone()
@@ -1369,7 +1371,8 @@ mod tests {
             .unwrap(),
         )
         .await;
-        assert_eq!(status, StatusCode::INSUFFICIENT_STORAGE);
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        disk_takes(&tmp.0, true);
     }
 
     #[test]
