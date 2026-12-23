@@ -2550,11 +2550,25 @@ impl Lanes {
 
     /// Ends lanes nobody has used for a long time, except those with a reply running.
     pub(super) async fn reap(&self) {
+        self.end_where(|_, lane| lane.idle_for() >= IDLE).await;
+    }
+
+    /// The lines of finished tasks end at once: nobody speaks in them again, and each would keep its memory
+    /// and its mark on the task's copy. One still at a command is left to it.
+    pub(super) async fn end_finished(&self, finished: &std::collections::HashSet<String>) {
+        self.end_where(|(_, _, _, task), lane| {
+            task.as_ref().is_some_and(|task| finished.contains(task)) && !lane.unfinished()
+        })
+        .await;
+    }
+
+    /// Ends the picked lanes that have no reply running.
+    async fn end_where(&self, pick: impl Fn(&Key, &NativeLane) -> bool) {
         let gone: Vec<_> = {
             let mut map = self.map.lock().await;
             let keys: Vec<_> = map
                 .iter()
-                .filter(|(_, l)| !l.busy() && l.idle_for() >= IDLE)
+                .filter(|(k, l)| !l.busy() && pick(k, l))
                 .map(|(k, _)| k.clone())
                 .collect();
             keys.into_iter()
