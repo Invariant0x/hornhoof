@@ -259,105 +259,6 @@ fn keep_exclusions(user: &Principal, old: &Value, value: &mut Value) -> Result<(
     Ok(())
 }
 
-/// What the machines slice tells of a machine of the fleet (`fleet_machine`): whose it is, its name, and whether it was ended.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Found {
-    pub owner: String,
-    pub name: String,
-    pub revoked: bool,
-}
-/// A machine of the fleet as the owner of the project is offered it for an agent (`fleet_machines`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Listed {
-    pub id: String,
-    pub name: String,
-    pub owner: String,
-    pub revoked: bool,
-}
-/// The fleet as the rule asks it: none for an id that is not a machine of the fleet.
-pub(super) type Fleet<'a> = &'a dyn Fn(&str) -> Option<Found>;
-
-/// The fleet as the machines slice tells it (`fleet_machine`), asked on behalf of `user`: none for an id that is not a machine of the
-/// fleet, and for any answer that cannot be read.
-///
-/// The order of the locks: this runs inside the rule of the record, under the lock of the documents (documents/mod.rs:510), and takes the
-/// book of the machines slice. There is no other way round: the machines slice reads the crew through `crew_snapshot`, which does not take
-/// the lock of the documents. Never call it from the machines slice, and never take the lock of the documents under the book of machines.
-pub(super) fn ask_fleet(user: &Principal, id: &str) -> Option<Found> {
-    let answer = app_platform::operations::call(
-        "shared/machines",
-        user,
-        "fleet_machine",
-        serde_json::json!({ "id": id }),
-        super::resources(),
-    )
-    .ok()?;
-    Some(Found {
-        owner: answer["owner"].as_str()?.to_owned(),
-        name: answer["name"].as_str()?.to_owned(),
-        revoked: answer["revoked"].as_bool()?,
-    })
-}
-
-/// What the assignment route has checked and now writes: the agent, the machine (none: back on `local`) and what the fleet said of that
-/// machine, once, to the route.
-#[derive(Clone, Debug)]
-pub(super) struct Expected {
-    pub member: String,
-    pub machine: Option<String>,
-    pub found: Option<Found>,
-}
-/// Every machine of the fleet (`fleet_machines`), asked on behalf of `user`: none when the machines slice cannot be asked or its answer
-/// cannot be read whole (an empty fleet is an answer: `Some` of nothing). The same order of the locks as `ask_fleet`; this one writes no
-/// document and takes no lock of the documents.
-pub(super) fn list_fleet(user: &Principal) -> Option<Vec<Listed>> {
-    let answer = app_platform::operations::call(
-        "shared/machines",
-        user,
-        "fleet_machines",
-        serde_json::json!({}),
-        super::resources(),
-    )
-    .ok()?;
-    parse_listing(&answer)
-}
-
-/// The list the machines slice answered (`fleet_machines`) read as the owner is offered it: every row whole, or none at all (a row that lacks
-/// a field is a bad answer, not a machine less).
-pub(super) fn parse_listing(answer: &Value) -> Option<Vec<Listed>> {
-    answer
-        .as_array()?
-        .iter()
-        .map(|row| {
-            Some(Listed {
-                id: row["id"].as_str()?.to_owned(),
-                name: row["name"].as_str()?.to_owned(),
-                owner: row["owner"].as_str()?.to_owned(),
-                revoked: row["revoked"].as_bool()?,
-            })
-        })
-        .collect()
-}
-
-thread_local! {
-    static ASSIGNING: std::cell::RefCell<Option<Expected>> = const { std::cell::RefCell::new(None) };
-}
-/// Only the assignment route may add, change or take off the `machineId` of an agent on a machine of the fleet: it runs its write inside
-/// this guard (the rule runs synchronously on the same thread), which says what it has checked. The editor's save keeps what the old record has.
-pub(super) fn allow_assignment<T>(expected: Expected, write: impl FnOnce() -> T) -> T {
-    struct Reset(Option<Expected>);
-    impl Drop for Reset {
-        fn drop(&mut self) {
-            ASSIGNING.with(|guard| *guard.borrow_mut() = self.0.take());
-        }
-    }
-    let _reset = Reset(ASSIGNING.with(|guard| guard.borrow_mut().replace(expected)));
-    write()
-}
-fn assigning() -> Option<Expected> {
-    ASSIGNING.with(|guard| guard.borrow().clone())
-}
-
 /// The machine of this installation, as a subscription names it.
 const LOCAL: &str = "local";
 
@@ -384,178 +285,37 @@ fn agent_of<'a>(doc: &'a Value, id: &str) -> Option<&'a Value> {
         .find(|m| m["kind"] == "agent" && m["id"] == id)
 }
 
-/// The one rule of the machine of an agent that is on a machine of the fleet, for `save_with` and for the assignment route: the agent's
-/// subscription is on `local`, the machine has a row with an owner in `machines`, and the fleet knows it. `changed`: the machine is new
-/// for this agent, so the fleet is asked and a machine that was ended is refused; when it is the one the agent had, the fleet is not
-/// asked again (an assignment that was made stays valid after the revoke, and the editor does not wait for the fleet).
-pub(super) fn fleet_case(
-    doc: &Value,
-    member: &str,
-    fleet: Fleet<'_>,
-    changed: bool,
-) -> Result<(), &'static str> {
-    let agent = agent_of(doc, member).ok_or("Агент не найден")?;
-    let machine = agent["machineId"]
-        .as_str()
-        .filter(|id| is_machine_id(id))
-        .ok_or("Машина участника не найдена")?;
-    if !agent["subscriptionId"]
-        .as_str()
-        .is_some_and(|id| local_subscriptions(doc).contains(id))
-    {
-        return Err("У агента и подписки разные машины");
-    }
-    let row = doc["machines"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|row| row["id"] == machine)
-        .ok_or("Машина участника не найдена")?;
-    if identifier(&row["ownerId"]).is_none() {
-        return Err("У машины парка нет владельца");
-    }
-    if changed {
-        let found = fleet(machine).ok_or("Это не машина парка")?;
-        if found.revoked {
-            return Err("Машина отозвана");
-        }
-    }
-    Ok(())
-}
-
-/// The record with the agent `member` on `machine` of the fleet (none: back on `local`), the row of the machine added from what the fleet
-/// says when the record has none, and the rule above applied to the result. Only the assignment route calls it.
-pub(super) fn assign_in(
-    old: &Value,
-    member: &str,
-    machine: Option<&str>,
-    fleet: Fleet<'_>,
-) -> Result<Value, &'static str> {
-    let mut next = old.clone();
-    let agent = next["members"]
-        .as_array_mut()
-        .and_then(|rows| {
-            rows.iter_mut()
-                .find(|m| m["kind"] == "agent" && m["id"] == member)
-        })
-        .ok_or("Агент не найден")?;
-    let Some(machine) = machine else {
-        if let Some(row) = agent.as_object_mut() {
-            row.remove("machineId");
-        }
-        return Ok(next);
-    };
-    if !is_machine_id(machine) {
-        return Err("Машина участника не найдена");
-    }
-    let found = fleet(machine).ok_or("Это не машина парка")?;
-    let changed = agent["machineId"] != machine
-        || !agent["subscriptionId"]
-            .as_str()
-            .is_some_and(|id| local_subscriptions(old).contains(id));
-    agent["machineId"] = Value::String(machine.to_owned());
-    let rows = next["machines"]
-        .as_array_mut()
-        .ok_or("Неизвестный формат экипажа")?;
-    if !rows.iter().any(|row| row["id"] == machine) {
-        rows.push(serde_json::json!({"id": machine, "name": found.name, "ownerId": found.owner}));
-    }
-    fleet_case(&next, member, fleet, changed)?;
-    Ok(next)
-}
-
-/// A machine of the fleet is changed by the assignment alone. The editor's value of the `machineId` of an agent that is on one is the old
-/// record's (or none, as the old record has it), and so is the name of a machine of the fleet that it adds; its row stays while an agent
-/// names it. A tab that is out of date can neither move an agent nor put it back where its owner took it from. The fleet is asked only
-/// of the machine a tab adds: the old record's value is known to be one of the fleet (it was written under the rule, on a `local`
-/// subscription).
-///
-/// The decision is by the OLD record: an agent that is on a machine of the fleet there stays on a `local` subscription in the new one
-/// (another local subscription is fine), or the save is refused: a tab must not take her off the fleet by her subscription, or by the
-/// machine of that subscription, past the assignment.
-fn keep_assignments(old: &Value, value: &mut Value, fleet: Fleet<'_>) -> Result<(), &'static str> {
-    if assigning().is_some() {
-        return Ok(());
-    }
-    let was_local: HashSet<String> = local_subscriptions(old)
+/// An agent on a `local` subscription runs on this installation: a computer of the fleet named beside it is left of
+/// an assignment of an earlier version, names no place and is not kept.
+pub(super) fn unpin(crew: &mut Value) {
+    let local: HashSet<String> = local_subscriptions(crew)
         .into_iter()
         .map(str::to_owned)
         .collect();
-    let now_local: HashSet<String> = local_subscriptions(value)
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
-    let mut kept = vec![];
-    for member in value
+    for member in crew
         .get_mut("members")
         .and_then(Value::as_array_mut)
         .into_iter()
         .flatten()
     {
-        if member["kind"] != "agent" {
-            continue;
-        }
-        let sub = member["subscriptionId"].as_str().unwrap_or_default();
-        let before = agent_of(old, member["id"].as_str().unwrap_or_default());
-        let had = before
-            .and_then(|m| m["machineId"].as_str())
-            .map(str::to_owned);
-        let on_fleet = before
-            .and_then(|m| m["subscriptionId"].as_str())
-            .is_some_and(|id| was_local.contains(id))
-            && had.as_deref().is_some_and(is_machine_id);
-        if !now_local.contains(sub) {
-            if on_fleet {
-                return Err("Агент работает на машине парка: сначала снимите его с машины");
-            }
-            continue;
-        }
-        let now = member["machineId"].as_str().map(str::to_owned);
-        let adds = now
-            .as_deref()
-            .is_some_and(|id| is_machine_id(id) && fleet(id).is_some());
-        if had != now && (on_fleet || adds) {
-            match &had {
-                Some(machine) => member["machineId"] = Value::String(machine.clone()),
-                None => {
-                    if let Some(row) = member.as_object_mut() {
-                        row.remove("machineId");
-                    }
-                }
-            }
-        }
-        if on_fleet && let Some(machine) = had {
-            kept.push(machine);
+        let here = member["kind"] == "agent"
+            && member["subscriptionId"]
+                .as_str()
+                .is_some_and(|id| local.contains(id));
+        if here
+            && member["machineId"].as_str().is_some_and(is_machine_id)
+            && let Some(row) = member.as_object_mut()
+        {
+            row.remove("machineId");
         }
     }
-    for machine in kept {
-        let rows = value["machines"].as_array().cloned().unwrap_or_default();
-        if rows.iter().any(|row| row["id"] == machine) {
-            continue;
-        }
-        let Some(row) = old["machines"]
-            .as_array()
-            .and_then(|rows| rows.iter().find(|row| row["id"] == machine))
-        else {
-            continue;
-        };
-        if let Some(list) = value["machines"].as_array_mut() {
-            list.push(row.clone());
-        }
-    }
-    Ok(())
 }
 
-/// The rule of the record as the platform runs it: the fleet is asked of the machines slice's `fleet_machine` operation, for the person who writes.
-pub(super) fn save(user: &Principal, old: &Value, value: Value) -> Result<Change, &'static str> {
-    save_with(user, old, value, &|id| ask_fleet(user, id))
-}
-
-pub(super) fn save_with(
+/// The rule of the record as the platform runs it.
+pub(super) fn save(
     user: &Principal,
     old: &Value,
     mut value: Value,
-    fleet: Fleet<'_>,
 ) -> Result<Change, &'static str> {
     // HTTP cannot act as a crew principal. Only a counted vote can use the personnel guard.
     let deciding = EXCLUDING.with(std::cell::Cell::get);
@@ -567,22 +327,7 @@ pub(super) fn save_with(
     if let Some(record) = value.as_object_mut() {
         record.remove("firstOfficer");
     }
-    // Inside the guard the fleet is not asked: the route asked it once, and the rule sees what the route saw. And the guard is a narrowing:
-    // the record is the old one with that one assignment and nothing else.
-    let guard = assigning();
-    let granted = |id: &str| {
-        guard
-            .as_ref()
-            .filter(|expected| expected.machine.as_deref() == Some(id))
-            .and_then(|expected| expected.found.clone())
-    };
-    let fleet: Fleet<'_> = if guard.is_some() { &granted } else { fleet };
-    if let Some(expected) = &guard {
-        let only = assign_in(old, &expected.member, expected.machine.as_deref(), fleet)?;
-        if value != only {
-            return Err("Запись отличается от назначения, которое проверено");
-        }
-    }
+    unpin(&mut value);
     if !deciding {
         for m in value["members"].as_array_mut().into_iter().flatten() {
             let before = agent_of(old, m["id"].as_str().unwrap_or_default());
@@ -597,7 +342,6 @@ pub(super) fn save_with(
         }
     }
     keep_exclusions(user, old, &mut value)?;
-    keep_assignments(old, &mut value, fleet)?;
     group::spread(old, &mut value);
     // A person's identity comes from the signed-in profile. Clean a historical
     // human assignment only if it was already present in that old record.
@@ -813,19 +557,7 @@ pub(super) fn save_with(
                 .filter(|s| machines.contains_key(s))
                 .ok_or("Машина участника не найдена")?;
             if assigned.is_some_and(|target| target != machine) {
-                // The one case of two machines: an agent on a `local` subscription that is on a machine of the fleet.
-                if assigned != Some(LOCAL) || !is_machine_id(machine) {
-                    return Err("У агента и подписки разные машины");
-                }
-                let id = member["id"].as_str().unwrap_or_default();
-                let before = agent_of(old, id);
-                let unchanged = before.is_some_and(|m| {
-                    m["machineId"] == machine
-                        && m["subscriptionId"]
-                            .as_str()
-                            .is_some_and(|sub| local_subscriptions(old).contains(sub))
-                });
-                fleet_case(&value, id, fleet, !unchanged)?;
+                return Err("У агента и подписки разные машины");
             }
             if member["kind"] == "human"
                 && machines[machine].is_some_and(|owner| member["id"] != owner)
@@ -861,6 +593,18 @@ mod tests {
             "subscriptions":[{"id":"primary","name":"Primary","provider":"Claude","ownerId":"captain",
             "machineId":"installation","profileId":"p123","enabled":true}]
         })
+    }
+
+    #[test]
+    fn a_record_with_an_old_pin_is_saved_without_it() {
+        let far = "a".repeat(64);
+        let mut old = directory();
+        old["machines"][0]["id"] = json!("local");
+        old["subscriptions"][0]["machineId"] = json!("local");
+        old["members"][1]["machineId"] = json!(far);
+        // A writer of the server sends back the stored record as it is, the pin with it.
+        let saved = save(&owner(), &old, old.clone()).unwrap().value;
+        assert_eq!(saved["members"][1].get("machineId"), None);
     }
 
     #[test]
@@ -1190,10 +934,6 @@ mod tests {
 #[cfg(test)]
 #[path = "../tests/profiles_tests.rs"]
 mod profiles_tests;
-
-#[cfg(test)]
-#[path = "../tests/assign_document_tests.rs"]
-mod assign_document_tests;
 
 #[cfg(test)]
 #[path = "../tests/role_tests.rs"]

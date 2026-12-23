@@ -380,10 +380,6 @@ impl Directory {
     pub fn fleet_liveness(&self, id: &str) -> Result<Option<Liveness>> {
         self.read(|book| book.fleet.liveness_of(id))
     }
-    /// A machine of the fleet as the crew may know it (read only).
-    pub fn fleet_machine(&self, id: &str) -> Result<Option<super::fleet::Found>> {
-        self.read(|book| book.fleet.found(id))
-    }
     /// Whether the machine still runs a turn of the agent (read only).
     pub fn holds_turn(&self, machine: &str, agent: &str) -> Result<Option<bool>> {
         self.read(|book| book.fleet.holds_turn(machine, agent))

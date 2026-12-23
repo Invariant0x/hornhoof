@@ -71,6 +71,19 @@ async fn a_sent_letter_lies_once_and_its_answer_is_read_back() {
 }
 
 #[tokio::test]
+async fn an_old_pin_beside_a_subscription_of_this_installation_binds_no_machine() {
+    let mut fx = TestFixture::new("port-pin");
+    fx.set_crew(
+        vec![json!({ "id": "mira", "subscriptionId": "sub-1", "machineId": "a".repeat(64) })],
+        vec![json!({ "id": "sub-1", "profileId": "prof-1", "machineId": "local" })],
+    );
+    let letter = json!({ "agent": "mira", "id": "slot-1", "text": "Report" });
+    op(&fx, "schedules", "send", letter).await.unwrap();
+    let (_, body) = fx.claim("mira", binding_a(), "tab").await;
+    assert_eq!(body["batch"]["requestId"], "slot-1", "{body}");
+}
+
+#[tokio::test]
 async fn nobody_is_sent_to_who_is_not_there() {
     let fx = fixture("port-nobody");
     let letter = json!({ "agent": "noone", "id": "a", "text": "Hi" });

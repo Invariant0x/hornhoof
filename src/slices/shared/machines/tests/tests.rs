@@ -2311,7 +2311,7 @@ async fn the_fields_that_are_not_on_the_wire_yet_are_refused_with_a_bad_request(
 // The door of the machines: its tests are in door_tests.rs, in this module (an inline module has no directory for #[path]).
 include!("door_tests.rs");
 
-// What the crew may ask of the fleet (the operation fleet_machine): its tests are in lookup_tests.rs, in this module.
+// What other slices may ask of the fleet (`contract/operations.json`): its tests are in lookup_tests.rs, in this module.
 include!("lookup_tests.rs");
 include!("client_tests.rs");
 include!("call_tests.rs");
