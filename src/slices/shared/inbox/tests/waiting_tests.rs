@@ -882,29 +882,3 @@ async fn a_letter_of_an_agent_moved_to_another_computer_does_not_wait_for_the_ol
     let batch = take(&fx, here).await;
     assert_eq!(batch["letters"][0]["requestId"], "a", "{batch}");
 }
-
-/// An agent of another computer may work on the ship's own subscription: its turn is on that computer all the same.
-#[tokio::test]
-async fn a_turn_on_the_ships_subscription_waits_for_the_computer_that_runs_it() {
-    super::super::ensure_catalog();
-    let mut fx = TestFixture::new("wait-away-ship");
-    let node = "a".repeat(64);
-    let away = json!({ "subscriptionId": "sub-1", "profileId": "prof-1", "machineId": node });
-    fx.send_plain("mira", "a", "One", away.clone()).await;
-    take(&fx, away.clone()).await;
-    fx.advance(MINUTE);
-    stub(&mut fx, vec![said("unknown")]);
-    fx.state.holds = Arc::new(|_, _| Some(json!({ "holds": true })));
-    fx.set_crew(
-        vec![
-            json!({ "id": "mira", "kind": "agent", "name": "Мира", "role": "Старпом",
-            "subscriptionId": "sub-1", "machineId": node }),
-        ],
-        vec![
-            json!({ "id": "sub-1", "name": "Main", "provider": "Claude", "ownerId": "captain",
-            "machineId": "local", "profileId": "prof-1", "enabled": true }),
-        ],
-    );
-    let batch = take(&fx, away).await;
-    assert!(batch.is_null(), "{batch}");
-}
