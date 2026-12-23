@@ -1,32 +1,24 @@
-import { api, ApiError } from "#api";
+import { api, ApiError, bounded } from "#api";
 
-export const CONTROL_ENDPOINT = "/api/shared/control";
-export const SYNC_CHANNEL_NAME = "hornhoof.control.v1";
-export const SYNC_STORAGE_KEY = "hornhoof.control.sync.v1";
+const CONTROL_ENDPOINT = "/api/shared/control";
+const SYNC_CHANNEL_NAME = "hornhoof.control.v1";
 
 const POLL_INTERVAL_MS = 5_000;
+/** No request of the clock waits longer: after it the outcome is unknown. */
+const REQUEST_TIMEOUT_MS = 15_000;
 const FOCUS_DEDUPE_MS = 300;
-const MAX_TRANSIT_SKEW_MS = 2_000;
 
 export type ControlSnapshot = {
   paused: boolean;
-  seconds: number;
   elapsedMs: number;
   generation: number;
-  serverNowMs: number;
-  imported: boolean;
   canControl: boolean;
-  /** The server allows the one-time legacy import: only a project that existed before the server clock.
-   *  A brand-new project starts at zero even if the same browser still holds an old game's counter. */
-  canImport: boolean;
 };
 
 export type BroadcastPayload = {
   paused: boolean;
   elapsedMs: number;
   generation: number;
-  imported: boolean;
-  sentAtMs: number;
 };
 
 export type CompanyClockOptions = {
@@ -35,6 +27,8 @@ export type CompanyClockOptions = {
   initialElapsed: number;
   started?: boolean;
 };
+
+export type ClockUpdate = Pick<CompanyClockOptions, "owner" | "started">;
 
 type NormalizedOptions = {
   hosted: boolean;
@@ -62,7 +56,6 @@ export type ControlTransport = {
   status: (signal?: AbortSignal) => Promise<ControlSnapshot>;
   pause: (generation: number) => Promise<ControlSnapshot>;
   resume: (generation: number) => Promise<ControlSnapshot>;
-  importSeconds: (generation: number, seconds: number) => Promise<ControlSnapshot>;
 };
 
 export type SyncBus = {
@@ -89,7 +82,6 @@ export type ControllerDeps = {
   syncBus?: SyncBus;
   timers?: ClockTimer;
   hostEvents?: HostEvents;
-  pollIntervalMs?: number;
   autoStart?: boolean;
 };
 
@@ -97,7 +89,7 @@ function isFiniteNonNegative(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0;
 }
 
-export function normalizeSeconds(value: number): number {
+function normalizeSeconds(value: number): number {
   if (!Number.isFinite(value) || value <= 0) return 0;
   return Math.floor(value);
 }
@@ -125,26 +117,17 @@ export function parseControlSnapshot(raw: unknown): ControlSnapshot {
   const obj = raw as Record<string, unknown>;
   if (
     typeof obj.paused !== "boolean" ||
-    !isFiniteNonNegative(obj.seconds) ||
     !isFiniteNonNegative(obj.elapsedMs) ||
     !isFiniteNonNegative(obj.generation) ||
-    !isFiniteNonNegative(obj.serverNowMs) ||
-    typeof obj.imported !== "boolean" ||
-    typeof obj.canControl !== "boolean" ||
-    (obj.canImport !== undefined && typeof obj.canImport !== "boolean")
+    typeof obj.canControl !== "boolean"
   ) {
     throw new BadAnswer();
   }
   return {
     paused: obj.paused,
-    seconds: Math.floor(obj.seconds),
     elapsedMs: Math.floor(obj.elapsedMs),
     generation: Math.floor(obj.generation),
-    serverNowMs: Math.floor(obj.serverNowMs),
-    imported: obj.imported,
     canControl: obj.canControl,
-    // An answer without the field never imports (fail-closed).
-    canImport: obj.canImport === true,
   };
 }
 
@@ -154,9 +137,7 @@ export function parseBroadcastPayload(raw: unknown): BroadcastPayload | null {
   if (
     typeof obj.paused !== "boolean" ||
     !isFiniteNonNegative(obj.elapsedMs) ||
-    !isFiniteNonNegative(obj.generation) ||
-    typeof obj.imported !== "boolean" ||
-    !isFiniteNonNegative(obj.sentAtMs)
+    !isFiniteNonNegative(obj.generation)
   ) {
     return null;
   }
@@ -164,94 +145,45 @@ export function parseBroadcastPayload(raw: unknown): BroadcastPayload | null {
     paused: obj.paused,
     elapsedMs: Math.floor(obj.elapsedMs),
     generation: Math.floor(obj.generation),
-    imported: obj.imported,
-    sentAtMs: Math.floor(obj.sentAtMs),
   };
 }
 
-export function createApiTransport(endpoint: string = CONTROL_ENDPOINT): ControlTransport {
-  const base = endpoint.replace(/\/+$/, "");
+function createApiTransport(): ControlTransport {
+  const send = async (path: string, init: RequestInit) =>
+    parseControlSnapshot(await api<unknown>(`${CONTROL_ENDPOINT}${path}`, { ...init, signal: bounded(init.signal ?? undefined, REQUEST_TIMEOUT_MS) }));
   return {
-    async status(signal?: AbortSignal) {
-      const data = await api<unknown>(base, { method: "GET", signal });
-      return parseControlSnapshot(data);
-    },
-    async pause(generation: number) {
-      const data = await api<unknown>(`${base}/pause`, {
-        method: "POST",
-        body: JSON.stringify({ generation }),
-      });
-      return parseControlSnapshot(data);
-    },
-    async resume(generation: number) {
-      const data = await api<unknown>(`${base}/resume`, {
-        method: "POST",
-        body: JSON.stringify({ generation }),
-      });
-      return parseControlSnapshot(data);
-    },
-    async importSeconds(generation: number, seconds: number) {
-      const data = await api<unknown>(`${base}/import`, {
-        method: "POST",
-        body: JSON.stringify({ generation, seconds }),
-      });
-      return parseControlSnapshot(data);
-    },
+    status: (signal) => send("", { method: "GET", signal }),
+    pause: (generation) => send("/pause", { method: "POST", body: JSON.stringify({ generation }) }),
+    resume: (generation) => send("/resume", { method: "POST", body: JSON.stringify({ generation }) }),
   };
 }
 
+/** Tells the other tabs of this browser at once; without the channel they learn it from their own poll. */
 function createBrowserSyncBus(): SyncBus {
   const listeners = new Set<(payload: BroadcastPayload) => void>();
   let channel: BroadcastChannel | null = null;
-
-  const dispatch = (raw: unknown) => {
-    const parsed = parseBroadcastPayload(raw);
-    if (!parsed) return;
-    for (const listener of listeners) {
-      listener(parsed);
-    }
-  };
 
   if (typeof BroadcastChannel !== "undefined") {
     try {
       channel = new BroadcastChannel(SYNC_CHANNEL_NAME);
       channel.addEventListener("message", (event: MessageEvent) => {
-        dispatch(event.data);
+        const parsed = parseBroadcastPayload(event.data);
+        if (!parsed) return;
+        for (const listener of listeners) {
+          listener(parsed);
+        }
       });
     } catch {
       channel = null;
     }
   }
 
-  const onStorage = (event: StorageEvent) => {
-    if (event.key !== SYNC_STORAGE_KEY || !event.newValue) return;
-    try {
-      dispatch(JSON.parse(event.newValue));
-    } catch {
-      /* Ignore malformed cross-tab storage payloads. */
-    }
-  };
-
-  const hasWindow = typeof window !== "undefined";
-  if (hasWindow) {
-    window.addEventListener("storage", onStorage);
-  }
-
   return {
     post(payload: BroadcastPayload) {
-      if (channel) {
-        try {
-          channel.postMessage(payload);
-        } catch {
-          /* Channel may be closed during teardown. */
-        }
-      }
-      if (hasWindow) {
-        try {
-          window.localStorage.setItem(SYNC_STORAGE_KEY, JSON.stringify(payload));
-        } catch {
-          /* Private browsing can disable localStorage. */
-        }
+      try {
+        channel?.postMessage(payload);
+      } catch {
+        /* Channel may be closed during teardown. */
       }
     },
     subscribe(handler) {
@@ -262,17 +194,12 @@ function createBrowserSyncBus(): SyncBus {
     },
     close() {
       listeners.clear();
-      if (channel) {
-        try {
-          channel.close();
-        } catch {
-          /* Ignore close errors. */
-        }
-        channel = null;
+      try {
+        channel?.close();
+      } catch {
+        /* Ignore close errors. */
       }
-      if (hasWindow) {
-        window.removeEventListener("storage", onStorage);
-      }
+      channel = null;
     },
   };
 }
@@ -317,7 +244,7 @@ export type CompanyClockController = {
   getState: () => ClockViewState;
   subscribe: (listener: () => void) => () => void;
   start: () => void;
-  updateOptions: (options: CompanyClockOptions) => void;
+  updateOptions: (options: ClockUpdate) => void;
   request: (pause: boolean) => void;
   confirmPause: () => Promise<void>;
   cancelPause: () => void;
@@ -334,7 +261,6 @@ export function createCompanyClockController(
   const timers = deps.timers ?? defaultTimers;
   const hostEvents = deps.hostEvents ?? createBrowserHostEvents();
   const externalSyncBus = deps.syncBus;
-  const pollIntervalMs = deps.pollIntervalMs ?? POLL_INTERVAL_MS;
 
   let options: NormalizedOptions = {
     hosted: initialOptions.hosted,
@@ -349,9 +275,7 @@ export function createCompanyClockController(
   let baseElapsedMs = options.initialElapsed * 1000;
   let anchorWallMs = now();
   let generation = 0;
-  let imported = false;
   let serverCanControl = options.started && !options.hosted;
-  let serverCanImport = false;
   let ready = options.started && !options.hosted;
   let confirmOpen = false;
   let busy = false;
@@ -360,7 +284,6 @@ export function createCompanyClockController(
 
   let sessionSeq = 0;
   let mutationSeq = 0;
-  let importAttempted = false;
   let lastReconcileAttemptMs = -Infinity;
   let inflightGet: AbortController | null = null;
   let tickTimer: unknown = null;
@@ -445,11 +368,12 @@ export function createCompanyClockController(
 
   function startPoll() {
     clearPoll();
-    if (!isRunning() || !options.hosted || pollIntervalMs <= 0) return;
+    if (!isRunning() || !options.hosted) return;
     pollTimer = timers.setInterval(() => {
-      if (!isRunning() || !options.hosted || hostEvents.isHidden()) return;
+      // A read on its way is waited for: a new one each tick would cancel every slow answer.
+      if (!isRunning() || !options.hosted || hostEvents.isHidden() || inflightGet) return;
       void fetchStatus(false);
-    }, pollIntervalMs);
+    }, POLL_INTERVAL_MS);
   }
 
   function abortInflightGet() {
@@ -465,8 +389,6 @@ export function createCompanyClockController(
       paused,
       elapsedMs: currentElapsedMs(now()),
       generation,
-      imported,
-      sentAtMs: now(),
     });
   }
 
@@ -485,55 +407,13 @@ export function createCompanyClockController(
     baseElapsedMs = snapshot.elapsedMs;
     anchorWallMs = now();
     generation = snapshot.generation;
-    imported = snapshot.imported;
     serverCanControl = snapshot.canControl;
-    serverCanImport = snapshot.canImport;
     ready = true;
     outcomeUnknown = false;
     dropSettledWindow();
     scheduleTick();
     emit();
     return true;
-  }
-
-  function maybeImportLegacySeconds() {
-    if (
-      !isRunning() ||
-      !options.hosted ||
-      !options.owner ||
-      !ready ||
-      !serverCanControl ||
-      !serverCanImport ||
-      imported ||
-      paused ||
-      busy ||
-      generation !== 0 ||
-      importAttempted ||
-      options.initialElapsed <= 0
-    ) {
-      return;
-    }
-    importAttempted = true;
-    const targetGeneration = generation;
-    const secondsToImport = options.initialElapsed;
-    const session = sessionSeq;
-    mutationSeq += 1;
-    abortInflightGet();
-    void transport
-      .importSeconds(targetGeneration, secondsToImport)
-      .then((snap) => {
-        if (!isRunning() || session !== sessionSeq) return;
-        mutationSeq += 1;
-        if (applyAuthoritativeSnapshot(snap)) {
-          broadcastCurrent();
-        }
-      })
-      .catch((err: unknown) => {
-        if (!isRunning() || session !== sessionSeq) return;
-        if (err instanceof ApiError && err.status === 409) {
-          void fetchStatus(true);
-        }
-      });
   }
 
   async function fetchStatus(force: boolean): Promise<void> {
@@ -556,9 +436,7 @@ export function createCompanyClockController(
       if (!isRunning() || session !== sessionSeq || ctrl.signal.aborted || seqAtStart !== mutationSeq) {
         return;
       }
-      if (applyAuthoritativeSnapshot(snap)) {
-        maybeImportLegacySeconds();
-      }
+      applyAuthoritativeSnapshot(snap);
     } catch {
       /* Transient read failure keeps last known state until next reconciliation. */
     } finally {
@@ -574,16 +452,11 @@ export function createCompanyClockController(
       void fetchStatus(true);
       return;
     }
-    if (ready && payload.generation <= generation) return;
-    const atMs = now();
-    const transit = payload.paused
-      ? 0
-      : Math.max(0, Math.min(MAX_TRANSIT_SKEW_MS, atMs - payload.sentAtMs));
+    if (payload.generation <= generation) return;
     paused = payload.paused;
-    baseElapsedMs = payload.elapsedMs + transit;
-    anchorWallMs = atMs;
+    baseElapsedMs = payload.elapsedMs;
+    anchorWallMs = now();
     generation = payload.generation;
-    imported = payload.imported;
     ready = true;
     dropSettledWindow();
     scheduleTick();
@@ -746,28 +619,16 @@ export function createCompanyClockController(
     activeSyncBus = null;
   }
 
-  function updateOptions(next: CompanyClockOptions) {
+  /** `hosted` and `initialElapsed` are fixed for the life of a clock: only the owner and the start change. */
+  function updateOptions(next: ClockUpdate) {
     const nextStarted = next.started !== false;
-    const nextSeconds = normalizeSeconds(next.initialElapsed);
-    const hostedChanged = next.hosted !== options.hosted;
     const startedChanged = nextStarted !== options.started;
-    const ownerChanged = next.owner !== options.owner;
-    const elapsedChanged = nextSeconds !== options.initialElapsed;
-
-    if (!hostedChanged && !startedChanged && !ownerChanged && !elapsedChanged) {
-      return;
-    }
+    if (!startedChanged && next.owner === options.owner) return;
 
     if (startedChanged && !nextStarted && !options.hosted && !paused && ready) {
       baseElapsedMs = currentElapsedMs(now());
     }
-
-    options = {
-      hosted: next.hosted,
-      owner: next.owner,
-      initialElapsed: nextSeconds,
-      started: nextStarted,
-    };
+    options = { ...options, owner: next.owner, started: nextStarted };
 
     if (!options.started) {
       if (startedChanged) {
@@ -777,14 +638,6 @@ export function createCompanyClockController(
         confirmOpen = false;
         busy = false;
         error = null;
-        importAttempted = false;
-      } else if (hostedChanged) {
-        ready = false;
-        serverCanControl = false;
-        importAttempted = false;
-      }
-      if (!options.hosted && generation === 0 && nextSeconds * 1000 > baseElapsedMs) {
-        baseElapsedMs = nextSeconds * 1000;
       }
       emit();
       return;
@@ -794,23 +647,18 @@ export function createCompanyClockController(
       confirmOpen = false;
       busy = false;
       error = null;
-      importAttempted = false;
       lastReconcileAttemptMs = -Infinity;
       if (options.hosted) {
         ready = false;
         serverCanControl = false;
         paused = false;
         generation = 0;
-        imported = false;
-        baseElapsedMs = nextSeconds * 1000;
+        baseElapsedMs = options.initialElapsed * 1000;
         anchorWallMs = now();
       } else {
         ready = true;
         serverCanControl = true;
-        if (!paused) {
-          baseElapsedMs = Math.max(baseElapsedMs, nextSeconds * 1000);
-          anchorWallMs = now();
-        }
+        if (!paused) anchorWallMs = now();
       }
       if (active) {
         attachRuntime();
@@ -819,44 +667,6 @@ export function createCompanyClockController(
       return;
     }
 
-    if (hostedChanged) {
-      sessionSeq += 1;
-      abortInflightGet();
-      importAttempted = false;
-      confirmOpen = false;
-      busy = false;
-      error = null;
-      lastReconcileAttemptMs = -Infinity;
-      if (options.hosted) {
-        ready = false;
-        serverCanControl = false;
-        clearTick();
-        if (active) {
-          startPoll();
-          void fetchStatus(true);
-        }
-      } else {
-        clearPoll();
-        ready = true;
-        serverCanControl = true;
-        if (!paused) {
-          baseElapsedMs = Math.max(baseElapsedMs, nextSeconds * 1000);
-          anchorWallMs = now();
-        }
-        if (active) {
-          scheduleTick();
-        }
-      }
-      emit();
-      return;
-    }
-
-    if (!options.hosted && !paused && generation === 0 && nextSeconds * 1000 > baseElapsedMs) {
-      baseElapsedMs = nextSeconds * 1000;
-      anchorWallMs = now();
-    } else if (options.hosted && active) {
-      maybeImportLegacySeconds();
-    }
     if (!options.owner && !busy) {
       confirmOpen = false;
       error = null;

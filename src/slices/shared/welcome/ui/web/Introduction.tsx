@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowRight, X } from "lucide-react";
 import { BrandMark, Button, CutFrame, Field, LanguageMenu, Notice } from "#controls";
 import { useCopy } from "#locale";
 import {
+  afterSave,
   keepDraft,
   leaveWizard,
   profileSaver,
@@ -24,19 +25,11 @@ export type ExtraStep = {
 type StepKind = "welcome" | "extra" | "profile" | "connection";
 type Props = {
   profile: Profile;
-  // Необязательно: портрет приходит от вызывающего кода, когда первый офицер
-  // уже назначен. Фиксированного изображения здесь нет.
-  portrait?: string;
   initialStep?: 1 | 2 | 3;
   onProfile: (value: Profile) => Promise<void>;
   connection?: (back: () => void) => ReactNode;
   extraStep?: ExtraStep;
-  // Оставлено для совместимости вызовов: паспорт корпуса в мастере не показывается,
-  // шаг профиля — только имя капитана, почта и название корабля.
-  shipDetails?: ReactNode;
   onClose?: () => void;
-  // Оставлено для совместимости вызовов: второй фон больше не рисуется.
-  background?: boolean;
 };
 
 // What the page remembers when the wizard is unmounted and mounted again: the saved form and the save under way.
@@ -115,7 +108,6 @@ function ProfileFields({ data, edit, clear }: { data: Profile; edit: (next: Prof
 
 export default function Introduction({
   profile,
-  portrait,
   initialStep = 1,
   onProfile,
   connection,
@@ -167,7 +159,7 @@ export default function Introduction({
     try {
       const save = profileSaver(onProfile, { memory: remembered, storage, kept: kept.current });
       const { next, problem } = await save(data);
-      edit(next);
+      edit((now) => afterSave(now, data, next));
       if (problem) report(problem);
       else if (connection) setStepKind("connection");
     } finally {
@@ -230,13 +222,9 @@ export default function Introduction({
         </header>
         <section>
           <div className={s.heading} data-step={stepNumber}>
-            {portrait ? (
-              <img className={s.portrait} src={portrait} width="88" height="102" alt="" />
-            ) : (
-              <CutFrame className={s.mark}>
-                <BrandMark />
-              </CutFrame>
-            )}
+            <CutFrame className={s.mark}>
+              <BrandMark />
+            </CutFrame>
             <div>
               {effectiveKind === "welcome" && <div className={s.kicker}>{text.officer}</div>}
               <h1 id="setup-title" tabIndex={-1}>
@@ -245,17 +233,15 @@ export default function Introduction({
             </div>
           </div>
           {effectiveKind === "welcome" && (
-            <>
-              <Button
-                autoFocus
-                variant="primary"
-                className={s.start}
-                onClick={() => setStepKind(extraStep ? "extra" : "profile")}
-              >
-                {text.begin}
-                <ArrowRight />
-              </Button>
-            </>
+            <Button
+              autoFocus
+              variant="primary"
+              className={s.start}
+              onClick={() => setStepKind(extraStep ? "extra" : "profile")}
+            >
+              {text.begin}
+              <ArrowRight />
+            </Button>
           )}
           {effectiveKind === "extra" && extraStep?.render(back, () => setStepKind("profile"))}
           {effectiveKind === "profile" && (

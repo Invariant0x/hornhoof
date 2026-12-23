@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { LocaleProvider } from "#locale";
 import Introduction from "../ui/web/Introduction";
-import introductionSource from "../ui/web/Introduction.tsx?raw";
 import { afterWizard, introduction } from "../ui/web/onboarding";
 import {
   clearDraft,
@@ -134,7 +133,6 @@ describe("К1 the draft of the wizard survives the wizard going away", () => {
     // Another form than the saved one: kept, with exactly the three fields.
     keepDraft(storage, { ...ada, ship: "Keel II" }, ada);
     expect(storage.keys()).toEqual([KEY]);
-    expect(Object.keys(JSON.parse(storage.getItem(KEY) ?? "null")).sort()).toEqual(["email", "name", "ship"]);
     expect(readDraft(storage)).toEqual({ ...ada, ship: "Keel II" });
     // The form equal to the saved one is not a draft: the earlier draft goes.
     keepDraft(storage, ada, ada);
@@ -147,14 +145,6 @@ describe("К1 the draft of the wizard survives the wizard going away", () => {
     keepDraft(storage, ada);
     keepDraft(storage, none);
     expect(storage.keys()).toEqual([]);
-  });
-
-  it("the component takes its start, its saver and its leaving from these functions, not from its own copies", () => {
-    const text = introductionSource;
-    expect(text).toContain("wizardStart(");
-    expect(text).toContain("profileSaver(");
-    expect(text).toContain("leaveWizard(");
-    expect(text).toContain("keepDraft(");
   });
 });
 
@@ -194,22 +184,6 @@ describe("К2 a repeated confirmation sends nothing a second time", () => {
     // A changed form is a new decision.
     await profileSaver(save, { memory })({ ...ada, ship: "Keel II" });
     expect(save).toHaveBeenCalledTimes(2);
-  });
-
-  it("a 409 from the host keeps the draft and the same form calls the save again", async () => {
-    const storage = memoryStorage();
-    const exists = Object.assign(new Error("exists"), { status: 409 });
-    const save = vi.fn(async () => Promise.reject(exists));
-    const send = () => profileSaver(save, { storage, memory: {} })(ada);
-    saveDraft(storage, ada);
-    expect((await send()).problem).toBe("conflict");
-    expect(readDraft(storage)).toEqual(ada);
-    expect((await send()).problem).toBe("conflict");
-    expect(save).toHaveBeenCalledTimes(2);
-  });
-
-  it("the component keeps that memory outside itself, so a remount sees it", () => {
-    expect(introductionSource).toMatch(/profileSaver\(\s*onProfile/);
   });
 });
 

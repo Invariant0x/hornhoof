@@ -9,7 +9,6 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 
 /** Название корабля: после trim 2..32 символа Unicode, буквы/цифры/пробел/дефис, минимум одна буква или цифра. */
 export function validName(s: string): boolean {
-  if (typeof s !== "string") return false;
   const t = s.trim();
   const len = Array.from(t).length;
   if (len < MIN_LENGTH || len > MAX_LENGTH) return false;
@@ -61,8 +60,11 @@ export async function submitProfile(
   }
 }
 
+/** The form after the answer: the trimmed values go back only into the form that was sent, what was typed meanwhile stays. */
+export const afterSave = (now: Profile, sent: Profile, next: Profile): Profile => (now === sent ? next : now);
+
 /** The wizard's draft: only the three typed fields. The step is not kept, it follows from the draft. */
-export const DRAFT_KEY = "welcome.draft";
+const DRAFT_KEY = "welcome.draft";
 export type DraftStore = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 const blank = (p: Profile) => !p.name.trim() && !p.email.trim() && !p.ship.trim();
