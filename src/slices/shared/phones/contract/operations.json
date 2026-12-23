@@ -1,0 +1,171 @@
+{
+  "agent_turn_request": {
+    "callers": [
+      "shared/providers"
+    ],
+    "caller": "shared/providers, after the reply of an agent's turn: the identity of the turn is the one providers holds (agent, task, turn token), never anything the reply says",
+    "input": {
+      "agent": "the agent whose turn it is",
+      "task": "the task of the turn",
+      "turnToken": "the token of the turn; one request is taken for it",
+      "reply": "the final reply of the turn, as text"
+    },
+    "output": {
+      "phone": "null when the reply is not a request; otherwise { phone, do, status } with status done | queued { position } | refused { code, message }, and never anything of the screen",
+      "refused": "only when there is no answer of the phones: { code: timeout | unavailable | outcome_unknown, message }, and then there is no phone. unavailable: the request was not taken; outcome_unknown: it was taken and its answer is lost, the command may have gone (last_result says outcome_unknown too until a result replaces it). A request not served in 15 seconds is not served later (nothing is sent to a phone after the caller has stopped waiting)"
+    },
+    "rule": "the reply, trimmed, must be exactly one JSON object {\"phone\":{\"id\",\"do\",\"args\"}} of at most 4 KiB with no other field at any level, and do one of tap, swipe, key, text with the arguments of the panel, app or url (an app the phone's person allowed), or capture with no arguments (a picture of the screen is kept in memory for the next turn of this agent on this task, given by take_frame; the answer is done and never holds it); or exactly {\"phone\":{\"do\":\"list\"}} with no id and no arguments, which is answered with phone \"\", do list and status {listed: [{id, name, state}]} for the phones of this project (state as the panel's view says it, nothing of how adb or a machine names a phone); anything else is plain text and does nothing. Checks in order: pause, the agent may run on this installation (platform run_allowed), the turn runs and is of that task, the phone is of this project, is there and lent, then the queue: the phone is taken for this turn and one command goes to it, or the agent is told its place. One request for a turn token (a second is refused turn_request_used). Refusals: paused, no_crew, unbound, no_agent, foreign, turn_not_running, turn_task_mismatch, phone_not_allowed, phone_stopped, unavailable, not_supported, timeout and the words of a phone that is not there (phone_not_connected, phone_adb_down, ...). Any other input key is refused invalid. No HTTP route reaches it"
+  },
+  "last_result": {
+    "callers": [
+      "shared/providers"
+    ],
+    "caller": "shared/providers, to put the result of the agent's last request into its next turn",
+    "input": {
+      "agent": "the agent",
+      "task": "the task"
+    },
+    "output": {
+      "phone": "null, or { phone, do, status } of the last request of that agent on that task, the same as agent_turn_request gave",
+      "refused": "only when the phones took no part at all: { code: timeout | unavailable, message }, and then there is no phone; a request not served in 15 seconds is not served later (nothing is sent to a phone after the caller has stopped waiting)"
+    },
+    "rule": "read only; never anything of the screen. Any other input key is refused invalid"
+  },
+  "fleet_state": {
+    "callers": [
+      "shared/machines"
+    ],
+    "serviceActors": {
+      "shared/machines": "machines"
+    },
+    "caller": "shared/machines, as its service account: after an accepted Poll with phones, when the state or the owner of a machine changes, and at least every 5 s; the snapshot of a revocation before the person is answered",
+    "input": {
+      "seq": "an integer that grows within the process",
+      "machines": "every machine: {id, owner: person id or null, state: online|offline|revoked, phones: null (nothing reported) or a list of {hardwareKey, model, transport: usb|wifi, status: device|unauthorized|offline}}"
+    },
+    "output": {},
+    "rule": "always the whole snapshot, kept in memory and written at once; a machine not in it is not there. One whose seq is not greater than the last is skipped. Older than 15 s it says nothing: other machines are offline, nobody owns them, their phones are not added and get no order; a phone of this computer does not depend on it. A phone that moved to another machine is then followed by the worker. Only {} is accepted; after anything else the caller tells the snapshot again"
+  },
+  "take_frame": {
+    "callers": [
+      "shared/providers"
+    ],
+    "caller": "shared/providers, at the start of a turn of an agent on a task: the identity of the turn is the one providers holds (agent, task, turn token)",
+    "input": {
+      "agent": "the agent whose turn it begins",
+      "task": "the task of the turn",
+      "turnToken": "the token of the turn"
+    },
+    "output": {
+      "png": "null, or the picture of the phone's screen that this agent took on this task by `capture`, as base64 of a PNG; given once, then it is gone"
+    },
+    "rule": "the picture is kept in the memory of this slice only, one for an agent and task, the newest; it is given once and only if, in this order: the server is not paused and was not paused since the picture was taken, the agent may run on this installation (platform run_allowed), the turn runs and is of that task, the phone is still of this project, lent, and was not stopped, moved or added again since, and the picture is not older than 2 minutes. When any of this is not so, the answer is null and the picture is gone. The answer never says why. Any other input key is refused invalid. No HTTP route reaches it"
+  },
+  "local_phones": {
+    "callers": [
+      "shared/machines"
+    ],
+    "serviceActors": {
+      "shared/machines": "machines"
+    },
+    "caller": "shared/machines, as the service principal its contract binds, to put the phones of this computer into its Poll when they change",
+    "input": {},
+    "output": "an array, at most 32, of {hardwareKey, model, transport, status}: hardwareKey is the key the machines make of the phone (hardware_key), model the model adb names or null, transport usb or wifi, status device. Nothing of how adb names the phone, its maker or its hardware serial",
+    "rule": "reads what adb lists now, outside every lock; a phone is told once (the same key is one phone), an emulator is not told, nor is a phone whose key the machines cannot make or which adb does not list as a device; adb that does not answer tells none. Any input key is refused invalid"
+  },
+  "phone_act": {
+    "callers": [
+      "shared/machines"
+    ],
+    "serviceActors": {
+      "shared/machines": "machines"
+    },
+    "caller": "shared/machines, as the service principal its contract binds, on a machine, for an order of the server for a phone this machine reported; on a thread that may wait",
+    "input": {
+      "hardwareKey": "the key of the phone, as local_phones told it",
+      "verb": "tap | swipe | key | text | app | url | capture",
+      "args": "the arguments of the verb, as in the reply of an agent",
+      "limitMs": "how long the order may take, a whole number above 0; at most 15000 is used"
+    },
+    "output": {
+      "status": "\"done\", or {\"refused\": {\"code\": not_connected | invalid | timeout | timeout_delivered}}",
+      "frame": "only for a capture that is done: {mime: \"image/png\", base64}, at most 8 MiB"
+    },
+    "rule": "an order that is not whole (an input key more or less, an unknown verb, bad arguments, limitMs 0) is refused invalid and nothing is looked at; not_connected: no phone adb lists as a device has this key, it is stopped on this computer, a person has it on the screen or the pause is on, all before the command; timeout: the limit ran out and nothing went to the phone; timeout_delivered: the command went and may have been done (also when adb itself failed it), do not repeat it. The verbs and their rules are those of a local agent; which apps an agent may start is checked by the server before it sends the order. An order that was never taken (no worker, or too many at hand) is refused timeout in status; one that was taken and whose answer is lost is timeout_delivered"
+  },
+  "turn_opened": {
+    "callers": [
+      "shared/providers"
+    ],
+    "serviceActors": {
+      "shared/providers": "providers"
+    },
+    "caller": "shared/providers, as its service account, before a turn of an agent that may use a phone starts",
+    "input": {
+      "agent": "the id of the agent",
+      "task": "the task of the turn",
+      "turnToken": "the token of the turn"
+    },
+    "output": {},
+    "rule": "memory only, at once. Told again with the same words it changes nothing; told with another agent or task it is refused invalid and the first stays; a turn already closed stays closed. At most 4096 turns are kept, the closed ones forgotten first; a forgotten or untold turn is over"
+  },
+  "turn_closed": {
+    "callers": [
+      "shared/providers"
+    ],
+    "serviceActors": {
+      "shared/providers": "providers"
+    },
+    "caller": "shared/providers, as its service account, when the turn ends, also from a drop",
+    "input": {
+      "turnToken": "the token of the turn",
+      "state": "over | cancelled"
+    },
+    "output": {},
+    "rule": "memory only, at once, never panics. The first word stays; a turn closed before it was opened is kept as closed"
+  },
+  "project_key": {
+    "callers": [
+      "shared/machines"
+    ],
+    "serviceActors": {
+      "shared/machines": "machines"
+    },
+    "caller": "shared/machines, as its service account, when it starts and when the key of the project changes",
+    "input": {
+      "key": "the key of the project as machines keeps it (base64url without padding, 32 bytes), or null: there is none now"
+    },
+    "output": {},
+    "rule": "kept in memory only and never written, answered or logged; answered at once. The keys of phones are HMAC-SHA256 of it over maker and serial (F69). Another key or null makes this process forget which phone of adb is which: what was added with the old key is not connected, the person adds it again. The same key again changes nothing. A bad input is refused invalid, changes nothing and does not repeat the value"
+  },
+  "take_order": {
+    "callers": [
+      "shared/machines"
+    ],
+    "serviceActors": {
+      "shared/machines": "machines"
+    },
+    "caller": "shared/machines, as its service account, for a machine: at the start of its Poll and while the Poll is held",
+    "input": {
+      "machine": "the machine's id"
+    },
+    "output": "null, or {order, hardwareKey, verb: tap|swipe|key|text|app|url|capture, args, limitMs: 1..15000}",
+    "rule": "never waits, memory only when nothing is up; an order is given once, and only when there is no pause since it was asked, the turn runs, the phone is held as it was, the machine is online, it alone reports the phone and reports it as device; else who asked is refused and it is not given. Out of time before the taking is timeout, after it outcome_unknown, with no second try"
+  },
+  "finish_order": {
+    "callers": [
+      "shared/machines"
+    ],
+    "serviceActors": {
+      "shared/machines": "machines"
+    },
+    "caller": "shared/machines, as its service account, when the machine says what became of an order",
+    "input": {
+      "order": "as take_order gave it",
+      "status": "\"done\" or {refused: {code: not_connected|invalid|not_supported|timeout|timeout_delivered}}",
+      "frame": "only of a capture that is done: {mime: image/png, base64}, at most 8 MiB before base64"
+    },
+    "output": {},
+    "rule": "a late, repeated or unknown one is answered {} and changes nothing"
+  }
+}

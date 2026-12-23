@@ -1,45 +1,43 @@
 {
-  "name": "hornhoof",
-  "version": "0.47.1",
-  "description": "Your own company of AI agents: any models, your own computers.",
-  "license": "MIT",
-  "author": "Ivan Korol",
+  "name": "app-starter",
   "private": true,
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/invariant0x/hornhoof.git"
-  },
-  "bugs": {
-    "url": "https://github.com/invariant0x/hornhoof/issues"
-  },
-  "homepage": "https://github.com/invariant0x/hornhoof#readme",
   "type": "module",
-  "workspaces": [
-    "packages/*",
-    "apps/*"
-  ],
+  "sideEffects": ["**/*.css"],
   "engines": {
-    "node": ">=22"
+    "node": ">=22.18"
   },
   "scripts": {
-    "prepare": "node -e \"const fs=require('node:fs');if(fs.existsSync('node_modules/@vitest/coverage-v8'))for(const w of['packages/protocol','apps/node','apps/server','apps/web']){fs.mkdirSync(w+'/node_modules/@vitest',{recursive:true});fs.rmSync(w+'/node_modules/@vitest/coverage-v8',{recursive:true,force:true});fs.symlinkSync('../../../../node_modules/@vitest/coverage-v8',w+'/node_modules/@vitest/coverage-v8')}\"",
-    "lint": "npm run build -w @hornhoof/protocol && npm run lint:part --workspaces --include-workspace-root --",
-    "lint:part": "eslint --ignore-pattern \"apps/**\" --ignore-pattern \"packages/**\"",
-    "release:version": "node scripts/release-version.mjs",
-    "test:release": "node --test scripts/test/*.test.mjs",
-    "check:author": "node scripts/author-check.mjs",
-    "deps": "node scripts/deps.mjs",
-    "test:related": "vitest related --run",
-    "typecheck:tests": "npm run build -w @hornhoof/protocol && tsc -p apps/server/tsconfig.eslint.json --noEmit && tsc -p apps/node/tsconfig.eslint.json --noEmit && tsc -p packages/protocol/tsconfig.eslint.json --noEmit && tsc -p apps/web/tsconfig.json --noEmit",
-    "test": "node scripts/check-release.mjs --local && npm run typecheck:tests && npm run -s build -w @hornhoof/node && npm run test:release && vitest run",
-    "test:real": "npm run build -w @hornhoof/protocol && npm run test:real -w @hornhoof/server",
-    "test:lab": "npm run build -w @hornhoof/protocol && npm run test:lab -w @hornhoof/server",
-    "build": "npm run build --workspaces --if-present",
-    "dev": "npm run dev -w apps/server"
+    "dev": "vite --config stack/vite.config.mjs",
+    "bridge": "node stack/bridge/build.mjs",
+    "build": "tsc --noEmit && vite build --config stack/vite.config.mjs",
+    "check": "node standard/check.mjs",
+    "feature": "node standard/feature.mjs",
+    "test": "npm run check -- all",
+    "start": "npm run build && cargo run --locked",
+    "lint": "oxlint --deny-warnings src stack/bridge stack/art standard"
+  },
+  "dependencies": {
+    "@xterm/addon-fit": "0.10.0",
+    "@xterm/xterm": "5.5.0",
+    "lucide-react": "0.564.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "three": "0.187.0"
   },
   "devDependencies": {
-    "@typescript/native": "npm:typescript@^7.0.2",
-    "eslint": "^10.14.0",
-    "typescript-eslint": "^8.72.1"
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@types/three": "0.187.0",
+    "oxlint": "^1.98.0",
+    "typescript": "^6",
+    "vite": "^8",
+    "vitest": "^4"
+  },
+  "imports": {
+    "#graphics": "./src/platform/web/graphics.ts",
+    "#controls": "./src/platform/web/ui/controls.tsx",
+    "#api": "./src/platform/web/api.ts",
+    "#storage": "./src/platform/web/storage.ts",
+    "#locale": "./src/platform/web/ui/locale.tsx"
   }
 }

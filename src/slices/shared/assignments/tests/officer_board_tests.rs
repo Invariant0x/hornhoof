@@ -1,0 +1,65 @@
+use super::*;
+
+fn board() -> Value {
+    json!({
+        "scope": "Project",
+        "subgoals": [{"id": "data", "title": "Collect data", "reason": "For the report"}],
+        "items": [
+            {"id": "a", "goalId": "data", "title": "Table", "detail": "", "ownerIds": [], "status": "done"},
+        ],
+    })
+}
+
+fn dev() -> Value {
+    json!({"id": "dev", "name": "Anna", "role": "Developer"})
+}
+
+#[test]
+fn a_letter_is_written_for_an_empty_queue_under_agreed_sub_goals() {
+    let dev = dev();
+    let text = letter(&board(), &[&dev]).unwrap().1;
+    assert!(text.contains("- dev «Anna» Developer"), "{text}");
+    assert!(
+        text.contains("- data «Collect data»") && text.contains("- a «Table» done"),
+        "{text}"
+    );
+    for status in ["pending", "active"] {
+        let mut busy = board();
+        busy["items"][0]["status"] = json!(status);
+        assert_eq!(letter(&busy, &[&dev]), None, "{status}");
+    }
+    let mut none = board();
+    none["subgoals"] = json!([]);
+    assert_eq!(letter(&none, &[&dev]), None, "no agreed goal yet");
+}
+
+/// The tasks are saved by the board's own rule, as the tick writes them; what may not be added is left out.
+#[test]
+fn a_reply_adds_what_is_allowed_and_leaves_out_the_rest() {
+    super::super::super::ensure_catalog();
+    let reply = r#"Here: {"action":"tasks","add":[{"goalId":"new","title":"Outside","ownerIds":["dev"]},
+        {"goalId":"data","title":"","ownerIds":["dev"]},{"goalId":"data","title":"Nobody"},
+        {"goalId":"data","title":"Stranger","ownerIds":["ghost"]},
+        {"goalId":"data","title":"Check","acceptanceCriteria":"Totals match","ownerIds":["ghost","dev"],"code":true}],
+        "cancel":["a"]}"#;
+    let next = apply(reply, &board(), &[&dev()], 7).unwrap();
+    assert_eq!(rows(&next, "items").count(), 2);
+    assert_eq!(next["items"][0]["status"], "done");
+    assert_eq!(next["items"][1]["title"], "Check");
+    assert_eq!(next["items"][1]["ownerIds"], json!(["dev"]));
+    assert_eq!(next["items"][1]["code"], true);
+    assert_eq!(next["items"][1]["acceptanceCriteria"], "Totals match");
+}
+
+#[test]
+fn a_reply_without_an_allowed_task_changes_nothing() {
+    super::super::super::ensure_catalog();
+    for reply in [
+        "Nothing to add.",
+        r#"{"action":"crew_vote"}"#,
+        r#"{"action":"tasks","add":[]}"#,
+        r#"{"action":"tasks","add":[{"goalId":"new","title":"Outside","ownerIds":["dev"]}]}"#,
+    ] {
+        assert_eq!(apply(reply, &board(), &[&dev()], 1), None, "{reply}");
+    }
+}

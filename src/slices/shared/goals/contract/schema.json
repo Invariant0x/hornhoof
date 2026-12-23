@@ -1,0 +1,78 @@
+{
+  "version": 2,
+  "glyphs": {
+    "overview": true,
+    "chart": true,
+    "flag": true,
+    "target": true,
+    "globe": true,
+    "people": true,
+    "pulse": true
+  },
+  "sources": {
+    "tasks": [
+      "metric",
+      "progress",
+      "list"
+    ],
+    "active": [
+      "metric",
+      "list"
+    ],
+    "done": [
+      "metric",
+      "list"
+    ],
+    "pending": [
+      "metric",
+      "list"
+    ],
+    "blocked": [
+      "metric",
+      "list"
+    ],
+    "results": [
+      "metric",
+      "list"
+    ],
+    "owners": [
+      "metric",
+      "list",
+      "group"
+    ],
+    "subgoals": [
+      "metric",
+      "list",
+      "group"
+    ],
+    "status": [
+      "group"
+    ],
+    "fact": [
+      "metric",
+      "progress"
+    ]
+  },
+  "limits": {
+    "blocks": 8,
+    "label": 24,
+    "title": 56,
+    "description": 180,
+    "caption": 48,
+    "answer": 800
+  },
+  "forbidden": [
+    "](",
+    "&#",
+    "&lt;",
+    "&gt;",
+    "https:",
+    "http:",
+    "javascript:",
+    "data:text/",
+    "data:image/",
+    "data:application/",
+    "file:",
+    "www."
+  ]
+}

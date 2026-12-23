@@ -1,0 +1,20 @@
+{
+  "route": "POST /api/shared/task-copies/{taskId}/send",
+  "sends": "exactly the task's own merge commit (the commit of its record `integrated`), fast-forward only, never forced; the merge of another task that is integrated but not sent is not sent with it (unless the own commit is built on it, as a later task's is); a commit the remote already holds is not pushed again",
+  "refusals": {
+    "tests_unconfirmed": "409: the project's checks are not confirmed for this task's commit: no delivered receipt that passed for its merge commit and round (nothing is sent and nothing changes); a receipt that waits is delivered first, inside this call, and a delivery that fails ends it with its own code (deliver-answer.json) before anything is pushed",
+    "not_integrated": "409: the task has no merge to send",
+    "other_machine": "409, with `reason` (no_crew | executors_unknown | no_agent | unbound | foreign | offline | revoked): the agents of the merge are not all on this installation, or nothing is known of them (deliver-answer.json); nothing is pushed, told or recorded",
+    "not_in_base": "409: the commit named is not in the base of the mirror",
+    "remote_moved": "409: the remote holds newer work the merge is not built on; prepare brings it in and integrate then makes a new merge (the next round)",
+    "sent_unrecorded": "502: the push went out (the remote holds the commit) and the record could not be saved (disk, quota); nothing was told; the same send again finds the commit on the remote, records it once and tells it, pushing nothing",
+    "send_failed | mirror_mismatch": "the push was refused or the mirror points elsewhere; nothing left",
+    "mark_refused | mark_unsent": "409 | 502: the push went out and was recorded; assignments refused the mark with a reason of its contract, or could not be told: the same send again tells the same mark and pushes nothing"
+  },
+  "answer": {
+    "outcome": "sent | unchanged (the mark of this send was already recorded)",
+    "sent": "{ commit, at } the task's mark, null on unchanged",
+    "warning": "mirror_stale, only when the push went out but the mirror could not note it (its record of the remote's branch is behind); the work is on the remote and the task is recorded as sent; a later fetch brings the mirror up to date"
+  },
+  "rule": "a push that went out is never answered as a refusal; the record says sent by the fact of the remote, and a repeat finds it and writes nothing twice"
+}

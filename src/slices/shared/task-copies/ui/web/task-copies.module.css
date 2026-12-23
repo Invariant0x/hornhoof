@@ -1,0 +1,77 @@
+.root {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.root h3 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.sub {
+  margin: 0;
+  font-size: 13px;
+  opacity: 0.78;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.row code {
+  overflow-wrap: anywhere;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line, rgba(127, 127, 127, 0.3));
+  border-radius: 8px;
+}
+
+.badge {
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+}
+
+.items {
+  margin: 0;
+  font-size: 13px;
+}
+
+.items pre {
+  margin: 4px 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.error {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ui-error, currentColor);
+  overflow-wrap: anywhere;
+}
+
+.error p {
+  margin: 0;
+}
+
+.files {
+  margin: 4px 0 0;
+  padding-left: 1.2em;
+  max-width: 100%;
+  font-family: var(--ui-mono, ui-monospace, monospace);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}

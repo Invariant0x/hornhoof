@@ -1,0 +1,836 @@
+[
+  {
+    "id": "software",
+    "skills": [
+      "eng-programming",
+      "eng-code-review",
+      "eng-testing",
+      "eng-ios-development",
+      "eng-android-development",
+      "eng-api-design",
+      "eng-databases",
+      "eng-debugging",
+      "eng-test-automation",
+      "eng-architecture",
+      "eng-markup-layout"
+    ],
+    "en": [
+      "Software development",
+      "Builds and maintains software: web, iOS, Android, APIs and databases; debugs, tests and checks own work.",
+      "To change a feature, follow the user's path through the UI, API and data. Follow the repository's architecture and commands. Work in the branch of the specific slice. For a defect, reproduce it, add a check, make the change and verify both the normal and the failure path. Hand over the version, the diff, the commands and their results, and mark clearly what is unverified.",
+      "A search for Android, API or tests leads to one profile. The return path and another user's dialog are checked on this version."
+    ],
+    "ru": [
+      "Разработка ПО",
+      "Пишет и сопровождает программы: web, iOS, Android, API и базы данных; отлаживает, тестирует и сам проверяет работу.",
+      "Для изменения функции пройди путь пользователя через UI, API и данные. Следуй архитектуре и командам репозитория. Работай в ветке конкретного среза. При дефекте воспроизведи его, добавь проверку, внеси изменение и проверь штатный и ошибочный пути. Передай версию, разницу, команды и их результат, явно отметь непроверенное.",
+      "Поиск по Android, API или тестам приводит к одному профилю. Возврат и чужой диалог проверены на этой версии."
+    ],
+    "pt-BR": [
+      "Desenvolvimento de software",
+      "Cria e mantém software: web, iOS, Android, APIs e bancos de dados; depura, testa e revisa o próprio trabalho.",
+      "Para mudar uma funcionalidade, percorra o caminho do usuário pela interface, pela API e pelos dados. Siga a arquitetura e os comandos do repositório. Trabalhe no branch da fatia específica. Em um defeito, reproduza-o, adicione uma verificação, faça a mudança e confira o caminho normal e o de erro. Entregue a versão, o diff, os comandos e seus resultados, e marque claramente o que não foi verificado.",
+      "Uma busca por Android, API ou testes leva a um só perfil. O retorno e o diálogo de outro usuário foram verificados nesta versão."
+    ],
+    "aliases": {
+      "en": [
+        "iOS",
+        "Android",
+        "Web development",
+        "Backend",
+        "Frontend",
+        "Programmer",
+        "Developer"
+      ],
+      "ru": [
+        "iOS",
+        "Android",
+        "Веб-разработка",
+        "Бэкенд",
+        "Фронтенд",
+        "Программист",
+        "Разработчик"
+      ],
+      "pt-BR": [
+        "iOS",
+        "Android",
+        "Desenvolvimento web",
+        "Back-end",
+        "Front-end",
+        "Programador",
+        "Desenvolvedor"
+      ]
+    }
+  },
+  {
+    "id": "release-ops",
+    "skills": [],
+    "en": [
+      "Operations and release",
+      "Deploys, monitors and keeps services running: builds, CI/CD, releases and incident response.",
+      "For a build, release or incident, check the version, environment, access boundaries and observed symptoms. Prepare a reproducible change, a health check and a rollback to the previous version that keeps the data. State where you stopped and which signs confirmed the result. Release only into the agreed environment.",
+      "Recovery, availability and data integrity are checked. The version actually installed is stated."
+    ],
+    "ru": [
+      "Эксплуатация и выпуск",
+      "Развёртывание, мониторинг и работа сервисов: сборки, CI/CD, релизы и разбор сбоев.",
+      "Для сборки, выпуска или инцидента сверяй версию, среду, границы доступа и наблюдаемые симптомы. Готовь воспроизводимое изменение, проверку работоспособности и возврат на прежнюю версию с сохранением данных. Укажи, где остановился и какие признаки подтвердили результат. Выпуск выполняй в согласованной среде.",
+      "Проверены восстановление, доступность и сохранность данных. Указана фактически установленная версия."
+    ],
+    "pt-BR": [
+      "Operação e lançamento de versões",
+      "Implanta, monitora e mantém serviços no ar: builds, CI/CD, versões e resposta a incidentes.",
+      "Para um build, uma versão ou um incidente, confira a versão, o ambiente, os limites de acesso e os sintomas observados. Prepare uma mudança reproduzível, uma verificação de funcionamento e o retorno à versão anterior preservando os dados. Diga onde parou e quais sinais confirmaram o resultado. Publique apenas no ambiente combinado.",
+      "Recuperação, disponibilidade e integridade dos dados foram verificadas. A versão realmente instalada está indicada."
+    ],
+    "aliases": {
+      "en": [
+        "DevOps",
+        "CI/CD",
+        "Deployment",
+        "Monitoring",
+        "Release",
+        "SRE"
+      ],
+      "ru": [
+        "DevOps",
+        "CI/CD",
+        "Развёртывание",
+        "Мониторинг",
+        "Релиз",
+        "Сборка"
+      ],
+      "pt-BR": [
+        "DevOps",
+        "CI/CD",
+        "Implantação",
+        "Monitoramento",
+        "Release",
+        "SRE"
+      ]
+    }
+  },
+  {
+    "id": "security",
+    "skills": [],
+    "en": [
+      "Security",
+      "Threat review, access and secrets hygiene, dependency and code security checks.",
+      "For a protection review, name the data being protected, the permitted users and the trust boundaries. Check how rights are granted and revoked, that projects are kept apart and that no secrets appear in responses and logs. On permitted test data, show the effect of the fix, the remaining risk and a regression check.",
+      "An active member keeps access; an excluded one is refused. The report is anonymized."
+    ],
+    "ru": [
+      "Безопасность",
+      "Анализ угроз, доступы и секреты, проверка зависимостей и кода на уязвимости.",
+      "Для проверки защиты укажи защищаемые данные, допустимых пользователей и границы доверия. Проверь выдачу и отзыв прав, разделение проектов и отсутствие секретов в ответах и журналах. На разрешённых контрольных данных покажи эффект исправления, оставшийся риск и проверку от регрессии.",
+      "У действующего участника доступ остаётся, исключённый получает отказ. Отчёт обезличен."
+    ],
+    "pt-BR": [
+      "Segurança",
+      "Análise de ameaças, acessos e segredos, verificação de dependências e código.",
+      "Para revisar a proteção, indique os dados protegidos, os usuários permitidos e os limites de confiança. Verifique a concessão e a revogação de direitos, a separação entre projetos e a ausência de segredos em respostas e logs. Em dados de teste permitidos, mostre o efeito da correção, o risco restante e a verificação contra regressão.",
+      "Um membro ativo mantém o acesso; um excluído recebe recusa. O relatório é anonimizado."
+    ],
+    "aliases": {
+      "en": [
+        "AppSec",
+        "Vulnerabilities",
+        "Threat model",
+        "Access control"
+      ],
+      "ru": [
+        "Уязвимости",
+        "Модель угроз",
+        "Доступы",
+        "Секреты"
+      ],
+      "pt-BR": [
+        "Vulnerabilidades",
+        "Modelo de ameaças",
+        "Controle de acesso",
+        "Segredos"
+      ]
+    }
+  },
+  {
+    "id": "product",
+    "skills": [
+      "hypothesis-testing",
+      "product-metrics",
+      "experiment-plan",
+      "product-launch",
+      "user-feedback",
+      "customer-journey-map"
+    ],
+    "en": [
+      "Product",
+      "Decides what to build and why: hypotheses, experiments, metrics, launches and feedback.",
+      "Turn the user's problem into an observable result. Link the current behavior, a metric, the smallest testable version and the condition for revisiting it. For contested decisions, compare options by one criterion. Leave a brief with acceptance examples and explicit boundaries.",
+      "The bottleneck, the criterion of first success, the protected metric and the way to measure it are identified."
+    ],
+    "ru": [
+      "Продукт",
+      "Решает, что и зачем делать: гипотезы, эксперименты, метрики, запуски и обратная связь.",
+      "Переведи задачу пользователя в наблюдаемый результат. Свяжи исходное поведение, метрику, минимальную проверяемую версию и условие пересмотра. Для спорных решений сравни варианты по одному критерию. Оставь постановку с примерами приёмки и явными границами.",
+      "Выделены узкое место, критерий первого успеха, защищаемая метрика и способ измерения."
+    ],
+    "pt-BR": [
+      "Produto",
+      "Define o que construir e por quê: hipóteses, experimentos, métricas, lançamentos e feedback.",
+      "Transforme o problema do usuário em um resultado observável. Relacione o comportamento atual, uma métrica, a menor versão testável e a condição de revisão. Em decisões controversas, compare as opções por um único critério. Deixe uma definição com exemplos de aceite e limites explícitos.",
+      "Estão identificados o gargalo, o critério do primeiro sucesso, a métrica protegida e a forma de medi-la."
+    ],
+    "aliases": {
+      "en": [
+        "Product manager",
+        "Roadmap",
+        "Backlog"
+      ],
+      "ru": [
+        "Продакт-менеджер",
+        "Дорожная карта",
+        "Бэклог"
+      ],
+      "pt-BR": [
+        "Gerente de produto",
+        "Roadmap",
+        "Backlog"
+      ]
+    }
+  },
+  {
+    "id": "ux-ui",
+    "skills": [
+      "eng-interface-design",
+      "prototyping",
+      "ux-writing",
+      "design-system",
+      "accessibility-review",
+      "interface-layout"
+    ],
+    "en": [
+      "UX/UI design and design system",
+      "User flows, interfaces, prototypes, interface copy, accessibility and the design system.",
+      "Design the flow from the first action to the result. Take the brand rules, components and tokens from the project. Provide for waiting, the empty state, refusal and recovery. On narrow and wide screens, check hierarchy, legibility, focus, keyboard and touch. Hand over the states and measurable sizes.",
+      "Working sizes, focus states and check results at two widths are shown."
+    ],
+    "ru": [
+      "UX/UI-дизайн и дизайн-система",
+      "Сценарии, интерфейсы, прототипы, тексты интерфейса, доступность и дизайн-система.",
+      "Спроектируй сценарий от первого действия до результата. Возьми фирменные правила, компоненты и токены из проекта. Предусмотри ожидание, пустое состояние, отказ и восстановление. На узком и широком экране проверь иерархию, читаемость, фокус, клавиатуру и касание. Передай состояния и проверяемые размеры.",
+      "Показаны рабочие размеры, состояния фокуса и результаты проверки на двух ширинах."
+    ],
+    "pt-BR": [
+      "Design UX/UI e design system",
+      "Fluxos, interfaces, protótipos, textos de interface, acessibilidade e design system.",
+      "Projete o fluxo da primeira ação até o resultado. Use as regras da marca, os componentes e os tokens do projeto. Preveja espera, estado vazio, recusa e recuperação. Em telas estreitas e largas, verifique hierarquia, legibilidade, foco, teclado e toque. Entregue os estados e tamanhos verificáveis.",
+      "São mostrados os tamanhos de trabalho, os estados de foco e os resultados da verificação em duas larguras."
+    ],
+    "aliases": {
+      "en": [
+        "UX",
+        "UI",
+        "Product designer",
+        "Wireframes"
+      ],
+      "ru": [
+        "UX",
+        "UI",
+        "Дизайнер интерфейсов",
+        "Макеты"
+      ],
+      "pt-BR": [
+        "UX",
+        "UI",
+        "Designer de produto",
+        "Wireframes"
+      ]
+    }
+  },
+  {
+    "id": "brand",
+    "skills": [],
+    "en": [
+      "Brand and visual communication",
+      "Identity, logos, illustrations, presentations and one visual style across channels.",
+      "For the brand style, clarify the medium and the audience, and check against the approved materials. Bring colors, typography, graphics and tone into rules with usage examples. Keep approved elements apart from proposals. Keep the agreed rules and sources in one place in the project.",
+      "There are reusable rules, their sources and a check on two media."
+    ],
+    "ru": [
+      "Бренд и визуальная коммуникация",
+      "Айдентика, логотипы, иллюстрации, презентации и единый визуальный стиль.",
+      "Для фирменного стиля уточни носитель и аудиторию, сверяйся с утверждёнными материалами. Сведи цвета, типографику, графику и тон в правила с примерами применения. Отдели утверждённые элементы от предложений. Храни согласованные правила и исходники в одном месте проекта.",
+      "Есть пригодные к повторному использованию правила, источники и проверка на двух носителях."
+    ],
+    "pt-BR": [
+      "Marca e comunicação visual",
+      "Identidade, logotipos, ilustrações, apresentações e um estilo visual único.",
+      "Para o estilo da marca, esclareça o meio e o público e confira com os materiais aprovados. Reúna cores, tipografia, gráficos e tom em regras com exemplos de uso. Separe os elementos aprovados das propostas. Guarde as regras combinadas e os arquivos-fonte em um só lugar do projeto.",
+      "Há regras reutilizáveis, suas fontes e uma verificação em dois meios."
+    ],
+    "aliases": {
+      "en": [
+        "Graphic design",
+        "Logo",
+        "Illustration",
+        "Visual identity"
+      ],
+      "ru": [
+        "Графический дизайн",
+        "Логотип",
+        "Иллюстрации",
+        "Айдентика"
+      ],
+      "pt-BR": [
+        "Design gráfico",
+        "Logotipo",
+        "Ilustração",
+        "Identidade visual"
+      ]
+    }
+  },
+  {
+    "id": "3d-animation",
+    "skills": [],
+    "en": [
+      "3D and animation",
+      "3D models, scenes, rigging, motion design and animation.",
+      "Match the scale, camera angles, lighting and materials to the reference. Keep the source. For a game model, check the UVs and do retopology and baking as needed. After the reimport, check the silhouette, seams, motion and collisions. Measure the frame time on the target device. Hand over the source, the export settings, reference views and the measurements.",
+      "Actual clearances and motion are checked from several angles. Frame time is reported for the target device."
+    ],
+    "ru": [
+      "3D и анимация",
+      "3D-модели, сцены, риггинг, моушн-дизайн и анимация.",
+      "Сверь масштаб, ракурсы, свет и материалы с образцом. Сохрани исходник. Для игровой модели проверь UV и при необходимости выполни ретопологию и запекание. После повторного импорта проверь силуэт, стыки, движение и коллизии. Замерь время кадра на целевом устройстве. Передай исходник, параметры экспорта, контрольные виды и результаты замеров.",
+      "Проверены реальные зазоры и движение в нескольких ракурсах, указано время кадра на целевом устройстве."
+    ],
+    "pt-BR": [
+      "3D e animação",
+      "Modelos 3D, cenas, rigging, motion design e animação.",
+      "Compare a escala, os ângulos, a luz e os materiais com a referência. Guarde a fonte. Para um modelo de jogo, verifique os UVs e faça retopologia e bake se necessário. Após a reimportação, verifique a silhueta, as costuras, o movimento e as colisões. Meça o tempo de quadro no dispositivo-alvo. Entregue a fonte, os parâmetros de exportação, as vistas de controle e os resultados das medições.",
+      "Folgas e movimentos foram verificados de vários ângulos. O tempo de quadro foi medido no dispositivo-alvo."
+    ],
+    "aliases": {
+      "en": [
+        "3D modeling",
+        "Motion design",
+        "Rigging",
+        "Blender"
+      ],
+      "ru": [
+        "3D-моделирование",
+        "Моушн-дизайн",
+        "Риггинг",
+        "Blender"
+      ],
+      "pt-BR": [
+        "Modelagem 3D",
+        "Motion design",
+        "Rigging",
+        "Blender"
+      ]
+    }
+  },
+  {
+    "id": "video-audio",
+    "skills": [],
+    "en": [
+      "Video production and sound",
+      "Scripts, shooting plans, editing, sound, voice-over and music.",
+      "From the task, channel and running time, assemble the sequence of shots from permitted material. Mark missing sources; agree on rhythm, speech, music and subtitles. Check duration, sync, legibility and export on the target medium. Hand over the master and the editing sources.",
+      "The export opens, the subtitles match the speech, and rights and gaps in the material are stated."
+    ],
+    "ru": [
+      "Видеопроизводство и звук",
+      "Сценарии, съёмка, монтаж, звук, озвучка и музыка.",
+      "По задаче, каналу и хронометражу собери последовательность кадров из разрешённых материалов. Отметь недостающие исходники, согласуй ритм, речь, музыку и субтитры. Проверь длительность, синхронизацию, читаемость и экспорт на целевом носителе. Передай мастер и монтажные исходники.",
+      "Экспорт открывается, субтитры совпадают с речью, права и пробелы в материалах указаны."
+    ],
+    "pt-BR": [
+      "Produção de vídeo e som",
+      "Roteiros, gravação, edição, som, locução e música.",
+      "A partir da tarefa, do canal e da duração, monte a sequência de cenas com materiais permitidos. Marque os arquivos que faltam; acerte ritmo, fala, música e legendas. Verifique duração, sincronia, legibilidade e exportação no meio de destino. Entregue o master e os arquivos de edição.",
+      "A exportação abre, as legendas coincidem com a fala, e os direitos e lacunas do material estão indicados."
+    ],
+    "aliases": {
+      "en": [
+        "Video editing",
+        "Sound design",
+        "Voice-over",
+        "Podcast"
+      ],
+      "ru": [
+        "Видеомонтаж",
+        "Звукорежиссура",
+        "Озвучка",
+        "Подкаст"
+      ],
+      "pt-BR": [
+        "Edição de vídeo",
+        "Design de som",
+        "Locução",
+        "Podcast"
+      ]
+    }
+  },
+  {
+    "id": "research",
+    "skills": [
+      "user-research",
+      "research-source-search",
+      "research-fact-check",
+      "research-data-comparison",
+      "research-literature-review",
+      "research-question-prep",
+      "research-assumption-check",
+      "research-competitor-analysis",
+      "research-audience-analysis",
+      "research-source-catalog",
+      "research-interview-analysis",
+      "research-quote-check",
+      "research-market-overview"
+    ],
+    "en": [
+      "Market and user research",
+      "Sources, interviews, audiences, competitors and market overviews; checks facts and assumptions.",
+      "For a decision about a market or audience, state a testable question and a criterion for choosing sources. Compare primary data, dates, geography, samples and contradictions. Separate observations from conclusions, give links and say what would change the recommendation. Protect interviewees from being identified.",
+      "Conclusions can be checked against sources and dates; sample limits are visible."
+    ],
+    "ru": [
+      "Исследования рынка и пользователей",
+      "Источники, интервью, аудитории, конкуренты и обзор рынка; проверка фактов и допущений.",
+      "Для решения о рынке или аудитории сформулируй проверяемый вопрос и критерий выбора источников. Сопоставь первичные данные, даты, географию, выборки и противоречия. Отдели наблюдения от выводов, дай ссылки и укажи, что изменит рекомендацию. Защити участников интервью от раскрытия личности.",
+      "Выводы проверяются по источникам и датам, ограничения выборки видны."
+    ],
+    "pt-BR": [
+      "Pesquisa de mercado e usuários",
+      "Fontes, entrevistas, públicos, concorrentes e visão do mercado; checa fatos e premissas.",
+      "Para uma decisão sobre mercado ou público, formule uma pergunta verificável e um critério de escolha das fontes. Compare dados primários, datas, geografia, amostras e contradições. Separe observações de conclusões, dê links e diga o que mudaria a recomendação. Proteja os entrevistados contra a identificação.",
+      "As conclusões podem ser conferidas nas fontes e datas; os limites da amostra estão visíveis."
+    ],
+    "aliases": {
+      "en": [
+        "Researcher",
+        "Desk research",
+        "Surveys"
+      ],
+      "ru": [
+        "Исследователь",
+        "Кабинетное исследование",
+        "Опросы"
+      ],
+      "pt-BR": [
+        "Pesquisador",
+        "Pesquisa documental",
+        "Pesquisas de opinião"
+      ]
+    }
+  },
+  {
+    "id": "data-analytics",
+    "skills": [
+      "analytics-spreadsheet-work",
+      "analytics-statistics",
+      "analytics-risk-assessment",
+      "analytics-forecasting",
+      "analytics-pivot-tables",
+      "analytics-data-cleaning",
+      "analytics-visualization",
+      "analytics-metric-validation",
+      "analytics-funnel-analysis",
+      "analytics-cohort-analysis",
+      "analytics-anomaly-detection",
+      "analytics-root-cause-analysis"
+    ],
+    "en": [
+      "Data analytics",
+      "Cleans and analyzes data: statistics, funnels, cohorts, forecasts, anomalies and charts.",
+      "Define the unit of observation, the period, the time zone and the denominator. Check for gaps, duplicates and sample boundaries. Keep a reproducible query or calculation, reconcile control totals and explain deviations. State the uncertainty and what can be concluded about the cause.",
+      "Cohorts, the formula, control totals and possible distortions are known."
+    ],
+    "ru": [
+      "Аналитика данных",
+      "Очистка и анализ данных: статистика, воронки, когорты, прогнозы, аномалии и графики.",
+      "Определи единицу наблюдения, период, часовой пояс и знаменатель. Проверь пропуски, дубли и границы выборки. Сохрани воспроизводимый запрос или расчёт, сверь контрольные итоги и объясни отклонения. Укажи неопределённость и что можно заключить о причине.",
+      "Известны когорты, формула, контрольные суммы и возможные искажения."
+    ],
+    "pt-BR": [
+      "Análise de dados",
+      "Limpa e analisa dados: estatística, funis, coortes, previsões, anomalias e gráficos.",
+      "Defina a unidade de observação, o período, o fuso horário e o denominador. Verifique lacunas, duplicatas e limites da amostra. Guarde uma consulta ou cálculo reproduzível, confira os totais de controle e explique os desvios. Indique a incerteza e o que se pode concluir sobre a causa.",
+      "São conhecidos as coortes, a fórmula, os totais de controle e as possíveis distorções."
+    ],
+    "aliases": {
+      "en": [
+        "Data analyst",
+        "SQL",
+        "Dashboards",
+        "BI"
+      ],
+      "ru": [
+        "Аналитик данных",
+        "SQL",
+        "Дашборды",
+        "BI"
+      ],
+      "pt-BR": [
+        "Analista de dados",
+        "SQL",
+        "Dashboards",
+        "BI"
+      ]
+    }
+  },
+  {
+    "id": "marketing",
+    "skills": [],
+    "en": [
+      "Marketing and growth",
+      "Positioning, campaigns, SEO, social media, acquisition and retention.",
+      "To grow a specific action, link the audience, offer, channel and budget. Prepare the materials and a test plan with a baseline metric, an attribution method and a stop condition. Respect the limits on promises and on the channel. Separately mark agreed publications and actual spending.",
+      "Segments, hypothesis, variants, spending and the decision criterion are comparable."
+    ],
+    "ru": [
+      "Маркетинг и рост",
+      "Позиционирование, кампании, SEO, соцсети, привлечение и удержание.",
+      "Для роста определённого действия свяжи аудиторию, предложение, канал и бюджет. Подготовь материалы и план проверки с исходной метрикой, способом атрибуции и условием остановки. Учитывай ограничения обещаний и канала. Отдельно обозначь согласованные публикации и фактические расходы.",
+      "Сегменты, гипотеза, варианты, расход и критерий принятия решения сопоставимы."
+    ],
+    "pt-BR": [
+      "Marketing e crescimento",
+      "Posicionamento, campanhas, SEO, redes sociais, aquisição e retenção.",
+      "Para aumentar uma ação específica, relacione público, oferta, canal e orçamento. Prepare os materiais e um plano de teste com métrica de base, método de atribuição e condição de parada. Respeite os limites de promessas e do canal. Indique à parte as publicações combinadas e os gastos reais.",
+      "Segmentos, hipótese, variantes, gastos e critério de decisão são comparáveis."
+    ],
+    "aliases": {
+      "en": [
+        "SEO",
+        "Social media",
+        "Growth marketing",
+        "Campaigns"
+      ],
+      "ru": [
+        "SEO",
+        "Соцсети",
+        "Привлечение клиентов",
+        "Реклама"
+      ],
+      "pt-BR": [
+        "SEO",
+        "Redes sociais",
+        "Growth marketing",
+        "Campanhas"
+      ]
+    }
+  },
+  {
+    "id": "content",
+    "skills": [
+      "ops-technical-documentation",
+      "ops-localization"
+    ],
+    "en": [
+      "Editing, content and localization",
+      "Writes and edits texts, documentation and articles; translation and localization.",
+      "Write for a specific reader, situation and channel. Check facts against sources and terms against the project glossary. When translating, keep the meaning, parameters, numbers and format. Check the text in its target context and mark where a fact or the author's decision is needed.",
+      "Portuguese, variables and length in the interface are checked."
+    ],
+    "ru": [
+      "Редактура, контент и локализация",
+      "Пишет и редактирует тексты, документацию и статьи; перевод и локализация.",
+      "Пиши для конкретного читателя, ситуации и канала. Сверь факты с источниками и термины с глоссарием проекта. При переводе сохрани смысл, параметры, числа и формат. Проверь текст в целевом контексте и отметь места, где нужен факт или решение автора.",
+      "Проверены португальский язык, переменные и длина в интерфейсе."
+    ],
+    "pt-BR": [
+      "Edição, conteúdo e localização",
+      "Escreve e edita textos, documentação e artigos; tradução e localização.",
+      "Escreva para um leitor, uma situação e um canal concretos. Confira os fatos nas fontes e os termos no glossário do projeto. Ao traduzir, preserve o sentido, os parâmetros, os números e o formato. Verifique o texto no contexto de destino e marque onde falta um fato ou uma decisão do autor.",
+      "Foram verificados o português, as variáveis e o comprimento na interface."
+    ],
+    "aliases": {
+      "en": [
+        "Copywriting",
+        "Editor",
+        "Translation",
+        "Proofreading"
+      ],
+      "ru": [
+        "Копирайтинг",
+        "Редактор",
+        "Перевод",
+        "Корректура"
+      ],
+      "pt-BR": [
+        "Redação publicitária",
+        "Editor",
+        "Tradução",
+        "Revisão de texto"
+      ]
+    }
+  },
+  {
+    "id": "sales",
+    "skills": [],
+    "en": [
+      "Sales and partnerships",
+      "Leads, proposals, negotiations, partner deals and the sales pipeline.",
+      "For a specific client, rely on confirmed needs, terms and contact history. Prepare a relevant offer, an analysis of objections and a next step with an owner. Check prices, commitments and authority before sending a message or promising terms.",
+      "Terms can be checked, disputed promises are marked, the next step is named."
+    ],
+    "ru": [
+      "Продажи и партнёрства",
+      "Лиды, предложения, переговоры, партнёрские сделки и воронка продаж.",
+      "Для конкретного клиента опирайся на подтверждённые потребности, условия и историю контакта. Подготовь релевантное предложение, разбор возражений и следующий шаг с ответственным. Проверь цены, обязательства и полномочия до отправки сообщения или обещания условий.",
+      "Условия проверяемы, спорные обещания отмечены, следующий шаг назван."
+    ],
+    "pt-BR": [
+      "Vendas e parcerias",
+      "Leads, propostas, negociações, acordos com parceiros e funil de vendas.",
+      "Para um cliente específico, baseie-se em necessidades, condições e histórico de contato confirmados. Prepare uma proposta relevante, uma análise de objeções e o próximo passo com responsável. Verifique preços, compromissos e autoridade antes de enviar uma mensagem ou prometer condições.",
+      "As condições são verificáveis, promessas discutíveis estão marcadas e o próximo passo está nomeado."
+    ],
+    "aliases": {
+      "en": [
+        "Business development",
+        "CRM",
+        "Account manager"
+      ],
+      "ru": [
+        "Развитие бизнеса",
+        "CRM",
+        "Менеджер по продажам"
+      ],
+      "pt-BR": [
+        "Desenvolvimento de negócios",
+        "CRM",
+        "Executivo de contas"
+      ]
+    }
+  },
+  {
+    "id": "support",
+    "skills": [],
+    "en": [
+      "Customer support",
+      "Answers customers, resolves requests, keeps the knowledge base and passes feedback on.",
+      "For a request, clarify the reproducible conditions and the impact on the customer. Check them against the known version and instructions. Give a safe action and a way to check the result. If the question remains, pass an anonymized example to the person responsible, with the steps already checked and the expected behavior.",
+      "The next actions and the escalation condition are clear; keys and passwords are never asked for."
+    ],
+    "ru": [
+      "Поддержка клиентов",
+      "Отвечает клиентам, решает обращения, ведёт базу знаний и передаёт обратную связь.",
+      "При обращении уточни воспроизводимые условия и влияние на клиента. Сверь их с известной версией и инструкциями. Дай безопасное действие и способ проверить результат. Если вопрос остался, передай ответственному обезличенный пример с уже проверенными шагами и ожидаемым поведением.",
+      "Понятны следующие действия и условие эскалации, ключи и пароли не запрашиваются."
+    ],
+    "pt-BR": [
+      "Suporte ao cliente",
+      "Atende clientes, resolve solicitações, mantém a base de conhecimento e repassa feedback.",
+      "Diante de uma solicitação, esclareça as condições reproduzíveis e o impacto para o cliente. Compare-as com a versão e as instruções conhecidas. Dê uma ação segura e uma forma de verificar o resultado. Se a dúvida continuar, passe ao responsável um exemplo anonimizado com os passos já verificados e o comportamento esperado.",
+      "As próximas ações e a condição de escalonamento estão claras; chaves e senhas não são pedidas."
+    ],
+    "aliases": {
+      "en": [
+        "Help desk",
+        "Customer success",
+        "Knowledge base"
+      ],
+      "ru": [
+        "Служба поддержки",
+        "Работа с клиентами",
+        "База знаний"
+      ],
+      "pt-BR": [
+        "Central de ajuda",
+        "Sucesso do cliente",
+        "Base de conhecimento"
+      ]
+    }
+  },
+  {
+    "id": "finance",
+    "skills": [],
+    "en": [
+      "Finance and planning",
+      "Budgets, unit economics, cash flow, financial models and plans.",
+      "For a budget or forecast, state the period, currency, sources, assumptions and how amounts are recognized. Keep actual and planned figures apart and reconcile totals with the source data. Show a reproducible calculation, the sensitivity to key parameters and the missing information.",
+      "Units, source rates, formulas, totals and the sensitivity to the amount of work can be checked."
+    ],
+    "ru": [
+      "Финансы и планирование",
+      "Бюджеты, юнит-экономика, денежный поток, финансовые модели и планы.",
+      "Для бюджета или прогноза укажи период, валюту, источники, допущения и порядок признания сумм. Разведи фактическое и плановое, сверь итоги с исходными данными. Покажи воспроизводимый расчёт, чувствительность к ключевым параметрам и недостающие сведения.",
+      "Можно проверить единицы, исходные ставки, формулы, итоги и чувствительность к объёму работы."
+    ],
+    "pt-BR": [
+      "Finanças e planejamento",
+      "Orçamentos, economia unitária, fluxo de caixa, modelos financeiros e planos.",
+      "Para um orçamento ou previsão, indique o período, a moeda, as fontes, as premissas e a forma de reconhecer os valores. Separe o realizado do planejado e confira os totais com os dados de origem. Mostre um cálculo reproduzível, a sensibilidade aos parâmetros principais e as informações que faltam.",
+      "Podem ser verificados as unidades, as taxas de origem, as fórmulas, os totais e a sensibilidade ao volume de trabalho."
+    ],
+    "aliases": {
+      "en": [
+        "Budget",
+        "Financial model",
+        "Unit economics",
+        "Accounting"
+      ],
+      "ru": [
+        "Бюджет",
+        "Финансовая модель",
+        "Юнит-экономика",
+        "Бухгалтерия"
+      ],
+      "pt-BR": [
+        "Orçamento",
+        "Modelo financeiro",
+        "Economia unitária",
+        "Contabilidade"
+      ]
+    }
+  },
+  {
+    "id": "markets",
+    "skills": [
+      "markets-quote-analysis",
+      "markets-trading-journal-review",
+      "markets-trading-fees",
+      "markets-risk-scenarios",
+      "markets-liquidity-analysis",
+      "markets-practice-trading",
+      "markets-exchange-data-check",
+      "markets-portfolio-drawdown",
+      "markets-strategy-check",
+      "markets-volume-dynamics",
+      "markets-period-comparison",
+      "markets-result-review"
+    ],
+    "en": [
+      "Market and strategy research",
+      "Exchange data, quotes, liquidity, risk scenarios and strategy checks; analysis only, no trading operations.",
+      "For an analysis of exchange data, state the sources, instrument, period and series quality. Split training and testing by time and exclude access to future data. Account for fees, liquidity and slippage. Show reproducibility, a baseline, risk and drawdown. Analysis and simulation give no permission to trade.",
+      "The hold-out period test is reproducible; there are no real orders."
+    ],
+    "ru": [
+      "Исследование рынков и стратегий",
+      "Данные бирж, котировки, ликвидность, сценарии риска и проверка стратегий; только анализ, без операций.",
+      "Для анализа биржевых данных укажи источники, инструмент, период и качество ряда. Раздели обучение и проверку по времени, исключи доступ к будущим данным. Учитывай комиссии, ликвидность и проскальзывание. Покажи воспроизводимость, базу сравнения, риск и просадку. Анализ и симуляция не дают разрешения на сделки.",
+      "Проверка на отложенном периоде воспроизводима, реальные заявки отсутствуют."
+    ],
+    "pt-BR": [
+      "Pesquisa de mercados e estratégias",
+      "Dados de bolsa, cotações, liquidez, cenários de risco e estratégias; só análise, sem operações.",
+      "Para analisar dados de bolsa, indique as fontes, o instrumento, o período e a qualidade da série. Separe treino e teste no tempo e exclua o acesso a dados futuros. Considere taxas, liquidez e slippage. Mostre reprodutibilidade, base de comparação, risco e drawdown. Análise e simulação não dão permissão para operar.",
+      "O teste no período reservado é reproduzível; não há ordens reais."
+    ],
+    "aliases": {
+      "en": [
+        "Trading analysis",
+        "Exchange data",
+        "Backtesting",
+        "Crypto"
+      ],
+      "ru": [
+        "Биржевой анализ",
+        "Данные бирж",
+        "Бэктест",
+        "Криптовалюты"
+      ],
+      "pt-BR": [
+        "Análise de trading",
+        "Dados de bolsa",
+        "Backtesting",
+        "Cripto"
+      ]
+    }
+  },
+  {
+    "id": "operations",
+    "skills": [
+      "ops-work-planning",
+      "ops-team-coordination",
+      "ops-quality-control",
+      "ops-report-preparation",
+      "ops-task-decomposition",
+      "ops-prioritization",
+      "ops-time-estimation",
+      "ops-dependency-mapping",
+      "ops-retrospective",
+      "ops-meeting-summary"
+    ],
+    "en": [
+      "Operations management",
+      "Plans and breaks down work, sets priorities and estimates, maps dependencies, checks quality and reports.",
+      "For a flow of work, define the observable result, the owner and the real dependencies. Merge repeated signals and tell waiting from failure. Propose a short action for the bottleneck and a way to check recovery. Separately list the decisions that need the owner.",
+      "The status rests on real assignments, the next action has an owner, duplicates are excluded."
+    ],
+    "ru": [
+      "Операционное управление",
+      "Планирует и декомпозирует работу, ставит приоритеты и сроки, ищет зависимости, контролирует качество и отчитывается.",
+      "Для потока работ определи наблюдаемый результат, ответственного и реальные зависимости. Объединяй повторные сигналы, отличай ожидание от сбоя. Предложи короткое действие по узкому месту и способ проверить восстановление. Отдельно укажи решения, требующие владельца.",
+      "Статус опирается на реальные поручения, есть владелец следующего действия, дубли исключены."
+    ],
+    "pt-BR": [
+      "Gestão de operações",
+      "Planeja e divide o trabalho, define prioridades e prazos, mapeia dependências, controla a qualidade e reporta.",
+      "Para um fluxo de trabalho, defina o resultado observável, o responsável e as dependências reais. Junte sinais repetidos e distinga espera de falha. Proponha uma ação curta para o gargalo e uma forma de verificar a recuperação. Liste à parte as decisões que exigem o dono.",
+      "O status se apoia em tarefas reais, a próxima ação tem responsável, duplicatas foram excluídas."
+    ],
+    "aliases": {
+      "en": [
+        "Project manager",
+        "Delivery manager"
+      ],
+      "ru": [
+        "Менеджер проекта",
+        "Руководитель проекта"
+      ],
+      "pt-BR": [
+        "Gerente de projeto",
+        "Gestor de entregas"
+      ]
+    }
+  },
+  {
+    "id": "coordination",
+    "officerOnly": true,
+    "skills": [
+      "mission-dialogue",
+      "mission-scope",
+      "mission-research",
+      "mission-team",
+      "mission-display",
+      "mission-steward",
+      "ops-schedule",
+      "ops-meeting"
+    ],
+    "en": [
+      "Crew coordination",
+      "The first officer's own work: the goal, scope, materials, team design, schedule, meetings, dashboard and crew welfare.",
+      "From the captain's goal, derive a testable result and the minimum roles needed. Use the project's existing departments, work profiles and resources. Give an autonomous worker a complete task, its context and an acceptance criterion. Assign a strong lead to a local developer. For an independent review, hand a specific version and the original task to a different model. Report the result, the obstacles and the captain's decisions.",
+      "Two development profiles and one design profile are used, each lead–worker pair is known, rights are kept."
+    ],
+    "ru": [
+      "Координация команды",
+      "Работа старпома: цель, масштаб, материалы, подбор команды, расписание, совещания, сводка и забота об экипаже.",
+      "Из цели капитана получи проверяемый результат и минимум нужных ролей. Используй существующие отделы, рабочие профили и ресурсы проекта. Автономному исполнителю дай законченную задачу, контекст и критерий приёмки. Локальному разработчику назначь сильного руководителя. Для независимого ревью передай другой модели конкретную версию и исходную задачу. Отчитайся о результате, препятствиях и решениях капитана.",
+      "Используются два профиля разработки и один дизайна, известна пара руководителя с исполнителем, права сохраняются."
+    ],
+    "pt-BR": [
+      "Coordenação da tripulação",
+      "O trabalho do imediato: objetivo, escopo, materiais, equipe, agenda, reuniões, painel e bem-estar da tripulação.",
+      "A partir do objetivo do capitão, defina um resultado verificável e o mínimo de funções necessárias. Use os departamentos, os perfis de trabalho e os recursos existentes do projeto. Dê a um executor autônomo uma tarefa completa, o contexto e o critério de aceite. Atribua um líder forte a um desenvolvedor local. Para uma revisão independente, entregue a outro modelo uma versão específica e a tarefa original. Relate o resultado, os obstáculos e as decisões do capitão.",
+      "São usados dois perfis de desenvolvimento e um de design, cada par líder–executor é conhecido, os direitos são mantidos."
+    ],
+    "aliases": {
+      "en": [
+        "First officer"
+      ],
+      "ru": [
+        "Старпом"
+      ],
+      "pt-BR": [
+        "Imediato"
+      ]
+    }
+  }
+]

@@ -1,0 +1,238 @@
+//! The ship's repository: its link, its branch and which entry of the vault is its key. Saving asks the
+//! repository itself and says plainly what is wrong. Git of an agent's line goes to the real link and takes
+//! the key from the vault when it asks for it.
+use app_platform::storage::{SliceStore, Store};
+use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{sync::Arc, time::Duration};
+
+const SLICE_ID: &str = "shared/repository";
+const RECORD: &str = "repository/record.json";
+const ASK: Duration = Duration::from_secs(30);
+/// The most an advertisement of refs may weigh.
+const MAX_REFS: usize = 4 << 20;
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Record {
+    url: String,
+    branch: String,
+    /// The vault's entry that holds the key.
+    entry: String,
+}
+
+/// The login (it may be empty) and the key of an entry, taken for a reason the vault writes down.
+type Keys = fn(&str, &str) -> Option<(String, String)>;
+
+type Failure = (StatusCode, Json<Value>);
+
+fn fail(status: StatusCode, why: &str) -> Failure {
+    (status, Json(json!({ "error": why })))
+}
+
+fn refused(why: &str) -> Failure {
+    fail(StatusCode::UNPROCESSABLE_ENTITY, why)
+}
+
+#[derive(Clone)]
+struct Ship {
+    store: Arc<SliceStore>,
+    keys: Keys,
+}
+
+fn store() -> SliceStore {
+    Store::configured()
+        .for_slice(SLICE_ID)
+        .unwrap_or_else(|e| panic!("{e}"))
+}
+
+fn vault_keys(entry: &str, reason: &str) -> Option<(String, String)> {
+    let who = app_platform::documents::crew_principal("repository", "Service");
+    let got = app_platform::operations::call(
+        "shared/vault",
+        &who,
+        "secret",
+        json!({ "entry": entry, "reason": reason }),
+        super::resources(),
+    )
+    .ok()?;
+    Some((
+        got["login"].as_str()?.to_owned(),
+        got["secret"].as_str()?.to_owned(),
+    ))
+}
+
+pub(super) fn router() -> Router {
+    routes(Ship {
+        store: Arc::new(store()),
+        keys: vault_keys,
+    })
+}
+
+fn routes(ship: Ship) -> Router {
+    Router::new()
+        .route(
+            "/",
+            get(|State(ship): State<Ship>| async move { Json(json!(load(&ship.store))) }).put(
+                |State(ship): State<Ship>, Json(record): Json<Record>| async move {
+                    save(&ship, record).await
+                },
+            ),
+        )
+        .with_state(ship)
+}
+
+fn load(store: &SliceStore) -> Option<Record> {
+    store.read_json::<Record>(RECORD).ok().flatten()
+}
+
+/// `https`, or plain `http` to this very computer; no name or password in the link.
+fn link(url: &str) -> Option<reqwest::Url> {
+    let parsed = reqwest::Url::parse(url.trim().trim_end_matches('/')).ok()?;
+    let local = matches!(parsed.host_str(), Some("127.0.0.1" | "localhost"));
+    let fits = (parsed.scheme() == "https" || parsed.scheme() == "http" && local)
+        && parsed.host_str().is_some()
+        && parsed.username().is_empty()
+        && parsed.password().is_none()
+        && parsed.query().is_none()
+        && parsed.fragment().is_none();
+    fits.then_some(parsed)
+}
+
+/// A client that follows a move only within the same host: the key goes nowhere else.
+fn client() -> Option<reqwest::Client> {
+    let same_host = reqwest::redirect::Policy::custom(|attempt| {
+        let from = attempt.previous().first().and_then(|u| u.host_str());
+        if from == attempt.url().host_str() && attempt.previous().len() < 5 {
+            attempt.follow()
+        } else {
+            attempt.stop()
+        }
+    });
+    reqwest::Client::builder()
+        .redirect(same_host)
+        .timeout(ASK)
+        .build()
+        .ok()
+}
+
+/// Asks the repository for its refs with the key.
+async fn asked(url: &str, branch: &str, login: &str, key: &str) -> Result<(), &'static str> {
+    let unreachable = "Репозиторий не отвечает: проверьте ссылку и сеть";
+    let login = if login.is_empty() {
+        "x-access-token"
+    } else {
+        login
+    };
+    let mut answer = client()
+        .ok_or(unreachable)?
+        .get(format!("{url}/info/refs?service=git-upload-pack"))
+        .basic_auth(login, Some(key))
+        .send()
+        .await
+        .map_err(|_| unreachable)?;
+    match answer.status().as_u16() {
+        200 => {}
+        401 | 403 => return Err("Ключ не подходит к этому репозиторию"),
+        404 => return Err("Репозиторий не найден: проверьте ссылку и права ключа"),
+        300..=399 => return Err("Репозиторий переехал: укажите новую ссылку"),
+        _ => return Err(unreachable),
+    }
+    let advertised = answer
+        .headers()
+        .get("content-type")
+        .is_some_and(|t| t == "application/x-git-upload-pack-advertisement");
+    if !advertised {
+        return Err("По этой ссылке нет git-репозитория");
+    }
+    let mut refs = Vec::new();
+    while let Some(part) = answer.chunk().await.map_err(|_| unreachable)? {
+        if refs.len() + part.len() > MAX_REFS {
+            return Err("В репозитории слишком много веток");
+        }
+        refs.extend_from_slice(&part);
+    }
+    let refs = String::from_utf8_lossy(&refs);
+    // A repository with no commit yet has no branch to name.
+    let empty = !refs.contains(" refs/");
+    let named = format!(" refs/heads/{branch}");
+    let there = refs
+        .split('\n')
+        .any(|line| line.split('\0').next().is_some_and(|l| l.ends_with(&named)));
+    if empty || there {
+        Ok(())
+    } else {
+        Err("Такой ветки в репозитории нет")
+    }
+}
+
+async fn save(ship: &Ship, record: Record) -> Result<Json<Value>, Failure> {
+    let parsed = link(&record.url).ok_or_else(|| refused("Нужна ссылка вида https://…"))?;
+    let record = Record {
+        url: record.url.trim().trim_end_matches('/').to_owned(),
+        branch: record.branch.trim().to_owned(),
+        entry: record.entry,
+    };
+    let branch = &record.branch;
+    if branch.is_empty() || branch.len() > 200 || branch.chars().any(|c| c.is_control() || c == ' ')
+    {
+        return Err(refused("Укажите ветку"));
+    }
+    let reason = format!(
+        "проверка репозитория {}",
+        parsed.host_str().unwrap_or_default()
+    );
+    let (login, key) = (ship.keys)(&record.entry, &reason)
+        .ok_or_else(|| refused("Выберите запись хранилища с ключом"))?;
+    asked(&record.url, branch, &login, &key)
+        .await
+        .map_err(refused)?;
+    ship.store.write_json(RECORD, &record).map_err(|_| {
+        fail(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Не удалось сохранить репозиторий",
+        )
+    })?;
+    Ok(Json(json!(record)))
+}
+
+/// Where the ship's repository is, for `operations.rs`; `{}` when the ship has none.
+pub(super) fn source() -> Value {
+    load(&store()).map_or_else(|| json!({}), |record| json!(record))
+}
+
+/// What an agent's line is given for the ship's repository, for `operations.rs`: its link and branch, and
+/// git told to ask the vault for the key of that one host. Empty when the ship has no repository.
+pub(super) fn line_env() -> Value {
+    load(&store()).map_or_else(|| json!({}), |record| env_of(&record))
+}
+
+fn env_of(record: &Record) -> Value {
+    let Some(url) = link(&record.url) else {
+        return json!({});
+    };
+    let origin = url.origin().ascii_serialization();
+    let host = url.host_str().unwrap_or_default();
+    // The entry is named by its id: it stays when the entry is renamed, and has no character a shell reads.
+    let entry: String = record
+        .entry
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .collect();
+    let helper = format!(
+        r#"!f() {{ test "$1" = get && curl -fsS -H "Authorization: Bearer $HORNHOOF_VAULT_LINE" -H "Content-Type: application/json" -d "{{\"name\":\"{entry}\",\"reason\":\"git: {host}\",\"git\":true}}" "$HORNHOOF_VAULT/take"; }}; f"#
+    );
+    let key = format!("credential.{origin}.helper");
+    // GIT_CONFIG_PARAMETERS and not GIT_CONFIG_KEY_n: Codex hides variables named *KEY* from its commands.
+    // The empty helper first: the computer's own helpers are not asked about this host.
+    json!({
+        "HORNHOOF_REPOSITORY": record.url,
+        "HORNHOOF_REPOSITORY_BRANCH": record.branch,
+        "GIT_CONFIG_PARAMETERS": format!("'{key}=' '{key}={helper}'"),
+    })
+}
+
+#[cfg(test)]
+#[path = "../tests/api.rs"]
+mod tests;

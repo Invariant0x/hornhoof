@@ -1,32 +1,87 @@
-# Working on Hornhoof
+# Работа с задачами
 
-These rules are for anyone who changes this repository, people and agents alike. They come before general habits.
+Пиши пользователю по-русски, если он не выбрал другой язык. Сначала прочитай ARCHITECTURE.md и узнай текущий состав через `npm run feature -- list`.
 
-## Language
+**Новый проект.** Каждый проект, который создаёт система, строится по единому канону: [decisions/canon-for-projects.md](decisions/canon-for-projects.md). Там сказано, куда кладётся каждый файл, в том числе для web + iOS + Android с общим движком и для проектов без кода (`decisions/` и `runs/`), что проверяется и кем. Отступать от канона и менять его самому нельзя: это делает только владелец.
 
-* Code, comments, commit messages, README and other repository text are in English.
-* Every screen ships in every language the product ships (today English and Russian). A new string goes into `apps/web/src/i18n/en.ts` and into the file of each shipped language next to it (`ru.ts`), in plain words a person outside IT reads without effort. Texts live in language files only; plurals go through `plural()`, dates and numbers through `Intl`; code never names a language. See "Adding a language" in [`CONTRIBUTING.md`](CONTRIBUTING.md#adding-a-language).
-* No em dashes anywhere, in code, texts or translations. In Russian write "е" instead of "ё".
+## Из запроса в срезы
 
-## Code
+1. Для каждого результата запиши, кто что делает и как увидеть успех или ошибку. Один законченный сценарий с UI, API, правилами и тестами — один срез. Если сценарий уже есть, доработай его. Не заводи пустой дубль.
+2. Срез лежит в `src/slices/<id>`. Общий сценарий приложения получает идентификатор `shared/<name>`, сценарий одного направления получает `directions/<direction>/<name>`. Идентификаторы используют английские строчные буквы, цифры и дефис. Предметные правила начинаются внутри среза. Для изменения общих контрактов выдели отдельный шаг до запуска зависимых задач.
+3. Для нескольких новых срезов составь массив JSON по README. Задай `after` только для реальных зависимостей внутри партии. Запусти `npm run feature -- plan -`, передав JSON в stdin. Покажи порядок, владельца каждого каталога, критерии приёмки и риски. Если пользователь запросил только план, остановись на этом.
+4. При реализации примени тот же план через `npm run feature -- apply -` или создай один срез через `add`. Генератор создаёт каркас. Реализуй поведение и замени тесты-заглушки тестами по критериям приёмки.
 
-* Write the failing test first, watch it fail, then make it pass.
-* Follow the coding cycle for four task kinds in [`dev-tdd`](templates/skills/dev-tdd.md): Bug, Known behaviour, Unknown path or Legacy code. Each task names acceptance, risk class and its requirement -> test evidence.
-* Match the code around you: its naming, comment density and idioms.
-* Run the tests of what you changed before you push your branch. The whole suite, `npm test` from the repository root (including `npm run typecheck:tests` for server, node and protocol tests) and `npx tsc -p <app>/tsconfig.json --noEmit` for each app the turn touched, runs in the repository's CI, on the exact commit of a release, before it goes into main.
-* Test selection (T2 in [`dev-testing-policy`](templates/skills/dev-testing-policy.md)) in this repository is `npm run -s check:author -- --sha <commit> --base <commit>`, which runs in your own workspace and selects by the groups in [`.hornhoof/author-check.md`](.hornhoof/author-check.md). Submitting a task starts no test run. `run_tests` runs only on `main`, a turn's branch or a `release-` branch: the first run of a release runs every test file, and each later run of it only what failed or changed. For a report of the selector itself, `scripts/test/impact-README.md` documents `node scripts/test/replay-impact.mjs request.json > replay.json`, `scripts/test/related-probe.mjs` for Vitest related collection and `python3 scripts/test/impact-python/pytest_impact.py` for Python package import-graph collection, all through `run_tests` on a release branch. A selection step that could not run stays marked `NOT_RUN`. Selector collection runs no tests or migrations.
-* In a new worktree, `npm run -s deps` puts the dependencies and the protocol and node builds in place. A worktree of a clone that installed the same lockfile links the clone's packages in seconds and keeps its own workspace packages; any other checkout runs `npm ci`. `check:author` does the same before it checks.
-* The release check is `node scripts/check-release.mjs`.
-* Do not reformat files you did not change, and do not run a formatter over the whole repository.
+<!-- canon:begin -->
+Раздел создаётся из `standard/canon/rules.json`. После изменения правил запустите `node standard/memo.mjs --write`.
 
-## Interface and languages
+### Адрес среза и зависимости
 
-* Follow [`dev-frontend-ui`](templates/skills/dev-frontend-ui.md), [`docs/style-book.md`](docs/style-book.md) and [`CONTRIBUTING.md`](CONTRIBUTING.md#interface-panels-and-language-checks) on every `apps/web` change (do not invent unapproved tokens, colours or per-row spacing).
-* Non-visual work (server, data, API, logic, states, live data, behaviour tests and a simple temporary skeleton) runs in parallel without waiting on a mockup; only final visual styling waits for the approved Design reference and visual check.
-* Every panel, card, list item, settings row and table fits its container width with no sideways scroll: long words, identifiers, paths and URLs wrap, and when width is tight, an entry's action buttons wrap below the text as a whole group on one even row with shared edge and spacing across entries. Never hide, drop, clip or truncate text or buttons (`text-overflow: ellipsis` or clipped overflow) to disguise overflow.
-* Reset browser default margins, paddings, borders and backgrounds on interactive controls, and give each component explicit sizing, padding, border, background, font inheritance, centred icons and interactive states instead of relying on browser default geometry. Reserve scrollbar space in scrollable panels without assuming overlay scrollbars, and verify web layout and geometry across Chromium, Firefox and WebKit instead of a single browser engine.
-* Build layouts for 20 to 30 languages (`1.5x` to `2x` text expansion, taller line-heights for CJK and Devanagari, and mirrored RTL layout via logical CSS properties). Verify narrow/phone and desktop widths in light and dark themes on the dynamically longest and shortest actually shipped locales registered in `LOCALES` in [`packages/protocol/src/locales.ts`](packages/protocol/src/locales.ts) (summing the character lengths of the real strings rendered on the touched view across `apps/web/src/i18n/*.ts`), plus one shipped RTL locale once `LOCALES` includes one. Never hardcode two locale IDs forever, and never count a pseudo-locale or demo string as a shipped language.
+Публичный ID повторяет путь внутри каталога `src/slices/`. Общий сценарий хранится в `src/slices/shared/<имя>`, сценарий направления в `src/slices/directions/<направление>/<имя>`. Поле `id` идёт первым в `feature.json`.
 
-## Templates
+В направлении может быть сколько угодно самостоятельных срезов. Имя можно повторить в другом направлении. Вложенных срезов и пустых направлений нет. Другой облик одного экрана храните в `ui/web/looks/<облик>`, другое поведение выделяйте в самостоятельный срез.
+Общие сценарии не обращаются к направлениям. Одно направление не зависит от другого. Внутри своей области и из направления в общую часть допустимы только публичный вход, контракты и объявленные операции владельца.
 
-Department, role and skill templates in `templates/` are the same for every company. Keep them general: no company, product, industry or programming language of one particular user in them. `templates/SOURCES.md` lists where each text comes from and under which license.
+У среза с экраном укажите `"screen": true` и реализуйте `ui/web/view.tsx`. Серверному сценарию достаточно паспорта, API и тестов. Создайте его командой `npm run feature -- add shared/report --no-screen` или с `"screen": false` в плане.
+
+### Перед сдачей
+
+Проверьте ссылки на материалы в чистой копии. Утверждённый выпуск сверяет система вне редактируемого проекта. Изменение номера или файлов стандарта без принятого выпуска блокирует сдачу.
+Сначала сверяйтесь с ARCHITECTURE.md. Технический механизм для нескольких срезов принадлежит платформе. Запросите у хоста доступ к данным среза. Для каждого ограничения проверьте отказ на примере нарушения и успех на корректном варианте.
+
+### Куда класть файл
+
+| Назначение | Единственный адрес |
+| --- | --- |
+| Решения, утверждённые эскизы, план и история изменений | decisions/ |
+| Версия канона, шаблоны, проверки и их тесты | standard/ |
+| Настройка сборки конкретной цели, упаковка, инструменты | stack/<target>/ либо предписанное самим стеком место |
+| Запуск, маршрутизация и сборка зависимостей | src/app/<target>/ |
+| Повторно используемые технические механизмы | src/platform/ |
+| Импортированный внешний контракт, только чтение | src/external/<slice>/ |
+| Функция и локальные критерии | src/slices/<id>/feature.json |
+| Публичные команды, события, форматы | src/slices/<id>/contract/ |
+| Правила, проверки прав и изменение собственных данных | src/slices/<id>/logic/ |
+| Экраны и клиентские ресурсы | src/slices/<id>/ui/<target>/ |
+| Проверки поведения, отказов и контрактов | src/slices/<id>/tests/ |
+
+В корне допустимы только `project.json`, `access.json`, `Cargo.toml`, `Cargo.lock`, `package.json`, `package-lock.json`, `tsconfig.json`, `.gitignore`, `.dockerignore`, `AGENTS.md`, `ARCHITECTURE.md`, `README.md` и папки `standard`, `decisions`, `runs`, `stack`, `src`. Неиспользуемого нет: пустых папок и пустых файлов не бывает.
+
+Доступ к истории: `access.json` ограничивает выдачу инструментом; настоящая раздельность — отдельный корень с отдельными правами; «*» в readers значит «любой принципал», а не только участники проекта; крупные материалы лежат вне репозитория (ref вида store:<путь>, version, sha256), проверка — node standard/history.mjs check <корень> --store <папка>.
+<!-- canon:end -->
+
+## Параллельная работа
+
+- Один исполнитель владеет одним каталогом среза. Для одновременной работы используй отдельные ветки и worktree от общей базы. Либо создай все каркасы в общей базе заранее, либо создавай каждый каркас только в его ветке.
+- В задании исполнителю укажи ID, путь, критерии приёмки, контракт, предшественников и команду проверки. Не меняй соседние срезы, общую оболочку, зависимости или lock-файлы в рамках локальной задачи. Если это требуется, вынеси общее изменение отдельно.
+- Используй объявленные контракты и публичные входы в допустимом направлении. Не обращайся к внутренним модулям и данным соседа. Для доступа к файлам и настройкам получи права в платформе. Для стилей среза используй CSS Modules. Не создавай общий реестр, индекс экспортов или сквозной файл тестов.
+- После локальной правки запускай `npm run check -- <id>`. Для ядра есть `npm run check -- core`. Для ветки используй `npm run check -- changed main`. Не запускай watch, весь набор тестов или повторные попытки без диагностики на каждом шаге.
+- Интегратор запускает `npm test` после объединения или изменения общей части. В отчёте перечисли проверенные сценарии, фактические команды и оставшиеся ограничения.
+
+## Готовность функции · Definition of Done
+
+Применяется к каждой функции из плана и к исправлению, которое меняет её поведение. Владелец проверяет **свой срез и точки интеграции до сдачи**, интегратор повторяет проверку на объединённой версии **до отметки в ROADMAP.md**. Готовность относится к конкретной версии. Новые изменения после проверки требуют перепроверки затронутого пути. Для небольших изменений указывай причину, если пункт неприменим.
+
+- [ ] **Результат.** Укажи ID, базовый и конечный коммиты, ответственного, изменённые каталоги и способ воспроизвести каждый критерий из FEATURES.md. Проверь путь от входа до видимого результата и путь отказа. Не подменяй реальный сервис данными из теста.
+- [ ] **Границы.** Сверь разницу с базой, входы через UI, маршруты, хранение, фоновые задачи, события и всех потребителей изменённого контракта. Предметные правила остаются в своём срезе. В host только сборка и передача зависимостей. Не обращаться к внутренним файлам, CSS или хранилищу соседнего среза. Общие контракты согласованы до зависимых изменений.
+- [ ] **Повторное использование.** Проверь похожие реализации в рабочем дереве и соседних изменениях. У одной операции один владелец и один путь исполнения из разных экранов. Используй общие компоненты и токены. Убирай дубли, мёртвые ветви, лишние пакеты, ссылки, заглушки, отладочные кнопки и спрятанные устаревшие API. Не выноси предметные правила в общий набор утилит ради совпадения нескольких строк.
+- [ ] **Размер и читаемость.** В изменённых и новых функциях оцени длину, ветвление, вложенность и число обязанностей. Просмотри самые выросшие функции и файлы с указанием места. Отдели разбор данных, принятие решения и эффекты там, где их уже трудно проверить независимо. Зафиксируй основание для оставшихся сложных мест. Не дроби функцию механически и не скрывай предупреждение без разбора причины.
+- [ ] **Отказы и данные.** Проверь авторизацию на сервере, границы проекта и профиля, отзыв прав, отмену, тайм-аут, повтор команды, конкурирующие изменения, потерю связи, паузу и восстановление. Для сохраняемых данных нужны новый и обновлённый проект. Секреты не должны попасть в ответ, журнал, тестовые артефакты или снимки. Повторный вход не повторяет внешнее действие.
+- [ ] **Проверки.** Перед сдачей выполни `git diff --check`, `npm run lint` и `npm run check -- <id>` для каждого изменённого среза. Для ветки — `npm run check -- changed <база>`. Для Rust — `cargo fmt --all -- --check` и `cargo clippy --workspace --all-targets --locked -- -D warnings`. Для ядра — `npm run check -- core`. Для инфраструктуры запусти тесты затронутого инструмента. Сопоставь замечания с исходной базой. Не называй упавшую проверку успешной и не отключай правила ради прохождения.
+- [ ] **Сценарии и интерфейс.** Для исправления воспроизведи дефект и проверь исправленный путь. Проверка правила должна обнаруживать пример нарушения и пропускать корректный вариант. После изменений интерфейса лично просмотри затронутые состояния на компьютере и телефоне, проверь локализацию, размер окна, клавиатуру, прокрутку, возврат и повторный вход. Не закрепляй неутверждённую вёрстку множеством снимочных тестов.
+- [ ] **Интеграция.** После объединения или правки общей части интегратор запускает `npm test`, линт и проверку сборки. Сверяет итоговую разницу, совместимость с параллельными изменениями, соседние сценарии и качество кода в местах соединения. Для изменений платформы добавляет затронутые изолированные конфигурации. Проверки всего проекта не запускают после каждого промежуточного исправления.
+- [ ] **Архитектурная проверка.** До приёмки функции независимый проверяющий, не писавший этот код, проверяет архитектуру по ARCHITECTURE.md, этому файлу и decisions/: правило стоит в своём слое и срезе, записано один раз, вместо решения нет заплатки. Замечания идут с файлом, строкой и наименьшим правильным исправлением, отдельно что исправить до выпуска и что подождёт. Вердикт входит в приёмку; без замечаний так и пишется. Автор свою работу не проверяет.
+- [ ] **Отчёт и решение.** Приложи результаты команд с отдельными числами прошедших, упавших и пропущенных тестов, проверенные экраны и границы реального доступа. По замечаниям укажи файл, причину, исправление и доказательство. При открытом критерии, новой ошибке, нарушении границ или непроверенном существенном пути верни владельцу. Отдельно отмечай «готово к проверке», «принято в общей сборке» и «установлено». Только подтверждённое попадает в зачёт. Карта обновляется при каждой приёмке.
+
+
+## Конечные итерации и непрерывное улучшение (P4)
+
+Контракт механизма: [decisions/p4-finite-iterations.md](decisions/p4-finite-iterations.md).
+
+- **До начала:** одна итерация решает одну подтверждённую проблему; зафиксируй цель, базу, замер или воспроизводимый дефект, ожидаемый результат, риск, область (`scope`), бюджет и условие остановки (`npm run check -- iteration start --spec <файл>`). Уточнения по правам, данным или поведению верни владельцу до правки кода (`requiresOwnerDecision: true`).
+- **Рабочий путь и остановка:** при активной `HORNHOOF_ITERATION=<id>` (или `--iteration <id>`) `npm run check` и `npm run feature` автоматически учитывают попытки в `.history/iterations.json` (переживает рестарт, дедуплицирует повтор одной команды) и останавливают задачу при исчерпании бюджета, отсутствии прогресса или выходе за `scope`, не блокируя независимые задачи (`npm run check -- iteration queue`).
+- **Правило 3-го повтора:** по одной первопричине `(cause, context)` 1-й случай требует воспроизведения и проверки результата, 2-й — анализа с ссылкой на предыдущее решение (`--prior-decision`), 3-й запрещает новую локальную заплатку (`escalated-review`) до независимого пересмотра блока другим исполнителем (`iteration review --reviewer <другой>`).
+- **Минимально достаточный исход и приёмка:** равноправны `delivered`, `deleted` (удаление кода/тестов/зависимостей при сохранении гарантий) и `no-changes-needed` (аудит без открытого дефекта). Исполнитель переводит задачу только в `ready-for-review` (`iteration finish` + `iteration gate`); ослаблять проверки или принимать собственные правки `standard/` запрещено.
+
+## Приоритет капитана
+
+Следующая задача определяется последним решением владельца. Порядок выпусков можно менять. Новые идеи добавляй под стабильными ID. При каждом выполненном этапе обновляй ROADMAP.md, FEATURES.md и связанные критерии. Зачёркивай только проверенную часть. Указывай, как открыть результат, и отделяй доступную версию от эскизов. Если требуется личный вход в сервис, явно отмечай границу проверки.

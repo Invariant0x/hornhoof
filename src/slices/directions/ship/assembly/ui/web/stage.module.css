@@ -1,0 +1,34 @@
+.strip {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 0.5rem 0.875rem;
+  color: #e5f0fa;
+  font:
+    550 0.9rem/1.35 Onest,
+    sans-serif;
+}
+.value {
+  color: #9ae7ff;
+  font:
+    550 0.82rem/1 Tektur,
+    monospace;
+  font-variant-numeric: tabular-nums;
+}
+.strip progress {
+  grid-column: 1 / -1;
+  width: 100%;
+  height: 0.22rem;
+  border: 0;
+  background: #223244;
+  appearance: none;
+}
+.strip progress::-webkit-progress-bar {
+  background: #223244;
+}
+.strip progress::-webkit-progress-value {
+  background: #9ae7ff;
+}
+.strip progress::-moz-progress-bar {
+  background: #9ae7ff;
+}

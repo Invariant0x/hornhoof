@@ -1,6 +1,0 @@
-node_modules/
-reports/
-.stryker-tmp/
-src/
-test/
-.metrics/

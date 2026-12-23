@@ -1,0 +1,715 @@
+//! F08 groups: who may read and write a department's history, one letter per agent, the answer back in the
+//! history, idempotent repeats, the pause, the Telegram path and the cursor.
+use super::super::super::TempDir;
+use super::super::{InboxState, router_with_state};
+use super::{Department, Sources, roster_from};
+use app_core::access::{Access, Principal};
+use app_platform::storage::Store;
+use axum::{
+    Router,
+    body::{Body, to_bytes},
+    http::{Method, Request, StatusCode, header},
+};
+use serde_json::{Value, json};
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
+use tower::ServiceExt;
+
+pub(super) fn who(id: &str, owner: bool) -> Access {
+    Access {
+        user: Some(Principal {
+            id: id.into(),
+            name: id.to_uppercase(),
+            email: String::new(),
+            owner,
+        }),
+        external: false,
+        begin: Arc::new(|_| None),
+        end: Arc::new(String::new),
+    }
+}
+
+fn ops() -> Department {
+    Department {
+        id: "dept-1".into(),
+        name: "Ops".into(),
+        lead_id: Some("mira".into()),
+        agent_ids: vec!["zed".into(), "ghost".into()],
+        person_ids: vec!["anna".into(), "boris".into()],
+    }
+}
+
+fn research() -> Department {
+    Department {
+        id: "dept-2".into(),
+        name: "Research".into(),
+        lead_id: None,
+        agent_ids: vec!["zed".into()],
+        person_ids: vec!["vera".into()],
+    }
+}
+
+fn crew() -> Value {
+    json!({
+        "members": [
+            { "id": "mira", "kind": "agent", "name": "Mira", "subscriptionId": "sub-1" },
+            { "id": "zed", "kind": "agent", "name": "Zed", "subscriptionId": "sub-1" },
+            { "id": "anna", "kind": "human", "name": "Anna" }
+        ],
+        "subscriptions": [{ "id": "sub-1", "profileId": "prof-1" }]
+    })
+}
+
+fn binding() -> Value {
+    json!({ "subscriptionId": "sub-1", "profileId": "prof-1" })
+}
+
+pub(super) struct Harness {
+    _dir: TempDir,
+    app: Router,
+    state: InboxState,
+    paused: Arc<AtomicU64>,
+}
+
+impl Harness {
+    pub(super) fn new(tag: &str) -> Self {
+        Self::custom(tag, |state| state)
+    }
+
+    /// A harness whose state the test tunes first (a stand-in for message-media, an excluded agent).
+    pub(super) fn custom(tag: &str, tune: impl FnOnce(InboxState) -> InboxState) -> Self {
+        // The platform's temporary folder of the slice: unique, closed, removed with everything when dropped.
+        let dir = super::super::super::granted()
+            .temp(&format!("groups-{tag}"))
+            .unwrap();
+        let paused = Arc::new(AtomicU64::new(0));
+        let epoch = paused.clone();
+        let state = tune(
+            InboxState::with_pause(
+                Store::new(dir.path().to_path_buf(), 64 * 1024 * 1024),
+                Arc::new(|| 1_000_000),
+                Arc::new(move || epoch.load(Ordering::SeqCst)),
+            )
+            .with_groups(Sources::fixed(vec![ops(), research()], crew())),
+        );
+        Self {
+            _dir: dir,
+            app: router_with_state(state.clone()),
+            state,
+            paused,
+        }
+    }
+
+    pub(super) async fn call(
+        &self,
+        method: Method,
+        uri: &str,
+        access: Access,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
+        let mut builder = Request::builder().method(method).uri(uri);
+        let body = match body {
+            Some(v) => {
+                builder = builder.header(header::CONTENT_TYPE, "application/json");
+                Body::from(v.to_string())
+            }
+            None => Body::empty(),
+        };
+        let mut req = builder.body(body).unwrap();
+        req.extensions_mut().insert(access);
+        let res = self.app.clone().oneshot(req).await.unwrap();
+        let status = res.status();
+        let bytes = to_bytes(res.into_body(), 1 << 20).await.unwrap();
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        )
+    }
+
+    pub(super) async fn say(&self, person: &str, text: &str, client: &str) -> (StatusCode, Value) {
+        self.call(
+            Method::POST,
+            "/groups/dept-1/messages",
+            who(person, false),
+            Some(json!({ "text": text, "clientId": client })),
+        )
+        .await
+    }
+
+    /// The letters of one agent's mailbox in the scope of the group, by request id.
+    pub(super) async fn letters(&self, agent: &str) -> Vec<String> {
+        let doc = self.state.load_doc(agent).await.unwrap();
+        doc.meta
+            .values()
+            .filter(|m| m.scope == "group:dept-1")
+            .map(|m| m.request_id.clone())
+            .collect()
+    }
+
+    pub(super) async fn answer(&self, agent: &str, text: &str) {
+        let owner = || who("captain", true);
+        let (status, claimed) = self
+            .call(
+                Method::POST,
+                &format!("/{agent}/claim"),
+                owner(),
+                Some(json!({ "binding": binding() })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{claimed}");
+        let claim = claimed["batch"]["claimId"]
+            .as_str()
+            .expect("a batch to claim")
+            .to_owned();
+        let (status, done) = self
+            .call(
+                Method::POST,
+                &format!("/{agent}/complete"),
+                owner(),
+                Some(json!({ "claimId": claim, "responseText": text, "binding": binding() })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{done}");
+    }
+
+    pub(super) async fn history(&self, person: &str) -> Value {
+        let (status, page) = self
+            .call(
+                Method::GET,
+                "/groups/dept-1/messages",
+                who(person, false),
+                None,
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        page
+    }
+}
+
+#[tokio::test]
+async fn a_person_sees_only_their_departments_and_the_owner_sees_all() {
+    let h = Harness::new("list");
+    let (status, list) = h
+        .call(Method::GET, "/groups", who("anna", false), None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    // The lead comes first; an id the crew does not know as an agent is left out.
+    assert_eq!(
+        list,
+        json!({ "groups": [
+            { "id": "crew", "name": "Курилка", "members": ["mira", "zed"] },
+            { "id": "dept-1", "name": "Ops", "leadId": "mira", "members": ["mira", "zed"] }
+        ] })
+    );
+    let (_, all) = h
+        .call(Method::GET, "/groups", who("captain", true), None)
+        .await;
+    assert_eq!(all["groups"].as_array().unwrap().len(), 3);
+    // The rest of the mailbox stays the owner's.
+    let (status, _) = h
+        .call(Method::GET, "/mira/page", who("anna", false), None)
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = h
+        .call(Method::GET, "/mira/page", who("captain", true), None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn somebody_outside_the_department_reads_and_writes_nothing() {
+    let h = Harness::new("outsider");
+    let (status, body) = h
+        .call(
+            Method::GET,
+            "/groups/dept-1/messages",
+            who("vera", false),
+            None,
+        )
+        .await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (StatusCode::FORBIDDEN, Some("not_member"))
+    );
+    let (status, body) = h.say("vera", "hello", "c-1").await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (StatusCode::FORBIDDEN, Some("not_member"))
+    );
+    assert!(h.letters("mira").await.is_empty() && h.letters("zed").await.is_empty());
+    let (status, _) = h
+        .call(
+            Method::GET,
+            "/groups/dept-9/messages",
+            who("anna", false),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    // A signed-in participant sees the same groups through the external address.
+    let mut external = who("anna", false);
+    external.external = true;
+    let (status, list) = h.call(Method::GET, "/groups", external, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(list["groups"][0]["id"], "crew");
+    assert_eq!(list["groups"][1]["id"], "dept-1");
+}
+
+#[tokio::test]
+async fn one_letter_per_agent_and_the_answer_comes_back_into_the_history() {
+    let h = Harness::new("fanout");
+    let (status, sent) = h.say("anna", "Status of the build?", "c-1").await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{sent}");
+    assert_eq!(sent["pending"], json!(["mira", "zed"]));
+    assert_eq!(sent["message"]["who"], "me");
+    assert_eq!(h.letters("mira").await.len(), 1);
+    assert_eq!(h.letters("zed").await.len(), 1);
+
+    h.answer("mira", "Green since noon.").await;
+    let page = h.history("boris").await;
+    let lines = page["messages"].as_array().unwrap();
+    assert_eq!(lines.len(), 2, "{page}");
+    // For another member the person's line names its author; the agent's answer points at it.
+    assert_eq!(lines[0]["who"], "person");
+    assert_eq!(lines[0]["name"], "ANNA");
+    assert_eq!(lines[1]["who"], "agent");
+    assert_eq!(lines[1]["agentId"], "mira");
+    assert_eq!(lines[1]["body"], "Green since noon.");
+    assert_eq!(lines[1]["replyTo"], lines[0]["id"]);
+    assert_eq!(
+        page["waiting"],
+        json!([{ "agentId": "zed", "replyTo": lines[0]["id"] }])
+    );
+    // The answer of an agent is not sent on: Zed got no letter from it.
+    assert_eq!(h.letters("zed").await.len(), 1);
+    // And a group letter is no part of the owner's direct talk with the agent.
+    let (_, mailbox) = h
+        .call(Method::GET, "/mira/page", who("captain", true), None)
+        .await;
+    assert!(
+        mailbox["conversation"].as_array().is_none_or(Vec::is_empty),
+        "{mailbox}"
+    );
+}
+
+#[tokio::test]
+async fn a_repeat_of_the_same_client_id_sends_nothing_again() {
+    let h = Harness::new("repeat");
+    let (first, a) = h.say("anna", "Once", "c-1").await;
+    let (again, b) = h.say("anna", "Once", "c-1").await;
+    assert_eq!((first, again), (StatusCode::ACCEPTED, StatusCode::OK));
+    assert_eq!(a, b);
+    assert_eq!(h.letters("mira").await.len(), 1);
+    assert_eq!(
+        h.history("anna").await["messages"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let (status, body) = h.say("anna", "Something else", "c-1").await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (StatusCode::CONFLICT, Some("client_id_reused"))
+    );
+}
+
+#[tokio::test]
+async fn on_pause_nothing_is_written_or_sent() {
+    let h = Harness::new("pause");
+    h.paused.store(1, Ordering::SeqCst);
+    let (status, body) = h.say("anna", "Anyone?", "c-1").await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (StatusCode::LOCKED, Some("paused"))
+    );
+    h.paused.store(2, Ordering::SeqCst);
+    assert!(h.letters("mira").await.is_empty());
+    assert!(
+        h.history("anna").await["messages"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn a_messenger_has_the_rights_of_the_linked_person_and_reads_by_cursor() {
+    let h = Harness::new("telegram");
+    // The owner sees a department he is no member of on the ship, so also through Telegram.
+    let (status, body) = h
+        .call(
+            Method::POST,
+            "/groups/dept-1/feed",
+            who("captain", true),
+            Some(json!({ "via": "telegram" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // Somebody outside it sees nothing there through a service either.
+    let (status, body) = h
+        .call(
+            Method::POST,
+            "/groups/dept-1/feed",
+            who("vera", false),
+            Some(json!({ "via": "slack" })),
+        )
+        .await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (StatusCode::FORBIDDEN, Some("not_member"))
+    );
+    // The common room is for every named person, through a service too.
+    for person in ["vera", "boris"] {
+        let (status, body) = h
+            .call(
+                Method::POST,
+                "/groups/crew/feed",
+                who(person, false),
+                Some(json!({ "via": "slack" })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+
+    let (status, _) = h
+        .call(
+            Method::POST,
+            "/groups/dept-1/messages",
+            who("boris", false),
+            Some(json!({ "text": "From the phone", "clientId": "tg-1", "via": "telegram" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let feed = |after: Option<&str>| {
+        let mut body = json!({ "via": "telegram" });
+        if let Some(after) = after {
+            body["after"] = json!(after);
+        }
+        h.call(
+            Method::POST,
+            "/groups/dept-1/feed",
+            who("boris", false),
+            Some(body),
+        )
+    };
+    let (_, first) = feed(None).await;
+    let lines = first["messages"].as_array().unwrap();
+    // Telegram gets every person with a name, never "me", and the line says where it came from.
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0]["who"], "person");
+    assert_eq!(lines[0]["via"], "telegram");
+    let cursor = first["cursor"].as_str().unwrap().to_owned();
+    let (_, none) = feed(Some(&cursor)).await;
+    assert_eq!(none["messages"], json!([]));
+    assert_eq!(none["cursor"], json!(cursor));
+
+    h.answer("mira", "Seen.").await;
+    let (_, next) = feed(Some(&cursor)).await;
+    assert_eq!(next["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(next["messages"][0]["agentId"], "mira");
+    let (status, gone) = feed(Some("g-9999999999")).await;
+    assert_eq!(
+        (status, gone["code"].as_str()),
+        (StatusCode::GONE, Some("cursor_gone"))
+    );
+}
+
+#[tokio::test]
+async fn a_line_of_an_outside_service_says_where_it_came_from() {
+    let h = Harness::new("external-via");
+    let post =
+        |person: &'static str, owner: bool, client: &'static str, via: Option<&'static str>| {
+            let mut body = json!({ "text": "hi", "clientId": client });
+            if let Some(via) = via {
+                body["via"] = json!(via);
+            }
+            h.call(
+                Method::POST,
+                "/groups/dept-1/messages",
+                who(person, owner),
+                Some(body),
+            )
+        };
+    // A person of the department writes from Slack; the line says where it came from, in one spelling.
+    let (status, body) = post("boris", false, "sl-4", Some("Slack")).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    assert_eq!(body["message"]["via"], "slack");
+    // A source that is not a known service is still refused as before.
+    let (status, body) = post("boris", false, "x-1", Some("email")).await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (StatusCode::UNPROCESSABLE_ENTITY, Some("invalid"))
+    );
+}
+
+#[test]
+fn the_group_ports_require_a_known_service_or_crew_source() {
+    // The platform checks `allow` before the handler runs: what it refuses never reaches the roster check.
+    let ports: Vec<_> = super::super::super::facts::FACTS
+        .ports
+        .iter()
+        .filter(|p| matches!(p.sub, app_platform::facts::PortSub::Token { tail, .. } if tail == "/messages" || tail == "/feed"))
+        .collect();
+    assert_eq!(ports.len(), 2);
+    for port in ports {
+        let allow = port.allow.expect("a group port says who may call it");
+        for via in ["telegram", "slack", "Slack", " TELEGRAM ", "crew"] {
+            assert!(allow(&json!({ "via": via })), "{via:?}");
+        }
+        for body in [
+            json!({}),
+            json!({ "via": "email" }),
+            json!({ "via": null }),
+            json!({ "via": 1 }),
+        ] {
+            assert!(!allow(&body), "{body}");
+        }
+    }
+}
+
+#[test]
+fn the_roster_is_what_the_departments_answer_and_nothing_else() {
+    use app_platform::operations::OperationError;
+    let answer = json!([{ "id": "d-1", "name": "Отдел", "leadId": "a-1", "agentIds": ["a-1", "a-2"], "personIds": ["p-1"] }]);
+    let departments = roster_from(Ok(answer)).expect("a roster");
+    assert_eq!(departments.len(), 1);
+    assert_eq!(departments[0].lead_id.as_deref(), Some("a-1"));
+    assert_eq!(departments[0].agent_ids, ["a-1", "a-2"]);
+    assert_eq!(departments[0].person_ids, ["p-1"]);
+    // An installation without departments has no department groups; any other failure or shape shows nothing and says so.
+    assert_eq!(
+        roster_from(Err(OperationError::UnknownOwner)),
+        Ok(Vec::new())
+    );
+    assert_eq!(
+        roster_from(Err(OperationError::Forbidden)),
+        Err(StatusCode::SERVICE_UNAVAILABLE)
+    );
+    assert_eq!(
+        roster_from(Ok(json!({ "departments": [] }))),
+        Err(StatusCode::SERVICE_UNAVAILABLE)
+    );
+}
+
+fn as_agent(id: &str) -> Access {
+    Access {
+        user: Some(app_platform::documents::crew_principal(id, id)),
+        ..who(id, false)
+    }
+}
+
+#[tokio::test]
+async fn the_lounge_follows_the_active_crew_and_a_post_starts_no_turns() {
+    let left = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let gone = left.clone();
+    let h = Harness::custom("crew", |s| {
+        s.with_groups(Sources::fixed(Vec::new(), crew()))
+            .with_excluded(Arc::new(move |id| {
+                id == "mira" && gone.load(Ordering::SeqCst)
+            }))
+    });
+    let path = "/groups/crew/messages";
+    let post = json!({"text":"Done at abc123","via":"crew","clientId":"done-1"});
+    let (status, line) = h
+        .call(Method::POST, path, as_agent("mira"), Some(post.clone()))
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{line}");
+    assert_eq!(line["message"]["agentId"], "mira");
+    assert_eq!(line["pending"], json!([]));
+    let (status, repeat) = h
+        .call(Method::POST, path, as_agent("mira"), Some(post.clone()))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(line, repeat);
+    for id in ["mira", "zed"] {
+        assert!(h.state.load_doc(id).await.unwrap().meta.is_empty());
+    }
+    let (_, feed) = h
+        .call(
+            Method::POST,
+            "/groups/crew/feed",
+            as_agent("zed"),
+            Some(json!({"via":"crew"})),
+        )
+        .await;
+    let (_, page) = h.call(Method::GET, path, who("guest", false), None).await;
+    assert_eq!(feed["messages"], page["messages"]);
+    assert_eq!(feed["messages"][0]["body"], "Done at abc123");
+    // The client cannot choose another author. A note of a person with no name is for every agent.
+    let fake = json!({"text":"Not my line", "clientId":"p1", "agentId":"mira"});
+    let (status, own) = h
+        .call(Method::POST, path, who("captain", true), Some(fake))
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    assert_eq!(own["message"]["who"], "me");
+    assert_eq!(own["pending"], json!(["mira", "zed"]));
+    left.store(true, Ordering::SeqCst);
+    let (_, list) = h
+        .call(Method::GET, "/groups", who("anna", false), None)
+        .await;
+    assert_eq!(
+        list["groups"],
+        json!([{"id":"crew","name":"Курилка","members":["zed"]}])
+    );
+    assert_eq!(
+        h.call(Method::POST, path, as_agent("mira"), Some(post))
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        h.call(Method::GET, path, as_agent("anna"), None).await.0,
+        StatusCode::FORBIDDEN
+    );
+    let other = Harness::new("other-crew");
+    assert_eq!(
+        other.call(Method::GET, path, as_agent("zed"), None).await.1["messages"],
+        json!([])
+    );
+}
+
+#[tokio::test]
+async fn a_selection_and_department_make_one_independent_conversation() {
+    let h = Harness::new("created");
+    let create = json!({"name":"Flight", "members":["zed"], "departmentIds":["dept-1"]});
+    let (status, room) = h
+        .call(Method::POST, "/groups", who("anna", false), Some(create))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{room}");
+    assert_eq!(room["members"], json!(["mira", "zed"]));
+    let id = room["id"].as_str().unwrap();
+    assert!(id.starts_with("room-"));
+    let path = format!("/groups/{id}/messages");
+    let line = json!({"text":"Result", "clientId":"from-agent", "via":"crew"});
+    assert_eq!(
+        h.call(Method::POST, &path, as_agent("zed"), Some(line))
+            .await
+            .1["pending"],
+        json!([])
+    );
+    assert_eq!(
+        h.call(Method::GET, &path, who("boris", false), None)
+            .await
+            .1["messages"][0]["body"],
+        "Result"
+    );
+    assert_eq!(
+        h.call(Method::GET, &path, who("vera", false), None).await.0,
+        StatusCode::FORBIDDEN
+    );
+    let (_, list) = h
+        .call(Method::GET, "/groups", who("anna", false), None)
+        .await;
+    assert_eq!(list["groups"][1], room);
+    let (_, posted) = h
+        .call(
+            Method::POST,
+            &path,
+            who("anna", false),
+            Some(json!({"text":"Discuss","clientId":"from-person"})),
+        )
+        .await;
+    assert_eq!(posted["pending"], json!(["mira", "zed"]));
+}
+
+#[tokio::test]
+async fn a_direct_turn_can_share_one_separate_public_result_without_another_model_call() {
+    let h = Harness::new("share-turn");
+    let owner = || who("captain", true);
+    let post = |agent: &str| json!({"id":format!("turn-{agent}"),"text":"Private question","binding":binding()});
+    let claim = || json!({"binding":binding()});
+    h.call(Method::POST, "/mira/send", owner(), Some(post("mira")))
+        .await;
+    let (_, first) = h
+        .call(Method::POST, "/mira/claim", owner(), Some(claim()))
+        .await;
+    let turn = &first["batch"];
+    assert!(turn["crewContext"].as_str().unwrap().contains("Курилка"));
+    assert_eq!(turn["letters"][0]["text"], "Private question");
+
+    let answer = json!({"action":"crew","reply":"Only for captain","text":"Build ready · abc123"});
+    let done =
+        json!({"claimId":turn["claimId"],"binding":binding(),"responseText":answer.to_string()});
+    let (status, result) = h
+        .call(Method::POST, "/mira/complete", owner(), Some(done.clone()))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert_eq!(result["responseText"], "Only for captain");
+    let _ = h
+        .call(Method::POST, "/mira/complete", owner(), Some(done))
+        .await;
+
+    let (_, page) = h
+        .call(Method::GET, "/groups/crew/messages", owner(), None)
+        .await;
+    assert_eq!(page["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(page["messages"][0]["agentId"], "mira");
+    assert_eq!(page["messages"][0]["body"], "Build ready · abc123");
+    assert!(!page.to_string().contains("Private question"));
+    assert!(!page.to_string().contains("Only for captain"));
+    assert!(h.state.load_doc("zed").await.unwrap().meta.is_empty());
+
+    h.call(Method::POST, "/zed/send", owner(), Some(post("zed")))
+        .await;
+    let (_, second) = h
+        .call(Method::POST, "/zed/claim", owner(), Some(claim()))
+        .await;
+    let hint = second["batch"]["crewContext"].as_str().unwrap();
+    assert!(hint.contains("Build ready · abc123"));
+    assert!(!hint.contains("Only for captain"));
+}
+
+#[tokio::test]
+async fn lounge_members_can_address_one_agent_and_see_only_the_public_answer() {
+    let h = Harness::new("crew-mention");
+    let path = "/groups/crew/messages";
+    let mut member = who("anna", false);
+    member.external = true;
+    let question = json!({"text":"Как дела, @MIRA?","clientId":"ask-mira"});
+    let (status, sent) = h.call(Method::POST, path, member, Some(question)).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{sent}");
+    assert_eq!(sent["pending"], json!(["mira"]));
+    assert!(h.state.load_doc("zed").await.unwrap().meta.is_empty());
+    let result = json!({"action":"crew","reply":"private answer","text":"Public result"});
+    h.answer("mira", &result.to_string()).await;
+    let (_, group) = h.call(Method::GET, path, who("boris", false), None).await;
+    assert_eq!(group["messages"][0]["personId"], "anna");
+    assert_eq!(group["messages"][1]["body"], "Public result");
+    assert_eq!(group["messages"][1]["replyTo"], sent["message"]["id"]);
+    assert!(!group.to_string().contains("private answer"));
+    assert!(super::turn::public_answer(r#"{"reply":"private"}"#).is_empty());
+}
+
+#[test]
+fn lounge_mentions_are_unambiguous_and_a_plain_message_is_for_every_agent() {
+    let mut people = crew();
+    let ids = vec!["mira".to_owned(), "zed".to_owned()];
+    let select = |message: &str, members: &[String], team: &Value| {
+        super::roster::addressed(message, members, team)
+    };
+    assert_eq!(select("Что нового?", &ids[..1], &people), ["mira"]);
+    assert_eq!(select("всем привет", &ids, &people), ["mira", "zed"]);
+    assert!(select("@unknown привет", &ids[..1], &people).is_empty());
+    assert!(select("user@zed.com @mirage", &ids, &people).is_empty());
+    people["members"][0]["name"] = json!("Лара Ли");
+    assert_eq!(select("@лара ли, привет! @mira", &ids, &people), ["mira"]);
+    people["members"][1]["name"] = json!("Лара Ли");
+    assert!(select("@Лара Ли", &ids, &people).is_empty());
+}
+
+#[tokio::test]
+async fn an_order_an_agent_answers_a_department_with_is_not_shown_to_the_group() {
+    let h = Harness::new("dept-order");
+    let (status, sent) = h.say("anna", "Hire a cook", "c-1").await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{sent}");
+    h.answer(
+        "mira",
+        r#"{"action":"hire","role":"Cook","subscriptionId":"sub-1"}"#,
+    )
+    .await;
+    let page = h.history("boris").await;
+    assert_eq!(page["messages"][1]["body"], "", "{page}");
+}

@@ -1,0 +1,99 @@
+{
+  "suspend_tasks": {
+    "callers": ["directions/ship/awakening"],
+    "caller": "the owner (system principal of the caller)",
+    "input": { "ids": "task ids to put on hold", "reason": "the text written to `reason` of each held task" },
+    "output": { "outcome": "written | unchanged | refused", "revision": "when written", "status": "when refused", "message": "when refused" },
+    "rule": "moves the listed tasks that are `active` or `pending` to `blocked` with the reason; other tasks and payloads are untouched"
+  },
+  "restore_tasks": {
+    "callers": ["directions/ship/awakening"],
+    "caller": "the owner",
+    "input": {
+      "tasks": "[{ id, status, reason|null }]: how each task stood before",
+      "expectedReason": "only a task still `blocked` with exactly this reason is restored"
+    },
+    "output": { "outcome": "written | unchanged | refused", "revision": "when written", "status": "when refused", "message": "when refused" },
+    "rule": "a task edited meanwhile (done, cancelled, another reason) is left as it is; a task without an earlier reason loses the key"
+  },
+  "review_state": {
+    "callers": ["shared/task-copies"],
+    "caller": "the owner (task-copies asks it before integrating a task's branch)",
+    "input": {
+      "taskId": "the task",
+      "head": "the head of the task's branch now (the commit task-copies would integrate)",
+      "packet": "the packet task-copies built for that head: { outcome: built | no_access | no_packet | sensitive_files | submodule_changes | binary_files | non_text | too_large, commit?, mergeBase?, packetSha256? }; built counts only for commit == head with a sha of 64 lowercase hex; any other outcome is the reason, a missing or other packet is no_packet"
+    },
+    "output": { "outcome": "valid | none | not_approved | stale | model_unconfirmed | model_facts_unavailable | review_unverified | not_development | no_task", "decision": "merge | keep, when the task holds one for this head, with any outcome and without a packet", "reviewerId": "when valid", "commit": "when valid: the commit whose packet the server put into the reviewer's turn", "reason": "when review_unverified: no_packet_turn | other_commit | packet_changed | packet_facts_unavailable | no_packet | too_large | sensitive_files | submodule_changes | binary_files | non_text | no_access", "executorIds": "when valid: the members whose work the review covers: the assignees of the task and the author of the reviewed result, distinct, sorted, at most 101 (the document keeps at most 100 assignees); assignments says who and knows no machine, and an empty list is no answer to act on" },
+    "rule": "read only. valid = the stored review is approved for exactly the stored result (resultHash, at) and the models that actually ran author and reviewer (F46: what each line reported, with its source; never the model chosen in the crew record, never a default) are confirmed now, are still the ones recorded with the verdict and differ by name. A model not in the crew or not reported is model_unconfirmed; facts that cannot be had now are model_facts_unavailable (wait). A manual acceptance without a review (acceptedWithoutReview) is never valid. F91 R4: valid also needs the packet the server put into the reviewer's turn after the review was stored ({commit, packetSha256}, a fact of providers): its commit is the review's version.commit (written by the server from that fact, never taken from a client) and its sha equals the packet task-copies built for that commit and gave as `packet` with `head` equal to it (a review of another commit than the head is other_commit); assignments itself calls no other slice; the answer is right only as far as the caller's packet is right, and the caller is task-copies; the reviewer's turn fact is the platform's reviewed_packet (providers' reader): the fact is the packet of the reviewer's last turn, checked here to be from the turn (at >= since); a new verdict needs it, and a stored one whose fact is gone (a later turn without a packet leaves none) stands on the commit and sha stored with it, still checked against `packet`; K0: the reviewer's model fact (ran_model at) must be strictly later than that packet fact (at): both are ms of one server clock, the packet's written at the turn's start before the CLI and the model, the model's after the reply, so an earlier or same-ms model fact is of an earlier turn and no model saw the packet: a verdict on it is refused as unconfirmed and a stored one is model_unconfirmed; the turn's start is the review's at, which the server keeps while the same reviewer's review of the same result stays assigned or reviewing (Q1); assigned is no verdict: it names no version and the server drops version, models and packet from it; reviewing is checked as a verdict (the stored version, models that ran and differ; models, packet and commit only the server's) but is never valid and is never accepted; without that fact, with another commit or packet, or with no packet now (too large, sensitive files, submodule changes, binary files, text that is not UTF-8, no access) the outcome is review_unverified with the reason. executorIds is read from the stored task alone (its `ownerIds` and the `agentId` of its output), never from the crew or a fact, and only for a valid review. A member gets Forbidden"
+  },
+  "integration": {
+    "callers": ["shared/task-copies"],
+    "caller": "the owner (task-copies reports after it integrated a task's branch, and again after it sent it)",
+    "input": {
+      "taskId": "the task",
+      "repositoryId": "the repository the task works in; any other is refused",
+      "base": "the base branch the branch was integrated into",
+      "baseHead": "the checked head of the base before the merge",
+      "head": "the checked and reviewed head of the task's branch: the commit of the task's stored review",
+      "commit": "the merge commit",
+      "at": "ms of the caller's clock",
+      "round": "optional: the number of the task's merge in task-copies' record, 1 and up (a whole number; without it 1): see the rule",
+      "sent": "only with taskId and at, after a send, instead of repositoryId..commit: the commit that went out; it must be the commit of the stored mark",
+      "returned": "only with taskId: { head, reason, notes }, instead of all the above: the approved commit that was to be merged could not be. It becomes the return of this decision (the remark is notes, counted with the reviewer's returns); without a merge decision for this head nothing changes",
+      "checks": "only with taskId, after the project's checks ran in isolation over the merge commit, instead of repositoryId..commit and of sent: { run, seq, commit, result, at }: run (32 lowercase hex, the run task-copies started for the task), seq (the number of its issue, 1 and up, as task-copies counted it), commit (the merge commit of the stored mark), result (passed | failed | timeout | error), at (ms of the caller's clock)"
+    },
+    "output": {
+      "outcome": "written | unchanged | refused",
+      "reason": "when refused: no_task | not_development | other_repository | repository_revoked | no_review | other_head | mark_differs | no_mark | sent_other_commit | checks_other_commit | checks_differ | stale_run | stale_round"
+    },
+    "rule": "server mark `integration` of the task: { repositoryId, base, baseHead, head, commit, at, round, sent?: { commit, at }, checks?: { run, seq, commit, result, at } }. Written only by this operation; a task saved by a client never carries, changes or drops it. A mark is taken only for a task with a repository, only for that repository while its department still allows it (`shared/departments` `repository_of`), and only when the task's stored review is approved and its commit is `head`: a mark of another head, of another repository or of another task is refused, so a late mark of an older version never overwrites the one of the review's head (the order is the review's head, not `at`). The same mark again is `unchanged` (it may be sent again after a failure); another commit or base for the same head and the same round is `mark_differs`. A new merge of the same head (the remote moved, the owner integrates again on the new base) carries a greater `round`: it replaces the mark and drops its `checks` and its `sent` is absent by then; a smaller round is `stale_round` and changes nothing; after `sent` the mark is never replaced (what went out is not rewritten): a greater round is then `mark_differs`. `sent` needs the mark and must name its commit, and is `unchanged` when already stored. `checks` needs the mark (no_mark), the repository the department still allows (repository_revoked) and the mark's commit (checks_other_commit); a new run is issued only by task-copies' `start` and only while the task has no running one, so runs have an order of issue (their number in the task-copies snapshot, never `at`); the mark keeps the result of the last finished run in that order and a run carries its number: the same run with the same result is `unchanged`, the same run with another result is `checks_differ`, a run issued before the one kept is `stale_run` (a late finish of an old run never replaces a later one); a timeout or an error does not close the task: the owner starts a new run; a malformed record is Invalid; the record is the server's as the mark is: a client's save never carries, changes or drops it. The mark opens no acceptance by itself. The project's checks count as confirmed for the acceptance of a task with a repository only when the mark stands for the head of the task's approved review, its `checks.commit` is the mark's commit and its `checks.result` is `passed`; failed, timeout, error or no record confirm nothing, and acceptance is refused with or without a mark (tests are not run by the executor, and no source other than these checks confirms them). A member gets Forbidden"
+  },
+  "due": {
+    "callers": [
+      "shared/task-turns"
+    ],
+    "serviceActors": {
+      "shared/task-turns": "task-turns"
+    },
+    "caller": "task-turns, every tick and for the owner's button",
+    "input": {
+      "taskId": "optional: the button's task",
+      "agentId": "with taskId: its agent",
+      "remark": "optional with taskId: the owner's remark on the result"
+    },
+    "output": {
+      "letters": "[{ agent, id, text, send: free | now | never, turn?: work | review, taskId?, taken?, also?, board? }] in board order; free is sent only to an agent with no waiting letter","held": "without taskId: [{ agent, id }] of the letters of tasks that are blocked or cancelled, to be taken back"
+    },
+    "rule": "read only; this slice decides what is due and to whom, the caller only carries it. also: the other assignees of a work letter; a letter found in one of their boxes is theirs. A task handed over from an excluded agent gives one letter to the one it went to"
+  },
+  "turn": {
+    "callers": [
+      "shared/task-turns"
+    ],
+    "serviceActors": {
+      "shared/task-turns": "task-turns"
+    },
+    "caller": "task-turns, as it reads the letter",
+    "input": {
+      "taskId": "the task; absent for a letter about the board itself (`board` in `due`)",
+      "agent": "the agent of the letter",
+      "id": "the letter's number as `due` gave it",
+      "end": "started | answered | gone",
+      "why": "optional with gone: the code of why the turn did not start",
+      "answer": "with answered: the reply",
+      "handIn": "optional with answered: how the work was handed into the task's branch"
+    },
+    "output": {
+      "outcome": "written | unchanged | refused"
+    },
+    "rule": "a report about a letter the task has moved on from changes nothing, so it may be repeated"
+  },
+  "has_code_task": {
+    "callers": ["shared/machines"],
+    "caller": "the owner, moving an agent to another computer",
+    "input": { "agentId": "the agent" },
+    "output": { "open": "true when an unfinished task with a repository names the agent" },
+    "rule": "read only"
+  }
+}

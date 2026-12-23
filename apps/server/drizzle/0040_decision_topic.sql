@@ -1,1 +1,0 @@
-ALTER TABLE "requests" ADD COLUMN "decision_topic" text;

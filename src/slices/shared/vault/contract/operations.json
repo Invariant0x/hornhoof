@@ -1,0 +1,74 @@
+{
+  "line": {
+    "callers": [
+      "shared/providers"
+    ],
+    "serviceActors": {
+      "shared/providers": "providers"
+    },
+    "caller": "shared/providers, as its service account, when a line of an agent is about to start",
+    "input": {
+      "agent": "the agent of the line",
+      "task": "the task of the line; absent for a line without one"
+    },
+    "output": {
+      "url": "the listener on this computer the line takes from",
+      "token": "the line's own, for Authorization: Bearer"
+    },
+    "rule": "GET url gives {entries: [{id, name, site, login}]}; POST url/take {name, reason} gives {name, login, secret} and writes who took it, for which task, why and when. Without a reason it is refused"
+  },
+  "line_end": {
+    "callers": [
+      "shared/providers"
+    ],
+    "serviceActors": {
+      "shared/providers": "providers"
+    },
+    "caller": "shared/providers, as its service account, when the line ends, also from a drop",
+    "input": {
+      "token": "as line gave it"
+    },
+    "output": {},
+    "rule": "the token takes nothing any more; an unknown one changes nothing"
+  },
+  "agent": {
+    "callers": [
+      "shared/machines"
+    ],
+    "serviceActors": {
+      "shared/machines": "machines"
+    },
+    "caller": "shared/machines, as its service account, after it has seen that the agent sits on the computer that asks and has a turn of this server there",
+    "input": {
+      "agent": "the agent of the turn",
+      "task": "the task of the turn; absent for a turn without one",
+      "name": "the entry to take; absent for the list",
+      "reason": "what for, one line"
+    },
+    "output": {
+      "status": "as the listener of a line would answer",
+      "body": "its answer: the entries, the key, or the error in words"
+    },
+    "rule": "a taking is written in the entry's log before it is given, with the agent and the task"
+  },
+  "secret": {
+    "callers": [
+      "shared/repository",
+      "shared/task-copies"
+    ],
+    "serviceActors": {
+      "shared/repository": "repository",
+      "shared/task-copies": "task-copies"
+    },
+    "caller": "as a service account: shared/repository when the owner saves the repository, shared/task-copies when the server's git talks to it",
+    "input": {
+      "entry": "the id of the entry",
+      "reason": "what for, one line"
+    },
+    "output": {
+      "login": "may be empty",
+      "secret": "the key"
+    },
+    "rule": "written in the entry's log before it is given, as a taking of the owner"
+  }
+}

@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hornhoof · Install</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b121b;
+      --panel: #131e2c;
+      --border: #25384d;
+      --text: #e6eef8;
+      --muted: #93a9c2;
+      --accent: #66d9ef;
+      --warn: #f5b971;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      padding: 20px 14px 40px;
+    }
+    .wrap { max-width: 720px; margin: 0 auto; }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+    h1 { font-size: 1.4rem; margin: 0; letter-spacing: 0.02em; }
+    .langs, .tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+    button {
+      background: var(--panel);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 12px;
+      font-size: 0.92rem;
+      cursor: pointer;
+    }
+    button[aria-pressed="true"], button[aria-selected="true"] {
+      border-color: var(--accent);
+      color: var(--accent);
+      font-weight: 600;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      margin-top: 14px;
+    }
+    .subtitle { color: var(--muted); margin: 6px 0 14px; font-size: 0.95rem; }
+    pre {
+      margin: 0;
+      padding: 12px;
+      background: #080e16;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow-x: auto;
+      font-size: 0.86rem;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; align-items: center; }
+    .note { color: var(--warn); font-size: 0.88rem; margin-top: 12px; }
+    ul { margin: 10px 0 0; padding-left: 20px; color: var(--muted); font-size: 0.92rem; }
+    li { margin-bottom: 6px; }
+    .copied { color: var(--accent); font-size: 0.88rem; }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <header>
+      <h1 id="title">Hornhoof · Install</h1>
+      <div class="langs" role="group" aria-label="Language">
+        <button type="button" data-lang="en" aria-pressed="true">EN</button>
+        <button type="button" data-lang="ru" aria-pressed="false">RU</button>
+        <button type="button" data-lang="pt-BR" aria-pressed="false">pt-BR</button>
+      </div>
+    </header>
+
+    <p class="subtitle" id="lead"></p>
+
+    <div class="tabs" role="tablist" aria-label="Operating system">
+      <button type="button" role="tab" id="tab-macos" aria-controls="installPanel" data-os="macos" aria-selected="true">macOS</button>
+      <button type="button" role="tab" id="tab-linux" aria-controls="installPanel" data-os="linux" aria-selected="false">Linux</button>
+      <button type="button" role="tab" id="tab-windows" aria-controls="installPanel" data-os="windows" aria-selected="false">Windows</button>
+    </div>
+
+    <section class="card" id="installPanel" role="tabpanel" aria-labelledby="tab-macos" aria-live="polite">
+      <pre id="command"></pre>
+      <div class="row">
+        <button type="button" id="copyBtn"></button>
+        <span class="copied" id="copyStatus"></span>
+      </div>
+      <ul id="checks"></ul>
+      <p class="note" id="dockerNote"></p>
+    </section>
+  </main>
+
+  <script>
+    const COPY = {
+      en: {
+        title: "Hornhoof · Install",
+        lead: "Choose your operating system. The bootstrapper checks platform, SHA-256 checksum, and Docker readiness before running.",
+        copy: "Copy command",
+        copied: "Copied",
+        copyFallback: "Select and press Ctrl+C / Cmd+C to copy",
+        checks: [
+          "Platform and CPU architecture are verified before unpacking.",
+          "Archive and Rust CLI SHA-256 checksums are checked before execution; any mismatch stops immediately.",
+          "If Docker is missing or stopped, the installer displays setup steps and lets you re-check."
+        ],
+        docker: {
+          macos: "Requires Docker Desktop for macOS (Linux containers). No sudo needed.",
+          linux: "Requires Docker Engine or Docker Desktop for Linux with local Unix socket access.",
+          windows: "Requires Docker Desktop for Windows with WSL 2 and Linux containers enabled."
+        },
+        cmds: {
+          macos: "sh ~/Downloads/hornhoof.sh",
+          linux: "sh ~/Downloads/hornhoof.sh",
+          windows: 'powershell -NoProfile -ExecutionPolicy Bypass -File "$HOME\\Downloads\\hornhoof.ps1"'
+        }
+      },
+      ru: {
+        title: "Hornhoof · Установка",
+        lead: "Выберите операционную систему. Загрузчик проверяет платформу, контрольную сумму SHA-256 и готовность Docker до запуска.",
+        copy: "Скопировать команду",
+        copied: "Скопировано",
+        copyFallback: "Выделите и нажмите Ctrl+C или Cmd+C",
+        checks: [
+          "Платформа и архитектура процессора проверяются до распаковки.",
+          "Контрольные суммы SHA-256 архива и Rust CLI сверяются до исполнения; любое расхождение останавливает запуск.",
+          "Если Docker не установлен или остановлен, установщик покажет инструкцию и предложит повторить проверку."
+        ],
+        docker: {
+          macos: "Требуется Docker Desktop для macOS (контейнеры Linux). Права sudo не нужны.",
+          linux: "Требуется Docker Engine или Docker Desktop для Linux с доступом к локальному Unix-сокету.",
+          windows: "Требуется Docker Desktop для Windows с включённым WSL 2 и режимом Linux-контейнеров."
+        },
+        cmds: {
+          macos: "sh ~/Downloads/hornhoof.sh",
+          linux: "sh ~/Downloads/hornhoof.sh",
+          windows: 'powershell -NoProfile -ExecutionPolicy Bypass -File "$HOME\\Downloads\\hornhoof.ps1"'
+        }
+      },
+      "pt-BR": {
+        title: "Hornhoof · Instalação",
+        lead: "Escolha o sistema operacional. O instalador verifica plataforma, SHA-256 e Docker antes de executar.",
+        copy: "Copiar comando",
+        copied: "Copiado",
+        copyFallback: "Selecione e pressione Ctrl+C ou Cmd+C",
+        checks: [
+          "Plataforma e arquitetura da CPU são verificadas antes de extrair.",
+          "Os hashes SHA-256 do pacote e do CLI Rust são validados antes da execução; qualquer divergência interrompe o processo.",
+          "Se o Docker estiver ausente ou parado, o instalador mostra as instruções e permite verificar novamente."
+        ],
+        docker: {
+          macos: "Requer Docker Desktop para macOS (contêineres Linux). Não requer sudo.",
+          linux: "Requer Docker Engine ou Docker Desktop para Linux com acesso ao socket Unix local.",
+          windows: "Requer Docker Desktop para Windows com WSL 2 e contêineres Linux ativados."
+        },
+        cmds: {
+          macos: "sh ~/Downloads/hornhoof.sh",
+          linux: "sh ~/Downloads/hornhoof.sh",
+          windows: 'powershell -NoProfile -ExecutionPolicy Bypass -File "$HOME\\Downloads\\hornhoof.ps1"'
+        }
+      }
+    };
+
+    let lang = "en";
+    let os = "macos";
+
+    function render() {
+      const t = COPY[lang];
+      document.documentElement.lang = lang;
+      document.title = t.title;
+      document.getElementById("title").textContent = t.title;
+      document.getElementById("lead").textContent = t.lead;
+      document.getElementById("command").textContent = t.cmds[os];
+      document.getElementById("copyBtn").textContent = t.copy;
+      document.getElementById("copyStatus").textContent = "";
+      document.getElementById("dockerNote").textContent = t.docker[os];
+      document.getElementById("installPanel").setAttribute("aria-labelledby", "tab-" + os);
+      const list = document.getElementById("checks");
+      list.innerHTML = "";
+      for (const item of t.checks) {
+        const li = document.createElement("li");
+        li.textContent = item;
+        list.appendChild(li);
+      }
+      document.querySelectorAll("[data-lang]").forEach((b) => {
+        b.setAttribute("aria-pressed", String(b.dataset.lang === lang));
+      });
+      document.querySelectorAll("[data-os]").forEach((b) => {
+        b.setAttribute("aria-selected", String(b.dataset.os === os));
+      });
+    }
+
+    document.querySelectorAll("[data-lang]").forEach((b) => {
+      b.addEventListener("click", () => { lang = b.dataset.lang; render(); });
+    });
+    document.querySelectorAll("[data-os]").forEach((b) => {
+      b.addEventListener("click", () => { os = b.dataset.os; render(); });
+    });
+    function copyWithFallback(text) {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      let ok = false;
+      try { ok = document.execCommand("copy"); } catch {}
+      document.body.removeChild(ta);
+      return ok;
+    }
+
+    document.getElementById("copyBtn").addEventListener("click", async () => {
+      const cmd = COPY[lang].cmds[os];
+      let copied = false;
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        try {
+          await navigator.clipboard.writeText(cmd);
+          copied = true;
+        } catch {}
+      }
+      if (!copied) copied = copyWithFallback(cmd);
+      if (copied) {
+        document.getElementById("copyStatus").textContent = COPY[lang].copied;
+      } else {
+        const range = document.createRange();
+        range.selectNodeContents(document.getElementById("command"));
+        const sel = window.getSelection();
+        if (sel) {
+          sel.removeAllRanges();
+          sel.addRange(range);
+        }
+        document.getElementById("copyStatus").textContent = COPY[lang].copyFallback;
+      }
+    });
+
+    render();
+  </script>
+</body>
+</html>

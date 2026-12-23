@@ -1,0 +1,26 @@
+{
+  "route": "POST /api/shared/task-copies/{taskId}/integrate",
+  "refusal": {
+    "status": 409,
+    "body": {
+      "code": "review_required | review_stale (another commit named, the head moved, or review_state's answer older than 10 s under the lock) | … (every refusal of integrate)",
+      "error": "the message",
+      "files": "when the refusal names files (conflict)",
+      "reason": "review_required only: why, one code — the outcome of the head's packet when it is not built (whatever review_state answered), else review_state's sub-reason when it has one, else its outcome; what is not a code (1–64 of a-z 0-9 _) is unavailable"
+    }
+  },
+  "reasons": {
+    "review_state outcomes": "none | not_approved | stale | model_unconfirmed | model_facts_unavailable | not_development | no_task | unavailable (assignments not answering)",
+    "review_unverified sub-reasons": "no_packet_turn | other_commit | packet_changed | packet_facts_unavailable | no_packet | too_large | sensitive_files | submodule_changes | binary_files | non_text | no_access; without one, review_unverified",
+    "wording": "the owner's phrase for each code is the task-copies UI's (fork-crewui), not the server's"
+  },
+  "reviewStateInput": {
+    "taskId": "the task",
+    "head": "the checked head of task-<taskId> on the mirror",
+    "packet": "the packet of that head, built by task-copies before the step (no STEP_LOCK held): {outcome: built, commit, mergeBase, packetSha256} — never its text; not built, only {outcome} (no_packet | sensitive_files | submodule_changes | binary_files | non_text | too_large)",
+    "trust": "review_state's answer is as true as the caller's packet; the one caller is task-copies (integrate)"
+  },
+  "integrated_unrecorded": "502: the merge is in the mirror and the record could not be saved (disk, quota); nothing was told; the same integrate again finds the merge of that head on the base's first-parent line (the first commit whose second parent is the head), records it with its parents, the rule snapshot and round 1, and tells it, making no second merge; a head that came into the base another way has no merge of its own to find and stays already_integrated",
+  "reintegration": "round (1 and up) numbers the merges of one task in its record: the first integrate is round 1. When the task is integrated, not sent, and the base of the mirror moved ahead of the base before its merge (the remote moved and prepare brought it in), integrate makes a new merge on the new base: round + 1, a new merge commit, a new record of its parents and a new snapshot of the check rules; the checks of the earlier round are void and a run of it is not counted. The same head on the same base is still `unchanged` and touches no git. After a send there is no new round. The gate is as for the first (the review of the very head)",
+  "order": "before the step, with no lock: the record is read, the head of a checked task found, its packet built on the mirror and review_state asked (the moment of its answer kept, monotonic); under STEP_LOCK only the head is compared with that one (moved: review_stale), an answer older than 10 s is review_stale (W1: a retry asks again), and the gate applied"
+}

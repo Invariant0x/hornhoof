@@ -1,0 +1,123 @@
+import { useEffect, useState, type FormEvent } from "react";
+import { api, errorText } from "#api";
+import { Button, Field, Notice, Select } from "#controls";
+import { useCopy, type Copy } from "#locale";
+import { AddEntry, listEntries, type Entry } from "../../../vault/ui/web";
+import s from "./repository.module.css";
+
+type Record = { url: string; branch: string; entry: string };
+
+const en = {
+  title: "Repository",
+  url: "Link",
+  branch: "Branch",
+  key: "Key from the vault",
+  choose: "Choose an entry",
+  add: "New key",
+  save: "Save",
+  saving: "Asking the repository…",
+  saved: "The repository answered. Saved.",
+  failed: "That did not work. Try again.",
+};
+
+export const words: Copy<typeof en> = {
+  en,
+  ru: {
+    title: "Репозиторий",
+    url: "Ссылка",
+    branch: "Ветка",
+    key: "Ключ из хранилища",
+    choose: "Выберите запись",
+    add: "Новый ключ",
+    save: "Сохранить",
+    saving: "Спрашиваю репозиторий…",
+    saved: "Репозиторий ответил. Сохранено.",
+    failed: "Не получилось. Попробуйте ещё раз.",
+  },
+  "pt-BR": {
+    title: "Repositório",
+    url: "Link",
+    branch: "Ramo",
+    key: "Chave do cofre",
+    choose: "Escolha um item",
+    add: "Nova chave",
+    save: "Salvar",
+    saving: "Perguntando ao repositório…",
+    saved: "O repositório respondeu. Salvo.",
+    failed: "Não deu certo. Tente de novo.",
+  },
+};
+
+const path = "/api/shared/repository";
+
+/** The ship's repository as the owner named it; only the owner is answered. */
+export const readRepository = (signal?: AbortSignal) => api<Record>(path, { signal });
+
+export default function Repository() {
+  const t = useCopy(words);
+  const [record, setRecord] = useState<Record>({ url: "", branch: "main", entry: "" });
+  const [entries, setEntries] = useState<Entry[]>([]);
+  const [adding, setAdding] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState<{ text: string; error: boolean }>();
+
+  const failed = (error: unknown) => setSaid({ text: errorText(error, {}, t.failed), error: true });
+  useEffect(() => {
+    // Nothing saved yet is an answer of `null`, which `api` refuses as silence.
+    readRepository().then(setRecord, () => {});
+    listEntries().then(setEntries, failed);
+  }, []);
+
+  const change = (part: Partial<Record>) => {
+    setSaid(undefined);
+    setRecord((old) => ({ ...old, ...part }));
+  };
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setSaid(undefined);
+    try {
+      setRecord(await api<Record>(path, { method: "PUT", body: JSON.stringify(record) }));
+      setSaid({ text: t.saved, error: false });
+    } catch (error) {
+      failed(error);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className={s.root} aria-label={t.title}>
+      <h3>{t.title}</h3>
+      {adding ? (
+        <AddEntry
+          onCancel={() => setAdding(false)}
+          onAdded={(entry) => {
+            setEntries((old) => [...old, entry]);
+            change({ entry: entry.id });
+            setAdding(false);
+          }}
+        />
+      ) : (
+        <form className={s.form} onSubmit={save}>
+          <Field label={t.url} value={record.url} onChange={(e) => change({ url: e.target.value })} required />
+          <Field label={t.branch} value={record.branch} onChange={(e) => change({ branch: e.target.value })} required />
+          <Select
+            aria-label={t.key}
+            value={record.entry}
+            onChange={(entry) => change({ entry })}
+            options={[
+              { value: "", label: t.choose },
+              ...entries.map((e) => ({ value: e.id, label: e.name })),
+            ]}
+          />
+          <Button onClick={() => setAdding(true)}>{t.add}</Button>
+          {said && <Notice error={said.error}>{said.text}</Notice>}
+          <Button type="submit" variant="primary" disabled={busy || !record.entry}>
+            {busy ? t.saving : t.save}
+          </Button>
+        </form>
+      )}
+    </section>
+  );
+}
