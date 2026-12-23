@@ -62,7 +62,6 @@
 }
 .progress {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
   gap: 6px;
   margin-top: 13px;
 }
@@ -88,16 +87,8 @@
   gap: 18px;
   margin-bottom: 22px;
 }
-.mark,
-.portrait {
-  flex-shrink: 0;
-}
-.portrait {
-  clip-path: var(--ui-cut);
-  object-fit: cover;
-  object-position: 50% 31%;
-}
 .mark {
+  flex-shrink: 0;
   display: grid;
   place-items: center;
   width: 88px;
@@ -124,8 +115,7 @@
 .heading:focus-within .mark svg {
   transform: translateY(-2px) scale(1.06);
 }
-.heading:not([data-step="1"]) .mark,
-.heading:not([data-step="1"]) .portrait {
+.heading:not([data-step="1"]) .mark {
   width: 54px;
   height: 62px;
 }
@@ -202,13 +192,11 @@
     gap: 13px;
     margin-bottom: 19px;
   }
-  .mark,
-  .portrait {
+  .mark {
     width: 70px;
     height: 84px;
   }
-  .heading:not([data-step="1"]) .mark,
-  .heading:not([data-step="1"]) .portrait {
+  .heading:not([data-step="1"]) .mark {
     width: 47px;
     height: 56px;
   }
@@ -224,9 +212,7 @@
     padding-top: 6px;
   }
   .mark,
-  .portrait,
-  .heading[data-step="1"] .mark,
-  .heading[data-step="1"] .portrait {
+  .heading[data-step="1"] .mark {
     width: 54px;
     height: 62px;
   }

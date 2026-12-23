@@ -34,8 +34,6 @@ use app_platform::{
 const SLICE_ID: &str = "shared/control";
 const STATE_PATH: &str = "state/control.json";
 const MAX_BODY: usize = 4 * 1024;
-/// Upper bound on one-time legacy clock import (100 years in seconds).
-const MAX_IMPORT_SECONDS: u64 = 100 * 365 * 24 * 3600;
 
 type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
 type Shared = Arc<Mutex<Service>>;
@@ -50,13 +48,9 @@ struct Persisted {
     elapsed_ms: u64,
     started_at_ms: Option<u64>,
     generation: u64,
+    /// Set by the versions that took a browser's old counter over: that write was no resume.
     #[serde(default)]
     imported: bool,
-    /// The project already had work when this clock was born (an upgraded project). Only then may the one-time
-    /// legacy counter of a browser be imported; a new project starts at zero. Decided once, at birth, by the
-    /// server; a file written before this rule has no mark and refuses the import (fail-closed).
-    #[serde(default)]
-    legacy: bool,
     /// When the first approved plan was launched: the count runs from here. Unset until then, and in a file of an
     /// older version, whose clock ran since the ship's birth.
     #[serde(default)]
@@ -67,10 +61,9 @@ enum Storage {
     Disk(SliceStore),
     #[cfg(test)]
     Memory,
-    /// A disk store whose writes fail while the flag is set: as a full disk (`true` in the last field) or with
-    /// a plain I/O error.
+    /// A disk store whose writes fail while the flag is set.
     #[cfg(test)]
-    Flaky(SliceStore, Arc<std::sync::atomic::AtomicBool>, bool),
+    Flaky(SliceStore, Arc<std::sync::atomic::AtomicBool>),
 }
 
 impl Storage {
@@ -80,7 +73,7 @@ impl Storage {
             #[cfg(test)]
             Storage::Memory => Ok(None),
             #[cfg(test)]
-            Storage::Flaky(store, _, _) => store.read_json(STATE_PATH),
+            Storage::Flaky(store, _) => store.read_json(STATE_PATH),
         }
     }
 
@@ -90,13 +83,11 @@ impl Storage {
             #[cfg(test)]
             Storage::Memory => Ok(()),
             #[cfg(test)]
-            Storage::Flaky(store, failing, full_disk) => {
-                if !failing.load(std::sync::atomic::Ordering::SeqCst) {
-                    store.write_json(STATE_PATH, value)
-                } else if *full_disk {
+            Storage::Flaky(store, failing) => {
+                if failing.load(std::sync::atomic::Ordering::SeqCst) {
                     Err(StoreError::Quota)
                 } else {
-                    Err(StoreError::Io(std::io::Error::other("disk is failing")))
+                    store.write_json(STATE_PATH, value)
                 }
             }
         }
@@ -117,15 +108,8 @@ struct Service {
 }
 
 impl Service {
-    /// `existed`: the project had work before this clock was born. Asked only when no state is saved yet.
-    fn restore(
-        storage: Storage,
-        clock: Clock,
-        publish_global: bool,
-        existed: bool,
-        launch: Launch,
-    ) -> Self {
-        let slot = Self::read_slot(&storage, clock(), publish_global, existed);
+    fn restore(storage: Storage, clock: Clock, publish_global: bool, launch: Launch) -> Self {
+        let slot = Self::read_slot(&storage, clock(), publish_global);
         let mut service = Self {
             storage,
             slot,
@@ -158,11 +142,11 @@ impl Service {
     fn reread(&mut self) {
         if matches!(self.slot, Slot::Corrupted) {
             let now_ms = (self.clock)();
-            self.slot = Self::read_slot(&self.storage, now_ms, self.publish_global, false);
+            self.slot = Self::read_slot(&self.storage, now_ms, self.publish_global);
         }
     }
 
-    fn read_slot(storage: &Storage, now_ms: u64, publish_global: bool, existed: bool) -> Slot {
+    fn read_slot(storage: &Storage, now_ms: u64, publish_global: bool) -> Slot {
         match storage.read() {
             Ok(Some(mut saved)) => {
                 let resume_at = resume_mark(&saved);
@@ -190,25 +174,20 @@ impl Service {
                     app_core::pause::publish_resume_at_ms(None);
                     app_core::pause::set(false);
                 }
-                // Born now: the decision about the legacy import is written at once, before any wizard or
-                // owner, so a restart after the project gets work cannot turn a new project into an old one.
+                // Born now and written at once: the facts tell a clock at zero from no clock at all.
                 let state = Persisted {
                     paused: false,
                     elapsed_ms: 0,
                     started_at_ms: None,
                     generation: 0,
                     imported: false,
-                    legacy: existed,
                     launched_at_ms: None,
                 };
-                // Until this record is on disk the decision lives only in memory: a restart would decide it
-                // again from whatever the project holds by then. So the import stays closed until a later
-                // write (the first look, a pause, the import itself) saves it.
                 let persisted = match storage.write(&state) {
                     Ok(()) => true,
                     Err(error) => {
                         eprintln!(
-                            "Часы компании: запись рождения не сохранена ({:?}); перенос времени закрыт до успешной записи",
+                            "Часы компании: запись рождения не сохранена ({:?})",
                             error.code()
                         );
                         false
@@ -241,7 +220,7 @@ impl Service {
         if !*persisted && self.storage.write(state).is_ok() {
             *persisted = true;
         }
-        Ok(make_snapshot(state, now_ms, can_control, *persisted))
+        Ok(make_snapshot(state, now_ms, can_control))
     }
 
     fn transition(
@@ -272,7 +251,6 @@ impl Service {
                 started_at_ms: None,
                 generation: state.generation.saturating_add(1),
                 imported: state.imported,
-                legacy: state.legacy,
                 launched_at_ms: state.launched_at_ms,
             }
         } else {
@@ -282,7 +260,6 @@ impl Service {
                 started_at_ms: Some(now_ms),
                 generation: state.generation.saturating_add(1),
                 imported: state.imported,
-                legacy: state.legacy,
                 launched_at_ms: state.launched_at_ms,
             }
         };
@@ -291,7 +268,16 @@ impl Service {
             if self.publish_global {
                 app_core::pause::set(true);
             }
-            *persisted = self.storage.write(&next).is_ok();
+            *persisted = match self.storage.write(&next) {
+                Ok(()) => true,
+                Err(error) => {
+                    eprintln!(
+                        "Часы компании: пауза не сохранена ({:?}); после перезапуска работа продолжится",
+                        error.code()
+                    );
+                    false
+                }
+            };
             *state = next;
         } else {
             save_to_storage(&self.storage, &next)?;
@@ -302,51 +288,7 @@ impl Service {
                 app_core::pause::set(false);
             }
         }
-        Ok(make_snapshot(state, now_ms, true, *persisted))
-    }
-
-    fn import_once(&mut self, expected_generation: u64, seconds: u64) -> Result<Snapshot, Failure> {
-        if seconds > MAX_IMPORT_SECONDS {
-            return Err(error_json(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "Некорректное значение накопленного времени",
-            ));
-        }
-        self.refresh();
-        let now_ms = (self.clock)();
-        let Slot::Ready { state, persisted } = &mut self.slot else {
-            return Err(storage_corrupted());
-        };
-        if state.generation != expected_generation {
-            return Err(stale_generation(state));
-        }
-        if state.imported {
-            return Err(conflict("Накопленное время уже было перенесено", state));
-        }
-        if !state.legacy {
-            return Err(conflict(
-                "Новый проект начинает время с нуля: перенос из браузера не применяется",
-                state,
-            ));
-        }
-        if state.paused {
-            return Err(conflict("Нельзя перенести время во время паузы", state));
-        }
-        let current = elapsed_ms(state, now_ms);
-        let imported_ms = seconds.saturating_mul(1000);
-        let next = Persisted {
-            paused: false,
-            elapsed_ms: current.max(imported_ms),
-            started_at_ms: Some(now_ms),
-            generation: state.generation.saturating_add(1),
-            imported: true,
-            legacy: state.legacy,
-            launched_at_ms: state.launched_at_ms,
-        };
-        save_to_storage(&self.storage, &next)?;
-        *state = next;
-        *persisted = true;
-        Ok(make_snapshot(state, now_ms, true, true))
+        Ok(make_snapshot(state, now_ms, true))
     }
 }
 
@@ -414,24 +356,13 @@ struct Snapshot {
     seconds: u64,
     elapsed_ms: u64,
     generation: u64,
-    server_now_ms: u64,
-    imported: bool,
     can_control: bool,
-    /// The client may send the one-time legacy import (an upgraded project that has not imported yet).
-    can_import: bool,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct TransitionRequest {
     generation: u64,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ImportRequest {
-    generation: u64,
-    seconds: u64,
 }
 
 fn elapsed_ms(state: &Persisted, now_ms: u64) -> u64 {
@@ -467,18 +398,14 @@ fn resume_mark(saved: &Persisted) -> Option<u64> {
     saved.started_at_ms
 }
 
-/// `saved`: the state, and with it the legacy decision, is on disk. An unsaved decision never opens the import.
-fn make_snapshot(state: &Persisted, now_ms: u64, can_control: bool, saved: bool) -> Snapshot {
+fn make_snapshot(state: &Persisted, now_ms: u64, can_control: bool) -> Snapshot {
     let elapsed = elapsed_ms(state, now_ms);
     Snapshot {
         paused: state.paused,
         seconds: elapsed / 1000,
         elapsed_ms: elapsed,
         generation: state.generation,
-        server_now_ms: now_ms,
-        imported: state.imported,
         can_control,
-        can_import: saved && state.legacy && !state.imported,
     }
 }
 
@@ -493,7 +420,6 @@ pub(super) fn router() -> Router {
             ),
             Arc::new(app_core::clock::now_ms),
             true,
-            project_existed(),
             Arc::new(recorded_launch),
         );
         build_router(service)
@@ -504,19 +430,10 @@ pub(super) fn router() -> Router {
             Storage::Memory,
             Arc::new(app_core::clock::now_ms),
             false,
-            false,
             Arc::new(|| Some(Some(None))),
         );
         build_router(service)
     }
-}
-
-/// Whether the project already had work before the server clock: its shared document has committed changes.
-/// A new project (empty volume) has none when the clock is born at the first start, before the wizard.
-/// Read through the platform's read-only view of public records (no other slice is imported).
-#[cfg(not(test))]
-fn project_existed() -> bool {
-    app_platform::documents::read_records(&[]).is_some_and(|r| r.revision > 0)
 }
 
 fn build_router(service: Service) -> Router {
@@ -525,7 +442,6 @@ fn build_router(service: Service) -> Router {
         .route("/", get(get_status))
         .route("/pause", post(post_pause))
         .route("/resume", post(post_resume))
-        .route("/import", post(post_import))
         .layer(DefaultBodyLimit::max(MAX_BODY))
         .layer(middleware::map_response(no_store))
         .with_state(state)
@@ -794,30 +710,6 @@ fn handle_transition(
     }
 }
 
-async fn post_import(
-    State(service): State<Shared>,
-    headers: HeaderMap,
-    access: Option<Extension<Access>>,
-    body: Result<Json<ImportRequest>, JsonRejection>,
-) -> Response {
-    if let Err(err) = authorize(&headers, access, true) {
-        return fail(err);
-    }
-    let Ok(Json(req)) = body else {
-        return fail(error_json(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "Ожидается JSON вида {generation, seconds}",
-        ));
-    };
-    let Ok(mut guard) = service.lock() else {
-        return fail(storage_corrupted());
-    };
-    match guard.import_once(req.generation, req.seconds) {
-        Ok(snap) => Json(snap).into_response(),
-        Err(err) => fail(err),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -844,7 +736,6 @@ mod tests {
             started_at_ms: Some(1_000),
             generation: 1,
             imported: false,
-            legacy: false,
             launched_at_ms: Some(0),
         };
         store.write_json(STATE_PATH, &running).unwrap();
@@ -915,6 +806,25 @@ mod tests {
         }
     }
 
+    /// A file of a version with the one-time import: its marks are read or passed over, and the time stays.
+    #[test]
+    fn a_file_written_when_the_import_existed_still_reads() {
+        let dir = TempDir::new("import-marks");
+        let store = dir.store(1 << 20);
+        let (_, clock) = fake_clock(500_000);
+        store
+            .write_json(
+                STATE_PATH,
+                &json!({"paused": false, "elapsed_ms": 4_000, "started_at_ms": 496_000, "generation": 1, "imported": true, "legacy": true}),
+            )
+            .unwrap();
+        let told = Arc::new(Mutex::new(Some(Some(Some(0)))));
+        assert_eq!(seconds(&mut flight(&store, &clock, &told)), 8);
+        let saved: Persisted = store.read_json(STATE_PATH).unwrap().unwrap();
+        assert!(saved.imported);
+        assert_eq!(resume_mark(&saved), None, "an import is no resume");
+    }
+
     /// A project launched long ago, as every older test assumes: nothing it counted is cut.
     fn launched() -> Launch {
         Arc::new(|| Some(Some(Some(0))))
@@ -930,7 +840,6 @@ mod tests {
         Service::restore(
             Storage::Disk(store.clone()),
             clock.clone(),
-            false,
             false,
             Arc::new(move || *told.lock().unwrap()),
         )
@@ -1040,13 +949,11 @@ mod tests {
         );
     }
 
-    /// An upgraded project (it existed before the clock), as every older test assumes.
     fn test_router(store: SliceStore, clock: Clock, publish_global: bool) -> Router {
         build_router(Service::restore(
             Storage::Disk(store),
             clock,
             publish_global,
-            true,
             launched(),
         ))
     }
@@ -1133,12 +1040,8 @@ mod tests {
         assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
         assert_eq!(body["canControl"], false);
 
-        for path in ["/pause", "/resume", "/import"] {
-            let payload = if path == "/import" {
-                json!({"generation": 0, "seconds": 10})
-            } else {
-                json!({"generation": 0})
-            };
+        for path in ["/pause", "/resume"] {
+            let payload = json!({"generation": 0});
             let (status, _, _) = read_json_response(
                 app.clone()
                     .oneshot(post_request(
@@ -1360,325 +1263,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn import_existing_seconds_succeeds_once_and_rejects_repeats() {
-        let tmp = TempDir::new("import");
-        let (now, clock) = fake_clock(500_000);
-        let app = test_router(tmp.store(1024 * 1024), Arc::clone(&clock), false);
-
-        // Reject out-of-range import
-        let (status, _, _) = read_json_response(
-            app.clone()
-                .oneshot(post_request(
-                    "/import",
-                    json!({"generation": 0, "seconds": MAX_IMPORT_SECONDS + 1}),
-                    Some(access(true, false)),
-                ))
-                .await
-                .unwrap(),
-        )
-        .await;
-        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-
-        // Valid one-time import of 3600s
-        let (status, _, body) = read_json_response(
-            app.clone()
-                .oneshot(post_request(
-                    "/import",
-                    json!({"generation": 0, "seconds": 3600}),
-                    Some(access(true, false)),
-                ))
-                .await
-                .unwrap(),
-        )
-        .await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(body["seconds"], 3600);
-        assert_eq!(body["imported"], true);
-        assert_eq!(body["generation"], 1);
-
-        // Second import with updated generation is rejected
-        let (status, _, _) = read_json_response(
-            app.clone()
-                .oneshot(post_request(
-                    "/import",
-                    json!({"generation": 1, "seconds": 9999}),
-                    Some(access(true, false)),
-                ))
-                .await
-                .unwrap(),
-        )
-        .await;
-        assert_eq!(status, StatusCode::CONFLICT);
-
-        // Clock continues forward from 3600s
-        now.store(505_000, Ordering::SeqCst);
-        let (_, _, body) = read_json_response(
-            app.clone()
-                .oneshot(get_request(Some(access(true, false)), "127.0.0.1:3000"))
-                .await
-                .unwrap(),
-        )
-        .await;
-        assert_eq!(body["seconds"], 3605);
-    }
-
-    /// A project the server clock is born into: `existed` says whether the project already had work before
-    /// (an upgraded project) or is brand new (an empty project created by the wizard).
-    fn project_router(store: SliceStore, clock: Clock, existed: bool) -> Router {
-        build_router(Service::restore(
-            Storage::Disk(store),
-            clock,
-            false,
-            existed,
-            launched(),
-        ))
-    }
-
-    #[tokio::test]
-    async fn a_new_project_starts_at_zero_even_with_an_old_browser_counter_and_never_imports() {
-        let tmp = TempDir::new("import-new");
-        let (now, clock) = fake_clock(500_000);
-        let app = project_router(tmp.store(1024 * 1024), Arc::clone(&clock), false);
-
-        let (_, _, body) = read_json_response(
-            app.clone()
-                .oneshot(get_request(Some(access(true, false)), "127.0.0.1:3000"))
-                .await
-                .unwrap(),
-        )
-        .await;
-        assert_eq!(body["seconds"], 0);
-        assert_eq!(body["canImport"], false, "the client must not even try");
-
-        // The browser still holds the old game's 1687 s: the import is refused and changes nothing, every time.
-        for _ in 0..2 {
-            let (status, _, body) = read_json_response(
-                app.clone()
-                    .oneshot(post_request(
-                        "/import",
-                        json!({"generation": 0, "seconds": 1687}),
-                        Some(access(true, false)),
-                    ))
-                    .await
-                    .unwrap(),
-            )
-            .await;
-            assert_eq!(status, StatusCode::CONFLICT);
-            assert_eq!(body["generation"], 0);
-            assert_eq!(body["paused"], false);
-        }
-        now.store(503_000, Ordering::SeqCst);
-        let (_, _, body) = read_json_response(
-            app.clone()
-                .oneshot(get_request(Some(access(true, false)), "127.0.0.1:3000"))
-                .await
-                .unwrap(),
-        )
-        .await;
-        assert_eq!(body["seconds"], 3);
-        assert_eq!(body["imported"], false);
-        assert_eq!(body["generation"], 0);
-
-        // The decision is the server's and survives a restart: the reborn service still refuses.
-        let app = project_router(tmp.store(1024 * 1024), Arc::clone(&clock), true);
-        let (status, _, _) = read_json_response(
-            app.oneshot(post_request(
-                "/import",
-                json!({"generation": 0, "seconds": 1687}),
-                Some(access(true, false)),
-            ))
-            .await
-            .unwrap(),
-        )
-        .await;
-        assert_eq!(status, StatusCode::CONFLICT);
-    }
-
-    #[tokio::test]
-    async fn a_birth_lost_to_an_io_error_keeps_the_import_closed_until_saved() {
-        failed_birth_keeps_the_import_closed(
-            "import-unsaved-birth-io",
-            false,
-            StatusCode::INTERNAL_SERVER_ERROR,
-        )
-        .await;
-    }
-
-    #[tokio::test]
-    async fn a_birth_lost_to_a_full_disk_keeps_the_import_closed_until_saved() {
-        failed_birth_keeps_the_import_closed(
-            "import-unsaved-birth-quota",
-            true,
-            StatusCode::INSUFFICIENT_STORAGE,
-        )
-        .await;
-    }
-
-    /// An upgraded project whose birth record could not be written: the decision lives only in memory, and a
-    /// restart would decide it again from whatever the project holds by then. No import until it is saved; the
-    /// refused import changes nothing.
-    async fn failed_birth_keeps_the_import_closed(
-        tag: &str,
-        full_disk: bool,
-        refused_with: StatusCode,
-    ) {
-        let tmp = TempDir::new(tag);
-        let (_now, clock) = fake_clock(500_000);
-        let failing = Arc::new(std::sync::atomic::AtomicBool::new(true));
-        let app = build_router(Service::restore(
-            Storage::Flaky(tmp.store(1024 * 1024), Arc::clone(&failing), full_disk),
-            clock,
-            false,
-            true,
-            launched(),
-        ));
-        let state_file = tmp.0.join(STATE_PATH);
-        let get = || {
-            let app = app.clone();
-            async move {
-                read_json_response(
-                    app.oneshot(get_request(Some(access(true, false)), "127.0.0.1:3000"))
-                        .await
-                        .unwrap(),
-                )
-                .await
-            }
-        };
-
-        let (status, _, body) = get().await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(body["seconds"], 0);
-        assert_eq!(
-            body["canImport"], false,
-            "the birth record is not on disk yet"
-        );
-        assert!(!state_file.exists());
-
-        let (status, _, _) = read_json_response(
-            app.clone()
-                .oneshot(post_request(
-                    "/import",
-                    json!({"generation": 0, "seconds": 1687}),
-                    Some(access(true, false)),
-                ))
-                .await
-                .unwrap(),
-        )
-        .await;
-        assert_eq!(status, refused_with);
-        let (_, _, body) = get().await;
-        assert_eq!(body["seconds"], 0);
-        assert_eq!(body["imported"], false);
-        assert_eq!(body["canImport"], false);
-
-        // The disk recovers: the next look saves the decision made at birth, and only then the import opens.
-        failing.store(false, Ordering::SeqCst);
-        let (_, _, body) = get().await;
-        assert_eq!(body["canImport"], true);
-        let saved: Value = serde_json::from_slice(&fs::read(&state_file).unwrap()).unwrap();
-        assert_eq!(saved["legacy"], true);
-        assert_eq!(saved["imported"], false);
-
-        let (status, _, body) = read_json_response(
-            app.clone()
-                .oneshot(post_request(
-                    "/import",
-                    json!({"generation": 0, "seconds": 1687}),
-                    Some(access(true, false)),
-                ))
-                .await
-                .unwrap(),
-        )
-        .await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(body["seconds"], 1687);
-        assert_eq!(body["canImport"], false);
-    }
-
-    #[tokio::test]
-    async fn an_old_saved_clock_without_the_project_mark_refuses_the_import() {
-        // A control.json written before this rule (no `legacy`) and not yet imported: its birth cannot be
-        // judged any more, so the import is refused (fail-closed) even if the project has work by now.
-        let tmp = TempDir::new("import-old-file");
-        let store = tmp.store(1024 * 1024);
-        store
-            .write_json(
-                STATE_PATH,
-                &json!({"paused": false, "elapsed_ms": 4000, "started_at_ms": 496_000, "generation": 0, "imported": false}),
-            )
-            .unwrap();
-        let (_now, clock) = fake_clock(500_000);
-        let app = project_router(tmp.store(1024 * 1024), Arc::clone(&clock), true);
-        let (status, _, body) = read_json_response(
-            app.clone()
-                .oneshot(post_request(
-                    "/import",
-                    json!({"generation": 0, "seconds": 1687}),
-                    Some(access(true, false)),
-                ))
-                .await
-                .unwrap(),
-        )
-        .await;
-        assert_eq!(status, StatusCode::CONFLICT);
-        assert_eq!(body["generation"], 0);
-        let (_, _, body) = read_json_response(
-            app.oneshot(get_request(Some(access(true, false)), "127.0.0.1:3000"))
-                .await
-                .unwrap(),
-        )
-        .await;
-        assert_eq!(body["seconds"], 8);
-        assert_eq!(body["imported"], false);
-        assert_eq!(body["generation"], 0);
-        assert_eq!(body["canImport"], false);
-    }
-
-    #[tokio::test]
-    async fn an_upgraded_project_keeps_its_time_once() {
-        let tmp = TempDir::new("import-upgraded");
-        let (_now, clock) = fake_clock(500_000);
-        let app = project_router(tmp.store(1024 * 1024), Arc::clone(&clock), true);
-
-        let (_, _, body) = read_json_response(
-            app.clone()
-                .oneshot(get_request(Some(access(true, false)), "127.0.0.1:3000"))
-                .await
-                .unwrap(),
-        )
-        .await;
-        assert_eq!(body["canImport"], true);
-
-        let (status, _, body) = read_json_response(
-            app.clone()
-                .oneshot(post_request(
-                    "/import",
-                    json!({"generation": 0, "seconds": 1687}),
-                    Some(access(true, false)),
-                ))
-                .await
-                .unwrap(),
-        )
-        .await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(body["seconds"], 1687);
-        assert_eq!(body["imported"], true);
-        assert_eq!(body["canImport"], false);
-
-        let (status, _, _) = read_json_response(
-            app.oneshot(post_request(
-                "/import",
-                json!({"generation": 1, "seconds": 9999}),
-                Some(access(true, false)),
-            ))
-            .await
-            .unwrap(),
-        )
-        .await;
-        assert_eq!(status, StatusCode::CONFLICT);
-    }
-
-    #[tokio::test]
     async fn restores_and_publishes_global_pause_gate_and_fails_closed_on_corruption() {
         let _guard = app_platform::work::pause_test_guard().await;
         let tmp = TempDir::new("global");
@@ -1788,6 +1372,26 @@ mod tests {
         assert_eq!(status, StatusCode::INSUFFICIENT_STORAGE);
     }
 
+    #[test]
+    fn a_birth_and_a_pause_the_disk_refused_are_saved_by_a_later_look() {
+        let dir = TempDir::new("unsaved-pause");
+        let store = dir.store(1 << 20);
+        let (_, clock) = fake_clock(10_000);
+        let failing = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let mut service = Service::restore(
+            Storage::Flaky(store.clone(), Arc::clone(&failing)),
+            clock,
+            false,
+            launched(),
+        );
+        service.transition(true, 0).unwrap();
+        assert!(store.read_json::<Persisted>(STATE_PATH).unwrap().is_none());
+        failing.store(false, Ordering::SeqCst);
+        service.snapshot(true).unwrap();
+        let saved: Persisted = store.read_json(STATE_PATH).unwrap().unwrap();
+        assert!(saved.paused);
+    }
+
     #[tokio::test]
     async fn a_record_that_could_not_be_read_at_start_is_read_again() {
         let tmp = TempDir::new("reread");
@@ -1823,7 +1427,6 @@ mod tests {
             started_at_ms,
             generation,
             imported,
-            legacy: false,
             launched_at_ms: Some(0),
         };
         assert_eq!(resume_mark(&p(false, Some(5), 0, false)), None);
@@ -1917,7 +1520,7 @@ mod tests {
         let tmp = TempDir::new("restarts-before-first-look");
         let (now, clock) = fake_clock(1_000_000);
         for step in 0..3u64 {
-            let _app = project_router(tmp.store(1024 * 1024), Arc::clone(&clock), false);
+            let _app = test_router(tmp.store(1024 * 1024), Arc::clone(&clock), false);
             now.store(1_000_000 + (step + 1) * 60_000, Ordering::SeqCst);
             let saved: Value = tmp
                 .store(1024 * 1024)
@@ -1927,7 +1530,7 @@ mod tests {
             assert_eq!(saved["started_at_ms"], Value::Null, "restart {step}");
             assert_eq!(saved["elapsed_ms"], 0, "restart {step}");
         }
-        let app = project_router(tmp.store(1024 * 1024), Arc::clone(&clock), false);
+        let app = test_router(tmp.store(1024 * 1024), Arc::clone(&clock), false);
         now.store(1_250_000, Ordering::SeqCst);
         let (_, _, body) = read_json_response(
             app.clone()
@@ -1951,8 +1554,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn delay_before_first_transition_or_import_never_backcounts_and_upgrade_active_clock_preserves()
-     {
+    async fn delay_before_first_transition_never_backcounts_and_upgrade_active_clock_preserves() {
         // Delay before first POST /pause (no prior GET) freezes at 0s, not idle process time
         let tmp_pause = TempDir::new("fresh-pause");
         let (now_p, clock_p) = fake_clock(1_000_000);
@@ -1974,28 +1576,6 @@ mod tests {
         assert_eq!(body["seconds"], 0);
         assert_eq!(body["elapsedMs"], 0);
         assert_eq!(body["generation"], 1);
-
-        // Delay before first POST /import does not back-count idle time over smaller legacy seconds
-        let tmp_imp = TempDir::new("fresh-import");
-        let (now_i, clock_i) = fake_clock(1_000_000);
-        let app_i = test_router(tmp_imp.store(1024 * 1024), Arc::clone(&clock_i), false);
-        now_i.store(1_207_000, Ordering::SeqCst);
-        let (status, _, body) = read_json_response(
-            app_i
-                .clone()
-                .oneshot(post_request(
-                    "/import",
-                    json!({"generation": 0, "seconds": 60}),
-                    Some(access(true, false)),
-                ))
-                .await
-                .unwrap(),
-        )
-        .await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(body["seconds"], 60);
-        assert_eq!(body["elapsedMs"], 60_000);
-        assert_eq!(body["imported"], true);
 
         // Existing/upgraded active state file with started_at_ms=null resumes active clock on restore
         let tmp_upg = TempDir::new("upgrade-active");

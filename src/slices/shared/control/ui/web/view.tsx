@@ -20,8 +20,6 @@ import {
 } from "./clock";
 import styles from "./control.module.css";
 
-export type { CompanyClockOptions } from "./clock";
-
 export type CompanyClock = {
   paused: boolean;
   seconds: number;
@@ -266,8 +264,8 @@ function useClockInternal({ hosted, owner, initialElapsed, started }: CompanyClo
   const state = useSyncExternalStore(controller.subscribe, controller.getState, controller.getState);
 
   useEffect(() => {
-    controller.updateOptions({ hosted, owner, initialElapsed, started: isStarted });
-  }, [controller, hosted, owner, initialElapsed, isStarted]);
+    controller.updateOptions({ owner, started: isStarted });
+  }, [controller, owner, isStarted]);
 
   useEffect(() => {
     controller.start();

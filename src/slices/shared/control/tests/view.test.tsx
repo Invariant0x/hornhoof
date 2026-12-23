@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "#api";
 import { LocaleProvider } from "#locale";
 import {
@@ -99,13 +99,9 @@ class FakeServer {
   elapsedMs = 0;
   startedAtMs: number | null = null;
   generation = 0;
-  imported = false;
-  /** The project existed before the server clock (an upgraded project): only then is a legacy import allowed. */
-  legacy = true;
   statusCalls = 0;
   pauseCalls = 0;
   resumeCalls = 0;
-  importCalls = 0;
 
   constructor(private readonly now: () => number) {}
 
@@ -118,13 +114,9 @@ class FakeServer {
     const elapsed = this.currentElapsedMs();
     return {
       paused: this.paused,
-      seconds: Math.floor(elapsed / 1000),
       elapsedMs: elapsed,
       generation: this.generation,
-      serverNowMs: this.now(),
-      imported: this.imported,
       canControl,
-      canImport: this.legacy && !this.imported,
     };
   }
 
@@ -153,18 +145,6 @@ class FakeServer {
         if (gen !== this.generation || !this.paused) throw new ApiError(409, "Stale generation");
         this.paused = false;
         this.startedAtMs = this.now();
-        this.generation += 1;
-        return this.snapshot(canControl);
-      },
-      importSeconds: async (gen, seconds) => {
-        this.importCalls += 1;
-        if (!canControl) throw new ApiError(403, "Forbidden");
-        if (!this.legacy || gen !== this.generation || this.imported || this.paused) {
-          throw new ApiError(409, "Already imported");
-        }
-        this.elapsedMs = Math.max(this.currentElapsedMs(), seconds * 1000);
-        this.startedAtMs = this.now();
-        this.imported = true;
         this.generation += 1;
         return this.snapshot(canControl);
       },
@@ -298,65 +278,6 @@ describe("company clock controller behavior", () => {
     expect(timers.activeCount()).toBe(0);
   });
 
-  it("imports legacy initialElapsed once for local owner and never repeats", async () => {
-    let clockMs = 20_000;
-    const now = () => clockMs;
-    const server = new FakeServer(now);
-    const syncBus = new MemorySyncBus();
-    const timers = new FakeTimers();
-    const host = new FakeHostEvents();
-
-    const ctrl = createCompanyClockController(
-      { hosted: true, owner: true, initialElapsed: 420.9 },
-      { now, transport: server.transport(true), syncBus, timers: timers.api, hostEvents: host },
-    );
-    await flushMicrotasks();
-
-    expect(server.importCalls).toBe(1);
-    expect(ctrl.getState().seconds).toBe(420);
-
-    // Updating options or reconciling never triggers a second import
-    ctrl.updateOptions({ hosted: true, owner: true, initialElapsed: 999 });
-    clockMs += 2_000;
-    await ctrl.reconcile();
-    await flushMicrotasks();
-    expect(server.importCalls).toBe(1);
-    expect(ctrl.getState().seconds).toBe(422);
-
-    ctrl.dispose();
-    expect(timers.activeCount()).toBe(0);
-  });
-
-  it("a new project never imports the old game counter of the same browser and starts at zero", async () => {
-    const clockMs = 20_000;
-    const now = () => clockMs;
-    const server = new FakeServer(now);
-    server.legacy = false;
-    const timers = new FakeTimers();
-
-    // The browser still holds hornhoof.ship.active-seconds.v1 = 1687 from an old game.
-    const ctrl = createCompanyClockController(
-      { hosted: true, owner: true, initialElapsed: 1687 },
-      {
-        now,
-        transport: server.transport(true),
-        syncBus: new MemorySyncBus(),
-        timers: timers.api,
-        hostEvents: new FakeHostEvents(),
-      },
-    );
-    await flushMicrotasks();
-    await ctrl.reconcile();
-    await flushMicrotasks();
-
-    expect(server.importCalls).toBe(0);
-    expect(server.imported).toBe(false);
-    expect(ctrl.getState().seconds).toBe(0);
-
-    ctrl.dispose();
-    expect(timers.activeCount()).toBe(0);
-  });
-
   it("blocks non-owner and external sessions from opening modal or mutating", async () => {
     const clockMs = 10_000;
     const server = new FakeServer(() => clockMs);
@@ -376,7 +297,6 @@ describe("company clock controller behavior", () => {
     );
     await flushMicrotasks();
 
-    expect(server.importCalls).toBe(0);
     ctrl.request(true);
     expect(ctrl.getState().confirmOpen).toBe(false);
     expect(server.pauseCalls).toBe(0);
@@ -403,8 +323,9 @@ describe("company clock controller behavior", () => {
     );
     await flushMicrotasks();
 
-    // Another tab advances generation without reaching this tab's sync bus
-    await server.transport(true).importSeconds(0, 50);
+    // Another tab paused and resumed without reaching this tab's sync bus
+    server.elapsedMs = 50_000;
+    server.generation = 2;
 
     ctrl.request(true);
     await ctrl.confirmPause();
@@ -489,13 +410,12 @@ describe("company clock controller behavior", () => {
 
     expect(timers.activeCount()).toBe(0);
     expect(server.statusCalls).toBe(0);
-    expect(server.importCalls).toBe(0);
     expect(ctrl.getState()).toMatchObject({ ready: false, seconds: 0, canControl: false });
 
     // 3m27s pass before onboarding finishes; focus/sync/reconcile/request are all ignored
     clockMs += 207_000;
     host.triggerFocusOrVisible();
-    syncBus.post({ paused: false, elapsedMs: 99_000, generation: 1, imported: false, sentAtMs: clockMs });
+    syncBus.post({ paused: false, elapsedMs: 99_000, generation: 1 });
     await ctrl.reconcile();
     ctrl.request(true);
     await flushMicrotasks();
@@ -507,7 +427,7 @@ describe("company clock controller behavior", () => {
     expect(notifications).toBe(0);
 
     // Transition started false -> true initializes clock at 0 and notifies existing subscriber
-    ctrl.updateOptions({ hosted: true, owner: true, initialElapsed: 0, started: true });
+    ctrl.updateOptions({ owner: true, started: true });
     await flushMicrotasks();
 
     expect(server.statusCalls).toBe(1);
@@ -521,7 +441,7 @@ describe("company clock controller behavior", () => {
     expect(notifications).toBeGreaterThan(beforeTick);
 
     // Transition started true -> false tears down timers cleanly
-    ctrl.updateOptions({ hosted: true, owner: true, initialElapsed: 0, started: false });
+    ctrl.updateOptions({ owner: true, started: false });
     expect(timers.activeCount()).toBe(0);
     expect(ctrl.getState()).toMatchObject({ ready: false, canControl: false });
 
@@ -530,60 +450,27 @@ describe("company clock controller behavior", () => {
     expect(timers.activeCount()).toBe(0);
   });
 
-  it("defers legacy import and unhosted wall-clock until started=true without back-counting", async () => {
+  it("starts the unhosted wall-clock only with started=true, without back-counting", async () => {
     let clockMs = 10_000;
-    const now = () => clockMs;
-    const server = new FakeServer(now);
-    const hostedTimers = new FakeTimers();
-    const hostedCtrl = createCompanyClockController(
-      { hosted: true, owner: true, initialElapsed: 180, started: false },
-      {
-        now,
-        transport: server.transport(true),
-        syncBus: new MemorySyncBus(),
-        timers: hostedTimers.api,
-        hostEvents: new FakeHostEvents(),
-      },
-    );
-
-    const unhostedTimers = new FakeTimers();
-    const unhostedCtrl = createCompanyClockController(
+    const timers = new FakeTimers();
+    const ctrl = createCompanyClockController(
       { hosted: false, owner: true, initialElapsed: 0, started: false },
-      {
-        now,
-        syncBus: new MemorySyncBus(),
-        timers: unhostedTimers.api,
-        hostEvents: new FakeHostEvents(),
-      },
+      { now: () => clockMs, syncBus: new MemorySyncBus(), timers: timers.api, hostEvents: new FakeHostEvents() },
     );
 
-    // 3m27s idle while unstarted
     clockMs += 207_000;
-    await flushMicrotasks();
-    expect(server.statusCalls).toBe(0);
-    expect(server.importCalls).toBe(0);
-    expect(hostedTimers.activeCount()).toBe(0);
-    expect(unhostedTimers.activeCount()).toBe(0);
-    expect(unhostedCtrl.getState()).toMatchObject({ ready: false, seconds: 0 });
+    expect(timers.activeCount()).toBe(0);
+    expect(ctrl.getState()).toMatchObject({ ready: false, seconds: 0 });
 
-    // Enabling started=true runs legacy import once (180s, not 207s) and starts unhosted at 0s
-    hostedCtrl.updateOptions({ hosted: true, owner: true, initialElapsed: 180, started: true });
-    unhostedCtrl.updateOptions({ hosted: false, owner: true, initialElapsed: 0, started: true });
-    await flushMicrotasks();
-
-    expect(server.statusCalls).toBe(1);
-    expect(server.importCalls).toBe(1);
-    expect(hostedCtrl.getState()).toMatchObject({ ready: true, seconds: 180 });
-    expect(unhostedCtrl.getState()).toMatchObject({ ready: true, seconds: 0 });
+    ctrl.updateOptions({ owner: true, started: true });
+    expect(ctrl.getState()).toMatchObject({ ready: true, seconds: 0 });
 
     clockMs += 5_000;
-    unhostedTimers.flushTimeouts();
-    expect(unhostedCtrl.getState().seconds).toBe(5);
+    timers.flushTimeouts();
+    expect(ctrl.getState().seconds).toBe(5);
 
-    hostedCtrl.dispose();
-    unhostedCtrl.dispose();
-    expect(hostedTimers.activeCount()).toBe(0);
-    expect(unhostedTimers.activeCount()).toBe(0);
+    ctrl.dispose();
+    expect(timers.activeCount()).toBe(0);
   });
 
   it("ignores late responses, stale generations, and broadcasts that would cause late unpause", async () => {
@@ -593,7 +480,7 @@ describe("company clock controller behavior", () => {
     const timers = new FakeTimers();
     const host = new FakeHostEvents();
 
-    let resolveImport!: (snap: ControlSnapshot) => void;
+    let resolveResume!: (snap: ControlSnapshot) => void;
     let resolveLateStatus!: (snap: ControlSnapshot) => void;
     let statusCalls = 0;
 
@@ -602,14 +489,10 @@ describe("company clock controller behavior", () => {
         statusCalls += 1;
         if (statusCalls === 1) {
           return Promise.resolve({
-            paused: false,
-            seconds: 0,
+            paused: true,
             elapsedMs: 0,
-            generation: 0,
-            serverNowMs: now(),
-            imported: false,
+            generation: 1,
             canControl: true,
-            canImport: true,
           });
         }
         return new Promise((resolve) => {
@@ -618,77 +501,49 @@ describe("company clock controller behavior", () => {
       },
       pause: async (gen) => ({
         paused: true,
-        seconds: 10,
         elapsedMs: 10_000,
         generation: gen + 1,
-        serverNowMs: now(),
-        imported: true,
         canControl: true,
-        canImport: false,
       }),
-      resume: async (gen) => ({
-        paused: false,
-        seconds: 10,
-        elapsedMs: 10_000,
-        generation: gen + 1,
-        serverNowMs: now(),
-        imported: true,
-        canControl: true,
-        canImport: false,
-      }),
-      importSeconds: () =>
+      resume: () =>
         new Promise((resolve) => {
-          resolveImport = resolve;
+          resolveResume = resolve;
         }),
     };
 
     const ctrl = createCompanyClockController(
-      { hosted: true, owner: true, initialElapsed: 90, started: true },
+      { hosted: true, owner: true, initialElapsed: 0, started: true },
       { now, transport, syncBus, timers: timers.api, hostEvents: host },
     );
     await flushMicrotasks();
 
-    // Another tab already imported (gen 1) and paused (gen 2) before our importSeconds resolves
-    syncBus.post({
-      paused: true,
+    // A resume is on its way while another tab has resumed and paused again (gen 3)
+    ctrl.request(false);
+    syncBus.post({ paused: true, elapsedMs: 90_000, generation: 3 });
+
+    // Its late answer (gen 2, paused=false) must NOT unpause or regress the generation
+    resolveResume({
+      paused: false,
       elapsedMs: 90_000,
       generation: 2,
-      imported: true,
-      sentAtMs: clockMs,
-    });
-    expect(ctrl.getState()).toMatchObject({ paused: true, seconds: 90 });
-
-    // Late import response (gen 1, paused=false) must NOT unpause or regress generation
-    resolveImport({
-      paused: false,
-      seconds: 90,
-      elapsedMs: 90_000,
-      generation: 1,
-      serverNowMs: clockMs,
-      imported: true,
       canControl: true,
-      canImport: false,
     });
     await flushMicrotasks();
-    expect(ctrl.getState()).toMatchObject({ paused: true, seconds: 90 });
+    expect(ctrl.getState()).toMatchObject({ paused: true, seconds: 90, busy: false });
 
     // Stale and same-generation broadcasts must NOT unpause
-    syncBus.post({ paused: false, elapsedMs: 95_000, generation: 1, imported: true, sentAtMs: clockMs });
-    syncBus.post({ paused: false, elapsedMs: 95_000, generation: 2, imported: true, sentAtMs: clockMs });
+    syncBus.post({ paused: false, elapsedMs: 95_000, generation: 2 });
+    syncBus.post({ paused: false, elapsedMs: 95_000, generation: 3 });
     expect(ctrl.getState()).toMatchObject({ paused: true, seconds: 90 });
 
     // Pending status started before started=false must be ignored if it resolves late
     void ctrl.reconcile();
-    ctrl.updateOptions({ hosted: true, owner: true, initialElapsed: 90, started: false });
+    ctrl.updateOptions({ owner: true, started: false });
     resolveLateStatus({
       paused: false,
-      seconds: 99,
       elapsedMs: 99_000,
-      generation: 3,
-      serverNowMs: clockMs,
-      imported: true,
+      generation: 4,
       canControl: true,
-      canImport: false,
     });
     await flushMicrotasks();
     expect(ctrl.getState()).toMatchObject({ ready: false, canControl: false });
@@ -701,22 +556,95 @@ describe("company clock controller behavior", () => {
     expect(
       parseControlSnapshot({
         paused: false,
-        seconds: 12,
         elapsedMs: 12300,
         generation: 1,
-        serverNowMs: 999,
-        imported: true,
         canControl: true,
-      }).seconds,
-    ).toBe(12);
+      }).elapsedMs,
+    ).toBe(12300);
     expect(() => parseControlSnapshot({ paused: "no" })).toThrow();
-    // F75: an answer without canImport never imports; a wrong type is refused.
-    const base = { paused: false, seconds: 0, elapsedMs: 0, generation: 0, serverNowMs: 1, imported: false, canControl: true };
-    expect(parseControlSnapshot(base).canImport).toBe(false);
-    expect(parseControlSnapshot({ ...base, canImport: true }).canImport).toBe(true);
-    expect(() => parseControlSnapshot({ ...base, canImport: "yes" })).toThrow();
     expect(parseBroadcastPayload({ paused: true })).toBeNull();
     expect(formatClock(3661)).toBe("01:01:01");
+  });
+});
+
+describe("a request the server never answers", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  /** The real transport over a fetch that can hang: a hung request ends only when its term does. */
+  async function network(paused: boolean) {
+    const terms: AbortController[] = [];
+    vi.spyOn(AbortSignal, "timeout").mockImplementation(() => {
+      const term = new AbortController();
+      terms.push(term);
+      return term.signal;
+    });
+    const net = { hung: false, reads: 0 };
+    vi.stubGlobal("fetch", (_path: string, init: RequestInit) => {
+      if (init.method === "GET") net.reads += 1;
+      if (net.hung) {
+        return new Promise((_, reject) => {
+          init.signal?.addEventListener("abort", () => reject(new DOMException("late", "TimeoutError")));
+        });
+      }
+      return Promise.resolve(Response.json({ paused, elapsedMs: 0, generation: 1, canControl: true }));
+    });
+    const timers = new FakeTimers();
+    let clockMs = 100_000;
+    const settled = () => new Promise<void>((done) => setTimeout(done, 0));
+    const start = () =>
+      createCompanyClockController(
+        { hosted: true, owner: true, initialElapsed: 0 },
+        { now: () => clockMs, syncBus: new MemorySyncBus(), timers: timers.api, hostEvents: new FakeHostEvents() },
+      );
+    return {
+      net,
+      start,
+      settled,
+      expire: () => terms.forEach((term) => term.abort()),
+      async tick() {
+        clockMs += 5_000;
+        for (const poll of timers.intervals.values()) poll();
+        await settled();
+      },
+    };
+  }
+
+  it.each([
+    ["pause", true],
+    ["resume", false],
+  ])("a %s ends after its term with an unknown outcome", async (_name, wantPause) => {
+    const s = await network(!wantPause);
+    const ctrl = s.start();
+    await s.settled();
+    s.net.hung = true;
+    ctrl.request(wantPause);
+    if (wantPause) void ctrl.confirmPause();
+    await s.settled();
+    expect(ctrl.getState().busy).toBe(true);
+    s.expire(); // the change
+    await s.settled();
+    s.expire(); // the read that explains it
+    await s.settled();
+    expect(ctrl.getState()).toMatchObject({ busy: false, error: "connection", outcomeUnknown: true });
+    ctrl.dispose();
+  });
+
+  it("a poll does not cut a slow read short, and a hung read ends after its term", async () => {
+    const s = await network(true);
+    s.net.hung = true;
+    const ctrl = s.start();
+    await s.tick();
+    await s.tick();
+    expect(s.net.reads).toBe(1);
+    s.expire();
+    await s.settled();
+    s.net.hung = false;
+    await s.tick();
+    expect(ctrl.getState()).toMatchObject({ ready: true, paused: true });
+    ctrl.dispose();
   });
 });
 
@@ -1003,7 +931,7 @@ describe("the window of a resume that did not go through", () => {
     polled.ctrl.dispose();
 
     const told = await failed();
-    told.bus.post({ paused: false, elapsedMs: 0, generation: 99, imported: false, sentAtMs: 100_000 });
+    told.bus.post({ paused: false, elapsedMs: 0, generation: 99 });
     expect(told.ctrl.getState()).toMatchObject({ error: null, paused: false });
     told.ctrl.dispose();
   });

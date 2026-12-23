@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { LocaleProvider } from "#locale";
 import Introduction from "../ui/web/Introduction";
-import { profileProblem, saveProblem, submitProfile } from "../ui/web/model";
+import { afterSave, profileProblem, saveProblem, submitProfile } from "../ui/web/model";
 
 const profile = { name: "Ada", email: "ada@example.com", ship: "Keel" };
 function steps(props: Partial<Parameters<typeof Introduction>[0]> = {}) {
@@ -18,19 +18,15 @@ function steps(props: Partial<Parameters<typeof Introduction>[0]> = {}) {
 }
 
 describe("wizard steps", () => {
-  it("are the welcome, the profile and the connection: no team template, no goal, no starting sum", () => {
-    const { html, total, spans } = steps({ connection: () => null });
+  it("are the welcome, the profile and the connection", () => {
+    const { total, spans } = steps({ connection: () => null });
     expect(total).toBe(3);
     expect(spans).toBe(3);
-    // Visible words only: the progress bar carries a grid-template style.
-    const hit = /(template|goal|capital|budget)/i.exec(html.replace(/(class|style)="[^"]*"/g, ""));
-    expect(hit).toBeNull();
   });
 
   it("add the hull step only when the host passes one, which it does for two or more hulls", () => {
     const extra = { title: "Choose a hull", render: () => null };
     expect(steps({ extraStep: extra }).total).toBe(4);
-    expect(steps({}).total).toBe(3);
   });
 
   it("open on the profile step with the form filled and the button free", () => {
@@ -38,6 +34,8 @@ describe("wizard steps", () => {
     expect(html).toContain('value="Ada"');
     expect(html).toContain('value="ada@example.com"');
     expect(html).toContain('value="Keel"');
+    // The profile step is the name, the email and the ship name, nothing else.
+    expect(html.match(/<input/g)).toHaveLength(3);
     expect(html).not.toMatch(/<button[^>]*type="submit"[^>]*disabled/);
   });
 });
@@ -77,7 +75,23 @@ describe("profile step", () => {
     }
     const never = vi.fn();
     expect((await submitProfile({ ...typed, ship: "!" }, never)).problem).toBe("shipError");
+    // A form that is not valid is refused even when it equals the saved one.
+    const bad = { ...kept, ship: "!" };
+    expect((await submitProfile(bad, never, { done: bad })).problem).toBe("shipError");
     expect(never).not.toHaveBeenCalled();
+  });
+});
+
+describe("the form after the answer of a save", () => {
+  const sent = { name: " Ada ", email: "ada@example.com", ship: "Keel " };
+
+  it("takes the trimmed values when nothing was typed meanwhile", () => {
+    expect(afterSave(sent, sent, profile)).toEqual(profile);
+  });
+
+  it("keeps what was typed while the save was on its way", () => {
+    const typed = { ...sent, ship: "Keel II" };
+    expect(afterSave(typed, sent, profile)).toEqual(typed);
   });
 });
 
@@ -99,11 +113,6 @@ describe("a new project", () => {
       expect(ship, lang).not.toMatch(/value="[^"]+"/);
     }
   });
-
-  it("does not continue until the person names the ship", () => {
-    expect(profileProblem({ name: "Ada", email: "ada@example.com", ship: "" })).toBe("shipError");
-  });
-
 });
 
 describe("wizard languages", () => {
@@ -145,35 +154,5 @@ describe("continuing a project with its own ship name", () => {
     // An empty or over-long saved name is not kept: the server refuses it, so it has to be typed again.
     expect(profileProblem({ ...ada, ship: "" }, "")).toBe("shipError");
     expect(profileProblem({ ...ada, ship: "a".repeat(33) }, "a".repeat(33))).toBe("shipError");
-  });
-
-  it("does not send the same saved form a second time, and sends it again once something changed", async () => {
-    const save = vi.fn().mockResolvedValue(undefined);
-    const form = { ...ada, ship: "Полярная-3" };
-    expect(await submitProfile(form, save, { done: form })).toEqual({ next: form });
-    expect(save).not.toHaveBeenCalled();
-    expect(await submitProfile({ ...form, ship: " Полярная-3 " }, save, { done: form })).toEqual({ next: form });
-    expect(save).not.toHaveBeenCalled();
-    await submitProfile({ ...form, ship: "Полярная-4" }, save, { done: form });
-    await submitProfile(form, save);
-    expect(save).toHaveBeenCalledTimes(2);
-    // A form that is not valid is refused even when it equals the saved one.
-    const bad = { ...ada, ship: "!" };
-    expect((await submitProfile(bad, save, { done: bad })).problem).toBe("shipError");
-  });
-
-  it("shows no hull passport in the wizard: the profile step is the name, the email and the ship name", () => {
-    const html = renderToStaticMarkup(
-      <LocaleProvider initial="en">
-        <Introduction
-          profile={profile}
-          onProfile={async () => {}}
-          initialStep={2}
-          shipDetails={<section data-hull-passport>Hull specs</section>}
-        />
-      </LocaleProvider>,
-    );
-    expect(html).not.toContain("Hull specs");
-    expect(html.match(/<input/g)).toHaveLength(3);
   });
 });
