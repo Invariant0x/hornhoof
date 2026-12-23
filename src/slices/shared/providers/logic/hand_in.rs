@@ -67,9 +67,11 @@ fn args(task: &str, base: Option<&str>) -> Vec<String> {
 /// In the copy of a task of the ship's own repository: what stands in for it, the copy's `origin`.
 pub(super) const ORIGIN: &str = ".git/origin.git";
 
-/// Git's arguments bringing the base pushed into the copy's own `origin` into the copy's base, forward only.
+/// Git's arguments bringing the base the turn pushed into its `origin` into the copy's base, forward only.
+/// Taken from the clone's own record of the push (`origin/<base>`): `origin` itself is written anew by any
+/// opening of the copy, a turn torn before its hand-in and begun again included.
 pub(super) fn pushed(base: &str) -> Vec<String> {
-    let spec = format!("refs/heads/{base}:refs/heads/{base}");
+    let spec = format!("refs/remotes/origin/{base}:refs/heads/{base}");
     [
         "-c",
         "core.hooksPath=/dev/null",
@@ -79,7 +81,7 @@ pub(super) fn pushed(base: &str) -> Vec<String> {
         "--quiet",
         "--no-tags",
         "--update-head-ok",
-        ORIGIN,
+        ".",
         spec.as_str(),
     ]
     .map(str::to_owned)

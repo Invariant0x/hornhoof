@@ -2405,6 +2405,64 @@ fn work_turn(commit: &str) -> Value {
     json!({ "taskId": "t1", "taskTurn": "work", "commit": commit })
 }
 
+/// The ship's own repository, the whole way: a turn pushes into the base of its `origin` and hands nothing
+/// in, a new turn opens, and the hand-in goes as the server makes it (the head asked first, any number of
+/// times, then the pushed base fetched from the clone's record of the push, then the bundle). The mirror's
+/// base has the commit.
+#[test]
+fn what_a_turn_pushed_into_the_ships_own_base_reaches_the_mirror() {
+    let w = World::new("own-pushed");
+    let t = Target {
+        url: String::new(),
+        folder: "own".into(),
+        ..w.target("t1")
+    };
+    w.place.prepare(&t).unwrap();
+    let data_dir = w.dir.join("data");
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let store = Store::new(data_dir, DEFAULT_QUOTA_BYTES)
+        .for_slice(SLICE_ID)
+        .unwrap();
+    let mut data = Copies::default();
+    data.copies.insert("t1".into(), entry(&t));
+    assert!(save(&store, &mut data).is_ok());
+    let d = Desk { w, store, t };
+    let mira = app_platform::documents::crew_principal("mira", "Mira");
+    let (a, b) = ("a".repeat(32), "b".repeat(32));
+    let copy = d.w.place.root().join("copies/t1");
+
+    drop(open_turn_in(&d.store, &d.w.place, &ready_turn(), &mira, "t1", &a, 5).unwrap());
+    let head = commit(&copy, "one.txt", "one\n", "one");
+    sh(&copy, &["push", "-q", "origin", "HEAD:main"]);
+    // Torn before its hand-in, and begun again: `origin` is written anew over what was pushed.
+    drop(open_turn_in(&d.store, &d.w.place, &ready_turn(), &mira, "t1", &b, 6).unwrap());
+    let data = load(&d.store).ok().unwrap();
+    for _ in 0..3 {
+        let asked = head_answer(&d.w.place, &data, "t1", &mira, &board());
+        assert_eq!(asked["base"], "main", "{asked}");
+    }
+    sh(
+        &copy,
+        &[
+            "fetch",
+            "-q",
+            "--no-tags",
+            "--update-head-ok",
+            ".",
+            "refs/remotes/origin/main:refs/heads/main",
+        ],
+    );
+    let outbox = open_outbox_in(&d.store, &d.w.place, &ready_turn(), &mira, "t1").unwrap();
+    bundle_of(
+        &copy,
+        &outbox.path().join("task-t1.bundle"),
+        &["task-t1", "refs/heads/main"],
+    );
+    d.accept(&mira, work_turn(&head)).unwrap();
+    let mirror = d.w.place.root().join("mirrors/dept-1/own.git");
+    assert_eq!(sh(&mirror, &["rev-parse", "refs/heads/main"]), head);
+}
+
 /// The executor's work turn opens the copy (the turn is marked, with this server's boot), hands its bundle
 /// in through the outbox, and the branch moves to exactly that commit; the mark and the bundle go. The
 /// same hand-in again moves nothing (`unchanged`).
