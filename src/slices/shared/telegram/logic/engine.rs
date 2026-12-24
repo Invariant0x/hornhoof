@@ -43,11 +43,10 @@ pub(crate) struct Engine {
     receive: Receive,
     company: RwLock<Option<Arc<dyn Company>>>,
     clock: Arc<dyn Fn() -> u64 + Send + Sync>,
-    random: Arc<dyn Fn() -> [u8; 16] + Send + Sync>,
     paused: Arc<dyn Fn() -> bool + Send + Sync>,
     status: Mutex<&'static str>,
     told_not_ready: AtomicBool,
-    /// Held through a whole «Link to Telegram» or topics setup, Telegram calls included, so two of them never
+    /// Held through a whole topics setup, Telegram calls included, so two of them never
     /// interleave (K8).
     pub setup: tokio::sync::Mutex<()>,
     /// Strangers already answered, by chat and account. Forgotten at a restart.
@@ -68,7 +67,6 @@ pub(crate) struct Parts {
     pub directory: Arc<dyn Directory>,
     pub receive: Receive,
     pub clock: Arc<dyn Fn() -> u64 + Send + Sync>,
-    pub random: Arc<dyn Fn() -> [u8; 16] + Send + Sync>,
     pub paused: Arc<dyn Fn() -> bool + Send + Sync>,
 }
 
@@ -89,7 +87,6 @@ impl Engine {
             receive: parts.receive,
             company: RwLock::new(None),
             clock: parts.clock,
-            random: parts.random,
             paused: parts.paused,
             status: Mutex::new("idle"),
             told_not_ready: AtomicBool::new(false),
@@ -104,10 +101,6 @@ impl Engine {
 
     pub fn now(&self) -> u64 {
         (self.clock)()
-    }
-
-    pub fn random(&self) -> [u8; 16] {
-        (self.random)()
     }
 
     /// The port to the other slices, given once at start; `false` when it was given already.
@@ -165,6 +158,10 @@ impl Engine {
         (self.bots)(token)
     }
 
+    pub fn account(&self, member: &str) -> Option<Option<(String, bool)>> {
+        self.directory.account(member)
+    }
+
     /// The person behind a link, by the server's records right now (M1).
     pub fn person(&self, member: &str, link: &Link) -> Option<Person> {
         self.directory.person(member, link)
@@ -211,19 +208,21 @@ impl Engine {
             .iter()
             .flat_map(|k| &k.what)
             .any(|w| matches!(w, KeptWhat::Group { .. }));
-        self.change(|s| {
-            if s.bot.as_ref().is_some_and(|b| b.id == bot_id) {
-                for k in kept {
-                    s.keep(k);
+        let now = self.now();
+        let bound = self
+            .change(|s| {
+                let before = s.links.len();
+                if s.bot.as_ref().is_some_and(|b| b.id == bot_id) {
+                    for k in kept {
+                        s.keep(k, now);
+                    }
                 }
-            }
-        })
-        .map_err(|_| BotError::unreachable())?;
-        if groups_changed
-            && self
-                .read(|s| s.moved && !s.groups.values().any(|g| !g.topics.is_empty()))
-                .unwrap_or(false)
-        {
+                s.links.len() > before
+            })
+            .map_err(|_| BotError::unreachable())?;
+        // A person the bot has just met, or a group it has just come into, is brought up at once.
+        let empty = || self.read(|s| !s.groups.values().any(|g| !g.topics.is_empty()));
+        if bound || groups_changed && empty().unwrap_or(false) {
             self.brought.store(0, Ordering::Relaxed);
         }
         Ok(count)
@@ -259,10 +258,10 @@ impl Engine {
         .await;
     }
 
-    /// A refusal or hint to one account, at most one per window (K4); the answer to a valid code always goes.
+    /// A refusal or hint to one account, at most one per window (K4).
     fn notice(&self, s: &mut State, to: i64, lang: &str, key: &str) {
         let now = self.now();
-        if key != "link_requested" && !s.may_notice(to, now) {
+        if !s.may_notice(to, now) {
             return;
         }
         self.say(s, to, None, lang, key);
@@ -324,30 +323,6 @@ impl Engine {
         let update = item.update_id;
         let done = |s: &mut State| s.incoming.retain(|i| i.update_id != update);
         match self.route(&item) {
-            Step::Start(code) => {
-                let _ = self.change(|s| {
-                    let key = match s.request_link(&code, item.from_id, &item.from_name, now) {
-                        Ok(member) => {
-                            if let Some(p) = s.pending.get_mut(&member) {
-                                p.telegram_username = item.username.clone();
-                            }
-                            Some("link_requested")
-                        }
-                        Err(_) if s.quiet_starts() => None,
-                        Err(e) => Some(e),
-                    };
-                    if let Some(key) = key {
-                        self.notice(s, item.chat_id, &item.lang, key);
-                    }
-                    done(s);
-                });
-            }
-            Step::Burn(code) => {
-                let _ = self.change(|s| {
-                    s.burn_code(&code, now);
-                    done(s);
-                });
-            }
             Step::Refuse(key) => {
                 let _ = self.change(|s| {
                     self.notice(s, item.from_id, &item.lang, key);
@@ -470,21 +445,19 @@ impl Engine {
     /// What to do with one incoming message. Every right comes from the server's records now (D1, D4).
     fn route(&self, item: &Incoming) -> Step {
         let text = item.text.trim();
-        let start = text
-            .strip_prefix("/start")
-            .filter(|rest| rest.is_empty() || rest.starts_with(' ') || rest.starts_with('@'))
-            .map(|rest| rest.split_whitespace().last().unwrap_or("").to_owned());
-        if !item.private {
-            if let Some(code) = start {
-                return Step::Burn(code);
-            }
-            return self.route_group(item);
+        // Pressing «Start» says nothing: it only shows the bot who the person is.
+        let start = text == "/start" || text.starts_with("/start@") || text.starts_with("/start ");
+        if start
+            && (!item.private
+                || matches!(
+                    self.read(|s| s.member_by_telegram(item.from_id).is_some()),
+                    Ok(true)
+                ))
+        {
+            return Step::Drop;
         }
-        if let Some(code) = start {
-            if code.is_empty() || code.len() > 64 {
-                return Step::Refuse("code_invalid");
-            }
-            return Step::Start(code);
+        if !item.private {
+            return self.route_group(item);
         }
         self.if_linked(item.from_id, |member, link, person| {
             self.route_letter(item, member, link, person)
@@ -641,8 +614,8 @@ impl Engine {
             let Some(agents) = self.directory.agents() else {
                 continue;
             };
-            let names: std::collections::BTreeMap<String, String> =
-                agents.into_iter().map(|a| (a.id, a.name)).collect();
+            let authors: BTreeMap<String, Agent> =
+                agents.into_iter().map(|a| (a.id.clone(), a)).collect();
             let cursor = feed["cursor"].as_str().map(str::to_owned);
             let lines: Vec<Value> = feed["messages"].as_array().cloned().unwrap_or_default();
             let _ = self.change(|s| {
@@ -672,20 +645,19 @@ impl Engine {
                     if s.outgoing.iter().any(|o| o.id == id) || !s.carry_line(&place, line_id) {
                         continue;
                     }
+                    let agent = line.agent.and_then(|a| authors.get(a));
                     let name = line
                         .author
-                        .or_else(|| line.agent.and_then(|a| names.get(a).map(String::as_str)))
+                        .or_else(|| agent.map(|a| a.name.as_str()))
                         .unwrap_or("");
+                    let role = agent.map_or("", |a| a.role.as_str());
+                    let (text, bold) = signed(name, role, text);
                     s.outgoing.push(Outgoing {
                         id,
                         conversation: conversation.clone(),
                         chat_id,
-                        text: if name.is_empty() {
-                            text.to_owned()
-                        } else {
-                            format!("{name}: {text}")
-                        },
-                        bold: name.encode_utf16().count(),
+                        text,
+                        bold,
                         ..Default::default()
                     });
                 }
@@ -932,6 +904,10 @@ impl Engine {
         self.directory.agents()
     }
 
+    pub(super) fn agent(&self, id: &str) -> Option<Agent> {
+        self.directory.agents()?.into_iter().find(|a| a.id == id)
+    }
+
     /// Everyone the person may write to by membership `reachable`, in crew order, for topics of the private
     /// chat. `None` when membership gives no answer.
     pub fn reachable(&self, member: &str, link: &Link) -> Option<Vec<Agent>> {
@@ -939,6 +915,18 @@ impl Engine {
         let agents = self.directory.agents()?.into_iter();
         Some(agents.filter(|a| reach.agents.contains(&a.id)).collect())
     }
+}
+
+/// A message as it goes out: who writes, their role in brackets, and from the next line the words. The second
+/// value is how much of its start is the name, in UTF-16 units, shown in bold.
+pub(super) fn signed(name: &str, role: &str, words: &str) -> (String, usize) {
+    let bold = name.encode_utf16().count();
+    let text = match (name, role) {
+        ("", _) => words.to_owned(),
+        (name, "") => format!("{name}\n{words}"),
+        (name, role) => format!("{name} ({role})\n{words}"),
+    };
+    (text, bold)
 }
 
 /// The letters waited for, as `relay::answers_once` walks them: the entries, the people and the inbox are ours.
@@ -987,24 +975,22 @@ impl relay::Answers for Waiting<'_> {
 
     fn agent_name(&self, item: &Awaiting) -> String {
         self.engine
-            .directory
-            .agents()
-            .into_iter()
-            .flatten()
-            .find(|a| a.id == item.agent_id)
+            .agent(&item.agent_id)
             .map_or_else(|| item.agent_id.clone(), |a| a.name)
     }
 
-    /// A topic of an agent holds the lines of others too, so the answer always names who speaks.
+    /// The answer comes bare: [`signed`] names who speaks.
     fn threaded(&self, _item: &Awaiting) -> bool {
-        false
+        true
     }
 
     fn settle(&self, item: &Awaiting, reply: relay::Reply) {
-        let bold = self.agent_name(item).encode_utf16().count();
+        let name = self.agent_name(item);
+        let role = self.engine.agent(&item.agent_id).map(|a| a.role);
         let _ = self.engine.change(|s| {
             let gone = relay::settle(&mut s.awaiting, |a| a.request_id == item.request_id, reply);
             if let Some((entry, text)) = gone {
+                let (text, bold) = signed(&name, role.as_deref().unwrap_or(""), &text);
                 s.outgoing.push(Outgoing {
                     id: format!("a-{}", entry.request_id),
                     member_id: Some(entry.member_id),
@@ -1081,8 +1067,6 @@ pub(crate) fn in_chat(member: &Value) -> bool {
 }
 
 enum Step {
-    Start(String),
-    Burn(String),
     Refuse(&'static str),
     Drop,
     /// Somebody whose Telegram is not linked: answered once, and nothing of theirs goes further.

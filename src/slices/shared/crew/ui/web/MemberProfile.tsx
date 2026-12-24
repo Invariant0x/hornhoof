@@ -49,7 +49,7 @@ import s from "./profile.module.css";
 
 type Props = Pick<
   CrewPanelProps,
-  "onLive" | "canLink" | "memberTools" | "memberLife" | "loadModels" | "loadRuntime" | "terminalOpen" | "onTerminal" | "onChat" | "onExclude"
+  "onLive" | "canLink" | "memberTools" | "personTools" | "memberLife" | "loadModels" | "loadRuntime" | "terminalOpen" | "onTerminal" | "onChat" | "onExclude"
 > & {
   data: Directory;
   member?: Member;
@@ -73,6 +73,7 @@ export default function Profile(props: Props) {
     onLive,
     canLink,
     memberTools,
+    personTools,
     memberLife,
     loadModels,
     loadRuntime,
@@ -143,6 +144,7 @@ export default function Profile(props: Props) {
   const managers = data.members.filter((someone) => canReportTo(data.members, newId, someone.id));
   const activeAgent = !!member && agent && usable && profile?.status !== "Покинул экипаж";
   const tools = agent && member && !excluded ? memberTools?.(member) : null;
+  const own = !agent && member && !excluded ? personTools?.(member) : null;
   const life = agent && member && !excluded ? memberLife?.(member) : null;
   const length = agent && !limited ? agentPrompt(draft, "en").length : 0;
   const tooLong = length > maxAgentPrompt;
@@ -614,6 +616,7 @@ export default function Profile(props: Props) {
           {life}
         </Window>
       )}
+      {own}
       {(!!tools || instructions) && (
         <section className={s.memberTools} data-embedded="true" aria-label={text.tools}>
           {tools}

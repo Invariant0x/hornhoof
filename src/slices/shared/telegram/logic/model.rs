@@ -1,9 +1,9 @@
-//! Rules of shared/telegram with no I/O: link codes, links, groups bound to one conversation, the
+//! Rules of shared/telegram with no I/O: nicks, links, groups bound to one conversation, the
 //! incoming and outgoing queues and who may read what. Every function takes `now` (ms) so tests drive time.
 
 use app_core::relay;
 use app_platform::ports::incoming::{File, MAX_EXCERPT};
-use app_platform::ports::linking::{self, Code, Expires, Linking, PENDING_TTL_MS, hex};
+use app_platform::ports::linking::{self, hex};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -32,18 +32,25 @@ pub(crate) struct Bot {
     pub offset: i64,
 }
 
-/// A Telegram account that sent `/start <code>`: the person still confirms it in the app (R3).
+/// The Telegram nick written in a person's card: the bot knows them by it until their first message binds
+/// the numeric id.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Pending {
-    pub telegram_id: i64,
-    pub telegram_name: String,
-    /// The @username without the sign, when the account has one.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub telegram_username: String,
-    pub owner: bool,
+pub(crate) struct Nick {
+    /// Lower case, no `@`.
+    pub nick: String,
     pub name: String,
-    pub expires_at: u64,
+    pub owner: bool,
+}
+
+/// What was typed or pasted as a nick: `@Name`, `name` or a t.me link. `Some("")` empties the field.
+pub(crate) fn nick_of(typed: &str) -> Option<String> {
+    let typed = typed.trim().to_lowercase();
+    let rest = typed.strip_prefix("https://").unwrap_or(&typed);
+    let rest = rest.strip_prefix("t.me/").unwrap_or(rest);
+    let nick = rest.trim_start_matches('@').trim_end_matches('/');
+    (nick.len() <= 32 && nick.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+        .then(|| nick.to_owned())
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -157,7 +164,8 @@ pub(crate) struct Outgoing {
     #[serde(default)]
     pub thread_id: Option<i64>,
     pub text: String,
-    /// How many UTF-16 units at the start are the author's name, shown in bold.
+    /// How many UTF-16 units at the start are the author's name, shown in bold; the first line is then who
+    /// writes.
     #[serde(default)]
     pub bold: usize,
     /// Pieces of a long text already sent, so a retry goes on where it stopped.
@@ -170,20 +178,13 @@ pub(crate) struct Outgoing {
 }
 
 impl Outgoing {
-    /// The messages the text goes in, each beginning with the author's name when it has one (F89). Such a
-    /// text is built as the name, `bold` UTF-16 units long, then `": "` and the words.
+    /// The messages the text goes in, each beginning with who writes when the text has an author (F89).
     pub fn pieces(&self) -> Vec<String> {
-        if self.bold > 0 {
-            let head_units = self.bold + 2;
-            let mut units = 0;
-            let body_at = self.text.char_indices().find(|(_, c)| {
-                units += c.len_utf16();
-                units > head_units
-            });
-            let (head, body) = self
-                .text
-                .split_at(body_at.map_or(self.text.len(), |(at, _)| at));
-            let room = MAX_TEXT.saturating_sub(head_units);
+        if self.bold > 0
+            && let Some((head, body)) = self.text.split_once('\n')
+        {
+            let head = format!("{head}\n");
+            let room = MAX_TEXT.saturating_sub(head.encode_utf16().count());
             let pieces = relay::split(body, room, char::len_utf16);
             if !pieces.is_empty() {
                 return pieces.iter().map(|p| format!("{head}{p}")).collect();
@@ -215,13 +216,9 @@ pub(crate) struct ReplyRoute {
 pub(crate) struct State {
     #[serde(default)]
     pub bot: Option<Bot>,
-    /// The owner has pressed «Move to Telegram»: that press is the consent, and what appears later follows.
+    /// Nicks written in the cards, by member.
     #[serde(default)]
-    pub moved: bool,
-    #[serde(default)]
-    pub codes: Vec<Code>,
-    #[serde(default)]
-    pub pending: BTreeMap<String, Pending>,
+    pub nicks: BTreeMap<String, Nick>,
     #[serde(default)]
     pub links: BTreeMap<String, Link>,
     #[serde(default)]
@@ -234,9 +231,6 @@ pub(crate) struct State {
     pub outgoing: Vec<Outgoing>,
     #[serde(default)]
     pub replies: Vec<ReplyRoute>,
-    /// Times (ms) of refused `/start` attempts, by Telegram id and in all (R4).
-    #[serde(default)]
-    pub bad_starts: BTreeMap<String, Vec<u64>>,
     /// When each account last got a refusal or hint (K4).
     #[serde(default)]
     pub noticed: BTreeMap<String, u64>,
@@ -260,6 +254,7 @@ pub(crate) use relay::Person;
 pub(crate) struct Agent {
     pub id: String,
     pub name: String,
+    pub role: String,
     pub binding: serde_json::Value,
 }
 
@@ -277,40 +272,13 @@ pub(crate) struct Reach {
 pub(crate) trait Directory: Send + Sync {
     fn agents(&self) -> Option<Vec<Agent>>;
     fn person(&self, member_id: &str, link: &Link) -> Option<Person>;
+    /// The name of an account of the project and whether it is the owner's; `Some(None)`: there is none.
+    fn account(&self, member_id: &str) -> Option<Option<(String, bool)>>;
     fn may_reach(&self, member_id: &str, link: &Link, agent_id: &str) -> Option<bool>;
     fn reachable(&self, member_id: &str, link: &Link) -> Option<Reach>;
 }
 
-impl Expires for Pending {
-    fn expires_at(&self) -> u64 {
-        self.expires_at
-    }
-}
-
 impl State {
-    fn linking(&mut self) -> Linking<'_, Pending> {
-        Linking {
-            codes: &mut self.codes,
-            pending: &mut self.pending,
-            wrong: &mut self.bad_starts,
-        }
-    }
-
-    pub fn issue_code(
-        &mut self,
-        member: &str,
-        name: &str,
-        owner: bool,
-        now: u64,
-        random: [u8; 16],
-    ) -> (String, u64) {
-        self.linking().issue(member, name, owner, now, random)
-    }
-
-    pub fn quiet_starts(&self) -> bool {
-        linking::quiet(&self.bad_starts)
-    }
-
     pub fn may_notice(&mut self, chat_id: i64, now: u64) -> bool {
         linking::may_notice(&mut self.noticed, &chat_id.to_string(), now)
     }
@@ -339,84 +307,51 @@ impl State {
             .count()
     }
 
-    /// `/start <code>` in a private chat: a request the person confirms in the app (R3). One Telegram id
-    /// belongs to one profile at most (A3).
-    pub fn request_link(
-        &mut self,
-        code: &str,
-        telegram_id: i64,
-        telegram_name: &str,
-        now: u64,
-    ) -> Result<String, &'static str> {
-        let sender = telegram_id.to_string();
-        let found = self.linking().redeem(&sender, code, now)?;
-        if self
-            .links
-            .iter()
-            .any(|(m, l)| l.telegram_id == telegram_id && *m != found.member_id)
-        {
-            return Err("telegram_taken");
+    /// Writes the nick of a member's card. Another nick drops the binding at once; an empty one only drops.
+    pub fn set_nick(&mut self, member: &str, nick: Nick) {
+        let same = self.nicks.get(member).is_some_and(|n| n.nick == nick.nick);
+        if same && self.links.contains_key(member) {
+            return;
         }
-        self.pending.insert(
-            found.member_id.clone(),
-            Pending {
-                telegram_id,
-                telegram_name: telegram_name.chars().take(64).collect(),
-                telegram_username: String::new(),
-                owner: found.owner,
-                name: found.name,
-                expires_at: now + PENDING_TTL_MS,
-            },
-        );
-        Ok(found.member_id)
+        self.unlink(member);
+        self.nicks.remove(member);
+        if nick.nick.is_empty() {
+            return;
+        }
+        self.nicks.insert(member.to_owned(), nick);
     }
 
-    /// A code seen anywhere but in a private chat is spent and links nobody (R5).
-    pub fn burn_code(&mut self, code: &str, now: u64) {
-        self.linking().burn(code, now);
-    }
-
-    /// The person confirms in the app the Telegram account that asked. The id must still be free (A3).
-    pub fn confirm_link(
-        &mut self,
-        member: &str,
-        telegram_id: i64,
-        now: u64,
-    ) -> Result<(), &'static str> {
-        self.linking().prune(now);
-        let pending = self
-            .pending
-            .get(member)
-            .filter(|p| p.telegram_id == telegram_id)
-            .ok_or("no_request")?;
-        if self
-            .links
-            .iter()
-            .any(|(m, l)| l.telegram_id == telegram_id && m != member)
-        {
-            self.pending.remove(member);
-            return Err("telegram_taken");
+    /// The first word from a nick written in a card binds its numeric id; from then on the id counts. `true`
+    /// when a binding was made.
+    pub fn bind(&mut self, username: &str, telegram_id: i64, now: u64) -> bool {
+        let username = username.to_lowercase();
+        if username.is_empty() || self.member_by_telegram(telegram_id).is_some() {
+            return false;
         }
+        let Some((member, nick)) = self
+            .nicks
+            .iter()
+            .find(|(m, n)| n.nick == username && !self.links.contains_key(*m))
+        else {
+            return false;
+        };
         let link = Link {
             telegram_id,
-            name: pending.name.clone(),
-            owner: pending.owner,
+            name: nick.name.clone(),
+            owner: nick.owner,
             linked_at: now,
-            account: pending.telegram_name.clone(),
+            account: username,
             topics: BTreeMap::new(),
             pending_topics: BTreeMap::new(),
             heard: Default::default(),
         };
-        self.pending.remove(member);
-        self.unlink(member);
-        self.links.insert(member.to_owned(), link);
-        Ok(())
+        self.links.insert(member.clone(), link);
+        true
     }
 
     /// Unlinking or revoking is immediate: what still waits for this person is dropped (A4).
     pub fn unlink(&mut self, member: &str) -> bool {
         let gone = self.links.remove(member).is_some();
-        self.pending.remove(member);
         self.outgoing
             .retain(|o| o.member_id.as_deref() != Some(member));
         self.awaiting.retain(|a| a.member_id != member);
@@ -460,18 +395,18 @@ impl State {
 
     /// Updates are kept together with the new offset, so the offset never runs past an unkept update (D-1).
     /// An update below the offset was kept already and is ignored.
-    pub fn keep(&mut self, update: Kept) {
+    pub fn keep(&mut self, update: Kept, now: u64) {
         let Some(bot) = self.bot.as_mut() else { return };
         if update.update_id < bot.offset {
             return;
         }
         bot.offset = update.update_id + 1;
         for what in update.what {
-            self.keep_one(what);
+            self.keep_one(what, now);
         }
     }
 
-    fn keep_one(&mut self, what: KeptWhat) {
+    fn keep_one(&mut self, what: KeptWhat, now: u64) {
         match what {
             // A reaction has no topic of its own: it is where the message it is put on is.
             KeptWhat::Reaction(mut m) => {
@@ -482,14 +417,15 @@ impl State {
                         m.rest["message"] = text.into();
                     }
                 }
-                self.keep_one(KeptWhat::Message(m));
+                self.keep_one(KeptWhat::Message(m), now);
             }
             KeptWhat::Message(mut m) => {
+                self.bind(&m.username, m.from_id, now);
                 let bound = self
                     .groups
                     .get(&m.chat_id.to_string())
                     .is_some_and(|g| !g.topics.is_empty());
-                if !m.private && !bound && !m.text.trim_start().starts_with("/start") {
+                if !m.private && !bound {
                     return;
                 }
                 if self.incoming.iter().any(|i| i.update_id == m.update_id) {
@@ -500,10 +436,8 @@ impl State {
                 if !own {
                     m.rest = Default::default();
                     m.files.clear();
-                    if !m.text.trim_start().starts_with("/start") {
-                        m.text.clear();
-                        m.reply_to = None;
-                    }
+                    m.text.clear();
+                    m.reply_to = None;
                 }
                 let from_sender = self
                     .incoming

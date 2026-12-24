@@ -89,6 +89,7 @@ import { acceptedPlan } from "./acceptPlan";
 import { pinFiles } from "../../slices/shared/message-media/ui/web";
 import { afterSignIn, renewedProfile, repeatSignIn, type Pending } from "./signInAgain";
 import { MessengerLinks } from "./services";
+import { TelegramNick } from "../../slices/shared/telegram/ui/web";
 import { TerminalPage, useSetupTerminal, signInFor, ownAccount } from "./TerminalPage";
 
 type Intent = { view: "talk"; id?: string };
@@ -1733,6 +1734,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
                   devicesLoading={!!server?.session.user && remotes === undefined}
                   profiles={contacts}
                   memberTools={canLink ? renderMemberTools : undefined}
+                  personTools={server?.session.user ? (member) => <TelegramNick key={member.id} member={member.id} paused={paused} /> : undefined}
                   memberLife={server && world === true ? renderMemberLife : undefined}
                   extraDepartments={departmentNames}
                   repositoryConnected={repositoryConnected}

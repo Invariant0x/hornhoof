@@ -68,6 +68,7 @@ pub(crate) fn agents_from(members: &[Value], subscriptions: &[Value]) -> Vec<Age
             Some(Agent {
                 id: id.to_owned(),
                 name: m["name"].as_str().unwrap_or(id).to_owned(),
+                role: m["role"].as_str().unwrap_or_default().to_owned(),
                 binding: json!({
                     "subscriptionId": subscription,
                     "profileId": sub["profileId"],
@@ -107,6 +108,24 @@ impl Directory for Records {
             "person",
             json!({"id": member_id}),
         ))
+    }
+
+    fn account(&self, member_id: &str) -> Option<Option<(String, bool)>> {
+        let principal = Principal {
+            id: member_id.to_owned(),
+            name: String::new(),
+            email: String::new(),
+            owner: false,
+        };
+        let input = json!({"id": member_id});
+        let answer =
+            app_platform::operations::call(MEMBERSHIP, &principal, "person", input, resources())
+                .ok()?;
+        Some(
+            answer["name"]
+                .as_str()
+                .map(|name| (name.to_owned(), answer["owner"].as_bool().unwrap_or(false))),
+        )
     }
 
     fn may_reach(&self, member_id: &str, link: &Link, agent_id: &str) -> Option<bool> {

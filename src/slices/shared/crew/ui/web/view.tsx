@@ -375,6 +375,7 @@ export default function View({
   initialMemberId,
   onInvite,
   memberTools,
+  personTools,
   memberLife,
   loadModels,
   loadRuntime,
@@ -793,7 +794,7 @@ export default function View({
                     repositoryConnected={repositoryConnected}
                     data={data}
                     member={screen === "add" || !current || !("kind" in current) ? undefined : current}
-                    {...{ onLive, canLink, memberTools, memberLife, loadModels, loadRuntime, terminalOpen, locked, onTerminal, onChat, onExclude }}
+                    {...{ onLive, canLink, memberTools, personTools, memberLife, loadModels, loadRuntime, terminalOpen, locked, onTerminal, onChat, onExclude }}
                     save={save}
                     cancel={back}
                   />
