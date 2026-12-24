@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { cleanText, standing } from "#api";
 import type { Connection, Directory, Member } from "@contract";
-import { createInbox, type HistoryEntry, type InboxController } from "./delivery";
+import { createInbox, type HistoryEntry, type InboxController, resolveBinding } from "./delivery";
 import { joinPrompts } from "./prompts";
 export type { HistoryEntry };
 
@@ -130,12 +130,18 @@ function validateSendReady(
   activeAccount: HostInboxPorts["activeAccount"],
   recipientId: string,
   signal?: AbortSignal,
+  plain = false,
 ): Error | null {
   if (current.paused) return Error(current.t.paused);
   if (!current.enabled || !inbox) return Error(current.t.noAccess);
   if (signal?.aborted) return new DOMException(current.t.cancelled, "AbortError");
   const actor = current.directory.members.find((m) => m.id === recipientId);
-  if (!actor || actor.kind !== "agent" || !activeAccount(current.directory, actor)) {
+  // A computer that is off or asleep refuses no plain letter: it waits in the agent's queue on the server.
+  const waits = () => {
+    const to = resolveBinding(current.directory, recipientId);
+    return plain && !to.available && to.code === "machine_offline";
+  };
+  if (!actor || actor.kind !== "agent" || (!activeAccount(current.directory, actor) && !waits())) {
     return Error(current.t.unavailable);
   }
   return null;
@@ -248,7 +254,7 @@ export function useInboxDelivery({
       override?: PromptOverride,
     ): Promise<string> => {
       const current = stateRef.current;
-      const bad = validateSendReady(current, inbox, activeAccount, params.recipientId, params.signal);
+      const bad = validateSendReady(current, inbox, activeAccount, params.recipientId, params.signal, !override);
       if (bad || !inbox) return Promise.reject(bad ?? Error(current.t.noAccess));
       const publicEntry = cleanText(params.entry);
       if (!publicEntry) return Promise.reject(Error(current.t.failed));
