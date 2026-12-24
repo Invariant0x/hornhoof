@@ -100,6 +100,42 @@ jobs:
             target
           key: ${{ steps.cache.outputs.cache-primary-key }}
 
+  # F94: the trial of the real clients against the model the test holds itself; no sign-in of anybody. Only for
+  # check/clients*, beside the usual checks: the pinned files, then the newest a publisher has.
+  clients:
+    name: clients-${{ matrix.source }}
+    if: startsWith(github.ref, 'refs/heads/check/clients')
+    strategy:
+      fail-fast: false
+      matrix:
+        source: [pinned, newest]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Kimi's script runs on the node the image holds.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.15.0
+          package-manager-cache: false
+      - run: |
+          rustup toolchain install 1.92 --profile minimal
+          rustup default 1.92
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends tmux
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: server-${{ hashFiles('Cargo.lock') }}
+      - name: The trial
+        env:
+          HORNHOOF_F94_SOURCE: ${{ matrix.source }}
+        run: HORNHOOF_F94_NODE="$(command -v node)" cargo test --locked -p app-server f94_the_real -- --ignored --nocapture
+
   web:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30

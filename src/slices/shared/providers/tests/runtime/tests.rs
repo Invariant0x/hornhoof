@@ -1326,6 +1326,27 @@ async fn f45_04_runtime_isolated_lifecycle_checkpoints_terminal_cancel_pause_and
         .unwrap();
     assert!(r2["reply"].as_str().unwrap().contains("answer-"));
 
+    // F94: a newer client was taken since the room was opened: the next turn is on it.
+    let room = rt.room_for_test(&target, "mira").await.unwrap();
+    let before = {
+        let mut live = room.live.lock().await;
+        live.client = Some("/the/client/before".into());
+        live.session.clone().unwrap()
+    };
+    rt.call(
+        &target,
+        "mira",
+        "chat",
+        json!({ "prompt": "on the newer client" }),
+    )
+    .await
+    .unwrap();
+    let after = room.live.lock().await.session.clone().unwrap();
+    assert!(
+        !Arc::ptr_eq(&before, &after),
+        "the turn went to the client before"
+    );
+
     // 4. Read-only terminal attach/read/resize/detach + redaction + input forbidden.
     let att = rt
         .call(

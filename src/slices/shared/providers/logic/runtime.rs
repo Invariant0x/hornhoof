@@ -111,6 +111,8 @@ struct Live {
     session: Option<Arc<Session>>,
     pane: Option<Arc<Viewer>>,
     place: Option<super::capacity::Place>,
+    /// The client's file this room was opened with.
+    client: Option<PathBuf>,
 }
 
 struct Room {
@@ -152,6 +154,7 @@ impl Room {
                 session: None,
                 pane: None,
                 place: None,
+                client: None,
             }),
             last: StdMutex::new(Instant::now()),
         }
@@ -208,16 +211,7 @@ impl Room {
         {
             return Ok((gw.clone(), session.clone()));
         }
-        if let Some(old_pane) = live.pane.take() {
-            old_pane.close().await;
-        }
-        if let Some(old_gw) = live.gateway.take() {
-            old_gw.stop();
-        }
-        if let Some(old_session) = live.session.take() {
-            old_session.stop().await;
-        }
-        live.place = None;
+        Self::end(&mut live).await;
         if pause::is_paused() {
             return Err(StatusCode::CONFLICT);
         }
@@ -275,6 +269,7 @@ impl Room {
         live.gateway = Some(gw.clone());
         live.session = Some(session.clone());
         live.place = Some(place);
+        live.client = Some(bin);
         Ok((gw, session))
     }
 
@@ -302,6 +297,7 @@ impl Room {
             subject: self.agent.clone(),
             active: true,
         };
+        self.leave_old_client().await;
         let (gw, session) = match self.open(rt, work).await {
             Ok(pair) => pair,
             Err(status) => {
@@ -568,7 +564,11 @@ impl Room {
     async fn stop(&self) {
         self.life.send_replace(true);
         let _busy = self.busy.lock().await;
-        let mut live = self.live.lock().await;
+        Self::end(&mut *self.live.lock().await).await;
+    }
+
+    /// What runs in the room ends; the room stays.
+    async fn end(live: &mut Live) {
         if let Some(pane) = live.pane.take() {
             pane.close().await;
         }
@@ -579,6 +579,18 @@ impl Room {
             session.stop().await;
         }
         live.place = None;
+    }
+
+    /// F94: a newer client was taken since the room was opened. Asked by a turn, which holds `busy`: no
+    /// other one runs on what ends here.
+    async fn leave_old_client(&self) {
+        let Ok(now) = opencode_bin() else {
+            return;
+        };
+        let mut live = self.live.lock().await;
+        if live.client.as_ref().is_some_and(|was| *was != now) {
+            Self::end(&mut live).await;
+        }
     }
 
     fn stop_sync_live(live: &mut Live) {
