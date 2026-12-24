@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, errorText, ifStill, say } from "#api";
-import { Button, ConfirmInline, Notice, Loading } from "#controls";
+import { Button, Card, ConfirmInline, CutFrame, Notice, Loading } from "#controls";
+import { ArrowLeft, History, KeyRound, Pencil, Plus, Trash2 } from "lucide-react";
 import { useCopy, useLocale } from "#locale";
 import { words } from "./copy";
 import { EntryForm, path, type Entry } from "./entries";
@@ -19,15 +20,17 @@ type Panel =
   | { mode: "edit"; entry: Entry }
   | { mode: "log"; entry: Entry; lines: Line[] | null };
 
-export function Log({ name, lines }: { name: string; lines: Line[] }) {
+/** Who took or wrote the entry, why, and when. The entry's name heads the list and is not repeated in its lines. */
+export function Log({ lines }: { lines: Line[] }) {
   const t = useCopy(words);
   const { language } = useLocale();
   return (
-    <ul className={s.list}>
+    <ul className={s.log}>
       {lines.map((line, i) => (
-        <li key={i} className={s.entry}>
+        <li key={i}>
+          <strong>{line.agent ?? t.owner}</strong>
           <span>
-            {line.agent ?? t.owner} · «{name}» · {line.reason ? say(line.reason, language) : t[line.kind]}
+            {line.reason ? say(line.reason, language) : t[line.kind]}
             {line.task && ` · ${t.task} ${line.task}`}
           </span>
           <small>{new Date(line.at * 1000).toLocaleString(language)}</small>
@@ -76,71 +79,84 @@ export default function View() {
     );
   }
 
+  const back = (
+    <Button variant="ghost" onClick={() => show({ mode: "list" })}>
+      <ArrowLeft aria-hidden />
+      {t.back}
+    </Button>
+  );
+
   return (
     <section className={s.root} aria-label={t.title}>
-      <h2>{t.title}</h2>
       {failure && (entries || panel.mode !== "list") && <Notice error>{failure}</Notice>}
       {panel.mode === "add" || panel.mode === "edit" ? (
-        <EntryForm
-          entry={panel.mode === "edit" ? panel.entry : undefined}
-          busy={busy}
-          onSave={(written) =>
-            void (panel.mode === "edit" ? send("PUT", `/${panel.entry.id}`, written) : send("POST", "", written))
-          }
-          onCancel={() => show({ mode: "list" })}
-        />
+        <Card className={s.page} icon={<KeyRound aria-hidden />} heading={panel.mode === "edit" ? panel.entry.name : t.add}>
+          <EntryForm
+            entry={panel.mode === "edit" ? panel.entry : undefined}
+            busy={busy}
+            onSave={(written) =>
+              void (panel.mode === "edit" ? send("PUT", `/${panel.entry.id}`, written) : send("POST", "", written))
+            }
+            onCancel={() => show({ mode: "list" })}
+          />
+        </Card>
       ) : panel.mode === "log" ? (
-        <>
-          <h3>{panel.entry.name}</h3>
-          {panel.lines ? <Log name={panel.entry.name} lines={panel.lines} /> : <Loading text={t.loading} />}
-          <div className={s.actions}>
-            <Button onClick={() => show({ mode: "list" })}>{t.back}</Button>
-          </div>
-        </>
+        <Card className={s.page} icon={<History aria-hidden />} heading={panel.entry.name} action={back}>
+          {panel.lines ? <Log lines={panel.lines} /> : <Loading text={t.loading} />}
+        </Card>
       ) : (
         <>
-          <p>{t.intro}</p>
-          <div className={s.actions}>
+          <div className={s.head}>
+            <p>{t.intro}</p>
             <Button variant="primary" onClick={() => show({ mode: "add" })}>
+              <Plus aria-hidden />
               {t.add}
             </Button>
           </div>
           {!entries ? (
             <Loading text={t.loading} error={failure} onRetry={() => { setFailure(""); void load(); }} />
           ) : !entries.length ? (
-            <p>{t.none}</p>
+            <div className={s.empty}>
+              <KeyRound aria-hidden />
+              <p>{t.none}</p>
+            </div>
           ) : (
             <ul className={s.list}>
               {entries.map((entry) => (
-                <li key={entry.id} className={s.entry}>
-                  <strong>{entry.name}</strong>
-                  <small>
-                    {entry.site}
-                    {entry.login && `, ${entry.login}`}
-                  </small>
-                  <div className={s.actions}>
-                    <ConfirmInline question={t.removeAsk} confirm={t.remove} busy={busy} onConfirm={() => void send("DELETE", `/${entry.id}`)}>
-                      {(ask) => (
-                        <>
-                          <Button variant="ghost" onClick={() => openLog(entry)}>
-                            {t.log}
-                          </Button>
-                          <Button variant="ghost" onClick={() => show({ mode: "edit", entry })}>
-                            {t.change}
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            onClick={() => {
-                              show({ mode: "list" });
-                              ask();
-                            }}
-                          >
-                            {t.remove}
-                          </Button>
-                        </>
-                      )}
-                    </ConfirmInline>
-                  </div>
+                <li key={entry.id}>
+                  <CutFrame as="article" className={s.record}>
+                    <KeyRound className={s.sign} aria-hidden />
+                    <div className={s.about}>
+                      <strong>{entry.name}</strong>
+                      <span>{entry.site}</span>
+                      {entry.login && <small>{entry.login}</small>}
+                    </div>
+                    <div className={s.actions}>
+                      <ConfirmInline question={t.removeAsk} confirm={t.remove} busy={busy} onConfirm={() => void send("DELETE", `/${entry.id}`)}>
+                        {(ask) => (
+                          <>
+                            <Button variant="ghost" aria-label={t.log} title={t.log} onClick={() => openLog(entry)}>
+                              <History aria-hidden />
+                            </Button>
+                            <Button variant="ghost" aria-label={t.change} title={t.change} onClick={() => show({ mode: "edit", entry })}>
+                              <Pencil aria-hidden />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              aria-label={t.remove}
+                              title={t.remove}
+                              onClick={() => {
+                                show({ mode: "list" });
+                                ask();
+                              }}
+                            >
+                              <Trash2 aria-hidden />
+                            </Button>
+                          </>
+                        )}
+                      </ConfirmInline>
+                    </div>
+                  </CutFrame>
                 </li>
               ))}
             </ul>
