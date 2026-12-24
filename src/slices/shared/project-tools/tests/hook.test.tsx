@@ -108,6 +108,10 @@ test("the chat line of a module claims no saved draft when nothing was saved", a
   const said = 'The first officer prepared module "Release tracker".';
   expect(chat(false).sanitizeAssistantMessage(reply)).toBe(said);
   expect((await chat(false).handleAssistantReply(reply, asked)).text).toBe(said);
+  // The words said before the module it ends with stay.
+  const after = `Looked.\n\n${reply}`;
+  expect(chat(false).sanitizeAssistantMessage(after)).toBe(`Looked.\n\n${said}`);
+  expect((await chat(false).handleAssistantReply(after, asked)).text).toBe(`Looked.\n\n${said}`);
 });
 
 test("the same reply after a page reload reports its own version and sends nothing", async () => {

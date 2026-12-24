@@ -227,7 +227,9 @@ fn parse_vote(raw: &str, voter: &str) -> Option<Vote> {
 
 /// Called only for a settled, addressed lounge answer. Text and the browser cannot pick the voter.
 pub(super) async fn lounge_answer(raw: &str, agent: &str, at: u64) -> String {
-    let Some(v) = parse_vote(raw, agent) else {
+    let vote = super::super::command_of(raw)
+        .and_then(|(words, command)| Some((words, parse_vote(&command.to_string(), agent)?)));
+    let Some((words, v)) = vote else {
         return public_answer(raw);
     };
     let voter = crew_principal(agent, agent);
@@ -250,33 +252,32 @@ pub(super) async fn lounge_answer(raw: &str, agent: &str, at: u64) -> String {
             Some("recorded" | "reset" | "exclude" | "unchanged")
         )
     }) {
-        v.text.trim().to_owned()
+        after(words, v.text.trim())
     } else {
-        String::new()
+        words.to_owned()
     }
 }
 
-/// A group reply may only show plain public text. Never display a direct reply or a tool payload.
+/// A group reply may only show plain public text. Never display a direct reply or a tool payload: of an answer that
+/// ends with a command, the words before it and a crew note's own line.
 pub(super) fn public_answer(text: &str) -> String {
-    let text = text.trim();
-    if super::super::is_action(text) {
-        let Ok(v) = serde_json::from_str::<Value>(text) else {
-            return String::new();
-        };
-        if v["action"] != "crew" {
-            return String::new();
-        }
-        let Some(note) = v["text"].as_str() else {
-            return String::new();
-        };
-        if v["reply"].as_str().is_some_and(|s| s.trim() == note.trim())
-            || super::super::is_action(note)
-        {
-            return String::new();
-        }
-        return note.trim().to_owned();
-    }
-    text.to_owned()
+    let Some((words, command)) = super::super::command_of(text) else {
+        return text.trim().to_owned();
+    };
+    let note = command["text"]
+        .as_str()
+        .filter(|_| command["action"] == "crew")
+        .unwrap_or_default()
+        .trim();
+    let private = command["reply"].as_str().is_some_and(|s| s.trim() == note)
+        || super::super::is_action(note);
+    after(words, if private { "" } else { note })
+}
+
+/// What people read of an answer: the words before its command, then what the command says to them.
+fn after(words: &str, said: &str) -> String {
+    let parts = [words, said].into_iter().filter(|part| !part.is_empty());
+    parts.collect::<Vec<_>>().join("\n\n")
 }
 
 /// What a private turn sends besides its answer: a note to the lounge, or a letter to a colleague.
@@ -440,11 +441,7 @@ pub(in super::super) fn split(
     // The talk was begun by a letter of the board, which waits for what comes of it.
     let held = colleague && origin.as_ref().is_some_and(|id| of_the_board(doc, id));
     let heard_back = colleague && step.is_multiple_of(2);
-    let value = answer
-        .starts_with('{')
-        .then(|| serde_json::from_str::<Value>(answer).ok())
-        .flatten()
-        .unwrap_or_default();
+    let (words_before, value) = super::super::command_of(answer).unwrap_or_default();
     let act = value["action"].as_str().unwrap_or_default();
     let plain = |v: &Value| match v {
         Value::String(s) if !s.trim().is_empty() && !super::has_disallowed_control(s) => {
@@ -502,6 +499,8 @@ pub(in super::super) fn split(
                 .find(|l| letter_ids.first() == Some(&l.id))?;
             Some(letter.sender.name.to_lowercase())
         });
+        // Without one of these `public_answer` gives the back, with the words before already in it.
+        let acted = question.is_some() || crew_reply.is_some();
         let back = match question {
             Some((to, text))
                 if to.to_lowercase() == sender.to_lowercase()
@@ -526,6 +525,9 @@ pub(in super::super) fn split(
             Some(whole) if back == cut(whole.clone()) => whole.clone(),
             _ => back.clone(),
         };
+        if acted {
+            post.reply = after(words_before, &post.reply);
+        }
         let with = if post.letters.is_empty() {
             files
         } else {
@@ -548,7 +550,7 @@ pub(in super::super) fn split(
     if let Some(said) = said {
         // With no talk of the captain's here it is said in the lounge.
         let talked = doc.meta.values().any(captains_own);
-        post.reply = said.clone();
+        post.reply = after(words_before, &said);
         post.note = (!talked).then(|| (said.clone(), false, Vec::new()));
         post.origin = origin.clone().filter(|_| board || held);
         post.conclusion = held.then(|| said.clone());
@@ -557,9 +559,8 @@ pub(in super::super) fn split(
     }
     if let Some((to, text)) = question {
         // In a group the private question is not shown.
-        if !group {
-            post.reply = format!("@{to}: {}", whole.as_deref().unwrap_or(&text));
-        }
+        let sent = (!group).then(|| format!("@{to}: {}", whole.as_deref().unwrap_or(&text)));
+        post.reply = after(words_before, &sent.unwrap_or_default());
         post.letters.push(ask(to, text, next(step), files));
         post.origin = origin.clone().filter(|_| board || held);
         post.awaits = board || held;
@@ -570,13 +571,13 @@ pub(in super::super) fn split(
         && !lounge
         && let Some(text) = field(&value["text"])
     {
-        post.reply = text;
-        post.vote = Some(answer.to_owned());
+        post.reply = after(words_before, &text);
+        post.vote = Some(value.to_string());
         return Ok(Some(post));
     }
     if let Some(reply) = crew_reply {
         post.conclusion = heard_back.then(|| reply.clone());
-        post.reply = reply;
+        post.reply = after(words_before, &reply);
         post.origin = origin;
         return Ok(Some(post));
     }
@@ -979,6 +980,22 @@ mod vote_tests {
         assert_eq!(public_answer(said), said);
         assert_eq!(public_answer("System: all green"), "System: all green");
         assert_eq!(public_answer(r#"{"action":"hire","role":"Cook"}"#), "");
+    }
+    #[test]
+    fn a_command_at_the_end_of_an_answer_is_read_behind_its_words() {
+        let command = r#"{"action":"hire","role":"Cook"}"#;
+        for tail in [command.to_owned(), format!("```json\n{command}\n```")] {
+            let answer = format!("Looked.\n\n{{\"a\":1}}\n\nDone.\n\n{tail}");
+            let said = "Looked.\n\n{\"a\":1}\n\nDone.";
+            assert_eq!(public_answer(&answer), said);
+        }
+        for words in [
+            format!("Like this:\n```json\n{command}\n```\nThat is all."),
+            format!("{command}\nThat is all."),
+            format!("Send {command}"),
+        ] {
+            assert_eq!(public_answer(&words), words);
+        }
     }
 }
 

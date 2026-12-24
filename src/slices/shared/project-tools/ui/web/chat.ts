@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fillTemplate, useCopy, useLocale, type Language } from "#locale";
-import { balancedObjects } from "#api";
+import { balancedObjects, commandOf } from "#api";
 import { withTool } from "./actions";
 import {
   createProjectTool,
@@ -218,6 +218,9 @@ export function projectToolPrompt(
     `Modules: ${existing}.`,
   ].join("\n");
 }
+
+/** The words an answer says before the module it ends with stay with what the chat says of the module. */
+const besideWords = (raw: string, text: string) => [commandOf(raw)?.words, text].filter(Boolean).join("\n\n");
 
 /** Strictly parse an assistant reply for a `project_tool` proposal; ordinary prose never matches. */
 export function parseProjectToolAction(raw: string): ParseProjectToolResult {
@@ -603,16 +606,17 @@ export function useProjectToolChat({
     (raw: string) => {
       const parsed = parseProjectToolAction(raw);
       if (!parsed.matched) return raw;
-      if (!parsed.ok) return t.invalidProposal;
-      return (
+      if (!parsed.ok) return besideWords(raw, t.invalidProposal);
+      return besideWords(
+        raw,
         storedOutcome(toolsRef.current, parsed.requestId, t) ??
-        fillTemplate(t.proposalChat, { name: parsed.proposal.name })
+          fillTemplate(t.proposalChat, { name: parsed.proposal.name }),
       );
     },
     [t],
   );
 
-  const handleAssistantReply = useCallback(
+  const takeReply = useCallback(
     async (raw: string, userMessage: string): Promise<{ handled: boolean; text: string }> => {
       const parsed = parseProjectToolAction(raw);
       if (!parsed.matched) return { handled: false, text: raw };
@@ -676,6 +680,14 @@ export function useProjectToolChat({
       }
     },
     [applyTool, owner, paused, snapshot, syncLatest, t],
+  );
+
+  const handleAssistantReply = useCallback(
+    async (raw: string, userMessage: string): Promise<{ handled: boolean; text: string }> => {
+      const taken = await takeReply(raw, userMessage);
+      return taken.handled ? { handled: true, text: besideWords(raw, taken.text) } : taken;
+    },
+    [takeReply],
   );
 
   /**

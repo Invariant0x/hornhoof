@@ -657,10 +657,22 @@ fn looks_like_model_json(text: &str) -> bool {
     model_json(text).is_some()
 }
 
-/// A command for the server: a JSON object with an `action`. A group line or a letter to a colleague that is one
-/// is not words to show; any other text is the agent's to say.
+/// An answer as the words and the command it ends with: a JSON object with an `action`, bare or fenced, that begins
+/// a line and ends the answer. An agent that works first says a few words before it. JSON with words after it, or
+/// inside a line, is words. Every reader of an answer's command takes it from here.
+fn command_of(answer: &str) -> Option<(&str, Value)> {
+    let answer = answer.trim();
+    let lines = answer.match_indices('\n').map(|(at, _)| at + 1);
+    std::iter::once(0).chain(lines).find_map(|at| {
+        let value = model_json(&answer[at..]).filter(|v| v["action"].is_string())?;
+        Some((answer[..at].trim_end(), value))
+    })
+}
+
+/// A command for the server. A group line or a letter to a colleague that is one is not words to show; any other
+/// text is the agent's to say.
 fn is_action(text: &str) -> bool {
-    model_json(text).is_some_and(|v| v["action"].is_string())
+    command_of(text).is_some()
 }
 
 /// What a failed or expired try leaves on a letter that goes back to its queue.

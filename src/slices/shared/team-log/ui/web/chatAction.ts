@@ -1,4 +1,5 @@
 import type { Directory, Member } from "@contract";
+import { commandOf } from "#api";
 import { parseMeetingCommand } from "./meetingCommand";
 import { plain, type DirectedReply, type Mode } from "./meeting";
 
@@ -71,7 +72,24 @@ export type ChatActionResult =
 
 export type MeetingReplyResult = { ok: true; reply: DirectedReply } | { ok: false };
 
+/** The words and the command of an answer; one that ends with no command is read whole, as it came. */
+const split = (raw: string) => commandOf(plain(raw)) ?? { words: "", command: raw };
+
+/** An action of the chat; the words the agent said before it stay with it. */
 export function parseChatAction(
+  raw: string,
+  directory: Directory,
+  actorId: string,
+  userInstruction: string,
+  requestId: string,
+  ports: ChatPorts,
+): ChatActionResult & { words?: string } {
+  const { words, command } = split(raw);
+  const parsed = readChatAction(command, directory, actorId, userInstruction, requestId, ports);
+  return words ? { ...parsed, words } : parsed;
+}
+
+function readChatAction(
   raw: string,
   directory: Directory,
   actorId: string,
@@ -154,10 +172,13 @@ export function parseMeetingTurnReply(
   mode: Mode,
   ports: ChatPorts,
 ): MeetingReplyResult {
-  const command = parseMeetingCommand(raw, directory, actorId, ports.leaders(directory.members));
+  const said = split(raw);
+  const command = parseMeetingCommand(said.command, directory, actorId, ports.leaders(directory.members));
   if (!command.ok) return { ok: false };
+  const whole = (text: string) => [said.words, text].filter(Boolean).join("\n\n");
+  const read = (text: string) => ({ ok: true as const, reply: whole(text) });
   if (command.command.kind === "text") {
-    return { ok: true, reply: command.command.text };
+    return read(command.command.text);
   }
   if (command.command.kind === "direct" || command.command.kind === "decision") {
     const { text } = command.command.kind === "direct" ? command.command.reply : command.command;
@@ -167,9 +188,9 @@ export function parseMeetingTurnReply(
     const recipientId = route.ok ? route.recipient.id : undefined;
     const inMeeting = participants.some((p) => p.id === recipientId);
     if (mode === "chat" && inMeeting && recipientId && ports.isConnectedAgent(directory, recipientId)) {
-      return { ok: true, reply: { text, recipientId } };
+      return { ok: true, reply: { text: whole(text), recipientId } };
     }
-    return { ok: true, reply: text };
+    return read(text);
   }
   return { ok: false };
 }
@@ -187,7 +208,12 @@ export type AnswerWords = {
 
 /** What the chat shows for a parsed action: plain text, a question for a person, the refusal, or text asking for
     the captain's consent. A question for a person is only text: no consent and nothing delivered to an agent. */
-export function chatAnswer(parsed: ChatActionResult, words: AnswerWords): { text: string; consent?: PendingConsent } {
+export function chatAnswer(parsed: ChatActionResult & { words?: string }, words: AnswerWords): { text: string; consent?: PendingConsent } {
+  const answer = answerTo(parsed, words);
+  return parsed.words ? { ...answer, text: `${parsed.words}\n\n${answer.text}` } : answer;
+}
+
+function answerTo(parsed: ChatActionResult, words: AnswerWords): { text: string; consent?: PendingConsent } {
   switch (parsed.kind) {
     case "text":
       return { text: parsed.text };

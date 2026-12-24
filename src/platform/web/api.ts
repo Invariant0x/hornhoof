@@ -276,6 +276,22 @@ export class ViewCalls {
   }
 }
 
+/** An answer as the words and the command it ends with, as the inbox's `command_of` splits it: a JSON object with
+    an `action`, bare or fenced, that begins a line and ends the answer. `undefined`: it ends with none. */
+export function commandOf(raw: string): { words: string; command: string } | undefined {
+  const answer = raw.replace(/\r\n?/g, "\n").trim();
+  for (const { index } of answer.matchAll(/^/gm)) {
+    const tail = answer.slice(index).trim();
+    const command = /^```(?:json)?\n([\s\S]*?)\n?```$/i.exec(tail)?.[1]?.trim() ?? tail;
+    if (!command.startsWith("{")) continue;
+    try {
+      if (typeof JSON.parse(command).action === "string") return { words: answer.slice(0, index).trim(), command };
+    } catch {
+      /* Not a command from here on. */
+    }
+  }
+}
+
 /** One `{…}` found in a text: where it starts, where it ends (exclusive) and its text. */
 export type ObjectSpan = { start: number; end: number; text: string };
 
