@@ -7,6 +7,8 @@ type Words = {
   uploading: string;
   record: string;
   cancelRecording: string;
+  hold: string;
+  slide: string;
   send: string;
   retry: string;
   recording: (seconds: number) => string;
@@ -45,6 +47,8 @@ export const mediaCopy: Copy<Words> = {
     uploading: "Uploading…",
     record: "Record a voice message",
     cancelRecording: "Cancel the recording",
+    hold: "Hold to record",
+    slide: "Cancel",
     send: "Send",
     retry: "Try again",
     recording: (s) => "Recording " + mmss(s),
@@ -75,7 +79,7 @@ export const mediaCopy: Copy<Words> = {
       ({
         received: name + " received",
         voice_file: "voice " + name + " sent as a file, no speech recognition",
-      }[outcome] ?? name + " not delivered — this file type is not accepted"),
+      }[outcome] ?? name + " not delivered: this file type is not accepted"),
   },
   ru: {
     attach: "Прикрепить фото, видео или файл",
@@ -83,6 +87,8 @@ export const mediaCopy: Copy<Words> = {
     uploading: "Загружаю…",
     record: "Записать голосовое",
     cancelRecording: "Отменить запись",
+    hold: "Удерживайте, чтобы записать",
+    slide: "Отмена",
     send: "Отправить",
     retry: "Повторить",
     recording: (s) => "Запись " + mmss(s),
@@ -113,7 +119,7 @@ export const mediaCopy: Copy<Words> = {
       ({
         received: name + " получен",
         voice_file: "голос " + name + " передан файлом, распознавания нет",
-      }[outcome] ?? name + " не передан — такие файлы не принимаются"),
+      }[outcome] ?? name + " не передан: такие файлы не принимаются"),
   },
   "pt-BR": {
     attach: "Anexar foto, vídeo ou arquivo",
@@ -121,6 +127,8 @@ export const mediaCopy: Copy<Words> = {
     uploading: "Enviando…",
     record: "Gravar mensagem de voz",
     cancelRecording: "Cancelar a gravação",
+    hold: "Segure para gravar",
+    slide: "Cancelar",
     send: "Enviar",
     retry: "Tentar de novo",
     recording: (s) => "Gravando " + mmss(s),
@@ -151,6 +159,6 @@ export const mediaCopy: Copy<Words> = {
       ({
         received: name + " recebido",
         voice_file: "voz " + name + " enviada como arquivo, sem reconhecimento de fala",
-      }[outcome] ?? name + " não entregue — tipo de arquivo não aceito"),
+      }[outcome] ?? name + " não entregue: tipo de arquivo não aceito"),
   },
 };

@@ -11,6 +11,9 @@ export type VoiceState =
   | Readonly<{ kind: "recorded"; file: File; seconds: number }>
   | Readonly<{ kind: "error"; code: "denied" | "no_microphone" | "unsupported" | "failed" }>;
 
+/** The microphone is being asked for or records. */
+export const isRecording = (kind: VoiceState["kind"]) => kind === "asking" || kind === "recording";
+
 type Recorder = {
   start: () => void;
   stop: () => void;
@@ -73,7 +76,7 @@ export class VoiceRecorder<S extends Stream = MediaStream> {
 
   /** Asks for the microphone (only here, on the person's press) and starts recording. */
   async start() {
-    if (this.current.kind === "asking" || this.current.kind === "recording") return;
+    if (isRecording(this.current.kind)) return;
     const { getUserMedia, createRecorder, isTypeSupported } = this.deps;
     const type = isTypeSupported && pickType(isTypeSupported);
     if (!getUserMedia || !createRecorder || !type) return this.set({ kind: "error", code: "unsupported" });
