@@ -29,10 +29,26 @@ export function follower(box: () => Box | null) {
   };
 }
 
+/** Asked after each render: where to scroll so that a conversation just shown stands at the first of its `unread`
+    answers, the last ones of the feed. `null`: its lines are not here, so what stood before does not count. */
+export function opener() {
+  let done = "";
+  return (box: HTMLElement | null, conversation: string, unread: number | null): number | undefined => {
+    // A feed behind the list (a phone) is not open yet.
+    if (!box?.clientHeight || unread === null) return void (done = "");
+    if (done === conversation) return;
+    done = conversation;
+    const answers = box.querySelectorAll("[data-answer]");
+    const first = unread > 0 ? answers[Math.max(0, answers.length - unread)] : undefined;
+    return first && box.scrollTop + first.getBoundingClientRect().top - box.getBoundingClientRect().top;
+  };
+}
+
 /** For the scrolling box of a conversation. `own`: how many of its lines are one's own. A box that is hidden (a
     phone keeps the feed behind the list) shows its end when it gets its size. A button marked `data-unfold` opens
-    what is being read: the reader stays where they are. */
-export function useAtEnd(conversation: string, own: number) {
+    what is being read: the reader stays where they are. `unread`: the answers not seen yet, `null` while there
+    are no lines; a conversation opened with some stands at the first of them. */
+export function useAtEnd(conversation: string, own: number, unread: number | null = 0) {
   const ref = useRef<HTMLDivElement>(null);
   const [{ pin, leave, scrolled, grown }] = useState(() => follower(() => ref.current));
   useLayoutEffect(pin, [conversation, own, pin]);
@@ -48,6 +64,15 @@ export function useAtEnd(conversation: string, own: number) {
     const sizes = new ResizeObserver(grown);
     for (const el of things) sizes.observe(el);
     watched.current = { things, sizes };
+  });
+  // After the end is taken: opening goes back to where reading stopped.
+  const [firstUnread] = useState(opener);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    const top = firstUnread(el, conversation, unread);
+    if (!el || top === undefined) return;
+    el.scrollTop = top;
+    if (el.scrollHeight - el.scrollTop - el.clientHeight >= NEAR) leave();
   });
   useLayoutEffect(
     () => () => {

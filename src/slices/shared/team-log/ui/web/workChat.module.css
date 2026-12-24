@@ -443,10 +443,3 @@
     max-width: 94%;
   }
 }
-
-/* READ: one count of unread letters for the whole of Communications, from the host's summary. */
-.unread {
-  margin: 0;
-  color: var(--ice);
-  font-weight: var(--ui-bold);
-}

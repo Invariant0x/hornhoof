@@ -180,18 +180,7 @@
   position: absolute;
   top: calc(50% - 22px);
   left: 9px;
-  display: grid;
-  place-items: center;
-  min-width: 17px;
-  padding: 0 4px;
-  height: 17px;
-  border-radius: 10px;
-  color: #04161e;
-  background: var(--ice);
   box-shadow: 0 0 0 2px #0a1725;
-  font: 680 10px/1 Onest, sans-serif;
-  font-variant-numeric: tabular-nums;
-  pointer-events: none;
 }
 @media (max-width: 949px) {
   .top nav .counter {

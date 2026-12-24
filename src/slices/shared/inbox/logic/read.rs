@@ -3,7 +3,7 @@
 //! - A cursor per person and conversation (`inbox/readers/<person>.json`): the id of the last answer of
 //!   the agent the person was shown in the open dialogue. Only `POST /read-through` moves it, and only
 //!   forward; the card, the history, the agent's queue (`human_read`) and other chats never do.
-//! - `GET /summary`: everything unread of the person in one answer, and the latest answer to show: the
+//! - `GET /summary`: everything unread of the person in one answer, counted by agent, and the latest answer to show: the
 //!   newest by time that the person has not written after, with the text of its history line.
 //! - Order is the order of the dialogue: an answer stands after the letters it answers.
 //! - An old mailbox has no cursors. What the person answered before this code first ran (the epoch,
@@ -377,14 +377,14 @@ async fn summary(
     access: Option<Extension<Access>>,
 ) -> Result<Json<Value>, Failure> {
     let Some(person) = reader(&state, access)? else {
-        return Ok(Json(json!({ "unread": 0 })));
+        return Ok(Json(json!({ "unreadBy": {} })));
     };
     let epoch_ms = epoch(&state).await?;
     let readers: Readers = read_json(&state, &readers_path(&person.id))
         .await?
         .unwrap_or_default();
     let recipients = recipients(&state).await?;
-    let mut unread = 0;
+    let mut unread_by = serde_json::Map::new();
     let mut latest: Option<Latest> = None;
     let mut writing = Vec::new();
     // Why a letter of the person still waits for the agent: the code of the last failed turn.
@@ -420,7 +420,10 @@ async fn summary(
         let dialogue = Dialogue::of(&doc, &mailbox, &person.id, epoch_ms);
         let cursor = readers.conversations.get(&format!("direct:{agent}"));
         let seen = dialogue.seen(cursor, &mailbox);
-        unread += dialogue.unread_count(seen);
+        let count = dialogue.unread_count(seen);
+        if count > 0 {
+            unread_by.insert((*agent).clone(), json!(count));
+        }
         let closed = readers
             .closed
             .get(&format!("direct:{agent}"))
@@ -445,7 +448,7 @@ async fn summary(
             }
         }
     }
-    let mut out = json!({ "unread": unread, "writing": writing });
+    let mut out = json!({ "unreadBy": unread_by, "writing": writing });
     if !why.is_empty() {
         out["why"] = why.into();
     }

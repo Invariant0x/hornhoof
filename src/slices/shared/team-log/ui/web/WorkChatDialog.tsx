@@ -28,6 +28,7 @@ type DialogProps = {
   groupPaused?: boolean;
   closed?: boolean;
   actions?: ReactNode;
+  unread?: Readonly<Record<string, number>>;
   onBack: () => void;
   onTerminal?: (id: string) => void;
   onProfile: (id: string) => void;
@@ -82,7 +83,7 @@ export function Dialog(p: DialogProps) {
       onDrop={drop}>
       {contact && <Head {...p} id={p.open.id} contact={contact} />}
       {group && <GroupHead {...p} group={group} mention={key === "group:crew" && !paused ? mention : undefined} />}
-      <Feed id={key} store={p.store} whose={whose} contacts={p.contacts} media={p.media} marks={p.marks} notes={p.notes} waiting={contact && p.waitNote?.(p.open.id)} writing={contact && p.writing?.includes(p.open.id)} />
+      <Feed id={key} store={p.store} whose={whose} contacts={p.contacts} media={p.media} marks={p.marks} notes={p.notes} waiting={contact && p.waitNote?.(p.open.id)} writing={contact && p.writing?.includes(p.open.id)} unread={contact ? (p.unread?.[p.open.id] ?? 0) : 0} />
       {(group || !p.closed) && <Composer input={input} id={key} store={p.store} paused={paused} actions={group ? undefined : p.actions} hidden={p.visible === false} />}
     </div>
   );
@@ -164,6 +165,8 @@ type FeedProps = {
   waiting?: string;
   /** The agent of a direct dialog is at an answer; a group tells its own. */
   writing?: boolean;
+  /** The agent's answers the person has not seen. */
+  unread?: number;
 };
 
 /** Marks the shown dialog read while the page is visible and the end of the feed is in view. Without
@@ -189,12 +192,12 @@ function useReadWhenShown(id: string, lines: readonly Line[] | undefined, end: R
   }, [id, lines, end, marks]);
 }
 
-function Feed({ id, store, whose, contacts, media, marks, notes, waiting, writing }: FeedProps) {
+function Feed({ id, store, whose, contacts, media, marks, notes, waiting, writing, unread }: FeedProps) {
   const t = useCopy(workChatCopy);
   const thread = store.thread(id);
   const end = useRef<HTMLDivElement>(null);
   const count = thread.messages?.length ?? 0;
-  const box = useAtEnd(id, thread.messages?.filter((m) => m.who === "me").length ?? 0);
+  const box = useAtEnd(id, thread.messages?.filter((m) => m.who === "me").length ?? 0, thread.messages ? unread : null);
   const writers = writing ? [id.slice(id.indexOf(":") + 1)] : (thread.writing ?? []);
   const sole = writers.length === 1 ? contacts[writers[0]!] : undefined;
   useReadWhenShown(id, thread.messages, end, marks);
@@ -267,7 +270,7 @@ function Bubble({ line, whose, contacts, thread, media, notes, hasAnswer, owned 
     if (hasAnswer && ids) asked?.answered(thread, ids.split(" "));
   }, [hasAnswer, ids, asked, thread]);
   return (
-    <div className={s.row} data-who={line.who} data-owned={owned}>
+    <div className={s.row} data-who={line.who} data-owned={owned} data-answer={line.who !== "me" && "id" in line && line.id ? "" : undefined}>
       {by.kind !== "me" && <LineFace line={line} whose={whose} contacts={contacts} outsider={by.kind === "outsider"} />}
       <CutFrame as="div" className={s.bubble} data-who={line.who} data-outsider={by.kind === "outsider" || undefined}>
         {by.kind === "me" ? (

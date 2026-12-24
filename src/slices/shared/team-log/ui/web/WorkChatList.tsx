@@ -1,6 +1,6 @@
 import { Fragment, useState } from "react";
 import { Users, Plus, MessagesSquare } from "lucide-react";
-import { Back, Button, Field, Checkbox, Portrait, SearchField, type Connector } from "#controls";
+import { Back, Button, Count, Field, Checkbox, Portrait, SearchField, type Connector } from "#controls";
 import { useCopy } from "#locale";
 import { localImage, matching, matchingGroups, toggled, type Contact, type Group, type ThreadKey } from "./workChatState";
 import { Connectors } from "./Connectors";
@@ -23,7 +23,7 @@ type ListProps = {
   onPick: (key: ThreadKey) => void;
   onConnect?: () => void;
   connectors?: readonly Connector[];
-  unread?: number;
+  unread?: Readonly<Record<string, number>>;
 };
 
 export function ContactList(p: ListProps) {
@@ -34,11 +34,6 @@ export function ContactList(p: ListProps) {
   return (
     <aside className={s.list} aria-label={t.agents} data-focus="list">
       <SearchField value={query} onChange={setQuery} label={t.search} />
-      {!!p.unread && (
-        <p className={s.unread} role="status">
-          {t.unread(p.unread)}
-        </p>
-      )}
       <Connectors list={p.connectors} />
       <div className={s.people}>
         {p.groups && <Groups {...p} groups={p.groups} query={query} />}
@@ -161,15 +156,19 @@ function NewGroup(p: ListProps & { submit: CreateGroup; cancel: () => void }) {
 
 type RowProps = ListProps & { id: string; contact: Contact; current: boolean; owned: boolean };
 
-function Row({ id, contact, current, owned, onPick }: RowProps) {
+function Row({ id, contact, current, owned, onPick, unread }: RowProps) {
+  const t = useCopy(workChatCopy);
+  const waiting = unread?.[id];
   return (
     <li className={s.person} data-current={current || undefined} data-owned={owned || undefined}>
-      <button type="button" className={s.pick} aria-current={current || undefined} onClick={() => onPick({ kind: "direct", id })}>
+      <button type="button" className={s.pick} aria-current={current || undefined} aria-description={waiting ? t.unread(waiting) : undefined}
+        onClick={() => onPick({ kind: "direct", id })}>
         <Face contact={contact} />
         <span className={s.who}>
           <strong>{contact.name}</strong>
           <small>{contact.role}</small>
         </span>
+        {!!waiting && <Count value={waiting} />}
       </button>
     </li>
   );

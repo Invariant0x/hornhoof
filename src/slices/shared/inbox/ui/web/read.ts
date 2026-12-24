@@ -4,7 +4,8 @@ import { sanitizePublicHistory } from "./hostInbox";
 
 /** READ: the signed-in person's unread lines and the last line an agent said to them; one summary for every screen. */
 /** `why`: by agent, why the person's letter still waits. `plan`: the newest plan the officer showed in the person's talk and nobody started yet, as its JSON block. */
-export type InboxSummary = { unread: number; plan?: { id: string; block: string }; why?: Readonly<Record<string, string>>; writing?: readonly string[]; latest?: { agentId: string; id: string; body: string; unread: boolean } };
+/** `unreadBy`: the unread answers of each agent that has some. */
+export type InboxSummary = { unreadBy?: Readonly<Record<string, number>>; plan?: { id: string; block: string }; why?: Readonly<Record<string, string>>; writing?: readonly string[]; latest?: { agentId: string; id: string; body: string; unread: boolean } };
 
 export type SummaryPorts = {
   get(signal?: AbortSignal): Promise<InboxSummary>;
@@ -27,6 +28,11 @@ export function freshFor(summary: InboxSummary | undefined, agentId: string | un
   return agentId && summary?.latest?.agentId === agentId ? summary.latest.id : undefined;
 }
 
+/** The number a screen shows for the whole of Communications: the marks of the agents it lists, added up. An agent
+ *  no longer listed has no row to carry its mark, so it is not counted either. */
+export const unreadOf = (summary: InboxSummary, listed: readonly string[]) =>
+  listed.reduce((sum, id) => sum + (summary.unreadBy?.[id] ?? 0), 0);
+
 /** The conversation key of a direct chat with an agent, from the person's side. */
 export const directConversation = (agentId: string) => `direct:${agentId}`;
 
@@ -40,11 +46,11 @@ export function publicLine(text: string, officer: boolean, sanitizeProjectToolRe
 }
 
 function shown(raw: InboxSummary, clean: (agentId: string, body: string) => string): InboxSummary {
-  const unread = Number.isFinite(raw.unread) && raw.unread > 0 ? Math.floor(raw.unread) : 0;
+  const unreadBy = raw.unreadBy ?? {};
   // Whole: a long line is cut on screen by the card's styles, never here (no broken emoji, no second cut).
   const body = raw.latest ? clean(raw.latest.agentId, raw.latest.body) : "";
   const writing = { ...(raw.writing?.length ? { writing: raw.writing } : {}), ...(raw.plan ? { plan: raw.plan } : {}), ...(raw.why ? { why: raw.why } : {}) };
-  return raw.latest && body ? { unread, ...writing, latest: { ...raw.latest, body } } : { unread, ...writing };
+  return raw.latest && body ? { unreadBy, ...writing, latest: { ...raw.latest, body } } : { unreadBy, ...writing };
 }
 
 /**

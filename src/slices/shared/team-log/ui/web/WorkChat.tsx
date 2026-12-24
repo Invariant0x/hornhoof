@@ -75,8 +75,8 @@ export type WorkChatProps = {
   onDialog?: (key: ThreadKey | undefined) => void;
   /** READ: the open direct dialog was shown up to this letter id (only on screen, never backwards). */
   onReadConversation?: (agentId: string, throughId: string) => void;
-  /** READ: the user's unread letters across Communications, from the host's one summary. */
-  unread?: number;
+  /** READ: the unread answers of each agent, from the host's one summary. */
+  unread?: Readonly<Record<string, number>>;
   /** READ: the newest line id of the open direct dialog, from the host's one summary. A new id that is
       not shown yet loads the dialog once; ids are passed through unchanged. */
   fresh?: string;
