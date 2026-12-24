@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
 import { useCrewCopy } from "../ui/web/crewCopy";
 import { AddComputer } from "../ui/web/AddComputer";
-import { withItsOthers, entries, freshest, shownRows, standsFor } from "../ui/web/entries";
+import { withItsOthers, entries, freshest, joinedByAccount, shownRows, standsFor } from "../ui/web/entries";
 import { withoutSubscriptions } from "../ui/web/directory";
 import { takeOff } from "../ui/web/RemoveSubscription";
 import { confirmSubscription } from "../ui/web/staffing";
@@ -215,4 +215,25 @@ test("F100: beside an open card a subscription is one row, and the card leads to
   expect(text(card.slice(0, card.indexOf("Сотрудники"))).match(/Tablet/g)).toHaveLength(1);
   const alone = render(<View directory={team([record("s1", "a")])} tab="subscriptions" initialCardId="s1" />);
   expect(alone).not.toContain("Другие компьютеры");
+});
+
+test("F100: records already there that are of one account join as whole groups, once", () => {
+  const lone = (id: string, machineId: string, more: Partial<Connection> = {}) => record(id, machineId, { group: undefined, ...more });
+  const accountOf = (s: Connection) => (s.id === "far" ? undefined : "one");
+  // `far` is the third record of `b`'s group, on a computer that does not answer.
+  const list = [
+    lone("a", "a", { enabled: false, cap: 80 }), record("b", "b", { enabled: false, cap: 30 }),
+    record("far", "c"), lone("o", "d", { ownerId: "1" }),
+  ];
+  const next = joinedByAccount(list, accountOf)!;
+  expect(next.map((s) => [s.group, s.cap, s.enabled])).toEqual([
+    ["a", 30, true], ["a", 30, true], ["a", 30, true], [undefined, undefined, true],
+  ]);
+  expect(joinedByAccount(next, accountOf)).toBeUndefined();
+  // Each has its own reserve: of two subscriptions they stay apart, of one they join.
+  const spare = (id: string, group?: string) => record(id, "a", { group, provider: "Codex" });
+  const two = [lone("a", "a", { reserveId: "r" }), lone("b", "b", { reserveId: "q" })];
+  const own = (s: Connection) => (s.provider === "Claude" ? "one" : undefined);
+  expect(joinedByAccount([...two, spare("r"), spare("q")], own)).toBeUndefined();
+  expect(joinedByAccount([...two, spare("r", "s"), spare("q", "s")], own)![1]!.group).toBe("a");
 });

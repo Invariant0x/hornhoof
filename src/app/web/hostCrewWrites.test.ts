@@ -34,7 +34,7 @@ function crewWrites(files: Record<string, string>) {
       if (crew) writes.push({ file, kept: kept(crew[1] ?? "crew", call.index) });
     }
     for (const call of source.matchAll(/\bsaveTeam\(/g)) {
-      const name = /^saveTeam\(\s*server\s*,\s*(\w+)\s*\)/.exec(source.slice(call.index))?.[1];
+      const name = /^saveTeam\(\s*server\s*,\s*(\w+)\s*[,)]/.exec(source.slice(call.index))?.[1];
       writes.push({ file, kept: kept(name, call.index) });
     }
   }

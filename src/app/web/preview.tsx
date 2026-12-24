@@ -11,7 +11,7 @@ import Settings, { config, normalise, startingSettings, UpdateWindow } from "../
 import { useExecution } from "./execution";
 import { useQuietStatus } from "../../platform/web/ui/status";
 import { words } from "./words";
-import Crew, { queueNewMembers, agentPrompt, skillIds, skillLibraryOptions, PROVIDER_NAMES, providerId, activeAccount, confirmSubscription, galleryCast, localizeTeam, leaders, FirstConnection, savedTeam, saveTeam, inLanguage, profileChanged, startingCrew, chatGate, renameCaptain, captainOf, connectedAgent, localMachine, namesById, officer, OFFICER_ID, reachable, keepHidden, firstAgentId, officerOf, dismissedIds, goneIds, rosterOf, namedCrew, buildHostContacts, useExclusion, capWait } from "../../slices/shared/crew/ui/web";
+import Crew, { queueNewMembers, agentPrompt, skillIds, skillLibraryOptions, PROVIDER_NAMES, providerId, activeAccount, confirmSubscription, galleryCast, localizeTeam, leaders, FirstConnection, savedTeam, saveTeam, inLanguage, profileChanged, startingCrew, chatGate, renameCaptain, captainOf, connectedAgent, localMachine, namesById, officer, OFFICER_ID, reachable, keepHidden, firstAgentId, officerOf, dismissedIds, goneIds, rosterOf, namedCrew, buildHostContacts, useExclusion, capWait, groupOf, joinedByAccount } from "../../slices/shared/crew/ui/web";
 import { fetchDepartments, type Department } from "../../slices/shared/departments/ui/web";
 import ProjectTools, {
   ProjectToolProposalDialog,
@@ -157,7 +157,11 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
   const panels: Panel[] = world === false && stack.length === 0 ? ["tasks"] : stack;
   const panel = panels.at(-1);
   const listingMachines = panel === "crew" || panel === "add";
-  const rosterDirectory = useSignIns(useUsage(directory, canLink && panel === "crew", backend), canLink && panel === "crew", backend);
+  // F100: records already there that turn out to be of one account become one row; a refused write waits for the next reading.
+  const rosterDirectory = useSignIns(useUsage(directory, canLink && panel === "crew", backend), canLink && panel === "crew", backend, (accountOf) => {
+    const subscriptions = joinedByAccount(hiringTeam.current.subscriptions, accountOf);
+    if (subscriptions) void commitDirectory({ ...hiringTeam.current, subscriptions }, true);
+  });
   // A local viewer's previous trip must never seed a new hosted ship.
   const inFlight = artOnly || (started && confirmed && !!purpose.title.trim());
   const [initialElapsed] = useState(() => hosted ? 0 : readFlightSeconds());
@@ -537,10 +541,10 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
   }
   /** The crew to show once it is written: as the server stored it, which may differ from what was sent. */
   const stored = (sent: Directory) => (server ? namedCrew(server.crew(), server.session, language) : sent);
-  async function commitDirectory(next: Directory) {
+  async function commitDirectory(next: Directory, quiet = false) {
     if (paused || !canLink) return false;
     const data = keepHidden(server?.crew(), withNoTelemetry(next));
-    const kept = await saveTeam(server, data);
+    const kept = await saveTeam(server, data, quiet);
     if (kept) team(stored(data));
     return kept;
   }
@@ -674,7 +678,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
           return;
         }
         const { name, cap, enabled } = twin;
-        const account = { ...pending.account, name, cap, enabled, group: twin.group ?? twin.id };
+        const account = { ...pending.account, name, cap, enabled, group: groupOf(twin) };
         connect({ ...pending, account }, profileId);
       });
     });

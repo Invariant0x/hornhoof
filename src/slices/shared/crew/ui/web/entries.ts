@@ -1,4 +1,5 @@
 import type { Connection, Directory, UsageLimits } from "@contract";
+import { capOf } from "./cap";
 import { machinesFor } from "./directory";
 
 // F100: one subscription of a person on several computers: a record per sign-in, one row per `group`.
@@ -7,6 +8,30 @@ export type Entry = { id: string; records: [Connection, ...Connection[]] };
 
 export const sameSubscription = (a: Connection, b: Connection) =>
   a.id === b.id || (!!a.group && a.group === b.group && a.ownerId === b.ownerId && a.provider === b.provider);
+
+/** The group a record joins its subscription under. */
+export const groupOf = (s: Connection) => s.group ?? s.id;
+
+/** `list` with the subscriptions of one owner, provider and account (`accountOf` a record) as one, under the group of
+ * the earliest, with the smallest threshold and on when any of them is; nothing when none stands apart. Two that have
+ * reserves of different subscriptions stay as they are: the captain chose each. */
+export function joinedByAccount(list: Connection[], accountOf: (s: Connection) => string | undefined) {
+  let next = list;
+  for (let i = 0; i < list.length; i++) {
+    const s = next[i]!;
+    const account = accountOf(s);
+    const first = account
+      ? next.find((t) => t.ownerId === s.ownerId && t.provider === s.provider && accountOf(t) === account)
+      : undefined;
+    if (!first || groupOf(first) === groupOf(s)) continue;
+    const rows = next.filter((t) => sameSubscription(t, s) || sameSubscription(t, first));
+    const reserves = next.filter((r) => rows.some((t) => t.reserveId === r.id));
+    if (reserves.some((r) => !sameSubscription(r, reserves[0]!))) continue;
+    const shared = { group: groupOf(first), cap: Math.min(...rows.map(capOf)), enabled: rows.some((t) => t.enabled) };
+    next = next.map((t) => (rows.includes(t) ? { ...t, ...shared } : t));
+  }
+  return next === list ? undefined : next;
+}
 
 /** Every record of the subscription `item` is of, itself last: while the others are taken off, its card stays open and
  * a refusal is read on it. */

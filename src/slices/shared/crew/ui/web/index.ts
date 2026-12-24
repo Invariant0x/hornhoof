@@ -10,7 +10,7 @@ export { buildHostContacts, namedCrew } from "./contacts";
 export { mergePeople, profileChanged } from "./people";
 export { isConnectedAgent } from "./connected";
 export { useExclusion } from "./useExclusion";
-export { sameSubscription } from "./entries";
+export { groupOf, joinedByAccount, sameSubscription } from "./entries";
 export { captainOf, renameCaptain, connectedAgent, dismissedIds, firstAgentId, goneIds, localMachine, namesById, OFFICER_ID, officerOf, PHONES, keepHidden, reachable, rosterOf, startingCrew } from "./aboard";
 export { chatGate } from "./chatGate";
 export { ARCHITECT_SKILL, DUTIES, SOFTWARE_AREA, WATCH_SKILL, dutyOf, openDuties, softwareTeam, type ProjectTeam } from "./duties";

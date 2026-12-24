@@ -11,10 +11,11 @@ export function savedTeam(): Directory {
 /** Saves the crew: to the project when there is one, else into this browser's memory. Resolves `true` once the crew is
  * kept, `false` when the project refused the write. */
 export function saveTeam(
-  server: { put(key: "shared/crew", value: Directory): Promise<boolean> } | undefined,
+  server: { put(key: "shared/crew", value: Directory, quiet?: boolean): Promise<boolean> } | undefined,
   data: Directory,
+  quiet?: boolean,
 ): Promise<boolean> {
-  if (server) return server.put("shared/crew", data);
+  if (server) return server.put("shared/crew", data, quiet);
   save("directory", data);
   return Promise.resolve(true);
 }
