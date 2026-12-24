@@ -285,7 +285,7 @@
   --tab-height: 42px;
   --tab-pad: 11px;
   gap: var(--ui-space-4);
-  border-bottom: var(--ui-border) solid var(--line);
+  --tab-rule: var(--line);
   font-size: var(--ui-size-body);
 }
 .select {

@@ -22,7 +22,8 @@ function path(y: number, middle: number) {
   if (Math.abs(y - middle) < 1) return `M0 ${y}H28`;
   const turn = Math.min(6, Math.abs(middle - y) / 2);
   const way = y < middle ? 1 : -1;
-  return `M0 ${y}H${12 - turn}Q12 ${y} 12 ${y + way * turn}V${middle - way * turn}Q12 ${middle} ${12 + turn} ${middle}H28`;
+  // The upright stands on a pixel's centre.
+  return `M0 ${y}H${12.5 - turn}Q12.5 ${y} 12.5 ${y + way * turn}V${middle - way * turn}Q12.5 ${middle} ${12.5 + turn} ${middle}H28`;
 }
 
 const ROW = 26;
@@ -57,11 +58,14 @@ export function Flow({ lines, opened, toggle, label, after }: {
       {sum > 0 ? (
         <Fragment>
           <svg className={css.net} style={{ height }} viewBox={`0 0 34 ${height}`} preserveAspectRatio="none" aria-hidden>
-            {/* The lines share the way into the badge: the empty ones are drawn first, under the bright ones. */}
-            {[...lines.entries()].sort(([, a], [, b]) => a.people.length - b.people.length).map(([i, line]) => (
-              <path key={line.id} data-off={!line.people.length} d={path(i * ROW + ROW / 2, height / 2)} />
-            ))}
-            <path className={css.tip} d={`M34 ${height / 2}l-6-3.2v6.4z`} />
+            {/* Half a pixel down, a stroke covers the same pixel row as the line that ends beside its name. */}
+            <g transform="translate(0 .5)">
+              {/* The lines share the way into the badge: the empty ones are drawn first, under the bright ones. */}
+              {[...lines.entries()].sort(([, a], [, b]) => a.people.length - b.people.length).map(([i, line]) => (
+                <path key={line.id} data-off={!line.people.length} d={path(i * ROW + ROW / 2, height / 2)} />
+              ))}
+              <path className={css.tip} d={`M34 ${height / 2}l-6-3.2v6.4z`} />
+            </g>
           </svg>
           <Button className={css.badge} aria-expanded={opened} aria-label={`${label}: ${sum} ${words.agentsWord(sum)}`} onClick={toggle}>
             <Users aria-hidden />
