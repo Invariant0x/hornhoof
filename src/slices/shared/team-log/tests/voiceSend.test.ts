@@ -32,7 +32,7 @@ test("the recording is a letter of its own: the draft and the chips stay where t
   const t = r.store.thread("direct:mira");
   expect(t.draft).toBe("typed during the upload");
   expect(t.files).toEqual([]);
-  expect(t.messages).toEqual([{ who: "me", body: marker(done) }, { who: "mira", body: "heard" }]);
+  expect(t.messages).toEqual([{ who: "me", body: marker(done), at: expect.any(Number) }, { who: "mira", body: "heard" }]);
 });
 
 test("the answer lands in the thread it was recorded in, though another one is open", async () => {

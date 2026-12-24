@@ -11,6 +11,7 @@ import { submitSecret } from "./secret";
 import "./tokens.css";
 
 export { Card, FieldRow } from "./Card";
+export { DayLabel, MessageFoot, dayStarts } from "./ChatTime";
 
 type FrameTag = "button" | "span" | "div" | "label" | "article" | "section" | "a" | "dialog";
 export function CutFrame<Tag extends FrameTag = "span">({

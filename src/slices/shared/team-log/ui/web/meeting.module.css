@@ -282,12 +282,6 @@
   gap: 12px;
   font-size: 13px;
 }
-.byline time {
-  font-size: 11px;
-  color: #99b7ca;
-  white-space: nowrap;
-  flex: none;
-}
 .bubble p {
   font:
     440 15px/1.48 Onest,

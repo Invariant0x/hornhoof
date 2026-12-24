@@ -33,7 +33,7 @@ export function outgoing(log: Log) {
   };
   /** Puts your line, and what came after it, at the end of the log. */
   const put = (body: string, ...after: Transcript) => {
-    line = receipt ? { who: "me", body, receipt } : { who: "me", body };
+    line = { who: "me", body, at: Date.now(), ...(receipt ? { receipt } : {}) };
     log.add([...log.transcript().slice(-58), line, ...after]);
   };
   /** Takes your line off again: the letter was not saved. */

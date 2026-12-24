@@ -44,9 +44,9 @@ test("a group's lines come in the shape of the chat, a person always with the se
     ],
   ]);
   await expect(loadGroup("eng")).resolves.toEqual([
-    { who: "me", body: "text g-0000000001", id: "g-0000000001" },
-    { who: "agent", agentId: "ada", body: "text g-0000000002", id: "g-0000000002" },
-    { who: "person", personId: "eve", name: "Eve", body: "text g-0000000003", id: "g-0000000003", via: "telegram" },
+    { who: "me", body: "text g-0000000001", id: "g-0000000001", at: 1 },
+    { who: "agent", agentId: "ada", body: "text g-0000000002", id: "g-0000000002", at: 1 },
+    { who: "person", personId: "eve", name: "Eve", body: "text g-0000000003", id: "g-0000000003", via: "telegram", at: 1 },
   ]);
   expect(seen[0]?.url).toBe("/api/shared/inbox/groups/eng/messages");
 });
@@ -67,15 +67,15 @@ test("a line from Slack keeps its via like one from Telegram, an unknown source 
     ],
   ]);
   await expect(loadGroup("eng")).resolves.toEqual([
-    { who: "person", personId: "oz", name: "Oz", body: "text g-0000000011", id: "g-0000000011", via: "slack" },
-    { who: "person", personId: "eve", name: "Eve", body: "text g-0000000012", id: "g-0000000012", via: "telegram" },
-    { who: "person", personId: "bo", name: "Bo", body: "text g-0000000013", id: "g-0000000013" },
+    { who: "person", personId: "oz", name: "Oz", body: "text g-0000000011", id: "g-0000000011", via: "slack", at: 1 },
+    { who: "person", personId: "eve", name: "Eve", body: "text g-0000000012", id: "g-0000000012", via: "telegram", at: 1 },
+    { who: "person", personId: "bo", name: "Bo", body: "text g-0000000013", id: "g-0000000013", at: 1 },
   ]);
 });
 
 test("sending is one POST that gives the saved line back; the answers are read later", async () => {
   const seen = server([[202, { message: line("g-0000000005", { who: "me" }), pending: ["ada", "bo"] }]]);
-  await expect(sendGroup("eng", "hello", [], "c-1")).resolves.toEqual([{ who: "me", id: "g-0000000005", body: "text g-0000000005" }]);
+  await expect(sendGroup("eng", "hello", [], "c-1")).resolves.toEqual([{ who: "me", id: "g-0000000005", body: "text g-0000000005", at: 1 }]);
   expect(seen).toEqual([{ method: "POST", url: "/api/shared/inbox/groups/eng/messages", body: { text: "hello", clientId: "c-1" } }]);
 });
 
@@ -117,7 +117,7 @@ test("the lounge is a regular conversation and a selection creates a group witho
     [201, group],
   ]);
   expect((await listGroups())[CREW_GROUP_ID]?.name).toBe("Курилка");
-  expect(await loadGroup(CREW_GROUP_ID)).toEqual([{ who: "agent", agentId: "ada", body: "text g-1", id: "g-1" }]);
+  expect(await loadGroup(CREW_GROUP_ID)).toEqual([{ who: "agent", agentId: "ada", body: "text g-1", id: "g-1", at: 1 }]);
   expect(await createGroup(draft)).toEqual(group);
   expect(seen[1]?.url).toBe("/api/shared/inbox/groups/crew/messages");
   expect(seen[2]).toEqual({ method: "POST", url: "/api/shared/inbox/groups", body: draft });

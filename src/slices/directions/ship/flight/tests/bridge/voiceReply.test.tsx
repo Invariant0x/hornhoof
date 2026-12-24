@@ -110,8 +110,8 @@ test("a sent recording is one 'me' line with the marker and the reply, and nothi
   await sendVoiceReply(voice(), new File(["x"], "v.webm"), s.sink);
   expect(s.log()).toEqual([
     { who: "mira", body: "earlier" },
-    { who: "me", body: MARK },
-    { who: "mira", body: "ok" },
+    { who: "me", body: MARK, at: expect.any(Number) },
+    { who: "mira", body: "ok", at: expect.any(Number) },
   ]);
   expect(s.seen).toEqual([["", true], ["", false]]);
 });
@@ -130,7 +130,7 @@ test("a saved recording counts as given: its line stays without a mark and it is
   const s = sink();
   const lost = Object.assign(new Error("lost"), { saved: true, body: MARK });
   await sendVoiceReply(voice(async () => Promise.reject(lost)), new File(["x"], "v.webm"), s.sink);
-  expect(s.log()).toEqual([{ who: "mira", body: "earlier" }, { who: "me", body: MARK }]);
+  expect(s.log()).toEqual([{ who: "mira", body: "earlier" }, { who: "me", body: MARK, at: expect.any(Number) }]);
 });
 
 test("while something is being sent a second reply is not started", async () => {

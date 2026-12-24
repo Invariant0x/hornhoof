@@ -51,7 +51,7 @@ test("a file goes with the letter as a trailing marker after the text, and the c
   expect(await r.store.send(id)).toBe(true);
   expect(r.chat.send).toHaveBeenCalledWith(id, "look\n" + marker(ref(1)), [], expect.any(String), expect.any(Function));
   expect(r.store.thread(id).files).toEqual([]);
-  expect(r.store.thread(id).messages?.[0]).toEqual({ who: "me", body: "look\n" + marker(ref(1)) });
+  expect(r.store.thread(id).messages?.[0]).toEqual({ who: "me", body: "look\n" + marker(ref(1)), at: expect.any(Number) });
 });
 
 test("a letter of files only, without text, can be sent", async () => {

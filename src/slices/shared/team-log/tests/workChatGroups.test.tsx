@@ -52,7 +52,7 @@ test("a thread key keeps its kind: an id with ':' survives, and direct and group
 test("a direct thread uses the first delivery's API; a group thread uses loadGroup and onSendGroup with a clientId", async () => {
   const p = host();
   const ports = hostPorts(() => p);
-  expect(await ports.send("direct:mira", "Hi", [], "c1")).toEqual([{ who: "mira", body: "direct answer" }]);
+  expect(await ports.send("direct:mira", "Hi", [], "c1")).toEqual([{ who: "mira", body: "direct answer", at: expect.any(Number) }]);
   expect(p.onSend).toHaveBeenCalledWith("mira", "Hi", [], undefined);
   await ports.load("group:dept-1");
   expect(p.loadGroup).toHaveBeenCalledWith("dept-1", undefined);
@@ -74,7 +74,7 @@ test("drafts, answers and late replies stay in their own key: nothing moves betw
   release([{ who: "agent", agentId: "ada", body: "late group answer" }]);
   await sent;
   expect(store.thread("group:dept-1").messages).toEqual([
-    { who: "me", body: "To the department" },
+    { who: "me", body: "To the department", at: expect.any(Number) },
     { who: "agent", agentId: "ada", body: "late group answer" },
   ]);
   expect(store.thread("direct:mira").messages).toEqual([]);

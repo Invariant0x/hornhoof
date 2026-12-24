@@ -592,5 +592,7 @@ export type GroupMessage = ({ who: "me" } | { who: "agent"; agentId: string } | 
   via?: "telegram" | "slack";
   id?: string;
   receipt?: Receipt;
+  /** When it was said, ms; absent when not known. */
+  at?: number;
 };
 export type GroupMessages = Array<GroupMessage>;

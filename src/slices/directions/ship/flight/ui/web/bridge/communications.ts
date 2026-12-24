@@ -22,7 +22,7 @@ export function isHumanContact(id: string, contact?: Contact): boolean {
   if (contact?.kind === "agent") return false;
   return id === "captain";
 }
-export type Transcript = Array<{ who: "me" | "mira"; body: string; id?: string; receipt?: Receipt }>;
+export type Transcript = Array<{ who: "me" | "mira"; body: string; id?: string; receipt?: Receipt; at?: number }>;
 const aliases: Record<number, RegExp> = {
   1: /пилот|рубк[ауи]|кабин/,
   2: /навигац|штурм/,
