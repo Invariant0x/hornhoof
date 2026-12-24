@@ -3,7 +3,7 @@
 
 use app_core::relay;
 pub(crate) use app_core::relay::Person;
-use app_platform::ports::incoming::{File, MAX_EXCERPT};
+use app_platform::ports::incoming::{File, MAX_EXCERPT, reaction};
 use app_platform::ports::linking::{self, hex};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -213,6 +213,9 @@ pub(crate) struct ReplyRoute {
     pub thread_id: Option<i64>,
     #[serde(default)]
     pub text: String,
+    /// The first line of `text` names who says it.
+    #[serde(default)]
+    pub signed: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -383,13 +386,23 @@ impl State {
         match what {
             // A reaction has no topic of its own: it is where the message it is put on is.
             KeptWhat::Reaction(mut m) => {
-                let on = m.reply_to.and_then(|id| self.route_of(m.chat_id, id));
-                if let Some((thread_id, text)) = on.map(|r| (r.thread_id, r.text.clone())) {
-                    m.thread_id = thread_id;
-                    if !text.is_empty() {
-                        m.rest["message"] = text.into();
-                    }
+                // Only what was put: a reaction taken away says nothing.
+                let signs = added_signs(&m.rest);
+                if signs.is_empty() {
+                    return;
                 }
+                let on = m.reply_to.and_then(|id| self.route_of(m.chat_id, id));
+                let mut words = String::new();
+                if let Some(route) = on {
+                    m.thread_id = route.thread_id;
+                    words = match route.signed {
+                        true => route.text.split_once('\n').map_or("", |(_, said)| said),
+                        false => &route.text,
+                    }
+                    .to_owned();
+                }
+                m.text = reaction(&signs, &words);
+                m.rest = Default::default();
                 self.keep_one(KeptWhat::Message(m), now);
             }
             KeptWhat::Message(mut m) => {
@@ -508,6 +521,7 @@ impl State {
             agent_id: agent_id.to_owned(),
             thread_id,
             text: text.chars().take(MAX_EXCERPT).collect(),
+            signed: false,
         });
         // The bound is per chat: the lines of a busy group push out nothing of anybody's direct chat.
         let mut of_chat = self.replies.iter().filter(|r| r.chat_id == chat_id).count();
@@ -530,6 +544,19 @@ impl State {
             .map(|r| r.agent_id.as_str())
             .filter(|agent| !agent.is_empty())
     }
+}
+
+/// The signs that are in `new_reaction` and were not in `old_reaction`. A custom emoji of a chat has no sign here.
+fn added_signs(change: &serde_json::Value) -> String {
+    let list = |key: &str| change[key].as_array().into_iter().flatten();
+    list("new_reaction")
+        .filter(|new| !list("old_reaction").any(|old| old == *new))
+        .filter_map(|new| match new["type"].as_str()? {
+            "emoji" => new["emoji"].as_str(),
+            "paid" => Some("⭐"),
+            _ => None,
+        })
+        .collect()
 }
 
 pub(crate) struct Kept {

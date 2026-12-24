@@ -796,6 +796,10 @@ impl Engine {
                         if let Some(m) = message_id {
                             let agent = item.agent_id.as_deref().unwrap_or_default();
                             s.remember(item.chat_id, m, agent, thread, piece);
+                            // Only the first part of a line starts with its author.
+                            if let Some(route) = s.replies.last_mut() {
+                                route.signed = at == 0 && item.bold > 0;
+                            }
                         }
                     });
                     if kept.is_err() || at + 1 < pieces.len() {

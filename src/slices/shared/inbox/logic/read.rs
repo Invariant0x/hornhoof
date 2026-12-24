@@ -119,6 +119,9 @@ pub(super) fn with_plan(text: &str, plan: Option<&String>, locale: Option<&str>)
     parts.join("\n")
 }
 
+/// How long a letter waits for a busy agent before that is told.
+const BUSY_TOLD_MS: u64 = 15_000;
+
 #[derive(Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Readers {
@@ -413,12 +416,15 @@ async fn summary(
             writing.push(agent);
         }
         let waits = |m: &&LetterMeta| m.scope == own && m.delivery_state == DeliveryState::Pending;
-        if let Some(code) = doc
-            .meta
-            .values()
-            .filter(waits)
-            .find_map(|m| m.error_code.as_ref())
-        {
+        if let Some(code) = doc.meta.values().filter(waits).find_map(|m| {
+            // A busy agent is asked again every few seconds: a letter soon taken says nothing.
+            let soon = m
+                .received_ms
+                .is_none_or(|at| now.saturating_sub(at) < BUSY_TOLD_MS);
+            m.error_code
+                .as_ref()
+                .filter(|code| code.as_str() != "busy" || !soon)
+        }) {
             why.insert((*agent).clone(), json!(code));
         }
         let mailbox = doc.load_mailbox()?;

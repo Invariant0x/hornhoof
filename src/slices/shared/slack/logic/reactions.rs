@@ -6,7 +6,7 @@ use super::content::typed;
 use super::engine::Engine;
 use super::model::{Incoming, Reaction, State};
 use super::web::{WebApi, WebError};
-use app_platform::ports::incoming::MAX_EXCERPT;
+use app_platform::ports::incoming::{MAX_EXCERPT, reaction};
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, sync::atomic::Ordering};
 
@@ -53,6 +53,26 @@ impl Engine {
     }
 }
 
+/// Slack names a reaction by a word, a skin tone after `::`; the common ones are shown as their sign.
+fn sign(name: &str) -> String {
+    let sign = match name.split("::").next().unwrap_or(name) {
+        "+1" | "thumbsup" => "👍",
+        "-1" | "thumbsdown" => "👎",
+        "heart" => "❤️",
+        "fire" => "🔥",
+        "eyes" => "👀",
+        "joy" => "😂",
+        "tada" => "🎉",
+        "pray" => "🙏",
+        "clap" => "👏",
+        "rocket" => "🚀",
+        "100" => "💯",
+        "white_check_mark" => "✅",
+        _ => return format!(":{name}:"),
+    };
+    sign.to_owned()
+}
+
 /// Keeps what the person's reactions are now, and the letters for what changed, in one step.
 fn take(s: &mut State, user: &str, bot: &str, answer: &Value, now: u64) -> usize {
     let Some((member, link)) = s.member_by_slack(user) else {
@@ -90,27 +110,17 @@ fn take(s: &mut State, user: &str, bot: &str, answer: &Value, now: u64) -> usize
         && answer["paging"]["pages"].as_u64().is_none_or(|p| p <= 1);
     let first = known.is_none();
     let known = known.unwrap_or_default();
-    let added = current.difference(&known).map(|key| (key, false));
-    let removed = known
-        .difference(&current)
-        .filter(|key| message(key).is_some())
-        .map(|key| (key, true));
-    let changed: Vec<(&Reaction, bool)> = added.chain(removed).filter(|_| !first).collect();
+    // Only what was put: a reaction taken away says nothing.
+    let added: Vec<&Reaction> = current.difference(&known).filter(|_| !first).collect();
     let mut kept = 0;
-    for (n, (key, gone)) in changed.into_iter().enumerate() {
+    for (n, key) in added.into_iter().enumerate() {
         let (ts, channel, name) = key;
         let Some(message) = message(key) else {
             continue;
         };
         let direct = *channel == dm;
         let words = typed(message["text"].as_str().unwrap_or_default());
-        let mut rest = json!({
-            "reaction": name,
-            "message": words.chars().take(MAX_EXCERPT).collect::<String>(),
-        });
-        if gone {
-            rest["removed"] = true.into();
-        }
+        let words: String = words.chars().take(MAX_EXCERPT).collect();
         // The thread of the message; a message of the bot that starts an agent's thread is its own.
         let root = s.links.get(&member).is_some_and(|l| {
             direct && message["user"] == bot && l.threads.values().any(|t| t == ts)
@@ -125,8 +135,8 @@ fn take(s: &mut State, user: &str, bot: &str, answer: &Value, now: u64) -> usize
             ts: format!("{}.{:03}000r{n}", now / 1000, now % 1000),
             thread_ts,
             user: user.to_owned(),
-            text: String::new(),
-            rest,
+            text: reaction(&sign(name), &words),
+            rest: Value::Null,
             files: Vec::new(),
             direct,
             attempts: 0,

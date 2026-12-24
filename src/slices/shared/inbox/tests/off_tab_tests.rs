@@ -1495,6 +1495,27 @@ async fn turns_never_sent_do_not_lengthen_the_pause_of_a_sent_one() {
     assert_eq!(runner.count(), 5);
 }
 
+/// A busy agent is told of only when the letter has waited: one taken at the next try says nothing.
+#[tokio::test]
+async fn a_busy_agent_is_told_of_after_a_quarter_of_a_minute() {
+    let mut fx = TestFixture::new("busy-told");
+    fx.set_crew(
+        vec![json!({ "id": "mira", "subscriptionId": "sub-1", "machineId": "local" })],
+        vec![json!({ "id": "sub-1", "profileId": "prof-1" })],
+    );
+    let runner = MockRunner::new(&[("mira", binding_a())], |_, _| {
+        Box::pin(async { Err(DeliveryError::Busy) })
+    });
+    fx.send_plain("mira", "a", "One", binding_a()).await;
+    for (wait, told) in [(0, Value::Null), (15_000, json!("busy"))] {
+        fx.advance(wait);
+        run_tick(&fx, runner.clone()).await;
+        let access = Some(super::tests::owner_access());
+        let (_, body) = fx.call(Method::GET, "/summary", access, None).await;
+        assert_eq!(body["why"]["mira"], told, "{body}");
+    }
+}
+
 /// A start that keeps failing with no reason is told to the officer once, after ten minutes.
 #[tokio::test]
 async fn a_start_failing_without_a_reason_is_told_after_ten_minutes() {

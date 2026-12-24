@@ -1044,7 +1044,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
   restoreRef.current = restoreState;
   // Why the captain's letter waits: the crew's limit first, else what the server saw of the last turn.
   const waitNote = (id: string) => {
-    const why = { no_answer: t.noAnswer, empty_reply: t.noAnswer, too_long: t.tooLong, limit: t.limitReached };
+    const why = { busy: t.atWork, no_answer: t.noAnswer, empty_reply: t.noAnswer, too_long: t.tooLong, limit: t.limitReached };
     return capWait(directory, id, language) ?? why[comms.why?.[id] as keyof typeof why];
   };
   // The officer's chat holds only what was said; its first turn is the model's own (`open`).
