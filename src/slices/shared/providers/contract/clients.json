@@ -1,0 +1,21 @@
+{
+  "rule": "F94: the CLI versions of this server. Both requests are the local owner's only (a paired machine, a member, an agent, a caller from outside: 403), under the slice's address and with its X-Hornhoof header",
+  "client_versions": {
+    "request": "GET client-versions, optionally ?agentId=",
+    "response": {
+      "clients": "one row per client, always all five",
+      "client": "claude | codex | kimi | opencode | antigravity",
+      "inUse": "the version a new line of this client starts with, or null when the client is not installed or says none",
+      "available": "the publisher's newest version when it was last asked, or null when never asked or not known",
+      "state": "current | available | downloading | failed | unsupported",
+      "error": "null, or with state failed: client_update_download | client_update_integrity | client_update_no_space | client_update_unfit | client_update_silent",
+      "line": "only with agentId: null, or the agent's running line {client, version: the version it was started with (null when that file says none)}. Null too for an unknown agent and one without a client. A Codex line on an older version is not replaced by the download itself: the next round of idle lines ends it once it is at no turn, its console open or not"
+    },
+    "notes": "a client with a connected profile is downloaded by itself at the server's start and once a day; another one stays `available` until its button is pressed. antigravity is always unsupported: its publisher gives no list of versions with checksums. `client_update_unfit`: the downloaded version failed its trial start and the version in use stays. Another version, a known wrong screen or a refused link is final until a newer one appears; no answer in time is `client_update_silent`: tried again by the next daily run and by the button, and after the third time it is `client_update_unfit`, final"
+  },
+  "update_client": {
+    "request": "POST update-client {agentId}: the client of the agent's subscription. One press: the server replaces the lines itself, so what became of them is read by client_versions, never by asking again. A second one with nothing newer changes nothing",
+    "response": "{}. The publisher is asked behind it; client_versions says `downloading` from then until it is done",
+    "errors": "404 {code: agent_without_client} the agent has no subscription of a client; 409 {code: client_update_busy} this client is being downloaded already"
+  }
+}

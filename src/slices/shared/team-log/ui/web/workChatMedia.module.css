@@ -1,0 +1,440 @@
+/* The work chat's own parts of files: what became of them, the composer's tray of waiting files and
+   the voice recorder. The list of files itself is the platform's `Files`. */
+.delivery {
+  color: var(--ui-muted, #a3bdcf);
+}
+.delivery[data-outcome="not_delivered"] {
+  color: var(--ui-attention, #f2ba7f);
+}
+.tray {
+  display: contents;
+}
+.tray .pending {
+  order: -1;
+  flex-basis: 100%;
+}
+.tray .tools { min-height: 43px; }
+.pending {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* Named twice: the frame's own edge and face are one class. */
+.chip.chip {
+  --edge: var(--ui-line, #294356);
+  --face: var(--ui-elevated, #102133);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  column-gap: 6px;
+  max-width: 240px;
+  padding: 5px 5px 5px 9px;
+}
+.chip .tool {
+  grid-row: 1 / 3;
+  grid-column: -2;
+}
+/* What a chip shows of its file: a small picture, or the mark of sound. */
+.chip:has(.look) {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+.chip .look {
+  grid-row: 1 / 3;
+  align-self: center;
+  width: 32px;
+  height: 32px;
+  object-fit: cover;
+}
+.chip svg.look {
+  padding: 5px;
+  color: var(--ui-accent, #9ae7ff);
+}
+.chip.chip[data-state="failed"] {
+  --edge: var(--ui-error, #ffa2a3);
+}
+.chip[data-state="failed"] small {
+  color: var(--ui-error, #ffa2a3);
+}
+.name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+/* The recorder's parts are items of the composer's own row, which is positioned and wraps. */
+.voice {
+  display: contents;
+  --pull: 0px;
+  --near: 0;
+  --level: 0;
+}
+/* The microphone, the send button while it records, above the row. A composer with its own send button gives it that look. */
+button.mic {
+  position: relative;
+  z-index: 2;
+  flex: none;
+  width: 43px;
+  padding: 0;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+/* While it is held, what grew out of it stands for it. */
+button.mic[data-live] {
+  opacity: 0;
+}
+/* The recording row lies over the field and leaves the button its place. Its frame is the platform's `CutFrame`: cut as
+   deep as the field's (`--notch`), and over a rectangular field's own border. */
+span.bar {
+  --edge: var(--ui-accent, #9ae7ff);
+  --face: var(--ui-elevated, #102133);
+  --frame-cut: var(--notch, 0px);
+  position: absolute;
+  inset: calc(min(var(--notch, 0px), 1px) - 1px);
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow: hidden;
+  padding: 0 88px 0 6px;
+  animation: enter 0.18s ease-out;
+}
+/* Whatever the composer around it gives its own buttons, the bin stays a small ghost one. */
+.bar button.tool {
+  width: 36px;
+  height: 36px;
+  clip-path: none;
+  background: transparent;
+}
+.wave {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  color: var(--ui-accent, #9ae7ff);
+  /* The oldest bars fade out instead of being cut at the edge. */
+  mask-image: linear-gradient(to right, transparent, #000 32px);
+}
+.time {
+  flex: none;
+  min-width: 4ch;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ui-error, #ffa2a3);
+  animation: live 1.2s ease-in-out infinite;
+}
+@keyframes live {
+  50% {
+    opacity: 0.25;
+  }
+}
+@keyframes enter {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+}
+/* The bin grows and reddens as the held button is pulled towards it. */
+.bar button.bin {
+  transform: scale(calc(1 + var(--near) * 0.35));
+}
+.bin svg {
+  color: color-mix(in srgb, var(--ui-error, #ffa2a3) calc(var(--near) * 100%), currentColor);
+}
+.slide {
+  display: flex;
+  flex: none;
+  align-items: center;
+  align-self: stretch;
+  white-space: nowrap;
+  color: var(--ui-muted, #a3bdcf);
+  /* It goes with the finger, so the button never comes over it, and is gone a third of the way. */
+  opacity: calc(1 - var(--near) * 3);
+  transform: translateX(var(--pull));
+}
+/* The words shimmer inside: the row's own fading is not undone by it. */
+.slide span {
+  animation: shimmer 1.6s ease-in-out infinite;
+}
+.slide svg {
+  width: 16px;
+  height: 16px;
+  animation: nudge 1.6s ease-in-out infinite;
+}
+.dot[data-off],
+.slide[data-off] {
+  visibility: hidden;
+}
+@keyframes shimmer {
+  50% {
+    opacity: 0.45;
+  }
+}
+@keyframes nudge {
+  50% {
+    transform: translateX(-4px);
+  }
+}
+/* Thrown away: the wave falls into the bin, and the row goes after it. */
+span.bar[data-exit="cancelled"] {
+  animation: leave 0.1s ease-in 0.18s forwards;
+}
+.bar[data-exit="cancelled"] .wave {
+  transform-origin: -20px center;
+  animation: fall 0.22s cubic-bezier(0.5, 0, 0.9, 0.4) forwards;
+}
+.bar[data-exit="cancelled"] button.bin {
+  animation: gulp 0.28s ease-out;
+}
+.bar[data-exit="cancelled"] .bin svg {
+  color: var(--ui-error, #ffa2a3);
+}
+@keyframes fall {
+  to {
+    opacity: 0;
+    transform: translateY(6px) scale(0.04, 0.3);
+  }
+}
+@keyframes gulp {
+  65% {
+    transform: scale(1.45) rotate(-12deg);
+  }
+}
+@keyframes leave {
+  to {
+    opacity: 0;
+  }
+}
+
+/* A point in the top layer at the middle of the button: everything around it is centred on it. */
+.orb {
+  position: fixed;
+  inset: auto;
+  width: 0;
+  height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: visible;
+  background: none;
+  pointer-events: none;
+}
+.disc,
+.halo,
+.ring {
+  position: absolute;
+  border-radius: 50%;
+}
+.disc {
+  display: grid;
+  place-items: center;
+  left: -40px;
+  top: -40px;
+  width: 80px;
+  height: 80px;
+  background: var(--ui-accent, #9ae7ff);
+  color: #071723;
+  box-shadow: 0 0 24px 2px color-mix(in srgb, var(--ui-accent, #9ae7ff) 55%, transparent);
+  transform: translateX(var(--pull)) scale(calc(1 + var(--level) * 0.12));
+  animation: grow 0.22s cubic-bezier(0.2, 1.5, 0.4, 1) backwards;
+}
+.disc svg {
+  width: 30px;
+  height: 30px;
+}
+.loud {
+  position: absolute;
+  transform: translateX(var(--pull)) scale(calc(0.85 + var(--level) * 0.55));
+  transition: transform 0.09s linear;
+}
+.halo {
+  left: -70px;
+  top: -70px;
+  width: 140px;
+  height: 140px;
+  background: radial-gradient(closest-side, var(--ui-accent, #9ae7ff) 45%, transparent);
+  opacity: 0.3;
+  animation: breathe 2.4s ease-in-out infinite;
+}
+.ring {
+  left: -41px;
+  top: -41px;
+  width: 82px;
+  height: 82px;
+  box-sizing: border-box;
+  border: 1.5px solid var(--ui-accent, #9ae7ff);
+  opacity: 0;
+  animation: ripple 1.8s ease-out infinite;
+}
+.ring:nth-of-type(2) {
+  animation-delay: 0.6s;
+}
+.ring:nth-of-type(3) {
+  animation-delay: 1.2s;
+}
+@keyframes grow {
+  from {
+    transform: scale(0.5);
+  }
+}
+@keyframes breathe {
+  50% {
+    opacity: 0.5;
+    transform: scale(1.1);
+  }
+}
+@keyframes ripple {
+  from {
+    opacity: 0.75;
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.85);
+  }
+}
+/* Sent or thrown away: the circle shrinks back into its button. */
+.orb:is([data-stage="sent"], [data-stage="cancelled"]) .disc {
+  animation: shrink 0.2s ease-in forwards;
+}
+.orb:is([data-stage="sent"], [data-stage="cancelled"]) .loud {
+  animation: leave 0.12s ease-out forwards;
+}
+@keyframes shrink {
+  to {
+    opacity: 0;
+    transform: translateX(var(--pull)) scale(0.45);
+  }
+}
+span.hint {
+  --edge: var(--ui-accent, #9ae7ff);
+  --face: var(--ui-elevated, #102133);
+  --frame-cut: 7px;
+  position: absolute;
+  right: -22px;
+  bottom: 32px;
+  width: max-content;
+  max-width: 220px;
+  padding: 7px 11px;
+  color: var(--ui-text, #d4eafa);
+  font: 500 13px/1.3 Onest, sans-serif;
+  animation: rise 0.16s ease-out;
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+/* On a phone everything is a size smaller: the wave keeps its room. */
+@media (max-width: 600px) {
+  span.bar {
+    gap: 5px;
+    padding: 0 82px 0 2px;
+  }
+  .bar button.tool {
+    width: 30px;
+  }
+  .slide {
+    font-size: 12px;
+  }
+  .disc {
+    left: -34px;
+    top: -34px;
+    width: 68px;
+    height: 68px;
+  }
+  .ring {
+    left: -35px;
+    top: -35px;
+    width: 70px;
+    height: 70px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  span.bar,
+  span.bar[data-exit="cancelled"],
+  .bar[data-exit="cancelled"] .wave,
+  .bar[data-exit="cancelled"] button.bin,
+  .dot,
+  .slide span,
+  .slide svg,
+  .disc,
+  .hint,
+  .orb:is([data-stage="sent"], [data-stage="cancelled"]) .disc {
+    animation: none;
+  }
+  .loud {
+    display: none;
+  }
+}
+/* A refusal takes a line of its own above the field: nothing of it is cut. */
+.problem {
+  display: flex;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  order: -1;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+  padding: 4px 6px;
+  color: var(--ui-error, #ffa2a3);
+}
+/* A button with words, whatever the composer around it gives its send button. */
+.problem button.action {
+  flex: none;
+  width: auto;
+  height: auto;
+  min-height: 32px;
+  padding: 0 10px;
+  clip-path: none;
+}
+/* Clip, chip and bin actions are Hornhoof's ghost buttons (#controls); here only their square size. */
+button.tool {
+  flex: none;
+  width: 36px;
+  min-height: 36px;
+  padding: 0;
+}
+
+/* The choice of where a file comes from, and the project's files to choose from. */
+.choices {
+  display: grid;
+  gap: 10px;
+}
+/* The view takes the keyboard only to pass it on: no frame of its own. */
+.choices:focus {
+  outline: none;
+}
+.library {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+button.stored {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: 2px;
+  width: 100%;
+  padding: 6px 10px;
+  text-align: left;
+}
+button.stored .name {
+  max-width: 100%;
+}

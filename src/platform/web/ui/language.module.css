@@ -1,0 +1,56 @@
+.menu {
+  position: relative;
+  width: max-content;
+  max-width: 100%;
+  z-index: 8;
+  color: #cae5f2;
+  font:
+    500 14px/1.35 Onest,
+    sans-serif;
+  text-transform: none;
+  letter-spacing: normal;
+}
+.menu > button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  color: inherit;
+  font: inherit;
+  gap: 9px;
+  padding: 6px 9px;
+  background: transparent;
+  cursor: pointer;
+  border: 0;
+}
+.menu > button svg {
+  color: #8fdff9;
+  flex: none;
+}
+.menu > button:hover,
+.menu > button[aria-expanded="true"] {
+  color: #a1eaff;
+  background: #72d1fe12;
+}
+.menu > button[aria-expanded="true"] svg:last-child {
+  transform: rotate(180deg);
+}
+.menu > button:focus-visible {
+  outline: 1px solid #8cdfed;
+  outline-offset: -2px;
+}
+.menu > button:focus:not(:focus-visible) {
+  outline: none;
+}
+@media (max-width: 420px) {
+  .menu > button {
+    gap: 5px;
+    padding-inline: 3px;
+  }
+  .menu {
+    font-size: 13px;
+  }
+  .menu > button > svg:first-child {
+    display: none;
+  }
+}

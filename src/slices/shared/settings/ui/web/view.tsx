@@ -1,0 +1,319 @@
+import { api } from "#api";
+import { BrandMark, Button, Field, LanguageMenu, Notice, Loading } from "#controls";
+import { useCopy, useLocale } from "#locale";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { Feature } from "@contract";
+import {
+  ArrowUpRight,
+  Copy,
+  Cpu,
+  HardDrive,
+  Layers,
+  MemoryStick,
+  Orbit,
+  Fingerprint,
+  Settings2,
+} from "lucide-react";
+import { copy } from "./labels";
+import { SettingSwitch } from "./SettingSwitch";
+import { UpdateSettings } from "./update";
+import { autosave, type SaveSettings, type SettingsError } from "./autosave";
+import {
+  defaults,
+  aboutState,
+  type AboutState,
+  initialLimits,
+  installCommand,
+  quotaText,
+  validInstance,
+  type Config,
+  type Installation,
+} from "./model";
+import s from "./settings.module.css";
+
+type Props = Partial<Feature> & {
+  externalLink?: ReactNode;
+  accountEmail?: ReactNode;
+  /** The person's own messenger accounts, from the slices that keep them. */
+  messengers?: ReactNode;
+  /** What the ship works on, from the slice that keeps it. */
+  repository?: ReactNode;
+  /** The Docker page is open; the host keeps it in the address. */
+  docker?: boolean;
+  onDocker?: (docker: boolean) => void;
+  about?: boolean;
+  characterDecisions?: boolean;
+  onCharacterDecisions?: (enabled:boolean)=>Promise<boolean>;
+  hosted?: boolean;
+  participant?: boolean;
+  value?: Config;
+  onSave?: SaveSettings;
+};
+const repo = "https://github.com/Invariant0x/hornhoof";
+const address = "/api/shared/settings";
+
+function useDetails<T>(path: string) {
+  const [result, setResult] = useState<T | null>();
+  const [attempt, refresh] = useState(0);
+  useEffect(() => {
+    const request = new AbortController();
+    api<T>(path, { signal: request.signal })
+      .then((value) => {
+        if (!request.signal.aborted) setResult(value);
+      })
+      .catch(() => {
+        if (!request.signal.aborted) setResult(null);
+      });
+    return () => request.abort();
+  }, [path, attempt]);
+  return {
+    result,
+    retry: () => {
+      setResult(undefined);
+      refresh((n) => n + 1);
+    },
+  };
+}
+
+/** The version page for a given state; «Try again» is offered only when the version could not be had. */
+export function AboutSheet({ state, onRetry }: { state: AboutState; onRetry: () => void }) {
+  const t = useCopy(copy);
+  return (
+    <section className={s.sheet}>
+      <div className={s.product}>
+        <BrandMark />
+        <div>
+          <h2>HORNHOOF</h2>
+          <p role="status">
+            {state.kind === "loading" ? t.loading : state.kind === "version" ? t.version + " · " + state.text : t.versionError}
+          </p>
+        </div>
+        {state.kind === "error" && <Button onClick={onRetry}>{t.retry}</Button>}
+      </div>
+      <a href={repo} target="_blank" rel="noopener noreferrer">
+        {t.github}
+        <ArrowUpRight />
+      </a>
+    </section>
+  );
+}
+
+function About() {
+  const { result, retry } = useDetails<{ version: string }>(address + "/version");
+  return <AboutSheet state={aboutState(result)} onRetry={retry} />;
+}
+
+function Docker() {
+  const t = useCopy(copy);
+  const { result, retry } = useDetails<Installation>(address);
+  if (!result) return <Loading text={t.loading} error={result !== undefined && t.loadError} onRetry={retry} />;
+  return <LimitsEditor data={result} />;
+}
+
+export function LimitsEditor({ data }: { data: Installation }) {
+  const t = useCopy(copy);
+  const { language } = useLocale();
+  const current = initialLimits(data);
+  const [draft, edit] = useState(current);
+  const [notice, notify] = useState<{ value: string; ok: boolean }>();
+  const command = installCommand(data.instance, draft);
+  async function copyCommand() {
+    if (!command) return;
+    try {
+      await navigator.clipboard.writeText(command);
+      notify({ value: command, ok: true });
+    } catch {
+      notify({ value: command, ok: false });
+    }
+  }
+  const rows = [
+    ["cpu", Cpu, "%", 10, 100],
+    ["memory", MemoryStick, "%", 10, 100],
+    ["disk", HardDrive, t.gib, 1, 4096],
+  ] as const;
+  const instance = validInstance(data.instance) ? data.instance : undefined;
+  return (
+    <>
+      <dl className={s.info}>
+        {typeof data.machine === "string" && data.machine && (
+          <div>
+            <dt>{t.machine}</dt>
+            <dd>
+              <bdi>{data.machine}</bdi>
+            </dd>
+          </div>
+        )}
+        <div>
+          <dt>{t.instance}</dt>
+          <dd>{instance ?? t.unknown}</dd>
+        </div>
+      </dl>
+      <div className={s.resources}>
+        <div className={s.head}>
+          <span>{t.resource}</span>
+          <span>{t.current}</span>
+          <span>{t.next}</span>
+        </div>
+        {rows.map(([field, Icon, unit, min, max]) => {
+          const quota = field === "disk" ? quotaText(data.quotaBytes, { gib: t.gib, bytes: t.bytes }, language) : undefined;
+          const actual = current[field] ? current[field] + " " + unit : (quota ?? t.unknown);
+          const value = draft[field];
+          const invalid = !!value && (/\D/.test(value) || Number(value) < min || Number(value) > max);
+          return (
+            <label className={s.limit} key={field}>
+              <span>
+                <Icon aria-hidden />
+                {t[field]}
+              </span>
+              <span>{actual}</span>
+              <span>
+                <input
+                  type="number"
+                  min={min}
+                  max={max}
+                  step="1"
+                  inputMode="numeric"
+                  value={value}
+                  aria-label={t.next + " · " + t[field] + ", " + unit}
+                  aria-invalid={invalid}
+                  onChange={(event) => {
+                    edit({ ...draft, [field]: event.currentTarget.value });
+                    notify(undefined);
+                  }}
+                />
+                {unit}
+              </span>
+            </label>
+          );
+        })}
+      </div>
+      <p>{t.range}</p>
+      {!instance && <Notice error>{t.missing}</Notice>}
+      {command && (
+        <div className={s.command}>
+          <code tabIndex={0}>{command}</code>
+          <p>{t.run}</p>
+          {notice?.value === command && <Notice error={!notice.ok}>{notice.ok ? t.copied : t.manual}</Notice>}
+        </div>
+      )}
+      <div className={s.buttons}>
+        <Button
+          onClick={() => {
+            edit(current);
+            notify(undefined);
+          }}
+        >
+          {t.reset}
+        </Button>
+        <Button variant="primary" disabled={!command} onClick={copyCommand}>
+          <Copy aria-hidden />
+          {t.copy}
+        </Button>
+      </div>
+    </>
+  );
+}
+
+export default function Settings({
+  externalLink,
+  hosted = false,
+  characterDecisions = false,
+  onCharacterDecisions,
+  participant = false,
+  about = false,
+  value = defaults,
+  onSave,
+  accountEmail,
+  messengers,
+  repository,
+  docker = false,
+  onDocker,
+}: Props) {
+  const t = useCopy(copy);
+  const [draft, edit] = useState(value);
+  const [savingChoice, setSavingChoice] = useState(false);
+  const [error, notify] = useState<SettingsError>();
+  const host = useRef({ participant, onSave });
+  host.current = { participant, onSave };
+  const [saver] = useState(() => autosave(value, () => host.current, notify));
+  useEffect(() => {
+    if (!saver.receive(value)) return;
+    edit(value);
+    notify(undefined);
+  }, [saver, value]);
+  // Switching tabs, opening About in the same window, or closing it may skip input blur.
+  useEffect(() => () => { void saver.flush(); }, [saver, about, docker]);
+  function change(next: Config) {
+    edit(next);
+    saver.change(next, next.motion !== draft.motion);
+  }
+  if (about) return <About />;
+  const mayRead = hosted && !participant;
+  return (
+    <section className={s.sheet}>
+      {mayRead && (
+        <div className={s.tabs}>
+          <Button variant="ghost" aria-pressed={!docker} onClick={() => onDocker?.(false)}>
+            <Settings2 aria-hidden />
+            {t.general}
+          </Button>
+          <Button variant="ghost" aria-pressed={docker} onClick={() => onDocker?.(true)}>
+            <Layers aria-hidden />
+            Docker
+          </Button>
+        </div>
+      )}
+      {mayRead && docker ? (
+        <Docker />
+      ) : (
+        <>
+          <form
+            className={s.general}
+            onSubmit={(event) => {
+              event.preventDefault();
+              void saver.flush();
+            }}
+          >
+            <div className={s.line}>
+              <span>{t.language}</span>
+              <LanguageMenu />
+            </div>
+            <Field
+              label={t.name}
+              maxLength={32}
+              readOnly={participant}
+              hint={participant ? t.ownerNames : undefined}
+              value={participant ? value.name : draft.name}
+              aria-invalid={error === "invalid"}
+              onChange={(event) => change({ ...draft, name: event.currentTarget.value })}
+              onBlur={() => void saver.flush()}
+            />
+            <SettingSwitch checked={draft.motion} icon={<Orbit aria-hidden />}
+              onClick={() => change({ ...draft, motion: !draft.motion })}>
+              {t.motion}
+            </SettingSwitch>
+            {onCharacterDecisions && (
+              <SettingSwitch checked={characterDecisions} icon={<Fingerprint aria-hidden />} disabled={savingChoice}
+                onClick={async () => {
+                  setSavingChoice(true);
+                  try {
+                    if (!await onCharacterDecisions(!characterDecisions)) notify("failed");
+                    else notify(undefined);
+                  } catch { notify("failed"); }
+                  finally { setSavingChoice(false); }
+                }}>
+                {t.personality}
+              </SettingSwitch>
+            )}
+            {error && <Notice error>{t[error]}</Notice>}
+          </form>
+          {mayRead && <UpdateSettings />}
+          {accountEmail}
+          {messengers}
+          {repository}
+          {externalLink}
+        </>
+      )}
+    </section>
+  );
+}
