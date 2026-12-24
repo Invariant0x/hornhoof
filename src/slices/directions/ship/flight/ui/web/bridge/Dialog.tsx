@@ -6,7 +6,7 @@ import type { BridgeVoice, Receipt } from "@contract";
 import panel from "../assets/bridge/panel.svg";
 import type { Contact, Transcript } from "./communications";
 import { latestReply, readThrough, useReadThrough } from "./radioPreview";
-import { fileRefusal, outgoing, wasSaved, type Log } from "./outgoing";
+import { refusal, outgoing, wasSaved, type Log } from "./outgoing";
 import styles from "./Bridge.module.css";
 
 export type Mode = "note" | "chat" | "hidden";
@@ -42,7 +42,7 @@ export async function sendVoiceReply(voice: Pick<DialogVoice, "send">, file: Fil
     if (sink.alive()) line.put(body, { who: "mira", body: answer, at: Date.now() });
   } catch (error) {
     if (!wasSaved(error)) {
-      if (sink.alive()) sink.show(fileRefusal(error), false);
+      if (sink.alive()) sink.show(refusal(error), false);
       throw error;
     }
     const { body } = error as { body?: unknown };
@@ -55,7 +55,7 @@ export async function sendVoiceReply(voice: Pick<DialogVoice, "send">, file: Fil
 export async function sendText(
   body: string,
   reply: (message: string, told?: (r: Receipt) => void) => string | Promise<string>,
-  sink: Log & { restore: (body: string) => void },
+  sink: Log & { restore: (body: string, why: string) => void },
 ) {
   const line = outgoing(sink);
   line.put(body);
@@ -65,7 +65,7 @@ export async function sendText(
   } catch (error) {
     if (wasSaved(error) || !sink.alive()) return;
     line.drop();
-    sink.restore(body);
+    sink.restore(body, refusal(error));
   }
 }
 
@@ -184,8 +184,12 @@ export function Dialog({
     setFailure("");
     setDraft("");
     setWaiting((n) => n + 1);
-    // Not saved: the text is back in the field, and that is all there is to say.
-    await sendText(body, reply, { ...mine(), restore: (text) => setDraft((typed) => (typed ? `${text} ${typed}` : text)) });
+    // Not saved: the text is back in the field, with why it did not go.
+    const restore = (text: string, why: string) => {
+      setDraft((typed) => (typed ? `${text} ${typed}` : text));
+      setFailure(why);
+    };
+    await sendText(body, reply, { ...mine(), restore });
     if (alive.current) setWaiting((n) => n - 1);
   }
   const sendVoice = (to: DialogVoice, file: File) =>

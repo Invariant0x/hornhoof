@@ -268,7 +268,6 @@
   grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
   gap: var(--ui-space-10);
   padding: var(--ui-space-10);
-  border: var(--ui-border) dashed var(--line);
 }
 .pool > p {
   grid-column: 1 / -1;

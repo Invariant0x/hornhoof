@@ -1,5 +1,5 @@
 import { useComputerMove } from "./computerMove";
-import { Back, Button, CutFrame, Notice, SearchField, Select, Tabs } from "#controls";
+import { Back, Button, CutFrame, Notice, SearchField, Select, Tabs, dashedFrame } from "#controls";
 import { useCopy } from "#locale";
 import { connectionCopy } from "./connectCopy";
 import { skillIds } from "./skills";
@@ -775,7 +775,7 @@ export default function View({
                   ))
                 )}
                 {emptyCrew && canAdd && (
-                  <div className={styles.hire}>
+                  <div className={styles.hire + " " + dashedFrame}>
                     <Button
                       variant="primary"
                       className={styles.primary}

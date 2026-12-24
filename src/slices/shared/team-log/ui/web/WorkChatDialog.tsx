@@ -322,7 +322,9 @@ function Composer({ input, id, store, paused, actions, hidden }: ComposerProps) 
   const [held, setHeld] = useState(false);
   const can = store.canAttach(id);
   const mic = micInstead({ held, draft: thread.draft, files: thread.files.length, can: can && !thread.sending });
-  const refused = thread.error !== "send" ? undefined : thread.code === "noSubscription" ? t.noSubscription : fileRefusal(thread.code, m);
+  // A send that did not go is never silent.
+  const why = thread.code === "noSubscription" || thread.code === "noAccess" || thread.code === "unavailable" ? t[thread.code] : undefined;
+  const refused = thread.error !== "send" ? undefined : (why ?? fileRefusal(thread.code, m) ?? t.notSent);
   const send = () => void store.send(id);
   return (
     <footer className={s.composer}>

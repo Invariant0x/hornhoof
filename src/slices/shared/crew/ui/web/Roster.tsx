@@ -1,4 +1,4 @@
-import { Button, CutFrame, Portrait as Face } from "#controls";
+import { Button, CutFrame, Portrait as Face, dashedFrame } from "#controls";
 import { rowStatus, displayName, displayProvider, signsIn } from "./catalog";
 import { avatarFor } from "./avatars";
 import { useCrewCopy, type CrewWords } from "./crewCopy";
@@ -735,7 +735,7 @@ export default function Roster({
                 drop={locked ? undefined : (next) => change(next, words.saved)}
               />
             ))}
-            {!records.length && <p className={css.vacant}>{words.noMembers}</p>}
+            {!records.length && <p className={css.vacant + " " + dashedFrame}>{words.noMembers}</p>}
           </div>
         </section>
       ))}

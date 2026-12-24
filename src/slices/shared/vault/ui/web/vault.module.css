@@ -86,7 +86,6 @@
   justify-items: center;
   gap: var(--ui-space-12);
   padding: var(--ui-space-24);
-  border: var(--ui-border) dashed var(--ui-line);
   color: var(--ui-muted);
 }
 .log {

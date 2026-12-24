@@ -6,12 +6,16 @@ export { useViewActions, viewActions, type ActionState, type Revisioned, type Vi
 import { Children, createElement, isValidElement, useState, type ComponentPropsWithRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type TextareaHTMLAttributes } from "react";
 import { ChevronDown, ChevronRight, X } from "lucide-react";
 import styles from "./controls.module.css";
+import dashed from "./dashed.module.css";
 import { useCopy } from "#locale";
 import { submitSecret } from "./secret";
 import "./tokens.css";
 
 export { Card, FieldRow } from "./Card";
 export { DayLabel, MessageFoot, ReceiptMark, clockTime, dayStarts } from "./ChatTime";
+
+/** The dashed frame of a place that is empty or waits to be filled, added beside the place's own class. */
+export const dashedFrame = dashed.frame;
 
 type FrameTag = "button" | "span" | "div" | "label" | "article" | "section" | "a" | "dialog";
 export function CutFrame<Tag extends FrameTag = "span">({

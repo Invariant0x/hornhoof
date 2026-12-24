@@ -754,12 +754,10 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
   const missionReply =
     mission.thread && mira && seat === "present"
       ? async (input: string, told?: (receipt: Receipt) => void) => {
-          if (paused) throw Error(t.paused);
+          if (paused) throw Object.assign(Error(t.paused), { code: "paused" });
           if (officerBusyRef.current && !confirmed) chances.renew();
-          if (confirmed && canLink && away(mira.id)) return sendChat(mira.id, input, [], undefined, told);
-          // A held answer goes only before the goal is approved, so after that it is refused, not held.
-          if (confirmed && canLink && !mira.subscriptionId) throw Object.assign(Error(t.noSubscription), { code: "noSubscription" });
-          if (confirmed && (!canLink || !subscription)) throw Error(t.unavailable);
+          // After the goal is approved nothing is held: an officer that cannot be asked now gets a plain letter.
+          if (confirmed && (!canLink || !subscription)) return sendChat(mira.id, input, [], undefined, told);
           if (!canLink || !subscription || (officerBusyRef.current && !confirmed)) return hold(input);
           const attempt = { kind: "mission" as const, recipient: mira.id, scope: heldAtRef.current };
           const turnKey = attemptTurnKey({ read, save }, { ...attempt, text: input }, nextTurnKey);
@@ -1116,11 +1114,11 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     told?: (receipt: Receipt) => void,
   ): Promise<string> {
     const gate = chatGate(directory, uid, { paused, canLink });
-    // A computer that is off or asleep refuses nothing: the letter waits in the agent's queue, plain like a
-    // group's, so that the agent takes the whole queue in one turn when it is back.
-    const waits = !gate.ok && gate.reason === "unavailable" && away(uid);
-    // The code is what the composer of the Communications centre has words for.
-    if (!gate.ok && !waits) return Promise.reject(Object.assign(Error(t[gate.reason]), { code: gate.reason }));
+    // The code is what the composers have words for.
+    if (!gate.ok) return Promise.reject(Object.assign(Error(t[gate.reason]), { code: gate.reason }));
+    // An agent that cannot be asked now (its computer off or asleep) gets a plain letter into its queue, like a
+    // group's, so that it takes the whole queue in one turn when it is back.
+    const waits = !activeAccount(directory, gate.actor);
     const history = historyFromLog(log);
     const scope = directScope(server?.session.user?.id);
     const attempt = { kind: "chat" as const, recipient: uid, scope };
@@ -1368,10 +1366,10 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
         )}
         radio={() => <Sound paused={paused} />}
         reply={(value) => {
-          if (paused) return Promise.reject(Error(t.paused));
-          if (!owner) return Promise.reject(Error(t.noAccess));
-          if (mira && canLink && away(mira.id)) return sendChat(mira.id, value, []);
-          if (!mira || !subscription || !canLink) return Promise.reject(Error(t.noSubscription));
+          if (paused) return Promise.reject(Object.assign(Error(t.paused), { code: "paused" }));
+          if (!owner) return Promise.reject(Object.assign(Error(t.noAccess), { code: "noAccess" }));
+          if (!mira) return Promise.reject(Object.assign(Error(t.noSubscription), { code: "noSubscription" }));
+          if (!canLink || !subscription) return sendChat(mira.id, value, []);
           const scope = directScope(server?.session.user?.id);
           const attempt = { kind: "direct" as const, recipient: mira.id, scope };
           const id = stableRequestId("direct", mira.id, attemptTurnKey({ read, save }, { ...attempt, text: value }, nextTurnKey), value);

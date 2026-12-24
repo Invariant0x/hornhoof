@@ -163,7 +163,7 @@ describe("F72 hostInbox and localization parity", () => {
     api.inbox?.dispose();
   });
 
-  test("a plain letter to an agent whose computer is off is sent and waits; one with instructions is refused", async () => {
+  test("a letter to an agent whose computer is off is sent and waits on the server", async () => {
     const server = stubServer();
     const ports: HostInboxPorts = {
       // The computer is off: there is no account to ask now.
@@ -185,8 +185,6 @@ describe("F72 hostInbox and localization parity", () => {
     const error = (await api.deliverDirect({ id: "away-1", recipientId: "first-officer", entry: "Hi", history: [], onTaken }).catch((e) => e)) as QueuedDeliveryError;
     expect([error.code, error.queued, onTaken.mock.calls.length]).toEqual(["unavailable", true, 1]);
     expect(server.sentBodies.map((b) => b.id)).toEqual(["away-1"]);
-    await expect(api.deliverDirect({ id: "away-2", recipientId: "first-officer", entry: "Hi", history: [], instructions: "Do plan" })).rejects.toThrow("unavailable");
-    expect(server.sentBodies).toHaveLength(1);
     api.inbox?.dispose();
   });
 

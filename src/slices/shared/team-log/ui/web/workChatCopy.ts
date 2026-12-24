@@ -27,6 +27,9 @@ type Words = {
   paused: string;
   /** Why a letter to an agent with no subscription did not go. */
   noSubscription: string;
+  noAccess: string;
+  unavailable: string;
+  notSent: string;
   you: string;
   groups: string;
   newGroup: string;
@@ -72,6 +75,9 @@ export const workChatCopy: Copy<Words> = {
     send: "Send",
     paused: "Work is paused: messages cannot be sent.",
     noSubscription: "Connect a subscription in Team.",
+    noAccess: "Only the owner of the project may write to this agent.",
+    unavailable: "The machine or subscription is offline.",
+    notSent: "The message was not sent.",
     you: "You",
     groups: "Groups",
     newGroup: "New group",
@@ -112,6 +118,9 @@ export const workChatCopy: Copy<Words> = {
     send: "Отправить",
     paused: "Работа на паузе: сообщения не отправляются.",
     noSubscription: "Подключите подписку в разделе «Команда».",
+    noAccess: "Писать этому агенту может только владелец проекта.",
+    unavailable: "Машина или подписка сейчас недоступна.",
+    notSent: "Сообщение не отправлено.",
     you: "Вы",
     groups: "Группы",
     newGroup: "Новая группа",
@@ -155,6 +164,9 @@ export const workChatCopy: Copy<Words> = {
     send: "Enviar",
     paused: "O trabalho está pausado: não é possível enviar mensagens.",
     noSubscription: "Conecte uma assinatura em Equipe.",
+    noAccess: "Só o proprietário do projeto pode escrever para este agente.",
+    unavailable: "A máquina ou a assinatura está indisponível.",
+    notSent: "A mensagem não foi enviada.",
     you: "Você",
     groups: "Grupos",
     newGroup: "Novo grupo",

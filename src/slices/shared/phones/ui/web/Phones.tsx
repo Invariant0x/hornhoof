@@ -1,7 +1,7 @@
 // One card for each phone, in one of two groups: connected to the project, or near and not connected. Every member
 // can use the buttons of a shared phone.
 import { Eye, PlugZap, Smartphone } from "lucide-react";
-import { Button, Notice } from "#controls";
+import { Button, Notice, dashedFrame } from "#controls";
 import { useCopy } from "#locale";
 import type { Offered, Registered } from "./client";
 import type { Shelved } from "./book";
@@ -107,7 +107,7 @@ export function Shelf(props: ShelfProps) {
         </>
       )}
       <h4 className={s.group}>{t.nearGroup}</h4>
-      <div className={s.pool}>
+      <div className={s.pool + " " + dashedFrame}>
         {stopped.map((phone) => (
           <Near
             key={phone.id}

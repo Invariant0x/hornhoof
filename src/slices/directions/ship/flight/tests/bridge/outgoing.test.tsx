@@ -1,12 +1,12 @@
-// F08 · the small bridge chat: marks only from what the host told, a saved letter is not sent again, and the words
-// of a failure are nobody's line and are not shown; only a refusal of the file itself is said.
+// F08 · the small bridge chat: marks only from what the host told, a saved letter is not sent again, and a letter that
+// did not go always says why, in the chat's own words and never as anybody's line.
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
 import { dispatchChatReply } from "../../ui/web/bridge/Bridge";
 import { Dialog, sendText } from "../../ui/web/bridge/Dialog";
 import { tr } from "../../ui/web/bridge/labels";
-import { fileRefusal, outgoing, upgraded } from "../../ui/web/bridge/outgoing";
+import { outgoing, refusal, upgraded } from "../../ui/web/bridge/outgoing";
 import type { Transcript } from "../../ui/web/bridge/communications";
 
 function log() {
@@ -31,12 +31,12 @@ test("a receipt told before the reply is on the line when it is put; one told la
   expect(l.lines()).toHaveLength(3);
 });
 
-test("only a refusal of the file itself has words", () => {
-  const refused = (code: string) => Object.assign(new Error("server words"), { code });
-  for (const code of ["media_too_large", "quota_exceeded"])
-    expect(fileRefusal(refused(code)), code).not.toBe("");
-  expect(fileRefusal(refused("busy"))).toBe("");
-  expect(fileRefusal(new Error("Сообщение остаётся в очереди."))).toBe("");
+test("every refusal has words of its own, never the ones that came with the error", () => {
+  const refused = (code?: string) => refusal(Object.assign(new Error("server words"), { code }));
+  const known = ["media_too_large", "quota_exceeded", "noSubscription", "noAccess", "paused", "unavailable"].map(refused);
+  expect(new Set([...known, refused("busy")]).size).toBe(7);
+  for (const words of [...known, refused("busy"), refused()]) expect(words).toMatch(/\S/);
+  expect(refused()).not.toContain("server words");
 });
 
 test("the bridge marks your lines and says Offline as the Communications centre does", () => {
@@ -94,5 +94,5 @@ test("a letter that was not saved leaves the log and goes back to the field", as
   const restore = vi.fn();
   await sendText("hello", () => Promise.reject(new Error("offline")), { ...l.port, restore });
   expect(l.lines().map((x) => x.body)).toEqual(["earlier"]);
-  expect(restore).toHaveBeenCalledWith("hello");
+  expect(restore).toHaveBeenCalledWith("hello", refusal(new Error("offline")));
 });
