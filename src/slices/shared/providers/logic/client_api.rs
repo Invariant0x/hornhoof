@@ -17,7 +17,7 @@ use axum::{
 use serde_json::{Value, json};
 use std::{collections::HashMap, path::PathBuf, time::Duration};
 
-const REGISTRY: &str = "https://registry.npmjs.org";
+pub(super) const REGISTRY: &str = "https://registry.npmjs.org";
 const AGAIN: Duration = Duration::from_secs(24 * 60 * 60);
 
 // Off until the whole-turn trial (client_turn.rs) has passed on the real clients:

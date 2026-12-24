@@ -122,24 +122,44 @@ async fn a_trial_starts_a_client_as_its_lane_does() {
     assert_eq!(shows_its_screen(Client::Codex, &pane).await, Verdict::Fit);
 }
 
-/// F94 on the stand: the trial of the real clients against the model on this machine. `HORNHOOF_F94_STAND` is
-/// `claude=/path,codex=/path,kimi=/path/main.mjs,opencode=/path`; Kimi's node is `HORNHOOF_F94_NODE`.
+/// F94 on the stand: the real clients, fetched as the server fetches them and tried against the model on this
+/// machine. `HORNHOOF_F94_SOURCE` is `pinned` or `newest`; Kimi's node is `HORNHOOF_F94_NODE`.
 #[tokio::test]
-#[ignore = "needs the real clients of a Linux stand"]
+#[ignore = "downloads the real clients, for a Linux stand"]
 async fn f94_the_real_clients_pass_the_trial() {
-    let listed = std::env::var("HORNHOOF_F94_STAND").expect("HORNHOOF_F94_STAND");
+    use super::super::{client_api::REGISTRY, client_update::Updater, clients};
+    let source = std::env::var("HORNHOOF_F94_SOURCE").expect("HORNHOOF_F94_SOURCE");
+    assert!(["pinned", "newest"].contains(&source.as_str()), "{source}");
     let node = std::env::var("HORNHOOF_F94_NODE").unwrap_or_else(|_| "/usr/local/bin/node".into());
     let rigs = resources().scratch(super::super::session::RIGS).unwrap();
     let _ = rigs.remove_dir_all("stand");
-    let shelf = Shelf::new(rigs.sub_create("stand", 0o700).unwrap());
+    let updater = Updater {
+        shelf: std::sync::Arc::new(Shelf::new(rigs.sub_create("stand", 0o700).unwrap())),
+        registry: REGISTRY.into(),
+        room: |_| true,
+        // The trial is run below, on this shelf.
+        trial: |_, _| Box::pin(async { Verdict::Fit }),
+        image: |_| "/nonexistent/client".into(),
+        node: node.into(),
+    };
     let mut verdicts = Vec::new();
-    for entry in listed.split(',') {
-        let (name, file) = entry.split_once('=').expect("client=/path");
-        let client = Client::ALL.into_iter().find(|c| c.name() == name).unwrap();
+    for client in Client::ALL {
+        // Its publisher gives no checksums, so it is never updated.
+        if client == Client::Antigravity {
+            continue;
+        }
+        if source == "pinned" {
+            let pin = clients::pin(client).unwrap();
+            updater.ensure(client, pin).await.unwrap();
+        } else {
+            let release = updater.latest(client).await.expect("a newest release");
+            assert_eq!(updater.take(client, release).await, Ok(true));
+        }
+        let file = updater.shelf.path(client).unwrap();
         let began = std::time::Instant::now();
-        let verdict = run(&shelf, client, Path::new(file), Path::new(&node), SCREEN).await;
-        println!("{name}: {verdict:?} in {:?}", began.elapsed());
-        verdicts.push((name, verdict));
+        let verdict = run(&updater.shelf, client, &file, &updater.node, SCREEN).await;
+        println!("{}: {verdict:?} in {:?}", file.display(), began.elapsed());
+        verdicts.push((client.name(), verdict));
     }
     assert!(
         verdicts.iter().all(|(_, v)| *v == Verdict::Fit),
