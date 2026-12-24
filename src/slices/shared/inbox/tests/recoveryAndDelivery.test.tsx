@@ -163,6 +163,33 @@ describe("F72 hostInbox and localization parity", () => {
     api.inbox?.dispose();
   });
 
+  test("a plain letter to an agent whose computer is off is sent and waits; one with instructions is refused", async () => {
+    const server = stubServer();
+    const ports: HostInboxPorts = {
+      // The computer is off: there is no account to ask now.
+      activeAccount: () => undefined,
+      agentContext: () => "",
+      meetingToolPrompt: () => "",
+      parseMeetingTurnReply: (raw) => ({ ok: true, reply: raw }),
+      messages: { paused: "paused", cancelled: "cancelled", failed: "failed", unavailable: "unavailable", noAccess: "noAccess" },
+    };
+    const on = makeDirectory();
+    const off: Directory = { ...on, machines: on.machines.map((m) => ({ ...m, online: false })) };
+    let api!: ReturnType<typeof useInboxDelivery>;
+    function Probe() {
+      api = useInboxDelivery({ enabled: true, paused: false, directory: off, execution: { ask: vi.fn(async () => ""), call: vi.fn(async () => "") }, ports });
+      return null;
+    }
+    renderToStaticMarkup(<LocaleProvider initial="ru"><Probe /></LocaleProvider>);
+    const onTaken = vi.fn();
+    const error = (await api.deliverDirect({ id: "away-1", recipientId: "first-officer", entry: "Hi", history: [], onTaken }).catch((e) => e)) as QueuedDeliveryError;
+    expect([error.code, error.queued, onTaken.mock.calls.length]).toEqual(["unavailable", true, 1]);
+    expect(server.sentBodies.map((b) => b.id)).toEqual(["away-1"]);
+    await expect(api.deliverDirect({ id: "away-2", recipientId: "first-officer", entry: "Hi", history: [], instructions: "Do plan" })).rejects.toThrow("unavailable");
+    expect(server.sentBodies).toHaveLength(1);
+    api.inbox?.dispose();
+  });
+
   test("ru/en/pt-BR key parity and key panel states render", () => {
     const ruKeys = Object.keys(inboxCopy.ru).sort();
     expect(Object.keys(inboxCopy.en).sort()).toEqual(ruKeys);
