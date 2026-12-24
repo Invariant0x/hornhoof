@@ -829,6 +829,16 @@ async fn enter_copy(
     Ok((PathBuf::from(program), line.collect::<Result<_, _>>()?))
 }
 
+/// OpenCode unpacks its libraries, 27 MB, into its temporary folder at a start and never takes them back.
+/// Only with no process of the line left to start: the rest of the folder is the conversation.
+fn drop_unpacked(own: &Dir) {
+    for entry in own.list(opencode::DIR).unwrap_or_default() {
+        if entry.name.to_string_lossy().starts_with(".bun-") {
+            let _ = own.remove_file(Path::new(opencode::DIR).join(&entry.name));
+        }
+    }
+}
+
 impl Drop for NativeLane {
     fn drop(&mut self) {
         if self.started.load(Ordering::SeqCst) {
@@ -1224,6 +1234,8 @@ impl NativeLane {
         if !terminal::kill_server(lane.as_ref()).await {
             return Err(OLD_TMUX.into());
         }
+        // What a line that ended by itself left unpacked.
+        drop_unpacked(&lane.own);
         terminal::start(lane.as_ref(), COLS, ROWS)
             .await
             .map_err(|_| lane.cli.says(Said::Missing))?;
@@ -1304,6 +1316,7 @@ impl NativeLane {
         if terminal::kill_server(self).await {
             // The socket is the next line's from now on: letting this one go later (`Drop`) kills nothing.
             self.started.store(false, Ordering::SeqCst);
+            drop_unpacked(&self.own);
         }
         *self.place.lock().unwrap_or_else(|e| e.into_inner()) = None;
         // Liza B: the turn in the task's copy ended with the lane; task-copies takes its mark away, that

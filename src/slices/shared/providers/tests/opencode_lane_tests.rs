@@ -848,6 +848,37 @@ async fn another_copy_for_the_task_ends_the_opencode_lane_and_starts_one_there()
     lanes.revoke_profile(&target.id).await;
 }
 
+/// The libraries OpenCode unpacked leave the folder of a line that stops, and what an earlier start left
+/// there leaves at the next one; the conversation stays.
+#[tokio::test]
+async fn an_ended_opencode_lane_keeps_its_conversation_and_no_unpacked_library() {
+    let (rig, target) = opencode_rig("oc-unpacked");
+    let (scene, _copy) = lent_scene("oc-unpacked-copy");
+    let lanes = gateway_lanes();
+    let start = || {
+        lanes.ensure_in(
+            &target,
+            "mira",
+            opencode_spec(&rig),
+            Some(work(&scene, "t-unpacked")),
+        )
+    };
+    let (old, _) = start().await.expect("an OpenCode lane starts");
+    let own = folder(old.own.path());
+    let (library, talk) = (own.join(".bun-1-0.so"), own.join("talk.db"));
+    fs::write(&library, "x").unwrap();
+    fs::write(&talk, "x").unwrap();
+
+    old.stop().await;
+    assert!(!library.exists() && talk.exists());
+
+    fs::write(&library, "x").unwrap();
+    let (new, started) = start().await.unwrap();
+    assert!(started && !std::sync::Arc::ptr_eq(&old, &new));
+    assert!(!library.exists() && talk.exists());
+    lanes.revoke_profile(&target.id).await;
+}
+
 /// The file every call of the rig's OpenCode stand-in is written to.
 fn spec_calls(rig: &Rig) -> PathBuf {
     rig.spec().bin.with_file_name("calls")
