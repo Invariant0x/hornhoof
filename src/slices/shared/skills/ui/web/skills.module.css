@@ -349,7 +349,7 @@
 }
 
 .resultBox[data-status="blocked"] {
-  border-color: var(--ui-error);
+  border-color: var(--ui-attention);
 }
 
 .stepList {

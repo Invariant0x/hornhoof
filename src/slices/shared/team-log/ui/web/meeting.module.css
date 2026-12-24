@@ -177,7 +177,7 @@ span.avatar::before {
   gap: 0;
 }
 .chips [data-lost="true"] {
-  border-color: color-mix(in srgb, var(--ui-error) 60%, var(--ui-bg));
+  border-color: color-mix(in srgb, var(--ui-attention) 60%, var(--ui-bg));
 }
 .chips button,
 .byline button {
@@ -372,9 +372,6 @@ span.avatar::before {
 /* The row draws the one frame: the chat's and the window's focus rings would be a second inside it. */
 .room .entry textarea:focus-visible {
   outline: 0;
-}
-.entry textarea::placeholder {
-  color: var(--ui-muted);
 }
 .room .entry button[data-tone="primary"] {
   width: 38px;

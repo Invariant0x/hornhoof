@@ -120,7 +120,7 @@
   color: var(--ui-muted);
 }
 .badge:is([data-state="revoked"], [data-state="unavailable"]) {
-  color: var(--ui-error);
+  color: var(--ui-attention);
 }
 .badge:is([data-state="failed"], [data-state="denied"]) {
   color: var(--ui-error);
