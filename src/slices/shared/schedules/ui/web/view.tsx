@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import type { Feature } from "@contract";
-import { Badge, Button, CutFrame, Field, Notice, Select, useInitialLoad, Loading } from "#controls";
+import { Badge, Button, CutFrame, Field, Notice, Select, Loading } from "#controls";
 import { useCopy, useLocale, type Copy, type Language } from "#locale";
+import { keepSame, pollVisible } from "#api";
 import {
   deleteSchedule,
   getSchedules,
@@ -203,12 +204,6 @@ function scheduleHeading(plan: SchedulePlan, t: Dict): string {
   return t.title;
 }
 
-/** A schedule runs on the server: an open one is read again so that what it did shows by itself. */
-export function keepFresh(reload: () => void): () => void {
-  const timer = setInterval(reload, 30_000);
-  return () => clearInterval(timer);
-}
-
 export default function View({
   memberId = "",
   paused,
@@ -238,7 +233,7 @@ export default function View({
       try {
         const snapshot = await getSchedules(memberId, signal);
         if (read !== lastRead.current) return;
-        setData(snapshot);
+        setData(keepSame<SchedulesSnapshot | null>(snapshot));
         setError((shown) => (shown?.fromRead ? null : shown));
       } catch (err) {
         if (signal?.aborted || read !== lastRead.current) return;
@@ -249,8 +244,8 @@ export default function View({
     [memberId, t.loadFailed],
   );
 
-  useInitialLoad(Boolean(initialData), reload);
-  useEffect(() => keepFresh(() => void reload()), [reload]);
+  // A schedule runs on the server: an open one is read again so that what it did shows by itself.
+  useEffect(() => pollVisible(30_000, reload), [reload]);
 
   const effectivePaused = Boolean(paused ?? data?.paused);
 

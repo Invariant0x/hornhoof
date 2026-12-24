@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api } from "#api";
+import { api, keepSame, pollVisible } from "#api";
 import { sanitizePublicHistory } from "./hostInbox";
 
 /** READ: the signed-in person's unread lines and the last line an agent said to them; one summary for every screen. */
@@ -85,17 +85,12 @@ export function useInboxSummary(enabled: boolean, userId: string | undefined, cl
   useEffect(() => {
     setSummary(undefined);
     if (!enabled) return;
-    const current = summarySource(serverPorts, (agentId, body) => cleanRef.current(agentId, body), (next) =>
-      setSummary((old) => (JSON.stringify(old) === JSON.stringify(next) ? old : next)),
-    );
+    const current = summarySource(serverPorts, (agentId, body) => cleanRef.current(agentId, body), (next) => setSummary(keepSame<InboxSummary | undefined>(next)));
     source.current = current;
-    void current.refresh();
-    const timer = window.setInterval(() => {
-      if (!document.hidden) void current.refresh();
-    }, SUMMARY_MS);
+    const stop = pollVisible(SUMMARY_MS, current.refresh);
     return () => {
+      stop();
       current.stop();
-      clearInterval(timer);
       if (source.current === current) source.current = undefined;
     };
   }, [enabled, userId]);

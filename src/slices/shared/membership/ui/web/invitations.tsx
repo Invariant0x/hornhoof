@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowLeft, Ban, Link2, RefreshCw, UserPlus } from "lucide-react";
 import { api } from "#api";
-import { Badge, Button, Card, Field, FieldRow, Notice, Select, Tabs } from "#controls";
+import { Badge, Button, Card, ConfirmInline, Field, FieldRow, Notice, Select, Tabs } from "#controls";
 import { useCopy, useLocale } from "#locale";
 import type { MembershipProps } from "@contract";
 import {
@@ -29,7 +29,6 @@ function ActiveRow({
 }) {
   const t = useCopy(copy);
   const { language } = useLocale();
-  const [confirm, ask] = useState(false);
   const expiry = new Date(item.expiresAt * 1000);
   return (
     <li className={styles.item}>
@@ -46,26 +45,14 @@ function ActiveRow({
         </time>
       </div>
       <div className={styles.actions}>
-        {confirm ? (
-          <>
-            <Button variant="ghost" disabled={disabled} onClick={() => ask(false)}>
-              {t.cancel}
+        <ConfirmInline confirm={t.revokeConfirm} busy={disabled} onConfirm={() => revoke(item)}>
+          {(ask) => (
+            <Button variant="ghost" disabled={disabled} onClick={ask} aria-label={t.revokeTitle + " · " + item.email}>
+              <Ban aria-hidden />
+              {t.revoke}
             </Button>
-            <Button variant="danger" disabled={disabled} onClick={() => revoke(item)}>
-              {t.revokeConfirm}
-            </Button>
-          </>
-        ) : (
-          <Button
-            variant="ghost"
-            disabled={disabled}
-            onClick={() => ask(true)}
-            aria-label={t.revokeTitle + " · " + item.email}
-          >
-            <Ban aria-hidden />
-            {t.revoke}
-          </Button>
-        )}
+          )}
+        </ConfirmInline>
       </div>
     </li>
   );

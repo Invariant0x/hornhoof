@@ -55,7 +55,7 @@ test("the panel shows the refusal in the language of the page", () => {
   expect(tr(CLIENT, "en")).not.toBe(CLIENT);
   expect(none).toContain(escape(tr(CLIENT, "en")));
   expect(none).not.toContain(CLIENT);
-  expect(button(none, "Retry")).toBeDefined();
+  expect(button(none, "Try again")).toBeDefined();
   const refused = show({ state: "active", url: "https://orbit.hornhoof.org" }, TAKEN);
   expect(refused).toContain(escape(tr(TAKEN, "en")));
   expect(refused).not.toContain(TAKEN);

@@ -1,10 +1,9 @@
 import { useState } from "react";
-import { MessengerCard, Notice, SecretForm, messengerError } from "#controls";
+import { MessengerCard, Notice, SecretForm, messengerError, messengerStyles } from "#controls";
 import { useLocale } from "#locale";
 import type { Admin } from "./client";
 import { useSlackText } from "./copy";
 import { useSlack } from "./state";
-import s from "./slack.module.css";
 
 // Slack opens the creation of the app with all of this filled in: the owner presses Create and installs it.
 const MANIFEST = {
@@ -26,7 +25,7 @@ export function Unknown({ list }: { list: Admin["unknown"] }) {
   const t = useSlackText();
   const { language } = useLocale();
   return list.map((m) => (
-    <p key={m.id} className={s.warn}>
+    <p key={m.id} className={messengerStyles.warn}>
       {t.unknown(m.to, new Date(m.at).toLocaleString(language, { dateStyle: "short", timeStyle: "short" }), m.text)}
     </p>
   ));
@@ -40,7 +39,7 @@ export function OwnerPanel({ endpoint, paused }: { endpoint: string; paused: boo
   const [moving, setMoving] = useState(false);
   const admin = data?.admin;
   if (!data) return null;
-  if (!admin) return <p className={s.muted}>{t.inSettings}</p>;
+  if (!admin) return <p className={messengerStyles.muted}>{t.inSettings}</p>;
   const off = busy || paused;
   const connected = !!data.app && admin.tokenStored;
   const move = () => {
@@ -63,7 +62,7 @@ export function OwnerPanel({ endpoint, paused }: { endpoint: string; paused: boo
           <a href={CREATE_APP} target="_blank" rel="noopener noreferrer">
             {t.create}
           </a>
-          <p className={s.muted}>{t.createHint}</p>
+          <p className={messengerStyles.muted}>{t.createHint}</p>
           <SecretForm
             label={t.token}
             hint={t.tokenHint}
@@ -71,7 +70,7 @@ export function OwnerPanel({ endpoint, paused }: { endpoint: string; paused: boo
             disabled={off || !admin.privateStorage}
             onSubmit={(value) => void run((a) => a.connect(value))}
           />
-          {!admin.privateStorage && <p className={s.warn}>{messengerError(t.errors, "slack_private_storage_missing")}</p>}
+          {!admin.privateStorage && <p className={messengerStyles.warn}>{messengerError(t.errors, "slack_private_storage_missing")}</p>}
         </>
       }
       move={data.app && !data.sending ? { label: t.repeat, hint: t.repeatHint, onMove: move } : null}
@@ -85,14 +84,14 @@ export function OwnerPanel({ endpoint, paused }: { endpoint: string; paused: boo
         onRevoke: (id) => void run((a) => a.revoke(id)),
       }}
     >
-      {data.status !== "running" && data.status !== "idle" && <p className={s.warn}>{messengerError(t.errors, data.status)}</p>}
-      {!data.ready && <p className={s.muted}>{t.notReady}</p>}
+      {data.status !== "running" && data.status !== "idle" && <p className={messengerStyles.warn}>{messengerError(t.errors, data.status)}</p>}
+      {!data.ready && <p className={messengerStyles.muted}>{t.notReady}</p>}
       {moving && <p role="status">{t.moving}</p>}
       {moved && (
         <>
-          {admin.links.length === 0 && <p className={s.warn}>{t.nobody}</p>}
+          {admin.links.length === 0 && <p className={messengerStyles.warn}>{t.nobody}</p>}
           {admin.refused.map((r) => (
-            <p key={`${r.name} ${r.reason}`} className={s.warn}>
+            <p key={`${r.name} ${r.reason}`} className={messengerStyles.warn}>
               {t.refused(r.name, t.why(r.reason))}
             </p>
           ))}
@@ -102,7 +101,7 @@ export function OwnerPanel({ endpoint, paused }: { endpoint: string; paused: boo
       {admin.channels
         .filter((c) => c.reason !== "working")
         .map((c) => (
-          <p key={c.channelId} className={s.warn}>
+          <p key={c.channelId} className={messengerStyles.warn}>
             #{c.name}: {messengerError(t.errors, c.reason)}
           </p>
         ))}

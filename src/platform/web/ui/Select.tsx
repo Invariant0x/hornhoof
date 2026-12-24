@@ -16,7 +16,6 @@ export type SelectProps = {
   id?: string;
   /** The field of a form read by name. */
   name?: string;
-  "aria-invalid"?: boolean;
 };
 
 export type SelectControlProps = SelectProps & {
@@ -208,7 +207,7 @@ export function SelectControl(props: SelectControlProps) {
       {name && <input type="hidden" name={name} value={value} />}
       <button
         type="button" id={id} ref={triggerRef} disabled={disabled} className={triggerClass}
-        aria-label={triggerAriaLabel ?? ariaLabel} aria-haspopup="listbox" aria-invalid={props["aria-invalid"]}
+        aria-label={triggerAriaLabel ?? ariaLabel} aria-haspopup="listbox"
         aria-controls={isOpen ? listId : undefined} aria-expanded={isOpen}
         popoverTarget={isOpen ? listId : undefined} popoverTargetAction={isOpen ? "hide" : undefined}
         onClick={(event) => {

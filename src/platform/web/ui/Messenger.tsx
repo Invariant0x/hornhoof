@@ -1,5 +1,6 @@
 import { useEffect, useState, type ComponentType, type ReactNode, type SVGProps } from "react";
 import { useCopy, type Copy } from "#locale";
+import { keepSame, pollVisible } from "#api";
 import { Button, ButtonLink, CutFrame } from "./controls";
 import s from "./messenger.module.css";
 
@@ -84,25 +85,18 @@ export type Connector = Readonly<{
   open: () => void;
 }>;
 
-/** The overview of a messenger for its connector, read again every half a minute; a refusal is nothing to show.
+/** The overview of a messenger for its connector, read again every half a minute while the page is seen; a refusal is nothing to show.
     `load` is one and the same function on every render. */
 export function useMessengerOverview<T>(load: () => Promise<T>, paused: boolean): T | undefined {
   const [overview, setOverview] = useState<T>();
-  useEffect(() => {
-    let alive = true;
-    const read = () => {
-      const show = (next: T | undefined) => {
-        if (alive) setOverview(next);
-      };
-      void load().then(show, () => show(undefined));
-    };
-    read();
-    const timer = setInterval(read, 30_000);
-    return () => {
-      alive = false;
-      clearInterval(timer);
-    };
-  }, [load, paused]);
+  useEffect(
+    () =>
+      pollVisible(30_000, async (signal) => {
+        const next = await load().catch(() => undefined);
+        if (!signal.aborted) setOverview(keepSame<T | undefined>(next));
+      }),
+    [load, paused],
+  );
   return overview;
 }
 
@@ -148,6 +142,16 @@ function People(p: NonNullable<MessengerCardProps["people"]> & { off: boolean })
         ))}
       </ul>
     </>
+  );
+}
+
+/** The page of one messenger: its title over what the slice says of it. */
+export function MessengerPanel({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div className={s.panel}>
+      <h2>{title}</h2>
+      {children}
+    </div>
   );
 }
 

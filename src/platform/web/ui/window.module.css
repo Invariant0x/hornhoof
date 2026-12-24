@@ -24,10 +24,6 @@
   background: #000812a4;
   backdrop-filter: blur(4px);
 }
-.window[data-size="medium"] {
-  width: min(946px, 94vw);
-  height: min(680px, 84dvh);
-}
 .window[data-size="note"] {
   width: min(530px, 94vw);
   height: fit-content;
@@ -78,8 +74,7 @@
 .head .spacer {
   flex: 1;
 }
-.head button,
-.action {
+.head button {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -92,8 +87,7 @@
   cursor: pointer;
   font: 530 14px Onest;
 }
-.head button:hover,
-.action:hover {
+.head button:hover {
   color: white;
   background: #203a51;
 }
@@ -116,18 +110,14 @@
   outline: 1px solid var(--bar, #9ae7ff);
   outline-offset: -2px;
 }
-.window :is(button, .action):focus-visible,
+.window button:focus-visible,
 .screen button:focus-visible {
   outline: none;
   background-color: #9ae7ff26;
   box-shadow: inset 0 -2px var(--bar, #9ae7ff);
 }
-.inline .submit:focus-visible {
-  background: #c7f1ff;
-  box-shadow: inset 0 -3px #071825;
-}
 @media (forced-colors: active) {
-  .window :is(button, .action):focus-visible,
+  .window button:focus-visible,
   .screen button:focus-visible {
     outline: 2px solid Highlight;
     outline-offset: -2px;
@@ -149,88 +139,8 @@
 .body * {
   box-sizing: border-box;
 }
-.inline {
-  display: grid;
-  gap: 14px;
-}
-.inline p {
-  color: #c0d7e6;
-  margin: 0;
-}
-.inline label {
-  display: grid;
-  gap: 7px;
-}
-.inline input {
-  min-width: 0;
-  width: 100%;
-  padding: 12px;
-  font: 500 18px Tektur;
-  color: #f0faff;
-  border: 1px solid #4b6983;
-  background: #081421;
-}
-.inline .switch {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.inline button {
-  background: #132639;
-  color: #cee5f4;
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  min-height: 43px;
-  text-align: left;
-  padding: 9px 13px;
-  font: 500 14px Onest;
-  cursor: pointer;
-  border: 1px solid #2e465b;
-}
-.inline .switch button {
-  flex: 1;
-  justify-content: center;
-}
-.inline button[aria-pressed="true"] {
-  color: #b9eeff;
-  background: #174260;
-  border-color: #649bb1;
-}
-.inline button:hover {
-  color: white;
-  background: #24435e;
-}
-.inline button:disabled {
-  opacity: 0.48;
-  cursor: default;
-}
-.inline .submit {
-  clip-path: polygon(9px 0, 100% 0, 100% calc(100% - 9px), calc(100% - 9px) 100%, 0 100%, 0 9px);
-  color: #071825;
-  background: #a3e6ff;
-  justify-content: center;
-  border: 0;
-  font: 550 15px Tektur;
-}
-.inline .submit:hover {
-  color: #071825;
-  background: #c7f1ff;
-}
-.inline .metric {
-  font: 520 25px Tektur;
-  color: #a8e9ff;
-}
-.inline small {
-  font-size: 13px;
-  color: #91aec4;
-}
-.inline [role="alert"] {
-  color: #fca8af;
-}
 @media (max-width: 720px), (max-height: 530px) {
-  .window,
-  .window[data-size="medium"] {
+  .window {
     width: calc(100vw - 14px);
     height: calc(100dvh - 16px);
     max-height: calc(100dvh - 16px);

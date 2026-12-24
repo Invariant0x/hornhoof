@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { Feature } from "@contract";
-import { Button, CutFrame, Field, MessengerCard, Notice, SecretForm, Loading, messengerError } from "#controls";
+import { Button, CutFrame, Field, MessengerCard, MessengerPanel, Notice, SecretForm, Loading, messengerError, messengerStyles } from "#controls";
 import { useResource } from "#api";
 import { client } from "./client";
 import { useTelegramText } from "./copy";
@@ -30,7 +30,7 @@ export function TelegramNick({ endpoint = ENDPOINT, member, paused = false }: Te
   const saved = mine ? { nick: data.nick, linked: data.linked } : (data.admin?.people[id] ?? { nick: "", linked: false });
   const off = busy || paused;
   return (
-    <CutFrame as="section" className={s.card} aria-label="Telegram">
+    <CutFrame as="section" className={messengerStyles.card} aria-label="Telegram">
       <form
         className={s.nick}
         onSubmit={(event) => {
@@ -59,7 +59,7 @@ function OwnerPanel({ endpoint, paused }: { endpoint: string; paused: boolean })
   const { data, error, busy, run } = useTelegram(endpoint);
   const admin = data?.admin;
   if (!data) return null;
-  if (!admin) return <p className={s.muted}>{t.inSettings}</p>;
+  if (!admin) return <p className={messengerStyles.muted}>{t.inSettings}</p>;
   const off = busy || paused;
   const bot = data.bot;
   const made = !!bot && !admin.lacking && admin.groups.some((g) => g.topics > 0);
@@ -85,8 +85,8 @@ function OwnerPanel({ endpoint, paused }: { endpoint: string; paused: boolean })
       done={made ? { href: `https://t.me/${bot.username}`, open: t.open, line: null } : null}
       stuck={admin.stuck}
     >
-      {data.status !== "running" && data.status !== "idle" && <p className={s.warn}>{messengerError(t.errors, data.status)}</p>}
-      {!data.ready && <p className={s.muted}>{t.notReady}</p>}
+      {data.status !== "running" && data.status !== "idle" && <p className={messengerStyles.warn}>{messengerError(t.errors, data.status)}</p>}
+      {!data.ready && <p className={messengerStyles.muted}>{t.notReady}</p>}
       {bot && admin.lacking && (
         <>
           <ol>
@@ -97,15 +97,15 @@ function OwnerPanel({ endpoint, paused }: { endpoint: string; paused: boolean })
               </a>
             </li>
           </ol>
-          <p className={s.muted}>{t.groupHint}</p>
-          <p className={s.warn}>{messengerError(t.errors, admin.lacking)}</p>
+          <p className={messengerStyles.muted}>{t.groupHint}</p>
+          <p className={messengerStyles.warn}>{messengerError(t.errors, admin.lacking)}</p>
         </>
       )}
       <Notice error>{messengerError(t.errors, error)}</Notice>
       {admin.groups
         .filter((g) => g.blocked)
         .map((g) => (
-          <p key={g.chatId} className={s.warn}>
+          <p key={g.chatId} className={messengerStyles.warn}>
             {g.title}: {messengerError(t.errors, g.blocked)}
           </p>
         ))}
@@ -117,10 +117,9 @@ function OwnerPanel({ endpoint, paused }: { endpoint: string; paused: boolean })
 export function ConnectPanel({ endpoint = ENDPOINT, paused = false }: TelegramProps) {
   const t = useTelegramText();
   return (
-    <div className={s.panel}>
-      <h2>{t.title}</h2>
+    <MessengerPanel title={t.title}>
       <OwnerPanel endpoint={endpoint} paused={paused} />
-    </div>
+    </MessengerPanel>
   );
 }
 
