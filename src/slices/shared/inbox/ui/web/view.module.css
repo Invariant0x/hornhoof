@@ -1,0 +1,68 @@
+.root {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  color: #d4eafa;
+  font:
+    450 14px/1.45 Onest,
+    sans-serif;
+}
+
+button.pick[aria-haspopup][type] {
+  min-height: 36px;
+}
+
+.list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.item {
+  display: grid;
+  gap: 6px;
+  padding: 8px 0;
+  border-bottom: 1px solid #294155;
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: #9ec0d8;
+}
+
+.sender {
+  font-weight: 600;
+  color: #e6f4ff;
+}
+
+.reading {
+  padding: 1px 6px;
+  border: 1px solid #395469;
+  font-size: 11px;
+  color: #d4eafa;
+}
+
+.text {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: #d4eafa;
+}
+
+.empty {
+  margin: 0;
+  color: #9ec0d8;
+  font-size: 13px;
+}
+
+.pager {
+  display: flex;
+  justify-content: flex-start;
+}

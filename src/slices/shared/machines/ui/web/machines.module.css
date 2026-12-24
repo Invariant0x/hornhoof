@@ -1,0 +1,135 @@
+.panel {
+  container: machine / inline-size;
+  min-width: 0;
+  display: grid;
+  gap: 10px;
+  color: #d7e9f7;
+  font:
+    450 14px/1.42 Onest,
+    sans-serif;
+}
+.body {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.panel > .body {
+  border-left: 2px solid #74b0c5;
+  padding: 6px 0 8px 16px;
+}
+.body > p {
+  margin: 0;
+  color: #aac4d9;
+  overflow-wrap: anywhere;
+}
+.body > p strong {
+  color: #b7eeff;
+  white-space: nowrap;
+  font-weight: 520;
+}
+.footer,
+.row {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.footer {
+  padding-top: 16px;
+  justify-content: space-between;
+  gap: 12px 20px;
+}
+@container machine (max-width: 480px) {
+  .footer > .row { flex-basis: 100%; }
+}
+form.body > .row {
+  align-items: end;
+}
+form.body .row > label {
+  flex: 1 1 150px;
+  min-width: 0;
+}
+.system {
+  flex: 0 0 174px;
+}
+.command {
+  display: flex;
+  align-items: center;
+  min-height: 83px;
+  min-width: 0;
+  box-sizing: border-box;
+  border: 1px solid #38556d;
+  background: #071622;
+  padding-right: 4px;
+}
+.command:focus-within {
+  outline: 2px solid var(--ui-frame-focus);
+  outline-offset: -2px;
+}
+.link {
+  flex: 1;
+  min-width: 0;
+  box-sizing: border-box;
+  background: transparent;
+  border: 0;
+  outline: none;
+  padding: 9px 12px;
+  resize: none;
+  field-sizing: content;
+  min-height: 81px;
+  font: 14px/1.5 ui-monospace, monospace;
+  overflow-wrap: anywhere;
+  color: #b7eeff;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.command .copy {
+  flex: 0 0 44px;
+  height: 44px;
+  padding: 0;
+  color: var(--ui-accent);
+}
+.command .copy:hover {
+  --face: #15344a;
+}
+.command .copy svg {
+  width: 19px;
+  height: 19px;
+}
+.feedback {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 12px;
+  color: #aac4d9;
+}
+.feedback > svg {
+  width: 18px;
+  height: 18px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .feedback > svg { animation: preparing 1s linear infinite; }
+}
+@keyframes preparing {
+  to { transform: rotate(360deg); }
+}
+@container machine (max-width:640px) {
+  .panel > .body {
+    padding-left: 11px;
+  }
+  .row > button {
+    flex: 1 1 auto;
+    padding-inline: 9px;
+  }
+  .system { flex-basis: 100%; }
+  .link { font-size: 13px; word-break: break-all; }
+  .command .copy { align-self: flex-start; margin-top: 3px; }
+  @supports not (field-sizing: content) {
+    .link { min-height: 12em; }
+  }
+  form.body .row > label {
+    flex-basis: 100%;
+  }
+}

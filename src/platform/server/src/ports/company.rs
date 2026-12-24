@@ -1,0 +1,300 @@
+//! How a service that carries the company's talk outside calls the other slices: each call on behalf of one
+//! person, checked again by the slice that serves it. And who may write to whom, which membership alone decides.
+
+use super::{Caller, Port};
+use crate::{
+    documents::crew_snapshot,
+    operations::{OperationError, call},
+    resources::Resources,
+    storage::Store,
+};
+use app_core::{
+    access::{Access, Principal},
+    relay::{Letter, Person},
+};
+use axum::http::Method;
+use serde_json::{Value, json};
+use std::{future::Future, pin::Pin, sync::Arc};
+
+pub type Fut<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// Calls to the API of other slices: the in-process [`Port`] in production.
+/// `Err(())` means the call did not reach the owner (not declared yet, or the port is down).
+pub trait Company: Send + Sync {
+    fn ask<'a>(
+        &'a self,
+        person: Principal,
+        owner: &'static str,
+        method: Method,
+        sub: String,
+        body: Option<Value>,
+    ) -> Fut<'a, Result<(u16, Value), ()>>;
+}
+
+impl Company for Port {
+    fn ask<'a>(
+        &'a self,
+        person: Principal,
+        owner: &'static str,
+        method: Method,
+        sub: String,
+        body: Option<Value>,
+    ) -> Fut<'a, Result<(u16, Value), ()>> {
+        Box::pin(async move {
+            let access = Access {
+                user: Some(person),
+                external: false,
+                begin: Arc::new(|_| None),
+                end: Arc::new(String::new),
+            };
+            self.call(owner, method, &sub, Caller::Access(access), body)
+                .await
+                .map(|(status, value)| (status.as_u16(), value))
+                .map_err(|_| ())
+        })
+    }
+}
+
+/// Who a call made for a linked person is made as.
+pub fn principal(id: &str, name: &str, owner: bool) -> Principal {
+    Principal {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        email: String::new(),
+        owner,
+    }
+}
+
+/// The letter out of the inbox's answer; `None` when the inbox did not give it.
+pub fn letter(answer: Result<(u16, Value), ()>) -> Option<Letter> {
+    let Ok((200, letter)) = answer else {
+        return None;
+    };
+    Some(Letter {
+        state: letter["deliveryState"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+        text: letter["responseText"].as_str().map(str::to_owned),
+    })
+}
+
+/// An agent of the crew with the binding its letters carry.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Agent {
+    pub id: String,
+    pub name: String,
+    pub role: String,
+    pub binding: Value,
+}
+
+/// What one person may reach: the agents (id and name) in crew order, and the orchestrator, the one who takes
+/// a message addressed to nobody.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Reach {
+    pub agents: Vec<(String, String)>,
+    pub orchestrator: Option<String>,
+}
+
+/// The company as the server has it right now. The service that carries the talk keeps no copy of the rule.
+/// `None` is no answer, neither a yes nor a no: the step waits.
+pub trait Directory: Send + Sync {
+    fn agents(&self) -> Option<Vec<Agent>>;
+    /// The name of an account of the project and whether it is the owner's; `Some(None)`: there is none.
+    fn account(&self, member: &str) -> Option<Option<(String, bool)>>;
+    fn may_reach(&self, member: &str, agent: &str) -> Option<bool>;
+    fn reachable(&self, member: &str) -> Option<Reach>;
+
+    fn person(&self, member: &str) -> Option<Person> {
+        let account = self.account(member)?;
+        Some(Person {
+            active: account.is_some(),
+            owner: account.is_some_and(|(_, owner)| owner),
+        })
+    }
+
+    /// The agent a letter of the person goes to: the `chosen` one, else the orchestrator. `Err(None)` when there is
+    /// no answer yet and the letter waits, `Err(Some(code))` when it is refused.
+    fn addressee(
+        &self,
+        member: &str,
+        chosen: Option<String>,
+    ) -> Result<Agent, Option<&'static str>> {
+        let wanted = match chosen {
+            Some(id) => id,
+            None => self
+                .reachable(member)
+                .ok_or(None)?
+                .orchestrator
+                .ok_or(Some("no_agent"))?,
+        };
+        let agents = self.agents().ok_or(None)?;
+        let agent = agents.into_iter().find(|a| a.id == wanted);
+        let agent = agent.ok_or(Some("no_agent"))?;
+        match self.may_reach(member, &agent.id) {
+            None => Err(None),
+            Some(false) => Err(Some("not_allowed")),
+            Some(true) => Ok(agent),
+        }
+    }
+}
+
+/// The records of the server: the crew, and `membership`, the slice that serves the questions of access.
+pub struct Records {
+    pub membership: &'static str,
+    pub resources: &'static Resources,
+}
+
+impl Records {
+    fn ask(&self, member: &str, op: &str, input: Value) -> Result<Value, OperationError> {
+        let who = principal(member, "", false);
+        call(self.membership, &who, op, input, self.resources)
+    }
+}
+
+impl Directory for Records {
+    fn agents(&self) -> Option<Vec<Agent>> {
+        let crew = crew_snapshot(&Store::configured()).ok()??;
+        Some(agents_of(&crew.members, &crew.subscriptions))
+    }
+
+    fn account(&self, member: &str) -> Option<Option<(String, bool)>> {
+        account_of(self.ask(member, "person", json!({ "id": member })))
+    }
+
+    fn may_reach(&self, member: &str, agent: &str) -> Option<bool> {
+        let input = json!({ "person": member, "agent": agent });
+        allowed_of(self.ask(member, "may_reach", input))
+    }
+
+    fn reachable(&self, member: &str) -> Option<Reach> {
+        reach_of(self.ask(member, "reachable", json!({ "person": member })))
+    }
+}
+
+/// One whose subscription is switched off is there too: the letter waits in the queue, as one written in the
+/// app does.
+fn agents_of(members: &[Value], subscriptions: &[Value]) -> Vec<Agent> {
+    members
+        .iter()
+        .filter(|m| m["kind"] == "agent" && m.get("excluded").is_none_or(Value::is_null))
+        .filter_map(|m| {
+            let id = m["id"].as_str()?;
+            let subscription = m["subscriptionId"].as_str()?;
+            let sub = subscriptions.iter().find(|s| s["id"] == subscription)?;
+            Some(Agent {
+                id: id.to_owned(),
+                name: m["name"].as_str().unwrap_or(id).to_owned(),
+                role: m["role"].as_str().unwrap_or_default().to_owned(),
+                binding: json!({
+                    "subscriptionId": subscription,
+                    "profileId": sub["profileId"],
+                    "machineId": sub["machineId"],
+                }),
+            })
+        })
+        .collect()
+}
+
+fn account_of(answer: Result<Value, OperationError>) -> Option<Option<(String, bool)>> {
+    let answer = answer.ok()?;
+    Some((answer["active"] == true).then(|| {
+        (
+            answer["name"].as_str().unwrap_or_default().to_owned(),
+            answer["owner"] == true,
+        )
+    }))
+}
+
+/// A refused question (`Invalid`, `Forbidden`) is a no; no such slice or operation, or a record it could not
+/// read, is no answer.
+fn answered(answer: Result<Value, OperationError>) -> Option<Value> {
+    match answer {
+        Ok(answer) => Some(answer),
+        Err(OperationError::Invalid(_) | OperationError::Forbidden) => Some(Value::Null),
+        Err(_) => None,
+    }
+}
+
+fn allowed_of(answer: Result<Value, OperationError>) -> Option<bool> {
+    Some(answered(answer)?["allowed"] == true)
+}
+
+fn reach_of(answer: Result<Value, OperationError>) -> Option<Reach> {
+    let answer = answered(answer)?;
+    let agents = answer["agents"].as_array().into_iter().flatten();
+    Some(Reach {
+        agents: agents
+            .filter_map(|a| {
+                let id = a["id"].as_str()?;
+                Some((id.to_owned(), a["name"].as_str().unwrap_or(id).to_owned()))
+            })
+            .collect(),
+        orchestrator: answer["orchestrator"].as_str().map(str::to_owned),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SILENT: [OperationError; 3] = [
+        OperationError::UnknownOwner,
+        OperationError::UnknownOperation,
+        OperationError::Internal,
+    ];
+    const REFUSED: [OperationError; 2] =
+        [OperationError::Invalid("agent"), OperationError::Forbidden];
+
+    #[test]
+    fn a_right_is_a_yes_a_no_or_a_wait_as_membership_answers() {
+        assert_eq!(allowed_of(Ok(json!({ "allowed": true }))), Some(true));
+        let no = json!({ "allowed": false, "reason": "no_department" });
+        assert_eq!(allowed_of(Ok(no)), Some(false));
+        assert_eq!(allowed_of(Ok(json!({}))), Some(false));
+        for refused in REFUSED {
+            assert_eq!(allowed_of(Err(refused)), Some(false));
+        }
+        for silent in SILENT {
+            assert_eq!(allowed_of(Err(silent)), None);
+        }
+    }
+
+    #[test]
+    fn what_a_person_may_reach_follows_the_answer_and_a_refusal_is_nothing() {
+        let answer =
+            json!({ "agents": [{ "id": "mira", "name": "Mira" }], "orchestrator": "mira" });
+        let reach = Reach {
+            agents: vec![("mira".into(), "Mira".into())],
+            orchestrator: Some("mira".into()),
+        };
+        assert_eq!(reach_of(Ok(answer)), Some(reach));
+        for refused in REFUSED {
+            assert_eq!(reach_of(Err(refused)), Some(Reach::default()));
+        }
+        for silent in SILENT {
+            assert_eq!(reach_of(Err(silent)), None);
+        }
+    }
+
+    #[test]
+    fn an_account_is_named_only_while_it_is_active_and_no_answer_is_no_account() {
+        let owner = json!({ "active": true, "owner": true, "name": "Ana" });
+        assert_eq!(account_of(Ok(owner)), Some(Some(("Ana".into(), true))));
+        assert_eq!(account_of(Ok(json!({ "active": false }))), Some(None));
+        for silent in SILENT {
+            assert_eq!(account_of(Err(silent)), None);
+        }
+    }
+
+    #[test]
+    fn an_agent_whose_subscription_is_off_still_takes_letters() {
+        let members =
+            [json!({ "id": "ada", "kind": "agent", "name": "Ada", "subscriptionId": "sub-ada" })];
+        let off =
+            [json!({ "id": "sub-ada", "enabled": false, "profileId": "p", "machineId": "m" })];
+        let agents = agents_of(&members, &off);
+        assert_eq!(agents.len(), 1);
+        assert_eq!(agents[0].binding["subscriptionId"], "sub-ada");
+    }
+}

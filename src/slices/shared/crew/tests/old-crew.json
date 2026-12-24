@@ -1,0 +1,157 @@
+{
+  "members": [
+    {
+      "id": "captain",
+      "name": "Owner",
+      "kind": "human",
+      "role": "Капитан"
+    },
+    {
+      "id": "mira",
+      "name": "Мира",
+      "kind": "agent",
+      "role": "Старпом",
+      "subscriptionId": "sub-1",
+      "skills": [
+        "mission-dialogue",
+        "mission-scope",
+        "mission-research",
+        "mission-team",
+        "mission-display",
+        "mission-steward"
+      ],
+      "skillsetVersion": 1
+    },
+    {
+      "id": "tech",
+      "name": "Лев",
+      "kind": "agent",
+      "role": "Техник · контроль риска",
+      "subscriptionId": "sub-1",
+      "managerId": "mira",
+      "skills": [
+        "Оценка рисков",
+        "Контроль качества"
+      ]
+    },
+    {
+      "id": "cook",
+      "name": "Ян",
+      "kind": "agent",
+      "role": "Повар",
+      "subscriptionId": "sub-1",
+      "skills": [
+        "Интерфейсы",
+        "Вёрстка"
+      ]
+    },
+    {
+      "id": "botanist",
+      "name": "Эли",
+      "kind": "agent",
+      "role": "Ботаник",
+      "subscriptionId": "sub-1",
+      "excluded": {
+        "at": 1734700000000,
+        "by": "captain"
+      },
+      "skills": [
+        "Поиск источников",
+        "Проверка фактов"
+      ]
+    },
+    {
+      "id": "engineer",
+      "name": "Дамир",
+      "kind": "agent",
+      "role": "Инженер",
+      "subscriptionId": "sub-1",
+      "skills": [
+        "API",
+        "Базы данных"
+      ]
+    },
+    {
+      "id": "dev-1",
+      "name": "Diego",
+      "kind": "agent",
+      "role": "Backend developer",
+      "subscriptionId": "sub-1",
+      "skillsetVersion": 1,
+      "skills": [
+        "eng-programming",
+        "eng-code-review"
+      ],
+      "department": "Engineering",
+      "managerId": "mira"
+    },
+    {
+      "id": "watch-1",
+      "name": "Ira",
+      "kind": "agent",
+      "role": "Duty officer",
+      "subscriptionId": "sub-1",
+      "skillsetVersion": 1,
+      "skills": [
+        "ops-task-watch"
+      ],
+      "department": "Operations",
+      "managerId": "mira"
+    },
+    {
+      "id": "mixed-1",
+      "name": "Nora",
+      "kind": "agent",
+      "role": "Product researcher",
+      "subscriptionId": "sub-1",
+      "skillsetVersion": 1,
+      "skills": [
+        "user-research",
+        "product-metrics"
+      ]
+    },
+    {
+      "id": "own-1",
+      "name": "Sam",
+      "kind": "agent",
+      "role": "Моя роль",
+      "subscriptionId": "sub-1",
+      "skillsetVersion": 2,
+      "prompt": "Пиши кратко.",
+      "customSkills": [
+        {
+          "id": "custom-1",
+          "label": "Сводка",
+          "instruction": "Сводка в три строки."
+        }
+      ],
+      "skills": [
+        "custom-1",
+        "eng-testing",
+        "Старое имя навыка"
+      ],
+      "model": "gpt",
+      "effort": "high",
+      "avatar": 7
+    }
+  ],
+  "subscriptions": [
+    {
+      "id": "sub-1",
+      "name": "Primary",
+      "provider": "Claude",
+      "profileId": "p1",
+      "machineId": "m-1",
+      "ownerId": "captain",
+      "enabled": true
+    }
+  ],
+  "machines": [
+    {
+      "id": "m-1",
+      "name": "keel",
+      "online": true,
+      "platform": "Linux"
+    }
+  ]
+}
