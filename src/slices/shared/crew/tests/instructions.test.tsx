@@ -1,0 +1,153 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { expect, test, vi } from "vitest";
+import { LocaleProvider, type Language } from "#locale";
+import type { Directory, Member } from "@contract";
+import skillCatalog from "../contract/skill-catalog.json";
+import { Persona } from "../ui/web/Persona";
+import { profileCopy } from "../ui/web/profileCopy";
+import { profileOf, type Profile } from "../ui/web/profiles";
+import { agentPrompt, isPrivilegedSkillId } from "../ui/web/skills";
+import { choiceOf, setProfile, switchSkill } from "../ui/web/instructions";
+import View from "../ui/web/view";
+
+// U2/F06/F46 defect A: the card ends with three rows (Schedule, Inbox, Work instructions). Profiles, skills and the
+// general instruction live only inside the instructions row: one base, checkboxes with one search, no second block.
+const lara: Member = {
+  id: "lara",
+  name: "Lara",
+  role: "Developer",
+  kind: "agent",
+  subscriptionId: "link",
+  prompt: "Keep it short",
+  skills: ["eng-programming", "eng-testing"],
+};
+const officerSkills = ["mission-dialogue", "mission-scope", "mission-research", "mission-team", "mission-display", "mission-steward", "ops-schedule", "ops-meeting"];
+const mira: Member = { id: "mira", name: "Mira", role: "Officer", kind: "agent", subscriptionId: "link", skills: [...officerSkills, "eng-testing"] };
+const privileged = skillCatalog.filter((row) => isPrivilegedSkillId(row.id));
+const label = (id: string, language: Language = "en") => skillCatalog.find((row) => row.id === id)?.[language][0] ?? id;
+/** A catalog profile by id; the test fails at once if the catalog lost it. */
+function profile(id: string): Profile {
+  const found = profileOf(id);
+  if (!found) throw new Error("no profile " + id);
+  return found;
+}
+const name = (id: string, language: Language = "en") => profile(id)[language][0] ?? id;
+const coordination = profile("coordination");
+
+const open = (member: Member, { language = "en" as Language, readOnly = false, locked = false } = {}) =>
+  renderToStaticMarkup(
+    <LocaleProvider initial={language}>
+      <Persona member={member} patch={vi.fn()} readOnly={readOnly} locked={locked} initiallyOpen rulesOpen />
+    </LocaleProvider>,
+  );
+/** The checkbox in front of a name: its attributes, or undefined when the name has no checkbox. */
+const box = (html: string, name: string) =>
+  new RegExp(`<input type="checkbox"([^>]*)/><b[^>]*></b></i><span>${name.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}<`).exec(html)?.[1];
+
+test("the card has no skills block of its own: no base button, no hint, no chips above the three rows", () => {
+  const data: Directory = {
+    members: [{ id: "captain", name: "Owner", kind: "human", role: "Captain" }, lara],
+    subscriptions: [{ id: "link", name: "Primary", provider: "Claude", profileId: "p1", machineId: "pc", ownerId: "captain", enabled: true }],
+    machines: [{ id: "pc", name: "Workstation", online: true, platform: "Linux" }],
+  };
+  const html = renderToStaticMarkup(
+    <LocaleProvider initial="en">
+      <View directory={data} onChange={vi.fn()} onLive={vi.fn()} initialMemberId="lara" />
+    </LocaleProvider>,
+  );
+  expect(html).toContain(profileCopy.en.advanced);
+  expect(html).not.toContain("Skill base");
+  expect(html).not.toContain("The first officer usually forms the skills.");
+  expect(html).not.toContain(label("eng-programming"));
+  expect(html).not.toContain("<textarea");
+});
+
+test("inside the row: one general instruction, one search, every profile and skill a checkbox; nothing in a window", () => {
+  const html = open({ ...lara, profiles: ["security"] });
+  expect(html.match(/<textarea/g)).toHaveLength(1);
+  expect(html).toMatch(/<textarea[^>]*>Keep it short<\/textarea>/);
+  expect(html.match(/type="search"/g)).toHaveLength(1);
+  expect(html).not.toMatch(/Skill base|role="dialog"|<details/);
+  expect(box(html, label("eng-programming"))).toContain('checked=""');
+  expect(box(html, label("eng-code-review"))).not.toContain("checked");
+  // A profile is the agent's own choice, kept in `profiles`, even when it has no skills of its own.
+  expect(box(html, name("security"))).toContain('checked=""');
+  expect(box(html, name("software"))).not.toContain("checked");
+  // Each profile and skill can be looked at without a window: a native button that says whether it is open.
+  expect(html).toMatch(new RegExp(`<button type="button"[^>]*aria-expanded="false"[^>]*aria-label="${profileCopy.en.view} · ${label("eng-programming")}"`));
+});
+
+test("every language names the profiles and skills in that language", () => {
+  for (const language of ["en", "ru", "pt-BR"] as const) {
+    const html = open(lara, { language });
+    expect(box(html, label("eng-programming", language)), language).toContain('checked=""');
+    expect(box(html, name("software", language)), language).toBeDefined();
+    expect(html, language).toContain(profileCopy[language].profiles);
+  }
+});
+
+test("a profile is one id: checking it copies no skills, and unchecking restores the agent and its prompt exactly", () => {
+  const before: Member = { ...lara, customSkills: [{ id: "custom-1", label: "Own", instruction: "Mine." }], skills: [...(lara.skills ?? []), "custom-1"] };
+  const on = { ...before, ...setProfile(before, profile("software"), true) };
+  expect(on.profiles).toEqual(["software"]);
+  expect(on.skills).toEqual(before.skills);
+  const off = { ...on, ...setProfile(on, profile("software"), false) };
+  expect(off).toEqual(before);
+  expect(agentPrompt(off, "en")).toBe(agentPrompt(before, "en"));
+  // A profile without skills of its own is a choice like any other.
+  expect(setProfile(lara, profile("security"), true)).toEqual({ profiles: ["security"] });
+});
+
+test("each chosen profile puts one short instruction into the prompt, its instruction and acceptance, never twice", () => {
+  const [, , instruction, acceptance] = profile("software").en;
+  const prompt = agentPrompt({ ...lara, profiles: ["software", "software", "security"] }, "en");
+  expect(prompt.split(instruction ?? "?")).toHaveLength(2);
+  expect(prompt.split(acceptance ?? "?")).toHaveLength(2);
+  expect(prompt).toContain(profile("security").en[2]);
+  // Its own words, not the old long instructions of the profile's skills.
+  expect(prompt).not.toContain(skillCatalog.find((row) => row.id === "eng-code-review")?.en[1] ?? "?");
+  expect(prompt.indexOf("Keep it short")).toBeLessThan(prompt.indexOf(instruction ?? "?"));
+});
+
+test("the first officer's coordination is the officer's alone: never offered, found or granted to anyone else", () => {
+  const html = open(lara);
+  expect(html).not.toContain(coordination.en[0]);
+  for (const row of privileged) expect(html, row.id).not.toContain(">" + row.en[0] + "<");
+  expect(open(lara, { language: "ru" })).not.toContain(coordination.ru[0]);
+  // A search by the profile's name or alias, or a privileged skill's name, finds nothing for an ordinary agent.
+  for (const query of [coordination.en[0] ?? "", ...coordination.aliases.en, label("ops-task-watch")]) {
+    const found = choiceOf(lara, "en", query);
+    expect(found.profiles.map((p) => p.id), query).not.toContain("coordination");
+    expect(found.skills.filter((s) => isPrivilegedSkillId(s.id)), query).toEqual([]);
+  }
+  // Nothing in the card can grant it: switching a privileged skill or the profile changes nothing.
+  expect(switchSkill(lara, "ops-task-watch")).toEqual(lara.skills);
+  expect(switchSkill(lara, "mission-team")).toEqual(lara.skills);
+  expect(setProfile(lara, coordination, true)).toEqual({ profiles: undefined });
+});
+
+test("F76: the successor's card shows the coordination it holds", () => {
+  const html = open({ ...lara, profiles: ["coordination"] });
+  expect(box(html, coordination.en[0] ?? "")).toContain('checked=""');
+});
+
+test("the officer sees one fixed «Team coordination», not its eight internal roles, and keeps them when the card is edited", () => {
+  const html = open(mira);
+  expect(box(html, coordination.en[0] ?? "")).toMatch(/checked=""[^>]*disabled=""|disabled=""[^>]*checked=""/);
+  for (const id of officerSkills) expect(box(html, label(id)), id).toBeUndefined();
+  expect(box(html, label("eng-testing"))).not.toContain("disabled");
+  expect(switchSkill(mira, "mission-team")).toEqual(mira.skills);
+  expect(setProfile(mira, coordination, false)).toEqual({ profiles: undefined });
+  expect(switchSkill(mira, "eng-testing")).toEqual(officerSkills);
+});
+
+test("an excluded or paused agent's instructions are read only: the text, the profiles and skills, no controls", () => {
+  for (const state of [{ readOnly: true }, { locked: true }]) {
+    const html = open({ ...lara, profiles: ["software"] }, state);
+    expect(html, JSON.stringify(state)).not.toMatch(/<textarea|<input|<button[^>]*aria-label/);
+    expect(html).toContain("Keep it short");
+    expect(html).toContain(name("software"));
+    expect(html).toContain(label("eng-programming"));
+    expect(html).not.toContain(label("eng-code-review"));
+  }
+});

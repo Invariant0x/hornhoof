@@ -1,0 +1,218 @@
+.button,
+.field > :is(input, textarea) {
+  appearance: none;
+  min-height: var(--ui-control-height);
+  border: 1px solid #395469;
+  background: #112537;
+  color: #d4eafa;
+  padding: 9px 15px;
+  font:
+    500 14px/1.34 Onest,
+    sans-serif;
+  box-sizing: border-box;
+}
+.button {
+  display: inline-flex;
+  gap: 8px;
+  justify-content: center;
+  align-items: center;
+  /* Capitals sit above the middle of their line. */
+  padding-block: 10px 8px;
+  cursor: pointer;
+}
+.frame {
+  --edge: var(--ui-frame-edge);
+  --face: var(--ui-frame-face);
+  --frame-cut: var(--ui-frame-cut);
+  --frame-rim: 1px;
+  /* Which corners are cut: 1 or 0, clockwise from the top left. */
+  --cut-tl: 1;
+  --cut-tr: 0;
+  --cut-br: 1;
+  --cut-bl: 0;
+  isolation: isolate;
+  position: relative;
+  border: none;
+  border-radius: 0;
+  background: var(--edge);
+}
+.frame,
+.frame::before {
+  --corner: var(--frame-cut);
+  --tl: calc(var(--corner) * var(--cut-tl));
+  --tr: calc(var(--corner) * var(--cut-tr));
+  --br: calc(var(--corner) * var(--cut-br));
+  --bl: calc(var(--corner) * var(--cut-bl));
+  clip-path: polygon(0 var(--tl), var(--tl) 0, calc(100% - var(--tr)) 0, 100% var(--tr),
+    100% calc(100% - var(--br)), calc(100% - var(--br)) 100%, var(--bl) 100%, 0 calc(100% - var(--bl)));
+}
+.frame::before {
+  /* Offsetting a 45-degree edge by the rim changes its intercept by 2 - sqrt(2). */
+  --corner: max(0px, calc(var(--frame-cut) - 0.585786 * var(--frame-rim)));
+  content: "";
+  position: absolute;
+  inset: var(--frame-rim);
+  z-index: -1;
+  background: var(--face);
+  pointer-events: none;
+}
+.button svg {
+  width: 17px;
+  height: 17px;
+  stroke-width: 1.65;
+}
+/* A drawing keeps about 3px of empty room inside its box. */
+.button[data-worded] {
+  gap: 11px;
+}
+.button[data-worded] > svg {
+  margin-inline: -3px;
+}
+.button[data-tone="primary"] {
+  --edge: #a8ebff;
+  --face: #9ae7ff;
+  color: #071723;
+  font-weight: 630;
+}
+.button[data-tone="danger"] {
+  color: #ffb0aa;
+  --edge: #a26671;
+  --face: #3d2230;
+}
+.button[data-tone="ghost"] {
+  --edge: transparent;
+  --face: transparent;
+  color: #a7c6dc;
+}
+a.button {
+  text-decoration: none;
+}
+.button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.button:hover:not(:disabled) {
+  filter: brightness(1.14);
+}
+.frame:focus-visible {
+  --frame-rim: 2px;
+  --edge: var(--ui-frame-focus);
+  outline: none;
+}
+.field > :is(input, textarea):focus-visible {
+  outline: 2px solid #9ce5ff;
+  outline-offset: -2px;
+}
+.field {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  color: #c9dae8;
+  font:
+    480 14px/1.4 Onest,
+    sans-serif;
+}
+/* `label` in the selector: a screen's own rule for every input inside it must not undo the field. */
+label.field > :is(input, textarea) {
+  min-width: 0;
+  width: 100%;
+  background: #081623;
+  font-size: 16px;
+  user-select: text;
+  -webkit-user-select: text;
+}
+label.field > textarea {
+  line-height: 1.5;
+  resize: vertical;
+}
+.field > :is(input, textarea)::placeholder {
+  color: #7e9aaf;
+}
+.field small {
+  font-size: 13px;
+  color: #99afc3;
+}
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font:
+    520 12px Tektur,
+    sans-serif;
+  color: #abe8ff;
+  padding: 2px 6px;
+  border: 1px solid #39586a;
+  text-transform: uppercase;
+}
+.notice {
+  color: #89e1c7;
+  font:
+    460 14px/1.35 Onest,
+    sans-serif;
+}
+.notice[role="alert"] {
+  color: #ffb1a6;
+}
+
+/* Loading: waiting for data, or why it did not come. */
+.waiting {
+  margin: 0;
+  color: var(--ui-muted, #a3bdcf);
+  font: 400 14px/1.35 Onest, sans-serif;
+}
+.failed {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+/* ToolRow: one row of an agent's card. */
+.toolRow {
+  --edge: var(--ui-line, #294356);
+  --face: var(--ui-elevated, #102133);
+  --frame-cut: 8px;
+  display: grid;
+  gap: 0;
+}
+
+.toolToggle {
+  width: 100%;
+  justify-content: space-between;
+  padding: 8px 12px;
+  min-height: 40px;
+}
+
+.toolHeading {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.toolHeading svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.toolMeta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.toolBody {
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--ui-line, #294356);
+}
+
+/* The field of a secret and its button: apart, and the button keeps its own width. */
+.secretForm {
+  display: grid;
+  gap: 12px;
+}
+.secretForm > button {
+  justify-self: start;
+}
