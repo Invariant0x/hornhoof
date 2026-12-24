@@ -470,6 +470,7 @@ mod tests {
     async fn the_first_officer_goes_only_with_the_next_one_appointed() {
         let h = harness();
         h.record.lock().unwrap()["members"][3]["managerId"] = json!("lead");
+        h.record.lock().unwrap()["members"][2]["managerId"] = json!("lead");
         h.record.lock().unwrap()["members"][3]
             .as_object_mut()
             .unwrap()
@@ -497,6 +498,7 @@ mod tests {
         assert_eq!(saved["members"][3]["role"], "Orchestrator");
         assert!(super::document::officer::is_first(&saved, "ada"));
         assert!(saved["members"][3].get("managerId").is_none());
+        assert_eq!(saved["members"][2]["managerId"], "ada");
         assert_eq!(saved["members"][3]["profiles"], json!(["coordination"]));
         assert_eq!(saved["members"][3]["skills"], json!(["mission-dialogue"]));
     }
