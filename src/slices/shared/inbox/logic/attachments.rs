@@ -189,6 +189,32 @@ impl Place {
     }
 }
 
+/// Whether a file of a written letter is still being recognized; `me` is the agent who asks, `recipient`.
+pub(super) fn unheard(
+    call: Call,
+    me: &Principal,
+    recipient: &str,
+    source: &str,
+    scope: &str,
+    text: &str,
+) -> bool {
+    let Ok((_, files)) = trailing(text) else {
+        return false;
+    };
+    if files.is_empty() {
+        return false;
+    }
+    // A group's letter is not written by `send`: its files lie in the group.
+    let place = if scope.starts_with("group:") {
+        Place::of(recipient, scope)
+    } else {
+        Place::sent(recipient, source, scope)
+    };
+    let ids: Vec<&str> = files.iter().map(|(id, _)| id.as_str()).collect();
+    let input = json!({ "thread": place.thread, "ids": ids });
+    call(me, "hearing", input).is_ok_and(|out| out["hearing"] == true)
+}
+
 /// Checks and binds the files a letter names. Returns the text to write (its file lines written
 /// again from the server's records) and what was bound, or the text untouched if it names none.
 #[cfg(test)]
@@ -500,6 +526,27 @@ mod tests {
         }
         let five = (0..5).map(|_| line(A, 5)).collect::<Vec<_>>().join("\n");
         assert_eq!(code(ask("mira", five)).1, "too_many_attachments");
+    }
+
+    #[test]
+    fn a_written_letter_is_asked_about_where_its_files_lie() {
+        fn asked(_: &Principal, op: &str, input: Value) -> Result<Value, OperationError> {
+            CALLS.with(|c| c.borrow_mut().push((op.to_owned(), input)));
+            Ok(json!({ "hearing": true }))
+        }
+        let text = format!("[[hh-file:{A}:5:audio/ogg:a.ogg]]");
+        for (source, scope, thread) in [
+            ("captain", "direct:captain", "direct:mira"),
+            ("group", "group:ops", "group:ops"),
+            ("meeting", "project", "meeting:project"),
+            ("meeting", "task/t1", "meeting:task/t1"),
+        ] {
+            assert!(unheard(asked, &owner(), "mira", source, scope, &text));
+            let last = calls().pop().unwrap();
+            assert_eq!(last.1, json!({ "thread": thread, "ids": [A] }));
+        }
+        let none = unheard(asked, &owner(), "mira", "captain", "direct:captain", "hi");
+        assert!(!none && calls().len() == 4);
     }
 
     #[test]

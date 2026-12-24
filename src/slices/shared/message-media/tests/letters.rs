@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use std::sync::atomic::{AtomicU64, Ordering};
 use tower::ServiceExt;
 
-use super::super::operations::{attach, carry, confirm, delivered, export, release};
+use super::super::operations::{attach, carry, confirm, delivered, export, hearing, release};
 use base64::{Engine, engine::general_purpose::STANDARD};
 
 static N: AtomicU64 = AtomicU64::new(0);
@@ -537,4 +537,29 @@ async fn only_a_sent_file_of_the_conversation_is_carried_outside_and_telegram_ma
         contract["carry"]["serviceActors"],
         json!({"shared/telegram": "telegram", "shared/slack": "slack"})
     );
+}
+
+#[tokio::test]
+async fn only_the_recording_in_the_queue_is_being_heard_wherever_its_record_is() {
+    let rig = rig();
+    let id = draft(&rig).await;
+    let other = draft(&rig).await;
+    let mira = Thread::parse("direct:mira").unwrap();
+    let ask = |thread: &str, id: &str| {
+        hearing(&rig.store, &json!({ "thread": thread, "ids": [id] })).unwrap()["hearing"] == true
+    };
+    let found = store::record(&rig.store, &mira, &id).unwrap().unwrap();
+    let lev = Thread::parse("direct:lev").unwrap();
+    // Taken into another conversation: the same bytes under another record.
+    let taken = refer(&rig.store, &mira, &found, &lev, 1, None).unwrap();
+    let queued = speech::line_up(&paths(&mira, &id).0, true);
+    // Not confirmed yet, not even taken by a letter.
+    assert!(ask("direct:mira", &id));
+    assert!(ask("direct:lev", &taken.id));
+    assert!(!ask("direct:mira", &other));
+    drop(queued);
+    assert!(!ask("direct:mira", &id));
+    // While the model is downloaded letters do not wait.
+    let _downloading = speech::line_up(&paths(&mira, &id).0, false);
+    assert!(!ask("direct:mira", &id));
 }
