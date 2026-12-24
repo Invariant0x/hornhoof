@@ -31,6 +31,7 @@ pub(super) fn handle(who: &Principal, op: &str, input: Value) -> Result<Value, O
         "confirm" => confirm(&store, who, &input),
         "release" => release(&store, who, &input),
         "export" => export(&store, who, &input),
+        "hearing" => Ok(json!({ "hearing": super::api::speech::holds() })),
         "delivered" => delivered(&store, who, &input),
         "hand" => hand(&store, &input),
         "pin" => pin_talk(&store, &input),
@@ -567,6 +568,7 @@ pub(super) fn export(
         "size": a.size,
         "offset": offset,
         "data": STANDARD.encode(&bytes),
+        "text": super::api::speech::words(store, &blob),
     }))
 }
 

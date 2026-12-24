@@ -33,8 +33,12 @@ type FilesProps = { files: readonly MediaFile[]; thread: string; media?: MediaPo
 
 /** The files of a sent letter, with what the agent's CLI made of each. */
 export function Files({ files, thread, media, notes }: FilesProps) {
+  const words = (id: string) => {
+    const address = addressOf(media, thread, id);
+    return address && `${address}/words`;
+  };
   return (
-    <FileList files={files} url={(id) => addressOf(media, thread, id)}>
+    <FileList files={files} url={(id) => addressOf(media, thread, id)} words={words}>
       <Delivered files={files} thread={thread} notes={notes} />
     </FileList>
   );

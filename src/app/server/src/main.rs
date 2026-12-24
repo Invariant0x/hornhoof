@@ -259,6 +259,11 @@ fn main() -> io::Result<()> {
     {
         return app_platform::work::module_runner::run_worker();
     }
+    if env::args_os().nth(1).as_deref()
+        == Some(std::ffi::OsStr::new(app_platform::speech::WORKER_ARG))
+    {
+        return app_platform::speech::run_worker();
+    }
     if env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(update::SELF_CHECK)) {
         return Ok(());
     }

@@ -2000,6 +2000,34 @@ fn work_task(letter: &Letter) -> Option<&str> {
     task["id"].as_str()
 }
 
+/// A voice message still being recognized keeps its place, and what came after it in its conversation stays behind
+/// it: the agent reads the words. Nothing new is kept for this, so after a restart the letter goes as it is.
+fn hold_unheard(
+    state: &InboxState,
+    recipient: &str,
+    doc: &MailboxFile,
+    pending: &mut Vec<Letter>,
+) -> bool {
+    // A file line names the type, as it is or with the slash encoded.
+    let voice = |l: &Letter| l.text.contains(":audio/") || l.text.contains(":audio%2F");
+    if !pending.iter().any(voice) {
+        return false;
+    }
+    let me = app_platform::documents::crew_principal(recipient, recipient);
+    if !(state.media)(&me, "hearing", json!({})).is_ok_and(|out| out["hearing"] == true) {
+        return false;
+    }
+    let mut waiting = Vec::new();
+    pending.retain(|letter| {
+        let scope = doc.meta.get(&letter.id).map(|m| m.scope.as_str());
+        if voice(letter) {
+            waiting.push(scope);
+        }
+        !waiting.contains(&scope)
+    });
+    true
+}
+
 fn select_claim_batch(
     doc: &MailboxFile,
     pending_letters: Vec<Letter>,
@@ -2177,6 +2205,7 @@ async fn claim_inner(
             let work = work_task(l).is_some();
             free[usize::from(work)] && seat.is_none_or(|seat| seat == work)
         });
+        let unheard = hold_unheard(state, recipient, &doc, &mut pending_letters);
         if let Some(seat) = seat {
             // Only what the server can deliver, under whatever binding: a tab's letter has only its label here.
             let own = |l: &Letter| {
@@ -2194,7 +2223,7 @@ async fn claim_inner(
             }
         }
         // Nothing is due: the worker does not read the box again before the next try.
-        if worker && pending_letters.is_empty() {
+        if worker && !unheard && pending_letters.is_empty() {
             let next = doc
                 .meta
                 .values()

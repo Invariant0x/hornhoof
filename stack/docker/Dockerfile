@@ -36,13 +36,17 @@ RUN npm run build
 FROM --platform=$BUILDPLATFORM rust:1.92-slim-bookworm AS server
 ARG TARGETARCH
 ARG BUILDARCH
+# whisper.cpp and libopus are compiled with the server: CMake, a C++ compiler and libclang for the bindings.
+RUN apt-get update && apt-get install -y --no-install-recommends cmake g++ make libclang-dev
+# Never for the processor of the build machine alone.
+ENV GGML_NATIVE=OFF
 RUN case "$BUILDARCH-$TARGETARCH" in \
-      arm64-amd64) apt-get update && apt-get install -y --no-install-recommends gcc-x86-64-linux-gnu libc6-dev-amd64-cross \
+      arm64-amd64) apt-get update && apt-get install -y --no-install-recommends gcc-x86-64-linux-gnu g++-x86-64-linux-gnu libc6-dev-amd64-cross \
         && rustup target add x86_64-unknown-linux-gnu ;; \
       "$TARGETARCH-$TARGETARCH") ;; \
       *) echo "No cross compiler for $TARGETARCH on $BUILDARCH." >&2; exit 1 ;; \
     esac
-ENV CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=x86_64-linux-gnu-gcc CC_x86_64_unknown_linux_gnu=x86_64-linux-gnu-gcc
+ENV CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=x86_64-linux-gnu-gcc CC_x86_64_unknown_linux_gnu=x86_64-linux-gnu-gcc CXX_x86_64_unknown_linux_gnu=x86_64-linux-gnu-g++
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY stack/kit/clients.json ./stack/kit/clients.json
@@ -53,6 +57,7 @@ COPY src ./src
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,id=hornhoof-target-$TARGETARCH,target=/src/target,sharing=locked \
     TARGET=""; [ "$BUILDARCH" = "$TARGETARCH" ] || TARGET=x86_64-unknown-linux-gnu; \
+    [ "$TARGETARCH" != arm64 ] || export GGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16; \
     cargo clean --release --locked ${TARGET:+--target $TARGET} -p app-core -p app-platform -p app-server && \
     cargo build --release --locked ${TARGET:+--target $TARGET} -p app-server && \
     cp target/${TARGET:+$TARGET/}release/app-server /app-server
