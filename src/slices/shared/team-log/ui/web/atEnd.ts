@@ -36,14 +36,26 @@ export function useAtEnd(conversation: string, own: number) {
   const ref = useRef<HTMLDivElement>(null);
   const [{ pin, leave, scrolled, grown }] = useState(() => follower(() => ref.current));
   useLayoutEffect(pin, [conversation, own, pin]);
-  // After every render: the box and each thing in it are watched for their size.
+  // The box and each thing in it are watched for their size, anew only when those things are others.
+  const watched = useRef<{ things: Element[]; sizes?: ResizeObserver }>({ things: [] });
   useLayoutEffect(() => {
     grown();
     if (!ref.current || typeof ResizeObserver !== "function") return;
+    const things = [ref.current, ...ref.current.children];
+    const before = watched.current;
+    if (things.length === before.things.length && things.every((el, i) => el === before.things[i])) return;
+    before.sizes?.disconnect();
     const sizes = new ResizeObserver(grown);
-    for (const el of [ref.current, ...ref.current.children]) sizes.observe(el);
-    return () => sizes.disconnect();
+    for (const el of things) sizes.observe(el);
+    watched.current = { things, sizes };
   });
+  useLayoutEffect(
+    () => () => {
+      watched.current.sizes?.disconnect();
+      watched.current = { things: [] };
+    },
+    [],
+  );
   const onClickCapture = (e: MouseEvent<HTMLElement>) => {
     if ((e.target as Element).closest("[data-unfold]")) leave();
   };

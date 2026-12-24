@@ -1,3 +1,5 @@
+import { act } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "#api";
@@ -686,7 +688,8 @@ describe("localized pause confirmation modal", () => {
     // Hook SSR snapshot with started=false renders inert unready state without side effects
     function Probe({ started }: { started?: boolean }) {
       const clock = useCompanyClock({ hosted: true, owner: true, initialElapsed: 0, started });
-      return <span>{`${clock.ready}:${clock.seconds}:${clock.paused}`}</span>;
+      const seconds = clock.useSeconds();
+      return <span>{`${clock.ready}:${seconds}:${clock.paused}`}</span>;
     }
     expect(renderToStaticMarkup(<Probe started={false} />)).toBe("<span>false:0:false</span>");
   });
@@ -710,6 +713,34 @@ describe("who may press pause (F75: only the owner the server lets control)", ()
     // The remote owner after the snapshot (server canControl:false) is covered at the controller level by
     // "blocks non-owner and external sessions from opening modal or mutating".
   });
+});
+
+it("a tick draws what reads the seconds, not the one who holds the clock", async () => {
+  vi.useFakeTimers();
+  // There is no DOM here: components that draw nothing need only a place for React to stand on.
+  const page = { nodeType: 9, addEventListener() {} };
+  vi.stubGlobal("window", { HTMLIFrameElement: class {} });
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const root = createRoot({ nodeType: 1, nodeName: "DIV", tagName: "DIV", namespaceURI: "http://www.w3.org/1999/xhtml", ownerDocument: page, addEventListener() {} } as unknown as Element);
+  let held = 0;
+  const shown: number[] = [];
+  function Seconds({ useSeconds }: { useSeconds: () => number }) {
+    shown.push(useSeconds());
+    return null;
+  }
+  function Holder() {
+    const clock = useCompanyClock({ hosted: false, owner: true, initialElapsed: 0 });
+    held++;
+    return <Seconds useSeconds={clock.useSeconds} />;
+  }
+  await act(async () => root.render(<Holder />));
+  const drawn = held;
+  await act(() => vi.advanceTimersByTimeAsync(3000));
+  expect(shown.at(-1)).toBe(3);
+  expect(held).toBe(drawn);
+  await act(async () => root.unmount());
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 // A pause or a resume that did not go through says what is with the pause, why, and can be tried again. The state

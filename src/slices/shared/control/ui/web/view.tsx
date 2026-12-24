@@ -22,7 +22,8 @@ import styles from "./control.module.css";
 
 export type CompanyClock = {
   paused: boolean;
-  seconds: number;
+  /** The company's time, as a hook: only the component that reads it is drawn again each second. */
+  useSeconds: () => number;
   request: (pause: boolean) => void;
   dialog: ReactNode;
   ready: boolean;
@@ -261,7 +262,22 @@ function useClockInternal({ hosted, owner, initialElapsed, started }: CompanyClo
     ),
   );
 
-  const state = useSyncExternalStore(controller.subscribe, controller.getState, controller.getState);
+  // Field by field: a change of one does not draw those who read another.
+  const useField = <K extends keyof ClockViewState>(key: K): ClockViewState[K] => {
+    const read = () => controller.getState()[key];
+    return useSyncExternalStore(controller.subscribe, read, read);
+  };
+  const paused = useField("paused");
+  const ready = useField("ready");
+  const canControl = useField("canControl");
+  const confirmOpen = useField("confirmOpen");
+  const busy = useField("busy");
+  const error = useField("error");
+  const outcomeUnknown = useField("outcomeUnknown");
+  const [useSeconds] = useState(() => function useSeconds() {
+    const read = () => controller.getState().seconds;
+    return useSyncExternalStore(controller.subscribe, read, read);
+  });
 
   useEffect(() => {
     controller.updateOptions({ owner, started: isStarted });
@@ -291,7 +307,6 @@ function useClockInternal({ hosted, owner, initialElapsed, started }: CompanyClo
     controller.request(false);
   }, [controller]);
 
-  const { confirmOpen, busy, error, outcomeUnknown, canControl } = state;
   const dialog = useMemo<ReactNode>(
     () =>
       confirmOpen || error ? (
@@ -305,39 +320,32 @@ function useClockInternal({ hosted, owner, initialElapsed, started }: CompanyClo
     [confirmOpen, busy, error, outcomeUnknown, canControl, onCancel, onConfirm, onRetry],
   );
 
-  return { state, request, dialog };
+  return { paused, ready, canControl, useSeconds, request, dialog };
 }
 
 export function useCompanyClock(options: CompanyClockOptions): CompanyClock {
-  const { state, request, dialog } = useClockInternal(options);
-  return {
-    paused: state.paused,
-    seconds: state.seconds,
-    request,
-    dialog,
-    ready: state.ready,
-    canControl: state.canControl,
-  };
+  return useClockInternal(options);
 }
 
 export default function View(_props: Feature) {
   const t = useCopy(copy);
-  const { state, request, dialog } = useClockInternal({
+  const { paused, ready, canControl, useSeconds, request, dialog } = useClockInternal({
     hosted: true,
     owner: true,
     initialElapsed: 0,
   });
+  const seconds = useSeconds();
   return (
     <>
       <CutFrame as="section" className={styles.panel} aria-label={t.clockLabel}>
-        <Badge>{state.paused ? t.statusPaused : t.statusRunning}</Badge>
-        <span className={styles.clock}>{formatClock(state.seconds)}</span>
-        {state.ready && state.canControl && (
+        <Badge>{paused ? t.statusPaused : t.statusRunning}</Badge>
+        <span className={styles.clock}>{formatClock(seconds)}</span>
+        {ready && canControl && (
           <Button
-            variant={state.paused ? "primary" : "danger"}
-            onClick={() => request(!state.paused)}
+            variant={paused ? "primary" : "danger"}
+            onClick={() => request(!paused)}
           >
-            {state.paused ? t.resumeAction : t.pauseAction}
+            {paused ? t.resumeAction : t.pauseAction}
           </Button>
         )}
       </CutFrame>
