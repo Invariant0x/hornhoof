@@ -6,15 +6,26 @@ import { workChatHtml as html, workChatProps } from "./workChatRender";
 const props = (over: Partial<WorkChatProps> = {}) =>
   workChatProps({ loadConversation: vi.fn(async (): Promise<Messages> => [{ who: "mira", body: "Hi", id: "l1" }]), ...over });
 
-test("Communications shows the one unread count the host gives, in the interface language", () => {
-  expect(html(props({ unread: 3 }))).toContain("3 unread messages");
-  expect(html(props({ unread: 1 }), "ru")).toContain("1 непрочитанное");
-  expect(html(props({ unread: 5 }), "ru")).toContain("5 непрочитанных");
-  expect(html(props({ unread: 2 }), "pt-BR")).toContain("2 mensagens não lidas");
+const crew = {
+  mira: { name: "Mira", role: "First officer", online: true, subscription: "Codex" },
+  kai: { name: "Kai", role: "Engineer", online: true, subscription: "Codex" },
+};
+/** The row of each agent in the list, by name. */
+const rows = (page: string) =>
+  Object.fromEntries(
+    [...page.matchAll(/<li[^>]*>(<button.*?<\/button>)<\/li>/g)].map(([, row]) => [row!.match(/<strong>(.*?)<\/strong>/)![1], row!]),
+  );
+
+test("the row of the agent carries the number of its unread answers, said in words too", () => {
+  const list = rows(html(props({ contacts: crew, unread: { kai: 2 } }), "ru"));
+  expect(list.Kai).toContain('aria-description="2 непрочитанных"');
+  expect(list.Kai).toMatch(/data-count="" class="[^"]*">2<\/b>/);
+  expect(list.Mira).not.toMatch(/data-count|aria-description/);
 });
 
-test("no count is shown when nothing is unread or the host gives no summary", () => {
-  for (const unread of [0, undefined]) expect(html(props({ unread }))).not.toMatch(/unread message/);
+test("with nothing unread, or no summary yet, no row carries a mark and no line stands above the list", () => {
+  for (const unread of [{}, undefined]) expect(html(props({ contacts: crew, unread }))).not.toMatch(/data-count|unread message/);
+  expect(html(props({ contacts: crew, unread: { kai: 2 } }))).not.toContain('role="status">2');
 });
 
 test("rendering a dialog, without it being seen, reads nothing", () => {

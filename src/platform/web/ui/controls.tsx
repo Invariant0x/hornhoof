@@ -167,6 +167,7 @@ export { Modal } from "./Modal";
 export { default as messengerStyles } from "./messenger.module.css";
 export { ConfirmInline, ConfirmWindow } from "./Confirm";
 export { CopyButton } from "./CopyButton";
+export { Count } from "./Count";
 export { Portrait, initials } from "./Portrait";
 export { SearchField } from "./SearchField";
 export { MessengerCard, MessengerPanel, messengerError, messengerWords, useMessengerOverview, type Connector, type MessengerCardProps } from "./Messenger";

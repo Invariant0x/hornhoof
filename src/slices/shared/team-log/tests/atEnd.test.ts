@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { follower } from "../ui/web/atEnd";
+import { follower, opener } from "../ui/web/atEnd";
 
 /** A box 600 high over `height` of content; like the browser's, it scrolls no further than its end. */
 function box(height: number) {
@@ -48,4 +48,28 @@ test("who scrolled up to read is not moved, and one's own line goes to the end",
   at.pin();
   at.grown();
   expect(el.scrollTop).toBe(556);
+});
+
+/** A box scrolled to 300 whose own top is 50 down the screen, with answers so far down its content. */
+const feed = (...at: number[]) =>
+  ({
+    clientHeight: 600,
+    scrollTop: 300,
+    getBoundingClientRect: () => ({ top: 50 }),
+    querySelectorAll: () => at.map((y) => ({ getBoundingClientRect: () => ({ top: 50 + y - 300 }) })),
+  }) as unknown as HTMLElement;
+
+test("opened with unread answers, the box goes to the first of them, once", () => {
+  const first = (unread: number) => opener()(feed(100, 400, 700), "a", unread);
+  expect([first(2), first(9), first(0)]).toEqual([400, 100, undefined]);
+  const open = opener();
+  open(feed(100, 400, 700), "a", 2);
+  expect(open(feed(100, 400, 700), "a", 2)).toBeUndefined();
+});
+
+test("a conversation shown from memory, then emptied and loaded again, stands at the first unread of what was loaded", () => {
+  const open = opener();
+  open(feed(100), "a", 2);
+  expect(open(feed(), "a", null)).toBeUndefined();
+  expect(open(feed(100, 400, 700), "a", 2)).toBe(400);
 });

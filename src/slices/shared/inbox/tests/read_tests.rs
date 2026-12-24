@@ -82,7 +82,7 @@ async fn the_card_the_history_background_work_and_another_chat_write_nothing_off
     let first = exchange(&h, "nav", "n1", "Heading?", "Heading 045.").await;
     let (status, before) = summary(&h, owner_access()).await;
     assert_eq!(status, StatusCode::OK, "{before}");
-    assert_eq!(before["unread"], 1, "{before}");
+    assert_eq!(before["unreadBy"], json!({ "nav": 1 }), "{before}");
     assert_eq!(before["latest"]["agentId"], "nav");
     assert_eq!(before["latest"]["id"], first.as_str());
     assert_eq!(before["latest"]["unread"], true);
@@ -109,7 +109,8 @@ async fn the_card_the_history_background_work_and_another_chat_write_nothing_off
 
     let (_, after) = summary(&h, owner_access()).await;
     assert_eq!(
-        after["unread"], 1,
+        after["unreadBy"],
+        json!({ "nav": 1 }),
         "only nav's answer is still unread: {after}"
     );
     // The latest is the newest answer by time, read or not: eng's, already shown.
@@ -128,7 +129,7 @@ async fn an_answer_that_comes_after_the_shown_id_stays_unread() {
     assert_eq!(body["through"], shown.as_str());
     assert_eq!(body["unread"], 1, "{body}");
     let (_, now) = summary(&h, owner_access()).await;
-    assert_eq!(now["unread"], 1, "{now}");
+    assert_eq!(now["unreadBy"], json!({ "nav": 1 }), "{now}");
     assert_eq!(now["latest"]["id"], later.as_str(), "{now}");
     assert_eq!(now["latest"]["unread"], true);
 }
@@ -149,7 +150,7 @@ async fn nobody_writes_off_for_someone_else() {
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert_eq!(body["code"], "not_member");
     let (_, owner) = summary(&h, owner_access()).await;
-    assert_eq!(owner["unread"], 1, "{owner}");
+    assert_eq!(owner["unreadBy"], json!({ "nav": 1 }), "{owner}");
 }
 
 #[tokio::test]
@@ -168,7 +169,7 @@ async fn a_member_without_access_to_the_agent_is_refused_and_not_counted() {
     assert_eq!(body["code"], "not_member");
     let (status, body) = summary(&h, member("liza")).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["unread"], 0, "{body}");
+    assert_eq!(body["unreadBy"], json!({}), "{body}");
     assert!(body.get("latest").is_none(), "{body}");
 }
 
@@ -177,7 +178,7 @@ async fn an_excluded_person_has_an_empty_summary_and_cannot_write_off() {
     let h = harness_without("read-excluded", &["captain"]);
     let (status, body) = summary(&h, owner_access()).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body, json!({ "unread": 0 }));
+    assert_eq!(body, json!({ "unreadBy": {} }));
     let (status, body) = read_through(&h, owner_access(), "direct:nav", "ANYTHING").await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert_eq!(body["code"], "not_member");
@@ -188,7 +189,7 @@ async fn a_conversation_with_an_excluded_agent_is_not_counted() {
     let h = harness_without("read-gone-agent", &["eng"]);
     exchange(&h, "nav", "g1", "Heading?", "Heading 045.").await;
     let (_, body) = summary(&h, owner_access()).await;
-    assert_eq!(body["unread"], 1, "{body}");
+    assert_eq!(body["unreadBy"], json!({ "nav": 1 }), "{body}");
     let (status, body) = read_through(&h, owner_access(), "direct:eng", "ANYTHING").await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
     assert_eq!(body["code"], "unknown_conversation");
@@ -214,7 +215,7 @@ async fn the_cursor_only_moves_forward_and_a_repeat_changes_nothing() {
     let (_, again) = read_through(&h, owner_access(), "direct:nav", &second).await;
     assert_eq!(again, body);
     let (_, all) = summary(&h, owner_access()).await;
-    assert_eq!(all["unread"], 0, "{all}");
+    assert_eq!(all["unreadBy"], json!({}), "{all}");
     assert_eq!(all["latest"]["unread"], false, "{all}");
 }
 
@@ -278,7 +279,7 @@ async fn one_summary_counts_every_conversation_and_its_latest_is_the_newest_answ
     let newest = exchange(&h, "nav", "s2", "Heading?", "Heading 045.").await;
     let (status, body) = summary(&h, owner_access()).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["unread"], 2, "{body}");
+    assert_eq!(body["unreadBy"], json!({ "eng": 1, "nav": 1 }), "{body}");
     assert_eq!(
         body["latest"]["agentId"], "nav",
         "the newest answer: {body}"
@@ -286,6 +287,10 @@ async fn one_summary_counts_every_conversation_and_its_latest_is_the_newest_answ
     assert_eq!(body["latest"]["id"], newest.as_str(), "{body}");
     assert_eq!(body["latest"]["body"], "Heading 045.");
     assert_eq!(body["latest"]["unread"], true);
+    // Opening one talk takes its mark away and leaves the other's.
+    read_through(&h, owner_access(), "direct:nav", &newest).await;
+    let (_, body) = summary(&h, owner_access()).await;
+    assert_eq!(body["unreadBy"], json!({ "eng": 1 }), "{body}");
 }
 
 /// A long answer: `latest.body` is the text of the same line of the history, under the same id. The
@@ -344,7 +349,7 @@ async fn an_old_mailbox_keeps_only_its_unanswered_question_unread() {
 
     let (status, body) = summary(&h, owner_access()).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["unread"], 1, "{body}");
+    assert_eq!(body["unreadBy"], json!({ "nav": 1 }), "{body}");
     assert_eq!(body["latest"]["id"], question.as_str(), "{body}");
     assert!(
         store

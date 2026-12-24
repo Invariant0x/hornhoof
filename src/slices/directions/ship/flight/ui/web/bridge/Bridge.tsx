@@ -2,7 +2,7 @@ import type { BridgeVoice, BridgeVoiceSend, LifeSnapshot, Receipt } from "@contr
 import { ListChecks, MessageSquare, Orbit, Users, SquareTerminal, X, Plus } from "lucide-react";
 import { tr } from "./labels";
 import { setFlightStatus } from "./pilot/departure";
-import { BrandMark, Button, CutFrame, MemberSettingsIcon } from "#controls";
+import { BrandMark, Button, CutFrame, MemberSettingsIcon, Count } from "#controls";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { clampZoom, mountOrbit, startingCamera, type Yard, type CameraPreset, type CrewFactory, type Duty, type Sailor } from "./orbit";
 import HullPicker, { linkedCount, type Navigation } from "./HullPicker";
@@ -693,7 +693,7 @@ export default function Bridge({
               <MessageSquare />
               <span>{tr("Центр связи")}</span>
               {unread > 0 && (
-                <b aria-hidden="true" className={styles.counter}>{unread > 99 ? "99+" : unread}</b>
+                <Count value={unread} className={styles.counter} />
               )}
             </button>
             <button

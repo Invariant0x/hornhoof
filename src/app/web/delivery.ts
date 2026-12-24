@@ -2,7 +2,7 @@ import { useEffect, type ReactNode } from "react";
 import type { Directory, Receipt } from "@contract";
 import { useCopy } from "#locale";
 import { activeAccount, agentContext } from "../../slices/shared/crew/ui/web";
-import { loadGroup, sanitizePublicHistory, sendGroup, useInboxDelivery, type GroupDraft, type HistoryEntry, freshFor, publicLine, useInboxSummary } from "../../slices/shared/inbox/ui/web";
+import { loadGroup, sanitizePublicHistory, sendGroup, useInboxDelivery, type GroupDraft, type HistoryEntry, freshFor, publicLine, unreadOf, useInboxSummary } from "../../slices/shared/inbox/ui/web";
 import { meetingToolPrompt } from "../../slices/shared/team-log/ui/web";
 import { words } from "./words";
 import { dialogTo, filesIn } from "./messenger";
@@ -91,6 +91,8 @@ export function useCommsHost(p: {
     publicLine(body, agentId === officerId, p.officerText),
   );
   useEffect(() => p.inbox?.subscribe(refresh), [p.inbox, refresh]);
+  // The tab counts what a person can find: an agent no longer in the list has no row to carry a mark.
+  const unread = summary && unreadOf(summary, Object.keys(contacts));
   const withRefresh = (run: Promise<string>) => {
     run.then(refresh, refresh);
     return run;
@@ -100,7 +102,7 @@ export function useCommsHost(p: {
   const officerReply: typeof officer = officer && ((text, told) => withRefresh(officer(text, told)));
   const workChat = {
     revision: !open && workContact === officerId ? p.officerRevision : undefined,
-    unread: summary?.unread,
+    unread: summary?.unreadBy,
     onReadConversation: read,
     fresh: freshFor(summary, workContact),
     writing: summary?.writing,
@@ -134,6 +136,6 @@ export function useCommsHost(p: {
     // To conversations: the address goes back to the conversation under the panel (one step back in history).
     onServiceBack: () => p.connect.open(undefined),
   };
-  const bridge = { inboxSummary: summary, onReadConversation: read, closedTo };
-  return { key: userId ?? "local", unread: summary?.unread, plan: summary?.plan, why: summary?.why, reply, officerReply, bridge, workChat };
+  const bridge = { inboxSummary: summary && { ...summary, unread: unread ?? 0 }, onReadConversation: read, closedTo };
+  return { key: userId ?? "local", unread, plan: summary?.plan, why: summary?.why, reply, officerReply, bridge, workChat };
 }
