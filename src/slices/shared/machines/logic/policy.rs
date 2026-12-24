@@ -306,7 +306,7 @@ impl Directory {
             } else {
                 match field(&body, "action")? {
                     "add" => delegation::validate_add(&body, true)?,
-                    "delete" => only(&["action", "id"])?,
+                    "delete" | "sign-out" => only(&["action", "id"])?,
                     _ => return Err(Error::INVALID),
                 }
                 invoke(&port, path, Some(body)).await?

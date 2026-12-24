@@ -55,10 +55,25 @@ fn notify_change(changed: &watch::Sender<u64>) {
     changed.send_modify(|seq| *seq = seq.wrapping_add(1));
 }
 
-/// The sessions of account `id` go, but those signed in exactly as `kept`, and the expired go with them.
+/// The sessions of account `id` go, but those `kept` would be given back after a restart, who go on under the
+/// name it has now; the expired go with them.
 fn evict(table: &mut HashMap<Token, Session>, id: &str, kept: Option<&Principal>) -> bool {
     let (now, before) = (SystemTime::now(), table.len());
-    table.retain(|_, s| s.expiry > now && (s.user.id != id || Some(&s.user) == kept));
+    table.retain(|_, s| {
+        if s.expiry <= now {
+            return false;
+        }
+        if s.user.id != id {
+            return true;
+        }
+        match kept {
+            Some(who) if remembered::account(&s.user) == remembered::account(who) => {
+                s.user = who.clone();
+                true
+            }
+            _ => false,
+        }
+    });
     table.len() != before
 }
 

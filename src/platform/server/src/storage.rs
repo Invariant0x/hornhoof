@@ -365,15 +365,16 @@ impl Store {
     }
 
     /// Room asked for and not had, `short_by` bytes of it: reported by [`Self::storage_shortfall`] as a refused
-    /// write is. `waits` says who waits for it and what holds it; it goes with the shortfall.
+    /// write is. `waits` says who waits for it and what holds it; it goes with the shortfall. Counted from the
+    /// last measure, the one `short_by` was told by.
     pub fn short_of_room(&self, short_by: u64, waits: Option<String>) {
         let coord = coordinator_for(&self.dir);
-        if let Ok(totals) = coord.measure(&self.dir, self.private_dir.as_deref()) {
-            let available = self.headroom_of(totals).available_bytes;
-            let mut state = coord.lock();
-            state.pending_bytes = available.saturating_add(short_by);
-            state.waits = waits;
-        }
+        let available = self
+            .headroom_of(coord.last(self.private_dir.as_deref()))
+            .available_bytes;
+        let mut state = coord.lock();
+        state.pending_bytes = available.saturating_add(short_by);
+        state.waits = waits;
     }
 
     /// What was waited for as told to [`Self::short_of_room`] was had after all: nothing of it is reported.

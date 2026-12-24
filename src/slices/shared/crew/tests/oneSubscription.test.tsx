@@ -151,6 +151,13 @@ test("F100: a sign-in asked for as one more computer makes one subscription of b
   expect(again.directory.subscriptions.map((s) => s.group)).toEqual(["s1", "s1"]);
 });
 
+test("F100: a hire waiting on a record goes with its fresh sign-in", () => {
+  const data = team([record("s1", "a"), record("s2", "b")]);
+  const waits = (id: string) => ({ id, person: agent(id, id), profileId: "p1" });
+  const fresh = confirmSubscription({ ...data, hiring: [waits("s1"), waits("s2")] }, data.subscriptions[0]!, "p2", "ru");
+  expect(fresh.directory.hiring!.map((hire) => hire.profileId)).toEqual(["p2", "p1"]);
+});
+
 test("F100: deleting takes every sign-in off its computer and leaves its agents with none", async () => {
   const data = team(
     [record("s1", "a"), record("s2", "b"), record("s3", "a", { group: undefined, reserveId: "s1" })],

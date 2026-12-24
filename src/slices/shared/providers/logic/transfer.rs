@@ -184,16 +184,16 @@ pub(in super::super) async fn drop_sign_in(id: &str, runtime: &Runtime) -> Resul
         .map(|_| ())
 }
 
-/// The main profile without the files of its sign-in.
-pub(super) fn sign_out_main() -> Result<(), String> {
+/// The profile without the files of its sign-in: signed out it takes no place, and its folder stays.
+pub(super) fn sign_out(id: &str) -> Result<(), String> {
     let m = load()?;
-    let main = m.profiles.iter().find(|p| p.id == "main");
-    let t = target_for(main.ok_or("Профиль не найден")?)?;
+    let profile = m.profiles.iter().find(|p| p.id == id);
+    let t = target_for(profile.ok_or("Профиль не найден")?)?;
     let (dir, rel) = granted(&t.home).ok_or(FAILED)?;
     for name in read_files(&t)?.keys() {
         dir.remove_file(rel.join(name)).map_err(|_| FAILED)?;
     }
-    super::set_connected("main", false)
+    super::set_connected(id, false)
 }
 
 #[cfg(test)]

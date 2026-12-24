@@ -887,12 +887,14 @@ async fn profiles_change(
     if provider.login.pending() {
         return busy();
     }
-    let deleted = (value["action"] == "delete").then(|| value["id"].as_str().unwrap_or_default());
-    let _turns = match deleted {
+    // A sign-in that leaves, with its profile or without: never under a turn of its own.
+    let leaves = matches!(value["action"].as_str(), Some("delete" | "sign-out"));
+    let left = leaves.then(|| value["id"].as_str().unwrap_or_default());
+    let _turns = match left {
         Some(_) => Some(state.removal.write().await),
         None => None,
     };
-    if deleted.is_some_and(|id| state.hub.busy(id)) {
+    if left.is_some_and(|id| state.hub.busy(id)) {
         return busy();
     }
     let catalog = match profiles::change(
@@ -909,7 +911,7 @@ async fn profiles_change(
         }
         Err(error) => return upstream(error),
     };
-    if let Some(id) = deleted {
+    if let Some(id) = left {
         state.clear(id)
     }
     if value["action"] == "add" && value["kind"].as_str().is_some_and(runtime::keeps) {
@@ -1056,7 +1058,7 @@ fn validate_profile(value: &Value) -> Result<(), &'static str> {
         "add" => &[
             "action", "kind", "name", "key", "protocol", "baseUrl", "model",
         ],
-        "select" | "delete" => &["action", "id"],
+        "select" | "delete" | "sign-out" => &["action", "id"],
         "rename" => &["action", "id", "name"],
         "limit" => &["action", "id", "limit"],
         _ => return Err("Неизвестное действие"),

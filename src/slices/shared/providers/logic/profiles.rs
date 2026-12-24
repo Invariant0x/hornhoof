@@ -518,7 +518,7 @@ pub(super) fn set_connected(id: &str, connected: bool) -> Result<(), String> {
     save(&m)
 }
 
-/// A delegated machine may only select, stage or release a profile: the same boundary as
+/// A delegated machine may only select, stage, sign out or release a profile: the same boundary as
 /// `providers/logic/facts.rs` (anything else is refused by the port).
 pub(super) const DELEGATED_DENIED: &str = "Not available from a remote machine";
 
@@ -532,7 +532,7 @@ async fn remove_home(m: &mut Meta, body: &Value, runtime: &Runtime) -> Result<St
     }
     // The main one stays in the list, signed out, for another sign-in.
     if asked == "main" {
-        transfer::sign_out_main()?;
+        transfer::sign_out("main")?;
         return Ok(asked.to_owned());
     }
     let t = target_for(find(m, body)?)?;
@@ -559,7 +559,7 @@ pub(super) async fn change(
     delegated: bool,
 ) -> Result<Value, String> {
     let action = body.get("action").and_then(Value::as_str).unwrap_or("");
-    if delegated && !matches!(action, "select" | "add" | "delete") {
+    if delegated && !matches!(action, "select" | "add" | "delete" | "sign-out") {
         return Err(DELEGATED_DENIED.into());
     }
     // The probes of the profiles nobody has probed (awaited) come first; the file is read again after them, under
@@ -570,6 +570,9 @@ pub(super) async fn change(
     } else {
         None
     };
+    if action == "sign-out" {
+        transfer::sign_out(body["id"].as_str().unwrap_or_default())?;
+    }
     let _held = writing();
     let mut m = load()?;
     match action {
@@ -625,6 +628,8 @@ pub(super) async fn change(
                 m.active = "main".into();
             }
         }
+        // Done above: it takes the lock itself.
+        "sign-out" => {}
         _ => return Err("Неизвестное действие".into()),
     }
     save(&m)?;

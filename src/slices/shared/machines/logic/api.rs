@@ -1492,9 +1492,12 @@ async fn proxy(
         return Err(Error::DENIED);
     }
     if path == "profiles"
-        && body
-            .as_ref()
-            .is_some_and(|v| !matches!(v["action"].as_str(), Some("select" | "add" | "delete")))
+        && body.as_ref().is_some_and(|v| {
+            !matches!(
+                v["action"].as_str(),
+                Some("select" | "add" | "delete" | "sign-out")
+            )
+        })
     {
         return Err(Error::DENIED);
     }

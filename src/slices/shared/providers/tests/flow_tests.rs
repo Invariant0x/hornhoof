@@ -365,6 +365,15 @@ async fn isolated_clients_and_attached_sessions() {
     decoded(profiles_change(State(app.clone()), None, sign_out).await).await;
     assert!(!main.join("auth.json").exists() && main.join("tokens.json").exists());
     assert!(profiles::signed_out("main"));
+    // A former sign-in of an account is signed out: its folder stays.
+    let former = Body::from(json!({"action":"sign-out","id":last}).to_string());
+    decoded(profiles_change(State(app.clone()), None, former).await).await;
+    assert!(profiles::signed_out(&last));
+    assert!(
+        root.join("private/provider/local_model")
+            .join(&last)
+            .exists()
+    );
     let after_del = decoded(
         profiles_change(
             State(app.clone()),
