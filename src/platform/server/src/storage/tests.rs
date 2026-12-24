@@ -1904,6 +1904,21 @@ fn an_unfinished_measure_is_not_an_answer() {
 }
 
 #[test]
+fn nothing_goes_before_a_walk_has_finished() {
+    let tmp = TempDir::new("unfinished-keeps");
+    let data = tmp.path().join("data");
+    let hour = Duration::from_secs(3600);
+    write_aged(&data.join("state/.a.json.tmp-1-1"), &[0u8; 10], hour);
+    let store = Store::new(data.clone(), 1 << 20);
+    let _held = crate::storage::coord::coordinator_for(&data);
+
+    super::retention::TEST_BUDGET.set(Some(Duration::ZERO));
+    store.check().unwrap();
+    super::retention::TEST_BUDGET.set(None);
+    assert!(data.join("state/.a.json.tmp-1-1").exists());
+}
+
+#[test]
 fn an_unfinished_walk_after_a_cleanup_is_not_zero() {
     let tmp = TempDir::new("unfinished-cleanup");
     let data = tmp.path().join("data");

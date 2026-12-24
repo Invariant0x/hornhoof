@@ -83,11 +83,14 @@ export function together(reports: TokenPeriods[]): TokenPeriods {
 
 type Load = NonNullable<CrewPanelProps["loadTokens"]>;
 
-/** The sum of the computers that answered and the records of those that did not; nothing when none did. */
+/** The sum of the computers that answered and the records of those that told no sums; nothing when none answered. */
 export async function readTogether(accounts: Connection[], load: Load, signal: AbortSignal) {
   const reports = await Promise.all(accounts.map((account) => load(account, signal).catch(() => undefined)));
-  const missing = accounts.filter((_, i) => !reports[i]);
-  if (missing.length < accounts.length) return { tokens: together(reports.flatMap((r) => r ?? [])), missing };
+  const missing = accounts.filter((_, i) => {
+    const report = reports[i];
+    return !report || (!report.available && report.unread);
+  });
+  if (reports.some(Boolean)) return { tokens: together(reports.flatMap((r) => r ?? [])), missing };
 }
 
 /** Read once when the card opens, from every computer of the subscription; a sum that lacks one of them says whose. */

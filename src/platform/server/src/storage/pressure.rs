@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use tokio::sync::watch;
 
+use super::coord::coordinator_for;
 use super::{MaintenanceInfo, Store};
 #[cfg(test)]
 pub use app_core::storage_pressure::LEVEL_WARNING;
@@ -162,7 +163,9 @@ impl Store {
     pub(super) fn check(&self) -> io::Result<(Pressure, OverLimit)> {
         let info = self.maintenance_info()?;
         let before = pressure_from_info(&info, 0);
-        if before.level == LEVEL_OK {
+        // Until a walk has finished nobody knows how much is too much: nothing goes.
+        let unmeasured = coordinator_for(&self.dir).last(None).incomplete;
+        if before.level == LEVEL_OK || unmeasured {
             return Ok((before, over_of(&info)));
         }
         let report = self.cleanup_until(needed_for_ok(&info))?;

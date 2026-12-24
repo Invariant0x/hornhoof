@@ -173,7 +173,10 @@ fn unreadable_sums_are_left_as_they_are() {
     catch_up(&home, "claude");
     spent(&home, anthropic(&json!({"input_tokens": 1})));
     assert_eq!(std::fs::read(home.join(FILE)).unwrap(), b"{cut");
-    assert_eq!(report(&home, "claude", 0), json!({ "available": false }));
+    assert_eq!(
+        report(&home, "claude", 0),
+        json!({ "available": false, "unread": true })
+    );
     assert!(give(&home, "claude").is_some_and(|sums| sums.is_empty()));
 }
 

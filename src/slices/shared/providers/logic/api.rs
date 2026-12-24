@@ -841,7 +841,7 @@ async fn tokens_read(State(state): State<Shared>, headers: HeaderMap) -> Respons
         return busy();
     };
     let Ok(target) = profiles::confirmed(requested) else {
-        return Json(json!({ "available": false })).into_response();
+        return Json(json!({ "available": false, "unread": true })).into_response();
     };
     drop(provider);
     let (home, kind) = (target.home.clone(), target.kind.clone());

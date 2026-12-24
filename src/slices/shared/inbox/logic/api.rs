@@ -2518,7 +2518,6 @@ async fn settle_complete(
             Some(Some((id, plan))) => {
                 start = Some(json!({
                     "do": "approve", "requestId": format!("approve-{id}"), "id": id, "plan": plan,
-                    "since": now,
                 }));
             }
             // A second yes: the officer's words stay, they are true.

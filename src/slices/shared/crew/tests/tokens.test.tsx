@@ -55,6 +55,10 @@ test("a computer that does not answer is left out of the sum and named; with non
   expect(read?.tokens).toEqual(report);
   expect(read?.missing.map((a) => a.machineId)).toEqual(["asleep", "unsigned"]);
   expect(await readTogether([at("asleep")], load, signal)).toBeUndefined();
+  const unread = await readTogether([at("local"), at("broken")], async (account) =>
+    account.machineId === "broken" ? { available: false, unread: true } : report, signal);
+  expect(unread?.tokens).toEqual(report);
+  expect(unread?.missing.map((a) => a.machineId)).toEqual(["broken"]);
   const html = renderToStaticMarkup(<TokenReport tokens={report} without={["Mini", "Air"]} />);
   expect(html).toContain("<p>without Mini, Air</p>");
   expect(render(report)).not.toContain("without");

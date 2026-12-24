@@ -1282,11 +1282,15 @@ pub fn restore_instance(d: &dyn Docker, root: &Path, dir: &Path) -> crate::Resul
                     snap.path().display()
                 ));
             }
+            backup::end_restore(snap.path());
         }
         let notice = was_running
             .then(|| restart_port_notice(d, container, previous_port))
             .flatten();
         return Err(with_port_notice(e, notice));
+    }
+    if let Some(ref snap) = safety {
+        backup::end_restore(snap.path());
     }
 
     if was_running {

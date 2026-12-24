@@ -26,6 +26,8 @@ pub(super) struct OffTabRuntime {
     active: Mutex<HashSet<String>>,
     cooldown: Mutex<HashMap<String, Instant>>,
     later: Mutex<HashMap<String, (u64, Stamp)>>,
+    /// When a start was first seen to fail without a reason, and under which pause.
+    silent: Mutex<HashMap<String, (u64, u64)>>,
 }
 
 impl OffTabRuntime {
@@ -96,6 +98,16 @@ impl OffTabRuntime {
 
     pub(super) fn set_cooldown(&self, agent_id: &str) {
         lock(&self.cooldown).insert(agent_id.to_owned(), Instant::now() + COOLDOWN);
+    }
+
+    /// Since when this process has seen `request` fail with no pause in between: a pause and a restart count anew.
+    pub(super) fn silent_since(&self, request: &str, pause: u64, now: u64) -> u64 {
+        let mut map = lock(&self.silent);
+        let seen = map.entry(request.to_owned()).or_insert((now, pause));
+        if seen.1 != pause {
+            *seen = (now, pause);
+        }
+        seen.0
     }
 
     #[cfg(test)]

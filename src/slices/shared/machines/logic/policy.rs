@@ -50,7 +50,7 @@ fn rate_groups(data: &Value) -> Option<Value> {
 }
 /// The spent tokens of a subscription: the four periods by their names, numbers only.
 fn tokens(data: &Value) -> Value {
-    let mut out = fields(data, &["available", "counting"]);
+    let mut out = fields(data, &["available", "counting", "unread"]);
     for period in ["today", "week", "month", "all"] {
         if let Some(sums) = data.get(period) {
             out[period] = fields(sums, &["input", "output", "cacheRead", "cacheWrite"]);
