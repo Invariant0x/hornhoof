@@ -1,5 +1,5 @@
 import { Fragment, useState } from "react";
-import { Search, Users, Plus, MessagesSquare } from "lucide-react";
+import { ArrowLeft, Search, Users, Plus, MessagesSquare } from "lucide-react";
 import { Button, Field, Checkbox, type Connector } from "#controls";
 import { useCopy } from "#locale";
 import { initials, localImage, matching, matchingGroups, toggled, type Contact, type Group, type ThreadKey } from "./workChatState";
@@ -197,8 +197,7 @@ export function BackButton({ onBack }: { onBack: () => void }) {
   const t = useCopy(workChatCopy);
   return (
     <Button variant="ghost" className={s.back} aria-label={t.back} onClick={onBack}>
-      <span aria-hidden>‹</span>
-      {t.back}
+      <ArrowLeft aria-hidden />
     </Button>
   );
 }

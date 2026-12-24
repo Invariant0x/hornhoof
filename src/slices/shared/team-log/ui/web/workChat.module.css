@@ -3,6 +3,8 @@
    divider between them. Buttons and frames are Hornhoof's own (`#controls`); the chat scrolls inside its columns. */
 .frame {
   --pad: 16px;
+  /* How far an agent stands to the right of its person: in the list and in a group's letters. */
+  --owned: 14px;
   --line: var(--ui-line, #294356);
   --ink: var(--ui-text, #e5f0fa);
   --soft: var(--ui-muted, #a3bdcf);
@@ -122,8 +124,9 @@
 .person:hover {
   background: color-mix(in srgb, var(--ice) 6%, transparent);
 }
-.person[data-owned] {
-  margin-left: 14px;
+.person[data-owned],
+.row[data-owned] {
+  margin-left: var(--owned);
 }
 .owner {
   padding: 10px 8px 2px;
@@ -278,10 +281,20 @@
   width: 43px;
   padding: 0;
 }
+/* An arrow with no word: the name beside the portrait gets the width. The target is a finger's size, and
+ * its empty sides reach into the page's edge and the gap, so the arrow stands by the portrait. */
 .frame .back {
   display: none;
-  min-height: 36px;
-  padding: 4px 8px;
+  align-self: center;
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  margin-inline: -11px -10px;
+  padding: 0;
+}
+.frame .back svg {
+  width: 22px;
+  height: 22px;
 }
 .feed {
   display: flex;

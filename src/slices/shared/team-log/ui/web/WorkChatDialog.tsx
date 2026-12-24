@@ -197,6 +197,8 @@ function Feed({ id, store, whose, contacts, media, marks, notes, waiting, writin
   const writers = writing ? [id.slice(id.indexOf(":") + 1)] : (thread.writing ?? []);
   const sole = writers.length === 1 ? contacts[writers[0]!] : undefined;
   useReadWhenShown(id, thread.messages, end, marks);
+  // Where the list stands agents under their people, a group's letters stand them a little to the right too.
+  const owned = (agent?: string) => (whose.members && agent && contacts[agent]?.person ? true : undefined);
   const days = dayStarts(thread.messages ?? []);
   return (
     <div {...box} className={s.feed} role="log" aria-live="polite">
@@ -219,7 +221,8 @@ function Feed({ id, store, whose, contacts, media, marks, notes, waiting, writin
       {thread.messages?.map((m, i, all) => (
         <Fragment key={i}>
           <DayLabel at={days[i]} />
-          <Bubble line={m} whose={whose} contacts={contacts} thread={id} media={media} notes={notes} hasAnswer={answered(all, i)} />
+          <Bubble line={m} whose={whose} contacts={contacts} thread={id} media={media} notes={notes} hasAnswer={answered(all, i)}
+            owned={owned(m.who === "agent" ? m.agentId : undefined)} />
         </Fragment>
       ))}
       {waiting && (thread.sending || thread.messages?.some((m) => "receipt" in m && m.receipt === "deferred")) && (
@@ -227,7 +230,7 @@ function Feed({ id, store, whose, contacts, media, marks, notes, waiting, writin
       )}
       {/* The row and the bubble of the message that is coming: the answer takes the place of the dots. */}
       {writers.length > 0 && (
-        <div className={s.row} data-who="agent">
+        <div className={s.row} data-who="agent" data-owned={writers.some(owned) || undefined}>
           {sole && <Face contact={sole} />}
           <CutFrame as="div" className={s.bubble} data-who="agent">
             {whose.members && <small className={s.by}>{writers.map((agent) => contacts[agent]?.name ?? agent).join(", ")}</small>}
@@ -249,13 +252,15 @@ type BubbleProps = {
   notes?: DeliveryNotes;
   /** An answer came after this line: the outcome of its files can be asked for. */
   hasAnswer: boolean;
+  /** An agent's letter in a group of a ship with more than one person. */
+  owned?: boolean;
 };
 
 /** A longer line is folded until the person asks for all of it. */
 const SHOWN_CHARS = 4000;
 
 /** A line with its author's portrait. What an agent's CLI made of a file is told under your own letters only. */
-function Bubble({ line, whose, contacts, thread, media, notes, hasAnswer }: BubbleProps) {
+function Bubble({ line, whose, contacts, thread, media, notes, hasAnswer, owned }: BubbleProps) {
   const t = useCopy(workChatCopy);
   const by = author(line, whose, contacts);
   const via = "via" in line ? line.via : undefined;
@@ -268,7 +273,7 @@ function Bubble({ line, whose, contacts, thread, media, notes, hasAnswer }: Bubb
     if (hasAnswer && ids) asked?.answered(thread, ids.split(" "));
   }, [hasAnswer, ids, asked, thread]);
   return (
-    <div className={s.row} data-who={line.who}>
+    <div className={s.row} data-who={line.who} data-owned={owned}>
       {by.kind !== "me" && <Portrait line={line} whose={whose} contacts={contacts} outsider={by.kind === "outsider"} />}
       <CutFrame as="div" className={s.bubble} data-who={line.who} data-outsider={by.kind === "outsider" || undefined}>
         {by.kind === "me" ? (
