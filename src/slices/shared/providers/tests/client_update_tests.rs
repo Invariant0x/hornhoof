@@ -231,6 +231,44 @@ async fn kimi_is_taken_with_its_own_package_file() {
     assert!(manifest.contains("\"bin\":1"), "{manifest}");
 }
 
+/// Codex runs commands through a program beside it: no version is taken, or stays in use, without that one.
+#[tokio::test]
+async fn codex_is_taken_only_with_its_command_host() {
+    let temp = super::super::super::resources()
+        .temp_short("codex")
+        .unwrap();
+    let work = temp.join("work").unwrap();
+    let bin = format!("package/vendor/{}/bin", arch().1);
+    fs::create_dir_all(work.join(&bin)).unwrap();
+    let (program, host) = (
+        format!("{bin}/codex"),
+        format!("{bin}/codex-code-mode-host"),
+    );
+    fs::write(work.join(&program), "#!/bin/sh\necho 'codex-cli 2.0.0'\n").unwrap();
+    fs::write(work.join(&host), "host\n").unwrap();
+    let published = Published::default();
+    pack(&published, &work, "2.0.0", &[&program]);
+    let shelf = Arc::new(Shelf::new(temp.sub_create("shelf", 0o700).unwrap()));
+    let updater = Updater {
+        shelf: shelf.clone(),
+        registry: registry(published.clone()).await,
+        room: |_| true,
+        trial: passes,
+        image,
+        node: "/bin/sh".into(),
+    };
+    let release = updater.latest(Client::Codex).await.unwrap();
+    assert_eq!(updater.take(Client::Codex, release).await, Err(DOWNLOAD));
+    assert!(shelf.placed(Client::Codex).is_none());
+    pack(&published, &work, "2.0.0", &[&program, &host]);
+    let release = updater.latest(Client::Codex).await.unwrap();
+    assert_eq!(updater.take(Client::Codex, release).await, Ok(true));
+    let file = shelf.path(Client::Codex).unwrap();
+    assert!(shelf.usable(&file));
+    fs::remove_file(file.with_file_name("codex-code-mode-host")).unwrap();
+    assert!(!shelf.usable(&file));
+}
+
 /// An unread record names no version to keep: nothing is removed by it.
 #[tokio::test]
 async fn an_unread_record_removes_no_version() {

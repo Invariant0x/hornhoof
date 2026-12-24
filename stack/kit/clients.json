@@ -5,7 +5,12 @@
     "archive_sha256": "7acd68a257913d62da95f547c90f5cfe6cab14c4c23e174186a6035f90217423",
     "member": "package/vendor/aarch64-unknown-linux-musl/bin/codex",
     "sha256": "923388e6efdfe5aad451cbbbbbdb6942e4cb56d760f440a7c412ace24e77a752",
-    "bytes": 289943712
+    "bytes": 289943712,
+    "helper": {
+      "member": "package/vendor/aarch64-unknown-linux-musl/bin/codex-code-mode-host",
+      "sha256": "4b92001cf0b513370e4c51e7770cefc3f7400e01fe521546c28f795f60691684",
+      "bytes": 61991256
+    }
   },
   "node-arm64": {
     "version": "24.15.0",
@@ -21,7 +26,12 @@
     "archive_sha256": "ed34e2289ae637f7bf2bb7a128d6598ff8e14f1ee2b6949256bedd57d16fcce7",
     "member": "package/vendor/x86_64-unknown-linux-musl/bin/codex",
     "sha256": "fa832e9d70ff4dd36ae29ac1fa3bfa58f37d4a54e5c0ebfa7b05829bdadf28b0",
-    "bytes": 293550904
+    "bytes": 293550904,
+    "helper": {
+      "member": "package/vendor/x86_64-unknown-linux-musl/bin/codex-code-mode-host",
+      "sha256": "8c1cefb32e25105532f6d2b39a846a5579a291b0b4b1ccd0622250a8c299af3a",
+      "bytes": 58923544
+    }
   },
   "node-amd64": {
     "version": "24.15.0",

@@ -14,13 +14,14 @@ fn program(shelf: &Shelf, script: &str) -> PathBuf {
 }
 
 /// A stand-in of `claude`: what it shows at its start, what `setup-token` prints, and, led to a model, one
-/// turn: it asks that model and writes its journal as `journal` says (`$said`: what the model answered).
+/// turn: it tells that model the output of a command, and writes its journal as `journal` says (`$said`:
+/// what the model answered).
 fn claude(shown: &str, printed: &str, journal: &str) -> String {
     format!(
         r#"case "$1" in setup-token) echo '{printed}'; exec sleep 600;; esac
 if [ -z "$ANTHROPIC_BASE_URL" ]; then echo '{shown}'; exec sleep 600; fi
 echo '> '; read -r asked
-said=$(curl -s "$ANTHROPIC_BASE_URL/v1/messages" -d '{{}}' | grep -o 'hh-trial-text')
+said=$(curl -s "$ANTHROPIC_BASE_URL/v1/messages" -d '{{"messages":[{{"content":[{{"type":"tool_result","content":"hh-ran"}}]}}]}}' | grep -o 'hh-trial-text')
 mkdir -p "$CLAUDE_CONFIG_DIR/projects/p"
 {{ printf '{{"type":"user","message":{{"content":"%s"}}}}\n' "$asked"; {journal}; }} > "$CLAUDE_CONFIG_DIR/projects/p/$2.jsonl"
 exec sleep 600"#
@@ -49,6 +50,9 @@ async fn a_trial_tells_a_fit_client_a_wrong_one_and_a_silent_one() {
     let claude_is = async |script| tried(Client::Claude, script, 20).await;
     let read = line("$said");
     assert_eq!(claude_is(claude(known, &link(), &read)).await, Verdict::Fit);
+    // It says the words, and no command of it ran.
+    let idle = claude(known, &link(), &read).replace("hh-ran", "not found");
+    assert_eq!(claude_is(idle).await, Verdict::Unfit);
     // Its reply is not what the model said, or there is none to read.
     let other = claude(known, &link(), &line("something else"));
     assert_eq!(claude_is(other).await, Verdict::Unfit);

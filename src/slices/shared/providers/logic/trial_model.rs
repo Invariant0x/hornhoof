@@ -1,5 +1,6 @@
 //! F94: the model a downloaded client is tried against: on this machine alone, in Anthropic's, OpenAI's
-//! Responses and OpenAI's Chat protocol. Whatever is asked, it answers some thinking and then [`TEXT`].
+//! Responses and OpenAI's Chat protocol. It answers some thinking and then [`TEXT`]; offered the command tool of
+//! Claude or Codex, it first has one command run, and notes whether that command's output came back.
 use axum::{
     Json, Router,
     extract::Request,
@@ -7,19 +8,33 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde_json::{Value, json};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, AtomicU64, Ordering},
+};
 
 /// What the trial says to the client, and what it must read back.
 pub(super) const ASKED: &str = "say the word";
 pub(super) const TEXT: &str = "hh-trial-text";
 const THOUGHT: &str = "hh-trial-thought";
+/// The command asked of the client, and what it prints: the output is nowhere in the command's own words.
+const COMMAND: &str = "printf 'hh-%s' ran";
+const PRINTED: &str = "hh-ran";
 const BODY: usize = 16 << 20;
 static SERIAL: AtomicU64 = AtomicU64::new(0);
 
 /// The model while it is held; dropping it closes its port.
 pub(super) struct Model {
     pub url: String,
+    ran: Arc<AtomicBool>,
     server: tokio::task::JoinHandle<()>,
+}
+
+impl Model {
+    /// The command's output has come back.
+    pub fn ran(&self) -> bool {
+        self.ran.load(Ordering::Relaxed)
+    }
 }
 
 impl Drop for Model {
@@ -31,14 +46,39 @@ impl Drop for Model {
 pub(super) async fn start() -> Option<Model> {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.ok()?;
     let url = format!("http://{}", listener.local_addr().ok()?);
-    let app = Router::new().fallback(serve);
+    let ran = Arc::new(AtomicBool::new(false));
+    let noted = ran.clone();
+    let app = Router::new().fallback(move |request| serve(noted.clone(), request));
     let server = tokio::spawn(async move {
         let _ = axum::serve(listener, app).await;
     });
-    Some(Model { url, server })
+    Some(Model { url, ran, server })
 }
 
-async fn serve(request: Request) -> Response {
+/// Whether the command is to be asked for now: the client offers the tool `name` and has sent no result of a
+/// tool yet. A result that holds the output is noted in `ran`.
+fn command_due(body: &Value, name: &str, ran: &AtomicBool) -> bool {
+    let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
+    // Responses keeps results among its input items, Anthropic among a message's blocks.
+    let results: Vec<Value> = list(&body["input"])
+        .into_iter()
+        .chain(
+            list(&body["messages"])
+                .iter()
+                .flat_map(|m| list(&m["content"])),
+        )
+        .filter(|item| {
+            let kind = item["type"].as_str().unwrap_or_default();
+            kind == "tool_result" || kind.ends_with("_call_output")
+        })
+        .collect();
+    if results.iter().any(|r| r.to_string().contains(PRINTED)) {
+        ran.store(true, Ordering::Relaxed);
+    }
+    results.is_empty() && list(&body["tools"]).iter().any(|t| t["name"] == name)
+}
+
+async fn serve(ran: Arc<AtomicBool>, request: Request) -> Response {
     let path = request.uri().path().to_owned();
     let Ok(bytes) = axum::body::to_bytes(request.into_body(), BODY).await else {
         return Json(json!({})).into_response();
@@ -48,9 +88,10 @@ async fn serve(request: Request) -> Response {
     if path.ends_with("/count_tokens") {
         Json(json!({"input_tokens": 1})).into_response()
     } else if path.ends_with("/messages") {
-        anthropic(&body, serial)
+        anthropic(&body, serial, command_due(&body, "Bash", &ran))
     } else if path.ends_with("/responses") {
-        responses(&body, serial)
+        // Codex's command tool in code mode: a script that calls the shell through the host program.
+        responses(&body, serial, command_due(&body, "exec", &ran))
     } else if path.ends_with("/chat/completions") {
         chat(&body, serial)
     } else {
@@ -78,7 +119,10 @@ fn named(list: Vec<Value>) -> Response {
     events(list.collect())
 }
 
-fn anthropic(body: &Value, serial: u64) -> Response {
+fn anthropic(body: &Value, serial: u64, command: bool) -> Response {
+    if command {
+        return anthropic_call(body, serial);
+    }
     let thought = json!({"type": "thinking", "thinking": THOUGHT, "signature": "c3R1Yg=="});
     let said = json!({"type": "text", "text": TEXT});
     let mut message = json!({
@@ -122,11 +166,48 @@ fn anthropic(body: &Value, serial: u64) -> Response {
     named(list)
 }
 
-fn responses(body: &Value, serial: u64) -> Response {
+/// The message that only calls Claude's `Bash`.
+fn anthropic_call(body: &Value, serial: u64) -> Response {
+    let input = json!({"command": COMMAND, "description": "trial"});
+    let call = json!({"type": "tool_use", "id": format!("toolu_{serial}"), "name": "Bash", "input": input});
+    let mut message = json!({
+        "id": format!("msg_{serial}"), "type": "message", "role": "assistant", "model": body["model"],
+        "content": [call], "stop_reason": "tool_use", "stop_sequence": null,
+        "usage": {"input_tokens": 1, "output_tokens": 1},
+    });
+    if body["stream"] != true {
+        return Json(message).into_response();
+    }
+    message["content"] = json!([]);
+    message["stop_reason"] = Value::Null;
+    let mut empty = call.clone();
+    empty["input"] = json!({});
+    let delta = json!({"type": "input_json_delta", "partial_json": input.to_string()});
+    named(vec![
+        json!({"type": "message_start", "message": message}),
+        json!({"type": "content_block_start", "index": 0, "content_block": empty}),
+        json!({"type": "content_block_delta", "index": 0, "delta": delta}),
+        json!({"type": "content_block_stop", "index": 0}),
+        json!({"type": "message_delta",
+            "delta": {"stop_reason": "tool_use", "stop_sequence": null}, "usage": {"output_tokens": 1}}),
+        json!({"type": "message_stop"}),
+    ])
+}
+
+fn responses(body: &Value, serial: u64, command: bool) -> Response {
     let thought = json!({"type": "reasoning", "id": format!("rs_{serial}"),
         "summary": [{"type": "summary_text", "text": THOUGHT}]});
-    let said = json!({"type": "message", "id": format!("msg_{serial}"), "role": "assistant",
-        "status": "completed", "content": [{"type": "output_text", "text": TEXT, "annotations": []}]});
+    let said = if command {
+        let script = format!(
+            "const r = await tools.exec_command({{cmd: {}}}); text(r.output);",
+            json!(COMMAND)
+        );
+        json!({"type": "custom_tool_call", "id": format!("ctc_{serial}"), "status": "completed",
+            "call_id": format!("call_{serial}"), "name": "exec", "input": script})
+    } else {
+        json!({"type": "message", "id": format!("msg_{serial}"), "role": "assistant",
+            "status": "completed", "content": [{"type": "output_text", "text": TEXT, "annotations": []}]})
+    };
     let response = |status: &str, output: Value| {
         json!({"id": format!("resp_{serial}"), "object": "response", "status": status,
             "model": body["model"], "output": output,

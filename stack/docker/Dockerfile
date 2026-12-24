@@ -16,7 +16,7 @@ RUN echo "deb http://deb.debian.org/debian bookworm-backports main" > /etc/apt/s
  && apt-get update && apt-get install -y --no-install-recommends -t bookworm-backports adb \
  && apt-get install -y --no-install-recommends curl git tmux ca-certificates libstdc++6 \
  && rm -rf /var/lib/apt/lists/*
-COPY --from=provider /usr/local/bin/codex /usr/local/bin/opencode /usr/local/bin/node /usr/local/bin/
+COPY --from=provider /usr/local/bin/codex /usr/local/bin/codex-code-mode-host /usr/local/bin/opencode /usr/local/bin/node /usr/local/bin/
 COPY --from=provider /opt/hornhoof/ /opt/hornhoof/
 
 # The web files are the same for every architecture: build them on the machine itself.

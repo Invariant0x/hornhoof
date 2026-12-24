@@ -880,6 +880,12 @@ test("kits-all: both architectures of the image take every client from the one p
     }
   }
   const dockerfile = readFileSync(join(KIT_DIR, "../docker/Dockerfile"), "utf8");
+  // Codex runs no command without this program beside it.
+  for (const arch of ["arm64", "amd64"]) {
+    const { helper } = clients[`codex-${arch}`];
+    assert.ok(helper?.member.endsWith("/codex-code-mode-host") && helper.bytes > 0 && hex.test(helper.sha256), arch);
+  }
+  assert.ok(dockerfile.includes(" /usr/local/bin/codex-code-mode-host "));
   assert.ok(!/registry\.npmjs\.org|[0-9a-f]{64}  /.test(dockerfile), "a client is pinned in clients.json, not in the Dockerfile");
   // The closed programs are fetched by the server from their publishers: the image build never has them.
   const mjs = readFileSync(join(KIT_DIR, "clients.mjs"), "utf8");
