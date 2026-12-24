@@ -6,7 +6,7 @@ import type { BridgeVoice, Receipt } from "@contract";
 import panel from "../assets/bridge/panel.svg";
 import type { Contact, Transcript } from "./communications";
 import { latestReply, readThrough, useReadThrough } from "./radioPreview";
-import { fileRefusal, outgoing, wasSaved } from "./outgoing";
+import { fileRefusal, outgoing, wasSaved, type Log } from "./outgoing";
 import { ReceiptMark } from "./ReceiptMark";
 import styles from "./Bridge.module.css";
 
@@ -52,6 +52,24 @@ export async function sendVoiceReply(voice: Pick<DialogVoice, "send">, file: Fil
   if (sink.alive()) sink.show("", false);
 }
 
+/** A typed letter is a line of the log at once, so the field is free for the next one. */
+export async function sendText(
+  body: string,
+  reply: (message: string, told?: (r: Receipt) => void) => string | Promise<string>,
+  sink: Log & { restore: (body: string) => void },
+) {
+  const line = outgoing(sink);
+  line.put(body);
+  try {
+    const answer = await reply(body, line.told);
+    if (sink.alive()) sink.add([...sink.transcript(), { who: "mira", body: answer }]);
+  } catch (error) {
+    if (wasSaved(error) || !sink.alive()) return;
+    line.drop();
+    sink.restore(body);
+  }
+}
+
 export function resolvePortrait(person: Contact, _portrait = "", _greeting = false) {
   const position =
     person.position ??
@@ -74,6 +92,7 @@ export function Dialog({
   mode,
   change,
   notice,
+  waitNote,
   reply,
   portrait,
   person,
@@ -90,6 +109,8 @@ export function Dialog({
   add,
 }: {
   notice: string;
+  /** Why a letter still on its way gets no answer. */
+  waitNote?: string;
   /** `told` takes what becomes of this letter. */
   reply: (message: string, told?: (r: Receipt) => void) => string | Promise<string>;
   portrait: string;
@@ -110,12 +131,15 @@ export function Dialog({
   change: (mode: Mode) => void;
 }) {
   const [draft, setDraft] = useState("");
-  const [sending, setSending] = useState<false | "text" | "voice">(false);
+  const [sending, setSending] = useState(false);
+  // Typed letters that wait for their answer.
+  const [waiting, setWaiting] = useState(0);
   const [held, setHeld] = useState(false);
   const [failure, setFailure] = useState("");
-  // The receipt of the line still on its way.
-  const [going, setGoing] = useState<Receipt>();
   const history = messages;
+  // A letter that cannot be answered now: why is said, and nobody is typing.
+  const why = waiting || history.some((line) => line.receipt === "deferred") ? waitNote : undefined;
+  const typing = sending || (waiting > 0 && !why);
   const latest = useRef(messages);
   latest.current = messages;
   const alive = useRef(false);
@@ -148,30 +172,18 @@ export function Dialog({
   useLayoutEffect(() => {
     if (!expanded) return;
     if (log.current) log.current.scrollTop = log.current.scrollHeight;
-  }, [expanded, history, sending, failure]);
+  }, [expanded, history, typing, failure]);
   const mine = () => ({ transcript: () => latest.current, add, alive: () => alive.current });
   async function submit(e: FormEvent) {
     e.preventDefault();
     const body = draft.trim();
     if (!body || sending) return;
     setFailure("");
-    setGoing(undefined);
-    setSending("text");
-    const line = outgoing(mine(), setGoing);
-    try {
-      const answer = await reply(body, line.told);
-      if (!alive.current) return;
-      line.put(body, { who: "mira", body: answer });
-      setDraft("");
-    } catch (error) {
-      // Not saved: the text is still in the field, and that is all there is to say.
-      if (alive.current && wasSaved(error)) {
-        line.put(body);
-        setDraft("");
-      }
-    } finally {
-      if (alive.current) setSending(false);
-    }
+    setDraft("");
+    setWaiting((n) => n + 1);
+    // Not saved: the text is back in the field, and that is all there is to say.
+    await sendText(body, reply, { ...mine(), restore: (text) => setDraft((typed) => (typed ? `${text} ${typed}` : text)) });
+    if (alive.current) setWaiting((n) => n - 1);
   }
   const sendVoice = (to: DialogVoice, file: File) =>
     sendVoiceReply(to, file, {
@@ -179,7 +191,7 @@ export function Dialog({
       ...mine(),
       show: (text, on) => {
         setFailure(text);
-        setSending(on && "voice");
+        setSending(on);
       },
     });
   return (
@@ -264,18 +276,13 @@ export function Dialog({
               {who === "me" && <ReceiptMark receipt={receipt} />}
             </div>
           ))}
-          {sending === "text" && (
-            <div data-who="me">
-              <Markdown text={draft.trim()} />
-              <ReceiptMark receipt={going} />
-            </div>
-          )}
-          {sending ? <div><Typing /></div> : null}
+          {typing ? <div><Typing /></div> : null}
         </div>
         {/* The system's words are nobody's line: they stay out of the log. The status region is always there, so that
             what appears in it is announced. */}
         <div className={styles.connection} role="status" aria-live="polite">
           {notice ? <p>{notice}</p> : null}
+          {why ? <p>{why}</p> : null}
         </div>
         <Notice error>{failure}</Notice>
         {actionBar}
@@ -285,7 +292,7 @@ export function Dialog({
             readOnly={!!sending}
             aria-busy={!!sending}
             data-held={held || undefined}
-            value={sending === "text" ? "" : draft}
+            value={draft}
             maxLength={4000}
             placeholder={tr("Сообщение · ") + person.name + "…"}
             aria-label={tr("Сообщение · ") + person.name}

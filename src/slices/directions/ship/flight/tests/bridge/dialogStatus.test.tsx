@@ -47,3 +47,17 @@ test("without a notice the status region stays, empty, so a later status is anno
   expect(statusOf(html)?.[1]).toBe("");
   expect(logOf(html)).toContain("An answer of the agent.");
 });
+
+test("why a waiting letter gets no answer is said in the status region, and only while one waits", () => {
+  const WHY = "Claude reached the threshold.";
+  const dialog = (receipt?: "deferred" | "read") =>
+    renderToStaticMarkup(
+      createElement(Dialog, {
+        mode: "chat", change: () => undefined, notice: "", waitNote: WHY, reply: () => "", portrait: "/p.png",
+        person: { name: "Мира", role: "Координатор", subscription: "Claude", online: true }, floating: false, greeting: false,
+        messages: [{ who: "me", body: "Hello", ...(receipt ? { receipt } : {}) }], add: () => undefined,
+      }),
+    );
+  expect(statusOf(dialog("deferred"))?.[1]).toBe(`<p>${WHY}</p>`);
+  expect(dialog("read")).not.toContain(WHY);
+});

@@ -13,19 +13,17 @@ export const wasSaved = (error: unknown) => (error as { saved?: unknown } | null
 export function fileRefusal(error: unknown) {
   const code = (error as { code?: unknown } | null | undefined)?.code;
   if (code === "media_too_large") return tr("Файл слишком большой.");
-  if (code === "media_type_unsupported") return tr("Такой тип файла не принимается.");
   return code === "quota_exceeded" ? tr("Для файла не осталось места.") : "";
 }
 
-type Log = { transcript: () => Transcript; add: (next: Transcript) => void; alive: () => boolean };
+export type Log = { transcript: () => Transcript; add: (next: Transcript) => void; alive: () => boolean };
 
 /** The receipt may be told before the line is in the log, or after the reply: either way it lands on this line. */
-export function outgoing(log: Log, seen?: (receipt: Receipt) => void) {
+export function outgoing(log: Log) {
   let receipt: Receipt | undefined;
   let line: Transcript[number] | undefined;
   const told = (next: Receipt) => {
     receipt = upgraded(receipt, next);
-    seen?.(receipt);
     if (!line || line.receipt === receipt || !log.alive()) return;
     const lines = log.transcript();
     if (!lines.includes(line)) return;
@@ -38,5 +36,7 @@ export function outgoing(log: Log, seen?: (receipt: Receipt) => void) {
     line = receipt ? { who: "me", body, receipt } : { who: "me", body };
     log.add([...log.transcript().slice(-58), line, ...after]);
   };
-  return { told, put };
+  /** Takes your line off again: the letter was not saved. */
+  const drop = () => log.add(log.transcript().filter((l) => l !== line));
+  return { told, put, drop };
 }

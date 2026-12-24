@@ -139,7 +139,6 @@ export const tr = labels({
   Доставлено: ["Delivered", "Entregue"],
   Прочитано: ["Read", "Lida"],
   "Файл слишком большой.": ["The file is too large.", "O arquivo é grande demais."],
-  "Такой тип файла не принимается.": ["This type of file is not accepted.", "Este tipo de arquivo não é aceito."],
   "Для файла не осталось места.": ["No space left for the file.", "Não há espaço para o arquivo."],
   "На борту": ["Aboard", "A bordo"],
   "На связи": ["Available", "Disponível"],
