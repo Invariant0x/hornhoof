@@ -32,7 +32,7 @@ test("each profile and rule is a row of its own: the name wraps inside the label
   const member: Member = { id: "lara", name: "Lara", role: "Developer", kind: "agent", subscriptionId: "link", skills: ["eng-testing"] };
   const html = renderToStaticMarkup(
     <LocaleProvider initial="pt-BR">
-      <Persona member={member} patch={vi.fn()} readOnly={false} initiallyOpen rulesOpen />
+      <Persona officerId="mira" member={member} patch={vi.fn()} readOnly={false} initiallyOpen rulesOpen />
     </LocaleProvider>,
   );
   const rows = html.split(`<div class="${css.choice}">`).slice(1);

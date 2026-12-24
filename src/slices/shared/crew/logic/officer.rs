@@ -29,6 +29,54 @@ pub(crate) fn is_first(crew: &Value, id: &str) -> bool {
     first_officer(crew) == Some(id)
 }
 
+/// The skills of the post itself: the coordination's own, and the older name of the talk about the goal.
+pub(crate) fn officers_skill(id: &str) -> bool {
+    matches!(id, "ops-schedule" | "ops-meeting" | "goal-discovery") || id.starts_with("mission-")
+}
+
+/// The post passed on, however it did: the former one gives up what came with it and the new one gets the
+/// coordination and the talk about the goal. The next turn's text is made from the record. A first save hands
+/// nothing over.
+pub(super) fn hand_over(old: &Value, value: &mut Value) {
+    if old.is_null() {
+        return;
+    }
+    let former = first_officer(old);
+    let next = first_officer(value).map(str::to_owned);
+    if former == next.as_deref() {
+        return;
+    }
+    let members = value.get_mut("members").and_then(Value::as_array_mut);
+    for row in members
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_object_mut)
+    {
+        let id = row.get("id").and_then(Value::as_str);
+        let lost = former.is_some() && id == former;
+        let gained = next.is_some() && id == next.as_deref();
+        if lost {
+            if let Some(ids) = row.get_mut("profiles").and_then(Value::as_array_mut) {
+                ids.retain(|id| id != "coordination");
+            }
+            if let Some(ids) = row.get_mut("skills").and_then(Value::as_array_mut) {
+                ids.retain(|id| !id.as_str().is_some_and(officers_skill));
+            }
+        }
+        if gained {
+            // A record without a list has an empty one.
+            for (list, id) in [("profiles", "coordination"), ("skills", "mission-dialogue")] {
+                let held = row.entry(list).or_insert(Value::Null);
+                let mut ids = held.as_array().cloned().unwrap_or_default();
+                if !ids.iter().any(|held| held == id) {
+                    ids.push(json!(id));
+                }
+                *held = Value::Array(ids);
+            }
+        }
+    }
+}
+
 /// F76: `after` is `before` with `gone` excluded. When `gone` was the first officer, `successor` takes the place
 /// by the same write, or nothing is to be written.
 pub(crate) fn succeed(
@@ -68,16 +116,6 @@ pub(crate) fn succeed(
     if let Some(row) = row.as_object_mut() {
         // The first officer reports to nobody.
         row.remove("managerId");
-        // The coordination and the talk about the goal go with the place: the prompt and the screen take them
-        // from the record. A record without a list has an empty one.
-        for (list, id) in [("profiles", "coordination"), ("skills", "mission-dialogue")] {
-            let held = row.entry(list).or_insert(Value::Null);
-            let mut ids = held.as_array().cloned().unwrap_or_default();
-            if !ids.iter().any(|held| held == id) {
-                ids.push(json!(id));
-            }
-            *held = Value::Array(ids);
-        }
     }
     // Who reported to the old one reports to the new one.
     for member in after["members"].as_array_mut().into_iter().flatten() {

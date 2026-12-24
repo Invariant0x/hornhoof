@@ -1090,12 +1090,18 @@ impl MailboxFile {
         }
     }
 
-    /// Whether the agent is at a letter of this conversation now: taken and not yet answered. An answer held back by
-    /// a pause is written already.
+    /// The conversation whose letter the agent is at now: taken and not yet answered. An answer held back by a
+    /// pause is written already.
+    fn held_by(&self, now: u64) -> Option<&str> {
+        self.lease
+            .as_ref()
+            .filter(|lease| !lease.over(now) && lease.parked_response.is_none())
+            .map(|lease| lease.scope.as_str())
+    }
+
+    /// Whether the agent is at a letter of this conversation now.
     fn writing(&self, scope: &str, now: u64) -> bool {
-        self.lease.as_ref().is_some_and(|lease| {
-            !lease.over(now) && lease.parked_response.is_none() && lease.scope == scope
-        })
+        self.held_by(now) == Some(scope)
     }
 
     fn effective_status(&self, now: u64) -> (&'static str, Option<PublicLease>) {

@@ -29,7 +29,7 @@ export function Persona({
   initiallyOpen?: boolean;
   /** The specific rules' own row, folded by default. */
   rulesOpen?: boolean;
-  officerId?: string;
+  officerId: string;
 }) {
   const text = useCopy(profileCopy);
   const [open, show] = useState(initiallyOpen);

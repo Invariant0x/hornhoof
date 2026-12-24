@@ -36,6 +36,10 @@
 .markdown :is(ul, ol) {
   padding-left: 22px;
 }
+/* The browser sets a marker in equal-width figures: «10.» reads as «1 0.». */
+.markdown li::marker {
+  font-variant-numeric: normal;
+}
 .markdown li > :is(p, ul, ol, pre) {
   margin: 4px 0;
 }

@@ -416,14 +416,18 @@ async fn summary(
             writing.push(agent);
         }
         let waits = |m: &&LetterMeta| m.scope == own && m.delivery_state == DeliveryState::Pending;
+        // A box held by a letter of another conversation: the waiting one is not even tried.
+        let elsewhere = doc.held_by(now).is_some_and(|scope| scope != own);
         if let Some(code) = doc.meta.values().filter(waits).find_map(|m| {
             // A busy agent is asked again every few seconds: a letter soon taken says nothing.
             let soon = m
                 .received_ms
                 .is_none_or(|at| now.saturating_sub(at) < BUSY_TOLD_MS);
-            m.error_code
-                .as_ref()
-                .filter(|code| code.as_str() != "busy" || !soon)
+            let code = m.error_code.as_deref();
+            match soon {
+                true => code.filter(|code| *code != "busy"),
+                false => code.or(elsewhere.then_some("busy")),
+            }
         }) {
             why.insert((*agent).clone(), json!(code));
         }

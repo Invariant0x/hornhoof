@@ -435,6 +435,28 @@ async fn history_rejects_excluded_people_and_agents() {
     }
 }
 
+/// A box at a letter of another conversation: the captain's own is not even tried, and after a quarter of
+/// a minute that is told. A letter behind one of the same conversation says nothing.
+#[tokio::test]
+async fn a_letter_behind_another_conversation_is_told_busy() {
+    for (tag, scope, told) in [
+        ("read-behind-other", "group:crew", json!("busy")),
+        ("read-behind-own", "direct:captain", Value::Null),
+    ] {
+        let h = Harness::new(tag);
+        let first = json!({ "id": "a", "text": "One", "scope": scope, "binding": binding_a() });
+        post(&h, owner_access(), "/nav/send", first).await;
+        let claim = json!({ "binding": binding_a() });
+        post(&h, owner_access(), "/nav/claim", claim).await;
+        let second = json!({ "id": "b", "text": "Two", "binding": binding_a() });
+        post(&h, owner_access(), "/nav/send", second).await;
+        assert_eq!(summary(&h, owner_access()).await.1["why"], Value::Null);
+        h.now.fetch_add(15_000, Ordering::SeqCst);
+        let (_, body) = summary(&h, owner_access()).await;
+        assert_eq!(body["why"]["nav"], told, "{body}");
+    }
+}
+
 #[tokio::test]
 async fn an_agent_is_shown_writing_from_the_claim_to_the_answer() {
     let h = Harness::new("read-writing");
