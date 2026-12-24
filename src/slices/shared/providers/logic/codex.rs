@@ -1591,7 +1591,7 @@ impl Lane {
             return Err(StatusCode::CONFLICT);
         }
         super::room_to_launch().await?;
-        let Some(place) = super::capacity::room().await else {
+        let Some(place) = super::capacity::room(self.copy.is_none()).await else {
             return Err(super::capacity::FULL);
         };
         let prefs = self.prefs();

@@ -214,7 +214,7 @@ impl Room {
         }
         let bin = opencode_bin()?;
         super::room_to_launch().await?;
-        let Some(place) = super::capacity::room().await else {
+        let Some(place) = super::capacity::room(true).await else {
             return Err(super::capacity::FULL);
         };
         let upstream = rt
