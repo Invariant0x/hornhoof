@@ -34,11 +34,19 @@ async fn serve(app: Router) -> String {
     url
 }
 
+fn folder(name: &str) -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("hornhoof-repo-{name}-{}", std::process::id()))
+}
+
+fn shelf(name: &str) -> SliceStore {
+    let data = folder(name);
+    Store::new(data, 1_000_000).for_slice(SLICE_ID).unwrap()
+}
+
 fn ship(name: &str) -> Router {
     super::super::ensure_catalog();
-    let data = std::env::temp_dir().join(format!("hornhoof-repo-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&data);
-    let store = Store::new(data, 1_000_000).for_slice(SLICE_ID).unwrap();
+    let _ = std::fs::remove_dir_all(folder(name));
+    let store = shelf(name);
     routes(Ship {
         store: Arc::new(store),
         keys: |entry, reason| {
@@ -97,12 +105,23 @@ async fn saving_asks_the_repository_and_says_what_is_wrong() {
         let (status, said) = ask(&app, "PUT", sent).await;
         assert_eq!((status, said["error"].as_str()), (422, Some(why)));
     }
-    assert_eq!(ask(&app, "GET", json!(null)).await.1, json!(null));
+    assert_eq!(ask(&app, "GET", json!(null)).await, (200, json!({})));
     let saved = record(&format!("{good}/"), "main", "a");
     assert_eq!(ask(&app, "PUT", saved).await.0, 200);
     assert_eq!(
         ask(&app, "GET", json!(null)).await.1,
         record(&good, "main", "a")
+    );
+}
+
+#[tokio::test]
+async fn an_unreadable_record_is_an_error_and_not_no_repository() {
+    let app = ship("broken");
+    shelf("broken").write_json(RECORD, &"not a record").unwrap();
+    let (status, said) = ask(&app, "GET", json!(null)).await;
+    assert_eq!(
+        (status, said["error"].as_str()),
+        (500, Some("Не удалось прочитать репозиторий"))
     );
 }
 

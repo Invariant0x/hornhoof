@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, errorText } from "#api";
+import { api, errorText, ifStill } from "#api";
 import { Button, Notice, Loading } from "#controls";
 import { useCopy, useLocale } from "#locale";
 import { words } from "./copy";
@@ -60,7 +60,7 @@ export default function View() {
     setFailure("");
     try {
       await api(path + tail, { method, body: written && JSON.stringify(written) });
-      setPanel({ mode: "list" });
+      setPanel(ifStill(panel, { mode: "list" }));
       await load();
     } catch (error) {
       failed(error);
@@ -69,9 +69,10 @@ export default function View() {
     }
   }
   function openLog(entry: Entry) {
-    show({ mode: "log", entry, lines: null });
+    const asked: Panel = { mode: "log", entry, lines: null };
+    show(asked);
     api<{ log: Line[] }>(`${path}/${entry.id}/log`).then(
-      (r) => setPanel({ mode: "log", entry, lines: r.log }),
+      (r) => setPanel(ifStill<Panel>(asked, { mode: "log", entry, lines: r.log })),
       failed,
     );
   }

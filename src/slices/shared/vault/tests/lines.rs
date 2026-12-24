@@ -280,6 +280,25 @@ async fn on_a_computer_that_joined_a_ship_the_line_takes_from_the_ship_and_is_to
 }
 
 #[test]
+fn a_secret_that_cannot_be_opened_is_refused_and_is_no_taking() {
+    let (vault, _secret) = vault("sealed");
+    let kept = serde_json::from_value(
+        json!({ "name": "GitHub", "site": "github.com", "login": "ship", "secret": "made-up" }),
+    )
+    .unwrap();
+    vault.add(kept).unwrap();
+    let spoiled = vault.change(|book| {
+        book.entries[0].secret = "spoiled".to_owned();
+        Ok(())
+    });
+    assert!(spoiled.is_ok());
+    let got = asked(&vault, "ada", None, Some("GitHub"), "push", None);
+    assert_eq!(got["status"], 500, "{got}");
+    let log = vault.book().ok().unwrap().log;
+    assert!(log.iter().all(|line| line.kind != "taken"));
+}
+
+#[test]
 fn an_agent_on_another_computer_takes_from_the_ship_and_the_log_says_who_and_for_what() {
     let (vault, _secret) = vault("asked");
     let kept = serde_json::from_value(

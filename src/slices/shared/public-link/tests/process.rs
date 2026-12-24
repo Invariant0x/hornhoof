@@ -172,7 +172,7 @@ async fn a_client_that_stays_silent_is_killed_when_the_time_is_up() {
 }
 
 #[tokio::test]
-async fn a_client_that_leaves_by_itself_closes_the_entrance_and_is_a_loss() {
+async fn a_client_that_leaves_by_itself_closes_the_entrance() {
     let _one = SERIAL.lock().await;
     let rig = rig(LEAVES);
     let publication = Publication::new(9817, None);
@@ -184,7 +184,6 @@ async fn a_client_that_leaves_by_itself_closes_the_entrance_and_is_a_loss() {
     let pid = rig.pids()[0];
     rig.touch("leave");
     until("the client to be seen gone", || !running.live()).await;
-    assert!(running.lost(), "an exit nobody asked for is a loss");
     assert!(publication.origin().is_none());
     assert!(publication.audience().is_none());
     until("the client to be gone", || !alive(pid)).await;
@@ -192,7 +191,7 @@ async fn a_client_that_leaves_by_itself_closes_the_entrance_and_is_a_loss() {
 }
 
 #[tokio::test]
-async fn shutdown_ends_the_client_and_is_not_a_loss() {
+async fn shutdown_ends_the_client() {
     let _one = SERIAL.lock().await;
     let rig = rig(HEALTHY);
     let publication = Publication::new(9817, None);
@@ -201,7 +200,7 @@ async fn shutdown_ends_the_client_and_is_not_a_loss() {
         .await
         .expect("started");
     let pid = rig.pids()[0];
-    assert!(alive(pid) && !running.lost());
+    assert!(alive(pid));
     running.shutdown().await;
     assert!(publication.origin().is_none());
     until("the stopped client to die", || !alive(pid)).await;
@@ -260,17 +259,6 @@ async fn owner(app: &Router, method: &str, path: &str) -> (u16, Value) {
     call(app, method, path, body, access(false, true)).await
 }
 
-async fn state_becomes(app: &Router, want: &str) -> Value {
-    for _ in 0..500 {
-        let shown = owner(app, "GET", "/").await.1;
-        if shown["state"] == want {
-            return shown;
-        }
-        sleep(Duration::from_millis(10)).await;
-    }
-    panic!("the panel never showed {want}");
-}
-
 #[tokio::test]
 async fn an_address_stays_live_until_the_server_exits() {
     let _one = SERIAL.lock().await;
@@ -288,7 +276,8 @@ async fn an_address_stays_live_until_the_server_exits() {
     let first = publication.audience().expect("a lease while it runs");
     let pid = gw.rig.pids()[0];
     assert!(alive(pid));
-    let outside = call(&app, "GET", "/", Value::Null, person("mate", true, false)).await;
+    let mate = person("mate", true, false);
+    let outside = call(&app, "POST", "/restore", Value::Null, mate).await;
     assert_eq!(outside.1["url"], fixture().url());
     assert!(alive(pid) && publication.origin().is_some());
     assert_eq!(owner(&app, "DELETE", "/").await.0, 405);
@@ -312,9 +301,6 @@ async fn a_client_that_loses_its_connection_and_stays_up_is_killed_and_restoring
     })
     .await;
     until("the entrance to close", || publication.origin().is_none()).await;
-    let lost = state_becomes(&app, "lost").await;
-    assert_eq!(lost["name"], "team-8");
-    assert!(lost.get("url").is_none());
     let restored = owner(&app, "POST", "/restore").await;
     assert_eq!(
         (restored.0, &restored.1["url"]),
@@ -334,23 +320,6 @@ async fn a_client_that_loses_its_connection_and_stays_up_is_killed_and_restoring
 }
 
 #[tokio::test]
-async fn a_client_that_exits_closes_the_entrance_and_the_panel_says_lost() {
-    let _one = SERIAL.lock().await;
-    let (data, publication) = (Data::new(), Publication::new(9817, None));
-    let gw = live(LEAVES);
-    let app = control(&gw, &data, &publication);
-    assert_eq!(owner(&app, "POST", "/").await.0, 200);
-    let pid = gw.rig.pids()[0];
-    gw.rig.touch("leave");
-    until("the client to be gone", || !alive(pid)).await;
-    until("the entrance to close", || publication.origin().is_none()).await;
-    let lost = state_becomes(&app, "lost").await;
-    assert_eq!(lost["name"], "team-8");
-    assert!(lost.get("url").is_none());
-    assert!(publication.audience().is_none());
-}
-
-#[tokio::test]
 async fn after_a_restart_the_project_recovers_its_lease_without_registering_again() {
     let _one = SERIAL.lock().await;
     let data = Data::new();
@@ -365,10 +334,6 @@ async fn after_a_restart_the_project_recovers_its_lease_without_registering_agai
     // The server starts again over the same data, with an entrance of its own.
     let after = Publication::new(9817, None);
     let app = control(&gw, &data, &after);
-    let saved = owner(&app, "GET", "/").await.1;
-    assert_eq!(saved["state"], "saved", "{saved}");
-    assert_eq!(saved["name"], "team-8");
-    assert!(saved.get("url").is_none());
     sleep(Duration::from_millis(200)).await;
     assert_eq!(
         gw.rig.starts(),

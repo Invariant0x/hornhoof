@@ -282,7 +282,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
       return;
     }
     const ctrl = new AbortController();
-    // No repository named yet is an answer of `null`, which the reading refuses: the sign stays off.
+    // No repository named yet is an answer of `{}`: the sign stays off.
     void readRepository(ctrl.signal)
       .then((record) => {
         if (!ctrl.signal.aborted) setRepositoryConnected(!!record.url);

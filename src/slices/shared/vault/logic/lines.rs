@@ -220,20 +220,21 @@ pub(super) fn taken(
 ) -> Result<Value, Failure> {
     let name = wanted.trim().to_lowercase();
     let agent = agent.map(member);
-    let entry = vault.change(|book| {
+    let (entry, secret) = vault.change(|book| {
         let entry = book
             .entries
             .iter()
             .find(|e| e.id == wanted || e.name.to_lowercase() == name);
         let entry = entry.ok_or_else(missing)?.clone();
+        // Opened before the line: a key that cannot be given is not written as taken.
+        let secret = vault.opened(&entry).ok_or_else(unavailable)?;
         let mut taken = line(&entry.id, "taken");
         taken.agent = agent;
         taken.task = task;
         taken.reason = Some(reason.to_owned());
         book.log.push(taken);
-        Ok(entry)
+        Ok((entry, secret))
     })?;
-    let secret = vault.opened(&entry).ok_or_else(unavailable)?;
     Ok(json!({ "name": entry.name, "login": entry.login, "secret": secret }))
 }
 

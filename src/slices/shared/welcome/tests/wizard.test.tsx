@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { LocaleProvider } from "#locale";
 import Introduction from "../ui/web/Introduction";
-import { afterSave, profileProblem, saveProblem, submitProfile } from "../ui/web/model";
+import { profileProblem, saveProblem, submitProfile } from "../ui/web/model";
 
 const profile = { name: "Ada", email: "ada@example.com", ship: "Keel" };
 function steps(props: Partial<Parameters<typeof Introduction>[0]> = {}) {
@@ -79,19 +79,6 @@ describe("profile step", () => {
     const bad = { ...kept, ship: "!" };
     expect((await submitProfile(bad, never, { done: bad })).problem).toBe("shipError");
     expect(never).not.toHaveBeenCalled();
-  });
-});
-
-describe("the form after the answer of a save", () => {
-  const sent = { name: " Ada ", email: "ada@example.com", ship: "Keel " };
-
-  it("takes the trimmed values when nothing was typed meanwhile", () => {
-    expect(afterSave(sent, sent, profile)).toEqual(profile);
-  });
-
-  it("keeps what was typed while the save was on its way", () => {
-    const typed = { ...sent, ship: "Keel II" };
-    expect(afterSave(typed, sent, profile)).toEqual(typed);
   });
 });
 

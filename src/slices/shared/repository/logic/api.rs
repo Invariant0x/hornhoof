@@ -80,7 +80,15 @@ fn routes(ship: Ship) -> Router {
     Router::new()
         .route(
             "/",
-            get(|State(ship): State<Ship>| async move { Json(json!(load(&ship.store))) }).put(
+            get(|State(ship): State<Ship>| async move {
+                kept(&ship.store).map(Json).ok_or_else(|| {
+                    fail(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Не удалось прочитать репозиторий",
+                    )
+                })
+            })
+            .put(
                 |State(ship): State<Ship>, Json(record): Json<Record>| async move {
                     save(&ship, record).await
                 },
@@ -220,10 +228,15 @@ pub(super) fn pushed(said: &Value) -> Option<()> {
     store.write_json(RECORD, &record).ok()
 }
 
-/// Where the ship's repository is, for `operations.rs`; `{}` when the ship has none.
-pub(super) fn source() -> Option<Value> {
-    let record = store().read_json::<Record>(RECORD).ok()?;
+/// The record, or `{}` when the ship has no repository; nothing when the record cannot be read.
+fn kept(store: &SliceStore) -> Option<Value> {
+    let record = store.read_json::<Record>(RECORD).ok()?;
     Some(record.map_or_else(|| json!({}), |record| json!(record)))
+}
+
+/// Where the ship's repository is, for `operations.rs`.
+pub(super) fn source() -> Option<Value> {
+    kept(&store())
 }
 
 /// What an agent's line is given for the ship's repository, for `operations.rs`: its link and branch, and

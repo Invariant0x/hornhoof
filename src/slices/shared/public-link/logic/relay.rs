@@ -3,20 +3,12 @@ use app_core::access::Publication;
 use axum::http::StatusCode;
 use reqwest::{Client, Response, redirect::Policy};
 use serde_json::json;
-use std::{
-    future::Future,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
-    time::Duration,
-};
+use std::{future::Future, time::Duration};
 use tokio::{sync::oneshot, task::JoinHandle};
 
 pub struct Running {
     stop: oneshot::Sender<()>,
     task: JoinHandle<()>,
-    lost: Arc<AtomicBool>,
 }
 
 // Clear access if the task finishes, errors or is cancelled on shutdown.
@@ -28,9 +20,7 @@ impl Drop for Published {
 }
 
 impl Running {
-    /// `serve` answers `true` when the client ended by itself (it exited or lost the connection),
-    /// `false` when it was asked to stop.
-    pub fn monitor<F: Future<Output = bool> + Send + 'static>(
+    pub fn monitor<F: Future<Output = ()> + Send + 'static>(
         publication: Publication,
         url: String,
         serve: impl FnOnce(oneshot::Receiver<()>) -> F,
@@ -39,20 +29,11 @@ impl Running {
         let job = serve(rx);
         publication.set(Some(url));
         let published = Published(publication);
-        let lost = Arc::new(AtomicBool::new(false));
-        let ended = lost.clone();
         let task = tokio::spawn(async move {
             let _lease = published;
-            if job.await {
-                ended.store(true, Ordering::SeqCst);
-            }
+            job.await;
         });
-        Self { stop, task, lost }
-    }
-
-    /// The client ended without being asked to: the connection was lost.
-    pub fn lost(&self) -> bool {
-        self.lost.load(Ordering::SeqCst)
+        Self { stop, task }
     }
 
     pub fn live(&self) -> bool {

@@ -60,9 +60,6 @@ export async function submitProfile(
   }
 }
 
-/** The form after the answer: the trimmed values go back only into the form that was sent, what was typed meanwhile stays. */
-export const afterSave = (now: Profile, sent: Profile, next: Profile): Profile => (now === sent ? next : now);
-
 /** The wizard's draft: only the three typed fields. The step is not kept, it follows from the draft. */
 const DRAFT_KEY = "welcome.draft";
 export type DraftStore = Pick<Storage, "getItem" | "setItem" | "removeItem">;

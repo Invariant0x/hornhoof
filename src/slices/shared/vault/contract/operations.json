@@ -15,7 +15,7 @@
       "url": "the listener on this computer the line takes from",
       "token": "the line's own, for Authorization: Bearer"
     },
-    "rule": "GET url gives {entries: [{id, name, site, login}]}; POST url/take {name, reason} gives {name, login, secret} and writes who took it, for which task, why and when. Without a reason it is refused"
+    "rule": "GET url gives {entries: [{id, name, site, login}]}; POST url/take {name, reason} gives {name, login, secret} and writes who took it, for which task, why and when. Without a reason the key is still given, and the log says none was named"
   },
   "line_end": {
     "callers": [
