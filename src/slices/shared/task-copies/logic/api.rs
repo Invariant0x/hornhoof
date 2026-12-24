@@ -72,7 +72,9 @@ fn production_place() -> Result<Place, Refusal> {
     let root = super::resources()
         .dir(GIT_DIR)
         .map_err(|_| copies::refuse("storage", "the copies folder is unavailable"))?;
-    Ok(Place::open(root, git::Transports::Https).keyed(target::key))
+    Ok(Place::open(root, git::Transports::Https)
+        .keyed(target::key)
+        .authored(target::author))
 }
 
 /// A step an earlier version made with a copy, and when: its merge into the base and its send.

@@ -7,6 +7,9 @@ use serde_json::{Value, json};
 pub(super) fn handle(_who: &Principal, op: &str, input: Value) -> Result<Value, OperationError> {
     match op {
         "line" => Ok(json!({ "env": api::line_env() })),
+        "told" => api::told(&input)
+            .map(|()| json!({}))
+            .ok_or(OperationError::Internal),
         "pushed" => api::pushed(&input)
             .map(|()| json!({}))
             .ok_or(OperationError::Internal),

@@ -4937,6 +4937,11 @@ async fn a_lane_asks_the_owner_nothing() {
         .filter_map(|a| serde_json::from_str::<Value>(a).ok())
         .any(|v| v["skipDangerousModePermissionPrompt"] == true && v["statusLine"].is_object());
     assert!(skips, "{line:?}");
+    let unsigned = line
+        .iter()
+        .filter_map(|a| serde_json::from_str::<Value>(a).ok())
+        .any(|v| v["attribution"] == json!({ "commit": "", "pr": "" }));
+    assert!(unsigned, "{line:?}");
     let doc: Value =
         serde_json::from_slice(&fs::read(rig.target.home.join(".claude.json")).unwrap()).unwrap();
     let real = fs::canonicalize(&copy).unwrap();

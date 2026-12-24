@@ -231,10 +231,17 @@ impl Place {
         let tree = merged.line();
         let commit = match merged.code {
             Some(0) => {
-                let mut commit = IDENTITY.to_vec();
-                commit.extend(["commit-tree", &tree, "-p", theirs, "-p", ours]);
-                commit.extend(["-m", "Join the ship's own repository"]);
-                self.must(mirror, &commit)?
+                let commit = [
+                    "commit-tree",
+                    &tree,
+                    "-p",
+                    theirs,
+                    "-p",
+                    ours,
+                    "-m",
+                    "Join the ship's own repository",
+                ];
+                self.signing(&commit, |args| self.must(mirror, args))?
             }
             Some(1) => return Ok(()),
             _ => return Err(refuse("git", first_line(&merged.err))),

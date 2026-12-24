@@ -486,6 +486,22 @@ pub(super) const OWNER_COMMAND: app_platform::facts::OwnerCommand = owner_cli::C
 fn task_copies_source() -> copies::BundleSource {
     copies::BundleSource(std::sync::Arc::new(copies::from_task_copies))
 }
+/// Who the lines of this ship sign commits as, asked of the repository.
+fn signs_as() -> Option<Value> {
+    let who = app_platform::documents::crew_principal("machines", "Service");
+    let answer = app_platform::operations::call(
+        "shared/repository",
+        &who,
+        "line",
+        json!({}),
+        super::resources(),
+    )
+    .ok()?;
+    let env = &answer["env"];
+    Some(
+        json!({ "name": env["GIT_AUTHOR_NAME"].as_str()?, "email": env["GIT_AUTHOR_EMAIL"].as_str()? }),
+    )
+}
 /// What task-copies does with a package in the application: its operations, asked as the slice's service account.
 fn task_copies_keeper() -> std::sync::Arc<dyn package::Keeper> {
     std::sync::Arc::new(package::TaskCopies)
@@ -691,6 +707,12 @@ impl Directory {
                 let holds = holds.as_deref().unwrap_or_default();
                 let (orders, stop) = self.give_orders(from, phones.as_deref(), holds).await?;
                 let mut told = json!({"orders": orders});
+                // Turns on that computer are signed as the ship's own are.
+                if told["orders"].as_array().is_some_and(|o| !o.is_empty())
+                    && let Some(author) = signs_as()
+                {
+                    told["author"] = author;
+                }
                 if !stop.is_empty() {
                     told["stop"] = json!(stop);
                 }

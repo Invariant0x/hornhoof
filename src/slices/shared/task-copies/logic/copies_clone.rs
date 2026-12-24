@@ -127,15 +127,14 @@ impl Place {
             &target.url
         };
         self.own_must(&git_dir, &["remote", "add", "origin", origin])?;
-        let mut update = IDENTITY.to_vec();
-        update.extend(["update-ref", branch_ref.as_str(), head, ""]);
-        self.own_must(&git_dir, &update)?;
-        let mut update = IDENTITY.to_vec();
-        update.extend(["update-ref", base_ref.as_str(), &base_head]);
-        self.own_must(&git_dir, &update)?;
-        let mut reset = IDENTITY.to_vec();
-        reset.extend(["reset", "-q", "--hard"]);
-        let checked_out = git_copy(&git_dir, &git_dir, &work_tree, self.transports, &reset)
+        let update = ["update-ref", branch_ref.as_str(), head, ""];
+        self.signing(&update, |args| self.own_must(&git_dir, args))?;
+        let update = ["update-ref", base_ref.as_str(), &base_head];
+        self.signing(&update, |args| self.own_must(&git_dir, args))?;
+        let checked_out = self
+            .signing(&["reset", "-q", "--hard"], |args| {
+                git_copy(&git_dir, &git_dir, &work_tree, self.transports, args)
+            })
             .map_err(|m| refuse("git", m))?;
         if !checked_out.ok() {
             return Err(refuse("git", first_line(&checked_out.err)));

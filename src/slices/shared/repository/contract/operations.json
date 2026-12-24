@@ -1,15 +1,34 @@
 {
-  "line": {
+  "told": {
     "callers": [
-      "shared/providers"
+      "shared/machines"
     ],
     "serviceActors": {
-      "shared/providers": "providers"
+      "shared/machines": "machines"
+    },
+    "caller": "shared/machines, as its service account, on a computer that joined a ship, when the ship sends a turn",
+    "input": {
+      "name": "who the ship signs commits as",
+      "email": "its address"
+    },
+    "output": {},
+    "rule": "kept until the ship tells another"
+  },
+  "line": {
+    "callers": [
+      "shared/providers",
+      "shared/task-copies",
+      "shared/machines"
+    ],
+    "serviceActors": {
+      "shared/providers": "providers",
+      "shared/task-copies": "task-copies",
+      "shared/machines": "machines"
     },
     "caller": "shared/providers, as its service account, when a line of an agent is about to start",
     "input": {},
     "output": {
-      "env": "variables of the line: the repository's link and branch, and git told to take the key from the vault; {} when the ship has none"
+      "env": "variables of the line: who its commits are made by (GIT_AUTHOR_*, GIT_COMMITTER_*) and, with a repository, its link and branch and git told to take the key from the vault"
     },
     "rule": "no key is in the answer"
   },
