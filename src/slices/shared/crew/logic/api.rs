@@ -469,6 +469,8 @@ mod tests {
     #[tokio::test]
     async fn the_first_officer_goes_only_with_the_next_one_appointed() {
         let h = harness();
+        h.record.lock().unwrap()["members"][3]["managerId"] = json!("lead");
+        h.record.lock().unwrap()["members"][3]["skills"] = json!([]);
         let send = |successor: Option<&str>| {
             let mut body = json!({"memberId": "lead", "requestId": "r1"});
             if let Some(id) = successor {
@@ -491,6 +493,9 @@ mod tests {
         assert!(saved["members"][4]["excluded"].is_object());
         assert_eq!(saved["members"][3]["role"], "Orchestrator");
         assert!(super::document::officer::is_first(&saved, "ada"));
+        assert!(saved["members"][3].get("managerId").is_none());
+        assert_eq!(saved["members"][3]["profiles"], json!(["coordination"]));
+        assert_eq!(saved["members"][3]["skills"], json!(["mission-dialogue"]));
     }
 
     #[tokio::test]

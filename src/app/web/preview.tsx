@@ -1279,7 +1279,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
         account={
           server?.session.user ? { name: server.session.user.name, owner, logout } : undefined
         }
-        firstOfficer={{ reply: officerReply, action: actions, serial: mission.serial, revision: officerRevision }}
+        firstOfficer={{ id: officerId, reply: officerReply, action: actions, serial: mission.serial, revision: officerRevision }}
         loadConversation={loadConversation}
         agentReply={comms.reply}
         yard={yard}

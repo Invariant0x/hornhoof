@@ -65,6 +65,23 @@ pub(crate) fn succeed(
     if !officers_role(&row["role"]) {
         row["role"] = role;
     }
+    if let Some(row) = row.as_object_mut() {
+        // The first officer reports to nobody.
+        row.remove("managerId");
+        // The coordination goes with the place: the prompt takes it from the record.
+        let held = row.entry("profiles").or_insert(Value::Null);
+        let mut ids = held.as_array().cloned().unwrap_or_default();
+        if !ids.iter().any(|id| id == "coordination") {
+            ids.push(json!("coordination"));
+        }
+        *held = Value::Array(ids);
+        // The talk about the goal is the officer's: an explicit list of skills has to name it.
+        if let Some(skills) = row.get_mut("skills").and_then(Value::as_array_mut)
+            && !skills.iter().any(|id| id == "mission-dialogue")
+        {
+            skills.push(json!("mission-dialogue"));
+        }
+    }
     // Another agent with such a role would come before the chosen one.
     match first_officer(after) {
         next if next == successor => Ok(()),

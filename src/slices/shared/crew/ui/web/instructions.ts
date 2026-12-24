@@ -11,7 +11,8 @@ import { isPrivilegedSkillId, listSkills, matchesSkill, skillIds, type Skill } f
  * the officer's alone: one fixed profile on the officer's card, its eight internal skills never listed, and nothing of
  * it offered, found or granted to anyone else.
  */
-export const isOfficer = (member: Member) => member.id === OFFICER_ID;
+// A successor of the first officer holds the coordination in its record.
+export const isOfficer = (member: Member) => member.id === OFFICER_ID || !!member.profiles?.includes("coordination");
 export const fixedProfile = (profile: Profile) => !!profile.officerOnly;
 
 /** The profiles the agent holds: its own choice, once each, and for the officer its coordination. */

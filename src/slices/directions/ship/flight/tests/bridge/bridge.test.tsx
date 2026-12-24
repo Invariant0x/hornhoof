@@ -162,6 +162,13 @@ describe("orbit simulation clock and crew events", () => {
 });
 
 describe("contacts, portraits, no-Mira assumptions and real-model chat routing", () => {
+  test("F76: the lead chat is the first officer's, not the excluded one's", () => {
+    const contact = { role: "Officer", subscription: "Claude", online: true };
+    const contacts = { mira: { ...contact, name: "Mira" }, ada: { ...contact, name: "Ada" } };
+    expect(resolveContact(contacts, undefined, "ada").leadId).toBe("ada");
+    expect(resolveContact(contacts, "mira", "ada")).toMatchObject({ leadId: "ada", activeId: "mira" });
+  });
+
   test("resolveContact uses custom name on mira id, falls back to first contact, and yields none when empty", () => {
     expect(resolveContact({})).toEqual({ leadId: undefined, activeId: undefined, sender: undefined });
 

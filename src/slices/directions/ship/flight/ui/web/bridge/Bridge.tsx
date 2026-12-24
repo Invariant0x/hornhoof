@@ -44,9 +44,10 @@ export function deckCast(contacts: Readonly<Record<string, Contact>>, roster: Re
 export function resolveContact(
   contacts: Readonly<Record<string, Contact>>,
   selected?: string,
+  officerId = "mira",
 ): { leadId?: string; activeId?: string; sender?: Contact } {
   const ids = Object.keys(contacts).filter((id) => !isHumanContact(id, contacts[id]));
-  const leadId = contacts.mira && !isHumanContact("mira", contacts.mira) ? "mira" : ids[0];
+  const leadId = contacts[officerId] && !isHumanContact(officerId, contacts[officerId]) ? officerId : ids[0];
   const activeId =
     selected && contacts[selected] && !isHumanContact(selected, contacts[selected]) ? selected : leadId;
   return { leadId, activeId, sender: activeId ? contacts[activeId] : undefined };
@@ -126,7 +127,7 @@ type Props = TeamSource & {
   /** The signed-in reader's own inbox. Showing a preview does not acknowledge it. */
   inboxSummary?: InboxSummary;
   onReadConversation?: (agentId: string, throughId: string) => void;
-  firstOfficer?: { action?: ReactNode; reply?: (text: string, told?: Told) => Promise<string>; serial: number; revision?: string };
+  firstOfficer?: { id?: string; action?: ReactNode; reply?: (text: string, told?: Told) => Promise<string>; serial: number; revision?: string };
   /** Voice replies in the small chat: the host's components and the way to send a recording to one agent. */
   voice?: BridgeVoice;
   sendVoice?: BridgeVoiceSend;
@@ -247,7 +248,7 @@ export default function Bridge({
   const canvas = useRef<HTMLDivElement>(null);
   const hud = useRef<HTMLDivElement>(null);
   const state = controls.current;
-  const { leadId, activeId, sender } = resolveContact(contacts, selected);
+  const { leadId, activeId, sender } = resolveContact(contacts, selected, firstOfficer?.id);
   const people = deckContacts ?? contacts;
   const peopleRef = useRef(people);
   peopleRef.current = people;
