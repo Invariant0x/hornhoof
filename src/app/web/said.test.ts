@@ -9,8 +9,7 @@ const files: [string, Said][] = [["platform/core/said.json", platform], ...Objec
 const keys = new Set(files.flatMap(([, words]) => Object.keys(words)));
 
 // The server's own code: each sentence in it has an entry or a reason to have none.
-// The skills slice is being removed and is not looked at.
-const rust = import.meta.glob<string>(["../../{slices,platform}/**/*.rs", "../server/**/*.rs", "!../../**/{tests,skills}/**", "!../../**/*tests.rs"], {
+const rust = import.meta.glob<string>(["../../{slices,platform}/**/*.rs", "../server/**/*.rs", "!../../**/tests/**", "!../../**/*tests.rs"], {
   eager: true,
   query: "?raw",
   import: "default",

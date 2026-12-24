@@ -505,6 +505,8 @@ export type Session = {
   external: boolean;
   members: Identity[];
   mailReady?: boolean;
+  /** At the ship's own computer: the owner signed out here and comes back by mail. */
+  closed?: boolean;
   instance?: string;
   machineName?: string;
 };

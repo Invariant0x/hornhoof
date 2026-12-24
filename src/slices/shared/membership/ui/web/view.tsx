@@ -66,8 +66,8 @@ function Login({ session, token, onSession }: Ready) {
       wait(false);
     }
   }
-  // At this computer nobody signs in by mail: the owner's profile opens by itself, "Already a member?" included.
-  const opening = !session.user && !creating && !session.external;
+  // At this computer the owner's profile opens by itself, "Already a member?" included, unless they signed out here.
+  const opening = !session.user && !creating && !session.external && !session.closed;
   function open() {
     void run(async () => onSession(await post<Session>("local")));
   }

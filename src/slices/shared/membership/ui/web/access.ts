@@ -70,7 +70,8 @@ export function entry(session: Session, token?: string): Entry {
 /** The local desktop opens its existing project in this tab. Explicit invitations keep their own flow. */
 export async function currentSession(signal?: AbortSignal, invitation = false) {
   const session = await api<Session>(endpoint, { signal });
-  if (invitation || session.user || session.setup || session.external) return session;
+  if (invitation || session.user || session.setup || session.external || session.closed)
+    return session;
   return post<Session>("local", {}, signal);
 }
 
@@ -80,6 +81,8 @@ export const redeemLogin = (token: string, signal?: AbortSignal) => post<Session
 export const registerOwner = (profile: { name: string; email: string }) => post<Session>("setup", profile);
 /** Rename the signed-in user. A different address requires a confirmation link. */
 export const updateProfile = (profile: { name: string; email: string }) => post<Session>("profile", profile);
+/** Whoever leaves comes back by mail, so without it leaving is not offered. */
+export const mayLeave = (session: Session) => !!session.mailReady;
 /** Signs the browser out. */
 export const signOut = () => post("logout");
 /** The one-time login ticket in the address, if any. */

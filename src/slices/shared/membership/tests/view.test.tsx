@@ -2,8 +2,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
 import type { Session } from "@contract";
 import { LocaleProvider } from "#locale";
-import { invitation, origin } from "../ui/web/access";
-import View, { AccountEmail } from "../ui/web";
+import { invitation, mayLeave, origin } from "../ui/web/access";
+import View, { AccountEmail, LeaveWindow } from "../ui/web";
 
 const guest: Session = {
   setup: false,
@@ -32,6 +32,36 @@ test("local access needs neither a command nor a form, and mail sign-in has no p
       { en: "Email me a link", ru: "Получить ссылку", "pt-BR": "Receber link" }[language],
     );
   }
+});
+test("signed out at the ship's computer, it asks for the mail instead of opening by itself", () => {
+  const closed = renderToStaticMarkup(<View session={{ ...guest, mailReady: true, closed: true }} />);
+  expect(closed).toContain('name="email"');
+});
+test("signing out is asked first, with the address the link goes to and «Cancel» before the action", () => {
+  const nothing = () => {};
+  for (const [language, cancel, leave, computer] of [
+    ["en", "Cancel", "Sign out", "computer"],
+    ["ru", "Отмена", "Выйти", "компьютере"],
+    ["pt-BR", "Cancelar", "Sair", "computador"],
+  ] as const) {
+    const asked = (here: boolean) =>
+      renderToStaticMarkup(
+        <LocaleProvider initial={language}>
+          <LeaveWindow email="mira@example.test" here={here} busy={false} onCancel={nothing} onConfirm={nothing} />
+        </LocaleProvider>,
+      );
+    const buttons = asked(false)
+      .match(/<button(?:(?!<\/button>).)*<\/button>/g)!
+      .slice(-2)
+      .map((button) => button.replace(/<[^>]*>/g, ""));
+    expect(buttons).toEqual([cancel, leave]);
+    expect(asked(false)).toContain("mira@example.test");
+    expect(asked(false)).not.toContain(computer);
+    expect(asked(true)).toContain(computer);
+  }
+});
+test("leaving is offered to nobody on a ship that cannot send the way back", () => {
+  expect([mayLeave(guest), mayLeave({ ...guest, external: true }), mayLeave({ ...guest, mailReady: true })]).toEqual([false, false, true]);
 });
 test("registration and acceptance request only name and email", () => {
   const setup = renderToStaticMarkup(<View session={{ ...guest, setup: true }} />);
