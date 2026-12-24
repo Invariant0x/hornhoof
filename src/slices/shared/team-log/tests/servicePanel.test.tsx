@@ -22,7 +22,7 @@ test("the panel stands in the conversation's place with a way back on top, in ev
   for (const [language, word] of words) {
     const out = workChatHtml(workChatProps({ servicePanel: panel, onServiceBack: vi.fn() }), language);
     expect(out).toContain('data-panel="telegram"');
-    expect(out).toMatch(new RegExp(">" + word + "</button>[\\s\\S]*data-panel"));
+    expect(out).toMatch(new RegExp(">" + word + "</span></button>[\\s\\S]*data-panel"));
     expect(out).not.toContain("<textarea");
     // One chat: the list stays beside it, nothing opens below or apart.
     expect(out.match(/data-panel/g)).toHaveLength(1);

@@ -1,11 +1,10 @@
 .root {
   display: grid;
-  gap: 12px;
+  gap: var(--ui-space-12);
   min-width: 0;
-  color: #d4eafa;
+  color: var(--ui-text);
   font:
-    450 14px/1.45 Onest,
-    sans-serif;
+    var(--ui-regular) var(--ui-size-body)/var(--ui-leading-text) var(--ui-font);
 }
 
 button.pick[aria-haspopup][type] {
@@ -14,7 +13,7 @@ button.pick[aria-haspopup][type] {
 
 .list {
   display: grid;
-  gap: 8px;
+  gap: var(--ui-space-8);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -22,9 +21,9 @@ button.pick[aria-haspopup][type] {
 
 .item {
   display: grid;
-  gap: 6px;
-  padding: 8px 0;
-  border-bottom: 1px solid #294155;
+  gap: var(--ui-space-6);
+  padding: var(--ui-space-8) 0;
+  border-bottom: var(--ui-border) solid var(--ui-line);
 }
 
 .meta {
@@ -32,34 +31,34 @@ button.pick[aria-haspopup][type] {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  font-size: 12px;
-  color: #9ec0d8;
+  gap: var(--ui-space-8);
+  font-size: var(--ui-size-small);
+  color: var(--ui-accent);
 }
 
 .sender {
-  font-weight: 600;
-  color: #e6f4ff;
+  font-weight: var(--ui-bold);
+  color: var(--ui-text);
 }
 
 .reading {
-  padding: 1px 6px;
-  border: 1px solid #395469;
-  font-size: 11px;
-  color: #d4eafa;
+  padding: var(--ui-border) var(--ui-space-6);
+  border: var(--ui-border) solid var(--ui-deep);
+  font-size: var(--ui-size-small);
+  color: var(--ui-text);
 }
 
 .text {
   margin: 0;
   white-space: pre-wrap;
   word-break: break-word;
-  color: #d4eafa;
+  color: var(--ui-text);
 }
 
 .empty {
   margin: 0;
-  color: #9ec0d8;
-  font-size: 13px;
+  color: var(--ui-accent);
+  font-size: var(--ui-size-note);
 }
 
 .pager {

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { ArrowLeft, Ban, Link2, RefreshCw, UserPlus } from "lucide-react";
-import { api } from "#api";
-import { Badge, Button, Card, ConfirmInline, Field, FieldRow, Notice, Select, Tabs } from "#controls";
+import { Ban, Link2, RefreshCw, UserPlus } from "lucide-react";
+import { api, pollVisible } from "#api";
+import { Back, Badge, Button, Card, ConfirmInline, Field, FieldRow, Notice, Select, Tabs } from "#controls";
 import { useCopy, useLocale } from "#locale";
 import type { MembershipProps } from "@contract";
 import {
@@ -101,13 +101,10 @@ export function Invitations({ session, onBack, externalLink, publicUrl }: Member
   useEffect(() => {
     // A link is used on another device: the list is asked again while any link waits.
     if (!waiting) return;
-    const timer = window.setInterval(() => {
-      if (document.hidden) return;
-      void api<Pending[]>(endpoint + "/invitations").then((result) => {
+    return pollVisible(10_000, (signal) =>
+      api<Pending[]>(endpoint + "/invitations", { signal }).then((result) => {
         if (!active.current) take(result);
-      }).catch(() => {});
-    }, 10_000);
-    return () => window.clearInterval(timer);
+      }).catch(() => {}));
   }, [waiting]);
   useEffect(() => {
     if (!list.length) return;
@@ -158,10 +155,7 @@ export function Invitations({ session, onBack, externalLink, publicUrl }: Member
     <section className={styles.invites} aria-label={t.invitations}>
       <div className={styles.content}>
         {onBack && (
-          <Button className={styles.back} variant="ghost" onClick={onBack}>
-            <ArrowLeft aria-hidden />
-            {t.back}
-          </Button>
+          <Back className={styles.back} label={t.back} onClick={onBack} />
         )}
         {!owner ? (
           <Notice error>{t.ownerOnly}</Notice>

@@ -4,8 +4,8 @@
   min-height: 0;
   overscroll-behavior: contain;
   scrollbar-width: thin;
-  scrollbar-color: #36536a transparent;
-  padding: 0 4px 15px 0;
+  scrollbar-color: var(--ui-deep) transparent;
+  padding: 0 var(--ui-space-4) var(--ui-space-16) 0;
 }
 .tree :is(h2, h3, .task strong, .why) {
   overflow-wrap: anywhere;
@@ -19,13 +19,13 @@
 .head,
 .progress {
   display: flex;
-  gap: 12px;
+  gap: var(--ui-space-12);
   align-items: center;
 }
 .tree .root {
-  gap: 17px;
-  border-bottom: 1px solid var(--line);
-  padding: 8px 4px 16px 0;
+  gap: var(--ui-space-16);
+  border-bottom: var(--ui-border) solid var(--line);
+  padding: var(--ui-space-8) var(--ui-space-4) var(--ui-space-16) 0;
 }
 .root > svg {
   height: 32px;
@@ -38,26 +38,24 @@
   min-width: 0;
 }
 .root small {
-  color: #9ebacb;
-  font-size: 13px;
+  color: var(--ui-muted);
+  font-size: var(--ui-size-note);
 }
 .tree h2 {
   font:
-    540 clamp(18px, 2.3cqi, 23px)/1.3 Tektur,
-    sans-serif;
-  margin-top: 2px;
+    var(--ui-medium) clamp(var(--ui-size-title), 2.3cqi, var(--ui-size-heading))/var(--ui-leading-row) var(--ui-display);
+  margin-top: var(--ui-space-2);
 }
 .tree h3 {
   font:
-    530 16px/1.35 Onest,
-    sans-serif;
+    var(--ui-medium) var(--ui-size-large)/var(--ui-leading-row) var(--ui-font);
 }
 .tree .branches {
-  padding-left: 16px;
+  padding-left: var(--ui-space-16);
 }
 .branch {
   position: relative;
-  padding: 16px 0 7px 33px;
+  padding: var(--ui-space-16) 0 var(--ui-space-8) 33px;
 }
 .branch::before,
 .branch:not(:last-child)::after {
@@ -67,42 +65,41 @@
   top: 0;
   width: 22px;
   height: 34px;
-  border: solid #3c647b;
-  border-width: 0 0 1px 1px;
-  border-bottom-left-radius: 6px;
+  border: solid var(--ui-line-strong);
+  border-width: 0 0 var(--ui-border) var(--ui-border);
+  border-bottom-left-radius: 0;
 }
 .branch:not(:last-child)::after {
   border: 0;
-  border-left: 1px solid #3c647b;
+  border-left: var(--ui-border) solid var(--ui-line-strong);
   height: 100%;
   border-radius: 0;
 }
 .head {
-  gap: 8px;
+  gap: var(--ui-space-8);
   min-height: 36px;
 }
 .head::before {
   content: "";
   width: 7px;
   height: 7px;
-  border: 1px solid #98e5ff;
+  border: var(--ui-border) solid var(--ui-accent);
   border-radius: 50%;
   position: absolute;
   left: 20px;
   top: 30px;
-  background: #112336;
-  box-shadow: 0 0 9px #7ccfff45;
+  background: var(--ui-elevated);
+  box-shadow: 0 0 9px color-mix(in srgb, var(--ui-accent) 20%, transparent);
 }
 .head .progress {
   margin-left: auto;
 }
 .progress {
   font:
-    520 13px Tektur,
-    sans-serif;
-  color: #b7d7ea;
+    var(--ui-medium) var(--ui-size-note) var(--ui-display);
+  color: var(--ui-text);
   white-space: nowrap;
-  gap: 9px;
+  gap: var(--ui-space-10);
   flex: none;
 }
 .progress[data-finished="true"] {
@@ -112,12 +109,12 @@
   height: 5px;
   width: clamp(64px, 10cqi, 140px);
   border: 0;
-  background: #213d50;
+  background: var(--ui-line);
   appearance: none;
   accent-color: currentColor;
 }
 .progress progress::-webkit-progress-bar {
-  background: #213d50;
+  background: var(--ui-line);
 }
 .progress progress::-webkit-progress-value {
   background: currentColor;
@@ -127,22 +124,22 @@
 }
 .tree .icon,
 .tree .add {
-  color: #95bece;
+  color: var(--ui-muted);
   flex: none;
   min-height: 36px;
-  font-size: 13px;
+  font-size: var(--ui-size-note);
 }
 .tree .icon {
   width: 32px;
 }
 .tree .add {
-  gap: 6px;
-  padding-inline: 10px;
+  gap: var(--ui-space-6);
+  padding-inline: var(--ui-space-10);
   color: var(--ice);
 }
 .tree .add:hover,
 .tree .icon:hover {
-  background: #18334a;
+  background: var(--ui-surface);
 }
 .tree .add:not(.progress + .add) {
   margin-left: auto;
@@ -152,24 +149,24 @@
   height: 15px;
 }
 .tree .why {
-  font-size: 14px;
-  color: #b6cada;
-  line-height: 1.48;
-  margin: 0 0 10px;
+  font-size: var(--ui-size-body);
+  color: var(--ui-muted);
+  line-height: var(--ui-leading-text);
+  margin: 0 0 var(--ui-space-10);
   max-width: 90ch;
 }
 .why span {
-  color: #87cde5;
-  margin-right: 9px;
+  color: var(--ui-accent);
+  margin-right: var(--ui-space-10);
 }
 .tree .tasks {
-  border-left: 1px solid #345266;
-  margin-left: 7px;
-  padding-left: 21px;
+  border-left: var(--ui-border) solid var(--ui-deep);
+  margin-left: var(--ui-space-8);
+  padding-left: var(--ui-space-24);
 }
 .tasks li {
   position: relative;
-  border-bottom: 1px solid #94b2ce20;
+  border-bottom: var(--ui-border) solid color-mix(in srgb, var(--ui-muted) 15%, transparent);
 }
 .tasks li::before {
   position: absolute;
@@ -177,56 +174,54 @@
   right: 100%;
   width: 22px;
   content: "";
-  border-top: 1px solid #345266;
+  border-top: var(--ui-border) solid var(--ui-deep);
 }
 .tree .task {
   display: grid;
   width: 100%;
   min-height: 44px;
   grid-template-columns: minmax(0, 1fr) minmax(0, 27%) 124px 18px;
-  gap: 12px;
-  padding: 8px 10px;
+  gap: var(--ui-space-12);
+  padding: var(--ui-space-8) var(--ui-space-10);
 }
 .task strong {
   font:
-    480 14px Onest,
-    sans-serif;
+    var(--ui-medium) var(--ui-size-body) var(--ui-font);
 }
 .task:hover {
-  background: #729fbe10;
+  background: color-mix(in srgb, var(--ui-muted) 5%, transparent);
 }
 .task > span:nth-last-child(2) {
   font:
-    490 13px Onest,
-    sans-serif;
+    var(--ui-medium) var(--ui-size-note) var(--ui-font);
 }
 .task .arrow {
-  color: #80a4bb;
+  color: var(--ui-muted);
   width: 14px;
 }
 .tree .empty {
   color: var(--soft);
-  font-size: 13px;
-  margin-top: 3px;
+  font-size: var(--ui-size-note);
+  margin-top: var(--ui-space-4);
 }
 @container tasks (max-width:780px) {
   .tree .root {
     flex-wrap: wrap;
-    gap: 10px;
+    gap: var(--ui-space-10);
   }
   .progress progress {
     width: 64px;
   }
   .tree .task {
     grid-template-columns: minmax(0, 1fr) minmax(0, 27%) 105px 14px;
-    gap: 8px;
+    gap: var(--ui-space-8);
   }
 }
 @container tasks (max-width:620px) {
   .tree .root {
     display: grid;
     grid-template-columns: 26px minmax(0, 1fr) auto;
-    padding: 2px 0 13px;
+    padding: var(--ui-space-2) 0 var(--ui-space-12);
   }
   .root > svg {
     width: 24px;
@@ -239,20 +234,20 @@
   .root > button {
     grid-column: 3;
     grid-row: 1/3;
-    padding-inline: 9px;
-    font-size: 13px;
+    padding-inline: var(--ui-space-10);
+    font-size: var(--ui-size-note);
   }
   .tree h2 {
-    font-size: 17px;
+    font-size: var(--ui-size-large);
   }
   .tree h3 {
-    font-size: 15px;
+    font-size: var(--ui-size-large);
   }
   .tree .branches {
-    padding-left: 10px;
+    padding-left: var(--ui-space-10);
   }
   .branch {
-    padding: 11px 0 9px 17px;
+    padding: var(--ui-space-12) 0 var(--ui-space-10) var(--ui-space-16);
   }
   .branch::before {
     height: 29px;
@@ -265,7 +260,7 @@
     height: 6px;
   }
   .head {
-    gap: 3px;
+    gap: var(--ui-space-4);
   }
   .head .progress progress {
     display: none;
@@ -280,11 +275,11 @@
     display: none;
   }
   .tree .why {
-    font-size: 13px;
+    font-size: var(--ui-size-note);
   }
   .tree .tasks {
-    margin-left: 1px;
-    padding-left: 12px;
+    margin-left: var(--ui-border);
+    padding-left: var(--ui-space-12);
   }
   .tasks li::before {
     width: 13px;
@@ -292,8 +287,8 @@
   }
   .tree .task {
     grid-template-columns: minmax(0, 1fr) auto 12px;
-    gap: 6px 8px;
-    padding: 9px 2px;
+    gap: var(--ui-space-6) var(--ui-space-8);
+    padding: var(--ui-space-10) var(--ui-space-2);
   }
   .task strong {
     grid-column: 1/3;
@@ -307,8 +302,8 @@
   }
   .task > span:nth-last-child(2) {
     grid-column: 2/4;
-    gap: 4px;
-    font-size: 12px;
+    gap: var(--ui-space-4);
+    font-size: var(--ui-size-small);
   }
   .task > span svg {
     width: 14px;
@@ -320,15 +315,15 @@
     display: none;
   }
   .tree .root {
-    column-gap: 6px;
+    column-gap: var(--ui-space-6);
   }
   .root > button {
-    font-size: 12px;
+    font-size: var(--ui-size-small);
   }
   .progress progress {
     width: 42px;
   }
   .head .progress {
-    font-size: 11px;
+    font-size: var(--ui-size-small);
   }
 }

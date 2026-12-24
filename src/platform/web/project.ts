@@ -1,4 +1,4 @@
-import { api, apiWrite, ApiError } from "./api";
+import { api, apiWrite, ApiError, pollVisible } from "./api";
 import { refusalText } from "./refusals";
 import { currentLanguage, type Copy } from "./ui/locale";
 import type { Session } from "@contract";
@@ -153,19 +153,10 @@ export class ProjectClient<R extends Record<string, unknown>> {
   }
   listen(callback: (keys: Set<Key<R>>, message?: string) => void) {
     this.subscriber = callback;
-    const refresh = () => {
-      void this.poll();
-    };
-    const timer = window.setInterval(refresh, 1800);
-    const members = window.setInterval(() => {
-      if (!document.hidden) void this.refreshPeople();
-    }, 5000);
-    document.addEventListener("visibilitychange", refresh);
+    const stops = [pollVisible(1800, () => this.poll()), pollVisible(5000, () => this.refreshPeople())];
     return () => {
       this.subscriber = undefined;
-      clearInterval(timer);
-      clearInterval(members);
-      document.removeEventListener("visibilitychange", refresh);
+      for (const stop of stops) stop();
     };
   }
   async idle() {

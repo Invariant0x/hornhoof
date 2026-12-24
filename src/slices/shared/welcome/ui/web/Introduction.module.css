@@ -1,14 +1,14 @@
 .dialog {
   --frame-cut: 20px;
-  --edge: linear-gradient(125deg, #a8def6, #31516b 27%, #203a4f 69%, #76b9d6);
+  --edge: var(--ui-ground-rim);
   --face:
-    radial-gradient(#7acbff1c 1px, transparent 1.2px) 2px 2px/24px 24px,
-    linear-gradient(90deg, #739dbc0e 1px, transparent 1px) 14px 14px/96px 96px,
-    linear-gradient(#739dbc0e 1px, transparent 1px) 14px 14px/96px 96px,
-    radial-gradient(ellipse at 7% 0%, #182f40fa, #0a1725fc 74%);
+    radial-gradient(var(--ui-grid-dot) 1px, transparent 1.2px) 2px 2px/24px 24px,
+    linear-gradient(90deg, var(--ui-grid-line) 1px, transparent 1px) 14px 14px/96px 96px,
+    linear-gradient(var(--ui-grid-line) 1px, transparent 1px) 14px 14px/96px 96px,
+    var(--ui-ground-window);
   position: fixed;
   inset: 0;
-  padding: 1px;
+  padding: var(--ui-border);
   box-sizing: border-box;
   overflow: hidden;
   width: min(550px, calc(100vw - 32px));
@@ -16,14 +16,13 @@
   height: fit-content;
   margin: auto;
   max-height: calc(100dvh - 32px);
-  color: #e4f2ff;
+  color: var(--ui-text);
   font:
-    460 15px/1.52 Onest,
-    sans-serif;
+    var(--ui-regular) var(--ui-size-large)/var(--ui-leading-text) var(--ui-font);
   color-scheme: dark;
 }
 .dialog::backdrop {
-  background: radial-gradient(ellipse at 54% 47%, #050d1b55, #010712be);
+  background: var(--ui-ground-shade);
   backdrop-filter: blur(5px);
 }
 .panel {
@@ -34,7 +33,7 @@
   overflow: hidden;
 }
 .panel header {
-  padding: 14px 26px 0;
+  padding: var(--ui-space-12) var(--ui-space-24) 0;
   position: relative;
   z-index: 2;
 }
@@ -42,48 +41,47 @@
   display: flex;
   align-items: center;
   min-height: 40px;
-  gap: 8px;
+  gap: var(--ui-space-8);
 }
 .bar > span {
   margin-right: auto;
   font:
-    610 16px/1.16 Tektur,
-    sans-serif;
-  color: #d7efff;
+    var(--ui-bold) var(--ui-size-large)/var(--ui-leading-title) var(--ui-display);
+  color: var(--ui-text);
 }
 button.close {
   min-height: 0;
   display: grid;
   place-items: center;
-  color: #abd2e5;
-  padding: 7px;
+  color: var(--ui-accent);
+  padding: var(--ui-space-8);
 }
 .progress {
   display: grid;
-  gap: 6px;
-  margin-top: 13px;
+  gap: var(--ui-space-6);
+  margin-top: var(--ui-space-12);
 }
 .progress > span {
   height: 3px;
-  background: #2b455b;
+  background: var(--ui-line);
 }
 .progress > [data-done="true"] {
-  background: #98e5ff;
-  box-shadow: 0 0 9px #66daff4f;
+  background: var(--ui-accent);
+  box-shadow: 0 0 9px color-mix(in srgb, var(--ui-accent) 35%, transparent);
 }
 .panel > section {
   min-height: 0;
-  padding: 25px 26px 26px;
+  padding: var(--ui-space-24) var(--ui-space-24) var(--ui-space-24);
   overflow: auto;
   overscroll-behavior: contain;
-  scrollbar-color: #416f88 transparent;
+  scrollbar-color: color-mix(in srgb, var(--ui-accent) 50%, var(--ui-bg)) transparent;
   scrollbar-width: thin;
 }
 .heading {
   display: flex;
   align-items: center;
-  gap: 18px;
-  margin-bottom: 22px;
+  gap: var(--ui-space-16);
+  margin-bottom: var(--ui-space-24);
 }
 .mark {
   flex-shrink: 0;
@@ -91,23 +89,23 @@ button.close {
   place-items: center;
   width: 88px;
   height: 102px;
-  color: #98e5ff;
+  color: var(--ui-accent);
   --frame-cut: 10px;
-  --edge: #4a7a96;
+  --edge: color-mix(in srgb, var(--ui-accent) 50%, var(--ui-bg));
   --face:
-    radial-gradient(circle at 50% 38%, #7acbff24, transparent 68%),
-    linear-gradient(160deg, #1a3347, #0d1c2b);
+    radial-gradient(circle at 50% 38%, color-mix(in srgb, var(--ui-accent) 15%, transparent), transparent 68%),
+    linear-gradient(160deg, var(--ui-surface), var(--ui-elevated));
   transition: color 0.25s ease;
 }
 .mark svg {
   width: 56%;
   height: auto;
-  filter: drop-shadow(0 0 7px #66daff55);
+  filter: drop-shadow(0 0 7px color-mix(in srgb, var(--ui-accent) 35%, transparent));
   transition: transform 0.35s ease;
 }
 .mark:hover,
 .heading:focus-within .mark {
-  color: #c4f1ff;
+  color: var(--ui-text);
 }
 .mark:hover svg,
 .heading:focus-within .mark svg {
@@ -118,33 +116,31 @@ button.close {
   height: 62px;
 }
 .kicker {
-  color: #90ddf6;
+  color: var(--ui-accent);
   text-transform: uppercase;
   font:
-    560 12px/1.4 Tektur,
-    sans-serif;
-  letter-spacing: 0.08em;
+    var(--ui-medium) var(--ui-size-small)/var(--ui-leading-text) var(--ui-display);
+  letter-spacing: var(--ui-tracking-caps);
 }
 .heading h1 {
-  color: #ebf6ff;
+  color: var(--ui-text);
   font:
-    630 clamp(21px, 5.5vw, 27px)/1.15 Tektur,
-    sans-serif;
-  letter-spacing: -0.015em;
-  margin: 7px 0 0;
+    var(--ui-bold) clamp(var(--ui-size-heading), 5.5vw, 27px)/var(--ui-leading-title) var(--ui-display);
+  letter-spacing: normal;
+  margin: var(--ui-space-8) 0 0;
   outline: none;
   text-wrap: balance;
 }
 .heading[data-step="1"] h1 {
-  font-size: clamp(25px, 5.7vw, 33px);
+  font-size: clamp(var(--ui-size-heading), 5.7vw, 33px);
 }
 .form {
   display: grid;
-  gap: 15px;
+  gap: var(--ui-space-16);
   min-width: 0;
 }
 .form label {
-  gap: 6px;
+  gap: var(--ui-space-6);
 }
 .form input {
   min-height: 46px;
@@ -152,13 +148,13 @@ button.close {
 .actions {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
-  gap: 12px;
-  margin-top: 6px;
+  gap: var(--ui-space-12);
+  margin-top: var(--ui-space-6);
 }
 .dialog .start,
-.actions button {
+.actions button[type="submit"] {
   min-height: 45px;
-  font-size: 15px;
+  font-size: var(--ui-size-large);
 }
 .dialog .start {
   width: 100%;
@@ -178,17 +174,17 @@ button.close {
     width: calc(100vw - 22px);
   }
   .panel header {
-    padding: 11px 18px 0;
+    padding: var(--ui-space-12) var(--ui-space-16) 0;
   }
   .bar > span {
-    font-size: 14px;
+    font-size: var(--ui-size-body);
   }
   .panel > section {
-    padding: 20px 18px;
+    padding: var(--ui-space-24) var(--ui-space-16);
   }
   .heading {
-    gap: 13px;
-    margin-bottom: 19px;
+    gap: var(--ui-space-12);
+    margin-bottom: var(--ui-space-16);
   }
   .mark {
     width: 70px;
@@ -198,16 +194,16 @@ button.close {
     width: 47px;
     height: 56px;
   }
-  .actions button {
-    padding-inline: 12px;
+  .actions button[type="submit"] {
+    padding-inline: var(--ui-space-12);
   }
 }
 @media (max-height: 520px) {
   .panel > section {
-    padding-block: 15px;
+    padding-block: var(--ui-space-16);
   }
   .panel header {
-    padding-top: 6px;
+    padding-top: var(--ui-space-6);
   }
   .mark,
   .heading[data-step="1"] .mark {
@@ -215,9 +211,9 @@ button.close {
     height: 62px;
   }
   .heading {
-    margin-bottom: 12px;
+    margin-bottom: var(--ui-space-12);
   }
   .progress {
-    margin-top: 4px;
+    margin-top: var(--ui-space-4);
   }
 }

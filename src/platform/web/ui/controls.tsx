@@ -113,7 +113,7 @@ export function Loading({ text, error, onRetry }: { text: string; error?: ReactN
 export function MemberSettingsIcon(props: ComponentPropsWithRef<"svg">) {
   return (
     <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-      strokeWidth="1.65" strokeLinecap="square" strokeLinejoin="miter" {...props}>
+      strokeWidth="2" strokeLinecap="square" strokeLinejoin="miter" {...props}>
       <path d="M3 7H7M11 7H21M7 5H11V9H7ZM3 17H13M17 17H21M13 15H17V19H13Z" />
     </svg>
   );
@@ -134,6 +134,7 @@ export function BrandMark() {
   );
 }
 
+export { Back } from "./Back";
 export { LanguageMenu } from "./LanguageMenu";
 export { Select, type SelectOption, type SelectProps } from "./Select";
 export { Checkbox } from "./Checkbox";

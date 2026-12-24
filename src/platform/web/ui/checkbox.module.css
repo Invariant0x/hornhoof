@@ -1,14 +1,14 @@
 .check {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--ui-space-8);
   cursor: pointer;
 }
 .check:has(input:disabled) {
   cursor: default;
 }
 .check:has(input:focus-visible) {
-  outline: 2px solid var(--ui-frame-focus);
+  outline: var(--ui-border-bold) solid var(--ui-frame-focus);
   outline-offset: -2px;
 }
 .mark {

@@ -5,22 +5,22 @@
   --pad: 16px;
   /* How far an agent stands to the right of its person: in the list and in a group's letters. */
   --owned: 14px;
-  --line: var(--ui-line, #294356);
-  --ink: var(--ui-text, #e5f0fa);
-  --soft: var(--ui-muted, #a3bdcf);
-  --ice: var(--ui-accent, #9ae7ff);
-  --deep: var(--ui-elevated, #102133);
-  --panel: var(--ui-surface, #142c40);
-  --good: var(--ui-success, #77e0bf);
-  --warn: var(--ui-attention, #f2ba7f);
-  --bad: var(--ui-error, #ffa2a3);
+  --line: var(--ui-line);
+  --ink: var(--ui-text);
+  --soft: var(--ui-muted);
+  --ice: var(--ui-accent);
+  --deep: var(--ui-elevated);
+  --panel: var(--ui-surface);
+  --good: var(--ui-success);
+  --warn: var(--ui-attention);
+  --bad: var(--ui-error);
   container: workchat / inline-size;
   width: 100%;
   height: 100%;
   min-height: 0;
   min-width: 0;
   color: var(--ink);
-  font: 470 14px/1.42 var(--ui-font, Onest, sans-serif);
+  font: var(--ui-regular) var(--ui-size-body)/var(--ui-leading-text) var(--ui-font, Onest, sans-serif);
   color-scheme: dark;
 }
 .frame * {
@@ -33,7 +33,7 @@
   overflow-wrap: anywhere;
 }
 .frame small {
-  font: 450 12px/1.38 var(--ui-font, Onest, sans-serif);
+  font: var(--ui-regular) var(--ui-size-small)/var(--ui-leading-row) var(--ui-font, Onest, sans-serif);
   color: var(--soft);
 }
 /* The chat's own plain buttons (a row, a link); Hornhoof's buttons from #controls carry `data-tone` and keep their look. */
@@ -50,7 +50,7 @@
 .frame button:where(:not([data-tone])):focus-visible,
 .frame input:focus-visible,
 .frame textarea:focus-visible {
-  outline: 2px solid var(--ice);
+  outline: var(--ui-border-bold) solid var(--ice);
   outline-offset: 1px;
 }
 .frame svg {
@@ -70,10 +70,10 @@
 .list {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--ui-space-12);
   min-height: 0;
   padding: 0 var(--pad) var(--pad) 0;
-  border-right: 1px solid var(--line);
+  border-right: var(--ui-border) solid var(--line);
 }
 .people {
   flex: 1;
@@ -87,9 +87,9 @@
 .person {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding-right: 8px;
-  border-left: 2px solid transparent;
+  gap: var(--ui-space-6);
+  padding-right: var(--ui-space-8);
+  border-left: var(--ui-border-bold) solid transparent;
 }
 .person[data-current] {
   border-left-color: var(--ice);
@@ -103,17 +103,17 @@
   margin-left: var(--owned);
 }
 .owner {
-  padding: 10px 8px 2px;
+  padding: var(--ui-space-10) var(--ui-space-8) var(--ui-space-2);
   color: var(--soft);
-  font-size: 12px;
+  font-size: var(--ui-size-small);
 }
 .pick {
   display: flex;
   flex: 1;
   align-items: center;
-  gap: 10px;
+  gap: var(--ui-space-10);
   min-height: 56px;
-  padding: 8px;
+  padding: var(--ui-space-8);
   border: 0;
   background: transparent;
   text-align: left;
@@ -122,7 +122,7 @@
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 1px;
+  gap: var(--ui-border);
   overflow: hidden;
 }
 .who strong,
@@ -134,21 +134,21 @@
 .choice {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--ui-space-10);
   min-height: 44px;
-  padding: 6px 8px;
+  padding: var(--ui-space-6) var(--ui-space-8);
   cursor: pointer;
 }
 .choice:hover, .choice:has(:checked) { background: var(--panel); }
 .hint {
-  padding: 8px 14px;
+  padding: var(--ui-space-8) var(--ui-space-12);
   color: var(--soft);
 }
 .listFoot {
   display: grid;
-  gap: 8px;
-  padding-top: 12px;
-  border-top: 1px solid var(--line);
+  gap: var(--ui-space-8);
+  padding-top: var(--ui-space-12);
+  border-top: var(--ui-border) solid var(--line);
 }
 
 /* Right: the dialog or the host's meeting. */
@@ -169,28 +169,28 @@
 /* The way back from a service's panel: plain, on top, before the panel. */
 .toChats {
   align-self: flex-start;
-  margin-bottom: 8px;
+  margin-bottom: var(--ui-space-8);
   /* The words stand on the line of the panel's heading, not a button's padding further in. */
-  margin-inline-start: -15px;
+  margin-inline-start: calc(-1 * var(--ui-space-6));
 }
 .head {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 0 0 12px;
-  border-bottom: 1px solid var(--line);
+  gap: var(--ui-space-12);
+  padding: 0 0 var(--ui-space-12);
+  border-bottom: var(--ui-border) solid var(--line);
 }
 .who .mentions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--ui-space-8);
   overflow-x: auto;
 }
 .mentions button {
   flex: none;
   border: 0;
   background: none;
-  padding: 4px 2px;
+  padding: var(--ui-space-4) var(--ui-space-2);
 }
 .frame .mentions button {
   color: var(--ice);
@@ -199,7 +199,7 @@
   text-decoration: underline;
 }
 .head:focus-visible {
-  outline: 2px solid var(--ice);
+  outline: var(--ui-border-bold) solid var(--ice);
   outline-offset: 2px;
 }
 .state {
@@ -210,7 +210,7 @@
 }
 .tools {
   display: flex;
-  gap: 6px;
+  gap: var(--ui-space-6);
 }
 .frame .icon {
   width: 43px;
@@ -235,7 +235,7 @@
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--ui-space-8);
   min-height: 0;
   padding: var(--pad) 0;
   overflow-y: auto;
@@ -243,7 +243,7 @@
 }
 .placeholder {
   margin: auto;
-  padding: 16px;
+  padding: var(--ui-space-16);
   color: var(--soft);
   text-align: center;
 }
@@ -252,7 +252,7 @@
   max-width: 80%;
   margin: 0;
   color: var(--soft);
-  font-size: 13px;
+  font-size: var(--ui-size-note);
   text-align: right;
 }
 .welcome {
@@ -274,8 +274,8 @@
 }
 .welcome figcaption {
   margin-top: min(4cqh, 22px);
-  font: 510 clamp(17px, 3.5cqi, 26px)/1.25 var(--ui-display, Tektur, Onest, sans-serif);
-  letter-spacing: 0.01em;
+  font: var(--ui-medium) clamp(var(--ui-size-large), 3.5cqi, var(--ui-size-heading))/var(--ui-leading-title) var(--ui-display, Tektur, Onest, sans-serif);
+  letter-spacing: var(--ui-tracking);
   text-wrap: balance;
 }
 .row .bubble {
@@ -286,7 +286,7 @@
   /* A wide table or code scrolls inside the bubble, not the page. */
   min-width: 0;
   max-width: 100%;
-  padding: 10px 14px;
+  padding: var(--ui-space-10) var(--ui-space-12);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -305,16 +305,16 @@
   white-space: nowrap;
 }
 .dialog[data-dragging] {
-  outline: 2px dashed var(--ice);
+  outline: var(--ui-border-bold) dashed var(--ice);
   outline-offset: -4px;
-  background: #84dbff12;
+  background: color-mix(in srgb, var(--ui-accent) 5%, transparent);
 }
 .composer {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 12px 0 var(--pad);
-  border-top: 1px solid var(--line);
+  gap: var(--ui-space-8);
+  padding: var(--ui-space-12) 0 var(--pad);
+  border-top: var(--ui-border) solid var(--line);
 }
 .notice {
   color: var(--warn);
@@ -325,17 +325,17 @@
 .actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--ui-space-8);
 }
 .entry {
   position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
-  gap: 8px;
-  padding: 6px;
-  border: 1px solid #395469;
-  background: #081623;
+  gap: var(--ui-space-8);
+  padding: var(--ui-space-6);
+  border: var(--ui-border) solid var(--ui-deep);
+  background: var(--ui-bg);
 }
 .entry:focus-within {
   border-color: var(--ice);
@@ -347,7 +347,7 @@
   max-height: 160px;
   resize: none;
   field-sizing: content;
-  padding: 11px 2px;
+  padding: var(--ui-space-12) var(--ui-space-2);
   border: 0;
   background: transparent;
   color: var(--ink);
@@ -395,23 +395,23 @@
   list-style: none;
 }
 .section {
-  margin: 10px 0 4px;
+  margin: var(--ui-space-10) 0 var(--ui-space-4);
   color: var(--soft);
-  font: 600 11px/1.2 var(--ui-display, Tektur, sans-serif);
-  letter-spacing: 0.08em;
+  font: var(--ui-bold) var(--ui-size-small)/var(--ui-leading-title) var(--ui-display, Tektur, sans-serif);
+  letter-spacing: var(--ui-tracking-caps);
   text-transform: uppercase;
 }
 .by,
 .via {
   display: block;
-  margin-bottom: 2px;
+  margin-bottom: var(--ui-space-2);
 }
 .by {
   color: var(--ice);
 }
 .frame .more {
   display: block;
-  margin-top: 6px;
+  margin-top: var(--ui-space-6);
   padding: 0;
   border: 0;
   background: none;
@@ -426,7 +426,7 @@
 .row {
   display: flex;
   align-items: flex-end;
-  gap: 8px;
+  gap: var(--ui-space-8);
   max-width: min(84%, 700px);
   align-self: flex-start;
 }
@@ -439,7 +439,7 @@
 }
 .row .face {
   --portrait: 32px;
-  --initial: 12px;
+  --initial: var(--ui-size-small);
 }
 @container workchat (max-width: 640px) {
   .row {
@@ -451,5 +451,5 @@
 .unread {
   margin: 0;
   color: var(--ice);
-  font-weight: 600;
+  font-weight: var(--ui-bold);
 }

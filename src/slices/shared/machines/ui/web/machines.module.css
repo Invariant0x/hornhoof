@@ -2,43 +2,42 @@
   container: machine / inline-size;
   min-width: 0;
   display: grid;
-  gap: 10px;
-  color: #d7e9f7;
+  gap: var(--ui-space-10);
+  color: var(--ui-text);
   font:
-    450 14px/1.42 Onest,
-    sans-serif;
+    var(--ui-regular) var(--ui-size-body)/var(--ui-leading-text) var(--ui-font);
 }
 .body {
   display: grid;
-  gap: 12px;
+  gap: var(--ui-space-12);
   min-width: 0;
 }
 .panel > .body {
-  border-left: 2px solid #74b0c5;
-  padding: 6px 0 8px 16px;
+  border-left: var(--ui-border-bold) solid var(--ui-accent);
+  padding: var(--ui-space-6) 0 var(--ui-space-8) var(--ui-space-16);
 }
 .body > p {
   margin: 0;
-  color: #aac4d9;
+  color: var(--ui-muted);
   overflow-wrap: anywhere;
 }
 .body > p strong {
-  color: #b7eeff;
+  color: var(--ui-accent);
   white-space: nowrap;
-  font-weight: 520;
+  font-weight: var(--ui-medium);
 }
 .footer,
 .row {
   display: flex;
   min-width: 0;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--ui-space-8);
   align-items: center;
 }
 .footer {
-  padding-top: 16px;
+  padding-top: var(--ui-space-16);
   justify-content: space-between;
-  gap: 12px 20px;
+  gap: var(--ui-space-12) var(--ui-space-24);
 }
 @container machine (max-width: 480px) {
   .footer > .row { flex-basis: 100%; }
@@ -59,12 +58,12 @@ form.body .row > label {
   min-height: 83px;
   min-width: 0;
   box-sizing: border-box;
-  border: 1px solid #38556d;
-  background: #071622;
-  padding-right: 4px;
+  border: var(--ui-border) solid var(--ui-deep);
+  background: var(--ui-bg);
+  padding-right: var(--ui-space-4);
 }
 .command:focus-within {
-  outline: 2px solid var(--ui-frame-focus);
+  outline: var(--ui-border-bold) solid var(--ui-frame-focus);
   outline-offset: -2px;
 }
 .link {
@@ -74,13 +73,13 @@ form.body .row > label {
   background: transparent;
   border: 0;
   outline: none;
-  padding: 9px 12px;
+  padding: var(--ui-space-10) var(--ui-space-12);
   resize: none;
   field-sizing: content;
   min-height: 81px;
-  font: 14px/1.5 ui-monospace, monospace;
+  font: var(--ui-size-body)/var(--ui-leading-text) ui-monospace, monospace;
   overflow-wrap: anywhere;
-  color: #b7eeff;
+  color: var(--ui-accent);
   user-select: text;
   -webkit-user-select: text;
 }
@@ -91,7 +90,7 @@ form.body .row > label {
   color: var(--ui-accent);
 }
 .command .copy:hover {
-  --face: #15344a;
+  --face: var(--ui-surface);
 }
 .command .copy svg {
   width: 19px;
@@ -100,10 +99,10 @@ form.body .row > label {
 .feedback {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--ui-space-10);
   flex-wrap: wrap;
-  padding: 9px 12px;
-  color: #aac4d9;
+  padding: var(--ui-space-10) var(--ui-space-12);
+  color: var(--ui-muted);
 }
 .feedback > svg {
   width: 18px;
@@ -117,15 +116,15 @@ form.body .row > label {
 }
 @container machine (max-width:640px) {
   .panel > .body {
-    padding-left: 11px;
+    padding-left: var(--ui-space-12);
   }
   .row > button {
     flex: 1 1 auto;
-    padding-inline: 9px;
+    padding-inline: var(--ui-space-10);
   }
   .system { flex-basis: 100%; }
-  .link { font-size: 13px; word-break: break-all; }
-  .command .copy { align-self: flex-start; margin-top: 3px; }
+  .link { font-size: var(--ui-size-note); word-break: break-all; }
+  .command .copy { align-self: flex-start; margin-top: var(--ui-space-4); }
   @supports not (field-sizing: content) {
     .link { min-height: 12em; }
   }

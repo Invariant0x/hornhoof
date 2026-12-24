@@ -3,7 +3,6 @@ import { candidate } from "./avatars";
 import { useContext, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import type { CrewPanelProps, Directory, Member } from "@contract";
 import {
-  ArrowLeft,
   Camera,
   Check,
   ChevronRight,
@@ -17,7 +16,7 @@ import {
   SquareTerminal,
   Fingerprint,
 } from "lucide-react";
-import { Button, Notice, Select, Window, Field } from "#controls";
+import { Back, Button, Notice, Select, Window, Field } from "#controls";
 import { useCopy, useLocale } from "#locale";
 import { connectionCopy } from "./connectCopy";
 import { officerOf } from "./aboard";
@@ -295,9 +294,7 @@ export default function Profile(props: Props) {
         }}
       >
         <header>
-          <Button variant="ghost" aria-label={text.back} onClick={() => link("profile")}>
-            <ArrowLeft />
-          </Button>
+          <Back compact label={text.back} onClick={() => link("profile")} />
           <h3>{text.choose}</h3>
         </header>
         <div>
@@ -330,10 +327,7 @@ export default function Profile(props: Props) {
   }
   return (
     <>
-      <Button variant="ghost" className={ui.back} onClick={props.cancel}>
-        <ArrowLeft />
-        {crew.back}
-      </Button>
+      <Back className={ui.back} label={crew.back} onClick={props.cancel} />
       <form className={s.profile} onSubmit={submit} data-limited={limited}>
         <fieldset disabled={locked}>
           {ready.length > 0 && (

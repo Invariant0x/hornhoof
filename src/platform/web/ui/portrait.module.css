@@ -8,15 +8,15 @@
   height: var(--portrait, 40px);
   flex: none;
   isolation: isolate;
-  color: #b7eeff;
-  font: 600 var(--initial, 14px)/1 var(--ui-display, Tektur, sans-serif);
+  color: var(--ui-accent);
+  font: var(--ui-bold) var(--initial, var(--ui-size-body))/1 var(--ui-display);
 }
 .face::before {
   content: "";
   position: absolute;
   inset: 0;
   z-index: -1;
-  background: linear-gradient(135deg, #265362, #122e40);
+  background: linear-gradient(135deg, var(--ui-deep), var(--ui-surface));
   clip-path: var(--ui-cut);
 }
 .face[data-online]::after {
@@ -27,8 +27,8 @@
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--ui-success, #77e0bf);
-  box-shadow: 0 0 0 2px var(--ui-elevated, #102133);
+  background: var(--ui-success);
+  box-shadow: 0 0 0 2px var(--ui-elevated);
 }
 .photo {
   position: absolute;

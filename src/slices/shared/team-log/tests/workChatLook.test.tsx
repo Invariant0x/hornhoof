@@ -24,10 +24,10 @@ test("two columns straight inside the chat, dialogs then the conversation, and n
   expect(out).not.toContain("Communications<");
 });
 
-test("the actions are Hornhoof's own buttons: connect, terminal and profile, send, back", () => {
+test("the actions are Hornhoof's own buttons: connect, terminal and profile, send", () => {
   const out = html(props());
   const toned = (label: string) => new RegExp(`<button[^>]*data-tone="[a-z]+"[^>]*aria-label="${label}"|<button[^>]*aria-label="${label}"[^>]*data-tone=`);
-  for (const label of ["Terminal", "Profile", "Send", "Back"]) {
+  for (const label of ["Terminal", "Profile", "Send"]) {
     expect(out, label).toMatch(toned(label));
   }
   expect(out.match(/<button[^>]*data-tone="secondary"/g)?.length).toBe(1);

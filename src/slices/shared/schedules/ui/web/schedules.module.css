@@ -1,14 +1,13 @@
 .panel {
   display: grid;
-  gap: 12px;
-  padding: 14px 16px;
-  color: #d4eafa;
+  gap: var(--ui-space-12);
+  padding: var(--ui-space-12) var(--ui-space-16);
+  color: var(--ui-text);
   font:
-    460 14px/1.4 Onest,
-    sans-serif;
+    var(--ui-regular) var(--ui-size-body)/var(--ui-leading-text) var(--ui-font);
   text-align: left;
-  --edge: #395469;
-  --face: #0d1e2e;
+  --edge: var(--ui-deep);
+  --face: var(--ui-elevated);
 }
 
 .header {
@@ -16,34 +15,33 @@
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
-  gap: 8px;
+  gap: var(--ui-space-8);
 }
 
 .titleGroup {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: var(--ui-space-8);
 }
 
 .title {
   margin: 0;
   font:
-    600 15px/1.25 Tektur,
-    sans-serif;
-  letter-spacing: 0.02em;
-  color: #e8f6ff;
+    var(--ui-bold) var(--ui-size-large)/var(--ui-leading-title) var(--ui-display);
+  letter-spacing: var(--ui-tracking);
+  color: var(--ui-text);
 }
 
 .actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--ui-space-8);
 }
 
 .list {
   display: grid;
-  gap: 8px;
+  gap: var(--ui-space-8);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -51,15 +49,15 @@
 
 .plan {
   display: grid;
-  gap: 6px;
-  padding: 10px 12px;
-  border: 1px solid #2c465c;
-  background: #102436;
+  gap: var(--ui-space-6);
+  padding: var(--ui-space-10) var(--ui-space-12);
+  border: var(--ui-border) solid var(--ui-line);
+  background: var(--ui-elevated);
 }
 
 .planHeld {
-  border-color: #8f5662;
-  background: #231824;
+  border-color: color-mix(in srgb, var(--ui-error) 60%, var(--ui-bg));
+  background: color-mix(in srgb, var(--ui-error) 20%, var(--ui-bg));
 }
 
 .planTop {
@@ -67,25 +65,25 @@
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
-  gap: 8px;
+  gap: var(--ui-space-8);
 }
 
 .badges {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: var(--ui-space-6);
 }
 
 .scheduleLabel {
-  font-weight: 600;
-  color: #eef8ff;
+  font-weight: var(--ui-bold);
+  color: var(--ui-glint);
 }
 
 .orderText {
   margin: 0;
-  font-size: 13px;
-  color: #bfd7e8;
+  font-size: var(--ui-size-note);
+  color: var(--ui-text);
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -93,43 +91,42 @@
 .meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
-  font-size: 12px;
-  color: #8fb0c7;
+  gap: var(--ui-space-10);
+  font-size: var(--ui-size-small);
+  color: var(--ui-accent);
 }
 
 .warning {
   margin: 0;
-  font-size: 12px;
-  color: #ffb1a6;
+  font-size: var(--ui-size-small);
+  color: var(--ui-error);
 }
 
 .empty {
   margin: 0;
-  color: #9ab5ca;
-  font-size: 13px;
+  color: var(--ui-muted);
+  font-size: var(--ui-size-note);
 }
 
 .form {
   display: grid;
-  gap: 10px;
-  padding-top: 8px;
-  border-top: 1px solid #243b4e;
+  gap: var(--ui-space-10);
+  padding-top: var(--ui-space-8);
+  border-top: var(--ui-border) solid var(--ui-line);
 }
 
 .row {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--ui-space-8);
   align-items: end;
 }
 
 .selectField {
   display: grid;
-  gap: 6px;
+  gap: var(--ui-space-6);
   min-width: 140px;
-  color: #c9dae8;
+  color: var(--ui-text);
   font:
-    480 14px/1.4 Onest,
-    sans-serif;
+    var(--ui-medium) var(--ui-size-body)/var(--ui-leading-text) var(--ui-font);
 }

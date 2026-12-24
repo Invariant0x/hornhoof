@@ -3,7 +3,7 @@
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 10px;
+  gap: var(--ui-space-10);
   text-align: left;
 }
 .root h3 {

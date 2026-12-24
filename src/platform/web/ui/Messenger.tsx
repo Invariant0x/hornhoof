@@ -1,6 +1,6 @@
 import { useEffect, useState, type ComponentType, type ReactNode, type SVGProps } from "react";
 import { useCopy, type Copy } from "#locale";
-import { keepSame, pollVisible } from "#api";
+import { keepSame, left, pollVisible } from "#api";
 import { Button, ButtonLink, CutFrame } from "./controls";
 import s from "./messenger.module.css";
 
@@ -93,7 +93,7 @@ export function useMessengerOverview<T>(load: () => Promise<T>, paused: boolean)
     () =>
       pollVisible(30_000, async (signal) => {
         const next = await load().catch(() => undefined);
-        if (!signal.aborted) setOverview(keepSame<T | undefined>(next));
+        if (!left(signal)) setOverview(keepSame<T | undefined>(next));
       }),
     [load, paused],
   );

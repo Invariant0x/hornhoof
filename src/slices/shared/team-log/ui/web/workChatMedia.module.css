@@ -1,10 +1,10 @@
 /* The work chat's own parts of files: what became of them, the composer's tray of waiting files and
    the voice recorder. The list of files itself is the platform's `Files`. */
 .delivery {
-  color: var(--ui-muted, #a3bdcf);
+  color: var(--ui-muted);
 }
 .delivery[data-outcome="not_delivered"] {
-  color: var(--ui-attention, #f2ba7f);
+  color: var(--ui-attention);
 }
 .tray {
   display: contents;
@@ -17,21 +17,21 @@
 .pending {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--ui-space-6);
   margin: 0;
   padding: 0;
   list-style: none;
 }
 /* Named twice: the frame's own edge and face are one class. */
 .chip.chip {
-  --edge: var(--ui-line, #294356);
-  --face: var(--ui-elevated, #102133);
+  --edge: var(--ui-line);
+  --face: var(--ui-elevated);
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   grid-template-rows: auto auto;
-  column-gap: 6px;
+  column-gap: var(--ui-space-6);
   max-width: 240px;
-  padding: 5px 5px 5px 9px;
+  padding: var(--ui-space-6) var(--ui-space-6) var(--ui-space-6) var(--ui-space-10);
 }
 .chip .tool {
   grid-row: 1 / 3;
@@ -49,14 +49,14 @@
   object-fit: cover;
 }
 .chip svg.look {
-  padding: 5px;
-  color: var(--ui-accent, #9ae7ff);
+  padding: var(--ui-space-6);
+  color: var(--ui-accent);
 }
 .chip.chip[data-state="failed"] {
-  --edge: var(--ui-error, #ffa2a3);
+  --edge: var(--ui-error);
 }
 .chip[data-state="failed"] small {
-  color: var(--ui-error, #ffa2a3);
+  color: var(--ui-error);
 }
 .name {
   overflow: hidden;
@@ -67,7 +67,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: var(--ui-space-6);
 }
 /* The recorder's parts are items of the composer's own row, which is positioned and wraps. */
 .voice {
@@ -95,17 +95,17 @@ button.mic[data-live] {
 /* The recording row lies over the field and leaves the button its place. Its frame is the platform's `CutFrame`: cut as
    deep as the field's (`--notch`), and over a rectangular field's own border. */
 span.bar {
-  --edge: var(--ui-accent, #9ae7ff);
-  --face: var(--ui-elevated, #102133);
+  --edge: var(--ui-accent);
+  --face: var(--ui-elevated);
   --frame-cut: var(--notch, 0px);
   position: absolute;
   inset: calc(min(var(--notch, 0px), 1px) - 1px);
   z-index: 1;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--ui-space-8);
   overflow: hidden;
-  padding: 0 88px 0 6px;
+  padding: 0 88px 0 var(--ui-space-6);
   animation: enter 0.18s ease-out;
 }
 /* Whatever the composer around it gives its own buttons, the bin stays a small ghost one. */
@@ -119,9 +119,9 @@ span.bar {
   flex: 1;
   min-width: 0;
   height: 28px;
-  color: var(--ui-accent, #9ae7ff);
+  color: var(--ui-accent);
   /* The oldest bars fade out instead of being cut at the edge. */
-  mask-image: linear-gradient(to right, transparent, #000 32px);
+  mask-image: linear-gradient(to right, transparent, var(--ui-shade) 32px);
 }
 .time {
   flex: none;
@@ -134,7 +134,7 @@ span.bar {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--ui-error, #ffa2a3);
+  background: var(--ui-error);
   animation: live 1.2s ease-in-out infinite;
 }
 @keyframes live {
@@ -153,7 +153,7 @@ span.bar {
   transform: scale(calc(1 + var(--near) * 0.35));
 }
 .bin svg {
-  color: color-mix(in srgb, var(--ui-error, #ffa2a3) calc(var(--near) * 100%), currentColor);
+  color: color-mix(in srgb, var(--ui-error) calc(var(--near) * 100%), currentColor);
 }
 .slide {
   display: flex;
@@ -161,7 +161,7 @@ span.bar {
   align-items: center;
   align-self: stretch;
   white-space: nowrap;
-  color: var(--ui-muted, #a3bdcf);
+  color: var(--ui-muted);
   /* It goes with the finger, so the button never comes over it, and is gone a third of the way. */
   opacity: calc(1 - var(--near) * 3);
   transform: translateX(var(--pull));
@@ -201,7 +201,7 @@ span.bar[data-exit="cancelled"] {
   animation: gulp 0.28s ease-out;
 }
 .bar[data-exit="cancelled"] .bin svg {
-  color: var(--ui-error, #ffa2a3);
+  color: var(--ui-error);
 }
 @keyframes fall {
   to {
@@ -246,9 +246,9 @@ span.bar[data-exit="cancelled"] {
   top: -40px;
   width: 80px;
   height: 80px;
-  background: var(--ui-accent, #9ae7ff);
-  color: #071723;
-  box-shadow: 0 0 24px 2px color-mix(in srgb, var(--ui-accent, #9ae7ff) 55%, transparent);
+  background: var(--ui-accent);
+  color: var(--ui-bg);
+  box-shadow: 0 0 24px 2px color-mix(in srgb, var(--ui-accent) 55%, transparent);
   transform: translateX(var(--pull)) scale(calc(1 + var(--level) * 0.12));
   animation: grow 0.22s cubic-bezier(0.2, 1.5, 0.4, 1) backwards;
 }
@@ -266,7 +266,7 @@ span.bar[data-exit="cancelled"] {
   top: -70px;
   width: 140px;
   height: 140px;
-  background: radial-gradient(closest-side, var(--ui-accent, #9ae7ff) 45%, transparent);
+  background: radial-gradient(closest-side, var(--ui-accent) 45%, transparent);
   opacity: 0.3;
   animation: breathe 2.4s ease-in-out infinite;
 }
@@ -276,7 +276,7 @@ span.bar[data-exit="cancelled"] {
   width: 82px;
   height: 82px;
   box-sizing: border-box;
-  border: 1.5px solid var(--ui-accent, #9ae7ff);
+  border: var(--ui-border) solid var(--ui-accent);
   opacity: 0;
   animation: ripple 1.8s ease-out infinite;
 }
@@ -320,17 +320,17 @@ span.bar[data-exit="cancelled"] {
   }
 }
 span.hint {
-  --edge: var(--ui-accent, #9ae7ff);
-  --face: var(--ui-elevated, #102133);
+  --edge: var(--ui-accent);
+  --face: var(--ui-elevated);
   --frame-cut: 7px;
   position: absolute;
   right: -22px;
   bottom: 32px;
   width: max-content;
   max-width: 220px;
-  padding: 7px 11px;
-  color: var(--ui-text, #d4eafa);
-  font: 500 13px/1.3 Onest, sans-serif;
+  padding: var(--ui-space-8) var(--ui-space-12);
+  color: var(--ui-text);
+  font: var(--ui-medium) var(--ui-size-note)/var(--ui-leading-row) var(--ui-font);
   animation: rise 0.16s ease-out;
 }
 @keyframes rise {
@@ -342,14 +342,14 @@ span.hint {
 /* On a phone everything is a size smaller: the wave keeps its room. */
 @media (max-width: 600px) {
   span.bar {
-    gap: 5px;
-    padding: 0 82px 0 2px;
+    gap: var(--ui-space-6);
+    padding: 0 82px 0 var(--ui-space-2);
   }
   .bar button.tool {
     width: 30px;
   }
   .slide {
-    font-size: 12px;
+    font-size: var(--ui-size-small);
   }
   .disc {
     left: -34px;
@@ -388,10 +388,10 @@ span.hint {
   flex-wrap: wrap;
   order: -1;
   align-items: center;
-  gap: 4px 8px;
+  gap: var(--ui-space-4) var(--ui-space-8);
   min-width: 0;
-  padding: 4px 6px;
-  color: var(--ui-error, #ffa2a3);
+  padding: var(--ui-space-4) var(--ui-space-6);
+  color: var(--ui-error);
 }
 /* A button with words, whatever the composer around it gives its send button. */
 .problem button.action {
@@ -399,7 +399,7 @@ span.hint {
   width: auto;
   height: auto;
   min-height: 32px;
-  padding: 0 10px;
+  padding: 0 var(--ui-space-10);
   clip-path: none;
 }
 /* Clip, chip and bin actions are Hornhoof's ghost buttons (#controls); here only their square size. */
@@ -413,7 +413,7 @@ button.tool {
 /* The choice of where a file comes from, and the project's files to choose from. */
 .choices {
   display: grid;
-  gap: 10px;
+  gap: var(--ui-space-10);
 }
 /* The view takes the keyboard only to pass it on: no frame of its own. */
 .choices:focus {
@@ -421,7 +421,7 @@ button.tool {
 }
 .library {
   display: grid;
-  gap: 6px;
+  gap: var(--ui-space-6);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -430,9 +430,9 @@ button.stored {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   justify-items: start;
-  gap: 2px;
+  gap: var(--ui-space-2);
   width: 100%;
-  padding: 6px 10px;
+  padding: var(--ui-space-6) var(--ui-space-10);
   text-align: left;
 }
 button.stored .name {

@@ -32,11 +32,6 @@ const post = <T = void>(action: string, body: object) =>
 /** The code is shown once, here, with the address of the project it is for. */
 export const issueCode = () => post<{ code: string; origin: string; server: string; expiresAt: number; fingerprint?: string; installer?: string }>("code", {});
 export const revokeMachine = (machine: string) => post("revoke", { machine });
-/** The list kept after a refresh: the same list (so nothing re-renders) when the machines did not change. */
-export function keepMachines(old: Machine[] | undefined, nodes: Machine[]): Machine[] {
-  return old && JSON.stringify(old) === JSON.stringify(nodes) ? old : nodes;
-}
-
 /** The list after a failed refresh: every machine shown offline; nothing before the first list. */
 export function allOffline(old: Machine[] | undefined): Machine[] | undefined {
   return old?.map((m) => ({ ...m, online: false }));

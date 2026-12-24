@@ -4,7 +4,7 @@
 }
 .gauge[data-handle],
 .gauge:has(.badge) {
-  margin-block: 5px;
+  margin-block: var(--ui-space-6);
 }
 /* In the list the mark stands still; the bar, with room for a finger around it, opens the card. */
 .gauge[data-open] {
@@ -22,12 +22,12 @@
   right: 0;
   container: remainder / inline-size;
   pointer-events: none;
-  background: repeating-linear-gradient(135deg, #07131ff2 0 3px, #07131f73 3px 5px);
+  background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--ui-bg) 90%, transparent) 0 3px, color-mix(in srgb, var(--ui-bg) 50%, transparent) 3px 5px);
 }
 .gauge .badge {
   --frame-cut: 4px;
-  --edge: #508ca5;
-  --face: #113347;
+  --edge: color-mix(in srgb, var(--ui-accent) 50%, var(--ui-bg));
+  --face: var(--ui-surface);
   position: absolute;
   top: 50%;
   left: 8px;
@@ -36,7 +36,7 @@
   place-items: center;
   width: 36px;
   height: 18px;
-  font: 600 11px/1 var(--ui-display, Tektur, sans-serif);
+  font: var(--ui-bold) var(--ui-size-small)/1 var(--ui-display, Tektur, sans-serif);
   font-variant-numeric: tabular-nums;
   color: var(--ice);
   white-space: nowrap;
@@ -103,52 +103,52 @@
     linear-gradient(var(--ink), var(--ink)) center / 3px 100% no-repeat;
 }
 .handle:focus-visible::-webkit-slider-thumb {
-  outline: 2px solid var(--ui-frame-focus);
+  outline: var(--ui-border-bold) solid var(--ui-frame-focus);
   outline-offset: -6px;
 }
 .handle:focus-visible::-moz-range-thumb {
-  outline: 2px solid var(--ui-frame-focus);
+  outline: var(--ui-border-bold) solid var(--ui-frame-focus);
   outline-offset: -6px;
 }
 .note {
   grid-column: 1/-1;
   color: var(--warn);
-  font-size: 12px;
-  line-height: 1.35;
+  font-size: var(--ui-size-small);
+  line-height: var(--ui-leading-row);
   overflow-wrap: anywhere;
 }
 .reserve {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 16px;
-  border-bottom: 1px solid var(--border);
-  padding-block: 14px;
+  gap: var(--ui-space-16);
+  border-bottom: var(--ui-border) solid var(--border);
+  padding-block: var(--ui-space-12);
 }
 .reserve > div {
   flex: 1;
   min-width: 0;
   max-width: 540px;
   display: grid;
-  gap: 7px;
+  gap: var(--ui-space-8);
 }
 .reserve p {
   color: var(--soft);
-  font-size: 12px;
-  line-height: 1.35;
+  font-size: var(--ui-size-small);
+  line-height: var(--ui-leading-row);
 }
 .away {
   display: block;
   grid-column: 1/-1;
   color: var(--warn);
-  font-size: 12px;
-  line-height: 1.35;
+  font-size: var(--ui-size-small);
+  line-height: var(--ui-leading-row);
   overflow-wrap: anywhere;
 }
 @container crew (max-width:720px) {
   .reserve {
     display: grid;
-    gap: 8px;
-    padding-block: 10px;
+    gap: var(--ui-space-8);
+    padding-block: var(--ui-space-10);
   }
 }

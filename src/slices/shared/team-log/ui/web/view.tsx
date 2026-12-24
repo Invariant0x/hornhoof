@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowLeft, Users, Send, Square, X, NotebookText } from "lucide-react";
-import { Button, CloseButton, Notice, Select } from "#controls";
+import { Users, Send, Square, X, NotebookText } from "lucide-react";
+import { Back, Button, CloseButton, Notice, Select } from "#controls";
 import { useCopy, useLocale } from "#locale";
 import { copy } from "./copy";
 import { MeetingEngine, empty, type Snapshot } from "./engine";
@@ -198,9 +198,7 @@ function Room(props: MeetingProps) {
     <section className={s.room} aria-label={t.title}>
       <div className={s.head}>
         {props.onBack && (
-          <Button variant="ghost" aria-label={t.back} onClick={props.onBack}>
-            <ArrowLeft />
-          </Button>
+          <Back compact label={t.back} onClick={props.onBack} />
         )}
         <div className={s.title}>
           <strong>{t.title}</strong>

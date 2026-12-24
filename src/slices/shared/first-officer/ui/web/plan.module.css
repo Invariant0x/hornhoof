@@ -2,9 +2,8 @@
   display: grid;
   color: var(--ui-text);
   font:
-    460 15px/1.42 Onest,
-    sans-serif;
-  gap: 18px;
+    var(--ui-regular) var(--ui-size-large)/var(--ui-leading-text) var(--ui-font);
+  gap: var(--ui-space-16);
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -16,46 +15,44 @@
 .plan h3 {
   margin: 0;
   font:
-    560 18px/1.3 Tektur,
-    sans-serif;
+    var(--ui-medium) var(--ui-size-title)/var(--ui-leading-row) var(--ui-display);
 }
 .plan h2 {
-  font-size: 22px;
+  font-size: var(--ui-size-heading);
 }
 .plan h3 span {
-  color: #87d8ee;
-  margin-right: 10px;
-  font-size: 14px;
+  color: var(--ui-accent);
+  margin-right: var(--ui-space-10);
+  font-size: var(--ui-size-body);
 }
 .plan p {
-  font-size: 14px;
-  color: #b3cbdb;
-  margin: 5px 0 0;
+  font-size: var(--ui-size-body);
+  color: var(--ui-muted);
+  margin: var(--ui-space-6) 0 0;
   white-space: pre-wrap;
 }
 .plan section {
-  border-top: 1px solid #47617380;
-  padding-top: 13px;
+  border-top: var(--ui-border) solid color-mix(in srgb, var(--ui-line-strong) 50%, transparent);
+  padding-top: var(--ui-space-12);
 }
 .plan ul {
   list-style: none;
-  margin: 8px 0 0;
+  margin: var(--ui-space-8) 0 0;
   padding: 0;
 }
 .plan li {
-  background: #1b334590;
-  margin-top: 4px;
-  padding: 11px;
+  background: color-mix(in srgb, var(--ui-surface) 50%, transparent);
+  margin-top: var(--ui-space-4);
+  padding: var(--ui-space-12);
 }
 .plan small {
   display: block;
   font:
-    460 13px/1.44 Onest,
-    sans-serif;
-  color: #95d7eb;
-  margin-top: 3px;
+    var(--ui-regular) var(--ui-size-note)/var(--ui-leading-text) var(--ui-font);
+  color: var(--ui-accent);
+  margin-top: var(--ui-space-4);
 }
 .plan b {
-  font-weight: 560;
-  color: #87d8ee;
+  font-weight: var(--ui-medium);
+  color: var(--ui-accent);
 }

@@ -4,21 +4,21 @@
 .link .buttons {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--ui-space-10);
   flex-wrap: wrap;
 }
 .link p {
   margin: 0;
-  color: #9db6ca;
+  color: var(--ui-muted);
   overflow-wrap: anywhere;
 }
 .link b {
-  font-weight: 550;
-  color: #d2e8fa;
+  font-weight: var(--ui-medium);
+  color: var(--ui-text);
 }
 .form {
   display: grid;
-  gap: 13px;
+  gap: var(--ui-space-12);
   min-width: 0;
 }
 .form button {
@@ -34,13 +34,13 @@
   position: absolute;
   right: 12px;
   bottom: 10px;
-  color: #86cbe6;
-  font-size: 15px;
+  color: var(--ui-accent);
+  font-size: var(--ui-size-large);
   pointer-events: none;
 }
 .address input {
   font:
-    13px/1.4 Menlo,
+    var(--ui-size-note)/var(--ui-leading-text) Menlo,
     monospace;
   color: var(--ui-accent);
 }
@@ -54,6 +54,6 @@
     padding-right: 114px;
   }
   .domain span {
-    font-size: 13px;
+    font-size: var(--ui-size-note);
   }
 }

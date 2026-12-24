@@ -4,8 +4,8 @@ import {
   useRef,
   useState,
 } from "react";
-import { ArrowLeft, Plus, X } from "lucide-react";
-import { Button, Notice } from "#controls";
+import { Plus, X } from "lucide-react";
+import { Back, Button, Notice } from "#controls";
 import { useCopy } from "#locale";
 import { pollVisible } from "#api";
 import type { Feature } from "@contract";
@@ -126,17 +126,14 @@ export default function Phones({ paused = false, onBack, draft }: PhoneProps) {
     <section className={s.phones} aria-label={t.title}>
       <div className={s.head}>
         {onBack && (
-          <Button
-            variant="ghost"
-            aria-label={t.backTo}
-            title={t.backTo}
+          <Back
+            compact
+            label={t.backTo}
             onClick={() => {
               end();
               onBack();
             }}
-          >
-            <ArrowLeft />
-          </Button>
+          />
         )}
         <h3>{selected?.name ?? t.title}</h3>
         {selected ? (

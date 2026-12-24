@@ -8,36 +8,35 @@ button.trigger[aria-haspopup="listbox"] {
   display: inline-flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: var(--ui-space-10);
   box-sizing: border-box;
   appearance: none;
-  border: 1px solid #395469;
+  border: var(--ui-border) solid var(--ui-deep);
   border-radius: 0;
-  background: #081623;
-  color: #d4eafa;
-  padding: 9px 11px 9px 13px;
+  background: var(--ui-bg);
+  color: var(--ui-text);
+  padding: var(--ui-space-10) var(--ui-space-12) var(--ui-space-10) var(--ui-space-12);
   font:
-    500 14px/1.35 Onest,
-    sans-serif;
+    var(--ui-medium) var(--ui-size-body)/var(--ui-leading-row) var(--ui-font);
   text-align: left;
   white-space: nowrap;
   cursor: pointer;
 }
 
 button.trigger[aria-haspopup="listbox"]:hover:enabled {
-  border-color: #537b98;
-  background: #0d2031;
-  color: #eaf6ff;
+  border-color: color-mix(in srgb, var(--ui-accent) 50%, var(--ui-bg));
+  background: var(--ui-elevated);
+  color: var(--ui-text);
 }
 
 button.trigger[aria-haspopup="listbox"][aria-expanded="true"] {
-  border-color: #69a7c7;
-  background: #0e2336;
-  color: #a1eaff;
+  border-color: var(--ui-accent);
+  background: var(--ui-elevated);
+  color: var(--ui-accent);
 }
 
 button.trigger[aria-haspopup="listbox"]:focus-visible {
-  outline: 2px solid #9ce5ff;
+  outline: var(--ui-border-bold) solid var(--ui-accent);
   outline-offset: -2px;
 }
 
@@ -60,7 +59,7 @@ button.trigger[aria-haspopup="listbox"]:disabled {
 
 .chevron {
   flex: none;
-  color: #8fdff9;
+  color: var(--ui-accent);
   transition: transform 0.14s ease;
 }
 
@@ -74,15 +73,14 @@ button.trigger[aria-expanded="true"] .chevron {
   margin: 0;
   z-index: 60;
   box-sizing: border-box;
-  padding: 5px;
-  background: linear-gradient(150deg, #162e40, #081522);
-  border: 1px solid #43657b;
-  box-shadow: 0 14px 32px #0009;
-  color: #cae5f2;
+  padding: var(--ui-space-6);
+  background: linear-gradient(150deg, var(--ui-surface), var(--ui-bg));
+  border: var(--ui-border) solid var(--ui-line-strong);
+  box-shadow: 0 14px 32px color-mix(in srgb, var(--ui-shade) 50%, transparent);
+  color: var(--ui-text);
   color-scheme: dark;
   font:
-    500 14px/1.35 Onest,
-    sans-serif;
+    var(--ui-medium) var(--ui-size-body)/var(--ui-leading-row) var(--ui-font);
   text-transform: none;
   letter-spacing: normal;
   outline: none;
@@ -90,7 +88,7 @@ button.trigger[aria-expanded="true"] .chevron {
   overflow-x: hidden;
   overscroll-behavior: contain;
   scrollbar-width: thin;
-  scrollbar-color: #436780 transparent;
+  scrollbar-color: var(--ui-line-strong) transparent;
 }
 
 .list:focus {
@@ -106,19 +104,19 @@ button.trigger[aria-expanded="true"] .chevron {
 }
 
 .list::-webkit-scrollbar-thumb {
-  background: #436780;
+  background: var(--ui-line-strong);
 }
 
 .list::-webkit-scrollbar-thumb:hover {
-  background: #5b87a6;
+  background: color-mix(in srgb, var(--ui-accent) 50%, var(--ui-bg));
 }
 
 .option {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 14px;
-  padding: 8px 13px;
+  gap: var(--ui-space-12);
+  padding: var(--ui-space-8) var(--ui-space-12);
   min-height: 40px;
   box-sizing: border-box;
   cursor: pointer;
@@ -127,8 +125,8 @@ button.trigger[aria-expanded="true"] .chevron {
 
 .list[data-variant="language"] .option {
   min-height: 42px;
-  padding: 0 13px;
-  gap: 16px;
+  padding: 0 var(--ui-space-12);
+  gap: var(--ui-space-16);
 }
 
 .optionText {
@@ -138,12 +136,12 @@ button.trigger[aria-expanded="true"] .chevron {
 
 .check {
   flex: none;
-  color: #94e5ff;
+  color: var(--ui-accent);
 }
 
 .option[aria-selected="true"] {
-  color: #94e5ff;
-  background: #79d1ff0e;
+  color: var(--ui-accent);
+  background: color-mix(in srgb, var(--ui-accent) 5%, transparent);
 }
 
 .list[data-variant="language"] .option[aria-selected="true"] {
@@ -151,20 +149,20 @@ button.trigger[aria-expanded="true"] .chevron {
 }
 
 .option[data-active="true"] {
-  background: #79d1ff24;
-  box-shadow: inset 2px 0 #99e3ff;
-  color: #eaf7ff;
+  background: color-mix(in srgb, var(--ui-accent) 15%, transparent);
+  box-shadow: inset 2px 0 var(--ui-accent);
+  color: var(--ui-text);
 }
 
 .option[aria-selected="true"][data-active="true"] {
-  color: #b4f0ff;
-  background: #79d1ff2e;
-  box-shadow: inset 2px 0 #99e3ff;
+  color: var(--ui-accent);
+  background: color-mix(in srgb, var(--ui-accent) 20%, transparent);
+  box-shadow: inset 2px 0 var(--ui-accent);
 }
 
 .list[data-variant="language"] .option[data-active="true"] {
-  background: #79d1ff20;
-  box-shadow: inset 2px 0 #99e3ff;
+  background: color-mix(in srgb, var(--ui-accent) 15%, transparent);
+  box-shadow: inset 2px 0 var(--ui-accent);
 }
 
 .option[aria-disabled="true"] {

@@ -1,11 +1,10 @@
 .link {
   display: grid;
   min-width: 0;
-  gap: 15px;
-  color: #e5f2fa;
+  gap: var(--ui-space-16);
+  color: var(--ui-text);
   font:
-    450 15px/1.42 Onest,
-    sans-serif;
+    var(--ui-regular) var(--ui-size-large)/var(--ui-leading-text) var(--ui-font);
   container: provider / inline-size;
 }
 .link * {
@@ -18,15 +17,15 @@
 .link .open {
   display: flex;
   align-items: center;
-  gap: 11px;
+  gap: var(--ui-space-12);
 }
 .link header {
-  padding-bottom: 14px;
-  border-bottom: 1px solid #2a445a;
+  padding-bottom: var(--ui-space-12);
+  border-bottom: var(--ui-border) solid var(--ui-line);
 }
 .link header > span:first-child {
   color: var(--ui-accent);
-  background: #18364b;
+  background: var(--ui-surface);
   display: grid;
   place-items: center;
   width: 48px;
@@ -41,19 +40,17 @@
 .link header svg {
   width: 23px;
   height: 23px;
-  stroke-width: 1.6;
 }
 .link h2 {
   margin: 0;
   font:
-    550 22px/1.28 Tektur,
-    sans-serif;
+    var(--ui-medium) var(--ui-size-heading)/var(--ui-leading-title) var(--ui-display);
 }
 .link p,
 .link small {
   margin: 0;
-  color: #adc4d5;
-  font-size: 14px;
+  color: var(--ui-muted);
+  font-size: var(--ui-size-body);
   overflow-wrap: anywhere;
 }
 .link p + p {
@@ -61,19 +58,19 @@
 }
 .link footer {
   justify-content: flex-end;
-  border-top: 1px solid #35546a80;
-  padding-top: 13px;
+  border-top: var(--ui-border) solid color-mix(in srgb, var(--ui-deep) 50%, transparent);
+  padding-top: var(--ui-space-12);
 }
 .link .open {
   justify-content: center;
-  color: #a0e6fc;
-  padding: 10px 14px;
+  color: var(--ui-accent);
+  padding: var(--ui-space-10) var(--ui-space-12);
   text-decoration: none;
-  font-size: 14px;
+  font-size: var(--ui-size-body);
 }
 .open bdi {
-  font-weight: 650;
-  color: #d5f6ff;
+  font-weight: var(--ui-bold);
+  color: var(--ui-text);
   text-decoration: underline;
   text-underline-offset: 3px;
   overflow-wrap: anywhere;
@@ -87,65 +84,63 @@
 .pick {
   position: relative;
   display: grid;
-  gap: 6px;
-  color: #c9dae8;
+  gap: var(--ui-space-6);
+  color: var(--ui-text);
   font:
-    480 14px/1.38 Onest,
-    sans-serif;
+    var(--ui-medium) var(--ui-size-body)/var(--ui-leading-row) var(--ui-font);
 }
 .pick.pick button[aria-haspopup] {
-  font-size: 16px;
+  font-size: var(--ui-size-large);
 }
 .code {
   justify-content: space-between;
   flex-wrap: wrap;
 }
 .code code {
-  color: #b3efff;
+  color: var(--ui-accent);
   font:
-    570 22px Tektur,
-    sans-serif;
+    var(--ui-bold) var(--ui-size-heading) var(--ui-display);
   user-select: all;
   -webkit-user-select: all;
-  letter-spacing: 0.08em;
+  letter-spacing: var(--ui-tracking-caps);
   overflow-wrap: anywhere;
 }
 .link :is(a, input):focus-visible {
-  outline: 1px solid var(--ui-accent);
+  outline: var(--ui-border) solid var(--ui-accent);
   outline-offset: -2px;
 }
 @container provider (max-width:395px) {
   .link header {
-    gap: 9px;
+    gap: var(--ui-space-10);
   }
   .link header > span:first-child {
     width: 39px;
     height: 39px;
   }
   .link header > span:last-child {
-    font-size: 10px;
+    font-size: var(--ui-size-small);
   }
   .link h2 {
-    font-size: 19px;
+    font-size: var(--ui-size-title);
   }
   .link button {
-    font-size: 13px;
-    padding-inline: 9px;
+    font-size: var(--ui-size-note);
+    padding-inline: var(--ui-space-10);
   }
   .code code {
-    font-size: 18px;
+    font-size: var(--ui-size-title);
   }
   .link p,
   .link small {
-    font-size: 13px;
+    font-size: var(--ui-size-note);
   }
 }
 .link[data-embedded="true"] {
-  gap: 12px;
+  gap: var(--ui-space-12);
   width: 100%;
 }
 .link[data-embedded="true"] footer {
-  padding-top: 9px;
+  padding-top: var(--ui-space-10);
   border-top: 0;
 }
 .link footer {
@@ -157,13 +152,13 @@
 }
 .link .remove {
   justify-self: start;
-  color: #f5b5a9;
+  color: var(--ui-error);
   padding-inline: 0;
   min-height: 32px;
 }
 @container provider (max-width:340px) {
   .link footer {
-    gap: 5px;
+    gap: var(--ui-space-6);
   }
   .link footer button {
     flex: 1 1 auto;
@@ -173,12 +168,12 @@
   display: grid;
   min-width: 0;
   grid-template-columns: minmax(0,1fr);
-  gap: 12px;
+  gap: var(--ui-space-12);
 }
 .link .open {
-  --edge: #5386a2;
-  --face: #14334a;
+  --edge: color-mix(in srgb, var(--ui-accent) 50%, var(--ui-bg));
+  --face: var(--ui-surface);
   min-height:44px;
 }
-.link .open:hover,.link .open:focus-visible {--edge:#abebff;--face:#184460}
+.link .open:hover,.link .open:focus-visible {--edge:var(--ui-accent);--face:var(--ui-line)}
 .result:empty { display:none; }

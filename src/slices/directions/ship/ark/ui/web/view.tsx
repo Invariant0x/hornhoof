@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Compass, RefreshCw, Shield, Snowflake, UserCheck, Users } from "lucide-react";
 import type { Feature } from "@contract";
+import { pollVisible } from "#api";
 import { Button, Notice, useViewState } from "#controls";
 import { fillTemplate, formatNumber, useCopy, useLocale } from "#locale";
 import {
@@ -51,13 +52,11 @@ export default function ArkView({
   );
   const effectivePaused = paused || Boolean(state?.paused);
 
+  const loaded = Boolean(state);
   useEffect(() => {
-    if (initialState || !state || effectivePaused) return;
-    const timer = window.setInterval(() => {
-      if (!document.hidden) void loadState(true);
-    }, 2000);
-    return () => window.clearInterval(timer);
-  }, [initialState, state, effectivePaused, loadState]);
+    if (initialState || !loaded || effectivePaused) return;
+    return pollVisible(2000, () => loadState(true));
+  }, [initialState, loaded, effectivePaused, loadState]);
 
   const filteredColonists = useMemo(() => {
     if (!state) return [];

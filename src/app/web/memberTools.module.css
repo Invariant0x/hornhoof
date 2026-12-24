@@ -1,5 +1,5 @@
 .tools {
   display: grid;
-  gap: 8px;
-  margin-top: 12px;
+  gap: var(--ui-space-8);
+  margin-top: var(--ui-space-12);
 }

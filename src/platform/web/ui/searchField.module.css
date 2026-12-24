@@ -1,15 +1,15 @@
 .search {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 0 12px;
+  gap: var(--ui-space-8);
+  padding: 0 var(--ui-space-12);
   min-height: var(--ui-control-height);
-  border: 1px solid #395469;
-  background: #081623;
-  color: var(--ui-muted, #a3bdcf);
+  border: var(--ui-border) solid var(--ui-deep);
+  background: var(--ui-bg);
+  color: var(--ui-muted);
 }
 .search:focus-within {
-  outline: 2px solid var(--ui-accent, #9ae7ff);
+  outline: var(--ui-border-bold) solid var(--ui-accent);
   outline-offset: -2px;
 }
 .search svg {
@@ -25,7 +25,7 @@
   min-height: 0;
   padding: 0;
   background: transparent;
-  color: var(--ui-text, #e5f0fa);
+  color: var(--ui-text);
   font: inherit;
   outline: none;
 }
@@ -37,6 +37,6 @@
 /* A smaller letter makes a phone zoom into the field. */
 @media (pointer: coarse) {
   .search.search input {
-    font-size: 16px;
+    font-size: var(--ui-size-large);
   }
 }

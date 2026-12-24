@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { Button, type Connector } from "#controls";
+import { Back, type Connector } from "#controls";
 import { useCopy } from "#locale";
 import type { GroupMessages, Receipt } from "@contract";
 import {
@@ -134,9 +134,7 @@ function useChatStore(p: WorkChatProps) {
 export function ServicePanel({ label, panel, onBack }: { label: string; panel: ReactNode; onBack: () => void }) {
   return (
     <div className={s.meeting} data-focus="dialog" tabIndex={-1}>
-      <Button variant="ghost" className={s.toChats} onClick={onBack}>
-        {label}
-      </Button>
+      <Back className={s.toChats} label={label} onClick={onBack} />
       {panel}
     </div>
   );

@@ -486,19 +486,30 @@ export function useResource<O, A>(api: A, load: (api: A, signal?: AbortSignal) =
   return { data: state?.data ?? null, error: state?.error ?? null, busy, run };
 }
 
+/** How long one polled read may take: a computer that slept or changed its network can leave one hanging forever. */
+export const READ_LIMIT_MS = 30_000;
+
 /** Reads now and every `interval` while the page is seen: a hidden page asks nothing and drops the read under way,
- * returning to it asks at once. One read at a time. Returns the way to stop. */
+ * returning to it asks at once. One read at a time; one older than `READ_LIMIT_MS` has failed: it is aborted as timed
+ * out (see `left`) and the next tick reads again. Returns the way to stop. */
 export function pollVisible(interval: number, read: (signal: AbortSignal) => unknown) {
   let active: AbortController | undefined;
+  let since = 0;
   function stop() {
     active?.abort();
     active = undefined;
   }
   async function update() {
     if (globalThis.document?.hidden) return stop();
-    if (active) return;
+    if (active) {
+      if (Date.now() - since < READ_LIMIT_MS) return;
+      active.abort(new DOMException("The read ran out of time", "TimeoutError"));
+      active = undefined;
+      return;
+    }
     const request = new AbortController();
     active = request;
+    since = Date.now();
     try {
       await read(request.signal);
     } finally {
@@ -514,6 +525,9 @@ export function pollVisible(interval: number, read: (signal: AbortSignal) => unk
     globalThis.document?.removeEventListener("visibilitychange", update);
   };
 }
+
+/** Whether a polled read was given up by leaving it. One that ran out of its time was not: it has failed. */
+export const left = (signal?: AbortSignal) => !!signal?.aborted && signal.reason?.name !== "TimeoutError";
 
 /** A state update for a polled answer: one that says the same keeps the old object, and nothing is drawn again. */
 export function keepSame<T>(next: T): (now: T) => T {

@@ -109,8 +109,8 @@ test("on a narrow screen the chat starts on the list and the dialog has a Back t
   const out = html(props());
   expect(out).toContain('data-pane="list"');
   expect(out.match(/aria-label="Back"/g)?.length).toBeGreaterThanOrEqual(1);
-  // An arrow only: the word is its name, not its text.
-  expect(out.match(/<button[^>]*aria-label="Back".*?<\/button>/)?.[0].replace(/<[^>]*>/g, "")).toBe("");
+  // An arrow only: the platform's way back, compact, the word its name.
+  expect(out).toMatch(/<button[^>]*data-compact="true"[^>]*aria-label="Back"/);
 });
 
 test("why a waiting letter gets no answer stands under it, and only while one waits", () => {

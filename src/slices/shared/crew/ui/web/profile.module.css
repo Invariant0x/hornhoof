@@ -2,16 +2,16 @@
   max-width: 875px;
   min-width: 0;
   container: profile / inline-size;
-  margin-bottom: 14px; /* what stands under the form keeps the step of the card's blocks */
+  margin-bottom: var(--ui-space-12); /* what stands under the form keeps the step of the card's blocks */
 }
 .profile > fieldset {
   display: grid;
-  gap: 12px;
+  gap: var(--ui-space-12);
 }
 .profile .top {
   display: flex;
   align-items: center;
-  gap: 20px;
+  gap: var(--ui-space-24);
 }
 .face {
   --portrait: 115px;
@@ -29,10 +29,10 @@
   height: 28px;
   width: 28px;
   inset: auto 0 0 auto;
-  background: #091929ce;
+  background: color-mix(in srgb, var(--ui-bg) 75%, transparent);
 }
 .face > button:hover i {
-  background: #1a5873;
+  background: var(--ui-deep);
 }
 .face > button i svg {
   width: 15px;
@@ -45,16 +45,16 @@
 .photoTools {
   display: grid;
   width: var(--portrait);
-  margin-top: 6px;
-  gap: 6px;
+  margin-top: var(--ui-space-6);
+  gap: var(--ui-space-6);
 }
 .profile .photoTools > button.compact {
   width: 100%;
   justify-content: center;
-  padding-inline: 3px;
+  padding-inline: var(--ui-space-4);
   min-height: 32px;
-  border: 1px solid var(--border);
-  background: #0b1e2c;
+  border: var(--ui-border) solid var(--border);
+  background: var(--ui-elevated);
 }
 .profile .photoTools > button.compact:hover {
   border-color: var(--ice);
@@ -62,17 +62,17 @@
 .profile .photoPanel .compact {
   white-space: normal;
   overflow-wrap: anywhere;
-  padding-inline: 2px;
+  padding-inline: var(--ui-space-2);
 }
 .profile button.compact {
-  font-size: 13px;
+  font-size: var(--ui-size-note);
   min-height: 31px;
-  gap: 6px;
-  padding: 3px 6px;
+  gap: var(--ui-space-6);
+  padding: var(--ui-space-4) var(--ui-space-6);
   color: var(--ice);
 }
 .profile button.compact:hover {
-  background: #163247;
+  background: var(--ui-surface);
 }
 .compact svg {
   width: 15px;
@@ -82,19 +82,19 @@
   min-width: 0;
   flex: 1;
   display: grid;
-  gap: 13px;
+  gap: var(--ui-space-12);
 }
 .fields {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
+  gap: var(--ui-space-12);
 }
 .fields label {
   position: relative;
   display: grid;
   align-content: start;
-  gap: 6px;
-  font-size: 13px;
+  gap: var(--ui-space-6);
+  font-size: var(--ui-size-note);
   color: var(--soft);
 }
 .modelLoading {
@@ -110,35 +110,35 @@
 }
 .modelText {
   display: block;
-  padding: 8px 0;
+  padding: var(--ui-space-8) 0;
   overflow-wrap: anywhere;
 }
 .task {
   display: flex;
-  gap: 10px;
+  gap: var(--ui-space-10);
   align-items: flex-start;
-  padding: 10px 13px;
-  border-left: 2px solid #68b9d2;
-  background: #5ecfff0c;
-  font-size: 14px;
+  padding: var(--ui-space-10) var(--ui-space-12);
+  border-left: var(--ui-border-bold) solid var(--ui-accent);
+  background: color-mix(in srgb, var(--ui-accent) 5%, transparent);
+  font-size: var(--ui-size-body);
 }
 .task svg {
   color: var(--ice);
-  margin-top: 2px;
+  margin-top: var(--ui-space-2);
 }
 .task span {
-  color: #a1cada;
-  font-size: 12px;
+  color: var(--ui-accent);
+  font-size: var(--ui-size-small);
 }
 .task p {
-  margin-top: 2px;
+  margin-top: var(--ui-space-2);
 }
 .profile footer {
   justify-content: flex-end;
   position: sticky;
   bottom: -15px;
-  padding: 16px 0 15px;
-  background: linear-gradient(to bottom, transparent, #0d1b29 16px);
+  padding: var(--ui-space-16) 0 var(--ui-space-16);
+  background: linear-gradient(to bottom, transparent, var(--ui-bg) 16px);
   z-index: 3;
 }
 .profile footer,
@@ -147,7 +147,7 @@
 .linkPicker header {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: var(--ui-space-10);
 }
 .profile button.compact,
 .persona button.compact,
@@ -155,13 +155,13 @@
 .linkPicker header button {
   clip-path: none;
   min-height: 36px;
-  padding: 5px 8px;
+  padding: var(--ui-space-6) var(--ui-space-8);
   color: var(--ice);
   background: transparent;
 }
 .profile[data-limited="true"] {
   max-width: 680px;
-  margin: 14px auto;
+  margin: var(--ui-space-12) auto;
 }
 .profile[data-limited="true"] .fields {
   grid-template-columns: 1fr;
@@ -172,29 +172,29 @@
 .memberTools {
   max-width: 875px;
   min-width: 0;
-  margin-top: 14px;
-  padding-top: 12px;
-  border-top: 1px solid var(--border);
+  margin-top: var(--ui-space-12);
+  padding-top: var(--ui-space-12);
+  border-top: var(--ui-border) solid var(--border);
   display: grid;
-  gap: 8px; /* the same step as between the host's rows */
+  gap: var(--ui-space-8); /* the same step as between the host's rows */
   container: tools / inline-size;
 }
 .linkPicker {
   display: grid;
-  gap: 18px;
+  gap: var(--ui-space-16);
   max-width: 690px;
   margin: 0 auto;
 }
 .linkPicker > div {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr));
-  gap: 10px;
+  gap: var(--ui-space-10);
 }
 .linkPicker .account {
   justify-content: flex-start;
-  gap: 12px;
+  gap: var(--ui-space-12);
   text-align: left;
-  font-size: 15px;
+  font-size: var(--ui-size-large);
 }
 .linkPicker .account > svg {
   margin-left: auto;
@@ -208,23 +208,23 @@
 }
 .profile .preview,
 .persona .preview {
-  padding: 8px 12px;
-  font-size: 14px;
-  color: #b9d5e6;
-  background: #0a1927;
-  line-height: 1.48;
+  padding: var(--ui-space-8) var(--ui-space-12);
+  font-size: var(--ui-size-body);
+  color: var(--ui-text);
+  background: var(--ui-bg);
+  line-height: var(--ui-leading-text);
   white-space: pre-wrap;
 }
 .profile .preview,
 .persona .preview {
-  border-left: 2px solid #78cfed;
+  border-left: var(--ui-border-bold) solid var(--ui-accent);
 }
 .custom {
   display: grid;
-  gap: 11px;
-  border: 1px solid #2b4b64;
-  padding: 14px;
-  background: #102234;
+  gap: var(--ui-space-12);
+  border: var(--ui-border) solid var(--ui-line);
+  padding: var(--ui-space-12);
+  background: var(--ui-elevated);
 }
 .buttons {
   justify-content: flex-end;
@@ -239,14 +239,14 @@
   .profile .top {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
-    gap: 12px;
+    gap: var(--ui-space-12);
   }
   .profile .bio {
     display: contents;
   }
   .profile .bio .fields {
     grid-template-columns: 1fr;
-    gap: 8px;
+    gap: var(--ui-space-8);
   }
   .profile .bio .confirm,
   .profile .task {
@@ -256,26 +256,26 @@
 }
 @container profile (max-width:465px) {
   .profile > fieldset {
-    gap: 14px;
+    gap: var(--ui-space-12);
   }
   .fields {
-    gap: 9px;
+    gap: var(--ui-space-10);
   }
   .face {
     --portrait: 87px;
   }
   .profile .fields button[aria-haspopup="listbox"] {
-    font-size: 16px;
+    font-size: var(--ui-size-large);
   }
   .fields label {
-    font-size: 12px;
+    font-size: var(--ui-size-small);
   }
   .profile footer {
     bottom: -8px;
-    padding-bottom: 8px;
+    padding-bottom: var(--ui-space-8);
   }
   .profile .custom {
-    padding: 10px;
+    padding: var(--ui-space-10);
   }
 }
 @container profile (max-width:345px) {
@@ -283,14 +283,14 @@
     grid-template-columns: 1fr;
   }
   .profile .top {
-    gap: 9px;
+    gap: var(--ui-space-10);
   }
   .face {
     --portrait: 76px;
   }
   .profile .compact {
-    font-size: 12px;
-    gap: 4px;
+    font-size: var(--ui-size-small);
+    gap: var(--ui-space-4);
   }
 }
 .profile footer {
@@ -310,17 +310,17 @@
 .linkPicker .account small {
   display: block;
   color: var(--soft);
-  margin-top: 3px;
+  margin-top: var(--ui-space-4);
   overflow-wrap: anywhere;
 }
 
 .photoPanel {
   display: grid;
   justify-items: center;
-  gap: 4px;
-  padding: 6px;
+  gap: var(--ui-space-4);
+  padding: var(--ui-space-6);
   max-width: 180px;
-  border: 1px solid #27465c;
+  border: var(--ui-border) solid var(--ui-line);
 }
 .photoPanel img {
   display: block;
@@ -334,48 +334,48 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  margin-block: 14px 10px;
+  gap: var(--ui-space-8);
+  margin-block: var(--ui-space-12) var(--ui-space-10);
   max-width: 875px;
 }
 .computer {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: var(--ui-space-8);
   margin-inline-start: auto;
   color: var(--soft);
-  font-size: 14px;
+  font-size: var(--ui-size-body);
   overflow-wrap: anywhere;
 }
 .computer svg {
   color: var(--ice);
 }
 .actions .resetMemory {
-  font-size: 13px;
+  font-size: var(--ui-size-note);
   min-height: 36px;
-  padding: 5px 8px;
+  padding: var(--ui-space-6) var(--ui-space-8);
   color: var(--soft);
 }
 .actions [data-danger] {
   margin-inline-start: auto;
   min-height: 36px;
-  padding: 5px 8px;
-  font-size: 13px;
+  padding: var(--ui-space-6) var(--ui-space-8);
+  font-size: var(--ui-size-note);
 }
 .actions [data-danger]:hover {
-  color: var(--ui-error, #ffa2a3);
+  color: var(--ui-error);
 }
 .actions svg {
   width: 16px;
   height: 16px;
 }
 .hint {
-  font-size: 12px;
+  font-size: var(--ui-size-small);
   color: var(--soft);
 }
 .persona {
   display: grid;
-  gap: 9px;
+  gap: var(--ui-space-10);
   justify-items: start;
 }
 .persona > label,
@@ -387,16 +387,16 @@
 .base,
 .choices {
   display: grid;
-  gap: 10px;
+  gap: var(--ui-space-10);
   min-width: 0;
 }
 .choices {
   gap: 0;
 }
 .choices h4 {
-  margin: 4px 0 6px;
-  color: #d3e6f3;
-  font-size: 14px;
+  margin: var(--ui-space-4) 0 var(--ui-space-6);
+  color: var(--ui-text);
+  font-size: var(--ui-size-body);
 }
 .choices header {
   flex-wrap: wrap;
@@ -408,12 +408,12 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center;
-  gap: 0 4px;
-  border-bottom: 1px solid var(--border);
+  gap: 0 var(--ui-space-4);
+  border-bottom: var(--ui-border) solid var(--border);
 }
 .choice > p {
   grid-column: 1 / -1;
-  margin-bottom: 8px;
+  margin-bottom: var(--ui-space-8);
 }
 /* The whole label row toggles its checkbox (the native input sits inside it); «Show» and «Edit» are buttons beside it.
  * At least 44px high, so a finger hits it on a phone. No overflow: the label may shrink to its column
@@ -422,11 +422,11 @@
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--ui-space-10);
   min-height: 44px;
-  padding: 6px 3px;
+  padding: var(--ui-space-6) var(--ui-space-4);
   color: var(--ink);
-  font-size: 14px;
+  font-size: var(--ui-size-body);
   cursor: pointer;
 }
 .choice label span {
@@ -438,22 +438,22 @@
 }
 /* A section's short example under its name; the specific rules fold in a row of their own. */
 .example {
-  margin: 0 0 6px;
-  font-size: 12px;
+  margin: 0 0 var(--ui-space-6);
+  font-size: var(--ui-size-small);
   color: var(--soft);
 }
 .fold {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--ui-space-8);
   min-height: 44px;
-  padding: 6px 3px;
-  color: #d3e6f3;
-  font-size: 14px;
-  font-weight: 600;
+  padding: var(--ui-space-6) var(--ui-space-4);
+  color: var(--ui-text);
+  font-size: var(--ui-size-body);
+  font-weight: var(--ui-bold);
   background: none;
   border: 0;
-  border-bottom: 1px solid var(--border);
+  border-bottom: var(--ui-border) solid var(--border);
   cursor: pointer;
   text-align: left;
 }
@@ -473,18 +473,18 @@
   transform: rotate(180deg);
 }
 .fold:hover {
-  background: #18344a;
+  background: var(--ui-surface);
 }
 .fold:focus-visible {
-  outline: 2px solid var(--ice);
+  outline: var(--ui-border-bold) solid var(--ice);
   outline-offset: -2px;
 }
 .count {
   min-width: 22px;
-  padding: 1px 6px;
-  font-size: 12px;
-  color: #bce8fa;
-  background: #123047;
+  padding: var(--ui-border) var(--ui-space-6);
+  font-size: var(--ui-size-small);
+  color: var(--ui-text);
+  background: var(--ui-surface);
   text-align: center;
 }
 .persona button.toggle {
@@ -492,14 +492,14 @@
   height: 40px;
 }
 .persona button.toggle:hover {
-  background: #18344a;
+  background: var(--ui-surface);
 }
 .held {
-  font-size: 14px;
-  color: #b9d5e6;
-  line-height: 1.5;
+  font-size: var(--ui-size-body);
+  color: var(--ui-text);
+  line-height: var(--ui-leading-text);
 }
 .held strong {
   color: var(--soft);
-  font-weight: 500;
+  font-weight: var(--ui-medium);
 }

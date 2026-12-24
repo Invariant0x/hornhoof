@@ -3,7 +3,7 @@ import { Check, Copy, LoaderCircle, Plus, Unlink } from "lucide-react";
 import type { MachinesProps } from "@contract";
 import { Button, ConfirmInline, Field, Notice, Select } from "#controls";
 import { useCopy, useLocale } from "#locale";
-import { ApiError, keepSame, pollVisible } from "#api";
+import { ApiError, keepSame, left, pollVisible } from "#api";
 import {
   fleet,
   fleetCode,
@@ -206,7 +206,7 @@ function useFleet() {
       setData(keepSame<Fleet | undefined>(next));
       setError(undefined);
     } catch {
-      if (!signal.aborted) setError("unavailable");
+      if (!left(signal)) setError("unavailable");
     }
   }), [version]);
   return { data, error, refresh: () => refresh((v) => v + 1) };
