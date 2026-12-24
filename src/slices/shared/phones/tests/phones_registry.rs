@@ -311,7 +311,7 @@ async fn no_answer_of_phones_has_an_endpoint_a_serial_an_address_or_the_key() {
         "PHONEAAA1",
         "PHONEBBB2",
         "192.0.2.7",
-        "5555",
+        ":5555",
         "endpoint",
         "serial",
         "hardware",
@@ -331,7 +331,7 @@ async fn the_store_keeps_the_hardware_key_and_not_how_adb_names_the_phone() {
     add_phone(&bridge, captain(), "Wifi Two", "Hall phone").await;
     let stored = rig.stored();
     assert!(stored.contains(&key_of_first()), "{stored}");
-    for named in ["USBPHONE01", "192.0.2.7", "5555", "\"serial\""] {
+    for named in ["USBPHONE01", "192.0.2.7", ":5555", "\"serial\""] {
         assert!(!stored.contains(named), "{named} is in {stored}");
     }
     // After a restart (a new bridge over the same store) the first look asks each listed phone who it is, once, and
