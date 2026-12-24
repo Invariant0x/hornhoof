@@ -155,13 +155,33 @@ fn hear(model: &Path, samples: &[f32]) -> Result<String, whisper_rs::WhisperErro
     state.full(params, samples)?;
     let mut text = String::new();
     for segment in state.as_iter() {
-        text.push_str(&segment.to_str_lossy()?);
+        text.push_str(spoken(&segment.to_str_lossy()?));
     }
     Ok(text)
 }
 
+/// The model names what is not speech in brackets (`[BLANK_AUDIO]`, `(music)`): a whole segment of that is no words.
+fn spoken(segment: &str) -> &str {
+    let said = segment.trim();
+    let noted = [('[', ']'), ('(', ')')]
+        .iter()
+        .any(|&(open, close)| said.starts_with(open) && said.ends_with(close));
+    if noted { "" } else { segment }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_silent_recording_has_no_words() {
+        for noted in [" [BLANK_AUDIO]", " (music)"] {
+            assert_eq!(super::spoken(noted), "");
+        }
+        assert_eq!(
+            super::spoken(" Hire a tester (today)."),
+            " Hire a tester (today)."
+        );
+    }
+
     #[test]
     fn a_recording_is_brought_to_the_rate_the_model_hears() {
         let second: Vec<f32> = vec![0.5; 48_000];
