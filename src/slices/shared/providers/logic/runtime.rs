@@ -288,7 +288,8 @@ impl Room {
         }
         let pause_gen = pause::epoch();
         let Ok(_busy) = self.busy.try_lock() else {
-            return Err(StatusCode::CONFLICT);
+            // The letter was not given: busy, so it waits, as for a line with no room.
+            return Err(super::capacity::FULL);
         };
         self.touch();
         activity::report(Source::Agent, &self.agent, State::Working);
