@@ -7,9 +7,10 @@ use super::content;
 use super::model::{Awaiting, Incoming, Kept, KeptWhat, Link, Outgoing, Person, State, request_id};
 use app_core::access::Principal;
 use app_core::relay;
-use app_platform::operations::OperationError;
 use app_platform::ports::company::{letter, principal};
-use app_platform::ports::incoming::{self, Brought, File, Message, Miss, Receive};
+use app_platform::ports::incoming::{
+    self, Brought, Carry, File, MOST_FILE, Message, Miss, Receive,
+};
 use app_platform::ports::linking;
 use axum::http::Method;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -60,6 +61,8 @@ pub(crate) struct Engine {
     pub heard_at: AtomicU64,
     /// What the move still lacks (a machine code), shown to the owner.
     pub lacking: Mutex<Option<&'static str>>,
+    /// Who left the project and could not be taken out of the group, by name.
+    pub still_in: Mutex<Vec<String>>,
 }
 
 pub(crate) struct Parts {
@@ -73,12 +76,8 @@ pub(crate) struct Parts {
 }
 
 pub(super) const INBOX: &str = "shared/inbox";
-
-/// Operation `carry` of shared/message-media: the bytes of a file that was sent in a conversation.
-pub(crate) type Carry = Arc<dyn Fn(Value) -> Result<Value, OperationError> + Send + Sync>;
 /// What the Bot API takes of a photo and of any other file, in bytes.
 const MOST_PHOTO: usize = 10_000_000;
-const MOST_FILE: u64 = 50_000_000;
 const GROUP_RECHECK_MS: u64 = 30_000;
 const PER_CHAT_MS: u64 = 1_000;
 const GROUP_PER_MINUTE: usize = 20;
@@ -105,6 +104,7 @@ impl Engine {
             brought: AtomicU64::new(0),
             heard_at: AtomicU64::new(0),
             lacking: Mutex::default(),
+            still_in: Mutex::default(),
         }))
     }
 

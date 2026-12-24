@@ -76,6 +76,20 @@ pub fn receiver(media: &'static str, from: &'static Resources) -> Receive {
     Arc::new(move |person, input| crate::operations::call(media, person, "receive", input, from))
 }
 
+/// The largest file of a conversation that a service carries outside.
+pub const MOST_FILE: u64 = 50_000_000;
+
+/// Operation `carry` of shared/message-media: the bytes of a file that was sent in a conversation.
+pub type Carry = Arc<dyn Fn(Value) -> Result<Value, OperationError> + Send + Sync>;
+
+/// [`Carry`] for real: asked as the service account `actor` of the slice whose grant `from` is.
+pub fn carrier(media: &'static str, actor: &'static str, from: &'static Resources) -> Carry {
+    Arc::new(move |input| {
+        let service = crate::documents::crew_principal(actor, "Service");
+        crate::operations::call(media, &service, "carry", input, from)
+    })
+}
+
 /// The bytes of a file as they come, no more than an attachment takes. `lost`: the connection broke; `large`: why
 /// the file is not taken.
 pub async fn body<E>(

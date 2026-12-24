@@ -6,7 +6,8 @@ use super::model::{Inflight, Outgoing, State};
 use super::structure::admit;
 use super::web::{WebApi, WebError};
 use app_core::relay;
-use app_platform::ports::{incoming, linking};
+use app_platform::ports::{incoming, incoming::MOST_FILE, linking};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 
 /// Slack shows about 4000 characters of a message well: the text goes in pieces of at most this many.
@@ -17,6 +18,15 @@ const OUT_EVENT: &str = "hornhoof_out";
 pub(super) const UNKNOWN: &str = "delivery_unknown";
 /// How many pages of history are read to find a part.
 const LOOKUP_PAGES: usize = 5;
+
+/// What became of the file of a part.
+enum Filed {
+    Sent,
+    /// It cannot go: the part is said by its name.
+    Named,
+    /// Nothing more now: the item waits or is closed.
+    Stop,
+}
 
 /// Slack reads `<…>` as its own markup and `&` as the start of an entity: the three are sent as entities.
 pub(super) fn escaped(text: &str) -> String {
@@ -140,9 +150,19 @@ impl Engine {
                 return;
             }
         }
-        // A file does not go to Slack yet: its line becomes its name.
-        let parts = relay::split(&incoming::named(&item.text), MAX_TEXT, |_| 1);
-        for (n, part) in parts.iter().enumerate().skip(item.sent_parts) {
+        // The words first, then each file they ended with: a file that cannot go takes nothing with it.
+        let (words, files) = incoming::trailing(&item.text);
+        let mut parts: Vec<(String, Option<&str>)> = relay::split(words, MAX_TEXT, |_| 1)
+            .into_iter()
+            .filter(|p| files.is_empty() || !p.trim().is_empty())
+            .map(|p| (p, None))
+            .collect();
+        parts.extend(
+            files
+                .iter()
+                .map(|line| (incoming::named(line), Some(*line))),
+        );
+        for (n, (part, file)) in parts.iter().enumerate().skip(item.sent_parts) {
             // The right is asked again before every part: a person turned away between two parts gets no more.
             match self.still_wanted(&item) {
                 None => return,
@@ -152,9 +172,22 @@ impl Engine {
                 }
                 Some(true) => {}
             }
+            let mark = item.inflight.as_ref().filter(|m| m.part == n);
+            // A mark without a file's id on a file's part is of its name: the name is on its way.
+            let named = mark.is_some_and(|m| m.file.is_none());
+            if let Some(line) = file.filter(|_| !named) {
+                match self.send_file(api, &item, n, line, now).await {
+                    Filed::Sent => {
+                        self.mark_sent(&id, n);
+                        continue;
+                    }
+                    Filed::Named => {}
+                    Filed::Stop => return,
+                }
+            }
             // A part that was handed to Slack and not marked as sent may be there already: look first.
-            if let Some(mark) = item.inflight.filter(|m| m.part == n) {
-                match self.find_sent(api, &item, n, mark.at).await {
+            if let Some(mark) = mark.filter(|m| m.file.is_none()) {
+                match self.find_sent(api, &item, n, mark.at, None).await {
                     Ok(true) => {
                         self.mark_sent(&id, n);
                         continue;
@@ -166,7 +199,12 @@ impl Engine {
             // The mark is kept before the call. A mark that could not be kept means no call.
             let kept = self.change(|s| {
                 if let Some(o) = s.outgoing.iter_mut().find(|o| o.id == id) {
-                    o.inflight = Some(Inflight { part: n, at: now });
+                    let file = None;
+                    o.inflight = Some(Inflight {
+                        part: n,
+                        at: now,
+                        file,
+                    });
                 }
             });
             if kept.is_err() {
@@ -191,6 +229,121 @@ impl Engine {
         });
     }
 
+    /// One file, by the three steps of Slack's upload: an address, the bytes there, and the file into the
+    /// channel. Until the last step nothing is seen there, so only that one is marked and looked for.
+    async fn send_file(
+        &self,
+        api: &dyn WebApi,
+        item: &Outgoing,
+        part: usize,
+        line: &str,
+        now: u64,
+    ) -> Filed {
+        let Some((file, ..)) = incoming::file_of(line) else {
+            return Filed::Named;
+        };
+        let mark = item.inflight.as_ref().filter(|m| m.part == part);
+        if let Some((mark, sent)) = mark.and_then(|m| Some((m, m.file.as_deref()?))) {
+            match self.find_sent(api, item, part, mark.at, Some(sent)).await {
+                Ok(true) => return Filed::Sent,
+                Ok(false) => {}
+                Err(e) => {
+                    self.delivery_unknown(item, now, e.retry_after);
+                    return Filed::Stop;
+                }
+            }
+        }
+        let conversation = if item.conversation.is_empty() {
+            let bound = self.read(|s| {
+                let channel = s.channels.get(&item.channel);
+                channel.and_then(|c| c.conversation.clone())
+            });
+            bound.ok().flatten().unwrap_or_default()
+        } else {
+            item.conversation.clone()
+        };
+        let got = (self.carry)(json!({ "thread": conversation, "id": file, "most": MOST_FILE }));
+        let Ok(got) = got else {
+            let _ = self.change(|s| {
+                if let Some(o) = s.outgoing.iter_mut().find(|o| o.id == item.id) {
+                    relay::postpone(&mut o.attempts, &mut o.next_at, now, None);
+                }
+            });
+            return Filed::Stop;
+        };
+        let bytes = got["data"].as_str().and_then(|d| STANDARD.decode(d).ok());
+        let Some(bytes) = bytes else {
+            return Filed::Named;
+        };
+        let name = got["name"].as_str().unwrap_or("file");
+        let asked = json!({ "filename": name, "length": bytes.len() });
+        let given = match api.call("files.getUploadURLExternal", asked).await {
+            Ok(given) => given,
+            Err(e) => return self.file_refused(item, &e, now),
+        };
+        let (Some(url), Some(sent)) = (given["upload_url"].as_str(), given["file_id"].as_str())
+        else {
+            return self.file_refused(item, &WebError::unreachable(), now);
+        };
+        if let Err(e) = api.upload(url, bytes).await {
+            return self.file_refused(item, &e, now);
+        }
+        // The right is asked again: the upload may have taken long.
+        if self.still_wanted(item) != Some(true) {
+            return Filed::Stop;
+        }
+        let kept = self.change(|s| {
+            if let Some(o) = s.outgoing.iter_mut().find(|o| o.id == item.id) {
+                let file = Some(sent.to_owned());
+                o.inflight = Some(Inflight {
+                    part,
+                    at: now,
+                    file,
+                });
+            }
+        });
+        if kept.is_err() {
+            return Filed::Stop;
+        }
+        let mut params = json!({
+            "files": [{ "id": sent, "title": name }],
+            "channel_id": item.channel,
+        });
+        if let Some(thread) = &item.thread_ts {
+            params["thread_ts"] = json!(thread);
+        }
+        match api.call("files.completeUploadExternal", params).await {
+            Ok(_) => {
+                let _ = self.change(|s| {
+                    if let Some(app) = &mut s.app {
+                        app.no_files = false;
+                    }
+                });
+                Filed::Sent
+            }
+            Err(e) => self.file_refused(item, &e, now),
+        }
+    }
+
+    /// Slack refused the file for certain: its name goes instead. Anything that may pass is waited for.
+    fn file_refused(&self, item: &Outgoing, error: &WebError, now: u64) -> Filed {
+        if !error.permanent() {
+            self.send_failed(item, error, now);
+            return Filed::Stop;
+        }
+        let _ = self.change(|s| {
+            if error.error.as_deref() == Some("missing_scope")
+                && let Some(app) = &mut s.app
+            {
+                app.no_files = true;
+            }
+            if let Some(o) = s.outgoing.iter_mut().find(|o| o.id == item.id) {
+                o.inflight = None;
+            }
+        });
+        Filed::Named
+    }
+
     /// The part is sent: counted, and its mark is taken off.
     fn mark_sent(&self, id: &str, part: usize) {
         let _ = self.change(|s| {
@@ -210,6 +363,7 @@ impl Engine {
         item: &Outgoing,
         part: usize,
         at: u64,
+        file: Option<&str>,
     ) -> Result<bool, WebError> {
         let bot = self.app().map(|a| a.bot_user_id).unwrap_or_default();
         let oldest = format!("{}.000000", at.saturating_sub(60_000) / 1000);
@@ -234,7 +388,14 @@ impl Engine {
             }
             let page = api.call(method, params).await?;
             let messages = page["messages"].as_array();
-            if messages.is_some_and(|m| m.iter().any(|m| is_ours(m, &bot, &item.id, part))) {
+            let ours = |m: &Value| match file {
+                Some(file) => {
+                    let mut files = m["files"].as_array().into_iter().flatten();
+                    files.any(|f| f["id"] == file)
+                }
+                None => is_ours(m, &bot, &item.id, part),
+            };
+            if messages.is_some_and(|m| m.iter().any(ours)) {
                 return Ok(true);
             }
             cursor = page["response_metadata"]["next_cursor"]

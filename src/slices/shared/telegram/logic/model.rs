@@ -73,6 +73,9 @@ pub(crate) struct Link {
     /// The turns of the person's own dialogue in the app already seen, per agent.
     #[serde(default)]
     pub heard: BTreeMap<String, BTreeSet<String>>,
+    /// Taken out of the groups after they left the project: once, so a later invitation stands.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub out: bool,
 }
 
 /// The topic of the supergroup that carries one department conversation.
@@ -320,6 +323,7 @@ impl State {
             topics: BTreeMap::new(),
             pending_topics: BTreeMap::new(),
             heard: Default::default(),
+            out: false,
         };
         self.links.insert(member.clone(), link);
         true

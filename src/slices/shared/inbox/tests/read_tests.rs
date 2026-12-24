@@ -542,4 +542,27 @@ async fn a_person_writes_to_their_own_agent_and_to_no_other() {
     assert_eq!(status, StatusCode::OK, "{body}");
     let doc = kept.load_doc("nav").await.unwrap();
     assert!(doc.answers_owed.is_empty(), "{:?}", doc.answers_owed);
+
+    // A member's word from a messenger stays marked with it, so that it is not sent back to them.
+    let messenger = json!({
+        "id": "m2", "text": "From the phone.", "binding": binding_a(), "source": "telegram",
+    });
+    let (status, body) = post(&h, member("lena"), "/nav/send", messenger).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    // The captain's letter still waits before it: each is claimed and answered in turn.
+    for _ in 0..2 {
+        let claim = json!({ "binding": binding_a() });
+        let (_, claimed) = post(&h, owner_access(), "/nav/claim", claim).await;
+        let done = json!({
+            "claimId": claimed["batch"]["claimId"], "responseText": "Heard.", "binding": binding_a(),
+        });
+        post(&h, owner_access(), "/nav/complete", done).await;
+    }
+    let (status, turns) = h
+        .call(Method::GET, "/nav/recent", Some(member("lena")), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{turns}");
+    let all = turns.as_array().unwrap();
+    let phoned = all.iter().find(|turn| turn["text"] == "From the phone.");
+    assert_eq!(phoned.unwrap()["source"], "telegram", "{turns}");
 }

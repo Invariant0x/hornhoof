@@ -8,6 +8,7 @@ use super::structure::admit_all;
 use super::web::token_shape;
 use super::{Answer, slack_failure, storage};
 use app_core::access::Access;
+use app_platform::ports::incoming;
 use app_platform::{
     access::captain,
     errors::{body, coded},
@@ -43,7 +44,12 @@ fn unknown(s: &model::State) -> Vec<Value> {
                 (None, None) => f.channel.clone(),
             };
             let readable = channel.is_some() || person.is_some_and(|l| l.owner);
-            let text = readable.then(|| item.text.chars().take(80).collect::<String>());
+            let text = readable.then(|| {
+                incoming::named(&item.text)
+                    .chars()
+                    .take(80)
+                    .collect::<String>()
+            });
             Some(json!({ "id": f.id, "to": to, "at": f.at, "text": text }))
         })
         .collect()
@@ -60,6 +66,7 @@ pub(super) fn panel(engine: &Engine, token: bool) -> Result<Value, ()> {
     engine.read(|s| {
         json!({
             "tokenStored": token,
+            "noFiles": s.app.as_ref().is_some_and(|a| a.no_files),
             "privateStorage": engine.keep().can_hold_secret(),
             "links": s.links.iter().map(|(m, l)| json!({
                 "memberId": m, "name": l.name, "slackId": l.slack_id, "linkedAt": l.linked_at,

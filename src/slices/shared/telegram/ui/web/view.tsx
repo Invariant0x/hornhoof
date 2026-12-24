@@ -92,7 +92,7 @@ function OwnerPanel({ endpoint, paused }: { endpoint: string; paused: boolean })
           <ol>
             <li>{t.makeGroup}</li>
             <li>
-              <a href={`https://t.me/${bot.username}?startgroup&admin=manage_topics`} target="_blank" rel="noopener noreferrer">
+              <a href={`https://t.me/${bot.username}?startgroup&admin=manage_topics+restrict_members`} target="_blank" rel="noopener noreferrer">
                 {t.addBot}
               </a>
             </li>
@@ -102,6 +102,11 @@ function OwnerPanel({ endpoint, paused }: { endpoint: string; paused: boolean })
         </>
       )}
       <Notice error>{messengerError(t.errors, error)}</Notice>
+      {admin.stillInGroup.map((name) => (
+        <p key={name} className={messengerStyles.warn}>
+          {t.stillInGroup.replace("{name}", name)}
+        </p>
+      ))}
       {admin.groups
         .filter((g) => g.blocked)
         .map((g) => (

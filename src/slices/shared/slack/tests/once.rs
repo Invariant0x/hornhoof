@@ -159,7 +159,11 @@ fn mark_as_in_flight(stand: &Stand, part: usize) {
     let at = stand.engine.now();
     let _ = stand.engine.change(|s| {
         if let Some(o) = s.outgoing.first_mut() {
-            o.inflight = Some(Inflight { part, at });
+            o.inflight = Some(Inflight {
+                part,
+                at,
+                file: None,
+            });
         }
     });
 }

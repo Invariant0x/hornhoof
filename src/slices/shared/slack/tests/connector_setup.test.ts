@@ -5,6 +5,7 @@ import type { Admin, Overview } from "../ui/web/client";
 // The owner is the one whose answer has `admin`: Slack gives it to the local owner only.
 const admin: Admin = {
   tokenStored: false,
+  noFiles: false,
   privateStorage: true,
   links: [],
   channels: [],

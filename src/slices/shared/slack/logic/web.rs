@@ -78,6 +78,8 @@ const DOWNLOAD: Duration = Duration::from_secs(120);
 pub(crate) trait WebApi: Send + Sync {
     /// One call of the Web API: `method` with JSON `params`; the body of a successful answer on success.
     fn call<'a>(&'a self, method: &'static str, params: Value) -> Reply<'a>;
+    /// Puts the bytes of a file to the address `files.getUploadURLExternal` gave.
+    fn upload<'a>(&'a self, url: &'a str, bytes: Vec<u8>) -> Reply<'a>;
     /// The bytes of a file at the address its message gave, whose type the message said is `mime`.
     fn download<'a>(&'a self, url: &'a str, mime: &'a str) -> Bytes<'a>;
 }
@@ -92,7 +94,10 @@ const WRITES: &[&str] = &[
     "conversations.kick",
     "conversations.create",
     "conversations.invite",
+    "files.completeUploadExternal",
 ];
+/// Takes a form and nothing else.
+const FORMS: &[&str] = &["files.getUploadURLExternal"];
 
 pub(crate) struct Live {
     client: reqwest::Client,
@@ -198,6 +203,7 @@ impl WebApi for Live {
             let request = if WRITES.contains(&method) {
                 self.client.post(url).json(&params)
             } else {
+                let form = FORMS.contains(&method);
                 let pairs: Vec<(String, String)> = params
                     .as_object()
                     .into_iter()
@@ -209,7 +215,11 @@ impl WebApi for Live {
                         )
                     })
                     .collect();
-                self.client.get(url).query(&pairs)
+                if form {
+                    self.client.post(url).form(&pairs)
+                } else {
+                    self.client.get(url).query(&pairs)
+                }
             };
             let fail = |_: reqwest::Error| WebError::unreachable();
             let response = request
@@ -240,6 +250,28 @@ impl WebApi for Live {
             Err(WebError {
                 error: Some(redact(&envelope.error.unwrap_or_default(), &self.token)),
                 retry_after,
+            })
+        })
+    }
+
+    fn upload<'a>(&'a self, url: &'a str, bytes: Vec<u8>) -> Reply<'a> {
+        Box::pin(async move {
+            // The address is signed by Slack: the token does not go with it.
+            let address = slack_address(url).ok_or_else(|| WebError {
+                error: Some("not_an_address_of_slack".into()),
+                retry_after: None,
+            })?;
+            let request = self.client.post(address).timeout(DOWNLOAD);
+            let request = request.header(reqwest::header::CONTENT_TYPE, "application/octet-stream");
+            let request = request.body(bytes);
+            let response = request.send().await.map_err(|_| WebError::unreachable())?;
+            let status = response.status();
+            if status.is_success() {
+                return Ok(Value::Null);
+            }
+            Err(WebError {
+                error: Some(format!("http_{}", status.as_u16())),
+                retry_after: retry_after(&response),
             })
         })
     }

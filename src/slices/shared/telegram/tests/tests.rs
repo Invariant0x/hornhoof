@@ -353,7 +353,7 @@ fn attachments(brought: &Brought) -> app_platform::ports::incoming::Receive {
 }
 
 /// message-media as it answers `carry`: the id's first character says what the file is.
-fn files() -> super::engine::Carry {
+fn files() -> app_platform::ports::incoming::Carry {
     Arc::new(|input: Value| {
         let (name, mime, data) = match &input["id"].as_str().unwrap_or_default()[..1] {
             "1" => ("cat.png", "image/png", Some("AQID")),
@@ -2810,4 +2810,56 @@ fn the_lines_of_a_group_push_out_no_line_of_a_direct_chat() {
     let of_group = state.replies.iter().filter(|r| r.chat_id == -100);
     assert_eq!(of_group.clone().count(), 500);
     assert_eq!(of_group.map(|r| r.message_id).min(), Some(100));
+}
+
+/// The owner's group with topics, Eve linked and in it, and then out of the project.
+async fn eve_leaves_a_group(w: &World) {
+    a_supergroup_of_the_owner(w);
+    w.link("eve", 2);
+    w.bot.members.lock().unwrap().extend([1, 2]);
+    assert_eq!(press(w).await, Value::Null);
+    w.dir
+        .people
+        .lock()
+        .unwrap()
+        .insert("eve".into(), person(false, false));
+}
+
+#[tokio::test]
+async fn who_leaves_the_project_is_taken_out_of_the_group_once() {
+    let w = world();
+    eve_leaves_a_group(&w).await;
+    press(&w).await;
+    let gone = json!({"chat_id": -100, "user_id": 2});
+    assert_eq!(w.bot.of("banChatMember"), [gone]);
+    let back = json!({"chat_id": -100, "user_id": 2, "only_if_banned": true});
+    assert_eq!(w.bot.of("unbanChatMember"), [back]);
+    // Invited again by the owner, they stay.
+    press(&w).await;
+    assert_eq!(w.bot.of("banChatMember").len(), 1);
+    assert!(w.engine.still_in.lock().unwrap().is_empty());
+    // Taken back into the project and excluded again, they are taken out again.
+    for active in [true, false] {
+        w.dir
+            .people
+            .lock()
+            .unwrap()
+            .insert("eve".into(), person(active, false));
+        press(&w).await;
+    }
+    assert_eq!(w.bot.of("banChatMember").len(), 2);
+}
+
+#[tokio::test]
+async fn a_bot_without_the_right_to_remove_says_who_is_still_in_the_group() {
+    let w = world();
+    eve_leaves_a_group(&w).await;
+    let refusal = "Bad Request: not enough rights to restrict/unrestrict chat member";
+    w.bot.fail("banChatMember", Some(400), refusal, None);
+    assert_eq!(press(&w).await, Value::Null);
+    assert_eq!(*w.engine.still_in.lock().unwrap(), ["eve"]);
+    // Once the right is given, it is done by itself.
+    press(&w).await;
+    assert!(w.engine.still_in.lock().unwrap().is_empty());
+    assert_eq!(w.bot.of("unbanChatMember").len(), 1);
 }

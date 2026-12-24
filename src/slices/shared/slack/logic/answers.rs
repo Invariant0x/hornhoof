@@ -6,7 +6,10 @@ use app_core::{
     access::Principal,
     relay::{self, Gate, LAST_LINES, Letter, Reply},
 };
-use app_platform::ports::company::{letter, principal};
+use app_platform::ports::{
+    company::{letter, principal},
+    incoming,
+};
 use axum::http::Method;
 use serde_json::{Value, json};
 use std::future::Future;
@@ -80,6 +83,7 @@ impl relay::Answers for Waiting<'_> {
                     channel: entry.channel,
                     thread_ts: entry.thread_ts,
                     text,
+                    conversation: format!("direct:{}", entry.agent_id),
                     kind: "answer".into(),
                     ..Default::default()
                 });
@@ -142,6 +146,7 @@ impl Engine {
                             channel: link.dm.clone(),
                             thread_ts: Some(thread_ts.clone()),
                             text: line.text,
+                            conversation: format!("direct:{agent}"),
                             kind: "answer".into(),
                             ..Default::default()
                         });
@@ -258,8 +263,11 @@ impl Engine {
                 s.outgoing.push(Outgoing {
                     id: out_id,
                     channel: id.to_owned(),
+                    // A file's line stays a line of its own under the author, or it would not be read as one.
                     text: if name.is_empty() {
                         text.to_owned()
+                    } else if text.starts_with(incoming::LINE) {
+                        format!("{name}:\n{text}")
                     } else {
                         format!("{name}: {text}")
                     },
