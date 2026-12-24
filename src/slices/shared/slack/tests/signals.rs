@@ -305,28 +305,25 @@ async fn a_reaction_on_an_answer_reaches_that_agent_once_and_the_first_look_is_s
     );
     reacted(&stand, &[(ANSWER, &["+1"]), (OLD, &["eyes"])]);
     let sent = look(&stand).await;
-    assert_eq!(
-        sent,
-        [r#"[Slack] {"message":"Done & dusted","reaction":"+1"}"#]
-    );
+    assert_eq!(sent, ["👍 «Done & dusted»"]);
     assert_eq!(look(&stand).await.len(), 1, "the same again is nothing new");
     // Taken off while the message is still listed.
     reacted(&stand, &[(ANSWER, &["+1"]), (OLD, &["tada"])]);
     let sent = look(&stand).await;
-    assert_eq!(sent.len(), 3, "{sent:?}");
-    assert!(sent.iter().any(|t| t.contains(r#""removed":true"#)));
+    assert_eq!(sent.len(), 2, "what was taken off says nothing: {sent:?}");
+    assert!(sent.contains(&"🎉 «Done & dusted»".to_owned()), "{sent:?}");
     // The message left the whole list with its only reaction; put again, it is another letter.
     reacted(&stand, &[(OLD, &["tada"])]);
-    assert_eq!(look(&stand).await.len(), 3);
+    assert_eq!(look(&stand).await.len(), 2);
     reacted(&stand, &[(ANSWER, &["+1"]), (OLD, &["tada"])]);
-    assert_eq!(look(&stand).await.len(), 4);
+    assert_eq!(look(&stand).await.len(), 3);
     let ids: std::collections::BTreeSet<String> = stand
         .inbox
         .sent_to("mira/send")
         .into_iter()
         .filter_map(|(_, _, _, b)| b?["id"].as_str().map(str::to_owned))
         .collect();
-    assert_eq!(ids.len(), 4);
+    assert_eq!(ids.len(), 3);
 }
 
 #[tokio::test]

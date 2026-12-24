@@ -2715,15 +2715,36 @@ async fn a_reaction_goes_to_the_agent_and_the_topic_of_its_message() {
         (sent.0.clone(), sent.2.clone(), sent.3.clone().unwrap())
     };
     assert_eq!(sub, "ada/send");
-    assert!(
-        body["text"]
-            .as_str()
-            .unwrap()
-            .contains(r#""message":"the plan""#)
-    );
+    assert_eq!(body["text"], "+ «the plan»");
     let posts = w.company.calls_to("groups/eng/messages");
     let text = posts[0].1.clone().unwrap();
-    assert!(text["text"].as_str().unwrap().contains("in the topic"));
+    assert_eq!(text["text"], "+ «in the topic»");
+}
+
+#[tokio::test]
+async fn a_reaction_leaves_out_the_name_line_and_one_taken_away_says_nothing() {
+    let w = world();
+    w.link("eve", 501);
+    w.engine
+        .change(|s| {
+            s.remember(501, 40, "ada", None, "Ada (Developer)\nDone.");
+            s.replies.last_mut().unwrap().signed = true;
+        })
+        .unwrap();
+    let reaction = |update_id: i64, old: Value, new: Value| {
+        json!({"update_id": update_id, "message_reaction": {
+            "chat": {"id": 501, "type": "private"}, "message_id": 40,
+            "user": {"id": 501, "first_name": "Name"}, "old_reaction": old, "new_reaction": new,
+        }})
+    };
+    let up = json!([{"type": "emoji", "emoji": "👍"}]);
+    w.feed(vec![
+        reaction(1, json!([]), up.clone()),
+        reaction(2, up, json!([])),
+    ])
+    .await;
+    w.run().await;
+    assert_eq!(letters(&w), ["👍 «Done.»"]);
 }
 
 #[tokio::test]

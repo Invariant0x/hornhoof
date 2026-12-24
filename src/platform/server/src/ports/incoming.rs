@@ -290,6 +290,14 @@ pub fn line(answer: &Value) -> Option<String> {
     Some(format!("{LINE}{id}:{size}:{mime}:{name}]]"))
 }
 
+/// The letter of a reaction: its sign and what it was put on.
+pub fn reaction(sign: &str, on: &str) -> String {
+    match on.trim() {
+        "" => sign.to_owned(),
+        on => format!("{sign} «{on}»"),
+    }
+}
+
 /// The words, then `[<service>] <what else the message held, as one line of JSON>`, then
 /// the lines of its files. A message of words alone is its words.
 fn text(words: &str, service: &str, rest: &Value, files: &[File]) -> String {
