@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type PointerEvent } from "react";
+import { useId, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import type { Subgoal, WorkItem } from "@contract";
 import { CutFrame } from "#controls";
 import { useCopy } from "#locale";
@@ -73,27 +73,35 @@ export default function Graph({ goal, subgoals, rows, open: show, toGoals }: {
   };
   const narrow = globalThis.matchMedia?.("(max-width: 620px)").matches;
   const width = narrow ? 160 : 244, side = narrow ? 18 : 37;
-  // A title is never cut: a node takes the height its words need, and the layout reads it back.
+  // A title is never cut: a node takes the height its words need, and the layout reads it back, with where
+  // the title ends: the lines to a branch begin there.
   const world = useRef<HTMLDivElement>(null);
-  const [tall, setTall] = useState<Record<string, number>>({});
+  const [size, setSize] = useState<Record<string, { tall: number; end: number }>>({});
   useLayoutEffect(() => {
     const read = () => {
       if (!world.current) return;
-      const next = Object.fromEntries([...world.current.querySelectorAll<HTMLElement>("[data-id]")].map((e) => [e.dataset.id!, e.offsetHeight]));
-      setTall((old) => (Object.keys(next).every((id) => old[id] === next[id]) ? old : next));
+      const next = Object.fromEntries([...world.current.querySelectorAll<HTMLElement>("[data-id]")].map((e) => {
+        const title = e.querySelector("strong")!;
+        return [e.dataset.id!, { tall: e.offsetHeight, end: title.offsetLeft + title.offsetWidth }];
+      }));
+      setSize((old) => (Object.entries(next).every(([id, s]) => old[id]?.tall === s.tall && old[id].end === s.end) ? old : next));
     };
     read();
     void document.fonts?.ready.then(read);
   });
-  const { nodes, height } = layout(root, open, (id) => tall[id] || LEAST);
+  const { nodes, height } = layout(root, open, (id) => size[id]?.tall || LEAST);
   const x = (n: Node) => n.depth * (width + side);
   // The goal's lines meet the middle of its ring.
   const port = (n: Node) => n.y + (n.from ? PORT : 32);
+  // A line leaves a task at its edge, and the goal or a sub-goal right after its title, fading in up to the edge.
+  const leave = (n: Node) => x(n) + (n.row ? width : Math.min((size[n.id]?.end ?? width) + GAP, width));
+  const titled = new Set(nodes.flatMap((n) => (n.from && !n.from.row ? [n.from] : [])));
+  const id = useId();
   const seen = new Map(nodes.map((n) => [n.id, n]));
   const edges: Edge[] = [
     ...nodes.flatMap((n) => n.from ? [{
       key: n.id,
-      d: `M${x(n.from) + width} ${port(n.from)}H${x(n) - side / 2}V${port(n)}H${x(n)}`,
+      d: `M${leave(n.from)} ${port(n.from)}H${x(n) - Math.floor(side / 2) - 0.5}V${port(n)}H${x(n)}`,
       lit: n.follows || busy(n),
       busy: busy(n),
       head: n.follows ? [x(n), port(n)] as [number, number] : undefined,
@@ -105,7 +113,7 @@ export default function Graph({ goal, subgoals, rows, open: show, toGoals }: {
       if (!a || (b.follows && b.from!.id === id)) return [];
       return [{
         key: id + " " + b.id,
-        d: `M${x(a) + width} ${port(a) + 9}H${x(a) + width + 9}V${b.y - GAP / 2}H${x(b) - 11}V${port(b) + 9}H${x(b)}`,
+        d: `M${x(a) + width} ${port(a) + 9}H${x(a) + width + 9.5}V${b.y - GAP / 2}H${x(b) - 11.5}V${port(b) + 9}H${x(b)}`,
         lit: true,
         head: [x(b), port(b) + 9] as [number, number],
       }];
@@ -127,8 +135,8 @@ export default function Graph({ goal, subgoals, rows, open: show, toGoals }: {
   const ring = (n: Node) => (
     <span className={g.ring} data-finished={n.done === n.total}>
       <svg aria-hidden>
-        <circle cx="50%" cy="50%" r="46%" />
-        {!!n.done && <circle className={g.done} cx="50%" cy="50%" r="46%" pathLength={100} strokeDasharray={`${(100 * n.done) / n.total!} 100`} />}
+        <circle cx="50%" cy="50%" />
+        {!!n.done && <circle className={g.done} cx="50%" cy="50%" pathLength={100} strokeDasharray={`${(100 * n.done) / n.total!} 100`} />}
       </svg>
       {!!n.total && <b>{n.done}<i>/{n.total}</i></b>}
     </span>
@@ -137,10 +145,21 @@ export default function Graph({ goal, subgoals, rows, open: show, toGoals }: {
     <div className={g.canvas} {...drag}>
       <div className={g.world} ref={world} style={{ width: across, height }}>
         <svg width={across} height={height} className={g.wires}>
-          {/* Each layer is laid down whole, so lines that share a trunk do not add up into a thick one. */}
-          <g>{edges.map((e) => <path key={e.key} d={e.d} data-lit={e.lit || undefined} />)}</g>
-          <g className={g.run}>{edges.filter((e) => e.busy).map((e) => <path key={e.key} d={e.d} />)}</g>
-          {edges.map((e) => e.head && <polygon key={e.key} points={`${e.head[0]},${e.head[1]} ${e.head[0] - 7},${e.head[1] - 4} ${e.head[0] - 7},${e.head[1] + 4}`} />)}
+          <linearGradient id={id + "in"}><stop /><stop offset="1" stopColor="white" /></linearGradient>
+          {/* A link to a task of the first row runs above it. */}
+          <mask id={id} maskUnits="userSpaceOnUse" x={0} y={-GAP} width={across} height={height + GAP}>
+            <rect y={-GAP} width={across} height={height + GAP} fill="white" />
+            {[...titled].map((n) => <rect key={n.id} x={leave(n)} y={port(n) - GAP / 2} width={x(n) + width - leave(n)} height={GAP} fill={`url(#${id}in)`} />)}
+          </mask>
+          {/* A line is one pixel wide about a pixel's centre: verticals are given there, the shift puts the rest. */}
+          <g transform="translate(0 .5)">
+            {/* Each layer is laid down whole, so lines that share a trunk do not add up into a thick one. */}
+            <g mask={`url(#${id})`}>
+              <g>{edges.map((e) => <path key={e.key} d={e.d} data-lit={e.lit || undefined} />)}</g>
+              <g className={g.run}>{edges.filter((e) => e.busy).map((e) => <path key={e.key} d={e.d} />)}</g>
+            </g>
+            {edges.map((e) => e.head && <polygon key={e.key} points={`${e.head[0]},${e.head[1]} ${e.head[0] - 7},${e.head[1] - 4} ${e.head[0] - 7},${e.head[1] + 4}`} />)}
+          </g>
         </svg>
         {nodes.map((n) => {
           const button = (

@@ -7,7 +7,7 @@
 .wires path { stroke: var(--ui-frame-edge); }
 .wires path[data-lit] { stroke: var(--ui-accent); }
 .wires polygon { fill: var(--ui-accent); }
-.wires .run { filter: var(--ui-glow); stroke-width: var(--ui-border-bold); stroke-linecap: round; stroke-dasharray: 14 210; }
+.wires .run { filter: var(--ui-glow); stroke-dasharray: 14 210; }
 .wires .run path { stroke: var(--ui-text); }
 .node { position: absolute; }
 .canvas .node .main { display: flex; justify-content: flex-start; align-items: center; gap: var(--ui-space-10); width: 100%; min-height: 48px; margin: 0; padding: 0;
@@ -18,17 +18,13 @@
 .node:not([data-kind="task"]) strong { order: 1; display: flex; align-items: center; min-height: 48px;
   font: var(--ui-medium) var(--ui-size-large)/var(--ui-leading-row) var(--ui-display); }
 .node[data-kind="goal"] strong { min-height: 65px; font-size: var(--ui-size-title); line-height: var(--ui-leading-title); }
-/* Once a branch is open, a line goes on from the title to it. */
-.node:not([data-kind="task"]) .main::after { content: ""; order: 2; flex: 1; height: 1px; margin-top: var(--ui-space-24); }
-.node:is([data-kind="goal"], [data-open]) .main::after { background: linear-gradient(90deg, transparent, var(--ui-frame-edge)); }
-.node[data-kind="goal"] .main::after { margin-top: 32px; }
-.node:is([data-kind="goal"], [data-open])[data-busy] .main::after { background: linear-gradient(90deg, transparent, var(--ui-accent)); }
 .ring { position: relative; display: grid; flex: none; place-items: center; width: var(--ui-control-height);
   height: var(--ui-control-height); margin-top: var(--ui-space-2); border-radius: 50%; background: var(--ui-elevated); }
 .node[data-kind="goal"] .ring { width: calc(var(--ui-control-height) * 1.5); height: calc(var(--ui-control-height) * 1.5); margin-top: 0; }
 .node:is([data-kind="goal"], [data-open]) .ring { filter: var(--ui-glow); }
 .canvas .ring svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); fill: none; }
-.ring circle { stroke: var(--ui-line); stroke-width: var(--ui-border-bold); }
+/* The ring's stroke reaches the box's edge, where the line to it ends. */
+.ring circle { r: calc(50% - var(--ui-border)); stroke: var(--ui-line); stroke-width: var(--ui-border-bold); }
 .ring .done { stroke: var(--ui-accent); }
 .ring[data-finished="true"] .done { stroke: var(--ui-success); }
 .ring b { position: relative; font: var(--ui-medium) var(--ui-size-body)/1 var(--ui-display); }
