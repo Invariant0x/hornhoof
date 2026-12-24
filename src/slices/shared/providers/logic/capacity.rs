@@ -25,6 +25,8 @@ pub(super) fn for_view(status: StatusCode) -> StatusCode {
 /// A line takes its memory through its first turns, not at its start: for this long it is counted as if it
 /// had taken none.
 const GROWING: Duration = Duration::from_secs(120);
+/// How long a person who found no room goes first: two tries of a waiting letter.
+const PERSON_FIRST: Duration = Duration::from_secs(12);
 
 pub(super) type Step<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -65,25 +67,46 @@ pub(super) fn register(lines: impl Fn() -> Option<Arc<dyn Lines>> + Send + 'stat
 pub(super) type Place = Arc<()>;
 
 /// The lines just started, one at a time: lines asked for at the same moment would each see the same room.
-pub(super) struct Starts(Mutex<Vec<(Instant, Weak<()>)>>);
+pub(super) struct Starts {
+    started: Mutex<Vec<(Instant, Weak<()>)>>,
+    /// When a person last found no room.
+    person_waits: StdMutex<Option<Instant>>,
+}
 
 impl Starts {
     pub(super) const fn new() -> Self {
-        Self(Mutex::const_new(Vec::new()))
+        Self {
+            started: Mutex::const_new(Vec::new()),
+            person_waits: StdMutex::new(None),
+        }
     }
 
-    /// Makes room for one more line and takes it; `None`: every line is at work, the caller is busy.
+    /// Makes room for one more line and takes it; `None`: every line is at work, the caller is busy, or a
+    /// person waits and this start is not `for_person`: the next freed place is theirs.
     pub(super) async fn take(
         &self,
         lines: &[Arc<dyn Lines>],
         free: impl Fn() -> Option<u64> + Send + Sync,
+        for_person: bool,
     ) -> Option<Place> {
-        let mut started = self.0.lock().await;
+        let mut started = self.started.lock().await;
         // One that ended, or did not start after all, has given its place back.
         started.retain(|(at, line)| at.elapsed() < GROWING && line.strong_count() > 0);
         let growing = started.len() as u64;
+        let waits = *self.person_waits.lock().unwrap_or_else(|e| e.into_inner());
+        if !for_person
+            && waits.is_some_and(|since| since.elapsed() < PERSON_FIRST)
+            && (growing > 0 || longest(lines, false).await.0)
+        {
+            return None;
+        }
         let fits = || free().is_none_or(|free| free >= LINE * (growing + 1));
-        if !make_room(lines, growing > 0, fits).await {
+        let made = make_room(lines, growing > 0, fits).await;
+        if for_person {
+            *self.person_waits.lock().unwrap_or_else(|e| e.into_inner()) =
+                (!made).then(Instant::now);
+        }
+        if !made {
             return None;
         }
         let place = Place::default();
@@ -92,8 +115,8 @@ impl Starts {
     }
 }
 
-/// [`Starts::take`] of this server's lines and this machine's memory.
-pub(super) async fn room() -> Option<Place> {
+/// [`Starts::take`] of this server's lines and this machine's memory. `for_person`: not a turn on a task.
+pub(super) async fn room(for_person: bool) -> Option<Place> {
     // A test starts its lines whatever the machine that runs it has free.
     if cfg!(test) {
         return Some(Place::default());
@@ -103,7 +126,9 @@ pub(super) async fn room() -> Option<Place> {
         let all = ALL.lock().unwrap_or_else(|e| e.into_inner());
         all.iter().filter_map(|held| held()).collect()
     };
-    STARTS.take(&lines, app_platform::memory::free).await
+    STARTS
+        .take(&lines, app_platform::memory::free, for_person)
+        .await
 }
 
 /// When one more does not fit, the longest idle line of whatever kind ends for it, one and no more: the

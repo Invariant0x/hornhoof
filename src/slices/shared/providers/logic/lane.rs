@@ -2639,7 +2639,7 @@ impl Lanes {
             let lanes = self.clone();
             capacity::register(move || Some(Arc::new(lanes.clone())));
         });
-        let Some(place) = capacity::room().await else {
+        let Some(place) = capacity::room(task.is_none()).await else {
             return Err(BUSY.into());
         };
         match NativeLane::start(&target.id, agent, target, spec, task, self).await {
