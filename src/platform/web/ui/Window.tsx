@@ -6,7 +6,7 @@ import s from "./window.module.css";
 
 type Props = {
   title: string;
-  size?: "large" | "medium" | "note" | "intro";
+  size?: "large" | "medium" | "note";
   children: ReactNode;
   onClose: () => void;
   back?: () => void;

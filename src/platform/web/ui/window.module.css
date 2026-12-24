@@ -28,18 +28,10 @@
   width: min(946px, 94vw);
   height: min(680px, 84dvh);
 }
-.window[data-size="intro"],
 .window[data-size="note"] {
   width: min(530px, 94vw);
   height: fit-content;
   max-height: 94dvh;
-}
-.window[data-size="intro"] {
-  width: min(550px, 94vw);
-}
-.window[data-size="intro"]::backdrop {
-  background: linear-gradient(90deg, #040c19c4, rgba(2, 4, 12, 0.49));
-  backdrop-filter: blur(2px);
 }
 .frame {
   position: relative;
@@ -148,7 +140,7 @@
   box-sizing: border-box;
   overflow: hidden;
 }
-.window:is([data-size="note"], [data-size="intro"]) .body {
+.window[data-size="note"] .body {
   flex: auto;
   overflow: auto;
   overscroll-behavior: contain;
@@ -236,14 +228,6 @@
 .inline [role="alert"] {
   color: #fca8af;
 }
-@media (min-width: 1100px) {
-  .window[data-size="intro"] {
-    right: auto;
-    left: 7vw;
-    margin-block: auto;
-    margin-inline: 0;
-  }
-}
 @media (max-width: 720px), (max-height: 530px) {
   .window,
   .window[data-size="medium"] {
@@ -273,7 +257,7 @@
   .body {
     padding: 10px 9px 13px;
   }
-  .window:is([data-size="note"], [data-size="intro"]) .body {
+  .window[data-size="note"] .body {
     padding: 14px 15px 18px;
   }
 }

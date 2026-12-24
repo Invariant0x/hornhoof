@@ -1505,7 +1505,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
         />
       )}
       {card?.open && (
-        <Window size="intro" title={t.brief} onClose={() => setCard({ ...card, open: false })}>
+        <Window size="note" title={t.brief} onClose={() => setCard({ ...card, open: false })}>
           <PlanCard block={card.block} />
         </Window>
       )}
