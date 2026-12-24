@@ -85,7 +85,9 @@ export function useInboxSummary(enabled: boolean, userId: string | undefined, cl
   useEffect(() => {
     setSummary(undefined);
     if (!enabled) return;
-    const current = summarySource(serverPorts, (agentId, body) => cleanRef.current(agentId, body), setSummary);
+    const current = summarySource(serverPorts, (agentId, body) => cleanRef.current(agentId, body), (next) =>
+      setSummary((old) => (JSON.stringify(old) === JSON.stringify(next) ? old : next)),
+    );
     source.current = current;
     void current.refresh();
     const timer = window.setInterval(() => {
