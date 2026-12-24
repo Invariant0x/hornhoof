@@ -29,6 +29,15 @@ pub(super) struct Move {
 pub(super) struct Release {
     machine: String,
     profile_id: String,
+    /// Where the subscription lives now.
+    into: Option<Place>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Place {
+    machine: String,
+    profile_id: String,
 }
 
 /// The captain, from their computer, a phone or the published address alike; no agent and no paired machine.
@@ -125,7 +134,7 @@ pub(super) async fn copy(
     Ok((StatusCode::OK, Json(json!({ "profileId": id }))))
 }
 
-/// `POST /sign-in/release` `{machine, profileId}`: the copy that nobody works on any more is taken off. It is kept in
+/// `POST /sign-in/release` `{machine, profileId, into}`: the copy that nobody works on any more is taken off. It is kept in
 /// the book until the computer has done it, so a busy or absent one is asked again by the ship, after a restart too.
 pub(super) async fn release(
     State(dir): State<Service>,
@@ -136,9 +145,16 @@ pub(super) async fn release(
     the_captain(&access, &delegated)?;
     let dir = dir.ok_or(Error::STORAGE)?;
     let left = (wanted.machine, wanted.profile_id);
+    let into = wanted.into.map(|to| (to.machine, to.profile_id));
     dir.update(|book| {
         if !book.leftovers.contains(&left) {
             book.leftovers.push(left.clone());
+        }
+        if let Some(into) = &into {
+            // Moved on before an earlier copy was taken off: what that one spent follows.
+            let earlier = book.heirs.values_mut().filter(|heir| **heir == left);
+            earlier.for_each(|heir| heir.clone_from(into));
+            book.heirs.insert(heir_of(&left.0, &left.1), into.clone());
         }
         Ok(())
     })?;
@@ -146,8 +162,13 @@ pub(super) async fn release(
     Ok((StatusCode::OK, Json(json!({}))))
 }
 
+fn heir_of(machine: &str, profile: &str) -> String {
+    format!("{machine}/{profile}")
+}
+
 fn forget(dir: &Shared, machine: &str, profile: &str) -> Result<()> {
     dir.update(|book| {
+        book.heirs.remove(&heir_of(machine, profile));
         book.leftovers
             .retain(|kept| kept.0 != machine || kept.1 != profile);
         Ok(())
@@ -192,9 +213,19 @@ async fn take_off(dir: &Shared, machine: &str, profile: &str) -> Result<()> {
 /// F97: what the left copy spent goes to where the subscription lives now, before the copy's folder goes.
 /// `false`: asked again at the next round. A computer of an earlier version gives and takes none.
 async fn carry_spent(dir: &Shared, machine: &str, profile: &str) -> bool {
-    let id = copy_id(machine, profile);
+    // The place the screen named, while the crew is still there; the copy of a sign-in has another name than its
+    // source (`main`), and a sign-in made by hand on each computer has nothing in common with the other.
+    let key = heir_of(machine, profile);
+    let named = dir.read(|book| book.heirs.get(&key).cloned()).ok();
+    let named = named
+        .flatten()
+        .filter(|(to, id)| works_there(dir, to, id) == Some(true));
+    let found = named.or_else(|| {
+        let id = copy_id(machine, profile);
+        lives_at(dir, machine, &id).map(|to| (to, id))
+    });
     // Gone from the crew altogether: there is nowhere to carry to.
-    let Some(to) = lives_at(dir, machine, &id) else {
+    let Some((to, id)) = found else {
         return true;
     };
     let earlier = |told: &DataResult| matches!(told, Err(e) if *e == Error::MACHINE_OUTDATED);
@@ -270,6 +301,7 @@ mod tests {
         let taken = Release {
             machine: LOCAL.into(),
             profile_id: "p1".into(),
+            into: None,
         };
         let released = release(State(None), access(), None, Json(taken)).await;
         assert_eq!(released.err(), Some(Error::DENIED));
@@ -294,6 +326,7 @@ mod tests {
             let wanted = Release {
                 machine: LOCAL.into(),
                 profile_id: "p1".into(),
+                into: None,
             };
             release(State(None), access(owner), None, Json(wanted))
         };
