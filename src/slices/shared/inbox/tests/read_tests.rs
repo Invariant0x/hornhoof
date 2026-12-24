@@ -571,3 +571,35 @@ async fn a_person_writes_to_their_own_agent_and_to_no_other() {
     let phoned = all.iter().find(|turn| turn["text"] == "From the phone.");
     assert_eq!(phoned.unwrap()["source"], "telegram", "{turns}");
 }
+
+#[tokio::test]
+async fn a_members_letter_keeps_only_the_service_it_came_from() {
+    let tmp = TempDir::new("read-own-source");
+    let mut state = InboxState::new(
+        Store::new(tmp.0.clone(), 64 * 1024 * 1024),
+        Arc::new(|| 1_000_000),
+    );
+    state.seats = Arc::new(|| {
+        Some(app_platform::documents::CrewSnapshot {
+            members: vec![json!({"id": "nav", "subscriptionId": "lenas"})],
+            subscriptions: vec![json!({"id": "lenas", "ownerId": "lena"})],
+            locale: None,
+        })
+    });
+    let h = Harness {
+        tmp,
+        app: router_with_state(state),
+        now: Arc::new(AtomicU64::new(1_000_000)),
+    };
+    for (id, source, kept) in [
+        ("t", "telegram", "telegram"),
+        ("s", "slack", "slack"),
+        ("c", "captain", "direct"),
+        ("d", "schedule", "direct"),
+    ] {
+        let letter = json!({ "id": id, "text": "Hi", "source": source, "binding": binding_a() });
+        let (status, sent) = post(&h, member("lena"), "/nav/send", letter).await;
+        assert_eq!(status, StatusCode::CREATED, "{sent}");
+        assert_eq!(sent["letter"]["source"], kept, "{sent}");
+    }
+}

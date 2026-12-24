@@ -295,3 +295,20 @@ it("takes a proxy's own page for a lost line, and the server's refusal with the 
   }
   vi.unstubAllGlobals();
 });
+
+it("says a rejected fetch in the page's language, its cause kept, and passes an abort as it is", async () => {
+  const met = async (rejection: Error) => {
+    vi.stubGlobal("fetch", async () => Promise.reject(rejection));
+    return api("/api/x").catch((error: unknown) => error);
+  };
+  vi.stubGlobal("document", { documentElement: { lang: "ru" } });
+  const down = new TypeError("Failed to fetch");
+  const said = (await met(down)) as TypeError;
+  expect(said).toBeInstanceOf(TypeError);
+  expect(said.message).toBe("Нет ответа от приложения.");
+  expect(said.cause).toBe(down);
+  for (const name of ["AbortError", "TimeoutError"]) {
+    const stopped = new DOMException("stopped", name);
+    expect(await met(stopped)).toBe(stopped);
+  }
+});

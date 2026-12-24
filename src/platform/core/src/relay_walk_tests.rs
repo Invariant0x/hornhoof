@@ -173,14 +173,6 @@ impl Answers for Walk {
         }
     }
 
-    fn agent_name(&self, _: &u32) -> String {
-        "Mira".into()
-    }
-
-    fn threaded(&self, item: &u32) -> bool {
-        *item == 2
-    }
-
     fn settle(&self, item: &u32, reply: Reply) {
         self.settled.borrow_mut().push((*item, reply));
     }
@@ -210,7 +202,7 @@ fn each_letter_is_settled_once_by_what_the_person_and_the_inbox_say() {
     assert_eq!(
         *walk.settled.borrow(),
         [
-            (1, Reply::Send("Mira: Done.".into())),
+            (1, Reply::Send("Done.".into())),
             (2, Reply::Send("Done.".into())),
             (3, Reply::Drop),
             (4, Reply::Drop),

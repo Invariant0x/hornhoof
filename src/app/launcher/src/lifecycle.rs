@@ -1253,14 +1253,22 @@ pub fn restore_instance(d: &dyn Docker, root: &Path, dir: &Path) -> crate::Resul
         docker::exec(d, &["stop", container])?;
     }
 
-    let safety = match create_pre_restore_safety(
-        d,
-        &image_id,
-        container,
-        had_existing_data,
-        had_existing_private,
-        manifest.private_sha256.is_some(),
-    ) {
+    // Every volume is asked before any is touched: the rollback below would be refused for the same reason.
+    let restores_private = manifest.private_sha256.is_some();
+    let replaced = [
+        had_existing_data.then_some(data_volume.as_str()),
+        (had_existing_private && restores_private).then_some(private_volume.as_str()),
+    ];
+    let safety = match backup::check_volumes(d, &image_id, replaced).and_then(|()| {
+        create_pre_restore_safety(
+            d,
+            &image_id,
+            container,
+            had_existing_data,
+            had_existing_private,
+            restores_private,
+        )
+    }) {
         Ok(s) => s,
         Err(e) => {
             let notice = was_running
@@ -1475,6 +1483,7 @@ mod tests {
         host_port_base, instance_environment, is_port_conflict_error, is_rollback_container,
         pick_host_port_with,
     };
+    use crate::backup;
     use std::collections::BTreeSet;
 
     #[cfg(unix)]
@@ -1862,6 +1871,70 @@ mod tests {
         };
         let port = restart_with(&d, &|p| p == 49211).unwrap();
         assert_eq!(port, 49211);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_restore_one_volume_refuses_touches_nothing_and_starts_the_ship_again() {
+        use std::os::unix::process::ExitStatusExt;
+        use std::process::{ExitStatus, Output};
+        // The private volume refuses every shell run over it, the data volume none.
+        struct Refuses(std::sync::Mutex<Vec<String>>);
+        impl crate::docker::Docker for Refuses {
+            fn run(&self, args: &[&str]) -> std::io::Result<Output> {
+                let call = args.join(" ");
+                let refused = call.contains("-data-private:/data ");
+                self.0.lock().unwrap().push(call);
+                let said: String = match args {
+                    ["container", "inspect", "--format", "{{.Image}}", _] => "sha256:one".into(),
+                    [
+                        kind @ ("container" | "volume"),
+                        "inspect",
+                        "--format",
+                        _,
+                        name,
+                    ] => format!(
+                        r#"{{"name":"{}{name}","labels":{{"app.hornhoof.kit":"hornhoof-trading"}}}}"#,
+                        if *kind == "container" { "/" } else { "" }
+                    ),
+                    ["image", "inspect", ..] => "sha256:one|hornhoof-trading".into(),
+                    ["inspect", ..] => "true".into(),
+                    ["port", ..] => "127.0.0.1:49200".into(),
+                    _ => String::new(),
+                };
+                Ok(Output {
+                    status: ExitStatus::from_raw(if refused { 256 } else { 0 }),
+                    stdout: said.into_bytes(),
+                    stderr: b"Restore refused".to_vec(),
+                })
+            }
+        }
+
+        let dir = std::env::temp_dir().join(format!("hornhoof-refused-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(backup::DATA_ARCHIVE), "x").unwrap();
+        std::fs::write(dir.join(backup::PRIVATE_ARCHIVE), "x").unwrap();
+        let sha = crate::integrity::hash_reader(&b"x"[..]).unwrap();
+        let manifest = serde_json::json!({
+            "format": 1, "version": "1", "instance": "hornhoof-trading", "created_unix": 1,
+            "data_volume": "", "private_volume": "", "data_sha256": sha, "data_bytes": 1,
+            "private_sha256": sha, "private_bytes": 1,
+        });
+        std::fs::write(dir.join(backup::MANIFEST_FILE), manifest.to_string()).unwrap();
+
+        let d = Refuses(Default::default());
+        let err = super::restore_instance(&d, &dir, &dir).unwrap_err();
+        std::fs::remove_dir_all(&dir).unwrap();
+        let calls = d.0.lock().unwrap().join("\n");
+        assert!(
+            !calls.contains("/bin/tar") && !calls.contains("tar -xf"),
+            "{calls}"
+        );
+        assert!(calls.contains("start hornhoof-trading"), "{calls}");
+        assert!(
+            err.contains("Restore refused") && !err.contains("inconsistent"),
+            "{err}"
+        );
     }
 
     #[test]

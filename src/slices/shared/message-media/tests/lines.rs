@@ -126,13 +126,15 @@ fn a_plan_takes_the_files_of_the_talk_that_stand_on_no_task() {
             .filter(|(_, of)| *of == at)
             .count()
     };
-    let send = |name: &str| {
+    let send = |name: &str, by: Option<&str>| {
         let mut file = Attachment::draft(&talk, name.into(), "text/plain".into(), 3, 1, None);
         file.attached_to = Some("letter".into());
+        file.by = by.map(Into::into);
         let at = paths(&talk, &file.id).1;
         rig.store.write_json(&at, &file).unwrap();
     };
-    send("first.txt");
+    send("first.txt", None);
+    send("members.txt", Some("lena"));
     put(&rig, "mira", None); // The officer's own file in the talk is not the captain's.
     let theirs = put(&rig, "lev", None);
     let input = json!({ "agent": "lev", "file": theirs, "thread": "direct:mira" });

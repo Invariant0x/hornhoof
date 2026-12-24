@@ -963,3 +963,34 @@ async fn the_command_waits_for_the_first_try_and_leaves_with_its_reason() {
         .unwrap();
     assert_eq!(waited(&machine), (0, String::new()));
 }
+
+#[tokio::test]
+async fn the_refusal_of_a_line_that_was_replaced_while_it_was_tried_is_not_told_and_does_not_use_up_the_new_one()
+ {
+    let (_server_root, server) = fleet_server();
+    let (root, sent) = (Fixture::new(), Kept::default());
+    let machine = joining_computer(&root, &server, &sent);
+    let old = line_for(&server, &"W".repeat(43));
+    let new = line_for(&server, &code_for(&server, "alice"));
+    // The first read gives the old line; by the next one the person has given a new one.
+    let (counted, forgotten) = (reads(), reads());
+    let (read, used) = (counted.clone(), forgotten.clone());
+    let mut source = source_of(None, &counted);
+    source.line = Arc::new(move || {
+        let first = read.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0;
+        Some(if first { old.clone() } else { new.clone() })
+    });
+    source.used = Arc::new(move || {
+        used.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    });
+    assert_eq!(
+        client::begin(&machine, &source).await,
+        client::Begun::NoLine
+    );
+    assert_eq!(forgotten.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert!(root.own().read(owner_cli::JOIN_WHY).is_err());
+    assert_eq!(
+        client::begin(&machine, &source).await,
+        client::Begun::Joined
+    );
+}

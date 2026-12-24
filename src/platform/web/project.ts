@@ -64,6 +64,10 @@ export class ProjectClient<R extends Record<string, unknown>> {
   get owner() {
     return !!this.session.user?.owner;
   }
+  /** A write or the reread after a refused one is under way: what is stored is not yet what the screen shows. */
+  get busy() {
+    return this.writes > 0 || this.reloading;
+  }
   get milestones() {
     return this.data.milestones ?? 0;
   }
@@ -188,7 +192,7 @@ export class ProjectClient<R extends Record<string, unknown>> {
     this.pending.abort();
     this.stopped = true;
   }
-  /** `quiet`: nobody asked for this write, so a refusal of it is said to nobody; the screen still reads the state again. */
+  /** `quiet` (only while not `busy`): nobody asked for this write, so a refusal of it is said to nobody; the screen still reads the state again. */
   put<K extends Key<R>>(key: K, value: R[K], quiet?: boolean) {
     return this.write({ [key]: value } as unknown as Partial<R>, false, undefined, quiet);
   }
@@ -200,7 +204,7 @@ export class ProjectClient<R extends Record<string, unknown>> {
   private write(values: Partial<R>, batch: boolean, failed?: (error: unknown) => void, quiet?: boolean) {
     const keys = Object.keys(values) as Key<R>[];
     if (this.reloading) {
-      if (!quiet) this.subscriber?.(new Set(keys), said[currentLanguage()].syncing);
+      this.subscriber?.(new Set(keys), said[currentLanguage()].syncing);
       return Promise.resolve(false);
     }
     if (this.stopped || (!this.owner && (batch || keys.some((k) => !this.wiring.participantMay.includes(k)))))
@@ -212,7 +216,7 @@ export class ProjectClient<R extends Record<string, unknown>> {
       try {
         if (this.stopped) return false;
         if (this.epoch !== epoch) {
-          this.subscriber?.(new Set(keys), quiet ? undefined : said[currentLanguage()].stale);
+          this.subscriber?.(new Set(keys), said[currentLanguage()].stale);
           return false;
         }
         const changes = Object.fromEntries(

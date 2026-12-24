@@ -99,7 +99,7 @@ pub fn own_lines<T>(
             OwnLine {
                 name,
                 who: who.to_owned(),
-                text: format!("{who}: {}", field(turn, "text").unwrap_or_default()),
+                text: field(turn, "text").unwrap_or_default().to_owned(),
             }
         })
         .collect();

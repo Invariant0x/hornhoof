@@ -21,7 +21,7 @@ it("a member's letter goes by send alone, and its answer is asked until it is th
   const marks: string[] = [];
   await expect(writeToOwnAgent(directory, "nils", "Hello", "r1", (r) => marks.push(r), 0)).resolves.toBe("Done.");
   expect(asked).toEqual(["POST nils/send", "GET nils/letters/r1", "GET nils/letters/r1"]);
-  expect(marks).toEqual(["delivered", "read"]);
+  expect(marks).toEqual(["deferred", "read"]);
 });
 
 it("a taken letter is asked again after a lost network or a 502, and a refusal ends the wait", async () => {
@@ -35,4 +35,12 @@ it("a taken letter is asked again after a lost network or a 502, and a refusal e
     init?.method === "POST" ? new Response("{}") : answers.shift()!()));
   await expect(writeToOwnAgent(directory, "nils", "Hello", "r2", undefined, 0)).resolves.toBe("Done.");
   await expect(writeToOwnAgent(directory, "nils", "Hello", "r3", undefined, 0)).rejects.toThrow();
+});
+
+it("a letter given up is waited for no more, and a blocked one still is", async () => {
+  const states = [{ deliveryState: "blocked" }, { deliveryState: "abandoned" }];
+  vi.stubGlobal("fetch", vi.fn(async (_: string, init?: RequestInit) =>
+    new Response(JSON.stringify(init?.method === "POST" ? {} : states.shift()))));
+  await expect(writeToOwnAgent(directory, "nils", "Hello", "r4", undefined, 0)).rejects.toThrow("abandoned");
+  expect(states).toEqual([]);
 });

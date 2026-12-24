@@ -41,7 +41,7 @@ export function OwnerPanel({ endpoint, paused }: { endpoint: string; paused: boo
   if (!data) return null;
   if (!admin) return <p className={messengerStyles.muted}>{t.inSettings}</p>;
   const off = busy || paused;
-  const connected = !!data.app && admin.tokenStored;
+  const connected = !!data.app && admin.tokenStored && data.status !== "token_revoked";
   const move = () => {
     setMoving(true);
     void run((a) => a.repeat(language)).then(() => setMoving(false));

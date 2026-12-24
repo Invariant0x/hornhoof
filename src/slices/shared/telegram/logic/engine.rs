@@ -7,6 +7,7 @@ use super::content;
 use super::model::{Awaiting, Incoming, Kept, KeptWhat, Link, Outgoing, Person, State, request_id};
 use app_core::access::Principal;
 use app_core::relay;
+use app_platform::operations::OperationError;
 use app_platform::ports::company::{letter, principal};
 use app_platform::ports::incoming::{
     self, Brought, Carry, File, MOST_FILE, Message, Miss, Receive,
@@ -221,7 +222,8 @@ impl Engine {
         let bound = self
             .change(|s| {
                 let before = s.links.len();
-                if s.bot.as_ref().is_some_and(|b| b.id == bot_id) {
+                // A long poll may be answered after the bot was disconnected.
+                if self.keep.token().is_some() && s.bot.as_ref().is_some_and(|b| b.id == bot_id) {
                     for k in kept {
                         s.keep(k, now);
                     }
@@ -242,7 +244,7 @@ impl Engine {
     /// One round (`relay::round`): at most 50 incoming messages, answers, group lines, then sending. A pause
     /// holds everything.
     pub async fn work_once(&self) {
-        if (self.paused)() {
+        if (self.paused)() || self.keep.token().is_none() {
             return;
         }
         let Some(company) = self.company() else {
@@ -832,7 +834,7 @@ impl Engine {
         }
         let now = self.now();
         let _ = self.change(|s| {
-            if got.is_ok() {
+            if !matches!(got, Err(OperationError::Internal)) {
                 s.outgoing.retain(|o| o.id != item.id);
             } else if let Some(o) = s.outgoing.iter_mut().find(|o| o.id == item.id) {
                 relay::postpone(&mut o.attempts, &mut o.next_at, now, None);
@@ -983,7 +985,7 @@ async fn post(
 
 /// A message as it goes out: who writes, their role in brackets, and from the next line the words. The second
 /// value is how much of its start is the name, in UTF-16 units, shown in bold.
-pub(super) fn signed(name: &str, role: &str, words: &str) -> (String, usize) {
+fn signed(name: &str, role: &str, words: &str) -> (String, usize) {
     let bold = name.encode_utf16().count();
     let text = match (name, role) {
         ("", _) => words.to_owned(),
@@ -995,7 +997,7 @@ pub(super) fn signed(name: &str, role: &str, words: &str) -> (String, usize) {
 
 /// The queue items of one line: its words, then each file named at its end, under the author's line. The words
 /// are never a file's caption: a file that cannot go does not take them with it.
-fn items(base: Outgoing, name: &str, role: &str, said: &str) -> Vec<Outgoing> {
+pub(super) fn items(base: Outgoing, name: &str, role: &str, said: &str) -> Vec<Outgoing> {
     let (words, lines) = incoming::trailing(said);
     let mut all = Vec::new();
     if !words.is_empty() || lines.is_empty() {
@@ -1063,20 +1065,12 @@ impl relay::Answers for Waiting<'_> {
         async move { letter(asked.await) }
     }
 
-    fn agent_name(&self, item: &Awaiting) -> String {
-        self.engine
-            .agent(&item.agent_id)
-            .map_or_else(|| item.agent_id.clone(), |a| a.name)
-    }
-
-    /// The answer comes bare: [`signed`] names who speaks.
-    fn threaded(&self, _item: &Awaiting) -> bool {
-        true
-    }
-
     fn settle(&self, item: &Awaiting, reply: relay::Reply) {
-        let name = self.agent_name(item);
-        let role = self.engine.agent(&item.agent_id).map(|a| a.role);
+        let agent = self.engine.agent(&item.agent_id);
+        let (name, role) = agent.map_or_else(
+            || (item.agent_id.clone(), String::new()),
+            |a| (a.name, a.role),
+        );
         let _ = self.engine.change(|s| {
             let gone = relay::settle(&mut s.awaiting, |a| a.request_id == item.request_id, reply);
             if let Some((entry, text)) = gone {
@@ -1089,8 +1083,7 @@ impl relay::Answers for Waiting<'_> {
                     thread_id: entry.thread_id,
                     ..Default::default()
                 };
-                let role = role.as_deref().unwrap_or("");
-                s.outgoing.extend(items(item, &name, role, &text));
+                s.outgoing.extend(items(item, &name, &role, &text));
             }
         });
     }
@@ -1184,11 +1177,6 @@ fn sender(from: &Value, behalf: &Value) -> Option<i64> {
 
 /// A message of this sender in this chat, with nothing in it yet.
 fn incoming_of(update_id: i64, chat: &Value, from_id: i64, from: &Value) -> Incoming {
-    let name = [from["first_name"].as_str(), from["last_name"].as_str()]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" ");
     let short = |key: &str, max: usize| {
         let value = from[key].as_str().unwrap_or_default();
         value.chars().take(max).collect()
@@ -1199,7 +1187,6 @@ fn incoming_of(update_id: i64, chat: &Value, from_id: i64, from: &Value) -> Inco
         private: chat["type"].as_str() == Some("private"),
         thread_id: None,
         from_id,
-        from_name: name.chars().take(64).collect(),
         username: short("username", 64),
         lang: short("language_code", 8),
         text: String::new(),

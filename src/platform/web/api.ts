@@ -81,6 +81,9 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
     mode: "same-origin",
     credentials: "same-origin",
     headers,
+  }).catch((error: unknown) => {
+    // The browser's own words for a line that is down are not in the person's language. An abort passes as it is.
+    throw error instanceof TypeError ? new TypeError(unsaid("silent"), { cause: error }) : error;
   });
   if (res.status === 204) return undefined as T;
   const value = await res.json().catch(() => null);

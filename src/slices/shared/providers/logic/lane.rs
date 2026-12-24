@@ -27,7 +27,7 @@ use std::{
     pin::Pin,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -591,8 +591,6 @@ pub(super) struct NativeLane {
     revoked: AtomicBool,
     /// The line's mark, which its CLI is started with.
     tag: String,
-    /// When the latest turn began: a stop ends what was started since, and nothing before the first turn.
-    turned_at: AtomicU64,
     /// This lane serves no further turn: it holds a sign-in since renewed (F45).
     spent: AtomicBool,
     /// F94: a trial's variables ([`Lanes::trial`]).
@@ -1257,7 +1255,6 @@ impl NativeLane {
         ));
         let mut lane = NativeLane {
             tag,
-            turned_at: AtomicU64::new(u64::MAX),
             cli: spec.cli,
             gateway,
             opencode_session: Mutex::new(None),
@@ -1359,18 +1356,11 @@ impl NativeLane {
         Ready::No
     }
 
-    /// A turn begins: what is started from here on is its own.
-    fn mark_turn(&self) {
-        self.turned_at
-            .store(app_platform::processes::now(), Ordering::SeqCst);
-    }
-
-    /// The turn was stopped: what it started goes; the CLI, its own session and what earlier turns left
-    /// running stay.
-    async fn end_started(&self) {
+    /// The turn that began at `since` was stopped: what it started goes; the CLI, its own session and what
+    /// earlier turns left running stay.
+    async fn end_started(&self, since: u64) {
         // Without the pane's process there is no telling which one the client is.
         if let Some(client) = self.pid().await.and_then(|pid| pid.try_into().ok()) {
-            let since = self.turned_at.load(Ordering::SeqCst);
             app_platform::processes::end_marked(since, Some(client), |mark| mark == self.tag);
         }
     }
@@ -1774,7 +1764,7 @@ impl NativeLane {
             return Err(BUSY.into());
         };
         // Before anything is awaited: an order cut off from here on ends only what this turn started.
-        self.mark_turn();
+        let started = app_platform::processes::now();
         self.note(None);
         self.left();
         if self.revoked() || !terminal::session_alive(self).await {
@@ -1783,7 +1773,7 @@ impl NativeLane {
         // F07/F66: OpenCode's turn goes through the lane's own gateway; its answer comes from `export`.
         if self.cli == Cli::OpenCode {
             sent(None)?;
-            return self.opencode_turn(text).await;
+            return self.opencode_turn(text, started).await;
         }
         self.settle().await?;
         self.busy.store(true, Ordering::SeqCst);
@@ -1823,7 +1813,7 @@ impl NativeLane {
             abandon.armed = false;
             return Err(error);
         }
-        let reply = self.read_reply(start, &mut abandon).await;
+        let reply = self.read_reply(start, started, &mut abandon).await;
         if reply.is_err() && self.cli == Cli::Claude {
             let since = self.since(start);
             if let Ok(mut held) = self.left.lock() {
@@ -1864,7 +1854,7 @@ impl NativeLane {
     /// id, once the first turn made it) and `export` run through the copy's entry with the TUI's variables
     /// (O2). The model is the gateway's: a turn whose upstream did not answer with success fails, so does
     /// a failed answer. A pause interrupts the TUI and cancels the upstream request.
-    async fn opencode_turn(&self, text: &str) -> Result<String, String> {
+    async fn opencode_turn(&self, text: &str, started: u64) -> Result<String, String> {
         let (Some(gateway), Some(copy)) = (self.gateway.as_ref(), self.copy.as_ref()) else {
             return Err(OPENCODE_NOT_WIRED.into());
         };
@@ -1873,7 +1863,9 @@ impl NativeLane {
         self.touch();
         let known = self.opencode_session.lock().map_err(|_| BROKEN)?.clone();
         let first = known.is_none();
-        let result = self.opencode_turn_in(gateway, copy, text, known).await;
+        let result = self
+            .opencode_turn_in(gateway, copy, text, known, started)
+            .await;
         // F65 L1 (the edge): after any end of a first turn (answered, failed, paused, timed out), its
         // session is read once more, so a later turn does not take an answer of this one for its own. Not for a
         // stopped line: no turn comes after, and the run would unpack the libraries `stop` has just dropped.
@@ -1901,6 +1893,7 @@ impl NativeLane {
         copy: &Lent,
         text: &str,
         known: Option<String>,
+        started: u64,
     ) -> Result<String, String> {
         let before = match known {
             Some(id) => {
@@ -1927,7 +1920,7 @@ impl NativeLane {
             if pause::is_paused() {
                 turn.cancel.send_replace(true);
                 let _ = terminal::keys(self, b"\x1b").await;
-                self.end_started().await;
+                self.end_started(started).await;
                 return Err(PAUSED.into());
             }
             if self.revoked() || !terminal::session_alive(self).await {
@@ -2098,7 +2091,12 @@ impl NativeLane {
 
     /// Follows the CLI's journal from `start` until the reply is complete. A reply that ends the
     /// wait (done, or given up on) disarms `abandon`; one cut short leaves it armed.
-    async fn read_reply(&self, start: u64, abandon: &mut Abandon<'_>) -> Result<String, String> {
+    async fn read_reply(
+        &self,
+        start: u64,
+        started: u64,
+        abandon: &mut Abandon<'_>,
+    ) -> Result<String, String> {
         let began = Instant::now();
         let mut offset = start;
         let mut all: Vec<Record> = Vec::new();
@@ -2141,7 +2139,7 @@ impl NativeLane {
                         Ok(reply)
                     }
                     None => {
-                        self.end_started().await;
+                        self.end_started(started).await;
                         Err(PAUSED.into())
                     }
                 };
@@ -2258,10 +2256,11 @@ impl Drop for Abandon<'_> {
 
 /// A turn of a lane that is dropped before it is over leaves the CLI working: Esc stops it, as a pause does.
 /// Only the drop of the turn's own future comes here, never a turn that returned.
-pub(super) struct Cut(Option<Arc<NativeLane>>);
+pub(super) struct Cut(Option<(Arc<NativeLane>, u64)>);
 impl Cut {
     pub(super) fn new(lane: &Arc<NativeLane>) -> Self {
-        Self(Some(lane.clone()))
+        // Taken here: read at the drop it could be another turn's, earlier or later.
+        Self(Some((lane.clone(), app_platform::processes::now())))
     }
     /// The turn returned: there is nothing to stop.
     pub(super) fn over(mut self) {
@@ -2270,12 +2269,12 @@ impl Cut {
 }
 impl Drop for Cut {
     fn drop(&mut self) {
-        if let Some(lane) = self.0.take()
+        if let Some((lane, since)) = self.0.take()
             && let Ok(runtime) = tokio::runtime::Handle::try_current()
         {
             runtime.spawn(async move {
                 let _ = terminal::keys(&*lane, b"\x1b").await;
-                lane.end_started().await;
+                lane.end_started(since).await;
             });
         }
     }

@@ -19,7 +19,8 @@ export async function writeToOwnAgent(
   const { binding } = resolveBinding(directory, agentId);
   const box = ENDPOINT + encodeURIComponent(agentId);
   await apiWrite(box + "/send", { method: "POST", body: JSON.stringify({ id: requestId, text, binding }) });
-  told?.("delivered");
+  // In the box, not at the agent yet: the clock.
+  told?.("deferred");
   for (;;) {
     await new Promise((done) => setTimeout(done, pause));
     // The letter is taken: a sleeping phone or a restarting server is asked again, only a refusal ends the wait.

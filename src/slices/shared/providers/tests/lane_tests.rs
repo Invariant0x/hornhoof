@@ -823,6 +823,22 @@ async fn a_stopped_turn_ends_what_it_started_and_keeps_the_cli() {
     lanes.revoke_profile(&rig.target.id).await;
 }
 
+/// A turn dropped before it began (the order broken off while the CLI was asked about a dialog) has started
+/// nothing: what the turn before it left running is not its own.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_turn_dropped_before_it_began_ends_nothing_of_the_turn_before() {
+    let rig = Rig::new("early");
+    let lanes = Lanes::default();
+    let (lane, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
+    lane.ask("LEAVE сервер").await.unwrap();
+    let earlier = rig.file_text("left").unwrap();
+    drop(Cut::new(&lane));
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(running(&earlier), "the stop took an earlier turn's program");
+    lanes.revoke_profile(&rig.target.id).await;
+}
+
 /// A letter pasted into a menu somebody left open is ignored there, and an Enter would choose the marked line: none is
 /// written, the line waits for its owner until a key is pressed, and then the letter goes out once. A slow
 /// CLI that draws the paste seconds later is given its letter.

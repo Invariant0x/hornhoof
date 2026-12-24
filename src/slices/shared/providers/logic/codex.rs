@@ -1353,6 +1353,16 @@ impl Server {
                     // Abort socket on cancelled/timed-out in-flight turn so next turn never reads stale events.
                     self.server.dead.store(true, Ordering::SeqCst);
                     self.server.life.send_replace(true);
+                    // A server still alive could start something after the sweep below; `stop` reaps it.
+                    if let Some(child) = self
+                        .server
+                        .child
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .as_mut()
+                    {
+                        let _ = child.start_kill();
+                    }
                     // The turn was stopped: its server is not used again, and what the turn started goes too.
                     end_marked(self.since, None, |mark| mark == self.server.tag);
                 }

@@ -128,7 +128,13 @@ export default function View() {
                           <Button variant="ghost" onClick={() => show({ mode: "edit", entry })}>
                             {t.change}
                           </Button>
-                          <Button variant="ghost" onClick={ask}>
+                          <Button
+                            variant="ghost"
+                            onClick={() => {
+                              show({ mode: "list" });
+                              ask();
+                            }}
+                          >
                             {t.remove}
                           </Button>
                         </>

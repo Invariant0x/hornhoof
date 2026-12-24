@@ -237,3 +237,19 @@ test("F100: records already there that are of one account join as whole groups, 
   expect(joinedByAccount([...two, spare("r"), spare("q")], own)).toBeUndefined();
   expect(joinedByAccount([...two, spare("r", "s"), spare("q", "s")], own)![1]!.group).toBe("a");
 });
+
+test("F100: a group that holds a sign-in of another known account is not moved", () => {
+  const lone = record("a", "a", { group: undefined });
+  const list = [lone, record("b", "b"), record("other", "c")];
+  expect(joinedByAccount(list, (s) => (s.id === "other" ? "two" : "one"))).toBeUndefined();
+});
+
+test("F100: a reserve among the joined records is none, and the reserve outside them is the one of all", () => {
+  const lone = (id: string, machineId: string, reserveId: string) => record(id, machineId, { group: undefined, reserveId });
+  const spare = record("q", "b", { group: undefined, provider: "Codex" });
+  const accountOf = (s: Connection) => (s.provider === "Claude" ? "one" : undefined);
+  const next = joinedByAccount([lone("a", "a", "b"), lone("b", "b", "q"), spare], accountOf)!;
+  expect(next.map((s) => [s.group, s.reserveId])).toEqual([["a", "q"], ["a", "q"], [undefined, undefined]]);
+  const own = joinedByAccount([lone("a", "a", "b"), record("b", "b", { group: undefined })], accountOf)!;
+  expect(own.map((s) => [s.group, s.reserveId])).toEqual([["a", undefined], ["a", undefined]]);
+});

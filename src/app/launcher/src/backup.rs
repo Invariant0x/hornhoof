@@ -281,32 +281,55 @@ fn export_volume(
     integrity::hash_regular_file(dest, &dest.display().to_string())
 }
 
-// A stage left by a run that was cut off is not data: it goes, also when an archive took it along. All
-// that could refuse to be removed or moved is made writable before the first removal; links are not followed.
-// A file of another user cannot be made writable and need not be: whether it goes is for `rm` to say.
-const RESTORE_SCRIPT: &str = r#"set -eu
-stage="/data/.hh-restore-stage.$$"
-drop_stages() {
+// A stage left by a run that was cut off is not data: it goes, also when an archive took it along.
+macro_rules! drop_stages {
+    () => {
+        r#"drop_stages() {
     find "$1" -mindepth 1 -maxdepth 1 -name '.hh-restore-stage.*' -exec sh -c 'chmod -R u+w -- "$@"; rm -rf -- "$@"' sh {} +
 }
-trap 'chmod -R u+w -- "$stage" 2>/dev/null || true; rm -rf -- "$stage"' EXIT
+"#
+    };
+}
+
+// All that could refuse to be removed or moved is made writable before the first removal; links are not
+// followed. A file of another user cannot be made writable and need not be. A folder of another user that
+// holds something cannot be emptied: the restore is refused before the old data loses anything.
+macro_rules! check {
+    () => {
+        r#"find /data -mindepth 1 -maxdepth 1 ! -name ".hh-restore-stage.$$" ! -type l -exec chmod -R u+rwX -- {} + || true
+blocked=$(find /data -mindepth 1 -name ".hh-restore-stage.$$" -prune -o -type d ! -empty -exec sh -c 'for d; do [ -r "$d" ] && [ -w "$d" ] && [ -x "$d" ] || printf "%s\n" "$d"; done' sh {} + 2>/dev/null || true)
+if [ -n "$blocked" ]; then
+    printf '%s\nRestore refused, the old data is kept: a folder of another user, named above, cannot be removed.\n' "$blocked" >&2
+    exit 1
+fi
+"#
+    };
+}
+
+/// The check on its own, asked of every volume before a restore replaces any of them.
+const CHECK_SCRIPT: &str = concat!("set -eu\n", drop_stages!(), "drop_stages /data\n", check!());
+
+const RESTORE_SCRIPT: &str = concat!(
+    r#"set -eu
+stage="/data/.hh-restore-stage.$$"
+"#,
+    drop_stages!(),
+    r#"trap 'chmod -R u+w -- "$stage" 2>/dev/null || true; rm -rf -- "$stage"' EXIT
 drop_stages /data
 mkdir -p -- "$stage"
 tar -xf - -C "$stage"
 drop_stages "$stage"
 find "$stage" -mindepth 1 -maxdepth 1 -type d -exec chmod u+w -- {} +
-find /data -mindepth 1 -maxdepth 1 ! -name ".hh-restore-stage.$$" ! -type l -exec chmod -R u+rwX -- {} + || true
-find /data -mindepth 1 -maxdepth 1 ! -name ".hh-restore-stage.$$" -exec rm -rf -- {} +
+"#,
+    check!(),
+    r#"find /data -mindepth 1 -maxdepth 1 ! -name ".hh-restore-stage.$$" -exec rm -rf -- {} +
 find "$stage" -mindepth 1 -maxdepth 1 -exec sh -c 'mv -f -- "$@" /data/' sh {} +
-rmdir -- "$stage""#;
+rmdir -- "$stage""#
+);
 
-fn import_volume(d: &dyn Docker, image_id: &str, volume: &str, src: &Path) -> crate::Result<()> {
-    let file = File::open(src).map_err(|e| format!("Cannot open {}: {e}", src.display()))?;
-    // /data: the image's folder there is the server user's, so Docker gives that owner to a volume still empty.
-    let mount = format!("{volume}:/data");
-    // Stage extraction into a temporary directory inside the volume so existing data
-    // is never deleted if tar extraction fails (e.g. ENOSPC or truncated stream).
-    let args = [
+/// `docker run` of a shell script over one volume, mounted at /data.
+fn script_args<'a>(mount: &'a str, image_id: &'a str, script: &'a str) -> [&'a str; 23] {
+    [
         "run",
         "--pull",
         "never",
@@ -324,13 +347,37 @@ fn import_volume(d: &dyn Docker, image_id: &str, volume: &str, src: &Path) -> cr
         "--label",
         LABEL,
         "-v",
-        &mount,
+        mount,
         "--entrypoint",
         "/bin/sh",
         image_id,
         "-c",
-        RESTORE_SCRIPT,
-    ];
+        script,
+    ]
+}
+
+/// Refuse a restore while everything still stands: each of `volumes`, which it is about to replace, must
+/// let go of its old content.
+pub fn check_volumes(
+    d: &dyn Docker,
+    image_id: &str,
+    volumes: [Option<&str>; 2],
+) -> crate::Result<()> {
+    for volume in volumes.into_iter().flatten() {
+        let mount = format!("{volume}:/data");
+        docker::exec(d, &script_args(&mount, image_id, CHECK_SCRIPT))
+            .map_err(|e| format!("Cannot restore volume {volume}: {e}"))?;
+    }
+    Ok(())
+}
+
+fn import_volume(d: &dyn Docker, image_id: &str, volume: &str, src: &Path) -> crate::Result<()> {
+    let file = File::open(src).map_err(|e| format!("Cannot open {}: {e}", src.display()))?;
+    // /data: the image's folder there is the server user's, so Docker gives that owner to a volume still empty.
+    let mount = format!("{volume}:/data");
+    // Stage extraction into a temporary directory inside the volume so existing data
+    // is never deleted if tar extraction fails (e.g. ENOSPC or truncated stream).
+    let args = script_args(&mount, image_id, RESTORE_SCRIPT);
     docker::exec_from_file(d, &args, file)
         .map(|_| ())
         .map_err(|e| format!("Failed to restore volume {volume}: {e}"))
@@ -1005,8 +1052,13 @@ mod tests {
     /// The restore script over the folder `vol`, with `path` before the usual `PATH`.
     #[cfg(unix)]
     fn restore_over(vol: &Path, archive: &[u8], path: Option<&Path>) -> bool {
+        script_over(RESTORE_SCRIPT, vol, archive, path)
+    }
+
+    #[cfg(unix)]
+    fn script_over(script: &str, vol: &Path, archive: &[u8], path: Option<&Path>) -> bool {
         use std::process::{Command, Stdio};
-        let script = RESTORE_SCRIPT.replace("/data", vol.to_str().unwrap());
+        let script = script.replace("/data", vol.to_str().unwrap());
         let mut command = Command::new("/bin/sh");
         command
             .args(["-c", &script])
@@ -1120,6 +1172,53 @@ mod tests {
             fs::read_to_string(vol.join("fresh.txt")).unwrap(),
             "restored"
         );
+    }
+
+    // Not to be run as root, which no mode stops.
+    #[cfg(unix)]
+    #[test]
+    fn restore_script_refuses_a_folder_it_cannot_empty_and_keeps_the_old_data() {
+        let t = TempDir::new();
+        let (vol, src, bin) = (t.0.join("vol"), t.0.join("src"), t.0.join("bin"));
+        locked_dir(&vol.join("foreign"));
+        fs::write(vol.join("own.txt"), "old").unwrap();
+        fs::create_dir_all(&src).unwrap();
+        fs::write(src.join("fresh.txt"), "restored").unwrap();
+        fs::create_dir_all(&bin).unwrap();
+        let chmod = "#!/bin/sh\nfor a; do case $a in */foreign) exit 1;; esac; done\nexec /bin/chmod \"$@\"\n";
+        fs::write(bin.join("chmod"), chmod).unwrap();
+        set_mode(&bin.join("chmod"), 0o755);
+
+        let restored = restore_over(&vol, &tar_of(&src), Some(&bin));
+        set_mode(&vol.join("foreign"), 0o755);
+        assert!(!restored);
+        assert_eq!(
+            fs::read_to_string(vol.join("foreign/kept.txt")).unwrap(),
+            "kept"
+        );
+        assert_eq!(fs::read_to_string(vol.join("own.txt")).unwrap(), "old");
+        assert_eq!(fs::read_dir(&vol).unwrap().count(), 2);
+    }
+
+    // Not to be run as root, which no mode stops.
+    #[cfg(unix)]
+    #[test]
+    fn the_check_refuses_a_folder_it_cannot_empty_and_removes_no_data() {
+        let t = TempDir::new();
+        let (vol, bin) = (t.0.join("vol"), t.0.join("bin"));
+        locked_dir(&vol.join("foreign"));
+        locked_dir(&vol.join(".hh-restore-stage.999999/half"));
+        fs::create_dir_all(&bin).unwrap();
+        let chmod = "#!/bin/sh\nfor a; do case $a in */foreign) exit 1;; esac; done\nexec /bin/chmod \"$@\"\n";
+        fs::write(bin.join("chmod"), chmod).unwrap();
+        set_mode(&bin.join("chmod"), 0o755);
+
+        assert!(!script_over(CHECK_SCRIPT, &vol, b"", Some(&bin)));
+        assert!(vol.join("foreign/kept.txt").is_file());
+        // A folder of our own that is only read-only is no reason to refuse.
+        assert!(script_over(CHECK_SCRIPT, &vol, b"", None));
+        assert!(vol.join("foreign/kept.txt").is_file());
+        assert!(!vol.join(".hh-restore-stage.999999").exists());
     }
 
     #[cfg(unix)]

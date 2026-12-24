@@ -142,8 +142,9 @@ const leaves = (data: Directory, sub: Connection, id: string) =>
 async function rebind(move: Move, person: Member, sub: Connection, there: Connection, computer: string) {
   const { data, change, stay } = move.latest();
   const members = put(data.members, bindMember(person, there, sub));
-  // A sign-in that ran out over there: the one that works here stays.
-  const gone = there.limitsState !== "signed-out" && deserted({ ...data, members }, sub);
+  // The one that works here goes only when a reading says that the one over there works.
+  const works = there.limitsState === "waiting" || (!there.limitsState && !!there.limits);
+  const gone = works && deserted({ ...data, members }, sub);
   const bound = bind(move, data, person, sub, there, gone, computer);
   const next = gone
     ? {

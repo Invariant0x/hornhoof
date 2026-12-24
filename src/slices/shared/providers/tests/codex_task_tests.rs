@@ -971,6 +971,61 @@ async fn f54_a_pause_ends_a_codex_turn_of_a_silent_model() {
     stage.passed();
 }
 
+/// A turn dropped in flight ends its app-server inside the drop: a live one could start something after
+/// the sweep. Nothing is awaited after the drop, so its socket stays open and nothing else ends it.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_dropped_codex_turn_has_killed_its_server_before_anything_else_runs() {
+    let Some(stage) = stage().await else {
+        return;
+    };
+    let mgr = managed();
+    let hub = Hub::default();
+    let Ok(held) = hub.reserve(&stage.target.id, "mira", false) else {
+        panic!("the line is free");
+    };
+    let said = Said {
+        developer_context: "ctx",
+        public_message: "Silent",
+        images: &[],
+        standing: &[],
+    };
+    let mut talk = Box::pin(mgr.reply_in(
+        &stage.target,
+        said,
+        Setting::Unspecified,
+        Setting::Unspecified,
+        &held,
+        None,
+    ));
+    tokio::select! {
+        _ = &mut talk => panic!("the turn ended before it was dropped"),
+        _ = silent(&stage) => {}
+    }
+    // The one Codex started, by the name of what it wrote down.
+    let pid = fs::read_dir(&stage.log)
+        .unwrap()
+        .flatten()
+        .find_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            let pid = name.strip_prefix("start-")?.strip_suffix(".txt")?;
+            Some(pid.to_owned())
+        })
+        .expect("a server process");
+    drop(talk);
+    // A killed child nobody has waited for yet is a zombie.
+    let running = || {
+        fs::read_to_string(format!("/proc/{pid}/stat"))
+            .is_ok_and(|s| !s.rsplit_once(')').is_some_and(|s| s.1.starts_with(" Z")))
+    };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while running() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!running(), "the server outlived the drop");
+    stage.passed();
+}
+
 /// The lines of a server that runs in a container: a subscription's task line needs no gateway.
 fn contained() -> Manager {
     Manager::default()

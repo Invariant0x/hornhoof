@@ -67,13 +67,10 @@ pub(crate) struct Link {
     /// Topics of the private chat, one per agent, when the bot has topics in private chats.
     #[serde(default)]
     pub topics: BTreeMap<String, i64>,
-    /// Set before `createForumTopic` in the private chat, cleared when its answer is kept.
-    #[serde(default)]
-    pub pending_topics: BTreeMap<String, u64>,
     /// The turns of the person's own dialogue in the app already seen, per agent.
     #[serde(default)]
     pub heard: BTreeMap<String, BTreeSet<String>>,
-    /// Taken out of the groups after they left the project: once, so a later invitation stands.
+    /// Taken out of the common group after they left the project: once, so a later invitation stands.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub out: bool,
 }
@@ -84,9 +81,6 @@ pub(crate) struct Link {
 pub(crate) struct Topic {
     #[serde(default)]
     pub thread_id: Option<i64>,
-    /// Set before `createForumTopic`, cleared when its answer is kept (C1).
-    #[serde(default)]
-    pub pending_since: Option<u64>,
     /// The last line of the group conversation already carried to Telegram.
     #[serde(default)]
     pub after: Option<String>,
@@ -120,7 +114,6 @@ pub(crate) struct Incoming {
     #[serde(default)]
     pub thread_id: Option<i64>,
     pub from_id: i64,
-    pub from_name: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub username: String,
     #[serde(default)]
@@ -321,7 +314,6 @@ impl State {
             linked_at: now,
             account: username,
             topics: BTreeMap::new(),
-            pending_topics: BTreeMap::new(),
             heard: Default::default(),
             out: false,
         };
@@ -346,7 +338,7 @@ impl State {
 
     /// Another bot means other chats: links stay (they are people), the rest of the old bot is dropped, the
     /// topics of the private chats with it (E1, R7).
-    pub fn set_bot(&mut self, id: i64, username: &str) -> bool {
+    pub fn set_bot(&mut self, id: i64, username: &str) {
         let same_bot = self.bot.as_ref().is_some_and(|b| b.id == id);
         if !same_bot {
             self.groups.clear();
@@ -356,7 +348,6 @@ impl State {
             self.replies.clear();
             for link in self.links.values_mut() {
                 link.topics.clear();
-                link.pending_topics.clear();
                 link.heard.clear();
             }
         }
@@ -370,7 +361,6 @@ impl State {
             username: username.to_owned(),
             offset,
         });
-        !same_bot
     }
 
     /// Updates are kept together with the new offset, so the offset never runs past an unkept update (D-1).

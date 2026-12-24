@@ -30,6 +30,8 @@ struct MemKeep {
     state: Mutex<State>,
     token: Mutex<Option<String>>,
     broken: AtomicBool,
+    /// The disk of the state is full, the private folder still takes the token.
+    full: AtomicBool,
 }
 
 impl Keep for MemKeep {
@@ -37,7 +39,7 @@ impl Keep for MemKeep {
         Ok(self.state.lock().unwrap().clone())
     }
     fn save(&self, state: &State) -> Result<(), ()> {
-        if self.broken.load(Ordering::SeqCst) {
+        if self.broken.load(Ordering::SeqCst) || self.full.load(Ordering::SeqCst) {
             return Err(());
         }
         *self.state.lock().unwrap() = state.clone();
@@ -47,6 +49,9 @@ impl Keep for MemKeep {
         self.token.lock().unwrap().clone()
     }
     fn set_token(&self, token: Option<&str>) -> Result<(), ()> {
+        if self.broken.load(Ordering::SeqCst) {
+            return Err(());
+        }
         *self.token.lock().unwrap() = token.map(str::to_owned);
         Ok(())
     }
@@ -359,6 +364,7 @@ fn files() -> app_platform::ports::incoming::Carry {
             "1" => ("cat.png", "image/png", Some("AQID")),
             "2" => ("plan.md", "text/markdown", Some("AQID")),
             "4" => return Ok(json!({"outcome": "refused", "reason": "media_not_found"})),
+            "5" => return Err(app_platform::operations::OperationError::Invalid("thread")),
             _ => ("film.mp4", "video/mp4", None),
         };
         Ok(json!({"outcome": "carried", "name": name, "type": mime, "size": 3, "data": data}))
@@ -404,6 +410,41 @@ async fn a_line_with_files_goes_as_its_words_and_then_the_files() {
     assert_eq!(sent[2].0, "sendDocument");
     assert_eq!(sent[2].1["document"], "plan.md");
     assert!(w.state().outgoing.is_empty());
+}
+
+#[tokio::test]
+async fn a_file_said_in_the_app_goes_into_the_topic_as_a_file() {
+    let w = world();
+    w.link("cap", 500);
+    w.engine
+        .change(|s| {
+            let link = s.links.get_mut("cap").unwrap();
+            link.topics.insert("mira".into(), 5);
+        })
+        .unwrap();
+    let turns = json!([{"letterId": "L1", "role": "assistant", "text": file_line(1)}]);
+    w.company.respond(move |m, sub, body| {
+        if sub == "mira/recent" {
+            return Ok((200, turns.clone()));
+        }
+        default_company(m, sub, body)
+    });
+    w.run().await;
+    let sent = files_sent(&w);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0].0, "sendPhoto");
+    assert_eq!(sent[0].1["caption"], "Agent mira");
+}
+
+#[tokio::test]
+async fn a_file_that_cannot_be_asked_for_leaves_the_words_and_holds_nothing() {
+    let w = world();
+    w.link("cap", 500);
+    answer_with_files(&w, "Look", &[5]);
+    w.feed(vec![private(1, 500, "show")]).await;
+    w.run().await;
+    assert_eq!(files_sent(&w).len(), 1);
+    assert!(w.state().outgoing.is_empty(), "{:?}", w.state().outgoing);
 }
 
 #[tokio::test]
@@ -1425,6 +1466,26 @@ async fn one_press_makes_every_group_a_topic_and_a_second_makes_nothing() {
     );
 }
 
+/// The bot was taken out of one group while it was disconnected: the next one is still tried.
+#[tokio::test]
+async fn a_group_telegram_refuses_to_show_does_not_stop_the_next_one() {
+    for code in [400, 403] {
+        let w = world();
+        a_supergroup_of_the_owner(&w);
+        w.engine
+            .change(|s| {
+                let group = s.groups.entry("-200".into()).or_default();
+                group.added_by = Some(1);
+            })
+            .unwrap();
+        // "-100" is asked first and refused.
+        w.bot.fail("getChat", Some(code), "chat not found", None);
+        assert_eq!(press(&w).await, Value::Null, "{code}");
+        assert!(!w.state().groups["-200"].topics.is_empty());
+        assert!(w.state().groups["-100"].topics.is_empty());
+    }
+}
+
 fn private_topics_made(w: &World) -> usize {
     w.state().links.values().map(|l| l.topics.len()).sum()
 }
@@ -1828,14 +1889,94 @@ async fn closing_a_group_drops_what_waits_for_it() {
 }
 
 #[tokio::test]
+async fn disconnecting_keeps_the_bots_groups_and_topics_and_nothing_piles_up_without_a_token() {
+    let w = world();
+    w.link("cap", 500);
+    w.group(-100, "group:eng", &[500]);
+    w.engine
+        .change(|s| {
+            let link = s.links.get_mut("cap").unwrap();
+            link.topics.insert("mira".into(), 9);
+        })
+        .unwrap();
+    answer_for(&w, "cap", "mira", 500, "one");
+    w.engine
+        .change(|s| {
+            let link = s.links.get_mut("cap").unwrap();
+            link.heard.insert("mira".into(), Default::default());
+        })
+        .unwrap();
+    // The history of the group: a line said while the bot was away, and nothing after it.
+    w.company.respond(|m, sub, body| {
+        if sub.ends_with("/feed") {
+            let author = app_core::relay::LineAuthor::Agent("ada");
+            let lines = match body.as_ref().and_then(|b| b.get("after")) {
+                Some(_) => json!([]),
+                None => json!([feed_line("l1", "while away", author)]),
+            };
+            return Ok((200, json!({"messages": lines, "cursor": "c1"})));
+        }
+        default_company(m, sub, body)
+    });
+    let app = routes(Arc::clone(&w.engine));
+    let off = || call(&app, Method::DELETE, "/bot", None, "cap", true);
+
+    // A token that cannot be removed leaves everything as it was.
+    w.keep.broken.store(true, Ordering::SeqCst);
+    assert_eq!(off().await.1["error"], "storage_unavailable");
+    w.keep.broken.store(false, Ordering::SeqCst);
+    assert!(w.keep.token().is_some());
+    assert_eq!(w.state().outgoing.len(), 1);
+
+    assert_eq!(off().await.0, 200);
+    w.run().await;
+    let state = w.state();
+    assert!(state.outgoing.is_empty(), "{:?}", state.outgoing);
+
+    let put = Some(json!({"token": TOKEN}));
+    let on = call(&app, Method::PUT, "/bot", put, "cap", true).await;
+    assert_eq!(on.0, 200);
+    let state = w.state();
+    let topic = &state.groups["-100"].topics["group:eng"];
+    assert_eq!(topic.thread_id, Some(77));
+    assert_eq!(state.links["cap"].topics["mira"], 9);
+    assert!(state.links["cap"].heard.is_empty());
+    assert!(state.outgoing.is_empty());
+
+    w.run().await;
+    let sent = w.bot.sent();
+    assert!(sent.iter().all(|m| m["chat_id"] != -100), "{sent:?}");
+    let after = &w.state().groups["-100"].topics["group:eng"].after;
+    assert_eq!(after.as_deref(), Some("c1"));
+}
+
+#[tokio::test]
+async fn a_poll_answered_after_the_disconnect_keeps_nothing() {
+    let w = world();
+    w.link("cap", 500);
+    w.bot.slow.store(true, Ordering::SeqCst);
+    *w.bot.updates.lock().unwrap() = vec![private(10, 500, "late")];
+    let app = routes(Arc::clone(&w.engine));
+    let (polled, off) = tokio::join!(
+        w.engine.poll_once(0),
+        call(&app, Method::DELETE, "/bot", None, "cap", true)
+    );
+    assert!(polled.is_ok());
+    assert_eq!(off.0, 200);
+    let state = w.state();
+    assert!(state.incoming.is_empty());
+    assert_eq!(state.bot.unwrap().offset, 0, "Telegram gives it again");
+}
+
+#[tokio::test]
 async fn another_bot_starts_clean_and_the_same_bot_keeps_its_offset() {
     let w = world();
     w.link("eve", 501);
     w.group(-100, "group:eng", &[501]);
     w.feed(vec![private(30, 501, "x")]).await;
-    assert!(!w.engine.change(|s| s.set_bot(BOT, "hornbot")).unwrap());
+    w.engine.change(|s| s.set_bot(BOT, "hornbot")).unwrap();
     assert_eq!(w.state().bot.unwrap().offset, 31);
-    assert!(w.engine.change(|s| s.set_bot(1234, "otherbot")).unwrap());
+    w.engine.change(|s| s.set_bot(1234, "otherbot")).unwrap();
     let state = w.state();
     assert!(state.groups.is_empty() && state.incoming.is_empty());
     assert_eq!(state.bot.unwrap().offset, 0);
@@ -1850,14 +1991,13 @@ async fn another_bot_forgets_the_private_topics_of_the_old_one() {
         .change(|s| {
             let link = s.links.get_mut("eve").unwrap();
             link.topics.insert("mira".into(), 9);
-            link.pending_topics.insert("ada".into(), 1);
             link.heard.insert("mira".into(), Default::default());
         })
         .unwrap();
     w.engine.change(|s| s.set_bot(1234, "otherbot")).unwrap();
     let state = w.state();
     let link = &state.links["eve"];
-    assert!(link.topics.is_empty() && link.pending_topics.is_empty() && link.heard.is_empty());
+    assert!(link.topics.is_empty() && link.heard.is_empty());
 }
 
 #[tokio::test]
@@ -2044,10 +2184,7 @@ async fn the_owner_connects_a_bot_and_the_token_is_kept_apart_and_never_shown() 
     assert_eq!(put("cap", true, TOKEN).await.1["error"], "token_invalid");
     let (status, out) = put("cap", true, TOKEN).await;
     assert_eq!(status, 200);
-    assert_eq!(
-        out,
-        json!({"bot": {"username": "hornbot"}, "replaced": true})
-    );
+    assert_eq!(out, json!({"bot": {"username": "hornbot"}}));
     assert_eq!(w.keep.token().as_deref(), Some(TOKEN));
     assert!(!w.bot.of("deleteWebhook").is_empty());
     let saved = serde_json::to_string(&*w.keep.state.lock().unwrap()).unwrap();
@@ -2055,6 +2192,50 @@ async fn the_owner_connects_a_bot_and_the_token_is_kept_apart_and_never_shown() 
     let (_, view) = call(&app, Method::GET, "/", None, "cap", true).await;
     assert!(!view.to_string().contains(TOKEN));
     assert_eq!(view["admin"]["tokenStored"], true);
+}
+
+#[tokio::test]
+async fn a_state_that_cannot_be_saved_leaves_the_former_token() {
+    let w = world();
+    let app = routes(Arc::clone(&w.engine));
+    let other = "654321:ZYXwvuTSRqpoNMLkjiHGFedcBA9876543210";
+    let on = || {
+        let put = Some(json!({"token": other}));
+        call(&app, Method::PUT, "/bot", put, "cap", true)
+    };
+
+    // Another bot was connected before: its token stays with its state.
+    w.engine.change(|s| s.set_bot(1234, "otherbot")).unwrap();
+    w.keep.full.store(true, Ordering::SeqCst);
+    assert_eq!(on().await.1["error"], "storage_unavailable");
+    assert_eq!(w.keep.token().as_deref(), Some(TOKEN));
+    assert_eq!(w.state().bot.unwrap().id, 1234);
+
+    // No bot before: no token is left behind.
+    w.keep.full.store(false, Ordering::SeqCst);
+    w.engine.change(|s| s.bot = None).unwrap();
+    *w.keep.token.lock().unwrap() = None;
+    w.keep.full.store(true, Ordering::SeqCst);
+    assert_eq!(on().await.1["error"], "storage_unavailable");
+    assert_eq!(w.keep.token(), None);
+}
+
+#[tokio::test]
+async fn a_disconnect_that_cannot_be_saved_keeps_the_bot_connected() {
+    let w = world();
+    w.link("cap", 500);
+    answer_for(&w, "cap", "mira", 500, "one");
+    let app = routes(Arc::clone(&w.engine));
+    let off = || call(&app, Method::DELETE, "/bot", None, "cap", true);
+
+    w.keep.full.store(true, Ordering::SeqCst);
+    assert_eq!(off().await.1["error"], "storage_unavailable");
+    assert_eq!(w.keep.token().as_deref(), Some(TOKEN));
+
+    w.keep.full.store(false, Ordering::SeqCst);
+    assert_eq!(off().await.0, 200);
+    assert_eq!(w.keep.token(), None);
+    assert!(w.state().outgoing.is_empty());
 }
 
 #[test]
@@ -2320,14 +2501,9 @@ async fn a_private_topic_with_no_answer_is_made_again() {
         .unwrap();
     w.bot.fail("createForumTopic", None, "timeout", None);
     assert_eq!(press(&w).await, "telegram_unreachable");
-    assert_eq!(
-        w.state().links["cap"].pending_topics.len(),
-        1,
-        "the unknown outcome is remembered"
-    );
+    assert!(w.state().links["cap"].topics.is_empty());
     press(&w).await;
     assert!(!w.state().links["cap"].topics.is_empty());
-    assert!(w.state().links["cap"].pending_topics.is_empty());
 }
 // ----- review reproductions, round 2 (fork-f89-review, over 5941c61): each is red while its defect is there -----
 
@@ -2567,7 +2743,7 @@ fn the_kept_file_is_read_and_written_byte_for_byte() {
         r#"{"bot":{"id":1,"username":"b","offset":2},"#,
         r#""nicks":{"oz":{"nick":"oz_a","name":"Oz","owner":false}},"#,
         r#""links":{"cap":{"telegramId":1,"name":"Cap","owner":true,"linkedAt":7,"topics":{"mira":4},"#,
-        r#""pendingTopics":{},"heard":{"mira":["a"]}}},"#,
+        r#""heard":{"mira":["a"]}}},"#,
         r#""groups":{},"incoming":[],"awaiting":[],"outgoing":[],"replies":[],"#,
         r#""noticed":{"900":9},"overflow":[],"inflight":{},"carried":{}}"#,
     );
@@ -2578,6 +2754,7 @@ fn the_kept_file_is_read_and_written_byte_for_byte() {
         r#""nicks":{"oz":{"nick":"oz_a","name":"Oz","owner":false}},"#,
         r#""moved":true,"codes":[],"pending":{},"badStarts":{},"#,
     );
+    let earlier = earlier.replace(r#""heard""#, r#""pendingTopics":{"ada":1},"heard""#);
     let state: super::model::State = serde_json::from_str(&earlier).unwrap();
     assert_eq!(state.links["cap"].telegram_id, 1);
 }
@@ -2862,4 +3039,25 @@ async fn a_bot_without_the_right_to_remove_says_who_is_still_in_the_group() {
     press(&w).await;
     assert!(w.engine.still_in.lock().unwrap().is_empty());
     assert_eq!(w.bot.of("unbanChatMember").len(), 1);
+}
+
+#[tokio::test]
+async fn who_was_taken_out_of_the_former_group_is_taken_out_of_the_new_one() {
+    let w = world();
+    eve_leaves_a_group(&w).await;
+    press(&w).await;
+    // The owner moves the Centre into another group, which Eve is in already.
+    w.engine
+        .change(|s| {
+            s.groups.remove("-100");
+            let group = s.groups.entry("-200".into()).or_default();
+            group.title = "Ship".into();
+            group.added_by = Some(1);
+        })
+        .unwrap();
+    w.bot.members.lock().unwrap().insert(2);
+    press(&w).await;
+    press(&w).await;
+    let banned = w.bot.of("banChatMember");
+    assert_eq!(banned.last(), Some(&json!({"chat_id": -200, "user_id": 2})));
 }

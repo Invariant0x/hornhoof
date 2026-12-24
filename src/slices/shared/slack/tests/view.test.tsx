@@ -9,7 +9,21 @@ import { Logo } from "../ui/web/logo";
 import { CREATE_APP, Unknown } from "../ui/web/owner";
 import View, { SlackLink } from "../ui/web/view";
 
-afterEach(() => vi.unstubAllGlobals());
+// The screen with its answer already there: it is drawn without a DOM.
+const loaded = vi.hoisted(() => ({ data: undefined as unknown }));
+vi.mock("#api", async (original) => {
+  const actual = await original<typeof import("#api")>();
+  return {
+    ...actual,
+    useResource: (...args: Parameters<typeof actual.useResource>) =>
+      loaded.data ? { data: loaded.data, error: null, busy: false, run: async () => null } : actual.useResource(...args),
+  };
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  loaded.data = undefined;
+});
 
 const none = { state: "none" } as const;
 const working = { ready: true, status: "running", sending: true, app: { team: "Acme", botName: "Horn", url: "" }, link: none };
@@ -105,4 +119,17 @@ test("the card says whom a message of unknown fate was for, with its start only 
   expect(html).toContain("deploy at noon");
   expect(html).toContain("To: Anna");
   expect(html.match(/“/g)).toHaveLength(1);
+});
+
+test("a revoked token offers the token form in place of disconnecting", () => {
+  const admin = { tokenStored: true, privateStorage: true, links: [], channels: [], stuck: { incoming: 0, outgoing: 0 }, unknown: [], refused: [] };
+  loaded.data = parseOverview({ ...working, status: "token_revoked", admin });
+  const html = renderToStaticMarkup(
+    <LocaleProvider initial="ru">
+      <View endpoint="/api/shared/slack" />
+    </LocaleProvider>,
+  );
+  expect(html).toContain(words.ru.errors.token_revoked);
+  expect(html).toContain(words.ru.token);
+  expect(html).not.toContain(words.ru.disconnect);
 });

@@ -70,7 +70,7 @@ export function Invitations({ session, onBack, externalLink, publicUrl }: Member
   const [error, fail] = useState<Problem>();
   const [busy, wait] = useState(true);
   const [revision, update] = useState(0);
-  const active = useRef(false);
+  const turn = useRef(0); // grows as an operation starts and ends: odd while one runs
   const local = typeof window === "undefined" ? "" : window.location.origin;
   const address = origin(local, publicUrl ?? (session?.external ? local : undefined));
 
@@ -101,10 +101,13 @@ export function Invitations({ session, onBack, externalLink, publicUrl }: Member
   useEffect(() => {
     // A link is used on another device: the list is asked again while any link waits.
     if (!waiting) return;
-    return pollVisible(10_000, (signal) =>
-      api<Pending[]>(endpoint + "/invitations", { signal }).then((result) => {
-        if (!active.current) take(result);
-      }).catch(() => {}));
+    return pollVisible(10_000, (signal) => {
+      const sent = turn.current;
+      return api<Pending[]>(endpoint + "/invitations", { signal }).then((result) => {
+        // An answer that overlapped an operation may be older than what is shown: the next one is fresh.
+        if (sent % 2 === 0 && sent === turn.current) take(result);
+      }).catch(() => {});
+    });
   }, [waiting]);
   useEffect(() => {
     if (!list.length) return;
@@ -120,8 +123,8 @@ export function Invitations({ session, onBack, externalLink, publicUrl }: Member
   }, [list]);
 
   async function run(operation: () => Promise<void>) {
-    if (busy || active.current) return;
-    active.current = true;
+    if (busy || turn.current % 2) return;
+    turn.current += 1;
     wait(true);
     fail(undefined);
     try {
@@ -129,7 +132,7 @@ export function Invitations({ session, onBack, externalLink, publicUrl }: Member
     } catch (e) {
       fail(problem(e, "invite"));
     } finally {
-      active.current = false;
+      turn.current += 1;
       wait(false);
     }
   }

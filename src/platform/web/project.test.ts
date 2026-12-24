@@ -112,6 +112,26 @@ it("people are not asked for while a write is under way", async () => {
   expect(await write).toBe(true);
 });
 
+it("busy while a write or a reread after a refusal is under way; a refused quiet write gives the screen back in silence", async () => {
+  const log = held();
+  const { project } = client();
+  const told: [string[], string | undefined][] = [];
+  // Hidden, or listening would read at once.
+  vi.stubGlobal("document", { hidden: true, addEventListener: () => {}, removeEventListener: () => {} });
+  project.listen((keys, message) => told.push([[...keys], message]));
+  expect(project.busy).toBe(false);
+  const write = project.put("b", 2, true);
+  expect(project.busy).toBe(true);
+  await settle();
+  log[0]!.answer(refused, 409);
+  await settle();
+  expect(project.busy).toBe(true);
+  log[1]!.answer(unchanged);
+  expect(await write).toBe(false);
+  expect(project.busy).toBe(false);
+  expect(told).toEqual([[["b"], undefined]]);
+});
+
 // A new name replaces the session and its cookie. A request that left with the old cookie must not sign anyone out.
 
 /** A server that answers when the test says so; `log` keeps what was asked, in order. */

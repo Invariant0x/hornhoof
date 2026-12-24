@@ -628,16 +628,9 @@ fn prepare_for(
         let here = data.copies.iter().filter(|(_, e)| e.removed_at.is_none());
         here.map(|(task, _)| task.clone()).collect()
     };
-    let measured_with = standing(&data);
-    // Before the step: no other task waits for this repository to answer.
-    place.fetch(&target).map_err(|r| {
-        let why = copies::COPY_WHY
-            .into_iter()
-            .find(|why| r.reason.as_deref() == Some(*why));
-        OperationError::Invalid(why.unwrap_or(r.code))
-    })?;
     // A new copy is made below the warning level: what may go goes first.
-    let short = over()?;
+    let mut measured_with = standing(&data);
+    let mut short = over()?;
     let asked = room::Asked {
         resolve,
         board: &|| Some(turn.board.clone()),
@@ -645,35 +638,50 @@ fn prepare_for(
     };
     let paused: room::Paused = Arc::new(app_core::pause::is_paused);
     room::free(store, place, &asked, short.bytes, short.complete, &paused);
-    record_step(store, place, |data| {
-        if wanted(data).as_ref() != Some(&target) {
-            return Ok(((), false));
-        }
-        // Measured again only when a copy came or went since: of those who ask at once, each sees the copies
-        // made before it, and one that keeps waiting does not walk the disk while the record is held. It waits
-        // only for work that is going on: a copy nobody works in may never go.
+    // Measured again only when a copy came or went since: of those who ask at once, each sees the copies
+    // made before it, and one that keeps waiting does not walk the disk while the record is held. It waits
+    // only for work that is going on: a copy nobody works in may never go.
+    let mut room_to_copy = |data: &Copies| -> Result<(), OperationError> {
         let held: Vec<&str> = data
             .copies
             .iter()
             .filter(|(_, e)| e.removed_at.is_none() && turn_running(e))
             .map(|(task, _)| task.as_str())
             .collect();
-        let left = if held.is_empty() {
-            0
-        } else if standing(data) == measured_with {
-            short.bytes
-        } else {
-            over()?.bytes
-        };
-        if left > 0 {
-            // The new copy waits: the first officer hears of it, as of a refused file, and which hold the room.
-            let waits = format!(
-                "Task {task} waits for disk space: the copies of the tasks in work ({}) hold it.",
-                held.join(", ")
-            );
-            store.short_of_room(left, Some(waits));
-            return Err(OperationError::Invalid("busy"));
+        if held.is_empty() {
+            return Ok(());
         }
+        let here = standing(data);
+        if here != measured_with {
+            short = over()?;
+            measured_with = here;
+        }
+        if short.bytes == 0 {
+            return Ok(());
+        }
+        // The new copy waits: the first officer hears of it, as of a refused file, and which hold the room.
+        let waits = format!(
+            "Task {task} waits for disk space: the copies of the tasks in work ({}) hold it.",
+            held.join(", ")
+        );
+        store.short_of_room(short.bytes, Some(waits));
+        Err(OperationError::Invalid("busy"))
+    };
+    // Asked before the repository is: one that waits for room is asked again every few seconds.
+    room_to_copy(&load(store).map_err(|_| OperationError::Internal)?)?;
+    // Before the step: no other task waits for this repository to answer.
+    place.fetch(&target).map_err(|r| {
+        let why = copies::COPY_WHY
+            .into_iter()
+            .find(|why| r.reason.as_deref() == Some(*why));
+        OperationError::Invalid(why.unwrap_or(r.code))
+    })?;
+    record_step(store, place, |data| {
+        if wanted(data).as_ref() != Some(&target) {
+            return Ok(((), false));
+        }
+        // Asked again: another copy may have come while the repository was answering.
+        room_to_copy(data)?;
         place.place_copy(&target).map_err(refused)?;
         store.wait_is_over();
         match data.copies.get_mut(task) {

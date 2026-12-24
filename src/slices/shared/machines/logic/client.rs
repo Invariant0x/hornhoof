@@ -252,6 +252,10 @@ pub async fn begin(dir: &Directory, source: &JoinSource) -> Begun {
             Begun::Joined
         }
         Err(refusal) => {
+            // The person gave another line while this one was tried: its failure is not the new line's, which is tried next.
+            if (source.line)().as_ref() != Some(line) {
+                return Begun::NoLine;
+            }
             // What did not reach the server is tried again with the same line; anything the server or this installation said no to is final.
             // A door that did not answer in time is one of the first: should it have taken the code, the next try is refused and ends it.
             let again = refusal == Error::UNREACHABLE

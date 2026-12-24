@@ -61,19 +61,9 @@ impl relay::Answers for Waiting<'_> {
         async move { letter(asked.await) }
     }
 
-    fn agent_name(&self, item: &Awaiting) -> String {
-        self.engine
-            .directory
-            .agents()
-            .and_then(|all| all.into_iter().find(|a| a.id == item.agent_id))
-            .map_or_else(|| item.agent_id.clone(), |a| a.name)
-    }
-
-    fn threaded(&self, item: &Awaiting) -> bool {
-        item.thread_ts.is_some()
-    }
-
     fn settle(&self, item: &Awaiting, reply: Reply) {
+        // Out of a thread the answer starts with the name of the agent, so that it is clear who speaks.
+        let name = item.thread_ts.is_none().then(|| self.agent_name(item));
         let _ = self.engine.change(|s| {
             let gone = relay::settle(&mut s.awaiting, |a| a.request_id == item.request_id, reply);
             if let Some((entry, text)) = gone {
@@ -82,13 +72,35 @@ impl relay::Answers for Waiting<'_> {
                     member_id: Some(entry.member_id),
                     channel: entry.channel,
                     thread_ts: entry.thread_ts,
-                    text,
+                    text: under(name.as_deref().unwrap_or_default(), &text),
                     conversation: format!("direct:{}", entry.agent_id),
                     kind: "answer".into(),
                     ..Default::default()
                 });
             }
         });
+    }
+}
+
+impl Waiting<'_> {
+    fn agent_name(&self, item: &Awaiting) -> String {
+        self.engine
+            .directory
+            .agents()
+            .and_then(|all| all.into_iter().find(|a| a.id == item.agent_id))
+            .map_or_else(|| item.agent_id.clone(), |a| a.name)
+    }
+}
+
+/// The words under the name of who says them; no name, the words alone. A file's line stays a line of its own,
+/// or it would not be read as one.
+fn under(name: &str, words: &str) -> String {
+    if name.is_empty() {
+        words.to_owned()
+    } else if words.starts_with(incoming::LINE) {
+        format!("{name}:\n{words}")
+    } else {
+        format!("{name}: {words}")
     }
 }
 
@@ -145,7 +157,7 @@ impl Engine {
                             member_id: Some(member.clone()),
                             channel: link.dm.clone(),
                             thread_ts: Some(thread_ts.clone()),
-                            text: line.text,
+                            text: under(&line.who, &line.text),
                             conversation: format!("direct:{agent}"),
                             kind: "answer".into(),
                             ..Default::default()
@@ -263,14 +275,7 @@ impl Engine {
                 s.outgoing.push(Outgoing {
                     id: out_id,
                     channel: id.to_owned(),
-                    // A file's line stays a line of its own under the author, or it would not be read as one.
-                    text: if name.is_empty() {
-                        text.to_owned()
-                    } else if text.starts_with(incoming::LINE) {
-                        format!("{name}:\n{text}")
-                    } else {
-                        format!("{name}: {text}")
-                    },
+                    text: under(&name, text),
                     kind: "line".into(),
                     ..Default::default()
                 });

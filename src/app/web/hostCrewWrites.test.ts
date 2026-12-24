@@ -44,10 +44,17 @@ function crewWrites(files: Record<string, string>) {
 it("F46: no write of the crew bypasses keepHidden; except the first crew and what is made of the stored crew itself", () => {
   const writes = crewWrites(sources);
   expect(writes.filter((w) => w.kept).map((w) => w.file)).toEqual(Array(6).fill("./preview.tsx"));
-  // `ensureProject`: the project has no crew yet, so nothing can be hidden. `rewriteCrew` (F101) changes the stored crew.
-  expect(writes.filter((w) => !w.kept).map((w) => w.file).sort()).toEqual(["./Access.tsx", "./preview.tsx"]);
+  // `ensureProject`: the project has no crew yet, so nothing can be hidden. `rewriteCrew` (F101) and the join of one
+  // account (F100) change the stored crew.
+  expect(writes.filter((w) => !w.kept).map((w) => w.file).sort()).toEqual(["./Access.tsx", "./preview.tsx", "./preview.tsx"]);
   for (const [file, source] of Object.entries(sources)) {
     if (file === "./project.ts") continue;
     expect(source, file).not.toMatch(/putCrew\(|put\(\s*"shared\/crew"|server\.start\((?!\{)/);
   }
+});
+
+it("F100: the join nobody asked for waits out a write, is made of the stored crew and is shown before it is sent", () => {
+  const join = /useSignIns\([\s\S]*?\n  \}\);\n/.exec(sources["./preview.tsx"]!)![0];
+  expect(join).toMatch(/server\?\.crew\(\)[\s\S]*server!?\.busy[\s\S]*team\(namedCrew\([\s\S]*saveTeam\(server, data, true\)/);
+  expect(join).not.toMatch(/hiringTeam|commitDirectory/);
 });

@@ -274,9 +274,10 @@ fn main() -> io::Result<()> {
         .block_on(run_server())
 }
 
-/// F96: the program of the image leaves for the newer version that was downloaded, if there is one; whatever
-/// cannot be run leaves the image's own, and a record that cannot be read ends the start. Only the server's start
-/// tries a version that was not tried yet.
+/// F96: the program of the image leaves for the newer version that was downloaded, if there is one; a version
+/// that cannot be run leaves the image's own, except on its trial: then the start ends, as it does on a record
+/// that cannot be read, and the next one goes back. Only the server's start tries a version that was not tried
+/// yet.
 fn newer_version() -> io::Result<()> {
     let (Some(folder), Ok(own)) = (update::folder(), env::current_exe()) else {
         return Ok(());
@@ -298,6 +299,10 @@ fn newer_version() -> io::Result<()> {
         }
         let refused = program.args(env::args_os().skip(1)).exec();
         eprintln!("app-server: the new version did not start: {refused}");
+        // Going on would pass the trial with the image's program.
+        if folder.on_trial() {
+            return Err(refused);
+        }
     }
     Ok(())
 }
