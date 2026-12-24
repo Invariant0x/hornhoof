@@ -60,7 +60,7 @@
       "displayMessage": "optional: the shown text of the same letter"
     },
     "output": {
-      "message": "only for a letter that names files: the message with each file put into it, as fleet_lane puts them; absent otherwise",
+      "message": "only for a letter that names files: the message with the command that takes each file (HORNHOOF_FILES), as fleet_lane writes it; absent otherwise",
       "displayMessage": "with message: the shown text without its file lines; absent when none is left",
       "refused": "instead, {error}: the words for the owner, when the agent may not have a file"
     },
@@ -78,10 +78,9 @@
     },
     "output": {
       "lane": "null when the agent's profile cannot work on a fleet machine (it signs in, so its files stay on this server; the agent has no subscription or is excluded; the profile is not connected); otherwise { kind, protocol, model }: the profile's kind (api, glm, custom_api, local_model), the protocol of its sealed point (openai | anthropic) and the model it runs with",
-      "message": "with lane, only for a letter that names files: the whole letter to give instead of the one asked with: its text, then each file between lines of its id, marked as data",
-      "files": "with message: the 1..4 ids of those files, to give back with each relay_model of this turn until one answers received: true",
+      "message": "with lane, only for a letter that names files: the whole letter to give instead of the one asked with: its text, then each file it names with the command that takes it (HORNHOOF_FILES)",
       "reply": "instead of lane, with request: the reply already paid for this letter (by an earlier call or by a chat of this server)",
-      "refused": "instead of lane, {code: limit}: the profile's limit is spent; {code: attachments_unsupported, error}: a file of the letter cannot go to a fleet machine (it is not UTF-8 text without other control characters, it does not fit one request with the letter, it holds its own closing line, or the agent may not have it); with request also {code: request_mismatch, error}: the id was given to another task, {code: outcome_unknown, error}: the letter was given and no reply was kept, so it may have been paid for, and {code: unavailable}: the mark could not be written. error is the words for the owner. In each case nothing was given and nothing is counted"
+      "refused": "instead of lane, {code: limit}: the profile's limit is spent; {code: attachments_unsupported, error}: the agent may not have a file of the letter; with request also {code: request_mismatch, error}: the id was given to another task, {code: outcome_unknown, error}: the letter was given and no reply was kept, so it may have been paid for, and {code: unavailable}: the mark could not be written. error is the words for the owner. In each case nothing was given and nothing is counted"
     },
     "rule": "the profile is the crew's of this server (the agent's subscription), never the caller's; only a profile whose model is reached through a sealed point of the runtime has a lane (the rule is the slice's own, `reaches`); the answer holds no address, no key and no revision; one call = one turn charged against the profile's limit, only when a lane is given; a letter's files are read as the agent (message-media export), only when there is a line, before anything is marked or charged; machines calls it once before each Call; lane null charges nothing; with request the letter is marked started before the charge and only when a lane is given, the mark is kept a day beside the replies, and what is kept answers before anything of a lane"
   },
@@ -108,15 +107,13 @@
     "caller": "the machines slice of this server, for a model request of an agent's line on a fleet machine (the machine's OpenCode sends it, its relay hands it here); it calls it from a blocking thread (spawn_blocking): the operation waits for the whole answer",
     "input": {
       "agent": "the crew member (an agent) whose line sent the request",
-      "request": "the request body of the line's model call (one JSON object, at most 2 MiB)",
-      "files": "optional: the 1..4 file ids fleet_lane answered for this turn; anything else is invalid input"
+      "request": "the request body of the line's model call (one JSON object, at most 2 MiB)"
     },
     "output": {
       "status": "the point's status (200..299), or 400 with the slice's own words when the point refused (its own words are never passed on)",
       "contentType": "the point's content type, or application/json",
       "body": "the point's answer, whole and as text, at most 2 MiB, with the point's key scrubbed",
-      "refused": "instead of the three above, {code}: sign-in-profile (the agent has no sealed line: it signs in, has no subscription, is excluded, or is not in the crew), invalid (not one JSON object, or `model` named twice), too-large, unavailable (the point or the runtime did not answer in time)",
-      "received": "true, beside status, once every one of files is recorded as received; else absent"
+      "refused": "instead of the three above, {code}: sign-in-profile (the agent has no sealed line: it signs in, has no subscription, is excluded, or is not in the crew), invalid (not one JSON object, or `model` named twice), too-large, unavailable (the point or the runtime did not answer in time)"
     },
     "rule": "the profile is the crew's of this server and never the caller's; only a profile whose model is reached through a sealed point is relayed (the rule of fleet_lane); the model is the sealed one whatever the request says; the key goes only to the point; the operation is synchronous and waits for the whole answer, so a fleet machine's line gets its answer at once, not streamed"
   },

@@ -80,9 +80,6 @@ pub struct Fleet {
     /// the order to the machine, never here.
     #[serde(skip)]
     pub tokens: BTreeMap<String, Vec<u8>>,
-    /// The ids of the files the work slice put into the letter of a call, by the session of that call, in memory only.
-    #[serde(skip)]
-    pub call_files: BTreeMap<String, Vec<String>>,
     /// The calls for agents on machines, by order id: the proxy waits on its slot, the reply of the machine fills it.
     #[serde(skip)]
     pub calls: BTreeMap<String, CallSlot>,
@@ -136,23 +133,17 @@ pub enum NoLane {
     Unknown(String),
     Unavailable,
 }
-/// What the work slice tells of an agent that can work on a machine: its lane, and, for a letter with files, the letter to send in the place
-/// of the person's. The lane goes to the machine with the order; the ids of the files stay here.
+/// What the work slice tells of an agent that can work on a machine: its lane, and, for a letter with files, the text
+/// to send in the place of the person's.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Laned {
     pub lane: Lane,
-    pub letter: Option<Letter>,
+    pub letter: Option<String>,
 }
 impl From<Lane> for Laned {
     fn from(lane: Lane) -> Self {
         Self { lane, letter: None }
     }
-}
-/// The whole text to send, with the files the work slice put into it, and their ids.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Letter {
-    pub message: String,
-    pub files: Vec<String>,
 }
 /// The number of a letter and the task it is of, as `fleet_lane` and `fleet_done` are told them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -197,7 +188,7 @@ pub struct ModelRelay(pub std::sync::Arc<AskGateway>);
 /// The question itself: who asks and what is asked of the gateway.
 pub type AskGateway =
     dyn Fn(&Principal, Value) -> std::result::Result<Value, NoRuntime> + Send + Sync;
-/// The files of a letter put into its text (`letter_files` of `shared/providers`), for a computer that runs its own profile:
+/// The files of a letter told in its text (`letter_files` of `shared/providers`), for a computer that runs its own profile:
 /// `{agent, message, displayMessage?}`, answered `{}`, `{message, displayMessage?}` or `{refused: {error}}`.
 #[derive(Clone)]
 pub struct LetterFiles(pub std::sync::Arc<AskGateway>);
@@ -837,7 +828,6 @@ impl Fleet {
             Some(CallSlot::Waiting { session, .. }) => (session, Ended::Given),
         };
         self.tokens.remove(&session);
-        self.call_files.remove(&session);
         self.drop_model(&session);
         ended
     }

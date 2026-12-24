@@ -127,12 +127,12 @@ async fn a_lane_found_costs_one_turn_and_no_lane_or_a_refusal_costs_none() {
     fs::write(root.join("passed"), []).unwrap();
 }
 
-/// F69: the letter for a fleet machine carries the text of its files and names the others (`attachments::inlined`):
-/// `{lane, message, files}`. A file the agent may not have refuses it before the turn is counted:
+/// F69: the letter for a fleet machine names its files with the command that takes each (`attachments::taken`):
+/// `{lane, message}`. A file the agent may not have refuses it before the turn is counted:
 /// `{refused: {code: "attachments_unsupported", error}}`. With no file line the answer is as before; an agent with
 /// no lane is told `lane: null` and no file is read; a `message` that is no string is bad input.
 #[tokio::test]
-async fn a_fleet_lane_carries_the_text_of_a_letters_files_and_counts_no_refused_turn() {
+async fn a_fleet_lane_tells_how_a_letters_files_are_taken_and_counts_no_refused_turn() {
     let Some(root) = own_process("HORNHOOF_FLEET_LANE_FILES") else {
         return;
     };
@@ -183,16 +183,12 @@ async fn a_fleet_lane_carries_the_text_of_a_letters_files_and_counts_no_refused_
     let id = attachments::tests::NOTES;
     let answer = ask("mira", Some(&format!("Посмотри\n{}", line(id))));
     assert!(answer["lane"]["model"].is_string(), "{answer}");
-    assert_eq!(answer["files"], json!([id]));
     let message = answer["message"].as_str().unwrap();
     assert!(
         message.starts_with("Посмотри\n\nAttached file \"заметки.txt\""),
         "{message}"
     );
-    assert!(
-        message.ends_with(&format!("----- end of file {id} -----")),
-        "{message}"
-    );
+    assert!(message.contains(&format!("/get?id={id}")), "{message}");
     assert_eq!(charged_to(&app, &sealed).await, 5);
     // A machine on its own profile is given the same text, and nothing is charged for it.
     let shown = format!("Посмотри\n{}", line(id));

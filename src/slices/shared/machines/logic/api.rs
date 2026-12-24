@@ -346,10 +346,10 @@ fn lane_input(agent: &str, message: Option<&str>, letter: Option<&fleet::LetterI
 /// machine, `{refused: {code: "limit"}}` when the profile's limit is spent, or `{refused: {code: "attachments_unsupported", error}}` for a letter
 /// with a file, `error` being the words for the person. Kind, protocol and model are taken as they are told; anything else is `Runtime`.
 /// For a numbered letter also `{reply}`, the reply it already has, alone, and the refusals of `refusal_of`.
-/// Beside the lane there may be the letter to send with the files put into it (see `letter_of_answer`).
+/// Beside the lane there may be the letter to send in the place of one with files (see `letter_of_answer`).
 fn lane_of_answer(answer: &Value) -> std::result::Result<Option<fleet::Told>, fleet::NoLane> {
     if let Some(reply) = answer.get("reply") {
-        let alone = ["lane", "refused", "message", "files"]
+        let alone = ["lane", "refused", "message"]
             .iter()
             .all(|key| answer.get(key).is_none());
         return match reply.as_str() {
@@ -384,31 +384,13 @@ fn lane_of_answer(answer: &Value) -> std::result::Result<Option<fleet::Told>, fl
     let letter = letter_of_answer(answer)?;
     Ok(Some(fleet::Told::Lane(fleet::Laned { lane, letter })))
 }
-/// `message`, the whole letter to send, and `files`, one to four ids of 32 lower hex digits: both or neither, else no answer.
-fn letter_of_answer(answer: &Value) -> std::result::Result<Option<fleet::Letter>, fleet::NoLane> {
-    let (message, files) = (answer.get("message"), answer.get("files"));
-    if message.is_none() && files.is_none() {
+/// `message`, the whole letter to send when the work slice wrote one; an empty one is no answer.
+fn letter_of_answer(answer: &Value) -> std::result::Result<Option<String>, fleet::NoLane> {
+    let Some(message) = answer.get("message") else {
         return Ok(None);
-    }
-    let is_id =
-        |id: &str| id.len() == 32 && id.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'));
-    let message = message
-        .and_then(Value::as_str)
-        .filter(|text| !text.is_empty())
-        .ok_or(fleet::NoLane::Runtime)?;
-    let files = files
-        .and_then(Value::as_array)
-        .filter(|list| (1..=4).contains(&list.len()))
-        .and_then(|list| {
-            list.iter()
-                .map(|id| id.as_str().filter(|id| is_id(id)).map(str::to_owned))
-                .collect::<Option<Vec<_>>>()
-        })
-        .ok_or(fleet::NoLane::Runtime)?;
-    Ok(Some(fleet::Letter {
-        message: message.to_owned(),
-        files,
-    }))
+    };
+    let message = message.as_str().filter(|text| !text.is_empty());
+    Ok(Some(message.ok_or(fleet::NoLane::Runtime)?.to_owned()))
 }
 /// The refusal in the answer of `fleet_lane`, when it is one of the contract's. One with words for the person is none without them.
 fn refusal_of(answer: &Value) -> Option<fleet::NoLane> {
@@ -469,17 +451,16 @@ fn lane_for(
         Err(why) => Err(without_lane(why)),
     }
 }
-/// What the work slice wrote, with the files in it, goes in the place of the person's letter and is checked as that one was; the ids of the
-/// files are given back, to be kept for the call. The turn is taken by now, so a letter that cannot be sent is the work slice's failure.
-fn put_letter(request: &mut Value, letter: Option<fleet::Letter>) -> Result<Option<Vec<String>>> {
-    let Some(fleet::Letter { message, files }) = letter else {
-        return Ok(None);
+/// What the work slice wrote goes in the place of the person's letter and is checked as that one was. The turn is
+/// taken by now, so a letter that cannot be sent is the work slice's failure.
+fn put_letter(request: &mut Value, letter: Option<String>) -> Result<()> {
+    let Some(message) = letter else {
+        return Ok(());
     };
     *request.get_mut("message").ok_or(Error::RUNTIME_NOT_READY)? = Value::String(message);
-    delegation::validate_for("chat", request, true).map_err(|_| Error::RUNTIME_NOT_READY)?;
-    Ok(Some(files))
+    delegation::validate_for("chat", request, true).map_err(|_| Error::RUNTIME_NOT_READY)
 }
-/// The files a letter names stay on this server, so a joined computer running its own profile is given them in the text, as a
+/// The files a letter names stay on this server, so a joined computer running its own profile is told how to take them, as a
 /// line without a sign-in is (see `put_letter`). Nothing is queued for a file the agent may not have.
 fn put_files(
     files: &fleet::LetterFiles,
@@ -1373,15 +1354,12 @@ async fn through_the_fleet(dir: &Shared, call: FleetThrough<'_>) -> DataResult {
             Ok(lane) => lane,
             Err(answer) => return answer,
         };
-    let files = put_letter(&mut request, letter)?;
+    put_letter(&mut request, letter)?;
     let (order, session) = dir.update(|book| {
         let order = book
             .fleet
             .queue_call(&crew, id, agent, task, lane, request)?;
         let session = book.fleet.session_of(&order);
-        if let (Some(session), Some(files)) = (&session, files) {
-            book.fleet.call_files.insert(session.clone(), files);
-        }
         Ok((order, session))
     })?;
     // From here the call is over whatever way this future ends: answered, timed out, an error, or dropped by a caller that went away.
