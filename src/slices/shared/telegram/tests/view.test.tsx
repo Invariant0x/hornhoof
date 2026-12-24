@@ -1,9 +1,10 @@
+import { messengerError } from "#controls";
 import { afterEach, expect, test, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { LocaleProvider } from "#locale";
 import { errorCode } from "#api";
 import { parseOverview } from "../ui/web/client";
-import { errorText, words } from "../ui/web/copy";
+import { words } from "../ui/web/copy";
 import View, { TelegramNick } from "../ui/web/view";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -38,8 +39,8 @@ test("machine codes become words in every language and unknown text is not shown
   for (const language of ["en", "ru", "pt-BR"] as const) {
     const t = words[language];
     expect(Object.keys(t.errors).sort()).toEqual(Object.keys(words.en.errors).sort());
-    expect(errorText(t, "topic_gone")).toBe(t.errors.topic_gone);
-    expect(errorText(t, "something_new")).toBe(t.errors.failed);
+    expect(messengerError(t.errors, "topic_gone")).toBe(t.errors.topic_gone);
+    expect(messengerError(t.errors, "something_new")).toBe(t.errors.failed);
   }
   expect(errorCode(new Error("not_forum"))).toBe("not_forum");
   expect(errorCode(new Error("Запрос отклонён. Проверьте доступ."))).toBe("failed");

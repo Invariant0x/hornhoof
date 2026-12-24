@@ -1,9 +1,10 @@
+import { messengerError } from "#controls";
 import { afterEach, expect, test, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ApiError, errorCode } from "#api";
 import { LocaleProvider } from "#locale";
 import { client, parseCode, parseOverview } from "../ui/web/client";
-import { errorText, words } from "../ui/web/copy";
+import { words } from "../ui/web/copy";
 import { Logo } from "../ui/web/logo";
 import { CREATE_APP, Unknown } from "../ui/web/owner";
 import View, { SlackLink } from "../ui/web/view";
@@ -25,8 +26,8 @@ test("a refusal shows the words for its code and an unknown code is not shown", 
   expect(errorCode(refused)).toBe("service_refused");
   for (const language of ["en", "ru", "pt-BR"] as const) {
     const t = words[language];
-    expect(errorText(t, errorCode(refused))).toBe(t.errors.service_refused);
-    expect(errorText(t, "something_new")).toBe(t.errors.failed);
+    expect(messengerError(t.errors, errorCode(refused))).toBe(t.errors.service_refused);
+    expect(messengerError(t.errors, "something_new")).toBe(t.errors.failed);
   }
   expect(errorCode(new Error("Запрос отклонён. Проверьте доступ."))).toBe("failed");
 });

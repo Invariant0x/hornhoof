@@ -37,7 +37,6 @@ export type InboxReason =
   | "limit"
   | "cancelled_before_send"
   | "binding_changed_before_send"
-  | "binding_changed_during"
   | "empty_reply"
   | "interrupted"
   | "instructions_lost"
@@ -1064,15 +1063,12 @@ export function createInbox(options: InboxOptions): InboxController {
   }
 
   async function refusedAfterReply(recipientId: string, batch: ClaimBatch, letterIds: readonly string[], reply: string, signal: AbortSignal): Promise<boolean> {
-    const postCheck = resolveBinding(options.directory(), recipientId);
-    // A pause alone is not a reason to drop the answer: it is already paid for. It goes to
-    // `complete` and the server keeps it (parks it) until the work is resumed.
-    if (!disposed && !signal.aborted && reply && postCheck.available && sameBinding(postCheck.binding, batch.binding)) return false;
+    // Neither a pause nor a move of the agent is a reason to drop the answer: it is already paid for. It goes to
+    // `complete`, and on a pause the server keeps it until the work is resumed.
+    if (!disposed && !signal.aborted && reply) return false;
     const [reason, code]: [string, InboxReason] = !reply
       ? ["Агент вернул пустой ответ", "empty_reply"]
-      : signal.aborted || disposed
-        ? ["Обработка прервана до подтверждения", "interrupted"]
-        : ["Профиль или машина агента изменились во время обработки", "binding_changed_during"];
+      : ["Обработка прервана до подтверждения", "interrupted"];
     await reportFail(recipientId, batch.claimId, reason, true, code);
     settleWaiters(recipientId, letterIds, { ok: false, error: new Error(reason) });
     return true;

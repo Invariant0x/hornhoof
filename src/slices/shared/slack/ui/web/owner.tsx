@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { MessengerCard, Notice, SecretForm } from "#controls";
+import { MessengerCard, Notice, SecretForm, messengerError } from "#controls";
 import { useLocale } from "#locale";
 import type { Admin } from "./client";
-import { errorText, useSlackText } from "./copy";
+import { useSlackText } from "./copy";
 import { useSlack } from "./state";
 import s from "./slack.module.css";
 
@@ -71,7 +71,7 @@ export function OwnerPanel({ endpoint, paused }: { endpoint: string; paused: boo
             disabled={off || !admin.privateStorage}
             onSubmit={(value) => void run((a) => a.connect(value))}
           />
-          {!admin.privateStorage && <p className={s.warn}>{errorText(t, "slack_private_storage_missing")}</p>}
+          {!admin.privateStorage && <p className={s.warn}>{messengerError(t.errors, "slack_private_storage_missing")}</p>}
         </>
       }
       move={data.app && !data.sending ? { label: t.repeat, hint: t.repeatHint, onMove: move } : null}
@@ -85,7 +85,7 @@ export function OwnerPanel({ endpoint, paused }: { endpoint: string; paused: boo
         onRevoke: (id) => void run((a) => a.revoke(id)),
       }}
     >
-      {data.status !== "running" && data.status !== "idle" && <p className={s.warn}>{errorText(t, data.status)}</p>}
+      {data.status !== "running" && data.status !== "idle" && <p className={s.warn}>{messengerError(t.errors, data.status)}</p>}
       {!data.ready && <p className={s.muted}>{t.notReady}</p>}
       {moving && <p role="status">{t.moving}</p>}
       {moved && (
@@ -98,12 +98,12 @@ export function OwnerPanel({ endpoint, paused }: { endpoint: string; paused: boo
           ))}
         </>
       )}
-      <Notice error>{errorText(t, error)}</Notice>
+      <Notice error>{messengerError(t.errors, error)}</Notice>
       {admin.channels
         .filter((c) => c.reason !== "working")
         .map((c) => (
           <p key={c.channelId} className={s.warn}>
-            #{c.name}: {errorText(t, c.reason)}
+            #{c.name}: {messengerError(t.errors, c.reason)}
           </p>
         ))}
       <Unknown list={admin.unknown} />

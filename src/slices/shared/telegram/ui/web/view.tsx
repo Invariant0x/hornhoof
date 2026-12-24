@@ -1,9 +1,9 @@
 import { useState } from "react";
 import type { Feature } from "@contract";
-import { Button, CutFrame, Field, MessengerCard, Notice, SecretForm, Loading } from "#controls";
+import { Button, CutFrame, Field, MessengerCard, Notice, SecretForm, Loading, messengerError } from "#controls";
 import { useResource } from "#api";
 import { client } from "./client";
-import { errorText, useTelegramText } from "./copy";
+import { useTelegramText } from "./copy";
 import s from "./telegram.module.css";
 
 export const ENDPOINT = "/api/shared/telegram";
@@ -23,7 +23,7 @@ export function TelegramNick({ endpoint = ENDPOINT, member, paused = false }: Te
   const t = useTelegramText();
   const { data, error, busy, run } = useTelegram(endpoint);
   const [typed, setTyped] = useState<string>();
-  if (!data) return member ? null : <Loading text={t.loading} error={error && errorText(t, error)} />;
+  if (!data) return member ? null : <Loading text={t.loading} error={error && messengerError(t.errors, error)} />;
   const id = member ?? data.me;
   const mine = id === data.me;
   if (!data.writes || (!mine && !data.admin)) return null;
@@ -48,7 +48,7 @@ export function TelegramNick({ endpoint = ENDPOINT, member, paused = false }: Te
           {t.openBot}
         </a>
       )}
-      <Notice error>{errorText(t, error)}</Notice>
+      <Notice error>{messengerError(t.errors, error)}</Notice>
     </CutFrame>
   );
 }
@@ -85,7 +85,7 @@ function OwnerPanel({ endpoint, paused }: { endpoint: string; paused: boolean })
       done={made ? { href: `https://t.me/${bot.username}`, open: t.open, line: null } : null}
       stuck={admin.stuck}
     >
-      {data.status !== "running" && data.status !== "idle" && <p className={s.warn}>{errorText(t, data.status)}</p>}
+      {data.status !== "running" && data.status !== "idle" && <p className={s.warn}>{messengerError(t.errors, data.status)}</p>}
       {!data.ready && <p className={s.muted}>{t.notReady}</p>}
       {bot && admin.lacking && (
         <>
@@ -98,15 +98,15 @@ function OwnerPanel({ endpoint, paused }: { endpoint: string; paused: boolean })
             </li>
           </ol>
           <p className={s.muted}>{t.groupHint}</p>
-          <p className={s.warn}>{errorText(t, admin.lacking)}</p>
+          <p className={s.warn}>{messengerError(t.errors, admin.lacking)}</p>
         </>
       )}
-      <Notice error>{errorText(t, error)}</Notice>
+      <Notice error>{messengerError(t.errors, error)}</Notice>
       {admin.groups
         .filter((g) => g.blocked)
         .map((g) => (
           <p key={g.chatId} className={s.warn}>
-            {g.title}: {errorText(t, g.blocked)}
+            {g.title}: {messengerError(t.errors, g.blocked)}
           </p>
         ))}
     </MessengerCard>

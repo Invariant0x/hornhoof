@@ -223,7 +223,7 @@ describe("inbox delivery controller", () => {
     inbox.dispose();
   });
 
-  test("does not confirm letter if profile binding shifts mid-flight", async () => {
+  test("F98 takes the answer of an agent whose profile was changed mid-flight: it is paid for", async () => {
     const server = createFakeServer();
     let dir = makeDirectory();
     let finishAsk!: (text: string) => void;
@@ -261,9 +261,8 @@ describe("inbox delivery controller", () => {
     });
     finishAsk("Late reply");
 
-    await expect(p).rejects.toThrow(/изменились/i);
-    expect(server.boxes.get("nav")?.letters[0]?.agentReceipt).toBe(false);
-    expect(server.boxes.get("nav")?.letters[0]?.deliveryState).toBe("pending");
+    await expect(p).resolves.toBe("Late reply");
+    expect(server.boxes.get("nav")?.letters[0]?.deliveryState).toBe("completed");
     inbox.dispose();
   });
 
