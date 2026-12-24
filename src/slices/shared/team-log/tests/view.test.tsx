@@ -76,18 +76,16 @@ async function initial(runtime: Runtime) {
   return { ...empty("task/t"), version: 2, members, lines };
 }
 
-test("team replies and the summary follow the captain's language across UI locales", async () => {
+test("a summary asks for a summary, and the prompt names no language of its own", async () => {
   const runtime = fixture();
   const room = await initial(runtime);
   const [question, answer] = room.lines;
   question!.text = "Давайте по-русски. Какие есть риски?";
-  expect(request(room, answer!, runtime).entry).toContain("ответь по-русски");
   const summary: Line = { ...question!, id: "ask", mode: "summary", text: "Summarize the meeting." };
   const response: Line = { ...answer!, id: "out", mode: "summary", replyTo: summary.id };
   room.lines.push(summary, response);
-  expect(request(room, response, runtime).entry).toContain("Подведи итог");
-  question!.text = "Please answer in Portuguese.";
-  expect(request(room, response, runtime).entry).toContain("Resuma");
+  expect(request(room, response).entry).toContain("Summarize the discussion");
+  expect(request(room, answer!).entry).not.toMatch(/answer in|language/i);
 });
 
 test("source snapshots omit service prompts, profile IDs and credentials", async () => {
@@ -98,7 +96,7 @@ test("source snapshots omit service prompts, profile IDs and credentials", async
   expect(visible).not.toContain("Internal instruction");
   // What an agent says is kept as said.
   expect(response("a", "Authorization: Bearer abc")).toMatchObject({ type: "answer", text: "Authorization: Bearer abc" });
-  const output = request(room, room.lines[1]!, runtime);
+  const output = request(room, room.lines[1]!);
   expect(output.entry).toContain("Can we discuss?");
   expect(output.history).toEqual([]);
   const line: Line = { ...room.lines[1]!, status: "answered", text: "@ada, what do you think?" };

@@ -51,16 +51,16 @@ export function validateMerged(ref, { root = "." } = {}) {
   try {
     tree = git("merge-tree", "--write-tree", "HEAD", ref).split("\n")[0].trim();
   } catch (error) {
-    throw new Error(`Слияние HEAD и ${ref} даёт конфликт: ${String(error.stdout ?? error.message).split("\n").slice(0, 6).join("; ")}`);
+    throw new Error(`Merging HEAD and ${ref} conflicts: ${String(error.stdout ?? error.message).split("\n").slice(0, 6).join("; ")}`);
   }
-  validateArchive(root, tree, "Объединённая версия (HEAD + " + ref + ")");
+  validateArchive(root, tree, "Merged version (HEAD + " + ref + ")");
 }
 
 /** Validate only what another checkout receives. No edits to the index or worktree. */
 export function validateClean({ root = ".", optional = false } = {}) {
   if (optional && !existsSync(join(root, ".git"))) return;
   const tree = execFileSync("git", ["rev-parse", "--verify", "HEAD^{tree}"], { cwd: root, encoding: "utf8" }).trim();
-  validateArchive(root, tree, "Чистая копия HEAD");
+  validateArchive(root, tree, "Clean copy of HEAD");
 }
 
 function validateArchive(root, tree, label) {
@@ -79,7 +79,7 @@ function validateArchive(root, tree, label) {
     } catch (error) {
       errors.push(...error.message.split("\n"));
     }
-    if (errors.length) throw new Error(`${label} не проходит проверки:\n${errors.join("\n")}`);
+    if (errors.length) throw new Error(`${label} fails the checks:\n${errors.join("\n")}`);
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }

@@ -18,20 +18,19 @@ const ready: Directory = {
   machines: [{ id: "home", name: "Workstation", platform: "mac", online: true }],
 };
 
-test("the opening prompt carries the officer's own profile and language, and no sentence, example or topic", () => {
+test("the opening prompt carries the officer's own profile, and no sentence, example or topic", () => {
   const profile = "Identity: Nova, first officer. Character: sharp and brief.";
-  const prompt = openingPrompt(profile, "ru");
+  const prompt = openingPrompt(profile);
   expect(prompt).toContain(profile);
-  expect(prompt).toContain("Russian");
   expect(prompt).toContain("one short question about the goal");
   expect(prompt).not.toMatch(/\?/); // the prompt itself asks nothing and quotes no question
   expect(prompt).not.toMatch(/for example|e\.g\.|such as|hornhoof|terminal|trading/i);
   expect(prompt).not.toMatch(/json/i);
-  expect(openingPrompt("", "en")).not.toContain("Your profile");
+  expect(openingPrompt("")).not.toContain("Your profile");
 });
 
 test("the captain's own first message goes on as it is, with no earlier greeting assumed", () => {
-  const prompt = dialoguePrompt("I don't know", "", "en", true);
+  const prompt = dialoguePrompt("I don't know", "", true);
   expect(prompt).toContain("I don't know");
   expect(prompt).not.toMatch(/nothing was said|do not greet|greeted/i);
 });

@@ -3,10 +3,10 @@ import { refusalText } from "./refusals";
 import { currentLanguage, type Copy } from "./ui/locale";
 import type { Session } from "@contract";
 
-const said: Copy<{ lost: string; unsaved: string }> = {
-  en: { lost: "The connection to the server is lost", unsaved: "The changes are not saved" },
-  ru: { lost: "Связь с сервером прервана", unsaved: "Изменения не сохранены" },
-  "pt-BR": { lost: "A conexão com o servidor foi perdida", unsaved: "As alterações não foram salvas" },
+const said: Copy<{ lost: string; unsaved: string; plan: string; syncing: string; stale: string }> = {
+  en: { lost: "The connection to the server is lost", unsaved: "The changes are not saved", plan: "The plan was not saved", syncing: "Wait for the sync to finish", stale: "Outdated changes were skipped. Check the state of the project." },
+  ru: { lost: "Связь с сервером прервана", unsaved: "Изменения не сохранены", plan: "Не удалось сохранить план", syncing: "Подождите завершения синхронизации", stale: "Пропущены устаревшие изменения. Проверьте состояние проекта." },
+  "pt-BR": { lost: "A conexão com o servidor foi perdida", unsaved: "As alterações não foram salvas", plan: "O plano não foi salvo", syncing: "Aguarde o fim da sincronização", stale: "Alterações desatualizadas foram ignoradas. Verifique o estado do projeto." },
 };
 
 /** The keys of a project's documents (the records map is the host's composition table). */
@@ -182,12 +182,12 @@ export class ProjectClient<R extends Record<string, unknown>> {
   async initialize(records: Partial<R>) {
     let cause: unknown; // of this write alone: writes are queued, another one's refusal is not ours
     const saved = await this.write(records, true, (error) => (cause = error));
-    if (!saved) throw Error("Не удалось сохранить план", { cause });
+    if (!saved) throw Error(said[currentLanguage()].plan, { cause });
   }
   private write(values: Partial<R>, batch: boolean, failed?: (error: unknown) => void, quiet?: boolean) {
     const keys = Object.keys(values) as Key<R>[];
     if (this.reloading) {
-      if (!quiet) this.subscriber?.(new Set(keys), "Подождите завершения синхронизации");
+      if (!quiet) this.subscriber?.(new Set(keys), said[currentLanguage()].syncing);
       return Promise.resolve(false);
     }
     if (this.stopped || (!this.owner && (batch || keys.some((k) => !this.wiring.participantMay.includes(k)))))
@@ -199,7 +199,7 @@ export class ProjectClient<R extends Record<string, unknown>> {
       try {
         if (this.stopped) return false;
         if (this.epoch !== epoch) {
-          this.subscriber?.(new Set(keys), quiet ? undefined : "Пропущены устаревшие изменения. Проверьте состояние проекта.");
+          this.subscriber?.(new Set(keys), quiet ? undefined : said[currentLanguage()].stale);
           return false;
         }
         const changes = Object.fromEntries(

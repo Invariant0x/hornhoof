@@ -1,11 +1,11 @@
 {
   "id": "shared/goals",
   "screen": true,
-  "title": "Сводка цели",
+  "title": "Goal summary",
   "acceptance": [
-    "Пока цели нет, на бортовом дисплее набирается «Определяем цель…». Пауза и сокращённая анимация оставляют текст неподвижным. Нажатие открывает обсуждение.",
-    "Без начавшейся работы и принятой схемы большой экран пуст. После постановки цели дисплей показывает её название, после утверждения сводки может появиться выбранный основной показатель.",
-    "Сводка использует только поручения, статусы, подцели, исполнителей, сохранённые результаты и переданные числовые факты. Поля схемы не подменяют текущие значения.",
-    "Изменить сводку может владелец. Старые документы читаются без восстановления устаревших блоков. Недопустимая схема не заменяет принятую."
+    "While there is no goal, the on-board display types «Определяем цель…». Pause and reduced animation leave the text still. Clicking opens the discussion.",
+    "Without started work and an accepted schema the big screen is empty. After a goal is set the display shows its name; after the summary is approved the chosen main metric may appear.",
+    "The summary uses only assignments, statuses, subgoals, performers, saved results and passed numeric facts. Schema fields do not replace current values.",
+    "The owner can change the summary. Old documents are read without restoring obsolete blocks. An invalid schema does not replace the accepted one."
   ]
 }

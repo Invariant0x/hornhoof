@@ -1,9 +1,9 @@
 {
   "id": "directions/ship/awakening",
   "screen": true,
-  "title": "Пробудить нового человека из криокапсулы",
+  "title": "Wake a new person from a cryo capsule",
   "acceptance": [
-    "Игрок видит досье кандидата, проверяет свободные койки и подтверждает пробуждение. Новый участник начинает с уровня 1, с чистой памятью и нейтральными отношениями.",
-    "Доступен общий учебник команды (базовые разделы защищены от удаления, новые разделы повышают редакцию). Игровая автоматика не приостанавливает рабочие задачи при исчерпании экипажа."
+    "The player sees the candidate's file, checks free bunks and confirms waking. The new member starts at level 1, with clean memory and neutral relations.",
+    "A shared team handbook is available (base sections are protected from deletion, new sections raise the edition). Game automation does not suspend work tasks when the crew is exhausted."
   ]
 }

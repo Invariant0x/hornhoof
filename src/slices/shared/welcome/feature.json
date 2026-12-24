@@ -1,11 +1,11 @@
 {
   "id": "shared/welcome",
   "screen": false,
-  "title": "Начало работы",
+  "title": "Getting started",
   "acceptance": [
-    "При первом открытии видны приветствие, три полоски прогресса и выбор языка. По умолчанию используется английский. Русский и португальский Бразилии доступны в мастере и настройках.",
-    "Второй шаг объединяет имя капитана, почту и название корабля. Длина названия от 2 до 32 символов. Разрешены буквы, цифры, пробел и дефис. Нужна хотя бы одна буква или цифра.",
-    "Третий шаг предлагает подключить подписку в мастере. После пропуска остаётся капитан, доступен пустой трекер и подключение через экипаж. После возврата к мастеру существующие задачи сохраняются.",
-    "Цель обсуждают со старпомом в чате после успешного подключения. В мастере нет выбора цели или стартовой суммы."
+    "On first open there are a greeting, three progress bars and a language choice. English is the default. Russian and Brazilian Portuguese are available in the wizard and settings.",
+    "The second step combines captain name, email and ship name. Name length 2 to 32 characters. Letters, digits, space and hyphen are allowed. At least one letter or digit is required.",
+    "The third step offers connecting a subscription in the wizard. After skipping, the captain remains, with an empty tracker and connection via the crew. Returning to the wizard keeps existing tasks.",
+    "The goal is discussed with the first officer in chat after a successful connection. The wizard has no goal or starting amount choice."
   ]
 }

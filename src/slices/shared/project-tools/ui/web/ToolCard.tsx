@@ -16,7 +16,7 @@ import { formatPermissions, kindLabel, metricLabel } from "./labels";
 import { VersionRow } from "./VersionRow";
 import s from "./projectTools.module.css";
 
-/** What «Новая версия» proposes after `latest`: its code once more, or the other built-in preview. */
+/** What "New version" proposes after `latest`: its code once more, or the other built-in preview. */
 async function nextVersion(
   toolId: string,
   latest: ToolVersion,

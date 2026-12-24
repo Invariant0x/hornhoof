@@ -1,4 +1,4 @@
-//! Срез shared/departments (F55): отделы, которые создаёт старпом, их группы и разрешённые репозитории.
+//! Slice shared/departments (F55): departments the first officer creates, their groups and allowed repositories.
 
 #[path = "model.rs"]
 pub(super) mod model;

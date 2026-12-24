@@ -1,100 +1,100 @@
-# План и решения
+# Plan and decisions
 
-Задача архитектуры — позволить нескольким исполнителям независимо менять законченные сценарии. Приложение состоит из ядра, общих сценариев, подключаемых направлений и инфраструктуры.
+The architecture lets several performers change finished scenarios independently. The application is a core, shared scenarios, pluggable directions and infrastructure.
 
-1. Зафиксировать четыре границы и адреса срезов. За основу взяты только названия каталогов из Hornhoof v2/launch.
-2. Подключить срезы по соглашению о путях. Собрать один исполняемый файл и отдельно загружаемые экраны.
-3. Разбирать задание на небольшие результаты с критериями приёмки. Из описания срезов получать очереди параллельных задач, каталоги и команды проверки.
-4. Проверить изоляцию поломкой соседнего среза. На интеграции проверить полный состав, HTTP и сборку клиента.
+1. Fix four boundaries and slice addresses (only directory names taken from Hornhoof v2/launch).
+2. Connect slices by path convention. Build one executable and separately loaded screens.
+3. Break a task into small results with acceptance criteria; from slice descriptions get queues of parallel tasks, directories and check commands.
+4. Check isolation by breaking a neighbour slice; at integration check the whole set, HTTP and the client build.
 
-## Границы
+## Boundaries
 
-| Каталог | Ответственность | Зависимости |
+| Directory | Responsibility | Dependencies |
 | --- | --- | --- |
-| src/platform/core | Типы и инварианты Rust, общие для нескольких сценариев | Стандартная библиотека |
-| src/platform/server | Крейт app-platform: документы, сессии, хранение, фоновая работа, вызов операций владельцев по `Catalog`. Срезов не называет | core, сторонние библиотеки сервера |
-| src/platform/web | Оболочка React, контракт экрана, общие для приложения элементы | Собственный код, core на сервере |
-| src/slices | Срезы: сценарии приложения (`shared/<имя>`) и подключаемых направлений (`directions/<направление>/<имя>`) | Собственный код, core и контракт экрана |
-| src/app, stack, standard | Axum, веб-клиент, сборка, тесты архитектуры и инструменты разработки | Собирает части вместе |
+| src/platform/core | Rust types and invariants shared by several scenarios | Standard library |
+| src/platform/server | Crate app-platform: documents, sessions, storage, background work, calling owners' operations by `Catalog`. Names no slices | core, third-party server libraries |
+| src/platform/web | React shell, screen contract, application-wide elements | Own code, core on the server |
+| src/slices | Slices: application scenarios (`shared/<name>`) and pluggable directions (`directions/<direction>/<name>`) | Own code, core and screen contract |
+| src/app, stack, standard | Axum, web client, build, architecture tests and development tools | Assembles the parts |
 
-Один пользовательский результат занимает один каталог. Внутри живут описание, Rust и тесты. Интерфейс добавляют срезам с экраном. По мере роста можно выносить чистые правила в локальный model.rs, адаптер хранения и миграции держать рядом. Срез владеет своими записями и не меняет чужие таблицы. Для текущей установки с одним процессом Rust данные сериализуются в закрытые файлы локального тома. Документ проекта записывается через временный файл и атомарное переименование. При нескольких серверных процессах потребуется блокировка на уровне хранилища либо транзакционная БД.
+One user result takes one directory holding description, Rust and tests; slices with a screen add the interface. As it grows, pure rules may move to a local model.rs, with storage adapter and migrations beside. A slice owns its records and changes no others' tables. For the current single-process Rust installation data is serialised into closed files of a local volume; a project document is written through a temporary file and atomic rename. Several server processes would need storage-level locking or a transactional DB.
 
-Отдельных файлов регистрации нет. Состав пакетов рабочего пространства задаёт `Cargo.toml`. Скрипт сборки сервера создаёт в OUT_DIR отдельную область видимости для каждого logic/api.rs. Фильтрация до компиляции позволяет работать даже при сломанном соседнем модуле. Добавление среза не меняет Cargo.lock. Цена — общий набор зависимостей сервера и повторная компиляция его собственного кода при смене фильтра. Если нагрузка вырастет, измеряем cargo build --timings и выделяем тяжёлые независимые библиотеки. Новые зависимости и изменения контрактов проводим отдельно перед потребителями.
+There are no registration files. `Cargo.toml` sets the workspace packages. The server build script creates in OUT_DIR a separate scope for each logic/api.rs; filtering before compilation lets work go on with a broken neighbour. Adding a slice does not change Cargo.lock. The price is a common set of server dependencies and recompiling its own code when the filter changes; if load grows, measure cargo build --timings and split off heavy independent libraries. New dependencies and contract changes go separately before consumers.
 
-Для универсального каталога сервер отдаёт `/api/features`. В версии 0.3 точка входа `index.html` открывает доступ через `src/app/web/main.tsx` и загружает композицию мостика после входа. Её использует и автономный просмотр. Контракт экрана находится в `src/platform/web/contract.ts`. Для доступа к соседу разрешены только публичные входы и операции в допустимом направлении. Для совместной операции сначала явно проектируем общий контракт и его тесты. Зависимости в плане задают порядок работ, они не разрешают импорт. Каждое направление содержит доверенный код с отдельным набором адресов внутри приложения. Для стороннего непроверенного кода нужна отдельная среда исполнения.
+The server serves `/api/features` for the universal catalog. In version 0.3 the entry `index.html` opens access through `src/app/web/main.tsx` and loads the bridge composition after sign-in; the standalone preview uses it too. The screen contract is `src/platform/web/contract.ts`. Access to a neighbour: only public entries and operations in the allowed direction. A joint operation starts with a shared contract and its tests. Dependencies in a plan set work order, they do not permit imports. Each direction holds trusted code with its own addresses inside the application; untrusted third-party code needs a separate runtime.
 
-## Устройство версии 0.3.3
+## Version 0.3.3 layout
 
-- Срезы остаются владельцами интерфейсов, правил и локальных проверок. Файлы из `src/app/web` связывают их через свойства и события. Интерфейс первой встречи, оформление задач и приёмка плана не зависят от устройства 3D-сцены.
-- В `src/platform/web/ui/controls.tsx` находятся кнопка, поле с подписью, метка, уведомление и знак приложения. Они импортируются как библиотека `#controls`. Клиент `#api` обращается только к локальным маршрутам приложения. Типы `@contract` не содержат предметных правил. Для нового поведения сначала меняем контракт, затем потребителей в отдельных рабочих копиях.
-- Сборщик Cargo по каталогу находит `logic/api.rs`, а при наличии также `logic/document.rs`, `logic/boot.rs` и `logic/instructions.rs`. Функция `save` в собственном срезе проверяет переход от старого значения к новому, права пользователя и начисления. Сервер подставляет маршрут `/state` и позволяет применить несколько таких изменений одной операцией. Статический ручной список регистраций отсутствует.
-- При принятии плана `POST /api/project` валидирует состав, задачи и сводку до записи. Дальнейшие правки сравнивают ревизию конкретного среза. При конфликте сервер возвращает 409. Клиент отменяет уже отложенные правки старого поколения и перечитывает данные. `GET /api/project?since=N` получает 204, если проект не менялся.
-- Разовое начисление за завершённую задачу хранит ключ области и ID задачи. Изменение подцели не меняет ключ. Заказ комнаты и списание цены проверяются в одной транзакции. Сервер больше не принимает новые начисления за симуляцию. Исторические записи остаются действующими для уже построенных кораблей.
-- Первая локальная учётная запись владеет установкой. Срез `membership` хранит данные команды отдельно от снимка проекта. Приглашение действует сутки, вход по ссылке — десять минут. Коды используются один раз. Локальный запуск открывает сессию владельца. Смену почты подтверждает ссылка, отправленная на новый адрес. Почтовая доставка опциональна. См. [рекомендации по одноразовым ссылкам](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) и [отправку через Resend](https://resend.com/docs/api-reference/emails/send-email).
-- В `src/platform/web/ui` живут библиотека компонентов `#controls` и выбор языка `#locale`. Словари принадлежат срезам. Локализация меняет интерфейс, сохраняя имена людей, собственные названия, формулировки задач и ключи записей.
-- Срез `machines` подключает компьютеры: человек берёт код для своего компьютера (24 часа, одно применение, хранится только отпечаток), дальше компьютер сам обращается к серверу. Сообщения `machine/1` подписаны Ed25519, повтор запроса отклоняется. Во внешнем шлюзе выделен только POST `/api/shared/machines/inbound`; обычная сессия браузера доступа к нему не даёт. Дверь машин в выбранной владельцем сети закрыта, пока он её не откроет. Модель для агента на чужом компьютере вызывается через порт платформы `ports` от имени этой машины (`Caller::Delegated`).
-- Оболочка передаёт `first-officer` функцию вызова конкретной подписки. Ответ модели проходит проверку схемы. Локальный код создаёт идентификаторы и назначения. Оболочка фиксирует принятый состав, задачи и сводку в одной транзакции. Срез `assignments` проверяет дерево подцелей, результат работы агента и однократность награды.
-- Ключи и пароли проекта лежат зашифрованными в хранилище (`shared/vault`). Агент берёт нужный ключ сам, в журнал пишется, какой агент взял, какой ключ и для чего.
-- После появления первого участника проект автоматически получает постоянный адрес. При смене имени сайта клиенты машин продолжают обращаться по исходному адресу. `public-link` настраивает frpc к отдельному слушателю, привязанному к петлевому интерфейсу. Тот проверяет адрес, контекст сеанса и права. Капитан, вошедший своей сессией, остаётся капитаном откуда бы ни пришёл: с компьютера, с телефона или по внешней ссылке он может всё то же. Остальным по внешнему адресу открыто только то, что объявил срез. Самому компьютеру принадлежат лишь первая настройка, автоматический вход местного браузера и ссылка владельца из локального запуска. Ключ привязки шифруется отдельно от ключа развёртывания. Для собственного обратного прокси можно задать `APP_PUBLIC_URL` с HTTPS и `APP_PUBLIC_PORT` в той же сетевой среде. Никогда не перенаправляйте прокси на административный порт.
-- Общее состояние по задачам и кораблю обновляется короткими запросами. Позиции персонажей и анимации симулируются локально, один владелец запускает строительство. Эта версия не обеспечивает синхронную игру на уровне каждого кадра.
+- Slices own interfaces, rules and local checks. Files in `src/app/web` connect them by properties and events. The first meeting interface, task forms and plan acceptance do not depend on the 3D scene.
+- `src/platform/web/ui/controls.tsx` has button, labelled field, tag, notice and app mark, imported as `#controls`. Client `#api` calls only local application routes. `@contract` types hold no domain rules. New behaviour changes the contract first, then consumers in separate worktrees.
+- The Cargo builder finds `logic/api.rs` per directory and also `logic/document.rs`, `logic/boot.rs`, `logic/instructions.rs` if present. `save` in a slice checks the transition from old to new value, user rights and accruals. The server provides route `/state` and allows several such changes as one operation. No hand-kept registration list.
+- On plan acceptance `POST /api/project` validates roster, tasks and summary before writing. Later edits compare the revision of the particular slice; on conflict the server returns 409, the client drops deferred edits of the old generation and rereads. `GET /api/project?since=N` gets 204 if nothing changed.
+- A one-time accrual for a finished task keeps a scope key and task ID; changing a subgoal keeps the key. Ordering a room and charging its price are checked in one transaction. The server accepts no new accruals for simulation; historical records stay valid for built ships.
+- The first local account owns the installation. Slice `membership` keeps team data apart from the project snapshot. An invitation lasts a day, a sign-in link ten minutes; codes are single use. A local start opens the owner's session. A mail change is confirmed by a link to the new address; mail delivery is optional. See [one-time link advice](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) and [sending via Resend](https://resend.com/docs/api-reference/emails/send-email).
+- `src/platform/web/ui` holds `#controls` and language choice `#locale`. Dictionaries belong to slices. Localisation changes the interface and keeps people's names, proper names, task wording and record keys.
+- Slice `machines` connects computers: a person takes a code for their computer (24 hours, single use, only its fingerprint stored), then the computer calls the server itself. `machine/1` messages are signed Ed25519, replays refused. The external gateway opens only POST `/api/shared/machines/inbound`; an ordinary browser session gives no access to it. The machines door in the owner's chosen network is closed until opened. A model for an agent on another computer is called through the platform port `ports` on that machine's behalf (`Caller::Delegated`).
+- The shell passes `first-officer` a function calling a particular subscription. The model's answer passes schema check; local code creates ids and assignments; the shell commits the accepted roster, tasks and summary in one transaction. Slice `assignments` checks the subgoal tree, an agent's work result and single reward.
+- Project keys and passwords lie encrypted in the vault (`shared/vault`). An agent takes the key it needs itself; the log records which agent took which key and why.
+- After the first member appears the project gets a permanent address automatically. When the site name changes, machine clients keep using the original address. `public-link` sets up frpc to a separate listener on the loopback interface, which checks address, session context and rights. A captain signed in with their own session stays captain from anywhere: computer, phone or external link. Others get at the external address only what a slice declared. Only first setup, the local browser's auto sign-in and the owner's link from a local start belong to the computer itself. The binding key is encrypted apart from the deployment key. For your own reverse proxy set `APP_PUBLIC_URL` with HTTPS and `APP_PUBLIC_PORT` in the same network environment. Never point a proxy at the admin port.
+- Shared task and ship state updates by short requests. Character positions and animations are simulated locally, one owner starts construction. This version gives no frame-level synchronous play.
 
-## Интеграция версии 0.3.3
+## Version 0.3.3 integration
 
-- У каждого пользовательского сценария свой каталог и локальные правила. `src/app/web` связывает уже готовые компоненты через параметры и обработчики. `src/platform/web/ui` содержит общие элементы, локализацию и геометрию рамок. Из чужого среза доступны только публичный вход `ui/web/index`, `contract/` и объявленные операции владельца; внутренние файлы, CSS и хранилище соседа закрыты.
-- Серверная логика выполняется на Rust. Предыдущая версия служит эталоном поведения и проверок. Обработчики Rust не вызывают сервер предыдущего приложения. Для авторизации и модели запускаются клиенты поставщиков. API и локальные модели проходят через OpenCode.
-- Доступ ко второму компьютеру ограничен выданными профилями. Внутреннюю метку `app_core::access::Delegated` устанавливает сервер при разрешённом вызове. Выбор или добавление профиля удалённым участником сохраняет настройки владельца. Клиент не может установить метку через заголовок.
-- `shared/inbox` ведёт очередь и подтверждения. Скрытые инструкции привязываются к идентификатору запроса и адресату и не подменяются при совпадении текста. Личные беседы, обсуждения, инструкции и результаты обработки хранятся раздельно по назначению.
-- `shared/schedules` планирует доступные поручения на сервере. `shared/operations` проверяет состояние сотрудников и служб. `shared/control` распространяет общий стоп. Блокировка на сервере защищает запуск, анимация в браузере отображает результат.
-- При интеграции `npm test` проверяет состав, изоляцию, Rust и клиентские сценарии. Отдельно проверяются хост, сборка, линт и работа в браузере. Изменения формата сообщений, общих компонентов и серверных маршрутов требуют повторной проверки затронутых сценариев.
+- Each user scenario has its directory and local rules. `src/app/web` connects ready components by parameters and handlers. `src/platform/web/ui` holds shared elements, localisation and frame geometry. Of another slice only the public entry `ui/web/index`, `contract/` and declared owner operations are accessible; internal files, CSS and storage are closed.
+- Server logic is Rust. The previous version is the reference of behaviour and checks; Rust handlers never call its server. Provider clients handle authorisation and models. API and local models go through OpenCode.
+- Access to a second computer is limited to issued profiles. The server sets the internal mark `app_core::access::Delegated` on an allowed call. A remote member choosing or adding a profile keeps the owner's settings. A client cannot set the mark by header.
+- `shared/inbox` keeps the queue and acknowledgements. Hidden instructions are bound to request id and addressee and are not swapped on matching text. Personal talks, discussions, instructions and processing results are stored apart.
+- `shared/schedules` plans orders on the server. `shared/operations` checks employees and services. `shared/control` spreads the common stop. The server-side lock protects the start; browser animation shows the result.
+- At integration `npm test` checks composition, isolation, Rust and client scenarios; host, build, lint and browser work apart. Changes of message format, shared components and server routes need the affected scenarios rechecked.
 
-## Совместимость проектов
+## Project compatibility
 
-Для общего приложения действует область `shared`. Игровые сценарии находятся в `directions/ship`. Внутри каждой области имя уникально, в разных областях оно может повторяться. Хост соединяет экраны и передаёт данные через публичные контракты. Пользовательские документы сохраняют своё содержимое. При открытии старого проекта платформа переводит ключи записей и квитанций на текущие ID. Если одновременно сохранены разные поколения одного ключа, запись останавливается с сообщением о конфликте.
+The common application uses area `shared`; game scenarios are in `directions/ship`. Names are unique within an area and may repeat across areas. The host connects screens and passes data through public contracts. User documents keep their content. Opening an old project the platform maps record and receipt keys to current IDs; if different generations of one key are stored at once, writing stops with a conflict message.
 
-Новый файл состояния имеет приоритет. Для приветствия, корпуса и распорядка прежний файл доступен через платформу при первом чтении, пока текущего файла ещё нет. При ошибке разбора текущего файла чтение возвращает ошибку. Платформа проверяет владельца при чтении и записи. Время для ковчега вычисляет владелец часов. Список исключений для новых записей пуст.
+The new state file has priority. For welcome, hull and routine the old file is read through the platform only while the current one does not exist; a parse error of the current file is returned as an error. The platform checks the owner on read and write. Ark time is computed by the clock owner. The exclusion list for new records is empty.
 
-## Канон новых проектов
+## Canon of new projects
 
-Дерево Hornhoof (`decisions`, `standard`, `stack`, `src/app`, `src/platform`, `src/slices`) — канон для каждого нового проекта, созданного системой. Это решение владельца M03 от 17 декабря 2026 года: [decisions/canon-for-projects.md](decisions/canon-for-projects.md). Для нескольких клиентов используются ветви `src/app/<цель>`. Общий движок лежит в `src/platform/engine`, интерфейсы среза — в `ui/<цель>` или один раз в `ui/shared`. У проекта без кода есть только `decisions/` и `runs/`. Генератор, проверка и памятка работают от одной версии правил, а проверка идёт по доверенной копии вне рабочей папки. Реализация — расширение P4 после M02.
+The Hornhoof tree (`decisions`, `standard`, `stack`, `src/app`, `src/platform`, `src/slices`) is the canon of every new project the system creates: the owner's decision M03 of 17 December 2026, [decisions/canon-for-projects.md](decisions/canon-for-projects.md). Several clients use branches `src/app/<target>`; the shared engine is `src/platform/engine`, slice interfaces `ui/<target>` or once in `ui/shared`. A project without code has only `decisions/` and `runs/`. Generator, check and memo work from one rules version, and the check runs from a trusted copy outside the working folder. Implemented as the P4 extension after M02.
 
 <!-- canon:begin -->
-Раздел создаётся из `standard/canon/rules.json`. После изменения правил запустите `node standard/memo.mjs --write`.
+This section is generated from `standard/canon/rules.json`. After changing the rules run `node standard/memo.mjs --write`.
 
-### Адрес среза и зависимости
+### Slice address and dependencies
 
-Публичный ID повторяет путь внутри каталога `src/slices/`. Общий сценарий хранится в `src/slices/shared/<имя>`, сценарий направления в `src/slices/directions/<направление>/<имя>`. Поле `id` идёт первым в `feature.json`.
+The public ID repeats the path inside `src/slices/`. A shared scenario lives in `src/slices/shared/<name>`, a direction scenario in `src/slices/directions/<direction>/<name>`. The `id` field comes first in `feature.json`.
 
-В направлении может быть сколько угодно самостоятельных срезов. Имя можно повторить в другом направлении. Вложенных срезов и пустых направлений нет. Другой облик одного экрана храните в `ui/web/looks/<облик>`, другое поведение выделяйте в самостоятельный срез.
-Общие сценарии не обращаются к направлениям. Одно направление не зависит от другого. Внутри своей области и из направления в общую часть допустимы только публичный вход, контракты и объявленные операции владельца.
+A direction holds any number of independent slices. A name may repeat in another direction. No nested slices, no empty directions. Keep another look of the same screen in `ui/web/looks/<look>`, make other behaviour its own slice.
+Shared scenarios do not reach into directions. One direction does not depend on another. Within your own area, and from a direction into the shared part, only the public entry, contracts and the owner's declared operations are allowed.
 
-У среза с экраном укажите `"screen": true` и реализуйте `ui/web/view.tsx`. Серверному сценарию достаточно паспорта, API и тестов. Создайте его командой `npm run feature -- add shared/report --no-screen` или с `"screen": false` в плане.
+For a slice with a screen set `"screen": true` and implement `ui/web/view.tsx`. A server scenario needs only a passport, an API and tests. Create it with `npm run feature -- add shared/report --no-screen` or with `"screen": false` in the plan.
 
-### Общий технический код
+### Shared technical code
 
-Механизм для нескольких сценариев принадлежит техническому модулю в src/platform. Публичный вход объявляют в правилах доступа. Условия предметной области остаются у владельца сценария.
-Повтор исполняемого кода между разными срезами или между срезом и платформой блокирует сдачу. Проверка ищет совпадения от 40 токенов на 8 строках. При проверке изменений учитывается наличие обеих копий в базе.
-Порог длины файла составляет 400 строк, тестового файла — 600. Для функции это 80 строк, для тестовой функции — 120. Пороги сложности и вложенности составляют 15 и 4. Превышения требуют разбора на ревью и выводятся как предупреждения.
+A mechanism for several scenarios belongs to a technical module in src/platform. Its public entry is declared in the access rules. Domain conditions stay with the scenario's owner.
+Repeated executable code between slices, or between a slice and the platform, blocks handing in. The check looks for matches of at least 40 tokens over 8 lines. When checking changes, the presence of both copies in the base is taken into account.
+The file length limit is 400 lines, for a test file 600. For a function it is 80 lines, for a test function 120. The complexity and nesting limits are 15 and 4. Exceeding them requires a look in review and is printed as a warning.
 
-### Доступ к ресурсам
+### Resource access
 
-Хост выдаёт срезу его собственные ресурсы. Подключение базы, доступ к файлам и переменным окружения выполняет платформа. Не передавайте срезу необработанное соединение, путь ко всему хранилищу или весь набор настроек. В рабочий код запрещено включать тестовые реализации.
-Перед сдачей проверьте правильный доступ и отказ для чужого среза. Сверьте исходники с выпуском внешней командой canon-check. Материалы для запуска и инструкции должны открываться из чистой копии Git.
+The host hands a slice its own resources. The platform connects the database and accesses files and environment variables. Do not give a slice a raw connection, the path to the whole storage or the full set of settings. Test implementations are forbidden in production code.
+Before handing in, check correct access and refusal for another slice. Compare the sources with the release using the external canon-check command. Launch materials and instructions must open from a clean Git copy.
 
-### Границы срезов
+### Slice boundaries
 
-- Только платформе и приложению доступны `sessions`, `catalog`, `runtime`, `resources`.
-- Срез обращается к чужому срезу только через `ui/web/index` и `contract/` (типы — через `export type`).
-- Общие псевдонимы клиента: `#controls`, `#locale`, `#api`, `#graphics`, `#storage` и `@contract`; прочие запрещены.
-- Платформу сервера срез берёт по пути крейта: любой модуль, кроме внутренних и `system` (открыт только срезу `shared/canon-approval`); приложение (`crate::`) недоступно срезу.
-- В `contract/operations.json` у каждой операции непустой список `callers` с полными ID. Для служебного вызова укажите `serviceActors`. Сервер проверяет выдачу вызывающего среза и полномочия пользователя при каждом обращении. Ответ `returns` со значением `dir` доступен только через `operations::open`.
-- Срезы не образуют цикла: ребро — импорт публичного входа чужого среза или вызов его операции (`operations::call`, операция объявлена в `contract/operations.json` владельца). Импорты только `contract/` и чтения чужих записей (`read_records`) рёбрами не считаются: цикл через чтение записей канон не видит.
-- Данные пишет только владелец: `resource`, `commit_as`, `for_slice`, `open_private_slice` принимают ключ, равный публичному ID среза-автора; файловые записи (`write_json`, `write_json_with_writer`) идут только через привязанный к владельцу `SliceStore` (канонические пути выводятся из ID среза, служебные файлы платформы запрещены).
-Полный ID обязателен в именах операций, командах сборки и публичных ссылках на срез.
+- Available only to the platform and the application: `sessions`, `catalog`, `runtime`, `resources`.
+- A slice reaches another slice only through `ui/web/index` and `contract/` (types through `export type`).
+- Common client aliases: `#controls`, `#locale`, `#api`, `#graphics`, `#storage` and `@contract`; others are forbidden.
+- A slice takes the server platform by crate path: any module except the internal ones and `system` (open only to slice `shared/canon-approval`); the application (`crate::`) is not available to a slice.
+- In `contract/operations.json` every operation has a non-empty `callers` list of full IDs. For a service call give `serviceActors`. The server checks the calling slice's grant and the user's rights on every call. A `returns` answer of `dir` is available only through `operations::open`.
+- Slices form no cycle: an edge is an import of another slice's public entry or a call of its operation (`operations::call`, declared in the owner's `contract/operations.json`). Imports of `contract/` only and reads of others' records (`read_records`) are not edges: the canon does not see a cycle through record reads.
+- Only the owner writes data: `resource`, `commit_as`, `for_slice`, `open_private_slice` take a key equal to the public ID of the authoring slice; file writes (`write_json`, `write_json_with_writer`) go only through a `SliceStore` bound to the owner (canonical paths are derived from the slice ID, platform service files are forbidden).
+The full ID is mandatory in operation names, build commands and public references to a slice.
 <!-- canon:end -->
 
-## Основания решений
+## Basis of decisions
 
-- [Cargo workspaces](https://doc.rust-lang.org/cargo/reference/workspaces.html) и [выбор пакета тестов](https://doc.rust-lang.org/cargo/commands/cargo-test.html) дают общий кеш и отдельную проверку ядра.
-- [Vite glob import](https://vite.dev/guide/features.html#glob-import) поддерживает разбиение на загружаемые по требованию модули.
-- [Git worktree](https://git-scm.com/docs/git-worktree) разделяет рабочие каталоги, индекс и артефакты разных агентов.
-- [Принцип affected](https://nx.dev/docs/features/ci-features/affected) применяем без отдельного оркестратора: `check changed` выбирает изменённые срезы по путям из Git. Потребителей их публичных входов и операций он не выбирает, их проверяет `npm test` интегратора. Общие изменения требуют полной проверки.
+- [Cargo workspaces](https://doc.rust-lang.org/cargo/reference/workspaces.html) and [test package selection](https://doc.rust-lang.org/cargo/commands/cargo-test.html): shared cache and a separate core check.
+- [Vite glob import](https://vite.dev/guide/features.html#glob-import): splitting into modules loaded on demand.
+- [Git worktree](https://git-scm.com/docs/git-worktree): separate working directories, index and artifacts for agents.
+- [The affected principle](https://nx.dev/docs/features/ci-features/affected) without an orchestrator: `check changed` picks changed slices by Git paths. It does not pick consumers of their public entries and operations; the integrator's `npm test` checks them. Shared changes need the full check.

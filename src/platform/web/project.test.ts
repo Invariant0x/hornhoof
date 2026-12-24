@@ -39,7 +39,7 @@ it("a refused initialize keeps the server's answer as its cause, and another wri
   const [refused] = await Promise.all([owner.initialize({ a: 1 }).catch((error: Error) => error), owner.put("b", 2)]);
   const queued = await Promise.all([owner.put("b", 3), owner.initialize({ a: 1 }).catch((error: Error) => error)]);
   vi.unstubAllGlobals();
-  expect(refused!.message).toBe("Не удалось сохранить план");
+  expect(refused!.message).toBe("The plan was not saved");
   expect(refused!.cause).toMatchObject({ status: 422, message: "Проверьте имя и цель" });
   expect(queued[0]).toBe(false);
   // Queued behind the refused put, it was never sent: it has no answer of its own, and takes none of the put's.

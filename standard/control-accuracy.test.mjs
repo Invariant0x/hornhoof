@@ -121,7 +121,7 @@ function assertRoundTrip(t, id, expectedPattern, mutate, fix) {
 }
 
 test("round-trip minimal pairs for tree, boundaries, ownership, platform and self-canon rules", (t) => {
-  assertRoundTrip(t, "wrong-root", /helpers: не входит в перечень корня/,
+  assertRoundTrip(t, "wrong-root", /helpers: not in the root list/,
     (d) => writeFiles(d, { "helpers/bad.ts": "export const x = 1;\n" }),
     (d) => rmSync(join(d, "helpers"), { recursive: true, force: true }));
 
@@ -133,15 +133,15 @@ test("round-trip minimal pairs for tree, boundaries, ownership, platform and sel
     (d) => writeFiles(d, { "src/slices/shared/alpha/logic/.env": "SECRET=1\n" }),
     (d) => rmSync(join(d, "src/slices/shared/alpha/logic/.env")));
 
-  assertRoundTrip(t, "symlink-escape", /src\/app\/web\/leak\.tsx: симлинк запрещён/,
+  assertRoundTrip(t, "symlink-escape", /src\/app\/web\/leak\.tsx: a symlink is forbidden/,
     (d) => symlinkSync("../../slices/shared/alpha/ui/web/Internal.tsx", join(d, "src/app/web/leak.tsx")),
     (d) => rmSync(join(d, "src/app/web/leak.tsx")));
 
-  assertRoundTrip(t, "ts-cross-slice", /импорт внутренностей чужого среза shared\/alpha/,
+  assertRoundTrip(t, "ts-cross-slice", /import of another slice's internals shared\/alpha/,
     (d) => writeFiles(d, { "src/slices/shared/beta/ui/web/view.tsx": 'import { SECRET } from "../../../alpha/ui/web/Internal";\nexport default function BetaView() { return SECRET; }\n' }),
     (d) => writeFiles(d, { "src/slices/shared/beta/ui/web/view.tsx": "export default function BetaView() { return 1; }\n" }));
 
-  assertRoundTrip(t, "rust-super-grouped", /super::super:: выходит за модуль среза/,
+  assertRoundTrip(t, "rust-super-grouped", /super::super:: leaves the slice module/,
     (d) => writeFiles(d, { "src/slices/shared/alpha/logic/api.rs": "use super::{super::frontend};\npub(super) fn router() -> bool { true }\n" }),
     (d) => writeFiles(d, { "src/slices/shared/alpha/logic/api.rs": "pub(super) fn router() -> bool { true }\n" }));
 
@@ -149,40 +149,40 @@ test("round-trip minimal pairs for tree, boundaries, ownership, platform and sel
     (d) => writeFiles(d, { "src/slices/shared/alpha/logic/api.rs": "use app_platform::{self as p};\npub(super) fn router() -> bool { let _ = p::catalog::get(); true }\n" }),
     (d) => writeFiles(d, { "src/slices/shared/alpha/logic/api.rs": "pub(super) fn router() -> bool { true }\n" }));
 
-  assertRoundTrip(t, "ownership-raw-ident", /запись в чужой ключ shared\/beta/,
+  assertRoundTrip(t, "ownership-raw-ident", /write to another's key shared\/beta/,
     (d) => writeFiles(d, { "src/slices/shared/alpha/logic/api.rs": 'pub(super) fn router() -> bool { app_platform::documents::r#commit_as("shared/beta", 1); true }\n' }),
     (d) => writeFiles(d, { "src/slices/shared/alpha/logic/api.rs": "pub(super) fn router() -> bool { true }\n" }));
 
-  assertRoundTrip(t, "ownership-store-method-foreign", /запись в чужой или служебный путь state\/beta\.json/,
+  assertRoundTrip(t, "ownership-store-method-foreign", /write to another's or a service path state\/beta\.json/,
     (d) => writeFiles(d, { "src/slices/shared/alpha/logic/api.rs": 'pub(super) fn router() -> bool { let s = store.for_slice("shared/alpha").unwrap(); let _ = s.write_json("state/beta.json", &1); true }\n' }),
     (d) => writeFiles(d, { "src/slices/shared/alpha/logic/api.rs": 'pub(super) fn router() -> bool { let s = store.for_slice("shared/alpha").unwrap(); let _ = s.write_json("state/alpha.json", &1); true }\n' }));
 
-  assertRoundTrip(t, "platform-slice-name", /src\/platform\/core\/src\/lib\.rs:1: платформа называет срез shared\/alpha/,
+  assertRoundTrip(t, "platform-slice-name", /src\/platform\/core\/src\/lib\.rs:1: the platform names slice shared\/alpha/,
     (d) => writeFiles(d, { "src/platform/core/src/lib.rs": 'pub const LEAK: &str = "shared/alpha";\npub fn ready() -> bool { true }\n' }),
     (d) => writeFiles(d, { "src/platform/core/src/lib.rs": "pub fn ready() -> bool { true }\n" }));
 
   // Self-canon: standard/ itself and host src/app/web are subject to the same canon without exemptions.
-  assertRoundTrip(t, "self-standard-import", /standard\/leak\.mjs: инструмент контроля standard\/ не может импортировать код продукта/,
+  assertRoundTrip(t, "self-standard-import", /standard\/leak\.mjs: a standard\/ control tool cannot import product code/,
     (d) => writeFiles(d, { "standard/leak.mjs": 'import { SECRET } from "../src/slices/shared/alpha/ui/web/Internal.tsx";\nexport const v = SECRET;\n' }),
     (d) => rmSync(join(d, "standard/leak.mjs")));
 
-  assertRoundTrip(t, "self-standard-abs-and-file-url", /standard\/abs\.mjs: импорт standard\/ выходит за пределы репозитория/,
+  assertRoundTrip(t, "self-standard-abs-and-file-url", /standard\/abs\.mjs: standard\/ import leaves the repository/,
     (d) => writeFiles(d, { "standard/abs.mjs": 'import x from "file:///etc/passwd";\nexport const v = x;\n' }),
     (d) => rmSync(join(d, "standard/abs.mjs")));
 
-  assertRoundTrip(t, "self-standard-malformed-file-url", /standard\/badurl\.mjs: некорректный file:\/\/ импорт в standard\/ запрещён/,
+  assertRoundTrip(t, "self-standard-malformed-file-url", /standard\/badurl\.mjs: invalid file:\/\/ import in standard\/ is forbidden/,
     (d) => writeFiles(d, { "standard/badurl.mjs": 'import x from "file://bad%ZZ/path";\nexport const v = x;\n' }),
     (d) => rmSync(join(d, "standard/badurl.mjs")));
 
-  assertRoundTrip(t, "self-standard-domain", /standard\/domain\.mjs:1: инструмент контроля standard\/ называет срез directions\/ship\/flight/,
+  assertRoundTrip(t, "self-standard-domain", /standard\/domain\.mjs:1: the standard\/ control tool names slice directions\/ship\/flight/,
     (d) => writeFiles(d, { "standard/domain.mjs": 'export const BAD = "directions/ship/flight";\n' }),
     (d) => rmSync(join(d, "standard/domain.mjs")));
 
-  assertRoundTrip(t, "self-host-internal", /src\/app\/web\/app\.tsx: хост импортирует внутренний модуль среза shared\/alpha/,
+  assertRoundTrip(t, "self-host-internal", /src\/app\/web\/app\.tsx: the host imports an internal slice module shared\/alpha/,
     (d) => writeFiles(d, { "src/app/web/app.tsx": 'import { SECRET } from "../../slices/shared/alpha/ui/web/Internal";\nexport const App = SECRET;\n' }),
     (d) => writeFiles(d, { "src/app/web/app.tsx": 'import A from "../../slices/shared/alpha/ui/web/view";\nexport const App = A;\n' }));
 
-  assertRoundTrip(t, "self-host-rust-include", /src\/app\/server\/src\/main\.rs:1: хост сервера обходит build\.rs через include_str!/,
+  assertRoundTrip(t, "self-host-rust-include", /src\/app\/server\/src\/main\.rs:1: the server host bypasses build\.rs through include_str!/,
     (d) => writeFiles(d, { "src/app/server/src/main.rs": 'const LEAK: &str = include_str!["../../../slices/shared/alpha/logic/api.rs"];\nfn main() { let _ = LEAK; }\n' }),
     (d) => writeFiles(d, { "src/app/server/src/main.rs": "fn main() {}\n" }));
 });
@@ -236,7 +236,7 @@ test("anti-sabotage: symlinked launcher path refuses broken project and project_
   writeFileSync(join(broken, "project.json"), "{ invalid");
   const runSym = spawnSync(process.execPath, [join(sysLink, "bin/canon-check.mjs"), broken, "--stage", "feature", "--system", sysReal], { encoding: "utf8" });
   assert.equal(runSym.status, 2, `symlinked launcher must refuse broken project, got status=${runSym.status}`);
-  assert.match(runSym.stderr, /project\.json не читается/);
+  assert.match(runSym.stderr, /project\.json cannot be read/);
 
   // Untrusted project_id path traversal must be refused without writing outside <system>/evidence/.
   const evil = join(realScratch, "evil");
@@ -297,7 +297,7 @@ test("merged branches: two independently valid branches fail when merged with co
   git("add", "-A");
   git("commit", "-q", "-m", "b");
 
-  assert.throws(() => validateMerged("branch-a", { root: dir }), /уже занят|имя папки/);
+  assert.throws(() => validateMerged("branch-a", { root: dir }), /already taken|folder name/);
 });
 
 test("configuration isolation negative controls run in fast tool suite (NEW-2)", (t) => {
@@ -309,7 +309,7 @@ test("configuration isolation negative controls run in fast tool suite (NEW-2)",
   assert.doesNotThrow(() => assertRoutesIsolation(cleanRoutes, ["shared/alpha"], ["shared/beta"]));
   assert.throws(
     () => assertRoutesIsolation(`${cleanRoutes}mod shared_in_beta {}\n`, ["shared/alpha"], ["shared/beta"]),
-    /исключённый срез|beta/i,
+    /excluded slice|beta/i,
   );
   const manifest = { "src/slices/shared/alpha/ui/web/view.tsx": { file: "assets/alpha.js" } };
   const cleanBundle = [{ rel: "assets/alpha.js", content: "console.log('alpha');\n" }];

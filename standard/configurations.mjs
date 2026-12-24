@@ -169,8 +169,8 @@ export function buildReferenceConfigurations(repoRoot = REPO_ROOT) {
   return Object.freeze([
     Object.freeze({
       name: "single-direction",
-      label: "Одно направление",
-      description: "Общие сценарии с одним подключённым направлением.",
+      label: "One direction",
+      description: "Shared scenarios with one direction connected.",
       included: Object.freeze([...sharedA, ...directionPick]),
       synthetic: Object.freeze({}),
       excludedSyntheticSlices: Object.freeze([SYNTHETIC_OPTIONAL_ID, SYNTHETIC_ALT_DIRECTION_ID, SYNTHETIC_MINIMAL_ID]),
@@ -184,8 +184,8 @@ export function buildReferenceConfigurations(repoRoot = REPO_ROOT) {
     }),
     Object.freeze({
       name: "shared-only",
-      label: "Только общие сценарии",
-      description: "Сборка shared без направлений, 3D-сцены и Three.js.",
+      label: "Shared scenarios only",
+      description: "A shared build without directions, the 3D scene and Three.js.",
       included: Object.freeze(sharedB),
       synthetic: Object.freeze({}),
       excludedSyntheticSlices: Object.freeze([SYNTHETIC_OPTIONAL_ID, SYNTHETIC_ALT_DIRECTION_ID, SYNTHETIC_MINIMAL_ID]),
@@ -202,8 +202,8 @@ export function buildReferenceConfigurations(repoRoot = REPO_ROOT) {
     }),
     Object.freeze({
       name: "optional-modules",
-      label: "Разные необязательные модули",
-      description: "Общие сценарии с дополнительными модулями и независимым направлением без Three.js.",
+      label: "Various optional modules",
+      description: "Shared scenarios with extra modules and an independent direction without Three.js.",
       included: Object.freeze([...sharedAlt, SYNTHETIC_BACKGROUND_ID, SYNTHETIC_OPTIONAL_ID, SYNTHETIC_ALT_DIRECTION_ID]),
       synthetic: Object.freeze({
         [SYNTHETIC_BACKGROUND_ID]: makeSyntheticSlice({
@@ -211,7 +211,7 @@ export function buildReferenceConfigurations(repoRoot = REPO_ROOT) {
           title: "Background check",
           marker: "BACKGROUND_API_ONLY_MARKER",
           endpointField: "background",
-          acceptance: ["Маршрут доступен на сервере и не создаёт страницу в клиенте."],
+          acceptance: ["The route is available on the server and creates no page in the client."],
           screen: false,
         }),
         [SYNTHETIC_OPTIONAL_ID]: makeSyntheticSlice({
@@ -219,14 +219,14 @@ export function buildReferenceConfigurations(repoRoot = REPO_ROOT) {
           title: "Optional Module",
           marker: "OPTIONAL_MODULE_SLICE_MARKER",
           endpointField: "module",
-          acceptance: ["Подключаемый модуль рабочего пространства работает независимо от остальных необязательных срезов."],
+          acceptance: ["The pluggable workspace module works independently of the other optional slices."],
         }),
         [SYNTHETIC_ALT_DIRECTION_ID]: makeSyntheticSlice({
           id: SYNTHETIC_ALT_DIRECTION_ID,
           title: "Alternate Space",
           marker: "ALT_DIRECTION_SPACE_MARKER",
           endpointField: "space",
-          acceptance: ["Независимое направление подключается и собирается без других направлений и 3D-зависимостей."],
+          acceptance: ["An independent direction connects and builds without other directions and 3D dependencies."],
         }),
       }),
       excludedSyntheticSlices: Object.freeze([SYNTHETIC_MINIMAL_ID]),
@@ -241,8 +241,8 @@ export function buildReferenceConfigurations(repoRoot = REPO_ROOT) {
     }),
     Object.freeze({
       name: "minimal",
-      label: "Минимум",
-      description: "Минимальная независимая конфигурация с одним базовым срезом без необязательных модулей рабочего пространства и без Three.js.",
+      label: "Minimum",
+      description: "A minimal independent configuration with one base slice, without optional workspace modules and without Three.js.",
       included: Object.freeze([SYNTHETIC_MINIMAL_ID]),
       synthetic: Object.freeze({
         [SYNTHETIC_MINIMAL_ID]: makeSyntheticSlice({
@@ -250,7 +250,7 @@ export function buildReferenceConfigurations(repoRoot = REPO_ROOT) {
           title: "Minimal Surface",
           marker: "MINIMAL_SURFACE_DIRECTION_MARKER",
           endpointField: "surface",
-          acceptance: ["Минимальная конфигурация собирается и проходит проверки без необязательных модулей и других направлений."],
+          acceptance: ["The minimal configuration builds and passes the checks without optional modules and other directions."],
         }),
       }),
       excludedSyntheticSlices: Object.freeze([SYNTHETIC_OPTIONAL_ID, SYNTHETIC_ALT_DIRECTION_ID]),
@@ -314,7 +314,7 @@ function failureDetail(output) {
     } catch { /* not a message of the compiler */ }
   }
   if (!errors.length) return output.slice(-2000);
-  const more = errors.length > MAX_SHOWN_ERRORS ? `\n… ещё ${errors.length - MAX_SHOWN_ERRORS} ошибок` : "";
+  const more = errors.length > MAX_SHOWN_ERRORS ? `\n… ${errors.length - MAX_SHOWN_ERRORS} more errors` : "";
   return `${errors.slice(0, MAX_SHOWN_ERRORS).join("\n\n")}${more}`;
 }
 
@@ -332,7 +332,7 @@ export function runSync(command, args, { cwd, env, timeout = 120_000 }) {
     const full = join(cwd, ".failure-output.txt");
     writeFileSync(full, output);
     keptStages.add(cwd);
-    throw new Error(`${command} ${args.join(" ")} failed (exit ${res.status}):\n${failureDetail(output)}\n\nполный вывод: ${full}`);
+    throw new Error(`${command} ${args.join(" ")} failed (exit ${res.status}):\n${failureDetail(output)}\n\nfull output: ${full}`);
   }
   return res;
 }
@@ -342,13 +342,13 @@ export function assertRoutesIsolation(routesText, included, excludedSlices) {
   for (const id of included) {
     const mod = rustModuleName(id);
     if (!routesText.includes(`mod ${mod} `) || !routesText.includes(JSON.stringify(id))) {
-      errors.push(`routes.rs: отсутствует включённый срез ${id} (${mod})`);
+      errors.push(`routes.rs: included slice ${id} is missing (${mod})`);
     }
   }
   for (const id of excludedSlices) {
     const mod = rustModuleName(id);
     if (routesText.includes(mod) || routesText.includes(JSON.stringify(id))) {
-      errors.push(`routes.rs: обнаружен исключённый срез ${id}`);
+      errors.push(`routes.rs: excluded slice ${id} found`);
     }
   }
   if (errors.length) throw new Error(errors.join("\n"));
@@ -368,33 +368,33 @@ export function assertBundleIsolation(
   for (const id of included) {
     const expectedView = `${viewModule(id, root)}.tsx`;
     if (!hasView(id, root)) {
-      if (manifestKeys.includes(expectedView)) errors.push(`vite manifest: экран серверного среза ${expectedView}`);
+      if (manifestKeys.includes(expectedView)) errors.push(`vite manifest: screen of a server slice ${expectedView}`);
     } else if (!manifestKeys.includes(expectedView)) {
-      errors.push(`vite manifest: отсутствует view включённого среза ${expectedView}`);
+      errors.push(`vite manifest: view of included slice ${expectedView} is missing`);
     }
   }
   for (const id of excludedSlices) {
     const excludedDir = `${directory(id, root)}/`;
     if (manifestKeys.some((k) => k.startsWith(excludedDir))) {
-      errors.push(`vite manifest: обнаружен исключённый срез ${id}`);
+      errors.push(`vite manifest: excluded slice ${id} found`);
     }
   }
 
   const textAssets = bundleFiles.filter((f) => /\.(?:js|mjs|css|html|json)$/i.test(f.rel));
   for (const marker of requiredMarkers) {
     if (!textAssets.some((file) => file.content.includes(marker))) {
-      errors.push(`vite dist: отсутствует обязательный маркер включённого среза "${marker}"`);
+      errors.push(`vite dist: required marker of an included slice is missing "${marker}"`);
     }
   }
   for (const marker of excludedMarkers) {
     for (const file of textAssets) {
       if (file.content.includes(marker)) {
-        errors.push(`vite dist (${file.rel}): обнаружен маркер исключённого пакета или направления "${marker}"`);
+        errors.push(`vite dist (${file.rel}): marker of an excluded package or direction found "${marker}"`);
         break;
       }
     }
     if (bundleFiles.some((f) => f.rel.includes(marker))) {
-      errors.push(`vite dist: обнаружен файл исключённого ресурса "${marker}"`);
+      errors.push(`vite dist: file of an excluded resource found "${marker}"`);
     }
   }
   if (errors.length) throw new Error(errors.join("\n"));
@@ -641,7 +641,7 @@ function verifyConfigurationInStage(
     .reverse()
     .find((m) => m.reason === "compiler-artifact" && m.target?.name === "app-server" && m.profile?.test && m.executable);
   if (!buildScriptMsg || !artifactMsg) {
-    throw new Error(`${config.name}: не удалось получить out_dir или тестовый бинарник app-server`);
+    throw new Error(`${config.name}: could not get out_dir or the app-server test binary`);
   }
 
   const routesPath = join(buildScriptMsg.out_dir, "routes.rs");
@@ -660,7 +660,7 @@ function verifyConfigurationInStage(
   const rustTest = runSync(artifactMsg.executable, testFilters, { cwd: stageDir, env: rustEnv });
   const rustPassedMatch = rustTest.stdout.match(/test result: ok\. (\d+) passed; 0 failed;/);
   if (!rustPassedMatch || Number(rustPassedMatch[1]) < 1) {
-    throw new Error(`${config.name}: неожиданный вывод Rust-тестов:\n${rustTest.stdout}`);
+    throw new Error(`${config.name}: unexpected output of Rust tests:\n${rustTest.stdout}`);
   }
 
   return {
@@ -688,7 +688,7 @@ export function verifyConfigurations({ root = REPO_ROOT, names = null } = {}) {
     ? configs.filter((c) => names.includes(c.name))
     : configs;
   if (!selected.length) {
-    throw new Error(`Неизвестная конфигурация: ${names?.join(", ")}. Доступны: ${configs.map((c) => c.name).join(", ")}`);
+    throw new Error(`Unknown configuration: ${names?.join(", ")}. Available: ${configs.map((c) => c.name).join(", ")}`);
   }
 
   const stageDir = createStageSkeleton(absRoot);
@@ -769,7 +769,7 @@ export function verifyAfterRemovingOptionalSlices({ root = REPO_ROOT } = {}) {
     return !referencedSlugs.has(slug) && !hasOps && !/\bfrom\s+["']three["']|@xterm\/xterm/.test(text);
   });
   if (!removable) {
-    throw new Error("Не найден необязательный срез для проверки удаления");
+    throw new Error("No optional slice found to check removal");
   }
   const removed = [removable];
   const remaining = repoSlices.filter((id) => id !== removable);
@@ -778,7 +778,7 @@ export function verifyAfterRemovingOptionalSlices({ root = REPO_ROOT } = {}) {
   try {
     const prunedConfig = {
       name: "pruned-universal",
-      label: "Универсальная сборка после удаления необязательных пакетов",
+      label: "Universal build after removing optional packages",
       included: remaining,
       synthetic: {},
       excludedSyntheticSlices: removed,
@@ -808,7 +808,7 @@ export function verifyAfterRemovingOptionalSlices({ root = REPO_ROOT } = {}) {
       rmSync(probeFile, { force: true });
     }
     if (!caughtStaleImport) {
-      throw new Error("Отрицательный контроль не сработал: ссылка на удалённый срез не была отклонена");
+      throw new Error("The negative control did not fire: a reference to a removed slice was not rejected");
     }
 
     return {
@@ -836,11 +836,11 @@ if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(resolve(proce
       names.push(args[++i]);
     } else if (args[i] === "--list") {
       for (const cfg of REFERENCE_CONFIGURATIONS) {
-        console.log(`${cfg.name}\t${cfg.label}\t(${cfg.included.length} срезов)`);
+        console.log(`${cfg.name}\t${cfg.label}\t(${cfg.included.length} slices)`);
       }
       process.exit(0);
     } else {
-      console.error("Использование: node standard/configurations.mjs [--list] [--config <name>] [--with-pruned] [--json]");
+      console.error("Usage: node standard/configurations.mjs [--list] [--config <name>] [--with-pruned] [--json]");
       process.exit(1);
     }
   }
@@ -854,13 +854,13 @@ if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(resolve(proce
       for (const cfg of summary.configurations) {
         const kb = cfg.vite ? (cfg.vite.totalBytes / 1024).toFixed(1) : "n/a";
         console.log(
-          `✔ ${cfg.name} (${cfg.label}) · срезов: ${cfg.included.length} · Vitest: ${cfg.vitest?.passed ?? 0} · Vite: ${cfg.vite?.files ?? 0} файлов (${kb} КиБ) · Rust: ${cfg.rust.testsPassed} тестов · исключено срезов: ${cfg.excludedSlices.length} · ${(cfg.durationMs / 1000).toFixed(1)}с`,
+          `✔ ${cfg.name} (${cfg.label}) · slices: ${cfg.included.length} · Vitest: ${cfg.vitest?.passed ?? 0} · Vite: ${cfg.vite?.files ?? 0} files (${kb} KiB) · Rust: ${cfg.rust.testsPassed} tests · excluded slices: ${cfg.excludedSlices.length} · ${(cfg.durationMs / 1000).toFixed(1)}s`,
         );
       }
       if (pruned) {
         const kb = pruned.vite ? (pruned.vite.totalBytes / 1024).toFixed(1) : "n/a";
         console.log(
-          `✔ ${pruned.name} · удалено: ${pruned.removedSlices.length} (${pruned.removedSlices.join(", ")}) · осталось: ${pruned.included.length} · Vite: ${pruned.vite?.files ?? 0} файлов (${kb} КиБ) · аудит пакетов: OK · отказ при ссылке на удалённый срез: OK`,
+          `✔ ${pruned.name} · removed: ${pruned.removedSlices.length} (${pruned.removedSlices.join(", ")}) · remaining: ${pruned.included.length} · Vite: ${pruned.vite?.files ?? 0} files (${kb} KiB) · package audit: OK · refusal on a reference to a removed slice: OK`,
         );
       }
     }

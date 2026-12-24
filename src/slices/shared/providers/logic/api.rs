@@ -2064,7 +2064,10 @@ fn validate_chat(value: &Value) -> Result<Value, &'static str> {
         }
     }
     if let Some(locale) = object.get("language") {
-        if !matches!(locale.as_str(), Some("ru" | "en" | "pt-BR")) {
+        if !locale
+            .as_str()
+            .is_some_and(app_core::crew_words::is_language)
+        {
             return Err("Неизвестный язык");
         }
         input["language"] = locale.clone()

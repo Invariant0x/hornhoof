@@ -2064,7 +2064,7 @@ impl Manager {
 
     /// The lane of this work exists and is being started (or restarted) right now: `open` holds
     /// `live` while Codex, its thread and the TUI start, so there is no pane yet, but it is coming.
-    /// A view says `starting`, not that there is no lane (Н3). An ended lane is not starting. Only the
+    /// A view says `starting`, not that there is no lane (N3). An ended lane is not starting. Only the
     /// line without a task: the mirror shows no task's line (K4).
     pub(super) fn starting(&self, profile_id: &str, agent: &str) -> bool {
         self.lane_of(profile_id, agent, None)

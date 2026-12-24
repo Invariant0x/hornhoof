@@ -56,7 +56,7 @@ fn a_profile_home_is_named_by_the_granted_folders_real_path_not_by_a_link_in_the
     assert_eq!(data().unwrap().path(), real);
 }
 
-// F45 (2г): the profiles file has no lock of its own, and its writers read it, change it and write it whole.
+// F45 (2d): the profiles file has no lock of its own, and its writers read it, change it and write it whole.
 // Two of them at the same moment, on two threads, must not lose each other's change.
 const RACE: &str = "HORNHOOF_PROFILES_RACE_ROOT";
 

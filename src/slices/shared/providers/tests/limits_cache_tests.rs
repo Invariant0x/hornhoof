@@ -1,4 +1,4 @@
-//! F45 (Н3, by 93b04110): the limits of a profile are read by one process at a time, kept for a minute, and
+//! F45 (N3, by 93b04110): the limits of a profile are read by one process at a time, kept for a minute, and
 //! at most two profiles are read at once. No real time passes and no process starts: the clock is moved by
 //! hand, and the stand-in provider CLI waits for a permit the test gives, so every count is exact.
 use super::*;

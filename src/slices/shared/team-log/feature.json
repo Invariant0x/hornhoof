@@ -1,15 +1,15 @@
 {
   "id": "shared/team-log",
   "screen": true,
-  "title": "Созвать совещание и вести общий чат",
+  "title": "Call a meeting and keep a group chat",
   "acceptance": [
-    "Капитан приглашает в чат одного или нескольких подключённых агентов. Можно обратиться ко всем, руководителям или конкретному участнику, добавить и исключить коллегу без потери прежних реплик.",
-    "У каждой реплики своё время, между днями стоит подпись дня («Сегодня», «Вчера», дата) по часам браузера; реплика без известного времени идёт без него.",
-    "В чате видны аватары, авторы, получатели и состояние ответов. По отдельному запросу любой выбранный участник подводит итог. Свободный текст не запускает переадресацию. Допустим один дополнительный ответ по структурированному запросу на сообщение капитана.",
-    "Хост может начать обсуждение с заданным составом и сообщением или явно изменить состав. Повторный показ сохранённого запроса не приводит к повторному вызову подписки.",
-    "Пауза, выход и потеря профиля останавливают дальнейшие обращения. История хранится отдельно для каждой задачи и общего проекта, доступна капитану. Возврат в чат не отправляет старые запросы повторно.",
-    "Сохраняются последние 240 реплик на совещание, до 16 обсуждений и до 4 МиБ на владельца. Длинные ответы помечаются. Служебные инструкции и реквизиты подключений не входят в журнал.",
-    "В общем чате и итогах язык разговора капитана имеет приоритет над языком интерфейса. Системная надпись на кнопке подведения итогов не переключает язык.",
-    "Человек может писать в «Курилку» и адресовать вопрос через @Имя. Личный чат на мостике и в Центре связи показывает одну переписку и сохраняет набранный текст при обновлении."
+    "The captain invites one or several connected agents into the chat. One can address everyone, leads or a specific member, add and remove a colleague without losing earlier lines.",
+    "Each line has its time, days are separated by a day label («Сегодня», «Вчера», date) by the browser clock; a line with unknown time goes without one.",
+    "The chat shows avatars, authors, recipients and reply state. On a separate request any chosen member sums up. Free text triggers no forwarding. One extra reply on a structured request to the captain's message is allowed.",
+    "The host can start a discussion with a given roster and message or explicitly change the roster. Showing a saved request again does not call the subscription again.",
+    "Pause, sign-out and profile loss stop further calls. History is stored separately per task and for the common project, available to the captain. Returning to chat does not resend old requests.",
+    "The last 240 lines per meeting, up to 16 discussions and up to 4 MiB per owner are kept. Long replies are marked. System instructions and connection credentials do not enter the log.",
+    "In the group chat and summaries the captain's conversation language takes priority over the interface language. The system caption on the summarise button does not switch the language.",
+    "A person can write in «Курилка» and address a question by @Name. The direct chat on the bridge and in the communications centre shows one conversation and keeps typed text on refresh."
   ]
 }

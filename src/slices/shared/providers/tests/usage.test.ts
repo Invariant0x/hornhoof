@@ -57,7 +57,7 @@ test("F45: the name of a window follows the interface language", () => {
   expect(periodLabel(2880, "en")).toBe("2 days");
 });
 
-test("F45 Н1: a monthly window of 28–31 days is read, and a reset up to 31 days ahead is believed", () => {
+test("F45 N1: a monthly window of 28–31 days is read, and a reset up to 31 days ahead is believed", () => {
   const now = 1_000_000;
   const win = (minutes: number, used: number, ahead: number) => ({ minutes, percent: used, reset: now + ahead });
   // The 1st of a 31-day month: the next reset is 30.9 days away, beyond a fixed 30 days.
@@ -72,7 +72,7 @@ test("F45 Н1: a monthly window of 28–31 days is read, and a reset up to 31 da
   expect(readMeters([win(43200, 9, 32 * 86400)], now)).toEqual({});
 });
 
-test("F45 Н2: when a slot has two windows, the more exhausted one is shown; on a tie the shorter one", () => {
+test("F45 N2: when a slot has two windows, the more exhausted one is shown; on a tie the shorter one", () => {
   const now = 1_000_000;
   const win = (minutes: number, used: number, ahead: number) => ({ minutes, percent: used, reset: now + ahead });
   // The daily limit is nearly used up while the 5-hour one is not: the daily one is shown.

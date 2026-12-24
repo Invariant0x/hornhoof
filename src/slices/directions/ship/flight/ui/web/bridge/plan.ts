@@ -88,7 +88,7 @@ export function resolveSelection(ids: readonly number[]): Plan {
   const selected = new Set(ids);
   if (selected.size !== ids.length) throw new RangeError(tr("Отсек выбран дважды"));
   for (const id of selected) {
-    if (!known.has(id)) throw new RangeError(`Неизвестный отсек ${id}`);
+    if (!known.has(id)) throw new RangeError(tr("Неизвестный отсек ") + id);
   }
   if (!selected.has(1)) throw new RangeError(tr("Нужна пилотная кабина 01"));
 
@@ -112,7 +112,7 @@ export function resolveSelection(ids: readonly number[]): Plan {
   }
   if (reachable.size !== selected.size) {
     const isolated = ids.filter((id) => !reachable.has(id));
-    throw new RangeError(`Нет прохода от пилотной кабины к отсекам ${isolated.join(", ")}`);
+    throw new RangeError(tr("Нет прохода от пилотной кабины к отсекам ") + isolated.join(", "));
   }
 
   return {
@@ -128,7 +128,7 @@ export function resolveSelection(ids: readonly number[]): Plan {
 
 export function resolvePlan(count: number): Plan {
   if (!Number.isInteger(count) || count < 1 || count > order.length) {
-    throw new RangeError(`Ожидается целое число отсеков от 1 до ${order.length}`);
+    throw new RangeError(tr("Ожидается целое число отсеков от 1 до ") + order.length);
   }
   return resolveSelection(order.slice(0, count));
 }

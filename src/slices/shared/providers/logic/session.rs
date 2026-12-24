@@ -111,7 +111,7 @@ pub(super) const APP_SERVER: [&str; 5] = [
     "features.plugins=false",
 ];
 
-/// Команда CLI с изолированным CODEX_HOME указанного профиля.
+/// A CLI command with the profile's isolated CODEX_HOME.
 fn cli_in(home: &Path) -> Result<Command, String> {
     let bin = codex_bin_path()?;
     private_dir(home)?;
@@ -142,7 +142,7 @@ pub(super) fn cli_of(bin: &Path, home: &Path) -> Result<Command, String> {
     Ok(cmd)
 }
 
-/// Команда CLI для активного профиля.
+/// A CLI command for the active profile.
 pub(super) fn cli(target: &Target) -> Result<Command, String> {
     if target.kind != "plan" {
         return Err("Codex profile required".into());
@@ -166,8 +166,7 @@ async fn run(target: &Target, args: &[&str]) -> Result<std::process::Output, Str
     }
 }
 
-/// Ok(true) — вход выполнен через ChatGPT или API-ключ; Ok(false) — не
-/// авторизован; Err — CLI не установлен или недоступен.
+/// Ok(true): signed in through ChatGPT or an API key; Ok(false): not signed in; Err: CLI missing or unavailable.
 pub(super) async fn signed_in(target: &Target, runtime: &Runtime) -> Result<bool, String> {
     if runtime::keeps(&target.kind) {
         return runtime.connected(target).await;

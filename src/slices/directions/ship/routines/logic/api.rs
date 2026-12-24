@@ -572,9 +572,7 @@ async fn get_character(
             .into_iter()
             .find(|(of, _)| *of == id && kind == "agent")
             .map(|(id, lines)| app_core::character::Character { id, lines });
-        let text = card.map_or_else(String::new, |c| {
-            super::instructions::headed(&lang, c.line(&lang))
-        });
+        let text = card.map_or_else(String::new, |c| c.line(&lang).to_owned());
         Ok(json!({ "id": id, "lang": lang, "text": text }))
     };
     run().map(|v| Json(v).into_response()).unwrap_or_else(fail)

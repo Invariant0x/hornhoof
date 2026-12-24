@@ -190,7 +190,7 @@ test("diagnostic thresholds report new vs pre-existing issues without blocking s
   assert.equal(legacyFnDiag.status, "pre-existing");
 
   const text = formatQualityReport(report);
-  assert.match(text, /ошибок \(blocking\): 0/);
+  assert.match(text, /errors \(blocking\): 0/);
   assert.match(text, /src\/app\/server\/src\/integration\.rs/);
 });
 
@@ -505,5 +505,5 @@ test("A3 keeps unrelated signatures and JSX callbacks separate, and detects rena
     "}} />;",
   ].join("\n");
   writeFiles(root, { [alpha]: handler, [beta]: handler.replaceAll("count", "n") });
-  assert.match(crossOwnerCopies(root, ["directions/desk/beta"]).join("\n"), /дублирует/);
+  assert.match(crossOwnerCopies(root, ["directions/desk/beta"]).join("\n"), /duplicates/);
 });

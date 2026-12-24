@@ -1,5 +1,5 @@
 # {{title}}
 
-Проект вида «{{kindTitle}}», создан по канону версии {{version}}. Идентификатор: `{{project_id}}`.
+Project of kind "{{kindTitle}}", created by canon version {{version}}. Identifier: `{{project_id}}`.
 
-Куда класть файлы и как работать — в [AGENTS.md](AGENTS.md); границы и владельцы данных — в [ARCHITECTURE.md](ARCHITECTURE.md).
+Where to put files and how to work: [AGENTS.md](AGENTS.md); boundaries and data owners: [ARCHITECTURE.md](ARCHITECTURE.md).

@@ -1,11 +1,11 @@
 {
   "id": "shared/terminals",
   "screen": true,
-  "title": "Полноэкранный терминал агента",
+  "title": "Full-screen agent terminal",
   "acceptance": [
-    "Верхняя иконка у портрета открывает сессию выбранного агента. В групповом чате нет одновременного открытия терминалов участников.",
-    "При подключённом канале виден вывод назначенных профиля и компьютера. Повторное подключение не создаёт запроса модели. Закрытие окна освобождает канал.",
-    "Интерактивная сессия допускает ввод только при подтверждённом праве записи. При отсутствии канала, изменении назначения или остановке доступ к операциям закрывается. Секреты не выводятся.",
-    "Когда вход подписки агента закончился, терминал называет это отдельным состоянием и текстом, не закрывая вывод консоли. Владельцу для подписки этого компьютера доступна кнопка «Войти заново» с входом в тот же профиль. Остальным кнопка не показывается."
+    "The top icon by the portrait opens the chosen agent's session. A group chat does not open members' terminals at once.",
+    "With a connected channel the output of the assigned profile and computer is visible. Reconnecting creates no model request. Closing the window frees the channel.",
+    "An interactive session accepts input only with confirmed write rights. Without a channel, on assignment change or stop, access to operations closes. Secrets are not printed.",
+    "When the agent's subscription sign-in has ended, the terminal shows it as a separate state and text without closing console output. For a subscription of this computer the owner has a «Войти заново» button that signs into the same profile. Others do not see the button."
   ]
 }

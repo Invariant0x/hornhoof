@@ -7,7 +7,7 @@ import { Persona } from "../ui/web/Persona";
 import { profileCopy } from "../ui/web/profileCopy";
 import css from "../ui/web/profile.module.css";
 
-// F06 P3 (PROFILES.md «Без дублей и переполнений»): the labels of the work instructions are short in every language,
+// F06 P3 (PROFILES.md, no duplicates or overflow): the labels of the work instructions are short in every language,
 // and a long one wraps inside its own row. The wrapping itself is CSS (profile.module.css, `.choice`), checked live.
 const languages = ["en", "ru", "pt-BR"] as const;
 const length = (text: string) => [...text].length;

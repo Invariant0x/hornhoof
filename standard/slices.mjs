@@ -8,7 +8,7 @@ const layoutOf = (rules) => sliceLayout(rules ?? loadRules());
 export function directory(id, _root = ".", rules = null) {
   const layout = layoutOf(rules);
   if (typeof id !== "string" || !layout.format.test(id) || id.split("/").some(s => s.length > layout.maxSegment)) {
-    throw new Error(`Недопустимое имя среза: ${id}`);
+    throw new Error(`Invalid slice name: ${id}`);
   }
   return `${layout.root}/${id}`;
 }
@@ -37,23 +37,23 @@ export function sliceFolders(root = ".", rules = null, errors = []) {
   function visit(prefix, levels) {
     const rel = prefix ? `${base}/${prefix}` : base;
     const children = readdirSync(join(root, rel), { withFileTypes: true });
-    if (prefix && !children.length) errors.push(`${rel}: пустая область или направление`);
+    if (prefix && !children.length) errors.push(`${rel}: empty scope or direction`);
     for (const child of children) {
       const path = `${rel}/${child.name}`;
       const id = prefix ? `${prefix}/${child.name}` : child.name;
       if (child.isSymbolicLink()) {
-        errors.push(`${path}: симлинк в пути среза запрещён`);
+        errors.push(`${path}: a symlink in a slice path is forbidden`);
       } else if (!child.isDirectory()) {
-        errors.push(`${path}: в корне области допустимы только папки, общий индекс или реестр запрещён`);
+        errors.push(`${path}: a scope root allows only folders, a common index or registry is forbidden`);
       } else if (!scope.test(child.name) || child.name.length > maxSegment) {
-        errors.push(`${path}: недопустимое имя области, направления или среза`);
+        errors.push(`${path}: invalid name of a scope, direction or slice`);
       } else if (!prefix) {
         if (id === common || id === directions) visit(id, id === common ? 1 : 2);
-        else errors.push(`${path}: неизвестная область среза`);
+        else errors.push(`${path}: unknown slice scope`);
       } else if (levels > 1) {
         visit(id, levels - 1);
       } else if (format.test(id)) names.push(id);
-      else errors.push(`${path}: недопустимый путь среза`);
+      else errors.push(`${path}: invalid slice path`);
     }
   }
   if (existsSync(join(root, base))) visit("", 0);
@@ -67,7 +67,7 @@ export function discover(root = ".", rules = null) {
   for (const id of ids) {
     const file = join(root, directory(id, root, rules), "feature.json");
     if (!existsSync(file) || JSON.parse(readFileSync(file, "utf8"))?.id !== id) {
-      errors.push(`${file}: путь среза должен совпадать с ID ${id}`);
+      errors.push(`${file}: the slice path must match ID ${id}`);
     }
   }
   if (errors.length) throw new Error(errors.join("\n"));

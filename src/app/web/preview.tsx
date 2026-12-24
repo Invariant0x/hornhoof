@@ -1142,8 +1142,8 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
       ? projectToolChat.promptBlock
       : confirmedTitle(purpose, confirmed)
         ? joinPrompts(
-            meetingToolPrompt(directory, "en", uid),
-            scheduleToolPrompt(language),
+            meetingToolPrompt(directory, uid),
+            scheduleToolPrompt(),
             canUseProjectTools ? projectToolChat.initiativePromptBlock : "",
             isOfficer ? goalContinuationRule(directory) : "",
           )

@@ -220,6 +220,8 @@ struct BoundAgent {
     bound_profile: String,
     model: Option<String>,
     effort: Option<String>,
+    /// The language chosen on the ship, in which the agent writes.
+    language: Option<String>,
 }
 
 /// The addresses the platform calls on behalf of agents are named by the slices that serve them.
@@ -605,6 +607,10 @@ impl Dispatch {
                 bound_profile,
                 model,
                 effort,
+                language: crew
+                    .locale
+                    .clone()
+                    .filter(|code| app_core::crew_words::is_language(code)),
             });
         }
         Ok(bound)
@@ -756,6 +762,9 @@ fn build_chat_body(
     }
     if let Some(effort) = &bound.effort {
         payload.insert("effort".into(), json!(effort));
+    }
+    if let Some(language) = &bound.language {
+        payload.insert("language".into(), json!(language));
     }
     let body = Value::Object(payload).to_string();
     if body.len() > crate::BODY_BYTES {
@@ -1459,6 +1468,7 @@ mod tests {
             profile_id: "p".into(),
             model: None,
             effort: None,
+            language: None,
         };
         let message =
             synthesize_delivery(&agent, "Plot the course.", Some(base), &[skills, character])

@@ -566,7 +566,7 @@ async fn ask(state: &InboxState, dept: &str, file: &mut GroupFile, id: &str, hea
     };
     let members = agents(&d, &crew);
     let text = attachments::caption(&body).unwrap_or_default();
-    // F93: an answer to a colleague calls nobody by «@все».
+    // F93: an answer to a colleague calls nobody by @all.
     let named = roster::named(text, &members, &crew, askers.is_empty()).unwrap_or_default();
     let to = askers
         .iter()

@@ -240,7 +240,9 @@ pub(super) fn validate_for(path: &str, body: &Value, on_machine: bool) -> Result
                 }
             }
             if body.get("language").is_some()
-                && !matches!(body["language"].as_str(), Some("en" | "ru" | "pt-BR"))
+                && !body["language"]
+                    .as_str()
+                    .is_some_and(app_core::crew_words::is_language)
             {
                 return Err(Error::INVALID);
             }

@@ -1,6 +1,5 @@
-//! Чистая доменная модель среза `shared/skills` (F06):
-//! каталог блоков игры, сборка навыков из сигнала/условия/действия/ограничений,
-//! проекция активного промпта и детерминированная локальная проверка.
+//! Pure domain model of `shared/skills` (F06): the catalogue of game blocks, skills built from
+//! signal/condition/action/limits, projection of the active prompt and a deterministic local check.
 
 use app_core::slug::Slug;
 use serde::{Deserialize, Serialize};

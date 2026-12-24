@@ -778,7 +778,7 @@ function copyFindings(files, root, config, cache, crossOnly = false) {
       kind: d.kind, status: alreadyThere ? "pre-existing" : "new",
       file: d.file, line: d.startLine, otherFile: d.otherFile, otherLine: d.otherStartLine,
       lines: d.lines, tokens: d.tokens,
-      message: from + " дублирует " + to + " (" + d.lines + " строк, " + d.tokens + " токенов)",
+      message: from + " duplicates " + to + " (" + d.lines + " lines, " + d.tokens + " tokens)",
     };
   });
 }
@@ -801,7 +801,7 @@ export function discoverChangedFiles({ root = ".", base = "HEAD", explicitPaths 
   if (explicitPaths) {
     return { from: null, paths: [...new Set(explicitPaths.map((p) => p.replace(/\\/g, "/")))].sort() };
   }
-  if (base?.startsWith("-")) throw new Error("Укажите ветку или SHA базы");
+  if (base?.startsWith("-")) throw new Error("Name a base branch or SHA");
   const head = gitSync(["rev-parse", "--revs-only", "HEAD"], absRoot).trim();
   if (!head) return { from: null, paths: [] };
   const from = base && base !== "HEAD" ? gitSync(["merge-base", base, "HEAD"], absRoot).trim() : "HEAD";
@@ -850,7 +850,7 @@ function runOxlint(absRoot, jsFiles) {
   if (!jsFiles.length) return { ran: false, ok: true, output: "" };
   const bin = join(absRoot, "node_modules", ".bin", "oxlint");
   if (!existsSync(bin)) {
-    return { ran: false, ok: false, output: "oxlint недоступен: обязательная проверка линта не запущена (fail-closed)" };
+    return { ran: false, ok: false, output: "oxlint unavailable: the mandatory lint check was not run (fail-closed)" };
   }
   let res = spawnSync(bin, ["--deny-warnings", ...jsFiles], {
     cwd: absRoot,
@@ -865,7 +865,7 @@ function runOxlint(absRoot, jsFiles) {
     });
   }
   if (res.error) {
-    return { ran: false, ok: false, output: `oxlint не запустился: ${res.error.message}` };
+    return { ran: false, ok: false, output: `oxlint did not start: ${res.error.message}` };
   }
   return {
     ran: true,
@@ -887,7 +887,7 @@ function runRustfmt(absRoot, rsFiles) {
       timeout: 60_000,
     });
     if (res.error) {
-      return { ran: false, ok: false, output: `rustfmt недоступен (${res.error.code ?? res.error.message}): проверка форматирования не запущена (fail-closed)` };
+      return { ran: false, ok: false, output: `rustfmt unavailable (${res.error.code ?? res.error.message}): the formatting check was not run (fail-closed)` };
     }
     // Through stdin `rustfmt --check` exits 0 even when it prints a diff, so the printed diff decides.
     if (res.status !== 0 || res.stdout.trim()) outputs.push(`${rel}:\n${[res.stdout, res.stderr].filter(Boolean).join("\n").trim()}`);
@@ -929,13 +929,13 @@ function checkDiffArchitecturalRules(absRoot, from, existingFiles, errors, diagn
       if (!/\.module\.css$/i.test(rel) && baseContent === null) {
         errors.push({
           kind: "vsa-css-global",
-          message: `${rel}: глобальный CSS внутри среза запрещён — используйте *.module.css`,
+          message: `${rel}: global CSS inside a slice is forbidden: use *.module.css`,
         });
       }
       if (globalRootRe.test(content) && (!baseContent || !globalRootRe.test(baseContent))) {
         errors.push({
           kind: "vsa-css-global",
-          message: `${rel}: новый глобальный селектор :global(body|html|:root) внутри среза запрещён`,
+          message: `${rel}: a new global selector :global(body|html|:root) inside a slice is forbidden`,
         });
       }
     }
@@ -951,7 +951,7 @@ function checkDiffArchitecturalRules(absRoot, from, existingFiles, errors, diagn
         if (extraKeys.length > 0) {
           errors.push({
             kind: "vsa-feature-schema",
-            message: `${rel}: лишние поля в feature.json (${extraKeys.join(", ")}); допустимы только ${[...allowed].join(", ")}`,
+            message: `${rel}: extra fields in feature.json (${extraKeys.join(", ")}); only ${[...allowed].join(", ")} are allowed`,
           });
         }
       } catch {
@@ -972,7 +972,7 @@ function checkDiffArchitecturalRules(absRoot, from, existingFiles, errors, diagn
         if (/^\/api\/(?:shared|directions\/[a-z][a-z0-9-]*)\/[a-z][a-z0-9-]*$/.test(url)) {
           errors.push({
             kind: "vsa-cross-slice-url",
-            message: `${rel}: жёстко заданный URL чужого среза запрещён: ${url}`,
+            message: `${rel}: a hard-coded URL of another slice is forbidden: ${url}`,
           });
         }
       }
@@ -1003,7 +1003,7 @@ function checkDiffArchitecturalRules(absRoot, from, existingFiles, errors, diagn
         if (!baseImports.has(spec)) {
           errors.push({
             kind: "vsa-host-slice-internal",
-            message: `${rel}: новый импорт внутреннего модуля среза из хоста запрещён (допустимы ui/web/index, view, contract/ и type): ${spec}`,
+            message: `${rel}: a new host import of an internal slice module is forbidden (allowed: ui/web/index, view, contract/ and type): ${spec}`,
           });
         }
       }
@@ -1025,7 +1025,7 @@ function checkDiffArchitecturalRules(absRoot, from, existingFiles, errors, diagn
           line: 1,
           value: curCount,
           baseValue: prevCount,
-          message: `${rel}: добавлен #[allow(dead_code)] вне тестов (${prevCount}→${curCount})`,
+          message: `${rel}: #[allow(dead_code)] added outside tests (${prevCount}→${curCount})`,
         });
       }
     }
@@ -1174,7 +1174,7 @@ export function auditQuality({
         value: lines,
         limit: fileLimit,
         baseValue: baseContent !== null ? baseLines : null,
-        message: `${rel}:1 размер файла ${lines} строк (порог ${fileLimit}, база ${baseContent !== null ? baseLines : "новый"})`,
+        message: `${rel}:1 file size ${lines} lines (limit ${fileLimit}, base ${baseContent !== null ? baseLines : "new"})`,
       });
     }
 
@@ -1194,15 +1194,15 @@ export function auditQuality({
         value,
         limit,
         baseValue: prevValue ?? null,
-        message: `${rel}:${fn.startLine} ${label} ${fn.name} = ${value} (порог ${limit}${prevValue != null ? `, база ${prevValue}` : ", новая"})`,
+        message: `${rel}:${fn.startLine} ${label} ${fn.name} = ${value} (limit ${limit}${prevValue != null ? `, base ${prevValue}` : ", new"})`,
       });
     };
 
     for (const { fn, key } of keyFns(currentFns)) {
       const prev = baseFnMap.get(key);
-      pushMetricDiag("function-size", fn, fn.lines, fnLimit, prev?.lines, "строк в функции");
-      pushMetricDiag("function-complexity", fn, fn.complexity, cfg.functionComplexity, prev?.complexity, "сложность");
-      pushMetricDiag("function-nesting", fn, fn.maxNesting, cfg.functionNesting, prev?.maxNesting, "вложенность");
+      pushMetricDiag("function-size", fn, fn.lines, fnLimit, prev?.lines, "lines in function");
+      pushMetricDiag("function-complexity", fn, fn.complexity, cfg.functionComplexity, prev?.complexity, "complexity");
+      pushMetricDiag("function-nesting", fn, fn.maxNesting, cfg.functionNesting, prev?.maxNesting, "nesting");
     }
 
     diagnostics.push(...fileDiags);
@@ -1249,28 +1249,28 @@ export function formatQualityReport(report) {
   const preDiags = report.diagnostics.filter((d) => d.status === "pre-existing");
 
   lines.push(
-    `Качество кода (база: ${report.base ?? "explicit"}) · файлов кода: ${report.codeFiles.length} (точек интеграции: ${report.integrationFiles.length}) · ошибок (blocking): ${report.errors.length} · диагностик: ${newDiags.length} новых/ухудш., ${preDiags.length} прежних`,
+    `Code quality (base: ${report.base ?? "explicit"}) · code files: ${report.codeFiles.length} (integration points: ${report.integrationFiles.length}) · errors (blocking): ${report.errors.length} · diagnostics: ${newDiags.length} new/worse, ${preDiags.length} previous`,
   );
   if (report.skippedGenerated.length) {
-    lines.push(`Пропущено сгенерированных файлов: ${report.skippedGenerated.length}`);
+    lines.push(`Generated files skipped: ${report.skippedGenerated.length}`);
   }
   if (report.files.length) {
-    lines.push("Файлы:");
+    lines.push("Files:");
     for (const f of report.files) {
-      const basePart = f.baseLines === null ? `новый (${f.lines})` : `${f.baseLines}→${f.lines} (${f.deltaLines >= 0 ? "+" : ""}${f.deltaLines})`;
-      lines.push(`  - ${f.file} [${f.area}] · ${basePart} строк · функций: ${f.functions} · новых диагностик: ${f.newDiagnostics}`);
+      const basePart = f.baseLines === null ? `new (${f.lines})` : `${f.baseLines}→${f.lines} (${f.deltaLines >= 0 ? "+" : ""}${f.deltaLines})`;
+      lines.push(`  - ${f.file} [${f.area}] · ${basePart} lines · functions: ${f.functions} · new diagnostics: ${f.newDiagnostics}`);
     }
   }
   if (report.errors.length) {
-    lines.push("Блокирующие ошибки (ERROR):");
+    lines.push("Blocking errors (ERROR):");
     for (const e of report.errors) lines.push(`  ✖ [${e.kind}] ${e.message}`);
   }
   if (newDiags.length) {
-    lines.push("Новые и ухудшившиеся диагностики (ADVISORY, не блокируют сборку):");
+    lines.push("New and worsened diagnostics (ADVISORY, do not block the build):");
     for (const d of newDiags) lines.push(`  ⚠ [${d.kind}/${d.status}] ${d.message}`);
   }
   if (preDiags.length) {
-    lines.push(`Прежние диагностики базы (без ухудшения): ${preDiags.length}`);
+    lines.push(`Previous diagnostics of the base (not worse): ${preDiags.length}`);
   }
   return lines.join("\n");
 }
@@ -1290,7 +1290,7 @@ if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(resolve(proce
     else if (args[i] === "--paths" && args[i + 1]) explicitPaths = args[++i].split(",").filter(Boolean);
     else if (!args[i].startsWith("-")) base = args[i];
     else {
-      console.error("Использование: node standard/quality.mjs [base] [--paths a,b] [--no-lint] [--no-fmt] [--json]");
+      console.error("Usage: node standard/quality.mjs [base] [--paths a,b] [--no-lint] [--no-fmt] [--json]");
       process.exit(1);
     }
   }

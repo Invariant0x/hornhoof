@@ -20,7 +20,7 @@ export function select(paths, exists = existsSync, read = readFileSync) {
 
 export function affected(base) {
   const git = (...args) => execFileSync("git", args, { encoding: "utf8", timeout: 10000 });
-  if (base?.startsWith("-")) throw new Error("Укажите ветку или SHA");
+  if (base?.startsWith("-")) throw new Error("Name a branch or SHA");
   if (!git("rev-parse", "--revs-only", "HEAD").trim()) return ["all"];
   const from = base ? git("merge-base", base, "HEAD").trim() : "HEAD";
   const tracked = git("diff", "--name-only", "--no-renames", "-z", from, "--");

@@ -168,7 +168,7 @@ pub(super) fn tick(calls: &dyn Calls, paused: bool) {
     }
 }
 
-/// The owner's button «Запустить» (and «Вернуть», with its remark).
+/// The owner's button "Start" (and "Return", with its remark).
 pub(super) fn run_now(calls: &dyn Calls, paused: bool, asked: Value) -> Result<(), &'static str> {
     if paused {
         return Err("Компания на паузе");

@@ -1,11 +1,11 @@
 {
   "id": "shared/slack",
-  "title": "Продолжить личные диалоги и групповые обсуждения команды в Slack",
+  "title": "Continue the team's direct and group conversations in Slack",
   "acceptance": [
-    "Участник привязывает свой Slack user ID к текущему профилю одноразовым кодом и подтверждением в приложении. Совпадения имени или e-mail недостаточно. Действуют полномочия компании, отдела и беседы; отзыв прав и отвязка немедленны.",
-    "Владелец по готовой ссылке создаёт приложение Slack и подключает его (токен вводит сам, он хранится только в закрытом хранилище) и нажимает «Перенести в Slack»: закрытый канал на каждую группу Центра связи, в нём ровно те привязанные люди, кто видит эту группу на корабле, нить на каждого агента и последние строки один раз; новые группы и агенты появляются сами. Чужие каналы по имени не берутся. Неподдерживаемый вариант даёт ясную причину-код.",
-    "Сообщение из любого клиента и ответ попадают в одну разрешённую беседу с правильным автором и в штатную очередь ровно один раз, включая повтор события, паузу, недоступного сотрудника и перезапуск. Токен отсутствует в клиенте, логах и отчётах.",
-    "Отправка в Slack, создание канала и приглашения происходят только после явного решения владельца в интерфейсе; без решения сервер отвечает отказом с кодом."
+    "A member links their Slack user ID to the current profile by a one-time code and confirmation in the app. Matching name or e-mail is not enough. Company, department and conversation powers apply; rights revocation and unlinking are immediate.",
+    "The owner creates a Slack app from a ready link, connects it (enters the token themselves; it is stored only in private storage) and presses «Перенести в Slack»: a private channel per communications centre group, holding exactly those linked people who see the group on the ship, a thread per agent and the last lines once; new groups and agents appear by themselves. Foreign channels are not taken by name. An unsupported case gives a clear reason code.",
+    "A message from any client and its reply reach one permitted conversation with the correct author and the regular queue exactly once, including event replay, pause, unavailable employee and restart. The token is absent from client, logs and reports.",
+    "Sending to Slack, creating a channel and invitations happen only after the owner's explicit decision in the interface; without it the server refuses with a code."
   ],
   "screen": true
 }

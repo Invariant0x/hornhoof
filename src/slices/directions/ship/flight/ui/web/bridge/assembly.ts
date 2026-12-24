@@ -1,3 +1,4 @@
+import { tr } from "./labels";
 import * as T from "three";
 import { rooms, type Plan } from "./plan";
 
@@ -16,7 +17,7 @@ export function isPresent(owner: number, gate: number, active: ReadonlySet<numbe
 export function partition(geometry: T.BufferGeometry) {
   const data = geometry.getAttribute("color");
   const index = geometry.getIndex();
-  if (!index || !data) throw Error("У модели нет схемы сборки");
+  if (!index || !data) throw Error(tr("У модели нет схемы сборки"));
   const id = (i: number) =>
     Math.round(255 * data.getX(i)) * 65536 +
     Math.round(255 * data.getY(i)) * 256 +

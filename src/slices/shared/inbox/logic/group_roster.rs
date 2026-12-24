@@ -46,7 +46,7 @@ pub(super) fn addressed(text: &str, members: &[String], crew: &Value) -> Vec<Str
     named(text, members, crew, true).unwrap_or_else(|| members.to_vec())
 }
 
-/// Who a text names with «@», `None` when it names nobody. With `all`, «@все» names every agent: in the words of
+/// Who a text names with "@", `None` when it names nobody. With `all`, @all (in Russian) names every agent: in the words of
 /// a person, or of an agent that speaks first, not in an answer to a colleague. Names are matched as complete words, including
 /// multi-word display names. An unknown or ambiguous name wakes nobody.
 pub(super) fn named(

@@ -162,7 +162,7 @@ test("valid slice imports, CSS, Rust, internal symlinks and absent slices pass",
   rmSync(join(root, canonical("shared/features/alpha")), { recursive: true, force: true });
   rmSync(join(root, canonical("shared/features/beta")), { recursive: true, force: true });
   // A leftover empty namespace is not a valid deployment.
-  assert.throws(() => discover(root), /пустая область/);
+  assert.throws(() => discover(root), /empty scope/);
   rmSync(join(root, "src/slices/shared"), { recursive: true });
   assert.deepEqual(discover(root), []);
   assert.doesNotThrow(() => validateBoundaries(["all"], { root }));
@@ -228,7 +228,7 @@ test("rejects Vite and tsconfig aliases even when shadowing declared packages", 
     ].join("\n"),
     "shared/features/alpha/bad.ts": 'import x from "react";\nexport { x };\n',
   });
-  assert.throws(() => validateSlice("shared/alpha", { root }), /псевдоним/);
+  assert.throws(() => validateSlice("shared/alpha", { root }), /alias/);
 
   const rootTs = makeFixture(t, {
     "tsconfig.json": JSON.stringify({
@@ -238,7 +238,7 @@ test("rejects Vite and tsconfig aliases even when shadowing declared packages", 
     }),
     "shared/features/alpha/bad.ts": 'import { secret } from "@beta/secret";\nexport { secret };\n',
   });
-  assert.throws(() => validateSlice("shared/alpha", { root: rootTs }), /псевдоним/);
+  assert.throws(() => validateSlice("shared/alpha", { root: rootTs }), /alias/);
 });
 
 test("rejects CSS @import, composes and url() paths escaping the slice", (t) => {
@@ -320,7 +320,7 @@ test("super:: climbs to the slice's module and never past it, from inline and mo
   };
   for (const [name, files] of Object.entries(escapes)) {
     const root = makeFixture(t, files);
-    assert.throws(() => validateSlice("shared/alpha", { root }), (e) => /выходит за модуль среза/.test(e.message) && !/за пределы границы/.test(e.message), `expected rejection: ${name}`);
+    assert.throws(() => validateSlice("shared/alpha", { root }), (e) => /leaves the slice module/.test(e.message) && !/leaves the boundary/.test(e.message), `expected rejection: ${name}`);
   }
   const ok = makeFixture(t, {
     "src/slices/shared/alpha/logic/api.rs": 'pub(super) fn router() {}\nfn own() {}\nmod tests { use super::super::boot; use super::own; }\n#[cfg(test)]\n#[path = "../tests/api_tests.rs"]\nmod more;\nmod part;\n',
@@ -337,21 +337,21 @@ test("rejects symlinks to outside and physical path escapes across TS, CSS, Rust
       "shared/features/alpha/use-link.ts": 'import { secret } from "./link";\nexport { secret };\n',
     });
     symlinkSync(join(root, canonical("shared/features/beta/secret.ts")), join(root, canonical("shared/features/alpha/link.ts")));
-    assert.throws(() => validateSlice("shared/alpha", { root }), /симлинк|физический путь/);
+    assert.throws(() => validateSlice("shared/alpha", { root }), /symlink|physical path/);
   }
 
   // 2. Symlinked directory inside slice pointing outside
   {
     const root = makeFixture(t);
     symlinkSync(join(root, canonical("shared/features/beta")), join(root, canonical("shared/features/alpha/ext")));
-    assert.throws(() => validateSlice("shared/alpha", { root }), /симлинк/);
+    assert.throws(() => validateSlice("shared/alpha", { root }), /symlink/);
   }
 
   // 3. Broken symlink pointing outside slice
   {
     const root = makeFixture(t);
     symlinkSync("../../../beta/ui/web/missing.ts", join(root, canonical("shared/features/alpha/broken.ts")));
-    assert.throws(() => validateSlice("shared/alpha", { root }), /симлинк/);
+    assert.throws(() => validateSlice("shared/alpha", { root }), /symlink/);
   }
 
   // 4. Symlinked Rust file referenced by #[path]
@@ -360,7 +360,7 @@ test("rejects symlinks to outside and physical path escapes across TS, CSS, Rust
       "shared/features/alpha/api.rs": '#[path = "linked.rs"]\nmod linked;\n',
     });
     symlinkSync(join(root, canonical("shared/features/beta/api.rs")), join(root, canonical("shared/features/alpha/linked.rs")));
-    assert.throws(() => validateSlice("shared/alpha", { root }), /симлинк|физический путь/);
+    assert.throws(() => validateSlice("shared/alpha", { root }), /symlink|physical path/);
   }
 
   // 5. Symlinked CSS file referenced by @import
@@ -369,15 +369,15 @@ test("rejects symlinks to outside and physical path escapes across TS, CSS, Rust
       "shared/features/alpha/local.css": '@import "./linked.css";\n',
     });
     symlinkSync(join(root, canonical("shared/features/beta/secret.css")), join(root, canonical("shared/features/alpha/linked.css")));
-    assert.throws(() => validateSlice("shared/alpha", { root }), /симлинк|физический путь/);
+    assert.throws(() => validateSlice("shared/alpha", { root }), /symlink|physical path/);
   }
 
   // 6. Symlinked slice directory itself
   {
     const root = makeFixture(t);
     symlinkSync("beta", join(root, canonical("shared/features/gamma")));
-    assert.throws(() => validateSlice("shared/gamma", { root }), /симлинк/);
-    assert.throws(() => validateBoundaries(["all"], { root }), /симлинк/);
+    assert.throws(() => validateSlice("shared/gamma", { root }), /symlink/);
+    assert.throws(() => validateBoundaries(["all"], { root }), /symlink/);
   }
 });
 
@@ -392,13 +392,13 @@ test("rejects shared index registries and static slice imports from shared works
 
   for (const [file, content] of cases) {
     const root = makeFixture(t, { [file]: content });
-    assert.throws(() => validateBoundaries(["all"], { root }), /реестр|индекс|статически/, `expected registry rejection: ${file}`);
+    assert.throws(() => validateBoundaries(["all"], { root }), /registry|index|statically/, `expected registry rejection: ${file}`);
   }
 
   // Shared file symlink pointing into a slice
   const rootSym = makeFixture(t);
   symlinkSync("../../slices/shared/beta/ui/web/secret.ts", join(rootSym, canonical("shared/leaked.ts")));
-  assert.throws(() => validateBoundaries(["all"], { root: rootSym }), /симлинк/);
+  assert.throws(() => validateBoundaries(["all"], { root: rootSym }), /symlink/);
 });
 
 test("core, single slice and full check share the same validator including CLI check.mjs", (t) => {
@@ -419,8 +419,8 @@ test("core, single slice and full check share the same validator including CLI c
   // Core symlink escape
   const coreSym = makeFixture(t);
   symlinkSync(join(coreSym, canonical("shared/features/beta/api.rs")), join(coreSym, canonical("core/src/link.rs")));
-  assert.throws(() => validateCore({ root: coreSym }), /симлинк/);
-  assert.throws(() => validateBoundaries(["all"], { root: coreSym }), /симлинк/);
+  assert.throws(() => validateCore({ root: coreSym }), /symlink/);
+  assert.throws(() => validateBoundaries(["all"], { root: coreSym }), /symlink/);
 
   // CLI check.mjs fails fast through the same validator for core, single slice and all
   const runCheck = (cwd, target) => spawnSync(process.execPath, [checkCli, target], {
@@ -474,7 +474,7 @@ test("rejects cross-world, world-to-workspace and workspace-to-world direct slic
 
   for (const [name, file, content, target] of leaks) {
     const root = makeFixture(t, { ...baseWorldFiles, [file]: content });
-    assert.throws(() => validateSlice(target, { root }), /за пределы границы|чужого среза/, `expected rejection: ${name}`);
+    assert.throws(() => validateSlice(target, { root }), /leaves the boundary|another slice/, `expected rejection: ${name}`);
   }
 });
 
@@ -491,7 +491,7 @@ test("slice cycles: a ring through two operation calls is an error", (t) => {
     "shared/features/alpha/api.rs": callRs('"shared/beta"', '"ping"'), "shared/features/alpha/contract/operations.json": OPS(["pong"]),
     "shared/features/beta/api.rs": callRs('"shared/alpha"', '"pong"'), "shared/features/beta/contract/operations.json": OPS(["ping"]),
   });
-  assert.match(lines(root), /цикл срезов \(публичные входы и вызовы операций\): shared\/alpha → shared\/beta → shared\/alpha/);
+  assert.match(lines(root), /slice cycle \(public entries and operation calls\): shared\/alpha → shared\/beta → shared\/alpha/);
 });
 
 test("slice cycles: a ring of an import and an operation call is an error; a chain is not", (t) => {
@@ -499,7 +499,7 @@ test("slice cycles: a ring of an import and an operation call is an error; a cha
     "src/slices/shared/alpha/ui/web/view.tsx": entryOf("beta"), "src/slices/shared/beta/ui/web/index.tsx": "export { default } from \"./view\";\n",
     "shared/features/beta/api.rs": callRs('"shared/alpha"', '"pong"'), "shared/features/alpha/contract/operations.json": OPS(["pong"]),
   });
-  assert.match(lines(mixed), /цикл срезов \(публичные входы и вызовы операций\): shared\/alpha → shared\/beta → shared\/alpha/);
+  assert.match(lines(mixed), /slice cycle \(public entries and operation calls\): shared\/alpha → shared\/beta → shared\/alpha/);
   const chain = makeFixture(t, {
     "shared/features/alpha/api.rs": callRs('"shared/beta"', '"ping"'), "shared/features/beta/contract/operations.json": OPS(["ping"]),
   });
@@ -508,15 +508,15 @@ test("slice cycles: a ring of an import and an operation call is an error; a cha
 
 test("operation calls: an operation no slice declares and an owner that does not exist are errors; a constant owner is read", (t) => {
   const unknownOp = makeFixture(t, { "shared/features/alpha/api.rs": callRs('"shared/beta"', '"nope"'), "shared/features/beta/contract/operations.json": OPS(["ping"]) });
-  assert.match(lines(unknownOp), /операции nope нет в contract\/operations\.json среза shared\/beta/);
+  assert.match(lines(unknownOp), /operation nope is not in contract\/operations\.json of slice shared\/beta/);
   const noOwner = makeFixture(t, { "shared/features/alpha/api.rs": callRs('"shared/ghost"', '"ping"') });
-  assert.match(lines(noOwner), /вызов операции у несуществующего владельца shared\/ghost/);
+  assert.match(lines(noOwner), /operation call on a non-existent owner shared\/ghost/);
   const viaConst = makeFixture(t, {
     "shared/features/alpha/api.rs": `const BETA: &str = "shared/beta";\n${callRs("BETA", '"nope"')}`, "shared/features/beta/contract/operations.json": OPS(["ping"]),
   });
-  assert.match(lines(viaConst), /операции nope нет в contract\/operations\.json среза shared\/beta/);
+  assert.match(lines(viaConst), /operation nope is not in contract\/operations\.json of slice shared\/beta/);
   const unresolved = makeFixture(t, { "shared/features/alpha/api.rs": callRs("OWNER_FROM_ELSEWHERE", '"ping"') });
-  assert.match(lines(unresolved), /владелец операции OWNER_FROM_ELSEWHERE не задан строкой в этом файле/);
+  assert.match(lines(unresolved), /the operation owner OWNER_FROM_ELSEWHERE is not given as a string in this file/);
 });
 
 // A call is recognised by the RESOLVED path of its callee (the use trees of the file: aliases, groups, `self as`, the full path), not by
@@ -534,15 +534,15 @@ test("operation calls: the call is found by its resolved path, however it is wri
     ["the full path ::app_platform::operations::call(…)", body("", '::app_platform::operations::call("shared/beta", &p, "ping", i)')],
   ]) {
     const root = makeFixture(t, { ...beta, "shared/features/alpha/api.rs": file });
-    assert.match(lines(root), /цикл срезов \(публичные входы и вызовы операций\): shared\/alpha → shared\/beta → shared\/alpha/, what);
+    assert.match(lines(root), /slice cycle \(public entries and operation calls\): shared\/alpha → shared\/beta → shared\/alpha/, what);
   }
 });
 
 test("operation calls: the value of call without a call, and a call with arguments that cannot be read, are refused", (t) => {
   const value = makeFixture(t, { "shared/features/alpha/api.rs": "use app_platform::operations::call;\npub(super) fn router() {}\nfn go() { let f = call; let _ = f; }\n" });
-  assert.match(lines(value), /значение вызова операции без вызова/);
+  assert.match(lines(value), /operation call used as a value without a call/);
   const short = makeFixture(t, { "shared/features/alpha/api.rs": 'use app_platform::operations::call;\npub(super) fn router() {}\nfn go() { let _ = call("shared/beta"); }\n' });
-  assert.match(lines(short), /вызов операции не разобран/);
+  assert.match(lines(short), /operation call not parsed/);
 });
 
 test("host server Rust code cannot bypass build.rs with #[path] or include*! into src/slices; tests and cli are exempt", (t) => {
@@ -556,19 +556,19 @@ test("host server Rust code cannot bypass build.rs with #[path] or include*! int
   assert.doesNotThrow(() => validateBoundaries(["all"], { root }));
 
   writeFileSync(hostMain, '#[path = "../../../slices/shared/alpha/logic/api.rs"]\nmod alpha;\nfn main() {}\n');
-  assert.match(lines(root), /src\/app\/server\/src\/main\.rs:1: хост сервера обходит build\.rs через #\[path\]/);
+  assert.match(lines(root), /src\/app\/server\/src\/main\.rs:1: the server host bypasses build\.rs through #\[path\]/);
 
   writeFileSync(hostMain, 'const RAW: &str = include_str!("../../../slices/shared/alpha/logic/api.rs");\nfn main() { let _ = RAW; }\n');
-  assert.match(lines(root), /src\/app\/server\/src\/main\.rs:1: хост сервера обходит build\.rs через include_str!/);
+  assert.match(lines(root), /src\/app\/server\/src\/main\.rs:1: the server host bypasses build\.rs through include_str!/);
 
   writeFileSync(hostMain, 'const RAW: &str = include_str!["../../../slices/shared/alpha/logic/api.rs"];\nfn main() { let _ = RAW; }\n');
-  assert.match(lines(root), /src\/app\/server\/src\/main\.rs:1: хост сервера обходит build\.rs через include_str!/);
+  assert.match(lines(root), /src\/app\/server\/src\/main\.rs:1: the server host bypasses build\.rs through include_str!/);
 
   writeFileSync(hostMain, 'const RAW: &[u8] = include_bytes!{"../../../slices/shared/alpha/logic/api.rs"};\nfn main() { let _ = RAW; }\n');
-  assert.match(lines(root), /src\/app\/server\/src\/main\.rs:1: хост сервера обходит build\.rs через include_bytes!/);
+  assert.match(lines(root), /src\/app\/server\/src\/main\.rs:1: the server host bypasses build\.rs through include_bytes!/);
 
   writeFileSync(hostMain, '#[cfg(any(test, unix))]\n#[path = "../../../slices/shared/alpha/logic/api.rs"]\nmod bad;\nfn main() {}\n');
-  assert.match(lines(root), /src\/app\/server\/src\/main\.rs:2: хост сервера обходит build\.rs через #\[path\]/);
+  assert.match(lines(root), /src\/app\/server\/src\/main\.rs:2: the server host bypasses build\.rs through #\[path\]/);
 
   writeFileSync(hostMain, '#[cfg(all(test, unix))]\nmod tests { #[path = "../../../slices/shared/alpha/logic/api.rs"] mod a; }\nfn main() {}\n');
   assert.doesNotThrow(() => validateBoundaries(["all"], { root }));
@@ -590,9 +590,9 @@ test("host server Rust code cannot serve a slice's own route: /api/<slice id> be
 
   // A route of the slice written in the host is the slice's logic outside the slice.
   writeFileSync(hostMain, `fn main() {}\nfn routes() -> &'static str { "/api/${alpha}/approve" }\n`);
-  assert.match(lines(root), new RegExp(`src/app/server/src/main\\.rs:2: хост сервера ведёт маршрут среза ${alpha}`));
+  assert.match(lines(root), new RegExp(`src/app/server/src/main\\.rs:2: the server host serves a route of slice ${alpha}`));
   writeFileSync(hostMain, `fn main() {}\nconst P: &str = "/api/${alpha}";\n`);
-  assert.match(lines(root), new RegExp(`src/app/server/src/main\\.rs:2: хост сервера ведёт маршрут среза ${alpha}`));
+  assert.match(lines(root), new RegExp(`src/app/server/src/main\\.rs:2: the server host serves a route of slice ${alpha}`));
   // A longer id that only starts with the slice id is not the slice.
   writeFileSync(hostMain, `fn main() {}\nconst P: &str = "/api/${alpha}-archive";\n`);
   assert.doesNotThrow(() => validateBoundaries(["all"], { root }));
@@ -611,12 +611,12 @@ test("operations name authorized slices and distinguish a file capability from J
   const local = { callers: ["shared/alpha"] };
   const other = { callers: ["directions/other/alpha"] };
   assert.equal(check(local), "");
-  assert.match(check({ caller: "everyone" }), /требует callers/);
-  assert.match(check({ callers: ["alpha"] }), /требует callers/);
+  assert.match(check({ caller: "everyone" }), /requires callers/);
+  assert.match(check({ callers: ["alpha"] }), /requires callers/);
   assert.match(check({ ...local, serviceActors: { "shared/spare": "worker" } }), /serviceActors/);
-  assert.match(check(other), /не разрешён вызов/);
-  assert.match(check(other, "call", "op"), /не разрешён вызов/);
-  assert.match(check(local, "open"), /не разрешён вызов/);
-  assert.match(check({ ...local, returns: "dir" }), /не разрешён вызов/);
+  assert.match(check(other), /is not allowed to call/);
+  assert.match(check(other, "call", "op"), /is not allowed to call/);
+  assert.match(check(local, "open"), /is not allowed to call/);
+  assert.match(check({ ...local, returns: "dir" }), /is not allowed to call/);
   assert.equal(check({ ...local, returns: "dir" }, "open"), "");
 });

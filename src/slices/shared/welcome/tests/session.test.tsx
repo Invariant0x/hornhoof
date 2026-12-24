@@ -45,7 +45,7 @@ const markup = (lang: "en" | "ru" | "pt-BR", props: Partial<Parameters<typeof In
 const value = (html: string, field: string) =>
   new RegExp(`<input[^>]*name="${field}"[^>]*>`).exec(html)?.[0].match(/value="([^"]*)"/)?.[1];
 
-describe("К1 the draft of the wizard survives the wizard going away", () => {
+describe("K1 the draft of the wizard survives the wizard going away", () => {
   it("a mounted wizard with an empty profile gets the three fields and the step back from sessionStorage", () => {
     const storage = memoryStorage();
     storage.setItem(KEY, JSON.stringify({ name: "Ada", email: "ada@example.com", ship: "Keel" }));
@@ -148,7 +148,7 @@ describe("К1 the draft of the wizard survives the wizard going away", () => {
   });
 });
 
-describe("К2 a repeated confirmation sends nothing a second time", () => {
+describe("K2 a repeated confirmation sends nothing a second time", () => {
   it("two fast submits of the same form call the save once, and both get the one answer", async () => {
     let release: () => void = () => {};
     const save = vi.fn(() => new Promise<void>((done) => (release = done)));
@@ -187,7 +187,7 @@ describe("К2 a repeated confirmation sends nothing a second time", () => {
   });
 });
 
-describe("К3 a started project goes through the wizard without sending anything", () => {
+describe("K3 a started project goes through the wizard without sending anything", () => {
   it("a profile that is already whole is the saved one: Begin, then Continue with no change does not call onProfile", async () => {
     const start = wizardStart({ profile: ada, initialStep: 1 });
     expect(start.step).toBe(1);
@@ -208,7 +208,7 @@ describe("К3 a started project goes through the wizard without sending anything
   });
 });
 
-describe("К5 where the wizard leads when it ends", () => {
+describe("K5 where the wizard leads when it ends", () => {
   it("to the first officer when a subscription is connected and the seat is not gone, otherwise to the board", () => {
     // "seat" is the empty place the host fills before the dialog, so it leads to the officer as well.
     expect(afterWizard({ connected: true, officer: "present" })).toBe("officer");
@@ -220,7 +220,7 @@ describe("К5 where the wizard leads when it ends", () => {
   });
 });
 
-describe("К6 the wizard has no template step and no goal or sum", () => {
+describe("K6 the wizard has no template step and no goal or sum", () => {
   const langs = ["en", "ru", "pt-BR"] as const;
   const everywhere = () =>
     langs.flatMap((lang) =>

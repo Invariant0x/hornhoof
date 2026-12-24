@@ -1,5 +1,5 @@
-//! Срез shared/skills (F06): каталог блоков игры, сборка навыков из
-//! сигнала/условия/действия/ограничений, проекция промпта и детерминированная проверка.
+//! Slice shared/skills (F06): the catalogue of game blocks, skills built from signal/condition/action/limits,
+//! prompt projection and a deterministic check.
 
 #[path = "model.rs"]
 pub(super) mod model;

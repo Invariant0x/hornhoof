@@ -5,7 +5,7 @@ import previewSrc from "./preview.tsx?raw";
 import pageSrc from "./TerminalPage.tsx?raw";
 import { TerminalPage, keepEscape, quietOutside, setupTerminal, signInFor } from "./TerminalPage";
 
-// Owner (U4/F66): «Открыть терминал» from the chat, the crew card and the Bridge leads to a terminal page under
+// Owner (U4/F66): "Open terminal" from the chat, the crew card and the Bridge leads to a terminal page under
 // the host's common header (placement="page"), not a dialog over the whole app.
 const pageAt = previewSrc.indexOf("<TerminalPage");
 const panelAt = previewSrc.indexOf("{shownPanel && shownPanel !== \"chat\" && !showGuide && (");

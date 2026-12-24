@@ -1651,7 +1651,7 @@ case "${1-}" in
     IFS= read -r _asked || exit 0
     printf '%%begin 1 2 1\nhh-cursor 0 0 1\n%%end 1 2 1\n%%begin 1 3 1\n\n%%end 1 3 1\n'
     # Emit an invisible cursor-hide sequence first (must not satisfy visible first frame),
-    # then emit Cyrillic "Мостик" split across two %output lines with interleaved control lines.
+    # then emit a Cyrillic word split across two %output lines with interleaved control lines.
     printf '%%output %%0 \\033[?25l\n'
     sleep 0.25
     printf '%%output %%0 \\033[32m\\320\n'

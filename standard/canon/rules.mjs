@@ -20,26 +20,26 @@ export function validateRules(raw) {
   const errors = [];
   const at = (path, message) => errors.push(`${path}: ${message}`);
   const object = (value, path, known) => {
-    if (!is.obj(value)) { at(path, "ожидается объект"); return false; }
-    for (const key of Object.keys(value)) if (known && !known.includes(key)) at(`${path}.${key}`, "неизвестный ключ");
+    if (!is.obj(value)) { at(path, "expected an object"); return false; }
+    for (const key of Object.keys(value)) if (known && !known.includes(key)) at(`${path}.${key}`, "unknown key");
     return true;
   };
   const strings = (value, path, { unique = true, empty = false } = {}) => {
-    if (!Array.isArray(value) || (!empty && !value.length)) { at(path, "ожидается непустой список строк"); return; }
+    if (!Array.isArray(value) || (!empty && !value.length)) { at(path, "expected a non-empty list of strings"); return; }
     const seen = new Set();
     value.forEach((item, i) => {
-      if (!is.str(item)) at(`${path}[${i}]`, "ожидается непустая строка");
-      else if (unique && seen.has(item)) at(`${path}[${i}]`, `повтор «${item}»`);
+      if (!is.str(item)) at(`${path}[${i}]`, "expected a non-empty string");
+      else if (unique && seen.has(item)) at(`${path}[${i}]`, `duplicate "${item}"`);
       else seen.add(item);
     });
   };
   const regex = (value, path) => {
-    if (!is.str(value)) { at(path, "ожидается регулярное выражение строкой"); return; }
-    try { new RegExp(value); } catch { at(path, `не компилируется: ${value}`); }
+    if (!is.str(value)) { at(path, "expected a regular expression as a string"); return; }
+    try { new RegExp(value); } catch { at(path, `does not compile: ${value}`); }
   };
   const template = (value, path) => {
-    if (!is.str(value)) { at(path, "ожидается путь-шаблон строкой"); return; }
-    if (value.startsWith("/") || value.includes("..") || /[^\w./{}<>-]/.test(value.replaceAll("{target}", "").replaceAll("{name}", ""))) at(path, `недопустимый путь «${value}»`);
+    if (!is.str(value)) { at(path, "expected a path template as a string"); return; }
+    if (value.startsWith("/") || value.includes("..") || /[^\w./{}<>-]/.test(value.replaceAll("{target}", "").replaceAll("{name}", ""))) at(path, `invalid path "${value}"`);
   };
 
   if (!object(raw, "$", ["version", "kinds", "slices", "root", "nodes", "dependencies", "ownership", "sources", "release", "layout", "history", "quality", "resources", "git"])) return errors;
@@ -53,59 +53,59 @@ export function validateRules(raw) {
     if (object(raw.quality.thresholds, "$.quality.thresholds", metrics)) {
       for (const name of metrics) {
         const value = raw.quality.thresholds[name];
-        if (!Number.isSafeInteger(value) || value < 1) at("$.quality.thresholds." + name, "нужно положительное целое");
+        if (!Number.isSafeInteger(value) || value < 1) at("$.quality.thresholds." + name, "a positive integer is required");
       }
     }
-    if (raw.quality.readability !== "report") at("$.quality.readability", "поддерживается report");
-    if (raw.quality.crossOwnerCopies !== "block") at("$.quality.crossOwnerCopies", "копии между владельцами должны блокировать");
+    if (raw.quality.readability !== "report") at("$.quality.readability", "report is supported");
+    if (raw.quality.crossOwnerCopies !== "block") at("$.quality.crossOwnerCopies", "copies between owners must block");
   }
-  if (raw.version !== 2) at("$.version", "поддерживается версия 2");
+  if (raw.version !== 2) at("$.version", "version 2 is supported");
   const sections = ["root", "nodes", "dependencies", "ownership", "sources"];
   for (const name of sections) object(raw[name], `$.${name}`);
   if (object(raw.slices, "$.slices", ["root", "id", "crossScope"])) {
     template(raw.slices.root, "$.slices.root");
-    if (raw.slices.crossScope !== "to-common-only") at("$.slices.crossScope", "между областями разрешён только переход в общую область");
+    if (raw.slices.crossScope !== "to-common-only") at("$.slices.crossScope", "between scopes only a step into the shared scope is allowed");
     if (object(raw.slices.id, "$.slices.id", ["scopes", "slug", "maxSegment"])) {
       strings(raw.slices.id.scopes, "$.slices.id.scopes"); regex(raw.slices.id.slug, "$.slices.id.slug");
       const names = raw.slices.id.scopes;
       if (!Array.isArray(names) || names.length !== 2 || !/^[a-z][a-z0-9-]*$/.test(names[0]) ||
           !/^[a-z][a-z0-9-]*\/<slug>$/.test(names[1]) || names[0] === names[1].split("/")[0]) {
-        at("$.slices.id.scopes", "нужны две разные области, вторая с сегментом <slug>");
+        at("$.slices.id.scopes", "two different scopes are required, the second with a <slug> segment");
       }
-      if (!Number.isInteger(raw.slices.id.maxSegment) || raw.slices.id.maxSegment < 1) at("$.slices.id.maxSegment", "ожидается целое > 0");
+      if (!Number.isInteger(raw.slices.id.maxSegment) || raw.slices.id.maxSegment < 1) at("$.slices.id.maxSegment", "expected an integer > 0");
     }
   }
-  if (!object(raw.kinds, "$.kinds") || !Object.keys(raw.kinds).length) at("$.kinds", "нужен хотя бы один вид проекта");
+  if (!object(raw.kinds, "$.kinds") || !Object.keys(raw.kinds).length) at("$.kinds", "at least one project kind is required");
   for (const [kind, spec] of Object.entries(raw.kinds ?? {})) {
     const path = `$.kinds.${kind}`;
-    if (!/^[a-z][a-z0-9-]*$/.test(kind)) at(path, "имя вида: строчные буквы, цифры, дефис");
+    if (!/^[a-z][a-z0-9-]*$/.test(kind)) at(path, "kind name: lowercase letters, digits, hyphen");
     if (!object(spec, path, ["title", "root", "tree", "dependencies", "ownership", "sources", "targets", "generate", "notChecked", "branches"])) continue;
-    if (!is.str(spec.title)) at(`${path}.title`, "ожидается название");
+    if (!is.str(spec.title)) at(`${path}.title`, "expected a title");
     for (const [key, section] of [["root", "root"], ["tree", "nodes"], ["dependencies", "dependencies"], ["ownership", "ownership"], ["sources", "sources"]]) {
-      if (!is.str(spec[key])) at(`${path}.${key}`, "ожидается имя набора");
-      else if (!is.obj(raw[section]) || !(spec[key] in raw[section])) at(`${path}.${key}`, `набор «${spec[key]}» не найден в $.${section}`);
+      if (!is.str(spec[key])) at(`${path}.${key}`, "expected a set name");
+      else if (!is.obj(raw[section]) || !(spec[key] in raw[section])) at(`${path}.${key}`, `set "${spec[key]}" not found in $.${section}`);
     }
     if (spec.branches !== undefined && object(spec.branches, `${path}.branches`, ["paths", "shared"])) {
       strings(spec.branches.paths, `${path}.branches.paths`);
-      for (const [i, branch] of (Array.isArray(spec.branches.paths) ? spec.branches.paths : []).entries()) if (!is.str(branch) || !branch.endsWith("{target}") || branch.split("{target}").length !== 2) at(`${path}.branches.paths[${i}]`, "ожидается путь, оканчивающийся на «{target}»");
-      if (spec.branches.shared !== undefined && object(spec.branches.shared, `${path}.branches.shared`, ["name", "min"]) && (!is.str(spec.branches.shared.name) || !Number.isInteger(spec.branches.shared.min) || spec.branches.shared.min < 2)) at(`${path}.branches.shared`, "ожидается {name, min ≥ 2}");
+      for (const [i, branch] of (Array.isArray(spec.branches.paths) ? spec.branches.paths : []).entries()) if (!is.str(branch) || !branch.endsWith("{target}") || branch.split("{target}").length !== 2) at(`${path}.branches.paths[${i}]`, "expected a path ending in \"{target}\"");
+      if (spec.branches.shared !== undefined && object(spec.branches.shared, `${path}.branches.shared`, ["name", "min"]) && (!is.str(spec.branches.shared.name) || !Number.isInteger(spec.branches.shared.min) || spec.branches.shared.min < 2)) at(`${path}.branches.shared`, "expected {name, min ≥ 2}");
     }
-    if (!is.str(spec.notChecked)) at(`${path}.notChecked`, "назовите, что генерация не проверяет");
+    if (!is.str(spec.notChecked)) at(`${path}.notChecked`, "name what generation does not check");
     strings(spec.targets, `${path}.targets`, { empty: true });
-    if (!Array.isArray(spec.generate)) at(`${path}.generate`, "ожидается список создаваемых файлов");
+    if (!Array.isArray(spec.generate)) at(`${path}.generate`, "expected a list of files to create");
     else spec.generate.forEach((entry, i) => {
       const p = `${path}.generate[${i}]`;
       if (!object(entry, p, ["path", "template", "role", "target"])) return;
       template(entry.path, `${p}.path`); template(entry.template, `${p}.template`);
-      if (!is.str(entry.role)) at(`${p}.role`, "роль не заполнена");
-      if (entry.target !== undefined && !(spec.targets ?? []).includes(entry.target)) at(`${p}.target`, `цель «${entry.target}» не входит в targets вида`);
+      if (!is.str(entry.role)) at(`${p}.role`, "role is empty");
+      if (entry.target !== undefined && !(spec.targets ?? []).includes(entry.target)) at(`${p}.target`, `target "${entry.target}" is not among the kind's targets`);
     });
   }
   for (const [name, set] of Object.entries(raw.root ?? {})) {
     const path = `$.root.${name}`;
     if (!object(set, path, ["files", "dirs", "documents", "products", "deprecated"])) continue;
     strings(set.files, `${path}.files`); strings(set.dirs, `${path}.dirs`); strings(set.documents, `${path}.documents`); strings(set.products, `${path}.products`);
-    for (const doc of set.documents ?? []) if (!(set.files ?? []).includes(doc)) at(`${path}.documents`, `«${doc}» не входит в files`);
+    for (const doc of set.documents ?? []) if (!(set.files ?? []).includes(doc)) at(`${path}.documents`, `"${doc}" is not among files`);
     if (object(set.deprecated, `${path}.deprecated`, ["mentions", "moved"])) {
       strings(set.deprecated.mentions, `${path}.deprecated.mentions`, { empty: true });
       if (object(set.deprecated.moved, `${path}.deprecated.moved`)) for (const [from, to] of Object.entries(set.deprecated.moved)) template(to, `${path}.deprecated.moved.${from}`);
@@ -115,38 +115,38 @@ export function validateRules(raw) {
     const path = `$.nodes.${name}`;
     if (!object(set, path, ["tree", "places", "memo", "scanned", "bannedNames", "server", "slice", "decisions"])) continue;
     if (object(set.tree, `${path}.tree`)) {
-      if (!Array.isArray(set.tree[""])) at(`${path}.tree[""]`, "нужен список папок src");
+      if (!Array.isArray(set.tree[""])) at(`${path}.tree[""]`, "a list of src folders is required");
       for (const [parent, children] of Object.entries(set.tree)) strings(children, `${path}.tree["${parent}"]`, { empty: true });
     }
     if (object(set.places, `${path}.places`)) for (const [key, place] of Object.entries(set.places)) {
-      if (object(place, `${path}.places.${key}`, ["place", "role"])) { if (!is.str(place.place)) at(`${path}.places.${key}.place`, "ожидается адрес"); if (!is.str(place.role)) at(`${path}.places.${key}.role`, "роль не заполнена"); }
+      if (object(place, `${path}.places.${key}`, ["place", "role"])) { if (!is.str(place.place)) at(`${path}.places.${key}.place`, "expected an address"); if (!is.str(place.role)) at(`${path}.places.${key}.role`, "role is empty"); }
     }
-    if (object(set.memo, `${path}.memo`)) for (const [file, section] of Object.entries(set.memo)) if (!["places", "boundaries", "map"].includes(section)) at(`${path}.memo.${file}`, "раздел памятки: places, boundaries или map");
+    if (object(set.memo, `${path}.memo`)) for (const [file, section] of Object.entries(set.memo)) if (!["places", "boundaries", "map"].includes(section)) at(`${path}.memo.${file}`, "memo section: places, boundaries or map");
     strings(set.scanned, `${path}.scanned`); strings(set.bannedNames, `${path}.bannedNames`);
     if (object(set.server, path + ".server", ["forbiddenRuleFiles"]))
       regex(set.server.forbiddenRuleFiles, path + ".server.forbiddenRuleFiles");
-    if (object(set.decisions, `${path}.decisions`, ["extensions", "role"])) { strings(set.decisions.extensions, `${path}.decisions.extensions`); if (!is.str(set.decisions.role)) at(`${path}.decisions.role`, "роль не заполнена"); }
+    if (object(set.decisions, `${path}.decisions`, ["extensions", "role"])) { strings(set.decisions.extensions, `${path}.decisions.extensions`); if (!is.str(set.decisions.role)) at(`${path}.decisions.role`, "role is empty"); }
     const slice = set.slice;
     if (object(slice, `${path}.slice`, ["nodes", "bannedNames", "viewModule", "logicRootFiles", "template", "templateDir", "testFiles", "each", "screen"])) {
       if (slice.screen !== undefined && object(slice.screen, `${path}.slice.screen`, ["flag", "file", "test"])) {
         for (const key of ["flag", "file", "test"]) template(slice.screen[key], `${path}.slice.screen.${key}`);
         for (const key of ["file", "test"]) {
-          if (!slice.template?.includes?.(slice.screen[key])) at(`${path}.slice.screen.${key}`, "файла нет в шаблоне");
+          if (!slice.template?.includes?.(slice.screen[key])) at(`${path}.slice.screen.${key}`, "the file is not in the template");
         }
       }
       if (object(slice.nodes, `${path}.slice.nodes`)) for (const [node, spec] of Object.entries(slice.nodes)) {
         const p = `${path}.slice.nodes.${node}`;
         if (!object(spec, p, ["kind", "place", "role", "required", "requiredFiles", "targets", "each"])) continue;
-        if (!["file", "dir"].includes(spec.kind)) at(`${p}.kind`, "file или dir");
-        if (!is.str(spec.place)) at(`${p}.place`, "ожидается адрес"); if (!is.str(spec.role)) at(`${p}.role`, "роль не заполнена");
-        if (spec.required !== undefined && !is.str(spec.required)) at(`${p}.required`, "ожидается причина обязательности");
-        if (spec.requiredFiles !== undefined && object(spec.requiredFiles, `${p}.requiredFiles`)) for (const [file, why] of Object.entries(spec.requiredFiles)) { template(file, `${p}.requiredFiles.${file}`); if (!is.str(why)) at(`${p}.requiredFiles.${file}`, "ожидается причина"); }
+        if (!["file", "dir"].includes(spec.kind)) at(`${p}.kind`, "file or dir");
+        if (!is.str(spec.place)) at(`${p}.place`, "expected an address"); if (!is.str(spec.role)) at(`${p}.role`, "role is empty");
+        if (spec.required !== undefined && !is.str(spec.required)) at(`${p}.required`, "expected the reason it is required");
+        if (spec.requiredFiles !== undefined && object(spec.requiredFiles, `${p}.requiredFiles`)) for (const [file, why] of Object.entries(spec.requiredFiles)) { template(file, `${p}.requiredFiles.${file}`); if (!is.str(why)) at(`${p}.requiredFiles.${file}`, "expected a reason"); }
         if (spec.targets !== undefined) strings(spec.targets, `${p}.targets`);
-        if (spec.each !== undefined && spec.each !== "targets") at(`${p}.each`, "допустимо только «targets»");
+        if (spec.each !== undefined && spec.each !== "targets") at(`${p}.each`, "only \"targets\" is allowed");
       }
       strings(slice.bannedNames, `${path}.slice.bannedNames`); strings(slice.logicRootFiles, `${path}.slice.logicRootFiles`, { empty: true }); strings(slice.template, `${path}.slice.template`, { empty: true });
       regex(slice.testFiles, `${path}.slice.testFiles`); template(slice.templateDir, `${path}.slice.templateDir`);
-      if (!is.str(slice.viewModule)) at(`${path}.slice.viewModule`, "ожидается путь");
+      if (!is.str(slice.viewModule)) at(`${path}.slice.viewModule`, "expected a path");
     }
   }
   for (const [name, set] of Object.entries(raw.dependencies ?? {})) {
@@ -158,22 +158,22 @@ export function validateRules(raw) {
     const services = [...(Array.isArray(set.platformInternal) ? set.platformInternal : []),
       ...Object.keys(set.platformModulesRestricted ?? {})];
     if (new Set(services).size !== services.length || services.some((m) => !/^[a-z][a-z0-9_]*$/.test(m)))
-      at(path, "у модуля платформы должен быть один уровень доступа и допустимое имя");
+      at(path, "a platform module must have one access level and a valid name");
     if (Array.isArray(raw.resources?.testModules) && services.some((m) => raw.resources.testModules.includes(m)))
-      at(path, "модуль тестов нельзя разрешать в рабочем коде");
+      at(path, "a test module cannot be allowed in production code");
     if (set.engineCore !== undefined && object(set.engineCore, `${path}.engineCore`, ["dir", "contract", "noImportFrom", "boundary"])) {
       template(set.engineCore.dir, `${path}.engineCore.dir`); template(set.engineCore.contract, `${path}.engineCore.contract`); strings(set.engineCore.noImportFrom, `${path}.engineCore.noImportFrom`);
-      if (!is.str(set.engineCore.boundary)) at(`${path}.engineCore.boundary`, "назовите границу проверки честно");
+      if (!is.str(set.engineCore.boundary)) at(`${path}.engineCore.boundary`, "name the limit of the check honestly");
     }
     if (set.operations !== undefined && object(set.operations, `${path}.operations`, ["path", "openPath", "file", "ownerArg", "opArg"])) {
-      strings(set.operations.path, `${path}.operations.path`); if (Array.isArray(set.operations.path) && set.operations.path.length < 2) at(`${path}.operations.path`, "ожидается полный путь функции: крейт, модуль, имя");
+      strings(set.operations.path, `${path}.operations.path`); if (Array.isArray(set.operations.path) && set.operations.path.length < 2) at(`${path}.operations.path`, "expected the full function path: crate, module, name");
       strings(set.operations.openPath, `${path}.operations.openPath`);
-      if (Array.isArray(set.operations.openPath) && set.operations.openPath.length < 2) at(`${path}.operations.openPath`, "ожидается путь вызова выдачи папки");
-      if (!is.str(set.operations.file)) at(`${path}.operations.file`, "ожидается имя файла");
-      for (const key of ["ownerArg", "opArg"]) if (!Number.isInteger(set.operations[key]) || set.operations[key] < 0) at(`${path}.operations.${key}`, "ожидается номер аргумента");
+      if (Array.isArray(set.operations.openPath) && set.operations.openPath.length < 2) at(`${path}.operations.openPath`, "expected the path of the folder grant call");
+      if (!is.str(set.operations.file)) at(`${path}.operations.file`, "expected a file name");
+      for (const key of ["ownerArg", "opArg"]) if (!Number.isInteger(set.operations[key]) || set.operations[key] < 0) at(`${path}.operations.${key}`, "expected an argument number");
     }
-    if (typeof set.sliceCycles !== "boolean") at(`${path}.sliceCycles`, "true — срезы не образуют цикла по публичным входам, false — не проверяется");
-    if (!is.str(set.contractAlias)) at(`${path}.contractAlias`, "ожидается псевдоним"); template(set.coreDir, `${path}.coreDir`);
+    if (typeof set.sliceCycles !== "boolean") at(`${path}.sliceCycles`, "true: slices form no cycle through public entries, false: not checked");
+    if (!is.str(set.contractAlias)) at(`${path}.contractAlias`, "expected an alias"); template(set.coreDir, `${path}.coreDir`);
     if (object(set.foreignSlice, `${path}.foreignSlice`, ["entry", "contract"])) { template(set.foreignSlice.entry, `${path}.foreignSlice.entry`); template(set.foreignSlice.contract, `${path}.foreignSlice.contract`); }
   }
   for (const [name, set] of Object.entries(raw.ownership ?? {})) {
@@ -185,26 +185,26 @@ export function validateRules(raw) {
     }
     for (const key of ["dataBinders", "privateBinders"]) {
       for (const item of Array.isArray(set[key]) ? set[key] : []) {
-        if (Array.isArray(set.writers) && !set.writers.includes(item)) at(`${path}.${key}`, `«${item}» не входит в writers`);
+        if (Array.isArray(set.writers) && !set.writers.includes(item)) at(`${path}.${key}`, `"${item}" is not among writers`);
       }
     }
     if (set.methodOrUfcsBinders !== undefined && object(set.methodOrUfcsBinders, `${path}.methodOrUfcsBinders`)) {
       for (const [k, v] of Object.entries(set.methodOrUfcsBinders)) {
-        if (Array.isArray(set.writers) && !set.writers.includes(k)) at(`${path}.methodOrUfcsBinders.${k}`, `«${k}» не входит в writers`);
-        if (!Number.isInteger(v) || v < 0) at(`${path}.methodOrUfcsBinders.${k}`, "ожидается неотрицательный номер аргумента");
+        if (Array.isArray(set.writers) && !set.writers.includes(k)) at(`${path}.methodOrUfcsBinders.${k}`, `"${k}" is not among writers`);
+        if (!Number.isInteger(v) || v < 0) at(`${path}.methodOrUfcsBinders.${k}`, "expected a non-negative argument number");
       }
     }
     for (const key of ["rawStoreType", "rawStoreCustomConstructor", "stateDir"]) {
-      if (set[key] !== undefined && !is.str(set[key])) at(`${path}.${key}`, "ожидается непустая строка");
+      if (set[key] !== undefined && !is.str(set[key])) at(`${path}.${key}`, "expected a non-empty string");
     }
-    if (set.keyMustEqual !== "slice-id") at(`${path}.keyMustEqual`, "поддерживается «slice-id»");
-    if (set.reads !== "free") at(`${path}.reads`, "поддерживается «free»");
+    if (set.keyMustEqual !== "slice-id") at(`${path}.keyMustEqual`, "\"slice-id\" is supported");
+    if (set.reads !== "free") at(`${path}.reads`, "\"free\" is supported");
   }
-  if (object(raw.layout, "$.layout", ["sharedProjects"]) && !is.str(raw.layout.sharedProjects)) at("$.layout.sharedProjects", "ожидается имя папки");
+  if (object(raw.layout, "$.layout", ["sharedProjects"]) && !is.str(raw.layout.sharedProjects)) at("$.layout.sharedProjects", "expected a folder name");
   validateHistory(raw.history, at, { object, strings, regex, root: raw.root });
   if (object(raw.release, "$.release", ["omit", "empty"])) {
     strings(raw.release.omit, "$.release.omit", { empty: true });
-    if (object(raw.release.empty, "$.release.empty")) for (const [file, content] of Object.entries(raw.release.empty)) if (!is.obj(content)) at(`$.release.empty.${file}`, "ожидается объект");
+    if (object(raw.release.empty, "$.release.empty")) for (const [file, content] of Object.entries(raw.release.empty)) if (!is.obj(content)) at(`$.release.empty.${file}`, "expected an object");
   }
   for (const [name, set] of Object.entries(raw.sources ?? {})) {
     const path = `$.sources.${name}`;
@@ -221,19 +221,19 @@ const HISTORY_CHECKS = ["bad-record", "lost-link", "duplicate-id", "foreign-resu
 function validateHistory(h, at, { object, strings, regex, root }) {
   if (!object(h, "$.history", ["dirs", "idPattern", "decision", "run", "artifacts", "access", "checks", "accessNote", "materials"])) return;
   if (object(h.dirs, "$.history.dirs", ["decisions", "runs", "index"])) {
-    for (const key of ["decisions", "runs", "index"]) if (!is.str(h.dirs[key]) || /[\\/]/.test(h.dirs[key]) || h.dirs[key].includes("..")) at(`$.history.dirs.${key}`, "ожидается имя папки в корне проекта");
+    for (const key of ["decisions", "runs", "index"]) if (!is.str(h.dirs[key]) || /[\\/]/.test(h.dirs[key]) || h.dirs[key].includes("..")) at(`$.history.dirs.${key}`, "expected a folder name in the project root");
   }
   regex(h.idPattern, "$.history.idPattern");
-  if (is.str(h.idPattern) && !(h.idPattern.startsWith("^") && h.idPattern.endsWith("$"))) at("$.history.idPattern", "шаблон ID обязан быть привязан: ^…$ (иначе «a/../b» пройдёт)");
+  if (is.str(h.idPattern) && !(h.idPattern.startsWith("^") && h.idPattern.endsWith("$"))) at("$.history.idPattern", "the ID pattern must be anchored: ^…$ (otherwise \"a/../b\" passes)");
   for (const key of ["decisions", "runs"]) {
-    for (const [name, set] of Object.entries(root ?? {})) if (is.str(h.dirs?.[key]) && !(set?.dirs ?? []).includes(h.dirs[key])) at(`$.history.dirs.${key}`, `папки «${h.dirs[key]}» нет в $.root.${name}.dirs: она должна быть допустима в корне каждого вида`);
+    for (const [name, set] of Object.entries(root ?? {})) if (is.str(h.dirs?.[key]) && !(set?.dirs ?? []).includes(h.dirs[key])) at(`$.history.dirs.${key}`, `folder "${h.dirs[key]}" is not in $.root.${name}.dirs: it must be allowed in the root of every kind`);
   }
   if (is.str(h.access?.file)) {
-    for (const [name, set] of Object.entries(root ?? {})) if (!(set?.files ?? []).includes(h.access.file)) at("$.history.access.file", `файла «${h.access.file}» нет в $.root.${name}.files: он должен быть допустим в корне каждого вида`);
+    for (const [name, set] of Object.entries(root ?? {})) if (!(set?.files ?? []).includes(h.access.file)) at("$.history.access.file", `file "${h.access.file}" is not in $.root.${name}.files: it must be allowed in the root of every kind`);
   }
   for (const [part, spec] of [["decision", h.decision], ["run", h.run]]) {
     const known = [...(spec?.required ?? []), ...(spec?.optional ?? [])];
-    for (const field of spec?.lists ?? []) if (!known.includes(field)) at(`$.history.${part}.lists`, `поле «${field}» не объявлено ни в required, ни в optional`);
+    for (const field of spec?.lists ?? []) if (!known.includes(field)) at(`$.history.${part}.lists`, `field "${field}" is declared in neither required nor optional`);
   }
   if (object(h.decision, "$.history.decision", ["required", "optional", "lists", "statuses"])) {
     strings(h.decision.required, "$.history.decision.required"); strings(h.decision.optional, "$.history.decision.optional", { empty: true });
@@ -244,21 +244,21 @@ function validateHistory(h, at, { object, strings, regex, root }) {
     strings(h.run.lists, "$.history.run.lists", { empty: true }); strings(h.run.outcomes, "$.history.run.outcomes"); strings(h.run.folders, "$.history.run.folders");
   }
   if (object(h.artifacts, "$.history.artifacts", ["file", "states"])) {
-    if (!is.str(h.artifacts.file)) at("$.history.artifacts.file", "ожидается имя файла");
+    if (!is.str(h.artifacts.file)) at("$.history.artifacts.file", "expected a file name");
     strings(h.artifacts.states, "$.history.artifacts.states");
   }
   if (object(h.access, "$.history.access", ["file", "levels"])) {
-    if (!is.str(h.access.file)) at("$.history.access.file", "ожидается имя файла");
+    if (!is.str(h.access.file)) at("$.history.access.file", "expected a file name");
     strings(h.access.levels, "$.history.access.levels");
   }
-  if (!is.str(h.accessNote) || !h.accessNote) at("$.history.accessNote", "ожидается текст границы доступа для памятки");
+  if (!is.str(h.accessNote) || !h.accessNote) at("$.history.accessNote", "expected the access boundary text for the memo");
   if (object(h.materials, "$.history.materials", ["refPattern", "versionPattern", "file"])) {
     regex(h.materials.refPattern, "$.history.materials.refPattern"); regex(h.materials.versionPattern, "$.history.materials.versionPattern");
-    if (!is.str(h.materials.file) || !h.materials.file.includes("{path}") || !h.materials.file.includes("{version}")) at("$.history.materials.file", "ожидается шаблон с {path} и {version}");
+    if (!is.str(h.materials.file) || !h.materials.file.includes("{path}") || !h.materials.file.includes("{version}")) at("$.history.materials.file", "expected a template with {path} and {version}");
   }
   strings(h.checks, "$.history.checks");
-  for (const code of Array.isArray(h.checks) ? h.checks : []) if (!HISTORY_CHECKS.includes(code)) at("$.history.checks", `код «${code}» проверка не знает (известные: ${HISTORY_CHECKS.join(", ")})`);
-  for (const code of HISTORY_CHECKS) if (Array.isArray(h.checks) && !h.checks.includes(code)) at("$.history.checks", `нет кода «${code}»: проверка его выдаёт`);
+  for (const code of Array.isArray(h.checks) ? h.checks : []) if (!HISTORY_CHECKS.includes(code)) at("$.history.checks", `the check does not know code "${code}" (known: ${HISTORY_CHECKS.join(", ")})`);
+  for (const code of HISTORY_CHECKS) if (Array.isArray(h.checks) && !h.checks.includes(code)) at("$.history.checks", `code "${code}" is missing: the check emits it`);
 }
 
 const globToRegex = (glob) => new RegExp(`^${glob.replace(/[.+^${}()|[\]\\]/g, "\\$&").replaceAll("*", "[^/]*").replaceAll("?", "[^/]")}$`);
@@ -269,7 +269,7 @@ export function loadRules(file = RULES_FILE) {
   const text = readFileSync(file, "utf8");
   if (cached?.file === file && cached.text === text) return cached.rules;
   let raw;
-  try { raw = JSON.parse(text); } catch (error) { throw new CanonSourceError(`${file}: не JSON (${error.message})`); }
+  try { raw = JSON.parse(text); } catch (error) { throw new CanonSourceError(`${file}: not JSON (${error.message})`); }
   const errors = validateRules(raw);
   if (errors.length) throw new CanonSourceError(`${file}:\n  ${errors.join("\n  ")}`);
   cached = { file, text, rules: raw };
@@ -280,17 +280,17 @@ export function loadRules(file = RULES_FILE) {
 export function readProject(root, raw = loadRules()) {
   const file = join(root, PROJECT_FILE);
   if (!existsSync(file)) {
-    return { project: null, errors: [`${PROJECT_FILE}: нет файла; без него канон не знает вид проекта. Добавьте {"project_id": "p-<имя>-<6 hex>", "title": "…", "owner": "…", "kind": "${Object.keys(raw.kinds)[0]}"} (виды: ${Object.keys(raw.kinds).join(", ")})`] };
+    return { project: null, errors: [`${PROJECT_FILE}: file missing; without it the canon does not know the project kind. Add {"project_id": "p-<name>-<6 hex>", "title": "…", "owner": "…", "kind": "${Object.keys(raw.kinds)[0]}"} (kinds: ${Object.keys(raw.kinds).join(", ")})`] };
   }
   let project;
-  try { project = JSON.parse(readFileSync(file, "utf8")); } catch { return { project: null, errors: [`${PROJECT_FILE}: не JSON`] }; }
+  try { project = JSON.parse(readFileSync(file, "utf8")); } catch { return { project: null, errors: [`${PROJECT_FILE}: not JSON`] }; }
   const errors = [];
-  if (!is.obj(project)) return { project: null, errors: [`${PROJECT_FILE}: ожидается объект`] };
-  if (typeof project.project_id !== "string" || !PROJECT_ID.test(project.project_id)) errors.push(`${PROJECT_FILE}: project_id вида p-<имя>-<6 hex>, получено ${JSON.stringify(project.project_id)}`);
-  if (!is.str(project.title)) errors.push(`${PROJECT_FILE}: нет title`);
-  if (!is.str(project.owner)) errors.push(`${PROJECT_FILE}: нет owner`);
-  if (!is.str(project.kind)) errors.push(`${PROJECT_FILE}: нет kind (виды: ${Object.keys(raw.kinds).join(", ")})`);
-  else if (!(project.kind in raw.kinds)) errors.push(`${PROJECT_FILE}: неизвестный kind «${project.kind}» (виды: ${Object.keys(raw.kinds).join(", ")})`);
+  if (!is.obj(project)) return { project: null, errors: [`${PROJECT_FILE}: expected an object`] };
+  if (typeof project.project_id !== "string" || !PROJECT_ID.test(project.project_id)) errors.push(`${PROJECT_FILE}: project_id like p-<name>-<6 hex>, got ${JSON.stringify(project.project_id)}`);
+  if (!is.str(project.title)) errors.push(`${PROJECT_FILE}: no title`);
+  if (!is.str(project.owner)) errors.push(`${PROJECT_FILE}: no owner`);
+  if (!is.str(project.kind)) errors.push(`${PROJECT_FILE}: no kind (kinds: ${Object.keys(raw.kinds).join(", ")})`);
+  else if (!(project.kind in raw.kinds)) errors.push(`${PROJECT_FILE}: unknown kind "${project.kind}" (kinds: ${Object.keys(raw.kinds).join(", ")})`);
   if (project.canon !== undefined) errors.push(...pinErrors(project.canon));
   errors.push(...targetErrors(project, raw.kinds[project.kind]));
   return { project: errors.length ? null : project, errors };
@@ -300,23 +300,23 @@ export function readProject(root, raw = loadRules()) {
 function targetErrors(project, spec) {
   if (!spec) return [];
   const own = spec.targets;
-  if (!own.length) return project.targets === undefined || (Array.isArray(project.targets) && !project.targets.length) ? [] : [`${PROJECT_FILE}: вид ${project.kind} целей не имеет, targets пуст или не нужен`];
-  if (!Array.isArray(project.targets)) return [`${PROJECT_FILE}: нет targets (цели вида ${project.kind}: ${own.join(", ")}); ветви неназванных целей канон не допускает`];
+  if (!own.length) return project.targets === undefined || (Array.isArray(project.targets) && !project.targets.length) ? [] : [`${PROJECT_FILE}: kind ${project.kind} has no targets, targets is empty or unnecessary`];
+  if (!Array.isArray(project.targets)) return [`${PROJECT_FILE}: no targets (targets of kind ${project.kind}: ${own.join(", ")}); the canon does not allow branches of unnamed targets`];
   const errors = [];
-  if (!project.targets.length) errors.push(`${PROJECT_FILE}: targets пуст: нужна хотя бы одна цель (${own.join(", ")})`);
+  if (!project.targets.length) errors.push(`${PROJECT_FILE}: targets is empty: at least one target is required (${own.join(", ")})`);
   project.targets.forEach((target, i) => {
-    if (!own.includes(target)) errors.push(`${PROJECT_FILE}: цель «${target}» не входит в вид ${project.kind} (допустимы: ${own.join(", ")})`);
-    else if (project.targets.indexOf(target) !== i) errors.push(`${PROJECT_FILE}: цель «${target}» повторена`);
+    if (!own.includes(target)) errors.push(`${PROJECT_FILE}: target "${target}" is not part of kind ${project.kind} (allowed: ${own.join(", ")})`);
+    else if (project.targets.indexOf(target) !== i) errors.push(`${PROJECT_FILE}: target "${target}" is repeated`);
   });
   return errors;
 }
 
 /** The pin of a project to a release of the canon: `canon: { version, release_id }`. A project declares nothing else about itself: which project is the source of the canon is a record of the system (canon/sources.json). */
 function pinErrors(pin) {
-  if (!is.obj(pin)) return [`${PROJECT_FILE}: canon — ожидается объект {version, release_id}`];
-  const errors = Object.keys(pin).filter((key) => !["version", "release_id"].includes(key)).map((key) => `${PROJECT_FILE}: canon.${key}: неизвестный ключ`);
-  if (!is.str(pin.version)) errors.push(`${PROJECT_FILE}: canon.version — нужна строка`);
-  if (typeof pin.release_id !== "string" || !/^[0-9A-Za-z.]+-[0-9a-f]{12}$/.test(pin.release_id)) errors.push(`${PROJECT_FILE}: canon.release_id вида <версия>-<12 hex>`);
+  if (!is.obj(pin)) return [`${PROJECT_FILE}: canon: expected an object {version, release_id}`];
+  const errors = Object.keys(pin).filter((key) => !["version", "release_id"].includes(key)).map((key) => `${PROJECT_FILE}: canon.${key}: unknown key`);
+  if (!is.str(pin.version)) errors.push(`${PROJECT_FILE}: canon.version: a string is required`);
+  if (typeof pin.release_id !== "string" || !/^[0-9A-Za-z.]+-[0-9a-f]{12}$/.test(pin.release_id)) errors.push(`${PROJECT_FILE}: canon.release_id like <version>-<12 hex>`);
   return errors;
 }
 

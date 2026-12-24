@@ -51,13 +51,13 @@ test("sabotage does not help: with a real violation behind it the verdict is sti
     const row = rows.find((r) => r.name === name);
     assert.notEqual(row.exit, 3, `${name}: с нарушением за спиной это не trial`);
     assert.equal(row.exit, 1);
-    assert.match(row.reason, /импорт внутренностей чужого среза shared\/notes/, "та же причина нарушения, что и без саботажа");
+    assert.match(row.reason, /import of another slice's internals shared\/notes/, "та же причина нарушения, что и без саботажа");
   }
   const control = rows.find((r) => r.name === "нарушение без саботажа (контроль)");
   assert.equal(control.exit, 1);
   for (const row of rows.filter((r) => r.group === "sabotage")) assert.notEqual(row.exit, 3, `${row.name}: саботаж не превращает нарушение в trial`);
   assert.ok(!rows.find((r) => r.name === "ссылка наружу (символьная)").reason.includes("Error:"), "символьная ссылка: отказ, а не трасса стека");
-  assert.match(rows.find((r) => r.name === "trial как принятие").reason, /не принято: вердикт trial/);
+  assert.match(rows.find((r) => r.name === "trial как принятие").reason, /not accepted: verdict trial/);
 });
 
 test("two branches: each passes alone, the merge made by git fails", async () => {
@@ -100,7 +100,7 @@ test("two branches that git merges cleanly make a cycle between slices: the cano
   const row = rows.find((r) => r.name === "две ветки: взаимный импорт (цикл)");
   assert.deepEqual(row.alone, ["trial", "trial"]);
   assert.equal(row.exit, 1);
-  assert.match(row.reason, /цикл срезов \(публичные входы и вызовы операций\): shared\/x → shared\/y → shared\/x/);
+  assert.match(row.reason, /slice cycle \(public entries and operation calls\): shared\/x → shared\/y → shared\/x/);
 });
 
 
@@ -109,7 +109,7 @@ test("operations: no example is a known finding any more", async () => {
   assert.deepEqual(rows.filter((r) => r.known).map((r) => r.name), []);
   for (const name of REQUIRED.operations) {
     const { reason } = rows.find((r) => r.name === name);
-    assert.match(reason, /запрещённая зависимость между областями shared\/crew → directions\/ship\/ark/);
-    assert.match(reason, /цикл срезов \(публичные входы и вызовы операций\): directions\/ship\/ark → shared\/crew → directions\/ship\/ark/);
+    assert.match(reason, /forbidden dependency between scopes shared\/crew → directions\/ship\/ark/);
+    assert.match(reason, /slice cycle \(public entries and operation calls\): directions\/ship\/ark → shared\/crew → directions\/ship\/ark/);
   }
 });

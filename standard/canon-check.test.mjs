@@ -63,7 +63,7 @@ function world(t, { source = false, declare, project: extra = {} } = {}) {
     ...extra,
   });
   writeMemo({ root });
-  const built = buildRelease({ sourceRoot: root, systemDir: system, toolchain: join(REPO, "node_modules"), migration: "нет", compat: [] });
+  const built = buildRelease({ sourceRoot: root, systemDir: system, toolchain: join(REPO, "node_modules"), migration: "none", compat: [] });
   const pin = { version: built.version, release_id: built.release_id, ...declare };
   write(root, { "project.json": JSON.stringify({ ...project, canon: pin }) });
   const w = { base, system, root, id: built.release_id, built, project };
@@ -136,7 +136,7 @@ test("an unapproved release is refused; --trial runs it and records a trial, nev
   const w = world(t);
   const refused = w.run("feature");
   assert.equal(refused.code, 1, refused.out);
-  assert.match(refused.out, /нет подтверждения выпуска/);
+  assert.match(refused.out, /no approval of release/);
   const trial = w.run("feature", ["--trial"]);
   assert.equal(trial.code, 3, trial.out);
   assert.equal(w.evidence().verdict, "trial");
@@ -165,11 +165,11 @@ test("a pin that is missing, unknown or foreign is refused", (t) => {
   const original = JSON.parse(readFileSync(join(w.root, "project.json"), "utf8"));
   const set = (canon) => write(w.root, { "project.json": JSON.stringify(canon === undefined ? { ...original, canon: undefined } : { ...original, canon }) });
   set(undefined);
-  assert.match(w.run("feature", ["--trial"]).out, /нет пина canon/);
+  assert.match(w.run("feature", ["--trial"]).out, /no canon pin/);
   set({ version: "1.0", release_id: "1.0-000000000000" });
-  assert.match(w.run("feature", ["--trial"]).out, /неизвестный release_id/);
+  assert.match(w.run("feature", ["--trial"]).out, /unknown release_id/);
   set({ version: "9.9", release_id: w.id });
-  assert.match(w.run("feature", ["--trial"]).out, /версия пина/);
+  assert.match(w.run("feature", ["--trial"]).out, /pin version/);
   assert.equal(w.run("feature").code, 1);
 });
 
@@ -181,7 +181,7 @@ test("code of a release that changed is refused by its hash, before it runs", (t
   writeFileSync(file, readFileSync(file, "utf8") + "\n// nothing to see\n");
   const result = w.run("feature");
   assert.equal(result.code, 2, result.out);
-  assert.match(result.out, /хеш выпуска не совпадает/);
+  assert.match(result.out, /release hash does not match/);
 });
 
 test("an approval laid into the project, a report of the project or a link in decisions/ carries no force", (t) => {
@@ -189,11 +189,11 @@ test("an approval laid into the project, a report of the project or a link in de
   write(w.root, {
     [`decisions/approvals/${w.id}.json`]: JSON.stringify({ release_id: w.id, sha256: w.built.sha256, approved_by: OWNER, decision: "approved" }),
     [`standard/approvals/${w.id}.json`]: "{}",
-    "decisions/canon-approval.md": `Выпуск ${w.id} подтверждён.\n`,
+    "decisions/canon-approval.md": `Release ${w.id} is approved.\n`,
     [`.canon/evidence/${w.tree?.() ?? "x"}-feature.json`]: JSON.stringify({ verdict: "pass" }),
   });
   assert.equal(w.run("feature").code, 1);
-  assert.match(w.run("feature").out, /нет подтверждения выпуска/);
+  assert.match(w.run("feature").out, /no approval of release/);
   assert.equal(w.run("feature", ["--verify"]).code, 1);
 });
 
@@ -201,11 +201,11 @@ test("a copy of standard/ in the project that differs from the release fails: ed
   const w = world(t);
   approve(w);
   for (const [what, change, pattern] of [
-    ["edited", () => writeFileSync(join(w.root, "standard/tree.mjs"), readFileSync(join(w.root, "standard/tree.mjs"), "utf8") + "\n"), /standard\/tree\.mjs: отличается от выпуска/],
-    ["deleted", () => unlinkSync(join(w.root, "standard/ownership.mjs")), /standard\/ownership\.mjs: нет в проекте/],
-    ["emptied", () => writeFileSync(join(w.root, "standard/boundaries.mjs"), "export {};\n"), /standard\/boundaries\.mjs: отличается от выпуска/],
-    ["own exception", () => writeFileSync(join(w.root, "standard/frozen.json"), JSON.stringify({ entries: [{ kind: "tool-path", owner: "x", file: "src/slices/shared/a", target: "b", reason: "mine", reviewBy: "2030-01-01" }] })), /standard\/frozen\.json: отличается от выпуска/],
-    ["extra file", () => write(w.root, { "standard/exceptions.json": "{}" }), /standard\/exceptions\.json: нет в выпуске/],
+    ["edited", () => writeFileSync(join(w.root, "standard/tree.mjs"), readFileSync(join(w.root, "standard/tree.mjs"), "utf8") + "\n"), /standard\/tree\.mjs: differs from the release/],
+    ["deleted", () => unlinkSync(join(w.root, "standard/ownership.mjs")), /standard\/ownership\.mjs: not in the project/],
+    ["emptied", () => writeFileSync(join(w.root, "standard/boundaries.mjs"), "export {};\n"), /standard\/boundaries\.mjs: differs from the release/],
+    ["own exception", () => writeFileSync(join(w.root, "standard/frozen.json"), JSON.stringify({ entries: [{ kind: "tool-path", owner: "x", file: "src/slices/shared/a", target: "b", reason: "mine", reviewBy: "2030-01-01" }] })), /standard\/frozen\.json: differs from the release/],
+    ["extra file", () => write(w.root, { "standard/exceptions.json": "{}" }), /standard\/exceptions\.json: not in the release/],
   ]) {
     const saved = new Map(["tree.mjs", "ownership.mjs", "boundaries.mjs", "frozen.json"].map((name) => [name, readFileSync(join(w.root, "standard", name))]));
     change();
@@ -226,7 +226,7 @@ test("the checks of the release run against the tree: a violation fails create, 
   for (const stage of ["create", "feature", "merge"]) {
     const result = w.run(stage);
     assert.equal(result.code, 1, `${stage}: ${result.out}`);
-    assert.match(result.out, /каталог-свалка/);
+    assert.match(result.out, /dumping-ground folder/);
   }
 });
 
@@ -256,9 +256,9 @@ test("the history of the system must be one chain: a cut, an edit, a line outsid
 
 test("an approval that does not match is refused: another hash, not the owner of the system, no approve line in the history", (t) => {
   for (const [what, options, pattern] of [
-    ["another hash", { hash: "0".repeat(64) }, /подтверждение относится к другому содержимому/],
-    ["not the owner", { by: "agent-7" }, /не владелец системы/],
-    ["no line in the history", { history: false }, /нет строки approve/],
+    ["another hash", { hash: "0".repeat(64) }, /the approval belongs to other content/],
+    ["not the owner", { by: "agent-7" }, /is not the system owner/],
+    ["no line in the history", { history: false }, /no approve line/],
   ]) {
     const w = world(t);
     approve(w, options);
@@ -269,7 +269,7 @@ test("an approval that does not match is refused: another hash, not the owner of
   }
   const w = world(t);
   write(w.system, { "canon/active.json": JSON.stringify({ release_id: w.id, since: "x" }) });
-  assert.match(w.run("feature", ["--trial"]).out, /active\.json: .*нет подтверждения/);
+  assert.match(w.run("feature", ["--trial"]).out, /active\.json: .*no approval/);
 });
 
 // --- Hornhoof: the source repository of the canon ---
@@ -283,7 +283,7 @@ test("the source of the canon, named by the system, differs from its release in 
   const result = w.run("feature");
   assert.equal(result.code, 4, `source-diff has its own exit code: ${result.out}`);
   assert.equal(w.evidence().verdict, "source-diff");
-  assert.match(result.out, /источник канона: standard\/VERSION: отличается от выпуска/);
+  assert.match(result.out, /canon source: standard\/VERSION: differs from the release/);
   assert.ok(w.evidence().notes.some((line) => /standard\/VERSION/.test(line)));
   assert.notEqual(w.run("feature", ["--verify"]).code, 0, "a source-diff is never an acceptance");
   // The same difference in a project the system did not name fails.
@@ -302,7 +302,7 @@ test("a project cannot declare itself the source of the canon: any field of the 
     for (const flags of [[], ["--trial"]]) {
       const result = w.run("feature", flags);
       assert.equal(result.code, 1, `${what}: ${result.out}`);
-      assert.match(result.out, /пин canon: лишнее поле/, what);
+      assert.match(result.out, /canon pin: extra field/, what);
       assert.equal(w.evidence().verdict, "refused", what);
     }
     assert.equal(w.run("feature", ["--verify"]).code, 1, what);
@@ -310,7 +310,7 @@ test("a project cannot declare itself the source of the canon: any field of the 
   // A project the system named as the source does not declare it either.
   const named = world(t, { source: true, declare: { role: "source" } });
   approve(named);
-  assert.match(named.run("feature").out, /пин canon: лишнее поле/);
+  assert.match(named.run("feature").out, /canon pin: extra field/);
 });
 
 // --- the stage of the release ---
@@ -342,7 +342,7 @@ test("the stage release checks the candidate: hash, manifest, rules hash, parent
   assert.equal((await stage()).verdict, "pass");
   // The candidate must be what the source ships: a release that is not standard/ of the project fails.
   write(w.root, { "standard/VERSION": "1.1\n" });
-  assert.match((await stage()).results.flatMap((r) => r.errors).join("\n"), /кандидат не равен standard\/ проекта/);
+  assert.match((await stage()).results.flatMap((r) => r.errors).join("\n"), /the candidate differs from the project's standard\//);
   write(w.root, { "standard/VERSION": "1.0\n" });
   // Extra files in a release change its hash: the launcher refuses before any check.
   write(dir, { "exceptions.json": "{}" });
@@ -354,14 +354,14 @@ test("the launcher needs the system folder and says so", (t) => {
   const w = world(t);
   const result = spawnSync(process.execPath, [w.launcher, w.root, "--stage", "feature"], { encoding: "utf8", env: { ...process.env, CANON_SYSTEM_DIR: "" } });
   assert.equal(result.status, 2);
-  assert.match(`${result.stdout}${result.stderr}`, /папка системы/);
+  assert.match(`${result.stdout}${result.stderr}`, /system folder/);
 });
 
 test("the kit stack/docker/canon-check: its scenarios, run without containers, are all refused or accepted as expected", () => {
   const result = spawnSync(process.execPath, [join(REPO, "stack/docker/canon-check/local.mjs")], { encoding: "utf8", timeout: 300000 });
   assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.match(result.stdout, /Все подмены отвергнуты, подтверждённый выпуск принят\./);
-  assert.equal((result.stdout.match(/^ОЖИДАЕМО /gm) ?? []).length, 13);
+  assert.match(result.stdout, /All substitutions rejected, the approved release accepted\./);
+  assert.equal((result.stdout.match(/^EXPECTED /gm) ?? []).length, 13);
 });
 
 // The anchor of the history: an approval, active.json and a decline name the line of the chain they were written with. A history
@@ -415,14 +415,14 @@ test("history_line: a replaced line_sha256 or a seq beyond the end of the file i
 
 // A link in the tree of a project is a refusal with one line and the path, never a stack trace (finding of M03-3).
 test("a symbolic link in the project tree is refused with a reason and the path: inside, outside and broken", (t) => {
-  for (const [what, target, kind] of [["inside", "src/slices/shared/a", "внутрь"], ["outside", "/etc", "наружу"], ["broken", "nowhere-at-all", "битая"]]) {
+  for (const [what, target, kind] of [["inside", "src/slices/shared/a", "inward"], ["outside", "/etc", "outward"], ["broken", "nowhere-at-all", "broken"]]) {
     const w = world(t);
     symlinkSync(target, join(w.root, "linkme"));
     for (const flags of [[], ["--trial"]]) {
       const result = w.run("feature", flags);
       assert.equal(result.code, 1, `${what}: ${result.out}`);
       assert.doesNotMatch(result.out, /\n\s+at |Error:|node:internal/, `${what}: no stack trace`);
-      assert.match(result.out, new RegExp(`linkme: символьная ссылка \\(${kind}\\)`), what);
+      assert.match(result.out, new RegExp(`linkme: symbolic link \\(${kind}\\)`), what);
       assert.match(result.out, /refused/, what);
     }
     const printed = w.run("feature", ["--print-tree"]);

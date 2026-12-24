@@ -136,7 +136,7 @@ export async function discuss(
   const input = raw.trim().replace(/\r\n?/g, "\n");
   if (!input && !files.length) return { message: "" };
   const style = effectiveProfile(team, profile);
-  const prompt = dialoguePrompt(input, style, language, goalDiscovery(team, style));
+  const prompt = dialoguePrompt(input, style, goalDiscovery(team, style));
   if (size(prompt) > 1 << 20) return { message: t.longPrompt };
   let answer: string;
   try {
@@ -170,7 +170,7 @@ export async function openConversation(
   const t = mission[language];
   if (thread.history?.length) return { message: "" };
   const style = effectiveProfile(team, profile);
-  const prompt = openingPrompt(style, language, goalDiscovery(team, style));
+  const prompt = openingPrompt(style, goalDiscovery(team, style));
   if (size(prompt) > 1 << 20) return { message: t.longPrompt };
   let answer: string;
   try {

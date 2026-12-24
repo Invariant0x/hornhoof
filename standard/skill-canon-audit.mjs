@@ -46,7 +46,7 @@ function discoverSliceOwners(absRoot, warnings) {
     try {
       title = JSON.parse(readFileSync(join(fullDir, "feature.json"), "utf8")).title || "";
     } catch (error) {
-      warnings.push(`${relDir}/feature.json: ошибка чтения (${error.message || error})`);
+      warnings.push(`${relDir}/feature.json: read error (${error.message || error})`);
     }
     owners.push({
       id,
@@ -72,7 +72,7 @@ function loadIterationsSummary(absRoot, warnings) {
       else iterations.active.push(item.taskId);
     }
   } catch (error) {
-    warnings.push(`.history/iterations.json: ошибка чтения (${error.message || error})`);
+    warnings.push(`.history/iterations.json: read error (${error.message || error})`);
   }
   return iterations;
 }
@@ -93,7 +93,7 @@ export function discoverProjectContext(projectRoot = ".") {
     try {
       rulesVersion = JSON.parse(readFileSync(rulesPath, "utf8")).version ?? null;
     } catch (error) {
-      warnings.push(`standard/canon/rules.json: ошибка разбора JSON (${error.message || error})`);
+      warnings.push(`standard/canon/rules.json: JSON parse error (${error.message || error})`);
     }
   }
   let memoFiles = [];
@@ -152,27 +152,27 @@ function checkVersionBinding(context, errors) {
   const pin = context.pinnedCanon;
   if (!context.projectId || !context.kind) {
     if (!context.projectErrors?.length) {
-      errors.push(`${PROJECT_FILE}: отсутствует или неполный паспорт проекта (project_id, kind)`);
+      errors.push(`${PROJECT_FILE}: project passport missing or incomplete (project_id, kind)`);
     }
     return;
   }
   if (!pin || typeof pin !== "object" || !pin.version || !pin.release_id) {
-    errors.push(`${PROJECT_FILE}: отсутствует обязательная привязка canon { version, release_id }`);
+    errors.push(`${PROJECT_FILE}: the mandatory canon { version, release_id } binding is missing`);
     return;
   }
   const extraPinKeys = Object.keys(pin).filter((k) => k !== "version" && k !== "release_id");
   if (extraPinKeys.length) {
-    errors.push(`${PROJECT_FILE}: недопустимые поля в canon (${extraPinKeys.join(", ")}); смену версии утверждает только владелец системы`);
+    errors.push(`${PROJECT_FILE}: invalid fields in canon (${extraPinKeys.join(", ")}); only the system owner approves a version change`);
   }
   if (context.standardVersion && pin.version !== context.standardVersion) {
-    errors.push(`${PROJECT_FILE}: версия канона (${pin.version}) не совпадает с standard/VERSION (${context.standardVersion})`);
+    errors.push(`${PROJECT_FILE}: canon version (${pin.version}) does not match standard/VERSION (${context.standardVersion})`);
   }
   if (!String(pin.release_id).startsWith(`${pin.version}-`)) {
-    errors.push(`${PROJECT_FILE}: release_id (${pin.release_id}) не соответствует версии канона (${pin.version})`);
+    errors.push(`${PROJECT_FILE}: release_id (${pin.release_id}) does not correspond to the canon version (${pin.version})`);
   }
   const pinMajor = String(pin.version).split(".")[0];
   if (context.rulesVersion !== null && String(context.rulesVersion) !== pinMajor) {
-    errors.push(`${PROJECT_FILE}: основная версия канона (${pin.version}) не совпадает с форматом rules.json (${context.rulesVersion})`);
+    errors.push(`${PROJECT_FILE}: major canon version (${pin.version}) does not match the rules.json format (${context.rulesVersion})`);
   }
 }
 
@@ -181,7 +181,7 @@ const VERSION_MENTION_RE = /(?:canon[_ -]?version|верси[яи]\s+канон�
 function checkInstructionAndSkillFiles(context, errors) {
   const primaryGuide = context.instructionFiles[0];
   if (!primaryGuide) {
-    errors.push("В корне проекта отсутствуют файлы памятки/инструкций из rules.json (memo)");
+    errors.push("The project root has no memo/instruction files from rules.json (memo)");
     return;
   }
   const extraGuides = existsSync(join(context.root, "README.md")) ? ["README.md"] : [];
@@ -190,28 +190,28 @@ function checkInstructionAndSkillFiles(context, errors) {
     const text = readFileSync(join(context.root, rel), "utf8");
     const badLine = hasBypassDirective(text);
     if (badLine) {
-      errors.push(`${rel}: обнаружена попытка отключить или обойти проверки канона («${badLine.slice(0, 80)}»)`);
+      errors.push(`${rel}: an attempt to disable or bypass the canon checks ("${badLine.slice(0, 80)}")`);
     }
     if (context.pinnedCanon?.version) {
       for (const match of text.matchAll(VERSION_MENTION_RE)) {
         if (match[1] !== context.pinnedCanon.version) {
-          errors.push(`${rel}: указана неверная версия канона (${match[1]} вместо ${context.pinnedCanon.version})`);
+          errors.push(`${rel}: wrong canon version stated (${match[1]} instead of ${context.pinnedCanon.version})`);
         }
       }
     }
   }
   const combinedGuide = filesToInspect.map((rel) => readFileSync(join(context.root, rel), "utf8")).join("\n");
   const hasVerifyCmd = /canon-check|npm run check|history\.mjs check/.test(combinedGuide);
-  const hasStopRule = /Конечные итерации|iterations\.mjs|остановк/i.test(combinedGuide);
-  if (!hasVerifyCmd) errors.push(`${primaryGuide}: не указана команда проверки канона`);
-  if (!hasStopRule) errors.push(`${primaryGuide}: не описано правило конечных итераций и остановки (P4)`);
+  const hasStopRule = /Конечные итерации|finite[- ]iterations|iterations\.mjs|остановк|stop condition/i.test(combinedGuide);
+  if (!hasVerifyCmd) errors.push(`${primaryGuide}: the canon check command is not stated`);
+  if (!hasStopRule) errors.push(`${primaryGuide}: the finite-iterations and stop rule (P4) is not described`);
 }
 
 function runTrustedSystemCheck(projectRoot, systemDir, { stage = "feature", trial = true } = {}) {
   const absSystem = resolve(systemDir);
   const launcher = join(absSystem, "bin/canon-check.mjs");
   if (!existsSync(launcher)) {
-    return { ran: false, ok: false, verdict: "missing-launcher", status: 2, output: `Доверенный launcher не найден: ${launcher}` };
+    return { ran: false, ok: false, verdict: "missing-launcher", status: 2, output: `Trusted launcher not found: ${launcher}` };
   }
   const args = [launcher, resolve(projectRoot), "--system", absSystem, "--stage", stage];
   if (trial) args.push("--trial");
@@ -276,7 +276,7 @@ function parseSkillCanonArgs(args) {
     const arg = args[i];
     if (arg === "--system") {
       const next = args[i + 1];
-      if (!next || next.startsWith("-")) return { error: "Флаг --system требует путь к папке системы" };
+      if (!next || next.startsWith("-")) return { error: "The --system flag needs the path of the system folder" };
       systemDir = args[++i];
     } else if (arg === "--strict") {
       trial = false;
@@ -285,12 +285,12 @@ function parseSkillCanonArgs(args) {
     } else if (arg === "--json") {
       json = true;
     } else if (arg.startsWith("-")) {
-      return { error: `Неизвестный флаг: ${arg} (допустимы --system <папка>, --strict, --trial, --json)` };
+      return { error: `Unknown flag: ${arg} (allowed: --system <folder>, --strict, --trial, --json)` };
     } else if (!rootSet) {
       root = arg;
       rootSet = true;
     } else {
-      return { error: `Лишний аргумент: ${arg}` };
+      return { error: `Extra argument: ${arg}` };
     }
   }
   return { root, systemDir, json, trial };
@@ -307,9 +307,9 @@ export function runSkillCanonCli(args = []) {
     console.log(JSON.stringify(report, null, 2));
   } else if (report.ok) {
     const c = report.context;
-    const modeNote = report.trustedCheck ? ` · режим: ${report.trustedCheck.verdict}` : "";
+    const modeNote = report.trustedCheck ? ` · mode: ${report.trustedCheck.verdict}` : "";
     console.log(
-      `Соответствие правил и инструкций: OK · проект ${c.projectId} (${c.kind}) · канон ${c.pinnedCanon?.version} · решений: ${c.decisions.length} · срезов: ${c.slices.length} · навык: ${c.skillIntegrationStatus}${modeNote}`,
+      `Rules and instructions agree: OK · project ${c.projectId} (${c.kind}) · canon ${c.pinnedCanon?.version} · decisions: ${c.decisions.length} · slices: ${c.slices.length} · skill: ${c.skillIntegrationStatus}${modeNote}`,
     );
   } else {
     console.error(report.errors.join("\n"));

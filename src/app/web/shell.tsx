@@ -1,4 +1,4 @@
-// The host without a world (P3, variant А): the home is the Tasks tab, the Bridge and the Shipyard are not
+// The host without a world (P3, variant A): the home is the Tasks tab, the Bridge and the Shipyard are not
 // offered, and no new screen appears: only the existing tabs are reachable from a plain row of buttons.
 // Whether a world is installed is read from what the server lists, never from a name in the code.
 import { useEffect, useState } from "react";

@@ -1,15 +1,15 @@
 {
   "id": "directions/ship/flight",
   "screen": true,
-  "title": "Киль · Пилотная кабина",
+  "title": "Keel · Cockpit",
   "acceptance": [
-    "После запекания рельефа и контактных теней и ретопологии кабины 01 и терминала повторный импорт конечных GLB сохраняет оси шлюзов, проходимость и раздельные узлы. В атласе теней нет перекрытий. При переключении крыши не пропадают детали интерьера.",
-    "До согласования первой цели кабина 01 стоит у орбитального терминала. Дальний шлюз соединён с причалом выдвижным переходом. После согласования захваты раскрываются, переход убирается и включается тяга. При возвращении в уже летящий проект отстыковка не повторяется. Переключатель крыши открывает и закрывает палубу.",
-    "На 3D-карте у пилотной три шлюза, нос всегда свободен. Первый выбор фиксирует порт, движение меняет зазор от 0 до 5 м. Нажатие на контур передаёт заказ только при отсутствии пересечений.",
-    "После поворота стыковочные точки совпадают по общей прямой. Состав, координаты и входы восстанавливаются по сохранённой последовательности.",
-    "В разрезе ближний борт сохраняет порог и перила. Верх дальней стены остаётся виден при любой ориентации отсека. При закрытии крыши стены восстанавливаются.",
-    "Выделение персонажа показывает разомкнутые дуги, курсор указывает место назначения. Повторное нажатие на персонажа открывает его переписку.",
-    "При втором совпавшем шлюзе можно разорвать соединение цепочкой. После загрузки проверяются фактические закреплённые пары. Плазменная струя не проходит через другой отсек.",
-    "Часы показывают реальное активное время, ниже выводится пробег; отсчёт начинается с запуска первого утверждённого плана. Оба счётчика останавливаются при паузе."
+    "After baking the relief and contact shadows and retopology of cockpit 01 and the terminal, reimporting the final GLBs keeps airlock axes, passability and separate nodes. The shadow atlas has no overlaps. Toggling the roof loses no interior details.",
+    "Until the first goal is agreed, cockpit 01 stands at the orbital terminal. The far airlock is joined to the dock by an extending passage. After agreement the clamps open, the passage retracts and thrust starts. Returning to a project already in flight does not repeat undocking. The roof toggle opens and closes the deck.",
+    "On the 3D map the cockpit has three airlocks, the nose is always free. The first choice fixes the port, movement changes the gap from 0 to 5 m. Clicking the outline submits the order only when there are no intersections.",
+    "After rotation the docking points coincide on a common line. Composition, coordinates and entrances are restored from the saved sequence.",
+    "In the cutaway the near side keeps the threshold and railing. The top of the far wall stays visible in any compartment orientation. Closing the roof restores the walls.",
+    "Selecting a character shows open arcs, the cursor marks the destination. Clicking the character again opens their chat.",
+    "With a second matching airlock the connection can be broken by a chain. After loading the actual fixed pairs are checked. The plasma jet does not pass through another compartment.",
+    "The clock shows real active time, with mileage below; counting starts when the first approved plan is launched. Both counters stop on pause."
   ]
 }

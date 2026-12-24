@@ -27,7 +27,7 @@ export type HostInboxPorts = {
   activeAccount: (directory: Directory, member?: Member) => Connection | undefined;
   agentContext: (member: Member) => string;
   skillInstructions: (agentId: string, language: Language, signal?: AbortSignal) => Promise<string>;
-  meetingToolPrompt: (directory: Directory, language: Language, senderId?: string) => string;
+  meetingToolPrompt: (directory: Directory, senderId?: string) => string;
   parseMeetingTurnReply: (
     raw: string,
     directory: Directory,
@@ -63,7 +63,7 @@ type ExecutionBridge = {
   ) => Promise<string>;
 };
 
-// plan: подсказка для ask; command: полный промпт для call.
+// plan: hint for ask; command: the full prompt for call.
 type PromptOverride =
   | { kind: "plan" | "dialogue"; instructions: string }
   | { kind: "command" | "dialogue" | "opening"; prompt: string };
@@ -112,7 +112,7 @@ function validSenderId(senderId?: string): string | undefined {
   return trimmed && VALID_ID_RE.test(trimmed) ? trimmed : undefined;
 }
 
-// Ключ только по получателю и id запроса, никогда по тексту.
+// Keyed by recipient and request id only, never by text.
 function overrideKey(recipientId: string, requestId: string): string {
   return `${recipientId}\u0000${requestId}`;
 }
@@ -188,7 +188,7 @@ export function useInboxDelivery({
           override =
             overridesRef.current.get(overrideKey(recipientId, letter.letterId ?? letter.requestId)) ??
             (letter.instruction as PromptOverride | undefined);
-          // Восстановление специализированного письма без инструкции: явная ошибка.
+          // A specialised letter restored without its instruction is an explicit error.
           if (!override) throw Error(current.t.failed);
         }
 
@@ -254,7 +254,7 @@ export function useInboxDelivery({
       if (bad || !inbox) return Promise.reject(bad ?? Error(current.t.noAccess));
       const publicEntry = cleanText(params.entry);
       if (!publicEntry) return Promise.reject(Error(current.t.failed));
-      // Активный id: общий промис для plain и override, инструкция первой заявки не меняется.
+      // Active id: one shared promise for plain and override; the first request's instruction stands.
       const key = overrideKey(params.recipientId, params.id);
       const existingPromise = inflightPromisesRef.current.get(key);
       if (existingPromise) return existingPromise;
@@ -344,7 +344,7 @@ export function useInboxDelivery({
         standing([agentContext(actor), skillBlocks].filter(Boolean).join("\n\n")),
         message.entry,
         message.mode === "chat"
-          ? meetingToolPrompt(current.directory, "en", message.recipientId)
+          ? meetingToolPrompt(current.directory, message.recipientId)
           : "",
       ]
         .filter(Boolean)

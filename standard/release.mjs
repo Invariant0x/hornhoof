@@ -40,13 +40,13 @@ export function buildRelease({ sourceRoot, systemDir, toolchain = join(sourceRoo
   const version = readFileSync(join(standard, "VERSION"), "utf8").trim();
   const releases = join(systemDir, "canon/releases");
   mkdirSync(releases, { recursive: true });
-  if (parent !== null && !existsSync(join(releases, parent, "release.json"))) throw new Error(`parent ${parent}: такого выпуска нет в системе`);
+  if (parent !== null && !existsSync(join(releases, parent, "release.json"))) throw new Error(`parent ${parent}: the system has no such release`);
   const staging = mkdtempSync(join(releases, ".staging-"));
   try {
     copyStandard(standard, join(staging, "standard"));
     const hash = hashTree(staging);
     const releaseId = `${version}-${hash.slice(0, 12)}`;
-    if (!RELEASE_ID.test(releaseId)) throw new Error(`версия ${version} не годится для идентификатора выпуска`);
+    if (!RELEASE_ID.test(releaseId)) throw new Error(`version ${version} is not usable in a release identifier`);
     const dir = join(releases, releaseId);
     if (!existsSync(dir)) {
       const manifest = {
@@ -77,7 +77,7 @@ if (process.argv[1] && pathToFileURL(realpathSync(resolve(process.argv[1]))).hre
   const argv = process.argv.slice(2);
   const flag = (name) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined);
   const systemDir = flag("--system") || process.env.CANON_SYSTEM_DIR;
-  if (!systemDir) { console.error("release: не указана папка системы (--system <папка>)"); process.exit(2); }
+  if (!systemDir) { console.error("release: no system folder given (--system <folder>)"); process.exit(2); }
   const built = buildRelease({ sourceRoot: resolve(flag("--source") ?? "."), systemDir: resolve(systemDir), parent: flag("--parent") ?? null, migration: flag("--migration") ?? "", compat: (flag("--compat") ?? "").split(",").filter(Boolean) });
-  console.log(`Выпуск ${built.release_id} (qa-unapproved): ${built.dir}\nПодтверждает выпуск только владелец системы в интерфейсе; этот скрипт ничего не подтверждает.`);
+  console.log(`Release ${built.release_id} (qa-unapproved): ${built.dir}\nOnly the system owner approves a release, in the interface; this script approves nothing.`);
 }

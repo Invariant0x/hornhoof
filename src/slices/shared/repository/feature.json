@@ -1,10 +1,10 @@
 {
   "id": "shared/repository",
-  "title": "Репозиторий корабля",
+  "title": "Ship repository",
   "acceptance": [
-    "Владелец называет один репозиторий корабля: ссылку, ветку и запись хранилища, в которой лежит ключ; запись можно добавить тут же. При сохранении корабль сам спрашивает репозиторий и прямо говорит, что не так.",
-    "Если названный позже репозиторий не принял нашу основную ветку или не принимает накопленное, страница говорит это одной фразой.",
-    "Git в линии агента ходит по настоящей ссылке: ключ он берёт из хранилища в момент обращения, это видно в журнале записи, в настройках git ничего не пишется."
+    "The owner names one repository for the ship: link, branch and the vault record holding the key; the record can be added right there. On save the ship queries the repository itself and says directly what is wrong.",
+    "If a repository named later does not accept our main branch or the accumulated work, the page says so in one sentence.",
+    "Git in an agent lane uses the real link: it takes the key from the vault at the moment of access, visible in the record's log; nothing is written to git settings."
   ],
   "screen": true
 }

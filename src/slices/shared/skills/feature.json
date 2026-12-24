@@ -1,11 +1,11 @@
 {
   "id": "shared/skills",
   "screen": true,
-  "title": "Собрать навыки из блоков",
+  "title": "Assemble skills from blocks",
   "acceptance": [
-    "В редакторе агента есть поиск по каталогу и собственные инструкции. У каждого блока есть название и отдельный текст. После отключения блок исчезает из запроса к модели.",
-    "Игрок собирает навык из сигнала, условия, действия и ограничения. Список блоков и шаблонов предоставляет игра.",
-    "На одинаковом входе локальный навык выдаёт одинаковое предложение и объяснение. Блок из чужой игры отклоняется.",
-    "Старпом начинает с блоками для обсуждения замысла, уточнения масштаба, работы с материалами, выбора команды и сводки. Капитан сохраняет контроль над задачами и составом."
+    "The agent editor has catalogue search and own instructions. Each block has a name and separate text. A disabled block disappears from the model request.",
+    "The player assembles a skill from a signal, condition, action and restriction. The game provides the list of blocks and templates.",
+    "On the same input a local skill gives the same proposal and explanation. A block from another game is rejected.",
+    "The first officer starts with blocks for discussing the idea, clarifying scale, working with materials, choosing the team and the summary. The captain keeps control over tasks and roster."
   ]
 }

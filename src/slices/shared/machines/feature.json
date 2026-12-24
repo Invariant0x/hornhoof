@@ -1,13 +1,13 @@
 {
   "id": "shared/machines",
   "screen": true,
-  "title": "Подключить компьютер к проекту",
+  "title": "Connect a computer to the project",
   "acceptance": [
-    "Участник копирует одну команду для терминала macOS или Linux либо PowerShell на Windows. Установщик загружается автоматически. Для подключения не нужно вручную передавать ссылку или открывать профили.",
-    "Компьютер присоединяется к проекту один раз с выбранной долей CPU и RAM. Другая машина получает свою команду.",
-    "Команда видит компьютеры, их владельцев и назначенных агентов. Задачи и тесты остаются на назначенной машине.",
-    "Каждый участник может отключить любую машину своего проекта.",
-    "Под списком сотрудников есть отступ до кнопки отключения. На широком экране она справа, на узком под данными о занятости. Отмену можно нажать без отключения.",
-    "Панель готовит адрес автоматически. Команду можно выделить вручную или скопировать значком справа в том же поле. При смене адреса сайта компьютеры остаются подключёнными."
+    "A member copies one command for a macOS or Linux terminal or Windows PowerShell. The installer downloads automatically. Connecting needs no manual link passing or opening profiles.",
+    "A computer joins a project once with the chosen share of CPU and RAM. Another machine gets its own command.",
+    "The team sees computers, their owners and assigned agents. Tasks and tests stay on the assigned machine.",
+    "Every member can disconnect any machine of their project.",
+    "Below the staff list there is space before the disconnect button. On a wide screen it is on the right, on a narrow one below the occupancy data. Cancel can be pressed without disconnecting.",
+    "The panel prepares the address automatically. The command can be selected manually or copied with the icon on the right of the same field. When the site address changes, computers stay connected."
   ]
 }

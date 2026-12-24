@@ -126,12 +126,12 @@ test("the draft panel is offered only when the task gave a non-blank draft", () 
 
 // What the card of the slice says it does (F70), word for word and in order.
 const f70 = [
-  "В обычной Linux-системе и на macOS используется существующий локальный ADB, в Docker адрес выбирается по признаку контейнера. Нет публикации ADB вовне. Свой сервер ADB поднимается внутри контейнера только там, где у контейнера нет имени компьютера (Linux без Docker Desktop): телефон подключается по адресу и шести цифрам.",
-  "Участник проекта видит только имеющиеся транспортные подключения ADB. Для управления нужно выбрать авторизованное USB или сопряжённое Wi-Fi устройство и отдельно открыть его экран.",
-  "Каждый участник может нажимать и проводить по изображению, использовать «Назад», «Домой» и вводить короткий однострочный текст на любом языке. Переключение устройства, потеря связи и пауза прекращают управление.",
-  "Снимки и видео экрана остаются в памяти. Открывая экран, программа проверяет сеанс, физический отпечаток и пользователя Android; нажатия идут сразу и по порядку, не дожидаясь картинки.",
-  "Передача текста и локального фото через Android доступна только для черновика задачи после проверки участником. Автопубликации нет.",
-  "Агент работает с телефоном командой из любой своей линии: список, take, release, снимок экрана, любая команда shell, apk. Держит телефон сам агент, сколько нужно; другому отвечают «busy, ИМЯ has it». Свободен только по release, «Остановить» человека или удалению агента; пауза команды не пропускает.",
+  "Ordinary Linux and macOS use the existing local ADB; in Docker the address is chosen by the container marker. ADB is not published outside. An own ADB server runs inside the container only where the container has no name for the computer (Linux without Docker Desktop): the phone connects by address and six digits.",
+  "A project member sees only the existing ADB transport connections. To control, one chooses an authorised USB or paired Wi-Fi device and separately opens its screen.",
+  "Every member can tap and swipe on the image, use \"Back\", \"Home\" and type short single-line text in any language. Device switch, lost connection and pause stop control.",
+  "Screenshots and screen video stay in memory. Opening the screen, the program checks the session, physical fingerprint and Android user; taps go at once and in order without waiting for the picture.",
+  "Passing text and a local photo through Android is available only for a task draft after the member checks it. No autopublishing.",
+  "An agent works with the phone by a command from any of its lanes: list, take, release, screenshot, any shell command, apk. The agent holds the phone itself as long as needed; another gets \"busy, NAME has it\". It is freed only by release, a person's Stop or removal of the agent; pause does not let a command through.",
 ];
 test("feature.json carries every point of F70, word for word and in order", () => {
   const { acceptance } = JSON.parse(featureJson) as { acceptance: string[] };

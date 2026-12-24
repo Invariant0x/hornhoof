@@ -81,7 +81,7 @@ test("a decision whose supervisor is a person stays visible in the chat for that
   expect(JSON.stringify(parsed)).not.toContain("mira");
 });
 
-test("the words decision or решение in the text change nothing: only the action says what the letter is", () => {
+test("the word decision, in English or Russian, in the text change nothing: only the action says what the letter is", () => {
   const route = inbox("mira");
   expect(act(direct("eng", "Нужно решение: decision please"), "nav", route)).toMatchObject({ kind: "consent", proposal: { recipientId: "eng" } });
   expect(act("Нужно решение. We need a decision.", "nav", route)).toEqual({ kind: "text", text: "Нужно решение. We need a decision." });

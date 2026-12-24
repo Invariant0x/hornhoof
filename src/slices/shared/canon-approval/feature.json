@@ -1,11 +1,11 @@
 {
   "id": "shared/canon-approval",
   "screen": true,
-  "title": "Утвердить правило канона",
+  "title": "Approve a canon rule",
   "acceptance": [
-    "Правило канона утверждает только владелец всей системы, его идентичность привязана командой на машине и хранится вне проекта. Капитан проекта, администратор, другой участник и агент получают отказ без состава кандидатов.",
-    "Экран показывает точную редакцию: версию, идентификатор и хеш, состав изменений относительно действующей и последствия, вычисленные из выпусков. Утверждение требует ручного ввода идентификатора.",
-    "Сервер отказывает подменённой редакции (хеш не совпал), устаревшей (действующая сменилась) и неверному вводу. Отклонение не меняет действующую редакцию, повторное утверждение ничего не дописывает.",
-    "Подтверждение и история лежат в системном хранилище, каждая строка истории входит в цепочку хешей; разрыв цепочки виден на экране и отказывает дальнейшие решения."
+    "Only the owner of the whole system approves a canon rule; their identity is bound by a command on the machine and stored outside the project. A project captain, administrator, other member or agent is refused without the list of candidates.",
+    "The screen shows the exact revision: version, identifier and hash, changes against the current one and consequences computed from releases. Approval requires typing the identifier.",
+    "The server refuses a substituted revision (hash mismatch), a stale one (the current one changed) and wrong input. Rejection does not change the current revision; approving again appends nothing.",
+    "The confirmation and history are in system storage, each history line is part of a hash chain; a broken chain is visible on screen and blocks further decisions."
   ]
 }

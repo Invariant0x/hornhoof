@@ -155,7 +155,7 @@ impl Cli {
         }
     }
     /// F66: a failure of this lane in its own client's name, never another's (a real Antigravity lane once said
-    /// "Claude Code CLI недоступен").
+    /// "Claude Code CLI is unavailable").
     pub(super) fn says(self, what: Said) -> String {
         let who = self.title();
         match what {

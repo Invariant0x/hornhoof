@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CanonSourceError, rulesFor } from "./canon/rules.mjs";
 
-// The memo (памятка) of the canon: the part of AGENTS.md, ARCHITECTURE.md and standard/README.md between the marks
+// The memo of the canon: the part of AGENTS.md, ARCHITECTURE.md and standard/README.md between the marks
 // below is generated from standard/canon/rules.json. The `canon` check regenerates it and compares byte by byte;
 // `node standard/memo.mjs --write` rewrites it. Text outside the marks is the author's own.
 export const BEGIN = "<!-- canon:begin -->";
@@ -11,7 +11,7 @@ export const END = "<!-- canon:end -->";
 
 const list = (items) => items.map((item) => `\`${item}\``).join(", ");
 const table = (head, rows) => [`| ${head.join(" | ")} |`, `| ${head.map(() => "---").join(" | ")} |`, ...rows.map((row) => `| ${row.join(" | ")} |`)].join("\n");
-const SOURCE = "Раздел создаётся из `standard/canon/rules.json`. После изменения правил запустите `node standard/memo.mjs --write`.";
+const SOURCE = "This section is generated from `standard/canon/rules.json`. After changing the rules run `node standard/memo.mjs --write`.";
 
 function places(rules) {
   const rows = Object.values(rules.places).map((place) => [place.role, place.place]);
@@ -26,60 +26,60 @@ export function renderMemo(file, rules) {
   const { thresholds } = rules.raw.quality;
   if (Object.keys(rules.slice.nodes).length) {
     const { root, common, directions, screen } = rules.slice;
-    out.push("### Адрес среза и зависимости", "",
-      `Публичный ID повторяет путь внутри каталога \`${root}/\`. Общий сценарий хранится в \`${root}/${common}/<имя>\`, сценарий направления в \`${root}/${directions}/<направление>/<имя>\`. Поле \`id\` идёт первым в \`feature.json\`.`, "",
-      "В направлении может быть сколько угодно самостоятельных срезов. Имя можно повторить в другом направлении. Вложенных срезов и пустых направлений нет. Другой облик одного экрана храните в `ui/web/looks/<облик>`, другое поведение выделяйте в самостоятельный срез.",
-      "Общие сценарии не обращаются к направлениям. Одно направление не зависит от другого. Внутри своей области и из направления в общую часть допустимы только публичный вход, контракты и объявленные операции владельца.", "");
-    if (screen) out.push(`У среза с экраном укажите \`"${screen.flag}": true\` и реализуйте \`${screen.file}\`. Серверному сценарию достаточно паспорта, API и тестов. Создайте его командой \`npm run feature -- add ${common}/report --no-screen\` или с \`"${screen.flag}": false\` в плане.`, "");
+    out.push("### Slice address and dependencies", "",
+      `The public ID repeats the path inside \`${root}/\`. A shared scenario lives in \`${root}/${common}/<name>\`, a direction scenario in \`${root}/${directions}/<direction>/<name>\`. The \`id\` field comes first in \`feature.json\`.`, "",
+      "A direction holds any number of independent slices. A name may repeat in another direction. No nested slices, no empty directions. Keep another look of the same screen in `ui/web/looks/<look>`, make other behaviour its own slice.",
+      "Shared scenarios do not reach into directions. One direction does not depend on another. Within your own area, and from a direction into the shared part, only the public entry, contracts and the owner's declared operations are allowed.", "");
+    if (screen) out.push(`For a slice with a screen set \`"${screen.flag}": true\` and implement \`${screen.file}\`. A server scenario needs only a passport, an API and tests. Create it with \`npm run feature -- add ${common}/report --no-screen\` or with \`"${screen.flag}": false\` in the plan.`, "");
   }
   if (section === "places") {
-    out.push("### Работа через Git", "", ...rules.raw.git.map((rule, i) => `${i + 1}. ${rule}`), "");
-    out.push("### Перед сдачей", "",
-      "Проверьте ссылки на материалы в чистой копии. Утверждённый выпуск сверяет система вне редактируемого проекта. Изменение номера или файлов стандарта без принятого выпуска блокирует сдачу.",
+    out.push("### Working through Git", "", ...rules.raw.git.map((rule, i) => `${i + 1}. ${rule}`), "");
+    out.push("### Before handing in", "",
+      "Check links to materials in a clean copy. The approved release is compared by the system outside the project being edited. Changing the standard's version or files without an accepted release blocks handing in.",
       ...(Object.values(rules.memo).includes("boundaries") ? [
-        "Сначала сверяйтесь с ARCHITECTURE.md. Технический механизм для нескольких срезов принадлежит платформе. Запросите у хоста доступ к данным среза. Для каждого ограничения проверьте отказ на примере нарушения и успех на корректном варианте.",
+        "Consult ARCHITECTURE.md first. A technical mechanism for several slices belongs to the platform. Ask the host for access to the slice's data. For every restriction, check refusal on a violating example and success on a correct one.",
       ] : []), "");
-    out.push("### Куда класть файл", "", table(["Назначение", "Единственный адрес"], places(rules)), "",
-      `В корне допустимы только ${list([...rules.root.files])} и папки ${list([...rules.root.dirs])}. Неиспользуемого нет: пустых папок и пустых файлов не бывает.`, "",
-      `Доступ к истории: ${rules.raw.history.accessNote}.`);
+    out.push("### Where to put a file", "", table(["Purpose", "The only address"], places(rules)), "",
+      `The root allows only ${list([...rules.root.files])} and the folders ${list([...rules.root.dirs])}. Nothing unused: no empty folders, no empty files.`, "",
+      `History access: ${rules.raw.history.accessNote}.`);
   } else if (section === "boundaries") {
     const { deps } = rules;
-    out.push("### Общий технический код", "",
-      "Механизм для нескольких сценариев принадлежит техническому модулю в src/platform. Публичный вход объявляют в правилах доступа. Условия предметной области остаются у владельца сценария.",
-      "Повтор исполняемого кода между разными срезами или между срезом и платформой блокирует сдачу. Проверка ищет совпадения от " +
-        thresholds.duplicateMinTokens + " токенов на " + thresholds.duplicateMinLines + " строках. При проверке изменений учитывается наличие обеих копий в базе.",
-      "Порог длины файла составляет " + thresholds.fileLines + " строк, тестового файла — " + thresholds.testFileLines +
-        ". Для функции это " + thresholds.functionLines + " строк, для тестовой функции — " + thresholds.testFunctionLines +
-        ". Пороги сложности и вложенности составляют " + thresholds.functionComplexity + " и " + thresholds.functionNesting +
-        ". Превышения требуют разбора на ревью и выводятся как предупреждения.", "");
-    out.push("### Доступ к ресурсам", "",
-      "Хост выдаёт срезу его собственные ресурсы. Подключение базы, доступ к файлам и переменным окружения выполняет платформа. Не передавайте срезу необработанное соединение, путь ко всему хранилищу или весь набор настроек. В рабочий код запрещено включать тестовые реализации.",
-      "Перед сдачей проверьте правильный доступ и отказ для чужого среза. Сверьте исходники с выпуском внешней командой canon-check. Материалы для запуска и инструкции должны открываться из чистой копии Git.", "");
-    out.push("### Границы срезов", "",
-      ...(deps.platformInternal.size ? ["- Только платформе и приложению доступны " + list([...deps.platformInternal]) + "."] : []),
-      `- Срез обращается к чужому срезу только через ${list([`${deps.entryDir}/index`])} и \`${deps.contractDir}/\` (типы — через \`export type\`).`,
-      `- Общие псевдонимы клиента: ${deps.publicImports.size ? `${list([...deps.publicImports])} и ` : ""}${list([deps.contractAlias])}; прочие запрещены.`,
-      ...(deps.platformInternal.size ? [`- Платформу сервера срез берёт по пути крейта: любой модуль, кроме внутренних${[...deps.platformModulesRestricted].map(([module, ids]) => ` и \`${module}\` (открыт только срезу ${list([...ids])})`).join("")}; приложение (\`crate::\`) недоступно срезу.`] : []),
-      ...(deps.engineCore ? [`- Ядро движка (\`${deps.engineCore.dir}/\`) экспортирует ровно то, что перечислено в \`${deps.engineCore.contract}\`; контракт не называет типов срезов, ядро не импортирует срезы и приложение. ${deps.engineCore.boundary}`] : []),
-      ...(deps.operations ? ["- В `contract/operations.json` у каждой операции непустой список `callers` с полными ID. Для служебного вызова укажите `serviceActors`. Сервер проверяет выдачу вызывающего среза и полномочия пользователя при каждом обращении. Ответ `returns` со значением `dir` доступен только через `operations::open`."] : []),
-      ...(deps.sliceCycles ? ["- Срезы не образуют цикла: ребро — импорт публичного входа чужого среза или вызов его операции (`operations::call`, операция объявлена в `contract/operations.json` владельца). Импорты только `contract/` и чтения чужих записей (`read_records`) рёбрами не считаются: цикл через чтение записей канон не видит."] : []),
-      `- Данные пишет только владелец: ${list([...rules.ownership.writers])} принимают ключ, равный публичному ID среза-автора${rules.ownership.pathWriters.size ? `; файловые записи (${list([...rules.ownership.pathWriters])}) идут только через привязанный к владельцу \`SliceStore\` (канонические пути выводятся из ID среза, служебные файлы платформы запрещены)` : ""}.`,
-      "Полный ID обязателен в именах операций, командах сборки и публичных ссылках на срез.");
+    out.push("### Shared technical code", "",
+      "A mechanism for several scenarios belongs to a technical module in src/platform. Its public entry is declared in the access rules. Domain conditions stay with the scenario's owner.",
+      "Repeated executable code between slices, or between a slice and the platform, blocks handing in. The check looks for matches of at least " +
+        thresholds.duplicateMinTokens + " tokens over " + thresholds.duplicateMinLines + " lines. When checking changes, the presence of both copies in the base is taken into account.",
+      "The file length limit is " + thresholds.fileLines + " lines, for a test file " + thresholds.testFileLines +
+        ". For a function it is " + thresholds.functionLines + " lines, for a test function " + thresholds.testFunctionLines +
+        ". The complexity and nesting limits are " + thresholds.functionComplexity + " and " + thresholds.functionNesting +
+        ". Exceeding them requires a look in review and is printed as a warning.", "");
+    out.push("### Resource access", "",
+      "The host hands a slice its own resources. The platform connects the database and accesses files and environment variables. Do not give a slice a raw connection, the path to the whole storage or the full set of settings. Test implementations are forbidden in production code.",
+      "Before handing in, check correct access and refusal for another slice. Compare the sources with the release using the external canon-check command. Launch materials and instructions must open from a clean Git copy.", "");
+    out.push("### Slice boundaries", "",
+      ...(deps.platformInternal.size ? ["- Available only to the platform and the application: " + list([...deps.platformInternal]) + "."] : []),
+      `- A slice reaches another slice only through ${list([`${deps.entryDir}/index`])} and \`${deps.contractDir}/\` (types through \`export type\`).`,
+      `- Common client aliases: ${deps.publicImports.size ? `${list([...deps.publicImports])} and ` : ""}${list([deps.contractAlias])}; others are forbidden.`,
+      ...(deps.platformInternal.size ? [`- A slice takes the server platform by crate path: any module except the internal ones${[...deps.platformModulesRestricted].map(([module, ids]) => ` and \`${module}\` (open only to slice ${list([...ids])})`).join("")}; the application (\`crate::\`) is not available to a slice.`] : []),
+      ...(deps.engineCore ? [`- The engine core (\`${deps.engineCore.dir}/\`) exports exactly what \`${deps.engineCore.contract}\` lists; the contract names no slice types, the core imports neither slices nor the application. ${deps.engineCore.boundary}`] : []),
+      ...(deps.operations ? ["- In `contract/operations.json` every operation has a non-empty `callers` list of full IDs. For a service call give `serviceActors`. The server checks the calling slice's grant and the user's rights on every call. A `returns` answer of `dir` is available only through `operations::open`."] : []),
+      ...(deps.sliceCycles ? ["- Slices form no cycle: an edge is an import of another slice's public entry or a call of its operation (`operations::call`, declared in the owner's `contract/operations.json`). Imports of `contract/` only and reads of others' records (`read_records`) are not edges: the canon does not see a cycle through record reads."] : []),
+      `- Only the owner writes data: ${list([...rules.ownership.writers])} take a key equal to the public ID of the authoring slice${rules.ownership.pathWriters.size ? `; file writes (${list([...rules.ownership.pathWriters])}) go only through a \`SliceStore\` bound to the owner (canonical paths are derived from the slice ID, platform service files are forbidden)` : ""}.`,
+      "The full ID is mandatory in operation names, build commands and public references to a slice.");
   } else if (section === "map") {
     const tree = rules.srcTree;
-    out.push("### Карта дерева", "",
-      `Корень проекта вида \`${rules.kind}\`: ${list([...rules.root.files])}; папки ${list([...rules.root.dirs])}. Продукты сборки (${list([...rules.root.products])}) в дерево не входят.`, "",
-      table(["Папка", "Допустимо внутри"], Object.entries(tree).map(([parent, names]) => [`\`src${parent ? `/${parent}` : ""}\``, list(names)])), "",
-      "### Узлы среза", "",
-      table(["Узел", "Адрес", "Роль", "Обязательность"], Object.entries(rules.slice.nodes).map(([name, node]) => {
+    out.push("### Tree map", "",
+      `Root of a \`${rules.kind}\` project: ${list([...rules.root.files])}; folders ${list([...rules.root.dirs])}. Build products (${list([...rules.root.products])}) are not part of the tree.`, "",
+      table(["Folder", "Allowed inside"], Object.entries(tree).map(([parent, names]) => [`\`src${parent ? `/${parent}` : ""}\``, list(names)])), "",
+      "### Slice nodes", "",
+      table(["Node", "Address", "Role", "Required"], Object.entries(rules.slice.nodes).map(([name, node]) => {
         const need = [...(node.required ? [node.required] : []), ...Object.entries(node.requiredFiles ?? {}).map(([f, why]) => `${f} (${why})`)];
-        return [`\`${name}\``, `\`${node.place}\``, node.role, need.join("; ") || "по необходимости"];
+        return [`\`${name}\``, `\`${node.place}\``, node.role, need.join("; ") || "as needed"];
       })), "",
-      `Свалки запрещены: ${list([...rules.bannedNames])} в дереве и ${list([...rules.slice.bannedNames])} внутри среза. В \`decisions/\`: ${rules.decisionsRole}.`, "",
-      `Секреты, ключи, базы и данные установки в исходники не входят: ${list(rules.sources.excludeGlobs)}; шаблон переменных (${list([...rules.sources.templates])}) допустим только без значений.`, "",
-      `Доступ к истории: ${rules.raw.history.accessNote}.`);
+      `Dumping grounds are forbidden: ${list([...rules.bannedNames])} in the tree and ${list([...rules.slice.bannedNames])} inside a slice. In \`decisions/\`: ${rules.decisionsRole}.`, "",
+      `Secrets, keys, databases and installation data stay out of the sources: ${list(rules.sources.excludeGlobs)}; a variable template (${list([...rules.sources.templates])}) is allowed only without values.`, "",
+      `History access: ${rules.raw.history.accessNote}.`);
   } else {
-    throw new Error(`Памятка не предусмотрена для ${file}`);
+    throw new Error(`No memo is defined for ${file}`);
   }
   return out.join("\n") + "\n";
 }
@@ -98,10 +98,10 @@ export function memoErrors({ root = ".", rules: override } = {}) {
   const errors = [];
   for (const file of Object.keys(rules.memo)) {
     const full = join(root, file);
-    if (!existsSync(full)) { errors.push(`${file}: нет файла (в нём живёт памятка канона)`); continue; }
+    if (!existsSync(full)) { errors.push(`${file}: file missing (the canon memo lives in it)`); continue; }
     const parts = split(readFileSync(full, "utf8"));
-    if (!parts) { errors.push(`${file}: нет меток ${BEGIN} … ${END} (ровно одна пара) для памятки канона`); continue; }
-    if (parts.inside !== `\n${renderMemo(file, rules)}`) errors.push(`${file}: памятка расходится с standard/canon/rules.json (пересоберите: node standard/memo.mjs --write)`);
+    if (!parts) { errors.push(`${file}: no ${BEGIN} … ${END} marks (exactly one pair) for the canon memo`); continue; }
+    if (parts.inside !== `\n${renderMemo(file, rules)}`) errors.push(`${file}: the memo differs from standard/canon/rules.json (regenerate: node standard/memo.mjs --write)`);
   }
   return errors;
 }
@@ -113,7 +113,7 @@ export function writeMemo({ root = ".", rules: override } = {}) {
   for (const file of Object.keys(rules.memo)) {
     const full = join(root, file);
     const parts = split(readFileSync(full, "utf8"));
-    if (!parts) throw new Error(`${file}: нет меток ${BEGIN} … ${END}`);
+    if (!parts) throw new Error(`${file}: no ${BEGIN} … ${END} marks`);
     const next = `${parts.before}\n${renderMemo(file, rules)}${parts.after}`;
     if (next !== `${parts.before}${parts.inside}${parts.after}`) { writeFileSync(full, next); changed.push(file); }
   }
@@ -123,9 +123,9 @@ export function writeMemo({ root = ".", rules: override } = {}) {
 if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url))) {
   if (process.argv[2] === "--write") {
     const changed = writeMemo({ root: process.argv[3] ?? "." });
-    console.log(changed.length ? `Памятка обновлена: ${changed.join(", ")}` : "Памятка уже актуальна");
+    console.log(changed.length ? `Memo updated: ${changed.join(", ")}` : "The memo is already up to date");
   } else {
     const errors = memoErrors({ root: process.argv[2] ?? "." });
-    if (errors.length) { console.error(errors.join("\n")); process.exitCode = 1; } else console.log("Памятка: OK");
+    if (errors.length) { console.error(errors.join("\n")); process.exitCode = 1; } else console.log("Memo: OK");
   }
 }

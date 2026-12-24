@@ -592,7 +592,7 @@ pub fn leave() -> bool {
     leaving
 }
 
-/// «Обновить сейчас»: a person asked, also for a version that failed before.
+/// "Update now": a person asked, also for a version that failed before.
 pub fn install_now() {
     tokio::spawn(install(true));
 }

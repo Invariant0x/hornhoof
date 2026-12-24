@@ -1,12 +1,12 @@
 {
   "id": "shared/settings",
   "screen": true,
-  "title": "Настройки приложения и сведения об установке",
+  "title": "Application settings and installation details",
   "acceptance": [
-    "Пользователь выбирает язык и движение звёзд. Изменение имени корабля доступно владельцу.",
-    "Вошедшие участники видят версию работающего сервера и ссылку на проект. Участникам недоступны имя компьютера и лимиты.",
-    "Капитан отдельно видит текущие лимиты Docker и квоту файлов. Отсутствующие данные не подменяются значениями по умолчанию.",
-    "Для допустимого имени установки, целых процентов процессора и памяти от 10 до 100 и квоты от 1 до 4096 ГиБ можно скопировать команду установщика. Приложение не выполняет её и не меняет лимиты само.",
-    "Владелец видит новую версию Hornhoof одним окном «обновить сейчас или позже» и может включить автоматическое обновление. Неудавшаяся версия не берётся снова без нажатия."
+    "The user chooses language and star motion. Changing the ship name is available to the owner.",
+    "Signed-in members see the running server version and a link to the project. Computer name and limits are not available to members.",
+    "The captain separately sees the current Docker limits and file quota. Missing data is not replaced by defaults.",
+    "For a valid installation name, whole CPU and memory percentages from 10 to 100 and a quota from 1 to 4096 GiB, the installer command can be copied. The application does not run it or change limits itself.",
+    "The owner sees a new Hornhoof version as one «обновить сейчас или позже» window and can enable automatic update. A failed version is not taken again without a press."
   ]
 }

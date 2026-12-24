@@ -14,7 +14,7 @@ import { standardRoot } from "./canon-check.mjs";
 // the rules plus a project.json: project_id (permanent), title, owner, kind, targets and the pin of the release of the canon.
 
 const fail = (message) => { throw new Error(message); };
-const render = (text, values) => text.replace(/\{\{(\w+)\}\}/g, (_, key) => values[key] ?? fail(`шаблон: нет значения для {{${key}}}`));
+const render = (text, values) => text.replace(/\{\{(\w+)\}\}/g, (_, key) => values[key] ?? fail(`template: no value for {{${key}}}`));
 
 function copyTree(from, to) {
   const copied = [];
@@ -61,12 +61,12 @@ function atomic(zones, work) {
 }
 
 function releaseOf(systemDir, releaseId) {
-  if (!systemDir) fail("--system: укажите каталог выпусков вне проекта");
+  if (!systemDir) fail("--system: give the releases folder outside the project");
   const release = readRelease(systemDir, releaseId);
   const { dir, manifest, hash, version } = release;
   if (manifest.release_id !== releaseId || manifest.version !== version || manifest.sha256 !== hash ||
       manifest.canon_rules_hash !== sha256(readFileSync(join(dir, "standard/canon/rules.json")))) {
-    fail("манифест не соответствует содержимому выпуска " + releaseId);
+    fail("the manifest does not match the content of release " + releaseId);
   }
   return release;
 }
@@ -74,7 +74,7 @@ function releaseOf(systemDir, releaseId) {
 function checkPin(project, release) {
   const pin = project.canon;
   if (pin?.release_id !== release.manifest.release_id || pin?.version !== release.version)
-    fail("пин проекта отличается от запрошенного выпуска, требуется отдельная миграция");
+    fail("the project pin differs from the requested release, a separate migration is required");
 }
 
 /** Writes what the rules ask for the given targets; an existing file is never touched. Returns the paths created. */
@@ -96,9 +96,9 @@ function finish({ root, rules, spec, created, kind }) {
   writeMemo({ root, rules });
   const errors = completeCanonErrors({ root, rules });
   if (kind !== "no-code") try { validateBoundaries(["all"], { root, rules }); } catch (error) { errors.push(...String(error.message).split("\n")); }
-  if (errors.length) fail(`созданный проект не проходит канон:\n${errors.join("\n")}`);
+  if (errors.length) fail(`the created project fails the canon:\n${errors.join("\n")}`);
   const engine = rulesFor(root, { rules }).deps.engineCore;
-  return [`Создано файлов: ${created.length}`, `проверено: дерево и границы; не проверялись: ${spec.notChecked}`, ...(engine ? [`граница проверки: ${engine.boundary}`] : [])];
+  return [`Files created: ${created.length}`, `checked: tree and boundaries; not checked: ${spec.notChecked}`, ...(engine ? [`limit of the check: ${engine.boundary}`] : [])];
 }
 
 function copyStandard({ repo, release, shared }) {
@@ -107,22 +107,22 @@ function copyStandard({ repo, release, shared }) {
   const mine = new Map(listFiles(target).map((rel) => [rel, sha256(readFileSync(join(target, rel)))]));
   const theirs = listFiles(join(release.dir, "standard"));
   const same = theirs.length === mine.size && theirs.every((rel) => mine.get(rel) === sha256(readFileSync(join(release.dir, "standard", rel))));
-  if (!same && !shared) fail("standard/ в проекте не равен выпуску " + release.manifest.release_id);
-  if (!same && shared) fail(`standard/ в корне общего репозитория не равен выпуску ${release.manifest.release_id}`);
+  if (!same && !shared) fail("standard/ in the project differs from release " + release.manifest.release_id);
+  if (!same && shared) fail(`standard/ in the root of the shared repository differs from release ${release.manifest.release_id}`);
   return [];
 }
 
 /** Creates a project (or completes an existing one of the same kind); returns `{ root, project, created, report }`. */
 export function createProject({ kind, slug, title, owner, targets = [], root, shared = false, systemDir, releaseId, rules: override }) {
-  if (!root) fail("--root: укажите корень (отдельный репозиторий — его корень; общий — корень репозитория с --shared)");
+  if (!root) fail("--root: give the root (a separate repository: its root; shared: the root of the repository with --shared)");
   const release = releaseOf(systemDir, releaseId);
   const raw = override ?? loadRules(join(release.dir, "standard/canon/rules.json"));
-  const spec = raw.kinds[kind] ?? fail(`неизвестный вид «${kind}» (виды: ${Object.keys(raw.kinds).filter((name) => raw.kinds[name].generate.length).join(", ")})`);
-  if (!spec.generate.length) fail(`вид «${kind}» генератор не создаёт`);
-  if (!new RegExp(`^${raw.slices.id.slug}$`).test(slug ?? "")) fail(`slug «${slug}»: строчные буквы, цифры и дефис, начинается с буквы`);
-  for (const target of targets) if (!spec.targets.includes(target)) fail(`цель «${target}» не входит в вид ${kind} (допустимы: ${spec.targets.join(", ") || "нет"})`);
-  if (spec.targets.length && !targets.length) fail(`вид ${kind}: нужна хотя бы одна цель (${spec.targets.join(", ")})`);
-  if (!spec.targets.length && targets.length) fail(`вид ${kind} целей не имеет`);
+  const spec = raw.kinds[kind] ?? fail(`unknown kind "${kind}" (kinds: ${Object.keys(raw.kinds).filter((name) => raw.kinds[name].generate.length).join(", ")})`);
+  if (!spec.generate.length) fail(`the generator does not create kind "${kind}"`);
+  if (!new RegExp(`^${raw.slices.id.slug}$`).test(slug ?? "")) fail(`slug "${slug}": lowercase letters, digits and hyphen, starting with a letter`);
+  for (const target of targets) if (!spec.targets.includes(target)) fail(`target "${target}" is not part of kind ${kind} (allowed: ${spec.targets.join(", ") || "none"})`);
+  if (spec.targets.length && !targets.length) fail(`kind ${kind}: at least one target is required (${spec.targets.join(", ")})`);
+  if (!spec.targets.length && targets.length) fail(`kind ${kind} has no targets`);
   const base = resolve(root);
   const zones = !shared || !existsSync(base) ? [base] : [join(base, "standard"), join(base, raw.layout.sharedProjects)];
   return atomic(zones, () => build({ kind, slug, title, owner, targets, shared, raw, spec, release, base }));
@@ -138,7 +138,7 @@ function build({ kind, slug, title, owner, targets, shared, raw, spec, release, 
   if (existsSync(file)) {
     project = JSON.parse(readFileSync(file, "utf8"));
     checkPin(project, release);
-    if (project.kind !== kind) fail(`в ${projectRoot} уже есть проект другого вида (${project.kind})`);
+    if (project.kind !== kind) fail(`${projectRoot} already holds a project of another kind (${project.kind})`);
   } else {
     project = { project_id: shared ? projectRoot.split("/").at(-1) : `p-${slug}-${randomBytes(3).toString("hex")}`, title, owner, kind, targets: [], canon: { version: release.manifest.version, release_id: release.manifest.release_id } };
     mkdirSync(projectRoot, { recursive: true });
@@ -158,13 +158,13 @@ function build({ kind, slug, title, owner, targets, shared, raw, spec, release, 
 
 /** Adds a target to an existing project: only the nodes of that target are created. */
 export function addTarget({ root, target, rules: override, systemDir = process.env.CANON_SYSTEM_DIR, releaseId }) {
-  const file = join(resolve(root ?? fail("--root: укажите корень проекта")), PROJECT_FILE);
-  if (!existsSync(file)) fail(`${file}: нет project.json; проект создаётся командой project create`);
+  const file = join(resolve(root ?? fail("--root: give the project root")), PROJECT_FILE);
+  if (!existsSync(file)) fail(`${file}: no project.json; a project is created with project create`);
   const project = JSON.parse(readFileSync(file, "utf8"));
   const release = releaseOf(systemDir, releaseId ?? project.canon?.release_id);
   checkPin(project, release);
   const repo = standardRoot(resolve(root));
-  if (!existsSync(join(repo, "standard"))) fail("standard/ отсутствует, требуются файлы выпуска");
+  if (!existsSync(join(repo, "standard"))) fail("standard/ is missing, release files are required");
   copyStandard({ repo, release, shared: repo !== resolve(root) });
   const raw = override ?? loadRules(join(release.dir, "standard/canon/rules.json"));
   const templates = join(release.dir, "standard/template/project");
@@ -172,9 +172,9 @@ export function addTarget({ root, target, rules: override, systemDir = process.e
 }
 
 function addTargetNow({ root, target, file, project, raw, templates }) {
-  const spec = raw.kinds[project.kind] ?? fail(`неизвестный вид «${project.kind}»`);
-  if (!spec.targets.includes(target)) fail(`цель «${target}» не входит в вид ${project.kind} (допустимы: ${spec.targets.join(", ") || "нет"})`);
-  if (project.targets.includes(target)) return { root: resolve(root), project, created: [], report: [`цель ${target} уже есть: ничего не создано`] };
+  const spec = raw.kinds[project.kind] ?? fail(`unknown kind "${project.kind}"`);
+  if (!spec.targets.includes(target)) fail(`target "${target}" is not part of kind ${project.kind} (allowed: ${spec.targets.join(", ") || "none"})`);
+  if (project.targets.includes(target)) return { root: resolve(root), project, created: [], report: [`target ${target} already exists: nothing created`] };
   project.targets = [...project.targets, target];
   writeFileSync(file, `${JSON.stringify(project, null, 2)}\n`);
   const values = { title: project.title, slug: project.project_id.replace(/^p-(.*)-[0-9a-f]{6}$/, "$1"), project_id: project.project_id, kind: project.kind, kindTitle: spec.title, version: project.canon.version };

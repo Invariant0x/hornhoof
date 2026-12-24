@@ -14,7 +14,7 @@
     "feature": "node standard/feature.mjs",
     "test": "npm run check -- all",
     "start": "npm run build && cargo run --locked",
-    "lint": "oxlint --deny-warnings src stack/bridge stack/art standard"
+    "lint": "oxlint --deny-warnings src stack/bridge stack/art standard && node stack/kit/english.mjs"
   },
   "dependencies": {
     "@xterm/addon-fit": "0.10.0",

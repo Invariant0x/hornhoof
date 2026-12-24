@@ -12,8 +12,8 @@ export const createSendLive =
   ({ backend, request }: LivePorts): LiveRequest =>
   (who, body, signal, options) => {
     const url = backend(who.machineId) + "/session";
-    // Закрытие сессии при pagehide/перезагрузке должно дойти до сервера: keepalive нужен только для detach.
-    // Идём напрямую через общий api, чтобы сохранить ApiError и status (в том числе 409). Повторов нет.
+    // Closing on pagehide/reload must reach the server: keepalive is needed only for detach.
+    // Goes through the shared api to keep ApiError and status (including 409). No retries.
     if (options?.keepalive === true && body.action === "detach") {
       return api(url, { method: "POST", body: JSON.stringify(body), signal, keepalive: true });
     }

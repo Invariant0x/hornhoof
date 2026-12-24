@@ -333,7 +333,7 @@ test("operational gating controls meeting button, fail-safe inactive agents, con
   expect(subsHtml).toContain("Mac Air");
   expect(subsHtml).toContain('data-tone="primary"');
 
-  // Terminology consistency across en, ru, pt-BR (Devices / Computers / Phones, no Machine/Машина/Máquina or hardcoded Mira).
+  // Terminology consistency across en, ru, pt-BR (Devices / Computers / Phones, no Machine/Máquina or its Russian, no hardcoded Mira).
   function CopyProbe() {
     const words = useCrewCopy();
     return <pre>{JSON.stringify(Object.values(words))}</pre>;

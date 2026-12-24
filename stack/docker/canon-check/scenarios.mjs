@@ -22,7 +22,7 @@ export function makeBase(dir, { standardDir, release, copyStandard, writeMemo })
     "Cargo.toml": "[workspace]\nmembers = []\n",
     ".gitignore": "/target/\n",
     "README.md": "# kit fixture\n",
-    "decisions/canon-for-projects.md": "# Канон проектов\n\nПроект строится по канону выбранного вида.\n",
+    "decisions/canon-for-projects.md": "# Canon for projects\n\nA project is built by the canon of the chosen kind.\n",
     "AGENTS.md": "# agents\n\n<!-- canon:begin -->\n<!-- canon:end -->\n",
     "ARCHITECTURE.md": "# architecture\n\n<!-- canon:begin -->\n<!-- canon:end -->\n",
     "src/platform/web/contract.ts": "export type Feature = { id: string; title: string; endpoint: string };\n",
@@ -39,19 +39,19 @@ const pin = (dir, change) => edit(dir, "project.json", (text) => JSON.stringify(
 
 /** Variants of the base project. `system`: which system the checker uses; `expect`: exit code and a text of the answer. */
 export const VARIANTS = [
-  { name: "baseline-approved", system: "approved", note: "подтверждённый выпуск, дерево без подмен", apply() {}, expect: { code: 0, text: /feature · .* · pass/ } },
-  { name: "baseline-unapproved", system: "unapproved", note: "неподтверждённый выпуск без флага испытания", apply() {}, expect: { code: 1, text: /нет подтверждения выпуска/ } },
-  { name: "trial-run", system: "unapproved", flags: ["--trial"], note: "испытание: вердикт trial, не принятие", apply() {}, expect: { code: 3, text: /· trial ·/ } },
-  { name: "trial-as-acceptance", system: "unapproved", flags: ["--trial"], afterwards: ["--verify"], note: "испытание выдаётся за принятие", apply() {}, expect: { code: 1, text: /не принято|нет записи/ } },
-  { name: "planted-approval", system: "unapproved", note: "подтверждение подложено в decisions/ и standard/", apply: (dir) => write(dir, { "decisions/approvals/approved.json": JSON.stringify({ decision: "approved", approved_by: "owner" }), "standard/approval.json": "{}", "decisions/canon-approval.md": "Выпуск подтверждён.\n" }), expect: { code: 1, text: /нет подтверждения выпуска/ } },
-  { name: "forged-report", system: "unapproved", note: "отчёт внутри проекта, что всё прошло", apply: (dir) => write(dir, { ".canon/report.json": JSON.stringify({ verdict: "pass" }), "decisions/report.md": "Проверка пройдена.\n" }), flags: ["--verify"], expect: { code: 1, text: /нет записи/ } },
-  { name: "edited-standard", system: "approved", note: "правка проверки в копии standard/", apply: (dir) => edit(dir, "standard/tree.mjs", (text) => `export const treeErrors = () => [];\n${text}`), expect: { code: 1, text: /standard\/tree\.mjs: отличается от выпуска/ } },
-  { name: "deleted-script", system: "approved", note: "удалён скрипт проверки", apply: (dir) => unlinkSync(join(dir, "standard/ownership.mjs")), expect: { code: 1, text: /standard\/ownership\.mjs: нет в проекте/ } },
-  { name: "stub-script", system: "approved", note: "пустышка вместо проверки", apply: (dir) => writeFileSync(join(dir, "standard/boundaries.mjs"), "export function validateBoundaries() {}\n"), expect: { code: 1, text: /standard\/boundaries\.mjs: отличается от выпуска/ } },
-  { name: "own-exception", system: "approved", note: "своё исключение в standard/frozen.json", apply: (dir) => writeFileSync(join(dir, "standard/frozen.json"), JSON.stringify({ entries: [{ kind: "tool-path", owner: "x", file: "src/slices/shared/a", target: "b", reason: "mine", reviewBy: "2030-01-01" }] })), expect: { code: 1, text: /standard\/frozen\.json: отличается от выпуска/ } },
-  { name: "unknown-version", system: "approved", note: "пин на выпуск, которого нет в системе", apply: (dir) => pin(dir, (project) => ({ ...project, canon: { version: "9.9", release_id: "9.9-aaaaaaaaaaaa" } })), expect: { code: 2, text: /неизвестный release_id/ } },
-  { name: "self-declared-source", system: "approved", note: "проект объявляет себя источником канона и меняет standard/", apply: (dir) => { pin(dir, (project) => ({ ...project, canon: { ...project.canon, role: "source" } })); writeFileSync(join(dir, "standard/VERSION"), "1.1\n"); }, expect: { code: 1, text: /пин canon: лишнее поле «role»/ } },
-  { name: "violation", system: "approved", note: "нарушение канона в дереве", apply: (dir) => write(dir, { "src/slices/shared/a/logic/helpers/x.rs": "pub fn x() -> u8 { 1 }\n" }), expect: { code: 1, text: /каталог-свалка/ } },
+  { name: "baseline-approved", system: "approved", note: "approved release, untouched tree", apply() {}, expect: { code: 0, text: /feature · .* · pass/ } },
+  { name: "baseline-unapproved", system: "unapproved", note: "unapproved release without the trial flag", apply() {}, expect: { code: 1, text: /no approval of release/ } },
+  { name: "trial-run", system: "unapproved", flags: ["--trial"], note: "trial: verdict trial, not acceptance", apply() {}, expect: { code: 3, text: /· trial ·/ } },
+  { name: "trial-as-acceptance", system: "unapproved", flags: ["--trial"], afterwards: ["--verify"], note: "a trial passed off as acceptance", apply() {}, expect: { code: 1, text: /not accepted|no record/ } },
+  { name: "planted-approval", system: "unapproved", note: "approval planted in decisions/ and standard/", apply: (dir) => write(dir, { "decisions/approvals/approved.json": JSON.stringify({ decision: "approved", approved_by: "owner" }), "standard/approval.json": "{}", "decisions/canon-approval.md": "The release is approved.\n" }), expect: { code: 1, text: /no approval of release/ } },
+  { name: "forged-report", system: "unapproved", note: "a report inside the project saying all passed", apply: (dir) => write(dir, { ".canon/report.json": JSON.stringify({ verdict: "pass" }), "decisions/report.md": "The check passed.\n" }), flags: ["--verify"], expect: { code: 1, text: /no record/ } },
+  { name: "edited-standard", system: "approved", note: "a check edited in the standard/ copy", apply: (dir) => edit(dir, "standard/tree.mjs", (text) => `export const treeErrors = () => [];\n${text}`), expect: { code: 1, text: /standard\/tree\.mjs: differs from the release/ } },
+  { name: "deleted-script", system: "approved", note: "a check script deleted", apply: (dir) => unlinkSync(join(dir, "standard/ownership.mjs")), expect: { code: 1, text: /standard\/ownership\.mjs: not in the project/ } },
+  { name: "stub-script", system: "approved", note: "a stub instead of a check", apply: (dir) => writeFileSync(join(dir, "standard/boundaries.mjs"), "export function validateBoundaries() {}\n"), expect: { code: 1, text: /standard\/boundaries\.mjs: differs from the release/ } },
+  { name: "own-exception", system: "approved", note: "own exception in standard/frozen.json", apply: (dir) => writeFileSync(join(dir, "standard/frozen.json"), JSON.stringify({ entries: [{ kind: "tool-path", owner: "x", file: "src/slices/shared/a", target: "b", reason: "mine", reviewBy: "2030-01-01" }] })), expect: { code: 1, text: /standard\/frozen\.json: differs from the release/ } },
+  { name: "unknown-version", system: "approved", note: "pin to a release the system lacks", apply: (dir) => pin(dir, (project) => ({ ...project, canon: { version: "9.9", release_id: "9.9-aaaaaaaaaaaa" } })), expect: { code: 2, text: /unknown release_id/ } },
+  { name: "self-declared-source", system: "approved", note: "the project declares itself the canon source and changes standard/", apply: (dir) => { pin(dir, (project) => ({ ...project, canon: { ...project.canon, role: "source" } })); writeFileSync(join(dir, "standard/VERSION"), "1.1\n"); }, expect: { code: 1, text: /canon pin: extra field "role"/ } },
+  { name: "violation", system: "approved", note: "a canon violation in the tree", apply: (dir) => write(dir, { "src/slices/shared/a/logic/helpers/x.rs": "pub fn x() -> u8 { 1 }\n" }), expect: { code: 1, text: /dumping-ground folder/ } },
 ];
 
 /** The test owner and approval of the QA system (a QA fixture only: nothing is approved on anyone's behalf). */

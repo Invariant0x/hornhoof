@@ -79,18 +79,18 @@ test("positive sample: a canonical tree passes the tree, ownership, contract and
 
 test("sample 1: a wrong path fails the tree check (rule in the server, helpers, an empty folder, a stub)", (t) => {
   for (const [name, files, pattern] of [
-    ["rule document in src/app/server", { "src/app/server/src/document.rs": "pub fn rule() -> u8 { 1 }\n" }, /правило данных принадлежит срезу/],
-    ["helpers folder", { "src/slices/shared/a/logic/helpers/x.rs": "pub fn x() -> u8 { 1 }\n" }, /каталог-свалка/],
-    ["misc folder outside slices", { "src/platform/web/misc/x.ts": "export const x = 1;\n" }, /каталог-свалка/],
-    ["utils folder in a slice", { "src/slices/shared/a/ui/web/utils/x.ts": "export const x = 1;\n" }, /каталог-свалка в срезе/],
-    ["stub file", { "src/slices/shared/a/ui/web/todo.ts": "// TODO\n" }, /пустая заглушка/],
-    ["gitkeep", { "src/slices/shared/a/logic/.gitkeep": "" }, /пустая заглушка/],
-    ["extra node in a slice", { "src/slices/shared/a/notes.md": "text\n" }, /лишний узел/],
-    ["slice without tests", { "src/slices/shared/c/feature.json": FEATURE("shared/c"), "src/slices/shared/c/logic/api.rs": "fn r() {}\n", "src/slices/shared/c/ui/web/view.tsx": VIEW }, /нет обязательного узла/],
-    ["id not first", { "src/slices/shared/b/feature.json": JSON.stringify({ title: "B", id: "shared/b", acceptance: ["x"] }) }, /id должно быть первым/],
-    ["folder disagrees with its complete id", { "src/slices/shared/d/feature.json": FEATURE("shared/e"), "src/slices/shared/d/logic/api.rs": "fn r() {}\n", "src/slices/shared/d/ui/web/view.tsx": VIEW, "src/slices/shared/d/tests/view.test.tsx": SPEC }, /не совпадает с id/],
-    ["unlisted root file", { "notes.txt": "x\n" }, /не входит в перечень корня/],
-    ["unlisted folder in src", { "src/misc2/x.ts": "export const x = 1;\n" }, /не входит в дерево/],
+    ["rule document in src/app/server", { "src/app/server/src/document.rs": "pub fn rule() -> u8 { 1 }\n" }, /a data rule belongs to the slice/],
+    ["helpers folder", { "src/slices/shared/a/logic/helpers/x.rs": "pub fn x() -> u8 { 1 }\n" }, /dumping-ground folder/],
+    ["misc folder outside slices", { "src/platform/web/misc/x.ts": "export const x = 1;\n" }, /dumping-ground folder/],
+    ["utils folder in a slice", { "src/slices/shared/a/ui/web/utils/x.ts": "export const x = 1;\n" }, /dumping-ground folder in a slice/],
+    ["stub file", { "src/slices/shared/a/ui/web/todo.ts": "// TODO\n" }, /empty stub/],
+    ["gitkeep", { "src/slices/shared/a/logic/.gitkeep": "" }, /empty stub/],
+    ["extra node in a slice", { "src/slices/shared/a/notes.md": "text\n" }, /extra node/],
+    ["slice without tests", { "src/slices/shared/c/feature.json": FEATURE("shared/c"), "src/slices/shared/c/logic/api.rs": "fn r() {}\n", "src/slices/shared/c/ui/web/view.tsx": VIEW }, /required node is missing/],
+    ["id not first", { "src/slices/shared/b/feature.json": JSON.stringify({ title: "B", id: "shared/b", acceptance: ["x"] }) }, /id field must be first/],
+    ["folder disagrees with its complete id", { "src/slices/shared/d/feature.json": FEATURE("shared/e"), "src/slices/shared/d/logic/api.rs": "fn r() {}\n", "src/slices/shared/d/ui/web/view.tsx": VIEW, "src/slices/shared/d/tests/view.test.tsx": SPEC }, /does not match id/],
+    ["unlisted root file", { "notes.txt": "x\n" }, /not in the root list/],
+    ["unlisted folder in src", { "src/misc2/x.ts": "export const x = 1;\n" }, /not part of the tree/],
   ]) {
     const root = fixture(t, files);
     failing(treeErrors({ root }), pattern);
@@ -98,20 +98,20 @@ test("sample 1: a wrong path fails the tree check (rule in the server, helpers, 
   }
   const empty = fixture(t);
   mkdirSync(join(empty, "src/slices/shared/a/ui/web/empty"), { recursive: true });
-  failing(treeErrors({ root: empty }), /пустая папка/);
+  failing(treeErrors({ root: empty }), /empty folder/);
 });
 
 test("src/platform holds the crates core, resources, server and the web layer; any other folder fails", (t) => {
   const server = fixture(t, { "src/platform/server/src/lib.rs": "pub mod catalog;\n", "src/platform/server/Cargo.toml": "[package]\nname = \"app-platform\"\n" });
   assert.deepEqual(treeErrors({ root: server }), []);
   const other = fixture(t, { "src/platform/engine2/lib.rs": "pub fn x() {}\n" });
-  failing(treeErrors({ root: other }), /src\/platform\/engine2: не входит в дерево/);
+  failing(treeErrors({ root: other }), /src\/platform\/engine2: not part of the tree/);
 });
 
 test("old folders are errors: workspace, worlds, core, infrastructure", (t) => {
   for (const old of ["shared/features/old/feature.json", "directions/ship/README.md", "core/Cargo.toml", "infrastructure/server/Cargo.toml"]) {
     const root = fixture(t, { [old]: "{}\n" });
-    failing(treeErrors({ root }), new RegExp(`${old.split("/")[0]}: не входит в перечень корня`));
+    failing(treeErrors({ root }), new RegExp(`${old.split("/")[0]}: not in the root list`));
   }
 });
 
@@ -120,9 +120,9 @@ test("sample 2: importing the inside of another slice fails; the public entry an
     "src/slices/shared/a/ui/web/Internal.tsx": "export const inner = 1;\n",
     "src/slices/shared/b/ui/web/Bad.tsx": 'import { inner } from "../../../a/ui/web/Internal";\nexport default inner;\n',
   });
-  assert.throws(() => validateBoundaries(["all"], { root: bad }), /импорт внутренностей чужого среза shared\/a/);
+  assert.throws(() => validateBoundaries(["all"], { root: bad }), /import of another slice's internals shared\/a/);
   const logic = fixture(t, { "src/slices/shared/b/ui/web/Bad.tsx": 'import "../../../a/logic/api";\n' });
-  assert.throws(() => validateBoundaries(["all"], { root: logic }), /чужого среза shared\/a/);
+  assert.throws(() => validateBoundaries(["all"], { root: logic }), /another slice.{0,3}s? ?.*shared\/a/);
   const good = fixture(t, {
     "src/slices/shared/b/ui/web/Good.tsx": 'import A from "../../../a/ui/web/index";\nimport type { Reading } from "../../../a/contract/shape";\nexport default A;\nexport type { Reading };\n',
   });
@@ -132,10 +132,10 @@ test("sample 2: importing the inside of another slice fails; the public entry an
 test("sample 6: a slice does not reach into the application; the platform comes from app_platform, its internal modules stay closed", (t) => {
   const rust = (body) => fixture(t, { "src/slices/shared/a/logic/api.rs": body });
   for (const [what, body, pattern] of [
-    ["crate::storage", "use crate::storage::Store;\n", /срез обращается к приложению: crate::storage/],
-    ["crate::documents path", "fn f() { crate::documents::read_records(&[]); }\n", /срез обращается к приложению: crate::documents/],
-    ["an app item", "fn f() { crate::install_catalog(); }\n", /срез обращается к приложению: crate::install_catalog/],
-    ["app_server", "use app_server::x;\n", /срез обращается к приложению: app_server/],
+    ["crate::storage", "use crate::storage::Store;\n", /the slice reaches into the application: crate::storage/],
+    ["crate::documents path", "fn f() { crate::documents::read_records(&[]); }\n", /the slice reaches into the application: crate::documents/],
+    ["an app item", "fn f() { crate::install_catalog(); }\n", /the slice reaches into the application: crate::install_catalog/],
+    ["app_server", "use app_server::x;\n", /the slice reaches into the application: app_server/],
     ["platform session internals", "use app_platform::sessions::Gate;\n", /app_platform::sessions/],
     ["platform catalog", "use app_platform::{storage::Store, catalog};\n", /app_platform::catalog/],
   ]) {
@@ -153,29 +153,29 @@ test("sample 6: a slice does not reach into the application; the platform comes 
   // The crate roots are not services: each of the two folders has its own.
   writeFileSync(join(back, "src/platform/server/src/lib.rs"), "pub mod storage;\n");
   writeFileSync(join(back, "src/app/server/src/lib.rs"), "fn app() {}\n");
-  failing(canonErrors({ root: back }), /src\/app\/server\/src\/storage\.rs: платформенный сервис сервера принадлежит src\/platform\/server/);
+  failing(canonErrors({ root: back }), /src\/app\/server\/src\/storage\.rs: a server platform service belongs in src\/platform\/server/);
   // Ownership still sees a write through the platform crate path.
   const foreignWrite = fixture(t, { "src/slices/shared/a/logic/api.rs": 'fn w() { app_platform::documents::commit_as("shared/b", user, |old| old); }\n' });
-  failing(canonErrors({ root: foreignWrite }), /запись в чужой ключ shared\/b/);
+  failing(canonErrors({ root: foreignWrite }), /write to another's key shared\/b/);
 });
 
 test("sample 7: the Rust rules read resolved paths — aliases, globs, groups and raw identifiers hide nothing (Neon M02 blockers 1–3)", (t) => {
   const bad = (body) => fixture(t, { "src/slices/shared/a/logic/api.rs": body });
   const rejected = [
-    ["glob over the platform crate", "use app_platform::*;\nfn f() { catalog::get(); }\n", /корень app_platform/],
+    ["glob over the platform crate", "use app_platform::*;\nfn f() { catalog::get(); }\n", /the app_platform root/],
     ["leading :: on a forbidden module", "use ::app_platform::catalog;\nfn f() { catalog::get(); }\n", /app_platform::catalog/],
-    ["alias of the platform crate", "use app_platform as p;\nfn f() { p::catalog::get(); }\n", /корень app_platform/],
-    ["extern crate alias", "extern crate app_platform as p;\nfn f() { p::catalog::get(); }\n", /корень app_platform/],
-    ["{self as p} alias", "use app_platform::{self as p};\nfn f() { p::catalog::get(); }\n", /корень app_platform/],
+    ["alias of the platform crate", "use app_platform as p;\nfn f() { p::catalog::get(); }\n", /the app_platform root/],
+    ["extern crate alias", "extern crate app_platform as p;\nfn f() { p::catalog::get(); }\n", /the app_platform root/],
+    ["{self as p} alias", "use app_platform::{self as p};\nfn f() { p::catalog::get(); }\n", /the app_platform root/],
     ["alias of a forbidden module", "use app_platform::sessions as s;\nfn f() { s::Gate; }\n", /app_platform::sessions/],
     ["alias used as a path root", "use app_platform::{documents};\nuse documents as d;\nfn f() { d::x(); }\n\nuse app_platform::catalog as c;\n", /app_platform::catalog/],
-    ["super inside a use group", "use super::{super::frontend};\n", /super::super:: выходит за модуль среза/],
-    ["super in a nested group", "use super::{self, super::{super::y}};\n", /выходит за модуль среза/],
+    ["super inside a use group", "use super::{super::frontend};\n", /super::super:: leaves the slice module/],
+    ["super in a nested group", "use super::{self, super::{super::y}};\n", /leaves the slice module/],
     ["raw platform crate name", "fn f() { r#app_platform::catalog::get(); }\n", /app_platform::catalog/],
-    ["raw neighbour module", "fn f() { super::r#shared_in_b::api::handle(); }\n", /соседний срез Rust: shared_in_b/],
-    ["raw include_str!", 'pub const S: &str = r#include_str!("../../b/logic/api.rs");\n', /чтение внутренностей чужого среза shared\/b/],
-    ["raw #[path]", '#[r#path = "../../b/logic/api.rs"] mod stolen;\n', /путь выходит за пределы границы/],
-    ["raw crate::", "fn f() { r#crate::x(); }\n".replace("r#crate", "crate"), /срез обращается к приложению: crate::x/],
+    ["raw neighbour module", "fn f() { super::r#shared_in_b::api::handle(); }\n", /neighbouring Rust slice: shared_in_b/],
+    ["raw include_str!", 'pub const S: &str = r#include_str!("../../b/logic/api.rs");\n', /reading another slice's internals shared\/b/],
+    ["raw #[path]", '#[r#path = "../../b/logic/api.rs"] mod stolen;\n', /path leaves the boundary/],
+    ["raw crate::", "fn f() { r#crate::x(); }\n".replace("r#crate", "crate"), /the slice reaches into the application: crate::x/],
   ];
   for (const [what, body, pattern] of rejected) assert.throws(() => validateBoundaries(["all"], { root: bad(body) }), pattern, what);
   const accepted = [
@@ -189,10 +189,10 @@ test("sample 7: the Rust rules read resolved paths — aliases, globs, groups an
   for (const [what, body] of accepted) assert.doesNotThrow(() => validateBoundaries(["all"], { root: bad(body) }), what);
   // Writers are read from the same paths: a raw name, a rename in a nested group and a pointer are still seen.
   for (const [what, body, pattern] of [
-    ["raw writer name", 'fn w() { app_platform::documents::r#commit_as("shared/b", user, |old| old); }\n', /запись в чужой ключ shared\/b/],
-    ["rename in a nested group", "use app_platform::{documents::{commit_as as put}};\nfn w() { put(\"shared/b\", user, |old| old); }\n", /переименован в use/],
-    ["rename of a raw writer", "use app_platform::documents::{r#commit_as as put};\n", /переименован в use/],
-    ["raw resource", 'fn w() { app_platform::documents::r#resource("shared/b", RULE); }\n', /запись в чужой ключ shared\/b/],
+    ["raw writer name", 'fn w() { app_platform::documents::r#commit_as("shared/b", user, |old| old); }\n', /write to another's key shared\/b/],
+    ["rename in a nested group", "use app_platform::{documents::{commit_as as put}};\nfn w() { put(\"shared/b\", user, |old| old); }\n", /is renamed in use/],
+    ["rename of a raw writer", "use app_platform::documents::{r#commit_as as put};\n", /is renamed in use/],
+    ["raw resource", 'fn w() { app_platform::documents::r#resource("shared/b", RULE); }\n', /write to another's key shared\/b/],
   ]) failing(canonErrors({ root: bad(body) }), pattern, what);
   assert.deepEqual(canonErrors({ root: bad('fn w() { app_platform::documents::r#commit_as("shared/a", user, |old| old); }\n') }), []);
 });
@@ -217,13 +217,13 @@ test("full IDs identify paths and fixed depths, no empty direction or nested sli
   assert.deepEqual(canonErrors({ root }), []);
   const path = join(root, "src/slices/directions/dating/door/feature.json");
   writeFileSync(path, FEATURE("directions/business/door"));
-  failing(canonErrors({ root }), /не совпадает с id/);
+  failing(canonErrors({ root }), /does not match id/);
   writeFileSync(path, FEATURE("directions/dating/door"));
   mkdirSync(join(root, "src/slices/directions/empty"));
-  failing(canonErrors({ root }), /пустая область|пустая папка/);
+  failing(canonErrors({ root }), /empty scope|empty folder/);
   rmSync(join(root, "src/slices/directions/empty"), { recursive: true });
   write(root, { "src/slices/directions/dating/door/inner/feature.json": FEATURE("directions/dating/inner") });
-  failing(canonErrors({ root }), /лишний узел/);
+  failing(canonErrors({ root }), /extra node/);
 });
 
 test("common cannot import a direction, directions cannot import each other, public common contracts work", t => {
@@ -232,10 +232,10 @@ test("common cannot import a direction, directions cannot import each other, pub
   const entry = "src/slices/directions/dating/door/ui/web/use.ts";
   const app = "directions/dating/door";
   for (const [file, from, spec, error] of [
-    [a, "shared/a", "../../../../directions/dating/door/ui/web", /между областями/],
-    [a, "shared/a", "../../../../directions/dating/door/contract/events", /между областями/],
-    [entry, app, "../../../../business/door/ui/web/index", /между областями/],
-    [entry, app, "../../../../../shared/a/logic/api", /импорт внутренностей/],
+    [a, "shared/a", "../../../../directions/dating/door/ui/web", /between scopes/],
+    [a, "shared/a", "../../../../directions/dating/door/contract/events", /between scopes/],
+    [entry, app, "../../../../business/door/ui/web/index", /between scopes/],
+    [entry, app, "../../../../../shared/a/logic/api", /import of another slice's internals/],
   ]) {
     write(root, { [file]: `export * from "${spec}";\n` });
     assert.throws(() => validateBoundaries(["all"], { root }), error);
@@ -264,8 +264,8 @@ fn visit() { let _ = send(OWNER, &actor, "enter", data); }
   ]) {
     const file = `src/slices/${id}/logic/caller.rs`;
     write(root, { [file]: code });
-    assert.throws(() => validateBoundaries(["all"], { root }), /между областями/);
-    assert.throws(() => validateBoundaries([id], { root }), /между областями/);
+    assert.throws(() => validateBoundaries(["all"], { root }), /between scopes/);
+    assert.throws(() => validateBoundaries([id], { root }), /between scopes/);
     rmSync(join(root, file));
   }
   write(root, { [`src/slices/${from}/logic/caller.rs`]: call("shared/a") });
@@ -286,9 +286,9 @@ test("a web-server slice can be created with only an API, but an explicitly decl
   assert.deepEqual(canonErrors({ root }), []);
   assert.doesNotThrow(() => validateBoundaries(["shared/sample"], { root }));
   writeFileSync(file, JSON.stringify({ ...meta, screen: true }));
-  failing(canonErrors({ root }), /нет объявленного экрана/);
+  failing(canonErrors({ root }), /declared screen is missing/);
   writeFileSync(file, JSON.stringify({ ...meta, screen: "false" }));
-  failing(canonErrors({ root }), /true или false/);
+  failing(canonErrors({ root }), /true or false/);
 });
 
 test("the files a slice root may hold are the files build.rs mounts from logic/", () => {
@@ -300,21 +300,21 @@ test("the files a slice root may hold are the files build.rs mounts from logic/"
 test("sample 8: the platform names no slice — no public ID or /api URL in the code of src/platform, tests aside", (t) => {
   const put = (files) => fixture(t, files);
   for (const [what, files, pattern] of [
-    ["an ID in Rust", { "src/platform/server/src/x.rs": 'fn f() { let _ = "shared/crew"; }\n' }, /x\.rs:1: платформа называет срез shared\/crew/],
+    ["an ID in Rust", { "src/platform/server/src/x.rs": 'fn f() { let _ = "shared/crew"; }\n' }, /x\.rs:1: the platform names slice shared\/crew/],
     ["a world ID in Rust", { "src/platform/server/src/x.rs": 'const A: &str = "directions/ship/shipyard";\n' }, /directions\/ship\/shipyard/],
     ["a URL in Rust", { "src/platform/server/src/x.rs": 'fn f() -> &\'static str { "/api/shared/providers/chat" }\n' }, /shared\/providers/],
-    ["an ID in TypeScript", { "src/platform/web/x.ts": 'export const KEY = "shared/assignments";\n' }, /x\.ts:1: платформа называет срез shared\/assignments/],
+    ["an ID in TypeScript", { "src/platform/web/x.ts": 'export const KEY = "shared/assignments";\n' }, /x\.ts:1: the platform names slice shared\/assignments/],
     ["an ID in a template", { "src/platform/web/x.ts": "export const u = (id: string) => `/api/shared/crew/${id}`;\n" }, /shared\/crew/],
     ["a raw string in Rust", { "src/platform/server/src/x.rs": 'const A: &str = r#"shared/settings"#;\n' }, /shared\/settings/],
     ["in a module that is cfg(not(test))", { "src/platform/server/src/x.rs": '#[cfg(not(test))]\nmod m { pub const A: &str = "shared/crew"; }\n' }, /shared\/crew/],
-    ["an ID in a regex literal", { "src/platform/web/x.ts": "export const W = /^\\/api\\/(?:shared\\/inbox|shared\\/crew)\\//;\n" }, /x\.ts:1: платформа называет срез shared\/inbox/],
+    ["an ID in a regex literal", { "src/platform/web/x.ts": "export const W = /^\\/api\\/(?:shared\\/inbox|shared\\/crew)\\//;\n" }, /x\.ts:1: the platform names slice shared\/inbox/],
     ["a world in a regex literal", { "src/platform/web/x.ts": "export const W = /^\\/(?:directions\\/ship\\/(?:state|log))$/;\n" }, /directions\/ship/],
-    ["an ID in RegExp(string)", { "src/platform/web/x.ts": 'export const W = new RegExp("^shared\\\\/inbox\\\\/state$");\nexport const V = RegExp("directions/ship/x");\n' }, /x\.ts:1,2: платформа называет срез|shared\/inbox/],
+    ["an ID in RegExp(string)", { "src/platform/web/x.ts": 'export const W = new RegExp("^shared\\\\/inbox\\\\/state$");\nexport const V = RegExp("directions/ship/x");\n' }, /x\.ts:1,2: the platform names slice|shared\/inbox/],
     ["an ID in String.raw", { "src/platform/web/x.ts": "export const W = String.raw`^shared\\/crew$`;\n" }, /shared\/crew/],
     ["in a module under another cfg", { "src/platform/server/src/x.rs": '#[cfg(not(any()))]\nmod m { pub const A: &str = "shared/crew"; }\n' }, /shared\/crew/],
   ]) failing(canonErrors({ root: put(files) }), pattern, what);
   // Every line is named: two uses of one ID in a file are one error with both lines.
-  failing(canonErrors({ root: put({ "src/platform/server/src/x.rs": 'const A: &str = "shared/crew";\n\nconst B: &str = "shared/crew";\n' }) }), /x\.rs:1,3: платформа называет срез shared\/crew/);
+  failing(canonErrors({ root: put({ "src/platform/server/src/x.rs": 'const A: &str = "shared/crew";\n\nconst B: &str = "shared/crew";\n' }) }), /x\.rs:1,3: the platform names slice shared\/crew/);
   for (const [what, files] of [
     ["a test module", { "src/platform/server/src/x.rs": '#[cfg(test)]\nmod tests { const A: &str = "shared/crew"; }\n' }],
     ["a test-support fixture module", { "src/platform/server/src/x.rs": '#[cfg(any(test, feature = "test-support"))]\npub mod testing { pub const A: &str = "shared/crew"; }\n' }],
@@ -331,13 +331,13 @@ test("symlinks cannot carry a path past a boundary (Neon M01 BLOCKER-2: P3 and P
   // P3: a link in a's contract/ to its inside, imported by b as if it were the contract.
   const p3 = fixture(t, { ...inner, "src/slices/shared/b/ui/web/Leak.tsx": 'import { inner } from "../../../a/contract/leak";\nexport default inner;\n' });
   symlinkSync("../ui/web/Internal.tsx", join(p3, "src/slices/shared/a/contract/leak.ts"));
-  assert.throws(() => validateBoundaries(["all"], { root: p3 }), /физически ведёт не в его публичную зону/);
-  failing(canonErrors({ root: p3 }), /src\/slices\/shared\/a\/contract\/leak\.ts: симлинк запрещён/);
+  assert.throws(() => validateBoundaries(["all"], { root: p3 }), /physically leads outside its public area/);
+  failing(canonErrors({ root: p3 }), /src\/slices\/shared\/a\/contract\/leak\.ts: a symlink is forbidden/);
   // P11: a link in the host to a slice's inside.
   const p11 = fixture(t, inner);
   mkdirSync(join(p11, "src/app/web"), { recursive: true });
   symlinkSync("../../slices/shared/a/ui/web/Internal.tsx", join(p11, "src/app/web/leak.tsx"));
-  failing(canonErrors({ root: p11 }), /src\/app\/web\/leak\.tsx: симлинк запрещён/);
+  failing(canonErrors({ root: p11 }), /src\/app\/web\/leak\.tsx: a symlink is forbidden/);
   // Positive: the same files without links pass.
   const plain = fixture(t, { ...inner, "src/app/web/main.tsx": 'import A from "../../slices/shared/a/ui/web/index";\nexport default A;\n' });
   assert.deepEqual(canonErrors({ root: plain }), []);
@@ -346,7 +346,7 @@ test("symlinks cannot carry a path past a boundary (Neon M01 BLOCKER-2: P3 and P
 test("decisions/ holds documents, never code (Neon M01 BLOCKER-5: P5)", (t) => {
   for (const name of ["evil.ts", "evil.rs", "tool.mjs", "run.sh", "gen.py"]) {
     const root = fixture(t, { [`decisions/${name}`]: "export const x = 1;\n" });
-    failing(canonErrors({ root }), new RegExp(`decisions/${name.replace(".", "\\.")}: в decisions/ только документы`));
+    failing(canonErrors({ root }), new RegExp(`decisions/${name.replace(".", "\\.")}: in decisions/ documents`));
   }
   const docs = fixture(t, { "decisions/PLAN.md": "# План\n\nТекст.\n", "decisions/planning/features.json": "{\"a\":1}\n" });
   assert.deepEqual(canonErrors({ root: docs }), []);
@@ -363,24 +363,24 @@ test("frozen.json cannot go stale or cover more than it names (Neon M01 BLOCKER-
   // P8: entries for files that do not exist, or whose deviation is gone, are errors.
   const missing = fixture(t, { "standard/frozen.json": frozen(entry({ kind: "foreign-read", file: "src/slices/shared/a/logic/nope.rs", target: "shared/b" }), entry({ kind: "tool-path", owner: "stack/art", file: "stack/art/nope.ts", target: "src/slices/shared/b/ui/web" })) });
   const missingErrors = canonErrors({ root: missing });
-  failing(missingErrors, /nope\.rs больше нет/);
-  failing(missingErrors, /nope\.ts больше нет/);
+  failing(missingErrors, /nope\.rs no longer exists/);
+  failing(missingErrors, /nope\.ts no longer exists/);
   const gone = fixture(t, { "stack/art/tool.ts": 'import A from "../../src/slices/shared/a/ui/web/index";\nexport default A;\n', "standard/frozen.json": frozen(read, tool) });
   const goneErrors = canonErrors({ root: gone });
-  failing(goneErrors, /foreign-read src\/slices\/shared\/a\/logic\/api\.rs → shared\/b больше ничему не соответствует/);
-  failing(goneErrors, /tool-path stack\/art\/tool\.ts → src\/slices\/shared\/b\/ui\/web больше ничему не соответствует/);
+  failing(goneErrors, /foreign-read src\/slices\/shared\/a\/logic\/api\.rs → shared\/b no longer matches anything/);
+  failing(goneErrors, /tool-path stack\/art\/tool\.ts → src\/slices\/shared\/b\/ui\/web no longer matches anything/);
 
   // The deviations themselves are found: unfrozen they fail, frozen they pass, the public entry needs nothing.
   const open = fixture(t, { "src/slices/shared/a/logic/api.rs": readCode, "stack/art/tool.ts": toolCode });
   const openErrors = canonErrors({ root: open });
-  failing(openErrors, /src\/slices\/shared\/a\/logic\/api\.rs: путь в чужой срез src\/slices\/shared\/b/);
-  failing(openErrors, /stack\/art\/tool\.ts: инструмент импортирует внутренности среза src\/slices\/shared\/b\/ui\/web\/view/);
+  failing(openErrors, /src\/slices\/shared\/a\/logic\/api\.rs: path into another slice src\/slices\/shared\/b/);
+  failing(openErrors, /stack\/art\/tool\.ts: a tool imports slice internals src\/slices\/shared\/b\/ui\/web\/view/);
   const covered = fixture(t, { "src/slices/shared/a/logic/api.rs": readCode, "stack/art/tool.ts": toolCode, "standard/frozen.json": frozen(read, tool) });
   assert.deepEqual(canonErrors({ root: covered }), []);
   const viaEntry = fixture(t, { "stack/art/tool.ts": 'import A from "../../src/slices/shared/a/ui/web";\nimport B from "../../src/slices/shared/a/ui/web/index";\nexport { A, B };\n' });
   assert.deepEqual(canonErrors({ root: viaEntry }), [], "the public entry, as a folder or as index, is not a tool-path deviation");
   const wrongFile = fixture(t, { "src/slices/shared/a/logic/api.rs": readCode, "standard/frozen.json": frozen({ ...read, file: "src/slices/shared/a/logic/other.rs" }) });
-  failing(canonErrors({ root: wrongFile }), /путь в чужой срез/);
+  failing(canonErrors({ root: wrongFile }), /path into another slice/);
 
   // P10: the frozen read matches by the path from the root, the exact file and the target slice only.
   const entries = [{ kind: "foreign-read", file: "src/slices/shared/machines/logic/delegation.rs", target: "shared/providers" }];
@@ -392,9 +392,9 @@ test("frozen.json cannot go stale or cover more than it names (Neon M01 BLOCKER-
 
 test("a document link that leads nowhere fails; web links, anchors, code and existing files pass (Neon M01 stream 1)", (t) => {
   const broken = fixture(t, { "decisions/slices/crew/SOURCE.md": "# Источник\n\n[MIT](../../../shared/features/crew/LICENSE.txt)\n" });
-  failing(canonErrors({ root: broken }), /decisions\/slices\/crew\/SOURCE\.md:3: ссылка ведёт в несуществующий путь: \.\.\/\.\.\/\.\.\/shared/);
+  failing(canonErrors({ root: broken }), /decisions\/slices\/crew\/SOURCE\.md:3: the link leads to a non-existent path: \.\.\/\.\.\/\.\.\/shared/);
   const outside = fixture(t, { "README.md": "# fixture\n\n[up](../elsewhere.md)\n" });
-  failing(canonErrors({ root: outside }), /README\.md:3: ссылка ведёт в несуществующий путь/);
+  failing(canonErrors({ root: outside }), /README\.md:3: the link leads to a non-existent path/);
   const fine = fixture(t, {
     "src/slices/shared/a/ui/web/LICENSE.txt": "MIT\n",
     "decisions/slices/a/SOURCE.md": [
@@ -408,7 +408,7 @@ test("a document link that leads nowhere fails; web links, anchors, code and exi
 test("a document naming a folder of the tree before the move fails; another project's tree passes (Neon M01 D2)", (t) => {
   for (const old of ["worlds/ship/features/assembly", "workspace/features/crew", "infrastructure/server", "`infrastructure/kit/build-kit.sh`"]) {
     const root = fixture(t, { "decisions/note.md": `# Заметка\n\nСекции строятся в ${old}.\n` });
-    failing(canonErrors({ root }), /decisions\/note\.md:3: старый путь до переноса/);
+    failing(canonErrors({ root }), /decisions\/note\.md:3: old path from before the move/);
   }
   const fine = fixture(t, { "decisions/note.md": "# Заметка\n\nСекции строятся в src/slices/directions/ship/assembly. В V2: `v2/launch/infrastructure/plan/providers.json`, `infrastructure/b04-client`.\n" });
   assert.deepEqual(canonErrors({ root: fine }), []);
@@ -421,7 +421,7 @@ test("a document naming a moved file of the old public/ or core/ root fails; oth
   };
   for (const old of ["`public/licenses/v2-LICENSE.txt`", "public/licenses/", "core/src/access.rs"]) {
     const root = fixture(t, { ...moved, "decisions/note.md": `# Заметка\n\nЛицензия лежит в ${old}.\n` });
-    failing(canonErrors({ root }), /decisions\/note\.md:3: старый путь до переноса/);
+    failing(canonErrors({ root }), /decisions\/note\.md:3: old path from before the move/);
   }
   const fine = fixture(t, {
     ...moved,
@@ -436,21 +436,21 @@ test("a document naming a moved file of the old public/ or core/ root fails; oth
 
 test("sample 3: writing a record owned by another slice fails; own key, reads and frozen entries pass", (t) => {
   const foreign = fixture(t, { "src/slices/shared/a/logic/api.rs": 'use crate::documents;\nfn w() { documents::commit_as("shared/b", user, |old| old); }\n' });
-  failing(canonErrors({ root: foreign }), /запись в чужой ключ shared\/b/);
+  failing(canonErrors({ root: foreign }), /write to another's key shared\/b/);
 
   const viaConst = fixture(t, { "src/slices/shared/a/logic/api.rs": 'const OTHER: &str = "shared/b";\nfn w() { crate::documents::commit_as(OTHER, user, |old| old); }\n' });
-  failing(canonErrors({ root: viaConst }), /запись в чужой ключ shared\/b/);
+  failing(canonErrors({ root: viaConst }), /write to another's key shared\/b/);
 
   const dynamicKey = fixture(t, { "src/slices/shared/a/logic/api.rs": "fn w(key: &'static str) { crate::documents::commit_as(key, user, |old| old); }\n" });
-  failing(canonErrors({ root: dynamicKey }), /не задан литералом или константой/);
+  failing(canonErrors({ root: dynamicKey }), /is not given as a literal or constant/);
 
   // Hidden writers (Neon M01 BLOCKER-1): a glob import, a renamed import, a module alias and a function pointer.
   const hidden = [
-    ["glob import", 'use crate::documents::*;\nfn w() { commit_as("shared/b", user, |old| old); }\n', /запись в чужой ключ shared\/b/],
-    ["renamed import", 'use crate::documents::commit_as as write_foreign;\nfn w() { write_foreign("shared/b", user, |old| old); }\n', /переименован в use/],
-    ["renamed in a group", 'use crate::documents::{read_records, resource as res};\nfn w() { res("shared/b"); }\n', /переименован в use/],
-    ["module alias", 'use crate::documents as d;\nfn w() { d::commit_as("shared/b", user, |old| old); }\n', /запись в чужой ключ shared\/b/],
-    ["function pointer", 'fn w() { let f = crate::documents::commit_as; f("shared/b", user, |old| old); }\n', /взят как значение/],
+    ["glob import", 'use crate::documents::*;\nfn w() { commit_as("shared/b", user, |old| old); }\n', /write to another's key shared\/b/],
+    ["renamed import", 'use crate::documents::commit_as as write_foreign;\nfn w() { write_foreign("shared/b", user, |old| old); }\n', /is renamed in use/],
+    ["renamed in a group", 'use crate::documents::{read_records, resource as res};\nfn w() { res("shared/b"); }\n', /is renamed in use/],
+    ["module alias", 'use crate::documents as d;\nfn w() { d::commit_as("shared/b", user, |old| old); }\n', /write to another's key shared\/b/],
+    ["function pointer", 'fn w() { let f = crate::documents::commit_as; f("shared/b", user, |old| old); }\n', /is taken as a value/],
   ];
   for (const [name, rs] of hidden) {
     const root = fixture(t, { "src/slices/shared/a/logic/api.rs": rs });
@@ -476,9 +476,9 @@ test("sample 3: writing a record owned by another slice fails; own key, reads an
   const stale = fixture(t, {
     "standard/frozen.json": JSON.stringify({ entries: [{ kind: "foreign-write", owner: "shared/a", key: "shared/b", file: "api.rs", reason: "known", reviewBy: "2027-01-31" }] }),
   });
-  failing(canonErrors({ root: stale }), /больше ничему не соответствует/);
+  failing(canonErrors({ root: stale }), /no longer matches anything/);
   const incomplete = fixture(t, { "standard/frozen.json": JSON.stringify({ entries: [{ kind: "foreign-write", owner: "shared/a" }] }) });
-  assert.throws(() => canonErrors({ root: incomplete }), /нет полей/);
+  assert.throws(() => canonErrors({ root: incomplete }), /missing fields/);
 
   // ARCH-1: Store::write_json, SliceStore binding (for_slice/open_private_slice), UFCS, constants, dynamic paths, platform files, renames.
   const ownStore = fixture(t, {
@@ -512,25 +512,25 @@ test("sample 3: writing a record owned by another slice fails; own key, reads an
   assert.deepEqual(canonErrors({ root: ownPrivate }), [], "local const PATH overrides sibling module const PATH");
 
   const storeViolations = [
-    ["method write_json foreign literal", 'fn w(s: &app_platform::storage::SliceStore) { let _ = s.write_json("state/b.json", &1); }\n', /запись в чужой или служебный путь state\/b\.json/],
-    ["method write_json platform state/project.json", 'fn w(s: &app_platform::storage::SliceStore) { let _ = s.write_json("state/project.json", &1); }\n', /запись в чужой или служебный путь state\/project\.json/],
-    ["method write_json const foreign", 'const TARGET: &\'static str = "state/b.json";\nfn w(s: &app_platform::storage::SliceStore) { let _ = s.write_json(TARGET, &1); }\n', /запись в чужой или служебный путь state\/b\.json/],
-    ["raw Store::write_json UFCS", 'fn w(s: &app_platform::storage::Store) { let _ = Store::write_json(s, "state/b.json", &1); }\n', /непривязанный вызов Store::write_json/],
-    ["raw Store::configured().write_json", 'fn w() { let _ = Store::configured().write_json("state/a.json", &1); }\n', /непривязанный вызов Store::write_json/],
-    ["SliceStore::write_json UFCS foreign", 'fn w(s: &app_platform::storage::SliceStore) { let _ = SliceStore::write_json(s, "state/b.json", &1); }\n', /запись в чужой или служебный путь state\/b\.json/],
-    ["dynamic write_json without binding", 'fn w(s: &app_platform::storage::SliceStore) { let p = format!("state/{}.json", "b"); let _ = s.write_json(&p, &1); }\n', /динамическая запись write_json.*без привязки/],
-    ["for_slice foreign owner", 'fn w(s: &app_platform::storage::Store) { let _ = s.for_slice("shared/b"); }\n', /запись в чужой ключ shared\/b/],
-    ["Store::for_slice UFCS foreign owner", 'fn w(s: &app_platform::storage::Store) { let _ = Store::for_slice(s, "shared/b"); }\n', /запись в чужой ключ shared\/b/],
-    ["for_slice dynamic owner", 'fn w(s: &app_platform::storage::Store, id: &str) { let _ = s.for_slice(id); }\n', /не задан литералом или константой/],
-    ["open_private_slice foreign owner", 'fn w(p: &std::path::Path) { let _ = Store::open_private_slice("shared/b", p, 1024); }\n', /запись в чужой ключ shared\/b/],
-    ["renamed write_json in use", 'use app_platform::storage::SliceStore as S;\nuse fake::write_json as wj;\nfn w() { wj("state/b.json", &1); }\n', /переименован в use/],
-    ["write_json taken as fn pointer", 'fn w() { let f = SliceStore::write_json; let _ = f; }\n', /взят как значение/],
-    ["parenthesized foreign literal", 'fn w(s: &app_platform::storage::SliceStore) { let _ = s.write_json(("state/b.json"), &1); }\n', /запись в чужой или служебный путь state\/b\.json/],
-    ["turbofish foreign literal", 'fn w(s: &app_platform::storage::SliceStore) { let _ = s.write_json::<u32>("state/b.json", &1); }\n', /запись в чужой или служебный путь state\/b\.json/],
-    ["aliased raw Store::configured().write_json", 'use app_platform::storage::Store as S;\nfn w() { let _ = S::configured().write_json("state/a.json", &1); }\n', /непривязанный вызов Store::write_json/],
-    ["aliased raw Store::write_json UFCS", 'use app_platform::storage::Store as S;\nfn w(s: &S) { let _ = S::write_json(s, "state/b.json", &1); }\n', /непривязанный вызов Store::write_json/],
-    ["prod Store::new().for_slice()", 'use app_platform::storage::Store;\nfn w(p: std::path::PathBuf) { let _ = Store::new(p, 1024).for_slice("shared/a"); }\n', /поверх произвольного Store::new/],
-    ["aliased prod Store::new() with for_slice", 'use app_platform::storage::Store as S;\nfn w(p: std::path::PathBuf) { let raw = S::new(p, 1024); let _ = raw.for_slice("shared/a"); }\n', /поверх произвольного Store::new/],
+    ["method write_json foreign literal", 'fn w(s: &app_platform::storage::SliceStore) { let _ = s.write_json("state/b.json", &1); }\n', /write to another's or a service path state\/b\.json/],
+    ["method write_json platform state/project.json", 'fn w(s: &app_platform::storage::SliceStore) { let _ = s.write_json("state/project.json", &1); }\n', /write to another's or a service path state\/project\.json/],
+    ["method write_json const foreign", 'const TARGET: &\'static str = "state/b.json";\nfn w(s: &app_platform::storage::SliceStore) { let _ = s.write_json(TARGET, &1); }\n', /write to another's or a service path state\/b\.json/],
+    ["raw Store::write_json UFCS", 'fn w(s: &app_platform::storage::Store) { let _ = Store::write_json(s, "state/b.json", &1); }\n', /unbound call Store::write_json/],
+    ["raw Store::configured().write_json", 'fn w() { let _ = Store::configured().write_json("state/a.json", &1); }\n', /unbound call Store::write_json/],
+    ["SliceStore::write_json UFCS foreign", 'fn w(s: &app_platform::storage::SliceStore) { let _ = SliceStore::write_json(s, "state/b.json", &1); }\n', /write to another's or a service path state\/b\.json/],
+    ["dynamic write_json without binding", 'fn w(s: &app_platform::storage::SliceStore) { let p = format!("state/{}.json", "b"); let _ = s.write_json(&p, &1); }\n', /dynamic write write_json.*without binding/],
+    ["for_slice foreign owner", 'fn w(s: &app_platform::storage::Store) { let _ = s.for_slice("shared/b"); }\n', /write to another's key shared\/b/],
+    ["Store::for_slice UFCS foreign owner", 'fn w(s: &app_platform::storage::Store) { let _ = Store::for_slice(s, "shared/b"); }\n', /write to another's key shared\/b/],
+    ["for_slice dynamic owner", 'fn w(s: &app_platform::storage::Store, id: &str) { let _ = s.for_slice(id); }\n', /is not given as a literal or constant/],
+    ["open_private_slice foreign owner", 'fn w(p: &std::path::Path) { let _ = Store::open_private_slice("shared/b", p, 1024); }\n', /write to another's key shared\/b/],
+    ["renamed write_json in use", 'use app_platform::storage::SliceStore as S;\nuse fake::write_json as wj;\nfn w() { wj("state/b.json", &1); }\n', /is renamed in use/],
+    ["write_json taken as fn pointer", 'fn w() { let f = SliceStore::write_json; let _ = f; }\n', /is taken as a value/],
+    ["parenthesized foreign literal", 'fn w(s: &app_platform::storage::SliceStore) { let _ = s.write_json(("state/b.json"), &1); }\n', /write to another's or a service path state\/b\.json/],
+    ["turbofish foreign literal", 'fn w(s: &app_platform::storage::SliceStore) { let _ = s.write_json::<u32>("state/b.json", &1); }\n', /write to another's or a service path state\/b\.json/],
+    ["aliased raw Store::configured().write_json", 'use app_platform::storage::Store as S;\nfn w() { let _ = S::configured().write_json("state/a.json", &1); }\n', /unbound call Store::write_json/],
+    ["aliased raw Store::write_json UFCS", 'use app_platform::storage::Store as S;\nfn w(s: &S) { let _ = S::write_json(s, "state/b.json", &1); }\n', /unbound call Store::write_json/],
+    ["prod Store::new().for_slice()", 'use app_platform::storage::Store;\nfn w(p: std::path::PathBuf) { let _ = Store::new(p, 1024).for_slice("shared/a"); }\n', /over an arbitrary Store::new/],
+    ["aliased prod Store::new() with for_slice", 'use app_platform::storage::Store as S;\nfn w(p: std::path::PathBuf) { let raw = S::new(p, 1024); let _ = raw.for_slice("shared/a"); }\n', /over an arbitrary Store::new/],
   ];
   for (const [name, rs, pattern] of storeViolations) {
     const root = fixture(t, { "src/slices/shared/a/logic/api.rs": rs });
@@ -557,7 +557,7 @@ test("sample 3: writing a record owned by another slice fails; own key, reads an
     "src/slices/shared/a/logic/two.rs": 'pub const TARGET: &str = "state/b.json";\n',
     "src/slices/shared/a/logic/api.rs": "fn w(s: &app_platform::storage::SliceStore) { let _ = s.write_json(TARGET, &1); }\n",
   });
-  failing(canonErrors({ root: ambiguousConst }), /динамическая запись write_json.*без привязки/);
+  failing(canonErrors({ root: ambiguousConst }), /dynamic write write_json.*without binding/);
 
   // Mixed binding (both for_slice and open_private_slice) allows flat private leaf while still blocking foreign/platform paths.
   const mixedBinding = fixture(t, {
@@ -584,7 +584,7 @@ test("sample 3: writing a record owned by another slice fails; own key, reads an
       "",
     ].join("\n"),
   });
-  failing(canonErrors({ root: mixedForeign }), /запись в чужой или служебный путь state\/project\.json/);
+  failing(canonErrors({ root: mixedForeign }), /write to another's or a service path state\/project\.json/);
 
   // Store::new inside #[cfg(test)] does not falsely trigger the production Store::new rule.
   const testOnlyNew = fixture(t, {
@@ -608,18 +608,18 @@ test("sample 3: writing a record owned by another slice fails; own key, reads an
     "src/platform/server/src/bad.rs": '#[cfg(any(test, unix))]\npub fn leak() -> &\'static str { "shared/crew" }\n',
   });
   const anyCfgErrors = canonErrors({ root: anyCfgBypass });
-  failing(anyCfgErrors, /поверх произвольного Store::new/);
-  failing(anyCfgErrors, /платформа называет срез shared\/crew/);
+  failing(anyCfgErrors, /over an arbitrary Store::new/);
+  failing(anyCfgErrors, /the platform names slice shared\/crew/);
 
   const nestedAnyInAll = fixture(t, {
     "src/platform/server/src/bad.rs": '#[cfg(all(unix, any(test, unix)))]\npub fn leak() -> &\'static str { "shared/crew" }\n',
   });
-  failing(canonErrors({ root: nestedAnyInAll }), /платформа называет срез shared\/crew/);
+  failing(canonErrors({ root: nestedAnyInAll }), /the platform names slice shared\/crew/);
 
   const prodFeatureAny = fixture(t, {
     "src/platform/server/src/bad.rs": '#[cfg(any(test, feature = "prod"))]\npub fn leak() -> &\'static str { "shared/crew" }\n',
   });
-  failing(canonErrors({ root: prodFeatureAny }), /платформа называет срез shared\/crew/);
+  failing(canonErrors({ root: prodFeatureAny }), /the platform names slice shared\/crew/);
 
   const allTestPlatform = fixture(t, {
     "src/platform/server/src/ok.rs": '#[cfg(all(test, unix))]\nfn helper() -> &\'static str { "shared/crew" }\n',
@@ -631,7 +631,7 @@ test("sample 3: writing a record owned by another slice fails; own key, reads an
     "src/slices/shared/a/logic/helper.rs": "pub fn make(p: std::path::PathBuf) -> app_platform::storage::Store { app_platform::storage::Store::new(p, 1024) }\n",
     "src/slices/shared/a/logic/api.rs": 'const SLICE_ID: &str = "shared/a";\nfn f(p: std::path::PathBuf) { let _ = helper::make(p).for_slice(SLICE_ID); }\n',
   });
-  failing(canonErrors({ root: twoFileCustomStore }), /поверх произвольного Store::new/);
+  failing(canonErrors({ root: twoFileCustomStore }), /over an arbitrary Store::new/);
 
   const collision = fixture(t, {
     "src/slices/shared/ship-a/feature.json": JSON.stringify({ id: "shared/ship-a", title: "Ship A", acceptance: ["ok"] }),
@@ -640,7 +640,7 @@ test("sample 3: writing a record owned by another slice fails; own key, reads an
     "src/slices/shared/ship-a/tests/view.test.tsx": "export const ok = true;\n",
     ...slice("a", "directions/ship/a"),
   });
-  failing(canonErrors({ root: collision }), /префикс хранилища «ship-a» совпадает/);
+  failing(canonErrors({ root: collision }), /storage prefix "ship-a" clashes/);
 });
 
 test("sample 5: two branches green on their own, red merged", (t) => {
@@ -667,7 +667,7 @@ test("sample 5: two branches green on their own, red merged", (t) => {
   assert.doesNotThrow(() => validateBoundaries(["all"], { root }), "green on its own");
 
   // The merge is textually clean, and only the merged version shows the break.
-  assert.throws(() => validateMerged("retire", { root }), /публичного входа чужого среза shared\/a нет/);
+  assert.throws(() => validateMerged("retire", { root }), /another slice shared\/a has no such public entry/);
   const workingTree = git("status", "--porcelain");
   assert.equal(workingTree, "", "the merged check leaves the working tree alone");
 });
@@ -742,7 +742,7 @@ test("direct infrastructure in production code fails on a reference, including a
     "let _ = std::env::vars_os();",
     "use app_platform::test_support::MemoryBus;",
   ]) {
-    assert.throws(() => check("pub fn route() { " + statement + " }"), /платформ|недопустимое|настро|хранилищ|драйвер/, statement);
+    assert.throws(() => check("pub fn route() { " + statement + " }"), /platform|forbidden|setting|storage|driver/, statement);
   }
   assert.doesNotThrow(() => check([
     "pub fn route() { let _ = app_platform::storage::Store::configured(); }",
@@ -754,7 +754,7 @@ test("direct infrastructure in production code fails on a reference, including a
   check("pub fn route() {}");
   for (const js of ["process.env.SECRET", "process['env'][name]", "import.meta.env.EXTERNAL_KEY"]) {
     write(root, {"src/slices/shared/a/ui/web/ambient.ts": "export const key = " + js + ";\n"});
-    assert.throws(() => validateBoundaries(["shared/a"], { root }), /платформ|настро/, js);
+    assert.throws(() => validateBoundaries(["shared/a"], { root }), /platform|setting/, js);
   }
 });
 
@@ -777,9 +777,9 @@ test("a slice or direction called tests cannot pass off production code as fixtu
       "ui/web/list.ts": 'export const mode = process.env.RELAY_SECRET;',
     }));
     const check = () => validateBoundaries([id], { root });
-    assert.throws(check, /файлы в обход/);
+    assert.throws(check, /files bypassing/);
     rmSync(join(root, "src/slices", id, "logic/files.rs"));
-    assert.throws(check, /чтение настройки/);
+    assert.throws(check, /reading a setting/);
     rmSync(join(root, "src/slices", id, "ui/web/list.ts"));
     assert.doesNotThrow(check);
   }
@@ -817,11 +817,11 @@ test("A3 checks a slice against unchanged owners, the worktree, and committed so
   assert.doesNotThrow(() => validateCanon({ root }));
   write(root, { [dest]: tests + code.replaceAll("sum", "acc").replace("total", "tally") });
   for (const ids of [undefined, ["shared/a"], ["shared/b"]]) {
-    assert.throws(() => validateCanon({ root, ids }), /дублирует/);
+    assert.throws(() => validateCanon({ root, ids }), /duplicates/);
   }
   assert.doesNotThrow(() => validateClean({ root }));
   save();
   write(root, { [dest]: tests });
   assert.doesNotThrow(() => validateCanon({ root }));
-  assert.throws(() => validateClean({ root }), /дублирует/);
+  assert.throws(() => validateClean({ root }), /duplicates/);
 });

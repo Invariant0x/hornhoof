@@ -16,7 +16,7 @@ function toggleOf(node: ReactNode): ReactElement<{ onClick?: () => void; onKeyDo
   return button as ReactElement<{ onClick?: () => void; onKeyDown?: unknown; type?: string }>;
 }
 
-describe("ToolRow: the one row of an agent's card (Расписание, Входящие, Рабочие инструкции)", () => {
+describe("ToolRow: the one row of an agent's card (schedule, inbox, work instructions)", () => {
   it("is a section with a button that tells whether it is open: icon left, badge and arrow right", () => {
     const closed = renderToStaticMarkup(row(false));
     expect(closed).toMatch(/^<section[^>]*><button type="button"[^>]*aria-expanded="false"/);

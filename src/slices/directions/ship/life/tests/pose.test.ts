@@ -192,7 +192,7 @@ test("an explicit seat follows a rotated cabin and disappears with the table ref
   expect(team.command("tech", { type: "sit", seat: "cup" })).toBe(false);
 });
 
-test("Дамир reaches cupEast through the occupied two-room cabin, sits and freezes with the clock", () => {
+test("Damir reaches cupEast through the occupied two-room cabin, sits and freezes with the clock", () => {
   const team = people(new T.Group(), { lamp: () => new T.PointLight(), glow: () => new T.Sprite() });
   const crew = new Set(["mira", "tech", "diner", "cook", "botanist", "engineer"]);
   team.configure(new Set([1, 10]), {

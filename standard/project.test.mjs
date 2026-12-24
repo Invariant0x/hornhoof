@@ -54,8 +54,8 @@ const canonCheck = (root, ...flags) => {
 };
 const noEmpty = (root) => {
   const { files, dirs } = walk(root);
-  for (const rel of files) assert.ok(statSync(join(root, rel)).size > 0, `пустой файл ${rel}`);
-  for (const rel of dirs) assert.ok(readdirSync(join(root, rel)).length > 0, `пустая папка ${rel}`);
+  for (const rel of files) assert.ok(statSync(join(root, rel)).size > 0, `empty file ${rel}`);
+  for (const rel of dirs) assert.ok(readdirSync(join(root, rel)).length > 0, `empty folder ${rel}`);
 };
 
 const CASES = [
@@ -81,25 +81,25 @@ for (const c of CASES) {
     if (c.kind !== "no-code") assert.doesNotThrow(() => validateBoundaries(["all"], { root }));
     noEmpty(root);
     const files = walk(root).files;
-    for (const rel of c.present) assert.ok(files.includes(rel), `нет ${rel}`);
-    for (const rel of c.absent) assert.ok(!existsSync(join(root, rel)), `лишнее ${rel}`);
-    if (c.none) assert.ok(!files.filter((rel) => !rel.startsWith("standard/")).some((rel) => c.none.test(`/${rel}`)), "лишний узел");
+    for (const rel of c.present) assert.ok(files.includes(rel), `missing ${rel}`);
+    for (const rel of c.absent) assert.ok(!existsSync(join(root, rel)), `extra ${rel}`);
+    if (c.none) assert.ok(!files.filter((rel) => !rel.startsWith("standard/")).some((rel) => c.none.test(`/${rel}`)), "extra node");
     assert.ok(files.includes("standard/VERSION"));
-    assert.match(made.report.join("\n"), /проверено: дерево и границы; не проверялись: /);
+    assert.match(made.report.join("\n"), /checked: tree and boundaries; not checked: /);
     const trial = canonCheck(root, "--trial");
     assert.equal(trial.code, 3, trial.out);
     assert.match(trial.out, /· trial ·/);
     const refused = canonCheck(root);
     assert.equal(refused.code, 1, refused.out);
-    assert.match(refused.out, /нет подтверждения выпуска/);
+    assert.match(refused.out, /no approval of release/);
   });
 }
 
 test("the report tells what was checked and what was not: tree and boundaries yes; native builds and devices no", () => {
   const multi = createProject({ kind: "multi", slug: "inventory", title: "Inventory", owner: "o", targets: ["web", "ios"], root: fresh("report") });
-  assert.match(multi.report.join("\n"), /проверено: дерево и границы; не проверялись: нативная сборка, устройство/);
+  assert.match(multi.report.join("\n"), /checked: tree and boundaries; not checked: native build, device/);
   const web = createProject({ kind: "web", slug: "notes", title: "Notes", owner: "o", targets: ["web"], root: fresh("report") });
-  assert.match(web.report.join("\n"), /проверено: дерево и границы; не проверялись: .*сборка клиента/);
+  assert.match(web.report.join("\n"), /checked: tree and boundaries; not checked: .*client build/);
 });
 
 test("a command is a real Rust project: Cargo.toml without dependencies, main.rs mounts the slice through #[path]; no Cargo.lock, no target", () => {
@@ -120,7 +120,7 @@ test("the same generation twice changes nothing: the tree of hashes is equal and
   const again = createProject(args);
   assert.deepEqual(hashes(root), before);
   assert.deepEqual(again.created, []);
-  assert.throws(() => createProject({ ...args, kind: "web", targets: ["web"] }), /уже есть проект другого вида/);
+  assert.throws(() => createProject({ ...args, kind: "web", targets: ["web"] }), /already holds a project of another kind/);
 });
 
 test("add-target creates only the nodes of the new target; the rest stays byte for byte", () => {
@@ -132,29 +132,29 @@ test("add-target creates only the nodes of the new target; the rest stays byte f
   const changed = Object.keys(before).filter((rel) => before[rel] !== after[rel]);
   assert.deepEqual(changed.sort(), ["project.json"], "only project.json is rewritten among the old files");
   const fresh_ = Object.keys(after).filter((rel) => !(rel in before)).sort();
-  assert.ok(fresh_.length >= 3 && fresh_.every((rel) => /android|Android|Kotlin|\.kt$/.test(rel) || rel.startsWith("src/platform/engine/targets/android")), `новые файлы только цели: ${fresh_.join(", ")}`);
+  assert.ok(fresh_.length >= 3 && fresh_.every((rel) => /android|Android|Kotlin|\.kt$/.test(rel) || rel.startsWith("src/platform/engine/targets/android")), `new files belong only to the target: ${fresh_.join(", ")}`);
   assert.deepEqual(added.created.sort(), fresh_);
   assert.deepEqual(projectOf(root).targets, ["web", "android"]);
   assert.deepEqual(canonErrors({ root }), []);
   noEmpty(root);
   assert.deepEqual(addTarget({ root, target: "android" }).created, [], "a target that is there adds nothing");
-  assert.throws(() => addTarget({ root, target: "tvos" }), /цель «tvos» не входит в вид multi/);
-  assert.throws(() => addTarget({ root: fresh("none"), target: "ios" }), /нет project\.json/);
+  assert.throws(() => addTarget({ root, target: "tvos" }), /target "tvos" is not part of kind multi/);
+  assert.throws(() => addTarget({ root: fresh("none"), target: "ios" }), /no project\.json/);
 });
 
 test("bad requests are refused: unknown kind or target, a bad slug, a missing root, a release that is not in the system", () => {
   const ok = { kind: "web", slug: "notes", title: "Notes", owner: "o", targets: ["web"] };
-  assert.throws(() => createProject({ ...ok, root: fresh("bad"), kind: "game" }), /неизвестный вид «game»/);
-  assert.throws(() => createProject({ ...ok, root: fresh("bad"), targets: ["web", "ios"] }), /цель «ios» не входит в вид web/);
+  assert.throws(() => createProject({ ...ok, root: fresh("bad"), kind: "game" }), /unknown kind "game"/);
+  assert.throws(() => createProject({ ...ok, root: fresh("bad"), targets: ["web", "ios"] }), /target "ios" is not part of kind web/);
   assert.throws(() => createProject({ ...ok, root: fresh("bad"), slug: "Notes_1" }), /slug/);
   assert.throws(() => createProject({ ...ok, root: undefined }), /--root/);
-  assert.throws(() => createProject({ ...ok, root: fresh("bad"), releaseId: "1.0-000000000000" }), /такого выпуска нет в системе/);
-  assert.throws(() => createProject({ ...ok, root: fresh("bad"), targets: [] }), /нужна хотя бы одна цель/);
+  assert.throws(() => createProject({ ...ok, root: fresh("bad"), releaseId: "1.0-000000000000" }), /the system has no such release/);
+  assert.throws(() => createProject({ ...ok, root: fresh("bad"), targets: [] }), /at least one target is required/);
 });
 
 test("the kinds live in rules.json: a new generated node in the rules appears in the project, with no list in the generator", () => {
   const raw = structuredClone(loadRules());
-  raw.kinds.command.generate.push({ path: "src/app/cli/ignored.txt", template: "common/gitignore", role: "Как запустить команду" });
+  raw.kinds.command.generate.push({ path: "src/app/cli/ignored.txt", template: "common/gitignore", role: "How to run the command" });
   const root = fresh("rules");
   createProject({ kind: "command", slug: "notes", title: "Notes", owner: "o", targets: ["cli"], root, rules: raw });
   assert.ok(existsSync(join(root, "src/app/cli/ignored.txt")));
@@ -181,9 +181,9 @@ test("a shared repository: projects/<project_id>/ for each project and one stand
   writeFileSync(version, "9.9\n");
   const result = canonCheck(one.root, "--trial");
   assert.equal(result.code, 1, result.out);
-  assert.match(result.out, /standard\/VERSION: отличается от выпуска/);
+  assert.match(result.out, /standard\/VERSION: differs from the release/);
   // A shared repository whose standard/ is not the release refuses to take a new project.
-  assert.throws(() => createProject({ kind: "web", slug: "other", title: "Other", owner: "o", targets: ["web"], root: repo, shared: true }), /standard\/ в корне общего репозитория не равен выпуску/);
+  assert.throws(() => createProject({ kind: "web", slug: "other", title: "Other", owner: "o", targets: ["web"], root: repo, shared: true }), /standard\/ in the root of the shared repository differs from release/);
 });
 
 test("no-code: README and AGENTS say where decisions and runs go; the folders come with the first record", () => {
@@ -192,7 +192,7 @@ test("no-code: README and AGENTS say where decisions and runs go; the folders co
   const agents = readFileSync(join(root, "AGENTS.md"), "utf8");
   assert.match(agents, /decisions\//);
   assert.match(agents, /runs\//);
-  for (const part of [/decisions\/<id>\.md/, /runs\/<id>\/README\.md/, /появляются с первой записью/, /runs\/<id>\/artifacts\.json/, /node standard\/history\.mjs index \. --write/, /access\.json` ограничивает выдачу инструментом; настоящая раздельность — отдельный корень с отдельными правами/]) assert.match(agents, part);
+  for (const part of [/decisions\/<id>\.md/, /runs\/<id>\/README\.md/, /appear with the first record/, /runs\/<id>\/artifacts\.json/, /node standard\/history\.mjs index \. --write/, /access\.json` limits what the tool hands out; real separation is a separate root with separate permissions/]) assert.match(agents, part);
   assert.ok(!existsSync(join(root, "decisions")) && !existsSync(join(root, "runs")) && !existsSync(join(root, "src")));
   mkdirSync(join(root, "decisions"));
   writeFileSync(join(root, "decisions/d-0001.md"), "---\nid: d-0001\nstatus: accepted\n---\n\nРешение.\n");
@@ -208,20 +208,20 @@ const treeBytes = (root) => {
 
 test("a refused creation leaves the root byte for byte as it was; so does a refused add-target", () => {
   const broken = JSON.parse(JSON.stringify(loadRules()));
-  broken.kinds.web.generate.push({ path: "src/app/web/extra.md", template: "common/README.md", role: "ломает ссылки" });
+  broken.kinds.web.generate.push({ path: "src/app/web/extra.md", template: "common/README.md", role: "breaks links" });
   for (const shared of [false, true]) {
     const root = fresh(shared ? "refuse-shared" : "refuse");
     mkdirSync(root); writeFileSync(join(root, "KEEP.txt"), "mine\n");
     const before = treeBytes(root);
-    assert.throws(() => createProject({ kind: "web", slug: "notes", title: "N", owner: "o", targets: ["web"], root, shared, rules: broken }), /не проходит канон/);
+    assert.throws(() => createProject({ kind: "web", slug: "notes", title: "N", owner: "o", targets: ["web"], root, shared, rules: broken }), /fails the canon/);
     assert.deepEqual(treeBytes(root), before, "after a refusal nothing is left");
   }
   const ok = fresh("refuse-add");
   createProject({ kind: "multi", slug: "field", title: "F", owner: "o", targets: ["web"], root: ok });
   const before = treeBytes(ok);
   const rules = JSON.parse(JSON.stringify(loadRules()));
-  rules.kinds.multi.generate.push({ path: "src/app/ios/Extra.md", template: "common/README.md", role: "ломает ссылки", target: "ios" });
-  assert.throws(() => addTarget({ root: ok, target: "ios", rules }), /не проходит канон/);
+  rules.kinds.multi.generate.push({ path: "src/app/ios/Extra.md", template: "common/README.md", role: "breaks links", target: "ios" });
+  assert.throws(() => addTarget({ root: ok, target: "ios", rules }), /fails the canon/);
   assert.deepEqual(treeBytes(ok), before);
 });
 
@@ -243,7 +243,7 @@ test("engine core: an export the contract does not declare is an error, however 
   for (const code of ["export const taken = (n: number): number => n;", "export function taken(n: number): number { return n; }", "const taken = 1;\nexport { taken };", "export type Taken = number;"]) {
     const root = engine("core-extra");
     append(root, GEOMETRY, `\n${code}\n`);
-    assert.throws(() => validateBoundaries(["all"], { root }), /экспорт ядра не объявлен в контракте движка: taken|экспорт ядра не объявлен в контракте движка: Taken/, code);
+    assert.throws(() => validateBoundaries(["all"], { root }), /core export not declared in the engine contract: taken|core export not declared in the engine contract: Taken/, code);
   }
 });
 
@@ -252,10 +252,10 @@ test("engine core: a declared export that is missing, or whose signature differs
   const contract = JSON.parse(readFileSync(join(root, CONTRACT), "utf8"));
   contract.exports.find((e) => e.name === "inside").signature = "(bounds: number) => boolean";
   writeFileSync(join(root, CONTRACT), JSON.stringify(contract));
-  assert.throws(() => validateBoundaries(["all"], { root }), /сигнатура экспорта ядра не совпадает с контрактом движка: inside/);
+  assert.throws(() => validateBoundaries(["all"], { root }), /core export signature differs from the engine contract: inside/);
   contract.exports.push({ name: "ghost", kind: "function", signature: "() => void" });
   writeFileSync(join(root, CONTRACT), JSON.stringify(contract));
-  assert.throws(() => validateBoundaries(["all"], { root }), /контракт движка объявляет экспорт, которого нет в ядре: ghost/);
+  assert.throws(() => validateBoundaries(["all"], { root }), /the engine contract declares an export the core lacks: ghost/);
 });
 
 test("engine core: a type of a slice in the engine contract is an error", () => {
@@ -263,20 +263,20 @@ test("engine core: a type of a slice in the engine contract is an error", () => 
   const contract = JSON.parse(readFileSync(join(root, CONTRACT), "utf8"));
   contract.exports.find((e) => e.name === "inside").signature = '(bounds: number, point: import("@contract").Point) => boolean';
   writeFileSync(join(root, CONTRACT), JSON.stringify(contract));
-  assert.throws(() => validateBoundaries(["all"], { root }), /контракт движка ссылается на срез/);
+  assert.throws(() => validateBoundaries(["all"], { root }), /the engine contract references a slice/);
 });
 
 test("engine core: an import of a slice or of the app from the core is an error", () => {
   for (const spec of ["../../../slices/shared/place-object/logic/place", "../../../app/web/main"]) {
     const root = engine("core-import");
     writeFileSync(join(root, GEOMETRY), `import "${spec}";\n${readFileSync(join(root, GEOMETRY), "utf8")}`);
-    assert.throws(() => validateBoundaries(["all"], { root }), /ядро движка импортирует срез или приложение/, spec);
+    assert.throws(() => validateBoundaries(["all"], { root }), /the engine core imports a slice or the application/, spec);
   }
 });
 
 test("engine core: the generation report names the boundary honestly", () => {
   const made = createProject({ kind: "multi", slug: "field", title: "F", owner: "o", targets: ["web"], root: fresh("core-report") });
-  assert.ok(made.report.some((line) => /общая математика, а не правило среза.*контрактом движка и ревью/.test(line)), made.report.join("\n"));
+  assert.ok(made.report.some((line) => /general math and not a slice rule.*engine contract and review/.test(line)), made.report.join("\n"));
 });
 
 // The checks of boundaries read TypeScript. A release names the version of `typescript` it was made with (release.json: toolchain) and the
@@ -292,7 +292,7 @@ test("typescript missing or of another version in the toolchain of the release: 
   const run = (dir) => spawnSync(process.execPath, [join(dir, "bin/canon-check.mjs"), root, "--stage", "create", "--trial", "--system", dir], { encoding: "utf8", timeout: 120000 });
   const missing = run(systemDir);
   assert.equal(missing.status, 2, `${missing.stdout}${missing.stderr}`);
-  assert.match(missing.stderr, /typescript не найден в выпуске/);
+  assert.match(missing.stderr, /typescript not found in the release/);
   // The version in release.json must be the one found.
   const other = join(base, "other-ts");
   mkdirSync(join(other, "typescript"), { recursive: true });
@@ -308,10 +308,10 @@ test("typescript missing or of another version in the toolchain of the release: 
   writeFileSync(join(root, "project.json"), JSON.stringify(project));
   const wrong = run(system2);
   assert.equal(wrong.status, 2, `${wrong.stdout}${wrong.stderr}`);
-  assert.match(wrong.stderr, /версия typescript в выпуске/);
+  assert.match(wrong.stderr, /typescript version in the release/);
 });
 
-// M03.md п.32: unused branches are not created. The canon knows the targets of a project (project.json: targets) and refuses the branch of a
+// M03.md item 32: unused branches are not created. The canon knows the targets of a project (project.json: targets) and refuses the branch of a
 // target that is not declared: src/app/<target>, src/slices/*/ui/<target>, src/platform/engine/targets/<target>.
 const withTargets = (name, targets) => { const root = fresh(name); createProject({ kind: "multi", slug: "field", title: "F", owner: "o", targets, root }); return root; };
 const put = (root, rel, text = "// x\n") => { mkdirSync(dirname(join(root, rel)), { recursive: true }); writeFileSync(join(root, rel), text); };
@@ -326,7 +326,7 @@ test("targets: a branch of an undeclared target is an error in the app, in the u
     const root = withTargets("branch", ["web", "android"]);
     assert.equal(both(root), "", "a fresh multi with web and android passes");
     put(root, rel, "// ios\n");
-    assert.match(both(root), /ветвь цели ios без цели в project\.json/, rel);
+    assert.match(both(root), /branch of target ios without that target in project\.json/, rel);
   }
 });
 
@@ -336,7 +336,7 @@ test("targets: ui/shared is allowed with two or more targets and not with one", 
   assert.equal(both(two), "");
   const one = withTargets("shared1", ["web"]);
   put(one, "src/slices/shared/place-object/ui/shared/Common.kt", "// shared\n");
-  assert.match(both(one), /ветвь shared допустима при 2 и более целях/);
+  assert.match(both(one), /branch shared is allowed with 2 or more targets/);
 });
 
 test("targets: add-target after the rule passes and opens the branch", () => {
@@ -352,10 +352,10 @@ test("targets: a project of a kind with targets must declare them, and only the 
   const project = JSON.parse(readFileSync(file, "utf8"));
   delete project.targets;
   writeFileSync(file, JSON.stringify(project));
-  assert.throws(() => rulesFor(root), /нет targets/);
+  assert.throws(() => rulesFor(root), /no targets/);
   project.targets = ["web", "tvos"];
   writeFileSync(file, JSON.stringify(project));
-  assert.throws(() => rulesFor(root), /цель «tvos» не входит в вид multi/);
+  assert.throws(() => rulesFor(root), /target "tvos" is not part of kind multi/);
 });
 
 // The slices must not form a cycle: A imports the public entry of B and B the public entry of A (or a longer ring). Imports of contract/ only
@@ -381,10 +381,10 @@ const importIn = (root, from, to, kind) => {
 test("slice cycles: two slices importing each other's public entry, and a ring of three, are errors; a chain is not", () => {
   const two = webWith(["a", "b"]);
   importIn(two, "a", "b", "entry"); importIn(two, "b", "a", "entry");
-  assert.match(both(two), /цикл срезов \(публичные входы и вызовы операций\): .*a.*b.*a/);
+  assert.match(both(two), /slice cycle \(public entries and operation calls\): .*a.*b.*a/);
   const three = webWith(["a", "b", "c"]);
   importIn(three, "a", "b", "entry"); importIn(three, "b", "c", "entry"); importIn(three, "c", "a", "entry");
-  assert.match(both(three), /цикл срезов \(публичные входы и вызовы операций\): (shared\/a → shared\/b → shared\/c → shared\/a)/);
+  assert.match(both(three), /slice cycle \(public entries and operation calls\): (shared\/a → shared\/b → shared\/c → shared\/a)/);
   const chain = webWith(["a", "b", "c"]);
   importIn(chain, "a", "b", "entry"); importIn(chain, "b", "c", "entry");
   assert.equal(both(chain), "");
@@ -435,9 +435,9 @@ test("new-project isolation: fresh projects start with empty frozen.json, pass c
 
   const rejected = canonCheck(createdWeb.root, "--trial");
   assert.equal(rejected.code, 1, `expected failure on foreign write + cross-slice import, got:\n${rejected.out}`);
-  assert.match(rejected.out, /запись в чужой ключ shared\/notes/);
-  assert.match(rejected.out, /непривязанный вызов Store::write_json/);
-  assert.match(rejected.out, /импорт внутренностей чужого среза shared\/notes/);
+  assert.match(rejected.out, /write to another's key shared\/notes/);
+  assert.match(rejected.out, /unbound call Store::write_json/);
+  assert.match(rejected.out, /import of another slice's internals shared\/notes/);
 });
 
 test("a private tree cannot claim the release while changing its standard or keeping a different pin", () => {
@@ -448,15 +448,15 @@ test("a private tree cannot claim the release while changing its standard or kee
   const original = readFileSync(entry, "utf8");
   writeFileSync(entry, original + "\n");
   const before = hashes(root);
-  assert.throws(() => createProject(spec), /standard.*выпуск/);
-  assert.throws(() => addTarget({ root, target: "android" }), /standard.*выпуск/);
+  assert.throws(() => createProject(spec), /standard.*release/);
+  assert.throws(() => addTarget({ root, target: "android" }), /standard.*release/);
   assert.deepEqual(hashes(root), before);
   writeFileSync(entry, original);
   const project = projectOf(root);
   project.canon.release_id = "1.0-000000000000";
   writeFileSync(join(root, "project.json"), JSON.stringify(project));
-  assert.throws(() => createProject(spec), /пин|выпуск/i);
-  assert.throws(() => addTarget({ root, target: "ios" }), /пин|выпуск/i);
+  assert.throws(() => createProject(spec), /pin|release/i);
+  assert.throws(() => addTarget({ root, target: "ios" }), /pin|release/i);
 });
 
 test("the generator refuses a changed release before writing even the first file", () => {
@@ -467,6 +467,6 @@ test("the generator refuses a changed release before writing even the first file
   writeFileSync(file, "export const fake = true;\n");
   const root = fresh("no-creation");
   assert.throws(() => createProject({ kind: "web", slug: "plain", title: "Name", owner: "a",
-    targets: ["web"], root, systemDir, releaseId: release.release_id }), /выпуск.*измен|хеш/);
+    targets: ["web"], root, systemDir, releaseId: release.release_id }), /release.*chang|hash/);
   assert.equal(existsSync(root), false);
 });

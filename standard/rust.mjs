@@ -434,17 +434,17 @@ export function rustPathErrors(tokens, { levels = 0, depths = [], slice = true, 
     let steps = 0;
     while (path[steps] === "super") steps++;
     if (levels && steps > levels + depth) {
-      errors.push(`${"super::".repeat(steps)} выходит за модуль среза (допустимо не больше ${levels + depth} шагов)`);
+      errors.push(`${"super::".repeat(steps)} leaves the slice module (at most ${levels + depth} steps are allowed)`);
     }
     if (!slice) return;
     const [head, second] = path;
     if (head === "crate" && second && !/^(?:shared_in_|directions_in_)/.test(second)) {
-      errors.push(`срез обращается к приложению: crate::${second}; платформа берётся из app_platform::`);
+      errors.push(`the slice reaches into the application: crate::${second}; take the platform from app_platform::`);
     } else if (head === "app_server" && (path.length > 1 || isUse)) {
-      errors.push("срез обращается к приложению: app_server::");
+      errors.push("the slice reaches into the application: app_server::");
     } else if (head === "app_platform") {
-      if (path.length === 1 && (isUse || glob)) errors.push("корень app_platform нельзя ни импортировать целиком, ни переименовать (use … as, {self as …}, extern crate … as): проверить нечего, берите модуль");
-      else if (path.length > 1 && closedModules.has(second)) errors.push(`срез берёт из платформы недопустимое: app_platform::${second}`);
+      if (path.length === 1 && (isUse || glob)) errors.push("the app_platform root may not be imported whole or renamed (use … as, {self as …}, extern crate … as): nothing could be checked, take a module");
+      else if (path.length > 1 && closedModules.has(second)) errors.push(`the slice takes something forbidden from the platform: app_platform::${second}`);
     }
   };
   for (const entry of entries) check(entry.path, entry.start, { glob: entry.glob, isUse: true });

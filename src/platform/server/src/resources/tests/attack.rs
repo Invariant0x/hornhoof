@@ -1,11 +1,6 @@
 use super::*;
 
 // ---- attacks of the lead (Liza Opus), kept as they were handed over ----------------------------------------
-// Независимые атакующие тесты ведущей (Лиза Opus) для app_platform::resources.
-// В ветку НЕ коммитятся: подкладываются в изолированный снимок коммита (git archive) в конец
-// src/platform/server/src/resources/tests.rs и запускаются `cargo test -p app-platform resources::`.
-// Используют только публичный API модуля и вспомогательные функции тестового модуля Sonnet
-// (`new`, `slice`, `lookup`/`set` — если их имена изменятся, поправить здесь).
 
 mod opus_attack {
     use super::super::*;

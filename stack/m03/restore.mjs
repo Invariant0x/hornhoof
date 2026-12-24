@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { createProject } from "../../standard/project.mjs";
 import { buildRelease } from "../../standard/release.mjs";
 
-// M03-6 (M03-projects п.39–40): separate projects of development, marketing and sales, first in one shared repository,
+// M03-6 (M03-projects items 39-40): separate projects of development, marketing and sales, first in one shared repository,
 // then each in a repository of its own with its own history. In marketing two permitted runs are made by hand, without a
 // real send; for the second one decision is changed. The scenario writes the ground truth of what a new agent, with no
 // chat history and only the project ID, must restore; `restore-verify.mjs` compares the agent's answer with it.
@@ -129,7 +129,7 @@ export function runRestore({ repo, keep = false }) {
       const done = spawnSync(process.execPath, [launcher, root, "--stage", stage, "--trial", "--system", sys], { encoding: "utf8" });
       const text = `${done.stderr}\n${done.stdout}`;
       const verdict = /· (trial|pass|fail|refused|source-diff) ·/.exec(text)?.[1] ?? "—";
-      const reasons = text.split("\n").map((l) => l.trim()).filter((l) => l.startsWith("canon-check:") && !/· (trial|pass|fail|refused|source-diff) ·|· запись /.test(l)).map((l) => l.replace(/^canon-check: /, ""));
+      const reasons = text.split("\n").map((l) => l.trim()).filter((l) => l.startsWith("canon-check:") && !/· (trial|pass|fail|refused|source-diff) ·|· record /.test(l)).map((l) => l.replace(/^canon-check: /, ""));
       return `${verdict} (код ${done.status})${verdict === "trial" ? "" : ` · ${reasons.slice(0, 3).join(" | ")}`}`;
     };
     // The tool of the history comes from the copy of standard/ of the repository: its root in the shared one, the project in its own.
@@ -194,7 +194,7 @@ export function runRestore({ repo, keep = false }) {
     const ownCheck = history(own, own, "check", "--store", store);
     say(`- history check (отдельный): код ${ownCheck.code}${ownCheck.err ? ` · ${scrub(ownCheck.err.trim())}` : ""}`);
     say(`- крупный материал вне репозитория (store:campaign-001/brief-video.txt@v1): history check --store: код ${ownCheck.code}`);
-    const unchecked = /внешние материалы не проверены: \d+/.exec(history(own, own, "check", "--as", OWNER).out)?.[0] ?? "строки о непроверенных НЕТ";
+    const unchecked = /external materials not checked: \d+/.exec(history(own, own, "check", "--as", OWNER).out)?.[0] ?? "строки о непроверенных НЕТ";
     say(`- без --store: ${unchecked}`);
     const ownerShared = history(shared, mktRoot, "index", "--as", OWNER).out;
     const ownerOwn = history(own, own, "index", "--as", OWNER).out;

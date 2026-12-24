@@ -1,12 +1,12 @@
 {
   "id": "shared/project-tools",
   "screen": true,
-  "title": "Расширить инструменты под конкретную цель в песочнице проекта",
+  "title": "Extend tools for a specific goal in the project sandbox",
   "acceptance": [
-    "Старпом обсуждает результат в обычном чате. Потребность в расширении возникает по ходу конкретной задачи, без нового шага регистрации. Прямая просьба капитана в пределах выданных прав не требует повторения. Собственную инициативу старпом показывает в чате до подключения. Новые разрешения требуют согласия.",
-    "Если обычного плана, навыков и сводки достаточно, оркестратор не создаёт дополнительный код. Когда для цели нужен особый инструмент, он объясняет назначение, входные данные, разрешения и способ проверить пользу.",
-    "По обсуждённой задаче оркестратор готовит инструмент, расширение или дашборд в изолированной песочнице одного проекта. До активации доступны пример на разрешённых данных, проверка и отказ. Код не получает доступ к другим проектам и секретам по умолчанию.",
-    "Версии улучшений и их проверки хранятся в проекте. Новую версию можно сравнить, отклонить, отключить или откатить. Неудача не повреждает план, историю, ранее принятые результаты и рабочую версию. В чистом проекте чужих расширений нет.",
-    "По команде капитана старпом сам создаёт и дорабатывает модуль под задачу. Он может написать собственный код, получить открытые данные из интернета и вывести результат в сводку без выбора готовой метрики. Модули и версии хранятся отдельно внутри проекта. Структура приложения и общий стандарт остаются неизменными."
+    "The first officer discusses the result in ordinary chat. The need for an extension arises during a specific task, without a new registration step. A direct captain request within granted rights needs no repeating. The first officer shows own initiative in chat before connecting it. New permissions require consent.",
+    "If the ordinary plan, skills and summary suffice, the orchestrator creates no extra code. When a goal needs a special tool, it explains purpose, inputs, permissions and how to verify the benefit.",
+    "For a discussed task the orchestrator prepares a tool, extension or dashboard in an isolated sandbox of one project. Before activation an example on permitted data, a check and refusal are available. By default the code gets no access to other projects or secrets.",
+    "Improvement versions and their checks are stored in the project. A new version can be compared, rejected, disabled or rolled back. A failure does not damage the plan, history, previously accepted results or the working version. A clean project has no foreign extensions.",
+    "On the captain's command the first officer creates and refines a module for the task. It may write its own code, get open data from the internet and put the result into the summary without picking a ready metric. Modules and versions are stored separately inside the project. The application structure and common standard stay unchanged."
   ]
 }

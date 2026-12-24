@@ -1,6 +1,6 @@
-# Архитектура «{{title}}»
+# Architecture of "{{title}}"
 
-Проект вида «{{kindTitle}}». Срез отвечает за один законченный сценарий и свои данные. Экран создавайте при необходимости. Для работы с другим срезом пользуйтесь объявленным публичным входом в пределах допустимых зависимостей.
+Project of kind "{{kindTitle}}". A slice is responsible for one finished scenario and its data. Create a screen when needed. To work with another slice use its declared public entry within the allowed dependencies.
 
 <!-- canon:begin -->
 <!-- canon:end -->

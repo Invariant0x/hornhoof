@@ -159,7 +159,7 @@ function auditNpmPackages(absRoot, errors) {
   for (const [sectionName, section] of [["dependencies", deps], ["devDependencies", devDeps]]) {
     for (const [name, version] of Object.entries(section)) {
       if (typeof version === "string" && /^(?:file|link|workspace):/i.test(version)) {
-        errors.push(`package.json (${sectionName}): локальная ссылка на пакет запрещена: ${name} (${version})`);
+        errors.push(`package.json (${sectionName}): a local package link is forbidden: ${name} (${version})`);
       }
     }
   }
@@ -240,15 +240,15 @@ function auditNpmPackages(absRoot, errors) {
       if (isDev) {
         devUsed.add(pkgName);
         if (!declaredAll.has(pkgName)) {
-          errors.push(`${rel}: необъявленный npm-пакет в dev/тестовом файле: ${pkgName}`);
+          errors.push(`${rel}: undeclared npm package in a dev/test file: ${pkgName}`);
         }
       } else {
         runtimeUsed.add(pkgName);
         if (!declaredRuntime.has(pkgName)) {
           if (declaredDev.has(pkgName)) {
-            errors.push(`${rel}: пакет из devDependencies импортирован в рабочем коде: ${pkgName}`);
+            errors.push(`${rel}: a devDependencies package is imported in production code: ${pkgName}`);
           } else {
-            errors.push(`${rel}: необъявленный npm-пакет в рабочем коде: ${pkgName}`);
+            errors.push(`${rel}: undeclared npm package in production code: ${pkgName}`);
           }
         }
       }
@@ -257,7 +257,7 @@ function auditNpmPackages(absRoot, errors) {
 
   for (const name of [...declaredRuntime].sort()) {
     if (!runtimeUsed.has(name)) {
-      errors.push(`package.json (dependencies): лишний неиспользуемый пакет: ${name}`);
+      errors.push(`package.json (dependencies): superfluous unused package: ${name}`);
     }
   }
 
@@ -265,7 +265,7 @@ function auditNpmPackages(absRoot, errors) {
     if (devUsed.has(name) || runtimeUsed.has(name)) continue;
     const typesOf = typesTargetPackage(name);
     if (typesOf && (declaredRuntime.has(typesOf) || declaredDev.has(typesOf))) continue;
-    errors.push(`package.json (devDependencies): лишний неиспользуемый пакет: ${name}`);
+    errors.push(`package.json (devDependencies): superfluous unused package: ${name}`);
   }
 
   return {
@@ -369,7 +369,7 @@ function extractArrayStrings(arrayBody) {
 function findTestSupportLeaks(cargoText, member, errors) {
   const isTestSupport = (feat) => feat === "test-support" || feat.endsWith("/test-support");
   const report = (section, feat) => {
-    errors.push(`${member}/Cargo.toml (${section}): активация тестовой фичи «${feat}» запрещена вне [dev-dependencies]`);
+    errors.push(`${member}/Cargo.toml (${section}): enabling test feature "${feat}" is forbidden outside [dev-dependencies]`);
   };
   const inspectArray = (section, arrayBody) => {
     for (const feat of extractArrayStrings(arrayBody)) {
@@ -506,7 +506,7 @@ function auditCargoPackages(absRoot, errors) {
 
     if (member === "src/platform/core") {
       for (const dep of [...deps.dependencies].sort()) {
-        errors.push(`core/Cargo.toml: ядро должно зависеть только от стандартной библиотеки (лишний пакет ${dep})`);
+        errors.push(`core/Cargo.toml: the core must depend only on the standard library (extra package ${dep})`);
       }
     }
 
@@ -516,7 +516,7 @@ function auditCargoPackages(absRoot, errors) {
     if (crateRoot) {
       const idents = collectRustIdentifiers(readFileSync(join(memberDir, crateRoot), "utf8"));
       if (!idents.has("built_from_the_tree_under_check") || !idents.has("assert_built_in_checked_tree")) {
-        errors.push(`${member}: нет теста-якоря дерева (#[test] fn built_from_the_tree_under_check с app_core::tree::assert_built_in_checked_tree в ${crateRoot})`);
+        errors.push(`${member}: no tree anchor test (#[test] fn built_from_the_tree_under_check with app_core::tree::assert_built_in_checked_tree in ${crateRoot})`);
       }
     }
 
@@ -537,7 +537,7 @@ function auditCargoPackages(absRoot, errors) {
       for (const dep of [...bucket].sort()) {
         const crateIdent = dep.replaceAll("-", "_");
         if (!codeIdents.has(crateIdent)) {
-          errors.push(`${member}/Cargo.toml (${label}): лишний неиспользуемый пакет Rust: ${dep}`);
+          errors.push(`${member}/Cargo.toml (${label}): superfluous unused Rust package: ${dep}`);
         }
       }
     }
@@ -549,7 +549,7 @@ function auditCargoPackages(absRoot, errors) {
     for (const dep of [...deps.buildDependencies].sort()) {
       const crateIdent = dep.replaceAll("-", "_");
       if (!buildIdents.has(crateIdent)) {
-        errors.push(`${member}/Cargo.toml (build-dependencies): лишний неиспользуемый пакет Rust: ${dep}`);
+        errors.push(`${member}/Cargo.toml (build-dependencies): superfluous unused Rust package: ${dep}`);
       }
     }
 
@@ -589,7 +589,7 @@ if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(resolve(proce
       console.log(JSON.stringify(result, null, 2));
     } else if (result.ok) {
       console.log(
-        `Аудит пакетов: OK · npm (${result.npm.dependencies.length} runtime, ${result.npm.devDependencies.length} dev) · Cargo (${result.cargo.members.length} crates)`,
+        `Package audit: OK · npm (${result.npm.dependencies.length} runtime, ${result.npm.devDependencies.length} dev) · Cargo (${result.cargo.members.length} crates)`,
       );
     } else {
       console.error(result.errors.join("\n"));

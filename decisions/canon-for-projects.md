@@ -1,200 +1,99 @@
-# Единый канон новых проектов · M03
+# The canon for new projects
 
-Решение владельца от 17 декабря 2026 года. Оно обязательно для каждого нового проекта, который создаёт система: через интерфейс, CLI или командой агентов. Это касается программ (команда без экрана, веб, web + iOS + Android с общим 3D/AR-движком) и проектов без кода (маркетинг, продажи и другие процессы).
+Binding for every new project the system creates (interface, CLI or agents' command): software (command without a screen; web; web + iOS + Android with a shared engine) and projects without code (marketing, sales, research). Only the owner changes it or allows a deviation. No release is approved yet; only `qa-unapproved` releases exist.
 
-**Статус.** Действуют правила владельца. Генератор и внешняя проверка уже существуют. Исправленный выпуск сначала проходит испытания. Утвердить его для новых проектов может только владелец системы в интерфейсе.
+## Before and during work
 
-## Что это значит для агента уже сейчас
+- Read the canon version, rules and project contents. Name the owner of the change and the path. First see whether something existing can be extended, simplified or removed.
+- Agree the result and plan when behaviour changes; then use the one generator and show the diff and check results. A refusal names file, rule and expected place.
+- Create: `node standard/project.mjs create` with a trusted system directory and release id; new platform: `add-target` with the same directory. If versions differ, migrate first.
+- No trade pages or buttons; no folder nobody uses. Nothing here starts real mailings, publications or moves of client data. The lead proposes a repository, the owner decides; none is created in the owner's name.
 
-1. Новый проект создаётся только по этому канону. Своих вариантов дерева нет: ни для другой отрасли, ни для другой платформы.
-2. Перед правкой прочитай версию канона, правила и состав проекта. Назови владельца и путь по таблице «Куда агент кладёт файл» ниже. Сначала проверь, нельзя ли расширить, упростить или удалить существующее.
-3. Создавай проект командой `node standard/project.mjs create` с доверенным системным каталогом и идентификатором выпуска. Для новой платформы у существующего проекта используй `add-target` с тем же системным каталогом. При расхождении версий сначала требуется миграция.
-4. Проекту без собственного кода не нужны `src/` и `stack/`. Он работает через `decisions/` и `runs/`. Повторное использование идёт по ID и истории, с учётом доступов.
-5. Отраслевые страницы и кнопки не создаются. Настоящие рассылки, публикации и перенос клиентских данных этим решением не запускаются. Репозиторий от имени владельца сам не создаётся: руководитель его предлагает, решает владелец.
+## Git
 
-## Работа через Git
+For all projects, with code or without. These are words for the team; the program enforces none of them.
 
-Решение владельца от 23 декабря 2026 года. Действует для всех проектов, с кодом и без: разработка, маркетинг, продажи, исследования. Это слова для команды, отдельной проверки и запрета в программе нет.
+1. No repository, no work: the lead (first officer) first proposes one or names an existing one. Until there is a remote, work in local Git and press for a remote.
+2. Each performer has a branch; the lead decides how branches are split.
+3. A task is finished when its result (code, texts, tables, decisions) is pushed; what is in the branch is what gets accepted. No keys or other people's personal data; large material by link.
+4. The duty officer merges accepted branches, deletes merged ones and builds versions. Unaccepted or unfinished work is not deleted.
+5. The team decides how and in what order to merge.
 
-1. Без репозитория работа не начинается и не считается выполненной. Первым шагом руководитель проекта (старпом) предлагает завести репозиторий или назвать готовый. Пока удалённого репозитория нет, работа идёт в локальном Git, а руководитель настаивает на удалённом: локальный пропадёт вместе с компьютером.
-2. У каждого исполнителя своя ветка. Как делить ветки, решает руководитель проекта.
-3. Задача закончена, когда её результат отправлен в репозиторий: код, тексты, таблицы, решения. Принимают то, что лежит в ветке. Ключи и чужие личные данные туда не кладут, крупные материалы дают ссылкой.
-4. Ветки не копятся: дежурный сводит принятые, слитые удаляет и из сведённого собирает версии. Непринятая и незаконченная работа не удаляется.
-5. В каком порядке и как сливать, решает команда проекта.
+## Where a file goes
 
-## Полномочия вызывающего среза
-
-В `contract/operations.json` владелец операции перечисляет полные идентификаторы разрешённых срезов в `callers`. Ключи `serviceActors` связывают технический вызов со служебной учётной записью. Описание в `caller` помогает читателю. При обработке запроса полномочия выводятся из выданного хостом доступа. Переданный клиентом ID прав не даёт.
-
-Оба вида вызовов образуют зависимость. Для обычного результата применяется `operations::call`, для выданного каталога — `operations::open` с объявленным в контракте `"returns": "dir"`. Сервер проверяет фактического вызывающего на каждом обращении, даже если имя операции берётся из переменной. После этого владелец данных проверяет права пользователя. При ошибке ответа или отзыве доступа выдача прекращается.
-
-Пример проверки в Hornhoof — службе внешней связи доступны только названия и адреса бесед. Тест обращается к операции чтения полного состава отдела от имени той же службы и ожидает отказ. Владелец вправе отозвать разрешение на одну операцию, сохранив доступ к другой.
-
-## Повторяемая сборка из разных рабочих деревьев
-
-При создании проекта генератор должен получать манифесты, контракты и исходники выбранного дерева. Сборка с общим кешем зависимостей и чистая сборка обязаны зарегистрировать одни и те же операции, ресурсы и маршруты. В каталоге не должны оставаться срезы, которые отсутствуют в выбранной версии.
-
-Проверить две версии в одном каталоге сборки. В первой версии нет выдачи каталога. Во второй новый контракт объявляет `returns: "dir"` и обработчик. У файлов второй версии намеренно поставить более раннюю дату изменения. Проверить, что во второй сборке зарегистрирован типизированный обработчик, первая версия при возврате его не содержит, а неподходящему вызывающему срезу доступ закрыт. Не принимать в качестве доказательства только успешную компиляцию.
-
-Практический пример для Rust под Docker дан в [проверке Hornhoof](app-web/verification.md). При смене дерева изолировать локальные артефакты или пересобрать все пакеты проекта, включая их сценарии сборки. Кеш сторонних зависимостей можно сохранить. Если нескольким процессам нужен один каталог для очистки и компиляции, блокировка должна покрывать обе операции.
-
-## Уточнения M03 по аудиту от 20 декабря 2026 года
-
-Это пять условий приёмки действующего стандарта. Состав папок сохраняется.
-
-| Проверка | Ответственный и действие | Пример отказа |
-| --- | --- | --- |
-| A1. Доступ к данным | Платформа предоставляет ограниченный доступ к файлам, настройкам и базе. Хост назначает его конкретному срезу. Тестовые реализации доступны только тестам. | Прямое соединение с БД, запись файла, чтение переменных процесса, выдача чужого корня или тестового объекта в обычной сборке |
-| A2. Чистая копия | Интегратор проверяет ссылки и структуру в распакованном дереве Git. Шаблон настройки не содержит реальных значений. | Инструкция ссылается на локальный файл, который исключён из Git |
-| A3. Повторное использование | Общий технический механизм получает один публичный вход на платформе. Если правило принадлежит одному сценарию, другие вызывают его через контракт. | Повтор исполняемого блока между срезами или копия платформенного механизма в срезе, в том числе при изменении обоих файлов одной веткой |
-| A4. Версия выпуска | Генератор сверяет выпуск до записи. Внешняя система проверяет содержимое каталога стандартов и привязку проекта до выдачи подтверждения. | Идентификатор оставили прежним, а скрипт заменили, удалили или дополнили собственной поблажкой |
-| A5. Согласованность | Источник правил, перечней доступа и порогов — `standard/canon/rules.json`. Генератор обновляет памятки. Проверка обнаруживает расхождение с ними. | Модуль объявлен одновременно внутренним и открытым, а в памятке указан другой порог |
-
-Для A1 проверка ссылок в исходниках дополняет ограничения платформы во время исполнения. Статический анализ сам по себе не доказывает изоляцию произвольного кода. Для A3 при проверке ветки сравнивают обе стороны с базовой версией. Старые совпадения видны на ревью. Проверка создаваемого проекта не принимает новые копии. Численные пределы читаемости и действие каждого правила описаны в генерируемой части `ARCHITECTURE.md`.
-
-Применимость проверяют для самостоятельного репозитория и для нескольких проектов в одном репозитории. Проект без кода сохраняет требования к выпуску, ссылкам и решениям, без служебных папок разработки. При добавлении каждой проверки автор показывает запрещённый пример и допустимый вариант. Для новой версии обязательны отдельные испытания без производственного подтверждения.
-
-## План расширения P4
-
-P4 («Изолированные проверки и сборки») уже применяется к Hornhoof: дерево, границы срезов, владение данными, контракты, выборочные сборки, пакеты, качество. M03 расширяет тот же P4 до всех новых проектов. Второго набора правил или второго генератора не появляется. Исполнитель — команда Лизы. Проверку ведут три потока Неона по утверждённым зонам.
-
-| Шаг | Что делаем | Чем доказываем |
-| --- | --- | --- |
-| P4.M03-0 | Единый источник правил. Версия канона хранит разрешённые пути, роли файлов, правила зависимостей, владельцев данных и условия обязательности узлов. Из него работают генератор, проверка и памятка в AGENTS.md и ARCHITECTURE.md. | Изменение правила в источнике меняет генератор, проверку и памятку сразу. Ручная копия правила в другом месте — ошибка проверки. |
-| P4.M03-1 | Единый генератор проектов, расширение `standard/feature.mjs`. Виды: команда без UI, веб-клиент, web + ios + android с общим движком `src/platform/engine`, проект без кода (`decisions/` и `runs/`). Повторная генерация и добавление цели не создают лишних папок. | Три создания программ с нуля в изолированной среде. Отдельно проекты разработки, маркетинга и продаж: сначала в общем репозитории (`projects/<project_id>/`), затем в раздельных. |
-| P4.M03-2 | Проверка вне власти редактирующего агента. Проект фиксирует версию и идентификатор неизменяемой редакции канона. Система проверяет его по доверенной копии вне рабочей папки. Проверка идёт до подтверждения создания, при добавлении функции, на объединённой версии до слияния и перед выпуском. Доказательство привязано к точному дереву и версии правил. | Саботаж не проходит: правка локального AGENTS.md, удаление скрипта, пустышка вместо команды, своё исключение, подменённый отчёт, неизвестная версия. |
-| P4.M03-3 | Обязательные примеры. Нарушения: чужой путь, ссылка наружу, псевдоним импорта, запись чужих данных, двойное владение, обход интерфейса, пустой файл, код в `decisions/`. Отдельно две ветки, корректные по отдельности и конфликтующие вместе. | Положительный пример проходит. Каждый отрицательный останавливается по своей причине. Сообщение называет файл, правило и ожидаемый адрес. |
-| P4.M03-4 | Структура web/ios/android с движком на минимальной фикстуре: `src/app/{web,ios,android}`, `src/platform/engine/{contract,core,assets,targets/<цель>,tests}`, срез `place-object` с `logic/` и `ui/{web,ios,android}` или `ui/shared`. Новый движок и игра не пишутся. | Проверка дерева, зависимостей и контрактов на фикстуре. Нативная сборка и испытание на устройстве отмечаются отдельно как непроверенные, если не выполнялись. |
-| P4.M03-5 | История проекта. Постоянные `project_id`, `run_id` и `artifact_id`. Решения с причиной, вариантами, утвердившим, временем, версией и затронутыми запусками. Запуски с целью, исполнителем, использованными решениями и версиями, доказательствами и точкой продолжения. Индекс восстанавливается из разрешённых источников. | Блокируются потерянные связи, дубли ID и выдача чужих результатов. |
-| P4.M03-6 | Восстановление хода работы без переписки. Пример маркетинга: два разрешённых запуска без настоящих отправок, во втором изменено одно решение. | Новый агент без истории чата по ID проекта находит обе редакции, объясняет изменение по источникам, восстанавливает материалы и точку продолжения. Отклонённый черновик не стал одобренным. Перенос в отдельный Git на изолированной копии: ссылки, права, история и индекс с нуля. Плюс отказ в доступе, потеря внешнего файла, резервная копия и восстановление. |
-| P4.M03-7 | Утверждение правила канона владельцем системы (решение от 18 декабря, раздел ниже). Отдельная идентичность владельца системы, не администратора и не владельца проекта. Экран подтверждения точной редакции с составом изменений и последствиями. Серверная проверка. Запись подтверждения и история вне редактируемого проекта. | В изолированной тестовой системе отказывают: другим пользователям, администратору, владельцу проекта, агенту, поддельному локальному подтверждению, подменённой и устаревшей редакции. Отмена не меняет действующую версию. Повтор идемпотентен. Подтверждённую редакцию принимает проверка P4.M03-2. |
-
-Порядок такой. Сначала повторная проверка исправленного M01 Неоном и сдача M02. Затем M03 на новой базе, шагами 0–7, каждый отдельным коммитом с отрицательными и положительными контролями. Изменить сам канон может только владелец отдельным утверждённым выпуском с проверкой совместимости и планом миграции.
-
-## Утверждение правил канона и граница проверки (решения владельца от 18 декабря 2026)
-
-**Кто утверждает.** Правило канона утверждает только владелец всей системы — ответ владельца: «Только я как владелец системы, с подтверждением в интерфейсе». Это три разные роли:
-
-| Роль | Кто это | Может утвердить правило канона |
-| --- | --- | --- |
-| Владелец системы | Тот, кому принадлежит вся система. Его идентичность хранится в системной записи вне любого проекта и задаётся на стороне системы, а не из проекта | Да, явным подтверждением точной редакции в интерфейсе |
-| Администратор | Обслуживает установку | Нет |
-| Владелец созданного проекта (в Hornhoof — капитан корабля, `Principal.owner`) | Владеет своим проектом | Нет |
-
-**Как утверждается.**
-- Экран показывает точную редакцию: версию, идентификатор и хеш. Рядом — состав изменений по сравнению с действующей и последствия: какие проекты затронуты, что станет ошибкой, план миграции.
-- Подтверждение относится только к этой редакции.
-
-**Что проверяет сервер.** Отказ получают:
-- другие пользователи, администратор и владелец проекта;
-- агенты;
-- поддельное локальное подтверждение — файл или ссылка в проекте, в `decisions/` или в отчёте;
-- подменённая редакция: хеш не совпал;
-- устаревшая редакция: действующая уже сменилась.
-
-Кроме того:
-- отмена не меняет действующую версию;
-- повтор того же подтверждения идемпотентен.
-
-**Где хранится.** Подтверждение и история лежат вне редактируемого проекта, в системном хранилище. В `decisions/` проекта допустима только ссылка, и силы она не имеет.
-
-**Что это решение не делает.**
-- Это утверждение правила, а не выпуск общего стандарта от имени капитана.
-- Живой выпуск пока не утверждён. До этого существуют только выпуски с пометкой `qa-unapproved`.
-- Проверка ведётся в изолированной тестовой системе.
-
-**Граница проверки.**
-- **В QA** система и агенты работают под одним пользователем Unix. Защита от подмен внутри проекта показывается, но это не настоящая граница, и об этом прямо сказано в отчёте.
-- **В приложении** доверенная проверка — действующая техническая граница: отдельный процесс или служба со своим хранилищем выпусков и подтверждений, куда исполнитель не пишет. Права записи владельца файлов защитой от него не считаются.
-- **Настоящую границу владелец проверит** в одноразовых контейнерах Docker, без создания учётных записей на машине. Исполнитель видит только рабочий каталог. Процесс проверки получает эталон только для чтения, без секретов и без Docker socket. Набор шагов и фикстуры без личных данных: `stack/docker/canon-check/`.
-
-## Текст решения владельца
-
-### M03 · Единый стандарт для всех новых проектов
-
-Решение владельца от 17 декабря 2026 года. Обязательно для каждого нового программного проекта, созданного через систему, интерфейс, CLI или командой агентов. Это развитие P4 и общего механизма создания проектов. Не дублировать генераторы. До независимой проверки совместно с M02 статус «не принято».
-
-#### Один источник правил
-
-- В утверждённой версии стандарта хранятся разрешённые пути, роли файлов, правила зависимостей, владельцы данных и условия обязательности узлов. На основании тех же правил генератор создаёт проект, проверяющий инструмент объясняет отклонения, для AGENTS.md и ARCHITECTURE.md формируется памятка. Ручные копии правил не должны расходиться.
-- Проект фиксирует версию и идентификатор неизменяемой редакции. Система проверяет по доверенной копии вне редактируемой рабочей папки. Копия внутри проекта и её контрольная сумма сами по себе доверия не дают. Тот, кто меняет проект, не может менять обязательный контроль, подменять его версию и утверждать свою правку. Недействительная или неизвестная версия блокирует принятие.
-- Никакой кнопки «отключить». Правка локального AGENTS.md, удаление скрипта, замена команды на успешную пустышку, локальное расширение исключений или подмена отчёта не дают пройти проверку. Системный контроль выполняется до подтверждения создания, при добавлении функции, на объединённом результате до слияния и перед выпуском. Доказательство связано с точным деревом и версией правил. Изменение дерева требует новой проверки.
-- Изменить сам стандарт может только уполномоченный владелец отдельным явно утверждённым выпуском с проверкой совместимости и планом миграции. Обновления существующих проектов управляемые. Новые проекты не наследуют старые исключения. Граница гарантии — принятие и выпуск внутри контролируемой системы. Владелец внешней машины может физически менять свои файлы.
-
-#### Куда агент кладёт файл
-
-| Назначение | Единственный адрес |
+| Purpose | The only place |
 | --- | --- |
-| Решения, утверждённые эскизы, план и история изменений | decisions/ |
-| Версия канона, шаблоны, проверки и их тесты | standard/ |
-| Настройка сборки конкретной цели, упаковка, инструменты | stack/<target>/ либо предписанное самим стеком место |
-| Запуск, маршрутизация и сборка зависимостей | src/app/<target>/ |
-| Повторно используемые технические механизмы | src/platform/ |
-| Импортированный внешний контракт, только чтение | src/external/<slice>/ |
-| Функция и локальные критерии | src/slices/<id>/feature.json |
-| Публичные команды, события, форматы | src/slices/<id>/contract/ |
-| Правила, проверки прав и изменение собственных данных | src/slices/<id>/logic/ |
-| Экраны и клиентские ресурсы | src/slices/<id>/ui/<target>/ |
-| Проверки поведения, отказов и контрактов | src/slices/<id>/tests/ |
+| Decisions, approved sketches, plan and change history | decisions/ |
+| Canon version, templates, checks and their tests | standard/ |
+| Build settings, packaging, tools of a target | stack/<target>/ or where the stack requires |
+| Start, routing, dependency assembly | src/app/<target>/ |
+| Reusable technical mechanisms | src/platform/ |
+| Imported external contract, read only | src/external/<slice>/ |
+| A function and its local criteria | src/slices/<id>/feature.json |
+| Public commands, events, formats | src/slices/<id>/contract/ |
+| Rules, permission checks, changes of own data | src/slices/<id>/logic/ |
+| Screens and client resources | src/slices/<id>/ui/<target>/ |
+| Checks of behaviour, refusals, contracts | src/slices/<id>/tests/ |
 
-В корне допустимы только утверждённые входные документы и обязательные файлы выбранной технологии. Неиспользуемое отсутствует. Для команды без экрана нет ui, пустой view.tsx запрещён. Для отдельного клиента нет фиктивного API. После выбора новой возможности её расположение определено тем же стандартом. Сборочные кэши, данные и секреты не попадают в состав исходников.
+The root holds only the approved entry documents and files the technology requires. No ui or empty view.tsx without a screen, no fake API for a standalone client. Build caches, data and secrets are not sources.
 
-##### Три клиента и общий движок
+**Several clients, one engine.** src/app has a branch per target (web, ios, android, server if needed). The engine is src/platform/engine: `contract`, `core` (math, algorithms), `assets`, `targets/<target>`, `tests`. A business rule lives only in its slice's `logic`; interfaces in `ui/<target>`, a shared one once in `ui/shared`. Third-party libraries are pinned dependencies.
 
-Для web, ios, android и при необходимости server используются одноимённые ветви src/app. Один общий движок размещается в src/platform/engine. Его контракт живёт в contract, общая математика и алгоритмы в core, ресурсы движка в assets, технические различия в targets/web, targets/ios, targets/android, проверки в tests. Бизнес-правило размещения объекта хранится только в срезе place-object/logic. Интерфейсы среза идут в ui/web, ui/ios и ui/android. Если интерфейс общий, его исходник хранится один раз в ui/shared, клиенты не копируют его. Неиспользуемые ветви не создаются. Сторонние библиотеки подключаются через зафиксированную зависимость. Ни реализация нового движка, ни разработка игры в этот этап не входят.
+## Calls between slices
 
-#### Работа и приёмка
+- `contract/operations.json` lists an operation's allowed callers by full slice ID in `callers`; `serviceActors` binds a technical call to a service account. Rights come from the access the host issued, never from an ID the client sends.
+- `operations::call` for an ordinary result, `operations::open` with `"returns": "dir"` for an issued directory. The server checks the actual caller on every call (also when the name is a variable), then the data owner checks the user. An error or revoked access stops the issue. One operation's permission can be revoked alone.
 
-Перед правкой агент читает версию, правила и состав, называет существующего владельца и нужный путь. Проверяет, нельзя ли расширить, упростить или удалить существующее. Обсуждает меняющееся поведение, получает согласие на результат и план. После согласования использует единый генератор, предъявляет diff и подтверждения проверок. Для запрещённого пути сообщение называет файл, правило и ожидаемый адрес.
+## Builds
 
-1. Провести три создания с нуля в изолированной среде — команда без UI, один веб-клиент, web + ios + android с одним общим движком на минимальном примере. Проверить повтор генерации, добавление цели и отсутствие лишних папок. Отдельно отличать проверку дерева от нативной сборки и испытания на устройстве.
-2. На копиях внести заведомые нарушения — чужой путь, ссылка наружу, псевдоним импорта, запись чужих данных, двойное владение, обход интерфейса, избыточный пустой файл и код в документах. Проверить саботаж самих проверок и две отдельно корректные ветки, которые конфликтуют вместе. Положительный пример обязан проходить, отрицательный — останавливаться по нужной причине.
-3. Структура проверяется парсером путей, зависимости и контракты отдельными правилами, запись ограничивается во время исполнения и проверяется примерами. Совпадение пути не доказывает правильность поведения. Приёмка — только по независимой проверке Неона на той же версии.
-4. Исполнитель — команда Лизы. Отчёт по каждому входу, доказательства работы, версия и реестр исключений. Независимая проверка — три потока Неона по утверждённым зонам. Изменения стандарта требуют отдельного решения владельца.
+The generator takes manifests, contracts and sources from the chosen tree. A shared-cache build and a clean build register the same operations, resources and routes, and nothing absent from that version. Prove it with two versions in one build directory (the second adds a `returns: "dir"` handler with older file dates; the first removes it again; a wrong caller is refused); compiling alone proves nothing. On a tree change isolate or rebuild all project packages and build scripts (third-party cache may stay); a lock covers both cleaning and compiling a shared directory. Rust under Docker: [example](app-web/verification.md).
 
-## Дополнение владельца: история всех проектов
+## Acceptance conditions
 
-### M03 · Дополнение. История всех проектов
+- **A1 Data access.** The platform gives each slice narrow access to files, settings and database, assigned by the host; test implementations only in tests. Refused: a direct DB connection, raw file writes or process variables, another root or a test object in an ordinary build. Static checks add to run-time limits, they do not replace them.
+- **A2 Clean copy.** Links and structure hold in an unpacked Git tree; a settings template holds no real values.
+- **A3 Reuse.** A shared mechanism has one public entry in the platform; one scenario's rule is called through its contract. New copies of executable blocks are refused, also when one branch changes both sides.
+- **A4 Version.** The generator checks the release before writing; the external system checks the standards directory and the project's pin before confirming (a kept id with changed scripts fails).
+- **A5 Consistency.** `standard/canon/rules.json` is the one source of paths, roles, dependencies, data owners, access lists, thresholds (listed in `ARCHITECTURE.md`); generator, check and memo come from it, hand copies are errors.
+- These hold for a standalone repository and for several projects in one; a project without code keeps the release, link and decision requirements. Each new check shows a forbidden and an allowed example; a new version is tried without production approval.
 
-Решение владельца 17 декабря 2026. Единый порядок охватывает разработку, маркетинг, продажи и другие проекты. У проекта есть собственная история решений и результатов. Расположение Git-репозиториев не меняет правила внутри проекта.
+## The standard and its check
 
-#### Единица учёта
+- A project pins the version and id of an immutable release. The system checks it against a trusted copy outside the editable folder: before confirming creation, on adding a function, on the merged result before merge, and before release. Proof is bound to the exact tree and rules version; a changed tree is checked again.
+- Whoever edits a project cannot change the control, swap its version or approve their own change. No switch turns it off: editing local AGENTS.md, deleting or stubbing a script, local exceptions, a swapped report, an unknown version all fail. New projects inherit no old exceptions. The guarantee covers acceptance and release inside the system, not an outside machine's files.
+- A matching path does not prove correct behaviour; run-time write limits are checked by examples.
+- Only the owner changes the standard, by a separate approved release with compatibility check and migration plan.
 
-У каждого проекта постоянный project_id, понятное название, ответственный и корень. В общем репозитории корень имеет вид projects/<project_id>/. В самостоятельном репозитории корень проекта совпадает с корнем репозитория. Допустим смешанный вариант. Детали расположения нельзя использовать в качестве идентификатора. Разные уровни конфиденциальности требуют реально раздельных прав доступа, одна папка в общем Git их не обеспечивает.
+**Approving a canon rule.** Only the owner of the whole system, in the interface; not the administrator, not a project's owner (the captain), not an agent. System owner identity is stored outside any project. The screen shows the exact revision (version, id, hash), changes against the one in force and consequences (affected projects, new errors, migration). The server refuses everyone else, forged local confirmations, a swapped or outdated revision; cancel changes nothing, repeating is idempotent. Record and history live in system storage; a link in `decisions/` has no force. It approves a rule, it is not a release in the captain's name.
+
+**Limit of the check.** QA runs system and agents under one Unix user, so it is not a real boundary, and reports say so. The application's boundary is a separate process or service whose store the performer cannot write (file permissions alone do not count). The owner verifies it in disposable Docker containers: performer sees only the working folder, checker reads the reference read-only, no secrets or Docker socket: `stack/docker/canon-check/`.
+
+## History of every project
+
+Each project has a permanent `project_id`, title, responsible person and root: `projects/<project_id>/` in a shared repository, the repository root in its own. Paths are not identifiers. Different confidentiality needs separate access rights, not folders in one Git.
 
 ```text
-<корень проекта>/
-├── README.md                цель, владелец, состояние, как продолжить
-├── AGENTS.md                что прочесть перед работой и где сохранить итог
-├── standard/                закреплённая версия общей основы
-├── decisions/               принятые решения с основаниями и историей замен
-├── runs/                    отдельные запуски и их результаты
-│   ├── campaign-001/
-│   │   ├── README.md        задача, решения, исполнители, состояние и следующий шаг
-│   │   ├── inputs/          доступные исходные материалы или ссылки с версиями
-│   │   ├── drafts/          значимые варианты
-│   │   ├── approved/        точная согласованная редакция
-│   │   └── results/         сделанное, доказательства, измерения и вывод
-│   └── campaign-002/
-├── src/                     только когда есть собственный код
-└── stack/                   только когда нужна техническая сборка
+<root>/
+├── README.md      goal, owner, state, how to continue
+├── AGENTS.md      what to read first and where to keep the outcome
+├── standard/      pinned common base
+├── decisions/     decisions with reasons and replacement history
+├── runs/<id>/     README.md (task, decisions, performers, state, next step), inputs/, drafts/, approved/, results/
+├── src/           only with own code
+└── stack/         only with a technical build
 ```
 
-Это правила расположения, а не требование создать пустые папки. У кампании и проекта продаж исходный код не обязателен. При появлении своей программной функции включается тот же канон src/slices, src/app и src/platform. Новый запуск не копирует программу, правила или общую библиотеку. Различия между областями работы задают навыки и содержание, а не новый вид дерева.
+A run copies no program, rules or library; fields of work differ by skills and content, not by tree.
 
-#### Память и поиск
+- At the start check project and access, read decisions in force and the last related work. Search uses an index rebuildable from permitted sources; without access neither material nor titles are disclosed.
+- A significant decision keeps ID, reason, options, approver, time, version, affected runs; a new one links to the replaced one. Approved material is never replaced without history.
+- A run records goal, performer, decisions used, skill and source versions, method, evidence, what worked and where to continue, failed attempts too. An external action with unknown outcome is reconciled before repeating.
+- `project_id` / `run_id` / `artifact_id` and exact versions survive a move between repositories; keep commit origin; update a changed address centrally. Shared material has one owner; a copy is only a versioned snapshot naming its source.
+- Git holds permitted documents, rules and results. Keys and passwords go to the access store; client bases, recordings, addressees and sensitive files to protected storage; large material by versioned link with checkable identifier. Check availability, backup and restore of the material itself; retention and deletion are tracked separately.
 
-- В начале агент сверяет проект и доступы, читает действующие решения и последнюю связанную работу. Поиск по ID, цели, теме, ответственному и результату опирается на индекс, восстанавливаемый из разрешённых источников. При отсутствии доступа чужие материалы и их заголовки не раскрываются.
-- Для каждого значимого решения сохраняются ID, причина, рассмотренные варианты, ответственный за утверждение, время, версия и затронутые запуски. Новое решение связывается с прежним, которое становится историческим. Одобренные материалы не заменяются без истории.
-- В записи запуска указывать цель, исполнителя, ID использованных решений, версии навыков и исходников, каким способом достигнут результат, ссылки на доказательства, что сработало и где продолжить. Хранить и неудачные попытки с полезным выводом. Для запуска без выпуска допустим зафиксированный отрицательный результат. Повтор внешнего действия с неизвестным исходом требует сверки.
-- Устойчивые связи project_id / run_id / artifact_id и точная версия работают при переносе между репозиториями. Сохранять происхождение коммита и соответствие версий. Изменённый адрес обновляется централизованно. Общие материалы имеют одного владельца. Копия нужна только как неизменяемый снимок версии с указанием источника.
-- В Git хранить разрешённые документы, правила и описания результатов. Ключи и пароли — в хранилище доступов. Клиентские базы, записи звонков, адресаты и чувствительные файлы — в соответствующем защищённом хранилище. Для крупных материалов сохранять ссылку на версию и проверяемый идентификатор. Проверять доступность, резервное копирование и восстановление самих материалов, а не только ссылок. Сроки хранения и разрешённое удаление учитывать отдельно.
+## Proof required of the generator and history
 
-#### Приёмка
-
-1. Без ручных исключений создать отдельные проекты разработки, маркетинга и продаж сначала в общем репозитории, затем в раздельных. Никаких созданных по умолчанию отраслевых кнопок или фиктивных кампаний. В примере маркетинга вручную провести два разрешённых запуска без настоящих отправок.
-2. Для второго запуска изменить одно решение. Новый агент без истории чата по ID проекта находит обе редакции, объясняет изменение по источникам, восстанавливает использованные материалы и показывает точку продолжения. Отдельно доказать, что отклонённый черновик не стал одобренным.
-3. На изолированной копии перенести проект в отдельный Git, проверить прежние ссылки, права и историю, восстановить индекс с нуля. Проверить отказ в доступе, потерю внешнего файла, резервную копию и восстановление. Потеря доступа не считается успешным восстановлением.
-4. Генератор, памятка и обязательная проверка используют одну версию стандарта. Блокировать потерянные связи, дубли идентификаторов и выдачу чужих результатов. Интерфейс должен позволять понять, что было сделано и почему, без чтения всех коммитов.
-
-Этап относится к созданию новых проектов. Публикации и перенос действующих клиентских данных этим решением не запускать. Репозиторий от имени владельца сам не создаётся: руководитель его предлагает, решает владелец.
+- From scratch and in isolation: command without UI, one web client, web + ios + android with one engine; then development, marketing and sales projects, in a shared repository and in separate ones; regeneration and add-target create nothing extra. A tree check is not a native build or device test: mark those unverified.
+- On copies: foreign path, link outside, import alias, foreign data write, double ownership, bypassed interface, empty file, code in documents, sabotaged checks, two correct branches conflicting together. Good passes, each bad stops for its own reason.
+- Two permitted marketing runs without real sends, one decision changed: a new agent without chat history finds both revisions by project ID, explains the change, restores material and the point to continue; a rejected draft did not become approved. Moved to a separate Git, links, rights, history and a from-scratch index hold; refused access, a lost external file, backup and restore are checked, and lost access is not a restore. The interface shows what was done and why without reading commits.
+- Accepted only by an independent check of the same version, with proof, version and register of exceptions.

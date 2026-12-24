@@ -150,7 +150,7 @@ export { SearchField } from "./SearchField";
 export { MessengerCard, MessengerPanel, messengerError, messengerWords, useMessengerOverview, type Connector, type MessengerCardProps } from "./Messenger";
 
 /**
- * One row of an agent's card (Расписание, Входящие, Рабочие инструкции): a framed section whose header button
+ * One row of an agent's card (schedule, inbox, work instructions): a framed section whose header button
  * opens and closes it; icon and title on the left, an optional badge and the arrow on the right.
  */
 export function ToolRow({

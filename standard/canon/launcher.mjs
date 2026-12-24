@@ -20,7 +20,7 @@ export function listFiles(dir, skip = () => false, prefix = "") {
     const rel = prefix ? `${prefix}/${name}` : name;
     if (skip(rel)) continue;
     const stat = lstatSync(join(dir, rel));
-    if (stat.isSymbolicLink()) throw new Error(`${rel}: ссылка внутри выпуска не допускается`);
+    if (stat.isSymbolicLink()) throw new Error(`${rel}: a link inside a release is not allowed`);
     if (stat.isDirectory()) out.push(...listFiles(dir, skip, rel));
     else out.push(rel);
   }
@@ -35,29 +35,29 @@ export function hashTree(dir, skip = skipInRelease) {
 /** A release is identified by its bytes, never by a caller-supplied folder name. */
 export function readRelease(systemDir, releaseId) {
   const match = typeof releaseId === "string" && RELEASE_ID.exec(releaseId);
-  if (!match) throw new Error("неизвестный release_id, требуется версия и 12 знаков хеша");
+  if (!match) throw new Error("unknown release_id, a version and 12 hash characters are required");
   const dir = join(systemDir, "canon/releases", releaseId);
   const file = join(dir, "release.json");
-  if (!existsSync(file)) throw new Error("неизвестный release_id " + releaseId + ": такого выпуска нет в системе");
-  if (lstatSync(dir).isSymbolicLink() || !lstatSync(file).isFile()) throw new Error("выпуск не может быть ссылкой");
+  if (!existsSync(file)) throw new Error("unknown release_id " + releaseId + ": the system has no such release");
+  if (lstatSync(dir).isSymbolicLink() || !lstatSync(file).isFile()) throw new Error("a release cannot be a link");
   const hash = hashTree(dir);
-  if (hash.slice(0, 12) !== match[2]) throw new Error("хеш выпуска не совпадает с release_id " + releaseId + ": выпуск изменён");
+  if (hash.slice(0, 12) !== match[2]) throw new Error("release hash does not match release_id " + releaseId + ": the release was changed");
   const version = readFileSync(join(dir, "standard/VERSION"), "utf8").trim();
-  if (version !== match[1]) throw new Error("версия в release_id не совпадает с standard/VERSION");
+  if (version !== match[1]) throw new Error("the version in release_id does not match standard/VERSION");
   return { dir, hash, version, manifest: JSON.parse(readFileSync(file, "utf8")) };
 }
 
-const refuse = (message) => { console.error(`canon-check: отказ: ${message}`); process.exit(2); };
+const refuse = (message) => { console.error(`canon-check: refused: ${message}`); process.exit(2); };
 
 async function main(argv) {
   const flag = (name) => { const i = argv.indexOf(name); return i < 0 ? null : (argv[i + 1] ?? null); };
   const root = argv.find((arg, i) => !arg.startsWith("--") && (i === 0 || !["--stage", "--system"].includes(argv[i - 1])));
   const systemDir = flag("--system") || process.env.CANON_SYSTEM_DIR;
-  if (!systemDir) refuse("не указана папка системы (--system <папка> или CANON_SYSTEM_DIR)");
-  if (!root) refuse("не указан корень проекта");
+  if (!systemDir) refuse("no system folder given (--system <folder> or CANON_SYSTEM_DIR)");
+  if (!root) refuse("no project root given");
   let pin;
-  try { pin = JSON.parse(readFileSync(join(root, "project.json"), "utf8")).canon; } catch { refuse("project.json не читается"); }
-  if (!pin || typeof pin.release_id !== "string") refuse("в project.json нет пина canon {version, release_id}");
+  try { pin = JSON.parse(readFileSync(join(root, "project.json"), "utf8")).canon; } catch { refuse("project.json cannot be read"); }
+  if (!pin || typeof pin.release_id !== "string") refuse("project.json has no canon pin {version, release_id}");
   let release;
   try { release = readRelease(systemDir, pin.release_id); } catch (error) { refuse(error.message); }
   const { dir: releaseDir, hash } = release;
@@ -66,8 +66,8 @@ async function main(argv) {
   const named = release.manifest.toolchain?.typescript ?? null;
   let found = null;
   try { found = JSON.parse(readFileSync(join(releaseDir, "node_modules/typescript/package.json"), "utf8")).version; } catch { /* refused below */ }
-  if (found === null) refuse(`typescript не найден в выпуске (${join(releaseDir, "node_modules/typescript")}): проверка границ без него невозможна`);
-  if (named === null || named !== found) refuse(`версия typescript в выпуске (${found}) не та, что названа в release.json (${named ?? "не названа"})`);
+  if (found === null) refuse(`typescript not found in the release (${join(releaseDir, "node_modules/typescript")}): boundaries cannot be checked without it`);
+  if (named === null || named !== found) refuse(`the typescript version in the release (${found}) is not the one named in release.json (${named ?? "not named"})`);
   const module = await import(pathToFileURL(join(releaseDir, "standard/canon-check.mjs")).href);
   process.exitCode = await module.main({ argv, root, systemDir, releaseDir, releaseId: pin.release_id, hash });
 }

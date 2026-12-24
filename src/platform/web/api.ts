@@ -49,11 +49,11 @@ export function errorText(error: unknown, words: Readonly<Record<string, string>
 
 /** What is said when the server gives no words of its own: many screens print an error's message as it is,
  * so it has to be in the language of the interface, which `LocaleProvider` writes on the page. */
-function unsaid(key: "refused" | "silent" | "foreign"): string {
+function unsaid(key: "refused" | "silent" | "foreign" | "address"): string {
   const words = {
-    en: { refused: "The request was refused. Check your access.", silent: "No answer from the app.", foreign: "The request was refused." },
-    ru: { refused: "Запрос отклонён. Проверьте доступ.", silent: "Нет ответа от приложения.", foreign: "Запрос отклонён." },
-    "pt-BR": { refused: "O pedido foi recusado. Verifique o acesso.", silent: "O aplicativo não respondeu.", foreign: "O pedido foi recusado." },
+    en: { refused: "The request was refused. Check your access.", silent: "No answer from the app.", foreign: "The request was refused.", address: "Unknown request address" },
+    ru: { refused: "Запрос отклонён. Проверьте доступ.", silent: "Нет ответа от приложения.", foreign: "Запрос отклонён.", address: "Неизвестный адрес запроса" },
+    "pt-BR": { refused: "O pedido foi recusado. Verifique o acesso.", silent: "O aplicativo não respondeu.", foreign: "O pedido foi recusado.", address: "Endereço de pedido desconhecido" },
   };
   const language = typeof document === "undefined" ? "" : document.documentElement.lang;
   return words[language === "ru" || language === "pt-BR" ? language : "en"][key];
@@ -100,7 +100,7 @@ function readable(text: string, status: number, code?: string): string {
 }
 
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
-  if (!path.startsWith("/api/")) throw new Error("Неизвестный адрес запроса");
+  if (!path.startsWith("/api/")) throw new Error(unsaid("address"));
   const headers = new Headers(init.headers);
   headers.set("Accept", "application/json");
   headers.set("X-Hornhoof", "bridge");

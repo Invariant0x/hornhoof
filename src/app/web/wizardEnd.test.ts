@@ -66,7 +66,7 @@ function firstRunOpens(data: Directory, dismissed: readonly string[], prompted: 
   });
 }
 
-describe("«Пропустить» and the first run (F54 stays: the officer opens with the scripted question, the board is just there)", () => {
+describe("Skip and the first run (F54 stays: the officer opens with the scripted question, the board is just there)", () => {
   const skipped = withOfficer(crew, [], () => officer("ru", crew));
 
   it("the skip seats the officer without a subscription; the chat opens on it once in the page, not twice", () => {
