@@ -581,7 +581,7 @@ async fn an_excluded_recipient_takes_no_new_letters_gives_none_and_keeps_its_his
 }
 
 #[tokio::test]
-async fn enforces_local_signed_in_owner_only() {
+async fn serves_the_signed_in_owner_by_either_address_and_nobody_else() {
     let h = Harness::new("access");
     assert_eq!(
         h.call(Method::GET, "/", None, None).await.0,
@@ -603,24 +603,20 @@ async fn enforces_local_signed_in_owner_only() {
         h.call(
             Method::GET,
             "/",
-            Some(make_access(Some(guest), false)),
+            Some(make_access(Some(guest.clone()), false)),
             None
         )
         .await
         .0,
         StatusCode::FORBIDDEN
     );
-    assert_eq!(
-        h.call(
-            Method::GET,
-            "/",
-            Some(make_access(owner_access().user, true)),
-            None
-        )
-        .await
-        .0,
-        StatusCode::FORBIDDEN
-    );
+    for (user, expected) in [
+        (Some(guest), StatusCode::FORBIDDEN),
+        (owner_access().user, StatusCode::OK),
+    ] {
+        let outside = Some(make_access(user, true));
+        assert_eq!(h.call(Method::GET, "/", outside, None).await.0, expected);
+    }
     let (status, val) = h.call(Method::GET, "/", Some(owner_access()), None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(val["ready"], true);

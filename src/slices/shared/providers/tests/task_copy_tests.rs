@@ -294,7 +294,6 @@ async fn a_hand_in_again_is_the_executors_or_the_owners() {
         super::super::hand_in_again(State(app.clone()), access, Body::from(body))
     };
     for (access, agent) in [
-        (Some(access_of(Some(owner.clone()), true)), "mira"),
         (Some(access_of(None, false)), "mira"),
         (None, "mira"),
         (
@@ -308,11 +307,12 @@ async fn a_hand_in_again_is_the_executors_or_the_owners() {
         let (status, _) = answer(again(access, agent).await).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
     }
-    // The owner and the executor: the hand-in is tried (here: the copy was removed meanwhile).
+    // The owner, by either address, and the executor: the hand-in is tried (here: the copy was removed meanwhile).
     let refused = json!({ "handIn": { "outcome": "refused", "reason": "removed" } });
     let member = app_platform::documents::crew_principal("mira", "Mira");
     for access in [
         access_of(Some(owner.clone()), false),
+        access_of(Some(owner.clone()), true),
         access_of(Some(member), false),
     ] {
         assert_eq!(

@@ -374,18 +374,15 @@ async fn through_a_public_link_the_link_is_taken_back_and_the_owners_part_is_ref
     let stand = Stand::new();
     stand.anna_with_mira();
     let before = state_of(&stand);
-    for owner in [false, true] {
-        let id = if owner { "captain" } else { "anna" };
-        for (method, path, body) in [
-            ("PUT", "/app", json!({ "token": TOKEN })),
-            ("DELETE", "/app", Value::Null),
-            ("DELETE", "/links/anna", Value::Null),
-            ("POST", "/repeat", json!({ "language": "en" })),
-        ] {
-            let (status, e) = call(&stand, method, path, body, who(id, owner, true)).await;
-            let refused = (status, &e["error"]);
-            assert_eq!(refused, (403, &json!("forbidden")), "{id} {method} {path}");
-        }
+    for (method, path, body) in [
+        ("PUT", "/app", json!({ "token": TOKEN })),
+        ("DELETE", "/app", Value::Null),
+        ("DELETE", "/links/anna", Value::Null),
+        ("POST", "/repeat", json!({ "language": "en" })),
+    ] {
+        let (status, e) = call(&stand, method, path, body, who("anna", false, true)).await;
+        let refused = (status, &e["error"]);
+        assert_eq!(refused, (403, &json!("forbidden")), "{method} {path}");
     }
     assert_eq!(state_of(&stand), before, "the owner's part is as it was");
     stand.link("captain", "U2", "D2", true);
