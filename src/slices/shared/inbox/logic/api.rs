@@ -2503,7 +2503,7 @@ async fn settle_complete(
         said = hire_step(state, step).await;
     }
     // Outside the captain's own talk no repair letter follows, so a block that cannot be read is left as written.
-    if !scope.starts_with("direct:") && said["refused"].is_string() {
+    if !scope.starts_with("direct:") && said["refused"].is_string() && said["partly"] != true {
         said = Value::Null;
     }
     let mut text = said["text"].as_str().unwrap_or(text);
@@ -2589,7 +2589,11 @@ async fn settle_complete(
     doc.answers_owed.extend(start.clone());
     let unread = unread
         .map(|why| {
-            format!("The block of your last answer was not taken: {why}. Send it again with a few words.")
+            let mut why = format!("A block of your last answer was not taken: {why}. Send only that one again with a few words.");
+            if !refused.is_empty() {
+                why.push_str(&format!(" The board did not take this of what you asked: {refused}"));
+            }
+            why
         })
         .or(idle)
         .zip(captain)
