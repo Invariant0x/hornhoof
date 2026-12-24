@@ -322,10 +322,7 @@ fn reject(code: StatusCode, reason: &str) -> Response {
 }
 
 fn paused_rejection() -> Response {
-    let mut res = reject(StatusCode::SERVICE_UNAVAILABLE, "Работа на паузе");
-    res.headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    res
+    reject(StatusCode::SERVICE_UNAVAILABLE, "Работа на паузе")
 }
 
 fn unauthorized() -> Response {

@@ -4,7 +4,12 @@
 //! routes send only `error`) and never changes once released: the web client (`ApiError.code`) shows its
 //! own dictionary text for a known code in the interface language. A code is a short `snake_case` id.
 
-use axum::{Json, http::StatusCode};
+use crate::storage::StoreError;
+use axum::{
+    Json,
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
 use serde_json::{Value, json};
 
 /// A refusal as a route returns it.
@@ -17,6 +22,34 @@ pub(crate) fn refusal(status: StatusCode, code: &str, message: &str) -> Refusal 
         "refusal code must be snake_case: {code:?}"
     );
     (status, Json(json!({ "error": message, "code": code })))
+}
+
+/// A refusal of a slice's route: its status, the stable `code` and the slice's own words.
+#[derive(Debug)]
+pub struct ApiErr {
+    pub status: StatusCode,
+    pub code: &'static str,
+    pub message: String,
+}
+
+impl IntoResponse for ApiErr {
+    fn into_response(self) -> Response {
+        refusal(self.status, self.code, &self.message).into_response()
+    }
+}
+
+impl From<StoreError> for ApiErr {
+    fn from(err: StoreError) -> Self {
+        Self {
+            status: if err.is_quota() {
+                StatusCode::INSUFFICIENT_STORAGE
+            } else {
+                StatusCode::INTERNAL_SERVER_ERROR
+            },
+            code: "storage_error",
+            message: err.to_string(),
+        }
+    }
 }
 
 #[cfg(test)]

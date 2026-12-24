@@ -51,7 +51,6 @@ async fn call(
         .unwrap();
     let (parts, body) = response.into_parts();
     let data = to_bytes(body, 16_384).await.unwrap();
-    assert_eq!(parts.headers[header::CACHE_CONTROL], "no-store");
     let value = if data.is_empty() {
         Value::Null
     } else {

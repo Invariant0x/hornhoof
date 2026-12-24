@@ -1,21 +1,22 @@
 import { describe, expect, it, vi } from "vitest";
 import { marker, split } from "../../team-log/ui/web";
-import { heldChances, heldDelivery, heldKey, heldRequestId, holdMore, nextLetter, releaseHeld } from "../ui/web/held";
+import { heldChances, heldDelivery, heldKey, holdMore, nextLetter, releaseHeld } from "../ui/web/held";
 
 describe("an answer written while no model is ready", () => {
-  it("goes once, under one request id, and is cleared after it went", async () => {
+  it("goes once while it is on the way; the same text written again after it went is a new answer and goes", async () => {
     let release!: () => void;
     const send = vi.fn(() => new Promise<void>((resolve) => (release = resolve)));
     const clear = vi.fn();
     const deliver = heldDelivery(send, clear);
-    const first = deliver("To Mars");
-    expect(await deliver("To Mars")).toBe(false);
+    const first = deliver("yes");
+    expect(await deliver("yes")).toBe(false);
     release();
     expect(await first).toBe(true);
-    expect(await deliver("To Mars")).toBe(false);
-    expect(send).toHaveBeenCalledTimes(1);
-    expect(clear).toHaveBeenCalledWith("To Mars");
-    expect(heldRequestId("mira", "To Mars")).toBe(heldRequestId("mira", "To Mars"));
+    expect(clear).toHaveBeenCalledWith("yes");
+    const again = deliver("yes");
+    release();
+    expect(await again).toBe(true);
+    expect(send).toHaveBeenCalledTimes(2);
   });
 
   it("stays held after a failed attempt and goes on the next chance", async () => {

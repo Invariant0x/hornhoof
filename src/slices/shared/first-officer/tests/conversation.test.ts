@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { bubbles, conversationOf, isDialogue, mayRestoreThread } from "../ui/web/officerRules";
+import { conversationOf, isDialogue, mayRestoreThread } from "../ui/web/officerRules";
 
 test("only own text letters of the scope are the conversation", () => {
   const rows = [
@@ -11,19 +11,11 @@ test("only own text letters of the scope are the conversation", () => {
   expect(conversationOf(rows, "u", "direct:u")).toEqual([rows[0]]);
 });
 
-test("bubbles mark the captain's lines as mine", () => {
-  expect(bubbles([{ role: "user", text: "hi" }, { role: "assistant", text: "yo" }])).toEqual([
-    { who: "me", body: "hi" },
-    { who: "mira", body: "yo" },
-  ]);
-});
-
-test("saved lines replace the thread only for the officer, an owner, a thread and some lines", () => {
-  expect(mayRestoreThread(true, true, true, 1)).toBe(true);
-  expect(mayRestoreThread(false, true, true, 1)).toBe(false);
-  expect(mayRestoreThread(true, false, true, 1)).toBe(false);
-  expect(mayRestoreThread(true, true, false, 1)).toBe(false);
-  expect(mayRestoreThread(true, true, true, 0)).toBe(false);
+test("saved lines replace the thread only for an owner, a thread and some lines", () => {
+  expect(mayRestoreThread(true, true, 1)).toBe(true);
+  expect(mayRestoreThread(false, true, 1)).toBe(false);
+  expect(mayRestoreThread(true, false, 1)).toBe(false);
+  expect(mayRestoreThread(true, true, 0)).toBe(false);
 });
 
 test("the dialogue is an unconfirmed main thread, an unapproved draft included", () => {

@@ -36,7 +36,6 @@ test("a file dropped into an empty field is not sent; text typed during the uplo
       onBack: nothing,
       onTerminal: nothing,
       onProfile: nothing,
-      onMeeting: nothing,
     }) as typeof shown;
     return null;
   };

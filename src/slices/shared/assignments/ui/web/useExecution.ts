@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { cleanText } from "#api";
 import { useCopy, useLocale, type Language } from "#locale";
 import type { Directory, HandIn, Member, Connection, WorkItem } from "@contract";
 import { chatTaskContext } from "./executionContext";
@@ -61,25 +62,6 @@ type Context<P extends ExecPurpose> = {
   paused: boolean;
 };
 
-function cleanDisplayMessage(text?: string): string | undefined {
-  if (!text) return undefined;
-  let out = "";
-  const normalized = text.replace(/\r\n?/g, "\n");
-  for (let i = 0; i < normalized.length; i += 1) {
-    const code = normalized.charCodeAt(i);
-    if ((code < 0x20 && code !== 0x09 && code !== 0x0a) || code === 0x7f) continue;
-    out += normalized[i] ?? "";
-  }
-  const trimmed = out.trim();
-  return trimmed || undefined;
-}
-
-function makeAbortError(message: string) {
-  const err = new Error(message);
-  err.name = "AbortError";
-  return err;
-}
-
 export function useTaskExecution<P extends ExecPurpose>(context: Context<P>, ports: ExecutionPorts) {
   const { language } = useLocale(),
     t = ports.messages,
@@ -109,7 +91,7 @@ export function useTaskExecution<P extends ExecPurpose>(context: Context<P>, por
     taskTurn?: "work",
   ) {
     if (live.current.paused) throw Error(t.paused);
-    if (external?.aborted) throw makeAbortError(t.cancelled);
+    if (external?.aborted) throw new DOMException(t.cancelled, "AbortError");
     if (!live.current.server?.localOwner || !account.profileId || person.kind !== "agent")
       throw Error(t.unavailable);
     if (Array.from(message).length > 1 << 20) throw Error(n.limit);
@@ -117,7 +99,7 @@ export function useTaskExecution<P extends ExecPurpose>(context: Context<P>, por
     const requestSignal = external ? AbortSignal.any([signal.signal, external]) : signal.signal;
     const route = backend(account.machineId);
     inflight.current.add(signal);
-    const visible = cleanDisplayMessage(displayMessage);
+    const visible = cleanText(displayMessage ?? "") || undefined;
     try {
       const reply = await chatAt(
         route,
@@ -137,7 +119,7 @@ export function useTaskExecution<P extends ExecPurpose>(context: Context<P>, por
       const member = now.members.find((m) => m.id === person.id);
       const current = now.subscriptions.find((s) => s.id === member?.subscriptionId);
       if (live.current.paused) throw Error(t.paused);
-      if (external?.aborted || requestSignal.aborted) throw makeAbortError(t.cancelled);
+      if (external?.aborted || requestSignal.aborted) throw new DOMException(t.cancelled, "AbortError");
       if (
         current?.id !== account.id ||
         current.profileId !== account.profileId ||
@@ -147,7 +129,7 @@ export function useTaskExecution<P extends ExecPurpose>(context: Context<P>, por
       return typeof reply === "string" ? { text: reply } : reply;
     } catch (error) {
       if (live.current.paused) throw Error(t.paused);
-      if (external?.aborted || requestSignal.aborted) throw makeAbortError(t.cancelled);
+      if (external?.aborted || requestSignal.aborted) throw new DOMException(t.cancelled, "AbortError");
       throw error;
     } finally {
       inflight.current.delete(signal);

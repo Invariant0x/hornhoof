@@ -21,8 +21,7 @@ use axum::{
     Extension, Json, Router,
     body::Bytes,
     extract::{DefaultBodyLimit, RawQuery, State},
-    http::{HeaderValue, StatusCode, header},
-    middleware,
+    http::StatusCode,
     response::{IntoResponse, Response},
     routing::{get, post},
 };
@@ -93,18 +92,7 @@ fn routes(deps: Deps) -> Router {
             "/decline",
             post(decline).layer(DefaultBodyLimit::max(MAX_BODY)),
         )
-        .layer(middleware::map_response(no_store))
         .with_state(deps)
-}
-
-async fn no_store(mut res: Response) -> Response {
-    let headers = res.headers_mut();
-    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    headers.insert(
-        header::X_CONTENT_TYPE_OPTIONS,
-        HeaderValue::from_static("nosniff"),
-    );
-    res
 }
 
 struct Refusal {

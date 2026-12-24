@@ -3,6 +3,7 @@ import { Button, CutFrame } from "#controls";
 import { Check, Plus, Users } from "lucide-react";
 import { copy } from "./copy";
 import type { Runtime } from "./meeting";
+import { initials, localImage } from "./workChatState";
 import s from "./meeting.module.css";
 
 export function Avatar({ id, name, runtime }: { id: string; name: string; runtime: Runtime }) {
@@ -10,17 +11,9 @@ export function Avatar({ id, name, runtime }: { id: string; name: string; runtim
   const profile = runtime.profiles?.[id];
   const image = person?.photo ?? profile?.image;
   const position = person?.photo ? undefined : profile?.position;
-  const initials = name
-    .trim()
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((n) => Array.from(n)[0])
-    .join("")
-    .toUpperCase();
-  const local = image && /^(data:image\/(?:png|webp|jpeg);base64,|blob:|\/(?!\/)|\.\/)/i.test(image);
   return (
     <CutFrame className={s.avatar} aria-hidden>
-      {local ? (
+      {localImage(image) ? (
         <span
           style={{
             backgroundImage: "url(" + JSON.stringify(image) + ")",
@@ -33,7 +26,7 @@ export function Avatar({ id, name, runtime }: { id: string; name: string; runtim
           }}
         />
       ) : (
-        initials || "·"
+        initials(name)
       )}
     </CutFrame>
   );

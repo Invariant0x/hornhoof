@@ -2,6 +2,17 @@ import { useRef, useState } from "react";
 import { boardInstructions, decodeBoard, type Board } from "./display";
 import { hasActivity, live, type Goal } from "./model";
 
+/** The words of a reply that proposes a board, for the live answer and for the history, which keeps the reply as it came. */
+export function boardReply(raw: string, invalid: string): { text: string; board?: Board } {
+  if (!/^\s*(?:```(?:json)?\s*)?\{/iu.test(raw) || !/"board"\s*:/.test(raw)) return { text: raw };
+  try {
+    const { answer, board } = decodeBoard(raw);
+    return { text: answer, board };
+  } catch {
+    return { text: invalid };
+  }
+}
+
 type Proposal = { board: Board; scope: string };
 
 export function useBoardProposal(goal: Goal, current: Board, actor: string) {
@@ -22,15 +33,12 @@ export function useBoardProposal(goal: Goal, current: Board, actor: string) {
       stages: goal.subgoals?.slice(0,12).map(s => s.title),
       activity: goal.tasks.filter(live).slice(0, 18).map(row => ({ title:row.title, status:row.status, result:!!row.output })),
     };
-    const answer = await send(boardInstructions() + "\n" + JSON.stringify(context));
-    if (!/^\s*(?:```(?:json)?\s*)?\{/iu.test(answer) || !/"board"\s*:/.test(answer)) return answer;
-    try {
-      const result = decodeBoard(answer);
-      if (latest.current !== scope) return invalid;
-      if (result.board.blocks.some(b => b.fact && !goal.facts?.some(f => f.id === b.fact))) return invalid;
-      setPending({ board: result.board, scope });
-      return result.answer;
-    } catch { return invalid; }
+    const { text, board } = boardReply(await send(boardInstructions() + "\n" + JSON.stringify(context)), invalid);
+    if (!board) return text;
+    if (latest.current !== scope) return invalid;
+    if (board.blocks.some(b => b.fact && !goal.facts?.some(f => f.id === b.fact))) return invalid;
+    setPending({ board, scope });
+    return text;
   }
   return { discuss, discard, draft };
 }

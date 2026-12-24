@@ -14,11 +14,9 @@ import {
   collectSkillLibrary,
   firstTask,
   initialChoices,
-  launches,
   preferred,
   selectedPlan,
-  submitApproval,
-  type AtOnce,
+  submitOnce,
   type Choices,
   type Launch,
   type PlanBrief,
@@ -27,12 +25,8 @@ import {
 import { mission } from "./missionCopy";
 import s from "./review.module.css";
 
-// Approval has one receiver: a host that starts the first task only, or one that can start several at once.
-type Receiver =
-  | { onAccept: (brief: PlanBrief, run?: Launch) => Promise<void>; atOnce?: never }
-  | { atOnce: AtOnce; onAccept?: never };
-
-type Props = Receiver & {
+type Props = {
+  onAccept: (brief: PlanBrief, run?: Launch) => Promise<void>;
   plan: PlanBrief;
   team: Directory;
   onBack: () => void;
@@ -181,7 +175,6 @@ export function Review({
   onGo,
   disabled,
   canRun = true,
-  atOnce,
 }: Props) {
   const words = useCopy(mission);
   const [local, setLocal] = useState(() => initialChoices(plan));
@@ -231,14 +224,10 @@ export function Review({
     (role) => !accounts.some((account) => account.id === role.subscriptionId),
   );
   const edit = !plan.tasks.length && plan.subgoals?.length === 1;
-  const several = atOnce && !edit ? launches(approved, team, atOnce.busyAgentIds, canRun) : undefined;
-  const start = edit || atOnce ? undefined : firstTask(approved, team);
+  const start = edit ? undefined : firstTask(approved, team);
   const first = canRun && start && "launch" in start ? start : undefined;
-  // Approving is the one consent: the tasks named in the note are exactly the ones handed over.
-  const starting = several?.runs ?? (first ? [first] : []);
   // The task's own reason comes first; "busy" is told only of a task that could start.
-  const hold = several?.hold ?? (start && "hold" in start ? start.hold : start && !canRun ? "busy" : undefined);
-  const firstOnly = starting.length === 1 && starting[0]!.launch.taskId === approved.tasks[0]?.id;
+  const hold = start && "hold" in start ? start.hold : start && !canRun ? "busy" : undefined;
   const blocked = disabled || pending || missing || (!edit && !approved.tasks.length);
 
   const accountName = (id: string) => {
@@ -293,11 +282,7 @@ export function Review({
     if (blocked || accepting.current) return;
     write({ ...state, pending: true, failed: false });
     try {
-      await submitApproval(
-        accepting,
-        approved,
-        atOnce ? { atOnce, runs: starting.map((ready) => ready.launch) } : { onAccept, run: first?.launch },
-      );
+      await submitOnce(accepting, onAccept, approved, first?.launch);
     } catch {
       if (mounted.current) {
         write({ ...state, failed: true, pending: false });
@@ -401,16 +386,13 @@ export function Review({
           ))}
         </section>
       )}
-      {starting.length > 0 && (
+      {first && (
         <div className={s.launch} role="note">
-          {firstOnly ? words.first : words.together}
-          {starting.map(({ launch, accountId }) => (
-            <small key={launch.taskId}>
-              {approved.tasks.find((task) => task.id === launch.taskId)?.title} · {person(launch.agentId)} ·{" "}
-              {accountName(accountId)}
-            </small>
-          ))}
-          <span className={s.detail}>{starting.length > 1 ? words.requestMany : words.request}</span>
+          {words.first}
+          <small>
+            {approved.tasks[0]!.title} · {person(first.launch.agentId)} · {accountName(first.accountId)}
+          </small>
+          <span className={s.detail}>{words.request}</span>
         </div>
       )}
       {hold && (
@@ -432,7 +414,7 @@ export function Review({
             ? words.saving
             : edit
               ? words.saveEdit
-              : (starting.length ? words.approveStart : words.approve) + " · " + approved.tasks.length}
+              : (first ? words.approveStart : words.approve) + " · " + approved.tasks.length}
         </Button>
       </footer>
     </div>

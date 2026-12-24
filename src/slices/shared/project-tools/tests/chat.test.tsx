@@ -2,9 +2,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
 import { LocaleProvider } from "#locale";
 import {
-  ProjectToolProposalDialog,
-  displayProjectToolMessage,
-  formatModuleOutput,
   formatProjectToolOutcome,
   isDirectCaptainModuleRequest,
   parseProjectToolAction,
@@ -12,8 +9,10 @@ import {
   projectToolPrompt,
   resolveProjectToolTarget,
   shouldAutoActivateProposal,
-  type ProjectTool,
-} from "../ui/web";
+} from "../ui/web/chat";
+import type { ProjectTool } from "../ui/web/client";
+import { ProjectToolProposalDialog } from "../ui/web/ProposalDialog";
+import { formatModuleOutput } from "../ui/web/result";
 import { copy } from "../ui/web/copy";
 import { ToolCard } from "../ui/web/ToolCard";
 
@@ -62,7 +61,7 @@ test("projectToolPrompt is compact (<=780 chars), shows real await SDK without .
       {
         id: "rel",
         name: "Release",
-        versions: [{ version: 2, lastTrial: { passed: false, checkedAt: 1, summary: "SyntaxError: bad await", rows: [], usedSources: [], blockedSources: [] } }],
+        versions: [{ version: 2, lastTrial: { passed: false, checkedAt: 1, summary: "SyntaxError: bad await", rows: [], usedSources: [] } }],
       },
     ]);
     expect(withFailed).toContain("Release (v2 error: SyntaxError: bad await)");
@@ -91,7 +90,6 @@ test("formatProjectToolOutcome reports factual trial results and real errors acr
     summary: "ok",
     rows: [{ label: "Время чтения", value: "80 мин" }],
     usedSources: ["web"],
-    blockedSources: [],
   };
   const typeErrTrial = {
     passed: false,
@@ -99,7 +97,6 @@ test("formatProjectToolOutcome reports factual trial results and real errors acr
     summary: "TypeError: not a function",
     rows: [],
     usedSources: ["web"],
-    blockedSources: [],
   };
 
   for (const lang of ["en", "ru", "pt-BR"] as const) {
@@ -120,7 +117,6 @@ test("formatProjectToolOutcome reports factual trial results and real errors acr
     );
     expect(failed).toContain("TypeError: not a function");
     expect(failed).toContain(t.trialFixInChatHint);
-    expect(failed).not.toContain(t.trialBlocked);
     expect(failed).not.toMatch(/Готово|Done|Pronto/);
 
     const awaiting = formatProjectToolOutcome(
@@ -186,10 +182,6 @@ test("parseProjectToolAction handles prose, valid JSON, fences and rejects injec
     expect(withWebSource.proposal.inputs).toEqual(["web"]);
     expect(withWebSource.proposal.permissions).toEqual(["render:summary", "web:read"]);
   }
-
-  expect(displayProjectToolMessage("Normal reply", "Invalid")).toBe("Normal reply");
-  expect(displayProjectToolMessage(sampleProposalJson({ answer: "Module ready" }), "Invalid")).toBe("Module ready");
-  expect(displayProjectToolMessage('Broken {"action":"project_tool"', "Invalid")).toBe("Invalid");
 
   for (const injected of [
     { consentGranted: true },
@@ -389,7 +381,6 @@ test("formatModuleOutput handles rich rows, arbitrary JSON and keeps HTML safe a
     summary: "<b>Status</b>",
     rows: [{ label: "Done", value: "3" }],
     usedSources: ["tasks"],
-    blockedSources: [],
     rawOutput: { summary: "<b>Status</b>", rows: [{ label: "Done", value: 3 }] },
   });
   expect(rich.summary).toBe("<b>Status</b>");
@@ -401,7 +392,6 @@ test("formatModuleOutput handles rich rows, arbitrary JSON and keeps HTML safe a
     summary: "JSON result",
     rows: [],
     usedSources: ["results"],
-    blockedSources: [],
     rawOutput: { items: ["alpha", "beta"] },
   });
   expect(raw.rawJson).toContain('"alpha"');
@@ -423,7 +413,6 @@ test("ProposalDialog and ToolCard honor captain consentless JS activation vs off
       summary: "Previous good",
       rows: [{ label: "OK", value: "1" }],
       usedSources: ["tasks"],
-      blockedSources: [],
     },
     lastRunError: "Transient failure",
     versions: [
@@ -441,14 +430,12 @@ test("ProposalDialog and ToolCard honor captain consentless JS activation vs off
         sourceSha256: "abc123",
         status: "tested",
         consentRequired: false,
-        addedPermissions: ["read:tasks", "web:read"],
         lastTrial: {
           passed: true,
           checkedAt: 2,
           summary: "<script>alert(1)</script>",
           rows: [{ label: "Tasks", value: "2" }],
           usedSources: ["tasks"],
-          blockedSources: [],
         },
       },
     ],
@@ -539,7 +526,6 @@ test("ProposalDialog and ToolCard honor captain consentless JS activation vs off
           summary: "SyntaxError: unexpected token 'await'",
           rows: [],
           usedSources: ["web"],
-          blockedSources: [],
         },
       },
     ],
@@ -560,7 +546,6 @@ test("ProposalDialog and ToolCard honor captain consentless JS activation vs off
     );
     expect(brokenDialog).toContain("SyntaxError");
     expect(brokenDialog).toContain(copy[lang].trialFixInChatHint);
-    expect(brokenDialog).not.toContain(copy[lang].trialBlocked);
     expect(brokenDialog).not.toContain(copy[lang].retryTrialBtn);
     expect(brokenDialog).toContain(copy[lang].permWebRead);
     expect(brokenDialog).not.toContain("read:tasks");

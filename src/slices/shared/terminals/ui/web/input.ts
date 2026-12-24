@@ -128,8 +128,5 @@ export function createInput(port: InputPort) {
         queue.push({ data: part, size: encoder.encode(part).length, ...(paste && { paste }) });
       void drain();
     },
-    stop() {
-      queue = [];
-    },
   };
 }

@@ -206,7 +206,7 @@ export async function listProjectSkillBlocks(
         .join("\n\n")
         .slice(0, 2400);
       return {
-        id: `project-${skill.id}`,
+        id: `custom-project-${skill.id}`,
         label: skill.name.trim(),
         source: "project" as const,
         instruction,

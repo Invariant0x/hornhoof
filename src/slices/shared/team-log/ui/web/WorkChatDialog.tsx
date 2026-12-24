@@ -31,10 +31,11 @@ type DialogProps = {
   onProfile: (id: string) => void;
   /** F76: the card's own "remove from crew", with its dialog; without it (no right) there is no button. */
   onExclude?: (id: string) => void;
-  onMeeting: (ids: string[]) => void;
   media?: MediaPorts;
   writing?: readonly string[];
   waitNote?: (agentId: string) => string | undefined;
+  /** The host's hidden chat keeps no recorder: the microphone is released. */
+  visible?: boolean;
 };
 
 export function Dialog(p: DialogProps) {
@@ -80,7 +81,7 @@ export function Dialog(p: DialogProps) {
       {contact && <Head {...p} id={p.open.id} contact={contact} />}
       {group && <GroupHead {...p} group={group} mention={key === "group:crew" && !paused ? mention : undefined} />}
       <Feed id={key} store={p.store} whose={whose} contacts={p.contacts} media={p.media} marks={p.marks} notes={p.notes} waiting={contact && p.waitNote?.(p.open.id)} writing={contact && p.writing?.includes(p.open.id)} />
-      <Composer input={input} id={key} store={p.store} paused={paused} actions={group ? undefined : p.actions} />
+      <Composer input={input} id={key} store={p.store} paused={paused} actions={group ? undefined : p.actions} hidden={p.visible === false} />
     </div>
   );
 }
@@ -313,9 +314,9 @@ function fileRefusal(code: string | undefined, m: { sendRefused: (c: string) => 
 
 const FILE_CODES: ReadonlySet<string> = new Set(["media_too_large", "media_type_unsupported", "quota_exceeded"]);
 
-type ComposerProps = { input: RefObject<HTMLTextAreaElement | null>; id: string; store: ChatStore; paused: boolean; actions?: ReactNode };
+type ComposerProps = { input: RefObject<HTMLTextAreaElement | null>; id: string; store: ChatStore; paused: boolean; actions?: ReactNode; hidden: boolean };
 
-function Composer({ input, id, store, paused, actions }: ComposerProps) {
+function Composer({ input, id, store, paused, actions, hidden }: ComposerProps) {
   const t = useCopy(workChatCopy);
   const m = useCopy(mediaCopy);
   const thread = store.thread(id);
@@ -349,7 +350,7 @@ function Composer({ input, id, store, paused, actions }: ComposerProps) {
           onKeyDown={onKey}
           onPaste={pasteLink(store, id)}
         />
-        {mic ? (
+        {mic && !hidden ? (
           <VoiceReply
             key={id}
             disabled={!thread.messages || thread.loading || paused}

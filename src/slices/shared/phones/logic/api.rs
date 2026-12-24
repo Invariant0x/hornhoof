@@ -190,14 +190,8 @@ impl IntoResponse for Error {
         if let Some(words) = self.words() {
             body["message"] = words.into();
         }
-        private((status, Json(body)).into_response())
+        (status, Json(body)).into_response()
     }
-}
-fn private(mut response: Response) -> Response {
-    let h = response.headers_mut();
-    h.insert(header::CACHE_CONTROL, "private, no-store".parse().unwrap());
-    h.insert(header::X_CONTENT_TYPE_OPTIONS, "nosniff".parse().unwrap());
-    response
 }
 fn authorized(headers: &HeaderMap, method: &Method, access: &Access) -> bool {
     if access.user.is_none()
@@ -231,12 +225,11 @@ async fn guard(req: Request, next: Next) -> Response {
         .extensions()
         .get::<Access>()
         .is_some_and(|access| authorized(req.headers(), req.method(), access));
-    let response = if ok {
+    if ok {
         next.run(req).await
     } else {
         Error::Denied.into_response()
-    };
-    private(response)
+    }
 }
 fn person(access: &Access) -> Result<&Principal> {
     access.user.as_ref().ok_or(Error::NotAllowed)

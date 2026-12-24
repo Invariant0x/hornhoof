@@ -84,16 +84,11 @@ fn owner(req: &Request) -> Option<Principal> {
     trusted.then(|| user.clone())
 }
 async fn guard(mut req: Request, next: Next) -> Response {
-    let mut response = if let Some(user) = owner(&req) {
-        req.extensions_mut().insert(user);
-        next.run(req).await
-    } else {
-        Error::Denied.into_response()
+    let Some(user) = owner(&req) else {
+        return Error::Denied.into_response();
     };
-    response
-        .headers_mut()
-        .insert(header::CACHE_CONTROL, "private, no-store".parse().unwrap());
-    response
+    req.extensions_mut().insert(user);
+    next.run(req).await
 }
 /// The key of an owner's journal: the digest of his id, never the id.
 fn owner_key(id: &str) -> String {

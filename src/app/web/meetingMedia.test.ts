@@ -11,6 +11,8 @@ describe("the host's file ports reach the meeting", () => {
     // The ports are the chat's: given only to a signed-in owner with a link (delivery.ts), nowhere else.
     expect(deliverySrc).toContain("media: userId ? media : undefined,");
     expect(previewSrc.match(/media=\{comms\.workChat\.media\}/g)).toHaveLength(1);
+    // A closed chat stays mounted: the room is told, so no microphone stays open behind it.
+    expect(room).toContain('visible={panel === "chat"}');
   });
 
   it("the host makes no rule of its own for the meeting's files", () => {

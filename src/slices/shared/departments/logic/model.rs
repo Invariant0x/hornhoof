@@ -118,7 +118,8 @@ fn clean_members(raw: &[String]) -> Result<Vec<String>, ModelError> {
     Ok(ids)
 }
 
-fn fold_name(s: &str) -> String {
+/// One name whatever its case or spelling of «ё».
+pub(super) fn fold_name(s: &str) -> String {
     s.trim().to_lowercase().replace('ё', "е")
 }
 

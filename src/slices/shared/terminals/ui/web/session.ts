@@ -48,7 +48,7 @@ export type TerminalFrame =
    * `lost`: typed keys did not reach the console; `limit`: the same, at the project's subscription threshold;
    * `delivered`: keys reach it again. */
   | { type: "input"; state: "denied" | "lost" | "limit" | "delivered" }
-  | { type: "refused" | "failed" };
+  | { type: "refused" };
 
 export type TerminalChannel = Readonly<{
   assignment: Assignment;
@@ -124,7 +124,7 @@ export function resolve(
       machine.id !== a.machineId ||
       provider !== a.provider ||
       !a.profileId?.trim() ||
-      (a.profileId !== undefined && profileId !== a.profileId) ||
+      profileId !== a.profileId ||
       (a.model !== undefined && member.model !== a.model) ||
       (a.effort !== undefined && member.effort !== a.effort)
     ) {
@@ -219,10 +219,6 @@ export function subscribe(
           stop();
           show("denied");
           break;
-        case "failed":
-          stop();
-          show("failed");
-          break;
       }
     },
     options?.takeover ? { takeover: true } : undefined,
@@ -245,7 +241,7 @@ export function subscribe(
   };
 }
 
-const lanes: ReadonlySet<string> = new Set<TerminalLaneState>([
+export const lanes: ReadonlySet<string> = new Set<TerminalLaneState>([
   "starting",
   "owner-action",
   "live",

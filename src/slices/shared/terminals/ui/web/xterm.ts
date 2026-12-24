@@ -144,7 +144,6 @@ export function mount(
   void document.fonts?.ready.then(layout);
 
   return {
-    selected: () => !disposed && term.hasSelection(),
     /** Current emulator size, for inspection. */
     size: () => ({ cols: term.cols, rows: term.rows, scrollback: term.options.scrollback ?? 0 }),
     dispose() {

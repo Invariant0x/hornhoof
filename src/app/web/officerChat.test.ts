@@ -188,7 +188,7 @@ describe("the host wiring", () => {
 
   it("holds an answer without a model and sends it once when the officer can answer", () => {
     expect(previewSrc).toMatch(/chances\.take\(\{ held: true, canLink, connected, paused, confirmed, busy:/);
-    expect(previewSrc).toMatch(/heldRequestId\(/);
+    expect(previewSrc).toMatch(/scope: "held:" \+ sendingAt\.current/);
     expect(previewSrc).not.toMatch(/if \(!canLink \|\| !subscription\) throw Error\(t\.unavailable\)/);
   });
 });

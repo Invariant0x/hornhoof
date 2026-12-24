@@ -284,21 +284,12 @@ fn routes(state: MediaState) -> Router {
 async fn safe_headers(mut res: Response) -> Response {
     let h = res.headers_mut();
     h.insert(
-        header::X_CONTENT_TYPE_OPTIONS,
-        HeaderValue::from_static("nosniff"),
-    );
-    h.insert(
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static("sandbox; default-src 'none'; img-src 'self'; media-src 'self'"),
     );
     h.insert(
         "Cross-Origin-Resource-Policy",
         HeaderValue::from_static("same-origin"),
-    );
-    // A removed draft must not come back from a cache: every view asks again.
-    h.insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static("private, no-cache"),
     );
     res
 }

@@ -45,12 +45,6 @@ function canRollbackVersion(tool: ProjectTool, ver: ToolVersion): boolean {
   );
 }
 
-function needsExplicitConsent(tool: ProjectTool, ver: ToolVersion): boolean {
-  if (ver.consentRequired || ver.initiator === "officer") return true;
-  if (ver.sourceFile) return false;
-  return ver.permissions.some((p) => !tool.grantedPermissions.includes(p));
-}
-
 export function VersionRow({
   ver,
   applyAndClearDiff,
@@ -59,7 +53,6 @@ export function VersionRow({
   const { tool, revision, owner, paused, busy, snapshot, t, run, apply } = actions;
   const [consent, setConsent] = useState(false);
   const code = useVersionSource(tool.id, ver.version);
-  const requireConsent = needsExplicitConsent(tool, ver);
   // The consent was given for one activation: an activated or rejected version asks again.
   const settle: ToolActions["apply"] = (rev, updated) => {
     setConsent(false);
@@ -122,7 +115,7 @@ export function VersionRow({
             </Button>
           )}
 
-          {requireConsent ? (
+          {ver.consentRequired ? (
             <Checkbox
               className={s.checks}
               checked={consent}
@@ -138,7 +131,7 @@ export function VersionRow({
             variant="primary"
             disabled={busy || paused || !ver.lastTrial?.passed}
             onClick={press(run, settle, (signal) =>
-              activateToolVersion(tool.id, ver.version, revision, requireConsent && consent, signal),
+              activateToolVersion(tool.id, ver.version, revision, ver.consentRequired && consent, signal),
             )}
           >
             {t.activateBtn}

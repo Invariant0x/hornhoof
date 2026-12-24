@@ -23,7 +23,6 @@ test("a long line is folded with a way to open it", async () => {
         onBack={none}
         onTerminal={none}
         onProfile={none}
-        onMeeting={none}
       />
     </LocaleProvider>,
   );

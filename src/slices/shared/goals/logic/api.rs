@@ -11,9 +11,7 @@ pub(super) fn router() -> Router {
 }
 
 async fn capabilities() -> Json<Value> {
-    let mut schema = SCHEMA.clone();
-    schema["requiresAcceptance"] = Value::Bool(true);
-    Json(schema)
+    Json(SCHEMA.clone())
 }
 
 #[cfg(test)]
@@ -23,7 +21,6 @@ mod tests {
     async fn only_runtime_sources_can_be_proposed() {
         let Json(spec) = capabilities().await;
         assert_eq!(spec["version"], 2);
-        assert_eq!(spec["requiresAcceptance"], true);
         assert!(spec.get("blocks").is_none());
         assert_eq!(spec["sources"]["status"], serde_json::json!(["group"]));
     }

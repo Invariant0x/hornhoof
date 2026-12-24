@@ -3,7 +3,6 @@ export const copy = {
   en: {
     title: "Team chat",
     back: "Back",
-    invite: "Invite",
     people: "Participants",
     all: "Everyone",
     leads: "Leads",
@@ -22,14 +21,12 @@ export const copy = {
     recipient: "Recipient",
     group: "Everyone in this chat",
     input: "Message to the team",
-    chat: "Message",
 
     summary: "Summarize",summaryTitle:"Summary",
     summaryHint: "Who should summarize?",
     summaryRequest: "Please summarize this meeting and the issues still open.",
 
     follow: "Ask a colleague",
-    respond: "Answer this message",
 
     reply: "Reply",
     forwarded: "Direct message",
@@ -66,7 +63,6 @@ export const copy = {
   ru: {
     title: "Совещание",
     back: "Назад",
-    invite: "Позвать",
     people: "Участники",
     all: "Всех",
     leads: "Руководителей",
@@ -85,14 +81,12 @@ export const copy = {
     recipient: "Кому",
     group: "Всем на совещании",
     input: "Сообщение команде",
-    chat: "Сообщение",
 
     summary: "Подвести итог",summaryTitle:"Итог",
     summaryHint: "Кому подвести итог?",
     summaryRequest: "Подведи итог совещания и перечисли открытые вопросы.",
 
     follow: "Спросить коллегу",
-    respond: "Ответить на сообщение",
 
     reply: "Ответ",
     forwarded: "Прямое сообщение",
@@ -129,7 +123,6 @@ export const copy = {
   "pt-BR": {
     title: "Reunião",
     back: "Voltar",
-    invite: "Convidar",
     people: "Participantes",
     all: "Todos",
     leads: "Líderes",
@@ -148,14 +141,12 @@ export const copy = {
     recipient: "Destinatário",
     group: "Todos no chat",
     input: "Mensagem para a equipe",
-    chat: "Mensagem",
 
     summary: "Resumir",summaryTitle:"Resumo",
     summaryHint: "Quem vai resumir?",
     summaryRequest: "Resuma esta reunião e liste as questões em aberto.",
 
     follow: "Perguntar a um colega",
-    respond: "Responder à mensagem",
 
     reply: "Resposta",
     forwarded: "Mensagem direta",

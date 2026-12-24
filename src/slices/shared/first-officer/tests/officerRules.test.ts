@@ -1,9 +1,6 @@
 import { describe, expect, it, test } from "vitest";
 import type { QueueLetter } from "../../inbox/ui/web";
 import { mayShowConversation, officerInstructions, queueOf } from "../ui/web/officerRules";
-import { officerWords } from "../ui/web/words";
-
-const LANGUAGES = ["en", "ru", "pt-BR"] as const;
 
 test("the instructions join the role and the skills, skipping blanks", () => {
   expect(officerInstructions("role", "skills")).toBe("role\n\nskills");
@@ -16,19 +13,6 @@ test("only the officer's conversation depends on the thread", () => {
   expect(mayShowConversation(true, { kind: "main" }, false)).toBe(true);
   expect(mayShowConversation(true, { kind: "main", draft: {} }, false)).toBe(true);
   expect(mayShowConversation(true, { kind: "main" }, true)).toBe(false);
-});
-
-test("officer copy has no queue complaints, unblock wording or technical readiness notices", () => {
-  for (const language of LANGUAGES) {
-    const dict = officerWords[language];
-    expect(dict).not.toHaveProperty("unblock");
-    expect(dict).not.toHaveProperty("unblocked");
-    expect(dict).not.toHaveProperty("queued");
-    expect(dict).not.toHaveProperty("queueStopped");
-    expect(dict).not.toHaveProperty("queueAction");
-    expect(dict).not.toHaveProperty("openFailed");
-    expect(JSON.stringify(dict)).not.toMatch(/queue|unblock|очеред|разблокир|fila|desbloquear/i);
-  }
 });
 
 describe("the captain's part of the officer's queue", () => {

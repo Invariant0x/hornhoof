@@ -2,7 +2,7 @@
 
 use super::*;
 use app_core::access::Principal;
-use app_platform::{documents::crew_actor, operations::OperationError};
+use app_platform::{documents::crew_actor, operations::OperationError, work::written_machine};
 use std::collections::HashSet;
 
 pub(in super::super) fn operation(
@@ -142,8 +142,7 @@ fn bound_now(state: &InboxState, agent: &str) -> Result<(Binding, Option<String>
     let binding = Binding {
         subscription_id: text_of(&subscription["id"]).unwrap_or_default(),
         profile_id: text_of(&subscription["profileId"]),
-        // The subscription first: beside one of this installation a computer the agent still names is not read.
-        machine_id: text_of(&subscription["machineId"]).or_else(|| text_of(&member["machineId"])),
+        machine_id: written_machine(subscription, member),
     }
     .normalized()
     .map_err(failed)?;

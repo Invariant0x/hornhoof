@@ -1,9 +1,6 @@
-//! Slots of a schedule: where an interval keeps its grid, and what a PATCH of the schedule means
-//! (split from `model.rs`).
+//! Slots of a schedule: where an interval keeps its grid (split from `model.rs`).
 
-use super::model::{
-    ModelError, ScheduleSpec, UpdatePlanInput, build_schedule_spec, next_due_after,
-};
+use super::model::{ModelError, ScheduleSpec, next_due_after};
 
 /// The length of an interval in ms; `None` for a daily time, which has no grid of its own.
 fn interval_step_ms(spec: &ScheduleSpec) -> Option<i64> {
@@ -34,32 +31,4 @@ pub fn next_slot_from(spec: &ScheduleSpec, grid_ms: i64, now_ms: i64) -> Result<
 pub fn next_slot_after(spec: &ScheduleSpec, slot_ms: i64, now_ms: i64) -> Result<i64, ModelError> {
     let step = interval_step_ms(spec).unwrap_or(0);
     next_slot_from(spec, slot_ms.saturating_add(step), now_ms)
-}
-
-/// The schedule a PATCH asks for, if it names one. A daily plan keeps the part the request leaves out;
-/// a zone belongs to a time of day, so it is refused with an interval instead of being dropped.
-pub fn patched_schedule(
-    current: &ScheduleSpec,
-    patch: &UpdatePlanInput,
-) -> Result<Option<ScheduleSpec>, ModelError> {
-    if (patch.minutes, &patch.at, &patch.time_zone) == (None, &None, &None) {
-        return Ok(None);
-    }
-    let (mut at, mut zone) = (patch.at.clone(), patch.time_zone.clone());
-    if let (
-        ScheduleSpec::Daily {
-            at: kept_at,
-            time_zone: kept_zone,
-        },
-        None,
-    ) = (current, patch.minutes)
-    {
-        at = at.or_else(|| Some(kept_at.clone()));
-        zone = zone.or_else(|| Some(kept_zone.clone()));
-    } else if zone.is_some() && at.is_none() {
-        return Err(ModelError::Invalid(
-            "Часовой пояс задаётся только для ежедневного времени дня",
-        ));
-    }
-    build_schedule_spec(patch.minutes, at, zone).map(Some)
 }

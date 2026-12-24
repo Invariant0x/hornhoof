@@ -1,4 +1,3 @@
-import { stableRequestId } from "../../../inbox/ui/web";
 import { MAX_FILES, compose, split } from "../../../team-log/ui/web";
 import { mayDeliverHeld, type OfficerBubble } from "./officerRules";
 
@@ -80,22 +79,17 @@ export function heldChances() {
   };
 }
 
-/** The request id of a held answer: the same text gives the same id, so a repeat is no second letter. */
-export const heldRequestId = (officerId: string, text: string) => stableRequestId("mission", officerId, "held", text);
-
 /**
- * Sends a held answer once: a second call for the same text while the first runs, or after it went, is ignored; after a
- * success the answer is cleared, after a failure it stays held for the next chance (same request id).
+ * Sends a held answer once: a second call for the same text while the first runs is ignored; after a success the
+ * answer is cleared, after a failure it stays held for the next chance.
  */
 export function heldDelivery(send: (text: string) => Promise<unknown>, clear: (text: string) => void) {
   let inFlight: string | undefined;
-  const delivered = new Set<string>();
   return async (text: string): Promise<boolean> => {
-    if (inFlight === text || delivered.has(text)) return false;
+    if (inFlight === text) return false;
     inFlight = text;
     try {
       await send(text);
-      delivered.add(text);
       clear(text);
       return true;
     } catch {

@@ -33,10 +33,7 @@ type ListProps = {
   contacts: Readonly<Record<string, Contact>>;
   groups?: Readonly<Record<string, Group>>;
   open?: ThreadKey;
-  ticks: string[];
-  onTicks: (ids: string[]) => void;
   onPick: (key: ThreadKey) => void;
-  onMeeting: (ids: string[]) => void;
   onConnect: () => void;
   connectors?: readonly Connector[];
   unread?: number;
@@ -137,15 +134,15 @@ function NewGroup(p: ListProps & { submit: CreateGroup; cancel: () => void }) {
   const [departments, choose] = useState<string[]>([]);
   const [busy, wait] = useState(false);
   const [error, fail] = useState(false);
+  const [ticks, tick] = useState<string[]>([]);
   const teams = Object.entries(p.groups ?? {}).filter(([id]) => id !== "crew" && !id.startsWith("room-"));
-  const close = () => { p.onTicks([]); p.cancel(); };
-  const members = p.ticks.filter((id) => p.contacts[id]);
+  const members = ticks.filter((id) => p.contacts[id]);
   const submit = async () => {
     if (busy || !name.trim() || !(members.length || departments.length)) return;
     wait(true);
     try {
       const id = await p.submit({ name: name.trim(), members, departmentIds: departments });
-      close();
+      p.cancel();
       p.onPick({ kind: "group", id });
     } catch {
       fail(true);
@@ -154,7 +151,7 @@ function NewGroup(p: ListProps & { submit: CreateGroup; cancel: () => void }) {
   };
   return (
     <aside className={s.list} aria-label={t.newGroup} data-focus="list">
-      <Button variant="ghost" disabled={busy} onClick={close}>‹ {t.back}</Button>
+      <Button variant="ghost" disabled={busy} onClick={p.cancel}>‹ {t.back}</Button>
       <Field label={t.groupName} value={name} maxLength={80} disabled={busy} onChange={(e) => rename(e.target.value)} />
       <div className={s.people}>
         {teams.length > 0 && <h3 className={s.section}>{t.departments}</h3>}
@@ -167,7 +164,7 @@ function NewGroup(p: ListProps & { submit: CreateGroup; cancel: () => void }) {
         <h3 className={s.section}>{t.agents}</h3>
         {Object.entries(p.contacts).map(([id, contact]) => (
           <Checkbox key={id} className={s.choice} checked={members.includes(id)}
-            onChange={() => p.onTicks(toggled(members, id, p.contacts))}>
+            onChange={() => tick(toggled(members, id, p.contacts))}>
             <Face contact={contact} />{contact.name}
           </Checkbox>
         ))}

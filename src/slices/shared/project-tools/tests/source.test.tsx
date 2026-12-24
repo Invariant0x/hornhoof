@@ -52,7 +52,6 @@ const tool: ProjectTool = {
       sourceFile: "project-tools/web-mod/v1.json",
       status: "draft",
       consentRequired: false,
-      addedPermissions: ["web:read"],
     },
   ],
 };
@@ -60,7 +59,7 @@ const tool: ProjectTool = {
 test("a new version of a module takes its code even after showing the code failed", async () => {
   vi.mocked(fetchVersionSource)
     .mockRejectedValueOnce(new Error("offline"))
-    .mockResolvedValue({ toolId: tool.id, version: 1, source: "return 1;", bytes: 9, sha256: "a" });
+    .mockResolvedValue({ source: "return 1;" });
   vi.mocked(proposeToolVersion).mockResolvedValue({ revision: 2, tool });
   const runs: Promise<void>[] = [];
   const card = () => {

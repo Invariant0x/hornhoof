@@ -59,7 +59,8 @@ const mapFailure = (e: unknown): Fault => {
   }
   return "storage";
 };
-type Job = { line: Line; person: Participant; controller: AbortController; started: boolean };
+/** `kept`: a pause already stopped the meeting around this running call. */
+type Job = { line: Line; person: Participant; controller: AbortController; started: boolean; kept?: boolean };
 type Command = Extract<Change, { type: "send" | "follow" | "retry" }>;
 type CommitResult = { ok: true; added: Line[] } | { ok: false };
 
@@ -181,8 +182,10 @@ export class MeetingEngine {
     const runtime = this.current();
     if (!runtime.paused && this.held.size && this.loaded && !this.fault) void this.release();
     if (!this.jobs.size) return;
-    if (runtime.paused) this.stop("paused");
-    else if (!(runtime.ask || runtime.deliver)) this.stop("changed");
+    if (runtime.paused) {
+      // Once per call: stop() publishes, and the render it causes observes again.
+      if ([...this.jobs.values()].some((job) => !job.kept)) this.stop("paused");
+    } else if (!(runtime.ask || runtime.deliver)) this.stop("changed");
     else
       // A participant who was excluded or reassigned stops only their own replies.
       for (const job of this.jobs.values())
@@ -212,7 +215,7 @@ export class MeetingEngine {
         if (!job.started) {
           job.controller.abort();
           this.jobs.delete(job.line.id);
-        }
+        } else job.kept = true;
     } else this.cancelJobs();
     this.publish();
     if (live && this.loaded && !this.fault) void this.commit({ type: "stop", cause });
@@ -362,7 +365,10 @@ export class MeetingEngine {
         : committed.added.filter((l) => l.status === "pending");
     for (const line of lines) {
       const person = targets.find((p) => p.id === line.author.id);
-      if (person && !this.jobs.has(line.id))
+      const running = this.jobs.get(line.id);
+      // A retried line is pending again: the next pause has to stop it.
+      if (running) running.kept = false;
+      else if (person)
         this.jobs.set(line.id, { line, person, controller: new AbortController(), started: false });
     }
     this.observe();

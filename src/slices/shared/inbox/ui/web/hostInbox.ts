@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
+import { cleanText } from "#api";
 import { useLocale, type Language } from "#locale";
 import type { Connection, Directory, Member } from "@contract";
 import { createInbox, type HistoryEntry, type InboxController } from "./delivery";
@@ -92,23 +93,6 @@ export type OfficerMissionParams = {
   signal?: AbortSignal;
 };
 
-function makeAbortError(message: string) {
-  const err = new Error(message);
-  err.name = "AbortError";
-  return err;
-}
-
-function cleanText(text: string): string {
-  let out = "";
-  const normalized = text.replace(/\r\n?/g, "\n");
-  for (let i = 0; i < normalized.length; i += 1) {
-    const code = normalized.charCodeAt(i);
-    if ((code < 0x20 && code !== 0x09 && code !== 0x0a) || code === 0x7f) continue;
-    out += normalized[i] ?? "";
-  }
-  return out.trim();
-}
-
 export function sanitizePublicHistory(history: readonly HistoryEntry[]): HistoryEntry[] {
   const out: HistoryEntry[] = [];
   for (const item of history.slice(-MAX_HISTORY_ITEMS)) {
@@ -151,7 +135,7 @@ function validateSendReady(
 ): Error | null {
   if (current.paused) return Error(current.t.paused);
   if (!current.enabled || !inbox) return Error(current.t.noAccess);
-  if (signal?.aborted) return makeAbortError(current.t.cancelled);
+  if (signal?.aborted) return new DOMException(current.t.cancelled, "AbortError");
   const actor = current.directory.members.find((m) => m.id === recipientId);
   if (!actor || actor.kind !== "agent" || !activeAccount(current.directory, actor)) {
     return Error(current.t.unavailable);
@@ -198,7 +182,7 @@ export function useInboxDelivery({
       ) => {
         const current = stateRef.current;
         if (current.paused) throw Error(current.t.paused);
-        if (signal?.aborted) throw makeAbortError(current.t.cancelled);
+        if (signal?.aborted) throw new DOMException(current.t.cancelled, "AbortError");
 
         let override: PromptOverride | undefined;
         if (letter?.hasOverride === true) {
@@ -294,7 +278,7 @@ export function useInboxDelivery({
         })
         .catch((error) => {
           if (stateRef.current.paused) throw Error(stateRef.current.t.paused);
-          if (params.signal?.aborted) throw makeAbortError(stateRef.current.t.cancelled);
+          if (params.signal?.aborted) throw new DOMException(stateRef.current.t.cancelled, "AbortError");
           throw error;
         })
         .finally(() => {

@@ -3,6 +3,7 @@ import { LocaleProvider } from "#locale";
 import type { Directory } from "@contract";
 import { expect, test } from "vitest";
 import { Review } from "../ui/web/Review";
+import { decodeReply } from "../ui/web/decode";
 import { initialChoices, proposal, selectedPlan } from "../ui/web/plan";
 
 const team: Directory = {
@@ -95,4 +96,23 @@ test("F54 difficulty & criteria flow to Brief.tasks, survive revisions, support 
   );
   expect(legacyHtml).toContain("—");
   expect(legacyHtml).not.toContain("Readiness criteria");
+});
+
+test("a result of up to 240 characters saved earlier is read and shown whole; keys nobody reads are ignored", () => {
+  const result = "r".repeat(240);
+  const task = { title: "Task", role: "Researcher", detail: "Collect the facts.", skills: [] };
+  const reply = decodeReply(
+    JSON.stringify({ title: "Goal", result, now: ["1"], branches: [{ title: "Step", reason: "Needed.", tasks: [task] }] }),
+    "main",
+  );
+  if (reply.kind !== "plan") throw new Error("not a plan");
+  expect(reply.plan).not.toHaveProperty("now");
+  const plan = proposal(reply.plan, team);
+  expect(plan.result).toBe(result);
+  const html = renderToStaticMarkup(
+    <LocaleProvider initial="en">
+      <Review plan={plan} team={team} onAccept={async () => {}} onBack={() => {}} />
+    </LocaleProvider>,
+  );
+  expect(html).toContain(result);
 });

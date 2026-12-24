@@ -322,6 +322,13 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** A text without control characters (a tab and a line's end stay) and without blank edges. */
+export const cleanText = (text: string) =>
+  text
+    .replace(/\r\n?/g, "\n")
+    .replace(/(?![\t\n])\p{Cc}/gu, "")
+    .trim();
+
 /** What a text field may be: empty only when the slice says so. */
 export type TextRule = { empty?: boolean };
 /** What a number field may be: always finite; not below `min` when the slice gives one. */

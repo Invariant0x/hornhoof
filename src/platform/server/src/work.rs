@@ -844,7 +844,7 @@ fn compute_binding(
         hasher.update(value.as_bytes());
         hasher.update(b"\0");
     }
-    hex_encode(&hasher.finalize())
+    crate::ports::linking::hex(&hasher.finalize())
 }
 
 fn installation_id(store: &Store) -> Result<String, StatusCode> {
@@ -863,21 +863,11 @@ fn installation_id(store: &Store) -> Result<String, StatusCode> {
     OsRng
         .try_fill_bytes(&mut raw)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let id = hex_encode(&raw);
+    let id = crate::ports::linking::hex(&raw);
     store
         .write_json(INSTALLATION_PATH, &InstallationRecord { id: id.clone() })
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(id)
-}
-
-fn hex_encode(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for &b in bytes {
-        out.push(HEX[(b >> 4) as usize] as char);
-        out.push(HEX[(b & 0x0f) as usize] as char);
-    }
-    out
 }
 
 pub fn is_hex64(s: &str) -> bool {
@@ -981,6 +971,16 @@ pub fn machine_of_member(crew: &documents::CrewSnapshot, member_id: &str) -> Mac
             ..
         }) => MachineOfMember::Machine(id),
     }
+}
+
+/// `machineId` as a letter keeps it: the subscription's, else the agent's; `local` stays `local`. It is the record only:
+/// whether the agent may run is [`machine_of_member`]'s to say.
+pub fn written_machine(subscription: &Value, member: &Value) -> Option<String> {
+    [subscription, member]
+        .into_iter()
+        .filter_map(|row| row["machineId"].as_str().map(str::trim))
+        .find(|machine| !machine.is_empty())
+        .map(str::to_owned)
 }
 
 /// May a run of this agent start on `here`? Only on its own machine, and only while that machine is online. `live` is not

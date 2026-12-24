@@ -72,7 +72,7 @@ function setup(workId?: string, user = true, groupId?: string) {
     sendChat,
     officerReply,
     actions,
-    projectToolChat: { sanitizeAssistantMessage: (text: string) => text },
+    officerText: (text: string) => text,
   };
   return { deps, sendChat, officerReply, selectWorkId, closeMeeting, openGroup, openService, actions };
 }

@@ -77,6 +77,10 @@ export function useViewActions<T extends Revisioned>(read: ViewRead<T>, failed: 
       ),
     [calls, fetch, show, failed],
   );
-  useEffect(() => calls.open(load), [calls, load, refreshKey]);
+  useEffect(() => {
+    // Closing the view's calls drops an action under way without ending it.
+    setBusy(false);
+    return calls.open(load);
+  }, [calls, load, refreshKey]);
   return { calls, revision, setRevision, serverPaused, error, busy, runAction };
 }

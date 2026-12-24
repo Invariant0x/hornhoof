@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { CircleArrowUp, Layers3, RefreshCw, Unplug } from "lucide-react";
-import type { ClientUpdates, Directory, Feature, TerminalLaneKind, TerminalLaneState, TerminalMirror, WorkItem } from "@contract";
+import type { ClientUpdates, Directory, Feature, TerminalLaneKind, TerminalLaneState, TerminalMirror } from "@contract";
 import { Button } from "#controls";
 import { useCopy } from "#locale";
 import { copy, type Words } from "./copy";
@@ -16,8 +16,6 @@ export type { Placement } from "./frame";
 export interface TerminalProps extends Partial<Feature> {
   directory?: Directory;
   memberId?: string;
-  /** Kept for the host's call; the mirror shows the console, not task lists. */
-  tasks?: readonly WorkItem[];
   /** The lane's state or its model/effort changed (not on every frame); the host keeps its own copy. */
   onState?: (state: TerminalLaneState, screen?: Pick<TerminalMirror, "model" | "effort">) => void;
   paused?: boolean;
@@ -362,6 +360,19 @@ function Session({
   const missing = withoutScreen(phase);
   const refresh = () => setRound((prev) => ({ id: prev.id + 1, takeover: false }));
   const takeover = () => setRound((prev) => ({ id: prev.id + 1, takeover: true }));
+  // `pagehide` and `freeze` close the channel (live.ts); a page that comes back needs a new round.
+  // Both events may come at once: the next attach waits for the previous release.
+  useEffect(() => {
+    const shown = (event: PageTransitionEvent) => {
+      if (event.persisted) refresh();
+    };
+    window.addEventListener("pageshow", shown);
+    document.addEventListener("resume", refresh);
+    return () => {
+      window.removeEventListener("pageshow", shown);
+      document.removeEventListener("resume", refresh);
+    };
+  }, []);
   // A lane that is not running says so in words; there is no output to wait for.
   const waiting = !missing && !hasOutput && !["reconnecting", "paused", "no-lane"].includes(phase);
   const shown = paused && !missing ? "paused" : phase;

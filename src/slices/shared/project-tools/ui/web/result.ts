@@ -9,7 +9,6 @@ export type FormattedModuleOutput = {
   rows: TrialRow[];
   rawJson?: string;
   usedSources: string[];
-  blockedSources: string[];
   truncated: boolean;
 };
 
@@ -43,7 +42,6 @@ export function formatModuleOutput(report: TrialReport): FormattedModuleOutput {
     rows,
     rawJson,
     usedSources: [...report.usedSources],
-    blockedSources: [...report.blockedSources],
     truncated,
   };
 }

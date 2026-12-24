@@ -263,7 +263,6 @@ async fn compare_reject_disable_rollback_and_captain_same_permissions_flow() {
         )
         .await;
     assert_eq!(st, StatusCode::OK);
-    assert_eq!(diff["specChanged"], true);
     assert_eq!(diff["addedPermissions"].as_array().unwrap().len(), 0);
 
     // Trial and activate v2 with consentGranted=false succeeds because captain stayed in granted permissions.
@@ -713,37 +712,20 @@ async fn sandbox_enforces_source_isolation_work_item_statuses_and_full_aggregati
                         "status": "done",
                         "owners": ["secret-owner"],
                         "resultText": "Публичный итог"
-                    }],
-                    "requestedExtraSources": ["RESULTS", "tasks"]
+                    }]
                 }
             })),
             owner.clone(),
         )
         .await;
     assert_eq!(st, StatusCode::OK);
-    // P2-3: "RESULTS" normalized to lowercase matches allowed_inputs, "tasks" is blocked -> passed=false.
-    assert_eq!(tr["trial"]["passed"], false);
-    assert_eq!(tr["trial"]["blockedSources"], json!(["tasks"]));
     let rows_json = tr["trial"]["rows"].to_string();
     assert!(rows_json.contains("Публичный итог"));
     assert!(!rows_json.contains("Секретное название задачи"));
     assert!(!rows_json.contains("secret-owner"));
     rev = tr["revision"].as_u64().unwrap();
 
-    // Activating a version whose last trial failed (blockedSources) MUST fail with 409 trial_failed.
-    let (st, failed_act) = rig
-        .call(
-            Method::POST,
-            &format!("/{res_id}/versions/1/activate"),
-            Some(json!({ "expectedRevision": rev, "consentGranted": true })),
-            owner.clone(),
-        )
-        .await;
-    assert_eq!(st, StatusCode::CONFLICT);
-    assert_eq!(failed_act["code"], "trial_failed");
-
-    // P1-3: CompletionRate excludes cancelled and aggregates ALL 25 tasks without truncating at 20;
-    // filterStatus accepts "handed-off".
+    // P1-3: CompletionRate excludes cancelled and aggregates ALL 25 tasks without truncating at 20.
     let (st, comp_tool) = rig
         .call(
             Method::POST,
@@ -757,7 +739,7 @@ async fn sandbox_enforces_source_isolation_work_item_statuses_and_full_aggregati
                 "inputs": ["tasks"],
                 "permissions": ["read:tasks", "render:summary"],
                 "verificationHint": "Проверить по всем задачам",
-                "spec": { "metric": "completion_rate", "limit": 5 }
+                "spec": { "metric": "completion_rate" }
             })),
             owner.clone(),
         )
@@ -794,27 +776,6 @@ async fn sandbox_enforces_source_isolation_work_item_statuses_and_full_aggregati
             .unwrap()
             .contains("20% (5/25)")
     );
-    assert_eq!(comp_trial["trial"]["totalTasks"], 25);
-    rev = comp_trial["revision"].as_u64().unwrap();
-
-    // Filter by "handed-off" is accepted.
-    let (st, _) = rig
-        .call(
-            Method::POST,
-            &format!("/{comp_id}/versions"),
-            Some(json!({
-                "expectedRevision": rev,
-                "initiator": "captain",
-                "purpose": "Переданные задачи",
-                "inputs": ["tasks"],
-                "permissions": ["read:tasks"],
-                "verificationHint": "Проверить handed-off",
-                "spec": { "metric": "status_counts", "filterStatus": "handed-off" }
-            })),
-            owner,
-        )
-        .await;
-    assert_eq!(st, StatusCode::CREATED);
 }
 
 #[tokio::test]
@@ -1075,14 +1036,12 @@ async fn retrial_on_active_rolled_back_or_disabled_version_is_refused_without_ov
     assert_eq!(st, StatusCode::OK);
     rev = act1["revision"].as_u64().unwrap();
 
-    // Active v1 rejects re-trial (even with blocked extra sources) and preserves lastTrial.
-    let mut bad_snapshot = sample_snapshot();
-    bad_snapshot["requestedExtraSources"] = json!(["vault"]);
+    // Active v1 rejects re-trial and preserves lastTrial.
     let (st, active_err) = rig
         .call(
             Method::POST,
             &format!("/{id}/versions/1/trial"),
-            Some(json!({ "expectedRevision": rev, "snapshot": bad_snapshot })),
+            Some(json!({ "expectedRevision": rev, "snapshot": sample_snapshot() })),
             owner.clone(),
         )
         .await;
@@ -1134,7 +1093,7 @@ async fn retrial_on_active_rolled_back_or_disabled_version_is_refused_without_ov
         .call(
             Method::POST,
             &format!("/{id}/versions/1/trial"),
-            Some(json!({ "expectedRevision": rev, "snapshot": bad_snapshot })),
+            Some(json!({ "expectedRevision": rev, "snapshot": sample_snapshot() })),
             owner.clone(),
         )
         .await;
@@ -1168,7 +1127,7 @@ async fn retrial_on_active_rolled_back_or_disabled_version_is_refused_without_ov
         .call(
             Method::POST,
             &format!("/{id}/versions/1/trial"),
-            Some(json!({ "expectedRevision": rev, "snapshot": bad_snapshot })),
+            Some(json!({ "expectedRevision": rev, "snapshot": sample_snapshot() })),
             owner.clone(),
         )
         .await;
@@ -1402,7 +1361,6 @@ async fn js_module_artifact_storage_source_compare_and_orphan_cleanup() {
         .await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(src_res["source"], v1_src);
-    assert_eq!(src_res["bytes"], v1_src.len());
 
     // Propose v2 with updated JS source and compare v1 vs v2.
     let v2_src = "return { summary: 'v2', rows: [{ label: 'updated', value: 10 }] };";
@@ -1435,8 +1393,6 @@ async fn js_module_artifact_storage_source_compare_and_orphan_cleanup() {
         .await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(diff["sourceChanged"], true);
-    assert_eq!(diff["fromSource"], v1_src);
-    assert_eq!(diff["toSource"], v2_src);
 
     // Orphan file inside project-tools/ is cleaned up deterministically.
     let (orphan_dir, orphan_file) = (
@@ -1935,11 +1891,16 @@ async fn rich_and_arbitrary_json_outputs_and_legacy_manifest_compatibility() {
                 "inputs": ["tasks"],
                 "permissions": ["read:tasks"],
                 "verificationHint": "Check",
-                "spec": { "metric": "status_counts" },
+                "spec": { "metric": "status_counts", "filterStatus": "done", "limit": 5 },
                 "status": "active",
                 "consentRequired": false,
                 "addedPermissions": [],
-                "activatedAt": 2
+                "activatedAt": 2,
+                "sourceFile": "project-tools/legacy-tool/v1.json",
+                "lastTrial": {
+                    "passed": true, "checkedAt": 2, "summary": "old", "rows": [],
+                    "usedSources": ["tasks"], "blockedSources": [], "totalTasks": 3
+                }
             }],
             "history": [],
             "createdAt": 1,
@@ -1947,16 +1908,25 @@ async fn rich_and_arbitrary_json_outputs_and_legacy_manifest_compatibility() {
         }]
     });
     storage.write_json(STORE_PATH, &legacy).unwrap();
+    let artifact = json!({
+        "toolId": "legacy-tool", "version": 1, "source": "return 1;", "sha256": "a", "savedAt": 1
+    });
+    storage
+        .write_json("project-tools/legacy-tool/v1.json", &artifact)
+        .unwrap();
 
-    let (st, loaded) = rig.call(Method::GET, "/", None, owner).await;
+    let (st, loaded) = rig.call(Method::GET, "/", None, owner.clone()).await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(loaded["tools"][0]["id"], "legacy-tool");
+    let (st, code) = rig
+        .call(Method::GET, "/legacy-tool/versions/1/source", None, owner)
+        .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(code["source"], "return 1;");
 
     let rich = module::output_to_trial_report(
         json!({ "summary": "All green", "rows": [{ "label": "Score", "value": 98 }] }),
         vec!["tasks".into()],
-        vec![],
-        2,
         100,
     )
     .unwrap();
@@ -1966,8 +1936,7 @@ async fn rich_and_arbitrary_json_outputs_and_legacy_manifest_compatibility() {
     assert!(rich.raw_output.is_some());
 
     let arbitrary =
-        module::output_to_trial_report(json!([1, 2, 3]), vec!["results".into()], vec![], 0, 101)
-            .unwrap();
+        module::output_to_trial_report(json!([1, 2, 3]), vec!["results".into()], 101).unwrap();
     assert_eq!(arbitrary.summary, "");
     assert_eq!(arbitrary.raw_output, Some(json!([1, 2, 3])));
 
@@ -1975,8 +1944,6 @@ async fn rich_and_arbitrary_json_outputs_and_legacy_manifest_compatibility() {
     let titled = module::output_to_trial_report(
         json!({ "summary": "ok", "rows": [{ "title": "Время чтения", "value": "80 мин" }] }),
         vec!["web".into()],
-        vec![],
-        0,
         102,
     )
     .unwrap();
@@ -2065,10 +2032,21 @@ async fn web_only_js_module_auto_grants_web_read_exposes_web_helpers_and_isolate
         .await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(tr2["trial"]["passed"], false);
-    assert_eq!(tr2["trial"]["blockedSources"], json!([]));
     assert_eq!(tr2["tool"]["activeVersion"], 1);
     assert_eq!(tr2["tool"]["lastGoodResult"], v1_good);
     rev = tr2["revision"].as_u64().unwrap();
+
+    // A version whose last trial failed is not activated.
+    let (st, refused) = rig
+        .call(
+            Method::POST,
+            &format!("/{id}/versions/2/activate"),
+            Some(json!({ "expectedRevision": rev, "consentGranted": true })),
+            owner.clone(),
+        )
+        .await;
+    assert_eq!(st, StatusCode::CONFLICT);
+    assert_eq!(refused["code"], "trial_failed");
 
     // v3 fixes the code, passes trial, and activates cleanly.
     let (st, p3) = rig

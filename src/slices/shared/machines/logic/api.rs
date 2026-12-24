@@ -606,10 +606,6 @@ fn routes(dir: Service) -> Router {
         .route("/sign-in/release", post(sign_in::release))
         .route("/{id}/providers/{*path}", get(proxy_get).post(proxy_post))
         .layer(DefaultBodyLimit::max(app_platform::ports::door::MAX_BODY))
-        .layer(tower_http::set_header::SetResponseHeaderLayer::overriding(
-            header::CACHE_CONTROL,
-            axum::http::HeaderValue::from_static("no-store"),
-        ))
         .with_state(dir)
 }
 fn owner(access: &Access) -> Result<()> {

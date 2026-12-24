@@ -50,6 +50,6 @@ test("back and forward follow the address; the person's own moves stand until th
   s = routedPane(s, "group:ops");
   expect(s.pane).toBe("dialog");
   // A meeting opened over the list stays while the address is the same.
-  s = routedPane({ pane: nextPane("list", "meeting"), routed: "" }, "");
+  s = routedPane({ pane: nextPane("list", "select"), routed: "" }, "");
   expect(s.pane).toBe("dialog");
 });

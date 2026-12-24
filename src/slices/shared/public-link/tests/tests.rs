@@ -3,7 +3,7 @@ use app_core::access::Principal;
 use app_platform::storage::disk_takes;
 use axum::{
     body::{Body, to_bytes},
-    http::Request,
+    http::{Request, header},
 };
 use base64::{
     Engine,

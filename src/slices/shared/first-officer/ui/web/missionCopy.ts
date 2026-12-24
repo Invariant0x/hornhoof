@@ -34,8 +34,6 @@ const en = {
   saveEdit: "Approve changes",
   keep: "Existing tasks, assignments and results will stay in place.",
   first: "Approving also starts the first task",
-  together: "Approving also starts:",
-  requestMany: "The goal, tasks and instructions go to the assigned providers and use their quota.",
   request: "The goal, task and instructions go to the assigned provider and use its quota.",
   captain: "Captain",
   mira: "First officer",
@@ -46,7 +44,6 @@ const en = {
   subscription: "Subscription",
   choose: "Choose a subscription",
   missing: "A selected role needs an active subscription. Choose one or assign the work to the first officer.",
-  watchName: "OPS-WATCH",
 };
 
 export const mission: Copy<typeof en> = {
@@ -84,8 +81,6 @@ export const mission: Copy<typeof en> = {
     saveEdit: "Утвердить изменения",
     keep: "Прежние задачи, исполнители и результаты сохранятся.",
     first: "Утверждение сразу запускает первую задачу",
-    together: "Утверждение сразу запускает:",
-    requestMany: "Цель, задачи и инструкции уйдут провайдерам и потратят часть лимита.",
     request: "Цель, задача и инструкции уйдут провайдеру и потратят часть лимита.",
     captain: "Капитан",
     mira: "Старпом",
@@ -96,7 +91,6 @@ export const mission: Copy<typeof en> = {
     subscription: "Подписка",
     choose: "Выберите подписку",
     missing: "Для выбранной роли нужна активная подписка. Выберите её или передайте задачи старпому.",
-    watchName: "OPS-WATCH",
   },
   "pt-BR": {
     busy: "Aguardando a resposta à solicitação anterior.",
@@ -131,8 +125,6 @@ export const mission: Copy<typeof en> = {
     saveEdit: "Aprovar alterações",
     keep: "As tarefas, os responsáveis e os resultados atuais serão mantidos.",
     first: "Aprovar também inicia a primeira tarefa",
-    together: "Aprovar também inicia:",
-    requestMany: "A meta, as tarefas e as instruções vão aos provedores escolhidos e consomem a cota.",
     request: "A meta, a tarefa e as instruções vão ao provedor escolhido e consomem a cota.",
     captain: "Capitão",
     mira: "Imediato",
@@ -143,6 +135,5 @@ export const mission: Copy<typeof en> = {
     subscription: "Assinatura",
     choose: "Escolha uma assinatura",
     missing: "A função selecionada precisa de uma assinatura ativa. Escolha uma ou atribua a tarefa ao imediato.",
-    watchName: "OPS-WATCH",
   },
 };

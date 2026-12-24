@@ -15,7 +15,6 @@ export function workChatProps(over: Partial<WorkChatProps> = {}): WorkChatProps 
     paused: false,
     onTerminal: nothing,
     onProfile: nothing,
-    onMeeting: nothing,
     onConnect: nothing,
     loadConversation: async (): Promise<Messages> => [],
     onSend: async () => "",

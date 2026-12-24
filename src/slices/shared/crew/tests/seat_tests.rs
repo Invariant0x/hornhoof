@@ -3,7 +3,7 @@ use app_platform::{
     documents,
     work::{
         Dispatch, Liveness, MachineOfMember, Refusal, machine_of_member, run_allowed,
-        testing::TempStore,
+        testing::TempStore, written_machine,
     },
 };
 use axum::Router;
@@ -225,6 +225,28 @@ fn the_machine_of_an_agent_follows_the_one_rule_for_every_crew() {
             expected,
             "{what}"
         );
+    }
+}
+
+#[test]
+fn a_letter_of_a_seated_agent_is_kept_under_the_computer_the_rule_names() {
+    let (a, b) = (hex('a'), hex('b'));
+    for (own, sub) in [
+        (None, Some(a.clone())),
+        (Some(b), Some("local".to_owned())),
+        (Some(a.clone()), None),
+        (None, None),
+    ] {
+        let crew = crew_of(&one(
+            member("agent-t", "sub-t", own.map(Value::from)),
+            subscription("sub-t", sub.map(Value::from)),
+        ));
+        let written = written_machine(&crew.subscriptions[0], &crew.members[0]);
+        let named = match written.filter(|m| m != "local") {
+            Some(id) => MachineOfMember::Machine(id),
+            None => MachineOfMember::Local,
+        };
+        assert_eq!(machine_of_member(&crew, "agent-t"), named);
     }
 }
 

@@ -21,8 +21,7 @@ const version = (n: number, status: Version["status"], extra?: Partial<Version>)
   spec: { metric: "status_counts" },
   status,
   consentRequired: false,
-  addedPermissions: [],
-  lastTrial: { passed: true, checkedAt: n, summary: "ok", rows: [], usedSources: ["tasks"], blockedSources: [] },
+  lastTrial: { passed: true, checkedAt: n, summary: "ok", rows: [], usedSources: ["tasks"] },
   ...extra,
 });
 
@@ -76,14 +75,12 @@ test("ToolCard hides rollback for never-activated version and keeps disable/reje
       initiator: "officer",
       permissions: ["read:tasks", "export:local-report"],
       consentRequired: true,
-      addedPermissions: ["export:local-report"],
       lastTrial: {
         passed: false,
         checkedAt: 6,
-        summary: "blocked test",
+        summary: "failed test",
         rows: [],
         usedSources: ["tasks"],
-        blockedSources: ["results"],
         truncated: true,
       },
     }),
@@ -97,9 +94,8 @@ test("ToolCard hides rollback for never-activated version and keeps disable/reje
   expect(html).not.toMatch(/<button[^>]*disabled[^>]*>Disable tool<\/button>/);
   expect(html).toMatch(/<button[^>]*>Reject<\/button>/);
   expect(html).not.toMatch(/<button[^>]*disabled[^>]*>Reject<\/button>/);
-  // P2-3: Trial report displays blockedSources and truncated notice, and Activate stays disabled when passed=false.
-  expect(html).toContain("results");
-  expect(html).toContain(copy.en.trialBlocked);
+  // P2-3: Trial report displays the failure and truncated notice, and Activate stays disabled when passed=false.
+  expect(html).toContain(copy.en.trialCodeError);
   expect(html).toContain(copy.en.truncatedNote);
 
   const unpausedHtml = renderCard(shown);
@@ -110,7 +106,11 @@ test("ToolCard hides rollback and requires explicit consent when a version holds
   const html = renderCard(
     tool([
       version(1, "active", { activatedAt: 10 }),
-      version(2, "rolled_back", { permissions: ["read:tasks", "export:local-report"], activatedAt: 20 }),
+      version(2, "rolled_back", {
+        permissions: ["read:tasks", "export:local-report"],
+        consentRequired: true,
+        activatedAt: 20,
+      }),
     ]),
   );
   // v2 holds revoked export:local-report -> Roll back button MUST be hidden and consent checkbox shown.

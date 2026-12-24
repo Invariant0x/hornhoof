@@ -121,7 +121,6 @@ test("no channel is a state: no local shell, no input, no mock", () => {
   expect(html).not.toContain(copy.en.readOnly);
   expect(html).not.toContain("<input");
   expect(html).not.toContain("<form");
-  expect(Object.keys(import.meta.glob("./conversation.ts"))).toEqual([]);
   for (const [file, source] of Object.entries({ viewSource, xtermSource, sessionSource, liveSource }))
     expect(source, file).not.toMatch(/conversation|vtSanitizer|disableStdin: false|\bask\b/);
   const next = structuredClone(directory);

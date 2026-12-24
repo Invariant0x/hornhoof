@@ -15,7 +15,6 @@ export type Goal = Readonly<{
   members?: readonly Pick<Member, "id" | "name" | "kind">[];
   subgoals?: readonly Subgoal[];
   facts?: readonly Fact[];
-  started?: boolean;
 }>;
 export type GoalProps = {
   goal?: Goal;
@@ -36,11 +35,10 @@ const resultOf = (task: WorkItem) => !!task.output?.text.trim();
 // saved output, or an actual measurement is evidence that work has begun. A handed-off task is
 // unfinished and waits for the orchestrator: on its own it is not evidence.
 export function hasActivity(goal?: Goal): boolean {
-  if (!goal?.title.trim() || goal.started === false) return false;
+  if (!goal?.title.trim()) return false;
   return (
     !!goal.facts?.some(validFact) ||
-    goal.tasks.some((task) => live(task) && ((task.status !== "pending" && task.status !== "handed-off") || resultOf(task))) ||
-    (goal.started === true && goal.tasks.some(live))
+    goal.tasks.some((task) => live(task) && ((task.status !== "pending" && task.status !== "handed-off") || resultOf(task)))
   );
 }
 export function summary(goal: Goal) {

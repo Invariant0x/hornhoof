@@ -86,19 +86,9 @@ export const LIMITS = {
   taskTitle: 80,
   detail: 87,
   criteria: 60,
-  difficulty: 2,
   role: 44,
   skill: 28,
   skills: 2,
-  area: 16,
-  tasks: 2,
-  branches: 3,
-  departments: 1,
-  deptName: 20,
-  deptPurpose: 40,
-
-  /** Tasks that may be marked to start at once. */
-  now: 3,
 } as const;
 
 // A subgoal and an edit: ordinary talk until the captain wants the proposal, then one JSON object.

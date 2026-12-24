@@ -24,8 +24,6 @@ const SAMPLE_PLAN = {
   enabled: true,
   workerConnected: true,
   profileChanged: false,
-  createdAtMs: 1_734_350_000_000,
-  updatedAtMs: 1_734_350_000_000,
   nextDueAtMs: 1_734_350_900_000,
   lastRunAtMs: 1_734_350_000_000,
   lastLetter: "completed" as const,
@@ -34,11 +32,6 @@ const SAMPLE_PLAN = {
 const SAMPLE_SNAPSHOT: SchedulesSnapshot = {
   paused: false,
   workerConnected: true,
-  serverNowMs: 1_734_350_100_000,
-  staff: [
-    { id: "dev-1", name: "Ada", role: "developer" },
-    { id: "ops-1", name: "Walt", role: "ops" },
-  ],
   plans: [
     SAMPLE_PLAN,
     {
@@ -49,8 +42,6 @@ const SAMPLE_SNAPSHOT: SchedulesSnapshot = {
       enabled: true,
       workerConnected: true,
       profileChanged: true,
-      createdAtMs: 1_734_350_000_000,
-      updatedAtMs: 1_734_350_000_000,
       nextDueAtMs: 1_734_350_600_000,
       holdReason: "profile_changed" as const,
     },
@@ -61,10 +52,8 @@ const SAMPLE_SNAPSHOT: SchedulesSnapshot = {
       at: "09:30",
       timeZone: "America/Sao_Paulo",
       enabled: true,
-          workerConnected: true,
+      workerConnected: true,
       profileChanged: false,
-      createdAtMs: 1_734_350_000_000,
-      updatedAtMs: 1_734_350_000_000,
       nextDueAtMs: 1_734_438_600_000,
       lastRunAtMs: 1_734_350_000_000,
       lastLetter: "pending" as const,
@@ -75,7 +64,7 @@ const SAMPLE_SNAPSHOT: SchedulesSnapshot = {
 describe("schedules client", () => {
   it("schedules interval and daily tasks via scheduleTask with requestId", async () => {
     const fetchMock = vi.fn(async () =>
-      new Response(JSON.stringify({ ...SAMPLE_PLAN, deduplicated: false }), {
+      new Response(JSON.stringify(SAMPLE_PLAN), {
         status: 201,
         headers: { "Content-Type": "application/json" },
       }),
@@ -89,7 +78,6 @@ describe("schedules client", () => {
       minutes: 15,
     });
     expect(created.id).toBe("sched-1");
-    expect(created.deduplicated).toBe(false);
 
     const firstCall = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(firstCall[0]).toBe("/api/shared/schedules");
@@ -128,7 +116,7 @@ describe("schedules client", () => {
         }),
       )
       .mockResolvedValueOnce(
-        new Response(JSON.stringify({ ...SAMPLE_PLAN, deduplicated: true }), {
+        new Response(JSON.stringify(SAMPLE_PLAN), {
           status: 200,
           headers: { "Content-Type": "application/json" },
         }),
@@ -142,7 +130,7 @@ describe("schedules client", () => {
       .mockResolvedValueOnce(new Response(null, { status: 204 }));
     vi.stubGlobal("fetch", fetchMock);
 
-    const snap = await getSchedules(undefined, { memberId: "dev-1" });
+    const snap = await getSchedules("dev-1");
     expect(snap.plans).toHaveLength(3);
     expect((fetchMock.mock.calls[0] as unknown as [string])[0]).toBe(
       "/api/shared/schedules?memberId=dev-1",
@@ -155,7 +143,7 @@ describe("schedules client", () => {
       order: "Verify deployment health",
       minutes: 15,
     });
-    expect(intentRes.deduplicated).toBe(true);
+    expect(intentRes.id).toBe("sched-1");
     expect((fetchMock.mock.calls[1] as unknown as [string])[0]).toBe(
       "/api/shared/schedules/intent",
     );
@@ -172,15 +160,14 @@ describe("schedules client", () => {
 });
 
 describe("schedules view", () => {
-  it("renders localized profile view in ru, en, and pt-BR with holds, pause banner, and onTalk", () => {
+  it("renders localized profile view in ru, en, and pt-BR with holds and pause banner", () => {
     const ruHtml = renderToStaticMarkup(
       <LocaleProvider initial="ru">
-        <View memberId="dev-1" paused onTalk={() => {}} initialData={SAMPLE_SNAPSHOT} />
+        <View memberId="dev-1" paused initialData={SAMPLE_SNAPSHOT} />
       </LocaleProvider>,
     );
     expect(ruHtml).toContain("Расписание");
     expect(ruHtml).toContain("Работа компании на паузе");
-    expect(ruHtml).toContain("Открыть чат");
     expect(ruHtml).toContain("Привязать к текущему профилю");
     expect(ruHtml).toContain("Письмо ждёт в ящике");
     expect(ruHtml).toContain("America/Sao_Paulo");

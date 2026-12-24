@@ -8,21 +8,9 @@ use serde_json::{Value, json};
 
 use super::api::{Mailbox, WorkerDispatch, WorkerInfo};
 
-struct LiveDispatch(app_platform::work::Dispatch);
-
-impl WorkerDispatch for LiveDispatch {
+impl WorkerDispatch for app_platform::work::Dispatch {
     fn staff(&self) -> Result<Vec<WorkerInfo>, StatusCode> {
-        self.0.staff().map(|workers| {
-            workers
-                .into_iter()
-                .map(|w| WorkerInfo {
-                    id: w.id,
-                    name: w.name,
-                    role: w.role,
-                    binding: w.binding,
-                })
-                .collect()
-        })
+        app_platform::work::Dispatch::staff(self)
     }
 }
 
@@ -52,5 +40,5 @@ impl Mailbox for LiveMailbox {
 }
 
 pub(super) fn start(worker: app_platform::work::Dispatch) {
-    super::api::start_live(Arc::new(LiveDispatch(worker)), Arc::new(LiveMailbox));
+    super::api::start_live(Arc::new(worker), Arc::new(LiveMailbox));
 }

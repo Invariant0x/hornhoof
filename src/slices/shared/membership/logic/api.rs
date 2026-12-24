@@ -12,7 +12,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 use tokio::sync::Semaphore;
-use tower_http::set_header::SetResponseHeaderLayer;
 #[path = "mail.rs"]
 mod mail;
 #[path = "model.rs"]
@@ -241,10 +240,6 @@ fn routes(store: SliceStore, send: Option<mail::Sender>) -> Router {
         .route("/revoke", post(revoke))
         .route("/remove", post(remove))
         .layer(DefaultBodyLimit::max(4096))
-        .layer(SetResponseHeaderLayer::overriding(
-            header::CACHE_CONTROL,
-            HeaderValue::from_static("no-store"),
-        ))
         .with_state(shared)
 }
 

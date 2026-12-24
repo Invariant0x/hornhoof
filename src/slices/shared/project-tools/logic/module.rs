@@ -40,7 +40,6 @@ pub(super) struct ModuleArtifact {
     pub version: u32,
     pub source: String,
     pub sha256: String,
-    pub saved_at: u64,
 }
 
 pub(super) fn module_rel_path(tool_id: &str, version: u32) -> String {
@@ -83,7 +82,6 @@ pub(super) fn save_module_artifact(
     version: u32,
     source: &str,
     sha256: &str,
-    now: u64,
 ) -> Result<String, StoreError> {
     let rel = module_rel_path(tool_id, version);
     let artifact = ModuleArtifact {
@@ -91,7 +89,6 @@ pub(super) fn save_module_artifact(
         version,
         source: source.to_owned(),
         sha256: sha256.to_owned(),
-        saved_at: now,
     };
     storage.write_json(&rel, &artifact)?;
     Ok(rel)
@@ -167,18 +164,10 @@ pub(super) fn cleanup_orphan_modules(root: &Dir, store: &ProjectToolsStore) -> u
 pub(super) fn build_filtered_input(
     ver: &ToolVersion,
     snapshot: &SandboxSnapshotInput,
-) -> Result<(Value, Vec<String>, Vec<String>), ModelError> {
+) -> Result<(Value, Vec<String>), ModelError> {
     let allowed_inputs: BTreeSet<&str> = ver.inputs.iter().map(String::as_str).collect();
     let allowed_perms: BTreeSet<&str> = ver.permissions.iter().map(String::as_str).collect();
     let has = |src: &str, perm: &str| allowed_inputs.contains(src) && allowed_perms.contains(perm);
-
-    let mut blocked_sources = Vec::new();
-    for extra in &snapshot.requested_extra_sources {
-        let lower = extra.trim().to_ascii_lowercase();
-        if !lower.is_empty() && !allowed_inputs.contains(lower.as_str()) {
-            blocked_sources.push(lower);
-        }
-    }
 
     let (can_goals, can_subgoals, can_tasks, can_results, can_web) = (
         has("goals", "read:goals"),
@@ -213,12 +202,6 @@ pub(super) fn build_filtered_input(
         let tasks: Vec<Value> = snapshot
             .tasks
             .iter()
-            .filter(|t| {
-                ver.spec
-                    .as_ref()
-                    .and_then(|s| s.filter_status.as_deref())
-                    .is_none_or(|f| t.status == f)
-            })
             .map(|t| {
                 let mut obj = serde_json::Map::new();
                 obj.insert("title".into(), Value::String(t.title.clone()));
@@ -259,7 +242,7 @@ pub(super) fn build_filtered_input(
             "Размер отфильтрованных входных данных превышает 512 КиБ",
         ));
     }
-    Ok((input, used_sources, blocked_sources))
+    Ok((input, used_sources))
 }
 
 fn clean_display(raw: &str, max_chars: usize) -> String {
@@ -274,8 +257,6 @@ fn clean_display(raw: &str, max_chars: usize) -> String {
 pub(super) fn output_to_trial_report(
     output: Value,
     used_sources: Vec<String>,
-    blocked_sources: Vec<String>,
-    total_tasks: usize,
     now: u64,
 ) -> Result<TrialReport, io::Error> {
     let serialized = serde_json::to_vec(&output)
@@ -328,13 +309,11 @@ pub(super) fn output_to_trial_report(
         }
     }
     Ok(TrialReport {
-        passed: blocked_sources.is_empty(),
+        passed: true,
         checked_at: now,
         summary,
         rows,
         used_sources,
-        blocked_sources,
-        total_tasks,
         truncated,
         raw_output: Some(output),
     })

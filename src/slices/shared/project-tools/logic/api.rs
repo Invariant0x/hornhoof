@@ -18,19 +18,19 @@ use std::{
 };
 
 use app_core::access::Access;
+use app_platform::errors::ApiErr;
 use app_platform::storage::{SliceStore, Store, StoreError};
 use axum::{
     Extension, Json, Router,
     extract::{DefaultBodyLimit, Path, Query, State},
-    http::{HeaderValue, StatusCode, header},
-    middleware,
+    http::StatusCode,
     response::{IntoResponse, Response},
     routing::{get, post},
 };
 use model::{
     CreateToolInput, ModelError, ProjectToolsStore, ProposeVersionInput, SandboxSnapshotInput,
-    ToolVersion, TrialReport, VersionStatus, activate_version, apply_active_run_error,
-    apply_active_run_result, apply_trial_report, compare_versions, create_tool_plan, disable_tool,
+    ToolVersion, TrialReport, activate_version, apply_active_run_error, apply_active_run_result,
+    apply_trial_report, check_trialable, compare_versions, create_tool_plan, disable_tool,
     evaluate_sandbox, find_by_request_id, find_tool, find_version_idx, propose_version_plan,
     reject_version, rollback_tool,
 };
@@ -87,23 +87,6 @@ impl Deps {
     }
 }
 
-#[derive(Debug)]
-struct ApiErr {
-    status: StatusCode,
-    code: &'static str,
-    message: String,
-}
-
-impl IntoResponse for ApiErr {
-    fn into_response(self) -> Response {
-        (
-            self.status,
-            Json(json!({ "error": self.message, "code": self.code })),
-        )
-            .into_response()
-    }
-}
-
 impl From<ModelError> for ApiErr {
     fn from(err: ModelError) -> Self {
         match err {
@@ -128,18 +111,6 @@ impl From<ModelError> for ApiErr {
                 message,
             },
         }
-    }
-}
-
-fn storage_err(err: StoreError) -> ApiErr {
-    ApiErr {
-        status: if err.is_quota() {
-            StatusCode::INSUFFICIENT_STORAGE
-        } else {
-            StatusCode::INTERNAL_SERVER_ERROR
-        },
-        code: "storage_error",
-        message: err.to_string(),
     }
 }
 
@@ -191,7 +162,7 @@ fn load_store(store: &SliceStore) -> Result<ProjectToolsStore, ApiErr> {
     match store.read_json::<ProjectToolsStore>(STORE_PATH) {
         Ok(Some(data)) => Ok(data),
         Ok(None) => Ok(ProjectToolsStore::default()),
-        Err(err) => Err(storage_err(StoreError::Io(err))),
+        Err(err) => Err(ApiErr::from(StoreError::Io(err))),
     }
 }
 
@@ -208,13 +179,15 @@ where
     if hold_on_pause {
         check_paused(deps)?;
     }
-    let storage = (deps.store)().map_err(storage_err)?;
+    let storage = (deps.store)().map_err(ApiErr::from)?;
     let mut data = load_store(&storage)?;
     if data.revision != expected_revision {
         return Err(revision_conflict(expected_revision, data.revision));
     }
     let output = f(&mut data)?;
-    storage.write_json(STORE_PATH, &data).map_err(storage_err)?;
+    storage
+        .write_json(STORE_PATH, &data)
+        .map_err(ApiErr::from)?;
     Ok((data.revision, output))
 }
 
@@ -223,7 +196,6 @@ fn commit_planned_write<F>(
     expected_revision: u64,
     request_id: Option<&str>,
     dedup_tool_id: Option<&str>,
-    now: u64,
     plan_fn: F,
 ) -> Result<(u64, model::ProjectTool), ApiErr>
 where
@@ -231,7 +203,7 @@ where
 {
     let _guard = deps.lock.lock().unwrap_or_else(|e| e.into_inner());
     check_paused(deps)?;
-    let storage = (deps.store)().map_err(storage_err)?;
+    let storage = (deps.store)().map_err(ApiErr::from)?;
     let mut data = load_store(&storage)?;
     if let Some(rid) = validate_request_id(request_id)? {
         let existing = match dedup_tool_id {
@@ -256,8 +228,8 @@ where
     }
     let saved_path = if let Some((tool_id, ver, src)) = planned.artifact {
         Some(
-            save_module_artifact(&storage, &tool_id, ver, &src.source, &src.sha256, now)
-                .map_err(storage_err)?,
+            save_module_artifact(&storage, &tool_id, ver, &src.source, &src.sha256)
+                .map_err(ApiErr::from)?,
         )
     } else {
         None
@@ -266,22 +238,12 @@ where
         if let (Some(rel), Ok(root)) = (saved_path, (deps.modules)()) {
             remove_module_artifact(&root, &rel);
         }
-        return Err(storage_err(err));
+        return Err(ApiErr::from(err));
     }
     if let Ok(root) = (deps.modules)() {
         cleanup_orphan_modules(&root, &data);
     }
     Ok((data.revision, planned.tool))
-}
-
-async fn no_store(mut res: Response) -> Response {
-    res.headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    res.headers_mut().insert(
-        header::X_CONTENT_TYPE_OPTIONS,
-        HeaderValue::from_static("nosniff"),
-    );
-    res
 }
 
 pub(super) fn router() -> Router {
@@ -326,7 +288,6 @@ fn routes(deps: Deps) -> Router {
             post(post_rollback).layer(DefaultBodyLimit::max(MAX_BODY)),
         )
         .route("/{id}/compare", get(get_compare))
-        .layer(middleware::map_response(no_store))
         .with_state(deps)
 }
 
@@ -336,7 +297,7 @@ async fn get_state(
 ) -> Result<impl IntoResponse, ApiErr> {
     require_member(access)?;
     let _guard = deps.lock.lock().unwrap_or_else(|e| e.into_inner());
-    let data = load_store(&(deps.store)().map_err(storage_err)?)?;
+    let data = load_store(&(deps.store)().map_err(ApiErr::from)?)?;
     Ok(Json(json!({
         "revision": data.revision,
         "paused": (deps.paused)(),
@@ -359,13 +320,12 @@ async fn post_tool(
 ) -> Result<impl IntoResponse, ApiErr> {
     let actor = require_owner(access)?;
     let now = (deps.clock)();
-    let req_id = body.input.request_id.clone();
+    let req_id = body.input.version.request_id.clone();
     let (revision, tool) = commit_planned_write(
         &deps,
         body.expected_revision,
         req_id.as_deref(),
         None,
-        now,
         |data| create_tool_plan(data, body.input, &actor, now),
     )?;
     Ok((
@@ -396,7 +356,6 @@ async fn post_version(
         body.expected_revision,
         req_id.as_deref(),
         Some(&id),
-        now,
         |data| propose_version_plan(data, &id, body.input, &actor, now),
     )?;
     Ok((
@@ -410,8 +369,6 @@ enum ExecutionPlan {
         source: String,
         input: Value,
         used_sources: Vec<String>,
-        blocked_sources: Vec<String>,
-        total_tasks: usize,
     },
     BuiltinSpec {
         version: Box<ToolVersion>,
@@ -425,14 +382,9 @@ fn prepare_execution(
     snapshot: SandboxSnapshotInput,
 ) -> Result<ExecutionPlan, ApiErr> {
     if let Some(rel) = ver.source_file.as_deref() {
-        let (input, used_sources, blocked_sources) = build_filtered_input(ver, &snapshot)?;
-        let total_tasks = if used_sources.iter().any(|s| s == "tasks") {
-            snapshot.tasks.len()
-        } else {
-            0
-        };
+        let (input, used_sources) = build_filtered_input(ver, &snapshot)?;
         let artifact = load_module_artifact(storage, rel)
-            .map_err(|e| storage_err(StoreError::Io(e)))?
+            .map_err(|e| ApiErr::from(StoreError::Io(e)))?
             .ok_or_else(|| ApiErr {
                 status: StatusCode::NOT_FOUND,
                 code: "source_missing",
@@ -442,8 +394,6 @@ fn prepare_execution(
             source: artifact.source,
             input,
             used_sources,
-            blocked_sources,
-            total_tasks,
         })
     } else {
         Ok(ExecutionPlan::BuiltinSpec {
@@ -466,30 +416,11 @@ async fn execute_plan(
             source,
             input,
             used_sources,
-            blocked_sources,
-            total_tasks,
-        } => {
-            if !blocked_sources.is_empty() {
-                return Ok(TrialReport {
-                    passed: false,
-                    checked_at: now,
-                    summary: String::new(),
-                    rows: Vec::new(),
-                    used_sources,
-                    blocked_sources,
-                    total_tasks,
-                    truncated: false,
-                    raw_output: None,
-                });
-            }
-            match (deps.runner)(source, input).await {
-                Ok(output) => {
-                    output_to_trial_report(output, used_sources, blocked_sources, total_tasks, now)
-                        .map_err(|e| ExecOutcomeErr::ModuleFailed(e.to_string()))
-                }
-                Err(msg) => Err(ExecOutcomeErr::ModuleFailed(msg)),
-            }
-        }
+        } => match (deps.runner)(source, input).await {
+            Ok(output) => output_to_trial_report(output, used_sources, now)
+                .map_err(|e| ExecOutcomeErr::ModuleFailed(e.to_string())),
+            Err(msg) => Err(ExecOutcomeErr::ModuleFailed(msg)),
+        },
     }
 }
 
@@ -519,7 +450,7 @@ async fn post_trial(
     let plan = {
         let _guard = deps.lock.lock().unwrap_or_else(|e| e.into_inner());
         check_paused(&deps)?;
-        let storage = (deps.store)().map_err(storage_err)?;
+        let storage = (deps.store)().map_err(ApiErr::from)?;
         let data = load_store(&storage)?;
         if data.revision != body.expected_revision {
             return Err(revision_conflict(body.expected_revision, data.revision));
@@ -527,20 +458,7 @@ async fn post_trial(
         let tool = find_tool(&data, &id)?;
         let idx = find_version_idx(tool, version)?;
         let ver = &tool.versions[idx];
-        if ver.status == VersionStatus::Rejected {
-            return Err(ModelError::Conflict(
-                "version_rejected",
-                "Отклонённую версию нельзя проверять в песочнице — создайте новую".into(),
-            )
-            .into());
-        }
-        if !matches!(ver.status, VersionStatus::Draft | VersionStatus::Tested) {
-            return Err(ModelError::Conflict(
-                "version_immutable",
-                "Нельзя перезапускать пробу для уже активированной, отключённой или откаченной версии — создайте новую".into(),
-            )
-            .into());
-        }
+        check_trialable(ver)?;
         prepare_execution(&storage, ver, body.snapshot)?
     };
 
@@ -554,8 +472,6 @@ async fn post_trial(
             summary: msg.chars().take(400).collect(),
             rows: Vec::new(),
             used_sources: Vec::new(),
-            blocked_sources: Vec::new(),
-            total_tasks: 0,
             truncated: false,
             raw_output: None,
         },
@@ -583,7 +499,7 @@ async fn post_run(
     let (active_ver, plan) = {
         let _guard = deps.lock.lock().unwrap_or_else(|e| e.into_inner());
         check_paused(&deps)?;
-        let storage = (deps.store)().map_err(storage_err)?;
+        let storage = (deps.store)().map_err(ApiErr::from)?;
         let data = load_store(&storage)?;
         if data.revision != body.expected_revision {
             return Err(revision_conflict(body.expected_revision, data.revision));
@@ -722,7 +638,7 @@ async fn get_version_source(
 ) -> Result<impl IntoResponse, ApiErr> {
     require_member(access)?;
     let _guard = deps.lock.lock().unwrap_or_else(|e| e.into_inner());
-    let storage = (deps.store)().map_err(storage_err)?;
+    let storage = (deps.store)().map_err(ApiErr::from)?;
     let data = load_store(&storage)?;
     let tool = find_tool(&data, &id)?;
     let idx = find_version_idx(tool, version)?;
@@ -733,19 +649,13 @@ async fn get_version_source(
         message: "У этой версии нет исходного JS-кода".into(),
     })?;
     let artifact = load_module_artifact(&storage, rel)
-        .map_err(|e| storage_err(StoreError::Io(e)))?
+        .map_err(|e| ApiErr::from(StoreError::Io(e)))?
         .ok_or_else(|| ApiErr {
             status: StatusCode::NOT_FOUND,
             code: "source_missing",
             message: "Файл исходного кода модуля не найден".into(),
         })?;
-    Ok(Json(json!({
-        "toolId": artifact.tool_id,
-        "version": artifact.version,
-        "source": artifact.source,
-        "bytes": ver.source_bytes.unwrap_or(artifact.source.len()),
-        "sha256": artifact.sha256,
-    })))
+    Ok(Json(json!({ "source": artifact.source })))
 }
 
 #[derive(Deserialize)]
@@ -762,21 +672,6 @@ async fn get_compare(
 ) -> Result<impl IntoResponse, ApiErr> {
     require_member(access)?;
     let _guard = deps.lock.lock().unwrap_or_else(|e| e.into_inner());
-    let storage = (deps.store)().map_err(storage_err)?;
-    let data = load_store(&storage)?;
-    let mut diff = compare_versions(&data, &id, q.from, q.to)?;
-    let tool = find_tool(&data, &id)?;
-    if let Ok(a_idx) = find_version_idx(tool, q.from)
-        && let Some(rel) = tool.versions[a_idx].source_file.as_deref()
-        && let Ok(Some(art)) = load_module_artifact(&storage, rel)
-    {
-        diff.from_source = Some(art.source);
-    }
-    if let Ok(b_idx) = find_version_idx(tool, q.to)
-        && let Some(rel) = tool.versions[b_idx].source_file.as_deref()
-        && let Ok(Some(art)) = load_module_artifact(&storage, rel)
-    {
-        diff.to_source = Some(art.source);
-    }
-    Ok(Json(diff))
+    let data = load_store(&(deps.store)().map_err(ApiErr::from)?)?;
+    Ok(Json(compare_versions(&data, &id, q.from, q.to)?))
 }

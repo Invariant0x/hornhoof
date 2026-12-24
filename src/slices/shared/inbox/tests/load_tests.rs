@@ -16,7 +16,7 @@ use super::tests::{TempDir, binding_a, owner_access};
 use super::*;
 use axum::{
     body::{Body, to_bytes},
-    http::Method,
+    http::{Method, header},
 };
 use std::{
     collections::BTreeSet,
