@@ -364,7 +364,8 @@ pub(crate) fn run_args(
         network,
         "--read-only",
         "--tmpfs",
-        "/tmp:rw,nosuid,nodev,noexec,size=16m",
+        // Held in memory, only what is written there: builds run in TMPDIR, on the volume.
+        "/tmp:rw,nosuid,nodev,exec,size=256m",
         "--cap-drop",
         "ALL",
         // No `no-new-privileges`: with it the AppArmor profiles of Debian 13 for runc and crun let no process

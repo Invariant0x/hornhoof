@@ -152,6 +152,7 @@ fn a_run_publishes_one_port_outside_loopback_and_only_on_the_address_of_the_door
     let flags = flags(&d, "hornhoof-trading", &want, &host(), true);
     let args = run_args(&limits(), &flags, "sha256:img", 20123);
     assert_eq!(published(&args), [LOOPBACK, "10.0.0.5:47100:47100"]);
+    assert!(has(&args, "/tmp:rw,nosuid,nodev,exec,size=256m"));
     assert!(has(&args, "HORNHOOF_DOOR_ADDR=10.0.0.5"));
     assert!(has(&args, "HORNHOOF_DOOR_PORT=47100"));
     for p in published(&args) {
