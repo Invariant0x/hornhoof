@@ -278,7 +278,8 @@ impl Directory {
         if path == "profiles" {
             // F98: a sign-in goes out and comes in as it is; nothing of it is written down on the way.
             let keys: Option<&[&str]> = match body["action"].as_str() {
-                Some("take" | "drop") => Some(&["action", "id"]),
+                Some("take" | "drop" | "spent") => Some(&["action", "id"]),
+                Some("add-spent") => Some(&["action", "id", "spent"]),
                 Some("put") => {
                     Some(&["action", "id", "kind", "name", "limit", "files", "settings"])
                 }

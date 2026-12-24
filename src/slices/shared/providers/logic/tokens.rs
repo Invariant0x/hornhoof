@@ -1,5 +1,5 @@
-//! What each subscription spent on this computer, in tokens: sums per hour in `tokens.json` of the profile's
-//! folder, older ones folded together.
+//! What each subscription spent, in tokens: sums per hour in `tokens.json` of the profile's folder, older ones
+//! folded together. Sums of the folders it moved from are kept beside this folder's own.
 //!
 //! Claude's and Codex's are read from their own journals, from the mark of the last reading, so what a person
 //! types in a terminal counts too. A model over a key or a local one keeps no
@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 
 use super::super::{Dir, Kind};
+use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -96,6 +97,14 @@ struct Mark {
     total: u64,
 }
 
+/// What one folder counted, as it travels with a subscription that moved.
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub(super) struct Sums {
+    hours: BTreeMap<u64, Counts>,
+    old: Counts,
+}
+
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Spent {
@@ -103,6 +112,10 @@ struct Spent {
     hours: BTreeMap<u64, Counts>,
     old: Counts,
     files: BTreeMap<String, Mark>,
+    /// What tells this folder's own sums from another's, given when they are first sent.
+    id: String,
+    /// The sums of the folders it moved from, by their `id`.
+    moved: BTreeMap<String, Sums>,
 }
 
 impl Spent {
@@ -111,10 +124,17 @@ impl Spent {
     }
 
     fn fold(&mut self, now: u64) {
-        let kept = self.hours.split_off(&(now.saturating_sub(KEPT) / HOUR));
-        for (_, counts) in std::mem::replace(&mut self.hours, kept) {
-            self.old.add(counts);
+        fold(&mut self.hours, &mut self.old, now);
+        for sums in self.moved.values_mut() {
+            fold(&mut sums.hours, &mut sums.old, now);
         }
+    }
+}
+
+fn fold(hours: &mut BTreeMap<u64, Counts>, old: &mut Counts, now: u64) {
+    let kept = hours.split_off(&(now.saturating_sub(KEPT) / HOUR));
+    for (_, counts) in std::mem::replace(hours, kept) {
+        old.add(counts);
     }
 }
 
@@ -144,21 +164,61 @@ fn load(home: &Dir) -> Option<Spent> {
     }
 }
 
-/// `with` answers `None` when it could not look: the sums stay as they were.
-fn change(home: &Path, with: impl FnOnce(&Dir, &mut Spent) -> Option<()>) {
+/// `with` answers `None` when it could not look: the sums stay as they were. `true`: they are saved.
+fn change(home: &Path, with: impl FnOnce(&Dir, &mut Spent) -> Option<()>) -> bool {
     let held = lock(home);
     let _held = held.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(dir) = folder(home) else { return };
-    let Some(mut spent) = load(&dir) else { return };
+    let Some(dir) = folder(home) else {
+        return false;
+    };
+    let Some(mut spent) = load(&dir) else {
+        return false;
+    };
     if with(&dir, &mut spent).is_none() {
-        return;
+        return false;
     }
     spent.fold(now());
-    if let Ok(bytes) = serde_json::to_vec(&spent)
-        && dir.write(FILE, &bytes, 0o600).is_err()
-    {
+    let saved =
+        serde_json::to_vec(&spent).is_ok_and(|bytes| dir.write(FILE, &bytes, 0o600).is_ok());
+    if !saved {
         eprintln!("[providers] the spent tokens were not saved");
     }
+    saved
+}
+
+/// Everything this folder holds, by the folder that counted it, for where the subscription moved to.
+/// Sums that cannot be read are given as none, or their sign-in would never leave. `None`: not kept now.
+pub(super) fn give(home: &Path, kind: &str) -> Option<BTreeMap<String, Sums>> {
+    if folder(home).is_some_and(|dir| load(&dir).is_none()) {
+        return Some(BTreeMap::new());
+    }
+    catch_up(home, kind);
+    let mut all = None;
+    let saved = change(home, |_, spent| {
+        if spent.id.is_empty() {
+            spent.id = format!("{:016x}", OsRng.next_u64());
+        }
+        let mut sums = spent.moved.clone();
+        if !spent.hours.is_empty() || spent.old != Counts::default() {
+            let (hours, old) = (spent.hours.clone(), spent.old);
+            sums.insert(spent.id.clone(), Sums { hours, old });
+        }
+        all = Some(sums);
+        Some(())
+    });
+    all.filter(|_| saved)
+}
+
+/// Each folder's sums replace what was told of it before, so a repeat changes nothing; this folder's own, come
+/// back to it, are left out. `false`: not kept.
+pub(super) fn take(home: &Path, told: BTreeMap<String, Sums>) -> bool {
+    change(home, |_, spent| {
+        let own = &spent.id;
+        spent
+            .moved
+            .extend(told.into_iter().filter(|(id, _)| id != own));
+        Some(())
+    })
 }
 
 /// What one answer told it spent, now. Written off a runtime's thread, where there is one.
@@ -171,7 +231,7 @@ pub(super) fn spent(home: &Path, counts: Counts) {
         change(&home, |_, spent| {
             spent.add(now(), counts);
             Some(())
-        })
+        });
     };
     match tokio::runtime::Handle::try_current() {
         Ok(runtime) => drop(runtime.spawn_blocking(write)),
@@ -383,13 +443,14 @@ pub(super) fn report(home: &Path, kind: &str, since: u64) -> Value {
     };
     let from = |start: u64| {
         let mut sum = Counts::default();
-        spent
-            .hours
-            .range(start / HOUR..)
+        std::iter::once(&spent.hours)
+            .chain(spent.moved.values().map(|sums| &sums.hours))
+            .flat_map(|hours| hours.range(start / HOUR..))
             .for_each(|(_, counts)| sum.add(*counts));
         sum
     };
     let mut all = spent.old;
+    spent.moved.values().for_each(|sums| all.add(sums.old));
     all.add(from(0));
     // A program that has told nothing yet has no block of empty numbers either.
     if all == Counts::default() {

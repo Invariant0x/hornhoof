@@ -6,11 +6,11 @@ use app_platform::facts::{
 use axum::http::{Method, StatusCode};
 use serde_json::Value;
 
-/// A machine may only select, add, delete or move the sign-in of a profile.
+/// A machine may only select, add, delete or move a profile: its sign-in and what it spent.
 fn profile_action(body: &Value) -> bool {
     matches!(
         body["action"].as_str(),
-        Some("select" | "add" | "delete" | "take" | "put" | "drop")
+        Some("select" | "add" | "delete" | "take" | "put" | "drop" | "spent" | "add-spent")
     )
 }
 
@@ -66,6 +66,19 @@ const fn chat_call() -> PortRoute {
     route
 }
 
+/// What a moved subscription spent is a month of hours (F97): an order may be as large as an answer.
+const fn profiles_call() -> PortRoute {
+    let mut route = call(
+        Method::POST,
+        "profiles",
+        PortBody::Json,
+        Some(profile_action),
+        None,
+    );
+    route.max_body = route.max_response;
+    route
+}
+
 pub(super) const FACTS: Facts = Facts {
     private: true,
     access: &[
@@ -80,13 +93,7 @@ pub(super) const FACTS: Facts = Facts {
     routes: &[("agent-chat", "/api/shared/providers/chat")],
     ports: &[
         call(Method::GET, "profiles", PortBody::Absent, None, None),
-        call(
-            Method::POST,
-            "profiles",
-            PortBody::Json,
-            Some(profile_action),
-            None,
-        ),
+        profiles_call(),
         call(
             Method::GET,
             "rates",
@@ -149,6 +156,8 @@ mod tests {
         assert!(profile_action(&json!({ "action": "take" })));
         assert!(profile_action(&json!({ "action": "put" })));
         assert!(profile_action(&json!({ "action": "drop" })));
+        assert!(profile_action(&json!({ "action": "spent" })));
+        assert!(profile_action(&json!({ "action": "add-spent" })));
         for action in ["rename", "limit", ""] {
             assert!(!profile_action(&json!({ "action": action })), "{action}");
         }

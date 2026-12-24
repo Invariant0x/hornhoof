@@ -949,7 +949,11 @@ async fn a_copy_a_busy_computer_keeps_is_taken_off_later_by_the_ship() {
     assert_eq!(answer.unwrap().0, StatusCode::OK);
     assert_eq!(kept(), 1);
     let done = json!({"status": 200, "body": {}});
-    tokio::join!(sign_in::release_kept(&w.server), answers(&w, done));
+    // The subscription lives on the ship's own computer, so the copy is asked what it spent first.
+    tokio::join!(sign_in::release_kept(&w.server), async {
+        answers(&w, json!({"status": 200, "body": {"spent": {}}})).await;
+        answers(&w, done).await;
+    });
     assert_eq!(kept(), 0);
     let (answer, ()) = tokio::join!(release(), answers(&w, busy));
     assert_eq!(answer.unwrap().0, StatusCode::OK);
@@ -964,6 +968,77 @@ async fn a_copy_a_busy_computer_keeps_is_taken_off_later_by_the_ship() {
     sign_in::release_kept(&w.server).await;
     assert_eq!(kept(), 0);
     assert_eq!(held(&w.server), (0, 0, 0));
+}
+
+/// F97: before the left copy goes, what it spent is added where the subscription lives; a computer of an earlier
+/// version gives none, and its copy goes all the same.
+#[tokio::test]
+async fn what_a_left_copy_spent_goes_along_before_it_is_taken_off() {
+    let w = work(lane_of(Ok(Some(lane())))).await;
+    let other = w.other.identity.id.clone();
+    let crew = app_platform::documents::CrewSnapshot {
+        members: Vec::new(),
+        subscriptions: vec![json!({"id":"sub","profileId":"p1","machineId":other})],
+        locale: None,
+    };
+    w.server
+        .set_crew(CrewSource(Arc::new(move || Some(crew.clone()))));
+    let left = (w.id.clone(), "p1".to_owned());
+    let kept = || w.server.read(|book| book.leftovers.len()).unwrap();
+    w.server
+        .update(|book| {
+            book.leftovers = vec![left.clone()];
+            Ok(())
+        })
+        .unwrap();
+    let answered = async |machine: &Shared, action: &str, status: u16, body: Value| {
+        let order = next_order(&w.server, machine).await;
+        let asked = format!("\"action\":\"{action}\"");
+        assert!(order.to_string().contains(&asked), "{order}");
+        let id = order["order"].as_str().unwrap();
+        let data = json!({"status": status, "body": body});
+        reply_to(&w.server, machine, id, "ok", data).await;
+    };
+    let spent = json!({"spent": {"a1": {"hours": {}, "old": {"input": 5}}}});
+    // The new place does not take it: the copy and its sums stay.
+    tokio::join!(sign_in::release_kept(&w.server), async {
+        answered(&w.machine, "spent", 200, spent.clone()).await;
+        answered(&w.other, "add-spent", 409, json!({})).await;
+    });
+    assert_eq!(kept(), 1);
+    tokio::join!(sign_in::release_kept(&w.server), async {
+        answered(&w.machine, "spent", 200, spent.clone()).await;
+        answered(&w.other, "add-spent", 200, json!({})).await;
+        answered(&w.machine, "drop", 200, json!({})).await;
+    });
+    assert_eq!(kept(), 0);
+    w.server
+        .update(|book| {
+            book.leftovers = vec![left.clone()];
+            Ok(())
+        })
+        .unwrap();
+    tokio::join!(sign_in::release_kept(&w.server), async {
+        answered(&w.machine, "spent", 400, json!({"error": "invalid"})).await;
+        answered(&w.machine, "drop", 200, json!({})).await;
+    });
+    assert_eq!(kept(), 0);
+    // A refusal of this version's own is no earlier version: the copy stays with its sums.
+    let mut says = hello();
+    if let Command::Hello { version, .. } = &mut says {
+        *version = Some(env!("CARGO_PKG_VERSION").into());
+    }
+    assert_eq!(ask(&w.server, &w.machine, says).await.0, 200);
+    w.server
+        .update(|book| {
+            book.leftovers = vec![left.clone()];
+            Ok(())
+        })
+        .unwrap();
+    tokio::join!(sign_in::release_kept(&w.server), async {
+        answered(&w.machine, "spent", 400, json!({"error": "invalid"})).await;
+    });
+    assert_eq!(kept(), 1);
 }
 
 /// F98: a sign-in put where a later pair of the same round points is not taken off.

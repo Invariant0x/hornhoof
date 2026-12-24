@@ -124,6 +124,36 @@ fn the_periods_start_at_the_viewers_midnight_and_old_days_are_folded() {
     assert_eq!((kept.hours.len(), kept.old), (4, one(10000)));
 }
 
+/// F97: a move and a move back, each told twice: nothing is lost and nothing counted twice.
+#[test]
+fn what_was_spent_goes_along_with_a_move_and_is_added_once() {
+    let (tablet, desk) = (rig_root("tokens-from"), rig_root("tokens-to"));
+    let spend = |home: &Path, input| {
+        change(home, |_, spent| {
+            let counts = Counts {
+                input: Some(input),
+                ..Counts::default()
+            };
+            spent.add(now(), counts);
+            Some(())
+        });
+    };
+    let all = |home: &Path| report(home, "api", 0)["all"]["input"].as_u64().unwrap();
+    // As the order carries them: through JSON.
+    let carry = |from: &Path, to: &Path| {
+        let sent = serde_json::to_value(give(from, "api").unwrap()).unwrap();
+        assert!(take(to, serde_json::from_value(sent).unwrap()));
+    };
+    spend(&tablet, 5);
+    spend(&desk, 1);
+    carry(&tablet, &desk);
+    carry(&tablet, &desk);
+    assert_eq!(all(&desk), 6);
+    // Back to a folder that stayed: its own sums, come back, are not added again.
+    carry(&desk, &tablet);
+    assert_eq!(all(&tablet), 6);
+}
+
 #[test]
 fn a_profile_told_nothing_has_no_block() {
     let home = rig_root("tokens-none");
@@ -144,6 +174,7 @@ fn unreadable_sums_are_left_as_they_are() {
     spent(&home, anthropic(&json!({"input_tokens": 1})));
     assert_eq!(std::fs::read(home.join(FILE)).unwrap(), b"{cut");
     assert_eq!(report(&home, "claude", 0), json!({ "available": false }));
+    assert!(give(&home, "claude").is_some_and(|sums| sums.is_empty()));
 }
 
 /// A folder that does not list once keeps its journals' marks: nothing is counted twice after it.

@@ -176,6 +176,9 @@ async fn take_off(dir: &Shared, machine: &str, profile: &str) -> Result<()> {
     match works_there(dir, machine, profile) {
         None => return Ok(()),
         Some(false) => {
+            if !carry_spent(dir, machine, profile).await {
+                return Ok(());
+            }
             let done = on(dir, machine, json!({"action": "drop", "id": profile})).await;
             if !matches!(done, Ok((status, _)) if status.is_success()) {
                 return Ok(());
@@ -184,6 +187,38 @@ async fn take_off(dir: &Shared, machine: &str, profile: &str) -> Result<()> {
         Some(true) => {}
     }
     forget(dir, machine, profile)
+}
+
+/// F97: what the left copy spent goes to where the subscription lives now, before the copy's folder goes.
+/// `false`: asked again at the next round. A computer of an earlier version gives and takes none.
+async fn carry_spent(dir: &Shared, machine: &str, profile: &str) -> bool {
+    let id = copy_id(machine, profile);
+    // Gone from the crew altogether: there is nowhere to carry to.
+    let Some(to) = lives_at(dir, machine, &id) else {
+        return true;
+    };
+    let earlier = |told: &DataResult| matches!(told, Err(e) if *e == Error::MACHINE_OUTDATED);
+    let read = on(dir, machine, json!({"action": "spent", "id": profile})).await;
+    let spent = match &read {
+        Ok((status, Json(told))) if status.is_success() => told["spent"].clone(),
+        _ => return earlier(&read),
+    };
+    if spent.as_object().is_none_or(|spent| spent.is_empty()) {
+        return true;
+    }
+    let add = json!({"action": "add-spent", "id": id, "spent": spent});
+    let added = on(dir, &to, add).await;
+    matches!(&added, Ok((status, _)) if status.is_success()) || earlier(&added)
+}
+
+/// The computer, other than `left`, where a subscription of the crew is on the profile `id`.
+fn lives_at(dir: &Shared, left: &str, id: &str) -> Option<String> {
+    let crew = dir.crew().ok()?.read()?;
+    crew.subscriptions.iter().find_map(|s| {
+        let at = written_machine(s, &Value::Null);
+        let at = at.as_deref().unwrap_or(LOCAL);
+        (s["profileId"] == id && at != left).then(|| at.to_owned())
+    })
 }
 
 pub(super) async fn release_kept(dir: &Shared) {
