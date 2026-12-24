@@ -82,3 +82,12 @@ export function mediaCode(error: unknown): string | undefined {
   const code = error instanceof Error && "code" in error ? error.code : undefined;
   return typeof code === "string" ? code : undefined;
 }
+
+/** The address of a file of a thread; undefined where the host gives none. */
+export function addressOf(media: MediaPorts | undefined, thread: string, id: string) {
+  try {
+    return media?.url(thread, id);
+  } catch {
+    return undefined;
+  }
+}

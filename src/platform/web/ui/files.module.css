@@ -1,6 +1,6 @@
 /* Files to look at: pictures and video in place, sound with its player, other files as a download row.
-   What a screen says of its own `button`, `svg` and `small` is one class and one element: what must hold
-   here names two classes. */
+   What a screen says of its own `button`, `svg`, `small` and of everything in it weighs one class, or one
+   and an element: what must hold here names two classes. */
 .files {
   display: grid;
   gap: 6px;
@@ -36,8 +36,8 @@ button.shown {
 }
 .shown > :is(img, video) {
   display: block;
-  /* No percentages: the frame is measured by what stands in it. */
-  max-width: min(320px, 64vw);
+  /* No percentages: the frame is measured by what stands in it. A narrow column names its own width. */
+  max-width: min(var(--ui-media-width, 320px), 64vw);
   max-height: 320px;
   clip-path: inherit;
 }
@@ -130,12 +130,11 @@ button.shown {
   outline: 2px solid var(--ui-frame-focus, #9ce5ff);
   outline-offset: 2px;
 }
-.sound {
+.files .sound {
   display: flex;
   align-items: center;
   justify-self: stretch;
   gap: 10px;
-  min-width: min(280px, 64vw);
   /* Under a long caption the bars would stand too far apart. */
   max-width: 340px;
   padding: 4px 0;
@@ -145,7 +144,9 @@ button.shown {
 }
 .track {
   display: grid;
-  flex: 1;
+  /* The width a voice message asks for; it shrinks with a narrow column and grows under a caption. */
+  flex: 1 1 auto;
+  width: 228px;
   gap: 2px;
   min-width: 0;
 }

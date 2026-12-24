@@ -297,3 +297,12 @@ describe("Communications: connecting a messaging service has its own address in 
     expect(readPlace("/chat/connect/slack/more")).toEqual(home);
   });
 });
+
+it("the Bridge's chat, opened or closed by a button, renames the Bridge's own step", () => {
+  const { win, urls } = fakeWindow("/");
+  const route = createRouteHistory(win, () => {});
+  route.show({ screen: "bridge", id: "mira" });
+  expect(urls()).toEqual(["/bridge/mira"]);
+  route.show({ screen: "home" });
+  expect(urls()).toEqual(["/"]);
+});

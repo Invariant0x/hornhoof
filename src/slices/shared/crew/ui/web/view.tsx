@@ -45,6 +45,7 @@ import {
   type Tab,
 } from "./directory";
 import { entries } from "./entries";
+import { PHONES } from "./aboard";
 import { connectionStatus, signsIn } from "./catalog";
 import Editor from "./Editor";
 import { cardOf, useFollowAddress, useListReturn } from "./openCard";
@@ -408,9 +409,10 @@ export default function View({
   const direct = directory?.members.find((m) => m.id === initialMemberId);
   // U1-2: adding opens Subscriptions, a member's address opens Team, otherwise the host's subtab.
   const [tab, choose] = useState<Tab>(startAdding ? "subscriptions" : direct ? "members" : (hostTab ?? "members"));
-  const [phones, showPhones] = useState(false);
-  const [screen, setScreen] = useState<Screen>(startAdding ? "add" : direct || initialCardId ? "detail" : "list");
-  const [selected, select] = useState(direct?.id ?? initialCardId ?? "");
+  const card = initialCardId === PHONES ? undefined : initialCardId;
+  const [phones, setPhones] = useState(initialCardId === PHONES);
+  const [screen, setScreen] = useState<Screen>(startAdding ? "add" : direct || card ? "detail" : "list");
+  const [selected, select] = useState(direct?.id ?? card ?? "");
   const [query, search] = useState("");
   const [groups, group] = useState({ members: "owner", subscriptions: "all", machines: "all" });
   // A refusal takes the warning look of the line, a result stays green.
@@ -498,7 +500,7 @@ export default function View({
   const tree = screen === "list" || tab === "members"; // the members' tree stays beside an open card
   function navigate(target: Tab, id = "", mode: Screen = "list", fromHost = false) {
     if (target !== tab && !fromHost) onTab?.(target);
-    showPhones(false);
+    setPhones(false);
     if (target !== tab) lastAction("");
     setPreset(undefined);
     choose(target);
@@ -509,7 +511,12 @@ export default function View({
     if (panel.current) panel.current.scrollTop = 0;
     if (cardOf(target, mode, id) !== openCard) onOpenMember?.(cardOf(target, mode, id));
     const other = target !== "members" && (mode === "detail" || mode === "edit") ? id : undefined;
-    if (!fromHost && other !== otherCard) onOpenCard?.(other);
+    if (!fromHost && (other !== otherCard || phones)) onOpenCard?.(other);
+  }
+  /** The phones of the Devices tab have an address of their own, as a card does. */
+  function showPhones(shown: boolean) {
+    setPhones(shown);
+    onOpenCard?.(shown ? PHONES : undefined);
   }
   function go(item: Item) {
     const keep = idOf(item) === tab;
@@ -562,7 +569,13 @@ export default function View({
   }, [hostTab]);
   // The same for the card of a subscription or computer; after the effect above, which shows the list.
   useEffect(() => {
-    if (!hostTab || hostTab === "members" || startAdding || initialCardId === otherCard) return;
+    if (!hostTab || hostTab === "members" || startAdding) return;
+    if (initialCardId === PHONES) {
+      if (phones) return;
+      navigate(hostTab, "", "list", true);
+      return setPhones(true);
+    }
+    if (initialCardId === otherCard && !phones) return;
     navigate(hostTab, initialCardId, initialCardId ? "detail" : "list", true);
   }, [hostTab, initialCardId]);
 

@@ -1,4 +1,4 @@
-import { byteSize, clock as mmss, fileRefused } from "#controls";
+import { byteSize, clock, fileRefused } from "#controls";
 import type { Copy } from "#locale";
 
 type Words = {
@@ -38,9 +38,6 @@ const CLI: Readonly<Record<string, string>> = {
 };
 const cliName = (cli: string) => CLI[cli] ?? cli;
 
-// The platform's "m:ss", under the name the recorder calls it by.
-export { mmss };
-
 export const mediaCopy: Copy<Words> = {
   en: {
     attach: "Attach a photo, video or file",
@@ -52,7 +49,7 @@ export const mediaCopy: Copy<Words> = {
     slide: "Cancel",
     send: "Send",
     retry: "Try again",
-    recording: (s) => "Recording " + mmss(s),
+    recording: (s) => "Recording " + clock(s),
     fromDevice: "From this device",
     fromProject: "From the project",
     projectFile: "File from the project",
@@ -92,7 +89,7 @@ export const mediaCopy: Copy<Words> = {
     slide: "Отмена",
     send: "Отправить",
     retry: "Повторить",
-    recording: (s) => "Запись " + mmss(s),
+    recording: (s) => "Запись " + clock(s),
     fromDevice: "С устройства",
     fromProject: "Из проекта",
     projectFile: "Файл из проекта",
@@ -132,7 +129,7 @@ export const mediaCopy: Copy<Words> = {
     slide: "Cancelar",
     send: "Enviar",
     retry: "Tentar de novo",
-    recording: (s) => "Gravando " + mmss(s),
+    recording: (s) => "Gravando " + clock(s),
     fromDevice: "Deste dispositivo",
     fromProject: "Do projeto",
     projectFile: "Arquivo do projeto",

@@ -35,7 +35,7 @@ const ICONS: readonly [RegExp, typeof File][] = [
 
 /** Only one sound or video plays at a time. */
 let sounding: HTMLMediaElement | undefined;
-function alone(e: SyntheticEvent<HTMLMediaElement>) {
+export function alone(e: Pick<SyntheticEvent<HTMLMediaElement>, "currentTarget">) {
   if (sounding !== e.currentTarget) sounding?.pause();
   sounding = e.currentTarget;
 }

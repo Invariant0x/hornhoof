@@ -6,7 +6,7 @@
 // the letter as trailing marker lines; a failed send gives them back with the text.
 
 import type { GroupMessage, Receipt } from "@contract";
-import { MAX_FILES, compose, mediaCode, type FileSource, type MediaFile, type MediaPorts } from "./attachments";
+import { MAX_FILES, addressOf, compose, mediaCode, type FileSource, type MediaFile, type MediaPorts } from "./attachments";
 import { Listeners } from "./listeners";
 import { followed, wasSaved } from "./receipts";
 
@@ -196,6 +196,11 @@ export class ChatStore {
       return this.putFiles(id, [...this.thread(id).files, { ...base, key: newClientId(), state: "failed", error: "media_too_large" }]);
     }
     await this.add(id, media, base, (signal) => media.upload(id, file, signal));
+  }
+
+  /** The address of a file of this thread, to show it before the letter goes. */
+  address(id: string, file: string) {
+    return addressOf(this.ports.media?.(id), id, file);
   }
 
   /** The list of the project's files, where the host can give it and attach one of them here. */

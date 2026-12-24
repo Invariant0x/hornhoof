@@ -52,3 +52,9 @@ test("the address of a subscription or computer opens its card", () => {
   expect(render({ tab: "subscriptions", initialCardId: "km" })).toContain("Back to list");
   expect(render({ tab: "machines" })).not.toContain("Back to list");
 });
+
+test("the address of the phones opens the phones of Devices", () => {
+  const phonePanel = <b>paired phones</b>;
+  expect(render({ tab: "machines", initialCardId: "phones", phonePanel })).toContain("paired phones");
+  expect(render({ tab: "machines", phonePanel })).not.toContain("paired phones");
+});

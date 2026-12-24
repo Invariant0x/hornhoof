@@ -78,7 +78,8 @@
   overflow-wrap: break-word;
 }
 .table :is(th, td) {
-  border: 1px solid #32495c;
+  /* Seen on a light bubble as on a dark card. */
+  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
   padding: 5px 9px;
   text-align: left;
   vertical-align: top;

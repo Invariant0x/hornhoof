@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { expect, it } from "vitest";
-import { Files } from "./Files";
+import { expect, it, vi } from "vitest";
+import { alone, Files } from "./Files";
 
 const shown = (...files: [string, string][]) =>
   renderToStaticMarkup(<Files files={files.map(([name, type]) => ({ id: name, name, type, size: 9 }))} url={(id) => "/f/" + id} />);
@@ -20,4 +20,14 @@ it("a picture opens over the page and not in a new tab; a video waits behind our
   const video = shown(["v.webm", "video/webm"]);
   expect(video).not.toContain("controls");
   expect(video).toContain("<button");
+});
+
+it("only one sound plays at a time", () => {
+  const player = () => ({ pause: vi.fn() }) as unknown as HTMLMediaElement;
+  const first = player();
+  const second = player();
+  alone({ currentTarget: first });
+  alone({ currentTarget: second });
+  expect(first.pause).toHaveBeenCalled();
+  expect(second.pause).not.toHaveBeenCalled();
 });
