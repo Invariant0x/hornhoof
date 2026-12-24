@@ -127,7 +127,7 @@ fn validate_instructions(member: &Value) -> Result<(), &'static str> {
     Ok(())
 }
 
-fn check_member(member: &Value, before: Option<&Value>) -> Result<(), &'static str> {
+fn check_member(member: &Value, before: Option<&Value>, officer: bool) -> Result<(), &'static str> {
     // An agent with a blank role is not bound (`seat.rs`), so no write makes one. One that was blank already may
     // stay so: else an old record would block every edit of the crew.
     let blank = |m: &Value| m["role"].as_str().unwrap_or_default().trim().is_empty();
@@ -158,7 +158,11 @@ fn check_member(member: &Value, before: Option<&Value>) -> Result<(), &'static s
             return Err("Неверное изображение профиля");
         }
     }
-    profiles::check(member)?;
+    // One who held the coordination keeps it in the record: it must not block every later write.
+    let held = before
+        .and_then(|b| b["profiles"].as_array())
+        .is_some_and(|ids| ids.iter().any(|id| id == "coordination"));
+    profiles::check(member, officer || held)?;
     validate_instructions(member)
 }
 
@@ -398,7 +402,7 @@ pub(super) fn save(
             }
             if list == "members" {
                 let before = prior.and_then(|rows| rows.iter().find(|m| m["id"] == row["id"]));
-                check_member(row, before)?;
+                check_member(row, before, officer::is_first(&value, id))?;
                 if row["kind"] == "human" {
                     owners.insert(id);
                 }

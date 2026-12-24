@@ -126,6 +126,11 @@ test("the first officer's coordination is the officer's alone: never offered, fo
   expect(setProfile(lara, coordination, true)).toEqual({ profiles: undefined });
 });
 
+test("F76: the successor's card shows the coordination it holds", () => {
+  const html = open({ ...lara, profiles: ["coordination"] });
+  expect(box(html, coordination.en[0] ?? "")).toContain('checked=""');
+});
+
 test("the officer sees one fixed «Team coordination», not its eight internal roles, and keeps them when the card is edited", () => {
   const html = open(mira);
   expect(box(html, coordination.en[0] ?? "")).toMatch(/checked=""[^>]*disabled=""|disabled=""[^>]*checked=""/);

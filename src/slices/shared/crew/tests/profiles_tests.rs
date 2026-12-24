@@ -101,6 +101,13 @@ fn the_coordination_profile_is_the_first_officers_alone() {
 }
 
 #[test]
+fn the_coordination_profile_follows_the_officers_role() {
+    let mut crew = with_profiles(2, json!(["coordination"]));
+    crew["members"][2]["role"] = json!("First officer");
+    assert!(save(&owner(), &Value::Null, crew).is_ok());
+}
+
+#[test]
 fn only_who_may_edit_the_card_changes_profiles_and_a_saved_choice_reads_back_the_same() {
     let before = with_profiles(2, json!(["software"]));
     let stored = save(&owner(), &Value::Null, before.clone()).unwrap().value;

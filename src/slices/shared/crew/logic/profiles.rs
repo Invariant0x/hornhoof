@@ -8,8 +8,6 @@ use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 const CATALOG: &str = include_str!("../contract/profile-catalog.json");
-/// The first officer: the only member that may hold the team's coordination.
-const OFFICER_ID: &str = "mira";
 
 struct Profile {
     officer_only: bool,
@@ -47,7 +45,7 @@ fn catalog() -> &'static HashMap<String, Profile> {
 
 /// The member's profiles as saved: catalog ids, each once, the coordination only on the first officer, none on a person;
 /// `skillsetFrom`, when present, is a known earlier version.
-pub(crate) fn check(member: &Value) -> Result<(), &'static str> {
+pub(crate) fn check(member: &Value, officer: bool) -> Result<(), &'static str> {
     // The version before the client's profiles migration (0 = none), kept only to undo it.
     if member
         .get("skillsetFrom")
@@ -72,7 +70,7 @@ pub(crate) fn check(member: &Value) -> Result<(), &'static str> {
         if !seen.insert(id) {
             return Err("Профиль выбран несколько раз");
         }
-        if profile.officer_only && member["id"] != OFFICER_ID {
+        if profile.officer_only && !officer {
             return Err("Координация команды — только у старпома");
         }
     }
