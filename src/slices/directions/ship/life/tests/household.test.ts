@@ -570,3 +570,12 @@ test("the folded plaid is put away while someone lies on its bunk, and comes bac
   expect(pose(watch, "ana").site).not.toBe("rightLower");
   expect(placeOf(watch, "plaid-0")).toEqual([expect.objectContaining({ at: expect.objectContaining({ y: 0.746 }) })]);
 });
+
+// The page hung on this: a waking time left in the past was a moment the frame stepped towards for ever.
+test("a sleeper the server keeps in bed past their waking time does not hold the frame", () => {
+  const life = snapshot([person("ana", { activity: "sleep" })]);
+  const watch = new Watch(ids, plain);
+  // Two ship days, a frame every ten minutes of the simulation: the night of the timetable is among them.
+  for (let time = 0; time <= 2 * 14_400; time += 600) watch.advance(time, "idle", undefined, roster, life);
+  expect(sleeping(pose(watch, "ana").site)).toBe(true);
+});
