@@ -371,7 +371,7 @@ fn said(answer: &str, owners: bool, locale: &str) -> Value {
             Err(head) => refused.push(format!("the one beginning `{head}` is not valid JSON")),
             Ok(block) if block["action"] == "tasks" => gather(&mut board, block),
             Ok(block) if block["action"] == "hire" && officers_role(&block["role"]) => {
-                let why = "the first officer is aboard already: name another role for the hire";
+                let why = "the first officer is aboard already: hire under another role, then the captain presses \"Remove from crew\" on the present officer and names the newcomer";
                 refused.push(why.to_owned());
             }
             Ok(block) if block["action"] == "hire" => hires.push(hire_words(block, locale)),

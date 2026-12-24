@@ -1,4 +1,4 @@
-//! F94: the versions and the update button are the local owner's only.
+//! F94: the versions and the update button are the captain's only.
 use super::super::client_update::UNFIT;
 use super::*;
 use app_core::access::{Access, Delegated, Principal};

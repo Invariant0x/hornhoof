@@ -1,5 +1,5 @@
 {
-  "rule": "F94: the CLI versions of this server. Both requests are the local owner's only (a paired machine, a member, an agent, a caller from outside: 403), under the slice's address and with its X-Hornhoof header",
+  "rule": "F94: the CLI versions of this server. Both requests are the captain's only (a paired machine, a member, an agent: 403), under the slice's address and with its X-Hornhoof header",
   "client_versions": {
     "request": "GET client-versions, optionally ?agentId=",
     "response": {

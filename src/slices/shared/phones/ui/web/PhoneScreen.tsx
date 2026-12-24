@@ -1,4 +1,4 @@
-// Adapted from Hornhoof V1 ui/PhoneScreen.tsx. The local owner explicitly
+// Adapted from Hornhoof V1 ui/PhoneScreen.tsx. The captain explicitly
 // opens live view from the card of the phone; there is no video in the background, no recording and no auto-resume.
 import {
   useCallback,

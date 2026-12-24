@@ -11,7 +11,7 @@ function stateOf(overview: Overview): Connector["state"] | undefined {
   const works = overview.ready && !!overview.bot;
   if (works && FAULTS.has(overview.status)) return "error";
   if (works && overview.status === "running") return overview.linked ? "linked" : "ready";
-  // The local owner (the overview carries the owner's part only for them) can always begin the setup here.
+  // The captain (the overview carries the owner's part only for them) can always begin the setup here.
   return overview.admin ? "setup" : undefined;
 }
 

@@ -79,7 +79,7 @@ export type Connector = Readonly<{
   id: "telegram" | "slack";
   label: string;
   Logo: ComponentType<SVGProps<SVGSVGElement>>;
-  /** `setup`: it does not work yet and only the local owner sees it, to open the setup. */
+  /** `setup`: it does not work yet and only the captain sees it, to open the setup. */
   state: "setup" | "ready" | "linked" | "error";
   open: () => void;
 }>;

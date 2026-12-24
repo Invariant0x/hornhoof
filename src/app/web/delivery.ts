@@ -56,7 +56,7 @@ export function useCommsHost(p: {
   workId?: string;
   bridgeContacts: Readonly<Record<string, unknown>>;
   /** The centre's groups (useCentreGroups). */
-  /** The host's pause. Without the local owner's link the direct dialogs are paused as well; the groups are not, since the
+  /** The host's pause. Without the captain's link the direct dialogs are paused as well; the groups are not, since the
    *  server checks each member's rights there (`groupPaused`). */
   paused: boolean;
   connect: ServiceRoute;

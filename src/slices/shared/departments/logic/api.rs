@@ -89,7 +89,7 @@ fn require_owner(access: Option<Extension<Access>>) -> Result<(), ApiErr> {
     local_user(access)
         .filter(|u| u.owner)
         .map(drop)
-        .ok_or_else(|| forbidden("Управление отделами доступно только локальному владельцу"))
+        .ok_or_else(|| forbidden("Управление отделами доступно только капитану"))
 }
 
 fn load_store(store: &SliceStore) -> Result<DepartmentsStore, ApiErr> {
