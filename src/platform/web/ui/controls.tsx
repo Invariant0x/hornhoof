@@ -134,7 +134,7 @@ export { Select, type SelectOption, type SelectProps } from "./Select";
 export { Checkbox } from "./Checkbox";
 export { Tabs } from "./Tabs";
 export { Markdown } from "./Markdown";
-export { Files, byteSize, fileRefused, kindOf, type ShownFile } from "./Files";
+export { Files, byteSize, clock, fileRefused, kindOf, type ShownFile } from "./Files";
 export { Modal } from "./Modal";
 export { MessengerCard, messengerWords, type MessengerCardProps } from "./Messenger";
 

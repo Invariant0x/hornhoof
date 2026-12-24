@@ -1,45 +1,208 @@
-/* Files to look at: pictures and video in place, sound with its player, other files as a download row. */
+/* Files to look at: pictures and video in place, sound with its player, other files as a download row.
+   What a screen says of its own `button`, `svg` and `small` is one class and one element: what must hold
+   here names two classes. */
 .files {
   display: grid;
   gap: 6px;
-  margin-top: 6px;
+  justify-items: start;
+  margin-top: 8px;
+  white-space: normal;
 }
 .files:first-child {
   margin-top: 0;
 }
-.picture {
-  display: block;
-  max-width: 320px;
-  border: 1px solid var(--ui-line, #294356);
+/* Under a text: a thin line that fades out keeps what is attached apart from it. */
+[data-text] ~ .files {
+  margin-top: 10px;
 }
-.picture img,
-.video {
-  display: block;
-  width: 100%;
-  max-width: 320px;
-  max-height: 320px;
-  object-fit: contain;
-  background: #071723;
+[data-text] ~ .files::before {
+  content: "";
+  justify-self: stretch;
+  height: 1px;
+  margin-bottom: 3px;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--ui-accent, #9ae7ff) 70%, transparent), transparent);
 }
-.audio {
-  width: 280px;
+/* A picture or a video in the cut frame, which is as large as it is: no bars around it. */
+.shown {
+  display: block;
+  box-sizing: border-box;
+  width: fit-content;
   max-width: 100%;
-  height: 36px;
+  padding: 1px;
+  border: none;
+}
+button.shown {
+  cursor: pointer;
+}
+.shown > :is(img, video) {
+  display: block;
+  /* No percentages: the frame is measured by what stands in it. */
+  max-width: min(320px, 64vw);
+  max-height: 320px;
+  clip-path: inherit;
+}
+.shown > video {
+  min-width: 200px;
+}
+.shown > .toggle {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  width: 320px;
+  max-width: 100%;
+}
+.grid > .shown {
+  width: 100%;
+  aspect-ratio: 1;
+}
+/* An odd one out takes the whole row. */
+.grid > .shown:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+  aspect-ratio: 2;
+}
+.grid > .shown > img {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  object-fit: cover;
+}
+.large {
+  max-width: 96vw;
+  max-height: 96dvh;
+  padding: 0;
+  border: none;
+  background: none;
+  overflow: visible;
+}
+.large::backdrop {
+  background: #000812d9;
+  backdrop-filter: blur(4px);
+}
+.large .shown {
+  margin: auto;
+}
+.large .shown > img {
+  max-width: calc(96vw - 2px);
+  max-height: calc(96dvh - 53px);
+}
+.actions {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.large .action {
+  display: grid;
+  place-items: center;
+  width: var(--ui-control-height, 43px);
+  height: var(--ui-control-height, 43px);
+  padding: 0;
+  border: none;
+  color: var(--ui-accent, #9ae7ff);
+  cursor: pointer;
+}
+.files .toggle {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: var(--ui-accent, #9ae7ff);
+  color: #071723;
+  cursor: pointer;
+}
+.files .toggle svg {
+  width: 18px;
+  height: 18px;
+  fill: currentColor;
+}
+.toggle:focus-visible,
+.wave:focus-visible {
+  outline: 2px solid var(--ui-frame-focus, #9ce5ff);
+  outline-offset: 2px;
+}
+.sound {
+  display: flex;
+  align-items: center;
+  justify-self: stretch;
+  gap: 10px;
+  min-width: min(280px, 64vw);
+  /* Under a long caption the bars would stand too far apart. */
+  max-width: 340px;
+  padding: 4px 0;
+}
+.sound > audio {
+  display: none;
+}
+.track {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+}
+.title,
+.file span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.title {
+  font-size: 13px;
+}
+.wave {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px;
+  height: 28px;
+  cursor: pointer;
+  touch-action: none;
+}
+.wave i {
+  flex: 1;
+  min-width: 1px;
+  max-width: 3px;
+  border-radius: 2px;
+  background: var(--ui-accent, #9ae7ff);
+  opacity: 0.35;
+}
+.wave i[data-played] {
+  opacity: 1;
+}
+.track .time {
+  color: var(--ui-muted, #a3bdcf);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 .file {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 8px;
-  padding: 6px 8px;
-  border: 1px solid var(--ui-line, #294356);
+  box-sizing: border-box;
+  width: 280px;
+  max-width: 100%;
+  padding: 9px 11px;
+  border: none;
   color: var(--ui-accent, #9ae7ff);
   text-decoration: none;
-  white-space: nowrap;
 }
-.file span {
-  overflow: hidden;
-  text-overflow: ellipsis;
+.file svg {
+  width: 18px;
+  height: 18px;
+}
+.file small {
+  color: var(--ui-muted, #a3bdcf);
+  white-space: nowrap;
 }
 .file[data-missing] {
   color: var(--ui-muted, #a3bdcf);
@@ -49,7 +212,5 @@
   display: grid;
   gap: 4px;
   justify-items: start;
-}
-.kept > .file {
-  justify-self: stretch;
+  max-width: 100%;
 }

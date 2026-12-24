@@ -1,5 +1,5 @@
 import { useCopy, useLocale } from "#locale";
-import { Button, Select, Typing } from "#controls";
+import { Button, Markdown, Select, Typing } from "#controls";
 import { CornerDownRight, RotateCcw } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { copy } from "./copy";
@@ -26,7 +26,7 @@ function Words({ line, scope, media }: { line: Line; scope: string; media?: Medi
   const { text, files } = line.status === "captain" ? split(line.text) : { text: line.text, files: [] };
   return (
     <>
-      {text && <p>{text}</p>}
+      {text && <Markdown text={text} />}
       {files.length > 0 && <Files files={files} thread={meetingKey(scope)} media={media} />}
     </>
   );

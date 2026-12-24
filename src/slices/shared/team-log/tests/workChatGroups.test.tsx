@@ -136,9 +136,9 @@ test("the group feed shows an agent outside the group without its name", async (
       <Dialog {...p} open={{ kind: "group", id: "dept-1" }} store={store} onBack={vi.fn()} />
     </LocaleProvider>,
   );
-  expect(out).toMatch(/Ada<\/small>From Ada/);
-  expect(out).toMatch(/Not in this group<\/small>From Leo/);
-  expect(out).not.toMatch(/Leo<\/small>From Leo/);
+  expect(out).toMatch(/Ada<\/small><div[^>]*><p>From Ada/);
+  expect(out).toMatch(/Not in this group<\/small><div[^>]*><p>From Leo/);
+  expect(out).not.toMatch(/Leo<\/small><div[^>]*><p>From Leo/);
 });
 
 test("groups appear only with onSelectThread; a selected group shows its members and no terminal", () => {
@@ -180,10 +180,10 @@ test("a group line from Telegram or Slack says where it came from, a line withou
       </LocaleProvider>,
     );
   const en = shown("en");
-  expect(en).toMatch(/via Telegram<\/small>From Telegram/);
-  expect(en).toMatch(/via Slack<\/small>From Slack/);
-  expect(en).not.toMatch(/via (Telegram|Slack)<\/small>From Ada/);
-  expect(shown("ru")).toMatch(/из Slack<\/small>From Slack/);
+  expect(en).toMatch(/via Telegram<\/small><div[^>]*><p>From Telegram/);
+  expect(en).toMatch(/via Slack<\/small><div[^>]*><p>From Slack/);
+  expect(en).not.toMatch(/via (Telegram|Slack)<\/small><div[^>]*><p>From Ada/);
+  expect(shown("ru")).toMatch(/из Slack<\/small><div[^>]*><p>From Slack/);
 });
 
 test("groupPaused closes only the groups: a member who is not the owner writes in the group while direct dialogs stay closed", async () => {

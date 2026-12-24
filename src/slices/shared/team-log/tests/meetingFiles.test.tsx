@@ -142,8 +142,8 @@ test("the captain's line shows its files in place under the meeting's thread, an
   expect(out).not.toContain("[[hh-file");
   expect(out).toContain("Here");
   expect(out).toContain('<img src="/m/meeting%3Aproject/' + "1".repeat(32) + '" alt="f1.png"');
-  expect(out).toMatch(/<audio[^>]*src="\/m\/meeting%3Aproject\/2{32}"[^>]*controls/);
-  expect(out).toMatch(/<video[^>]*src="\/m\/meeting%3Aproject\/3{32}"[^>]*controls/);
+  expect(out).toMatch(/<audio[^>]*src="\/m\/meeting%3Aproject\/2{32}"/);
+  expect(out).toMatch(/<video[^>]*src="\/m\/meeting%3Aproject\/3{32}#t=0\.001"/);
   expect(out).toContain('href="/m/meeting%3Aproject/' + "4".repeat(32) + '" download="plan.pdf"');
   // Without the host's ports the files are named, not shown, and still no marker.
   const bare = transcript([line("q", person("captain"), "captain", body)]);
