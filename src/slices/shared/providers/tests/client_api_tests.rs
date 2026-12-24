@@ -31,12 +31,12 @@ async fn only_the_local_owner_reads_versions_and_asks_for_an_update() {
     }
 }
 
-/// F94: while updating is off, neither the daily run nor the button asks the publisher for anything.
+/// F94: Antigravity's publisher gives no checksums: the button asks it for nothing.
 #[tokio::test]
-async fn nothing_is_asked_of_the_registry_while_updating_is_off() {
+async fn antigravity_is_never_asked_for_a_newer_version() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
-    let temp = resources().temp_short("off").unwrap();
+    let temp = resources().temp_short("never").unwrap();
     let shelf = temp.sub_create("shelf", 0o700).unwrap();
     let updater = Updater {
         shelf: Arc::new(clients::Shelf::new(shelf)),
@@ -47,8 +47,7 @@ async fn nothing_is_asked_of_the_registry_while_updating_is_off() {
         node: "/nonexistent/node".into(),
     };
 
-    assert!(wanted().is_empty());
-    let response = answer(Shared::default(), updater, Client::Claude, "mira").await;
+    let response = answer(Shared::default(), updater, Client::Antigravity, "mira").await;
     let body = axum::body::to_bytes(response.into_body(), 4096)
         .await
         .unwrap();
