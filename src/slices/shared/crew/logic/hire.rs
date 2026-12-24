@@ -404,23 +404,16 @@ fn said(answer: &str, owners: bool, locale: &str) -> Value {
         (false, "pt-BR") => "Aguardo o sim do capitão.",
         (false, _) => "Waiting for the captain's yes.",
     };
-    // One block's own words stand in place of those around it; several add theirs below, each once.
-    let mut lines: Vec<&str> = Vec::new();
-    if blocks.len() > 1 && !words.is_empty() {
-        lines.push(&words);
-    }
+    // People read what stands around the blocks; a board's own "text" only when nothing does.
     let changes = blocks.iter().flatten().filter(|b| b["action"] == "tasks");
-    for own in changes.filter_map(|b| b["text"].as_str()) {
-        if !own.is_empty() && !lines.iter().any(|line| line.contains(own)) {
-            lines.push(own);
-        }
-    }
-    let spoken = lines.join("\n");
+    let inside: Vec<&str> = changes.filter_map(|b| b["text"].as_str()).collect();
+    let spoken = match words.is_empty() {
+        true => inside.join("\n"),
+        false => words,
+    };
     let first = first_the_plan(locale);
     let text = if !spoken.is_empty() {
         spoken
-    } else if !words.is_empty() {
-        words
     } else if !hires.is_empty() {
         hires.join("\n")
     } else if yes && plan.is_none() {
@@ -667,7 +660,7 @@ fn instruction(crew: &Value) -> String {
         .collect();
     [
         &order,
-        "When you see that somebody is needed, or the captain names whom to hire, write one short sentence and then this JSON. A yes such as \"ок\" or \"го\" belongs to the plan.",
+        "When you see that somebody is needed, or the captain names whom to hire, write one short sentence and then this JSON, a block for each hire. A yes such as \"ок\" or \"го\" belongs to the plan.",
         r#"{"action":"hire","role":"job title, in the captain's words if given","name":"only if the captain gave one or left the choice to you; the one you say","subscriptionId":"one listed id","duty":"optional matching skill id","instructions":"brief English job requirements"}"#,
         "A separate inbox order then asks you to choose the model, and the hire is complete after that.",
         &json!({ "duties": duties }).to_string(),
