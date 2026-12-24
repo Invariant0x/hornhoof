@@ -105,7 +105,7 @@ it("saves the crew to the project when there is one", async () => {
   const { saveTeam } = await import("../ui/web/savedTeam");
   const put = vi.fn(async () => true);
   saveTeam({ put }, initialTeam());
-  expect(put).toHaveBeenCalledWith("shared/crew", initialTeam());
+  expect(put).toHaveBeenCalledWith("shared/crew", initialTeam(), undefined);
 });
 
 it("a profile changes when the name differs or the e-mail differs beyond case", async () => {

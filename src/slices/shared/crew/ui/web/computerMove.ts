@@ -6,7 +6,7 @@ import { captain, submit } from "./connectionFlow";
 import { assignedTo, bindMember, connectionFor, machineFor, put, resetSettings } from "./directory";
 import { useCrewCopy, type CrewWords } from "./crewCopy";
 import { useCopy } from "#locale";
-import { sameSubscription } from "./entries";
+import { groupOf, sameSubscription } from "./entries";
 import { profileCopy } from "./profileCopy";
 
 /** A sign-in that renews itself while it is used lives on one computer: it is not copied for one of several agents. */
@@ -85,7 +85,7 @@ function signInThere(move: Move, sub: Connection, to: string, computer: string, 
   const window = { data, onLive, canLink, targetMemberId, locked: false, cancel() {} };
   const id = providerId(sub.provider);
   const provider = id ? PROVIDER_NAMES[id] : sub.provider;
-  const record = { name: sub.name, provider, ownerId: sub.ownerId, group: sub.group ?? sub.id };
+  const record = { name: sub.name, provider, ownerId: sub.ownerId, group: groupOf(sub) };
   const issue = submit(window, record, to);
   say(fill(issue ? words.moveFailed : words.moveOwnSignIn, computer));
 }
@@ -171,7 +171,7 @@ async function settle(move: Move, memberId: string, from: Connection, to: string
     ? { ...twin, enabled: twin.enabled || sub.enabled }
     : { ...(alone ? sub : own), id: alone ? sub.id : uid(), machineId: to, profileId };
   // F100: a sign-in that stays on both computers is one subscription.
-  const group = alone ? undefined : (sub.group ?? sub.id);
+  const group = alone ? undefined : groupOf(sub);
   const next = group ? { ...found, group } : found;
   const marked = joined(data.subscriptions, sub, group);
   const rest = alone && next.id !== sub.id ? marked.filter((s) => s.id !== sub.id) : marked;
@@ -226,7 +226,7 @@ export async function addComputer(move: Move, from: Connection, to: string) {
     const { data, change, stay } = move.latest();
     const sub = current(data, from);
     if (!profileId || !sub) return stay("");
-    const group = sub.group ?? sub.id;
+    const group = groupOf(sub);
     const own = { name: sub.name, provider: sub.provider, ownerId: sub.ownerId, enabled: sub.enabled };
     const there = data.subscriptions.find((s) => s.machineId === to && s.profileId === profileId);
     const next = { ...(there ?? { ...own, id: uid(), machineId: to, profileId }), group };

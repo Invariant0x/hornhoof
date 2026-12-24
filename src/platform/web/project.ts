@@ -184,18 +184,19 @@ export class ProjectClient<R extends Record<string, unknown>> {
     this.pending.abort();
     this.stopped = true;
   }
-  put<K extends Key<R>>(key: K, value: R[K]) {
-    return this.write({ [key]: value } as unknown as Partial<R>, false);
+  /** `quiet`: nobody asked for this write, so a refusal of it is said to nobody; the screen still reads the state again. */
+  put<K extends Key<R>>(key: K, value: R[K], quiet?: boolean) {
+    return this.write({ [key]: value } as unknown as Partial<R>, false, undefined, quiet);
   }
   async initialize(records: Partial<R>) {
     let cause: unknown; // of this write alone: writes are queued, another one's refusal is not ours
     const saved = await this.write(records, true, (error) => (cause = error));
     if (!saved) throw Error("Не удалось сохранить план", { cause });
   }
-  private write(values: Partial<R>, batch: boolean, failed?: (error: unknown) => void) {
+  private write(values: Partial<R>, batch: boolean, failed?: (error: unknown) => void, quiet?: boolean) {
     const keys = Object.keys(values) as Key<R>[];
     if (this.reloading) {
-      this.subscriber?.(new Set(keys), "Подождите завершения синхронизации");
+      if (!quiet) this.subscriber?.(new Set(keys), "Подождите завершения синхронизации");
       return Promise.resolve(false);
     }
     if (this.stopped || (!this.owner && (batch || keys.some((k) => !this.wiring.participantMay.includes(k)))))
@@ -207,7 +208,7 @@ export class ProjectClient<R extends Record<string, unknown>> {
       try {
         if (this.stopped) return false;
         if (this.epoch !== epoch) {
-          this.subscriber?.(new Set(keys), "Пропущены устаревшие изменения. Проверьте состояние проекта.");
+          this.subscriber?.(new Set(keys), quiet ? undefined : "Пропущены устаревшие изменения. Проверьте состояние проекта.");
           return false;
         }
         const changes = Object.fromEntries(
@@ -269,7 +270,7 @@ export class ProjectClient<R extends Record<string, unknown>> {
         this.epoch++;
         this.reloading = true;
         failed?.(error);
-        this.report(error);
+        if (!quiet || (error instanceof ApiError && error.status === 401)) this.report(error);
         if (!this.stopped)
           try {
             const previous = this.data;
@@ -278,7 +279,8 @@ export class ProjectClient<R extends Record<string, unknown>> {
             for (const id of Object.keys(this.data.records) as Key<R>[]) {
               if (this.data.records[id]?.revision !== previous.records[id]?.revision) changed.add(id);
             }
-            this.subscriber?.(changed, error instanceof ApiError ? refusalText(error, error.message) : said[currentLanguage()].unsaved);
+            const told = error instanceof ApiError ? refusalText(error, error.message) : said[currentLanguage()].unsaved;
+            this.subscriber?.(changed, quiet ? undefined : told);
           } catch (e) {
             // The screen goes back to what the server last said; the failure has been told already.
             if (e instanceof ApiError && e.status === 401) this.report(e);

@@ -50,8 +50,14 @@ export async function twinOf(team: Directory, item: Connection, profileId: strin
   return twins.find((s) => s.machineId === item.machineId) ?? twins[0];
 }
 
-/** The subscriptions with the mail and the plan of each, for showing: `withNoTelemetry` keeps them out of the crew. */
-export function useSignIns(team: Directory, enabled: boolean, backend: Backend): Directory {
+/** The subscriptions with the mail and the plan of each, for showing: `withNoTelemetry` keeps them out of the crew.
+ * `join` is told at each reading whose account a record is. */
+export function useSignIns(
+  team: Directory,
+  enabled: boolean,
+  backend: Backend,
+  join?: (accountOf: (s: Connection) => string | undefined) => void,
+): Directory {
   const [known, store] = useState<Known>(new Map());
   const sources = JSON.stringify(team.subscriptions.filter((s) => reachable(team, s)).map(at));
   useEffect(() => {
@@ -59,7 +65,9 @@ export function useSignIns(team: Directory, enabled: boolean, backend: Backend):
     let gone = false;
     const computers = (JSON.parse(sources) as string[]).map((source) => source.split("/")[0]!);
     void ask(computers, backend).then((found) => {
-      if (!gone) store(found);
+      if (gone) return;
+      store(found);
+      join?.((s) => found.get(at(s))?.account);
     });
     return () => {
       gone = true;
