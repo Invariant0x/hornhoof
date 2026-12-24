@@ -5,7 +5,6 @@
 //! stale figures are read again behind it. The turn of another computer's subscription is held by the slice
 //! that sends it there (`shared/machines`), by the same rule (`judged`).
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
@@ -65,9 +64,7 @@ fn subscription<'a>(crew: &'a Value, profile: &str) -> Option<&'a Value> {
 }
 
 pub(super) fn now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64)
+    app_core::clock::now_secs() as i64
 }
 
 /// Whether a turn on `target` is held at the threshold, by the last known figures.

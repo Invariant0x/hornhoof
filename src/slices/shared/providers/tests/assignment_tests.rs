@@ -215,3 +215,10 @@ fn the_list_of_a_claude_profile_names_the_levels_a_chat_accepts() {
         serde_json::json!(["low", "medium", "high", "xhigh"])
     );
 }
+
+#[test]
+fn the_card_of_the_crew_names_the_officers_level_of_the_platform() {
+    let table = include_str!("../../crew/contract/efforts.json");
+    let table: Value = serde_json::from_str(table).unwrap();
+    assert_eq!(table["officer"], ORCHESTRATOR_EFFORT);
+}

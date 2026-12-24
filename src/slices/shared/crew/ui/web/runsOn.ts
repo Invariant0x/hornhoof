@@ -1,4 +1,6 @@
 import type { Member, ModelOption } from "@contract";
+// The order of the levels and the officer's one: the server that runs the turns reads the same table.
+import efforts from "../../contract/efforts.json";
 
 /** What the providers slice tells of a work: each value with its source (F46 v2: cli, cli-cached, setting). Kept
  * structural, so the older sources (protocol, journal, status-line) fit too. */
@@ -6,9 +8,6 @@ export type Facts = { model?: string; effort?: string; modelSource?: string; eff
 /** What the CLI itself said of the session, and when: now (its line is live) or before (cached from the last one). */
 export type Said = { model?: string; effort?: string; when?: "now" | "before" };
 export type RunsOn = { model?: { id: string; name: string }; effort?: string; levels: readonly string[]; said: Said };
-const EFFORT_ORDER = ["low", "medium", "high", "xhigh", "max", "ultra"];
-/** The first officer thinks hard, as in V1 (ORCHESTRATOR_EFFORT). */
-const OFFICER_EFFORT = "xhigh";
 /** Claude Code runs its models at medium unless told otherwise, as in V1 (CLAUDE_DEFAULT_EFFORT). */
 const CLAUDE_EFFORT = "medium";
 /** What a CLI said itself, now or before; anything else is the setting it was given. */
@@ -18,13 +17,13 @@ const SAID = new Set(["cli", "cli-cached", "protocol", "journal", "status-line"]
  * its lowest. With no role level or no known levels nothing is named. */
 export function effortFor(
   chosen: string | undefined,
-  efforts: readonly string[],
+  taken: readonly string[],
   roleEffort: string | undefined,
 ): string | undefined {
-  if (chosen && (!efforts.length || efforts.includes(chosen))) return chosen;
-  if (!roleEffort || !efforts.length) return undefined;
-  const ordered = EFFORT_ORDER.filter((level) => efforts.includes(level));
-  const fitted = ordered.filter((level) => EFFORT_ORDER.indexOf(level) <= EFFORT_ORDER.indexOf(roleEffort));
+  if (chosen && (!taken.length || taken.includes(chosen))) return chosen;
+  if (!roleEffort || !taken.length) return undefined;
+  const ordered = efforts.order.filter((level) => taken.includes(level));
+  const fitted = ordered.filter((level) => efforts.order.indexOf(level) <= efforts.order.indexOf(roleEffort));
   return fitted.at(-1) ?? ordered[0];
 }
 
@@ -71,7 +70,7 @@ function effortOf(member: Member, levels: readonly string[], officer: boolean, p
   if (told) return fold(told);
   if (!levels.length) return undefined;
   const fallback = provider === "Claude" && levels.includes(CLAUDE_EFFORT) ? CLAUDE_EFFORT : undefined;
-  return effortFor(undefined, levels, officer ? OFFICER_EFFORT : undefined) ?? fallback;
+  return effortFor(undefined, levels, officer ? efforts.officer : undefined) ?? fallback;
 }
 
 /** The concrete model and effort a card names for an agent, and what its CLI said. Never "automatic". */

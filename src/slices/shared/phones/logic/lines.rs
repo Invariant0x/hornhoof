@@ -145,13 +145,7 @@ fn found(bridge: &Bridge, named: &str) -> std::result::Result<String, No> {
 
 /// The member's name as the crew has it now.
 pub(super) fn name_of(agent: &str) -> String {
-    app_platform::documents::read_records(&["shared/crew"])
-        .and_then(|records| {
-            let members = records.values.get("shared/crew")?["members"].as_array()?;
-            let member = members.iter().find(|m| m["id"] == agent)?;
-            member["name"].as_str().map(str::to_owned)
-        })
-        .unwrap_or_else(|| agent.to_owned())
+    app_platform::documents::stored_member_name("shared/crew", agent)
 }
 
 /// The phone is another's: whose.

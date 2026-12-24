@@ -35,8 +35,12 @@ pub(crate) fn assignment(crew: &Value, agent: &str) -> Option<Assigned> {
 
 /// The effort of the orchestrator's role (V1 `ORCHESTRATOR_EFFORT`).
 pub(crate) const ORCHESTRATOR_EFFORT: &str = app_core::OFFICER_EFFORT;
-/// Every level from the lowest, as V1 orders them.
-const EFFORT_ORDER: [&str; 6] = ["low", "medium", "high", "xhigh", "max", "ultra"];
+/// Every level from the lowest, as V1 orders them: the table the card of the crew reads too.
+static EFFORT_ORDER: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| {
+    let table = include_str!("../../crew/contract/efforts.json");
+    let table: Value = serde_json::from_str(table).unwrap_or_default();
+    serde_json::from_value(table["order"].clone()).unwrap_or_default()
+});
 /// The levels Claude Code's `--effort` takes for every model (V1 `EFFORTS`, `CLAUDE_ALIASES`). The
 /// CLI itself says "effort must be one of low, medium, high, xhigh, max" and lowers a level a model
 /// does not take on its own ("after any silent downgrade for the selected model").
@@ -64,7 +68,7 @@ pub(crate) fn effort_for(
     let rank = |l: &str| EFFORT_ORDER.iter().position(|x| *x == l);
     let ordered: Vec<&str> = EFFORT_ORDER
         .iter()
-        .copied()
+        .map(String::as_str)
         .filter(|l| efforts.iter().any(|e| e == l))
         .collect();
     let limit = rank(role);

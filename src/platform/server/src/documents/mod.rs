@@ -208,6 +208,19 @@ pub fn first_officer(crew: &str) -> Option<String> {
     officer_of(records.values.get(crew)?).map(str::to_owned)
 }
 
+/// A member's name as a crew record has it.
+pub fn member_name<'a>(crew: &'a Value, id: &str) -> Option<&'a str> {
+    let members = crew["members"].as_array()?;
+    members.iter().find(|m| m["id"] == id)?["name"].as_str()
+}
+
+/// [`member_name`] in the stored crew record, named by the slice that asks; the id when there is no name.
+pub fn stored_member_name(crew: &str, id: &str) -> String {
+    read_records(&[crew])
+        .and_then(|records| member_name(records.values.get(crew)?, id).map(str::to_owned))
+        .unwrap_or_else(|| id.to_owned())
+}
+
 /// Values of the requested public records. Private records are never returned.
 pub fn read_records(keys: &[&str]) -> Option<Records> {
     read_records_from(&Store::configured(), keys)

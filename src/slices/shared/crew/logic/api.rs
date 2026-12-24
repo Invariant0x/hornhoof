@@ -159,7 +159,7 @@ async fn exclude(
     Extension(access): Extension<Access>,
     body: Result<Json<Request>, JsonRejection>,
 ) -> Result<Json<Value>, Failure> {
-    let Some(user) = access.user.as_ref().filter(|u| u.owner) else {
+    let Ok(user) = &app_platform::access::captain(Some(Extension(access.clone()))) else {
         return Err(fail(
             StatusCode::FORBIDDEN,
             "Исключить из команды может только владелец",

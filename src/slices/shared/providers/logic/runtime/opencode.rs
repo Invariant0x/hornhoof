@@ -9,10 +9,10 @@ use super::Dir;
 use super::endpoint::{Endpoint, Protocol};
 use super::filters::{ARCHIVE, Secret, reply_within_bounds, wipe};
 use super::gateway::{ClientModel, Gateway, Upstream};
+use super::hex;
 use super::store::Checkpoints;
 use super::terminal;
 use app_platform::processes::{MARK, end_marked};
-use rand_core::{OsRng, RngCore};
 use reqwest::{Client, Method, redirect::Policy};
 use serde_json::{Map, Value, json};
 use std::{
@@ -49,14 +49,6 @@ pub(super) enum ReplyError {
 
 fn bad(m: &str) -> String {
     m.to_string()
-}
-
-fn hex(n: usize) -> String {
-    let mut b = vec![0u8; n];
-    OsRng.fill_bytes(&mut b);
-    let out = b.iter().map(|x| format!("{x:02x}")).collect();
-    wipe(&mut b);
-    out
 }
 
 pub(super) fn session_rules() -> Value {

@@ -7,10 +7,7 @@
 use super::super::super::Dir;
 use super::runtime_facts::{RuntimeFacts, Source, Via};
 use serde::{Deserialize, Serialize};
-use std::{
-    sync::Mutex,
-    time::{Duration, SystemTime, UNIX_EPOCH},
-};
+use std::{sync::Mutex, time::Duration};
 
 /// The file in the provider's data folder (the `data` grant, `<data>/provider`).
 const FILE: &str = "facts.json";
@@ -42,11 +39,7 @@ struct Entry {
     confirmed_at: u64,
 }
 
-pub(crate) fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
-}
+pub(crate) use app_core::clock::now_ms;
 
 /// The provider's data folder, through the platform (no link is followed below it).
 fn folder() -> Option<Dir> {

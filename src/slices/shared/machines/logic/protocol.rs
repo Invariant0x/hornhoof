@@ -10,10 +10,7 @@ use ring::{
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::{
-    io,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::io;
 
 use super::super::Dir;
 
@@ -23,12 +20,7 @@ pub const WINDOW: u64 = 90;
 /// The most bytes of a thing a machine sends up in one packet of those that go in parts.
 pub const UP_CHUNK: usize = 64 * 1024;
 
-pub fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
-}
+pub use app_core::clock::now_secs as now;
 pub fn nonce() -> Result<String> {
     let mut bytes = [0u8; 32];
     SystemRandom::new()

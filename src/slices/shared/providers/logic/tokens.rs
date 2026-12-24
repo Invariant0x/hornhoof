@@ -138,9 +138,7 @@ fn fold(hours: &mut BTreeMap<u64, Counts>, old: &mut Counts, now: u64) {
     }
 }
 
-fn now() -> u64 {
-    chrono::Utc::now().timestamp().max(0) as u64
-}
+use app_core::clock::now_secs as now;
 
 /// One writer of a profile's file at a time; a long first reading holds back its own profile only.
 fn lock(home: &Path) -> Arc<Mutex<()>> {

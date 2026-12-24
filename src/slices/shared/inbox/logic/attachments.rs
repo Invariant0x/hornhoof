@@ -5,7 +5,7 @@
 //! the server's own records, so a name or a type in the request is never trusted.
 use app_core::access::Principal;
 use app_platform::operations::OperationError;
-use app_platform::ports::incoming::{LINE, line};
+use app_platform::ports::incoming::{LINE, MAX_FILES, line};
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -13,7 +13,6 @@ use std::collections::HashMap;
 use super::{Failure, fail_code};
 
 const MEDIA: &str = "shared/message-media";
-const MAX_FILES: usize = 4;
 
 /// How an operation of message-media is called: [`media_op`] in the server, a stand-in in tests.
 pub(super) type Call = fn(&Principal, &str, Value) -> Result<Value, OperationError>;

@@ -133,14 +133,13 @@ fn require_user(access: Option<Extension<Access>>) -> Result<app_core::access::P
 fn require_owner(
     access: Option<Extension<Access>>,
 ) -> Result<app_core::access::Principal, Failure> {
-    let user = require_user(access)?;
-    if !user.owner {
-        return Err((
-            StatusCode::FORBIDDEN,
-            "Изменять блоки навыков может только капитан (владелец)".into(),
-        ));
-    }
-    Ok(user)
+    app_platform::access::captain(access).map_err(|(status, _)| {
+        let text = match status {
+            StatusCode::UNAUTHORIZED => "Войдите в проект",
+            _ => "Изменять блоки навыков может только капитан (владелец)",
+        };
+        (status, text.into())
+    })
 }
 
 fn load_store(store: &SliceStore) -> Result<SkillsStore, Failure> {

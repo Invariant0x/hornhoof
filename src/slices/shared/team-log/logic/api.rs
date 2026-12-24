@@ -55,11 +55,9 @@ impl IntoResponse for Error {
 }
 fn owner(req: &Request) -> Option<Principal> {
     let access = req.extensions().get::<Access>()?;
-    let user = access.user.as_ref()?;
+    let user = app_platform::access::captain(Some(Extension(access.clone()))).ok()?;
     let h = req.headers();
-    if !user.owner
-        || user.id.is_empty()
-        || h.get_all(header::HOST).iter().count() != 1
+    if h.get_all(header::HOST).iter().count() != 1
         || origin::single(h).is_err()
         || h.get_all("x-hornhoof").iter().count() != 1
         || h.get("x-hornhoof")? != "bridge"
@@ -83,7 +81,7 @@ fn owner(req: &Request) -> Option<Principal> {
         }
         None => req.method() == Method::GET,
     };
-    trusted.then(|| user.clone())
+    trusted.then_some(user)
 }
 async fn guard(mut req: Request, next: Next) -> Response {
     let Some(user) = owner(&req) else {

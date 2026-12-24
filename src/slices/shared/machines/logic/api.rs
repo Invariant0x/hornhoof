@@ -633,10 +633,9 @@ fn routes(dir: Service) -> Router {
         .with_state(dir)
 }
 fn owner(access: &Access) -> Result<()> {
-    if !access.user.as_ref().is_some_and(|u| u.owner) {
-        return Err(Error::DENIED);
-    }
-    Ok(())
+    app_platform::access::captain(Some(Extension(access.clone())))
+        .map(drop)
+        .map_err(|_| Error::DENIED)
 }
 fn local(access: &Access, state: Service) -> Result<Shared> {
     owner(access)?;

@@ -5,6 +5,7 @@
 //! its CLI made of it in the turn (`delivered`).
 use app_core::access::Principal;
 use app_platform::operations::OperationError;
+use app_platform::ports::incoming::MAX_FILES;
 use app_platform::storage::{SliceStore, StoreError};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
@@ -19,7 +20,6 @@ const PASSED: &str = "passed";
 pub(super) mod lines;
 mod rooms;
 
-const MAX_FILES: usize = 4;
 /// The most bytes one export answer carries.
 pub(super) const EXPORT_PIECE: u64 = 1024 * 1024;
 
