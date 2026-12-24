@@ -49,8 +49,6 @@ export type Auth = Login | ClaudePage;
 /** The server's 409 while the CLI's own screen waits for its owner (contract 2/3b): passed on as it is. */
 export const OWNER_ACTION_REQUIRED = "owner_action_required";
 
-/** The text of the server's 503 `paused` answer. */
-export const PAUSED = "Работа на паузе";
 
 /** The server's reason of a request its profile is not made for (409). */
 export const PROFILE_NOT_SUPPORTED = "profile_not_supported";
@@ -82,14 +80,14 @@ export function problem(error: unknown, words: Wording = wording()) {
       case 409:
         // A repeat of a letter whose earlier turn gave no reply: waiting does not help, so not "busy".
         if (error.code === "outcome_unknown") return words.outcomeUnknown;
-        return /профил/i.test(error.message) || error.message === words.changed ? words.changed : words.busy;
+        return error.code === "profile_changed" || error.message === words.changed ? words.changed : words.busy;
       case 413:
         return words.size;
       case 429:
         return words.limit;
       case 503:
         // The server's one answer to work asked for during a company pause.
-        return error.message === PAUSED ? words.paused : words.unavailable;
+        return error.code === "paused" ? words.paused : words.unavailable;
       default:
         return words.unavailable;
     }

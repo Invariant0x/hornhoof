@@ -1,4 +1,6 @@
 import { ApiError, api } from "#api";
+import { currentLanguage } from "#locale";
+import { inboxCopy } from "./locale";
 import type { GroupMessage, GroupMessages } from "@contract";
 
 /**
@@ -86,7 +88,9 @@ export async function listGroups(options: GroupOptions = {}): Promise<Record<str
   const out: Record<string, Group> = {};
   for (const g of rows(answer.groups)) {
     if (!text(g.id) || !text(g.name)) continue;
-    out[g.id] = { name: g.name, members: Array.isArray(g.members) ? g.members.filter(text) : [] };
+    // The lounge is the server's own group: the page names it in its language.
+    const name = g.id === CREW_GROUP_ID ? inboxCopy[currentLanguage()].from.lounge : g.name;
+    out[g.id] = { name, members: Array.isArray(g.members) ? g.members.filter(text) : [] };
   }
   return out;
 }

@@ -79,7 +79,7 @@ it("a write that failed with the server gone gives the screen its records back, 
   expect(await owner.put("b", 2)).toBe(false);
   vi.unstubAllGlobals();
   expect(told).toEqual([
-    [[], "Связь с сервером прервана"],
+    [[], "The connection to the server is lost"],
     [["b"], undefined],
   ]);
 });

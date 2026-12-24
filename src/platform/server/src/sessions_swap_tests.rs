@@ -338,6 +338,10 @@ async fn a_pause_set_after_the_replacement_still_holds_the_answer() {
     assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(set_cookie(&res), None);
     assert!(u.p.over.load(Ordering::SeqCst));
+    // The layer's own answer: the page tells a pause by its code.
+    let body = axum::body::to_bytes(res.into_body(), 1024).await.unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(body["code"], app_core::pause::REFUSED_CODE);
 }
 
 #[tokio::test]

@@ -1,5 +1,14 @@
 //! What every turn of a crew's agent is told, whichever road it came by.
 
+/// The name of the crew's language: what a letter of the ship asks the answer in.
+pub fn language_name(locale: &str) -> &'static str {
+    match locale {
+        l if l.starts_with("ru") => "Russian",
+        l if l.starts_with("pt") => "Portuguese",
+        _ => "English",
+    }
+}
+
 /// Where the server lays out the canon of new projects at its start; the rules below name it.
 pub const CANON_DIR: &str = "/tmp/hornhoof-canon";
 

@@ -751,8 +751,6 @@ async fn a_call_the_pause_cut_in_flight_is_marked_started_with_its_own_text() {
     assert_eq!(cut["code"], pause::REFUSED_CODE);
     assert_eq!(cut["started"], true);
     assert_eq!(cut["error"], pause::REFUSED_STARTED_MESSAGE);
-    // The text the inbox client tells it by (`CUT_IN_FLIGHT` in inbox/delivery.ts).
-    assert!(pause::REFUSED_STARTED_MESSAGE.contains("Ход прерван"));
     let before = body_of(paused_response()).await;
     assert!(before.get("started").is_none());
 }

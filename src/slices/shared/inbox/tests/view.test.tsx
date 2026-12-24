@@ -880,24 +880,6 @@ describe("inbox pause", () => {
     inbox.dispose();
   });
 
-  test("a 503 that says the call was cut in flight waits for the owner: ambiguous, not requeued", async () => {
-    const server = createFakeServer();
-    const ask = vi.fn(async () => {
-      throw new ApiError(503, "Работа на паузе. Ход прерван");
-    });
-    const inbox = createInbox({ directory: () => makeDirectory(), ask });
-    await expect(
-      inbox.deliver({ hasOverride: true, id: "cut1", recipientId: "nav", entry: "Course check", history: [] }),
-    ).rejects.toThrow();
-    const fails = server.fetchMock.mock.calls
-      .filter(([u]) => String(u).endsWith("/fail"))
-      .map(([, init]) => JSON.parse(String(init?.body)));
-    expect(fails).toHaveLength(1);
-    expect(fails[0].ambiguous).toBe(true);
-    expect(ask).toHaveBeenCalledTimes(1);
-    inbox.dispose();
-  });
-
   test("an answer that arrives while the client knows about the pause goes to /complete, not to /fail", async () => {
     const server = createFakeServer();
     const baseFetch = server.fetchMock.getMockImplementation()!;

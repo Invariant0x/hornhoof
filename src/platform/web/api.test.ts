@@ -268,3 +268,16 @@ it("a refusal with no words from the server is said in the language of the inter
     vi.unstubAllGlobals();
   }
 });
+
+it("never shows a Russian refusal to an English page: the words of its code or status, else a general one", async () => {
+  const said = async (status: number, code?: string) => {
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ error: "Профиль не найден", code }), { status }));
+    return ((await api("/api/x").catch((error: unknown) => error)) as ApiError).message;
+  };
+  vi.stubGlobal("document", { documentElement: { lang: "en" } });
+  expect(await said(423, "paused")).toBe("Work is paused.");
+  expect(await said(401)).toBe("Sign in to the project.");
+  expect(await said(409, "invalid")).toBe("The request was refused. (invalid)");
+  vi.stubGlobal("document", { documentElement: { lang: "ru" } });
+  expect(await said(409, "invalid")).toBe("Профиль не найден");
+});

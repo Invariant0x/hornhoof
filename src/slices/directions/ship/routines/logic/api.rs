@@ -453,7 +453,8 @@ async fn no_store(mut res: Response) -> Response {
 }
 
 fn fail((status, message): Failure) -> Response {
-    (status, Json(json!({ "error": message }))).into_response()
+    let code = message.starts_with("Игра на паузе").then_some("paused");
+    (status, Json(json!({ "error": message, "code": code }))).into_response()
 }
 fn failure(status: StatusCode, message: &str) -> Failure {
     (status, message.to_owned())

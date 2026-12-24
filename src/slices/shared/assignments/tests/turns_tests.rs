@@ -283,6 +283,12 @@ fn an_answer_the_board_refuses_is_a_failed_turn_and_the_third_stops_with_the_rea
     assert_eq!(now["items"][0]["status"], "blocked");
     let why = now["items"][0]["reason"].as_str().unwrap();
     assert!(why.ends_with("busy"));
+    // In another language the reason is said in it, what follows stays, and the officer still hears of it.
+    now = in_language(now, "t-1", "en");
+    assert_eq!(
+        now["items"][0]["reason"],
+        "The agent's answer was not accepted: busy"
+    );
     let letters = due(&now, &crew(), &BTreeSet::new(), Some("mira"));
     assert!(
         letters

@@ -138,22 +138,31 @@ fn told(input: &Value) -> Result<Value, OperationError> {
         _ => return Err(OperationError::Invalid("end")),
     };
     let owner = tick();
+    let records = documents::read_records(&["shared/crew"]).ok_or(OperationError::Internal)?;
+    let crew = records.values.get("shared/crew");
+    let locale = crew.and_then(|c| c["locale"].as_str()).unwrap_or("en");
     let now = app_core::clock::now_ms().max(1);
     let answered = matches!(end, turns::End::Answered(..));
     // The answer and the files go onto the task's branch first. What passes by itself is asked again; a
     // result the repository will not take stops the task and is told.
     if answered && let Some(why) = keep_result(task, &input["answer"])? {
         return Ok(write(&owner, |old| {
-            turns::turn(old, task, agent, id, end, now).map(|next| turns::unkept(next, task, &why))
+            turns::turn(old, task, agent, id, end, now)
+                .map(|next| turns::in_language(turns::unkept(next, task, &why), task, locale))
         }));
     }
-    let written = write(&owner, |old| turns::turn(old, task, agent, id, end, now));
+    let written = write(&owner, |old| {
+        turns::turn(old, task, agent, id, end, now)
+            .map(|next| turns::in_language(next, task, locale))
+    });
     // A rule that refuses the answer would refuse it at every tick: it is a failed turn instead. A
     // conflict and a failure of the server are asked again.
     let status = written["status"].as_u64().unwrap_or(0);
     if answered && (400..500).contains(&status) && status != 409 {
         let why = written["message"].as_str().unwrap_or_default();
-        return Ok(write(&owner, |old| turns::refused(old, task, why)));
+        return Ok(write(&owner, |old| {
+            turns::refused(old, task, why).map(|next| turns::in_language(next, task, locale))
+        }));
     }
     Ok(written)
 }

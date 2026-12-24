@@ -150,7 +150,7 @@ fn join_locked(d: &dyn Docker, root: &Path, words: &[&str]) -> Result<()> {
         // The line of an older kit changes nothing: its server would run on newer data.
         match lifecycle::standing(d, root)? {
             lifecycle::Standing::Newer(version) => {
-                println!("Здесь уже стоит более новая версия Hornhoof ({version}): она остаётся.");
+                println!("A newer version of Hornhoof ({version}) is already here: it stays.");
             }
             standing => {
                 if matches!(standing, lifecycle::Standing::Other)
