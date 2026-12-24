@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { Button, CutFrame, Notice, Loading } from "#controls";
+import { Button, CutFrame, Notice, Loading, messengerError } from "#controls";
 import type { Code } from "./client";
 import { ENDPOINT } from "./connector";
-import { errorText, useSlackText } from "./copy";
+import { useSlackText } from "./copy";
 import { OwnerPanel } from "./owner";
 import { useSlack, type SlackProps } from "./state";
 import s from "./slack.module.css";
@@ -13,7 +13,7 @@ export function SlackLink({ endpoint = ENDPOINT, paused = false }: SlackProps) {
   const { data, error, busy, run } = useSlack(endpoint);
   const [code, setCode] = useState<Code | null>(null);
   const off = busy || paused;
-  if (!data) return <Loading text={t.loading} error={error && errorText(t, error)} />;
+  if (!data) return <Loading text={t.loading} error={error && messengerError(t.errors, error)} />;
   if (!data.app) return <p className={s.muted}>{t.noApp}</p>;
   const link = data.link;
   return (
@@ -50,7 +50,7 @@ export function SlackLink({ endpoint = ENDPOINT, paused = false }: SlackProps) {
           </Button>
         </>
       )}
-      <Notice error>{errorText(t, error)}</Notice>
+      <Notice error>{messengerError(t.errors, error)}</Notice>
     </CutFrame>
   );
 }

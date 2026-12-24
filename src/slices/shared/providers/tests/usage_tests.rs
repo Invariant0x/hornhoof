@@ -214,6 +214,11 @@ fn a_window_with_no_reset_does_not_take_the_next_one_with_it() {
         super::super::threshold::used(&data, false, now.timestamp()),
         Some(100.0)
     );
+    // A week nobody has used, last on the page: the session before it stays.
+    let screen =
+        "Current session\n 40% used\n Resets 2pm (UTC)\n Current week (all models)\n 0% used";
+    let data = answer(screen, now).unwrap();
+    assert_eq!(data["windows"].as_array().unwrap().len(), 1);
 }
 
 #[test]

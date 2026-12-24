@@ -1,7 +1,8 @@
+import { messengerError } from "#controls";
 import { afterEach, expect, test, vi } from "vitest";
 import { errorCode } from "#api";
 import { client } from "../ui/web/client";
-import { errorText, words } from "../ui/web/copy";
+import { words } from "../ui/web/copy";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -46,7 +47,7 @@ test("every refusal reaches the panel as its code, from the code field first, an
     expect(errorCode(await failure())).toBe(code);
     refuse({ error: "A sentence for a person.", code });
     expect(errorCode(await failure())).toBe(code);
-    for (const t of Object.values(words)) expect(errorText(t, code)).not.toBe(t.errors.failed);
+    for (const t of Object.values(words)) expect(messengerError(t.errors, code)).not.toBe(t.errors.failed);
   }
   refuse({ error: "A sentence for a person." });
   expect(errorCode(await failure())).toBe("failed");

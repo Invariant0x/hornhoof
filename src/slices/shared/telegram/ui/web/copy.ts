@@ -1,4 +1,4 @@
-import { messengerError, messengerWords } from "#controls";
+import { messengerWords } from "#controls";
 import { useCopy, type Copy } from "#locale";
 
 const shared = messengerWords("Telegram");
@@ -157,8 +157,4 @@ export const words: Copy<Words> = { en, ru, "pt-BR": pt };
 
 export function useTelegramText() {
   return useCopy(words);
-}
-
-export function errorText(t: Words, code: string | null): string | null {
-  return messengerError(t.errors, code);
 }

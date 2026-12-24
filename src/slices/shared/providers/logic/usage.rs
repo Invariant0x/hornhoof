@@ -282,7 +282,7 @@ fn parse(text: &str, now: DateTime<Utc>) -> Option<Value> {
             continue;
         };
         // A window nobody has used since its reset has no such line: what follows is the next window.
-        let Some(reset) = reset(lines.peek()?, now) else {
+        let Some(reset) = lines.peek().and_then(|l| reset(l, now)) else {
             continue;
         };
         windows.extend(window(minutes, percent, reset, now.timestamp()));
