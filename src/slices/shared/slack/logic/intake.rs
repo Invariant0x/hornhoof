@@ -221,7 +221,13 @@ impl Engine {
 
     /// `link <code>` in a direct channel: a request the person confirms in the app, and one word back.
     fn link_request(&self, item: &Incoming, code: &str, now: u64) {
+        // Who was excluded holds the account no longer: it may be linked to another profile.
+        let holder = self.read(|s| s.member_by_slack(&item.user).map(|(m, _)| m.clone()));
+        let gone = holder.ok().flatten().filter(|m| self.excluded(m));
         let _ = self.change(|s| {
+            if let Some(member) = &gone {
+                s.unlink(member);
+            }
             let key = match s.request_link(code, &item.user, &item.channel, now) {
                 Ok(_) => Some("link_requested"),
                 Err(_) if s.quiet() => None,

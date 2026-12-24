@@ -248,6 +248,20 @@ async fn a_taken_name_gets_the_number_of_the_department_once() {
 }
 
 #[tokio::test]
+async fn with_both_names_held_a_third_one_is_made() {
+    let stand = two_departments();
+    for _ in 0..2 {
+        stand
+            .fake
+            .then("conversations.create", refused("name_taken"));
+    }
+    assert_eq!(press(&stand).await.0, 200);
+    assert_eq!(refused_on_panel(&stand).await, json!([]));
+    let last = params(&stand, "conversations.create")[3]["name"].clone();
+    assert_eq!(last, json!("ops-ops-1700000000"));
+}
+
+#[tokio::test]
 async fn a_person_without_agents_does_not_stop_the_press() {
     let stand = two_departments();
     lock(&stand.people.reachable).remove("bob");
@@ -270,6 +284,40 @@ async fn an_unlinked_person_leaves_the_channels_at_once() {
         kicked.contains(&json!({ "channel": "C1", "user": "U1" })),
         "{kicked:?}"
     );
+}
+
+#[tokio::test]
+async fn who_was_excluded_from_the_ship_is_not_shown_among_the_connected() {
+    let stand = two_departments();
+    stand.people.add("bob", false, false);
+    let (_, shown) = call(&stand, "GET", "/", Value::Null, captain()).await;
+    let links = shown["admin"]["links"].as_array().cloned();
+    let ids: Vec<Value> = links
+        .unwrap_or_default()
+        .iter()
+        .map(|l| l["memberId"].clone())
+        .collect();
+    assert_eq!(ids, [json!("anna")]);
+}
+
+#[tokio::test]
+async fn a_channel_slack_archived_is_made_anew() {
+    let stand = two_departments();
+    stand
+        .fake
+        .then("conversations.invite", refused("is_archived"));
+    assert_eq!(press(&stand).await.0, 200);
+    assert_eq!(stand.fake.count("conversations.create"), 2);
+    stand.fake.set(
+        "conversations.create",
+        Ok(json!({ "ok": true, "channel": { "id": "C3" } })),
+    );
+    stand.advance(61_000);
+    let _ = stand.engine.poll_once().await;
+    assert_eq!(stand.fake.count("conversations.create"), 3);
+    let invited = params(&stand, "conversations.invite");
+    assert!(invited.iter().any(|p| p["channel"] == "C3"), "{invited:?}");
+    assert_eq!(refused_on_panel(&stand).await, json!([]));
 }
 
 #[tokio::test]
@@ -669,18 +717,17 @@ async fn after_the_move_a_new_group_appears_by_itself_with_its_last_lines() {
 #[tokio::test]
 async fn a_group_slack_refuses_holds_up_neither_the_others_nor_the_threads() {
     let stand = two_departments();
-    // Both names of one group are taken.
-    stand
-        .fake
-        .then("conversations.create", refused("name_taken"));
-    stand
-        .fake
-        .then("conversations.create", refused("name_taken"));
+    // Every name tried for one group is taken.
+    for _ in 0..3 {
+        stand
+            .fake
+            .then("conversations.create", refused("name_taken"));
+    }
     assert_eq!(press(&stand).await.0, 200);
     let refused = refused_on_panel(&stand).await;
     assert_eq!(refused.as_array().map(Vec::len), Some(1));
     assert_eq!(refused[0]["reason"], "name_taken");
-    assert_eq!(stand.fake.count("conversations.create"), 3);
+    assert_eq!(stand.fake.count("conversations.create"), 4);
     assert_eq!(stand.posted().len(), 3, "the threads are made");
 }
 

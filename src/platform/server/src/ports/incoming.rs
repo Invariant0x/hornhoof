@@ -313,6 +313,31 @@ pub fn reaction(sign: &str, on: &str) -> String {
     }
 }
 
+/// A plain file that came says nothing in the metadata that its line does not: it is left to the line.
+fn drop_told(rest: &mut Value, files: &[File]) {
+    let Some(Value::Array(listed)) = rest.get_mut("files") else {
+        return;
+    };
+    let mut at = 0;
+    listed.retain(|file| {
+        let pointer = format!("/files/{at}");
+        at += 1;
+        let came = files
+            .iter()
+            .any(|f| f.at == pointer && f.line.is_some() && f.lost.is_none());
+        // A clip, an e-mail or a title of the sender's own is more than the line holds.
+        let plain = file.get("subtype").is_none()
+            && file.get("subject").is_none()
+            && file.get("title").is_none_or(|title| *title == file["name"]);
+        !(came && plain)
+    });
+    if listed.is_empty()
+        && let Some(object) = rest.as_object_mut()
+    {
+        object.remove("files");
+    }
+}
+
 /// The words, then `[<service>] <what else the message held, as one line of JSON>`, then
 /// the lines of its files. A message of words alone is its words.
 fn text(words: &str, service: &str, rest: &Value, files: &[File]) -> String {
@@ -329,6 +354,7 @@ fn text(words: &str, service: &str, rest: &Value, files: &[File]) -> String {
             object.insert("content".into(), json!(format!("not received: {reason}")));
         }
     }
+    drop_told(&mut rest, files);
     let mut meta = String::new();
     if rest.as_object().is_some_and(|o| !o.is_empty()) {
         meta = format!("[{service}] ");
@@ -364,6 +390,30 @@ fn text(words: &str, service: &str, rest: &Value, files: &[File]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_plain_file_is_told_by_its_line_alone_and_what_is_more_than_that_stays() {
+        let file = |at: usize, line: Option<&str>| File {
+            at: format!("/files/{at}"),
+            line: line.map(|l| ("direct:mira".into(), l.into())),
+            lost: line.is_none().then(|| "too large".into()),
+            ..Default::default()
+        };
+        let rest = json!({"files": [{"name": "a.png", "title": "a.png", "size": 3}]});
+        assert_eq!(text("", "Slack", &rest, &[file(0, Some("LINE"))]), "LINE");
+        let rest = json!({"files": [
+            {"name": "a.png", "title": "a.png"},
+            {"name": "b.png", "title": "The plan"},
+            {"name": "c.png", "title": "c.png"},
+        ]});
+        let files = [file(0, Some("A")), file(1, Some("B")), file(2, None)];
+        let said = text("", "Slack", &rest, &files);
+        assert!(!said.contains("a.png"), "{said}");
+        assert!(
+            said.contains("The plan") && said.contains("not received: too large"),
+            "{said}"
+        );
+    }
 
     #[test]
     fn metadata_that_is_cut_ends_with_a_mark_and_whole_metadata_does_not() {

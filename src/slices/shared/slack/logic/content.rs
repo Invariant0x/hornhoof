@@ -93,8 +93,8 @@ pub(super) fn read(message: &Value, bot: &str) -> Option<Content> {
     };
     let mut rest = message.as_object().cloned().unwrap_or_default();
     rest.retain(|key, _| !ENVELOPE.contains(&key.as_str()));
-    // A reply also sent to the channel is an ordinary reply.
-    if subtype == "thread_broadcast" {
+    // A reply also sent to the channel is an ordinary reply, and a message that brought a file an ordinary one.
+    if subtype == "thread_broadcast" || subtype == "file_share" {
         rest.remove("subtype");
     }
     // Beside words attachments are the previews of the links in them, save for a message passed on.
