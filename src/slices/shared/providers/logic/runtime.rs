@@ -1002,8 +1002,11 @@ impl Runtime {
 
     /// What an earlier server left of its OpenCode sessions: their terminals and their folders, which hold
     /// the conversation in plain text; and the lines' temporary folders. No other server uses them
-    /// (`claim_server`).
+    /// (`claim_server`). Of a line's folder the constant block of its letters stays
+    /// ([`super::lane::STANDING`]): a line opened from its terminal has no letter to take it from. One not
+    /// written for 30 days goes with its folder.
     pub(super) fn sweep_left(&self) {
+        const KEPT_FOR: Duration = Duration::from_secs(30 * 24 * 60 * 60);
         let Ok((_, work)) = self.open_store() else {
             return;
         };
@@ -1012,10 +1015,22 @@ impl Runtime {
             if !name.starts_with("oc-") && !name.starts_with("lane-") {
                 continue;
             }
-            if let Ok(folder) = work.sub(&entry.name)
-                && folder.stat("tmux.sock").is_ok()
-            {
-                terminal::kill_left(&folder);
+            if let Ok(folder) = work.sub(&entry.name) {
+                if folder.stat("tmux.sock").is_ok() {
+                    terminal::kill_left(&folder);
+                }
+                let written = folder
+                    .stat(super::lane::STANDING)
+                    .ok()
+                    .and_then(|file| file.modified);
+                if written.is_some_and(|at| at.elapsed().is_ok_and(|age| age < KEPT_FOR)) {
+                    for left in folder.list("").unwrap_or_default() {
+                        if left.name != *super::lane::STANDING {
+                            let _ = folder.remove_dir_all(&left.name);
+                        }
+                    }
+                    continue;
+                }
             }
             let _ = work.remove_dir_all(&entry.name);
         }
