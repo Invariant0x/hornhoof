@@ -1,5 +1,5 @@
 //! What this slice tells the platform: private record, owner-only and local-only API except the signed
-//! machine-to-machine door and the fleet (any signed-in person, by any way in), and the address workers chat through on a paired machine.
+//! machine-to-machine door, the owner's move of a sign-in (by any way in), the fleet (any signed-in person, by any way in), and the address workers chat through on a paired machine.
 use app_platform::facts::{
     Acting, Facts, Methods, Pause, PortBody, PortRoute, PortSub, Route, Sub, Who,
 };
@@ -15,6 +15,13 @@ pub(super) const FACTS: Facts = Facts {
             .pause(Pause::Hold),
         Route::new(Sub::Exact(""), Methods::Only(&[Method::GET])).who(Who::Member),
         Route::new(Sub::Prefix("/fleet/"), Methods::Any).who(Who::Member),
+        // F98: the captain moves an agent from a phone and through the published address too.
+        Route::new(Sub::Exact("/sign-in"), Methods::Only(&[Method::POST])).who(Who::Owner),
+        Route::new(
+            Sub::Exact("/sign-in/release"),
+            Methods::Only(&[Method::POST]),
+        )
+        .who(Who::Owner),
         Route::new(Sub::Prefix(""), Methods::Any)
             .who(Who::Owner)
             .closed(),

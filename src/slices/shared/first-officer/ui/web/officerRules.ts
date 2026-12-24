@@ -1,4 +1,5 @@
 import type { Directory, Member, Receipt } from "@contract";
+import { OFFICER_ID, officerOf } from "../../../crew/ui/web";
 import { repairLetter, type QueueLetter } from "../../../inbox/ui/web";
 import { mission } from "./missionCopy";
 
@@ -9,14 +10,11 @@ export function officerInstructions(rolePrompt: string, skillBlocks: string): st
 
 type Thread = {
   kind: string;
-  parent?: unknown;
-  selected?: unknown;
-  plan?: unknown;
-  draft?: unknown;
   history?: readonly unknown[];
 };
 
-const OFFICER = "mira";
+/** The first officer, else whoever holds the default officer's id (one just seated, or one who left). */
+const officerIn = (directory: Directory) => officerOf(directory) ?? directory.members.find((m) => m.id === OFFICER_ID);
 
 /**
  * Where the officer's chat stands in this crew: `present` (the officer is aboard), `seat` (nobody holds the
@@ -24,10 +22,9 @@ const OFFICER = "mira";
  * (excluded on the server, dismissed through the airlock, or the id is someone else's: never brought back).
  */
 export function officerSeat(directory: Directory, gone: readonly string[]): "present" | "seat" | "gone" {
-  if (gone.includes(OFFICER)) return "gone";
-  const member = directory.members.find((m) => m.id === OFFICER);
-  if (!member) return "seat";
-  return member.kind === "agent" && !member.excluded ? "present" : "gone";
+  const member = officerIn(directory);
+  if (!member) return gone.includes(OFFICER_ID) ? "gone" : "seat";
+  return member.kind === "agent" && !member.excluded && !gone.includes(member.id) ? "present" : "gone";
 }
 
 /**
@@ -38,7 +35,7 @@ export function officerSeat(directory: Directory, gone: readonly string[]): "pre
 export function withOfficer(directory: Directory, gone: readonly string[], make: () => Member): Directory {
   if (officerSeat(directory, gone) !== "seat") return directory;
   const { subscriptionId: _s, machineId: _m, ...officer } = make();
-  return { ...directory, members: [...directory.members, { ...officer, id: OFFICER }] };
+  return { ...directory, members: [...directory.members, { ...officer, id: OFFICER_ID }] };
 }
 
 /** Whether a saved conversation may be shown now: the officer's only on an unconfirmed main thread, an unapproved plan or not. */
@@ -74,7 +71,7 @@ export function officerReadiness(state: {
   if (state.paused) return no("pause");
   if (!state.canLink) return no("session");
   const { directory } = state;
-  const officer = directory.members.find((m) => m.id === OFFICER && m.kind === "agent");
+  const officer = officerIn(directory);
   const account = directory.subscriptions.find((s) => !!officer?.subscriptionId && s.id === officer.subscriptionId);
   if (!account) return no("subscription");
   if (!account.enabled) return no("disabled");
@@ -101,10 +98,6 @@ export function mayOpenOfficer(state: {
   const empty =
     !!thread &&
     thread.kind === "main" &&
-    !thread.parent &&
-    !thread.selected &&
-    !thread.plan &&
-    !thread.draft &&
     !thread.history?.length;
   return state.ready && !state.confirmed && empty && state.lines === 0 && !state.held && !state.typed && !state.opening;
 }
@@ -134,11 +127,6 @@ export function mayDeliverHeld(state: {
 /** Whether the saved lines replace the open mission thread: the officer's own, an owner, a thread, and lines. */
 export function mayRestoreThread(hasThread: boolean, owner: boolean, lines: number): boolean {
   return hasThread && owner && lines > 0;
-}
-
-/** Whether a reply is part of the opening dialogue: an unconfirmed main thread, before and after a plan is proposed. */
-export function isDialogue(confirmed: boolean, thread: { kind: string; draft?: unknown } | undefined): boolean {
-  return !confirmed && thread?.kind === "main";
 }
 
 /** What the captain's own letters in the first officer's queue say: lines of theirs that still wait, and due letters. */

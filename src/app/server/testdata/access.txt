@@ -2659,8 +2659,8 @@ remote running anonymous POST /api/shared/providersx -> 403
 remote running anonymous POST /api/shared/machines -> 403
 remote running anonymous POST /api/shared/machines/inbound -> 403
 remote running anonymous POST /api/shared/machines/inbound/x -> 403
-remote running anonymous POST /api/shared/machines/sign-in -> 403
-remote running anonymous POST /api/shared/machines/sign-in/release -> 403
+remote running anonymous POST /api/shared/machines/sign-in -> 401
+remote running anonymous POST /api/shared/machines/sign-in/release -> 401
 remote running anonymous POST /api/shared/machines/7 -> 403
 remote running anonymous POST /api/shared/machines/7/providers/chat -> 403
 remote running anonymous POST /api/shared/machines/7/providers/chat/x -> 403
@@ -3289,8 +3289,8 @@ remote running owner POST /api/shared/providersx -> 403
 remote running owner POST /api/shared/machines -> 403
 remote running owner POST /api/shared/machines/inbound -> 403
 remote running owner POST /api/shared/machines/inbound/x -> 403
-remote running owner POST /api/shared/machines/sign-in -> 403
-remote running owner POST /api/shared/machines/sign-in/release -> 403
+remote running owner POST /api/shared/machines/sign-in -> 200
+remote running owner POST /api/shared/machines/sign-in/release -> 200
 remote running owner POST /api/shared/machines/7 -> 403
 remote running owner POST /api/shared/machines/7/providers/chat -> 403
 remote running owner POST /api/shared/machines/7/providers/chat/x -> 403
@@ -3919,8 +3919,8 @@ remote paused anonymous POST /api/shared/providersx -> 403
 remote paused anonymous POST /api/shared/machines -> 403
 remote paused anonymous POST /api/shared/machines/inbound -> 403
 remote paused anonymous POST /api/shared/machines/inbound/x -> 403
-remote paused anonymous POST /api/shared/machines/sign-in -> 403
-remote paused anonymous POST /api/shared/machines/sign-in/release -> 403
+remote paused anonymous POST /api/shared/machines/sign-in -> 401
+remote paused anonymous POST /api/shared/machines/sign-in/release -> 401
 remote paused anonymous POST /api/shared/machines/7 -> 403
 remote paused anonymous POST /api/shared/machines/7/providers/chat -> 403
 remote paused anonymous POST /api/shared/machines/7/providers/chat/x -> 403
@@ -4549,8 +4549,8 @@ remote paused owner POST /api/shared/providersx -> 403
 remote paused owner POST /api/shared/machines -> 403
 remote paused owner POST /api/shared/machines/inbound -> 403
 remote paused owner POST /api/shared/machines/inbound/x -> 403
-remote paused owner POST /api/shared/machines/sign-in -> 403
-remote paused owner POST /api/shared/machines/sign-in/release -> 403
+remote paused owner POST /api/shared/machines/sign-in -> 200
+remote paused owner POST /api/shared/machines/sign-in/release -> 200
 remote paused owner POST /api/shared/machines/7 -> 403
 remote paused owner POST /api/shared/machines/7/providers/chat -> 403
 remote paused owner POST /api/shared/machines/7/providers/chat/x -> 403

@@ -27,7 +27,7 @@ pub(super) mod store;
 pub(super) use app_core::clock::now_ms;
 use std::sync::Arc;
 
-use super::operations::{self, lines};
+use super::operations::lines;
 use app_core::access::Access;
 use app_platform::storage::{SliceStore, Store, StoreError};
 use axum::{
@@ -272,7 +272,6 @@ fn routes(state: MediaState) -> Router {
         .route("/{thread}/media", post(upload).get(of_thread))
         .route("/{thread}/media/{id}/keep", post(keep))
         .route("/{thread}/media/take", post(library::take))
-        .route("/{thread}/media/pin", post(pin))
         .route("/{thread}/media/{id}", get(read).delete(remove))
         .route("/{thread}/media/{id}/delivery", get(delivery))
         // The handler reads the body itself and answers an oversized one with its own code.
@@ -712,46 +711,6 @@ async fn keep(
         Ok(Ok(false)) => not_found(),
         Ok(Err(e)) => storage_failed(&e),
         Err(_) => broken("Не удалось сохранить вложение"),
-    }
-}
-
-#[derive(Deserialize)]
-struct Tasks {
-    tasks: Vec<String>,
-}
-
-/// `POST /{thread}/media/pin` with `{tasks}`: the captain's new files of this talk go with these tasks.
-async fn pin(
-    State(state): State<MediaState>,
-    access: Option<Extension<Access>>,
-    Path(raw): Path<String>,
-    Json(Tasks { tasks }): Json<Tasks>,
-) -> Response {
-    if let Err(r) = owner(access) {
-        return r;
-    }
-    let talk = match thread_of(&state, &raw, false) {
-        Ok(t) => t,
-        Err(r) => return r,
-    };
-    let Some(tasks) = tasks
-        .iter()
-        .map(|id| lines::of_task(id))
-        .collect::<Option<Vec<_>>>()
-    else {
-        return not_found();
-    };
-    if (state.paused)() {
-        return paused();
-    }
-    let slice = state.store.clone();
-    let now = (state.now)();
-    let done =
-        tokio::task::spawn_blocking(move || operations::pin(&slice, &talk, &tasks, now)).await;
-    match done {
-        Ok(Ok(())) => StatusCode::NO_CONTENT.into_response(),
-        Ok(Err(e)) => storage_failed(&e),
-        Err(_) => broken("Не удалось приложить файлы к задачам"),
     }
 }
 

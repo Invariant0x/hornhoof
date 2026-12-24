@@ -72,5 +72,12 @@
       "outcome": "written | unchanged | refused"
     },
     "rule": "a report about a letter the task has moved on from changes nothing, so it may be repeated"
+  },
+  "plan": {
+    "callers": ["shared/plan-start"],
+    "caller": "the start of an approved plan",
+    "input": { "subgoals": "[{ id, title, reason }]", "tasks": "[{ id, goalId, title, detail, ownerIds, status, acceptanceCriteria?, difficulty? }]" },
+    "output": { "outcome": "written | unchanged | refused", "message": "when refused" },
+    "rule": "adds what is not on the board by its id; nothing there is changed, so it may be repeated"
   }
 }

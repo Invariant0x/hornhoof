@@ -19,7 +19,6 @@ const EPOCH: &str = "inbox/read-epoch.json";
 pub(super) fn routes() -> Router<InboxState> {
     Router::new()
         .route("/read-through", post(read_through))
-        .route("/plan-closed", post(plan_closed))
         .route("/summary", get(summary))
         .route("/{recipient}/history", get(history))
         .route("/{recipient}/recent", get(recent))
@@ -117,7 +116,6 @@ struct Answer {
     body: String,
     at_ms: u64,
     plan: Option<String>,
-    go: bool,
 }
 
 /// The answer the bridge shows: the newest one by time among the person's conversations.
@@ -155,8 +153,7 @@ impl Dialogue {
             let meta = doc.meta.get(&turn.letter_id);
             let at_ms = meta.and_then(|m| m.completed_at_ms);
             answers.push(Answer {
-                plan: meta.and_then(|m| m.plan.clone()),
-                go: meta.is_some_and(|m| m.go),
+                plan: meta.and_then(|m| m.shown_plan().cloned()),
                 // The text of the history line itself: the host cleans it and shows its beginning.
                 body: turn.text,
                 id: turn.letter_id,
@@ -290,49 +287,40 @@ async fn read_through(
     })))
 }
 
-/// "Cancel" on the card: this plan is not offered again, and a yes no longer starts it.
-async fn plan_closed(
-    State(state): State<InboxState>,
-    access: Option<Extension<Access>>,
-    body: Result<Json<ReadThroughBody>, JsonRejection>,
-) -> Result<Json<Value>, Failure> {
-    let person = reader(&state, access)?.ok_or_else(not_member)?;
-    let Json(body) = body.map_err(|_| {
-        refusal(
-            StatusCode::BAD_REQUEST,
-            "bad_request",
-            "Некорректный запрос",
-        )
-    })?;
-    body.conversation
-        .strip_prefix("direct:")
-        .filter(|agent: &&str| valid_agent_id(agent) && may_reach(&state, &person, agent))
-        .ok_or_else(unknown_conversation)?;
-    let key = readers_path(&person.id);
+/// The plan of this talk up to the answer `through` is started, so it is closed for the person.
+pub(super) async fn close_plan(
+    state: &InboxState,
+    person: &str,
+    conversation: String,
+    through: String,
+) -> Result<(), Failure> {
+    let key = readers_path(person);
     let _guard = state.locks.lock(&format!("reader:{key}")).await?;
-    let mut readers: Readers = read_json(&state, &key).await?.unwrap_or_default();
-    readers.closed.insert(body.conversation, body.through);
-    write_json(&state, &key, &readers).await?;
-    Ok(Json(json!({})))
+    let mut readers: Readers = read_json(state, &key).await?.unwrap_or_default();
+    readers.closed.insert(conversation, through);
+    write_json(state, &key, &readers).await
 }
 
-/// Whether a plan is shown in this talk and not closed by the person.
+/// The last plan shown in this talk by the time `said_at`, the one the person's words are about:
+/// `Some(None)` when it is started already.
 pub(super) async fn plan_open(
     state: &InboxState,
     doc: &MailboxFile,
     scope: &str,
-) -> Result<bool, Failure> {
+    said_at: u64,
+) -> Result<Option<Option<(String, String)>>, Failure> {
     let Some(person) = scope.strip_prefix("direct:") else {
-        return Ok(false);
+        return Ok(None);
     };
     let readers: Readers = read_json(state, &readers_path(person))
         .await?
         .unwrap_or_default();
     let shown = doc
         .meta
-        .values()
-        .filter(|m| m.scope == scope && m.plan.is_some())
-        .filter_map(|m| m.completed_at_ms)
+        .iter()
+        .filter(|(_, m)| m.scope == scope)
+        .filter_map(|(id, m)| Some((m.completed_at_ms?, id, m.shown_plan()?)))
+        .filter(|(at, ..)| *at <= said_at)
         .max();
     // The box is one agent's, the closed plan is named by conversation: any of them that is here.
     let closed = readers
@@ -341,7 +329,11 @@ pub(super) async fn plan_open(
         .filter_map(|id| doc.meta.get(id))
         .filter_map(|m| m.completed_at_ms)
         .max();
-    Ok(shown.is_some_and(|at| closed.is_none_or(|closed| at > closed)))
+    Ok(shown.map(|(at, id, block)| {
+        closed
+            .is_none_or(|closed| at > closed)
+            .then(|| (id.clone(), block.clone()))
+    }))
 }
 
 async fn summary(
@@ -359,8 +351,8 @@ async fn summary(
     let mut unread = 0;
     let mut latest: Option<Latest> = None;
     let mut writing = Vec::new();
-    // The newest plan shown to the person, however many words were said after it, and the yes to it.
-    let mut plan: Option<(u64, String, String, Option<String>)> = None;
+    // The newest plan shown to the person, however many words were said after it.
+    let mut plan: Option<(u64, String, String)> = None;
     let (own, now) = (format!("direct:{}", person.id), state.now());
     for agent in recipients
         .iter()
@@ -378,18 +370,12 @@ async fn summary(
         let closed = readers
             .closed
             .get(&format!("direct:{agent}"))
-            .and_then(|id| dialogue.answers.iter().find(|a| a.id == *id))
-            .map_or(0, |a| a.at_ms);
+            .and_then(|id| doc.meta.get(id)?.completed_at_ms)
+            .unwrap_or(0);
         for answer in dialogue.answers.iter().filter(|a| a.at_ms > closed) {
             let newer = plan.as_ref().is_none_or(|p| answer.at_ms > p.0);
             if let (true, Some(block)) = (newer, &answer.plan) {
-                plan = Some((answer.at_ms, answer.id.clone(), block.clone(), None));
-            } else if answer.plan.is_none()
-                && answer.go
-                && let Some(shown) = plan.as_mut()
-                && answer.at_ms > shown.0
-            {
-                shown.3 = Some(answer.id.clone());
+                plan = Some((answer.at_ms, answer.id.clone(), block.clone()));
             }
         }
         if let Some(answer) = dialogue.waiting() {
@@ -406,11 +392,8 @@ async fn summary(
         }
     }
     let mut out = json!({ "unread": unread, "writing": writing });
-    if let Some((_, id, block, go)) = plan {
+    if let Some((_, id, block)) = plan {
         out["plan"] = json!({ "id": id, "block": block });
-        if let Some(go) = go {
-            out["plan"]["go"] = go.into();
-        }
     }
     if let Some(latest) = latest {
         out["latest"] = json!({

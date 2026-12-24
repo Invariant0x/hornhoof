@@ -33,6 +33,7 @@ pub(super) fn handle(who: &Principal, op: &str, input: Value) -> Result<Value, O
         "export" => export(&store, who, &input),
         "delivered" => delivered(&store, who, &input),
         "hand" => hand(&store, &input),
+        "pin" => pin_talk(&store, &input),
         "names" => names(&store, &input),
         "made" => made(&store, &input),
         "carry" => carry(&store, &input),
@@ -54,6 +55,24 @@ pub(super) fn handle(who: &Principal, op: &str, input: Value) -> Result<Value, O
         "agent" => lines::of_machine(&store, input),
         _ => Err(OperationError::UnknownOperation),
     }
+}
+
+/// `{agent, tasks}`: [`pin`] for the captain's talk with the agent.
+fn pin_talk(store: &SliceStore, input: &Value) -> Result<Value, OperationError> {
+    let talk = input["agent"]
+        .as_str()
+        .and_then(|agent| Thread::parse(&format!("direct:{agent}")))
+        .ok_or(OperationError::Invalid("agent"))?;
+    let tasks = input["tasks"]
+        .as_array()
+        .and_then(|ids| {
+            ids.iter()
+                .map(|id| lines::of_task(id.as_str()?))
+                .collect::<Option<Vec<_>>>()
+        })
+        .ok_or(OperationError::Invalid("tasks"))?;
+    pin(store, &talk, &tasks, super::api::now_ms()).map_err(|_| OperationError::Internal)?;
+    Ok(json!({}))
 }
 
 /// `{agent, file, thread}`: the file the agent names (by id or name, of those it may see) as a file of another

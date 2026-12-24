@@ -1,5 +1,6 @@
-import { Button, Notice, Window, dialogStyles } from "#controls";
+import { Button, Notice, Select, Window, dialogStyles } from "#controls";
 import { useCopy, type Copy } from "#locale";
+import { useState } from "react";
 
 /** F76: the one confirmation for removing a crew member, from the card and from the personal chat alike. */
 type ExcludeCopy = {
@@ -9,6 +10,8 @@ type ExcludeCopy = {
   confirm: string;
   cancel: string;
   applying: string;
+  successor: string;
+  choose: string;
   person: string;
   leaves: (computers: number, subscriptions: number) => string;
   working: (agents: number) => string;
@@ -26,6 +29,8 @@ const copy: Copy<ExcludeCopy> = {
     confirm: "Remove from crew",
     cancel: "Cancel",
     applying: "Removing…",
+    successor: "New first officer",
+    choose: "Choose an agent",
     person: "Remove",
     leaves: (c, s) => {
       const gone = [
@@ -43,6 +48,8 @@ const copy: Copy<ExcludeCopy> = {
     confirm: "Исключить из команды",
     cancel: "Отмена",
     applying: "Исключение…",
+    successor: "Новый старпом",
+    choose: "Выберите агента",
     person: "Исключить",
     leaves: (c, s) => {
       const gone = [
@@ -64,6 +71,8 @@ const copy: Copy<ExcludeCopy> = {
     confirm: "Remover da equipe",
     cancel: "Cancelar",
     applying: "Removendo…",
+    successor: "Novo imediato",
+    choose: "Escolha um agente",
     person: "Remover",
     leaves: (c, s) => {
       const gone = [
@@ -83,16 +92,20 @@ export function ExcludeDialog({
   onCancel,
   onConfirm,
   person,
+  successors,
 }: {
   name: string;
+  /** F76: the first officer goes: the agents one of whom takes the place. */
+  successors?: readonly { id: string; name: string }[];
   /** F101: a person goes, with what is theirs; `working`: agents busy on their computers now. */
   person?: { computers: number; subscriptions: number; working: number };
   busy: boolean;
   error: string;
   onCancel: () => void;
-  onConfirm: () => void;
+  onConfirm: (successor?: string) => void;
 }) {
   const t = useCopy(copy);
+  const [successor, choose] = useState("");
   const second = person ? t.leaves(person.computers, person.subscriptions) : t.kept;
   return (
     <Window size="note" title={t.title} onClose={busy ? () => {} : onCancel}>
@@ -100,12 +113,24 @@ export function ExcludeDialog({
         <p className={dialogStyles.consentMeta}>{t.body(name)}</p>
         {second && <p className={dialogStyles.consentMeta}>{second}</p>}
         {!!person?.working && <p className={dialogStyles.consentMeta}>{t.working(person.working)}</p>}
+        {successors && (
+          <Select
+            aria-label={t.successor}
+            value={successor}
+            disabled={busy}
+            options={[
+              { value: "", label: `${t.successor}: ${t.choose}` },
+              ...successors.map((m) => ({ value: m.id, label: `${t.successor}: ${m.name}` })),
+            ]}
+            onChange={choose}
+          />
+        )}
         {error && <Notice error>{error}</Notice>}
         <div className={dialogStyles.consentActions}>
           <Button variant="ghost" disabled={busy} onClick={onCancel}>
             {t.cancel}
           </Button>
-          <Button variant="danger" disabled={busy} onClick={onConfirm}>
+          <Button variant="danger" disabled={busy || (!!successors && !successor)} onClick={() => onConfirm(successor || undefined)}>
             {busy ? t.applying : person ? t.person : t.confirm}
           </Button>
         </div>

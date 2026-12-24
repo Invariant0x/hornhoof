@@ -11,8 +11,8 @@ import Settings, { config, normalise, startingSettings, UpdateWindow } from "../
 import { useExecution } from "./execution";
 import { useQuietStatus } from "../../platform/web/ui/status";
 import { words } from "./words";
-import Crew, { configureHire, queueNewMembers, agentPrompt, skillIds, skillLibraryOptions, PROVIDER_NAMES, providerId, activeAccount, confirmSubscription, staffPlan, galleryCast, localizeTeam, leaders, FirstConnection, savedTeam, saveTeam, inLanguage, profileChanged, startingCrew, chatGate, renameCaptain, captainOf, connectedAgent, localMachine, namesById, officer, OFFICER_ID, reachable, keepHidden, firstAgentId, officerOf, dismissedIds, goneIds, rosterOf, namedCrew, buildHostContacts, useExclusion, capWait } from "../../slices/shared/crew/ui/web";
-import { createDepartment, fetchDepartments, type Department, createPlanDepartments } from "../../slices/shared/departments/ui/web";
+import Crew, { queueNewMembers, agentPrompt, skillIds, skillLibraryOptions, PROVIDER_NAMES, providerId, activeAccount, confirmSubscription, galleryCast, localizeTeam, leaders, FirstConnection, savedTeam, saveTeam, inLanguage, profileChanged, startingCrew, chatGate, renameCaptain, captainOf, connectedAgent, localMachine, namesById, officer, OFFICER_ID, reachable, keepHidden, firstAgentId, officerOf, dismissedIds, goneIds, rosterOf, namedCrew, buildHostContacts, useExclusion, capWait } from "../../slices/shared/crew/ui/web";
+import { fetchDepartments, type Department } from "../../slices/shared/departments/ui/web";
 import ProjectTools, {
   ProjectToolProposalDialog,
   useProjectToolChat,
@@ -22,21 +22,19 @@ import { listProjectSkillBlocks, type ProjectSkillBlock } from "../../slices/sha
 import { portraitUrl } from "../../platform/web/portrait";
 import { type Project } from "./project";
 import { currentPurpose } from "./expedition";
-import { earnedMaterials, localLedger, mayLaunch, phoneText, saveTasks, taskWords } from "../../slices/shared/assignments/ui/web";
+import { earnedMaterials, localLedger, phoneText, saveTasks, taskWords } from "../../slices/shared/assignments/ui/web";
 import Membership, { AccountEmail, updateProfile, removePerson } from "../../slices/shared/membership/ui/web";
 import Machines, { allOffline, keepMachines, listingInterval, listMachines, revokeMachine } from "../../slices/shared/machines/ui/web";
 import PublicLink, { ensureAddress } from "../../slices/shared/public-link/ui/web/view";
 import Repository, { readRepository } from "../../slices/shared/repository/ui/web/view";
-import { Review, useMission, goalContinuationRule, isDialogue, mayOpenOfficer, officerReadiness, officerSeat, officerWords, withOfficer, officerInstructions, conversationOf, withoutOpeningLabel, type QueueState, attemptAnswered, attemptTurnKey, forgetAttempt, heldChances, openingRequestId, redeliver, releasedOpening, heldDelivery, heldKey, holdMore, nextLetter, opensOfficerChat, releaseHeld, resumesOfficerThread, withFiles } from "../../slices/shared/first-officer/ui/web";
+import { PlanCard, useMission, goalContinuationRule, mayOpenOfficer, officerReadiness, officerSeat, officerWords, withOfficer, officerInstructions, conversationOf, withoutOpeningLabel, type QueueState, attemptAnswered, attemptTurnKey, forgetAttempt, heldChances, openingRequestId, redeliver, releasedOpening, heldDelivery, heldKey, holdMore, nextLetter, opensOfficerChat, releaseHeld, resumesOfficerThread, withFiles } from "../../slices/shared/first-officer/ui/web";
 import { useCompanyClock } from "../../slices/shared/control/ui/web";
 import { proposeScheduleIntent } from "../../slices/shared/schedules/ui/web";
-import { awaitDecision, directScope, historyFromLog, joinPrompts, readDirectHistory, closePlan, createTurnKeyGenerator, stableRequestId, deliverLetter, savedError, wasSavedError } from "../../slices/shared/inbox/ui/web";
+import { directScope, historyFromLog, joinPrompts, readDirectHistory, createTurnKeyGenerator, stableRequestId, deliverLetter, savedError, wasSavedError } from "../../slices/shared/inbox/ui/web";
 import TeamLog, { WorkChat, keepParticipants, consentWords, type MeetingSession, meetingSession, refusalText, meetingToolPrompt, chatAnswer } from "../../slices/shared/team-log/ui/web";
 import type {
-  Brief,
   Connection,
   Member,
-  Subgoal,
   WorkItem,
   Directory,
   Machine,
@@ -76,7 +74,6 @@ import { useWorldPresent, WorldlessNav } from "./shell";
 import { saveSettings, shownName } from "./settingsSave";
 import { showTitle } from "./title";
 import { createChatActions, scheduleToolPrompt } from "./actions";
-import { profileOptions } from "../../slices/shared/crew/ui/web";
 import type { ConsentPlan, PendingConsent } from "../../slices/shared/team-log/ui/web";
 import { ActionConsent } from "./ActionConsent";
 import { useCentreGroups } from "./centreGroups";
@@ -85,8 +82,6 @@ import { bridgeVoice, voiceTo } from "./bridgeVoice";
 import { loadChatOf } from "./officerChat";
 import { MemberTools } from "./MemberTools";
 import { teamDepartmentsOf, teamDirectoryOf } from "./teamMap";
-import { acceptedPlan } from "./acceptPlan";
-import { pinFiles } from "../../slices/shared/message-media/ui/web";
 import { afterSignIn, renewedProfile, repeatSignIn, type Pending } from "./signInAgain";
 import { MessengerLinks } from "./services";
 import { TelegramNick } from "../../slices/shared/telegram/ui/web";
@@ -263,7 +258,6 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
   const [projectSkills, setProjectSkills] = useState<ProjectSkillBlock[]>([]);
   const [projectSkillsError, setProjectSkillsError] = useState(false);
   const [departments, setDepartments] = useState<readonly Department[]>([]);
-  const [departmentsVersion, setDepartmentsVersion] = useState(0);
   const departmentNames = useMemo(() => departments.map((d) => d.name), [departments]);
   const teamDirectory = useMemo(() => teamDirectoryOf(directory), [directory]);
   const teamDepartments = useMemo(() => teamDepartmentsOf(departments), [departments]);
@@ -273,7 +267,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
   );
   skillLibraryRef.current = skillLibrary;
   const [repositoryConnected, setRepositoryConnected] = useState(false);
-  const mission = useMission(directory, skillLibrary, useMemo(() => profileOptions(language), [language]), repositoryConnected);
+  const mission = useMission(directory);
   const hasMissionThread = Boolean(mission.thread);
   useEffect(() => {
     if (!server || !owner) {
@@ -313,7 +307,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
         // Keep the last loaded department names on transient failure.
       });
     return () => ctrl.abort();
-  }, [server, shownPanel, departmentsVersion]);
+  }, [server, shownPanel, confirmed]);
   const missionSerialRef = useRef(mission.serial);
   missionSerialRef.current = mission.serial;
   const missionActiveRef = useRef(hasMissionThread);
@@ -415,7 +409,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
       // Approved elsewhere: the thread resumed here, with nothing drafted in it, would only hide the chat.
       resumedRef.current = false;
       const thread = mission.thread;
-      if (thread?.kind === "main" && !thread.plan && !thread.draft) mission.stop();
+      if (thread) mission.stop();
     }
   }, [started, confirmed, panel, seat, owner, !!mission.thread]);
   const [posts, setPosts] = useState(() => readPosts(read("assignments")));
@@ -579,19 +573,6 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     setPhoneDraft(text);
     go("phone");
   }
-  function beginConversation(parent?: string, selected?: Subgoal) {
-    if (!owner) return;
-    if (!connected) {
-      go("add");
-      return;
-    }
-    closeMeeting();
-    close();
-    prompted.current = true;
-    save("officerPrompted", true);
-    mission.start(parent, selected);
-    dispatch({ view: "talk", id: officerId });
-  }
   function discuss() {
     if (!connected) {
       go("add");
@@ -713,74 +694,10 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
       }}
     />
   );
-  const [launch, setLaunch] = useState<{ taskId: string; agentId: string }>();
+  // The goal is approved: its talk is over, and nothing is complained of.
   useEffect(() => {
-    if (!launch) return;
-    setLaunch(undefined);
-    const task = mayLaunch(purpose.tasks, launch, { canLink, paused });
-    if (!task) return;
-    void execution
-      .run(task.id, launch.agentId)
-      .catch((e) => inform(e instanceof Error ? e.message : t.failed));
-  }, [launch]);
-  async function accept(brief: Brief, run?: { taskId: string; agentId: string }) {
-    if (!owner || !mission.thread || !connected || paused) throw Error(t.unavailable);
-    const plan = await acceptedPlan(brief, mission.thread.kind === "main", {
-      staffed: () => staffPlan(hiringTeam.current, brief, projectSkills),
-      purpose: () => (server ? currentPurpose(server, purpose.title) : purpose),
-      changed: t.hiring,
-      hire: canLink ? async (team, person, role) => {
-        const profileId = activeAccount(team, person)?.profileId;
-        if (!profileId) throw Error(t.unavailable);
-        const id = stableRequestId("planhire", officerId, role.id, JSON.stringify([brief.title, role, profileId]));
-        const configured = await configureHire(team,{id,person,profileId},brief.tasks,hiringPorts,new AbortController().signal);
-        if (!configured) throw Error(t.hiring);
-        return configured;
-      } : undefined,
-    });
-    // Read after the plan: the stored crew, too, is the one of now.
-    const data = keepHidden(server?.crew(), plan.crew);
-    const next = plan.purpose;
-    // The captain's files of this talk are on the tasks before the first letter of a task is written.
-    if (server) await pinFiles(`direct:${officerId}`, brief.tasks.map((task) => task.id));
-    if (server)
-      await server.start({
-        crew: data,
-        work: server.assignments(next),
-        goal: goalRecord(next, server.goal()?.name ?? settings.name, true, true),
-      });
-    else {
-      save("directory", data);
-      remember(next);
-    }
-    update(next);
-    team(data);
-    markConfirmed(true);
-    inform("");
-    announce(t.saved);
-    mission.stop();
-    close();
-    if (run) setLaunch(run);
-    // F54→F55: after the launch, which never waits for them.
-    if (brief.departments?.length) void setUpDepartments(brief.departments);
-  }
-
-  // Another tab or device approved the goal: its talk of the goal is over here too, and nothing is complained of.
-  useEffect(() => {
-    if (confirmed && mission.thread?.kind === "main") mission.stop();
+    if (confirmed && mission.thread) mission.stop();
   }, [confirmed]);
-
-  // The departments of the approved plan. A failure is told and changes nothing about the plan or its launch.
-  async function setUpDepartments(planned: NonNullable<Brief["departments"]>) {
-    try {
-      // Each attempt reads the current revision before it writes.
-      await createPlanDepartments(planned, { fetch: fetchDepartments, create: createDepartment });
-    } catch (error) {
-      inform(`${t.departmentFailed} ${error instanceof Error ? error.message : t.failed}`);
-    }
-    // The list the host loads is read again, so the map shows what now exists.
-    setDepartmentsVersion((n) => n + 1);
-  }
 
   async function confirmConsent(plan: ConsentPlan) {
     if (!pendingConsent || consentBusy || paused || !canLink || !confirmed) return;
@@ -893,7 +810,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
               async (letter, prompt, history, visible) => {
                 const reply = await deliverOfficerMission({
                   id: markSent(letter.requestId),
-                  dialogue: letters.find((l) => l.requestId === letter.requestId)?.scope !== "mission",
+                  dialogue: true,
                   recipientId: mira.id,
                   prompt,
                   visible,
@@ -934,8 +851,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     onSaved?: () => void,
   ): Promise<string> {
     if (!mira) return "";
-    const dialogue = isDialogue(confirmed, mission.thread);
-    const scope = dialogue ? directScope(server?.session.user?.id) : "mission";
+    const scope = directScope(server?.session.user?.id);
     officerBusyRef.current = true;
     setOfficerBusy(true);
     let saved = false;
@@ -957,7 +873,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
             run: () =>
               deliverOfficerMission({
                 id: reqId,
-                dialogue,
+                dialogue: true,
                 recipientId: mira.id,
                 prompt,
                 visible,
@@ -1130,36 +1046,22 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
   // The officer's chat holds only what was said; its first turn is the model's own (`open`).
   const loadConversation = useCallback((id: string) => loadChatOf(id, () => restoreRef.current), []);
 
+  // The plan the officer showed last, to read at any time; it leaves once it is started.
+  const [card, setCard] = useState<{ id: string; block: string; open: boolean }>();
   const actions =
-    mission.thread && (mission.thread.plan || confirmed) ? (
-      <div className={styles.discussion}>
-            {mission.thread.plan && (
-              <Button
-                variant="primary"
-                disabled={officerBusy}
-                onClick={() => mission.review(true)}
-              >
-                {mission.text.review}
-              </Button>
-            )}
-            <Button
-              variant="ghost"
-              onClick={() => {
-                // The closed plan stays closed: the server keeps that, not this tab.
-                if (comms.plan && mira) void closePlan(mira.id, comms.plan.id);
-                mission.stop();
-              }}
-            >
-              {mission.text.cancel}
-            </Button>
-      </div>
-    ) : board.draft ? (
+    board.draft ? (
       <div className={styles.discussion}>
         <Button variant="primary" onClick={() => setPreviewBoard(true)}>
           {t.showBoard}
         </Button>
         <Button variant="ghost" onClick={board.discard}>
           {t.cancel}
+        </Button>
+      </div>
+    ) : card ? (
+      <div className={styles.discussion}>
+        <Button variant="primary" onClick={() => setCard({ ...card, open: true })}>
+          {mission.text.review}
         </Button>
       </div>
     ) : undefined;
@@ -1209,24 +1111,6 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     async (account: Connection, signal: AbortSignal) => readTokens(backend(account.machineId), account, signal),
     [],
   );
-  const hiringPorts = {
-    list: loadModels,
-    decide: (id: string, prompt: string, name: string, signal: AbortSignal) => {
-      const request = stableRequestId("hire", officerId, id, name);
-      return awaitDecision(officerId,request,signal,()=>deliverDirect({
-        id: request,
-        recipientId: officerId,
-        entry: t.hiring + " · " + name,
-        instructions: prompt,
-        history: [],
-        senderId: server?.session.user?.id,
-        scope: "plan:hire:" + id,
-        source: "plan",
-        signal,
-      }));
-    },
-  };
-
   function sendChat(
     uid: string,
     body: string,
@@ -1313,10 +1197,13 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
   const officerRevision = `${mission.serial}:${chatVersion}`;
   const comms = useCommsHost({ canLink, server, mira, workId, bridgeContacts, groups, selectWorkId, closeMeeting, sendChat: sendDirectChat, officerReply: missionReply, actions,
     officerText: readReply, paused, connect: address.connect, officerRevision, inbox });
-  // The plan the officer showed in the talk, wherever it was asked from, becomes the card to look at and approve.
+  // A plan opens by itself once; after that, over reloads too, by the button.
   useEffect(() => {
-    if (comms.plan && !confirmed) mission.take(comms.plan);
-  }, [comms.plan?.id, comms.plan?.go, mission.serial, hasMissionThread, officerBusy, confirmed]);
+    const plan = comms.plan;
+    const open = !!plan && read("planShown") !== plan.id;
+    if (open) save("planShown", plan.id);
+    setCard(plan && { ...plan, open });
+  }, [comms.plan?.id]);
   const { officerReply } = comms;
   function openAgentChat(id: string) {
     // Named anew: a narrow chat left on its list shows the talk again.
@@ -1617,17 +1504,9 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
           )}
         />
       )}
-      {mission.visible && mission.thread?.plan && (
-        <Window size="intro" title={t.brief} onClose={() => mission.review(false)}>
-          <Review
-            {...mission.reviewProps}
-            disabled={paused || !owner || !connected}
-            canRun={canLink}
-            plan={mission.thread.plan}
-            team={directory}
-            onAccept={accept}
-            onBack={() => mission.review(false)}
-          />
+      {card?.open && (
+        <Window size="intro" title={t.brief} onClose={() => setCard({ ...card, open: false })}>
+          <PlanCard block={card.block} />
         </Window>
       )}
       {previewBoard && board.draft && (
@@ -1720,7 +1599,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
                 onSendToPhone={server?.session.user ? openTaskPhone : undefined}
                 onGoal={
                   owner
-                    ? (selected?: Subgoal) => beginConversation(purpose.title || undefined, selected)
+                    ? () => discuss()
                     : undefined
                 }
                 paused={paused}

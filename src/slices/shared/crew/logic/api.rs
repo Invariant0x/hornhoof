@@ -95,6 +95,8 @@ pub(super) fn publish_stored() -> bool {
 struct Request {
     member_id: String,
     request_id: String,
+    /// F76: the next first officer, when the first officer is excluded.
+    successor: Option<String>,
 }
 type Failure = (StatusCode, Json<Value>);
 fn fail(status: StatusCode, message: &str) -> Failure {
@@ -127,6 +129,28 @@ fn plan(old: &Value, member: &str, owner: &Principal) -> Result<Plan, Failure> {
     Ok(Plan::Set)
 }
 
+/// The record with `member` excluded and, for the first officer, `successor` in the place.
+fn without(
+    old: &Value,
+    member: &str,
+    mark: &Value,
+    successor: Option<&str>,
+) -> Result<Value, String> {
+    let mut next = old.clone();
+    if let Some(row) = next["members"]
+        .as_array_mut()
+        .into_iter()
+        .flatten()
+        .find(|m| m["id"] == member)
+        .and_then(Value::as_object_mut)
+    {
+        row.insert("excluded".to_owned(), mark.clone());
+        row.remove("memoryVotes");
+    }
+    super::document::officer::succeed(old, &mut next, member, successor)?;
+    Ok(next)
+}
+
 /// Held while the set of excluded members is read and published.
 static PUBLISHING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -142,7 +166,10 @@ async fn exclude(
         ));
     };
     let Json(body) = body.map_err(|_| fail(StatusCode::BAD_REQUEST, "Неверный запрос"))?;
-    if !sound(&body.member_id) || !sound(&body.request_id) {
+    if !sound(&body.member_id)
+        || !sound(&body.request_id)
+        || body.successor.as_deref().is_some_and(|id| !sound(id))
+    {
         return Err(fail(StatusCode::BAD_REQUEST, "Неверный запрос"));
     }
     // The exclusion is not work that starts: it is allowed during a company pause.
@@ -154,23 +181,20 @@ async fn exclude(
             )
         })
     };
-    let (done, already) = match plan(&read()?, &body.member_id, user)? {
+    let before = read()?;
+    let (done, already) = match plan(&before, &body.member_id, user)? {
         Plan::Already(done) => (done, true),
         Plan::Set => {
             let mark = json!({"at": (ports.now)(), "by": user.id});
+            let successor = body.successor.as_deref();
+            without(&before, &body.member_id, &mark, successor)
+                .map_err(|why| fail(StatusCode::CONFLICT, &why))?;
             let edit = |current: &Value| -> Option<Value> {
                 // Re-checked against the fresh value: a repeat or a lost race changes nothing.
                 if !matches!(plan(current, &body.member_id, user), Ok(Plan::Set)) {
                     return None;
                 }
-                let mut next = current.clone();
-                let member = next["members"]
-                    .as_array_mut()?
-                    .iter_mut()
-                    .find(|m| m["id"] == body.member_id)?;
-                member["excluded"] = mark.clone();
-                member.as_object_mut()?.remove("memoryVotes");
-                Some(next)
+                without(current, &body.member_id, &mark, successor).ok()
             };
             super::document::allow_exclusion(|| (ports.commit)(user, &edit))
                 .map_err(|(status, text)| fail(status, &text))?;
@@ -240,7 +264,8 @@ mod tests {
                 {"id": "guest", "kind": "human", "name": "Guest", "role": "Guest"},
                 {"id": "mira", "kind": "agent", "name": "Mira", "role": "Coordinator",
                  "subscriptionId": "s1", "machineId": "m1", "model": "x", "effort": "high", "profile": "p"},
-                {"id": "ada", "kind": "agent", "name": "Ada", "role": "Analyst", "subscriptionId": "s1"}
+                {"id": "ada", "kind": "agent", "name": "Ada", "role": "Analyst", "subscriptionId": "s1"},
+                {"id": "lead", "kind": "agent", "name": "Lead", "role": "Orchestrator"}
             ],
             "machines": [{"id": "m1", "name": "Mac", "platform": "macOS", "online": true, "ownerId": "cap"}],
             "subscriptions": [{"id": "s1", "name": "Main", "provider": "Claude", "ownerId": "cap", "machineId": "m1", "profileId": "p1", "enabled": true}]
@@ -439,6 +464,33 @@ mod tests {
                 .all(|set| *set == BTreeSet::from(["mira".to_owned()]))
         );
         assert_eq!(h.published.lock().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn the_first_officer_goes_only_with_the_next_one_appointed() {
+        let h = harness();
+        let send = |successor: Option<&str>| {
+            let mut body = json!({"memberId": "lead", "requestId": "r1"});
+            if let Some(id) = successor {
+                body["successor"] = json!(id);
+            }
+            let mut request = Request::post("/exclude")
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap();
+            request.extensions_mut().insert(who(true, false));
+            h.app.clone().oneshot(request)
+        };
+        for none in [None, Some("lead"), Some("guest"), Some("ghost")] {
+            assert_eq!(send(none).await.unwrap().status(), StatusCode::CONFLICT);
+        }
+        assert_eq!(*h.writes.lock().unwrap(), 0);
+        assert_eq!(send(Some("ada")).await.unwrap().status(), StatusCode::OK);
+        assert_eq!(*h.writes.lock().unwrap(), 1);
+        let saved = h.record.lock().unwrap().clone();
+        assert!(saved["members"][4]["excluded"].is_object());
+        assert_eq!(saved["members"][3]["role"], "Orchestrator");
+        assert!(super::document::officer::is_first(&saved, "ada"));
     }
 
     #[tokio::test]

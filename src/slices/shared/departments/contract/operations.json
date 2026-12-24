@@ -1,4 +1,11 @@
 {
+  "plan": {
+    "callers": ["shared/plan-start"],
+    "caller": "the start of an approved plan",
+    "input": { "departments": "[{ name, purpose, leadId? }]" },
+    "output": {},
+    "rule": "a department of the same name is used as it is, so a repeat adds none; a draft the rules refuse is left out"
+  },
   "roster": {
     "callers": ["shared/inbox", "shared/membership", "shared/message-media"],
     "caller": "the inbox and membership as the signed-in person they act for; message-media as the owner (attach) or the crew principal of the agent (export, delivered), to check that an agent is in the department now",

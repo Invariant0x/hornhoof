@@ -34,8 +34,31 @@ pub(super) fn handle(who: &Principal, op: &str, input: Value) -> Result<Value, O
         "due" => due(&input),
         "turn" => told(&input),
         "officer" => officer_says(&input),
+        "plan" => Ok(write(&tick(), |old| planned(old, &input))),
         _ => Err(OperationError::UnknownOperation),
     }
+}
+
+/// The board with the sub-goals and tasks of an approved plan that are not there yet, by their ids.
+fn planned(old: &Value, input: &Value) -> Option<Value> {
+    let mut next = old.as_object().cloned().unwrap_or_default();
+    next.entry("scope").or_insert_with(|| json!("initial"));
+    let mut added = false;
+    for (key, from) in [("items", "tasks"), ("subgoals", "subgoals")] {
+        let mut rows = next
+            .get(key)
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        for row in input[from].as_array().into_iter().flatten() {
+            if !rows.iter().any(|have| have["id"] == row["id"]) {
+                rows.push(row.clone());
+                added = true;
+            }
+        }
+        next.insert(key.into(), Value::Array(rows));
+    }
+    added.then_some(Value::Object(next))
 }
 
 /// The letters of the board as it stands; with `taskId`, the one the owner's button asks for.
@@ -269,6 +292,16 @@ mod tests {
             email: String::new(),
             owner: true,
         }
+    }
+
+    #[test]
+    fn a_plan_is_added_once() {
+        let input = json!({ "subgoals": [{ "id": "s1", "title": "Site", "reason": "to sell" }],
+            "tasks": [{ "id": "t1", "goalId": "s1", "title": "Pages", "detail": "", "ownerIds": ["a"], "status": "pending" }] });
+        let board = planned(&Value::Null, &input).unwrap();
+        assert_eq!(board["items"][0]["id"], "t1");
+        assert!(super::super::document::save(&tick(), &Value::Null, board.clone()).is_ok());
+        assert_eq!(planned(&board, &input), None);
     }
 
     #[test]

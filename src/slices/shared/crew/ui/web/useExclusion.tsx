@@ -1,5 +1,6 @@
 import { useRef, useState, type ReactNode } from "react";
 import type { Directory } from "@contract";
+import { officerOf } from "./aboard";
 import { exclude } from "./client";
 import { ExcludeDialog } from "./ExcludeDialog";
 import { useCrewCopy } from "./crewCopy";
@@ -40,7 +41,7 @@ export function useExclusion({
     setError("");
     setExcluding(id);
   };
-  const confirm = async () => {
+  const confirm = async (successor?: string) => {
     const id = excluding;
     if (!id || busy || !server) return;
     const requestId = requests.current.get(id) ?? newRequestId(id);
@@ -49,7 +50,7 @@ export function useExclusion({
     try {
       if (person && directory.members.find((m) => m.id === id)?.kind === "human")
         await removePerson(directory, id, person, words.notSaved);
-      else await exclude(id, requestId);
+      else await exclude(id, requestId, successor);
       await server.refresh();
       setExcluding(undefined);
       excluded(id);
@@ -65,10 +66,16 @@ export function useExclusion({
     const busyThere = computers.flatMap((c) => agentsOnMachine(directory, c)).filter((m) => person.working.has(m.id));
     return { computers: computers.length, subscriptions: subscriptions.length, working: busyThere.length };
   };
+  // F76: the first officer goes only with the next one named.
+  const successors =
+    excluding && officerOf(directory)?.id === excluding
+      ? directory.members.filter((m) => m.kind === "agent" && !m.excluded && m.id !== excluding)
+      : undefined;
   const dialog = excluding ? (
     <ExcludeDialog
       name={directory.members.find((m) => m.id === excluding)?.name ?? excluding}
       person={goes()}
+      successors={successors}
       busy={busy}
       error={error}
       onCancel={() => {
@@ -76,7 +83,7 @@ export function useExclusion({
         setExcluding(undefined);
         setError("");
       }}
-      onConfirm={() => void confirm()}
+      onConfirm={(successor) => void confirm(successor)}
     />
   ) : null;
   return { request, dialog };

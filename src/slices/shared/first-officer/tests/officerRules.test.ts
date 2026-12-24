@@ -11,7 +11,6 @@ test("only the officer's conversation depends on the thread", () => {
   expect(mayShowConversation(false, { kind: "branch" }, true)).toBe(true);
   expect(mayShowConversation(true, undefined, true)).toBe(true);
   expect(mayShowConversation(true, { kind: "main" }, false)).toBe(true);
-  expect(mayShowConversation(true, { kind: "main", draft: {} }, false)).toBe(true);
   expect(mayShowConversation(true, { kind: "main" }, true)).toBe(false);
 });
 

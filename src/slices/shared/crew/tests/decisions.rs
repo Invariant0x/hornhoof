@@ -40,6 +40,33 @@ fn only_a_strict_majority_of_other_agents_and_only_for_one_action() {
     assert_eq!(round(&crew()["members"][0]), 0);
 }
 #[test]
+fn a_vote_does_not_take_the_first_officer_out() {
+    let mut record = crew();
+    record["members"][0]["role"] = json!("First officer");
+    let record = std::sync::Arc::new(std::sync::Mutex::new(record));
+    let (read, commit) = (record.clone(), record.clone());
+    let ports = Ports {
+        read: std::sync::Arc::new(move || Some(read.lock().unwrap().clone())),
+        commit: std::sync::Arc::new(move |_, edit| {
+            let mut value = commit.lock().unwrap();
+            Ok(edit(&value).map(|next| {
+                *value = next;
+                2
+            }))
+        }),
+        publish: std::sync::Arc::new(|_| {}),
+        now: std::sync::Arc::new(|| 200),
+    };
+    let who = app_platform::documents::crew_principal("a", "a");
+    let said = count(&ports, &who, "a", &ballot(Decision::Exclude, 100));
+    assert_eq!(said["outcome"], "refused");
+    assert_eq!(said["reason"], officer::NO_SUCCESSOR);
+    assert!(record.lock().unwrap()["members"][0]["memoryVotes"].is_null());
+    let said = count(&ports, &who, "a", &ballot(Decision::Reset, 101));
+    assert_eq!(said["outcome"], "recorded");
+}
+
+#[test]
 fn withdrawal_and_exclusion_survive_round_trips() {
     let v = ballot(Decision::Exclude, 10);
     let (doc, _) = cast(&crew(), "a", &v, 11).unwrap();

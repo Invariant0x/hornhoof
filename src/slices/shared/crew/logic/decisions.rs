@@ -1,4 +1,5 @@
 //! Personnel decisions are committed in the crew record. A vote never takes its author from model text.
+use super::super::document::officer;
 use super::*;
 use app_platform::documents::crew_actor;
 use std::cell::Cell;
@@ -186,13 +187,25 @@ pub(in super::super) fn vote(who: &Principal, input: Value) -> Value {
     let Ok(ballot) = serde_json::from_value::<Ballot>(input) else {
         return json!({"outcome":"refused"});
     };
-    let ports = live();
+    count(&live(), who, voter, &ballot)
+}
+
+fn count(ports: &Ports, who: &Principal, voter: &str, ballot: &Ballot) -> Value {
     let outcome = Cell::new("unchanged");
-    let written = write(&ports, who, &|old| {
-        let (next, result) = cast(old, voter, &ballot, (ports.now)())?;
+    // F76: a vote appoints nobody, so it never takes the first officer out.
+    let no_successor = Cell::new(false);
+    let written = write(ports, who, &|old| {
+        if ballot.decision == Decision::Exclude && officer::is_first(old, &ballot.target) {
+            no_successor.set(true);
+            return None;
+        }
+        let (next, result) = cast(old, voter, ballot, (ports.now)())?;
         outcome.set(result);
         Some(next)
     });
+    if no_successor.get() {
+        return json!({"outcome":"refused","reason":officer::NO_SUCCESSOR});
+    }
     json!({"outcome": match written {Ok(true)=>outcome.get(),Ok(false)=>"unchanged",Err(_)=>"refused"}})
 }
 

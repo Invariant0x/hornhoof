@@ -3,8 +3,8 @@
     "callers": ["shared/inbox"],
     "caller": "The authenticated agent author of a published crew lounge reply. Never a voter supplied in text.",
     "input": {"target": "active colleague ID", "decision": "reset, exclude or keep", "round": "target memoryResetAt or zero", "event": "published reply time in ms"},
-    "output": {"outcome": "recorded, reset, excluded, unchanged or refused"},
-    "rule": "One current vote per other active agent. A strict majority for the same action executes immediately. Old rounds cannot act again."
+    "output": {"outcome": "recorded, reset, exclude, unchanged or refused", "reason": "when refused: why the first officer stays"},
+    "rule": "One current vote per other active agent. A strict majority for the same action executes immediately. Old rounds cannot act again. The first officer is not excluded by a vote: the owner appoints the next one by the same exclusion."
   },
   "enroll_agent": {
     "callers": ["directions/ship/ark"],
@@ -24,6 +24,13 @@
     "input": { "id": "member id", "promptPrefix": "the agent's prompt must start with this" },
     "output": { "outcome": "removed | not_removable | refused", "status": "when refused", "message": "when refused" },
     "rule": "removes only an agent without a subscription whose prompt starts with promptPrefix; the people it managed lose managerId"
+  },
+  "join_plan": {
+    "callers": ["shared/plan-start"],
+    "caller": "the start of an approved plan",
+    "input": { "roles": "[{ id, role, skills }] of the newcomers", "software": "whether the plan writes programs", "seed": "what the ids of the duties are made from" },
+    "output": { "outcome": "refused when it cannot be written, then status and message" },
+    "rule": "each waits in `hiring` as an ordered hire does, on the officer's connection, and the standing duties nobody holds with them, but those the captain declined; who is there by their id stays"
   },
   "hire_step": {
     "callers": ["shared/inbox"],

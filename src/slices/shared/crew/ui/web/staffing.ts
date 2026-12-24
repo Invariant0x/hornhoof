@@ -1,11 +1,10 @@
-import type { Brief, Connection, Directory, Member } from "@contract";
+import type { Connection, Directory, Member } from "@contract";
 import type { Language } from "#locale";
+import { OFFICER_ID, officerOf } from "./aboard";
 import { candidate, female } from "./avatars";
 import { bindMember, put } from "./directory";
-import { WATCH_SKILL, declineDuties, dutyOf } from "./duties";
 import { migrateProfiles } from "./migrate";
-import { profileOf } from "./profiles";
-import { agentPrompt, isPrivilegedSkillId, maxCustomSkills, resolveCatalogSkillId, skillIds, type SkillLibraryEntry } from "./skills";
+import { agentPrompt, skillIds } from "./skills";
 
 // Legacy table: used only to recognise and migrate members of existing
 // installations. New companies never receive these rows.
@@ -194,9 +193,10 @@ export function confirmSubscription(
   const first = data.subscriptions.map((c) => (c.id === group && !c.group ? { ...c, group } : c));
   const subscriptions = put(first, active);
   const members = data.members.slice();
-  const mira = members.find((m) => m.id === "mira");
+  const mira = officerOf(data) ?? members.find((m) => m.id === OFFICER_ID);
+  const officerId = mira?.id ?? OFFICER_ID;
   // The same answer as goneIds(): dismissed here or excluded on the server (aboard.ts imports this file, so it is not called).
-  const away = gone.includes("mira") || !!mira?.excluded;
+  const away = gone.includes(officerId) || !!mira?.excluded;
   const bind =
     active.enabled &&
     !away &&
@@ -205,7 +205,7 @@ export function confirmSubscription(
   // Only a brand-new company elects the portrait; an existing officer is never re-elected, and one who left is not seated again.
   if (!mira && !away) members.push(officer(language, data));
   const assigned = members.map((m) =>
-    (active.enabled && m.id === target) || (bind && m.id === "mira") ? bindMember(m, active) : m,
+    (active.enabled && m.id === target) || (bind && m.id === officerId) ? bindMember(m, active) : m,
   );
   return { directory: { ...data, members: assigned, subscriptions }, bind };
 }
@@ -226,116 +226,6 @@ export function agentContext(member: Member) {
   ]
     .filter(Boolean)
     .join("\n");
-}
-
-const RAW_ID_RE = /^[a-z0-9]+(?:[-_:.][a-z0-9]+)*$/i;
-const foldSkill = (s: string) => s.normalize("NFKC").trim().toLowerCase().replaceAll("ё", "е");
-
-function buildCustomSkillPool(data: Directory, projectSkills?: readonly SkillLibraryEntry[]) {
-  const pool = new Map<string, NonNullable<Member["customSkills"]>[number]>();
-  const register = (id: string, label: string, instruction: string) => {
-    const cleanId = id.trim();
-    const cleanLabel = label.trim();
-    if (!cleanId || !cleanLabel || isPrivilegedSkillId(cleanId)) return;
-    const entry = { id: cleanId, label: cleanLabel, instruction: instruction.trim().slice(0, 2400) };
-    if (!pool.has(foldSkill(cleanLabel))) pool.set(foldSkill(cleanLabel), entry);
-    if (!pool.has(foldSkill(cleanId))) pool.set(foldSkill(cleanId), entry);
-  };
-  for (const item of projectSkills ?? []) {
-    if (item.source === "project") register(item.id, item.label, item.instruction ?? "");
-  }
-  for (const member of data.members) {
-    for (const custom of member.customSkills ?? []) {
-      register(custom.id, custom.label, custom.instruction);
-    }
-  }
-  return pool;
-}
-
-function resolveHiredSkills(
-  rawSkills: readonly string[] | undefined,
-  data: Directory,
-  projectSkills?: readonly SkillLibraryEntry[],
-) {
-  const customPool = buildCustomSkillPool(data, projectSkills);
-  const skills: string[] = [];
-  const customSkills: NonNullable<Member["customSkills"]> = [];
-  const seenSkills = new Set<string>();
-  const seenCustom = new Set<string>();
-  const addSkill = (value: string) => {
-    const key = foldSkill(value);
-    if (!key || seenSkills.has(key)) return;
-    seenSkills.add(key);
-    skills.push(value);
-  };
-  for (const raw of rawSkills ?? []) {
-    const trimmed = raw.trim();
-    if (!trimmed) continue;
-    if (foldSkill(trimmed) === WATCH_SKILL) {
-      addSkill(WATCH_SKILL);
-      continue;
-    }
-    if (isPrivilegedSkillId(trimmed)) continue;
-    const catalogId = resolveCatalogSkillId(trimmed);
-    if (catalogId) {
-      if (!isPrivilegedSkillId(catalogId)) addSkill(catalogId);
-      continue;
-    }
-    const custom = customPool.get(foldSkill(trimmed));
-    if (custom) {
-      if (!seenCustom.has(custom.id) && customSkills.length < maxCustomSkills) {
-        seenCustom.add(custom.id);
-        customSkills.push(custom);
-      }
-      addSkill(custom.id);
-      continue;
-    }
-    if (!RAW_ID_RE.test(trimmed)) addSkill(trimmed);
-  }
-  return { skills, ...(customSkills.length ? { customSkills } : {}) };
-}
-
-/** F06 P4: the profiles the plan chose for a hire (Brief.roleProfiles), as catalog ids once each; never the coordination. */
-function withPlanProfiles(member: Member, chosen: readonly string[] = []): Member {
-  const profiles = [...new Set(chosen)].filter((id) => !!profileOf(id) && !profileOf(id)?.officerOnly);
-  return profiles.length ? { ...member, profiles } : member;
-}
-
-export function staffPlan(
-  data: Directory,
-  plan: Brief,
-  projectSkills?: readonly SkillLibraryEntry[],
-): Directory {
-  const fallback = data.members.find((m) => m.id === "mira")?.subscriptionId;
-  const members = data.members.slice();
-  for (const { subscriptionId, ...planned } of plan.roles) {
-    // F91: a plan never assigns a lead, whatever its JSON carries; only the duty role reports
-    // to the first officer (defaults below), until the captain decides otherwise.
-    const { managerId: _lead, ...role }: Partial<Member> & Brief["roles"][number] = planned;
-    if (members.some((m) => m.id === role.id)) throw Error("Duplicate crew member");
-    const resolved = resolveHiredSkills(role.skills, data, projectSkills);
-    const duty = dutyOf(resolved.skills);
-    // Defaults come first; the role's own fields (id, role, skills, subscription) follow them.
-    const defaults: Partial<Member> = {
-      skillsetVersion: 3,
-      ...(duty?.department ? { department: duty.department } : {}),
-      ...(duty?.reportsToOfficer && members.some((m) => m.id === "mira") ? { managerId: "mira" } : {}),
-    };
-    // A role from the plan gives only its own fields: nothing else its JSON carries reaches the member.
-    const agent: Member = withPlanProfiles({
-      ...candidate({ ...data, members }),
-      ...defaults,
-      id: role.id,
-      role: role.role,
-      ...resolved,
-      kind: "agent",
-      subscriptionId: subscriptionId ?? fallback,
-    }, plan.roleProfiles?.[role.id]);
-    const sub = activeAccount(data, agent);
-    if (!sub) throw Error("Assigned subscription unavailable");
-    members.push(bindMember(agent, sub));
-  }
-  return declineDuties({ ...data, members }, plan.declinedDuties ?? []);
 }
 
 export function canReportTo(members: readonly Member[], person: string, manager: string) {

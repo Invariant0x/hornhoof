@@ -60,27 +60,6 @@ export function savePurpose(
   return Promise.resolve(true);
 }
 
-/** What an accepted brief changes: the main brief replaces the title, result and board; a branch brief only adds to the subgoals and tasks. */
-export function purposeAfterBrief(
-  purpose: Purpose,
-  tasks: readonly WorkItem[],
-  brief: { title: string; result?: string; subgoals?: Subgoal[]; tasks: WorkItem[] },
-  main: boolean,
-): Purpose {
-  const add = brief.subgoals ?? [];
-  const known = new Set(purpose.subgoals?.map((s) => s.id));
-  return {
-    title: main ? brief.title : purpose.title,
-    result: main ? brief.result : purpose.result,
-    board: main ? emptyBoard() : purpose.board,
-    subgoals: [
-      ...(purpose.subgoals ?? []).map((sub) => add.find((v) => v.id === sub.id) ?? sub),
-      ...add.filter((v) => !known.has(v.id)),
-    ],
-    tasks: [...tasks, ...brief.tasks],
-  };
-}
-
 /** The board shown: the purpose's once it is confirmed, an empty one before. */
 export function boardShown(purpose: Purpose, confirmed: boolean): Board {
   return confirmed ? purpose.board : emptyBoard();

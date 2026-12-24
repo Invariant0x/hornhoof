@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { conversationOf, isDialogue, mayRestoreThread } from "../ui/web/officerRules";
+import { conversationOf, mayRestoreThread } from "../ui/web/officerRules";
 
 test("only own text letters of the scope are the conversation", () => {
   const rows = [
@@ -16,12 +16,4 @@ test("saved lines replace the thread only for an owner, a thread and some lines"
   expect(mayRestoreThread(false, true, 1)).toBe(false);
   expect(mayRestoreThread(true, false, 1)).toBe(false);
   expect(mayRestoreThread(true, true, 0)).toBe(false);
-});
-
-test("the dialogue is an unconfirmed main thread, an unapproved draft included", () => {
-  expect(isDialogue(false, { kind: "main" })).toBe(true);
-  expect(isDialogue(true, { kind: "main" })).toBe(false);
-  expect(isDialogue(false, { kind: "main", draft: {} })).toBe(true);
-  expect(isDialogue(false, { kind: "branch" })).toBe(false);
-  expect(isDialogue(false, undefined)).toBe(false);
 });

@@ -17,6 +17,62 @@ const ORDER: &str =
     r#"{"action":"hire","role":"Operator","subscriptionId":"main","duty":"ops-task-watch"}"#;
 
 #[test]
+fn the_newcomers_of_a_plan_wait_once_and_a_duty_is_not_doubled() {
+    let input = json!({ "software": true, "seed": "x", "roles": [
+        { "id": "x-r1", "role": "Developer", "skills": ["web"] },
+        { "id": "x-r2", "role": "Architecture reviewer", "skills": [] },
+    ] });
+    let next = joined(&crew(), &input, "en")
+        .ok()
+        .flatten()
+        .expect("staged");
+    let ids: Vec<&Value> = list(&next, "hiring").iter().map(|q| &q["id"]).collect();
+    assert_eq!(ids, [&json!("x-r1"), &json!("x-r2"), &json!("x-watch")]);
+    assert_eq!(next["members"], crew()["members"]);
+    assert_eq!(
+        next["hiring"][1]["person"]["skills"],
+        json!(["eng-architecture-check"])
+    );
+    assert_eq!(joined(&next, &input, "en"), Ok(None));
+    let mut declined = crew();
+    declined["declinedDuties"] = json!(["ops-task-watch", "eng-architecture-check"]);
+    let none = json!({ "software": true, "seed": "x", "roles": [] });
+    assert_eq!(joined(&declined, &none, "en"), Ok(None));
+}
+
+#[test]
+fn a_newcomers_skills_go_into_the_profile_and_no_connection_is_told() {
+    let mut person = json!({});
+    let words = [
+        json!("Programming"),
+        json!("eng-programming"),
+        json!("Invoices"),
+        json!("Release notes"),
+        json!("web"),
+        json!("ops-schedule"),
+    ];
+    let own = json!({ "id": "custom-inv", "label": "Invoices", "instruction": "Count" });
+    let colleague = json!({ "customSkills": [own.clone()] });
+    learn(&mut person, &words, &[&colleague]);
+    assert_eq!(
+        person["skills"],
+        json!(["eng-programming", "custom-inv", "Release notes"])
+    );
+    assert_eq!(person["customSkills"], json!([own]));
+    let mut alone = crew();
+    alone["subscriptions"] = json!([]);
+    let none = json!({ "software": false, "seed": "x", "roles": [] });
+    assert!(joined(&alone, &none, "en").is_err());
+}
+
+#[test]
+fn a_yes_that_is_not_one_goes_back_to_the_officer() {
+    let said = said(r#"Go. {"approve":"true"}"#, true, "en");
+    assert_eq!(said["text"], "Go.");
+    assert!(said["refused"].is_string() && said["go"].is_null());
+}
+
+#[test]
 fn an_order_waits_in_the_queue_once_and_is_no_member_yet() {
     let next = order(&crew(), ORDER, "hire-r1").expect("staged");
     assert_eq!(next["members"], crew()["members"]);
@@ -173,10 +229,39 @@ fn only_the_first_officers_answer_is_heard() {
         email: String::new(),
         owner: false,
     };
-    assert_eq!(
-        step(&owner, &json!({ "do": "apply", "agent": "kai" })),
-        Ok(json!({}))
+    let heard = step_on(
+        &json!({ "do": "apply", "agent": "kai" }),
+        || Some(crew()),
+        |_| panic!("{} writes nothing", owner.name),
     );
+    assert_eq!(heard, Ok(json!({})));
+}
+
+/// F76: after the first officer is replaced, hiring is the successor's, and the excluded one's answer is not taken.
+#[test]
+fn the_successor_of_the_first_officer_hires() {
+    let mut crew = crew();
+    crew["members"][1]["excluded"] = json!({ "by": "owner", "at": 1 });
+    crew["members"].as_array_mut().unwrap().push(json!(
+        {"id":"ada","kind":"agent","role":"Coordinator","name":"Ada","subscriptionId":"main"}
+    ));
+    let record = std::cell::RefCell::new(crew);
+    let answer = |agent: &str| {
+        step_on(
+            &json!({ "do": "apply", "agent": agent, "requestId": agent, "text": ORDER }),
+            || Some(record.borrow().clone()),
+            |edit| {
+                let next = edit(&record.borrow());
+                next.map(|next| *record.borrow_mut() = next).is_some()
+            },
+        )
+    };
+    answer("mira").unwrap();
+    assert!(record.borrow()["hiring"].is_null());
+    answer("ada").unwrap();
+    let hiring = record.borrow()["hiring"].clone();
+    assert_eq!(hiring[0]["id"], "hire-ada");
+    assert_eq!(hiring[0]["person"]["managerId"], "ada");
 }
 
 /// A computer that is off, or a subscription that changed, holds its own hire only. The crew's `online` of
@@ -216,10 +301,9 @@ fn every_hire_that_can_be_configured_is_in_turn() {
 /// and tells it again.
 #[test]
 fn an_answer_is_not_taken_while_the_crew_cannot_be_read() {
-    let who = app_platform::documents::crew_principal("inbox", "inbox");
     let input = json!({ "do": "apply", "agent": "mira", "requestId": "r1", "text": ORDER });
     assert_eq!(
-        step_on(&who, &input, || None),
+        step_on(&input, || None, |_| false),
         Err(app_platform::operations::OperationError::Internal)
     );
 }

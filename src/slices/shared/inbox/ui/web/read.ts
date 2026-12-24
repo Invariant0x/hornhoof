@@ -3,8 +3,8 @@ import { api } from "#api";
 import { sanitizePublicHistory } from "./hostInbox";
 
 /** READ: the signed-in person's unread lines and the last line an agent said to them; one summary for every screen. */
-/** `plan`: the newest plan the officer showed in the person's talk, as its JSON block; `go` names the answer that took the person's yes to it. */
-export type InboxSummary = { unread: number; plan?: { id: string; block: string; go?: string }; writing?: readonly string[]; latest?: { agentId: string; id: string; body: string; unread: boolean } };
+/** `plan`: the newest plan the officer showed in the person's talk and nobody started yet, as its JSON block. */
+export type InboxSummary = { unread: number; plan?: { id: string; block: string }; writing?: readonly string[]; latest?: { agentId: string; id: string; body: string; unread: boolean } };
 
 export type SummaryPorts = {
   get(signal?: AbortSignal): Promise<InboxSummary>;
@@ -13,11 +13,7 @@ export type SummaryPorts = {
 
 const SUMMARY_PATH = "/api/shared/inbox/summary";
 const READ_THROUGH_PATH = "/api/shared/inbox/read-through";
-const PLAN_CLOSED_PATH = "/api/shared/inbox/plan-closed";
 
-/** "Cancel" on the officer's plan: the server keeps it closed, over reloads and on every device. */
-export const closePlan = (agentId: string, through: string) =>
-  api(PLAN_CLOSED_PATH, { method: "POST", body: JSON.stringify({ conversation: directConversation(agentId), through }) });
 /** How often the one summary is asked again while the page is visible. */
 const SUMMARY_MS = 10_000;
 

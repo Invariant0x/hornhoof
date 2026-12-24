@@ -110,16 +110,6 @@ export function saveTasks<P extends { tasks: WorkItem[]; subgoals?: Subgoal[] }>
   return Promise.resolve(true);
 }
 
-/** Whether a requested launch may run: the task has the agent among its owners, the project is linked and running. */
-export function mayLaunch(
-  tasks: readonly WorkItem[],
-  launch: { taskId: string; agentId: string },
-  state: { canLink: boolean; paused: boolean },
-): WorkItem | undefined {
-  const task = tasks.find((t) => t.id === launch.taskId);
-  return task?.ownerIds.includes(launch.agentId) && state.canLink && !state.paused ? task : undefined;
-}
-
 /** Materials earned by this browser: three for each completed task of the ledger. */
 export const earnedMaterials = (ledger: { completed: readonly unknown[] }) => 3 * ledger.completed.length;
 

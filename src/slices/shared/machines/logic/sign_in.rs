@@ -1,7 +1,7 @@
 //! F98: the owner moves a subscription's sign-in between computers of the fleet (`local` is the ship itself). The ship
 //! only carries it: from the answer of one computer into the order to another, through memory, never into a record or a log.
 use super::{
-    DataResult, Error, Result, Service, Shared, ask_newer, ask_node, local, policy, same_version,
+    DataResult, Error, Result, Service, Shared, ask_newer, ask_node, policy, same_version,
 };
 use app_core::access::{Access, Delegated, Principal};
 use app_platform::work::written_machine;
@@ -31,11 +31,12 @@ pub(super) struct Release {
     profile_id: String,
 }
 
-fn owner_at_the_screen<'a>(
+/// The captain, from their computer, a phone or the published address alike; no agent and no paired machine.
+fn the_captain<'a>(
     access: &'a Access,
     delegated: &Option<Extension<Delegated>>,
 ) -> Result<&'a Principal> {
-    if delegated.is_some() || access.external {
+    if delegated.is_some() {
         return Err(Error::DENIED);
     }
     access
@@ -95,11 +96,11 @@ pub(super) async fn copy(
     delegated: Option<Extension<Delegated>>,
     Json(wanted): Json<Move>,
 ) -> DataResult {
-    let who = owner_at_the_screen(&access, &delegated)?;
+    let who = the_captain(&access, &delegated)?;
     if wanted.from == wanted.to || wanted.profile_id.is_empty() {
         return Err(Error::INVALID);
     }
-    let dir = local(&access, dir)?;
+    let dir = dir.ok_or(Error::STORAGE)?;
     if wanted.to != LOCAL {
         answers_now(&dir, &wanted.to).await?;
     }
@@ -132,8 +133,8 @@ pub(super) async fn release(
     delegated: Option<Extension<Delegated>>,
     Json(wanted): Json<Release>,
 ) -> DataResult {
-    owner_at_the_screen(&access, &delegated)?;
-    let dir = local(&access, dir)?;
+    the_captain(&access, &delegated)?;
+    let dir = dir.ok_or(Error::STORAGE)?;
     let left = (wanted.machine, wanted.profile_id);
     dir.update(|book| {
         if !book.leftovers.contains(&left) {
@@ -237,6 +238,33 @@ mod tests {
         };
         let released = release(State(None), access(), None, Json(taken)).await;
         assert_eq!(released.err(), Some(Error::DENIED));
+    }
+
+    #[tokio::test]
+    async fn the_captain_carries_a_sign_in_through_the_published_address_too() {
+        let access = |owner| {
+            Extension(Access {
+                user: Some(Principal {
+                    id: "cap".into(),
+                    name: "Captain".into(),
+                    email: String::new(),
+                    owner,
+                }),
+                external: true,
+                begin: Arc::new(|_| None),
+                end: Arc::new(String::new),
+            })
+        };
+        let release_as = |owner| {
+            let wanted = Release {
+                machine: LOCAL.into(),
+                profile_id: "p1".into(),
+            };
+            release(State(None), access(owner), None, Json(wanted))
+        };
+        // Past the check there is no fleet here to work with.
+        assert_eq!(release_as(true).await.err(), Some(Error::STORAGE));
+        assert_eq!(release_as(false).await.err(), Some(Error::DENIED));
     }
 
     #[test]

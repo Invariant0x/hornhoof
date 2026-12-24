@@ -3,7 +3,7 @@
 import { expect, test, vi } from "vitest";
 import type { Directory } from "@contract";
 import { discuss } from "../ui/web/mission";
-import type { Discussion, Line } from "../ui/web/plan";
+import type { Discussion, Line } from "../ui/web/protocol";
 
 const team: Directory = {
   members: [{ id: "mira", name: "Mira", role: "First officer", kind: "agent", skills: [] }],
@@ -17,7 +17,7 @@ const FILES = [
 
 async function turn(thread: Discussion, files?: readonly string[]) {
   const send = vi.fn(async (_prompt: string, _history: readonly Line[], _visible: string) => "Понял, смотрю.");
-  const reply = await discuss(thread, "Вот макет главной страницы", send, "", team, "ru", undefined, files);
+  const reply = await discuss(thread, "Вот макет главной страницы", send, "", team, "ru", files);
   const [prompt, history, visible] = send.mock.calls[0] ?? ["", [], ""];
   return { reply, prompt, history, visible };
 }

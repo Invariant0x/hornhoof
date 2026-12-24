@@ -6,7 +6,6 @@ export { sanitizePublicHistory, useInboxDelivery, type HostInboxPorts } from "./
 export { directScope, historyFromLog, joinPrompts } from "./prompts";
 export { useQueue } from "./useQueue";
 export { CREW_GROUP_ID, createGroup, listGroups, loadGroup, sendGroup, type GroupDraft, type GroupMessage, type GroupMessages } from "./groups";
-export { awaitDecision } from "./decision";
-export { closePlan, directConversation, freshFor, publicLine, useInboxSummary, type InboxSummary } from "./read";
+export { directConversation, freshFor, publicLine, useInboxSummary, type InboxSummary } from "./read";
 export { deliverLetter, repairLetter, savedError, wasSavedError, type InboxForSend, type QueueLetter, type StoredLetter } from "./receipts";
 export { conversationBubbles, mergeLines, publicLines, savedDirectLines, type ChatLine, type ChatRow } from "./chat";

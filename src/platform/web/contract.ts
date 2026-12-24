@@ -515,32 +515,6 @@ export type MembershipProps = Partial<Feature> & {
   externalLink?: import("react").ReactNode;
   onBack?: () => void;
 };
-/** F54→F55: a department the first officer proposed inside the plan. The captain's one approval of the plan covers it. */
-export type PlanDepartment = {
-  /** 1..80 characters; a repeat is told by the folded name. */
-  name: string;
-  /** Up to 400 characters. */
-  purpose: string;
-  /** An agent of the crew or a `roles[].id` of this plan; never the captain or a person. */
-  leadId?: string;
-  /** Ids of `tasks` of this plan; one task belongs to at most one department. The tasks stay on the F07 board. */
-  taskIds: string[];
-};
-/** One task the approval of a plan starts: the task and the agent that works on it. */
-export type PlanLaunch = { taskId: string; agentId: string };
-export type Brief = {
-  title: string;
-  result: string;
-  subgoals?: Subgoal[];
-  roles: { id: string; role: string; skills: string[]; subscriptionId?: string }[];
-  tasks: WorkItem[];
-  /** F06 P4: the catalog profiles the plan chose for a new role, keyed by its role id (`roles` keeps its locked shape). */
-  roleProfiles?: Record<string, string[]>;
-  /** F95: the recommended duties the captain unchecked in the approved plan. */
-  declinedDuties?: string[];
-  /** F54→F55: departments of the plan. Absent means none; a plan without them is accepted and started as before. */
-  departments?: PlanDepartment[];
-};
 export type ProviderLinkProps = {
   endpoint?: string;
   provider: ProviderName;

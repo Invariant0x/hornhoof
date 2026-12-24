@@ -18,10 +18,6 @@ pub(super) const FACTS: Facts = Facts {
         .who(Who::Owner)
         .closed()
         .pause(Pause::Hold),
-        Route::new(Sub::Pattern("/*/media/pin"), Methods::Only(&[Method::POST]))
-            .who(Who::Owner)
-            .closed()
-            .pause(Pause::Hold),
         Route::new(
             Sub::Pattern("/*/media/*/keep"),
             Methods::Only(&[Method::POST]),

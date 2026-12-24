@@ -722,7 +722,8 @@ export default function View({
                     {...{ confirmed, locked, change, departments, data, tab, go, machineResources, onSignIn }}
                     onAdd={canStart({ onLive, canLink }) && !locked ? computers.add : undefined}
                     say={refuse}
-                    computers={canLink === false ? undefined : computers}
+                    // F98: the captain moves agents from any way in, a phone and the published address too.
+                    computers={onChange ? computers : undefined}
                     groupBy={groups[tab]}
                     items={filtered}
                     selected={openCard}

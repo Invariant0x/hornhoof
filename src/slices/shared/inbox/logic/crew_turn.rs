@@ -1,6 +1,5 @@
 //! A private chat turn can carry one explicitly authored public note. The inbox keeps the reply
 //! in the private thread and publishes only the note after the letter has been durably settled.
-use super::super::off_tab_worker::OFFICER;
 use super::super::{
     ClaimedBatch, DeliveryKind, Failure, InboxState, MailboxFile, is_public_direct_source,
 };
@@ -79,7 +78,8 @@ pub(in super::super) async fn context(
     let who = crew_principal(agent, agent);
     let (_, crew) = group(state, CREW_ID, &who).await.ok()?;
     let agent_id = agent.to_owned();
-    let officers = (agent == OFFICER).then(|| crew.clone());
+    let officer = state.officer().as_deref() == Some(agent);
+    let officers = officer.then(|| crew.clone());
     let waits = match &officers {
         Some(crew) => waiting_for(state, crew).await,
         None => Default::default(),
@@ -145,17 +145,17 @@ pub(in super::super) async fn context(
 {data}"
     );
     // The letter that sets a hire up asks for JSON alone.
-    if agent == OFFICER && !batch.scope.starts_with("plan:hire:") {
+    if officer && !batch.scope.starts_with("plan:hire:") {
         let hiring = super::super::hire_step(state, json!({ "do": "instruction" })).await;
         if let Some(rule) = hiring["instructions"].as_str().filter(|r| !r.is_empty()) {
             context.push('\n');
             context.push_str(rule);
         }
     }
-    if agent == OFFICER {
+    if officer {
         context.push_str(BOARD_OF_THE_OFFICER);
     }
-    if agent == OFFICER
+    if officer
         && let Ok(Some((needed, room, waits))) = tokio::task::spawn_blocking(|| {
             app_platform::storage::Store::configured().storage_shortfall()
         })
@@ -356,10 +356,10 @@ fn say(doc: &mut MailboxFile, origin: &str, said: &str, now: u64) -> Option<Stri
         human_read: false,
         response_text: Some(said.to_owned()),
         plan: None,
-        go: false,
         response_compacted: false,
         owners_word: false,
         completed_at_ms: Some(now),
+        received_ms: None,
         batch_id: None,
         origin: None,
         awaits: None,

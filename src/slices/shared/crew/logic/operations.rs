@@ -19,6 +19,7 @@ pub(super) fn handle(who: &Principal, op: &str, input: Value) -> Result<Value, O
     match op {
         "vote" => Ok(super::api::decisions::vote(who, input)),
         "hire_step" => super::api::hire::step(who, &input),
+        "join_plan" => super::api::hire::join(who, &input),
         "enroll_agent" => {
             let spec = parse_enroll(&input)?;
             let seen = RefCell::new(None);

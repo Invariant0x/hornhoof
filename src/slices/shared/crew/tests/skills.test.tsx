@@ -3,8 +3,8 @@ import { expect, test, vi } from "vitest";
 import type { Member, Directory } from "@contract";
 import { LocaleProvider } from "#locale";
 import View from "../ui/web/view";
-import { agentPrompt, skillIds, listSkills, skillLibraryOptions } from "../ui/web/skills";
-import { agentContext, galleryCast, localizeTeam, officer, staffPlan } from "../ui/web/staffing";
+import { agentPrompt, skillIds, listSkills } from "../ui/web/skills";
+import { agentContext, galleryCast, localizeTeam, officer } from "../ui/web/staffing";
 
 const member: Member = {
   id: "mira",
@@ -298,92 +298,4 @@ test("the market skills stay in the library as plain instruction text: no rights
   // A person who already has such a skill keeps it, and may still create their own.
   const kept = { ...member, skills: ["markets-strategy-check"], customSkills: [] };
   expect(skillIds(kept)).toEqual(["markets-strategy-check"]);
-});
-
-test("F54 hiring assigns selected catalog and project skill blocks without granting privileged rights or mutating existing crew", () => {
-  const catalogOptions = skillLibraryOptions("ru");
-  expect(catalogOptions.some((o) => o.id === "ops-technical-documentation" && o.label === "Техническая документация")).toBe(true);
-  expect(catalogOptions.some((o) => o.id === "user-research")).toBe(true);
-  expect(catalogOptions.some((o) => ["ops-task-watch", "ops-schedule", "ops-meeting", "mission-dialogue"].includes(o.id))).toBe(false);
-
-  const base: Directory = {
-    members: [
-      { id: "captain", name: "Мария", kind: "human", role: "Капитан" },
-      { ...member, subscriptionId: "sub-1" },
-    ],
-    subscriptions: [
-      {
-        id: "sub-1",
-        name: "Local model",
-        provider: "Local model",
-        profileId: "p-local",
-        machineId: "m-1",
-        ownerId: "captain",
-        enabled: true,
-      },
-    ],
-    machines: [{ id: "m-1", name: "keel", online: true, platform: "Darwin" }],
-  };
-
-  const hired = staffPlan(
-    base,
-    {
-      title: "Запуск справочника",
-      result: "Готовый справочник",
-      roles: [
-        {
-          id: "role-editor",
-          role: "Технический редактор",
-          skills: [
-            "Техническая документация",
-            "Check list",
-            "Регламент проекта",
-            "ops-schedule",
-            "ops-meeting",
-            "mission-dialogue",
-            "sys-admin-root",
-            "admin",
-            "data-viz",
-            "ops:root",
-          ],
-          subscriptionId: "sub-1",
-        },
-        {
-          id: "role-watch",
-          role: "Дежурный операционный специалист",
-          skills: ["ops-task-watch"],
-          subscriptionId: "sub-1",
-        },
-      ],
-      tasks: [],
-    },
-    [{ id: "project-reglament", label: "Регламент проекта", source: "project", instruction: "Сверяй термины по глоссарию." }],
-  );
-
-  // Existing people and subscriptions remain untouched.
-  expect(hired.subscriptions).toEqual(base.subscriptions);
-  expect(hired.members[0]).toEqual(base.members[0]);
-  expect(hired.members[1]).toEqual(base.members[1]);
-
-  const editor = hired.members.find((m) => m.id === "role-editor")!;
-  expect(editor.subscriptionId).toBe("sub-1");
-  expect(editor.skills).toEqual(["ops-technical-documentation", "custom-27", "project-reglament"]);
-  expect(editor.customSkills?.map((c) => c.id)).toEqual(["custom-27", "project-reglament"]);
-  // Privileged and arbitrary raw IDs never grant rights or enter the profile.
-  expect(editor.skills).not.toContain("ops-schedule");
-  expect(editor.skills).not.toContain("ops-meeting");
-  expect(editor.skills).not.toContain("mission-dialogue");
-  expect(editor.skills).not.toContain("sys-admin-root");
-  expect(editor.skills).not.toContain("admin");
-  expect(editor.skills).not.toContain("data-viz");
-  expect(editor.skills).not.toContain("ops:root");
-
-  const compiled = agentPrompt(editor, "ru");
-  expect(compiled).toContain("Техническая документация");
-  expect(compiled).toContain("Read the brief first.");
-  expect(compiled).toContain("Сверяй термины по глоссарию.");
-
-  const watch = hired.members.find((m) => m.id === "role-watch")!;
-  expect(watch.skills).toEqual(["ops-task-watch"]);
-  expect(watch.department).toBe("Operations");
 });
