@@ -5,7 +5,7 @@ use axum::http::StatusCode;
 use std::{
     future::Future,
     pin::Pin,
-    sync::{Arc, LazyLock, Mutex as StdMutex},
+    sync::{Arc, LazyLock, Mutex as StdMutex, Weak},
     time::{Duration, Instant},
 };
 use tokio::sync::Mutex;
@@ -61,27 +61,49 @@ pub(super) fn register(lines: impl Fn() -> Option<Arc<dyn Lines>> + Send + 'stat
     all.push(Box::new(lines));
 }
 
-/// Makes room for one more line and takes it; `false`: every line is at work, the caller is busy.
-pub(super) async fn room() -> bool {
+/// A line's place among those just started; the line holds it while it lives.
+pub(super) type Place = Arc<()>;
+
+/// The lines just started, one at a time: lines asked for at the same moment would each see the same room.
+pub(super) struct Starts(Mutex<Vec<(Instant, Weak<()>)>>);
+
+impl Starts {
+    pub(super) const fn new() -> Self {
+        Self(Mutex::const_new(Vec::new()))
+    }
+
+    /// Makes room for one more line and takes it; `None`: every line is at work, the caller is busy.
+    pub(super) async fn take(
+        &self,
+        lines: &[Arc<dyn Lines>],
+        free: impl Fn() -> Option<u64> + Send + Sync,
+    ) -> Option<Place> {
+        let mut started = self.0.lock().await;
+        // One that ended, or did not start after all, has given its place back.
+        started.retain(|(at, line)| at.elapsed() < GROWING && line.strong_count() > 0);
+        let growing = started.len() as u64;
+        let fits = || free().is_none_or(|free| free >= LINE * (growing + 1));
+        if !make_room(lines, growing > 0, fits).await {
+            return None;
+        }
+        let place = Place::default();
+        started.push((Instant::now(), Arc::downgrade(&place)));
+        Some(place)
+    }
+}
+
+/// [`Starts::take`] of this server's lines and this machine's memory.
+pub(super) async fn room() -> Option<Place> {
     // A test starts its lines whatever the machine that runs it has free.
     if cfg!(test) {
-        return true;
+        return Some(Place::default());
     }
-    // One at a time: lines asked for at the same moment would each see the same room.
-    static STARTED: Mutex<Vec<Instant>> = Mutex::const_new(Vec::new());
-    let mut started = STARTED.lock().await;
-    started.retain(|at| at.elapsed() < GROWING);
+    static STARTS: Starts = Starts::new();
     let lines: Vec<_> = {
         let all = ALL.lock().unwrap_or_else(|e| e.into_inner());
         all.iter().filter_map(|held| held()).collect()
     };
-    let growing = started.len() as u64;
-    let fits = || app_platform::memory::free().is_none_or(|free| free >= LINE * (growing + 1));
-    let taken = make_room(&lines, growing > 0, fits).await;
-    if taken {
-        started.push(Instant::now());
-    }
-    taken
+    STARTS.take(&lines, app_platform::memory::free).await
 }
 
 /// When one more does not fit, the longest idle line of whatever kind ends for it, one and no more: the

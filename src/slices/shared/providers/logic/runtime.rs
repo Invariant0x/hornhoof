@@ -110,6 +110,7 @@ struct Live {
     gateway: Option<Arc<Gateway>>,
     session: Option<Arc<Session>>,
     pane: Option<Arc<Viewer>>,
+    place: Option<super::capacity::Place>,
 }
 
 struct Room {
@@ -150,6 +151,7 @@ impl Room {
                 gateway: None,
                 session: None,
                 pane: None,
+                place: None,
             }),
             last: StdMutex::new(Instant::now()),
         }
@@ -215,14 +217,15 @@ impl Room {
         if let Some(old_session) = live.session.take() {
             old_session.stop().await;
         }
+        live.place = None;
         if pause::is_paused() {
             return Err(StatusCode::CONFLICT);
         }
         let bin = opencode_bin()?;
         super::room_to_launch().await?;
-        if !super::capacity::room().await {
+        let Some(place) = super::capacity::room().await else {
             return Err(super::capacity::FULL);
-        }
+        };
         let upstream = rt
             .upstream(&self.binding, self.kind == Kind::LocalModel)
             .await?;
@@ -271,6 +274,7 @@ impl Room {
         }
         live.gateway = Some(gw.clone());
         live.session = Some(session.clone());
+        live.place = Some(place);
         Ok((gw, session))
     }
 
@@ -574,6 +578,7 @@ impl Room {
         if let Some(session) = live.session.take() {
             session.stop().await;
         }
+        live.place = None;
     }
 
     fn stop_sync_live(live: &mut Live) {
@@ -584,6 +589,7 @@ impl Room {
         if let Some(session) = live.session.take() {
             session.stop_sync();
         }
+        live.place = None;
     }
 }
 

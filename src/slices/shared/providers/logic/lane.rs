@@ -515,6 +515,8 @@ pub(super) struct NativeLane {
     task_copies: Option<LaneTask>,
     /// A2: what this line takes keys with, until the lane goes.
     vault: Option<super::vault_line::VaultLine>,
+    /// Its place among the lines just started ([`capacity::room`]), until it ends.
+    place: Mutex<Option<capacity::Place>>,
     /// F91 A: with a copy, the line that starts the CLI through the copy's entry (`Lent::enter`), made once
     /// in [`NativeLane::start`]; without one, the CLI starts as it is.
     entered: Option<(PathBuf, Vec<String>)>,
@@ -1134,6 +1136,7 @@ impl NativeLane {
             copy,
             task_copies,
             vault,
+            place: Mutex::new(None),
             entered: None,
             home,
             account: target.home.clone(),
@@ -1257,6 +1260,7 @@ impl NativeLane {
             // The socket is the next line's from now on: letting this one go later (`Drop`) kills nothing.
             self.started.store(false, Ordering::SeqCst);
         }
+        *self.place.lock().unwrap_or_else(|e| e.into_inner()) = None;
         // Liza B: the turn in the task's copy ended with the lane; task-copies takes its mark away, that
         // turn's own (H2). N4: the lane is revoked and its CLI killed before, so no turn of it runs on
         // unmarked; with the token no other turn's mark goes with it.
@@ -2518,11 +2522,12 @@ impl Lanes {
             let lanes = self.clone();
             capacity::register(move || Some(Arc::new(lanes.clone())));
         });
-        if !capacity::room().await {
+        let Some(place) = capacity::room().await else {
             return Err(BUSY.into());
-        }
+        };
         match NativeLane::start(&target.id, agent, target, spec, task, self).await {
             Ok(lane) => {
+                *lane.place.lock().unwrap_or_else(|e| e.into_inner()) = Some(place);
                 if let Ok(mut m) = self.ended.lock() {
                     m.remove(&key);
                 }

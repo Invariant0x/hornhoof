@@ -1,6 +1,6 @@
 //! Room for one more line: the answer about memory is handed in.
 
-use super::{Lines, Step, make_room};
+use super::{LINE, Lines, Starts, Step, make_room};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -73,4 +73,26 @@ async fn with_every_line_at_work_the_caller_is_busy() {
 async fn with_no_line_at_all_one_starts_anyway() {
     assert!(ask([&[], &[]], 0, false).await.0);
     assert!(ask([&[Some(3)], &[]], 0, false).await.0);
+}
+
+#[tokio::test]
+async fn a_start_counts_only_while_its_line_lives() {
+    let starts = Starts::new();
+    let one = || Some(LINE);
+    let line = starts.take(&[], one).await.expect("the first line");
+    assert!(starts.take(&[], one).await.is_none(), "it is still there");
+    // The line ended, or its start failed after it got its place.
+    drop(line);
+    assert!(
+        starts.take(&[], one).await.is_some(),
+        "its place stayed taken"
+    );
+}
+
+#[tokio::test]
+async fn lines_asked_for_at_once_see_each_other() {
+    let starts = Starts::new();
+    let one = || Some(LINE);
+    let (a, b) = tokio::join!(starts.take(&[], one), starts.take(&[], one));
+    assert!(a.is_some() != b.is_some());
 }
