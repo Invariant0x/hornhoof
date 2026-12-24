@@ -315,7 +315,7 @@ pub fn send_code(stand: &Stand, code: &str, slack: &str, dm: &str) -> Result<Str
     let now = stand.engine.now();
     stand
         .engine
-        .change(|s| s.request_link(code, slack, slack, dm, now))
+        .change(|s| s.request_link(code, slack, dm, now))
         .unwrap_or(Err("storage_unavailable"))
 }
 

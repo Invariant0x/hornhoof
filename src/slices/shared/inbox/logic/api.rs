@@ -2551,7 +2551,7 @@ async fn settle_complete(
         let step = json!({ "do": "said", "text": text, "ownersWord": owners });
         said = hire_step(state, step).await;
     }
-    // Outside the captain's own talk no repair letter follows, so a block that cannot be read is left as written.
+    // Outside the captain's own talk an answer of which nothing can be taken is left as written.
     if !scope.starts_with("direct:") && said["refused"].is_string() && said["partly"] != true {
         said = Value::Null;
     }
@@ -2636,17 +2636,19 @@ async fn settle_complete(
         doc.answers_owed.retain(|owed| owed["do"] != "approve");
     }
     doc.answers_owed.extend(start.clone());
+    let board = (!refused.is_empty())
+        .then(|| format!("The board did not take this of what you asked: {refused}"));
     let unread = unread
         .map(|why| {
-            let mut why = format!("A block of your last answer was not taken: {why}. Send only that one again with a few words.");
-            if !refused.is_empty() {
-                why.push_str(&format!(" The board did not take this of what you asked: {refused}"));
-            }
-            why
+            let why = format!("A block of your last answer was not taken: {why}. Send only that one again with a few words.");
+            board
+                .iter()
+                .fold(why, |why, board| format!("{why} {board}"))
         })
-        .or(idle)
-        .zip(captain)
-        .filter(|_| again);
+        .or(idle);
+    // The captain's talk carries word of a block; with none, and of the board alone, it is a letter of the board.
+    let captain = captain.filter(|_| unread.is_some());
+    let unread = unread.or(board).filter(|_| again);
     let told = format!("{REPAIR}{}", lease.claim_id);
     state.save_doc(recipient, doc).await?;
     groups::settled(state, &lease.scope);
@@ -2662,23 +2664,18 @@ async fn settle_complete(
             eprintln!("[inbox] a started plan stayed open");
         }
     }
-    if let Some((why, captain)) = unread {
+    if let Some(why) = unread {
         // Apart: this agent's lock is still held here.
         let (state, agent) = (state.clone(), recipient.to_owned());
         tokio::spawn(async move {
-            if !state.put_repair_letter(&agent, captain, &told, &why).await {
-                eprintln!("[inbox] the officer could not be told why their block was not taken");
-            }
-        });
-    } else if again && !refused.is_empty() {
-        let (state, agent) = (state.clone(), recipient.to_owned());
-        let why = format!("The board did not take this of what you asked: {refused}");
-        tokio::spawn(async move {
-            if port::send(&state, "task-turns", &agent, &told, &why, None)
-                .await
-                .is_err()
-            {
-                eprintln!("[inbox] the officer could not be told what the board refused");
+            let sent = match captain {
+                Some(captain) => state.put_repair_letter(&agent, captain, &told, &why).await,
+                None => port::send(&state, "task-turns", &agent, &told, &why, None)
+                    .await
+                    .is_ok(),
+            };
+            if !sent {
+                eprintln!("[inbox] the officer could not be told what was not taken");
             }
         });
     }

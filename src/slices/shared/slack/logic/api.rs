@@ -7,6 +7,8 @@
 mod admin;
 #[path = "answers.rs"]
 mod answers;
+#[path = "codes.rs"]
+mod codes;
 #[path = "content.rs"]
 mod content;
 #[path = "engine.rs"]
@@ -167,7 +169,7 @@ async fn overview(State(engine): State<Arc<Engine>>, access: Option<Extension<Ac
         .read(|s| {
             let link = match (s.links.get(&me.id), s.pending.get(&me.id)) {
                 (_, Some(p)) if p.expires_at > now => json!({
-                    "state": "pending", "slackId": p.slack_id, "slackName": p.slack_name, "expiresAt": p.expires_at,
+                    "state": "pending", "slackId": p.slack_id, "expiresAt": p.expires_at,
                 }),
                 (Some(l), _) => json!({
                     "state": "linked", "slackId": l.slack_id, "linkedAt": l.linked_at, "threads": l.threads.len(),

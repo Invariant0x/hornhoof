@@ -12,6 +12,8 @@ const MEDIA: &str = "shared/message-media";
 const BOARD: &str = "shared/assignments";
 const DEPARTMENTS: &str = "shared/departments";
 const CAPTAIN: &str = "captain";
+/// The roles crew takes for its first officer: in a plan such a role is the officer themselves.
+const OFFICER_ROLES: &str = include_str!("../../crew/contract/officer-roles.json");
 
 pub(super) fn handle(who: &Principal, op: &str, input: Value) -> Result<Value, OperationError> {
     match op {
@@ -142,6 +144,7 @@ fn planned(plan: &Value, crew: &Value, officer: &str, seed: &str) -> Planned {
     // when some of them have joined already.
     let mut seen: Vec<String> = Vec::new();
     let mut software = false;
+    let officers: Vec<String> = serde_json::from_str(OFFICER_ROLES).unwrap_or_default();
     for branch in rows(plan, "branches") {
         let goal = format!("{seed}-s{}", subgoals.len() + 1);
         subgoals.push(json!({
@@ -154,9 +157,8 @@ fn planned(plan: &Value, crew: &Value, officer: &str, seed: &str) -> Planned {
             software |= task["area"] == "software";
             let owner = match role.as_str() {
                 "captain" | "капитан" | "capitão" => CAPTAIN.to_owned(),
-                "first officer" | "first mate" | "старпом" | "старший помощник" | "imediato" => {
-                    officer.to_owned()
-                }
+                word if officers.iter().any(|o| o == word) => officer.to_owned(),
+                "first mate" | "старший помощник" | "imediato" => officer.to_owned(),
                 _ => {
                     let number = match seen.iter().position(|r| *r == role) {
                         Some(at) => at,

@@ -407,7 +407,15 @@ impl Engine {
         let mut kept = 0;
         self.change(|s| {
             for m in found {
-                kept += usize::from(s.keep(Some(cursor), m));
+                let (user, channel) = (m.user.clone(), m.channel.clone());
+                match s.keep(Some(cursor), m) {
+                    Ok(taken) => kept += usize::from(taken),
+                    // A linked person is told to wait, at most once a window; a stranger is not.
+                    Err(()) if s.member_by_slack(&user).is_some() => {
+                        self.notice(s, &user, &channel, "too_many_messages");
+                    }
+                    Err(()) => {}
+                }
             }
             if let Some(ts) = newest {
                 s.advance(cursor, ts);

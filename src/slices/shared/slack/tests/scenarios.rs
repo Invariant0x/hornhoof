@@ -251,3 +251,57 @@ async fn a_link_follows_the_direct_channel_of_another_app_and_the_answer_is_stil
     );
     assert_eq!(held.awaiting.len(), 1, "the answer has somewhere to go");
 }
+
+#[tokio::test]
+async fn a_linked_person_with_a_full_queue_is_told_once_and_a_stranger_is_not() {
+    let stand = Stand::new();
+    stand.connect_app();
+    stand.link("anna", "U1", "D1", false);
+    let _ = stand.engine.change(|s| {
+        for n in 0..1000 {
+            let user = if n < 200 { "U1" } else { "U7" };
+            s.incoming
+                .push(incoming("D7", &format!("{n}.1"), user, "waiting"));
+        }
+    });
+    stand.fake.set(
+        "conversations.list",
+        Ok(json!({ "ok": true, "channels": [
+            { "id": "D1", "user": "U1", "is_im": true },
+            { "id": "D9", "user": "U9", "is_im": true },
+        ] })),
+    );
+    for (channel, user) in [("D1", "U1"), ("D9", "U9")] {
+        stand.fake.set(
+            &format!("conversations.history#{channel}"),
+            Ok(json!({ "ok": true, "messages": [
+                { "ts": "1700000002.000100", "user": user, "text": "two" },
+                { "ts": "1700000001.000100", "user": user, "text": "one" },
+            ] })),
+        );
+    }
+    stand.engine.poll_once().await.ok();
+    let state = state_of(&stand);
+    assert_eq!(state.incoming.len(), 1000);
+    let told: Vec<&str> = state.outgoing.iter().map(|o| o.channel.as_str()).collect();
+    assert_eq!(told, ["D1"]);
+    assert!(state.outgoing[0].text.starts_with("Too many messages"));
+}
+
+#[tokio::test]
+async fn a_letter_too_long_to_go_is_told_as_not_delivered_and_the_next_one_passes() {
+    let stand = Stand::new();
+    stand.anna_with_mira();
+    stand.in_thread(&[
+        ("1700000001.000100", "far too long"),
+        ("1700000002.000100", "short"),
+    ]);
+    lock(&stand.inbox.answers).push_back(Ok((413, Value::Null)));
+    round(&stand).await;
+    assert_eq!(stand.inbox.sends(), 2);
+    let state = state_of(&stand);
+    assert!(state.incoming.is_empty());
+    assert_eq!(state.awaiting.len(), 1);
+    let told: Vec<&str> = state.outgoing.iter().map(|o| o.text.as_str()).collect();
+    assert_eq!(told, ["The message was not delivered. Open the app."]);
+}

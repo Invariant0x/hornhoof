@@ -73,17 +73,18 @@ impl State {
     }
 
     /// Takes one message or reaction read from Slack. A repeat of the same `(channel, ts)` is ignored, and the
-    /// cursor of the channel (or thread) a message was read by moves only forward.
-    pub fn keep(&mut self, cursor: Option<&str>, message: Incoming) -> bool {
+    /// cursor of the channel (or thread) a message was read by moves only forward. `Ok(true)` when it was taken
+    /// into the queue, `Err` when the queue is full and it was not.
+    pub fn keep(&mut self, cursor: Option<&str>, message: Incoming) -> Result<bool, ()> {
         let Some(team) = self.app.as_ref().map(|a| a.team_id.clone()) else {
-            return false;
+            return Ok(false);
         };
         if let Some(cursor) = cursor {
             self.advance(cursor, &message.ts);
         }
         let key = message_key(&team, &message.channel, &message.ts);
         if self.seen.contains(&key) {
-            return false;
+            return Ok(false);
         }
         self.seen.push(key);
         let extra = self.seen.len().saturating_sub(MAX_SEEN);
@@ -93,7 +94,7 @@ impl State {
             .get(&message.channel)
             .is_some_and(|c| c.conversation.is_some());
         if !message.direct && !bound {
-            return false;
+            return Ok(false);
         }
         if self.incoming.len() >= MAX_INCOMING
             || self
@@ -103,11 +104,10 @@ impl State {
                 .count()
                 >= MAX_PER_SENDER
         {
-            self.dropped += 1;
-            return false;
+            return Err(());
         }
         self.incoming.push(message);
-        true
+        Ok(true)
     }
 
     /// The cursor of a channel or thread moves only forward.

@@ -252,7 +252,10 @@ fn the_successor_of_the_first_officer_hires() {
             || Some(record.borrow().clone()),
             |edit| {
                 let next = edit(&record.borrow());
-                next.map(|next| *record.borrow_mut() = next).is_some()
+                if let Some(next) = next {
+                    *record.borrow_mut() = next;
+                }
+                Ok(())
             },
         )
     };
@@ -303,9 +306,54 @@ fn every_hire_that_can_be_configured_is_in_turn() {
 fn an_answer_is_not_taken_while_the_crew_cannot_be_read() {
     let input = json!({ "do": "apply", "agent": "mira", "requestId": "r1", "text": ORDER });
     assert_eq!(
-        step_on(&input, || None, |_| false),
+        step_on(&input, || None, |_| Ok(())),
         Err(app_platform::operations::OperationError::Internal)
     );
+}
+
+/// The officer's answer is not lost while their subscription, or the one of the hire it chooses for, does not
+/// work, or the crew cannot be written.
+#[test]
+fn an_answer_is_kept_until_it_can_be_taken() {
+    let kept = Err(app_platform::operations::OperationError::Internal);
+    let apply = |crew: &Value, request: &str, text: &str| {
+        let input = json!({ "do": "apply", "agent": "mira", "requestId": request, "text": text });
+        step_on(
+            &input,
+            || Some(crew.clone()),
+            |_| panic!("nothing to write"),
+        )
+    };
+
+    let mut off = crew();
+    off["subscriptions"][0]["enabled"] = json!(false);
+    assert_eq!(apply(&off, "r1", ORDER), kept);
+
+    let mut waiting = staged();
+    let mut own = waiting["subscriptions"][0].clone();
+    own["id"] = json!("own");
+    own["profileId"] = json!("own-profile");
+    waiting["subscriptions"].as_array_mut().unwrap().push(own);
+    waiting["members"][1]["subscriptionId"] = json!("own");
+    let letter = letter_id(&waiting["hiring"][0]);
+    let choice = r#"{"model":"actual","effort":null,"instructions":""}"#;
+    let mut anew = waiting.clone();
+    anew["subscriptions"][0]["profileId"] = json!("anew");
+    waiting["subscriptions"][0]["enabled"] = json!(false);
+    assert_eq!(apply(&waiting, &letter, choice), kept);
+    assert_eq!(apply(&anew, &letter, choice), kept);
+
+    let input = json!({ "do": "apply", "agent": "mira", "requestId": "r1", "text": ORDER });
+    let busy = step_on(
+        &input,
+        || Some(crew()),
+        |_| tried(Err((StatusCode::CONFLICT, String::new()))),
+    );
+    assert_eq!(busy, kept);
+    let full = Err((StatusCode::INSUFFICIENT_STORAGE, String::new()));
+    assert!(tried(full).is_err());
+    let refused = Err((StatusCode::UNPROCESSABLE_ENTITY, String::new()));
+    assert!(tried(refused).is_ok() && tried(Ok(None)).is_ok());
 }
 
 /// An answer no model can be taken from stays with the hire as its reason: it is not asked again and stands in
@@ -398,6 +446,20 @@ fn the_block_of_an_answer_is_never_shown() {
         r#"{"action":"crew","reply":"a","text":"b"}"#,
     ] {
         assert_eq!(said(talk, true, "en"), json!({}));
+    }
+}
+
+/// A newcomer with the officer's role would take the post: not staged, not announced, told back.
+#[test]
+fn nobody_is_hired_as_a_second_first_officer() {
+    for role in ["Coordinator", " Старпом "] {
+        let answer =
+            json!({ "action": "hire", "role": role, "subscriptionId": "main" }).to_string();
+        assert_eq!(order(&crew(), &answer, "hire-r1"), None, "{role}");
+        let shown = said(&format!("Look. {answer}"), false, "en");
+        assert_eq!(shown["text"], "Look.");
+        let why = shown["refused"].as_str().unwrap();
+        assert!(why.contains("another role"), "{why}");
     }
 }
 

@@ -2,8 +2,9 @@
 //! owner's decisions, the incoming and outgoing queues. Every function takes `now` (ms) so tests drive time.
 //! Who may read or write what is not decided here: that is asked of the server's records (membership).
 
+use super::codes::{Code, PENDING_TTL_MS};
 use app_platform::ports::incoming::File;
-use app_platform::ports::linking::{self, Code, Expires, Linking, PENDING_TTL_MS};
+use app_platform::ports::linking;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -42,7 +43,6 @@ pub(crate) struct Consent {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Pending {
     pub slack_id: String,
-    pub slack_name: String,
     pub dm: String,
     pub owner: bool,
     pub name: String,
@@ -210,52 +210,20 @@ pub(crate) struct State {
     pub bad_tries: BTreeMap<String, Vec<u64>>,
     #[serde(default)]
     pub noticed: BTreeMap<String, u64>,
-    #[serde(default)]
-    pub dropped: u64,
 }
 
 /// What one person is by the server's records of this company (membership `person`).
 pub(crate) use app_core::relay::Person;
 pub(crate) use app_platform::ports::linking::hex;
 
-impl Expires for Pending {
-    fn expires_at(&self) -> u64 {
-        self.expires_at
-    }
-}
-
 impl State {
-    fn linking(&mut self) -> Linking<'_, Pending> {
-        Linking {
-            codes: &mut self.codes,
-            pending: &mut self.pending,
-            wrong: &mut self.bad_tries,
-        }
-    }
-
-    pub fn issue_code(
-        &mut self,
-        member: &str,
-        name: &str,
-        owner: bool,
-        now: u64,
-        random: [u8; 16],
-    ) -> (String, u64) {
-        self.linking().issue(member, name, owner, now, random)
-    }
-
-    pub fn quiet(&self) -> bool {
-        linking::quiet(&self.bad_tries)
-    }
-
     pub fn may_notice(&mut self, who: &str, now: u64) -> bool {
         linking::may_notice(&mut self.noticed, who, now)
     }
 
-    /// Queues a hint or refusal; a full queue drops it and counts the loss.
+    /// Queues a hint or refusal; a full queue drops it.
     pub fn push_notice(&mut self, item: Outgoing) -> bool {
         if self.outgoing.iter().filter(|o| o.kind == "notice").count() >= MAX_NOTICES {
-            self.dropped += 1;
             return false;
         }
         self.outgoing.push(item);
@@ -268,11 +236,10 @@ impl State {
         &mut self,
         code: &str,
         slack_id: &str,
-        slack_name: &str,
         dm: &str,
         now: u64,
     ) -> Result<String, &'static str> {
-        let found = self.linking().redeem(slack_id, code, now)?;
+        let found = self.redeem_code(slack_id, code, now)?;
         if self
             .links
             .iter()
@@ -284,7 +251,6 @@ impl State {
             found.member_id.clone(),
             Pending {
                 slack_id: slack_id.to_owned(),
-                slack_name: slack_name.chars().take(64).collect(),
                 dm: dm.to_owned(),
                 owner: found.owner,
                 name: found.name,
@@ -294,11 +260,6 @@ impl State {
         Ok(found.member_id)
     }
 
-    /// A code seen anywhere but in a direct channel is spent and links nobody.
-    pub fn burn_code(&mut self, code: &str, now: u64) {
-        self.linking().burn(code, now);
-    }
-
     /// The person confirms in the app the Slack account that asked. The id must still be free.
     pub fn confirm_link(
         &mut self,
@@ -306,7 +267,7 @@ impl State {
         slack_id: &str,
         now: u64,
     ) -> Result<(), &'static str> {
-        self.linking().prune(now);
+        self.prune_codes(now);
         let pending = self
             .pending
             .get(member)

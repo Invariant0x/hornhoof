@@ -43,6 +43,17 @@ fn people_aboard_are_used_and_a_new_role_is_one_newcomer() {
     assert!(planned.software);
 }
 
+/// A role that would make a newcomer the first officer is the officer's own work.
+#[test]
+fn an_officers_role_of_the_plan_is_the_officer() {
+    for role in ["Координатор", "Orchestrator", "First mate"] {
+        let plan = json!({ "branches": [{ "tasks": [{ "role": role }] }] });
+        let planned = planned(&plan, &crew(), "mira", "x");
+        assert_eq!(planned.tasks[0]["ownerIds"][0], "mira", "{role}");
+        assert!(planned.roles.is_empty(), "{role}");
+    }
+}
+
 /// The crew after the newcomer joined gives the same owners: a repeat names the same people.
 #[test]
 fn a_repeat_after_the_hire_names_the_same_people() {
