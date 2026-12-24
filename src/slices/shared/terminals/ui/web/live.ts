@@ -26,7 +26,7 @@ export type LiveBody = Readonly<{
   rows?: number;
   takeover?: true;
   /**
-   * `attach` only: opening asks for the agent's lane. The server starts it only for the local owner (not paused,
+   * `attach` only: opening asks for the agent's lane. The server starts it only for the captain (not paused,
    * own subscription, profile ready), with no model request; a running lane is joined, never doubled.
    */
   start?: true;
@@ -115,7 +115,7 @@ function parse(raw: unknown, profile: string, agentId: string, kind: string | un
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return { ok: false, kind: "retry" };
   const r = raw as Record<string, unknown>;
   // Another profile or member, or an answer that is not read-only, is never shown.
-  // `write` says whether this viewer may type: true for the local owner only, never missing.
+  // `write` says whether this viewer may type: true for the captain only, never missing.
   if (r.profileId !== profile || r.agentId !== agentId || typeof r.write !== "boolean")
     return { ok: false, kind: "refused" };
   if (typeof r.kind !== "string" || !kinds.has(r.kind)) return { ok: false, kind: "retry" };

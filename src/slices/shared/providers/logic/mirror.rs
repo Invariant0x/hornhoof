@@ -8,7 +8,7 @@
 //! `facts` (F46) answers only the model and effort a live line really runs with, for a card
 //! without a terminal: no attach, no connection, nothing started; no live line, `{}`.
 //!
-//! The local owner types into the pane of the view they attached (`input`): the exact bytes go
+//! The captain types into the pane of the view they attached (`input`): the exact bytes go
 //! to that lane's tmux pane and nowhere else; nothing of them is logged, kept or replayed.
 //!
 //! F73: the duty engineer reads what a live line shows (`screen`, `shot`) and presses one key into it
@@ -332,7 +332,7 @@ fn pasted(data: &str) -> String {
 /// Who calls, as the server knows it (never as the request says).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Caller {
-    /// The local owner with the owner's authority.
+    /// The captain with the owner's authority.
     Owner,
     /// A paired machine through the private port.
     Delegated,
@@ -346,7 +346,7 @@ fn writable(state: &Value) -> bool {
     matches!(state.as_str(), Some("live" | "owner-action"))
 }
 
-/// `write` is the server's word: only the owner (here or from the ship), out of pause, on their live line.
+/// `write` is the server's word: only the captain (here or from the ship), out of pause, on their live line.
 fn stamp(mut reply: Value, caller: Caller) -> Value {
     if reply.is_object() {
         reply["write"] =
@@ -742,7 +742,7 @@ const INPUT_FAILED: Refusal = (FAILED, "input_failed");
 
 /// The owner's keystrokes into the lane their view watches (`action: "input"`).
 ///
-/// Only the local owner, only through their own open view (same profile, agent, line and
+/// Only the captain, only through their own open view (same profile, agent, line and
 /// connection as at the attach), only out of pause. The bytes go to that tmux pane as they are (a paste as
 /// [`pasted`] leaves it); they are not logged, not kept and never replayed: a new attach is a new connection.
 pub(super) async fn input(state: &Shared, v: Value, caller: Caller) -> Result<Value, Refusal> {
@@ -756,7 +756,7 @@ pub(super) async fn input(state: &Shared, v: Value, caller: Caller) -> Result<Va
 
 /// Who may type and whether the call is well formed, before any profile or lane is looked at.
 async fn keystrokes(state: &Shared, v: &Value, caller: Caller) -> Result<Request, Refusal> {
-    // The local owner, or the ship's owner through the road of a joined computer: the machines slice lets
+    // The captain, or the ship's captain through the road of a joined computer: the machines slice lets
     // only a machine of the fleet send keystrokes (never a paired one). Anyone else: never.
     if caller == Caller::Other {
         return Err(INPUT_DENIED);
@@ -1134,7 +1134,7 @@ async fn serve(state: &Shared, t: &Target, req: Request, caller: Caller) -> Repl
         model: None,
         effort: None,
     };
-    // Only the local owner or a paired machine, opening the terminal and asking for it, starts the line.
+    // Only the captain or a paired machine, opening the terminal and asking for it, starts the line.
     let opening = req.action == "attach" && req.start && caller != Caller::Other;
     let started = {
         let mut starts = starts(state);

@@ -59,7 +59,7 @@ export function mount(
     if (!disposed && typing) remote?.paste(text);
   });
   term.open(parent);
-  // Typing is off until the server says this viewer may type (the local owner); the emulator's own
+  // Typing is off until the server says this viewer may type (the captain); the emulator's own
   // answers to the CLI's queries (cursor position, device attributes) never go back.
   // Without typing the wheel and the selection stay with the viewer, whatever the CLI asks of the mouse.
   const free = mouseFree();

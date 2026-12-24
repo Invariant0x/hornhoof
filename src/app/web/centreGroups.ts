@@ -5,7 +5,7 @@ type Group = Readonly<{ name: string; members: readonly string[] }>;
 
 /**
  * The groups of the Communications centre: the user's departments, read once for any signed-in user through the inbox
- * slice's client (the server gives each only the groups of their membership; being the local owner is not asked), and
+ * slice's client (the server gives each only the groups of their membership; being the captain is not asked), and
  * the one open in the centre (first the address's). Until the list comes the groups are not known
  * (`ids` undefined: an address of a group waits for them); without a user there are none. A list that fails to come
  * stays unknown, so a passing failure never takes the user off a group's address.

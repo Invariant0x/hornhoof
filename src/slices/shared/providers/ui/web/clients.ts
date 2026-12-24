@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ClientLine, ClientUpdates, ClientVersion } from "@contract";
 import { api, apiCode } from "#api";
 
-// F94: the client of `contract/clients.json`. Both requests are the local owner's only.
+// F94: the client of `contract/clients.json`. Both requests are the captain's only.
 
 type Versions = { clients?: unknown; line?: unknown };
 export type ClientPorts = { versions: () => Promise<Versions>; update: () => Promise<unknown> };
@@ -104,7 +104,7 @@ export function followClients(ports: ClientPorts, show: (view: ClientView) => vo
   };
 }
 
-/** The versions of the installation at `base` and the update of `agentId`'s client. `enabled`: the local owner. */
+/** The versions of the installation at `base` and the update of `agentId`'s client. `enabled`: the captain. */
 export function useClientUpdates(base: string, agentId: string, enabled: boolean): ClientUpdates | undefined {
   const key = enabled ? base + "\n" + agentId : "";
   const [state, set] = useState<{ key: string; view: ClientView }>();

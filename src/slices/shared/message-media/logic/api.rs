@@ -10,8 +10,8 @@
 //! - `POST   /{thread}/media/take` `{thread,id}` of a sent file → `201 {id,name,type,size}`: a draft here that
 //!   points at the same bytes, no second copy
 //!
-//! `thread` is `direct:<agentId>`, `group:<departmentId>` or `meeting:<scope>`. Only the local owner of the
-//! installation uses it, here and in `facts.rs`. A new file needs the other side of the
+//! `thread` is `direct:<agentId>`, `group:<departmentId>` or `meeting:<scope>`. Only the captain
+//! uses it, here and in `facts.rs`. A new file needs the other side of the
 //! conversation to exist; reading and removing do not, so the history of an excluded agent still
 //! opens. The type comes from the bytes; the name and the declared MIME of the request are never
 //! trusted. Files live in the slice's own folder of the project storage:
@@ -301,7 +301,7 @@ fn denied() -> Response {
     fail(
         StatusCode::FORBIDDEN,
         "media_denied",
-        "Вложения доступны только владельцу в его установке",
+        "Вложения доступны только капитану",
     )
 }
 

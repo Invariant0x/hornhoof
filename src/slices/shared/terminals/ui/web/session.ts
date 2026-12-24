@@ -29,7 +29,7 @@ export type Screen = Readonly<{
   effort?: string;
   machineId?: string;
   busy: boolean;
-  /** The server lets this viewer type into the console (the local owner, nobody else). */
+  /** The server lets this viewer type into the console (the captain, nobody else). */
   write?: boolean;
   /** `unavailable` after a start: the machine code of why it failed (never text from the CLI). */
   reason?: string;

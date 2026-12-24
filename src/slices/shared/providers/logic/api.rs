@@ -1022,7 +1022,7 @@ async fn session_info(
         Ok(v) => v,
         Err(e) => return e,
     };
-    // Who calls is the server's knowledge: a paired machine, the local owner, or someone else.
+    // Who calls is the server's knowledge: a paired machine, the captain, or someone else.
     let owner = access.is_some_and(|axum::Extension(a)| a.user.as_ref().is_some_and(|u| u.owner));
     let caller = match (delegated.is_some(), owner) {
         (true, _) => mirror::Caller::Delegated,

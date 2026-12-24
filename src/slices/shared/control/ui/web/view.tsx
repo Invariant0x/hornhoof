@@ -26,7 +26,7 @@ export type CompanyClock = {
   request: (pause: boolean) => void;
   dialog: ReactNode;
   ready: boolean;
-  /** The server's decision: only the local owner may pause or resume. A remote owner is an owner but may not. */
+  /** The server's decision: only the captain may pause or resume. */
   canControl: boolean;
 };
 

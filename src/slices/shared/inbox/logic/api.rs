@@ -732,7 +732,7 @@ struct LetterMeta {
     hand_in: Option<Value>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     response_compacted: bool,
-    /// Written by the signed-in local owner as themselves into their own direct talk. Only an answer to such
+    /// Written by the signed-in captain as themselves into their own direct talk. Only an answer to such
     /// words takes the captain's yes to a plan.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     owners_word: bool,

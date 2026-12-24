@@ -531,7 +531,7 @@ export type ProviderLinkProps = {
 };
 
 /**
- * F66: wire contract of the native terminal mirror (the providers slice's `session` call, relayed per machine). The server owns the agent's tmux session and grants input only to its local owner.
+ * F66: wire contract of the native terminal mirror (the providers slice's `session` call, relayed per machine). The server owns the agent's tmux session and grants input only to the captain.
  */
 export type TerminalLaneState =
   /** The CLI's native TUI is starting in its lane. */
@@ -568,7 +568,7 @@ export type TerminalMirror = {
   historyLines?: number;
   /** A turn is running in the lane right now. */
   busy: boolean;
-  /** True only for the local owner with authority: the console takes keys (`input`). Everyone else views. */
+  /** True only for the captain with authority: the console takes keys (`input`). Everyone else views. */
   write: boolean;
   /** Viewer connection id and frame cursor for long-polling. */
   connection?: string;

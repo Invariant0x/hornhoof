@@ -17,7 +17,6 @@ export type Admin = {
 export type Overview = {
   /** Who looks. */
   me: string;
-  /** Whether they may write their field from here: the owner only on the local address. */
   nick: string;
   linked: boolean;
   ready: boolean;

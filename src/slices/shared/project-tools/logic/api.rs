@@ -142,7 +142,7 @@ fn require_owner(access: Option<Extension<Access>>) -> Result<String, ApiErr> {
         .ok_or_else(|| ApiErr {
             status: StatusCode::FORBIDDEN,
             code: "forbidden",
-            message: "Управление инструментами проекта доступно только локальному владельцу".into(),
+            message: "Управление инструментами проекта доступно только капитану".into(),
         })?;
     Ok(user.id)
 }
