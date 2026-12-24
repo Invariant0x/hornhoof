@@ -134,6 +134,11 @@ fn providers() -> (Port, Arc<Mutex<Calls>>) {
                     current.messages.insert(alias,json!([{"role":"user","text":visible,"at":123,"internal":"never-export"}]));
                     json!({"reply":"test reply","extra":"never-export"})
                 }
+                "session" if input["action"]=="facts" => {
+                    current.bodies.push(input.clone());
+                    json!({"model":"Gemini Neon","effort":"high","modelSource":"cli-cached","effortSource":"cli-cached",
+                        "via":"status-line","confirmedAt":5,"secret":"never-export"})
+                }
                 "session"=>{
                     current.sessions+=1;
                     current.bodies.push(input.clone());
@@ -2368,6 +2373,33 @@ fn an_attach_may_ask_the_other_computer_to_start_the_line() {
     assert_eq!(with("attach", json!(true)), Ok(()));
     assert!(with("attach", json!(false)).is_err());
     assert!(with("read", json!(true)).is_err());
+}
+
+#[tokio::test]
+async fn the_card_reads_what_an_agent_on_a_machine_of_the_fleet_runs_with() {
+    let root = Fixture::new();
+    let source = root.source();
+    let (port, calls) = providers();
+    source.set_port(port);
+    let body = json!({"action":"facts","expectedProfile":"main","agentId":"mine"});
+    let told = source
+        .fleet_provider("server", "session", body.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        told,
+        json!({"model":"Gemini Neon","effort":"high","modelSource":"cli-cached","effortSource":"cli-cached",
+            "via":"status-line","confirmedAt":5})
+    );
+    assert_eq!(
+        calls.lock().unwrap().bodies[0]["agentId"],
+        delegation::local_id("server", delegation::FLEET, "main", "mine")
+    );
+    // A paired machine is still refused, and so is a field the action does not have.
+    assert!(delegation::validate("session", &body).is_err());
+    let mut more = body;
+    more["cols"] = json!(80);
+    assert!(delegation::validate_for("session", &more, true).is_err());
 }
 
 #[tokio::test]

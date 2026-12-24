@@ -240,13 +240,15 @@ pub(crate) fn claude_model(line: &str) -> Option<String> {
 }
 
 /// Antigravity: the status line `mode · model · effort` at the bottom of the visible screen, e.g.
-/// `plan · Gemini Neon · high`. Only the last non-empty line is read, so the conversation, the
+/// `plan · Gemini Neon · high`, alone or at the right of a hint (`? for shortcuts    auto · …`, the
+/// mode is what stands after the last run of spaces). Only the last non-empty line is read, so the conversation, the
 /// person's input and the agent's answers above it never count; no such line, no facts.
 pub(crate) fn antigravity_status(screen: &str) -> RuntimeFacts {
     let Some(last) = screen.lines().map(str::trim).rfind(|l| !l.is_empty()) else {
         return RuntimeFacts::default();
     };
-    let parts: Vec<&str> = last.split(" · ").collect();
+    let mut parts: Vec<&str> = last.split(" · ").collect();
+    parts[0] = parts[0].rsplit("  ").next().unwrap_or_default();
     match parts.as_slice() {
         [mode, model, effort] if [mode, model, effort].iter().all(|p| plain(p)) => {
             RuntimeFacts::reported(

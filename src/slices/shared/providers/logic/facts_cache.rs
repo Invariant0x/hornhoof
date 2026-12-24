@@ -151,7 +151,11 @@ pub(crate) fn kept_in(
         .iter()
         .position(|e| e.profile == profile && e.agent == agent)?;
     let e = &entries[i];
-    if (e.chosen_model.as_ref(), e.chosen_effort.as_ref()) != (choice.0.as_ref(), choice.1.as_ref())
+    // A peer's alias has no crew record here: its choice comes with each order, so a card that asks has none
+    // to compare with.
+    if !super::super::mirror::peer_alias(agent)
+        && (e.chosen_model.as_ref(), e.chosen_effort.as_ref())
+            != (choice.0.as_ref(), choice.1.as_ref())
     {
         entries.remove(i);
         save(dir, &entries);

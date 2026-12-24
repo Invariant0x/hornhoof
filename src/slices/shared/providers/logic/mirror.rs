@@ -912,7 +912,8 @@ async fn admit(state: &Shared, t: &Target, req: &Request, delegated: bool) -> Re
         // The alias is derived by the machines slice from the pair that asked, so a `peer_` alias here is this
         // pair's own. Opening its terminal (`attach` with `start`): which agent is on this machine is the pair's
         // side to say, and a revoked pair never gets this far.
-        if req.action == "attach" && req.start {
+        // Facts only read what was kept or what a live line says: they need no line either (F46).
+        if req.action == "facts" || req.action == "attach" && req.start {
             return Ok(());
         }
         // No line yet: the view says so (nothing is started and nothing is asked of the model).

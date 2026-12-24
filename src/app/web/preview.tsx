@@ -1099,8 +1099,8 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
   );
   const loadRuntime = useCallback(
     async (account: Connection, id: string, signal: AbortSignal) => {
-      if (!canLink || !account.profileId || account.machineId !== "local") return {};
-      return runtimeFacts(account.profileId, id, signal);
+      if (!canLink || !account.profileId) return {};
+      return runtimeFacts(account.profileId, id, signal, backend(account.machineId));
     },
     [canLink],
   );

@@ -211,6 +211,18 @@ async fn profile_request(
             let answer = invoke(port, path, Some(private)).await?;
             if path == "chat" {
                 json!({"reply":field(&answer,"reply")?})
+            } else if body["action"] == "facts" {
+                fields(
+                    &answer,
+                    &[
+                        "model",
+                        "effort",
+                        "modelSource",
+                        "effortSource",
+                        "via",
+                        "confirmedAt",
+                    ],
+                )
             } else if body["action"] == "screen" {
                 fields(&answer, &["question", "screen"])
             } else if body["action"] == "press" {
