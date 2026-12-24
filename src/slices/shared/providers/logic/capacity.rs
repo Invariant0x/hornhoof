@@ -10,9 +10,9 @@ use std::{
 };
 use tokio::sync::Mutex;
 
-/// What one line takes at work: an OpenCode server and the client that shows it were measured at up to 710 MB
-/// together. A line at rest is smaller, so its size at rest lets one too many in.
-const LINE: u64 = 750 << 20;
+/// The room one more line asks for. An OpenCode server and the client that shows it were measured at up to
+/// 710 MB together with a stand-in model; the rest is for an agent that builds.
+const LINE: u64 = 1000 << 20;
 /// What a start says when there is no room; a chat answers it as busy, so the letter waits.
 pub(super) const FULL: StatusCode = StatusCode::TOO_EARLY;
 /// A view has one word for a line that does not start now, whether for room, a pause or its end.
