@@ -1,9 +1,11 @@
 //! Hiring, carried by the server so that no tab need be open: the officer's order stands in the queue
 //! (`hiring`), the officer chooses the model in a letter of their own, and the answer makes the member.
 
-use super::super::document::officer::{first_officer, officers_skill};
+use super::super::document::officer::{first_officer, officers_role, officers_skill};
+use super::super::document::{LEGACY_PROVIDERS, PROVIDERS};
 use app_core::access::Principal;
 use app_platform::{documents, operations, operations::OperationError};
+use axum::http::StatusCode;
 use rand_core::{OsRng, RngCore};
 use serde_json::{Value, json};
 
@@ -18,18 +20,6 @@ const DUTIES: &str = include_str!("../contract/duties.json");
 const CATALOG: &str = include_str!("../contract/skill-catalog.json");
 /// The officer's order of work with the captain, told with every word of theirs.
 const PLAN_ORDER: &str = include_str!("../contract/plan-order.txt");
-/// The providers a connection may name; the last two are the old stored names of Codex and API.
-const PROVIDERS: [&str; 9] = [
-    "Claude",
-    "Codex",
-    "Kimi",
-    "GLM",
-    "Antigravity",
-    "API",
-    "Local model",
-    "ChatGPT",
-    "OpenAI API",
-];
 
 /// The crew with the hire of `answer` waiting in `hiring` under `id`, or None when the answer orders
 /// none or the hire is already there.
@@ -52,7 +42,8 @@ pub(super) fn order(crew: &Value, answer: &str, id: &str) -> Option<Value> {
 /// The crew with the newcomer of one hire order waiting, `None` when it cannot be taken.
 fn stage(crew: &Value, order: &Value, id: &str) -> Option<Value> {
     let role = order["role"].as_str()?.trim();
-    if role.is_empty() || utf16(&order["role"]) > 100 {
+    // A newcomer with the officer's role would take the post from whoever holds it.
+    if role.is_empty() || utf16(&order["role"]) > 100 || officers_role(&order["role"]) {
         return None;
     }
     let members = list(crew, "members");
@@ -379,6 +370,10 @@ fn said(answer: &str, owners: bool, locale: &str) -> Value {
         match block {
             Err(head) => refused.push(format!("the one beginning `{head}` is not valid JSON")),
             Ok(block) if block["action"] == "tasks" => gather(&mut board, block),
+            Ok(block) if block["action"] == "hire" && officers_role(&block["role"]) => {
+                let why = "the first officer is aboard already: name another role for the hire";
+                refused.push(why.to_owned());
+            }
             Ok(block) if block["action"] == "hire" => hires.push(hire_words(block, locale)),
             Ok(block) if block["approve"] == true => yes = true,
             Ok(block) if block.get("approve").is_some() => {
@@ -559,7 +554,7 @@ fn available<'a>(crew: &'a Value, id: &Value) -> Option<&'a Value> {
                 .is_some_and(|p| !p.trim().is_empty())
             && c["provider"]
                 .as_str()
-                .is_some_and(|p| PROVIDERS.contains(&p))
+                .is_some_and(|p| PROVIDERS.contains(&p) || LEGACY_PROVIDERS.contains(&p))
             && list(crew, "members")
                 .iter()
                 .any(|m| m["id"] == c["ownerId"] && m["kind"] == "human")
@@ -678,7 +673,7 @@ pub(in super::super) fn step(who: &Principal, input: &Value) -> Result<Value, Op
 fn step_on(
     input: &Value,
     read: impl Fn() -> Option<Value>,
-    write: impl Fn(&dyn Fn(&Value) -> Option<Value>) -> bool,
+    write: impl Fn(&dyn Fn(&Value) -> Option<Value>) -> Result<(), OperationError>,
 ) -> Result<Value, OperationError> {
     let nothing = Ok(json!({}));
     let Some(crew) = read() else {
@@ -695,6 +690,10 @@ fn step_on(
         .find(|m| m["id"].as_str() == officer)
         .is_none_or(|m| account(&crew, m).is_none())
     {
+        // Their answer is kept until they work again.
+        if input["do"] == "apply" && input["agent"].as_str() == officer {
+            return Err(OperationError::Internal);
+        }
         return nothing;
     }
     // Only the first officer's answers order or configure a hire.
@@ -728,17 +727,24 @@ fn step_on(
                 if models.is_empty() {
                     return Err(OperationError::Internal);
                 }
-                write(&|old| choose(old, pending, &models, answer));
+                write(&|old| choose(old, pending, &models, answer))?;
+            } else if list(&crew, "hiring")
+                .iter()
+                .any(|p| p["unfit"] != true && letter_id(p) == request)
+            {
+                // Its subscription is off or signed in anew: the choice is kept until it works.
+                return Err(OperationError::Internal);
             } else {
                 let id = format!("hire-{request}");
-                write(&|old| order(old, answer, &id));
+                write(&|old| order(old, answer, &id))?;
             }
             nothing
         }
         Some("due") => {
             // A connection that names its own model leaves nothing to choose: its hire joins at once.
             for (pending, _) in waiting(&crew).into_iter().filter(|(_, a)| !listed(a)) {
-                write(&|old| approve(old, pending, &pending["person"]));
+                // Not written, it is due again on the next round.
+                let _ = write(&|old| approve(old, pending, &pending["person"]));
             }
             let ids: Vec<String> = waiting(&crew)
                 .into_iter()
@@ -777,9 +783,20 @@ fn read() -> Option<Value> {
     documents::read_records(&[KEY])?.values.remove(KEY)
 }
 
-fn write(who: &Principal, edit: &dyn Fn(&Value) -> Option<Value>) -> bool {
-    super::super::document::allow_hiring(|| documents::commit_as(KEY, who, edit))
-        .is_ok_and(|written| written.is_some())
+fn write(who: &Principal, edit: &dyn Fn(&Value) -> Option<Value>) -> Result<(), OperationError> {
+    tried(super::super::document::allow_hiring(|| {
+        documents::commit_as(KEY, who, edit)
+    }))
+}
+
+/// A write that failed for how things stand now, not for what it says, is an error: it is tried again.
+fn tried(written: Result<Option<u64>, (StatusCode, String)>) -> Result<(), OperationError> {
+    match written {
+        Err((status, _)) if matches!(status.as_u16(), 409 | 423 | 429 | 500..) => {
+            Err(OperationError::Internal)
+        }
+        _ => Ok(()),
+    }
 }
 
 fn locale(crew: &Value) -> &str {

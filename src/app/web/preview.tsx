@@ -613,8 +613,9 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     configure((old) => ({ ...old, name: value.ship }));
     save("settings", { ...settings, name: value.ship });
   }
+  /** `true`: the crew is written. */
   async function finish(data: Directory, ask: boolean) {
-    if (working) return;
+    if (working) return false;
     setWorking(true);
     inform("");
     // A skipped welcome keeps a captain-only crew: seat the officer once (no subscription), never a gone one.
@@ -643,8 +644,10 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
         }
         dispatch({ view: "talk", id: officerId });
       }
+      return true;
     } catch {
       inform(t.failed);
+      return false;
     } finally {
       setWorking(false);
     }
@@ -660,12 +663,14 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
       if (!sameKind(hiringTeam.current, pending.account).length) return connect(pending, profileId);
       void twinOf(hiringTeam.current, pending.account, profileId, backend).then((twin) => {
         if (!twin) return connect(pending, profileId);
-        // Signed in there already: that record takes the fresh sign-in and nothing else. The old one is signed out, so
-        // it takes no place; deleting it would take its conversations' history with it.
+        // Signed in there already: that record takes the fresh sign-in and nothing else. Once it is written, the old
+        // one is signed out, so it takes no place; deleting it would take its conversations' history with it.
         if (twin.machineId === pending.account.machineId) {
-          connect({ ...pending, account: twin }, profileId);
-          const former = { action: "sign-out", id: twin.profileId };
-          void request(backend(twin.machineId) + "/profiles", former).catch(() => {});
+          void connect({ ...pending, account: twin }, profileId).then((written) => {
+            if (!written) return;
+            const former = { action: "sign-out", id: twin.profileId };
+            void request(backend(twin.machineId) + "/profiles", former).catch(() => {});
+          });
           return;
         }
         const { name, cap, enabled } = twin;
@@ -674,14 +679,13 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
       });
     });
   }
-  function connect(pending: Pending, profileId: string) {
+  async function connect(pending: Pending, profileId: string) {
     const linked = confirmSubscription(hiringTeam.current, pending.account, profileId, language, pending.target, gone);
-    if (pending.embedded || linked.bind) void finish(linked.directory, linked.bind);
-    else {
-      updateTeam(linked.directory);
-      setPending(undefined);
-      setPanels(["crew"]);
-    }
+    if (pending.embedded || linked.bind) return finish(linked.directory, linked.bind);
+    const written = updateTeam(linked.directory);
+    setPending(undefined);
+    setPanels(["crew"]);
+    return written;
   }
   const provider = pending && (
     <ProviderLink

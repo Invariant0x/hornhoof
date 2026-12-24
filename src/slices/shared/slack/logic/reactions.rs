@@ -40,7 +40,13 @@ impl Engine {
         let params = json!({ "user": user, "limit": 100, "full": true });
         match api.call("reactions.list", params).await {
             Ok(answer) => self
-                .change(|s| take(s, user, bot, &answer, now))
+                .change(|s| {
+                    let (kept, full) = take(s, user, bot, &answer, now);
+                    if let Some(channel) = full {
+                        self.notice(s, user, &channel, "too_many_messages");
+                    }
+                    kept
+                })
                 .map_err(|_| WebError::unreachable()),
             Err(e) if e.app_refused() || e.rate_limited() => Err(e),
             Err(e) => {
@@ -73,10 +79,11 @@ fn sign(name: &str) -> String {
     sign.to_owned()
 }
 
-/// Keeps what the person's reactions are now, and the letters for what changed, in one step.
-fn take(s: &mut State, user: &str, bot: &str, answer: &Value, now: u64) -> usize {
+/// Keeps what the person's reactions are now, and the letters for what changed, in one step. Gives how many
+/// letters were taken and the channel of one the full queue did not take.
+fn take(s: &mut State, user: &str, bot: &str, answer: &Value, now: u64) -> (usize, Option<String>) {
     let Some((member, link)) = s.member_by_slack(user) else {
-        return 0;
+        return (0, None);
     };
     let (member, dm, known) = (member.clone(), link.dm.clone(), link.reactions.clone());
     let mut messages: Vec<(&str, &Value)> = Vec::new();
@@ -113,6 +120,7 @@ fn take(s: &mut State, user: &str, bot: &str, answer: &Value, now: u64) -> usize
     // Only what was put: a reaction taken away says nothing.
     let added: Vec<&Reaction> = current.difference(&known).filter(|_| !first).collect();
     let mut kept = 0;
+    let mut full = None;
     for (n, key) in added.into_iter().enumerate() {
         let (ts, channel, name) = key;
         let Some(message) = message(key) else {
@@ -142,7 +150,10 @@ fn take(s: &mut State, user: &str, bot: &str, answer: &Value, now: u64) -> usize
             attempts: 0,
             next_at: 0,
         };
-        kept += usize::from(s.keep(None, letter));
+        match s.keep(None, letter) {
+            Ok(taken) => kept += usize::from(taken),
+            Err(()) => full = Some(channel.clone()),
+        }
     }
     // What was only pushed beyond the list stays known, so it is not new when it shows again.
     let mut all: BTreeSet<Reaction> = known
@@ -159,5 +170,5 @@ fn take(s: &mut State, user: &str, bot: &str, answer: &Value, now: u64) -> usize
     if let Some(link) = s.links.get_mut(&member) {
         link.reactions = Some(all);
     }
-    kept
+    (kept, full)
 }

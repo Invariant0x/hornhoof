@@ -1,7 +1,9 @@
 use app_core::access::Principal;
 use app_platform::documents::Change;
 use serde_json::Value;
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
+use std::thread::LocalKey;
 
 pub(super) const PROVIDERS: [&str; 7] = [
     "Claude",
@@ -12,7 +14,7 @@ pub(super) const PROVIDERS: [&str; 7] = [
     "API",
     "Local model",
 ];
-const LEGACY_PROVIDERS: [&str; 2] = ["ChatGPT", "OpenAI API"];
+pub(super) const LEGACY_PROVIDERS: [&str; 2] = ["ChatGPT", "OpenAI API"];
 
 fn identifier(value: &Value) -> Option<&str> {
     value.as_str().filter(|s| {
@@ -181,40 +183,33 @@ fn check_limits(limits: &Value) -> Result<(), &'static str> {
 }
 
 thread_local! {
-    static EXCLUDING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static EXCLUDING: Cell<bool> = const { Cell::new(false) };
+    static HIRING: Cell<bool> = const { Cell::new(false) };
 }
-/// Only the exclusion route may set `excluded`: it runs its write inside this guard (the rule runs
-/// synchronously on the same thread). A normal write can neither set, change nor clear it.
-pub(super) fn allow_exclusion<T>(write: impl FnOnce() -> T) -> T {
-    struct Reset(bool);
+/// Runs a write with the flag set: the rule runs synchronously on the same thread.
+fn allowing<T>(flag: &'static LocalKey<Cell<bool>>, write: impl FnOnce() -> T) -> T {
+    struct Reset(&'static LocalKey<Cell<bool>>, bool);
     impl Drop for Reset {
         fn drop(&mut self) {
-            EXCLUDING.with(|f| f.set(self.0));
+            self.0.set(self.1);
         }
     }
-    let _reset = Reset(EXCLUDING.with(|f| f.replace(true)));
+    let _reset = Reset(flag, flag.replace(true));
     write()
 }
-
-thread_local! {
-    static HIRING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+/// Only the exclusion route may set `excluded`: a normal write can neither set, change nor clear it.
+pub(super) fn allow_exclusion<T>(write: impl FnOnce() -> T) -> T {
+    allowing(&EXCLUDING, write)
 }
 /// The server's own hire (`hire.rs`) is written by a service account, not by the owner's page.
 pub(super) fn allow_hiring<T>(write: impl FnOnce() -> T) -> T {
-    struct Reset(bool);
-    impl Drop for Reset {
-        fn drop(&mut self) {
-            HIRING.with(|f| f.set(self.0));
-        }
-    }
-    let _reset = Reset(HIRING.with(|f| f.replace(true)));
-    write()
+    allowing(&HIRING, write)
 }
 
 /// A stale tab saves the whole directory without `excluded`: the server keeps what it has (merge).
 /// Setting it anywhere but the exclusion route, changing it, or dropping an excluded member is refused.
 fn keep_exclusions(user: &Principal, old: &Value, value: &mut Value) -> Result<(), &'static str> {
-    let allowed = EXCLUDING.with(std::cell::Cell::get);
+    let allowed = EXCLUDING.get();
     let before: HashMap<&str, &Value> = old["members"]
         .as_array()
         .into_iter()
@@ -322,8 +317,8 @@ pub(super) fn save(
     mut value: Value,
 ) -> Result<Change, &'static str> {
     // HTTP cannot act as a crew principal. Only a counted vote can use the personnel guard.
-    let deciding = EXCLUDING.with(std::cell::Cell::get);
-    let serving = deciding || HIRING.with(std::cell::Cell::get);
+    let deciding = EXCLUDING.get();
+    let serving = deciding || HIRING.get();
     if !(user.owner || serving && app_platform::documents::crew_actor(user).is_some()) {
         return Err("Изменить экипаж может владелец");
     }

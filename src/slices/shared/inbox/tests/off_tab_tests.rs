@@ -1278,6 +1278,39 @@ async fn a_start_that_cannot_pass_is_told_to_the_officer_once() {
     assert_eq!(runner.count(), 3);
 }
 
+/// A block that cannot be taken in a turn on a letter of the board is told to the officer as such a letter.
+#[tokio::test]
+async fn a_block_refused_outside_the_captains_talk_is_told_to_the_officer() {
+    let mut fx = TestFixture::new("refused-on-board");
+    fx.set_crew(
+        vec![json!({ "id": "mira", "subscriptionId": "sub-1", "machineId": "local" })],
+        vec![json!({ "id": "sub-1", "profileId": "prof-1" })],
+    );
+    fx.state.hiring = Arc::new(|input| match input["do"].as_str() {
+        Some("said") => json!({ "text": "Done", "refused": "no such block", "partly": true }),
+        _ => json!({}),
+    });
+    let runner = MockRunner::new(&[("mira", binding_a())], |_, _| {
+        Box::pin(async move { Ok("answer".to_owned()) })
+    });
+    port::send(&fx.state, "task-turns", "mira", "b1", "Look", None)
+        .await
+        .unwrap();
+    run_tick(&fx, runner).await;
+    let mut told = Vec::new();
+    for _ in 0..200 {
+        let doc = fx.state.load_doc("mira").await.unwrap();
+        told = doc.load_mailbox().unwrap().chronological_letters();
+        if told.len() > 1 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    assert_eq!(told.len(), 2);
+    assert_eq!(told[1].sender.id, "task-turns");
+    assert!(told[1].text.contains("no such block"), "{}", told[1].text);
+}
+
 /// A talk where "A" and "B" show a plan each and "GO" says yes; every start asked of the crew is kept.
 fn planning(name: &'static str) -> (TestFixture, Arc<MockRunner>, Arc<Mutex<Vec<Value>>>) {
     let mut fx = TestFixture::new(name);

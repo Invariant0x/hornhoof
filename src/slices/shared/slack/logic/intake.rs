@@ -222,7 +222,7 @@ impl Engine {
     /// `link <code>` in a direct channel: a request the person confirms in the app, and one word back.
     fn link_request(&self, item: &Incoming, code: &str, now: u64) {
         let _ = self.change(|s| {
-            let key = match s.request_link(code, &item.user, &item.user, &item.channel, now) {
+            let key = match s.request_link(code, &item.user, &item.channel, now) {
                 Ok(_) => Some("link_requested"),
                 Err(_) if s.quiet() => None,
                 Err(e) => Some(e),

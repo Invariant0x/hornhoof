@@ -64,6 +64,7 @@ pub fn named(text: &str) -> String {
 /// After this many tries of a letter a file that still does not come is given up.
 const TRIES: u32 = 5;
 const MAX_META: usize = 4000;
+const CUT: &str = "…";
 /// The most bytes of a letter's text the inbox takes.
 const MAX_LETTER: usize = 16 * 1024;
 
@@ -318,13 +319,25 @@ fn text(words: &str, service: &str, rest: &Value, files: &[File]) -> String {
     if rest.as_object().is_some_and(|o| !o.is_empty()) {
         meta = format!("[{service}] ");
         let room = MAX_LETTER.saturating_sub(words.len() + lines.len() + 4);
-        for c in rest.to_string().chars().take(MAX_META) {
-            // JSON escapes line ends itself; the other control characters the inbox refuses.
-            let c = if c.is_control() { ' ' } else { c };
-            if meta.len() + c.len_utf8() > room {
-                break;
+        // JSON escapes line ends itself; the other control characters the inbox refuses.
+        let json: String = rest
+            .to_string()
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect();
+        if json.chars().count() <= MAX_META && meta.len() + json.len() <= room {
+            meta.push_str(&json);
+        } else {
+            // What is cut ends with a mark, so the reader knows there was more.
+            for c in json.chars().take(MAX_META) {
+                if meta.len() + c.len_utf8() + CUT.len() > room {
+                    break;
+                }
+                meta.push(c);
             }
-            meta.push(c);
+            if meta.len() + CUT.len() <= room {
+                meta.push_str(CUT);
+            }
         }
     }
     [words, &meta, &lines]
@@ -332,4 +345,26 @@ fn text(words: &str, service: &str, rest: &Value, files: &[File]) -> String {
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join("\n\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn metadata_that_is_cut_ends_with_a_mark_and_whole_metadata_does_not() {
+        let whole = text("hi", "Slack", &json!({"a": "b"}), &[]);
+        assert_eq!(whole, "hi\n\n[Slack] {\"a\":\"b\"}");
+        let long = json!({"a": "я".repeat(MAX_META)});
+        let cut = text("hi", "Slack", &long, &[]);
+        assert!(cut.ends_with("я…"));
+        assert_eq!(
+            cut.chars().count(),
+            "hi\n\n[Slack] …".chars().count() + MAX_META
+        );
+        // Little room beside long words: the letter with its mark still fits.
+        let words = "w".repeat(MAX_LETTER - 100);
+        let tight = text(&words, "Slack", &long, &[]);
+        assert!(tight.ends_with('…') && tight.len() <= MAX_LETTER);
+    }
 }

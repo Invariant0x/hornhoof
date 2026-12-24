@@ -2,27 +2,21 @@
 //! (`firstOfficer`), by the screens and the other slices; the file never holds it.
 
 use serde_json::{Value, json};
+use std::sync::LazyLock;
 
-/// The roles that make an agent the first officer.
-const ROLES: &[&str] = &[
-    "orchestrator",
-    "first officer",
-    "first-officer",
-    "chief of staff",
-    "coordinator",
-    "старпом",
-    "оркестратор",
-    "координатор",
-];
+/// The roles that make an agent the first officer. The start of a plan reads the same list.
+static ROLES: LazyLock<Vec<String>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../contract/officer-roles.json")).unwrap_or_default()
+});
 /// The first officer of the default crew: the one while no agent aboard has such a role.
 const DEFAULT: &str = "mira";
 
 /// What an exclusion of the first officer answers when nobody takes the place.
 pub(crate) const NO_SUCCESSOR: &str = "Старпома исключают только вместе с назначением нового";
 
-fn officers_role(role: &Value) -> bool {
+pub(crate) fn officers_role(role: &Value) -> bool {
     role.as_str()
-        .is_some_and(|r| ROLES.contains(&r.trim().to_lowercase().as_str()))
+        .is_some_and(|r| ROLES.contains(&r.trim().to_lowercase()))
 }
 
 pub(crate) fn is_first(crew: &Value, id: &str) -> bool {
@@ -118,11 +112,17 @@ pub(crate) fn succeed(
         row.remove("managerId");
     }
     // Who reported to the old one reports to the new one.
-    for member in after["members"].as_array_mut().into_iter().flatten() {
-        if member["managerId"] == gone {
-            member["managerId"] = json!(successor);
+    let pass = |person: &mut Value| {
+        if person["managerId"] == gone {
+            person["managerId"] = json!(successor);
         }
-    }
+    };
+    let members = after["members"].as_array_mut().into_iter().flatten();
+    members.for_each(pass);
+    // Those still waiting to come aboard too.
+    let waiting = after.get_mut("hiring").and_then(Value::as_array_mut);
+    let waiting = waiting.into_iter().flatten();
+    waiting.filter_map(|q| q.get_mut("person")).for_each(pass);
     // Another agent with such a role would come before the chosen one.
     match first_officer(after) {
         next if next == successor => Ok(()),
@@ -169,6 +169,21 @@ pub(crate) fn mark(crew: &mut Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_waiting_newcomer_reports_to_the_successor() {
+        let before = json!({
+            "members": [
+                {"id": "mira", "kind": "agent", "role": "Coordinator"},
+                {"id": "ada", "kind": "agent", "role": "Analyst"}
+            ],
+            "hiring": [{"person": {"id": "new", "managerId": "mira"}}]
+        });
+        let mut after = before.clone();
+        after["members"][0]["excluded"] = json!({"at": 1});
+        succeed(&before, &mut after, "mira", Some("ada")).unwrap();
+        assert_eq!(after["hiring"][0]["person"]["managerId"], "ada");
+    }
 
     #[test]
     fn the_first_officer_is_an_agent_by_role_or_the_default_one() {

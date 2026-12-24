@@ -212,12 +212,18 @@ fn the_kept_file_is_read_and_written_byte_for_byte() {
     let kept = concat!(
         r#"{"app":null,"consent":{"send":true},"#,
         r#""codes":[{"digest":"ab12","memberId":"eve","name":"Eve","owner":false,"expiresAt":5}],"#,
-        r#""pending":{"oz":{"slackId":"U2","slackName":"oz","dm":"D2","owner":false,"name":"Oz","expiresAt":6}},"#,
+        r#""pending":{"oz":{"slackId":"U2","dm":"D2","owner":false,"name":"Oz","expiresAt":6}},"#,
         r#""links":{"cap":{"slackId":"U1","dm":"D1","name":"Cap","owner":true,"linkedAt":7,"#,
         r#""threads":{"mira":"1.2"},"heard":{"mira":["a"]}}},"#,
         r#""channels":{},"cursors":{},"seen":[],"incoming":[],"awaiting":[],"outgoing":[],"failed":[],"#,
-        r#""badTries":{"U3":[8]},"noticed":{"U3":9},"dropped":1}"#,
+        r#""badTries":{"U3":[8]},"noticed":{"U3":9}}"#,
     );
     let state: super::model::State = serde_json::from_str(kept).unwrap();
     assert_eq!(serde_json::to_string(&state).unwrap(), kept);
+    // A file written while lost messages were counted and the account had a name is read as well.
+    let before = kept
+        .replace(r#""noticed""#, r#""dropped":1,"noticed""#)
+        .replace(r#""dm":"D2""#, r#""slackName":"oz","dm":"D2""#);
+    let old: super::model::State = serde_json::from_str(&before).unwrap();
+    assert_eq!(old, state);
 }

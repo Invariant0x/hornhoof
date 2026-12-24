@@ -12,7 +12,7 @@ use app_core::{
     access::{Access, Principal},
     relay::{Letter, Person},
 };
-use axum::http::Method;
+use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 use std::{future::Future, pin::Pin, sync::Arc};
 
@@ -47,11 +47,21 @@ impl Company for Port {
                 begin: Arc::new(|_| None),
                 end: Arc::new(String::new),
             };
-            self.call(owner, method, &sub, Caller::Access(access), body)
-                .await
-                .map(|(status, value)| (status.as_u16(), value))
-                .map_err(|_| ())
+            of_port(
+                self.call(owner, method, &sub, Caller::Access(access), body)
+                    .await,
+            )
         })
+    }
+}
+
+/// What the port gave as a service takes it.
+fn of_port(answer: Result<(StatusCode, Value), StatusCode>) -> Result<(u16, Value), ()> {
+    match answer {
+        Ok((status, value)) => Ok((status.as_u16(), value)),
+        // Too long for the owner's way: the same words never pass, so it is a refusal and nothing to wait for.
+        Err(StatusCode::PAYLOAD_TOO_LARGE) => Ok((413, Value::Null)),
+        Err(_) => Err(()),
     }
 }
 
@@ -245,6 +255,23 @@ mod tests {
     ];
     const REFUSED: [OperationError; 2] =
         [OperationError::Invalid("agent"), OperationError::Forbidden];
+
+    #[test]
+    fn a_body_too_large_is_a_refusal_and_any_other_failure_of_the_port_is_waited_out() {
+        let large = of_port(Err(StatusCode::PAYLOAD_TOO_LARGE));
+        assert_eq!(large, Ok((413, Value::Null)));
+        for down in [
+            StatusCode::BAD_REQUEST,
+            StatusCode::FORBIDDEN,
+            StatusCode::BAD_GATEWAY,
+        ] {
+            assert_eq!(of_port(Err(down)), Err(()));
+        }
+        assert_eq!(
+            of_port(Ok((StatusCode::OK, json!({})))),
+            Ok((200, json!({})))
+        );
+    }
 
     #[test]
     fn a_right_is_a_yes_a_no_or_a_wait_as_membership_answers() {
