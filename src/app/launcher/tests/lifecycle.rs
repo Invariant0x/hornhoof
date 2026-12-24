@@ -1930,7 +1930,7 @@ fn the_line_of_an_older_kit_leaves_a_newer_node_and_says_so() {
         let h = Harness::new();
         let port = a_node_of_another_kit(&h, Some("999.0.0"));
         let said = join(&h, &port, share);
-        assert!(said.contains("уже стоит более новая версия"), "{said}");
+        assert!(said.contains("is already here: it stays"), "{said}");
         let calls = h.calls();
         assert!(!calls.contains("rename "), "{calls}");
     }
