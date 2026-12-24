@@ -7,13 +7,8 @@ import { words } from "../ui/web/copy";
 afterEach(() => vi.unstubAllGlobals());
 
 const open = () => {};
-const working = parseOverview({ ready: true, status: "running", bot: { username: "hornbot" }, link: { state: "none" } });
-const linked = parseOverview({
-  ready: true,
-  status: "running",
-  bot: { username: "hornbot" },
-  link: { state: "linked", telegramId: 501, linkedAt: 1, topics: 2 },
-});
+const working = parseOverview({ ready: true, status: "running", bot: { username: "hornbot" } });
+const linked = parseOverview({ ready: true, status: "running", bot: { username: "hornbot" }, linked: true });
 
 function answer(status: number, body: unknown) {
   vi.stubGlobal("fetch", async () => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } }));
@@ -45,20 +40,19 @@ test("the connector follows the viewer's link and the bot's faults, and the logo
   for (const copy of Object.values(words)) expect(copy.title).toBe("Telegram");
   const Mark = ready?.Logo;
   expect(Mark && renderToStaticMarkup(<Mark />)).toContain('aria-hidden="true"');
-  answer(200, { ready: true, status: "running", bot: { username: "hornbot" }, link: { state: "none" } });
+  answer(200, { ready: true, status: "running", bot: { username: "hornbot" } });
   expect(connectorFor(await readOverview("/api/shared/telegram"), open)).toMatchObject({ id: "telegram", state: "ready" });
 });
 
 const admin = {
   tokenStored: false,
-  links: [],
+  people: {},
   groups: [],
-  moved: false,
   lacking: null,
   stuck: { incoming: 0, outgoing: 0 },
   conversations: [],
 };
-const unset = { ready: true, status: "idle", bot: null, link: { state: "none" } };
+const unset = { ready: true, status: "idle", bot: null };
 
 test("the local owner always has the connector: setup until the bot works, then as before", () => {
   const owner = parseOverview({ ...unset, admin });

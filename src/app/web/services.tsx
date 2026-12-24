@@ -1,6 +1,6 @@
 import { ConnectPanel as SlackPanel, SlackLink, useConnector as useSlack } from "../../slices/shared/slack/ui/web";
 import type { Connector } from "../../slices/shared/team-log/ui/web";
-import { ConnectPanel as TelegramPanel, TelegramLink, useConnector as useTelegram } from "../../slices/shared/telegram/ui/web";
+import { ConnectPanel as TelegramPanel, TelegramNick, useConnector as useTelegram } from "../../slices/shared/telegram/ui/web";
 import type { Service } from "./address";
 
 /** A person's own messenger accounts, for their settings: who writes from there is that person. */
@@ -8,7 +8,7 @@ export function MessengerLinks({ paused }: { paused: boolean }) {
   return (
     <>
       <h2>Telegram</h2>
-      <TelegramLink paused={paused} />
+      <TelegramNick paused={paused} />
       <h2>Slack</h2>
       <SlackLink paused={paused} />
     </>

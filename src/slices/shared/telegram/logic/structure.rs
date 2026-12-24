@@ -1,15 +1,18 @@
-//! The Centre of communication moved to Telegram by one action of the owner: a topic per group in the common
-//! chat and a topic per agent in each linked person's private chat with the bot. The owner makes the group and
-//! adds the bot; the rest is made here, and what appears later is added by the worker.
+//! The Centre of communication in Telegram: a topic per group in the common chat and a topic per agent in each
+//! linked person's private chat with the bot. The owner makes the group and adds the bot; the rest is made
+//! here by itself, and what appears later is added by the worker.
 
 use super::bot::{BotApi, BotError};
-use super::engine::{Engine, INBOX};
+use super::engine::{Engine, INBOX, signed};
 use super::model::{Link, Outgoing};
 use app_core::relay;
 use app_platform::ports::company::principal;
 use axum::http::Method;
 use serde_json::{Value, json};
-use std::{collections::BTreeSet, sync::atomic::Ordering};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::atomic::Ordering,
+};
 
 /// The one supergroup of the move: one with topics the owner added the bot to and it manages the topics of. The one already used comes first.
 async fn supergroup(
@@ -172,8 +175,35 @@ pub(super) async fn bring(engine: &Engine) -> Result<(), &'static str> {
         .read(|s| (s.bot.as_ref().map(|b| b.id), s.links.clone()))
         .map_err(|_| "storage_unavailable")?;
     let bot_id = bot_id.ok_or("no_bot")?;
+    let common = common_chat(engine, api.as_ref(), bot_id, &links).await;
+    // A private chat needs no group: its topics are made whatever the group lacks.
+    if !links.is_empty() {
+        let me = api
+            .call("getMe", json!({}))
+            .await
+            .map_err(|_| "telegram_unreachable")?;
+        // The topics of private chats are a setting of the bot, which it turns on itself.
+        if me["has_topics_enabled"].as_bool() != Some(true) {
+            api.call("setMySettings", json!({ "has_topics_enabled": true }))
+                .await
+                .map_err(|_| "private_topics_off")?;
+        }
+        for (member, link) in &links {
+            private_topics(engine, api.as_ref(), member, link).await?;
+        }
+    }
+    common
+}
+
+/// A topic per group in the supergroup of the owner.
+async fn common_chat(
+    engine: &Engine,
+    api: &dyn BotApi,
+    bot_id: i64,
+    links: &BTreeMap<String, Link>,
+) -> Result<(), &'static str> {
     let (owner, mine) = links.iter().find(|(_, l)| l.owner).ok_or("not_linked")?;
-    let chat = supergroup(engine, api.as_ref(), bot_id, mine.telegram_id).await?;
+    let chat = supergroup(engine, api, bot_id, mine.telegram_id).await?;
     // A conversation has one place: a supergroup used before gets nothing more.
     engine
         .change(|s| {
@@ -261,29 +291,15 @@ pub(super) async fn bring(engine: &Engine) -> Result<(), &'static str> {
             })
             .map_err(|_| "storage_unavailable")?;
     }
-    let me = api
-        .call("getMe", json!({}))
-        .await
-        .map_err(|_| "telegram_unreachable")?;
-    // The topics of private chats are a setting of the bot, which it turns on itself.
-    if me["has_topics_enabled"].as_bool() != Some(true) {
-        api.call("setMySettings", json!({ "has_topics_enabled": true }))
-            .await
-            .map_err(|_| "private_topics_off")?;
-    }
-    for (member, link) in &links {
-        private_topics(engine, api.as_ref(), member, link).await?;
-    }
     Ok(())
 }
 
 impl Engine {
-    /// Once a minute after the move, and at once when the bot is added to a group: a new group, agent or
+    /// Once a minute, and at once when the bot meets a person or comes into a group: a new group, agent or
     /// person appears in Telegram by itself.
     pub(super) async fn keep_up(&self) {
         let now = self.now();
-        if !self.read(|s| s.moved).unwrap_or(false)
-            || now.saturating_sub(self.brought.load(Ordering::Relaxed)) < 60_000
+        if self.api().is_none() || now.saturating_sub(self.brought.load(Ordering::Relaxed)) < 60_000
         {
             return;
         }
@@ -299,7 +315,7 @@ impl Engine {
 
     /// What was said in the app in a person's own dialogue with an agent goes into the topic of that agent.
     pub(super) async fn personal_once(&self, company: &dyn super::engine::Company) {
-        let Ok((true, links)) = self.read(|s| (s.moved, s.links.clone())) else {
+        let Ok(links) = self.read(|s| s.links.clone()) else {
             return;
         };
         if !relay::own_due(&self.heard_at, self.now()) {
@@ -336,6 +352,14 @@ impl Engine {
                     };
                     l.heard.insert(agent.id.clone(), seen);
                     for line in new {
+                        let role = if line.who == agent.name {
+                            agent.role.as_str()
+                        } else {
+                            ""
+                        };
+                        let head = format!("{}: ", line.who);
+                        let words = line.text.strip_prefix(&head).unwrap_or(&line.text);
+                        let (text, bold) = signed(&line.who, role, words);
                         s.outgoing.push(Outgoing {
                             id: format!("own-{member}-{}", line.name),
                             member_id: Some(member.clone()),
@@ -343,8 +367,8 @@ impl Engine {
                             conversation: format!("direct:{}", agent.id),
                             chat_id: link.telegram_id,
                             thread_id: Some(thread),
-                            bold: line.who.encode_utf16().count(),
-                            text: line.text,
+                            text,
+                            bold,
                             ..Default::default()
                         });
                     }

@@ -4,11 +4,12 @@
 use super::bot::{BotApi, BotError, Reply, redact, token_shape};
 use super::engine::{Company, Engine, Fut, Keep, Parts, parse_update};
 use super::live::{agents_from, allowed_from, person_from, reach_from};
-use super::model::{Agent, Directory, Link, Person, Reach, State, request_id, split};
+use super::model::{
+    Agent, Directory, Link, Nick, Person, Reach, State, nick_of, request_id, split,
+};
 use super::routes;
 use app_core::access::{Access, Principal};
 use app_platform::operations::OperationError;
-use app_platform::ports::linking::code_of;
 use axum::{
     body::{Body, to_bytes},
     http::{Method, Request},
@@ -115,7 +116,9 @@ impl FakeBot {
         }
         let next = self.next_id.fetch_add(1, Ordering::SeqCst) + 100;
         Ok(match method {
-            "getMe" => json!({"id": BOT, "is_bot": true, "username": "hornbot"}),
+            // Telegram reports a setting once the bot has turned it on.
+            "getMe" => json!({"id": BOT, "is_bot": true, "username": "hornbot",
+                "has_topics_enabled": !self.of("setMySettings").is_empty()}),
             "deleteWebhook" => json!(true),
             "getUpdates" => json!(std::mem::take(&mut *self.updates.lock().unwrap())),
             "sendMessage" => json!({"message_id": next}),
@@ -196,6 +199,11 @@ impl Directory for FakeDir {
             return person_from(Err(OperationError::UnknownOperation));
         }
         self.people.lock().unwrap().get(member_id).cloned()
+    }
+    fn account(&self, member_id: &str) -> Option<Option<(String, bool)>> {
+        let people = self.people.lock().unwrap();
+        let found = people.get(member_id).filter(|p| p.active);
+        Some(found.map(|p| (member_id.to_owned(), p.owner)))
     }
     fn may_reach(&self, member_id: &str, link: &Link, agent_id: &str) -> Option<bool> {
         if self.silent.load(Ordering::SeqCst) {
@@ -354,6 +362,7 @@ fn agent(id: &str) -> Agent {
     Agent {
         id: id.into(),
         name: format!("Agent {id}"),
+        role: String::new(),
         binding: json!({"subscriptionId": format!("sub-{id}"), "profileId": "p", "machineId": null}),
     }
 }
@@ -392,7 +401,6 @@ fn world() -> World {
     let t = Arc::clone(&tokens);
     let c = Arc::clone(&clock);
     let p = Arc::clone(&paused);
-    let counter = Arc::new(AtomicU64::new(0));
     let brought = Brought::default();
     *bot.file.lock().unwrap() = vec![1, 2, 3];
     let engine = Engine::new(Parts {
@@ -404,12 +412,6 @@ fn world() -> World {
         directory: dir.clone(),
         receive: attachments(&brought),
         clock: Arc::new(move || c.load(Ordering::SeqCst)),
-        random: Arc::new(move || {
-            let n = counter.fetch_add(1, Ordering::SeqCst);
-            let mut bytes = [7u8; 16];
-            bytes[..8].copy_from_slice(&n.to_le_bytes());
-            bytes
-        }),
         paused: Arc::new(move || p.load(Ordering::SeqCst)),
     })
     .unwrap();
@@ -443,7 +445,6 @@ impl World {
             directory: self.dir.clone(),
             receive: attachments(&self.brought),
             clock: Arc::new(move || clock.load(Ordering::SeqCst)),
-            random: Arc::new(|| [9u8; 16]),
             paused: Arc::new(move || paused.load(Ordering::SeqCst)),
         })
         .unwrap();
@@ -456,15 +457,8 @@ impl World {
     fn now(&self) -> u64 {
         self.clock.load(Ordering::SeqCst)
     }
-    fn code(&self, member: &str, owner: bool) -> String {
-        let now = self.now();
-        let random = self.engine.random();
-        self.engine
-            .change(|s| s.issue_code(member, member, owner, now, random).0)
-            .unwrap()
-    }
-    /// Links `member` to Telegram id `tg` the whole way: code, `/start`, confirmation.
-    fn link(&self, member: &str, tg: i64) {
+    /// Writes `member`'s card: their nick in Telegram.
+    fn nick(&self, member: &str, nick: &str) {
         let owner = self
             .dir
             .people
@@ -472,16 +466,22 @@ impl World {
             .unwrap()
             .get(member)
             .is_some_and(|p| p.owner);
-        let code = self.code(member, owner);
+        let nick = Nick {
+            nick: nick.into(),
+            name: member.into(),
+            owner,
+        };
+        self.engine.change(|s| s.set_nick(member, nick)).unwrap();
+    }
+    /// Links `member` to Telegram id `tg`: the nick in their card, then the first word under it.
+    fn link(&self, member: &str, tg: i64) {
+        self.nick(member, &format!("n_{member}"));
         let now = self.now();
+        // Linking the same person again changes nothing.
         self.engine
-            .change(|s| s.request_link(&code, tg, "Tg", now))
-            .unwrap()
+            .change(|s| s.bind(&format!("n_{member}"), tg, now))
             .unwrap();
-        self.engine
-            .change(|s| s.confirm_link(member, tg, now))
-            .unwrap()
-            .unwrap();
+        assert_eq!(self.state().links[member].telegram_id, tg);
     }
     fn state(&self) -> State {
         self.engine.read(Clone::clone).unwrap()
@@ -533,178 +533,89 @@ fn in_group(update_id: i64, chat: i64, thread: Option<i64>, from: i64, text: &st
     json!({"update_id": update_id, "message": message})
 }
 
-// ----- link codes (D2, R3, R4, R5) -----
+// ----- the nick written in the card (F89) -----
 
-#[test]
-fn a_code_has_128_random_bits_and_only_its_digest_is_kept() {
-    let w = world();
-    let first = w.code("eve", false);
-    let second = w.code("oz", false);
-    assert_eq!(first.len(), 22);
-    assert_ne!(first, second);
-    assert!(
-        first
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-    );
-    assert_eq!(code_of([0u8; 16]).len(), 22);
-    let saved = serde_json::to_string(&*w.keep.state.lock().unwrap()).unwrap();
-    assert!(!saved.contains(&first) && !saved.contains(&second));
+/// A private message from `tg` under `username`.
+fn from(update_id: i64, tg: i64, username: &str, text: &str) -> Value {
+    let mut update = private(update_id, tg, text);
+    update["message"]["from"]["username"] = json!(username);
+    update
 }
 
 #[test]
-fn start_makes_only_a_request_that_the_person_confirms_in_the_app() {
-    let w = world();
-    let code = w.code("eve", false);
-    let now = w.now();
-    let member = w
-        .engine
-        .change(|s| s.request_link(&code, 501, "Eve", now))
-        .unwrap()
-        .unwrap();
-    assert_eq!(member, "eve");
-    assert!(w.state().links.is_empty(), "no link before confirmation");
-    assert_eq!(
-        w.engine
-            .change(|s| s.confirm_link("eve", 999_999, now))
-            .unwrap(),
-        Err("no_request"),
-        "another Telegram id is not confirmed"
-    );
-    w.engine
-        .change(|s| s.confirm_link("eve", 501, now))
-        .unwrap()
-        .unwrap();
-    assert_eq!(w.state().links["eve"].telegram_id, 501);
-}
-
-#[test]
-fn a_code_works_once_and_expires_after_ten_minutes() {
-    let w = world();
-    let code = w.code("eve", false);
-    let now = w.now();
-    assert!(
-        w.engine
-            .change(|s| s.request_link(&code, 501, "Eve", now))
-            .unwrap()
-            .is_ok()
-    );
-    assert_eq!(
-        w.engine
-            .change(|s| s.request_link(&code, 502, "X", now))
-            .unwrap(),
-        Err("code_invalid")
-    );
-    let late = w.code("oz", false);
-    w.advance(10 * 60 * 1000 + 1);
-    let now = w.now();
-    assert_eq!(
-        w.engine
-            .change(|s| s.request_link(&late, 503, "Oz", now))
-            .unwrap(),
-        Err("code_invalid")
-    );
-}
-
-#[test]
-fn an_unconfirmed_request_expires() {
-    let w = world();
-    let code = w.code("eve", false);
-    let now = w.now();
-    w.engine
-        .change(|s| s.request_link(&code, 501, "Eve", now))
-        .unwrap()
-        .unwrap();
-    w.advance(10 * 60 * 1000 + 1);
-    let now = w.now();
-    assert_eq!(
-        w.engine
-            .change(|s| s.confirm_link("eve", 501, now))
-            .unwrap(),
-        Err("no_request")
-    );
-}
-
-#[test]
-fn one_telegram_account_links_one_profile() {
-    let w = world();
-    w.link("eve", 501);
-    let code = w.code("oz", false);
-    let now = w.now();
-    assert_eq!(
-        w.engine
-            .change(|s| s.request_link(&code, 501, "Eve", now))
-            .unwrap(),
-        Err("telegram_taken")
-    );
-}
-
-#[test]
-fn wrong_codes_are_limited_per_account_and_never_lock_out_a_valid_code() {
-    let w = world();
-    let now = w.now();
-    for _ in 0..5 {
-        assert_eq!(
-            w.engine
-                .change(|s| s.request_link("guess", 600, "X", now))
-                .unwrap(),
-            Err("code_invalid")
-        );
+fn a_nick_is_understood_however_it_is_written() {
+    for typed in ["@Eve_A", "eve_a", " https://t.me/Eve_A/ ", "t.me/eve_a"] {
+        assert_eq!(nick_of(typed).as_deref(), Some("eve_a"), "{typed}");
     }
-    let good = w.code("eve", false);
-    assert_eq!(
-        w.engine
-            .change(|s| s.request_link(&good, 600, "X", now))
-            .unwrap(),
-        Err("too_many_attempts")
-    );
-    assert!(!w.state().quiet_starts());
-    for sender in 0..100 {
-        let _ = w
-            .engine
-            .change(|s| s.request_link("guess", 700 + sender, "X", now));
+    assert_eq!(nick_of("  ").as_deref(), Some(""));
+    for typed in ["eve a", "Ева", "https://example.com/eve", &"a".repeat(33)] {
+        assert_eq!(nick_of(typed), None, "{typed}");
     }
-    assert!(
-        w.state().quiet_starts(),
-        "many strangers only silence the bot"
-    );
-    assert!(
-        w.engine
-            .change(|s| s.request_link(&good, 9000, "Y", now))
-            .unwrap()
-            .is_ok()
-    );
-    w.advance(60 * 60 * 1000 + 1);
-    let now = w.now();
-    let again = w.code("oz", false);
-    assert!(
-        w.engine
-            .change(|s| s.request_link(&again, 600, "X", now))
-            .unwrap()
-            .is_ok(),
-        "the hour passed"
-    );
 }
 
 #[tokio::test]
-async fn a_quiet_bot_does_not_answer_wrong_codes_but_answers_a_valid_one() {
+async fn the_first_word_under_the_nick_binds_the_id_and_from_then_on_the_id_counts() {
     let w = world();
-    let now = w.now();
-    for sender in 0..60 {
-        let _ = w
-            .engine
-            .change(|s| s.request_link("guess", 700 + sender, "X", now));
-    }
-    let good = w.code("eve", false);
+    w.nick("eve", "eve_a");
+    assert!(w.state().links.is_empty());
+    w.feed(vec![from(1, 501, "Eve_A", "/start")]).await;
+    assert_eq!(w.state().links["eve"].telegram_id, 501);
+    w.run().await;
+    assert!(w.bot.sent().is_empty(), "start is not a letter");
+    // Renamed: still theirs. The old nick taken by somebody else: a stranger.
     w.feed(vec![
-        private(1, 900, "/start AAAAAAAAAAAAAAAAAAAAAA"),
-        private(2, 901, &format!("/start {good}")),
+        from(2, 501, "eve_new", "hello"),
+        from(3, 666, "eve_a", "hi"),
     ])
     .await;
     w.run().await;
-    let sent = w.bot.sent();
-    assert!(sent.iter().all(|m| m["chat_id"] != 900));
-    assert!(sent.iter().any(|m| m["chat_id"] == 901));
+    assert_eq!(w.state().links["eve"].telegram_id, 501);
+    assert_eq!(w.company.calls_to("/send").len(), 1);
+    assert!(w.bot.sent().iter().any(|m| m["chat_id"] == 666));
+    // The same nick saved again changes nothing; another one drops the binding at once.
+    w.nick("eve", "eve_a");
+    assert!(w.state().links.contains_key("eve"));
+    w.nick("eve", "eve_new");
+    assert!(w.state().links.is_empty());
+}
+
+#[tokio::test]
+async fn each_person_writes_their_own_nick_and_the_owner_anyones() {
+    let w = world();
+    let app = routes(Arc::clone(&w.engine));
+    let put = |path: &'static str, nick: &'static str, who: &'static str, owner: bool| {
+        let app = app.clone();
+        let body = Some(json!({ "nick": nick }));
+        async move { call(&app, Method::PUT, path, body, who, owner).await }
+    };
+    assert_eq!(put("/nick/eve", "@Eve_A", "eve", false).await.0, 200);
+    assert_eq!(put("/nick/oz", "oz_a", "eve", false).await.0, 403);
+    assert_eq!(put("/nick/oz", "oz_a", "cap", true).await.0, 200);
+    assert_eq!(
+        put("/nick/oz", "eve_a", "oz", false).await,
+        (409, json!({"error": "telegram_taken"}))
+    );
+    assert_eq!(
+        put("/nick/oz", "not a nick", "oz", false).await,
+        (400, json!({"error": "nick_invalid"}))
+    );
+    assert_eq!(put("/nick/nobody", "x_nick", "cap", true).await.0, 404);
+    assert_eq!(w.state().nicks["eve"].nick, "eve_a");
+    let (_, view) = call(&app, Method::GET, "/", None, "eve", false).await;
+    assert_eq!(view["nick"], "eve_a");
+    assert_eq!(view["linked"], false);
+    assert!(view.get("admin").is_none() && !view.to_string().contains("oz_a"));
+    let (_, view) = call(&app, Method::GET, "/", None, "cap", true).await;
+    assert_eq!(view["admin"]["people"]["oz"]["nick"], "oz_a");
+    // One who has left holds no nick.
+    w.dir.people.lock().unwrap().remove("eve");
+    assert_eq!(put("/nick/oz", "eve_a", "oz", false).await.0, 200);
+    assert!(!w.state().nicks.contains_key("eve"));
+    // An emptied field drops the nick and the binding.
+    w.feed(vec![from(1, 502, "eve_a", "/start")]).await;
+    assert!(w.state().links.contains_key("oz"));
+    assert_eq!(put("/nick/oz", "", "oz", false).await.0, 200);
+    assert!(w.state().links.is_empty() && !w.state().nicks.contains_key("oz"));
 }
 
 #[tokio::test]
@@ -805,73 +716,6 @@ async fn a_revoked_token_holds_all_sending_until_a_bot_is_connected_again() {
         (2, json!("one")),
         "same bot: the answer goes out"
     );
-}
-
-#[tokio::test]
-async fn start_in_a_group_spends_the_code_and_links_nobody() {
-    let w = world();
-    let code = w.code("eve", false);
-    w.engine
-        .change(|s| s.groups.insert("-100".into(), Default::default()))
-        .unwrap();
-    w.feed(vec![in_group(
-        1,
-        -100,
-        None,
-        501,
-        &format!("/start {code}"),
-    )])
-    .await;
-    w.run().await;
-    w.feed(vec![private(2, 501, &format!("/start {code}"))])
-        .await;
-    w.run().await;
-    let state = w.state();
-    assert!(state.pending.is_empty() && state.links.is_empty());
-    assert!(
-        w.bot.sent().iter().all(|m| m["chat_id"] != -100),
-        "nothing is said in the group"
-    );
-}
-
-#[tokio::test]
-async fn start_through_telegram_answers_privately_in_the_senders_language() {
-    let w = world();
-    let code = w.code("eve", false);
-    w.feed(vec![private(1, 501, &format!("/start {code}"))])
-        .await;
-    w.run().await;
-    assert_eq!(w.state().pending["eve"].telegram_id, 501);
-    let sent = w.bot.sent();
-    assert_eq!(sent.len(), 1);
-    assert_eq!(sent[0]["chat_id"], 501);
-    assert!(sent[0]["text"].as_str().unwrap().contains("Подтвердите"));
-}
-
-#[tokio::test]
-async fn two_starts_with_one_code_at_once_make_one_request() {
-    let w = world();
-    let code = w.code("eve", false);
-    let now = w.now();
-    let wins: usize = std::thread::scope(|scope| {
-        let tries: Vec<_> = (0..8)
-            .map(|n| {
-                let (engine, code) = (&w.engine, &code);
-                scope.spawn(move || {
-                    engine
-                        .change(|s| s.request_link(code, 600 + n, "X", now))
-                        .unwrap()
-                        .is_ok()
-                })
-            })
-            .collect();
-        tries
-            .into_iter()
-            .map(|t| usize::from(t.join().unwrap()))
-            .sum()
-    });
-    assert_eq!(wins, 1);
-    assert_eq!(w.state().pending.len(), 1);
 }
 
 // ----- identity by Telegram id only (D1) -----
@@ -1017,7 +861,6 @@ async fn without_the_port_the_worker_waits_and_keeps_everything() {
         directory: Arc::new(FakeDir::default()),
         receive: attachments(&Brought::default()),
         clock: Arc::new(|| 1),
-        random: Arc::new(|| [1; 16]),
         paused: Arc::new(|| false),
     })
     .unwrap();
@@ -1318,7 +1161,7 @@ async fn an_answer_goes_back_to_the_chat_split_into_pieces_without_repeats() {
     assert!(sent.iter().all(|m| m["entities"] == bold));
     let joined: String = pieces[1..]
         .iter()
-        .map(|p| p.strip_prefix("Agent mira: ").expect("every part is named"))
+        .map(|p| p.strip_prefix("Agent mira\n").expect("every part is named"))
         .collect();
     assert_eq!(joined, long);
     assert!(w.state().outgoing.is_empty() && w.state().awaiting.is_empty());
@@ -1470,22 +1313,22 @@ fn topics_on(w: &World) {
     );
 }
 
-async fn press(app: &axum::Router) -> (u16, Value) {
-    call(app, Method::POST, "/repeat", None, "cap", true).await
+/// The structure brought to Telegram once: what is lacking.
+async fn press(w: &World) -> Value {
+    json!(super::structure::bring(&w.engine).await.err())
 }
 
 #[tokio::test]
 async fn one_press_makes_every_group_a_topic_and_a_second_makes_nothing() {
     let w = world();
     a_supergroup_of_the_owner(&w);
-    let app = routes(Arc::clone(&w.engine));
-    assert_eq!(press(&app).await, (200, json!({"lacking": null})));
+    assert_eq!(press(&w).await, Value::Null);
     let topics = &w.state().groups["-100"].topics;
     assert_eq!(
         topics.keys().cloned().collect::<Vec<_>>(),
         ["group:eng", "group:ops"]
     );
-    press(&app).await;
+    press(&w).await;
     assert_eq!(
         w.bot.of("createForumTopic").len() - private_topics_made(&w),
         2
@@ -1501,9 +1344,8 @@ async fn two_presses_at_once_make_each_topic_once() {
     let w = world();
     a_supergroup_of_the_owner(&w);
     w.bot.slow.store(true, Ordering::SeqCst);
-    let app = routes(Arc::clone(&w.engine));
-    let (a, b) = tokio::join!(press(&app), press(&app));
-    assert_eq!((a.0, b.0), (200, 200));
+    let (a, b) = tokio::join!(press(&w), press(&w));
+    assert_eq!((a, b), (Value::Null, Value::Null));
     assert_eq!(
         w.bot.of("createForumTopic").len() - private_topics_made(&w),
         2
@@ -1513,42 +1355,44 @@ async fn two_presses_at_once_make_each_topic_once() {
 #[tokio::test]
 async fn a_press_says_what_the_supergroup_lacks() {
     let w = world();
-    let app = routes(Arc::clone(&w.engine));
-    assert_eq!(press(&app).await.1["lacking"], "not_linked");
+    assert_eq!(press(&w).await, "not_linked");
     w.link("cap", 1);
-    assert_eq!(press(&app).await.1["lacking"], "no_supergroup");
+    assert_eq!(press(&w).await, "no_supergroup");
     a_supergroup_of_the_owner(&w);
     w.bot
         .result("getChat", json!({"type": "supergroup", "is_forum": false}));
-    assert_eq!(press(&app).await.1["lacking"], "not_forum");
+    assert_eq!(press(&w).await, "not_forum");
     w.bot.results.lock().unwrap().clear();
     w.bot.result("getChatMember", json!({"status": "member"}));
-    assert_eq!(press(&app).await.1["lacking"], "bot_not_admin");
+    assert_eq!(press(&w).await, "bot_not_admin");
     w.bot.result(
         "getChatMember",
         json!({"status": "administrator", "can_manage_topics": false}),
     );
-    assert_eq!(press(&app).await.1["lacking"], "no_topic_rights");
+    assert_eq!(press(&w).await, "no_topic_rights");
     w.bot.results.lock().unwrap().clear();
     w.engine
         .change(|s| s.groups.get_mut("-100").unwrap().added_by = Some(777))
         .unwrap();
     assert_eq!(
-        press(&app).await.1["lacking"],
+        press(&w).await,
         "not_added_by_owner",
         "a group somebody else put the bot into gets nothing, whoever runs it"
     );
-    assert!(w.bot.of("createForumTopic").is_empty());
+    let made = w.bot.of("createForumTopic");
+    assert!(
+        made.iter().all(|p| p["chat_id"] == 1),
+        "private topics only"
+    );
 }
 
 #[tokio::test]
 async fn a_lost_topic_answer_is_made_again_by_the_next_press() {
     let w = world();
     a_supergroup_of_the_owner(&w);
-    let app = routes(Arc::clone(&w.engine));
     w.bot.fail("createForumTopic", None, "timeout", None);
-    assert_eq!(press(&app).await.1["lacking"], "telegram_unreachable");
-    assert_eq!(press(&app).await.1["lacking"], json!(null));
+    assert_eq!(press(&w).await, "telegram_unreachable");
+    assert_eq!(press(&w).await, json!(null));
     assert_eq!(w.state().groups["-100"].topics.len(), 2);
 }
 
@@ -1666,7 +1510,7 @@ async fn new_lines_of_the_conversation_go_to_the_topic_except_those_from_telegra
         .filter(|m| m["chat_id"] == -100)
         .collect();
     assert_eq!(sent.len(), 1);
-    assert_eq!(sent[0]["text"], "Agent ada: answer");
+    assert_eq!(sent[0]["text"], "Agent ada\nanswer");
     assert_eq!(sent[0]["message_thread_id"], 77);
     let feeds = w.company.calls_to("/feed");
     assert_eq!(feeds[1].1.clone().unwrap()["after"], "c1");
@@ -1795,15 +1639,14 @@ async fn a_group_gets_twenty_messages_a_minute_and_loses_none() {
     assert!(w.state().outgoing.is_empty());
 }
 
-// ----- the move goes on by itself -----
+// ----- the structure is made by itself -----
 
 #[tokio::test]
-async fn after_the_press_adding_the_bot_to_a_group_is_enough() {
+async fn adding_the_bot_to_a_group_is_enough() {
     let w = world();
     w.link("cap", 1);
     w.bot.members.lock().unwrap().insert(1);
-    let app = routes(Arc::clone(&w.engine));
-    assert_eq!(press(&app).await.1["lacking"], "no_supergroup");
+    assert_eq!(press(&w).await, "no_supergroup");
     let added = |update_id: i64, by: i64, before: &str| {
         json!({"update_id": update_id, "my_chat_member": {
             "chat": {"id": -100, "type": "supergroup", "title": "Ship"},
@@ -1830,6 +1673,7 @@ async fn after_the_press_adding_the_bot_to_a_group_is_enough() {
 #[tokio::test]
 async fn what_was_said_in_the_app_goes_to_the_topic_of_the_agent_once() {
     let w = world();
+    w.dir.agents.lock().unwrap()[1].role = "developer".into();
     a_supergroup_of_the_owner(&w);
     w.company.respond(|m, sub, body| {
         if sub == "ada/recent" {
@@ -1841,8 +1685,7 @@ async fn what_was_said_in_the_app_goes_to_the_topic_of_the_agent_once() {
         }
         default_company(m, sub, body)
     });
-    let app = routes(Arc::clone(&w.engine));
-    press(&app).await;
+    press(&w).await;
     let thread = w.state().links["cap"].topics["ada"];
     for _ in 0..5 {
         w.advance(10_000);
@@ -1857,7 +1700,10 @@ async fn what_was_said_in_the_app_goes_to_the_topic_of_the_agent_once() {
         .collect();
     assert_eq!(
         said,
-        [json!("cap: from the app"), json!("Agent ada: answer")]
+        [
+            json!("cap\nfrom the app"),
+            json!("Agent ada (developer)\nanswer")
+        ]
     );
 }
 
@@ -1912,8 +1758,7 @@ async fn a_conversation_has_one_place_so_an_earlier_supergroup_gets_nothing() {
     a_supergroup_of_the_owner(&w);
     w.group(-100, "group:eng", &[1]);
     w.group(-200, "group:eng", &[1]);
-    let app = routes(Arc::clone(&w.engine));
-    assert_eq!(press(&app).await.0, 200);
+    assert_eq!(press(&w).await, Value::Null);
     let state = w.state();
     assert_eq!(state.groups["-100"].topics.len(), 2);
     assert!(state.groups["-200"].topics.is_empty());
@@ -1940,42 +1785,22 @@ async fn a_lost_topic_of_a_department_that_is_gone_does_not_hold_the_group() {
             }
         })
         .unwrap();
-    let app = routes(Arc::clone(&w.engine));
-    assert_eq!(press(&app).await.0, 200);
+    assert_eq!(press(&w).await, Value::Null);
     w.run().await;
     assert!(!w.state().groups["-100"].topics.contains_key("group:gone"));
     assert!(w.bot.sent().iter().any(|m| m["text"] == "g2"));
     assert!(w.state().outgoing.is_empty());
 }
 
-#[tokio::test]
-async fn a_code_sent_to_another_group_is_spent_though_the_structure_is_brought_first() {
-    let w = world();
-    a_supergroup_of_the_owner(&w);
-    w.engine.change(|s| s.moved = true).unwrap();
-    let code = w.code("eve", false);
-    w.feed(vec![in_group(
-        1,
-        -200,
-        None,
-        501,
-        &format!("/start {code}"),
-    )])
-    .await;
-    w.engine.work_once().await;
-    assert!(w.state().codes.is_empty(), "the code is burned (R5)");
-}
-
 // ----- private topics (R1) -----
 
 #[tokio::test]
-async fn a_press_makes_the_personal_topics_of_each_linked_person_once() {
+async fn the_personal_topics_of_each_linked_person_are_made_once() {
     let w = world();
     w.link("eve", 501);
     a_supergroup_of_the_owner(&w);
     topics_on(&w);
-    let app = routes(Arc::clone(&w.engine));
-    press(&app).await;
+    press(&w).await;
     assert!(w.bot.of("setMySettings").is_empty(), "the bot has topics");
     let agents: BTreeSet<String> = w.state().links["eve"].topics.keys().cloned().collect();
     assert_eq!(
@@ -1984,7 +1809,7 @@ async fn a_press_makes_the_personal_topics_of_each_linked_person_once() {
     );
     assert!(!w.state().links["cap"].topics.is_empty());
     let made = w.bot.of("createForumTopic").len();
-    press(&app).await;
+    press(&w).await;
     assert_eq!(w.bot.of("createForumTopic").len(), made);
     let thread = w.state().links["eve"].topics["ada"];
     let mut m = private(1, 501, "in ada's topic");
@@ -2142,88 +1967,13 @@ fn the_token_is_cut_out_of_any_error_text() {
 }
 
 #[tokio::test]
-async fn a_person_gets_a_code_with_a_deep_link_and_sees_only_their_own_link() {
-    let w = world();
-    w.link("oz", 502);
-    let app = routes(Arc::clone(&w.engine));
-    let (status, out) = call(&app, Method::POST, "/link", None, "eve", false).await;
-    assert_eq!(status, 200);
-    let code = out["code"].as_str().unwrap();
-    assert_eq!(
-        out["deepLink"],
-        format!("https://t.me/hornbot?start={code}")
-    );
-    let (_, view) = call(&app, Method::GET, "/", None, "eve", false).await;
-    assert_eq!(view["link"]["state"], "none");
-    assert!(view.get("admin").is_none());
-    assert!(!view.to_string().contains("502"));
-    let now = w.now();
-    w.engine
-        .change(|s| s.request_link(code, 501, "Eve", now))
-        .unwrap()
-        .unwrap();
-    let (_, view) = call(&app, Method::GET, "/", None, "eve", false).await;
-    assert_eq!(view["link"]["state"], "pending");
-    let r = call(
-        &app,
-        Method::POST,
-        "/link/confirm",
-        Some(json!({"telegramId": 501})),
-        "eve",
-        false,
-    )
-    .await;
-    assert_eq!(r.0, 200);
-    // The linked account is called by its Telegram name, to the person and to the owner.
-    let (_, view) = call(&app, Method::GET, "/", None, "eve", false).await;
-    assert_eq!(view["link"]["telegramName"], "Eve");
-    let (_, view) = call(&app, Method::GET, "/", None, "cap", true).await;
-    assert_eq!(view["admin"]["links"][0]["account"], "Eve");
-    let r = call(&app, Method::DELETE, "/link", None, "eve", false).await;
-    assert_eq!(r.1["state"], "none");
-    assert!(!w.state().links.contains_key("eve"));
-}
-
-#[tokio::test]
 async fn crew_and_anonymous_callers_are_refused() {
     let w = world();
     let app = routes(Arc::clone(&w.engine));
-    assert_eq!(
-        call(&app, Method::POST, "/link", None, "", false).await.0,
-        401
-    );
-    assert_eq!(
-        call(&app, Method::POST, "/link", None, "crew:mira", false)
-            .await
-            .0,
-        403
-    );
-    assert_eq!(
-        call(&app, Method::DELETE, "/links/eve", None, "eve", false)
-            .await
-            .0,
-        403
-    );
-}
-
-#[tokio::test]
-async fn the_owner_revokes_a_link() {
-    let w = world();
-    w.link("eve", 501);
-    let app = routes(Arc::clone(&w.engine));
-    assert_eq!(
-        call(&app, Method::DELETE, "/links/eve", None, "cap", true)
-            .await
-            .0,
-        200
-    );
-    assert_eq!(
-        call(&app, Method::DELETE, "/links/eve", None, "cap", true)
-            .await
-            .0,
-        404
-    );
-    assert!(w.state().links.is_empty());
+    let body = Some(json!({"nick": "x_nick"}));
+    let put = |who: &'static str| call(&app, Method::PUT, "/nick/eve", body.clone(), who, false);
+    assert_eq!(put("").await.0, 401);
+    assert_eq!(put("crew:mira").await.0, 403);
 }
 
 #[test]
@@ -2231,15 +1981,13 @@ fn the_platform_keeps_the_record_private_and_setup_local_to_the_owner() {
     use app_platform::facts::{Remote, Sub, Who};
     let facts = super::super::facts::FACTS;
     assert!(facts.private);
-    for prefix in ["/bot", "/links", "/repeat"] {
-        let rule = facts
-            .access
-            .iter()
-            .find(|r| matches!(r.sub, Sub::Prefix(p) if p == prefix))
-            .unwrap();
-        assert_eq!(rule.policy.who, Who::Owner);
-        assert_eq!(rule.policy.remote, Remote::Closed);
-    }
+    let rule = facts
+        .access
+        .iter()
+        .find(|r| matches!(r.sub, Sub::Prefix(p) if p == "/bot"))
+        .unwrap();
+    assert_eq!(rule.policy.who, Who::Owner);
+    assert_eq!(rule.policy.remote, Remote::Closed);
 }
 
 #[test]
@@ -2455,19 +2203,18 @@ async fn a_private_topic_with_no_answer_is_made_again() {
     let w = world();
     a_supergroup_of_the_owner(&w);
     topics_on(&w);
-    let app = routes(Arc::clone(&w.engine));
-    press(&app).await;
+    press(&w).await;
     w.engine
         .change(|s| s.links.get_mut("cap").unwrap().topics.clear())
         .unwrap();
     w.bot.fail("createForumTopic", None, "timeout", None);
-    assert_eq!(press(&app).await.1["lacking"], "telegram_unreachable");
+    assert_eq!(press(&w).await, "telegram_unreachable");
     assert_eq!(
         w.state().links["cap"].pending_topics.len(),
         1,
         "the unknown outcome is remembered"
     );
-    press(&app).await;
+    press(&w).await;
     assert!(!w.state().links["cap"].topics.is_empty());
     assert!(w.state().links["cap"].pending_topics.is_empty());
 }
@@ -2555,71 +2302,32 @@ async fn review_held_group_lines_do_not_crowd_out_a_personal_answer() {
 /// the local address, and sees and drops it from outside. The bot, the links of others and repeating stay local,
 /// and the owner's part of the overview is not given.
 #[tokio::test]
-async fn through_a_public_link_a_participant_links_and_nothing_of_the_owners_is_given() {
+async fn through_a_public_link_a_participant_writes_their_nick_and_nothing_of_the_owners_is_given()
+{
     let w = world();
-    w.link("oz", 502);
     let app = routes(Arc::clone(&w.engine));
-    let ask = |code: &str, tg: i64| {
-        let now = w.now();
-        w.engine
-            .change(|s| s.request_link(code, tg, "Tg", now))
-            .unwrap()
-            .unwrap();
-    };
-    let (status, issued) = call_outside(&app, Method::POST, "/link", None, "eve", false).await;
-    assert_eq!(status, 200, "{issued}");
-    ask(issued["code"].as_str().unwrap(), 501);
-    let confirm = Some(json!({ "telegramId": 501 }));
+    let body = Some(json!({"nick": "eve_a"}));
     let (status, _) =
-        call_outside(&app, Method::POST, "/link/confirm", confirm, "eve", false).await;
+        call_outside(&app, Method::PUT, "/nick/eve", body.clone(), "eve", false).await;
     assert_eq!(status, 200);
-
-    // The owner: a code and its confirmation at home only.
-    let (status, issued) = call(&app, Method::POST, "/link", None, "cap", true).await;
-    assert_eq!(status, 200, "{issued}");
-    ask(issued["code"].as_str().unwrap(), 900);
-    let confirm = Some(json!({ "telegramId": 900 }));
+    let (status, view) = call_outside(&app, Method::GET, "/", None, "cap", true).await;
+    assert_eq!(status, 200);
+    assert!(view.get("admin").is_none(), "{view}");
+    assert_eq!(view["writes"], false);
     let before = w.state();
-    for (path, body) in [("/link", None), ("/link/confirm", confirm.clone())] {
-        let (status, answer) = call_outside(&app, Method::POST, path, body, "cap", true).await;
+    let requests = [
+        (Method::PUT, "/nick/cap", body.clone()),
+        (Method::PUT, "/nick/eve", body),
+        (Method::PUT, "/bot", Some(json!({"token": TOKEN}))),
+        (Method::DELETE, "/bot", None),
+    ];
+    for (method, path, body) in requests {
+        let (status, answer) = call_outside(&app, method.clone(), path, body, "cap", true).await;
         assert_eq!(
             (status, answer["error"].as_str()),
             (403, Some("forbidden")),
-            "{path}"
+            "{method} {path}"
         );
-    }
-    assert_eq!(w.state(), before);
-    let (status, _) = call(&app, Method::POST, "/link/confirm", confirm, "cap", true).await;
-    assert_eq!(status, 200);
-
-    for (who, owner) in [("eve", false), ("cap", true)] {
-        let (status, view) = call_outside(&app, Method::GET, "/", None, who, owner).await;
-        assert_eq!(
-            (status, view["link"]["state"].as_str()),
-            (200, Some("linked"))
-        );
-        assert!(view.get("admin").is_none(), "{who}: {view}");
-        let (status, _) = call_outside(&app, Method::DELETE, "/link", None, who, owner).await;
-        assert_eq!(status, 200, "{who}");
-        assert!(!w.state().links.contains_key(who));
-    }
-    let before = w.state();
-    let requests = [
-        (Method::POST, "/repeat", None),
-        (Method::PUT, "/bot", Some(json!({"token": TOKEN}))),
-        (Method::DELETE, "/bot", None),
-        (Method::DELETE, "/links/oz", None),
-    ];
-    for (method, path, body) in requests {
-        for (who, owner) in [("eve", false), ("cap", true)] {
-            let (status, answer) =
-                call_outside(&app, method.clone(), path, body.clone(), who, owner).await;
-            assert_eq!(
-                (status, answer["error"].as_str()),
-                (403, Some("forbidden")),
-                "{method} {path} as {who}"
-            );
-        }
     }
     assert_eq!(w.state(), before);
     assert!(w.bot.calls.lock().unwrap().is_empty());
@@ -2750,29 +2458,22 @@ async fn a_send_without_an_answer_is_never_repeated_and_one_never_connected_is()
 #[test]
 fn the_kept_file_is_read_and_written_byte_for_byte() {
     let kept = concat!(
-        r#"{"bot":{"id":1,"username":"b","offset":2},"moved":true,"#,
-        r#""codes":[{"digest":"ab12","memberId":"eve","name":"Eve","owner":false,"expiresAt":5}],"#,
-        r#""pending":{"oz":{"telegramId":502,"telegramName":"oz","owner":false,"name":"Oz","expiresAt":6}},"#,
+        r#"{"bot":{"id":1,"username":"b","offset":2},"#,
+        r#""nicks":{"oz":{"nick":"oz_a","name":"Oz","owner":false}},"#,
         r#""links":{"cap":{"telegramId":1,"name":"Cap","owner":true,"linkedAt":7,"topics":{"mira":4},"#,
         r#""pendingTopics":{},"heard":{"mira":["a"]}}},"#,
         r#""groups":{},"incoming":[],"awaiting":[],"outgoing":[],"replies":[],"#,
-        r#""badStarts":{"900":[8]},"noticed":{"900":9},"overflow":[],"inflight":{},"carried":{}}"#,
+        r#""noticed":{"900":9},"overflow":[],"inflight":{},"carried":{}}"#,
     );
     let state: super::model::State = serde_json::from_str(kept).unwrap();
     assert_eq!(serde_json::to_string(&state).unwrap(), kept);
-}
-
-#[tokio::test]
-async fn the_request_shows_the_username_when_the_account_has_one() {
-    let w = world();
-    let code = w.code("eve", false);
-    let mut update = private(1, 501, &format!("/start {code}"));
-    update["message"]["from"]["username"] = json!("eve_at");
-    w.feed(vec![update]).await;
-    w.run().await;
-    let app = routes(Arc::clone(&w.engine));
-    let (_, view) = call(&app, Method::GET, "/", None, "eve", false).await;
-    assert_eq!(view["link"]["telegramUsername"], "eve_at");
+    // A file from before the nicks: its bindings stay, the rest is dropped.
+    let earlier = kept.replace(
+        r#""nicks":{"oz":{"nick":"oz_a","name":"Oz","owner":false}},"#,
+        r#""moved":true,"codes":[],"pending":{},"badStarts":{},"#,
+    );
+    let state: super::model::State = serde_json::from_str(&earlier).unwrap();
+    assert_eq!(state.links["cap"].telegram_id, 1);
 }
 
 // ----- anything that comes in reaches the agent (F89) -----

@@ -1,8 +1,8 @@
 import { useState } from "react";
 import type { Feature } from "@contract";
-import { Button, CutFrame, MessengerCard, Notice, SecretForm, Loading } from "#controls";
+import { Button, CutFrame, Field, MessengerCard, Notice, SecretForm, Loading } from "#controls";
 import { useResource } from "#api";
-import { client, type Code } from "./client";
+import { client } from "./client";
 import { errorText, useTelegramText } from "./copy";
 import s from "./telegram.module.css";
 
@@ -18,55 +18,35 @@ function useTelegram(endpoint: string) {
   return useResource(client(endpoint), (api) => api.overview(), endpoint);
 }
 
-/** The person's own link: button, code with a deep link, confirmation and unlinking. */
-export function TelegramLink({ endpoint = ENDPOINT, paused = false }: TelegramProps) {
+/** The «Telegram» field of a person's card: their own, or anyone's for the owner. The bot knows a person by it. */
+export function TelegramNick({ endpoint = ENDPOINT, member, paused = false }: TelegramProps & { member?: string }) {
   const t = useTelegramText();
   const { data, error, busy, run } = useTelegram(endpoint);
-  const [code, setCode] = useState<Code | null>(null);
+  const [typed, setTyped] = useState<string>();
+  if (!data) return member ? null : <Loading text={t.loading} error={error && errorText(t, error)} />;
+  const id = member ?? data.me;
+  const mine = id === data.me;
+  if (!data.writes || (!mine && !data.admin)) return null;
+  const saved = mine ? { nick: data.nick, linked: data.linked } : (data.admin?.people[id] ?? { nick: "", linked: false });
   const off = busy || paused;
-  if (!data) return <Loading text={t.loading} error={error && errorText(t, error)} />;
-  if (!data.bot) return <p className={s.muted}>{t.noBot}</p>;
-  const link = data.link;
   return (
-    <CutFrame as="section" className={s.card} aria-label={t.title}>
-      {link.state === "none" && (
-        <>
-          <Button variant="primary" disabled={off} onClick={() => void run((a) => a.issue()).then(setCode)}>
-            {t.link}
-          </Button>
-          {code && (
-            <div className={s.code}>
-              <p>{t.linkHint}</p>
-              <a href={code.deepLink} target="_blank" rel="noopener noreferrer">
-                {t.openTelegram}
-              </a>
-              <p>
-                {t.codeLabel} <code>/start {code.code}</code>
-              </p>
-              <p className={s.muted}>{t.expires}</p>
-            </div>
-          )}
-        </>
-      )}
-      {link.state === "pending" && (
-        <>
-          <Button variant="primary" disabled={off} onClick={() => void run((a) => a.confirm(link.telegramId))}>
-            {link.telegramUsername ? t.confirmNamed(link.telegramName || "—", link.telegramUsername) : t.confirm(link.telegramName || "—", link.telegramId)}
-          </Button>
-          <p className={s.muted}>{t.confirmHint}</p>
-          <Button disabled={off} onClick={() => void run((a) => a.unlink())}>
-            {t.unlink}
-          </Button>
-        </>
-      )}
-      {link.state === "linked" && (
-        <>
-          <p role="status">{t.linked(link.telegramName)}</p>
-          <p className={s.muted}>{t.answerHint}</p>
-          <Button disabled={off} onClick={() => void run((a) => a.unlink())}>
-            {t.unlink}
-          </Button>
-        </>
+    <CutFrame as="section" className={s.card} aria-label="Telegram">
+      <form
+        className={s.nick}
+        onSubmit={(event) => {
+          event.preventDefault();
+          void run((a) => a.nick(id, typed ?? saved.nick)).then((done) => done !== null && setTyped(undefined));
+        }}
+      >
+        <Field label="Telegram" placeholder="@nick" disabled={off} value={typed ?? (saved.nick && `@${saved.nick}`)} onChange={(event) => setTyped(event.currentTarget.value)} />
+        <Button type="submit" disabled={off || typed === undefined}>
+          {t.save}
+        </Button>
+      </form>
+      {saved.nick && !saved.linked && data.bot && (
+        <a href={`https://t.me/${data.bot.username}`} target="_blank" rel="noopener noreferrer">
+          {t.openBot}
+        </a>
       )}
       <Notice error>{errorText(t, error)}</Notice>
     </CutFrame>
@@ -82,7 +62,7 @@ function OwnerPanel({ endpoint, paused }: { endpoint: string; paused: boolean })
   if (!admin) return <p className={s.muted}>{t.inSettings}</p>;
   const off = busy || paused;
   const bot = data.bot;
-  const moved = !!bot && admin.moved && !admin.lacking;
+  const made = !!bot && !admin.lacking && admin.groups.some((g) => g.topics > 0);
   return (
     <MessengerCard
       service="Telegram"
@@ -102,20 +82,12 @@ function OwnerPanel({ endpoint, paused }: { endpoint: string; paused: boolean })
           onSubmit={(value) => void run((a) => a.connect(value))}
         />
       }
-      move={bot && !admin.moved ? { label: t.repeat, hint: t.repeatHint, onMove: () => void run((a) => a.repeat()) } : null}
-      done={moved ? { href: `https://t.me/${bot.username}`, open: t.open, line: t.repeated } : null}
+      done={made ? { href: `https://t.me/${bot.username}`, open: t.open, line: null } : null}
       stuck={admin.stuck}
-      people={{
-        heading: t.people,
-        hint: t.inSettings,
-        revoke: t.revoke,
-        list: admin.links.map((l) => ({ id: l.memberId, line: l.account ? `${l.name} · ${l.account}` : l.name })),
-        onRevoke: (id) => void run((a) => a.revoke(id)),
-      }}
     >
       {data.status !== "running" && data.status !== "idle" && <p className={s.warn}>{errorText(t, data.status)}</p>}
       {!data.ready && <p className={s.muted}>{t.notReady}</p>}
-      {bot && admin.moved && admin.lacking && (
+      {bot && admin.lacking && (
         <>
           <ol>
             <li>{t.makeGroup}</li>
@@ -125,7 +97,7 @@ function OwnerPanel({ endpoint, paused }: { endpoint: string; paused: boolean })
               </a>
             </li>
           </ol>
-          <p className={s.muted}>{t.repeatHint}</p>
+          <p className={s.muted}>{t.groupHint}</p>
           <p className={s.warn}>{errorText(t, admin.lacking)}</p>
         </>
       )}
@@ -141,7 +113,7 @@ function OwnerPanel({ endpoint, paused }: { endpoint: string; paused: boolean })
   );
 }
 
-/** The panel of the service: the owner's setup. A person's own link is in their settings ({@link TelegramLink}). */
+/** The panel of the service: the owner's setup. A person's own nick is in their settings and card ({@link TelegramNick}). */
 export function ConnectPanel({ endpoint = ENDPOINT, paused = false }: TelegramProps) {
   const t = useTelegramText();
   return (

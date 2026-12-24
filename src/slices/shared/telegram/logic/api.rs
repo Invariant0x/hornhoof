@@ -1,6 +1,6 @@
 //! shared/telegram: personal dialogs with agents and department group conversations carried to Telegram.
-//! The bot, links of others and groups are the owner's to set up on the local address; each person links their
-//! own Telegram with a one-time code and confirms it here; a participant also through a public link.
+//! The bot is the owner's to set up on the local address. The bot knows a person by the nick written in their
+//! card: their own, or anyone's for the owner.
 //! Errors are machine codes: `{"error": "<code>"}`.
 
 #[path = "bot.rs"]
@@ -26,7 +26,7 @@ use axum::{
     http::{HeaderValue, StatusCode, header},
     middleware,
     response::Response,
-    routing::{delete, get, post, put},
+    routing::{get, put},
 };
 use engine::{Engine, Parts};
 use serde::Deserialize;
@@ -55,15 +55,6 @@ fn unreachable() -> Failure {
     fail(StatusCode::SERVICE_UNAVAILABLE, "telegram_unreachable")
 }
 
-fn random16() -> [u8; 16] {
-    use ring::rand::SecureRandom;
-    let mut bytes = [0u8; 16];
-    ring::rand::SystemRandom::new()
-        .fill(&mut bytes)
-        .unwrap_or_else(|_| panic!("no system randomness"));
-    bytes
-}
-
 fn shared() -> Option<Arc<Engine>> {
     static ENGINE: OnceLock<Option<Arc<Engine>>> = OnceLock::new();
     ENGINE
@@ -78,7 +69,6 @@ fn shared() -> Option<Arc<Engine>> {
                     super::resources(),
                 ),
                 clock: Arc::new(now_ms),
-                random: Arc::new(random16),
                 paused: Arc::new(app_core::pause::is_paused),
             })
             .ok()
@@ -129,11 +119,8 @@ pub(super) fn start(port: Port) {
 pub(crate) fn routes(engine: Arc<Engine>) -> Router {
     Router::new()
         .route("/", get(overview))
-        .route("/link", post(issue).delete(unlink_self))
-        .route("/link/confirm", post(confirm))
-        .route("/repeat", post(repeat))
+        .route("/nick/{member}", put(nick))
         .route("/bot", put(connect).delete(disconnect))
-        .route("/links/{member}", delete(revoke))
         .layer(DefaultBodyLimit::max(4096))
         .layer(middleware::map_response(no_store))
         .with_state(engine)
@@ -160,20 +147,10 @@ fn person(access: Option<Extension<Access>>) -> Result<(Principal, bool), Failur
     Ok((user, access.external))
 }
 
-/// The owner, on the local address only: the bot, links of others and repeating the chats.
+/// The owner, on the local address only: the bot.
 fn owner(access: Option<Extension<Access>>) -> Result<Principal, Failure> {
     let (user, external) = person(access)?;
     if external || !user.owner {
-        return Err(fail(StatusCode::FORBIDDEN, "forbidden"));
-    }
-    Ok(user)
-}
-
-/// Who may take a new link: not the owner's profile through a public link. The owner's link gives the owner's
-/// rights in the messenger, and the owner's control is local only. Seeing and dropping a link adds no right.
-fn linker(access: Option<Extension<Access>>) -> Result<Principal, Failure> {
-    let (user, external) = person(access)?;
-    if external && user.owner {
         return Err(fail(StatusCode::FORBIDDEN, "forbidden"));
     }
     Ok(user)
@@ -187,137 +164,93 @@ fn body<T>(input: Result<Json<T>, JsonRejection>) -> Result<T, Failure> {
 
 async fn overview(State(engine): State<Arc<Engine>>, access: Option<Extension<Access>>) -> Answer {
     let (me, external) = person(access)?;
-    let now = engine.now();
     let token = engine.keep().token().is_some();
-    let mut out = engine
+    let admin = me.owner && !external;
+    let out = engine
         .read(|s| {
-            let link = match (s.links.get(&me.id), s.pending.get(&me.id)) {
-                (_, Some(p)) if p.expires_at > now => json!({
-                    "state": "pending",
-                    "telegramId": p.telegram_id,
-                    "telegramName": p.telegram_name,
-                    "telegramUsername": p.telegram_username,
-                    "expiresAt": p.expires_at,
-                }),
-                (Some(l), _) => json!({
-                    "state": "linked",
-                    "telegramId": l.telegram_id,
-                    "telegramName": l.account,
-                    "linkedAt": l.linked_at,
-                    "topics": l.topics.len(),
-                }),
-                _ => json!({ "state": "none" }),
-            };
-            json!({
+            let mut out = json!({
+                "me": me.id,
+                "writes": !(me.owner && external),
                 "ready": engine.ready(),
                 "status": engine.status(),
                 "bot": s.bot.as_ref().filter(|_| token).map(|b| json!({ "username": b.username })),
-                "link": link,
-            })
+                "nick": s.nicks.get(&me.id).map(|n| n.nick.as_str()).unwrap_or_default(),
+                "linked": s.links.contains_key(&me.id),
+            });
+            if !admin {
+                return out;
+            }
+            out["admin"] = json!({
+                "tokenStored": token,
+                "lacking": engine.lacking.lock().ok().and_then(|l| *l),
+                "people": s.nicks.keys().chain(s.links.keys()).map(|m| (m.clone(), json!({
+                    "nick": s.nicks.get(m).map(|n| n.nick.as_str()).unwrap_or_default(),
+                    "linked": s.links.contains_key(m),
+                }))).collect::<serde_json::Map<_, _>>(),
+                "groups": s.groups.iter().map(|(chat, g)| json!({
+                    "chatId": chat, "title": g.title, "topics": g.topics.len(), "blocked": g.blocked,
+                })).collect::<Vec<_>>(),
+                // Letters that already failed once: a fresh one is only on its way.
+                "stuck": {
+                    "incoming": s.incoming.iter().filter(|i| i.attempts > 0).count(),
+                    "outgoing": s.outgoing.iter().filter(|o| o.attempts > 0).count(),
+                },
+            });
+            out
         })
         .map_err(|_| storage())?;
-    if me.owner && !external {
-        let admin = engine
-            .read(|s| {
-                json!({
-                    "tokenStored": token,
-                    "moved": s.moved,
-                    "lacking": engine.lacking.lock().ok().and_then(|l| *l),
-                    "links": s.links.iter().map(|(m, l)| json!({
-                        "memberId": m, "name": l.name, "account": l.account, "telegramId": l.telegram_id, "linkedAt": l.linked_at,
-                    })).collect::<Vec<_>>(),
-                    "groups": s.groups.iter().map(|(chat, g)| json!({
-                        "chatId": chat, "title": g.title, "topics": g.topics.len(), "blocked": g.blocked,
-                    })).collect::<Vec<_>>(),
-                    // Letters that already failed once: a fresh one is only on its way.
-                    "stuck": {
-                        "incoming": s.incoming.iter().filter(|i| i.attempts > 0).count(),
-                        "outgoing": s.outgoing.iter().filter(|o| o.attempts > 0).count(),
-                    },
-                })
-            })
-            .map_err(|_| storage())?;
-        out["admin"] = admin;
-    }
     ok(out)
 }
 
-async fn issue(State(engine): State<Arc<Engine>>, access: Option<Extension<Access>>) -> Answer {
-    let me = linker(access)?;
-    let username = engine
-        .read(|s| s.bot.as_ref().map(|b| b.username.clone()))
-        .map_err(|_| storage())?
-        .filter(|_| engine.keep().token().is_some())
-        .ok_or_else(|| fail(StatusCode::CONFLICT, "no_bot"))?;
-    let now = engine.now();
-    let random = engine.random();
-    let (code, expires_at) = engine
-        .change(|s| s.issue_code(&me.id, &me.name, me.owner, now, random))
-        .map_err(|_| storage())?;
-    ok(json!({
-        "code": code,
-        "expiresAt": expires_at,
-        "deepLink": format!("https://t.me/{username}?start={code}"),
-    }))
-}
-
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Confirm {
-    telegram_id: i64,
+#[serde(deny_unknown_fields)]
+struct Typed {
+    nick: String,
 }
 
-async fn confirm(
-    State(engine): State<Arc<Engine>>,
-    access: Option<Extension<Access>>,
-    input: Result<Json<Confirm>, JsonRejection>,
-) -> Answer {
-    let me = linker(access)?;
-    let input = body(input)?;
-    let now = engine.now();
-    engine
-        .change(|s| s.confirm_link(&me.id, input.telegram_id, now))
-        .map_err(|_| storage())?
-        .map_err(|code| fail(StatusCode::CONFLICT, code))?;
-    ok(json!({ "state": "linked", "telegramId": input.telegram_id }))
-}
-
-async fn unlink_self(
-    State(engine): State<Arc<Engine>>,
-    access: Option<Extension<Access>>,
-) -> Answer {
-    let (me, _) = person(access)?;
-    engine.change(|s| s.unlink(&me.id)).map_err(|_| storage())?;
-    ok(json!({ "state": "none" }))
-}
-
-async fn revoke(
+/// The «Telegram» field of a card: the person writes their own, the owner anyone's. The owner's rights in the
+/// messenger come with the owner's binding, so through a public link the owner writes nothing.
+async fn nick(
     State(engine): State<Arc<Engine>>,
     access: Option<Extension<Access>>,
     Path(member): Path<String>,
+    input: Result<Json<Typed>, JsonRejection>,
 ) -> Answer {
-    owner(access)?;
-    if !engine
-        .change(|s| s.unlink(&member))
-        .map_err(|_| storage())?
+    let (me, external) = person(access)?;
+    if (me.owner && external) || (!me.owner && member != me.id) {
+        return Err(fail(StatusCode::FORBIDDEN, "forbidden"));
+    }
+    let nick = model::nick_of(&body(input)?.nick)
+        .ok_or_else(|| fail(StatusCode::BAD_REQUEST, "nick_invalid"))?;
+    let (name, owner) = engine
+        .account(&member)
+        .ok_or_else(|| fail(StatusCode::SERVICE_UNAVAILABLE, "membership_unavailable"))?
+        .ok_or_else(|| fail(StatusCode::NOT_FOUND, "not_found"))?;
+    // A nick belongs to one person; one who has left the project holds none.
+    let holder = engine
+        .read(|s| {
+            s.nicks
+                .iter()
+                .find(|(m, n)| !nick.is_empty() && n.nick == nick && **m != member)
+                .map(|(m, _)| m.clone())
+        })
+        .map_err(|_| storage())?;
+    if let Some(holder) = &holder
+        && !matches!(engine.account(holder), Some(None))
     {
-        return Err(fail(StatusCode::NOT_FOUND, "not_found"));
+        return Err(fail(StatusCode::CONFLICT, "telegram_taken"));
     }
-    ok(json!({ "state": "none" }))
-}
-
-/// «Move to Telegram»: pressing it is the owner's consent. What the owner still has to do by hand is said back;
-/// the rest is made by itself as soon as it is done.
-async fn repeat(State(engine): State<Arc<Engine>>, access: Option<Extension<Access>>) -> Answer {
-    owner(access)?;
-    if engine.api().is_none() {
-        return Err(fail(StatusCode::CONFLICT, "no_bot"));
-    }
-    engine.change(|s| s.moved = true).map_err(|_| storage())?;
-    engine.brought.store(engine.now(), Ordering::Relaxed);
-    let result = structure::bring(&engine).await;
-    engine.note_lacking(result);
-    ok(json!({ "lacking": result.err() }))
+    engine
+        .change(|s| {
+            if let Some(holder) = &holder {
+                s.nicks.remove(holder);
+                s.unlink(holder);
+            }
+            s.set_nick(&member, model::Nick { nick, name, owner });
+        })
+        .map_err(|_| storage())?;
+    engine.brought.store(0, Ordering::Relaxed);
+    ok(json!({}))
 }
 
 #[derive(Deserialize)]
@@ -374,13 +307,10 @@ async fn disconnect(
     engine
         .change(|s| {
             s.bot = None;
-            s.moved = false;
             for link in s.links.values_mut() {
                 link.topics.clear();
                 link.heard.clear();
             }
-            s.codes.clear();
-            s.pending.clear();
             s.groups.clear();
             s.incoming.clear();
             s.awaiting.clear();

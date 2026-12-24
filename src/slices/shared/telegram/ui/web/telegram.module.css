@@ -11,14 +11,11 @@
   justify-items: start;
 }
 
-.code {
-  display: grid;
-  gap: 6px;
-}
-
-.code code {
-  user-select: all;
-  overflow-wrap: anywhere;
+.nick {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px;
 }
 
 .muted {

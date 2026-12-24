@@ -157,17 +157,12 @@ pub fn notice_text(key: &str, lang: &str, messenger: &str) -> String {
             "Code accepted. Confirm {m} in the Hornhoof app.",
             "Código aceito. Confirme o {m} no app Hornhoof.",
         ),
-        "code_invalid" => (
-            "Код не подошёл или истёк. Получите новый в приложении.",
-            "The code is wrong or expired. Get a new one in the app.",
-            "O código está errado ou expirou. Gere um novo no app.",
-        ),
         "too_many_attempts" => (
             "Слишком много попыток. Попробуйте через час.",
             "Too many attempts. Try again in an hour.",
             "Tentativas demais. Tente de novo em uma hora.",
         ),
-        "telegram_taken" | "slack_taken" => (
+        "slack_taken" => (
             "Этот {m} уже привязан к другому профилю.",
             "This {m} account is already linked to another profile.",
             "Esta conta do {m} já está vinculada a outro perfil.",
@@ -176,6 +171,11 @@ pub fn notice_text(key: &str, lang: &str, messenger: &str) -> String {
             "Ваш доступ к команде не активен, сообщения не доставляются.",
             "Your access to the team is not active; messages are not delivered.",
             "Seu acesso à equipe não está ativo; as mensagens não são entregues.",
+        ),
+        "not_linked" if messenger == "Telegram" => (
+            "Я вас не знаю. Пусть ваш ник в Telegram впишут в вашу карточку на корабле.",
+            "I do not know you. Have your Telegram nick written in your card on the ship.",
+            "Não conheço você. Peça para escreverem o seu nick do Telegram no seu cartão na nave.",
         ),
         "not_linked" => (
             "Я вас не знаю: ваш {m} не привязан к кораблю.",

@@ -79,13 +79,13 @@ export type MessengerCardProps = {
   connected: { line: string; disconnect: string; onDisconnect: () => void } | null;
   connect: ReactNode;
   /** The one press that moves the Centre of communication there; `null` once pressed or with nothing to press. */
-  move: { label: string; hint: string; onMove: () => void } | null;
+  move?: { label: string; hint: string; onMove: () => void } | null;
   /** After the move: the way there stands where the button stood. */
   done: { href: string; open: string; line: string | null } | null;
   /** What this messenger alone has to say: states, what is lacking, refusals. */
   children?: ReactNode;
   stuck: { incoming: number; outgoing: number };
-  people: {
+  people?: {
     heading: string;
     hint: string;
     revoke: string;
@@ -93,6 +93,25 @@ export type MessengerCardProps = {
     onRevoke: (id: string) => void;
   };
 };
+
+function People(p: NonNullable<MessengerCardProps["people"]> & { off: boolean }) {
+  return (
+    <>
+      <h3>{p.heading}</h3>
+      <p className={s.muted}>{p.hint}</p>
+      <ul className={s.list}>
+        {p.list.map((person) => (
+          <li key={person.id} className={s.row}>
+            <span>{person.line}</span>
+            <Button disabled={p.off} onClick={() => p.onRevoke(person.id)}>
+              {p.revoke}
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
 
 /** The owner's card of a messenger: the same picture for every one of them. */
 export function MessengerCard(p: MessengerCardProps) {
@@ -131,18 +150,7 @@ export function MessengerCard(p: MessengerCardProps) {
       {p.children}
       {p.stuck.incoming > 0 && <p className={s.warn}>{t.incoming(p.service, p.stuck.incoming)}</p>}
       {p.stuck.outgoing > 0 && <p className={s.warn}>{t.outgoing(p.service, p.stuck.outgoing)}</p>}
-      <h3>{p.people.heading}</h3>
-      <p className={s.muted}>{p.people.hint}</p>
-      <ul className={s.list}>
-        {p.people.list.map((person) => (
-          <li key={person.id} className={s.row}>
-            <span>{person.line}</span>
-            <Button disabled={p.off} onClick={() => p.people.onRevoke(person.id)}>
-              {p.people.revoke}
-            </Button>
-          </li>
-        ))}
-      </ul>
+      {p.people && <People {...p.people} off={p.off} />}
     </CutFrame>
   );
 }

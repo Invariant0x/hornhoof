@@ -368,6 +368,8 @@ export type CrewPanelProps = Partial<Feature> & {
   /** F95: a repository is connected to the project, so it is one of software development. */
   repositoryConnected?: boolean;
   memberTools?: (member: Member) => import("react").ReactNode;
+  /** What the host adds to a person's card: their messenger names. */
+  personTools?: (member: Member) => import("react").ReactNode;
   /** The agent’s optional personality view. Human accounts have no shipboard character. */
   memberLife?: (member: Member) => import("react").ReactNode;
   directory?: Directory;

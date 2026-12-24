@@ -1,44 +1,38 @@
 import { api } from "#api";
 
-export type LinkState =
-  | { state: "none" }
-  | { state: "pending"; telegramId: number; telegramName: string; telegramUsername: string; expiresAt: number }
-  | { state: "linked"; telegramName: string };
+/** What a card shows of one person's field. */
+export type Person = { nick: string; linked: boolean };
 
-export type Group = { chatId: string; title: string; blocked: string | null };
+export type Group = { chatId: string; title: string; topics: number; blocked: string | null };
 
 export type Admin = {
   tokenStored: boolean;
-  links: { memberId: string; name: string; account: string }[];
+  people: Record<string, Person>;
   groups: Group[];
-  moved: boolean;
-  /** What the owner still has to do before the move can go on. */
+  /** What the owner still has to do before the topics can be made. */
   lacking: string | null;
   stuck: { incoming: number; outgoing: number };
 };
 
 export type Overview = {
+  /** Who looks. */
+  me: string;
+  /** Whether they may write their field from here: the owner only on the local address. */
+  writes: boolean;
+  nick: string;
+  linked: boolean;
   ready: boolean;
   status: string;
   bot: { username: string } | null;
-  link: LinkState;
   admin?: Admin;
 };
-
-export type Code = { code: string; deepLink: string };
 
 const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const text = (v: unknown): v is string => typeof v === "string";
 const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 
-function link(v: unknown): LinkState {
-  if (!record(v)) throw new Error("bad_response");
-  if (v.state === "none") return { state: "none" };
-  if (v.state === "pending" && num(v.telegramId) && text(v.telegramName) && num(v.expiresAt))
-    return { state: "pending", telegramId: v.telegramId, telegramName: v.telegramName, telegramUsername: text(v.telegramUsername) ? v.telegramUsername : "", expiresAt: v.expiresAt };
-  if (v.state === "linked" && num(v.telegramId) && num(v.linkedAt))
-    return { state: "linked", telegramName: text(v.telegramName) ? v.telegramName : "" };
-  throw new Error("bad_response");
+function person(v: unknown): Person {
+  return { nick: record(v) && text(v.nick) ? v.nick : "", linked: record(v) && v.linked === true };
 }
 
 function list<T>(v: unknown, item: (x: Record<string, unknown>) => T | null): T[] {
@@ -55,21 +49,17 @@ function admin(v: unknown): Admin | undefined {
   const w = v.stuck;
   return {
     tokenStored: v.tokenStored === true,
-    links: list(v.links, (x) =>
-      text(x.memberId) && num(x.telegramId)
-        ? { memberId: x.memberId, name: text(x.name) ? x.name : x.memberId, account: text(x.account) ? x.account : "" }
-        : null,
-    ),
+    people: Object.fromEntries(Object.entries(record(v.people) ? v.people : {}).map(([id, x]) => [id, person(x)])),
     groups: list(v.groups, (x) =>
       text(x.chatId)
         ? {
             chatId: x.chatId,
             title: text(x.title) && x.title ? x.title : x.chatId,
+            topics: num(x.topics) ? x.topics : 0,
             blocked: text(x.blocked) ? x.blocked : null,
           }
         : null,
     ),
-    moved: v.moved === true,
     lacking: text(v.lacking) ? v.lacking : null,
     stuck: {
       incoming: num(w.incoming) ? w.incoming : 0,
@@ -82,15 +72,15 @@ function admin(v: unknown): Admin | undefined {
 export function parseOverview(v: unknown): Overview {
   if (!record(v) || typeof v.ready !== "boolean" || !text(v.status)) throw new Error("bad_response");
   const bot = record(v.bot) && text(v.bot.username) ? { username: v.bot.username } : null;
-  return { ready: v.ready, status: v.status, bot, link: link(v.link), admin: admin(v.admin) };
-}
-
-/** A deep link only to t.me, so a changed answer cannot send the person elsewhere. */
-export function parseCode(v: unknown): Code {
-  if (!record(v) || !text(v.code) || !num(v.expiresAt) || !text(v.deepLink)) throw new Error("bad_response");
-  const url = new URL(v.deepLink);
-  if (url.protocol !== "https:" || url.hostname !== "t.me") throw new Error("bad_response");
-  return { code: v.code, deepLink: url.toString() };
+  return {
+    me: text(v.me) ? v.me : "",
+    writes: v.writes === true,
+    ...person(v),
+    ready: v.ready,
+    status: v.status,
+    bot,
+    admin: admin(v.admin),
+  };
 }
 
 export function client(endpoint: string) {
@@ -98,12 +88,8 @@ export function client(endpoint: string) {
     api<unknown>(endpoint + path, { method, body: body === undefined ? undefined : JSON.stringify(body) });
   return {
     overview: async () => parseOverview(await call("")),
-    issue: async () => parseCode(await call("/link", "POST")),
-    confirm: (telegramId: number) => call("/link/confirm", "POST", { telegramId }),
-    unlink: () => call("/link", "DELETE"),
     connect: (token: string) => call("/bot", "PUT", { token }),
     disconnect: () => call("/bot", "DELETE"),
-    revoke: (memberId: string) => call(`/links/${encodeURIComponent(memberId)}`, "DELETE"),
-    repeat: () => call("/repeat", "POST"),
+    nick: (member: string, nick: string) => call(`/nick/${encodeURIComponent(member)}`, "PUT", { nick }),
   };
 }
