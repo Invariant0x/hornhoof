@@ -59,6 +59,20 @@ fn texts(stand: &Stand, sub: &str) -> Vec<String> {
 }
 
 #[tokio::test]
+async fn a_plain_upload_is_its_words_and_the_line_of_the_file() {
+    let stand = anna();
+    let mut upload = file(1);
+    upload["title"] = upload["name"].clone();
+    let extra =
+        json!({ "text": "here", "subtype": "file_share", "files": [upload], "upload": true });
+    says(&stand, vec![message("1700000001.000100", extra)]);
+    work(&stand).await;
+    let sent = texts(&stand, "mira/send");
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert!(sent[0].starts_with("here\n\n[[hh-file:"), "{sent:?}");
+}
+
+#[tokio::test]
 async fn a_file_with_a_caption_arrives_with_its_content_and_metadata() {
     let stand = anna();
     let extra = json!({ "text": "look &amp; see", "subtype": "file_share", "files": [file(1)], "upload": true });

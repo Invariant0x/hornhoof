@@ -435,15 +435,15 @@ impl Engine {
             .error
             .clone()
             .unwrap_or_else(|| "slack_unreachable".into());
-        let _ = self.change(|s| {
-            if error.channel_gone() || (error.permanent() && !error.rate_limited()) {
+        if error.channel_gone() || (error.permanent() && !error.rate_limited()) {
+            let _ = self.change(|s| {
                 s.outgoing.retain(|o| o.id != id);
                 s.record_failure(&id, &item.channel, &code, now);
-                if let Some(c) = s.channels.get_mut(&item.channel) {
-                    c.blocked = Some(code.clone());
-                }
-                return;
-            }
+            });
+            let _ = self.block(&item.channel, &code);
+            return;
+        }
+        let _ = self.change(|s| {
             if let Some(o) = s.outgoing.iter_mut().find(|o| o.id == id) {
                 relay::postpone(&mut o.attempts, &mut o.next_at, now, error.retry_after);
                 // Slack said no in so many words: the part is not there, so its mark goes and the retry posts it.

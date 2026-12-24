@@ -81,13 +81,20 @@ async fn channel(
     };
     let mut slug = channel_name(name, conversation);
     let mut made = create(slug.clone()).await;
-    // A taken name gets the short number of the department, once.
-    if made
-        .as_ref()
-        .is_err_and(|e| e.error.as_deref() == Some("name_taken"))
-    {
+    let taken = |made: &Result<Value, WebError>| {
+        made.as_ref()
+            .is_err_and(|e| e.error.as_deref() == Some("name_taken"))
+    };
+    // A taken name gets the short number of the department.
+    if taken(&made) {
         let short: String = channel_name("", conversation).chars().take(6).collect();
         slug = format!("{}-{short}", slug.chars().take(73).collect::<String>());
+        made = create(slug.clone()).await;
+    }
+    // Archived channels hold their names, so both may be held: the seconds make one nobody has.
+    if taken(&made) {
+        let seconds = engine.now() / 1000;
+        slug = format!("{}-{seconds}", slug.chars().take(68).collect::<String>());
         made = create(slug.clone()).await;
     }
     let id = made?["channel"]["id"]
@@ -211,6 +218,13 @@ pub(super) async fn admit(
         if let Err(e) = api.call("conversations.invite", params).await {
             // A limit is no refusal of this person: the channel stays not admitted and is tried again.
             if e.rate_limited() {
+                return Err(e);
+            }
+            // Slack archives a private channel no person is left in: it is gone, and the next look makes
+            // another.
+            if e.error.as_deref() == Some("is_archived") {
+                let blocked = engine.block(channel, "is_archived");
+                blocked.map_err(|_| WebError::unreachable())?;
                 return Err(e);
             }
             if let Some(code) = e.error

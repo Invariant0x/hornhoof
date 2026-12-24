@@ -212,3 +212,22 @@ async fn the_bot_answers_in_the_language_the_owner_moved_the_centre_in() {
     let posted = stand.posted();
     assert!(posted.iter().any(|p| p["text"] == expected), "{posted:?}");
 }
+
+#[tokio::test]
+async fn an_excluded_person_holds_the_slack_account_no_longer() {
+    let stand = Stand::new();
+    stand.anna_with_mira();
+    stand.anna_says_hello();
+    stand.people.add("anna", false, false);
+    stand.people.add("bo", true, false);
+    let code = code_for(&stand, "bo").await;
+    stand.fake.set(
+        "conversations.history#D1",
+        Ok(json!({ "ok": true, "messages": [{ "ts": "1700000002.000100", "user": "U1", "text": format!("link {code}") }] })),
+    );
+    round(&stand).await;
+    round(&stand).await;
+    let state = state_of(&stand);
+    assert!(state.links.is_empty(), "{:?}", state.links.keys());
+    assert_eq!(state.pending.keys().collect::<Vec<_>>(), ["bo"]);
+}

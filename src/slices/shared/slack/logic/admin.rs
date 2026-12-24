@@ -20,7 +20,7 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::{collections::BTreeSet, sync::Arc};
 
 /// The messages Slack could not say anything about, while they are still held with their mark: to whom and
 /// when. The start of the text is given only for a group channel and the owner's own direct one, never for another person's private talk.
@@ -63,12 +63,16 @@ pub(super) fn panel(engine: &Engine, token: bool) -> Result<Value, ()> {
         .iter()
         .map(|r| json!({ "name": r.name, "reason": r.reason }))
         .collect();
+    // Who was excluded from the ship is not among the connected.
+    let linked = engine.read(|s| s.links.keys().cloned().collect::<Vec<_>>())?;
+    let gone: BTreeSet<String> = linked.into_iter().filter(|m| engine.excluded(m)).collect();
     engine.read(|s| {
+        let links = s.links.iter().filter(|(m, _)| !gone.contains(*m));
         json!({
             "tokenStored": token,
             "noFiles": s.app.as_ref().is_some_and(|a| a.no_files),
             "privateStorage": engine.keep().can_hold_secret(),
-            "links": s.links.iter().map(|(m, l)| json!({
+            "links": links.map(|(m, l)| json!({
                 "memberId": m, "name": l.name, "slackId": l.slack_id, "linkedAt": l.linked_at,
             })).collect::<Vec<_>>(),
             "channels": s.channels.iter().map(|(id, c)| json!({

@@ -194,6 +194,15 @@ impl Engine {
             .map_err(|_| ())
     }
 
+    /// Nothing more goes to or from the channel under this code; a gone one is made anew.
+    pub(super) fn block(&self, channel: &str, code: &str) -> Result<(), ()> {
+        self.change(|s| {
+            if let Some(c) = s.channels.get_mut(channel) {
+                c.blocked = Some(code.to_owned());
+            }
+        })
+    }
+
     pub fn keep(&self) -> &dyn Keep {
         self.keep.as_ref()
     }
@@ -213,6 +222,11 @@ impl Engine {
     /// The person behind a link, by the server's records right now.
     pub fn person(&self, member: &str) -> Option<Person> {
         self.directory.person(member)
+    }
+
+    /// Known to the server and excluded from the ship.
+    pub fn excluded(&self, member: &str) -> bool {
+        self.person(member).is_some_and(|p| !p.active)
     }
 
     /// `auth.test` for a token: the workspace and the bot, or why not.

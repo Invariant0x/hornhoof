@@ -179,11 +179,7 @@ impl Engine {
                 .as_ref()
                 .filter(|_| e.channel_gone() || e.permanent()),
         ) {
-            let _ = self.change(|s| {
-                if let Some(c) = s.channels.get_mut(id) {
-                    c.blocked = Some(code.clone());
-                }
-            });
+            let _ = self.block(id, code);
         }
         Ok(0)
     }
