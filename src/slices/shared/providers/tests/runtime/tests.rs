@@ -2043,8 +2043,24 @@ esac
         fs::write(left.join("tmux.sock"), b"").unwrap();
         let temp = run_dir.join("lane-left00");
         fs::create_dir_all(&temp).unwrap();
+        let kept = run_dir.join("lane-left01");
+        fs::create_dir_all(kept.join("opencode")).unwrap();
+        fs::write(kept.join("opencode/session"), "talk").unwrap();
+        fs::write(kept.join("standing.md"), "rules").unwrap();
+        let stale = run_dir.join("lane-left02");
+        fs::create_dir_all(&stale).unwrap();
+        let month_ago = std::time::SystemTime::now() - Duration::from_secs(31 * 24 * 60 * 60);
+        fs::File::create(stale.join("standing.md"))
+            .and_then(|file| file.set_modified(month_ago))
+            .unwrap();
         Runtime::with_test_roots(&base, None).sweep_left();
         assert!(!temp.exists(), "a line's temporary folder stayed");
+        assert!(!stale.exists(), "a block of a month ago stayed");
+        assert_eq!(fs::read_dir(&kept).unwrap().count(), 1);
+        assert_eq!(
+            fs::read_to_string(kept.join("standing.md")).unwrap(),
+            "rules"
+        );
         assert!(!left.exists(), "the conversation stayed on disk");
         let log = fs::read_to_string(&kill_log).unwrap();
         assert!(
