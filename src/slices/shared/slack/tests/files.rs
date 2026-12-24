@@ -196,7 +196,12 @@ async fn a_pause_during_an_upload_holds_the_file_until_the_pause_is_over() {
     resume(&stand);
     stand.engine.work_once().await;
     assert_eq!(stand.fake.count("files.completeUploadExternal"), 1);
-    assert!(stand.engine.read(|s| s.outgoing.is_empty()).unwrap_or(false));
+    assert!(
+        stand
+            .engine
+            .read(|s| s.outgoing.is_empty())
+            .unwrap_or(false)
+    );
 }
 
 #[tokio::test]

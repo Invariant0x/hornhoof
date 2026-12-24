@@ -4,7 +4,7 @@ use super::super::super::TempDir;
 use super::super::{InboxState, router_with_state};
 use super::{Department, Sources, roster_from};
 use app_core::access::{Access, Principal};
-use app_platform::storage::Store;
+use app_platform::{operations::OperationError, storage::Store};
 use axum::{
     Router,
     body::{Body, to_bytes},
@@ -1279,15 +1279,54 @@ async fn claim_of_mira(h: &Harness) -> Value {
     .1
 }
 
+/// message-media with one recording in its queue: the file `aaa…`.
+fn hearing_one(_: &Principal, op: &str, input: Value) -> Result<Value, OperationError> {
+    if op == "attach" {
+        let files: Vec<Value> = input["files"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|f| json!({ "id": f["id"], "size": 3, "type": "audio/ogg", "name": "v.ogg" }))
+            .collect();
+        return Ok(json!({ "outcome": "attached", "files": files, "taken": [] }));
+    }
+    let named = |ids: &Vec<Value>| ids.iter().any(|id| *id == "a".repeat(32));
+    let asked = input["ids"].as_array().is_none_or(named);
+    Ok(json!({ "hearing": asked && HEARING.load(Ordering::SeqCst) }))
+}
+
 #[tokio::test]
 async fn a_letter_with_a_voice_message_waits_until_it_was_heard() {
     let h = Harness::custom("voice", |mut state| {
-        state.media = |_, _, _| Ok(json!({ "hearing": HEARING.load(Ordering::SeqCst) }));
+        state.media = hearing_one;
         state
     });
-    // The line of a file names its type; this text stands for it.
-    h.say("anna", "listen :audio/ogg", "c-1").await;
-    h.say("anna", "and then this", "c-2").await;
+    // Direct letters of two conversations of mira.
+    let send = |id: &str, scope: &str, text: String| {
+        let body = json!({ "id": id, "scope": scope, "text": text, "binding": binding() });
+        h.call(Method::POST, "/mira/send", who("captain", true), Some(body))
+    };
+    let voice = |id: &str| format!("[[hh-file:{}:3:audio/ogg:v.ogg]]", id.repeat(32));
+    send("c-1", "direct:anna", voice("a")).await;
+    send("c-2", "direct:anna", "and then this".to_owned()).await;
+    send("c-3", "direct:boris", voice("b")).await;
+    // Nothing of boris is being recognized: his letter waits for nobody else's.
+    let other = claim_of_mira(&h).await;
+    let letters = other["batch"]["letters"].as_array().map(Vec::len);
+    assert_eq!(letters, Some(1), "{other}");
+    assert_eq!(other["batch"]["requestId"], "c-3", "{other}");
+    let done = json!({
+        "claimId": other["batch"]["claimId"], "responseText": "Ok.", "binding": binding()
+    });
+    let (status, done) = h
+        .call(
+            Method::POST,
+            "/mira/complete",
+            who("captain", true),
+            Some(done),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{done}");
     let held = claim_of_mira(&h).await;
     assert_eq!(held["batch"], Value::Null, "{held}");
     HEARING.store(false, Ordering::SeqCst);

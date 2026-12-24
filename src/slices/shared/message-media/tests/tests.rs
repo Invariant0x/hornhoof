@@ -843,6 +843,14 @@ async fn the_words_of_a_voice_message_are_read_beside_it_and_go_when_it_goes() {
 
     let thread = Thread::parse("direct:mira").unwrap();
     let blob = paths(&thread, &id).0;
+    // Another recording in the queue is no reason to ask about this one again; its own is.
+    let other = speech::line_up(&paths(&thread, &"0".repeat(32)).0, true);
+    let res = call(&rig, ask(), Some(access(true, false))).await;
+    assert_eq!(json_of(res).await["hearing"], false);
+    let own = speech::line_up(&blob, false);
+    let res = call(&rig, ask(), Some(access(true, false))).await;
+    assert_eq!(json_of(res).await["hearing"], true);
+    drop((other, own));
     rig.store
         .write_blob(&speech::beside(&blob), b"Send the report.")
         .unwrap();

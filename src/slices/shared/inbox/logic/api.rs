@@ -2008,19 +2008,24 @@ fn hold_unheard(
     doc: &MailboxFile,
     pending: &mut Vec<Letter>,
 ) -> bool {
-    // A file line names the type, as it is or with the slash encoded.
-    let voice = |l: &Letter| l.text.contains(":audio/") || l.text.contains(":audio%2F");
-    if !pending.iter().any(voice) {
-        return false;
-    }
     let me = app_platform::documents::crew_principal(recipient, recipient);
-    if !(state.media)(&me, "hearing", json!({})).is_ok_and(|out| out["hearing"] == true) {
+    let scope = |l: &Letter| doc.meta.get(&l.id).map(|m| m.scope.as_str());
+    let unheard: Vec<String> = pending
+        .iter()
+        .filter(|l| {
+            let source = l.source.as_deref().unwrap_or_default();
+            let scope = scope(l).unwrap_or_default();
+            attachments::unheard(state.media, &me, recipient, source, scope, &l.text)
+        })
+        .map(|l| l.id.clone())
+        .collect();
+    if unheard.is_empty() {
         return false;
     }
     let mut waiting = Vec::new();
     pending.retain(|letter| {
-        let scope = doc.meta.get(&letter.id).map(|m| m.scope.as_str());
-        if voice(letter) {
+        let scope = scope(letter);
+        if unheard.contains(&letter.id) {
             waiting.push(scope);
         }
         !waiting.contains(&scope)

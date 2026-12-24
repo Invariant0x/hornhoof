@@ -106,9 +106,12 @@
       "shared/inbox"
     ],
     "caller": "shared/inbox, before it gives a letter with a voice message to its agent",
-    "input": {},
+    "input": {
+      "thread": "where the letter's files lie: direct:<agentId>, group:<id>, meeting:project or meeting:task/<taskId>",
+      "ids": "the ids of the letter's files, 32 lowercase hex each"
+    },
     "output": {
-      "hearing": "true while a voice message is being recognized; false while only the model is downloaded"
+      "hearing": "true while one of these files is being recognized; false while only the model is downloaded"
     },
     "rule": "read only"
   },

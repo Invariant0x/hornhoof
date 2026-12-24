@@ -31,7 +31,7 @@ pub(super) fn handle(who: &Principal, op: &str, input: Value) -> Result<Value, O
         "confirm" => confirm(&store, who, &input),
         "release" => release(&store, who, &input),
         "export" => export(&store, who, &input),
-        "hearing" => Ok(json!({ "hearing": super::api::speech::holds() })),
+        "hearing" => hearing(&store, &input),
         "delivered" => delivered(&store, who, &input),
         "hand" => hand(&store, &input),
         "pin" => pin_talk(&store, &input),
@@ -49,6 +49,28 @@ pub(super) fn handle(who: &Principal, op: &str, input: Value) -> Result<Value, O
         "agent" => lines::of_machine(&store, input),
         _ => Err(OperationError::UnknownOperation),
     }
+}
+
+/// `{thread, ids}`: whether one of these files of a conversation is still being recognized.
+pub(super) fn hearing(store: &SliceStore, input: &Value) -> Result<Value, OperationError> {
+    let thread = input["thread"]
+        .as_str()
+        .and_then(Thread::parse)
+        .ok_or(OperationError::Invalid("thread"))?;
+    let ids = input["ids"]
+        .as_array()
+        .ok_or(OperationError::Invalid("ids"))?;
+    for id in ids {
+        let id = id
+            .as_str()
+            .filter(|id| media::valid_id(id))
+            .ok_or(OperationError::Invalid("ids"))?;
+        let blob = record(store, &thread, id)?.and_then(|a| super::api::blob_of(&a, &thread));
+        if blob.is_some_and(|blob| super::api::speech::holds(&blob)) {
+            return Ok(json!({ "hearing": true }));
+        }
+    }
+    Ok(json!({ "hearing": false }))
 }
 
 /// `{agent, tasks}`: [`pin`] for the captain's talk with the agent.
