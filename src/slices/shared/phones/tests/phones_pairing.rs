@@ -101,8 +101,8 @@ async fn an_adb_that_does_not_answer_is_said_and_not_a_phone_that_is_not_seen() 
     let rig = rig();
     let bridge = rig.local();
     rig.stand.server_down(true);
-    let said = pairs(&bridge, json!({"code": "123456"})).await;
-    assert_eq!(said, (503, json!({"error": "unavailable"})));
+    let (status, said) = pairs(&bridge, json!({"code": "123456"})).await;
+    assert_eq!((status, &said["error"]), (503, &json!("phone_adb_down")));
 }
 
 #[tokio::test]

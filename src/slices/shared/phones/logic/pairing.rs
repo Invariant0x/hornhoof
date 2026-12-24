@@ -6,6 +6,7 @@ use super::{
     adb::Device,
     fleet::{Guard, Sight},
     lending::Machine,
+    presence,
     registry::{self, CONNECT_SERVICE, Found, PAIRING_SERVICE, Phone},
     session::Bridge,
     view,
@@ -158,7 +159,7 @@ pub(super) async fn join(bridge: &Bridge, asked: &Pairing) -> Result<Device> {
     let address = asked.checked()?;
     // An adb that does not answer sees no phone; the window says why.
     if view::listed(bridge, true).await.down {
-        return Err(Error::Unavailable);
+        return Err(Error::NotThere(presence::Problem::AdbDown));
     }
     // An ADB server before version 30 has neither pairing nor mDNS: such a computer takes no code and says nothing.
     if asked.code.is_some() && bridge.adb.mdns().await.is_err() {

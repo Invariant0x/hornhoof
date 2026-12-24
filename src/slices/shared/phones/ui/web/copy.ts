@@ -47,6 +47,8 @@ export const copy = {
     share: "Could not open the draft. Check the receiving app on Android.",
     phone_key_unavailable:
       "A phone cannot be added yet: this computer is not connected to the machines of the project. Connect it to them and add the phone again.",
+    phone_adb_down:
+      "The phone service of this computer does not answer. On a Mac it comes back by itself within half a minute.",
     phone_busy: "The phone is busy now. Add it when it is free.",
     phone_not_allowed: "Another project member added this phone; only they can manage it.",
     addPhoneAction: "Add phone",
@@ -120,6 +122,8 @@ export const copy = {
     share: "Не удалось открыть черновик. Проверьте приложение на Android.",
     phone_key_unavailable:
       "Добавить телефон пока нельзя: этот компьютер не связан с машинами проекта. Свяжите его с ними и добавьте телефон снова.",
+    phone_adb_down:
+      "Служба телефонов на этом компьютере не отвечает. На Mac она вернётся сама за полминуты.",
     phone_busy: "Телефон сейчас занят. Добавьте его, когда он освободится.",
     phone_not_allowed: "Этот телефон добавил другой участник проекта, управляет им только он.",
     addPhoneAction: "Добавить телефон",
@@ -192,6 +196,8 @@ export const copy = {
     share: "Não foi possível abrir o rascunho. Confira o app no Android.",
     phone_key_unavailable:
       "Ainda não é possível adicionar um telefone: este computador não está conectado às máquinas do projeto. Conecte-o a elas e adicione o telefone de novo.",
+    phone_adb_down:
+      "O serviço de telefones deste computador não responde. Em um Mac ele volta sozinho em meio minuto.",
     phone_busy: "O telefone está ocupado agora. Adicione-o quando ele ficar livre.",
     phone_not_allowed: "Outra pessoa do projeto adicionou este telefone; só ela pode gerenciá-lo.",
     addPhoneAction: "Adicionar telefone",
