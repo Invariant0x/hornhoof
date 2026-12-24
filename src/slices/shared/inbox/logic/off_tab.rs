@@ -1,0 +1,114 @@
+//! F72: the in-process mailbox index, one running delivery per agent and its pause.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use tokio::sync::OnceCell;
+
+use super::{Binding, Failure, InboxState, read, valid_agent_id};
+
+pub(super) const HOLDER: &str = "server";
+/// A limit, a sign-in or consent: asked again once a minute.
+const COOLDOWN: Duration = Duration::from_secs(60);
+
+/// The pause, the memory reset and the binding under which a time of the next try was set.
+pub(super) type Stamp = (u64, u64, Binding);
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+#[derive(Default)]
+pub(super) struct OffTabRuntime {
+    indexed: OnceCell<()>,
+    ready: Mutex<HashSet<String>>,
+    active: Mutex<HashSet<String>>,
+    cooldown: Mutex<HashMap<String, Instant>>,
+    later: Mutex<HashMap<String, (u64, Stamp)>>,
+}
+
+impl OffTabRuntime {
+    /// Called under the recipient lock, after a durable write or once during recovery.
+    /// A parked reply only needs acknowledgement. Other active leases must never replay.
+    pub(super) fn observe(&self, agent: &str, ready: bool) {
+        lock(&self.later).remove(agent);
+        let mut waiting = lock(&self.ready);
+        if ready {
+            waiting.insert(agent.to_owned());
+        } else {
+            waiting.remove(agent);
+        }
+    }
+
+    pub(super) fn wait_until(&self, agent: &str, at: u64, stamp: Stamp) {
+        lock(&self.later).insert(agent.to_owned(), (at, stamp));
+    }
+
+    /// Nothing of this agent is due yet; anything written to its box since then clears that.
+    pub(super) fn too_early(&self, agent: &str, now: u64, stamp: &Stamp) -> bool {
+        lock(&self.later)
+            .get(agent)
+            .is_some_and(|(at, under)| *at > now && under == stamp)
+    }
+
+    /// Seed once from disk. The crew covers older projects whose mailboxes predate the index.
+    /// Later ticks consult only the ready set, even on a ship with many idle agents.
+    pub(super) async fn waiting(&self, state: &InboxState) -> Vec<String> {
+        let _ = self
+            .indexed
+            .get_or_try_init(|| async {
+                let mut ids = read::recipients(state).await?;
+                if let Some(crew) = (state.seats)() {
+                    ids.extend(
+                        crew.members
+                            .iter()
+                            .filter(|m| m["kind"] == "agent")
+                            .filter_map(|m| m["id"].as_str().map(str::to_owned)),
+                    );
+                }
+                ids.sort_unstable();
+                ids.dedup();
+                for id in ids.into_iter().filter(|s| valid_agent_id(s)) {
+                    let _guard = state.locks.lock(&id).await?;
+                    if let Ok(doc) = state.read_doc(&id).await {
+                        self.observe(&id, doc.ready_for_worker());
+                    }
+                }
+                Ok::<_, Failure>(())
+            })
+            .await;
+        lock(&self.ready).iter().cloned().collect()
+    }
+
+    pub(super) fn is_running(&self, agent_id: &str) -> bool {
+        lock(&self.active).contains(agent_id)
+    }
+
+    pub(super) fn in_cooldown(&self, agent_id: &str) -> bool {
+        let mut map = lock(&self.cooldown);
+        let active = map.get(agent_id).is_some_and(|&u| Instant::now() < u);
+        if !active {
+            map.remove(agent_id);
+        }
+        active
+    }
+
+    pub(super) fn set_cooldown(&self, agent_id: &str) {
+        lock(&self.cooldown).insert(agent_id.to_owned(), Instant::now() + COOLDOWN);
+    }
+
+    #[cfg(test)]
+    pub(super) fn forget_cooldown(&self, agent_id: &str) {
+        lock(&self.cooldown).remove(agent_id);
+    }
+
+    /// False when a delivery of this agent already runs.
+    pub(super) fn try_start(&self, agent_id: &str) -> bool {
+        lock(&self.active).insert(agent_id.to_owned())
+    }
+
+    pub(super) fn finish(&self, agent_id: &str) {
+        lock(&self.active).remove(agent_id);
+    }
+}
