@@ -265,6 +265,20 @@ echo 'Logged in using ChatGPT'
         serde_json::from_slice(&bytes).unwrap()
     }
 
+    // The expiry of an earlier attempt (3 s in tests) may hold the state for a moment: then ask again.
+    async fn asked<F: Future<Output = Response>>(ask: impl Fn() -> F) -> Value {
+        let answer = timeout(Duration::from_secs(5), async {
+            loop {
+                let answer = ask().await;
+                if answer.status() != 409 {
+                    break answer;
+                }
+                tokio::time::sleep(Duration::from_millis(8)).await;
+            }
+        });
+        read(answer.await.unwrap()).await
+    }
+
     let state = Shared::default();
     let empty = json!({"profiles":[],"active":""});
     assert_eq!(profiles::list(&state.runtime).await.unwrap(), empty);
@@ -272,13 +286,13 @@ echo 'Logged in using ChatGPT'
     for attempt in 0..13 {
         let body = json!({"action":"add","kind":"claude","name":"Lee"});
         let added =
-            read(profiles_change(State(state.clone()), None, Body::from(body.to_string())).await)
+            asked(|| profiles_change(State(state.clone()), None, Body::from(body.to_string())))
                 .await;
         let id = added["active"].as_str().unwrap();
         assert_eq!(profiles::list(&state.runtime).await.unwrap(), empty);
         let ticket = json!({"expectedProfile":id,"attempt":format!("local-attempt-{attempt:04}")});
         let waiting =
-            read(operate(state.clone(), ticket.clone(), Operation::Start, false).await).await;
+            asked(|| operate(state.clone(), ticket.clone(), Operation::Start, false)).await;
         assert_eq!(waiting["status"], "waiting");
         assert_eq!(profiles::list(&state.runtime).await.unwrap(), empty);
         if attempt < 11 {
@@ -292,29 +306,17 @@ echo 'Logged in using ChatGPT'
         } else {
             "local-test-confirmation"
         });
-        // An earlier attempt's expiry (3 s in tests) may hold the state for a moment: then ask again.
-        let confirmed = loop {
-            let answer = operate(
-                state.clone(),
-                code.clone(),
-                Operation::Confirm(String::new()),
-                false,
-            )
-            .await;
-            if answer.status() != 409 {
-                break answer;
-            }
-            tokio::time::sleep(Duration::from_millis(8)).await;
-        };
-        read(confirmed).await;
+        asked(|| {
+            let confirm = Operation::Confirm(String::new());
+            operate(state.clone(), code.clone(), confirm, false)
+        })
+        .await;
         let final_status = timeout(Duration::from_secs(5), async {
             loop {
-                let answer = operate(state.clone(), ticket.clone(), Operation::Check, false).await;
-                if answer.status() != 409 {
-                    let next = read(answer).await;
-                    if next["status"] != "waiting" {
-                        break next["status"].clone();
-                    }
+                let next =
+                    asked(|| operate(state.clone(), ticket.clone(), Operation::Check, false)).await;
+                if next["status"] != "waiting" {
+                    break next["status"].clone();
                 }
                 tokio::time::sleep(Duration::from_millis(8)).await;
             }
@@ -362,8 +364,8 @@ echo 'Logged in using ChatGPT'
         "checked"
     );
     let body = json!({"action":"add","kind":"plan","name":"Unfinished"});
-    read(profiles_change(State(state.clone()), None, Body::from(body.to_string())).await).await;
-    let standalone = read(operate(state, json!({}), Operation::Start, false).await).await;
+    asked(|| profiles_change(State(state.clone()), None, Body::from(body.to_string()))).await;
+    let standalone = asked(|| operate(state.clone(), json!({}), Operation::Start, false)).await;
     assert_eq!(standalone["status"], "connected");
     fs::write(root.join("tested"), []).unwrap();
 }
