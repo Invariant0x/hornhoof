@@ -1460,6 +1460,7 @@ fn runtime_facts(
 struct Live {
     server: Option<Arc<Server>>,
     pane: Option<Arc<Viewer>>,
+    place: Option<super::capacity::Place>,
 }
 
 struct Lane {
@@ -1493,6 +1494,7 @@ impl Lane {
             live: Mutex::new(Live {
                 server: None,
                 pane: None,
+                place: None,
             }),
             last: StdMutex::new(Instant::now()),
         }
@@ -1559,13 +1561,14 @@ impl Lane {
         if let Some(old_server) = live.server.take() {
             old_server.stop().await;
         }
+        live.place = None;
         if pause::is_paused() {
             return Err(StatusCode::CONFLICT);
         }
         super::room_to_launch().await?;
-        if !super::capacity::room().await {
+        let Some(place) = super::capacity::room().await else {
             return Err(super::capacity::FULL);
-        }
+        };
         let prefs = self.prefs();
         let lane_life = self.life.subscribe();
         let task = self.copy.as_ref().map(|line| line.task.as_str());
@@ -1591,6 +1594,7 @@ impl Lane {
             return Err(StatusCode::BAD_GATEWAY);
         }
         live.server = Some(server.clone());
+        live.place = Some(place);
         Ok(server)
     }
 
@@ -1604,6 +1608,7 @@ impl Lane {
         if let Some(server) = live.server.take() {
             server.stop().await;
         }
+        live.place = None;
         drop(live);
         // Seam 3: the server is gone, so the copy's mark the line held ends.
         self.end_mark().await;
@@ -1616,6 +1621,7 @@ impl Lane {
             if let Some(server) = live.server.take() {
                 server.stop_sync();
             }
+            live.place = None;
         }
         if let Some(line) = &self.copy {
             line.end_now();
