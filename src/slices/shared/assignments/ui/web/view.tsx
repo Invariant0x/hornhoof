@@ -456,7 +456,7 @@ export function writeForm(
   const status = items.find((item) => item.id === draft.id)?.status;
   if (statusSeen && status && status !== statusSeen && status !== draft.status)
     throw new TaskError("statusChanged");
-  return whenSaved(write(replaceItem(items, draft, guided, running)), done);
+  return whenSaved(write(replaceItem(items, draft, guided)), done);
 }
 /** F91: writes a retried hand-in over the tasks as they are when its answer comes. */
 export function writeHandIn(now: BoardNow, task: WorkItem, answer: HandIn): boolean | Promise<boolean> {
@@ -502,7 +502,7 @@ export function Panel({
   // What had the focus when a save began.
   const focused = useRef<HTMLElement | null>(null);
   const locked = guided || Boolean(item.action) || assignOnly;
-  const statusOptions = allowedStatuses(draft ? undefined : item, runningTask === item.id);
+  const statusOptions = allowedStatuses(draft ? undefined : item, owner);
   const canAccept = canAcceptTask(item, { owner, locked, draft, canWrite });
   const people = [...index.people.values()];
   // One save per press; closing the form cancels the request still under way.

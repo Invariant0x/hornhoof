@@ -143,24 +143,15 @@ export function progressOf(items: readonly Pick<WorkItem, "status">[]) {
   return { done, total };
 }
 
-export function canCancelTask(
-  original: Pick<WorkItem, "status" | "output"> | undefined,
-  running = false,
-): boolean {
-  if (!original || running || original.output) return false;
-  return original.status === "pending" || original.status === "blocked";
-}
-
-export function allowedStatuses(
-  original: Pick<WorkItem, "status" | "output"> | undefined,
-  running = false,
-): Status[] {
+/** The captain cancels any saved task, others only pending or blocked work without a result; a cancelled one
+ * only goes back to the queue. The server refuses the rest. */
+export function allowedStatuses(original: Pick<WorkItem, "status" | "output"> | undefined, captain = true): Status[] {
   if (!original) return [...columns];
-  if (original.status === "handed-off") return [handedOff, ...columns];
-  if (original.status === "cancelled") {
-    return original.output ? ["cancelled"] : ["cancelled", "pending"];
-  }
-  return canCancelTask(original, running) ? [...columns, "cancelled"] : [...columns];
+  const { status } = original;
+  const free = captain || !original.output;
+  if (status === "cancelled") return free ? ["cancelled", "pending"] : ["cancelled"];
+  const cancel: Status[] = captain || (free && (status === "pending" || status === "blocked")) ? ["cancelled"] : [];
+  return status === "handed-off" ? [handedOff, ...columns, ...cancel] : [...columns, ...cancel];
 }
 
 export function directoryIndex(directory: Directory, items: readonly WorkItem[]) {
@@ -274,7 +265,6 @@ export function replaceItem(
   items: readonly WorkItem[],
   draft: WorkItem,
   guided: boolean,
-  runningTask?: string,
 ) {
   const original = items.find((t) => t.id === draft.id);
   const ownerIds = [...new Set(draft.ownerIds.filter(Boolean))];
@@ -284,7 +274,7 @@ export function replaceItem(
   }
   const title = draft.title.trim();
   if (!title) throw new TaskError("missingTitle");
-  const allowed = allowedStatuses(original, Boolean(runningTask && runningTask === draft.id));
+  const allowed = allowedStatuses(original);
   if (!allowed.includes(draft.status)) throw new TaskError("invalidStatus");
   const reason = draft.status === "blocked" ? draft.reason?.trim() : undefined;
   if (draft.status === "blocked" && !reason) throw new TaskError("missingReason");

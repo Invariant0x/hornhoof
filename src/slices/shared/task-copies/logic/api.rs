@@ -629,7 +629,20 @@ fn prepare_for(
     // Still over with all that may go gone: the first officer hears of it, as of a refused file.
     let left = over()?.bytes;
     if left > 0 {
-        store.short_of_room(left);
+        // Only copies in work make the new one wait: the officer is told which hold the room.
+        let held: Vec<&str> = data
+            .copies
+            .iter()
+            .filter(|(_, e)| e.removed_at.is_none() && turn_running(e))
+            .map(|(task, _)| task.as_str())
+            .collect();
+        let waits = (!held.is_empty()).then(|| {
+            format!(
+                "Task {task} waits for disk space: the copies of the tasks in work ({}) hold it.",
+                held.join(", ")
+            )
+        });
+        store.short_of_room(left, waits);
     }
     record_step(store, place, |data| {
         if wanted(data).as_ref() != Some(&target) {

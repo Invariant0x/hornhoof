@@ -32,6 +32,8 @@ pub(super) struct AccountingState {
     pub(super) last_cleanup: Option<CleanupReport>,
     // Set only when an actual operation could not fit. Shared by stores of this root.
     pub(super) pending_bytes: u64,
+    // Who waits for that room and what holds it, when the one who asked told.
+    pub(super) waits: Option<String>,
 }
 
 #[derive(Debug, Clone)]

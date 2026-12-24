@@ -138,13 +138,17 @@ fn states(value: &Value) -> BTreeMap<&str, &str> {
         .collect()
 }
 
-// Cancel only pending/blocked work without a result; reopen only to pending.
-fn cancel_ok(was: Option<&str>, now: &str, has_result: bool) -> bool {
-    !has_result
-        && match now {
-            "cancelled" => matches!(was, Some("pending" | "blocked" | "cancelled")),
-            _ => was == Some("cancelled") && now == "pending",
+// The captain cancels any saved task; others only pending/blocked work without a result. Reopen only to pending.
+// A task that stays cancelled is savable by everyone.
+fn cancel_ok(captain: bool, was: Option<&str>, now: &str, has_result: bool) -> bool {
+    let free = captain || !has_result;
+    match now {
+        "cancelled" if captain => was.is_some(),
+        "cancelled" => {
+            was == Some("cancelled") || free && matches!(was, Some("pending" | "blocked"))
         }
+        _ => free && was == Some("cancelled") && now == "pending",
+    }
 }
 
 // Keep results attached to the same task even when the team reorders the board.
@@ -461,6 +465,8 @@ pub(super) fn save(
         }
         if (task.status == "cancelled" || was == Some("cancelled"))
             && !cancel_ok(
+                // The server writes as the owner too, the first officer's acts with it.
+                actor.owner && actor.id != TICK_ACTOR,
                 was,
                 &task.status,
                 previous.contains_key(task.id.as_str()) || results.contains_key(task.id.as_str()),
@@ -1001,7 +1007,7 @@ mod tests {
 
     #[test]
     fn cancelled_is_a_safe_exit_from_pending_or_blocked_only() {
-        let actor = user(true);
+        let actor = user(false);
         let board = |status: &str| {
             let mut next = project();
             next["items"][0]["status"] = json!(status);
@@ -1043,6 +1049,39 @@ mod tests {
         let mut forged = completed_work();
         forged["items"][0]["status"] = json!("pending");
         assert!(save(&actor, &cancelled.value, forged).is_err());
+    }
+
+    #[test]
+    fn the_owner_cancels_any_saved_task_and_its_result_stays() {
+        let owner = user(true);
+        for from in ["pending", "active", "blocked", "done"] {
+            let mut was = completed_work();
+            was["items"][0]["status"] = json!(from);
+            if from == "blocked" {
+                was["items"][0]["reason"] = json!("Waiting");
+            }
+            let stored = save(&owner, &Value::Null, was).unwrap().value;
+            let mut cancel = stored.clone();
+            cancel["items"][0]["status"] = json!("cancelled");
+            let cancelled = save(&owner, &stored, cancel.clone()).unwrap();
+            assert_eq!(
+                cancelled.value["items"][0]["output"],
+                stored["items"][0]["output"]
+            );
+            let mut tick = user(true);
+            tick.id = TICK_ACTOR.into();
+            assert!(save(&tick, &stored, cancel.clone()).is_err(), "{from}");
+            assert!(save(&user(false), &stored, cancel).is_err(), "{from}");
+            let kept = &cancelled.value;
+            assert!(save(&user(false), kept, kept.clone()).is_ok(), "{from}");
+            assert!(save(&tick, kept, kept.clone()).is_ok(), "{from}");
+            let mut back = cancelled.value.clone();
+            back["items"][0]["status"] = json!("pending");
+            assert!(save(&owner, &cancelled.value, back).is_ok(), "{from}");
+        }
+        let mut added = project();
+        added["items"][0]["status"] = json!("cancelled");
+        assert!(save(&owner, &Value::Null, added).is_err());
     }
 
     fn blocked(reason: Option<&str>) -> Value {

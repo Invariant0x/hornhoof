@@ -393,14 +393,15 @@ impl Store {
         } else {
             if !incomplete(&totals) {
                 state.pending_bytes = required_bytes;
+                state.waits = None;
             }
             Err(StoreError::Quota)
         }
     }
 
     /// Room asked for and not had, `short_by` bytes of it: reported by [`Self::storage_shortfall`] as a refused
-    /// write is.
-    pub fn short_of_room(&self, short_by: u64) {
+    /// write is. `waits` says who waits for it and what holds it; it goes with the shortfall.
+    pub fn short_of_room(&self, short_by: u64, waits: Option<String>) {
         let coord = coordinator_for(&self.dir);
         let mut state = coord.lock();
         if let Ok(totals) = state.measure(&self.dir, self.private_dir.as_deref(), true) {
@@ -408,12 +409,13 @@ impl Store {
                 .headroom_of(totals)
                 .available_bytes
                 .saturating_add(short_by);
+            state.waits = waits;
         }
     }
 
     /// Report a real outstanding refusal, or files past the quota, with a fresh per-root measurement and no
     /// paths.
-    pub fn storage_shortfall(&self) -> Option<(u64, StorageHeadroom)> {
+    pub fn storage_shortfall(&self) -> Option<(u64, StorageHeadroom, Option<String>)> {
         let coord = coordinator_for(&self.dir);
         let mut state = coord.lock();
         let totals = state
@@ -425,12 +427,13 @@ impl Store {
         let room = self.headroom_of(totals);
         let needed = state.pending_bytes;
         if needed > 0 && !room.can_fit(needed) {
-            return Some((needed, room));
+            return Some((needed, room, state.waits.clone()));
         }
         state.pending_bytes = 0;
+        state.waits = None;
         // The quota refuses no write, so what is kept may pass it by itself: that is told the same way.
         let over = totals.total_bytes().checked_sub(self.quota_bytes)?;
-        (over > 0).then(|| (room.available_bytes.saturating_add(over), room))
+        (over > 0).then(|| (room.available_bytes.saturating_add(over), room, None))
     }
 
     /// Runs one controlled retention pass strictly inside `self.dir` (stale
@@ -673,6 +676,7 @@ impl Store {
                             }
                         }
                         state.pending_bytes = new_len;
+                        state.waits = None;
                         return Err(StoreError::Quota);
                     }
                     return Err(StoreError::Io(err));
@@ -886,8 +890,8 @@ pub struct SliceStore {
 
 #[allow(dead_code)]
 impl SliceStore {
-    pub fn short_of_room(&self, short_by: u64) {
-        self.store.short_of_room(short_by);
+    pub fn short_of_room(&self, short_by: u64, waits: Option<String>) {
+        self.store.short_of_room(short_by, waits);
     }
 
     pub fn owner(&self) -> &FeatureId {
