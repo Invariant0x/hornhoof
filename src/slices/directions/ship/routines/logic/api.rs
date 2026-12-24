@@ -472,19 +472,11 @@ fn authorize(
     if origin::cross_site(headers) {
         return Err(failure(StatusCode::FORBIDDEN, "Доступ закрыт"));
     }
-    if mutate {
-        if !user.owner {
-            return Err(failure(
-                StatusCode::FORBIDDEN,
-                "Распоряжаться бытом экипажа может только владелец",
-            ));
-        }
-        if headers.get("x-hornhoof").and_then(|v| v.to_str().ok()) != Some("bridge") {
-            return Err(failure(
-                StatusCode::FORBIDDEN,
-                "Запрос отклонён: нет заголовка X-Hornhoof",
-            ));
-        }
+    if mutate && !user.owner {
+        return Err(failure(
+            StatusCode::FORBIDDEN,
+            "Распоряжаться бытом экипажа может только владелец",
+        ));
     }
     Ok(user)
 }

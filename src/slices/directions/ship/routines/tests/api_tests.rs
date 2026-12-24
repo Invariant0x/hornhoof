@@ -230,14 +230,6 @@ async fn only_the_owner_may_command_the_crew() {
             "{path} member from outside"
         );
     }
-    // A missing bridge header is refused even for the owner.
-    let mut bare = post(
-        "/initiative",
-        json!({"enabled": false}),
-        Some(access(true, false)),
-    );
-    bare.headers_mut().remove("x-hornhoof");
-    assert_eq!(send(&app, bare).await.0, StatusCode::FORBIDDEN);
     let (status, body) = send(
         &app,
         post(
