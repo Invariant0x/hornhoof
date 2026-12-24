@@ -29,6 +29,17 @@
   height: fit-content;
   max-height: 94dvh;
 }
+/* A card to read: as wide as a column of text and its margins, as tall as what it holds, up to the screen. */
+.window[data-size="reading"] {
+  width: min(865px, 94vw);
+  height: fit-content;
+  max-height: calc(100dvh - 2 * var(--ui-space-24));
+}
+/* The frame shrinks inside the rim, so that a long card keeps its lower edge. */
+.window[data-size="reading"][open] {
+  display: flex;
+  flex-direction: column;
+}
 .frame {
   position: relative;
   /* Smaller cuts by 2 - sqrt(2) of the rim, so that the rim is as thin on the slant as along the sides. */
@@ -137,11 +148,18 @@
   overscroll-behavior: contain;
   padding: var(--ui-space-24) var(--ui-space-24) var(--ui-space-24);
 }
+.window[data-size="reading"] .body {
+  display: flex;
+  flex: auto;
+  flex-direction: column;
+  padding: 0;
+}
 .body * {
   box-sizing: border-box;
 }
 @media (max-width: 720px), (max-height: 530px) {
-  .window {
+  .window,
+  .window[data-size="reading"] {
     width: calc(100vw - 14px);
     height: calc(100dvh - 16px);
     max-height: calc(100dvh - 16px);
@@ -170,6 +188,9 @@
   }
   .window[data-size="note"] .body {
     padding: var(--ui-space-12) var(--ui-space-16) var(--ui-space-16);
+  }
+  .window[data-size="reading"] .body {
+    padding: 0;
   }
 }
 

@@ -111,7 +111,7 @@ describe("F91: the hand-in of the executor's turn", () => {
     );
     expect(html).toContain("data-hand-in");
     expect(html).toContain("Retry hand-in");
-    expect(html.match(/role="dialog"/g)).toHaveLength(1);
+    expect(html.match(/<dialog /g)).toHaveLength(1);
     const accepted = renderToStaticMarkup(
       <Panel
         item={task({ outcome: "taken", commit: "c1" })}

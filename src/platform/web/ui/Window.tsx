@@ -7,13 +7,15 @@ import s from "./window.module.css";
 
 type Props = {
   title: string;
-  size?: "large" | "medium" | "note";
+  /** What the head of a modal window shows in place of the title, which then only names it. */
+  heading?: ReactNode;
+  size?: "large" | "medium" | "reading" | "note";
   children: ReactNode;
   onClose: () => void;
   back?: () => void;
 };
 
-export function Window({ title, children, onClose, size = "large", back }: Props) {
+export function Window({ title, heading, children, onClose, size = "large", back }: Props) {
   const text = useCopy({
     en: { close: "Close" },
     ru: { close: "Закрыть окно" },
@@ -48,7 +50,7 @@ export function Window({ title, children, onClose, size = "large", back }: Props
       </section>
     );
   return (
-    <Modal aria-labelledby="current-title" className={s.window} data-size={size} onClose={() => dismiss.current()}>
+    <Modal {...(heading ? { "aria-label": title } : { "aria-labelledby": "current-title" })} className={s.window} data-size={size} onClose={() => dismiss.current()}>
       <div className={s.frame}>
         <header className={s.head}>
           {back ? (
@@ -56,7 +58,7 @@ export function Window({ title, children, onClose, size = "large", back }: Props
           ) : (
             <i />
           )}
-          <h1 id="current-title">{title}</h1>
+          <h1 id="current-title">{heading ?? title}</h1>
           <div className={s.spacer} />
           <button type="button" className={s.icon} onClick={onClose} aria-label={text.close}>
             <X />

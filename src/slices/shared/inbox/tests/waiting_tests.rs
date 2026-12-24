@@ -316,6 +316,14 @@ async fn write(fx: &TestFixture, n: usize, scope: &str, who: usize) {
     assert!(deliver(&fx.state, "mira", letter).await.is_ok());
 }
 
+/// An agent who is not the first officer, whose own turn is one person's word.
+fn of_the_crew(name: &str) -> TestFixture {
+    let mut fx = TestFixture::new(name);
+    fx.state.officer = Arc::new(|| None);
+    fx.restart();
+    fx
+}
+
 async fn finish(fx: &TestFixture, batch: &Value) {
     let body = json!({ "claimId": batch["claimId"], "responseText": "Ok", "binding": binding_a() });
     assert_eq!(post(fx, "/mira/complete", body).await.0, StatusCode::OK);
@@ -323,7 +331,7 @@ async fn finish(fx: &TestFixture, batch: &Value) {
 
 #[tokio::test]
 async fn all_that_waits_of_a_conversation_is_one_request_whoever_wrote_it() {
-    let fx = TestFixture::new("wait-group");
+    let fx = of_the_crew("wait-group");
     for n in 0..50 {
         write(&fx, n, "group:x", n % 5).await;
     }
@@ -340,7 +348,7 @@ async fn all_that_waits_of_a_conversation_is_one_request_whoever_wrote_it() {
 
 #[tokio::test]
 async fn two_mixed_conversations_are_two_requests_each_in_the_order_of_time() {
-    let fx = TestFixture::new("wait-two");
+    let fx = of_the_crew("wait-two");
     for n in 0..20 {
         write(
             &fx,
