@@ -1456,6 +1456,14 @@ async fn f45_04_runtime_isolated_lifecycle_checkpoints_terminal_cancel_pause_and
     timeout(Duration::from_secs(5), blocked_started.notified())
         .await
         .unwrap();
+    // A letter to a room at work was not given to it: it is busy, so it waits.
+    assert_eq!(
+        rt_arc
+            .call(&target, "mira", "chat", json!({ "prompt": "meanwhile" }))
+            .await
+            .unwrap_err(),
+        super::super::capacity::FULL
+    );
     handle.abort();
     let _ = handle.await;
     // Wait briefly for TurnGuard abort cleanup, verify sealed archive was NOT overwritten,
