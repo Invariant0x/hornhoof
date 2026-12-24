@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Киль · Пилотная кабина 01</title>
+<style>
+@font-face{font-family:Onest;src:url(data:font/woff2;base64,%%ONEST%%)}
+@font-face{font-family:Tektur;src:url(data:font/woff2;base64,%%TEKTUR%%)}
+%%STYLE%%
+</style>
+</head>
+<body>
+<main id="stage" aria-label="Пилотная кабина корабля «Киль»">
+  <canvas id="scene" tabindex="0" aria-label="Вращайте модель мышью или пальцем. Масштаб меняется колесом или двумя пальцами"></canvas>
+  <figure id="photo" hidden><img alt="" id="picture"></figure>
+  <div id="loading" role="status">Собираем кабину…</div>
+  <div id="notice" hidden role="alert"></div>
+  <header>
+    <div class="identity">
+      <svg viewBox="0 0 54 54" role="img" aria-label="Киль" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M2 52V12L12 2H52V42L42 52Z"/><path d="M17 14H22V24H26L33 14H39L30 26L39 40H33L26 29H22V40H17Z" fill="currentColor" stroke="none"/></svg>
+      <div><p>КИЛЬ <span> / </span> 01</p><h1>Пилотная кабина</h1></div>
+    </div>
+    <div class="tools">
+      <div class="mode" role="group" aria-label="Режим просмотра">
+        <button id="model" aria-pressed="true">3D</button>
+        <button id="stills" aria-pressed="false">Кадры</button>
+      </div>
+      <button class="square" id="expand" title="На весь экран" aria-label="На весь экран">
+        <svg viewBox="0 0 24 24"><path d="M3 9V3H9M15 3H21V9M21 15V21H15M9 21H3V15"/></svg>
+      </button>
+    </div>
+  </header>
+  <aside class="camera" aria-label="Камера">
+    <button id="orbit" title="Вращать корабль" aria-pressed="false" aria-label="Вращать корабль"><svg viewBox="0 0 24 24"><path d="M17 6c3 .9 5 2.5 5 4.5 0 3.3-4.5 6-10 6S2 13.8 2 10.5C2 8.2 4.2 6.4 8 5.4M5 2l3.5 3.4L5.2 9M12 8v12"/></svg></button>
+    <button id="reset" title="Вернуть камеру" aria-label="Вернуть камеру"><svg viewBox="0 0 24 24"><path d="M3 9V3H9M15 3H21V9M21 15V21H15M9 21H3V15"/><circle cx="12" cy="12" r="4"/></svg></button>
+    <button id="closer" title="Приблизить" aria-label="Приблизить"><svg viewBox="0 0 24 24"><path d="M4 12H20M12 4V20"/></svg></button>
+    <button id="farther" title="Отдалить" aria-label="Отдалить"><svg viewBox="0 0 24 24"><path d="M4 12H20"/></svg></button>
+  </aside>
+  <footer>
+    <div class="details" id="message" aria-live="polite"></div>
+    <section id="panel" aria-label="Осмотр">
+      <div class="choices" id="options" role="group" aria-label="Варианты"></div>
+      <nav id="tabs" aria-label="Разделы модели"></nav>
+    </section>
+    <div class="gallery" hidden>
+      <button id="prev" aria-label="Предыдущий кадр"><svg viewBox="0 0 24 24"><path d="M14 5L7 12L14 19"/></svg></button>
+      <span id="caption" aria-live="polite"></span>
+      <button id="next" aria-label="Следующий кадр"><svg viewBox="0 0 24 24"><path d="M10 5L17 12L10 19"/></svg></button>
+    </div>
+  </footer>
+</main>
+<script type="text/plain" id="credits">%%CREDITS%%</script>
+<script type="application/json" id="bundle">%%BUNDLE%%</script>
+<script>%%CODE%%</script>
+</body>
+</html>

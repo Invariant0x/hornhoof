@@ -1,0 +1,3010 @@
+.page {
+  --ice: var(--ui-accent, #9ae7ff);
+  --ink: #eaf4ff;
+  --soft: #a6bcd1;
+  --line: #465b6f;
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  isolation: isolate;
+  background: #050914;
+  color: var(--ink);
+  font:
+    500 16px/1.4 Onest,
+    system-ui,
+    sans-serif;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+}
+.page * {
+  box-sizing: border-box;
+}
+.page button {
+  font: inherit;
+  color: inherit;
+  appearance: none;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0;
+  white-space: nowrap;
+  transition:
+    color 0.18s,
+    background-color 0.18s;
+}
+.page button:disabled {
+  cursor: default;
+}
+.page button:where(:hover:enabled, :focus-visible) {
+  color: var(--ice);
+}
+.page input:focus-visible {
+  outline: 1px solid var(--ice);
+  outline-offset: 4px;
+}
+.page button:focus-visible {
+  outline: none;
+  background-color: #87c7e41f;
+  box-shadow: inset 0 -2px var(--ice);
+}
+.page .hullToggle:focus-visible {
+  background-color: transparent;
+  box-shadow: none;
+}
+@media (forced-colors: active) {
+  .page button:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}
+.page button svg {
+  flex-shrink: 0;
+  stroke-width: 1.65;
+}
+.scenery,
+.vignette,
+.loading {
+  position: absolute;
+  inset: 0;
+}
+.vignette {
+  pointer-events: none;
+  background: linear-gradient(0deg, #02061072, transparent 25%, transparent 83%, #0208118c);
+}
+.loading {
+  display: flex;
+  gap: 14px;
+  justify-content: center;
+  align-items: center;
+  color: #c0dde9;
+  letter-spacing: 0.04em;
+  pointer-events: none;
+}
+.loading button {
+  color: var(--ice);
+  pointer-events: auto;
+}
+.loading svg {
+  animation: circle 3.4s linear infinite;
+}
+@keyframes circle {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.deck {
+  --dial-axis: 58px;
+  --dial-size: 22px;
+  --dial-stroke: 1.65;
+  --dial-ink: #c0d9ea;
+  position: absolute;
+  width: 1600px;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+.deck button,
+.radio {
+  pointer-events: auto;
+}
+.upper,
+.lower {
+  position: absolute;
+  left: 0;
+  width: 1600px;
+  height: 960px;
+  z-index: 2;
+  pointer-events: none;
+}
+.upper {
+  top: 0;
+  clip-path: inset(0 0 72% 0);
+}
+.lower {
+  bottom: 0;
+  clip-path: inset(29% 0 0 0);
+}
+.top {
+  position: absolute;
+  left: 0;
+  top: 0;
+  right: 0;
+  height: 76px;
+  display: grid;
+  grid-template-columns: 345px 1fr 345px;
+  align-items: center;
+  padding: 0 42px;
+  background: linear-gradient(180deg, #060c15ed, #080e19c4 72%, transparent);
+  letter-spacing: 0.01em;
+}
+.logo {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  color: #f3f8ff;
+  font: 620 19px Tektur;
+  letter-spacing: 0.19em;
+}
+.logo svg {
+  width: 41px;
+  color: #bdedff;
+}
+.top nav,
+.right {
+  display: flex;
+  align-items: center;
+  height: 100%;
+}
+.top nav {
+  gap: 12px;
+  justify-content: center;
+}
+@media (min-width: 950px) {
+  .top nav button { flex-shrink: 0; }
+}
+.top nav button {
+  padding-inline: 14px;
+  gap: 10px;
+  font: 510 15px Onest;
+  color: #bbcbdc;
+  position: relative;
+  height: 100%;
+}
+.top nav .counter {
+  position: absolute;
+  top: calc(50% - 22px);
+  left: 9px;
+  display: grid;
+  place-items: center;
+  min-width: 17px;
+  padding: 0 4px;
+  height: 17px;
+  border-radius: 10px;
+  color: #04161e;
+  background: var(--ice);
+  box-shadow: 0 0 0 2px #0a1725;
+  font: 680 10px/1 Onest, sans-serif;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+@media (max-width: 949px) {
+  .top nav .counter {
+    left: calc(50% + 1px);
+    top: calc(50% - 20px);
+  }
+}
+.top nav button:disabled {
+  opacity: 0.85;
+}
+.top nav button[aria-current="page"] {
+  color: #dcf7ff;
+}
+.top nav button[aria-current="page"] svg {
+  color: var(--ice);
+  filter: drop-shadow(0 0 5px #86e4ff9a);
+}
+.top nav button[aria-current="page"]:after {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: 4px;
+  right: 0;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--ice) 21%, var(--ice) 79%, transparent);
+  box-shadow: 0 1px 14px #7ce6ff65;
+}
+.top button svg {
+  width: 21px;
+  height: 21px;
+}
+.right {
+  justify-content: flex-end;
+  gap: 21px;
+  color: #b4c8da;
+}
+.hullToggle span {
+  font: 500 16px Tektur;
+  letter-spacing: 0.065em;
+}
+.right i {
+  width: 1px;
+  height: 23px;
+  background: #465d71a6;
+}
+.right > button {
+  width: 34px;
+  height: 38px;
+}
+.compactFrame {
+  display: none;
+}
+.radio,
+.clock,
+.summary,
+.controls,
+.page .chat {
+  position: absolute;
+  z-index: 5;
+}
+.radio {
+  left: 59px;
+  bottom: calc(var(--dial-axis) - 30px);
+  width: 161px;
+  height: 60px;
+  z-index: 7;
+}
+.clock {
+  left: 261px;
+  bottom: var(--dial-axis);
+  transform: translateY(50%);
+  display: grid;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.clock div {
+  display: flex;
+  align-items: center;
+  color: var(--ink);
+  font: 500 16px/1.3 Tektur;
+  letter-spacing: 0.035em;
+}
+.clock div span {
+  color: #afc6db;
+  font-size: 0.79em;
+  align-self: baseline;
+  line-height: 1.82;
+}
+.deck .mark {
+  display: block;
+  width: var(--dial-size);
+  height: var(--dial-size);
+  stroke-width: var(--dial-stroke);
+}
+.clock svg {
+  color: var(--dial-ink);
+  margin-right: 8px;
+}
+@media (min-width: 1050px) {
+  .clock > span {
+    position: absolute;
+    top: calc(100% + 3px);
+    left: 0;
+    white-space: nowrap;
+  }
+}
+
+.clock > span {
+  font: 460 11px/1.15 Tektur;
+  /* The shorthand above takes it off: the running digits are of one width. */
+  font-variant-numeric: tabular-nums;
+  color: #829cb2;
+  letter-spacing: 0.06em;
+  padding-left: calc(var(--dial-size) + 8px);
+}
+.summary {
+  left: 517px;
+  bottom: calc(var(--dial-axis) - 33px);
+  width: 566px;
+  height: 66px;
+  container-type: inline-size;
+}
+.controls,
+.page .chat {
+  bottom: calc(var(--dial-axis) - 22px);
+  height: 44px;
+  color: var(--dial-ink);
+  display: flex;
+  align-items: center;
+}
+.controls {
+  justify-content: space-between;
+}
+.shipTools,
+.optics,
+.zoom {
+  display: flex;
+  align-items: center;
+  height: 100%;
+}
+.shipTools button,
+.optics button {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  color: var(--dial-ink);
+}
+.shipTools button:before,
+.optics button:before {
+  content: "";
+  position: absolute;
+  inset: 5px 3px;
+  clip-path: polygon(0 7px, 7px 0, 100% 0, 100% calc(100% - 7px), calc(100% - 7px) 100%, 0 100%);
+  transition: background-color 0.2s;
+}
+.shipTools button:hover:before,
+.optics button:hover:before {
+  background-color: #87c7e411;
+}
+.shipTools button[aria-pressed="true"],
+.optics button[aria-pressed="true"] {
+  color: var(--ice);
+}
+.shipTools button[aria-pressed="true"]:before,
+.optics button[aria-pressed="true"]:before {
+  background: linear-gradient(#6cd7fa08, #60c2fc27);
+  border-bottom: 1px solid #a1e9ff;
+}
+.shipTools button[aria-pressed="true"] svg,
+.optics button[aria-pressed="true"] svg {
+  filter: drop-shadow(0 0 5px #7cdeff70);
+}
+.page .chat:before {
+  content: "";
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  width: 1px;
+  background: #364e63;
+}
+.zoom button {
+  flex: 1;
+  height: 100%;
+}
+.zoom button:disabled {
+  opacity: 0.46;
+}
+.zoom button:nth-child(2) {
+  font: 500 14px Tektur;
+  gap: 5px;
+  flex: 0 0 76px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+.zoom button:nth-child(2) svg {
+  color: var(--dial-ink);
+}
+.page .chat {
+  right: 49px;
+  color: var(--dial-ink);
+  width: 48px;
+}
+.page .chat:before {
+  left: -9px;
+}
+.page .chat[data-unread="true"],
+.page .chat[aria-expanded="true"],
+.page .chat:hover {
+  color: var(--ice);
+  filter: drop-shadow(0 0 6px #82dfff80);
+}
+.dialog {
+  position: absolute;
+  right: 26px;
+  bottom: 58px;
+  width: 538px;
+  height: 244px;
+  z-index: 1;
+  transform-origin: bottom right;
+  transition:
+    height 0.47s cubic-bezier(0.18, 0.78, 0.17, 1),
+    transform 0.48s cubic-bezier(0.2, 0.82, 0.21, 1),
+    opacity 0.24s;
+  pointer-events: auto;
+  clip-path: polygon(
+    0 100%,
+    0 105px,
+    5px 90px,
+    56px 39px,
+    315px 39px,
+    355px 0,
+    488px 0,
+    96% 30px,
+    96% calc(100% - 88px),
+    92% calc(100% - 53px),
+    84% calc(100% - 39px),
+    0 calc(100% - 24px)
+  );
+}
+.dialog[data-mode="hidden"] {
+  transform: translateY(201px);
+  opacity: 0;
+  pointer-events: none;
+}
+.dialog[data-mode="hidden"] button {
+  pointer-events: none;
+}
+.dialog[data-mode="chat"] {
+  height: clamp(456px, calc(100% - 187px), 595px);
+  background: #0c1623dd;
+  box-shadow: inset 1px 0 #607f94;
+}
+.dialog[data-mode="chat"]:before {
+  content: "";
+  position: absolute;
+  inset: 142px 21px 0 8px;
+  border-left: 1px solid #3a5066;
+  border-right: 1px solid #3a5066;
+}
+.panel {
+  position: absolute;
+  inset: 0;
+  width: 538px;
+}
+.dialog[data-mode="chat"] .panel {
+  mask-image: linear-gradient(black 56%, transparent 89%);
+}
+.message {
+  position: absolute;
+  top: 66px;
+  left: 58px;
+  width: 265px;
+}
+.officer {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  font: 560 17px Tektur;
+  letter-spacing: 0.065em;
+}
+.officer span {
+  color: #a2b7ca;
+  font: 470 13px Onest;
+  letter-spacing: 0;
+}
+.officer i {
+  display: block;
+  width: 6px;
+  height: 6px;
+  border-radius: 8px;
+  background: var(--ice);
+  box-shadow: 0 0 10px var(--ice);
+}
+.message p {
+  font: 420 16.5px/1.38 Onest;
+  margin: 9px 0 4px;
+  color: #e1edfb;
+}
+.message p.context {
+  font-size: 14px;
+  color: #a2bbcd;
+}
+.message .openChat {
+  display: inline-flex;
+  align-items: center;
+  font: 560 14px Onest;
+  color: var(--ice);
+  padding: 4px 0;
+  gap: 5px;
+}
+.dialog[data-mode="note"] .officer b {
+  max-width: calc(100% - 22px);
+}
+.message p.excerpt {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  margin: 5px 0 1px;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.message p.excerpt:empty {
+  display: none;
+}
+.message[data-signal] .excerpt {
+  color: #d8f6ff;
+  text-shadow: 0 0 10px #73d9ff42;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .message[data-signal] .excerpt::after {
+    content: "";
+    display: inline-block;
+    width: 0.33em;
+    height: 1.05em;
+    margin-left: 0.24em;
+    vertical-align: -0.14em;
+    background: #8be6ff;
+    box-shadow: 0 0 8px #85dfff85;
+    animation: signalCursor 1.5s ease-in-out 3 forwards;
+  }
+  .message[data-signal] .officer i {
+    animation: signalDot 1.5s ease-out 3;
+  }
+}
+@keyframes signalCursor {
+  0%, 48% { opacity: 1; }
+  82%, 100% { opacity: 0; }
+}
+@keyframes signalDot {
+  0% { box-shadow: 0 0 7px var(--ice), 0 0 0 1px #83e6ff89; }
+  85%, 100% { box-shadow: 0 0 12px var(--ice), 0 0 0 9px #83e6ff00; }
+}
+.dialog .cover {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 1;
+}
+.dialog:has(.cover:is(:hover, :focus-visible)) .openChat {
+  color: #d0f7ff;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.dialog:has(.cover:focus-visible) .message {
+  outline: 2px solid var(--ice);
+  outline-offset: 4px;
+}
+.dialog:has(.cover:focus-visible) .cover {
+  background: transparent;
+  box-shadow: none;
+}
+.dialog .fold {
+  position: absolute;
+  top: 37px;
+  left: 275px;
+  width: 55px;
+  height: 44px;
+  color: #bcd9ea;
+  z-index: 3;
+}
+.dialog .fold svg {
+  width: 48px;
+  height: 23px;
+}
+.dialog .fold:hover svg path:first-child {
+  fill: #244360;
+}
+.portrait {
+  position: absolute;
+  right: 74px;
+  top: 25px;
+  width: 125px;
+  height: 144px;
+  clip-path: polygon(0 15px, 15px 0, 100% 0, 100% 100%, 0 100%);
+  background: #8ad9ec77;
+  transition: transform 0.33s;
+  transform-origin: top right;
+}
+.portrait img {
+  width: 123px;
+  height: 142px;
+  position: absolute;
+  inset: 1px;
+  object-fit: cover;
+  object-position: center 42%;
+  clip-path: inherit;
+  filter: saturate(0.65);
+}
+.portrait:after {
+  position: absolute;
+  inset: 0;
+  content: "";
+  background:
+    repeating-linear-gradient(0, #6acfff12, transparent 2px, transparent 4px),
+    linear-gradient(180deg, transparent 69%, #091827ce);
+}
+.dialog[data-mode="chat"] .portrait {
+  transform: scale(0.81);
+}
+.thread {
+  position: absolute;
+  inset: 160px 82px 84px 40px;
+  opacity: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  pointer-events: none;
+  visibility: hidden;
+}
+.dialog[data-mode="chat"] .thread {
+  opacity: 1;
+  pointer-events: auto;
+  visibility: visible;
+  transition: opacity 0.26s 0.23s;
+}
+.log {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  user-select: text;
+  -webkit-user-select: text;
+  font: 430 16px/1.5 Onest;
+  color: #dfedfa;
+  scrollbar-width: thin;
+  scrollbar-color: #466179 transparent;
+  padding: 1px 9px 0 0;
+}
+.log > div {
+  /* The column of the small chat is narrow: what a picture may take of it. */
+  --ui-media-width: 232px;
+  border-left: 2px solid #6bc1e3;
+  padding: 2px 12px;
+  margin: 0 25px 17px 0;
+  overflow-wrap: anywhere;
+}
+.log > div[data-who="me"] {
+  border-left: none;
+  padding: 10px 15px;
+  width: fit-content;
+  max-width: 89%;
+  margin-left: auto;
+  margin-right: 0;
+  border-radius: 10px 10px 2px 10px;
+  background: #1d3449;
+  color: #e3f6ff;
+}
+/* A recording plays in place: a percentage width inside a fit-content line would collapse to nothing. */
+.log > div[data-who="me"]:has(audio) {
+  width: min(300px, 89%);
+}
+.receipt {
+  display: flex;
+  justify-content: flex-end;
+  color: #89a5bf;
+}
+.receipt[data-receipt="deferred"] { color: #f1c58a; }
+.receipt[data-receipt="read"] {
+  color: #9ae7ff;
+}
+.receipt svg {
+  width: 16px;
+  height: 16px;
+}
+/* The system's statuses stand under the log: no bubble, nobody's side. A long one scrolls in its own few lines so
+   the log and the field keep their room; an empty region leaves the flow, so it adds no gap. */
+.thread .connection,
+.thread .connection + [role="alert"] {
+  flex-shrink: 1;
+  min-height: 1.4em;
+  max-height: 4.2em;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+.thread .connection {
+  font: 430 13px/1.4 Onest;
+  color: #89a5bf;
+}
+.thread .connection p {
+  margin: 0;
+}
+.thread .connection:empty {
+  position: absolute;
+}
+@media (max-height: 499px) {
+  .thread .connection,
+  .thread .connection + [role="alert"] {
+    max-height: 2.8em;
+  }
+}
+/* The recorder's parts are items of the field's own row: its bar covers the field, a refusal takes a line above it. */
+.thread .voice {
+  display: contents;
+}
+.log > div:last-child {
+  margin-bottom: 0;
+}
+.thread form {
+  --notch: 12px;
+  --inset: 11.4px;
+  isolation: isolate;
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  background: linear-gradient(120deg, #7b9db3, #3d586e 27%, #45637b 78%, #6696b1);
+  clip-path: polygon(
+    0 var(--notch),
+    var(--notch) 0,
+    100% 0,
+    100% calc(100% - var(--notch)),
+    calc(100% - var(--notch)) 100%,
+    0 100%
+  );
+  padding: 1px 1px 1px 17px;
+}
+.thread form:before {
+  content: "";
+  position: absolute;
+  inset: 1px;
+  z-index: -1;
+  background: #06111d;
+  clip-path: polygon(
+    0 var(--inset),
+    var(--inset) 0,
+    100% 0,
+    100% calc(100% - var(--inset)),
+    calc(100% - var(--inset)) 100%,
+    0 100%
+  );
+}
+.thread form:focus-within {
+  background: linear-gradient(115deg, #a2e9ff, #547488 43%, #89c4da);
+}
+.thread input {
+  font: 470 16px Onest;
+  flex: 1;
+  background: none;
+  border: none;
+  color: #f2faff;
+  min-width: 0;
+  padding: 4px 0;
+  height: 44px;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.thread input::placeholder {
+  color: #89a5bf;
+}
+.thread input:focus-visible {
+  outline: none;
+}
+.thread form button {
+  color: var(--ice);
+  width: 59px;
+  height: 45px;
+  position: relative;
+  background: linear-gradient(110deg, #173348, #11283d);
+  clip-path: polygon(
+    10px 0,
+    100% 0,
+    100% calc(100% - var(--inset)),
+    calc(100% - var(--inset)) 100%,
+    0 100%
+  );
+}
+.thread form button:disabled {
+  opacity: 0.48;
+}
+.thread form button:hover:enabled {
+  background: #234362;
+}
+.thread form button svg {
+  width: 27px;
+  height: 22px;
+}
+.thread form button:focus-visible {
+  outline-offset: -5px;
+}
+
+/* A fixed-size console on smaller screens keeps the hit areas independent of the scene. */
+@media (max-width: 1319px) {
+  .deck {
+    --dial-axis: 50px;
+    --dial-size: 20px;
+    width: 100%;
+  }
+  .upper,
+  .lower {
+    width: 100%;
+    height: 832px;
+  }
+  .top {
+    height: 67px;
+    grid-template-columns: 184px 1fr 184px;
+    padding: 0 30px;
+  }
+  .logo {
+    gap: 10px;
+    font-size: 16px;
+  }
+  .logo svg {
+    width: 32px;
+  }
+  .top nav {
+    gap: clamp(4px, 0.55vw, 10px);
+  }
+  .top nav button {
+    padding-inline: 9px;
+    gap: 7px;
+    font-size: 14px;
+  }
+  .top button svg {
+    width: 19px;
+    height: 19px;
+  }
+  .hullToggle span {
+    max-width: 119px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .right > button {
+    width: 40px;
+    height: 44px;
+  }
+  .right {
+    gap: 13px;
+  }
+  .summary {
+    left: 30.3%;
+    width: 39.4%;
+  }
+  .radio {
+    left: 3.5%;
+    bottom: calc(var(--dial-axis) - 22px);
+    width: 128px;
+    height: 44px;
+  }
+  .clock {
+    left: 16.2%;
+  }
+  .clock div {
+    font-size: clamp(11.75px, 1.09vw, 14px);
+  }
+  .clock svg {
+    margin-right: 5px;
+  }
+  .clock > span {
+    font-size: 10px;
+    padding-left: calc(var(--dial-size) + 5px);
+  }
+  .zoom button:nth-child(2) {
+    font-size: 12px;
+    gap: 3px;
+    flex: 0 0 60px;
+  }
+  .page .chat {
+    right: 2.9%;
+    width: 3.85%;
+  }
+  .page .chat:before {
+    left: -2px;
+  }
+  .optics button:before {
+    inset: 6px 2px;
+  }
+  .dialog {
+    bottom: 44px;
+    right: 14px;
+  }
+  .dialog[data-mode="chat"] {
+    height: min(calc(100% - 117px), 580px);
+  }
+  .dialog[data-mode="chat"] .thread {
+    bottom: 82px;
+  }
+}
+@media (max-width: 1200px) {
+  .clock {
+    left: 16.9%;
+  }
+  .clock .mark {
+    display: none;
+  }
+  .clock > span {
+    padding-left: 0;
+  }
+}
+/* Tablet and short landscape. The instrument, crew and scene remain one view. */
+@media (max-width: 1049px) {
+  .deck {
+    --console: 124px;
+    --top: 59px;
+    --lid: calc(var(--console) - 20px);
+  }
+  .upper {
+    height: calc(var(--top) * 12.5);
+  }
+  .lower {
+    display: none;
+  }
+  .compactFrame {
+    display: block;
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    width: 100%;
+    height: calc(var(--console) * 1.25);
+    z-index: 2;
+  }
+  .compactFrame path {
+    vector-effect: non-scaling-stroke;
+  }
+  .top {
+    height: var(--top);
+    padding: 0 18px;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  }
+  .top nav {
+    gap: 4px;
+  }
+  .top nav button {
+    padding-inline: 8px;
+    gap: 5px;
+    font-size: 13px;
+  }
+  .top nav button[aria-current="page"]:after {
+    bottom: 1px;
+  }
+  .right {
+    gap: 6px;
+  }
+  .hullToggle span {
+    max-width: 82px;
+    font-size: 14px;
+  }
+  .logo {
+    font-size: 13px;
+    gap: 8px;
+  }
+  .logo svg {
+    width: 29px;
+  }
+  .radio {
+    left: 4.8%;
+    width: 105px;
+    height: 44px;
+    bottom: 56px;
+  }
+  .clock {
+    left: 4.8%;
+    transform: none;
+    bottom: 18px;
+    gap: 2px;
+    width: 105px;
+    text-align: center;
+  }
+  .clock div {
+    font-size: 13px;
+    justify-content: center;
+  }
+  .clock > span {
+    font-size: 10px;
+  }
+  .summary {
+    left: calc(5% + 124px);
+    right: calc(6% + 185px);
+    width: auto;
+    bottom: 24px;
+    height: 65px;
+  }
+  .controls {
+    right: calc(5% + 47px);
+    bottom: 15px;
+    width: 132px;
+    height: 84px;
+    display: grid;
+    gap: 0;
+  }
+  .optics,
+  .zoom {
+    width: 100%;
+    height: 42px;
+  }
+  .optics button {
+    width: 44px;
+  }
+  .optics button:before {
+    inset: 5px;
+  }
+  .zoom button:nth-child(2) {
+    font-size: 13px;
+  }
+  .page .chat {
+    right: 4.2%;
+    bottom: 35px;
+    width: 44px;
+  }
+  .page .chat:before {
+    left: -2px;
+  }
+  .dialog,
+  .dialog[data-mode="chat"] {
+    --cut: 26px;
+    --tip: 23px;
+    --head: 46px;
+    --face: 92px;
+    --edge: 19px;
+    bottom: var(--lid);
+    right: 3.6%;
+    width: min(410px, 92%);
+    height: 168px;
+    box-shadow: none;
+    background: linear-gradient(155deg, #88bad1, #446681 55%, #435e73);
+    clip-path: polygon(
+      0 calc(var(--tip) + var(--cut)),
+      var(--cut) var(--tip),
+      66% var(--tip),
+      calc(66% + var(--tip)) 0,
+      calc(100% - var(--cut)) 0,
+      100% var(--cut),
+      100% 100%,
+      0 100%
+    );
+  }
+  .panel {
+    display: none;
+  }
+  .dialog:after {
+    content: "";
+    position: absolute;
+    inset: 1px;
+    z-index: -1;
+    background: linear-gradient(165deg, #192c40, #0b1624 80%);
+    --cut: 25px;
+    --tip: 23px;
+    clip-path: inherit;
+  }
+  .dialog:before,
+  .dialog[data-mode="chat"]:before {
+    content: "";
+    position: absolute;
+    width: 23%;
+    height: 2px;
+    inset: calc(var(--tip) + 6px) auto auto var(--cut);
+    background: #8fcfe6;
+    border: none;
+  }
+  .dialog .fold {
+    left: calc(66% - 56px);
+    top: calc(var(--tip) - 10px);
+    width: 54px;
+    height: 44px;
+  }
+  .dialog .fold svg {
+    width: 42px;
+    height: auto;
+  }
+  .message {
+    left: var(--cut);
+    top: var(--head);
+    width: calc(100% - var(--cut) - var(--face) - var(--edge) - 14px);
+  }
+  .officer {
+    gap: 8px;
+    font-size: 15px;
+  }
+  .officer span {
+    font-size: 12px;
+  }
+  .message p {
+    font: 430 15px/1.34 Onest;
+    margin: 6px 0 3px;
+  }
+  .message .openChat {
+    font-size: 14px;
+    padding: 4px 0;
+  }
+  .portrait {
+    right: var(--edge);
+    top: 16px;
+    width: var(--face);
+    height: calc(var(--face) * 1.22);
+  }
+  .portrait img {
+    width: calc(100% - 2px);
+    height: calc(100% - 2px);
+  }
+  .dialog[data-mode="chat"] {
+    height: min(522px, calc(100% - var(--top) - var(--console) - 2px));
+  }
+  .dialog[data-mode="chat"] .thread {
+    inset: 120px 22px 32px;
+    gap: 12px;
+  }
+  .thread .log {
+    font-size: 15px;
+  }
+  .thread form button {
+    width: 52px;
+  }
+  .log > div {
+    margin-bottom: 13px;
+  }
+}
+@media (max-width: 899px) {
+  .logo span,
+  .right i {
+    display: none;
+  }
+  .hullToggle span {
+    max-width: 50px;
+    text-overflow: ellipsis;
+  }
+  .top {
+    padding-inline: 13px;
+  }
+}
+@media (max-width: 1049px) and (max-height: 500px) {
+  .deck {
+    --top: 47px;
+    --console: 92px;
+    --lid: 74px;
+  }
+  .radio {
+    bottom: 39.5px;
+  }
+  .clock {
+    bottom: 10px;
+  }
+  .clock div {
+    font-size: 12px;
+    line-height: 1.16;
+  }
+  .clock div span {
+    line-height: 1.4;
+  }
+  .clock > span {
+    font-size: 10px;
+  }
+  .summary {
+    bottom: 13px;
+    height: 60px;
+  }
+  .controls {
+    bottom: 6px;
+    height: 74px;
+  }
+  .optics,
+  .zoom {
+    height: 37px;
+  }
+  .page .chat {
+    bottom: 21px;
+  }
+  .dialog,
+  .dialog[data-mode="chat"] {
+    --cut: 14px;
+    --tip: 12px;
+    --face: 62px;
+    --head: 28px;
+    --edge: 10px;
+  }
+  .dialog {
+    right: 2%;
+    width: 281px;
+    height: 153px;
+  }
+  .dialog .fold {
+    left: calc(66% - 47px);
+    top: calc(var(--tip) - 11px);
+    width: 48px;
+    height: 41px;
+  }
+  .dialog .fold svg {
+    width: 36px;
+  }
+  .officer {
+    font-size: 14px;
+    gap: 6px;
+  }
+  .officer span {
+    font-size: 11px;
+  }
+  .message p {
+    font-size: 13.5px;
+    margin: 3px 0;
+  }
+  .message .openChat {
+    font-size: 13px;
+    padding: 2px 0;
+    line-height: 1.2;
+  }
+  .portrait {
+    top: 14px;
+  }
+  .dialog[data-mode="chat"] {
+    width: 362px;
+    right: 2%;
+    height: calc(100% - var(--lid) - var(--top));
+  }
+  .dialog[data-mode="chat"] .portrait {
+    transform: scale(0.73);
+    top: 8px;
+    right: 18px;
+  }
+  .dialog[data-mode="chat"] .message {
+    left: 21px;
+    top: 24px;
+  }
+  .dialog[data-mode="chat"] .thread {
+    inset: 68px 16px 29px;
+    gap: 7px;
+  }
+  .thread .log {
+    font-size: 14px;
+    line-height: 1.33;
+  }
+  .thread .log > div {
+    margin-bottom: 8px;
+  }
+  .thread input,
+  .thread form button {
+    height: 39px;
+  }
+  .dialog[data-mode="chat"] .context {
+    font-size: 12px;
+  }
+}
+
+@media (min-width: 560px) and (max-width: 699px) and (max-height: 500px) {
+  .top nav {
+    gap: 20px;
+  }
+  .top nav button {
+    flex-direction: column;
+    gap: 1px;
+    font-size: 11px;
+  }
+  .hullToggle span {
+    display: none;
+  }
+  .radio,
+  .clock {
+    left: 4%;
+    width: 80px;
+  }
+  .clock div span {
+    display: none;
+  }
+  .controls {
+    width: 115px;
+    right: calc(4% + 43px);
+  }
+  .optics button {
+    width: 38px;
+  }
+  .zoom button:nth-child(2) {
+    flex-basis: 48px;
+    font-size: 12px;
+    gap: 2px;
+  }
+  .page .chat {
+    width: 38px;
+    right: 4%;
+  }
+  .summary {
+    left: calc(5% + 86px);
+    right: calc(6% + 154px);
+  }
+  .dialog {
+    right: 2%;
+    width: 249px;
+  }
+  .dialog .message {
+    width: calc(100% - 88px);
+  }
+  .dialog .portrait {
+    width: 54px;
+    height: 74px;
+  }
+  .dialog[data-mode="chat"] {
+    width: 330px;
+  }
+  .dialog .fold {
+    left: calc(66% - 44px);
+  }
+}
+@media (max-width: 699px) and (min-height: 501px), (max-width: 559px) {
+  .deck {
+    --dial-size: 20px;
+    --top: 61px;
+    --console: 136px;
+    --lid: 113px;
+  }
+  .top {
+    height: var(--top);
+    padding: 0 8px 0 12px;
+    grid-template-columns: 32px 1fr 132px;
+  }
+  .logo span,
+  .hullToggle span,
+  .top nav span {
+    display: none;
+  }
+  .top nav {
+    gap: 0;
+    max-width: 262px;
+    margin: auto;
+    width: 100%;
+    padding: 0 6px;
+  }
+  .top nav button {
+    flex: 1 0 0;
+  }
+  .top nav button[aria-current="page"]:after {
+    bottom: 5px;
+  }
+  .right > button {
+    width: 42px;
+  }
+  .top button svg {
+    width: 20px;
+    height: 20px;
+  }
+  .clock {
+    left: auto;
+    bottom: auto;
+    top: calc(var(--top) / 2);
+    transform: translateY(-50%);
+    right: 51px;
+    width: 90px;
+    gap: 3px;
+  }
+  .clock div {
+    font-size: 13px;
+    letter-spacing: 0.03em;
+  }
+  .clock div span {
+    font-size: 10px;
+    line-height: 1.55;
+  }
+  .clock > span {
+    font-size: 10px;
+    letter-spacing: 0.03em;
+  }
+  .summary {
+    left: 6%;
+    right: 6%;
+    height: 55px;
+    bottom: 60px;
+  }
+  .radio {
+    --radio-popup-gap: 89px;
+    width: 80px;
+    height: 44px;
+    left: 4.15%;
+    bottom: 12px;
+  }
+  .controls {
+    display: flex;
+    gap: 1px;
+    width: auto;
+    left: calc(4.15% + 81px);
+    right: calc(4.15% + 41px);
+    bottom: 12px;
+    height: 44px;
+  }
+  .optics {
+    width: 47%;
+    height: 44px;
+  }
+  .optics button {
+    width: 33.333%;
+  }
+  .optics button:before {
+    inset: 6px 3px;
+  }
+  .zoom {
+    width: 53%;
+    height: 44px;
+  }
+  .zoom button:nth-child(2) {
+    font-size: 12px;
+    flex-basis: 49px;
+    gap: 3px;
+  }
+  .page .chat {
+    width: 40px;
+    height: 44px;
+    right: 4.15%;
+    bottom: 12px;
+  }
+  .page .chat:before {
+    display: none;
+  }
+  .dialog,
+  .dialog[data-mode="chat"] {
+    --cut: 19px;
+    --tip: 18px;
+    --head: 39px;
+    --face: 86px;
+    --edge: 16px;
+    right: 3%;
+    width: min(390px, 94%);
+  }
+  .dialog {
+    height: 161px;
+  }
+  .dialog .fold {
+    left: calc(66% - 52px);
+    width: 49px;
+  }
+  .dialog .fold svg {
+    width: 38px;
+  }
+  .message p {
+    font-size: 14px;
+    line-height: 1.36;
+    margin: 6px 0 2px;
+  }
+  .message .openChat {
+    font-size: 13.5px;
+  }
+  .dialog[data-mode="chat"] .thread {
+    inset: 113px 17px 35px;
+  }
+  .deck:has(.radio [data-settings-open="true"]) .dialog {
+    transform: translateY(170px);
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+  }
+  .loading {
+    flex-direction: column;
+    gap: 7px;
+    font-size: 14px;
+    text-align: center;
+    padding: 0 20px 145px;
+  }
+}
+@media (max-width: 374px) {
+  .top {
+    grid-template-columns: 27px 1fr 107px;
+  }
+  .logo svg {
+    width: 26px;
+  }
+  .clock {
+    width: 76px;
+    right: 46px;
+  }
+  .clock div span {
+    display: none;
+  }
+  .top nav {
+    padding-left: 5px;
+    padding-right: 2px;
+  }
+  .top button svg {
+    width: 18px;
+    height: 18px;
+  }
+  .radio {
+    left: 2.6%;
+  }
+  .controls {
+    left: calc(2.6% + 80px);
+    right: calc(2.6% + 40px);
+  }
+  .page .chat {
+    right: 2.6%;
+  }
+  .dialog[data-mode="note"] {
+    --head: 37px;
+    --face: 68px;
+    --edge: 12px;
+    height: 169px;
+  }
+  .dialog .fold {
+    left: calc(66% - 39px);
+    width: 38px;
+  }
+  .dialog .fold svg {
+    width: 34px;
+  }
+  .zoom button:nth-child(2) svg {
+    display: none;
+  }
+  .zoom button:nth-child(2) {
+    flex-basis: 37px;
+  }
+  .message p {
+    font-size: 13px;
+    margin-top: 4px;
+  }
+  .top {
+    padding-inline: 7px;
+  }
+}
+/* Browser bars and the on-screen keyboard may shrink the visual viewport. */
+.deck[data-keyboard] .dialog[data-mode="chat"] {
+  z-index: 8;
+  bottom: var(--keyboard);
+  height: min(550px, var(--visible-height));
+  --cut: 13px;
+  --head: 28px;
+  --tip: 14px;
+  --face: 60px;
+}
+.deck[data-keyboard] .dialog[data-mode="chat"] .thread {
+  inset: 83px 16px 13px;
+}
+.deck[data-keyboard] .dialog[data-mode="chat"] .portrait {
+  top: 10px;
+}
+.deck[data-keyboard] .top,
+.deck[data-keyboard] .clock {
+  visibility: hidden;
+}
+.deck[data-shallow] .dialog[data-mode="chat"] .context {
+  display: none;
+}
+.deck[data-shallow] .dialog[data-mode="chat"] .portrait {
+  width: 41px;
+  height: 48px;
+  top: 4px;
+}
+.deck[data-shallow] .dialog[data-mode="chat"] .thread {
+  inset: 50px 13px 6px;
+  gap: 6px;
+}
+.deck[data-shallow] .dialog[data-mode="chat"] .message {
+  top: 23px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .page * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* The ship selector is transient. Its trigger shares the existing header cell. */
+.top .hullToggle {
+  height: 44px;
+  max-width: 254px;
+  color: var(--dial-ink);
+  gap: 8px;
+}
+.hullToggle span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.top .hullToggle svg {
+  width: 12px;
+  height: 8px;
+  color: var(--ice);
+  transition: transform 0.18s;
+}
+.top .hullToggle[aria-expanded="true"],
+.top .hullToggle:hover {
+  color: var(--ice);
+}
+.hullToggle[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.hullPicker {
+  position: absolute;
+  z-index: 10;
+  right: 88px;
+  top: calc(100% + 7px);
+  width: min(286px, calc(100vw - 24px));
+  padding: 15px 18px 13px;
+  pointer-events: auto;
+  background: linear-gradient(135deg, #a9e0fa, #435972 35%, #6586a3);
+  color: var(--ink);
+  clip-path: polygon(0 13px, 13px 0, 100% 0, 100% calc(100% - 13px), calc(100% - 13px) 100%, 0 100%);
+}
+.hullPicker:before {
+  content: "";
+  position: absolute;
+  inset: 1px;
+  z-index: -1;
+  clip-path: inherit;
+  background: linear-gradient(158deg, #192c3e, #0a1522 78%);
+}
+.hullPicker:after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 21px;
+  width: 50px;
+  height: 2px;
+  background: var(--ice);
+}
+@media (max-width: 1049px) {
+  .hullPicker {
+    right: 47px;
+  }
+  .top .hullToggle {
+    gap: 6px;
+  }
+  .top .hullToggle svg {
+    width: 10px;
+  }
+}
+@media (max-width: 699px) {
+  /* The same disclosure button now covers the emblem instead of the hidden name. */
+  .top .hullToggle {
+    position: absolute;
+    left: 6px;
+    top: 0;
+    height: 100%;
+    width: 46px;
+    justify-content: flex-end;
+    outline-offset: -2px;
+  }
+  .top .hullToggle svg {
+    width: 9px;
+    height: 6px;
+  }
+  .hullPicker {
+    right: auto;
+    top: calc(100% + 5px);
+    left: 12px;
+  }
+  .hullPicker:after {
+    right: auto;
+    left: 20px;
+  }
+}
+@media (min-width: 560px) and (max-width: 699px) and (max-height: 500px) {
+  .top .hullToggle {
+    left: 7px;
+  }
+}
+@media (max-width: 374px) {
+  .top .hullToggle {
+    left: 1px;
+    width: 42px;
+  }
+}
+@media (max-height: 500px), (max-width: 699px) {
+  .deck:has(.hullPicker) .dialog[data-mode="chat"] {
+    visibility: hidden;
+  }
+}
+@media (max-height: 500px) {
+  .deck:has(.hullPicker) .dialog[data-mode="note"] {
+    visibility: hidden;
+  }
+}
+.clock[data-custom="true"] div {
+  font-size: 14px;
+}
+@media (max-width: 1050px) {
+  .clock[data-custom="true"] div {
+    font-size: 12px;
+  }
+}
+/* One clock and one immediate stop for the whole session. */
+.page button.cameraMenu,
+.chatWord {
+  display: none;
+}
+.deck .clock {
+  grid-template-columns: 34px auto;
+  grid-template-rows: 23px;
+  align-items: center;
+  column-gap: 6px;
+  pointer-events: auto;
+}
+.deck .clock .halt {
+  width: 34px;
+  height: 42px;
+  grid-row: 1;
+  grid-column: 1;
+  color: #c5e1f1;
+}
+.deck .clock .halt:disabled {
+  opacity: 0.42;
+}
+.clock .halt .mark {
+  margin: 0;
+  display: block;
+  color: inherit;
+}
+.clock[data-frozen="true"] .halt,
+.clock[data-frozen="true"] > span {
+  color: #8aeacc;
+}
+.clock[data-frozen="true"] .halt svg {
+  filter: drop-shadow(0 0 6px #68ffba70);
+}
+.deck .clock > div {
+  grid-row: 1;
+  grid-column: 2;
+  white-space: nowrap;
+}
+.deck .clock > span {
+  grid-column: 1/-1;
+  padding-left: 40px;
+  white-space: nowrap;
+}
+.right {
+  padding-right: 4px;
+}
+.hullPicker {
+  right: 42px;
+}
+@media (min-width: 1320px) {
+  .deck .clock {
+    left: 251px;
+  }
+  .deck .radio {
+    width: 174px;
+    left: 55px;
+  }
+}
+@media (min-width: 1050px) and (max-width: 1319px) {
+  .deck .clock {
+    left: 16%;
+    column-gap: 1px;
+    grid-template-columns: 30px auto;
+  }
+  .deck .clock > span {
+    padding-left: 31px;
+  }
+  .deck .clock > div {
+    font-size: clamp(11px, 1.115vw, 14px);
+  }
+}
+@media (max-width: 1049px) {
+  .deck .clock {
+    grid-template-columns: auto 42px;
+    grid-template-rows: 21px 14px;
+    column-gap: 4px;
+    row-gap: 0;
+    text-align: center;
+    right: 13px;
+    left: auto;
+    top: calc(var(--top) * 0.5);
+    bottom: auto;
+    transform: translateY(-50%);
+    width: auto;
+    min-width: 120px;
+    height: auto;
+  }
+  .deck .clock > div {
+    grid-column: 1;
+    font-size: 14px;
+    line-height: 21px;
+  }
+  .deck .clock > span {
+    grid-column: 1;
+    grid-row: 2;
+    text-align: center;
+    padding-left: 0;
+    font-size: 10.5px;
+  }
+  .deck .clock .halt {
+    grid-column: 2;
+    grid-row: 1/3;
+    width: 42px;
+    height: 45px;
+  }
+  .deck .clock .halt .mark {
+    width: 22px;
+    height: 22px;
+  }
+  .top {
+    grid-template-columns: minmax(73px, 1fr) auto minmax(150px, 1fr);
+  }
+  .top .right {
+    padding-right: 143px;
+  }
+  .logo span {
+    display: none;
+  }
+  .deck .radio {
+    bottom: 32px;
+  }
+  .deck:has(.summary [role="dialog"]) .dialog {
+    visibility: hidden;
+    pointer-events: none;
+  }
+}
+@media (max-width: 949px) {
+  .top nav button span {
+    display: none;
+  }
+  .top nav {
+    gap: 12px;
+  }
+  .top nav button {
+    padding-inline: 0;
+    width: 44px;
+  }
+}
+@media (max-width: 699px), (max-width: 1049px) and (max-height: 500px) {
+  .top {
+    grid-template-columns: 50px 1fr 139px;
+    padding: 0 6px 0 12px;
+  }
+  .top .right {
+    padding-right: 0;
+  }
+  .top .hullToggle {
+    position: absolute;
+    left: 6px;
+    top: 0;
+    height: 100%;
+    width: 46px;
+    justify-content: flex-end;
+    outline-offset: -2px;
+  }
+  .top nav button:disabled {
+    display: none;
+  }
+  .top .hullToggle svg {
+    width: 9px;
+    height: 6px;
+  }
+  .top nav {
+    width: 100%;
+    max-width: 168px;
+    gap: clamp(9px, 4vw, 22px);
+    justify-content: flex-start;
+    padding-left: 5px;
+  }
+  .top nav button {
+    flex: none;
+    width: 44px;
+  }
+  .top nav button svg {
+    width: 22px;
+    height: 22px;
+  }
+  .deck .clock {
+    right: 7px;
+  }
+  .page button.cameraMenu,
+  .page .controls .shipTools button {
+    position: relative;
+    display: flex;
+    flex: 1;
+    align-self: stretch;
+    min-width: 0;
+    width: auto;
+    height: auto;
+    gap: 3px;
+  }
+  .page .controls .optics,
+  .page .controls .zoom {
+    display: none;
+  }
+  .page .controls[data-open="true"] .optics,
+  .page .controls[data-open="true"] .zoom {
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + 5px);
+    width: 166px;
+    height: 53px;
+    display: flex;
+    align-items: center;
+    justify-content: space-around;
+    background: #0b1a2bf7;
+    border: 1px solid #59788e;
+    padding: 3px 6px;
+  }
+  .page .controls[data-open="true"] .optics {
+    bottom: calc(100% + 57px);
+    border-top-color: var(--ice);
+    clip-path: polygon(0 8px, 8px 0, 100% 0, 100% 100%, 0 100%);
+  }
+  .page .controls .optics button,
+  .page .controls .zoom button {
+    flex: 1;
+    height: 44px;
+    width: auto;
+    min-width: 42px;
+  }
+  .page .controls .zoom button:nth-child(2) {
+    flex: 2;
+    font-size: 14px;
+  }
+  .page .controls .zoom:before,
+  .page .controls .optics:before {
+    display: none;
+  }
+  .page .controls[data-open="true"] .cameraMenu {
+    color: var(--ice);
+  }
+  .page .chat {
+    width: 85px;
+    height: 48px;
+    gap: 7px;
+    color: #a5e6ff;
+    font-size: 15px;
+    background: linear-gradient(#14456345, #1c546987);
+    border-bottom: 1px solid #76c3dc;
+    clip-path: polygon(0 7px, 7px 0, 100% 0, 100% calc(100% - 7px), calc(100% - 7px) 100%, 0 100%);
+    filter: none;
+  }
+  .chatWord {
+    display: inline;
+  }
+  .page .chat:before {
+    display: none;
+  }
+  .page .deck .controls,
+  .page .deck .chat {
+    --dial-size: 21px;
+  }
+  .hullPicker {
+    left: 10px;
+    right: auto;
+    max-height: calc(100dvh - 67px);
+    overflow: auto;
+  }
+  .deck:has(.controls[data-open="true"]) .dialog {
+    visibility: hidden;
+  }
+}
+@media (max-width: 699px) and (min-height: 501px), (max-width: 559px) {
+  .deck {
+    --console: 165px;
+    --lid: 141px;
+    --top: 66px;
+  }
+  .summary {
+    bottom: 73px;
+    left: 5.8%;
+    right: 5.8%;
+    height: 69px;
+  }
+  .page .controls {
+    left: 31%;
+    right: 31%;
+    width: auto;
+    bottom: 17px;
+    height: 48px;
+    display: flex;
+  }
+
+  .page .controls[data-open="true"] .optics,
+  .page .controls[data-open="true"] .zoom {
+    right: 50%;
+    transform: translateX(50%);
+    bottom: calc(100% + 86px);
+  }
+  .page .controls[data-open="true"] .optics {
+    bottom: calc(100% + 138px);
+  }
+  .page .chat {
+    right: 5%;
+    bottom: 17px;
+    width: 26%;
+  }
+  .deck .radio {
+    left: 4.8%;
+    width: 26%;
+    bottom: 17px;
+    height: 48px;
+    --radio-popup-gap: 100px;
+  }
+  .dialog[data-mode="note"] {
+    height: 164px;
+  }
+  .deck:has(.radio [data-settings-open="true"]) .dialog {
+    visibility: hidden;
+  }
+}
+@media (max-width: 374px) {
+  .top {
+    grid-template-columns: 45px 1fr 120px;
+    padding-left: 10px;
+  }
+  .deck .clock {
+    right: 5px;
+    min-width: 109px;
+  }
+  .deck .clock > div {
+    font-size: 13px;
+  }
+  .deck .clock > span {
+    font-size: 10px;
+  }
+  .top nav {
+    gap: 5px;
+  }
+}
+@media (min-width: 560px) and (max-width: 1049px) and (max-height: 500px) {
+  .deck {
+    --console: 100px;
+    --lid: 82px;
+    --top: 52px;
+  }
+  .deck .radio {
+    width: 98px;
+    left: 4%;
+    bottom: 18px;
+    height: 50px;
+  }
+  .page .chat {
+    right: 4%;
+    bottom: 20px;
+    width: 70px;
+    height: 46px;
+  }
+  .page .controls {
+    right: calc(4% + 81px);
+    width: 88px;
+    bottom: 20px;
+    left: auto;
+    height: 46px;
+    display: flex;
+  }
+  .summary {
+    left: calc(4% + 110px);
+    right: calc(4% + 188px);
+    bottom: 10px;
+    height: 64px;
+  }
+  .top nav {
+    padding: 0;
+    max-width: 276px;
+    gap: 12px;
+  }
+  .top nav button span {
+    display: none;
+  }
+  .top nav button {
+    padding-inline: 0;
+    width: 44px;
+    padding: 0;
+  }
+  .deck .radio {
+    --radio-popup-gap: 24px;
+  }
+}
+
+.top .hullToggle {
+  width: 46px;
+  height: 46px;
+  justify-content: center;
+}
+.top .hullToggle span {
+  --frame-cut: 7px;
+  --edge: linear-gradient(120deg, #abdbee, #6994ac);
+  --face: linear-gradient(140deg, #1f3c50, #102132);
+  display: grid;
+  place-items: center;
+  width: 35px;
+  height: 35px;
+  color: #c3efff;
+  font: 580 19px Tektur;
+}
+.top .hullToggle[aria-expanded="true"] span {
+  --face: #245270;
+}
+.top .hullToggle:focus-visible span {
+  --edge: #a1ebff;
+  --frame-rim: 2px;
+}
+.menuHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid #4e6174;
+  padding: 0 0 12px;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.menuHead strong {
+  font: 560 17px Tektur;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.menuHead small {
+  max-width: 52%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #97b4cd;
+  font-size: 12px;
+}
+.hullPicker .menuLinks button {
+  width: 100%;
+  height: 37px;
+  justify-content: flex-start;
+  gap: 11px;
+  color: #d4e1ef;
+  font: 500 14px Onest;
+}
+.hullPicker .menuLinks button:hover:enabled {
+  background: #89cee70d;
+  color: #b6f4ff;
+}
+.hullPicker .menuLinks svg {
+  color: #8ebbd3;
+  width: 18px;
+  height: 18px;
+}
+.top .hullPicker {
+  max-height: var(--menu-limit, 75dvh);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #456078 transparent;
+}
+.clock div span {
+  margin-left: 3px;
+}
+@media (max-width: 699px), (max-width: 1049px) and (max-height: 500px) {
+  .top .hullToggle span {
+    display: grid;
+  }
+  .top .logo {
+    visibility: hidden;
+  }
+  .top .hullPicker {
+    max-height: calc(100dvh - 72px);
+  }
+  .hullPicker .menuLinks button {
+    min-height: 43px;
+  }
+}
+
+/* Muted radio plotting grid over a transparent smoked-glass panel. */
+.dialog[data-mode="chat"] {
+  --plot:
+    radial-gradient(circle at 1px 1px, #90d0ec26 0.7px, transparent 1px) 0 0/20px 20px,
+    linear-gradient(90deg, #76aff409 1px, transparent 1px) 0 0/80px 80px,
+    linear-gradient(#76aff409 1px, transparent 1px) 0 0/80px 80px,
+    linear-gradient(165deg, #112336e6, #081421be 65%, #081320e0);
+  background: var(--plot);
+  backdrop-filter: blur(3px) saturate(0.74);
+}
+.dialog[data-mode="chat"] .panel {
+  opacity: 0.86;
+}
+.dialog[data-mode="chat"] .thread {
+  gap: 10px;
+}
+.thread .log {
+  font:
+    450 14px/1.43 Onest,
+    sans-serif;
+  padding-right: 4px;
+}
+.thread .log > div {
+  margin: 0 auto 9px 0;
+  padding: 8px 12px;
+  width: fit-content;
+  max-width: 87%;
+  background: linear-gradient(115deg, #24415bf0, #152c40da);
+  color: #d6edfb;
+  border-left: 2px solid #7fd3ed;
+  border-radius: 0;
+  clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 0 100%);
+}
+.thread .log > div[data-who="me"] {
+  margin: 0 0 9px auto;
+  clip-path: polygon(8px 0, 100% 0, 100% 100%, 0 100%, 0 8px);
+  background: linear-gradient(122deg, #194044ed, #1e5057ef);
+  border-left: none;
+  border-right: 2px solid #78dbc5;
+  color: #e2fff9;
+}
+.thread .log > div:last-child {
+  margin-bottom: 0;
+}
+/* A line's text is set in the type of this narrow column, not of the Communications centre. */
+.thread .log [data-text] {
+  font-size: inherit;
+  line-height: inherit;
+}
+@media (max-width: 1049px) {
+  .dialog[data-mode="chat"]:after {
+    background: none;
+  }
+  .dialog[data-mode="chat"] {
+    box-shadow: inset 0 0 0 1px #4d708d;
+  }
+  .thread .log {
+    font-size: 13px;
+  }
+  .thread .log > div,
+  .thread .log > div[data-who="me"] {
+    padding: 7px 9px;
+    max-width: 90%;
+    margin-bottom: 7px;
+  }
+}
+
+.face {
+  position: absolute;
+  inset: 1px;
+  clip-path: inherit;
+  background-size: 300% 300%;
+  background-repeat: no-repeat;
+  filter: saturate(0.72);
+}
+.officer i[data-away="true"] {
+  background: #a0aab5;
+  box-shadow: none;
+}
+.officer span,
+.context span {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.message p.context {
+  display: grid;
+  margin: 6px 0 0;
+  font-size: 13px;
+  line-height: 1.39;
+}
+.context span:first-child {
+  color: #a7d6eb;
+}
+.context span:nth-child(2) {
+  color: #95bacb;
+}
+.thread .orders {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.thread .orders button {
+  width: auto;
+  min-width: 0;
+  flex: 1;
+  height: 33px;
+  padding: 3px 7px;
+  font: 520 13px Onest;
+  color: #b6dcf1;
+  background: #142a3fdf;
+  clip-path: polygon(0 5px, 5px 0, 100% 0, 100% calc(100% - 5px), calc(100% - 5px) 100%, 0 100%);
+  border: 1px solid #3c586c;
+  position: relative;
+  inset: auto;
+}
+.thread .orders button:hover:enabled {
+  background: #2c5063;
+}
+.thread .orders button[data-danger] {
+  color: #ffbab3;
+  border-color: #814d50;
+  background: #44232c;
+}
+.thread .orders span {
+  font: 470 12px Onest;
+  color: #ffc3bd;
+  max-width: 32%;
+}
+.prompt {
+  position: absolute;
+  top: 13%;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #091723e8;
+  border: 1px solid #60879a;
+  padding: 8px 13px;
+  color: #d5e8f2;
+  font: 500 14px Onest;
+  max-width: 92%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  z-index: 5;
+}
+@media (max-width: 1050px) {
+  .dialog[data-mode="chat"] .context {
+    margin: 3px 0 0;
+    font-size: 12px;
+    line-height: 1.31;
+  }
+  .thread .orders button {
+    height: 38px;
+    font-size: 12px;
+  }
+  .dialog[data-mode="chat"] .thread {
+    top: 115px;
+  }
+  .prompt {
+    width: max-content;
+    font-size: 13px;
+    top: 18%;
+  }
+}
+@media (max-height: 499px) {
+  .dialog[data-mode="chat"] .thread {
+    top: 75px;
+  }
+  .context span:nth-child(2) {
+    display: none;
+  }
+  .thread .orders button {
+    height: 29px;
+  }
+}
+.deck[data-keyboard] .orders {
+  display: none;
+}
+
+/* Ship actions and camera presets share the 24-unit icon grid. The lower
+   panel bevel ends at x=1201; keep the whole row inside the straight edge. */
+.shipTools button[data-busy="true"] {
+  color: #82dfc4;
+}
+.shipTools button,
+.optics button,
+.zoom button {
+  position: relative;
+  min-width: 0;
+  flex: 1;
+}
+@media (min-width: 1050px) {
+  .controls {
+    left: 75.5%;
+    right: 6.81%;
+    display: grid;
+    align-items: center;
+    grid-template-columns: 2fr 3fr 96px;
+    gap: 8px;
+    --dial-size: 20px;
+  }
+  .controls:has(.shipTools > button:only-child) {
+    grid-template-columns: 1fr 3fr 96px;
+  }
+  .controls .optics,
+  .controls .zoom {
+    position: relative;
+  }
+  .controls .optics::before,
+  .controls .zoom::before {
+    position: absolute;
+    content: "";
+    left: -4px;
+    height: 26px;
+    width: 1px;
+    background: #364e63;
+  }
+  .controls .zoom button {
+    gap: 0;
+  }
+  .controls .zoom button:nth-child(2) {
+    flex: 0 0 44px;
+    font-size: 13px;
+  }
+  .controls .zoom button:nth-child(2) svg {
+    display: none;
+  }
+}
+@media (min-width: 1050px) and (max-width: 1319px) {
+  .controls,
+  .controls:has(.shipTools > button:only-child) {
+    grid-template-columns: 2fr 3fr 36%;
+    gap: 4px;
+    right: 7%;
+    --dial-size: clamp(16px, 1.5vw, 19px);
+  }
+  .controls .zoom button:nth-child(2) {
+    flex-basis: 35px;
+    font-size: 11px;
+  }
+  .controls .optics::before,
+  .controls .zoom::before {
+    left: -2px;
+  }
+}
+@media (min-width: 700px) and (max-width: 1049px) and (min-height: 501px) {
+  .controls {
+    width: 168px;
+    grid-template-columns: 42px 1fr;
+    grid-template-rows: 42px 42px;
+  }
+  .shipTools {
+    grid-row: span 2;
+    flex-direction: column;
+    border-right: 1px solid #364e63;
+  }
+  .controls .zoom button:nth-child(2) {
+    flex-basis: 50px;
+  }
+  .controls .zoom button:nth-child(2) svg {
+    display: none;
+  }
+  .summary {
+    right: calc(6% + 222px);
+  }
+}
+@media (max-width: 699px), (max-width: 1049px) and (max-height: 500px) {
+  .shipTools {
+    display: contents;
+  }
+  .page .controls:has(.shipTools button + button) {
+    left: 30%;
+    right: 29%;
+  }
+}
+@media (min-width: 560px) and (max-width: 1049px) and (max-height: 500px) {
+  .page .controls:has(.shipTools button + button) {
+    left: auto;
+    right: calc(4% + 81px);
+    width: 132px;
+  }
+  .deck:has(.shipTools button + button) .summary {
+    right: calc(4% + 226px);
+  }
+}
+@media (min-width: 700px) and (min-height: 501px), (hover: hover) {
+  .controls button[aria-label]::after {
+    content: attr(aria-label);
+    position: absolute;
+    inset: auto auto calc(100% + 6px) 50%;
+    transform: translateX(-50%);
+    padding: 6px 10px;
+    color: #ddf5ff;
+    background: #0d2031;
+    border: 1px solid #547389;
+    border-radius: 3px;
+    pointer-events: none;
+    visibility: hidden;
+    opacity: 0;
+    transition: opacity 140ms;
+    font: 500 13px/1.3 Onest, sans-serif;
+    z-index: 3;
+  }
+  .controls button[data-tip]::after {
+    content: attr(data-tip);
+  }
+  .controls button[aria-label]:is(:hover:enabled, :focus-visible)::after {
+    opacity: 1;
+    visibility: visible;
+    transition-delay: 0.28s;
+  }
+  .controls .zoom button::after {
+    left: auto;
+    right: 0;
+    transform: none;
+  }
+}
+.top .hullPicker button:disabled {
+  opacity: 0.45;
+}
+@media (max-width: 699px) {
+  .top nav {
+    gap: clamp(1px, 1.4vw, 8px);
+    padding-left: 0;
+  }
+  .top nav button {
+    width: 41px;
+  }
+}
+@media (max-width: 365px) {
+  .top nav {
+    gap: 0;
+  }
+  .top nav button {
+    width: 37px;
+  }
+  .top {
+    grid-template-columns: 45px 1fr 131px;
+    padding-left: 7px;
+  }
+}
+
+/* One continuous top navigation bar across bridge and work areas. */
+.page[data-section] {
+  position: absolute;
+  isolation: auto;
+  overflow: visible;
+}
+.page:is([data-section], [data-map]) .deck {
+  z-index: 7;
+}
+.page[data-section] .deck > :not(.top):not(.dialog[data-overlay="true"]) {
+  visibility: hidden;
+  pointer-events: none;
+  display: none;
+}
+.page[data-map] .upper,
+.page[data-section] .upper,
+.page[data-section] .compactFrame {
+  display: none;
+}
+.page:is([data-section], [data-map]) .top {
+  background: linear-gradient(#091322, #0a1624);
+  border-bottom: 1px solid #23394d;
+  pointer-events: auto;
+}
+.page[data-section] .top nav button[aria-current="page"]:after {
+  bottom: 0;
+}
+@media (min-width: 1050px) {
+  .top .right {
+    padding-right: 0;
+    margin-right: -14px;
+  }
+  .top .hullPicker {
+    right: 28px;
+  }
+}
+@media (max-width: 1049px) {
+  .page[data-section] .top {
+    grid-template-columns: 58px 1fr 58px;
+  }
+  .page[data-section] .top .right {
+    padding-right: 0;
+  }
+  .page[data-section] .top nav {
+    gap: clamp(9px, 3vw, 28px);
+    justify-content: center;
+  }
+  .page[data-section] .top .hullPicker {
+    right: 12px;
+    left: auto;
+  }
+}
+@media (max-width: 699px), (max-width: 1049px) and (max-height: 500px) {
+  .page[aria-label] .top {
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr) 139px;
+    padding: 0 8px;
+  }
+  .page[data-section] .top {
+    grid-template-columns: 44px minmax(0, 1fr);
+  }
+  .page[aria-label] .top .right {
+    width: 0;
+    position: absolute;
+    left: 8px;
+    top: 0;
+    padding: 0;
+  }
+  .page[aria-label] .top .hullToggle {
+    left: 0;
+    width: 44px;
+    height: 100%;
+  }
+  .page[aria-label] .top .hullToggle span {
+    width: 30px;
+    height: 30px;
+    font-size: 17px;
+  }
+  .page[data-section] .top .hullPicker {
+    left: 4px;
+    right: auto;
+  }
+  .page[aria-label] .top nav {
+    width: 100%;
+    display: flex;
+    max-width: none;
+    gap: 0;
+    padding: 0;
+    justify-content: space-evenly;
+  }
+  .page[aria-label] .top nav button[aria-label] {
+    display: flex;
+    flex: none;
+    width: 44px;
+  }
+}
+@media (max-width: 699px) {
+  .page[aria-label] .top nav button[aria-label] {
+    flex-direction: column;
+    gap: 4px;
+    padding: 6px 0;
+  }
+  .page[aria-label] .top nav button[aria-label] span {
+    display: none;
+  }
+  .page[aria-label] .top nav button[aria-label] svg {
+    width: 21px;
+    height: 21px;
+  }
+}
+
+.officer b {
+  font-weight: inherit;
+  max-width: 54%;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.officer i {
+  flex: none;
+}
+.thread form {
+  padding-left: 16px;
+  gap: 8px;
+}
+@media (max-width: 1049px) {
+  .dialog[data-mode="chat"] .officer {
+    gap: 6px;
+  }
+}
+
+.personTools {
+  position: absolute;
+  z-index: 3;
+  top: 25px;
+  right: 29px;
+  display: grid;
+  gap: 2px;
+  align-content: start;
+}
+.personTools button {
+  display: grid;
+  place-items: center;
+  color: #95b2c6;
+  width: 38px;
+  height: 36px;
+  --dial-size: 17px;
+  --dial-stroke: 1.69;
+  background: transparent;
+}
+.personTools button svg {
+  width: var(--dial-size);
+  height: var(--dial-size);
+}
+.personTools button:hover,
+.personTools button:focus-visible {
+  color: var(--ice);
+  filter: drop-shadow(0 0 5px #65d9ff75);
+}
+.personTools button:disabled {
+  opacity: 0.38;
+}
+.personTools button[data-ready="true"] {
+  color: #ffab9c;
+}
+@media (max-width: 1049px) {
+  .dialog[data-mode="chat"] .portrait {
+    right: 54px;
+    top: 20px;
+  }
+  .dialog[data-mode="chat"] .message {
+    width: calc(100% - var(--cut) - 62px - var(--face) * 0.81);
+  }
+  .dialog[data-mode="chat"] .fold {
+    left: auto;
+    right: calc(52px + var(--face) * 0.81);
+  }
+  .personTools {
+    right: 10px;
+    top: 18px;
+    display: grid;
+    gap: 2px;
+    align-content: start;
+  }
+  .personTools button {
+    width: 38px;
+    height: 30px;
+    --dial-size: 16px;
+  }
+}
+@media (max-width: 1049px) and (max-height: 499px) {
+  .dialog[data-mode="chat"] .portrait {
+    top: 8px;
+    right: 114px;
+  }
+  .dialog[data-mode="chat"] .message {
+    width: calc(100% - 190px);
+  }
+  .dialog[data-mode="chat"] .fold {
+    right: 164px;
+  }
+  .personTools {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    top: 16px;
+    right: 8px;
+  }
+  .personTools button {
+    width: 32px;
+    height: 32px;
+    --dial-size: 16px;
+  }
+}
+@media (max-width: 359px) and (min-height: 500px) {
+  .dialog[data-mode="chat"] {
+    --face: 68px;
+  }
+  .dialog[data-mode="chat"] .portrait {
+    top: 23px;
+  }
+}
+.deck[data-shallow] .personTools,
+.deck[data-shallow] .chatActions {
+  display: none;
+}
+.chatActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.emptyCrew {
+  position: absolute;
+  right: 28px;
+  bottom: 92px;
+  width: min(352px, calc(100% - 32px));
+  padding: 16px 18px 18px;
+  z-index: 5;
+  pointer-events: auto;
+  --frame-cut: 14px;
+  --edge: linear-gradient(135deg, #8ecce6, #426179 55%, #5b829d);
+  --face: linear-gradient(160deg, #132538eb, #091522f0 80%);
+  display: grid;
+  gap: 10px;
+}
+.emptyCrewHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.emptyCrewHead strong {
+  font: 560 15px Tektur;
+  letter-spacing: 0.04em;
+  color: var(--ink);
+}
+.emptyCrew p {
+  margin: 0;
+  font: 430 14px/1.42 Onest;
+  color: #c2d7e8;
+}
+.emptyCrewActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 2px;
+}
+/* The bridge clears the padding of its own buttons (.page button); this one is the shared button. */
+.emptyCrewActions button {
+  padding: 10px 15px 8px;
+}
+.emptyClose {
+  --frame-cut: 5px;
+  --edge: #496980;
+  --face: #102336;
+  width: 30px;
+  height: 30px;
+  color: #a9c7dc;
+  background: var(--edge);
+}
+.emptyClose:hover,
+.emptyClose:focus-visible {
+  --edge: var(--ice);
+  color: var(--ice);
+}
+.deck .connectCta {
+  position: absolute;
+  right: 28px;
+  bottom: 102px;
+  z-index: 5;
+  pointer-events: auto;
+  min-height: 40px;
+  padding: 8px 15px;
+  --frame-cut: 8px;
+  --edge: #5a829c;
+  --face: #102538eb;
+  color: #d8effc;
+  box-shadow: 0 8px 24px #040c1580;
+}
+@media (max-width: 1049px) {
+  .emptyCrew,
+  .deck .connectCta {
+    right: 3.6%;
+    bottom: calc(var(--console) * 1.25 + 10px);
+  }
+  .deck:has(.summary [role="dialog"]) .emptyCrew,
+  .deck:has(.controls[data-open="true"]) .emptyCrew,
+  .deck:has(.radio [data-settings-open="true"]) .emptyCrew,
+  .deck:has(.summary [role="dialog"]) .connectCta,
+  .deck:has(.controls[data-open="true"]) .connectCta,
+  .deck:has(.radio [data-settings-open="true"]) .connectCta {
+    visibility: hidden;
+    pointer-events: none;
+  }
+}
+@media (max-width: 699px) and (min-height: 501px), (max-width: 559px) {
+  .deck:has(.connectCta) .radio {
+    left: 4.5%;
+    width: 26%;
+  }
+  .deck:has(.connectCta) .controls {
+    left: 31.5%;
+    right: 40.5%;
+  }
+  .deck .connectCta {
+    right: 4.5%;
+    bottom: 17px;
+    width: 35%;
+    height: 48px;
+    min-height: 48px;
+    padding: 4px 10px;
+    gap: 6px;
+    --frame-cut: 7px;
+    --edge: #76c3dc;
+    --face: #13354ce6;
+    color: #a5e6ff;
+    font-size: 12px;
+    line-height: 1.15;
+    text-align: left;
+    white-space: normal;
+    box-shadow: none;
+    z-index: 4;
+  }
+  .deck .connectCta svg {
+    flex: none;
+    width: 15px;
+    height: 15px;
+  }
+  .deck .connectCta span {
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: break-word;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .deck:has(.summary [role="dialog"]) .connectCta,
+  .deck:has(.controls[data-open="true"]) .connectCta,
+  .deck:has(.radio [data-settings-open="true"]) .connectCta {
+    visibility: visible;
+    pointer-events: auto;
+  }
+}
+@media (max-width: 374px) {
+  .deck .connectCta {
+    padding: 4px 8px;
+    gap: 5px;
+    font-size: 11.5px;
+  }
+}
+@media (min-width: 560px) and (max-width: 1049px) and (max-height: 500px) {
+  .deck:has(.connectCta) .controls {
+    right: calc(4% + 148px);
+  }
+  .deck:has(.connectCta) .summary {
+    right: calc(4% + 246px);
+  }
+  .deck .connectCta {
+    right: 4%;
+    bottom: 20px;
+    width: 140px;
+    height: 46px;
+    min-height: 46px;
+    padding: 4px 10px;
+    gap: 6px;
+    --frame-cut: 7px;
+    --edge: #76c3dc;
+    --face: #13354ce6;
+    color: #a5e6ff;
+    font-size: 12px;
+    line-height: 1.15;
+    text-align: left;
+    white-space: normal;
+    box-shadow: none;
+    z-index: 4;
+  }
+  .deck .connectCta svg {
+    flex: none;
+    width: 15px;
+    height: 15px;
+  }
+  .deck .connectCta span {
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: break-word;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .deck:has(.summary [role="dialog"]) .connectCta,
+  .deck:has(.controls[data-open="true"]) .connectCta,
+  .deck:has(.radio [data-settings-open="true"]) .connectCta {
+    visibility: visible;
+    pointer-events: auto;
+  }
+}
+
+.dialog .letter {
+  display: grid;
+  height: 100%;
+  place-items: center;
+  font: 550 40px Tektur;
+  background: linear-gradient(145deg, #20445c, #0c2032);
+  color: #bdeaff;
+}
+.page[data-section] .dialog[data-overlay] {
+  bottom: 0;
+  right: 12px;
+  max-height: calc(100% - 94px);
+  background: linear-gradient(163deg, #0c1c2e9c, #0713228a), var(--plot);
+  backdrop-filter: blur(10px) saturate(0.66);
+  z-index: 6;
+}
+@media (max-width: 1049px) {
+  .page[data-section] .dialog[data-overlay] {
+    bottom: 10px;
+    right: 2%;
+    height: min(642px, calc(100% - 88px));
+    max-height: calc(100% - 88px);
+    box-shadow: inset 0 0 0 1px #57778b;
+  }
+}
+@media (max-height: 500px) {
+  .page[data-section] .dialog[data-overlay] {
+    height: calc(100% - 60px);
+    max-height: calc(100% - 60px);
+  }
+}
+@media (max-width: 699px) {
+  .page[aria-label] .top {
+    grid-template-columns: 44px minmax(0, 1fr) 44px;
+    padding: 0 8px;
+  }
+  .page[aria-label] .top .logo {
+    visibility: visible;
+    justify-content: center;
+  }
+  .page[aria-label] .top .logo svg {
+    width: 28px;
+  }
+  .page[aria-label] .top .right {
+    position: static;
+    width: auto;
+    padding: 0;
+  }
+  .page[aria-label] .top .hullToggle {
+    position: relative;
+    left: auto;
+    top: auto;
+    width: 44px;
+    height: 44px;
+    justify-content: center;
+  }
+  .page[aria-label] .top .hullPicker {
+    left: auto;
+    right: 8px;
+    top: calc(100% + 5px);
+  }
+  .page[aria-label] .top .hullPicker:after {
+    left: auto;
+    right: 16px;
+  }
+  .page .deck .clock {
+    top: calc(var(--top) + 4px);
+    right: 8px;
+    left: auto;
+    bottom: auto;
+    transform: none;
+    min-width: 0;
+    grid-template-columns: auto 44px;
+    grid-template-rows: 22px 15px;
+    padding: 4px 2px 4px 10px;
+    background: #08121fc2;
+    backdrop-filter: blur(8px);
+    box-shadow: inset 0 -1px #2f4a60;
+    clip-path: polygon(0 8px, 8px 0, 100% 0, 100% 100%, 0 100%);
+  }
+  .page .deck .clock .halt {
+    width: 44px;
+    height: 44px;
+  }
+}
+@media (max-width: 699px) and (min-height: 501px) {
+  .deck .dialog[data-mode="chat"] {
+    height: min(522px, calc(100% - var(--top) - var(--console) - 54px));
+  }
+}
+@media (max-width: 699px) and (max-height: 500px) {
+  .deck:has(.dialog[data-mode="chat"]) .clock {
+    visibility: hidden;
+  }
+}
+@media (max-width: 699px) {
+  .prompt {
+    top: calc(var(--top) + 58px);
+  }
+}
