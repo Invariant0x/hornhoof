@@ -375,13 +375,6 @@ describe("a released first turn lets the officer open again, once", () => {
   });
 });
 
-describe("the departments of the approved plan", () => {
-  it("the host sets them up after the launch, without waiting, and says when it could not", () => {
-    expect(previewSrc).toMatch(/if \(run\) setLaunch\(run\);\s+\/\/[^\n]*\n\s+if \(brief\.departments\?\.length\) void setUpDepartments\(brief\.departments\);/);
-    expect(previewSrc).toMatch(/inform\(`\$\{t\.departmentFailed\} /);
-  });
-});
-
 describe("a return in the same browser before the goal is approved", () => {
   const back = { confirmed: false, started: true, prompted: true, hasThread: false, panelOpen: false, officer: true, owner: true };
 

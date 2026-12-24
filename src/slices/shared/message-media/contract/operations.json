@@ -133,6 +133,13 @@
     },
     "rule": "only a sent file the agent may see: what it made, its own talk, the crew's, a group or a meeting where it receives it. The new record shows the same bytes and is there for good"
   },
+  "pin": {
+    "callers": ["shared/plan-start"],
+    "caller": "the start of an approved plan",
+    "input": { "agent": "the agent of the captain's talk", "tasks": "ids of the tasks of the plan" },
+    "output": {},
+    "rule": "the captain's sent files of the talk that stand on no other task go with these tasks; a repeat finishes the rest"
+  },
   "names": {
     "callers": ["shared/assignments"],
     "caller": "shared/assignments, for the letter of a task",

@@ -1180,3 +1180,218 @@ async fn an_ordinary_letter_starts_past_the_quota() {
     run_tick(&fx, runner.clone()).await;
     assert_eq!(runner.count(), 1);
 }
+
+/// A yes to the shown plan starts it on the server: asked again after a failure and a restart with the same
+/// words, and never again once it is done, since the plan is closed with it.
+#[tokio::test]
+async fn a_yes_to_the_shown_plan_is_started_until_it_is_done_and_only_once() {
+    let mut fx = TestFixture::new("approve-plan");
+    let started: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let sink = started.clone();
+    fx.state.hiring = Arc::new(move |input| match input["do"].as_str() {
+        Some("said") if input["text"] == "plan" => json!({ "text": "Plan", "plan": "{}" }),
+        Some("said") if input["text"] == "better" => json!({ "text": "Plan", "plan": "[]" }),
+        Some("said") => json!({ "text": "Go", "go": true, "unshown": "No plan" }),
+        Some("approve") => {
+            let mut asked = sink.lock().unwrap();
+            asked.push(input.clone());
+            if asked.len() == 1 {
+                Value::Null
+            } else {
+                json!({})
+            }
+        }
+        _ => json!({}),
+    });
+    let turns = AtomicUsize::new(0);
+    let runner = MockRunner::new(&[("mira", binding_a())], move |_, _| {
+        let reply = match turns.fetch_add(1, Ordering::SeqCst) {
+            0 => "plan",
+            1 => "better",
+            _ => "yes",
+        };
+        Box::pin(async move { Ok(reply.to_owned()) })
+    });
+    for id in ["r1", "r2"] {
+        fx.send_plain("mira", id, "Word", binding_a()).await;
+        run_tick(&fx, runner.clone()).await;
+        fx.advance(1_000);
+    }
+    off_tab_worker::hire_round(fx.state.clone()).await;
+    assert!(
+        started.lock().unwrap().is_empty(),
+        "talk without a yes starts nothing"
+    );
+    fx.send_plain("mira", "r3", "Word", binding_a()).await;
+    run_tick(&fx, runner.clone()).await;
+    off_tab_worker::hire_round(fx.state.clone()).await;
+    fx.restart();
+    off_tab_worker::hire_round(fx.state.clone()).await;
+    off_tab_worker::hire_round(fx.state.clone()).await;
+    fx.send_plain("mira", "r4", "Word", binding_a()).await;
+    run_tick(&fx, runner.clone()).await;
+    off_tab_worker::hire_round(fx.state.clone()).await;
+    let asked = started.lock().unwrap();
+    assert_eq!(asked.len(), 2, "{asked:?}");
+    assert_eq!(asked[0], asked[1]);
+    assert_eq!(
+        asked[0]["plan"], "[]",
+        "the last plan shown is the one started"
+    );
+}
+
+/// A start that cannot pass goes to the officer in the captain's talk, once however often it is tried.
+#[tokio::test]
+async fn a_start_that_cannot_pass_is_told_to_the_officer_once() {
+    let mut fx = TestFixture::new("approve-stuck");
+    fx.set_crew(
+        vec![json!({ "id": "mira", "subscriptionId": "sub-1", "machineId": "local" })],
+        vec![json!({ "id": "sub-1", "profileId": "prof-1" })],
+    );
+    fx.state.hiring = Arc::new(|input| match input["do"].as_str() {
+        Some("said") if input["text"] == "plan" => json!({ "text": "Plan", "plan": "{}" }),
+        Some("said") if input["text"] == "yes" => {
+            json!({ "text": "Go", "go": true, "unshown": "No plan" })
+        }
+        Some("approve") => json!({ "refused": "the crew is full" }),
+        _ => json!({}),
+    });
+    let turns = AtomicUsize::new(0);
+    let runner = MockRunner::new(&[("mira", binding_a())], move |_, _| {
+        let reply = match turns.fetch_add(1, Ordering::SeqCst) {
+            0 => "plan",
+            1 => "yes",
+            _ => "Connect one more",
+        };
+        Box::pin(async move { Ok(reply.to_owned()) })
+    });
+    for id in ["r1", "r2"] {
+        fx.send_plain("mira", id, "Word", binding_a()).await;
+        run_tick(&fx, runner.clone()).await;
+        fx.advance(1_000);
+    }
+    for _ in 0..2 {
+        off_tab_worker::hire_round(fx.state.clone()).await;
+        run_tick(&fx, runner.clone()).await;
+        fx.restart();
+    }
+    assert_eq!(runner.count(), 3);
+}
+
+/// A talk where "A" and "B" show a plan each and "GO" says yes; every start asked of the crew is kept.
+fn planning(name: &'static str) -> (TestFixture, Arc<MockRunner>, Arc<Mutex<Vec<Value>>>) {
+    let mut fx = TestFixture::new(name);
+    // The officer's binding, without which no letter of the server's reaches them.
+    fx.set_crew(
+        vec![json!({ "id": "mira", "subscriptionId": "sub-1", "machineId": "local" })],
+        vec![json!({ "id": "sub-1", "profileId": "prof-1" })],
+    );
+    let asked: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let sink = asked.clone();
+    fx.state.hiring = Arc::new(move |input| match input["do"].as_str() {
+        Some("said") if input["text"] == "A" => json!({ "text": "Plan", "plan": "{}" }),
+        Some("said") if input["text"] == "B" => json!({ "text": "Plan", "plan": "[]" }),
+        Some("said") if input["text"] == "GO" => {
+            json!({ "text": "Go", "go": true, "unshown": "No plan" })
+        }
+        Some("approve") => {
+            sink.lock().unwrap().push(input["plan"].clone());
+            // The first plan cannot pass as things stand.
+            if input["plan"] == "{}" && name == "approve-replaced" {
+                json!({ "refused": "the crew is full" })
+            } else {
+                json!({})
+            }
+        }
+        _ => json!({}),
+    });
+    let runner = MockRunner::new(&[("mira", binding_a())], |_, letter| {
+        let reply = ["GO", "B", "A"]
+            .into_iter()
+            .find(|word| letter.contains(&format!("say {word}")));
+        Box::pin(async move { Ok(reply.unwrap_or("Noted").to_owned()) })
+    });
+    (fx, runner, asked)
+}
+
+async fn say(fx: &TestFixture, runner: &Arc<MockRunner>, id: &str, word: &str) {
+    fx.send_plain("mira", id, &format!("say {word}"), binding_a())
+        .await;
+    run_tick(fx, runner.clone()).await;
+    off_tab_worker::hire_round(fx.state.clone()).await;
+    fx.advance(1_000);
+}
+
+/// A second yes starts nothing and the officer is told not to show the plan again.
+#[tokio::test]
+async fn a_second_yes_is_told_the_plan_is_started_already() {
+    let (fx, runner, asked) = planning("approve-twice");
+    say(&fx, &runner, "r1", "A").await;
+    say(&fx, &runner, "r2", "GO").await;
+    say(&fx, &runner, "r3", "GO").await;
+    assert_eq!(asked.lock().unwrap().len(), 1);
+    // The letter is written by a task of its own, and its words go as the turn's instructions.
+    for _ in 0..200 {
+        run_tick(&fx, runner.clone()).await;
+        let contexts = runner.contexts.lock().unwrap().join("\n");
+        if contexts.contains("is started already") {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    panic!("the officer was not told that the plan is started already");
+}
+
+/// A yes sent before the changed plan was there starts the plan the captain saw; the changed one stays open.
+#[tokio::test]
+async fn a_yes_starts_no_plan_finished_after_it() {
+    let (fx, runner, asked) = planning("approve-unseen");
+    say(&fx, &runner, "r1", "A").await;
+    let said = fx.harness.now.load(Ordering::SeqCst);
+    fx.advance(1_000);
+    say(&fx, &runner, "r2", "B").await;
+    let later = fx.harness.now.load(Ordering::SeqCst);
+    fx.harness.now.store(said, Ordering::SeqCst);
+    say(&fx, &runner, "r3", "GO").await;
+    assert_eq!(*asked.lock().unwrap(), [json!("{}")]);
+    fx.harness.now.store(later, Ordering::SeqCst);
+    say(&fx, &runner, "r4", "GO").await;
+    assert_eq!(*asked.lock().unwrap(), [json!("{}"), json!("[]")]);
+}
+
+/// A newly approved plan takes the place of a stuck one, which is not tried again.
+#[tokio::test]
+async fn a_new_start_drops_the_stuck_one() {
+    let (mut fx, runner, asked) = planning("approve-replaced");
+    say(&fx, &runner, "r1", "A").await;
+    say(&fx, &runner, "r2", "GO").await;
+    say(&fx, &runner, "r3", "B").await;
+    say(&fx, &runner, "r4", "GO").await;
+    let tried = asked.lock().unwrap().len();
+    fx.restart();
+    off_tab_worker::hire_round(fx.state.clone()).await;
+    let asked = asked.lock().unwrap();
+    assert_eq!(asked.len(), tried, "{asked:?}");
+    assert_eq!(asked.last(), Some(&json!("[]")));
+}
+
+/// A plan kept by a version whose page started it itself (its letter has no time of receipt) is neither shown
+/// again nor started by a yes.
+#[tokio::test]
+async fn a_plan_of_an_older_mailbox_is_not_offered_again() {
+    let (fx, runner, asked) = planning("approve-old");
+    say(&fx, &runner, "r1", "A").await;
+    let access = Some(super::tests::owner_access());
+    let (_, body) = fx.call(Method::GET, "/summary", access.clone(), None).await;
+    assert_eq!(body["plan"]["block"], "{}", "{body}");
+    let store = &fx.state.store;
+    let mut file: Value = store.read_json("inbox/mira.json").unwrap().unwrap();
+    for meta in file["meta"].as_object_mut().unwrap().values_mut() {
+        meta.as_object_mut().unwrap().remove("receivedMs");
+    }
+    store.write_json("inbox/mira.json", &file).unwrap();
+    let (_, body) = fx.call(Method::GET, "/summary", access, None).await;
+    assert!(body["plan"].is_null(), "{body}");
+    say(&fx, &runner, "r2", "GO").await;
+    assert!(asked.lock().unwrap().is_empty());
+}

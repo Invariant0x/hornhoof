@@ -43,7 +43,7 @@ function crewWrites(files: Record<string, string>) {
 
 it("F46: no write of the crew bypasses keepHidden; except the first crew and what is made of the stored crew itself", () => {
   const writes = crewWrites(sources);
-  expect(writes.filter((w) => w.kept).map((w) => w.file)).toEqual(Array(7).fill("./preview.tsx"));
+  expect(writes.filter((w) => w.kept).map((w) => w.file)).toEqual(Array(6).fill("./preview.tsx"));
   // `ensureProject`: the project has no crew yet, so nothing can be hidden. `rewriteCrew` (F101) changes the stored crew.
   expect(writes.filter((w) => !w.kept).map((w) => w.file).sort()).toEqual(["./Access.tsx", "./preview.tsx"]);
   for (const [file, source] of Object.entries(sources)) {

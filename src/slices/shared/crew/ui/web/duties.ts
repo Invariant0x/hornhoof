@@ -1,6 +1,7 @@
 import type { Directory, Member } from "@contract";
 import type { Language } from "#locale";
 import duties from "../../contract/duties.json";
+import { officerOf } from "./aboard";
 
 // F95: the standing duties a project wants somebody to hold, one table (contract/duties.json): the first officer
 // recommends from it and the captain hires from it.
@@ -60,10 +61,11 @@ export const declineDuties = (team: Directory, skills: readonly string[]): Direc
 
 /** The fields of a new agent hired for a duty. */
 export function dutyFields(team: Directory, duty: Duty, language: Language): Pick<Member, "role" | "skills" | "department" | "managerId"> {
+  const officer = officerOf(team)?.id;
   return {
     role: duty.title[language],
     skills: [duty.skill],
     ...(duty.department ? { department: duty.department } : {}),
-    ...(duty.reportsToOfficer && team.members.some((m) => m.id === "mira") ? { managerId: "mira" } : {}),
+    ...(duty.reportsToOfficer && officer ? { managerId: officer } : {}),
   };
 }

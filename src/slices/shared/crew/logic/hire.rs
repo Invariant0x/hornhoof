@@ -1,19 +1,21 @@
 //! Hiring, carried by the server so that no tab need be open: the officer's order stands in the queue
 //! (`hiring`), the officer chooses the model in a letter of their own, and the answer makes the member.
 
+use super::super::document::officer::first_officer;
 use app_core::access::Principal;
 use app_platform::{documents, operations, operations::OperationError};
 use rand_core::{OsRng, RngCore};
 use serde_json::{Value, json};
 
 const KEY: &str = "shared/crew";
-const OFFICER: &str = "mira";
 /// The most an agent's compiled instructions may take (`maxAgentPrompt` of the page).
 const MAX_AGENT_PROMPT: usize = 12_000;
 const EFFORTS: [&str; 4] = ["low", "medium", "high", "xhigh"];
 /// The names and the standing duties the page hires with too (`ui/web/avatars.ts`, `duties.ts`).
 const NAMES: &str = include_str!("../contract/names.json");
 const DUTIES: &str = include_str!("../contract/duties.json");
+/// The skills an agent may be given by name (`ui/web/skills.ts` resolves a plan's words the same way).
+const CATALOG: &str = include_str!("../contract/skill-catalog.json");
 /// The officer's order of work with the captain, told with every word of theirs.
 const PLAN_ORDER: &str = include_str!("../contract/plan-order.txt");
 /// The providers a connection may name; the last two are the old stored names of Codex and API.
@@ -51,19 +53,7 @@ pub(super) fn order(crew: &Value, answer: &str, id: &str) -> Option<Value> {
     let wanted = order["name"].as_str().map(str::trim);
     let wanted = wanted.filter(|n| !n.is_empty() && utf16(&order["name"]) <= 100);
     let (avatar, name) = candidate(&taken, wanted)?;
-    let mut person = json!({
-        "id": id, "kind": "agent", "name": name, "avatar": avatar, "role": role,
-        "subscriptionId": sub["id"], "machineId": sub["machineId"],
-    });
-    if let Some(duty) = duty(&order) {
-        person["skills"] = json!([duty["skill"]]);
-        if let Some(department) = duty["department"].as_str() {
-            person["department"] = json!(department);
-        }
-        if duty["reportsToOfficer"] == true && members.iter().any(|m| m["id"] == OFFICER) {
-            person["managerId"] = json!(OFFICER);
-        }
-    }
+    let mut person = newcomer(crew, &json!(id), &order, (avatar, name), sub);
     if let Some(prompt) = order["instructions"].as_str() {
         person["prompt"] = json!(brief(prompt.trim()));
     }
@@ -72,6 +62,201 @@ pub(super) fn order(crew: &Value, answer: &str, id: &str) -> Option<Value> {
     queue.push(json!({ "id": id, "person": person, "profileId": sub["profileId"] }));
     next.insert("hiring".into(), Value::Array(queue));
     Some(Value::Object(next))
+}
+
+/// Who waits to come aboard: the role as ordered, or the post of the standing duty it names.
+fn newcomer(
+    crew: &Value,
+    id: &Value,
+    ordered: &Value,
+    (avatar, name): (u64, String),
+    sub: &Value,
+) -> Value {
+    let mut person = json!({
+        "id": id, "kind": "agent", "name": name, "avatar": avatar,
+        "role": ordered["role"].as_str().map(str::trim),
+        "subscriptionId": sub["id"], "machineId": sub["machineId"],
+    });
+    if let Some(duty) = duty(ordered) {
+        person["skills"] = json!([duty["skill"]]);
+        if let Some(department) = duty["department"].as_str() {
+            person["department"] = json!(department);
+        }
+        if duty["reportsToOfficer"] == true
+            && let Some(officer) = first_officer(crew)
+        {
+            person["managerId"] = json!(officer);
+        }
+    }
+    person
+}
+
+/// `join_plan`: the newcomers of an approved plan wait in `hiring` as ordered hires do, on the officer's
+/// connection, and the standing duties nobody holds with them. Whoever is there by their id stays as they are.
+pub(in super::super) fn join(who: &Principal, input: &Value) -> Result<Value, OperationError> {
+    let stuck = std::cell::Cell::new(None);
+    let written = super::super::document::allow_hiring(|| {
+        documents::commit_as(KEY, who, |old| {
+            joined(old, input, locale(old)).unwrap_or_else(|why| {
+                stuck.set(Some(why));
+                None
+            })
+        })
+    });
+    let refused = |status: u16, why: &str| {
+        Ok(json!({ "outcome": "refused", "status": status, "message": why }))
+    };
+    match (written, stuck.get()) {
+        (Err((status, why)), _) => refused(status.as_u16(), &why),
+        (Ok(_), Some(why)) => refused(400, why),
+        (Ok(_), None) => Ok(json!({})),
+    }
+}
+
+/// Ok(None): everybody is there already. Err: why nobody can be hired.
+fn joined(crew: &Value, input: &Value, locale: &str) -> Result<Option<Value>, &'static str> {
+    const UNREAD: &str = "the order of the newcomers could not be read";
+    let officer = first_officer(crew);
+    let sub = list(crew, "members")
+        .iter()
+        .find(|m| m["id"].as_str() == officer)
+        .and_then(|officer| available(crew, &officer["subscriptionId"]))
+        .or_else(|| {
+            list(crew, "subscriptions")
+                .iter()
+                .find_map(|c| available(crew, &c["id"]))
+        })
+        .ok_or("there is no connected subscription on an online computer to hire on")?;
+    let seed = input["seed"].as_str().ok_or(UNREAD)?;
+    let software = input["software"] == true
+        || list(crew, "members").iter().any(|m| {
+            m["profiles"]
+                .as_array()
+                .is_some_and(|p| p.iter().any(|p| p == "software"))
+        });
+    let duties: Vec<Value> = serde_json::from_str(DUTIES).map_err(|_| UNREAD)?;
+    let mut roles = input["roles"].as_array().ok_or(UNREAD)?.clone();
+    // A role the plan calls by a duty's own title is that duty: its newcomer is not doubled below.
+    for role in &mut roles {
+        let named = |d: &&Value| {
+            d["title"].as_object().is_some_and(|titles| {
+                let word = role["role"].as_str().unwrap_or_default().to_lowercase();
+                titles
+                    .values()
+                    .any(|t| t.as_str().is_some_and(|t| t.to_lowercase() == word))
+            })
+        };
+        if let Some(duty) = duties.iter().find(named) {
+            role["duty"] = duty["skill"].clone();
+        }
+    }
+    for duty in &duties {
+        let declined = list(crew, "declinedDuties")
+            .iter()
+            .any(|d| *d == duty["skill"]);
+        if !declined && (software || duty["softwareOnly"] != true) {
+            roles.push(json!({
+                "id": format!("{seed}-{}", duty["key"].as_str().unwrap_or_default()),
+                "duty": duty["skill"],
+            }));
+        }
+    }
+    let mut queue = list(crew, "hiring").to_vec();
+    let before = queue.len();
+    for role in &roles {
+        // Only a duty's own row gives way to whoever holds it: a role of the plan has tasks on its id.
+        let own = role["role"].is_null();
+        let people: Vec<&Value> = list(crew, "members")
+            .iter()
+            .chain(queue.iter().map(|q| &q["person"]))
+            .collect();
+        let holds = |m: &&Value| {
+            m["excluded"].is_null() && list(m, "skills").iter().any(|s| *s == role["duty"])
+        };
+        if people.iter().any(|m| m["id"] == role["id"])
+            || (own && role["duty"].is_string() && people.iter().any(holds))
+        {
+            continue;
+        }
+        let picked = candidate(&people, None).ok_or("there is no free name or portrait left")?;
+        let mut ordered = role.clone();
+        // A duty nobody ordered by words is called by its own title.
+        if let Some(duty) = duty(role).filter(|_| own) {
+            let titles = &duty["title"];
+            ordered["role"] = titles.get(locale).unwrap_or(&titles["en"]).clone();
+        }
+        let mut person = newcomer(crew, &role["id"], &ordered, picked, sub);
+        if duty(role).is_none() {
+            learn(&mut person, list(role, "skills"), &people);
+        }
+        queue.push(json!({ "id": role["id"], "person": person, "profileId": sub["profileId"] }));
+    }
+    if queue.len() == before {
+        return Ok(None);
+    }
+    let mut next = crew.as_object().ok_or(UNREAD)?.clone();
+    next.insert("hiring".into(), Value::Array(queue));
+    Ok(Some(Value::Object(next)))
+}
+
+fn fold(word: &str) -> String {
+    word.trim().to_lowercase().replace('ё', "е")
+}
+
+/// The plan's words for a newcomer's skills as the profile keeps them: the catalog's skill of that id or name,
+/// else a skill of the project that somebody aboard has, else the words themselves; a bare unknown id and what
+/// only a duty or the officer may hold are left out.
+fn learn(person: &mut Value, words: &[Value], people: &[&Value]) {
+    let catalog: Vec<Value> = serde_json::from_str(CATALOG).unwrap_or_default();
+    let privileged = |id: &str| {
+        matches!(
+            id,
+            "ops-task-watch" | "ops-schedule" | "ops-meeting" | "goal-discovery"
+        ) || id.starts_with("mission-")
+    };
+    let (mut skills, mut own): (Vec<String>, Vec<Value>) = (Vec::new(), Vec::new());
+    for word in words.iter().filter_map(Value::as_str).map(str::trim) {
+        let key = fold(word);
+        let listed = catalog.iter().find(|row| {
+            row["id"] == key.as_str()
+                || ["en", "ru", "pt-BR"]
+                    .iter()
+                    .any(|at| row[at][0].as_str().is_some_and(|name| fold(name) == key))
+        });
+        let custom = people
+            .iter()
+            .flat_map(|m| list(m, "customSkills"))
+            .find(|c| {
+                ["id", "label"]
+                    .iter()
+                    .any(|at| c[at].as_str().is_some_and(|name| fold(name) == key))
+            });
+        let bare = word.is_ascii()
+            && word
+                .split(['-', '_', ':', '.'])
+                .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric()));
+        let skill = if let Some(row) = listed {
+            row["id"].as_str().map(str::to_owned)
+        } else if let Some(custom) = custom {
+            custom["id"].as_str().map(str::to_owned)
+        } else {
+            (!word.is_empty() && !bare && word.chars().count() <= 160).then(|| word.to_owned())
+        };
+        let Some(skill) = skill.filter(|s| !privileged(&fold(s))) else {
+            continue;
+        };
+        if skills.iter().any(|have| fold(have) == fold(&skill)) {
+            continue;
+        }
+        if let Some(custom) = custom.filter(|_| listed.is_none()) {
+            own.push(custom.clone());
+        }
+        skills.push(skill);
+    }
+    person["skills"] = json!(skills);
+    if !own.is_empty() {
+        person["customSkills"] = json!(own);
+    }
 }
 
 /// The standing duty the order names, if it names one.
@@ -98,7 +283,7 @@ fn cut(answer: &str) -> Option<(String, Option<Value>)> {
             if !v["branches"].is_array()
                 && v["action"] != "hire"
                 && v["action"] != "tasks"
-                && v["approve"] != true =>
+                && v.get("approve").is_none() =>
         {
             return None;
         }
@@ -164,6 +349,10 @@ fn said(answer: &str, owners: bool, locale: &str) -> Value {
             (false, _) => "Waiting for the captain's yes.",
         };
         return json!({ "text": text(start.to_owned()), "go": owners, "unshown": first });
+    }
+    // A yes that is not one starts nothing, and says so to the officer alone.
+    if block.get("approve").is_some() {
+        return json!({ "text": text(first.to_owned()), "refused": "a yes is exactly {\"approve\":true}" });
     }
     match unread(&block) {
         Some(why) => json!({ "text": text(first.to_owned()), "refused": why }),
@@ -304,6 +493,7 @@ fn candidate(taken: &[&Value], wanted: Option<&str>) -> Option<(u64, String)> {
 
 /// What the officer is told on every turn: the plan's order, who is there and how to order a hire.
 fn instruction(crew: &Value) -> String {
+    let officer = first_officer(crew);
     // Who is there to give the plan's work to, by the role as the crew has it.
     // Those still waiting for their model too, or the same need would be hired for twice.
     let aboard: Vec<String> = list(crew, "members")
@@ -314,7 +504,7 @@ fn instruction(crew: &Value) -> String {
                 .filter(|q| q["unfit"] != true)
                 .map(|q| &q["person"]),
         )
-        .filter(|m| m["kind"] == "agent" && m["id"] != OFFICER && m["excluded"].is_null())
+        .filter(|m| m["kind"] == "agent" && m["id"].as_str() != officer && m["excluded"].is_null())
         .filter_map(|m| Some(format!("{} ({})", m["name"].as_str()?, m["role"].as_str()?)))
         .collect();
     let aboard = match aboard.is_empty() {
@@ -348,19 +538,15 @@ fn instruction(crew: &Value) -> String {
 /// `hire_step` (`contract/operations.json`), asked by the mailbox: `apply` an answer of the officer, name the
 /// letter that is `due`, or write it (`letter`). The mailbox asks none of this while the work is paused.
 pub(in super::super) fn step(who: &Principal, input: &Value) -> Result<Value, OperationError> {
-    step_on(who, input, read)
+    step_on(input, read, |edit| write(who, edit))
 }
 
 fn step_on(
-    who: &Principal,
     input: &Value,
     read: impl Fn() -> Option<Value>,
+    write: impl Fn(&dyn Fn(&Value) -> Option<Value>) -> bool,
 ) -> Result<Value, OperationError> {
     let nothing = Ok(json!({}));
-    // Only the first officer's answers order or configure a hire.
-    if input["do"] == "apply" && input["agent"] != OFFICER {
-        return nothing;
-    }
     let Some(crew) = read() else {
         // A crew that cannot be read hears nothing: the mailbox keeps the answer and tells it again.
         return match input["do"].as_str() {
@@ -369,11 +555,16 @@ fn step_on(
         };
     };
     // Nobody hires without a first officer on a working subscription.
+    let officer = first_officer(&crew);
     if list(&crew, "members")
         .iter()
-        .find(|m| m["id"] == OFFICER && m["excluded"].is_null())
-        .is_none_or(|officer| account(&crew, officer).is_none())
+        .find(|m| m["id"].as_str() == officer)
+        .is_none_or(|m| account(&crew, m).is_none())
     {
+        return nothing;
+    }
+    // Only the first officer's answers order or configure a hire.
+    if input["do"] == "apply" && input["agent"].as_str() != officer {
         return nothing;
     }
     match input["do"].as_str() {
@@ -401,17 +592,17 @@ fn step_on(
                 if models.is_empty() {
                     return Err(OperationError::Internal);
                 }
-                write(who, &|old| choose(old, pending, &models, answer));
+                write(&|old| choose(old, pending, &models, answer));
             } else {
                 let id = format!("hire-{request}");
-                write(who, &|old| order(old, answer, &id));
+                write(&|old| order(old, answer, &id));
             }
             nothing
         }
         Some("due") => {
             // A connection that names its own model leaves nothing to choose: its hire joins at once.
             for (pending, _) in waiting(&crew).into_iter().filter(|(_, a)| !listed(a)) {
-                write(who, &|old| approve(old, pending, &pending["person"]));
+                write(&|old| approve(old, pending, &pending["person"]));
             }
             let ids: Vec<String> = waiting(&crew)
                 .into_iter()
@@ -556,8 +747,9 @@ fn models(account: &Value) -> Vec<Value> {
 /// officer, hire, name)`), so an order that waits through the update is asked once.
 fn letter_id(pending: &Value) -> String {
     let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
+    // `mira` is a fixed part of the key, not who is asked: a change would give a waiting hire a second letter.
     let payload = format!(
-        "hire\0{OFFICER}\0{}\0{}",
+        "hire\0mira\0{}\0{}",
         text(&pending["id"]),
         text(&pending["person"]["name"]).trim()
     );

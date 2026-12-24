@@ -1,23 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { ProjectTeam } from "../../../crew/ui/web";
-import type { Directory, Subgoal } from "@contract";
+import type { Directory } from "@contract";
 import { useLocale, type Language } from "#locale";
-import { decodeChat, decodeMessageWrapper, decodePlan, decodeReply, fold } from "./decode";
-import {
-  collectSkillLibrary,
-  proposal,
-  initialChoices,
-  type Choices,
-  type Discussion,
-  type PlanBrief,
-  type Line,
-  type AreaOption,
-  type SkillBlockOption,
-} from "./plan";
-import { dialoguePrompt, GOAL_CONTINUATION_RULE, openingPrompt } from "./protocol";
+import { officerOf } from "../../../crew/ui/web";
+import { decodeChat } from "./decode";
+import { dialoguePrompt, GOAL_CONTINUATION_RULE, openingPrompt, type Discussion, type Line } from "./protocol";
 import { mission } from "./missionCopy";
 
-type Reply = { message: string; next?: Discussion; show?: boolean };
+type Reply = { message: string; next?: Discussion };
 /** A letter the captain already sent that waits in the inbox without its sender, with the id it was accepted under. */
 type Waiting = { requestId: string; text: string };
 type HandOver = (letter: Waiting, prompt: string, history: readonly Line[], displayMessage: string) => Promise<string>;
@@ -25,17 +14,16 @@ type Send = (prompt: string, history: readonly Line[], displayMessage: string) =
 const size = (s: string) => [...s].length;
 const HISTORY_LINES = 12;
 const HISTORY_CHARS = 32_000;
+const fold = (s: string) => s.trim().toLocaleLowerCase();
 
 // Stable skill ID of the goal dialogue; "goal-discovery" is its older alias.
 export const MISSION_DIALOGUE = "mission-dialogue";
 const dialogueIds = [MISSION_DIALOGUE, "goal-discovery"];
 
-const lead = (team: Directory) => team.members.find((m) => m.kind === "agent" && m.id === "mira");
-
 // An explicit skills list is the switchboard: only the IDs it names are on.
 // A record without one predates the list, so its rules stay as written.
 function goalDiscovery(team: Directory, profile: string) {
-  const skills = lead(team)?.skills;
+  const skills = officerOf(team)?.skills;
   if (skills) return skills.some((sk) => dialogueIds.includes(fold(sk)));
   return /goal[\s_-]?discovery/iu.test(profile);
 }
@@ -46,7 +34,7 @@ export function goalContinuationRule(team: Directory): string {
 }
 
 function enabledCustomSkills(team: Directory) {
-  const member = lead(team);
+  const member = officerOf(team);
   const custom = member?.customSkills ?? [];
   if (!member?.skills) return custom;
   const on = new Set(member.skills.map(fold));
@@ -58,7 +46,7 @@ function enabledCustomSkills(team: Directory) {
 // each once, without ever serialising names, IDs, subscriptions or machines.
 // A custom skill switched off is never sent, in chat or in a proposal.
 function effectiveProfile(team: Directory, profile: string) {
-  const member = lead(team);
+  const member = officerOf(team);
   const base = profile.replace(/\r\n?/g, "\n");
   const extras: string[] = [];
   const known = (text: string) => base.includes(text) || extras.some((line) => line.includes(text));
@@ -85,11 +73,10 @@ export function handOverTurns(
   profile: string,
   team: Directory,
   language: Language,
-  library?: readonly SkillBlockOption[],
 ): Array<Promise<Reply>> {
   let seen = thread;
   return letters.map((letter) => {
-    const turn = discuss(seen, letter.text, (prompt, history, visible) => send(letter, prompt, history, visible), profile, team, language, library);
+    const turn = discuss(seen, letter.text, (prompt, history, visible) => send(letter, prompt, history, visible), profile, team, language);
     seen = { ...seen, history: [...(seen.history ?? []), { role: "user", text: letter.text }] };
     return turn;
   });
@@ -127,35 +114,6 @@ function sendError(error: unknown, t: (typeof mission)[Language]): string {
         : t.offline;
 }
 
-function applyProposal(
-  thread: Discussion,
-  parsed: Exclude<ReturnType<typeof decodeReply>, { kind: "text" }>,
-  input: string,
-  team: Directory,
-  language: Language,
-  library?: readonly SkillBlockOption[],
-): Reply {
-  const t = mission[language];
-  const next = append(thread, input, parsed.message);
-  let plan: PlanBrief;
-  if (parsed.kind === "edit") {
-    if (!thread.selected) return { message: t.invalid };
-    const { title, reason } = parsed.edit;
-    plan = {
-      title,
-      result: reason,
-      subgoals: [{ id: thread.selected.id, title, reason }],
-      tasks: [],
-      roles: [],
-    };
-    next.draft = parsed.edit;
-  } else {
-    plan = proposal(parsed.plan, team, language, library);
-    next.draft = parsed.plan;
-  }
-  return { message: parsed.message, next: { ...next, plan }, show: true };
-}
-
 /** F08 MEDIA: the file lines a letter carries go after the text as its trailing block, as inbox and providers read them. */
 function withFiles(text: string, files: readonly string[]): string {
   return files.length ? `${text}\n\n${files.join("\n")}` : text;
@@ -172,15 +130,13 @@ export async function discuss(
   profile: string,
   team: Directory,
   language: Language,
-  library?: readonly SkillBlockOption[],
   files: readonly string[] = [],
-  areas?: readonly AreaOption[],
 ): Promise<Reply> {
   const t = mission[language];
   const input = raw.trim().replace(/\r\n?/g, "\n");
   if (!input && !files.length) return { message: "" };
   const style = effectiveProfile(team, profile);
-  const prompt = dialoguePrompt(thread, input, style, language, goalDiscovery(team, style), areas);
+  const prompt = dialoguePrompt(input, style, language, goalDiscovery(team, style));
   if (size(prompt) > 1 << 20) return { message: t.longPrompt };
   let answer: string;
   try {
@@ -188,19 +144,7 @@ export async function discuss(
   } catch (error) {
     return { message: sendError(error, t) };
   }
-  // The plan of the goal is not read here: the server cuts it off the words and `take` draws it.
-  if (thread.kind !== "main") {
-    let parsed;
-    try {
-      parsed = decodeReply(answer, thread.kind);
-    } catch {
-      const wrapped = decodeMessageWrapper(answer);
-      if (wrapped) return { message: wrapped, next: append(thread, input, wrapped) };
-      return { message: t.invalid };
-    }
-    if (parsed.kind === "text") return { message: parsed.message, next: append(thread, input, parsed.message) };
-    return applyProposal(thread, parsed, input, team, language, library);
-  }
+  // A plan is not read here: the server cuts it off the words.
   let message: string;
   try {
     message = decodeChat(answer);
@@ -224,7 +168,7 @@ export async function openConversation(
   language: Language,
 ): Promise<Reply> {
   const t = mission[language];
-  if (thread.kind !== "main" || thread.history?.length || thread.plan || thread.draft) return { message: "" };
+  if (thread.history?.length) return { message: "" };
   const style = effectiveProfile(team, profile);
   const prompt = openingPrompt(style, language, goalDiscovery(team, style));
   if (size(prompt) > 1 << 20) return { message: t.longPrompt };
@@ -243,9 +187,10 @@ export async function openConversation(
 }
 
 export function scope(team: Directory) {
-  const id = team.members.find((p) => p.kind === "agent" && p.id === "mira")?.subscriptionId;
+  const officer = officerOf(team);
+  const id = officer?.subscriptionId;
   const account = team.subscriptions.find((p) => p.id === id);
-  return JSON.stringify([id, account?.machineId, account?.profileId, team.members.find(m=>m.id==="mira")?.memoryResetAt]);
+  return JSON.stringify([id, account?.machineId, account?.profileId, officer?.memoryResetAt]);
 }
 
 export type RestoreGuard = {
@@ -272,9 +217,6 @@ export function restoreThread(
     guard.active ||
     guard.touched ||
     !thread ||
-    thread.kind !== "main" ||
-    thread.parent ||
-    thread.selected ||
     thread.history?.length ||
     !Array.isArray(lines)
   ) {
@@ -300,20 +242,10 @@ export function restoreThread(
   return history.length ? { ...thread, history } : undefined;
 }
 
-/** `areas`: the crew's areas of work (crew profileOptions) the plan may name for a task (F06 P4). */
-export function useMission(
-  crew: Directory,
-  library?: readonly SkillBlockOption[],
-  areas?: readonly AreaOption[],
-  repositoryConnected?: boolean,
-) {
-  // F95: the project's fact travels with the crew the plan is made for; nothing here writes it.
-  const team: ProjectTeam = repositoryConnected ? { ...crew, repositoryConnected } : crew;
+export function useMission(team: Directory) {
   const { language } = useLocale();
   const text = mission[language];
   const [thread, update] = useState<Discussion>();
-  const [choices, setChoices] = useState<Choices>();
-  const [visible, setVisible] = useState(false);
   const [serial, advance] = useState(0);
   const epoch = useRef(0);
   const active = useRef(false);
@@ -321,12 +253,6 @@ export function useMission(
   const mounted = useRef(true);
   const serialRef = useRef(serial);
   const threadRef = useRef<Discussion | undefined>(thread);
-  const choicesRef = useRef<Choices | undefined>(choices);
-  // The plan already drawn: read again, it would undo the captain's choices or bring back a cancelled one.
-  const taken = useRef<string | undefined>(undefined);
-  // A yes the captain said in words: the card presses its own button once.
-  const [go, setGo] = useState(false);
-  const gone = useRef<string | undefined>(undefined);
   const identity = scope(team);
   const identityRef = useRef(identity);
   identityRef.current = identity;
@@ -339,27 +265,18 @@ export function useMission(
       active.current = false;
     };
   }, []);
-  function review(open: boolean) {
-    if (!mounted.current || active.current || choicesRef.current?.pending) return;
-    setVisible(open);
-  }
   function stop() {
     epoch.current++;
     active.current = false;
     touched.current = false;
     threadRef.current = undefined;
-    choicesRef.current = undefined;
-    if (!mounted.current) return;
-    update(undefined);
-    setGo(false);
-    setChoices(undefined);
-    setVisible(false);
+    if (mounted.current) update(undefined);
   }
-  function start(parent?: string, selected?: Subgoal) {
+  function start() {
     stop();
     if (!mounted.current) return;
     bound.current = identityRef.current;
-    const next: Discussion = { parent, selected, kind: selected ? "edit" : parent ? "child" : "main" };
+    const next: Discussion = { kind: "main" };
     threadRef.current = next;
     const nextSerial = serialRef.current + 1;
     serialRef.current = nextSerial;
@@ -384,31 +301,23 @@ export function useMission(
   useLayoutEffect(() => {
     if (bound.current === identity) return;
     bound.current = identity;
-    taken.current = undefined;
-    const current = threadRef.current;
-    if (current) start(current.parent, current.selected);
+    if (threadRef.current) start();
   }, [identity]);
-  function commit(result: Reply, current: Discussion) {
+  function commit(result: Reply) {
     if (!result.next) return;
     threadRef.current = result.next;
     update(result.next);
-    if (result.next.plan && result.next.plan !== current.plan) {
-      const nextChoices = initialChoices(result.next.plan, current.plan, choicesRef.current);
-      choicesRef.current = nextChoices;
-      setChoices(nextChoices);
-    }
-    setVisible(!!result.show);
   }
   // Entry guard shared by reply and prepare: a busy, closed or re-bound session rejects.
   function ready(): Discussion {
     if (!mounted.current) throw new Error(text.cancelled);
     const current = threadRef.current;
-    if (!current || active.current || choicesRef.current?.pending) throw new Error(text.busy);
+    if (!current || active.current) throw new Error(text.busy);
     if (bound.current !== identity || identity !== identityRef.current || serial !== serialRef.current)
       throw new Error(text.cancelled);
     return current;
   }
-  function settle(result: Reply, current: Discussion, token: number, currentSerial: number): string {
+  function settle(result: Reply, token: number, currentSerial: number): string {
     if (
       !mounted.current ||
       token !== epoch.current ||
@@ -417,7 +326,7 @@ export function useMission(
     )
       throw new Error(text.cancelled);
     const message = delivered(result);
-    commit(result, current);
+    commit(result);
     return message;
   }
   async function reply(raw: string, send: Send, profile = "", files: readonly string[] = []): Promise<string> {
@@ -427,8 +336,8 @@ export function useMission(
     if (raw.trim()) touched.current = true;
     active.current = true;
     try {
-      const result = await discuss(current, raw, send, profile, team, language, library, files, areas);
-      return settle(result, current, token, currentSerial);
+      const result = await discuss(current, raw, send, profile, team, language, files);
+      return settle(result, token, currentSerial);
     } finally {
       if (token === epoch.current) active.current = false;
     }
@@ -438,7 +347,7 @@ export function useMission(
     if (!letters.length) return;
     // After the goal is approved no thread is open: the letters are asked from the saved lines and join no thread.
     if (!threadRef.current) {
-      const results = await Promise.all(handOverTurns({ kind: "main", history: [...said] }, letters, send, profile, team, language, library));
+      const results = await Promise.all(handOverTurns({ kind: "main", history: [...said] }, letters, send, profile, team, language));
       const failed = results.find((result) => !result.next && result.message);
       if (failed) throw new Error(failed.message);
       return;
@@ -448,15 +357,12 @@ export function useMission(
     const currentSerial = serialRef.current;
     active.current = true;
     try {
-      const results = await Promise.all(handOverTurns(current, letters, send, profile, team, language, library));
+      const results = await Promise.all(handOverTurns(current, letters, send, profile, team, language));
       // A single letter is settled as any reply; several are added as said lines.
-      if (results.length === 1) return void settle(results[0]!, current, token, currentSerial);
+      if (results.length === 1) return void settle(results[0]!, token, currentSerial);
       const answered = results.flatMap((result, i) => (result.next ? [{ input: letters[i]!.text, answer: result.message }] : []));
       const joined = answered.reduce((thread, turn) => append(thread, turn.input, turn.answer), current);
-      // The last revised plan is taken: its letter was asked with every earlier one in the history.
-      const revised = results.filter((result) => result.next?.plan && result.next.plan !== current.plan).pop();
-      const next = revised ? { ...joined, plan: revised.next!.plan, draft: revised.next!.draft } : joined;
-      settle({ message: "", next, show: revised?.show }, current, token, currentSerial);
+      settle({ message: "", next: joined }, token, currentSerial);
       const failed = results.find((result) => !result.next && result.message);
       if (failed) throw new Error(failed.message);
     } finally {
@@ -466,58 +372,16 @@ export function useMission(
   // The officer opens the conversation: one turn, only on the empty first thread; it never counts as the captain typing.
   async function open(send: Send, profile = ""): Promise<string> {
     const current = ready();
-    if (current.kind !== "main" || current.history?.length || current.plan || current.draft) return "";
+    if (current.history?.length) return "";
     const token = epoch.current;
     const currentSerial = serialRef.current;
     active.current = true;
     try {
       const result = await openConversation(current, send, profile, team, language);
-      return settle(result, current, token, currentSerial);
+      return settle(result, token, currentSerial);
     } finally {
       if (token === epoch.current) active.current = false;
     }
   }
-  // The plan the officer showed in the talk of the goal, however it came: typed here, from a messenger, with the page closed.
-  function take({ id, block, go: yes }: { id: string; block: string; go?: string }) {
-    const current = threadRef.current;
-    if (!mounted.current || !current || current.kind !== "main") return;
-    if (active.current || choicesRef.current?.pending) return;
-    if (taken.current === id) {
-      if (!yes || gone.current === yes) return;
-      gone.current = yes;
-      setGo(true);
-      return review(true);
-    }
-    try {
-      const read = decodePlan(block);
-      const plan = proposal(read, team, language, collectSkillLibrary(team, library), id);
-      taken.current = id;
-      commit({ message: "", next: { ...current, plan, draft: read }, show: true }, current);
-      gone.current = yes;
-      setGo(!!yes);
-    } catch {
-      // A plan that does not fit the form draws no card; the officer's words stay in the chat.
-    }
-  }
-  const renderedEpoch = epoch.current;
-  function onChoices(next: Choices) {
-    if (!mounted.current || epoch.current !== renderedEpoch) return;
-    choicesRef.current = next;
-    setChoices(next);
-  }
-  return {
-    start,
-    stop,
-    restore,
-    visible,
-    review,
-    reply,
-    handOver,
-    open,
-    take,
-    thread,
-    serial,
-    text,
-    reviewProps: { choices, onChoices, go, onGo: () => setGo(false), skills: collectSkillLibrary(team, library) },
-  };
+  return { start, stop, restore, reply, handOver, open, thread, serial, text };
 }

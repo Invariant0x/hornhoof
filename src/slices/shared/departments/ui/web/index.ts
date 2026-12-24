@@ -5,4 +5,3 @@ export {
   type DepartmentDraft,
   type DepartmentsState,
 } from "./client";
-export { createPlanDepartments } from "./plan";

@@ -81,7 +81,7 @@ describe("«Пропустить» and the first run (F54 stays: the officer ope
     expect(previewSrc).toMatch(/const prompted = useRef\(read\("officerPrompted"\) === true\)/);
     const opened = previewSrc.match(/prompted\.current = true;/g) ?? [];
     const kept = previewSrc.match(/save\("officerPrompted", true\);/g) ?? [];
-    expect(opened.length).toBeGreaterThanOrEqual(3);
+    expect(opened.length).toBeGreaterThanOrEqual(2);
     expect(kept).toHaveLength(opened.length);
   });
 

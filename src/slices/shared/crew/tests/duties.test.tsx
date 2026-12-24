@@ -1,10 +1,8 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
 import { LocaleProvider } from "#locale";
-import type { Brief, Directory, Member } from "@contract";
+import type { Directory, Member } from "@contract";
 import { ARCHITECT_SKILL, WATCH_SKILL, declineDuties, openDuties, vacantDuties } from "../ui/web/duties";
-import { mergePeople } from "../ui/web/people";
-import { staffPlan } from "../ui/web/staffing";
 import View from "../ui/web/view";
 
 // F95: the duties a crew put together by hand lacks are recommended, hired or refused from the crew screen.
@@ -40,15 +38,6 @@ test("the owner sees one recommendation, a reader and a refused crew see none of
   expect(shown).not.toContain("Проверяющий архитектуры");
   expect(screen(team())).not.toContain("Не нужно");
   expect(screen(declineDuties(team(), [WATCH_SKILL, ARCHITECT_SKILL]), () => {})).not.toContain("Не нужно");
-});
-
-test("an approved plan records what was refused, and the record survives a reload of the people", () => {
-  const brief: Brief = { title: "t", result: "r", tasks: [], roles: [], declinedDuties: [ARCHITECT_SKILL] };
-  const saved = staffPlan(team(), brief);
-  expect(saved.declinedDuties).toEqual([ARCHITECT_SKILL]);
-  const user = { id: "captain", name: "Owner", owner: true };
-  const merged = mergePeople(saved, { user, members: [user] } as never);
-  expect(merged.declinedDuties).toEqual([ARCHITECT_SKILL]);
 });
 
 test("the crew screen takes the connected repository from the host", () => {

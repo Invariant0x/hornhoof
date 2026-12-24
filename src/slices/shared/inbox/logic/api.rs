@@ -94,6 +94,8 @@ pub(super) struct InboxState {
     seats: Seats,
     /// The server's own instruction blocks for a turn the tab takes.
     tab_blocks: TabBlocks,
+    /// F76: who the first officer is, as crew answers it.
+    officer: Officer,
     /// The crew's `hire_step`: hiring is the crew's rule, the mailbox carries its answers and its letter.
     hiring: Hiring,
     /// F08: the rosters of the departments and the crew, for the group chats.
@@ -113,6 +115,7 @@ pub(super) struct InboxState {
 }
 
 type Seats = Arc<dyn Fn() -> Option<app_platform::documents::CrewSnapshot> + Send + Sync>;
+type Officer = Arc<dyn Fn() -> Option<String> + Send + Sync>;
 type Hiring = Arc<dyn Fn(&Value) -> Value + Send + Sync>;
 type TabBlocks = Arc<dyn Fn(&Value) -> Vec<String> + Send + Sync>;
 
@@ -170,6 +173,7 @@ impl InboxState {
                     .flatten()
             }),
             tab_blocks: Arc::new(|_| Vec::new()),
+            officer: Arc::new(officer_now),
             hiring: Arc::new(|_| json!({})),
             excluded: Arc::new(app_core::exclusion::is_excluded),
             indexed: Arc::default(),
@@ -192,6 +196,10 @@ impl InboxState {
     fn with_excluded(mut self, excluded: Arc<dyn Fn(&str) -> bool + Send + Sync>) -> Self {
         self.excluded = excluded;
         self
+    }
+
+    pub(super) fn officer(&self) -> Option<String> {
+        (self.officer)()
     }
 
     pub(super) fn is_excluded(&self, recipient: &str) -> bool {
@@ -744,9 +752,6 @@ struct LetterMeta {
     /// The plan the first officer put beside the words of this answer: the page draws it as a card.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     plan: Option<String>,
-    /// The captain said yes to the plan in words, and this answer took it.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    go: bool,
     /// What a work turn on a task handed in, beside its answer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     hand_in: Option<Value>,
@@ -758,6 +763,9 @@ struct LetterMeta {
     owners_word: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     completed_at_ms: Option<u64>,
+    /// When the letter reached the box; an older mailbox has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    received_ms: Option<u64>,
     /// Claim identifier linking every letter answered by the same batch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     batch_id: Option<String>,
@@ -785,6 +793,12 @@ struct LetterMeta {
 }
 
 impl LetterMeta {
+    /// The plan shown with this letter's answer that can still be started. A letter without the time it was
+    /// received is from a version whose page started plans itself and never told the server: its plan is done.
+    fn shown_plan(&self) -> Option<&String> {
+        self.plan.as_ref().filter(|_| self.received_ms.is_some())
+    }
+
     /// A turn of this letter was broken off by a restart: of this server, or of the computer that ran it.
     fn cut_by_restart(&self, started_ms: u64) -> bool {
         self.retry.cut || self.first_claimed_at_ms.is_some_and(|at| at < started_ms)
@@ -1708,10 +1722,10 @@ fn pending_meta(letter: &Delivery, instruction: Option<Value>, public: bool) -> 
         human_read: false,
         response_text: None,
         plan: None,
-        go: false,
         hand_in: None,
         response_compacted: false,
         completed_at_ms: None,
+        received_ms: None,
         batch_id: None,
         retry: Retry::default(),
         abandoned_at_ms: None,
@@ -1771,7 +1785,8 @@ async fn deliver(
     let (stored, created) = written.map_err(refused_write)?;
     let status = if created {
         doc.sync_mailbox(&mailbox);
-        let meta = pending_meta(&letter, instruction, public);
+        let mut meta = pending_meta(&letter, instruction, public);
+        meta.received_ms = Some(now);
         doc.meta.insert(stored.id.clone(), meta);
         StatusCode::CREATED
     } else {
@@ -2371,16 +2386,23 @@ async fn change_board(agent: &str, act: &str) -> (bool, String) {
     }
 }
 
+/// Unit tests keep no crew record: theirs is the officer of the default crew.
+fn officer_now() -> Option<String> {
+    if cfg!(test) {
+        return Some("mira".to_owned());
+    }
+    app_platform::documents::first_officer("shared/crew")
+}
+
 fn crew_hire_step(input: &Value) -> Value {
     let who = app_platform::documents::crew_principal("inbox", "inbox");
-    app_platform::operations::call(
-        "shared/crew",
-        &who,
-        "hire_step",
-        input.clone(),
-        super::resources(),
-    )
-    .unwrap_or_default()
+    let (input, from) = (input.clone(), super::resources());
+    let done = if input["do"] == "approve" {
+        app_platform::operations::call("shared/plan-start", &who, "approve", input, from)
+    } else {
+        app_platform::operations::call("shared/crew", &who, "hire_step", input, from)
+    };
+    done.unwrap_or_default()
 }
 
 /// The crew's step, off the runtime's own threads: it reads the crew and may ask a client for its models.
@@ -2425,7 +2447,7 @@ async fn settle_complete(
 ) -> Result<Value, Failure> {
     let leased = doc.lease.as_ref().map_or(&[][..], |l| &l.letter_ids);
     // Kept with the answer itself, whichever way it came: the round of hiring tells the crew, outside this lock.
-    let owed = (recipient == off_tab_worker::OFFICER).then(|| {
+    let owed = (state.officer().as_deref() == Some(recipient)).then(|| {
         let requests: Vec<&str> = leased
             .iter()
             .filter_map(|id| doc.meta.get(id))
@@ -2454,20 +2476,39 @@ async fn settle_complete(
         let step = json!({ "do": "said", "text": text, "ownersWord": owners });
         said = hire_step(state, step).await;
     }
-    // A subgoal or an edit ("mission") is read by the page itself; a change of the board is not. Outside the
-    // captain's own talk no repair letter follows, so a block that cannot be read is left as written.
-    let kept = scope == "mission" && said["tasks"].is_null();
-    if kept || (!scope.starts_with("direct:") && said["refused"].is_string()) {
+    // Outside the captain's own talk no repair letter follows, so a block that cannot be read is left as written.
+    if !scope.starts_with("direct:") && said["refused"].is_string() {
         said = Value::Null;
     }
     let mut text = said["text"].as_str().unwrap_or(text);
     let mut unread = said["refused"].as_str();
-    let mut go = said["go"] == true;
     // A yes counts for the plan that is shown; "we start" never stands in the chat with nothing to start.
-    if go && !read::plan_open(state, &doc, &scope).await? {
-        go = false;
-        text = said["unshown"].as_str().unwrap_or(text);
-        unread = Some("no plan is shown yet, show it");
+    let mut start = None;
+    // What the officer is told when their yes started nothing.
+    let mut idle = None;
+    if said["go"] == true {
+        // A plan finished after the captain's words is one they have not seen.
+        let said_at = leased
+            .iter()
+            .filter_map(|id| doc.meta.get(id)?.received_ms)
+            .max()
+            .unwrap_or(u64::MAX);
+        match read::plan_open(state, &doc, &scope, said_at).await? {
+            // The server starts it, told like a hire until it is done: no page need be open.
+            Some(Some((id, plan))) => {
+                start = Some(json!({
+                    "do": "approve", "requestId": format!("approve-{id}"), "id": id, "plan": plan,
+                }));
+            }
+            // A second yes: the officer's words stay, they are true.
+            Some(None) => {
+                idle = Some("Your yes started nothing new: the plan shown last is started already. Do not show it again.".to_owned());
+            }
+            None => {
+                text = said["unshown"].as_str().unwrap_or(text);
+                unread = Some("no plan is shown yet, show it");
+            }
+        }
     }
     let mut refused = String::new();
     if let Some(act) = said["tasks"].as_str() {
@@ -2495,7 +2536,6 @@ async fn settle_complete(
     for id in lease.letter_ids.iter().chain(&concluded) {
         if let Some(meta) = doc.meta.get_mut(id) {
             meta.plan = said["plan"].as_str().map(str::to_owned);
-            meta.go = go;
         }
     }
     // What drew no card or what the board did not take goes back to the officer, once: not from the letter
@@ -2512,13 +2552,40 @@ async fn settle_complete(
             .find(|l| lease.letter_ids.contains(&l.id) && l.sender.id == person)?;
         Some(asked.sender)
     });
-    let unread = unread.zip(captain).filter(|_| again);
+    // Whoever said yes is whose talk hears why it could not start.
+    if let (Some(start), Some(captain)) = (start.as_mut(), captain.as_ref()) {
+        start["captain"] = json!(captain);
+    }
+    // A new start takes the place of one that could not pass: both must not be carried out later.
+    if start.is_some() {
+        doc.answers_owed.retain(|owed| owed["do"] != "approve");
+    }
+    doc.answers_owed.extend(start.clone());
+    let unread = unread
+        .map(|why| {
+            format!("The block of your last answer was not taken: {why}. Send it again with a few words.")
+        })
+        .or(idle)
+        .zip(captain)
+        .filter(|_| again);
     let told = format!("{REPAIR}{}", lease.claim_id);
     state.save_doc(recipient, doc).await?;
     groups::settled(state, &lease.scope);
+    // A started plan is closed: it is offered by no card, and a later yes does not start it again. A plan
+    // finished after it stays open.
+    if let (Some(person), Some(through)) = (
+        scope.strip_prefix("direct:"),
+        start.as_ref().and_then(|start| start["id"].as_str()),
+    ) {
+        let talk = format!("direct:{recipient}");
+        let closed = read::close_plan(state, person, talk, through.to_owned()).await;
+        if closed.is_err() {
+            eprintln!("[inbox] a started plan stayed open");
+        }
+    }
     if let Some((why, captain)) = unread {
         // Apart: this agent's lock is still held here.
-        let (state, agent, why) = (state.clone(), recipient.to_owned(), why.to_owned());
+        let (state, agent) = (state.clone(), recipient.to_owned());
         tokio::spawn(async move {
             if !state.put_repair_letter(&agent, captain, &told, &why).await {
                 eprintln!("[inbox] the officer could not be told why their block was not taken");

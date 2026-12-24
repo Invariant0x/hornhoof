@@ -223,8 +223,6 @@ fn owner_action_reason_code(kind: Option<&str>) -> &'static str {
     }
 }
 
-/// The first officer: only their answers order or configure a hire.
-pub(super) const OFFICER: &str = "mira";
 /// Holds one answer or letter of hiring in the running set while a round works on it. A round may wait long for
 /// a computer just switched off: the next one leaves that item alone and goes on with the others.
 fn hold_hiring(state: &InboxState, item: &str) -> Option<RunGuard> {
@@ -235,13 +233,36 @@ fn hold_hiring(state: &InboxState, item: &str) -> Option<RunGuard> {
     })
 }
 
+/// A start that cannot pass as things stand goes back to the officer with the reason, once per reason, in the
+/// talk of whoever said yes. It stays owed: what they mend is picked up by the next try.
+async fn tell_stuck(state: &InboxState, officer: &str, owed: &Value, why: &str) {
+    let Ok(captain) = serde_json::from_value::<super::Party>(owed["captain"].clone()) else {
+        return;
+    };
+    let request = owed["requestId"].as_str().unwrap_or_default();
+    let mark = format!("{:x}", Sha256::digest(format!("{request} {why}")));
+    let id = format!("{}{}", super::REPAIR, &mark[..32]);
+    let why = format!(
+        "The start the captain approved cannot finish: {why}. Tell them in a few words what to do, or repair it."
+    );
+    if !state.has_letter(officer, &id).await
+        && !state.put_repair_letter(officer, captain, &id, &why).await
+    {
+        eprintln!("[inbox] the officer could not be told why the start cannot finish");
+    }
+}
+
 /// Tells the crew the officer's kept answers, then writes into their box, once, the letter that configures
 /// each hire of the crew's queue. Neither needs a tab.
 pub(in super::super) async fn hire_round(state: InboxState) {
     if state.is_paused() {
         return;
     }
-    for answer in state.answers_owed(OFFICER).await {
+    // Only the first officer's answers order or configure a hire.
+    let Some(officer) = state.officer() else {
+        return;
+    };
+    for answer in state.answers_owed(&officer).await {
         let request = answer["requestId"].as_str().unwrap_or_default();
         let Some(_held) = hold_hiring(&state, request) else {
             continue;
@@ -249,10 +270,14 @@ pub(in super::super) async fn hire_round(state: InboxState) {
         if state.off_tab.in_cooldown(request) {
             continue;
         }
-        if hire_step(&state, answer.clone()).await.is_null() {
+        let done = hire_step(&state, answer.clone()).await;
+        if let Some(why) = done["refused"].as_str() {
+            tell_stuck(&state, &officer, &answer, why).await;
+            state.off_tab.set_cooldown(request);
+        } else if done.is_null() {
             state.off_tab.set_cooldown(request);
         } else {
-            state.answer_told(OFFICER, &answer).await;
+            state.answer_told(&officer, &answer).await;
         }
     }
     let due = hire_step(&state, json!({ "do": "due" })).await;
@@ -265,13 +290,15 @@ pub(in super::super) async fn hire_round(state: InboxState) {
         let Some(_held) = hold_hiring(&state, id) else {
             continue;
         };
-        if state.off_tab.in_cooldown(id) || state.has_letter(OFFICER, id).await {
+        if state.off_tab.in_cooldown(id) || state.has_letter(&officer, id).await {
             continue;
         }
         let letter = hire_step(&state, json!({ "do": "letter", "id": id })).await;
         let written = match (letter["text"].as_str(), letter["instructions"].as_str()) {
             (Some(text), Some(instructions)) if letter["id"] == id => {
-                state.put_plan_letter(OFFICER, id, text, instructions).await
+                state
+                    .put_plan_letter(&officer, id, text, instructions)
+                    .await
             }
             _ => false,
         };

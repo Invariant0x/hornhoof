@@ -179,6 +179,28 @@ async fn create_one(
     Ok((status, Json(answer)))
 }
 
+/// The departments of an approved plan, one each: one of the same name is used as it is, so a repeat adds
+/// none. A draft the rules do not take is left out, so it never holds the start; None when the store moved or
+/// does not answer.
+pub(super) fn planned(input: &Value) -> Option<Value> {
+    let deps = Deps::production();
+    for draft in input["departments"].as_array()? {
+        let Ok(mut draft) = serde_json::from_value::<DepartmentDraft>(draft.clone()) else {
+            continue;
+        };
+        draft.reuse = true;
+        let revision = stored()?.revision;
+        let done = mutate(&deps, revision, |data| {
+            ensure_department(data, draft, (deps.clock)())
+        });
+        // A limit or a name the rules refuse is left out; a store that moved or failed is tried again.
+        if done.is_err_and(|e| matches!(e.code, "revision_conflict" | "storage_error")) {
+            return None;
+        }
+    }
+    Some(json!({}))
+}
+
 /// The departments as stored, for the operations of other slices.
 fn stored() -> Option<DepartmentsStore> {
     let store = (Deps::production().store)().ok()?;

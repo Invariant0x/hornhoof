@@ -264,7 +264,7 @@ impl InboxState {
 }
 
 impl InboxState {
-    /// A letter in the captain's own talk that only the officer reads: why the block of their answer was not taken.
+    /// A letter in the captain's own talk that only the officer reads: what did not come of their last answer.
     pub(super) async fn put_repair_letter(
         &self,
         agent: &str,
@@ -275,21 +275,18 @@ impl InboxState {
         let Ok((binding, _)) = bound_now(self, agent) else {
             return false;
         };
-        let instructions = format!(
-            "The block of your last answer was not taken: {why}. Send it again with a few words."
-        );
         let letter = Delivery {
             step: 0,
             origin: None,
             request: id.to_owned(),
-            text: "Your block was not taken.".to_owned(),
+            text: "About your last answer.".to_owned(),
             scope: format!("direct:{}", captain.id),
             sender: captain,
             source: "captain".into(),
             binding,
             delivery_kind: DeliveryKind::Dialogue,
             has_override: true,
-            instruction: Some(json!({ "kind": "dialogue", "instructions": instructions })),
+            instruction: Some(json!({ "kind": "dialogue", "instructions": why })),
             task: None,
             once: true,
             owners_word: false,

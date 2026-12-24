@@ -470,7 +470,7 @@ export default function Profile(props: Props) {
                           onChange={(e) => patch({ role: e.target.value })}
                         />
                       )}
-                      {draft.id !== "mira" && managers.length > 0 && (
+                      {draft.id !== officerOf(data)?.id && managers.length > 0 && (
                         <label>
                           {text.manager}
                           <Select

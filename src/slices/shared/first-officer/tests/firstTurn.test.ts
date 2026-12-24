@@ -31,7 +31,7 @@ test("the opening prompt carries the officer's own profile and language, and no 
 });
 
 test("the captain's own first message goes on as it is, with no earlier greeting assumed", () => {
-  const prompt = dialoguePrompt({ kind: "main" }, "I don't know", "", "en", true);
+  const prompt = dialoguePrompt("I don't know", "", "en", true);
   expect(prompt).toContain("I don't know");
   expect(prompt).not.toMatch(/nothing was said|do not greet|greeted/i);
 });
@@ -48,7 +48,7 @@ test("one real turn opens an empty conversation, once, through the sender it is 
   // The officer's own line is the first line of the thread, so nothing later claims that nothing was said.
   expect(result.next).toEqual({ kind: "main", history: [{ role: "assistant", text: "Capitán? Dime, ¿qué quieres lograr?" }] });
   // A thread that already has anything in it is never opened again.
-  for (const thread of [{ kind: "main" as const, history: [{ role: "user" as const, text: "hi" }, { role: "assistant" as const, text: "yes" }] }, { kind: "child" as const, parent: "p" }, { kind: "edit" as const }]) {
+  for (const thread of [{ kind: "main" as const, history: [{ role: "user" as const, text: "hi" }, { role: "assistant" as const, text: "yes" }] }]) {
     expect((await openConversation(thread, send, "", ready, "en")).message).toBe("");
   }
   expect(send).toHaveBeenCalledTimes(1);
@@ -77,10 +77,6 @@ test("the model opens only when it is ready, the thread is empty and the captain
     { opening: true }, // one opening in flight
     { thread: undefined },
     { thread: { kind: "main", history: [{ role: "user" }] } },
-    { thread: { kind: "main", draft: {} } },
-    { thread: { kind: "main", plan: {} } },
-    { thread: { kind: "child", parent: "p" } },
-    { thread: { kind: "edit", selected: {} } },
   ])
     expect(mayOpenOfficer({ ...base, ...patch })).toBe(false);
 });

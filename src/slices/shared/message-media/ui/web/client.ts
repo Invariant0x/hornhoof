@@ -213,11 +213,3 @@ export async function keepMedia(thread: string, id: string): Promise<void> {
   const res = await fetch(`${mediaUrl(thread, id)}/keep`, request({ method: "POST", headers }));
   if (res.status !== 204) throw await refusal(res);
 }
-
-/** The captain's files of a talk that stand on no task yet go with these tasks: references, not the bytes. */
-export async function pinFiles(talk: string, tasks: readonly string[]): Promise<void> {
-  const headers = new Headers({ Accept: "application/json", "Content-Type": "application/json", "X-Hornhoof": "bridge" });
-  const path = `${ENDPOINT}/${threadOf(talk)}/media/pin`;
-  const res = await fetch(path, request({ method: "POST", headers, body: JSON.stringify({ tasks }) }));
-  if (res.status !== 204) throw await refusal(res);
-}

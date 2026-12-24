@@ -69,17 +69,6 @@ test("a refused save puts the board back as it was: no unsaved task stays on it"
   expect(update).toHaveBeenLastCalledWith({ ...purpose, tasks });
 });
 
-test("a launch runs only for an owner of the task, in a linked and running project", async () => {
-  const { mayLaunch } = await import("../ui/web/tasks");
-  const tasks = [task({ id: "t1", ownerIds: ["a"] })];
-  const free = { canLink: true, paused: false };
-  expect(mayLaunch(tasks, { taskId: "t1", agentId: "a" }, free)?.id).toBe("t1");
-  expect(mayLaunch(tasks, { taskId: "t1", agentId: "b" }, free)).toBeUndefined();
-  expect(mayLaunch(tasks, { taskId: "zz", agentId: "a" }, free)).toBeUndefined();
-  expect(mayLaunch(tasks, { taskId: "t1", agentId: "a" }, { canLink: false, paused: false })).toBeUndefined();
-  expect(mayLaunch(tasks, { taskId: "t1", agentId: "a" }, { canLink: true, paused: true })).toBeUndefined();
-});
-
 test("three materials per completed task, and only a readable output goes to the phone", async () => {
   const { earnedMaterials, phoneText } = await import("../ui/web/tasks");
   expect(earnedMaterials({ completed: ["a", "b"] })).toBe(6);

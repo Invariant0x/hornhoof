@@ -1,0 +1,9 @@
+{
+  "approved": {
+    "callers": ["shared/plan-start"],
+    "caller": "the start of an approved plan, its last step",
+    "input": { "title": "the goal", "result": "what it gives" },
+    "output": { "outcome": "refused when it cannot be written, then status and message" },
+    "rule": "the goal is confirmed with this title and result, the ship keeps its name; a repeat writes nothing"
+  }
+}

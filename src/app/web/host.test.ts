@@ -6,7 +6,7 @@ import accessSrc from "./Access.tsx?raw";
 import previewStyles from "./preview.module.css";
 import previewSrc from "./preview.tsx?raw";
 import type { Directory } from "@contract";
-import { emptyBoard, purposeAfterBrief } from "../../slices/shared/goals/ui/web";
+import { emptyBoard } from "../../slices/shared/goals/ui/web";
 import { createChatActions } from "./actions";
 import { stableRequestId } from "../../slices/shared/inbox/ui/web";
 import { sanitizePublicHistory, useHostInbox } from "./delivery";
@@ -341,7 +341,7 @@ describe("host structured actions and consent", () => {
   });
 
   it("wires the plan card and the meeting call contract in the sources", () => {
-    expect(previewSrc).toContain("if (comms.plan && !confirmed) mission.take(comms.plan);");
+    expect(previewSrc).toContain('const open = !!plan && read("planShown") !== plan.id;');
     expect(previewSrc).toContain("started: inFlight");
     expect(previewSrc).toContain("flightStarted={inFlight}");
     expect(previewSrc).toContain("hosted ? 0 : readFlightSeconds()");
@@ -732,48 +732,4 @@ describe("F07/F54 host wiring", () => {
     expect(previewSrc).toContain("skillLibraryRef.current = skillLibrary;");
   });
 
-  it("wires goalContinuationRule into confirmed officer chat and purposeAfterBrief preserves accepted tasks while appending new rated tasks", () => {
-    expect(previewSrc).toContain("isOfficer ? goalContinuationRule(directory) : \"\"");
-    const existingAcc = {
-      id: "acc:4:ship:old",
-      acceptedBy: "captain",
-      acceptedAt: 500,
-      resultHash: "hash-old",
-      outputAgentId: "watcher",
-      outputAt: 400,
-      difficulty: 6,
-      goalId: "g1",
-      contributions: [{ memberId: "watcher", share: 100 }],
-    };
-    const existingTask = {
-      id: "old",
-      goalId: "g1",
-      title: "Completed baseline",
-      detail: "Already accepted",
-      ownerIds: ["watcher"],
-      status: "done" as const,
-      difficulty: 6,
-      acceptance: existingAcc,
-    };
-    const newTask = {
-      id: "new-1",
-      goalId: "g2",
-      title: "Next voyage step",
-      detail: "Plan next phase",
-      ownerIds: ["mira"],
-      status: "pending" as const,
-      difficulty: 8,
-      acceptanceCriteria: "Approved outline",
-    };
-    const next = purposeAfterBrief(
-      { title: "Initial goal", result: "Done", subgoals: [{ id: "g1", title: "Phase 1", reason: "r1" }], tasks: [existingTask], board: emptyBoard() },
-      [existingTask],
-      { title: "Continuation", result: "Next", subgoals: [{ id: "g2", title: "Phase 2", reason: "r2" }], tasks: [newTask] },
-      false,
-    );
-    expect(next.tasks).toHaveLength(2);
-    expect(next.tasks[0]!.acceptance).toEqual(existingAcc);
-    expect(next.tasks[1]!.difficulty).toBe(8);
-    expect(next.tasks[1]!.acceptanceCriteria).toBe("Approved outline");
-  });
 });
