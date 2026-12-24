@@ -424,7 +424,7 @@ fn a_late_letter_names_its_sender() {
     };
     let acts = ship.round(&crew(), NOW, &mut Duty::default());
     let text = acts[0].1["text"].as_str().unwrap();
-    assert!(text.contains("для Лев от Мира ждёт"), "{text}");
+    assert!(text.contains("for Лев from Мира has waited"), "{text}");
 }
 
 #[test]
@@ -443,7 +443,7 @@ fn the_computer_of_the_subscription_is_where_the_agent_works() {
     let acts = ship.round(&crew, NOW, &mut Duty::default());
     let text = acts[0].1["text"].as_str().unwrap();
     assert!(
-        text.contains("«Mac mini» отключена, на ней: Лев\n"),
+        text.contains("\"Mac mini\" is disconnected, on it: Лев\n"),
         "{text}"
     );
 }
