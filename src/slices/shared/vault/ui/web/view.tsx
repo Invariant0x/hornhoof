@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, errorText, ifStill, say } from "#api";
-import { Button, Card, ConfirmInline, CutFrame, Notice, Loading } from "#controls";
+import { Button, Card, ConfirmInline, CutFrame, Notice, Loading, dashedFrame } from "#controls";
 import { ArrowLeft, History, KeyRound, Pencil, Plus, Trash2 } from "lucide-react";
 import { useCopy, useLocale } from "#locale";
 import { words } from "./copy";
@@ -116,7 +116,7 @@ export default function View() {
           {!entries ? (
             <Loading text={t.loading} error={failure} onRetry={() => { setFailure(""); void load(); }} />
           ) : !entries.length ? (
-            <div className={s.empty}>
+            <div className={s.empty + " " + dashedFrame}>
               <KeyRound aria-hidden />
               <p>{t.none}</p>
             </div>

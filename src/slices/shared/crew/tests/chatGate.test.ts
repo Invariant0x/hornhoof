@@ -18,6 +18,11 @@ test("a connected agent can be chatted with", () => {
   expect(gate.ok && gate.actor.id).toBe("a");
 });
 
+test("a letter may go to an agent whose computer is off: it waits on the server", () => {
+  const off = { ...directory, machines: directory.machines.map((m) => ({ ...m, online: false })) };
+  expect(chatGate(off, "a", free).ok).toBe(true);
+});
+
 test("pause and access come first, then the agent's connection", () => {
   expect(chatGate(directory, "a", { paused: true, canLink: false })).toEqual({ ok: false, reason: "paused" });
   expect(chatGate(directory, "a", { paused: false, canLink: false })).toEqual({ ok: false, reason: "noAccess" });

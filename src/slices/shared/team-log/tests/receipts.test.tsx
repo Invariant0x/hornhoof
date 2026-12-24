@@ -112,7 +112,16 @@ test("a failed send gives the text back without telling to send it again", async
   store.draft(key, "hello");
   expect(await store.send(key)).toBe(false);
   expect(store.thread(key).draft).toBe("hello");
-  expect(html(store, "ru")).not.toMatch(/Не отправлено|отправьте|queued|role="alert"/);
+  // It says that it did not go, in the chat's own words; it does not ask to send again.
+  expect(html(store, "ru")).toContain("Сообщение не отправлено.");
+  expect(html(store, "ru")).not.toMatch(/отправьте|queued/);
+});
+
+test("a refusal of the send says its own words", async () => {
+  const store = await rig(async () => Promise.reject(Object.assign(new Error("no"), { code: "unavailable" })));
+  store.draft(key, "hello");
+  await store.send(key);
+  expect(html(store, "ru")).toContain("Машина или подписка сейчас недоступна.");
 });
 
 test("a refusal of the file itself is still said", async () => {

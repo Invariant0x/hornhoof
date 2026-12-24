@@ -682,8 +682,8 @@ span.photo {
   --face: var(--ui-surface);
   --edge: var(--ice);
 }
-.roster .vacant {
-  border: var(--ui-border) dashed var(--ui-line-strong);
+.roster p.vacant {
+  border-color: var(--ui-line-strong);
   padding: var(--ui-space-24) var(--ui-space-10);
   color: var(--soft);
   font-size: var(--ui-size-note);

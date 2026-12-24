@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { cleanText, standing } from "#api";
 import type { Connection, Directory, Member } from "@contract";
-import { createInbox, type HistoryEntry, type InboxController, resolveBinding } from "./delivery";
+import { createInbox, type HistoryEntry, type InboxController } from "./delivery";
 import { joinPrompts } from "./prompts";
 export type { HistoryEntry };
 
@@ -115,6 +115,9 @@ function overrideKey(recipientId: string, requestId: string): string {
   return `${recipientId}\u0000${requestId}`;
 }
 
+/** The code is what the composers have words for. */
+const unavailable = (t: HostInboxPorts["messages"]) => Object.assign(Error(t.unavailable), { code: "unavailable" });
+
 function overrideFields(override?: PromptOverride) {
   if (!override) return {};
   return {
@@ -124,26 +127,16 @@ function overrideFields(override?: PromptOverride) {
   };
 }
 
+/** Only what stops the mail itself. Whether this agent may be written to is the caller's rule; a letter to one that
+    cannot be asked now waits on the server. */
 function validateSendReady(
-  current: { enabled: boolean; paused: boolean; directory: Directory; t: HostInboxPorts["messages"] },
+  current: { enabled: boolean; paused: boolean; t: HostInboxPorts["messages"] },
   inbox: InboxController | undefined,
-  activeAccount: HostInboxPorts["activeAccount"],
-  recipientId: string,
   signal?: AbortSignal,
-  plain = false,
 ): Error | null {
   if (current.paused) return Error(current.t.paused);
   if (!current.enabled || !inbox) return Error(current.t.noAccess);
   if (signal?.aborted) return new DOMException(current.t.cancelled, "AbortError");
-  const actor = current.directory.members.find((m) => m.id === recipientId);
-  // A computer that is off or asleep refuses no plain letter: it waits in the agent's queue on the server.
-  const waits = () => {
-    const to = resolveBinding(current.directory, recipientId);
-    return plain && !to.available && to.code === "machine_offline";
-  };
-  if (!actor || actor.kind !== "agent" || (!activeAccount(current.directory, actor) && !waits())) {
-    return Error(current.t.unavailable);
-  }
   return null;
 }
 
@@ -199,7 +192,7 @@ export function useInboxDelivery({
         if (override && "prompt" in override) {
           const actor = current.directory.members.find((m) => m.id === recipientId);
           const sub = activeAccount(current.directory, actor);
-          if (!actor || !sub) throw Error(current.t.unavailable);
+          if (!actor || !sub) throw unavailable(current.t);
           if (letter?.crewContext)
             override = { ...override, prompt: joinPrompts(letter.crewContext, override.prompt) };
           return current.execution.call(sub, actor, override.prompt, history, entry, signal, letter?.requestId);
@@ -254,7 +247,7 @@ export function useInboxDelivery({
       override?: PromptOverride,
     ): Promise<string> => {
       const current = stateRef.current;
-      const bad = validateSendReady(current, inbox, activeAccount, params.recipientId, params.signal, !override);
+      const bad = validateSendReady(current, inbox, params.signal);
       if (bad || !inbox) return Promise.reject(bad ?? Error(current.t.noAccess));
       const publicEntry = cleanText(params.entry);
       if (!publicEntry) return Promise.reject(Error(current.t.failed));
@@ -339,7 +332,7 @@ export function useInboxDelivery({
       const current = stateRef.current;
       const actor = current.directory.members.find((m) => m.id === message.recipientId && m.kind === "agent");
       if (!actor || !activeAccount(current.directory, actor)) {
-        throw Error(current.t.unavailable);
+        throw unavailable(current.t);
       }
       const prompt = [
         standing(agentContext(actor)),

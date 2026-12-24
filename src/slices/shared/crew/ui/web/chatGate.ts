@@ -1,7 +1,6 @@
 import type { Directory, Member } from "@contract";
-import { activeAccount } from "./staffing";
-
-/** Who a chat turn may reach: the agent, or why not (paused project, no access, agent without a connected account). */
+/** The one rule of whether a letter to an agent may go: not in a paused project, not without the right, not to an
+ *  agent without a subscription. An agent that cannot be asked right now is no refusal: its letter waits on the server. */
 export function chatGate(
   directory: Directory,
   agentId: string,
@@ -11,6 +10,6 @@ export function chatGate(
   if (!state.canLink) return { ok: false, reason: "noAccess" };
   const actor = directory.members.find((m) => m.id === agentId && m.kind === "agent");
   if (actor && !actor.subscriptionId) return { ok: false, reason: "noSubscription" };
-  if (!actor || !activeAccount(directory, actor)) return { ok: false, reason: "unavailable" };
+  if (!actor) return { ok: false, reason: "unavailable" };
   return { ok: true, actor };
 }

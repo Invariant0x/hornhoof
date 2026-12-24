@@ -6,6 +6,7 @@ import { expect, test, vi } from "vitest";
 import { Dialog, sendVoiceReply, showsMicrophone, type DialogVoice, type Mode } from "../../ui/web/bridge/Dialog";
 import { tr } from "../../ui/web/bridge/labels";
 import type { Transcript } from "../../ui/web/bridge/communications";
+import { refusal } from "../../ui/web/bridge/outgoing";
 
 const MARK = "[[hh-file:" + "a".repeat(32) + ":2048:audio%2Fwebm:voice.webm]]";
 const person = { name: "Мира", role: "Координатор", subscription: "Claude", online: true };
@@ -116,12 +117,12 @@ test("a sent recording is one 'me' line with the marker and the reply, and nothi
   expect(s.seen).toEqual([["", true], ["", false]]);
 });
 
-test("a refusal is thrown on so the recording is kept, the log stays, nothing is said, and the next try can go", async () => {
+test("a refusal is thrown on so the recording is kept, the log stays, it is said, and the next try can go", async () => {
   const s = sink();
   const refuse = voice(async () => Promise.reject(new Error("the agent is busy")));
   await expect(sendVoiceReply(refuse, new File(["x"], "v.webm"), s.sink)).rejects.toThrow("busy");
   expect(s.log()).toHaveLength(1);
-  expect(s.seen.at(-1)).toEqual(["", false]);
+  expect(s.seen.at(-1)).toEqual([refusal(new Error("")), false]);
   await sendVoiceReply(voice(), new File(["x"], "v.webm"), s.sink);
   expect(s.log()).toHaveLength(3);
 });
