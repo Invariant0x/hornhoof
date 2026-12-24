@@ -1,0 +1,13 @@
+{
+  "exports": [
+    {
+      "name": "Point",
+      "kind": "type"
+    },
+    {
+      "name": "inside",
+      "kind": "function",
+      "signature": "(bounds: number, point: Point) => boolean"
+    }
+  ]
+}

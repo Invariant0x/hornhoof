@@ -1,0 +1,47 @@
+import { stableRequestId } from "../../../inbox/ui/web";
+/** What the captain is trying to send: one attempt is one kind of letter to one addressee in one scope with one text. */
+export type Attempt = {
+  kind: "chat" | "mission" | "prepare" | "direct";
+  recipient: string;
+  /** The captain's own scope and thread (for example the held key); another captain or thread is another attempt. */
+  scope: string;
+  text: string;
+};
+
+type Store = { read(key: string): unknown; save(key: string, value: unknown): void };
+
+/** Where the key of a pending attempt waits with its draft: per kind and addressee, inside the captain's scope. */
+const attemptStoreKey = (scope: string, kind: Attempt["kind"], recipient: string) => `officerAttempt:${kind}:${recipient}:${scope}`;
+
+/**
+ * The turn key of this attempt. The same attempt again (after a refusal, a lost answer or a reload; the text counts
+ * after trim) gets the key it had, so its letter has one request id and the queue holds it once; a changed text,
+ * addressee, kind or scope is a new attempt. The key is kept with the draft until the attempt is answered or saved in
+ * the inbox.
+ */
+export function attemptTurnKey(io: Store, attempt: Attempt, makeKey: () => string): string {
+  const storeKey = attemptStoreKey(attempt.scope, attempt.kind, attempt.recipient);
+  const signature = JSON.stringify([attempt.kind, attempt.recipient, attempt.scope, attempt.text.trim()]);
+  const stored = io.read(storeKey);
+  if (typeof stored === "object" && stored && "signature" in stored && "key" in stored && stored.signature === signature)
+    return String(stored.key);
+  const key = makeKey();
+  io.save(storeKey, { signature, key });
+  return key;
+}
+
+/** The attempt was answered or confirmed saved: its key goes, so the same text again is a new attempt. */
+export function attemptAnswered(io: Store, attempt: Pick<Attempt, "scope" | "kind" | "recipient">): void {
+  io.save(attemptStoreKey(attempt.scope, attempt.kind, attempt.recipient), null);
+}
+
+/** Ends the attempt whose letter this is, so the same text written again is a new letter; other attempts keep theirs. */
+export function forgetAttempt(io: Store, recipientId: string, letter: { requestId: string; text: string }, scopes: readonly string[]): void {
+  for (const kind of ["chat", "mission", "prepare", "direct"] as const) {
+    for (const scope of scopes) {
+      const stored = io.read(attemptStoreKey(scope, kind, recipientId));
+      const key = typeof stored === "object" && stored && "key" in stored ? String(stored.key) : "";
+      if (key && stableRequestId(kind, recipientId, key, letter.text) === letter.requestId) attemptAnswered(io, { scope, kind, recipient: recipientId });
+    }
+  }
+}

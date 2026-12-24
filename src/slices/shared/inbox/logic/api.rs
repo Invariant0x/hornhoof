@@ -1,0 +1,3110 @@
+#[path = "attachments.rs"]
+mod attachments;
+#[path = "groups.rs"]
+mod groups;
+#[cfg(test)]
+#[path = "../tests/load_tests.rs"]
+mod load_tests;
+#[path = "mailbox.rs"]
+mod mailbox;
+#[path = "memory.rs"]
+mod memory;
+#[path = "off_tab.rs"]
+pub(super) mod off_tab;
+#[path = "off_tab_worker.rs"]
+pub(super) mod off_tab_worker;
+#[cfg(test)]
+#[path = "../tests/pins_tests.rs"]
+mod pins_tests;
+#[path = "port.rs"]
+mod port;
+pub(super) use port::operation;
+#[path = "read.rs"]
+mod read;
+#[path = "recover.rs"]
+mod recover;
+
+use app_core::access::Access;
+use app_core::clock::now_ms;
+use app_platform::storage::{SliceStore, Store, StoreError};
+use axum::{
+    Extension, Json, Router,
+    extract::{DefaultBodyLimit, Path, Query, Request, State},
+    http::StatusCode,
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use mailbox::{Letter, Mailbox, Party};
+use rand_core::{OsRng, RngCore};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    sync::Arc,
+};
+use tokio::sync::OwnedMutexGuard;
+
+const MAX_BODY_BYTES: usize = app_platform::BODY_BYTES;
+const MAX_AGENT_LEN: usize = 64;
+const MAX_SOURCE_LEN: usize = 64;
+const MAX_SCOPE_LEN: usize = 128;
+const MAX_BINDING_FIELD_LEN: usize = 128;
+const MAX_HOLDER_LEN: usize = 64;
+const MAX_REASON_LEN: usize = 300;
+/// The private instruction stored until delivery.
+const MAX_INSTRUCTION_BYTES: usize = 32 * 1024;
+/// The term of a tab's lease. The server's carries one only for an older version to read.
+const DEFAULT_LEASE_TTL_MS: u64 = 290_000;
+const MIN_LEASE_TTL_MS: u64 = 1_000;
+const MAX_LEASE_TTL_MS: u64 = 300_000;
+const DEFAULT_PAGE_LIMIT: usize = 20;
+const MAX_PAGE_LIMIT: usize = 200;
+/// The most letter text of one request. The platform takes 16 000 characters with the instructions and the
+/// context of the agent counted in.
+const MAX_BATCH_CHARS: usize = 4_000;
+/// The most letters of one request.
+const MAX_BATCH_LETTERS: usize = 32;
+const MAX_CONVERSATION_TURNS: usize = groups::MAX_LINES;
+/// The turns of it a model is told.
+const MAX_MODEL_HISTORY: usize = 20;
+/// And their characters, as providers takes them: a long answer pushes older turns out, not the letter.
+const MAX_MODEL_HISTORY_CHARS: usize = 32_000;
+const MAX_CONVERSATION_TURN_CHARS: usize = 16_384;
+/// Done letters a box keeps of one conversation: what the chat shows, a letter and its answer being two turns.
+const KEPT_PER_CONVERSATION: usize = MAX_CONVERSATION_TURNS / 2;
+const SLICE_ID: &str = "shared/inbox";
+
+type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
+type PauseEpoch = Arc<dyn Fn() -> u64 + Send + Sync>;
+pub(super) type Failure = (StatusCode, Json<Value>);
+
+#[derive(Clone)]
+pub(super) struct InboxState {
+    pub(super) store: SliceStore,
+    locks: Arc<AgentLocks>,
+    clock: Clock,
+    pause_epoch: PauseEpoch,
+    /// F76: a member who left the crew takes no new letters and is given none.
+    excluded: Arc<dyn Fn(&str) -> bool + Send + Sync>,
+    /// READ: mailboxes already in the index of `read::summary`.
+    indexed: Arc<std::sync::Mutex<HashSet<String>>>,
+    /// F45: the crew as the platform sees it, with what each agent is bound to.
+    seats: Seats,
+    /// The server's own instruction blocks for a turn the tab takes.
+    tab_blocks: TabBlocks,
+    /// F76: who the first officer is, as crew answers it.
+    officer: Officer,
+    /// The crew's `hire_step`: hiring is the crew's rule, the mailbox carries its answers and its letter.
+    hiring: Hiring,
+    /// F08: the rosters of the departments and the crew, for the group chats.
+    groups: groups::Sources,
+    /// MEDIA: how an operation of shared/message-media is called (a stand-in in tests).
+    media: attachments::Call,
+    /// F72: pending recipients and cancellation of active server deliveries.
+    off_tab: Arc<off_tab::OffTabRuntime>,
+    /// F72: how a begun turn ended, as providers tells it (a stand-in in tests).
+    outcomes: recover::Outcomes,
+    /// Whether another computer still has an order of an agent, as machines tells it (a stand-in in tests).
+    holds: recover::Outcomes,
+    /// Whether this server is going, for a new version or on a signal (a stand-in in tests).
+    leaving: Arc<dyn Fn() -> bool + Send + Sync>,
+    /// When this process took up the mailboxes.
+    started_ms: u64,
+}
+
+type Seats = Arc<dyn Fn() -> Option<app_platform::documents::CrewSnapshot> + Send + Sync>;
+type Officer = Arc<dyn Fn() -> Option<String> + Send + Sync>;
+type Hiring = Arc<dyn Fn(&Value) -> Value + Send + Sync>;
+type TabBlocks = Arc<dyn Fn(&Value) -> Vec<String> + Send + Sync>;
+
+#[derive(Default)]
+struct AgentLocks {
+    map: std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+}
+
+impl AgentLocks {
+    async fn lock(&self, recipient: &str) -> Result<OwnedMutexGuard<()>, Failure> {
+        let mutex = {
+            let mut guard = self
+                .map
+                .lock()
+                .map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "Ошибка блокировки ящика"))?;
+            if guard.len() > 256 {
+                guard.retain(|_, v| Arc::strong_count(v) > 1);
+            }
+            guard
+                .entry(recipient.to_owned())
+                .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+                .clone()
+        };
+        Ok(mutex.lock_owned().await)
+    }
+}
+
+impl InboxState {
+    fn configured() -> Self {
+        let mut state = Self::with_pause(
+            Store::configured(),
+            Arc::new(now_ms),
+            Arc::new(app_core::pause::epoch),
+        );
+        state.hiring = Arc::new(crew_hire_step);
+        state.tab_blocks = Arc::new(app_platform::work::tab_instructions);
+        state
+    }
+
+    #[cfg(test)]
+    fn new(store: Store, clock: Clock) -> Self {
+        Self::with_pause(store, clock, Arc::new(|| 0))
+    }
+
+    fn with_pause(store: Store, clock: Clock, pause_epoch: PauseEpoch) -> Self {
+        Self {
+            started_ms: clock(),
+            store: store.for_slice(SLICE_ID).unwrap_or_else(|e| panic!("{e}")),
+            locks: Arc::new(AgentLocks::default()),
+            clock,
+            pause_epoch,
+            seats: Arc::new(|| {
+                app_platform::documents::crew_snapshot(&Store::configured())
+                    .ok()
+                    .flatten()
+            }),
+            tab_blocks: Arc::new(|_| Vec::new()),
+            officer: Arc::new(officer_now),
+            hiring: Arc::new(|_| json!({})),
+            excluded: Arc::new(app_core::exclusion::is_excluded),
+            indexed: Arc::default(),
+            groups: groups::Sources::configured(),
+            media: attachments::media_op,
+            off_tab: Arc::new(off_tab::OffTabRuntime::default()),
+            outcomes: Arc::new(recover::turn_outcome),
+            holds: Arc::new(recover::holds_turn),
+            leaving: Arc::new(app_platform::activity::leaving),
+        }
+    }
+
+    #[cfg(test)]
+    fn with_media(mut self, media: attachments::Call) -> Self {
+        self.media = media;
+        self
+    }
+
+    #[cfg(test)]
+    fn with_excluded(mut self, excluded: Arc<dyn Fn(&str) -> bool + Send + Sync>) -> Self {
+        self.excluded = excluded;
+        self
+    }
+
+    pub(super) fn officer(&self) -> Option<String> {
+        (self.officer)()
+    }
+
+    pub(super) fn is_excluded(&self, recipient: &str) -> bool {
+        (self.excluded)(recipient)
+    }
+
+    fn refuse_excluded(&self, recipient: &str) -> Result<(), Failure> {
+        if (self.excluded)(recipient) {
+            return Err(fail_code(
+                StatusCode::FORBIDDEN,
+                "excluded",
+                "Сотрудник исключён из состава; письма не принимаются и не выдаются",
+                Value::Null,
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn now(&self) -> u64 {
+        (self.clock)()
+    }
+
+    fn stamp(&self, recipient: &str, binding: &Binding) -> off_tab::Stamp {
+        let reset = app_core::exclusion::memory_reset_at(recipient);
+        (self.current_pause_epoch(), reset, binding.clone())
+    }
+
+    fn current_pause_epoch(&self) -> u64 {
+        (self.pause_epoch)()
+    }
+
+    pub(super) fn is_paused(&self) -> bool {
+        (self.current_pause_epoch() & 1) != 0
+    }
+
+    fn paused_since(&self, generation: u64) -> bool {
+        let current = self.current_pause_epoch();
+        (current & 1) != 0 || current != generation
+    }
+
+    async fn load_doc(&self, recipient: &str) -> Result<MailboxFile, Failure> {
+        // Best effort: a mailbox missing from the index now is added on its next load.
+        let _ = read::index(self, recipient).await;
+        self.read_doc(recipient).await
+    }
+
+    async fn read_doc(&self, recipient: &str) -> Result<MailboxFile, Failure> {
+        let store = self.store.clone();
+        let rel = storage_path(recipient);
+        tokio::task::spawn_blocking(move || store.read_json::<MailboxFile>(&rel))
+            .await
+            .map_err(|_| {
+                fail(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Не удалось прочитать ящик",
+                )
+            })?
+            .map(|opt| {
+                opt.unwrap_or_default()
+                    .for_generation(app_core::exclusion::memory_reset_at(recipient))
+                    .requeue_old()
+                    .pruned(KEPT_PER_CONVERSATION)
+            })
+            .map_err(|_| {
+                fail(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Не удалось прочитать ящик",
+                )
+            })
+    }
+
+    async fn save_doc(&self, recipient: &str, doc: MailboxFile) -> Result<(), Failure> {
+        if doc.memory.since < app_core::exclusion::memory_reset_at(recipient) {
+            return Err(fail(StatusCode::CONFLICT, "Agent memory was reset"));
+        }
+        let waiting = doc.waits_turn(self.now());
+        let ready = doc.ready_for_worker();
+        let store = self.store.clone();
+        let rel = storage_path(recipient);
+        tokio::task::spawn_blocking(move || store.write_json(&rel, &doc))
+            .await
+            .map_err(|e| StoreError::Io(std::io::Error::other(e)))
+            .and_then(|result| result)
+            .map_err(map_store_error)
+            .inspect(|_| {
+                self.off_tab.observe(recipient, ready);
+                report_queue(recipient, waiting);
+            })
+    }
+}
+
+/// Waiting letters are queue time, not silence.
+fn report_queue(recipient: &str, waiting: bool) {
+    use app_core::activity::{Source, State, report};
+    report(
+        Source::Queue,
+        recipient,
+        if waiting {
+            State::Waiting
+        } else {
+            State::Finished
+        },
+    );
+}
+
+fn map_store_error(err: StoreError) -> Failure {
+    match err {
+        StoreError::Quota => fail(
+            StatusCode::INSUFFICIENT_STORAGE,
+            "Недостаточно места для сохранения почтового ящика",
+        ),
+        StoreError::OwnershipDenied(_) | StoreError::Io(_) => fail(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Не удалось сохранить ящик",
+        ),
+    }
+}
+
+pub(super) fn shared() -> InboxState {
+    static SHARED: std::sync::OnceLock<InboxState> = std::sync::OnceLock::new();
+    SHARED.get_or_init(InboxState::configured).clone()
+}
+
+pub(super) fn router() -> Router {
+    router_with_state(shared())
+}
+
+fn router_with_state(state: InboxState) -> Router {
+    Router::new()
+        .route("/", get(ready))
+        .route("/{recipient}/page", get(page))
+        .route("/{recipient}/letter/{letter_id}", get(letter_status))
+        .route("/{recipient}/letters/{request_id}", get(letter_by_request))
+        .route("/{recipient}/send", post(send))
+        .route("/{recipient}/claim", post(claim))
+        .route("/{recipient}/complete", post(complete))
+        .route("/{recipient}/fail", post(fail_claim))
+        .route("/{recipient}/read", post(mark_read))
+        .route_layer(middleware::from_fn(owner_guard))
+        // READ: a signed-in person's own read marks; they check the person and the conversation.
+        .merge(read::routes())
+        // F08 groups: any signed-in person, each group by its roster; not behind the owner's guard.
+        .merge(groups::routes())
+        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
+        .with_state(state)
+}
+
+async fn owner_guard(req: Request, next: Next) -> Response {
+    let Some(access) = req.extensions().get::<Access>() else {
+        return fail(StatusCode::UNAUTHORIZED, "Войдите в проект").into_response();
+    };
+    if access.external {
+        return fail(StatusCode::FORBIDDEN, "Доступ закрыт").into_response();
+    }
+    let Some(user) = &access.user else {
+        return fail(StatusCode::UNAUTHORIZED, "Войдите в проект").into_response();
+    };
+    if !user.owner {
+        return fail(StatusCode::FORBIDDEN, "Только для локального владельца").into_response();
+    }
+    next.run(req).await
+}
+
+fn storage_path(recipient: &str) -> String {
+    format!("inbox/{recipient}.json")
+}
+
+pub(super) fn fail(status: StatusCode, message: &str) -> Failure {
+    (status, Json(json!({ "error": message })))
+}
+
+fn require_lease(doc: &MailboxFile, claim_id: &str) -> Result<ActiveLease, Failure> {
+    let Some(lease) = doc.lease.clone() else {
+        return Err(fail_code(
+            StatusCode::CONFLICT,
+            "no_lease",
+            "Активный захват пакета отсутствует",
+            Value::Null,
+        ));
+    };
+    if lease.claim_id != claim_id {
+        return Err(fail_code(
+            StatusCode::CONFLICT,
+            "invalid_claim",
+            "Захват пакета принадлежит другому обработчику",
+            Value::Null,
+        ));
+    }
+    Ok(lease)
+}
+
+pub(super) fn fail_code(status: StatusCode, code: &str, message: &str, extra: Value) -> Failure {
+    let mut map = match extra {
+        Value::Object(m) => m,
+        _ => serde_json::Map::new(),
+    };
+    map.insert("error".into(), Value::String(message.into()));
+    map.insert("code".into(), Value::String(code.into()));
+    (status, Json(Value::Object(map)))
+}
+
+/// Letters, digits, `-` and `_`, from 1 to `max` bytes.
+fn plain_token(id: &str, max: usize) -> bool {
+    !id.is_empty()
+        && id.len() <= max
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+pub(super) fn valid_agent_id(id: &str) -> bool {
+    plain_token(id, MAX_AGENT_LEN)
+}
+
+/// A request id a caller may look a letter up by (F89 Telegram: `tg-<hex>`).
+pub(super) fn valid_request_token(id: &str) -> bool {
+    plain_token(id, 128)
+}
+
+/// The outside messengers whose people write through the `send` port: Telegram (F89) and Slack (F90).
+/// The spelling of the source does not matter, so no variant of it slips past the rule below.
+pub(super) fn is_service_source(source: &str) -> bool {
+    matches!(
+        source.trim().to_ascii_lowercase().as_str(),
+        "telegram" | "slack"
+    )
+}
+
+/// A letter that came in through an outside service (Telegram, Slack) is a person's own conversation with
+/// the agent and goes nowhere else. A department's group is not a letter: it is the group's shared history
+/// (its own route, which checks who is in the department), so a `group:` letter from a service would bypass both.
+fn refuse_foreign_conversation(letter: &Delivery) -> Result<(), Failure> {
+    let own = format!("direct:{}", letter.sender.id);
+    if !is_service_source(&letter.source) || (letter.sender.kind == "person" && letter.scope == own)
+    {
+        return Ok(());
+    }
+    Err(fail_code(
+        StatusCode::BAD_REQUEST,
+        "conversation_not_allowed",
+        "Письмо из внешнего сервиса может идти только в беседу его автора",
+        Value::Null,
+    ))
+}
+
+fn has_disallowed_control(text: &str) -> bool {
+    text.chars()
+        .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+}
+
+fn sanitize_label(input: &str, max_len: usize, fallback: &str) -> String {
+    let cleaned: String = input
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(max_len)
+        .collect();
+    if cleaned.is_empty() {
+        fallback.to_owned()
+    } else {
+        cleaned
+    }
+}
+
+pub(super) fn sanitize_opt(input: Option<String>, max_len: usize) -> Option<String> {
+    input.and_then(|s| {
+        let cleaned: String = s
+            .trim()
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(max_len)
+            .collect();
+        if cleaned.is_empty() {
+            None
+        } else {
+            Some(cleaned)
+        }
+    })
+}
+
+fn sanitize_department(input: Option<Value>) -> Option<Value> {
+    match input {
+        Some(Value::String(s)) => sanitize_opt(Some(s), 64).map(Value::String),
+        _ => None,
+    }
+}
+
+fn new_claim_id() -> Result<String, Failure> {
+    let mut bytes = [0u8; 24];
+    OsRng.try_fill_bytes(&mut bytes).map_err(|_| {
+        fail(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Не удалось выдать захват",
+        )
+    })?;
+    Ok(URL_SAFE_NO_PAD.encode(bytes))
+}
+
+fn schema_version() -> u32 {
+    1
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Binding {
+    pub(super) subscription_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) profile_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) machine_id: Option<String>,
+}
+
+impl Binding {
+    pub(super) fn normalized(self) -> Result<Self, Failure> {
+        let subscription_id = self.subscription_id.trim();
+        if subscription_id.len() > MAX_BINDING_FIELD_LEN
+            || subscription_id.chars().any(char::is_control)
+        {
+            return Err(fail(
+                StatusCode::BAD_REQUEST,
+                "Некорректная привязка подписки",
+            ));
+        }
+        Ok(Self {
+            subscription_id: subscription_id.to_owned(),
+            profile_id: sanitize_opt(self.profile_id, MAX_BINDING_FIELD_LEN),
+            machine_id: sanitize_opt(self.machine_id, MAX_BINDING_FIELD_LEN),
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum DeliveryState {
+    Pending,
+    Claimed,
+    Blocked,
+    Completed,
+    Abandoned,
+    /// F72: its turn ended with an unknown outcome. It is never sent again by itself and does not hold up the
+    /// letters after it.
+    Deferred,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum DeliveryKind {
+    #[default]
+    Plain,
+    Dialogue,
+    Opening,
+    Plan,
+    Schedule,
+    Action,
+    Command,
+}
+
+fn infer_delivery_kind(explicit: Option<DeliveryKind>, source: &str, scope: &str) -> DeliveryKind {
+    if let Some(kind) = explicit
+        && kind != DeliveryKind::Plain
+    {
+        return kind;
+    }
+    let src = source.trim().to_ascii_lowercase();
+    let scp = scope.trim().to_ascii_lowercase();
+    if matches!(src.as_str(), "plan" | "prepare" | "preparation")
+        || matches!(scp.as_str(), "plan" | "prepare" | "preparation")
+        || scp.starts_with("plan:")
+        || scp.starts_with("prepare:")
+        || scp.starts_with("preparation:")
+    {
+        return DeliveryKind::Plan;
+    }
+    if matches!(src.as_str(), "schedule" | "scheduler")
+        || matches!(scp.as_str(), "schedule" | "scheduler")
+        || scp.starts_with("schedule:")
+        || scp.starts_with("scheduler:")
+    {
+        return DeliveryKind::Schedule;
+    }
+    if matches!(src.as_str(), "action" | "directive")
+        || matches!(scp.as_str(), "action" | "directive")
+        || scp.starts_with("action:")
+        || scp.starts_with("directive:")
+    {
+        return DeliveryKind::Action;
+    }
+    if matches!(src.as_str(), "command" | "override" | "internal" | "system")
+        || matches!(scp.as_str(), "command" | "override" | "internal" | "system")
+        || scp.starts_with("command:")
+        || scp.starts_with("override:")
+        || scp.starts_with("internal:")
+        || scp.starts_with("system:")
+    {
+        return DeliveryKind::Command;
+    }
+    explicit.unwrap_or(DeliveryKind::Plain)
+}
+
+fn is_public_direct_source(source: &str) -> bool {
+    // A messenger letter is the same person talking to the same agent; `send` lets it only into their own.
+    is_service_source(source)
+        || matches!(
+            source.trim().to_ascii_lowercase().as_str(),
+            "captain" | "direct"
+        )
+}
+
+fn is_public_direct_scope(scope: &str) -> bool {
+    let s = scope.trim().to_ascii_lowercase();
+    if s.is_empty() {
+        return false;
+    }
+    !matches!(
+        s.as_str(),
+        "plan"
+            | "prepare"
+            | "preparation"
+            | "schedule"
+            | "scheduler"
+            | "action"
+            | "command"
+            | "directive"
+            | "meeting"
+            | "task"
+            | "internal"
+            | "system"
+            | "override"
+    ) && ![
+        "plan:",
+        "prepare:",
+        "preparation:",
+        "schedule:",
+        "scheduler:",
+        "action:",
+        "command:",
+        "directive:",
+        "meeting:",
+        "task:",
+        "internal:",
+        "system:",
+        "override:",
+    ]
+    .iter()
+    .any(|prefix| s.starts_with(prefix))
+}
+
+/// The JSON object or list a whole text is, bare or fenced.
+fn model_json(text: &str) -> Option<Value> {
+    let text = text.trim();
+    let inner = match text.strip_prefix("```") {
+        Some(rest) => rest.split_once('\n')?.1.strip_suffix("```")?,
+        None => text,
+    };
+    let inner = inner.trim();
+    if !(inner.starts_with('{') || inner.starts_with('[')) {
+        return None;
+    }
+    serde_json::from_str(inner).ok()
+}
+
+fn looks_like_model_json(text: &str) -> bool {
+    model_json(text).is_some()
+}
+
+/// An answer as the words and the command it ends with: a JSON object with an `action`, bare or fenced, that begins
+/// a line and ends the answer. An agent that works first says a few words before it. JSON with words after it, or
+/// inside a line, is words. Every reader of an answer's command takes it from here.
+fn command_of(answer: &str) -> Option<(&str, Value)> {
+    let answer = answer.trim();
+    let lines = answer.match_indices('\n').map(|(at, _)| at + 1);
+    std::iter::once(0).chain(lines).find_map(|at| {
+        let value = model_json(&answer[at..]).filter(|v| v["action"].is_string())?;
+        Some((answer[..at].trim_end(), value))
+    })
+}
+
+/// A command for the server. A group line or a letter to a colleague that is one is not words to show; any other
+/// text is the agent's to say.
+fn is_action(text: &str) -> bool {
+    command_of(text).is_some()
+}
+
+/// What a failed or expired try leaves on a letter that goes back to its queue.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Retry {
+    /// Not tried before this time, unless the binding changes or a pause ends.
+    at_ms: Option<u64>,
+    epoch: u64,
+    failures: u32,
+    /// The turn may have begun: `turn_outcome` is asked before the letter is given again.
+    check: bool,
+    /// Whoever ran the turn said a restart broke it off (its computer, not this server).
+    cut: bool,
+    /// Times given again with an unknown outcome; part of the turn's request id.
+    again: u32,
+    /// Its instruction is gone: it closes unless the answer is found.
+    lost: bool,
+}
+
+impl Retry {
+    /// Such a letter keeps the batch it was first given in.
+    fn begun(&self) -> bool {
+        self.check || self.again > 0 || self.failures > 0
+    }
+}
+
+/// A refusal before anything was sent: the agent is busy elsewhere, not the letter bad.
+const AGENT_PAUSE_MS: u64 = 60_000;
+/// Before a lost turn is sent again. One proven never given to a client, and any of a local model, costs nothing to
+/// repeat: this long every time, so that what is back is not left waiting. One that may have been sent to a paid
+/// account may be paid for again: doubled each time, up to a day. Not for the first turn cut by a restart of the ship, which goes at once, and a letter that has
+/// met one counts its pauses from the next loss. Asking how it ended does not wait.
+const RETRY_MS: u64 = 300_000;
+const RETRY_MAX_MS: u64 = 86_400_000;
+/// Lost turns after which a letter of a task is given up.
+const TASK_TRIES: u32 = 3;
+/// Between two questions about a turn that still runs.
+const CHECK_MS: u64 = 5_000;
+const REPEAT_NOTE: &str = "Это письмо уже могло доходить до тебя: сначала посмотри, что уже сделано, и не делай этого дважды.";
+/// In place of it when the lost turn is one a restart of the ship broke off.
+const CUT_NOTE: &str = "Прошлый ход по этому письму оборвал перезапуск: сначала посмотри, что уже сделано, и не повторяй этого.";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LetterMeta {
+    #[serde(default)]
+    retry: Retry,
+    request_id: String,
+    sender_id: String,
+    source: String,
+    scope: String,
+    binding: Binding,
+    delivery_state: DeliveryState,
+    #[serde(default)]
+    delivery_kind: DeliveryKind,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    has_override: bool,
+    /// A private instruction for a durable turn. It survives a reload and is
+    /// dropped once the letter is completed or abandoned. A command keeps none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    instruction: Option<Value>,
+    /// Whether the letter and its answer belong to the owner's public talk with the agent. Set when the
+    /// letter is written; a letter from an older mailbox has none and falls back to the text heuristics.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    public: Option<bool>,
+    #[serde(default)]
+    human_read: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    response_text: Option<String>,
+    /// The plan the first officer put beside the words of this answer: the page draws it as a card.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    plan: Option<String>,
+    /// What a work turn on a task handed in, beside its answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hand_in: Option<Value>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    response_compacted: bool,
+    /// Written by the signed-in local owner as themselves into their own direct talk. Only an answer to such
+    /// words takes the captain's yes to a plan.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    owners_word: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    completed_at_ms: Option<u64>,
+    /// When the letter reached the box; an older mailbox has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    received_ms: Option<u64>,
+    /// Claim identifier linking every letter answered by the same batch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    batch_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    abandoned_at_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+    /// §29: the stable code of `error`, which the client shows in the interface language.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    error_code: Option<String>,
+    #[serde(default)]
+    attempts: u32,
+    /// F93: a private letter between agents counts the chain: an odd step asks, an even one answers.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    step: u8,
+    /// F93: the person's letter, in the asker's box, whose answer gets what the colleague's answer leads to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    origin: Option<String>,
+    /// F93: a letter of the board whose turn asked a colleague, named here: the answer is still to come.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    awaits: Option<String>,
+    /// When the letter was first claimed: it may have reached a model only after this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    first_claimed_at_ms: Option<u64>,
+}
+
+impl LetterMeta {
+    /// The plan shown with this letter's answer that can still be started. A letter without the time it was
+    /// received is from a version whose page started plans itself and never told the server: its plan is done.
+    fn shown_plan(&self) -> Option<&String> {
+        self.plan.as_ref().filter(|_| self.received_ms.is_some())
+    }
+
+    /// A turn of this letter was broken off by a restart: of this server, or of the computer that ran it.
+    fn cut_by_restart(&self, started_ms: u64) -> bool {
+        self.retry.cut || self.first_claimed_at_ms.is_some_and(|at| at < started_ms)
+    }
+
+    fn effective_kind(&self) -> DeliveryKind {
+        infer_delivery_kind(Some(self.delivery_kind), &self.source, &self.scope)
+    }
+
+    fn is_plain(&self) -> bool {
+        self.effective_kind() == DeliveryKind::Plain && !self.has_override
+    }
+
+    /// Written once with the letter: a person's plain letter from the captain or direct, or an opening or
+    /// dialogue turn of the owner with this agent. The text is judged here and once more with the answer,
+    /// never again when the conversation is read.
+    fn public_at_write(
+        kind: DeliveryKind,
+        has_override: bool,
+        source: &str,
+        scope: &str,
+        sender: &Party,
+    ) -> bool {
+        if sender.kind != "person" {
+            return false;
+        }
+        match kind {
+            DeliveryKind::Plain if !has_override => {
+                is_public_direct_source(source) && is_public_direct_scope(scope)
+            }
+            DeliveryKind::Dialogue | DeliveryKind::Opening => {
+                has_override && source == "captain" && scope == format!("direct:{}", sender.id)
+            }
+            _ => false,
+        }
+    }
+
+    fn is_public_dialogue(&self, letter: &Letter, owner_id: &str) -> bool {
+        matches!(
+            self.effective_kind(),
+            DeliveryKind::Dialogue | DeliveryKind::Opening
+        ) && self.has_override
+            && self.source == "captain"
+            && letter.sender.kind == "person"
+            && valid_agent_id(&letter.sender.id)
+            && self.sender_id == letter.sender.id
+            && letter.sender.id == owner_id
+            && self.scope == format!("direct:{}", letter.sender.id)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ActiveLease {
+    claim_id: String,
+    holder: String,
+    letter_ids: Vec<String>,
+    binding: Binding,
+    scope: String,
+    claimed_at_ms: u64,
+    expires_at_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pause_epoch: Option<u64>,
+    /// The model answered while work was paused. The answer is kept here (the lease does not expire)
+    /// and confirmed after the pause ends, without asking the model again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    parked_response: Option<String>,
+}
+
+impl ActiveLease {
+    /// The server's lease has no term: it ends with the task of its turn.
+    fn over(&self, now: u64) -> bool {
+        self.holder != off_tab::HOLDER && now >= self.expires_at_ms
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PublicLease {
+    letter_ids: Vec<String>,
+    binding: Binding,
+    scope: String,
+    claimed_at_ms: u64,
+    expires_at_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    holder: Option<String>,
+    #[serde(default)]
+    background: bool,
+}
+
+/// The block of an older version: read, never written.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OldBlock {
+    letter_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ConversationTurn {
+    letter_id: String,
+    role: &'static str,
+    text: String,
+    at: String,
+    sender_id: String,
+    scope: String,
+    /// The messenger the exchange came from, so that its handler does not send it back.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MailboxFile {
+    #[serde(default)]
+    memory: memory::Memory,
+    #[serde(default = "schema_version")]
+    version: u32,
+    #[serde(default, alias = "v2State")]
+    entries: Value,
+    #[serde(default)]
+    meta: BTreeMap<String, LetterMeta>,
+    #[serde(default)]
+    lease: Option<ActiveLease>,
+    #[serde(default)]
+    blocked: Option<OldBlock>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    waiting_owner_action: Option<String>,
+    /// The officer's kept answers the crew has not heard yet (`apply` of `hire_step`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    answers_owed: Vec<Value>,
+}
+
+impl Default for MailboxFile {
+    fn default() -> Self {
+        Self {
+            memory: memory::Memory::default(),
+            version: schema_version(),
+            entries: Value::Null,
+            meta: BTreeMap::new(),
+            lease: None,
+            blocked: None,
+            waiting_owner_action: None,
+            answers_owed: Vec::new(),
+        }
+    }
+}
+
+#[derive(PartialEq, Eq)]
+enum ReplyKey {
+    Batch(String),
+    Legacy(String, Option<u64>, String),
+}
+
+fn reply_key_for(meta: &LetterMeta, reply_text: &str) -> ReplyKey {
+    match &meta.batch_id {
+        Some(bid) => ReplyKey::Batch(bid.clone()),
+        None => ReplyKey::Legacy(
+            meta.scope.clone(),
+            meta.completed_at_ms,
+            reply_text.to_owned(),
+        ),
+    }
+}
+
+fn head_pending_entry(doc: &MailboxFile, mailbox: &Mailbox, now: u64) -> Option<Value> {
+    let head = mailbox
+        .pull_where(|id| !doc.waits(id, now))
+        .ok()?
+        .into_iter()
+        .next()?;
+    let meta = doc.meta.get(&head.id)?;
+    if doc.shown_state(&head.id, meta, now) != DeliveryState::Pending {
+        return None;
+    }
+    Some(json!({ "id": head.id, "binding": meta.binding }))
+}
+
+impl MailboxFile {
+    fn load_mailbox(&self) -> Result<Mailbox, Failure> {
+        let state = if self.entries.is_null() {
+            None
+        } else {
+            Some(&self.entries)
+        };
+        Mailbox::load(state).map_err(|_| {
+            fail(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Состояние ящика повреждено",
+            )
+        })
+    }
+
+    fn sync_mailbox(&mut self, mailbox: &Mailbox) {
+        self.entries = mailbox.to_state();
+    }
+
+    fn waits(&self, letter_id: &str, now: u64) -> bool {
+        self.meta
+            .get(letter_id)
+            .is_some_and(|m| m.retry.at_ms.is_some_and(|at| at > now))
+    }
+
+    /// The end of a pause or another binding of the agent clears the time of the next try.
+    fn clear_waits(&mut self, epoch: u64, binding: &Binding) {
+        // A turn still to be asked about keeps the time of the next question.
+        for m in self.meta.values_mut().filter(|m| !m.retry.check) {
+            if m.retry.epoch != epoch || !off_tab_worker::bindings_match(&m.binding, binding) {
+                m.retry.at_ms = None;
+            }
+        }
+    }
+
+    /// Puts the letters of a lease back in their old place, to be tried later. A turn cut by a pause is no
+    /// failed try: whenever that is noticed, its letters wait only for the end of the pause.
+    fn requeue(&mut self, lease: &ActiveLease, now: u64, epoch: u64, begun: bool) {
+        let cut = lease.pause_epoch.filter(|claimed| *claimed != epoch);
+        for id in &lease.letter_ids {
+            if let Some(m) = self.meta.get_mut(id)
+                && !matches!(
+                    m.delivery_state,
+                    DeliveryState::Completed | DeliveryState::Abandoned
+                )
+            {
+                m.delivery_state = DeliveryState::Pending;
+                m.error = None;
+                m.error_code = None;
+                m.batch_id = Some(lease.claim_id.clone());
+                // A begun turn is asked about at once; the time to send it again is set with the answer.
+                if begun && cut.is_none() {
+                    m.retry.failures = m.retry.failures.saturating_add(1);
+                }
+                m.retry.at_ms =
+                    (!begun && cut.is_none()).then(|| now.saturating_add(AGENT_PAUSE_MS));
+                m.retry.epoch = cut.unwrap_or(epoch);
+                m.retry.check |= begun;
+            }
+        }
+    }
+
+    /// Blocked and set-aside letters of older versions wait like any other; their turn had begun.
+    fn requeue_old(mut self) -> Self {
+        let block = self
+            .blocked
+            .take()
+            .map(|b| b.letter_ids)
+            .unwrap_or_default();
+        let old = |m: &LetterMeta| {
+            matches!(
+                m.delivery_state,
+                DeliveryState::Blocked | DeliveryState::Deferred
+            )
+        };
+        if !self.meta.values().any(old) {
+            return self;
+        }
+        let letters = self
+            .load_mailbox()
+            .map(|mailbox| mailbox.chronological_letters())
+            .unwrap_or_default();
+        for letter in letters {
+            if let Some(m) = self.meta.get_mut(&letter.id)
+                && old(m)
+            {
+                m.delivery_state = DeliveryState::Pending;
+                m.error = None;
+                m.error_code = None;
+                m.retry.check = true;
+                m.retry.lost = !off_tab_worker::can_deliver(m, &letter);
+                if block.contains(&letter.id) {
+                    m.batch_id = Some("old-block".into());
+                }
+            }
+        }
+        self
+    }
+
+    /// The state as it is now: a claim that ran out is a letter that waits.
+    fn shown_state(&self, letter_id: &str, meta: &LetterMeta, now: u64) -> DeliveryState {
+        let expired = self.lease.as_ref().is_some_and(|lease| {
+            lease.over(now) && lease.letter_ids.iter().any(|id| id == letter_id)
+        });
+        if expired && meta.delivery_state == DeliveryState::Claimed {
+            DeliveryState::Pending
+        } else {
+            meta.delivery_state
+        }
+    }
+
+    /// Whether the agent is at a letter of this conversation now: taken and not yet answered. An answer held back by
+    /// a pause is written already.
+    fn writing(&self, scope: &str, now: u64) -> bool {
+        self.lease.as_ref().is_some_and(|lease| {
+            !lease.over(now) && lease.parked_response.is_none() && lease.scope == scope
+        })
+    }
+
+    fn effective_status(&self, now: u64) -> (&'static str, Option<PublicLease>) {
+        match &self.lease {
+            Some(lease) if !lease.over(now) => (
+                "busy",
+                Some(PublicLease {
+                    letter_ids: lease.letter_ids.clone(),
+                    binding: lease.binding.clone(),
+                    scope: lease.scope.clone(),
+                    claimed_at_ms: lease.claimed_at_ms,
+                    expires_at_ms: lease.expires_at_ms,
+                    background: lease.holder == off_tab::HOLDER,
+                    holder: Some(lease.holder.clone()),
+                }),
+            ),
+            _ => ("open", None),
+        }
+    }
+
+    /// Confirms the leased letters with the answer: the agent receipt and the stored text together.
+    fn settle_lease(&mut self, text: &str, now: u64) -> Result<(Mailbox, ActiveLease), Failure> {
+        let Some(lease) = self.lease.clone() else {
+            return Err(fail(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Нет захвата для подтверждения",
+            ));
+        };
+        let mut mailbox = self.load_mailbox()?;
+        let (_, changed) = mailbox
+            .mark_checked(false, &lease.letter_ids, true)
+            .map_err(|_| {
+                fail(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Не удалось подтвердить обработку писем в хранилище",
+                )
+            })?;
+        if changed {
+            self.sync_mailbox(&mailbox);
+        }
+        for lid in &lease.letter_ids {
+            if let Some(m) = self.meta.get_mut(lid) {
+                m.delivery_state = DeliveryState::Completed;
+                m.instruction = None;
+                // Judged once, with the answer: a suggestion in JSON is not public talk.
+                if m.public == Some(true) && looks_like_model_json(text.trim()) {
+                    m.public = Some(false);
+                }
+                m.response_text = Some(text.to_owned());
+                m.response_compacted = false;
+                m.completed_at_ms = Some(now);
+                m.batch_id = Some(lease.claim_id.clone());
+                m.error = None;
+                m.error_code = None;
+            }
+        }
+        self.lease = None;
+        self.waiting_owner_action = None;
+        Ok((mailbox, lease))
+    }
+
+    fn transition_expired_lease(&mut self, now: u64, epoch: u64) -> bool {
+        let over = self.lease.as_ref().is_some_and(|lease| lease.over(now));
+        if over {
+            self.release(now, epoch);
+        }
+        over
+    }
+
+    /// The turn of the lease is lost: its letters wait to be asked about.
+    fn release(&mut self, now: u64, epoch: u64) {
+        if let Some(lease) = self.lease.take() {
+            self.requeue(&lease, now, epoch, true);
+            self.waiting_owner_action = None;
+        }
+    }
+
+    /// Anything not dealt with: the time of the next try is judged at the claim.
+    fn ready_for_worker(&self) -> bool {
+        self.meta.values().any(|m| {
+            matches!(
+                m.delivery_state,
+                DeliveryState::Pending | DeliveryState::Claimed
+            )
+        })
+    }
+
+    /// What the duty officer needs to know about this mailbox, without any text: whether
+    /// letters wait their turn.
+    fn waits_turn(&self, now: u64) -> bool {
+        self.meta
+            .iter()
+            .any(|(id, m)| self.shown_state(id, m, now) == DeliveryState::Pending)
+    }
+
+    fn counts_at(&self, total: usize, now: u64) -> (usize, usize, usize) {
+        let mut unread = 0usize;
+        let mut pending = 0usize;
+        let mut abandoned = 0usize;
+        for (lid, m) in &self.meta {
+            if !m.human_read {
+                unread += 1;
+            }
+            match self.shown_state(lid, m, now) {
+                DeliveryState::Pending | DeliveryState::Claimed => pending += 1,
+                DeliveryState::Abandoned => abandoned += 1,
+                _ => {}
+            }
+        }
+        if self.meta.is_empty() && total > 0 {
+            return (total, total, 0);
+        }
+        (unread, pending, abandoned)
+    }
+
+    fn public_direct_conversation(
+        &self,
+        mailbox: &Mailbox,
+        owner_id: Option<&str>,
+        scope_filter: Option<&str>,
+    ) -> Vec<ConversationTurn> {
+        let Some(owner_id) = owner_id.filter(|id| !id.is_empty()) else {
+            return Vec::new();
+        };
+        let mut turns: Vec<ConversationTurn> = Vec::new();
+        // The reply of each request shown so far, by the letter its turn stands under.
+        let mut replies: Vec<(ReplyKey, String)> = Vec::new();
+
+        for letter in mailbox.chronological_letters() {
+            let Some(meta) = self.meta.get(&letter.id) else {
+                continue;
+            };
+            if meta.delivery_state != DeliveryState::Completed || meta.response_compacted {
+                continue;
+            }
+            if letter.sender.kind != "person"
+                || meta.sender_id != letter.sender.id
+                || letter.sender.id != owner_id
+            {
+                continue;
+            }
+            let is_plain = meta.is_plain();
+            let allowed = if let Some(public) = meta.public {
+                public && letter.sender.id == owner_id
+            } else if is_plain {
+                is_public_direct_source(&meta.source) && is_public_direct_scope(&meta.scope)
+            } else {
+                meta.is_public_dialogue(&letter, owner_id)
+            };
+            if !allowed {
+                continue;
+            }
+            if let Some(wanted_scope) = scope_filter
+                && meta.scope != wanted_scope
+            {
+                continue;
+            }
+            let Some(raw_reply) = meta.response_text.as_deref() else {
+                continue;
+            };
+            let user_text = letter.text.trim();
+            let reply_text = raw_reply.trim();
+            if user_text.is_empty()
+                || reply_text.is_empty()
+                || has_disallowed_control(user_text)
+                || has_disallowed_control(reply_text)
+            {
+                continue;
+            }
+            // Only a letter of an older mailbox (no `public` field) is judged by its text.
+            if meta.public.is_none()
+                && (looks_like_model_json(user_text) || looks_like_model_json(reply_text))
+            {
+                continue;
+            }
+
+            let reply_at = meta
+                .completed_at_ms
+                .map(mailbox::rfc3339_ms)
+                .unwrap_or_else(|| letter.received_at.clone());
+            let current_key = reply_key_for(meta, reply_text);
+
+            let source =
+                is_service_source(&meta.source).then(|| meta.source.trim().to_ascii_lowercase());
+            let user_turn = ConversationTurn {
+                source: source.clone(),
+                letter_id: letter.id.clone(),
+                role: "user",
+                text: user_text.to_owned(),
+                at: letter.received_at,
+                sender_id: meta.sender_id.clone(),
+                scope: meta.scope.clone(),
+            };
+            let assistant_turn = ConversationTurn {
+                source,
+                letter_id: letter.id,
+                role: "assistant",
+                text: reply_text.to_owned(),
+                at: reply_at,
+                sender_id: meta.sender_id.clone(),
+                scope: meta.scope.clone(),
+            };
+
+            // One reply stands after the last of its letters, even with other letters between them.
+            let shown = replies
+                .iter()
+                .find(|(key, _)| is_plain && *key == current_key)
+                .and_then(|(_, under)| {
+                    turns
+                        .iter()
+                        .position(|t| t.role == "assistant" && t.letter_id == *under)
+                });
+            turns.push(user_turn);
+            match shown {
+                Some(at) => {
+                    let reply = turns.remove(at);
+                    turns.push(reply);
+                }
+                None => {
+                    replies.push((current_key, assistant_turn.letter_id.clone()));
+                    turns.push(assistant_turn);
+                }
+            }
+        }
+
+        if turns.len() > MAX_CONVERSATION_TURNS {
+            let start = turns.len() - MAX_CONVERSATION_TURNS;
+            turns.drain(..start);
+        }
+        while turns.first().is_some_and(|t| t.role != "user") {
+            turns.remove(0);
+        }
+        // A model-initiated opening has a routing label, never a captain utterance.
+        turns.retain(|t| {
+            t.role != "user"
+                || !self.meta.get(&t.letter_id).is_some_and(|m| {
+                    m.effective_kind() == DeliveryKind::Opening || m.request_id.starts_with(REPAIR)
+                })
+        });
+        turns
+    }
+
+    fn enrich_at(&self, letter: Letter, now: u64) -> EnrichedLetter {
+        if let Some(meta) = self.meta.get(&letter.id) {
+            let delivery_state = self.shown_state(&letter.id, meta, now);
+            EnrichedLetter {
+                id: letter.id,
+                request_id: meta.request_id.clone(),
+                sender: letter.sender,
+                kind: letter.kind,
+                source: meta.source.clone(),
+                scope: meta.scope.clone(),
+                received_at: letter.received_at,
+                text: letter.text,
+                unread: !meta.human_read,
+                agent_receipt: delivery_state == DeliveryState::Completed,
+                delivery_state,
+                delivery_kind: meta.effective_kind(),
+                has_override: meta.has_override,
+                instruction: None,
+                binding: meta.binding.clone(),
+                response_text: meta.response_text.clone(),
+                response_compacted: meta.response_compacted,
+                completed_at_ms: meta.completed_at_ms,
+                abandoned_at_ms: meta.abandoned_at_ms,
+                error: meta.error.clone(),
+                error_code: meta.error_code.clone(),
+                attempts: meta.attempts,
+            }
+        } else {
+            let sender_id = letter.sender.id.clone();
+            let source = letter.source.unwrap_or_else(|| "direct".into());
+            let scope = format!("direct:{sender_id}");
+            EnrichedLetter {
+                id: letter.id,
+                request_id: String::new(),
+                sender: letter.sender,
+                kind: letter.kind,
+                delivery_kind: infer_delivery_kind(None, &source, &scope),
+                has_override: false,
+                instruction: None,
+                source,
+                scope,
+                received_at: letter.received_at,
+                text: letter.text,
+                unread: letter.unread,
+                agent_receipt: !letter.unread,
+                delivery_state: if letter.unread {
+                    DeliveryState::Pending
+                } else {
+                    DeliveryState::Completed
+                },
+                binding: Binding {
+                    subscription_id: String::new(),
+                    profile_id: None,
+                    machine_id: None,
+                },
+                response_text: None,
+                response_compacted: false,
+                completed_at_ms: None,
+                abandoned_at_ms: None,
+                error: None,
+                error_code: None,
+                attempts: 0,
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct EnrichedLetter {
+    pub(super) id: String,
+    pub(super) request_id: String,
+    pub(super) sender: Party,
+    kind: String,
+    pub(super) source: String,
+    scope: String,
+    received_at: String,
+    pub(super) text: String,
+    unread: bool,
+    agent_receipt: bool,
+    delivery_state: DeliveryState,
+    pub(super) delivery_kind: DeliveryKind,
+    pub(super) has_override: bool,
+    /// Only a claim carries it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) instruction: Option<Value>,
+    binding: Binding,
+    response_text: Option<String>,
+    response_compacted: bool,
+    completed_at_ms: Option<u64>,
+    abandoned_at_ms: Option<u64>,
+    error: Option<String>,
+    /// §29: the stable code of `error`, for the client's own words.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error_code: Option<String>,
+    attempts: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SendBody {
+    id: String,
+    text: String,
+    #[serde(default)]
+    sender: Option<Party>,
+    #[serde(default)]
+    source: Option<String>,
+    #[serde(default)]
+    scope: Option<String>,
+    #[serde(default)]
+    delivery_kind: Option<DeliveryKind>,
+    #[serde(default)]
+    has_override: bool,
+    #[serde(default)]
+    instruction: Option<Value>,
+    binding: Binding,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ClaimBody {
+    binding: Binding,
+    #[serde(default)]
+    holder: Option<String>,
+    #[serde(default)]
+    ttl_ms: Option<u64>,
+    #[serde(default)]
+    prefer_server: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CompleteBody {
+    claim_id: String,
+    response_text: String,
+    binding: Binding,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FailBody {
+    claim_id: String,
+    #[serde(default)]
+    reason: Option<String>,
+    /// §29: the stable code of `reason`; an invalid one is dropped, the text stays.
+    #[serde(default)]
+    reason_code: Option<String>,
+    #[serde(default = "default_true")]
+    ambiguous: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReadBody {
+    #[serde(default)]
+    all: bool,
+    #[serde(default)]
+    ids: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct PageQuery {
+    #[serde(default)]
+    queue: bool,
+    #[serde(default)]
+    before: Option<String>,
+    #[serde(default)]
+    limit: Option<usize>,
+    #[serde(default)]
+    scope: Option<String>,
+}
+
+async fn ready() -> Json<Value> {
+    Json(json!({ "ready": true }))
+}
+
+async fn send(
+    State(state): State<InboxState>,
+    Extension(access): Extension<Access>,
+    Path(recipient): Path<String>,
+    Json(body): Json<SendBody>,
+) -> Result<(StatusCode, Json<Value>), Failure> {
+    if !valid_agent_id(&recipient) {
+        return Err(fail(StatusCode::BAD_REQUEST, "Некорректный получатель"));
+    }
+    if body.id.chars().any(char::is_control) || has_disallowed_control(&body.text) {
+        return Err(fail(
+            StatusCode::BAD_REQUEST,
+            "Некорректный идентификатор или текст письма",
+        ));
+    }
+    let owner = access
+        .user
+        .ok_or_else(|| fail(StatusCode::UNAUTHORIZED, "Войдите в проект"))?;
+    let binding = body.binding.normalized()?;
+    let (sender, default_source) = match body.sender {
+        Some(s) => {
+            if !valid_agent_id(&s.id) {
+                return Err(fail(StatusCode::BAD_REQUEST, "Некорректный отправитель"));
+            }
+            let kind = match s.kind.trim() {
+                "" | "person" => "person".to_owned(),
+                "agent" => "agent".to_owned(),
+                _ => {
+                    return Err(fail(
+                        StatusCode::BAD_REQUEST,
+                        "Некорректный тип отправителя",
+                    ));
+                }
+            };
+            let fallback_src = if kind == "agent" {
+                "colleague"
+            } else {
+                "direct"
+            };
+            let name = sanitize_label(&s.name, 80, &s.id);
+            (
+                Party {
+                    kind,
+                    id: s.id,
+                    name,
+                    role: sanitize_opt(s.role, 64),
+                    department: sanitize_department(s.department),
+                },
+                fallback_src,
+            )
+        }
+        None => (
+            Party {
+                kind: "person".into(),
+                id: sanitize_label(&owner.id, MAX_AGENT_LEN, "user"),
+                name: sanitize_label(&owner.name, 80, &owner.id),
+                role: None,
+                department: None,
+            },
+            "captain",
+        ),
+    };
+    let source = sanitize_label(
+        body.source.as_deref().unwrap_or(default_source),
+        MAX_SOURCE_LEN,
+        default_source,
+    );
+    let default_scope = format!("direct:{}", sender.id);
+    let scope = sanitize_label(
+        body.scope.as_deref().unwrap_or(&default_scope),
+        MAX_SCOPE_LEN,
+        &default_scope,
+    );
+    let delivery_kind = infer_delivery_kind(body.delivery_kind, &source, &scope);
+    let owners_word = owner.owner
+        && sender.kind == "person"
+        && sender.id == owner.id
+        && scope == default_scope
+        && matches!(source.as_str(), "captain" | "direct" | "telegram" | "slack")
+        && matches!(delivery_kind, DeliveryKind::Plain | DeliveryKind::Dialogue);
+    // MEDIA: files named at the end of the text are checked and bound to this letter first.
+    let call = state.media;
+    let place = attachments::Place::sent(&recipient, &source, &scope);
+    let (text, bound) = attachments::bind_at(call, &owner, &place, &body.id, body.text)?;
+    let delivered = deliver(
+        &state,
+        &recipient,
+        Delivery {
+            step: 0,
+            origin: None,
+            request: body.id,
+            text,
+            sender,
+            source,
+            scope,
+            binding,
+            delivery_kind,
+            has_override: body.has_override,
+            instruction: body.instruction,
+            task: None,
+            once: false,
+            owners_word,
+        },
+    )
+    .await;
+    if let Some(bound) = bound {
+        attachments::settle(call, &owner, bound, delivered.is_ok());
+    }
+    delivered
+}
+
+struct Delivery {
+    step: u8,
+    origin: Option<String>,
+    request: String,
+    text: String,
+    sender: Party,
+    source: String,
+    scope: String,
+    binding: Binding,
+    delivery_kind: DeliveryKind,
+    has_override: bool,
+    instruction: Option<Value>,
+    task: Option<Value>,
+    /// Delivered once per request id, whoever sent it and whatever the text (system letters).
+    once: bool,
+    /// See `LetterMeta::owners_word`: only the send route can say it.
+    owners_word: bool,
+}
+
+/// Never persist a complete prompt, response schema or browser-only command.
+fn kept_instruction(
+    instruction: Option<Value>,
+    kind: DeliveryKind,
+) -> Result<Option<Value>, Failure> {
+    let kept = instruction.filter(|v| match kind {
+        DeliveryKind::Plan | DeliveryKind::Schedule | DeliveryKind::Action => true,
+        DeliveryKind::Dialogue => {
+            v["kind"] == "dialogue"
+                && v.as_object().is_some_and(|o| o.len() == 2)
+                && v["instructions"]
+                    .as_str()
+                    .is_some_and(|s| !s.trim().is_empty() && !has_disallowed_control(s))
+        }
+        _ => false,
+    });
+    if kept
+        .as_ref()
+        .is_some_and(|v| v.to_string().len() > MAX_INSTRUCTION_BYTES)
+    {
+        return Err(fail(
+            StatusCode::BAD_REQUEST,
+            "Инструкция письма слишком велика",
+        ));
+    }
+    Ok(kept)
+}
+
+/// What the mailbox refused to write, as the answer to the sender.
+fn refused_write(code: u16) -> Failure {
+    match code {
+        400 => fail(
+            StatusCode::BAD_REQUEST,
+            "Некорректный идентификатор или текст письма",
+        ),
+        409 => fail_code(
+            StatusCode::CONFLICT,
+            "idempotency_conflict",
+            "Идентификатор доставки уже использован с другим текстом",
+            Value::Null,
+        ),
+        507 => fail(
+            StatusCode::INSUFFICIENT_STORAGE,
+            "Превышен предел размера почтового ящика",
+        ),
+        _ => fail(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Не удалось записать письмо в ящик",
+        ),
+    }
+}
+
+fn is_zero(step: &u8) -> bool {
+    *step == 0
+}
+
+/// The record kept beside a new letter, waiting for its first delivery.
+fn pending_meta(letter: &Delivery, instruction: Option<Value>, public: bool) -> LetterMeta {
+    LetterMeta {
+        step: letter.step,
+        origin: letter.origin.clone(),
+        awaits: None,
+        request_id: letter.request.clone(),
+        sender_id: letter.sender.id.clone(),
+        source: letter.source.clone(),
+        scope: letter.scope.clone(),
+        binding: letter.binding.clone(),
+        delivery_state: DeliveryState::Pending,
+        delivery_kind: letter.delivery_kind,
+        has_override: letter.has_override,
+        instruction,
+        owners_word: letter.owners_word,
+        public: Some(public),
+        human_read: false,
+        response_text: None,
+        plan: None,
+        hand_in: None,
+        response_compacted: false,
+        completed_at_ms: None,
+        received_ms: None,
+        batch_id: None,
+        retry: Retry::default(),
+        abandoned_at_ms: None,
+        error: None,
+        error_code: None,
+        attempts: 0,
+        first_claimed_at_ms: None,
+    }
+}
+
+async fn deliver(
+    state: &InboxState,
+    recipient: &str,
+    mut letter: Delivery,
+) -> Result<(StatusCode, Json<Value>), Failure> {
+    state.refuse_excluded(recipient)?;
+    refuse_foreign_conversation(&letter)?;
+    let crew = (state.seats)();
+    letter.binding = off_tab_worker::as_bound(crew.as_ref(), recipient, letter.binding);
+    let instruction = kept_instruction(letter.instruction.take(), letter.delivery_kind)?;
+    let _guard = state.locks.lock(recipient).await?;
+    let mut doc = state.load_doc(recipient).await?;
+    let mut mailbox = doc.load_mailbox()?;
+    let now = state.now();
+    if letter.once && mailbox.has_request(&letter.request) {
+        return Ok((StatusCode::OK, Json(json!({ "created": false }))));
+    }
+    let text = letter.text.trim();
+    let public = LetterMeta::public_at_write(
+        infer_delivery_kind(Some(letter.delivery_kind), &letter.source, &letter.scope),
+        letter.has_override,
+        &letter.source,
+        &letter.scope,
+        &letter.sender,
+    ) && !looks_like_model_json(text);
+    // The greeting's text follows the interface language, its id does not: the same opening asked
+    // again in another language is the same letter (nothing is created or rewritten, the model is
+    // not asked a second time). Any other kind keeps the strict check.
+    let opened = (letter.delivery_kind == DeliveryKind::Opening)
+        .then(|| mailbox.by_request(&letter.request, &letter.sender))
+        .flatten()
+        .filter(|found| {
+            doc.meta
+                .get(&found.id)
+                .is_some_and(|m| m.effective_kind() == DeliveryKind::Opening)
+        })
+        .cloned();
+    let written = match opened {
+        Some(found) => Ok((found, false)),
+        None => mailbox.send_about(
+            &letter.request,
+            &letter.text,
+            letter.sender.clone(),
+            letter.task.take(),
+        ),
+    };
+    let (stored, created) = written.map_err(refused_write)?;
+    let status = if created {
+        doc.sync_mailbox(&mailbox);
+        let mut meta = pending_meta(&letter, instruction, public);
+        meta.received_ms = Some(now);
+        doc.meta.insert(stored.id.clone(), meta);
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    };
+    let enriched = doc.enrich_at(stored, now);
+    let (mailbox_status, _) = doc.effective_status(now);
+    if created {
+        state.save_doc(recipient, doc).await?;
+    }
+    Ok((
+        status,
+        Json(json!({
+            "created": created,
+            "letter": enriched,
+            "mailboxStatus": mailbox_status,
+        })),
+    ))
+}
+
+impl ClaimedBatch {
+    /// What the agent reads: several letters each with the name of its sender (as `combineBatchEntries` does).
+    pub(super) fn message(&self) -> String {
+        if let [only] = self.letters.as_slice() {
+            return only.text.clone();
+        }
+        self.letters
+            .iter()
+            .map(|l| format!("{}: {}", l.sender.name, l.text))
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    }
+
+    /// The person who wrote every letter of the batch, if one did: only then is their history and memory theirs.
+    pub(super) fn one_person(&self) -> Option<&str> {
+        let first = &self.letters.first()?.sender;
+        self.letters
+            .iter()
+            .all(|l| l.sender.kind == "person" && l.sender.id == first.id)
+            .then_some(first.id.as_str())
+    }
+}
+
+pub(super) struct ClaimedBatch {
+    /// The request id of the turn, a new one when the letters are given again with an unknown outcome.
+    pub(super) request_id: String,
+    /// What the agent is told then.
+    pub(super) note: Option<&'static str>,
+    pub(super) claim_id: String,
+    pub(super) expires_at_ms: u64,
+    pub(super) binding: Binding,
+    pub(super) scope: String,
+    pub(super) letters: Vec<EnrichedLetter>,
+    /// A turn on a task, which the server delivers as such.
+    pub(super) task: Option<String>,
+}
+
+async fn claim(
+    State(state): State<InboxState>,
+    Path(recipient): Path<String>,
+    Json(body): Json<ClaimBody>,
+) -> Result<Json<Value>, Failure> {
+    let holder = sanitize_label(
+        body.holder.as_deref().unwrap_or("tab"),
+        MAX_HOLDER_LEN,
+        "tab",
+    );
+    let ttl_ms = body
+        .ttl_ms
+        .unwrap_or(DEFAULT_LEASE_TTL_MS)
+        .clamp(MIN_LEASE_TTL_MS, MAX_LEASE_TTL_MS);
+    let mode = if body.prefer_server {
+        ClaimMode::PreferServer
+    } else {
+        ClaimMode::Client
+    };
+    match claim_inner(&state, &recipient, body.binding, &holder, ttl_ms, mode).await? {
+        None => Ok(Json(json!({
+            "claimed": false,
+            "status": "open",
+            "batch": Value::Null,
+        }))),
+        Some(batch) => {
+            let mut result = json!({
+                "claimId": batch.claim_id,
+                "expiresAtMs": batch.expires_at_ms,
+                "binding": batch.binding,
+                "scope": batch.scope,
+                "letters": batch.letters,
+            });
+            result["requestId"] = json!(batch.request_id);
+            let crew = groups::turn::context(&state, &recipient, &batch).await;
+            let member = (state.seats)().and_then(|c| {
+                c.members
+                    .into_iter()
+                    .find(|m| m["id"] == recipient.as_str())
+            });
+            let own = member.map_or_else(Vec::new, |m| (state.tab_blocks)(&m));
+            let own: Vec<String> = own
+                .iter()
+                .filter(|b| !b.is_empty())
+                .map(|b| app_core::standing::mark(b))
+                .collect();
+            let context: Vec<&str> = batch
+                .note
+                .into_iter()
+                .chain(crew.as_deref())
+                .chain(own.iter().map(String::as_str))
+                .collect();
+            if !context.is_empty() {
+                result["crewContext"] = json!(context.join("\n\n"));
+            }
+            Ok(Json(
+                json!({ "claimed": true, "status": "busy", "batch": result }),
+            ))
+        }
+    }
+}
+
+/// The task whose work the letter asks for; such a letter goes alone.
+fn work_task(letter: &Letter) -> Option<&str> {
+    let task = letter.task.as_ref().filter(|task| task["turn"] == "work")?;
+    task["id"].as_str()
+}
+
+fn select_claim_batch(
+    doc: &MailboxFile,
+    pending_letters: Vec<Letter>,
+    binding: &Binding,
+) -> Result<Option<(Vec<Letter>, Binding, String)>, Failure> {
+    let Some(head) = pending_letters.first() else {
+        return Ok(None);
+    };
+    let head_meta = doc.meta.get(&head.id);
+    let head_binding = head_meta.map(|m| m.binding.clone()).unwrap_or(Binding {
+        subscription_id: String::new(),
+        profile_id: None,
+        machine_id: None,
+    });
+    // No machine and "local" are one machine; the lease keeps what the claimer says.
+    if !off_tab_worker::bindings_match(&head_binding, binding) {
+        return Err(fail_code(
+            StatusCode::CONFLICT,
+            "binding_mismatch",
+            "Профиль или машина агента изменились. Автоперенос запрещён.",
+            json!({ "expected": head_binding, "actual": binding }),
+        ));
+    }
+    let head_scope = head_meta
+        .map(|m| m.scope.clone())
+        .unwrap_or_else(|| format!("direct:{}", head.sender.id));
+    // A letter of the board is answered by itself: one answer cannot serve two.
+    let head_is_plain = head_meta.is_none_or(LetterMeta::is_plain)
+        && work_task(head).is_none()
+        && head.sender.id != "task-turns";
+    // A turn that may have begun is given again as it was: the same letters, no others.
+    if let Some(batch) = head_meta
+        .filter(|m| m.retry.begun())
+        .map(|m| m.batch_id.clone())
+    {
+        let head_id = head.id.clone();
+        let chosen = pending_letters
+            .into_iter()
+            .filter(|l| {
+                l.id == head_id
+                    || batch.is_some() && doc.meta.get(&l.id).is_some_and(|m| m.batch_id == batch)
+            })
+            .collect();
+        return Ok(Some((chosen, binding.clone(), head_scope)));
+    }
+    // A plain letter takes every other waiting one of its conversation with it, whoever wrote it, as far as
+    // one request holds; any other letter goes alone.
+    let size = |l: &Letter| l.sender.name.chars().count() + l.text.chars().count() + 4;
+    let mut rest = pending_letters.into_iter();
+    let mut chosen: Vec<Letter> = rest.next().into_iter().collect();
+    let mut total: usize = chosen.iter().map(size).sum();
+    for letter in rest.filter(|_| head_is_plain) {
+        let same = doc.meta.get(&letter.id).is_some_and(|m| {
+            m.delivery_state == DeliveryState::Pending
+                && m.is_plain()
+                && !m.retry.begun()
+                && work_task(&letter).is_none()
+                && off_tab_worker::bindings_match(&m.binding, &head_binding)
+                && m.scope == head_scope
+                // Answers to different letters of the board never go together.
+                && m.origin.as_ref() == head_meta.and_then(|h| h.origin.as_ref())
+        });
+        if !same {
+            continue;
+        }
+        total += size(&letter);
+        if total > MAX_BATCH_CHARS || chosen.len() == MAX_BATCH_LETTERS {
+            break;
+        }
+        chosen.push(letter);
+    }
+    Ok(Some((chosen, binding.clone(), head_scope)))
+}
+
+enum ClaimMode {
+    Client,
+    PreferServer,
+    Worker,
+}
+
+async fn claim_inner(
+    state: &InboxState,
+    recipient: &str,
+    binding: Binding,
+    holder: &str,
+    ttl_ms: u64,
+    mode: ClaimMode,
+) -> Result<Option<ClaimedBatch>, Failure> {
+    if !valid_agent_id(recipient) {
+        return Err(fail(StatusCode::BAD_REQUEST, "Некорректный получатель"));
+    }
+    let binding = binding.normalized()?;
+    if binding.subscription_id.is_empty() {
+        return Err(fail_code(
+            StatusCode::CONFLICT,
+            "unbound",
+            "Агенту не назначена подписка",
+            Value::Null,
+        ));
+    }
+    // A server that is going takes no letter, and asks nothing of one: the next start does.
+    if (state.leaving)() {
+        return Ok(None);
+    }
+    let holder = sanitize_label(holder, MAX_HOLDER_LEN, "tab");
+    let worker = matches!(mode, ClaimMode::Worker);
+    let ttl_ms = ttl_ms.clamp(MIN_LEASE_TTL_MS, MAX_LEASE_TTL_MS);
+
+    state.refuse_excluded(recipient)?;
+    let _guard = state.locks.lock(recipient).await?;
+    if state.is_paused() {
+        return Err(fail_code(
+            StatusCode::SERVICE_UNAVAILABLE,
+            app_core::pause::REFUSED_CODE,
+            app_core::pause::REFUSED_MESSAGE,
+            Value::Null,
+        ));
+    }
+    let pause_epoch = state.current_pause_epoch();
+    let mut doc = state.load_doc(recipient).await?;
+    let now = state.now();
+    if let Some(lease) = doc.lease.as_ref()
+        && let Some(parked) = lease.parked_response.clone()
+    {
+        // Also when the agent was moved during the pause: the answer is paid for, and unconfirmed it would lock the box.
+        settle_complete(state, recipient, doc, &parked, now).await?;
+        doc = state.load_doc(recipient).await?;
+    }
+    // A lease of the server whose task is gone (a restart, a turn that could not be settled) is released.
+    // The worker is the one task of its agent, so any lease of the server it finds is such. A lease from before
+    // this start is nobody's, a tab's too: its turn ran in the process that has ended.
+    let orphan = doc.lease.as_ref().is_some_and(|l| {
+        l.claimed_at_ms < state.started_ms
+            || l.holder == off_tab::HOLDER && (worker || !state.off_tab.is_running(recipient))
+    });
+    if orphan {
+        doc.release(now, pause_epoch);
+    }
+    if doc.transition_expired_lease(now, pause_epoch) || orphan {
+        state.save_doc(recipient, doc.clone()).await?;
+    }
+    if let Some(lease) = &doc.lease {
+        return Err(fail_code(
+            StatusCode::CONFLICT,
+            "busy",
+            "Агент уже обрабатывает пакет",
+            json!({ "expiresAtMs": lease.expires_at_ms }),
+        ));
+    }
+    let crew = (state.seats)();
+    loop {
+        doc.clear_waits(pause_epoch, &binding);
+        let mailbox = doc.load_mailbox()?;
+        let mut pending_letters = mailbox.pull_where(|id| !doc.waits(id, now)).map_err(|_| {
+            fail(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Не удалось получить очередь писем",
+            )
+        })?;
+        // A letter only a tab can deliver keeps its place and stands in nobody's way.
+        if matches!(mode, ClaimMode::Worker) {
+            // Only what the server can deliver, under whatever binding: a tab's letter has only its label here.
+            let own = |l: &Letter| {
+                doc.meta
+                    .get(&l.id)
+                    .is_some_and(|m| m.retry.lost || off_tab_worker::can_deliver(m, l))
+            };
+            pending_letters.retain(own);
+            if pending_letters.is_empty()
+                && !mailbox
+                    .pull_where(|_| true)
+                    .is_ok_and(|all| all.iter().any(own))
+            {
+                state.off_tab.observe(recipient, false);
+            }
+        }
+        // Nothing is due: the worker does not read the box again before the next try.
+        if worker && pending_letters.is_empty() {
+            let next = doc
+                .meta
+                .values()
+                .filter(|m| m.delivery_state == DeliveryState::Pending)
+                .filter_map(|m| m.retry.at_ms)
+                .filter(|at| *at > now)
+                .min();
+            if let Some(at) = next {
+                state
+                    .off_tab
+                    .wait_until(recipient, at, state.stamp(recipient, &binding));
+            }
+        }
+        // A tab with an ephemeral prompt still owns that turn. New clients leave durable
+        // letters to the server and wait for the receipt, so closing the tab cannot cut the call.
+        let Some(head) = pending_letters.first() else {
+            return Ok(None);
+        };
+        let Some(meta) = doc.meta.get(&head.id) else {
+            return Ok(None);
+        };
+        let moved = !off_tab_worker::bindings_match(&meta.binding, &binding);
+        let rebound = moved && off_tab_worker::crew_runs(crew.as_ref(), recipient, &binding);
+        let mut given = binding.clone();
+        if !moved || rebound {
+            let ready = meta.retry.lost || off_tab_worker::can_deliver(meta, head);
+            match mode {
+                ClaimMode::PreferServer if ready => return Ok(None),
+                ClaimMode::Worker if !moved => given = meta.binding.clone(),
+                _ => {}
+            }
+        }
+        if meta.retry.check || meta.retry.lost {
+            let ids: Vec<String> = pending_letters
+                .iter()
+                .filter(|l| {
+                    l.id == head.id
+                        || meta.batch_id.is_some()
+                            && doc
+                                .meta
+                                .get(&l.id)
+                                .is_some_and(|m| m.batch_id == meta.batch_id)
+                })
+                .map(|l| l.id.clone())
+                .collect();
+            let lost = meta.retry.lost;
+            // A turn on a task, or on a colleague's question, is tried three times.
+            let spent = (work_task(head).is_some() || meta.step % 2 == 1)
+                && meta.retry.failures >= TASK_TRIES;
+            match recover::ask(state, recipient, &doc, &ids).await {
+                recover::Turn::Answered(reply) => {
+                    recover::answer(state, recipient, doc, &ids, &reply).await?;
+                    doc = state.load_doc(recipient).await?;
+                }
+                recover::Turn::Wait => {
+                    for id in &ids {
+                        if let Some(m) = doc.meta.get_mut(id) {
+                            m.retry.at_ms = Some(now.saturating_add(CHECK_MS));
+                        }
+                    }
+                    state.save_doc(recipient, doc).await?;
+                    return Ok(None);
+                }
+                _ if lost || spent => {
+                    let scope = meta.scope.clone();
+                    let mut mailbox = mailbox;
+                    close(&mut doc, &mut mailbox, &ids, now)?;
+                    for id in ids.iter().filter(|_| spent) {
+                        if let Some(m) = doc.meta.get_mut(id) {
+                            m.error_code = Some("turns_lost".into());
+                        }
+                    }
+                    state.save_doc(recipient, doc).await?;
+                    groups::settled(state, &scope);
+                    groups::turn::bounce_later(state, recipient);
+                    doc = state.load_doc(recipient).await?;
+                }
+                turn => {
+                    // A local model takes no money: a turn of its own costs nothing to repeat.
+                    let free = (state.seats)().is_some_and(|crew| {
+                        let member = crew.members.iter().find(|m| m["id"] == recipient);
+                        member.is_some_and(|m| {
+                            crew.subscriptions.iter().any(|s| {
+                                s["id"] == m["subscriptionId"] && s["provider"] == "local_model"
+                            })
+                        })
+                    });
+                    let paid = !free && !matches!(turn, recover::Turn::NotSent);
+                    for id in &ids {
+                        if let Some(m) = doc.meta.get_mut(id) {
+                            m.retry.check = false;
+                            // A pause that ended or another binding since the loss leaves no wait, as in `clear_waits`.
+                            let stays = m.retry.epoch == pause_epoch && !moved;
+                            // Every update restarts the ship: the first turn it cuts goes again at once.
+                            let cut = m.cut_by_restart(state.started_ms);
+                            let waits = m.retry.failures.checked_sub(1 + u32::from(cut));
+                            m.retry.at_ms = waits.filter(|_| stays).map(|_| {
+                                // Only losses of a turn that may have been sent make it longer.
+                                let n = m.retry.again.saturating_sub(u32::from(cut));
+                                let doubled = (RETRY_MS << n.min(9)).min(RETRY_MAX_MS);
+                                now.saturating_add(if paid { doubled } else { RETRY_MS })
+                            });
+                            m.retry.epoch = pause_epoch;
+                            if matches!(turn, recover::Turn::Unknown) {
+                                m.retry.again = m.retry.again.saturating_add(1);
+                            }
+                        }
+                    }
+                    state.save_doc(recipient, doc.clone()).await?;
+                }
+            }
+            continue;
+        }
+        if rebound {
+            for m in doc.meta.values_mut() {
+                if m.delivery_state == DeliveryState::Pending && !m.retry.check {
+                    m.binding = binding.clone();
+                }
+            }
+        }
+        let Some((chosen, head_binding, head_scope)) =
+            select_claim_batch(&doc, pending_letters, &given)?
+        else {
+            return Ok(None);
+        };
+        let batch = record_claim(
+            &mut doc,
+            chosen,
+            head_binding,
+            head_scope,
+            holder,
+            now,
+            ttl_ms,
+            pause_epoch,
+            state.started_ms,
+        )?;
+        state.save_doc(recipient, doc).await?;
+        return Ok(Some(batch));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn record_claim(
+    doc: &mut MailboxFile,
+    chosen: Vec<Letter>,
+    binding: Binding,
+    scope: String,
+    holder: String,
+    now: u64,
+    ttl_ms: u64,
+    pause_epoch: u64,
+    started_ms: u64,
+) -> Result<ClaimedBatch, Failure> {
+    let claim_id = new_claim_id()?;
+    let expires_at_ms = now.saturating_add(ttl_ms);
+    let task = chosen.first().and_then(work_task).map(str::to_owned);
+    let letter_ids: Vec<String> = chosen.iter().map(|l| l.id.clone()).collect();
+    for lid in &letter_ids {
+        if let Some(m) = doc.meta.get_mut(lid) {
+            m.delivery_state = DeliveryState::Claimed;
+            m.attempts = m.attempts.saturating_add(1);
+            m.first_claimed_at_ms.get_or_insert(now);
+            m.error = None;
+            m.error_code = None;
+        }
+    }
+    let request_id = recover::turn_id(doc, &letter_ids);
+    let repeated: Vec<&LetterMeta> = letter_ids
+        .iter()
+        .filter_map(|id| doc.meta.get(id))
+        .filter(|m| m.retry.again > 0)
+        .collect();
+    let cut = repeated.iter().any(|m| m.cut_by_restart(started_ms));
+    let note = repeated
+        .first()
+        .map(|_| if cut { CUT_NOTE } else { REPEAT_NOTE });
+    doc.lease = Some(ActiveLease {
+        claim_id: claim_id.clone(),
+        holder,
+        letter_ids,
+        binding: binding.clone(),
+        scope: scope.clone(),
+        claimed_at_ms: now,
+        expires_at_ms,
+        pause_epoch: Some(pause_epoch),
+        parked_response: None,
+    });
+    let letters = chosen
+        .into_iter()
+        .map(|l| {
+            let held = doc.meta.get(&l.id).and_then(|m| m.instruction.clone());
+            let mut e = doc.enrich_at(l, now);
+            e.instruction = held;
+            e
+        })
+        .collect();
+    Ok(ClaimedBatch {
+        task,
+        request_id,
+        note,
+        claim_id,
+        expires_at_ms,
+        binding,
+        scope,
+        letters,
+    })
+}
+
+async fn complete(
+    State(state): State<InboxState>,
+    Path(recipient): Path<String>,
+    Json(body): Json<CompleteBody>,
+) -> Result<Json<Value>, Failure> {
+    complete_inner(
+        &state,
+        &recipient,
+        &body.claim_id,
+        &body.response_text,
+        body.binding,
+    )
+    .await
+    .map(Json)
+}
+
+/// The answer as a letter keeps it; `None` when it cannot be kept.
+fn usable_reply(raw: &str) -> Option<&str> {
+    let text = raw.trim();
+    (!text.is_empty() && text.len() <= app_platform::TEXT_BYTES && !has_disallowed_control(text))
+        .then_some(text)
+}
+
+pub(super) async fn complete_inner(
+    state: &InboxState,
+    recipient: &str,
+    claim_id: &str,
+    raw_response_text: &str,
+    binding: Binding,
+) -> Result<Value, Failure> {
+    if !valid_agent_id(recipient) {
+        return Err(fail(StatusCode::BAD_REQUEST, "Некорректный получатель"));
+    }
+    let binding = binding.normalized()?;
+    let Some(response_text) = usable_reply(raw_response_text) else {
+        return Err(fail(
+            StatusCode::BAD_REQUEST,
+            "Ответ агента не может быть пустым или слишком длинным",
+        ));
+    };
+
+    state.refuse_excluded(recipient)?;
+    let _guard = state.locks.lock(recipient).await?;
+    let mut doc = state.load_doc(recipient).await?;
+    let now = state.now();
+
+    let lease = require_lease(&doc, claim_id)?;
+    if lease.over(now) {
+        doc.transition_expired_lease(now, state.current_pause_epoch());
+        state.save_doc(recipient, doc).await?;
+        return Err(fail_code(
+            StatusCode::CONFLICT,
+            "lease_expired",
+            "Срок захвата истёк до подтверждения",
+            Value::Null,
+        ));
+    }
+    if let Some(parked) = lease.parked_response.clone() {
+        if state.is_paused() {
+            return Err(fail_code(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "paused",
+                "Работа на паузе; ответ сохранён и будет подтверждён после возобновления",
+                json!({ "parked": true }),
+            ));
+        }
+        return settle_complete(state, recipient, doc, &parked, now).await;
+    }
+    if state.is_paused() || lease.pause_epoch.is_some_and(|g| state.paused_since(g)) {
+        return park_on_pause(state, recipient, doc, &lease, response_text, &binding).await;
+    }
+    if lease.binding != binding {
+        return Err(fail_code(
+            StatusCode::CONFLICT,
+            "binding_mismatch",
+            "Профиль или машина изменились; письмо не подтверждено",
+            json!({ "expected": lease.binding, "actual": binding }),
+        ));
+    }
+    settle_complete(state, recipient, doc, response_text, now).await
+}
+
+/// The officer's change of the board: whether it was written, and what the board refused, empty when it
+/// took all.
+async fn change_board(agent: &str, act: &str) -> (bool, String) {
+    let who = app_platform::documents::crew_principal(agent, agent);
+    let input = json!({ "agent": agent, "answer": act });
+    let done = tokio::task::spawn_blocking(move || {
+        app_platform::operations::call(
+            "shared/assignments",
+            &who,
+            "officer",
+            input,
+            super::resources(),
+        )
+    })
+    .await;
+    match done {
+        Ok(Ok(done)) => (
+            done["outcome"] == "written",
+            done["refused"].as_str().unwrap_or_default().to_owned(),
+        ),
+        _ => (false, "the board cannot be reached now".to_owned()),
+    }
+}
+
+/// Unit tests keep no crew record: theirs is the officer of the default crew.
+fn officer_now() -> Option<String> {
+    if cfg!(test) {
+        return Some("mira".to_owned());
+    }
+    app_platform::documents::first_officer("shared/crew")
+}
+
+fn crew_hire_step(input: &Value) -> Value {
+    let who = app_platform::documents::crew_principal("inbox", "inbox");
+    let (input, from) = (input.clone(), super::resources());
+    let done = if input["do"] == "approve" {
+        app_platform::operations::call("shared/plan-start", &who, "approve", input, from)
+    } else {
+        app_platform::operations::call("shared/crew", &who, "hire_step", input, from)
+    };
+    done.unwrap_or_default()
+}
+
+/// The crew's step, off the runtime's own threads: it reads the crew and may ask a client for its models.
+async fn hire_step(state: &InboxState, input: Value) -> Value {
+    let step = Arc::clone(&state.hiring);
+    tokio::task::spawn_blocking(move || step(&input))
+        .await
+        .unwrap_or_default()
+}
+
+async fn park_on_pause(
+    state: &InboxState,
+    recipient: &str,
+    mut doc: MailboxFile,
+    lease: &ActiveLease,
+    response_text: &str,
+    binding: &Binding,
+) -> Result<Value, Failure> {
+    let parked = lease.binding == *binding;
+    if parked && let Some(held) = doc.lease.as_mut() {
+        held.parked_response = Some(response_text.to_owned());
+        held.expires_at_ms = u64::MAX;
+        state.save_doc(recipient, doc).await?;
+    }
+    Err(fail_code(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "paused",
+        "Работа на паузе; письмо не подтверждено",
+        json!({ "parked": parked }),
+    ))
+}
+
+/// The request id of the letter that tells the officer why no card opened; its words are never shown.
+const REPAIR: &str = "refused-";
+
+async fn settle_complete(
+    state: &InboxState,
+    recipient: &str,
+    mut doc: MailboxFile,
+    text: &str,
+    now: u64,
+) -> Result<Value, Failure> {
+    let leased = doc.lease.as_ref().map_or(&[][..], |l| &l.letter_ids);
+    // Kept with the answer itself, whichever way it came: the round of hiring tells the crew, outside this lock.
+    let owed = (state.officer().as_deref() == Some(recipient)).then(|| {
+        let requests: Vec<&str> = leased
+            .iter()
+            .filter_map(|id| doc.meta.get(id))
+            .map(|m| m.request_id.as_str())
+            .collect();
+        json!({
+            "do": "apply",
+            "agent": recipient,
+            "requestId": off_tab_worker::batch_request_id(&requests),
+            "text": text,
+        })
+    });
+    // The officer's acts are cut out of any answer of theirs in one place: the chat, the history and a
+    // messenger keep the words.
+    let scope = doc
+        .lease
+        .as_ref()
+        .map_or("", |l| l.scope.as_str())
+        .to_owned();
+    let mut said = Value::Null;
+    if owed.is_some() {
+        // Every letter of the batch: one that is not the owner's word takes the mark from the whole answer.
+        let owners = leased
+            .iter()
+            .all(|id| doc.meta.get(id).is_some_and(|m| m.owners_word));
+        let step = json!({ "do": "said", "text": text, "ownersWord": owners });
+        said = hire_step(state, step).await;
+    }
+    // Outside the captain's own talk no repair letter follows, so a block that cannot be read is left as written.
+    if !scope.starts_with("direct:") && said["refused"].is_string() {
+        said = Value::Null;
+    }
+    let mut text = said["text"].as_str().unwrap_or(text);
+    let mut unread = said["refused"].as_str();
+    // A yes counts for the plan that is shown; "we start" never stands in the chat with nothing to start.
+    let mut start = None;
+    // What the officer is told when their yes started nothing.
+    let mut idle = None;
+    if said["go"] == true {
+        // A plan finished after the captain's words is one they have not seen.
+        let said_at = leased
+            .iter()
+            .filter_map(|id| doc.meta.get(id)?.received_ms)
+            .max()
+            .unwrap_or(u64::MAX);
+        match read::plan_open(state, &doc, &scope, said_at).await? {
+            // The server starts it, told like a hire until it is done: no page need be open.
+            Some(Some((id, plan))) => {
+                start = Some(json!({
+                    "do": "approve", "requestId": format!("approve-{id}"), "id": id, "plan": plan,
+                    "since": now,
+                }));
+            }
+            // A second yes: the officer's words stay, they are true.
+            Some(None) => {
+                idle = Some("Your yes started nothing new: the plan shown last is started already. Do not show it again.".to_owned());
+            }
+            None => {
+                text = said["unshown"].as_str().unwrap_or(text);
+                unread = Some("no plan is shown yet, show it");
+            }
+        }
+    }
+    let mut refused = String::new();
+    if let Some(act) = said["tasks"].as_str() {
+        let (written, why) = change_board(recipient, act).await;
+        // An act without words still answers: an empty answer would hide the letter it answers.
+        if text.is_empty() {
+            let word = if written && why.is_empty() {
+                "done"
+            } else {
+                "kept"
+            };
+            text = said[word].as_str().unwrap_or_default();
+        }
+        refused = why;
+    }
+    let post = groups::turn::split(&doc, leased, text)?;
+    let text = post.as_ref().map_or(text, |p| p.reply.trim());
+    let (mailbox, lease) = doc.settle_lease(text, now)?;
+    doc.remember(&mailbox, &lease, text, now);
+    doc.answers_owed.extend(owed);
+    // Lost only if the box cannot take it: the turn itself stands.
+    let concluded = post
+        .as_ref()
+        .and_then(|p| p.conclude(&mut doc, &lease.letter_ids, now));
+    for id in lease.letter_ids.iter().chain(&concluded) {
+        if let Some(meta) = doc.meta.get_mut(id) {
+            meta.plan = said["plan"].as_str().map(str::to_owned);
+        }
+    }
+    // What drew no card or what the board did not take goes back to the officer, once: not from the letter
+    // that told it. A plan is told in the captain's own talk, so the repaired one is shown there.
+    let again = !lease.letter_ids.iter().any(|id| {
+        doc.meta
+            .get(id)
+            .is_some_and(|m| m.request_id.starts_with(REPAIR))
+    });
+    let captain = scope.strip_prefix("direct:").and_then(|person| {
+        let letters = mailbox.chronological_letters();
+        let asked = letters
+            .into_iter()
+            .find(|l| lease.letter_ids.contains(&l.id) && l.sender.id == person)?;
+        Some(asked.sender)
+    });
+    // Whoever said yes is whose talk hears why it could not start.
+    if let (Some(start), Some(captain)) = (start.as_mut(), captain.as_ref()) {
+        start["captain"] = json!(captain);
+    }
+    // A new start takes the place of one that could not pass: both must not be carried out later.
+    if start.is_some() {
+        doc.answers_owed.retain(|owed| owed["do"] != "approve");
+    }
+    doc.answers_owed.extend(start.clone());
+    let unread = unread
+        .map(|why| {
+            format!("The block of your last answer was not taken: {why}. Send it again with a few words.")
+        })
+        .or(idle)
+        .zip(captain)
+        .filter(|_| again);
+    let told = format!("{REPAIR}{}", lease.claim_id);
+    state.save_doc(recipient, doc).await?;
+    groups::settled(state, &lease.scope);
+    // A started plan is closed: it is offered by no card, and a later yes does not start it again. A plan
+    // finished after it stays open.
+    if let (Some(person), Some(through)) = (
+        scope.strip_prefix("direct:"),
+        start.as_ref().and_then(|start| start["id"].as_str()),
+    ) {
+        let talk = format!("direct:{recipient}");
+        let closed = read::close_plan(state, person, talk, through.to_owned()).await;
+        if closed.is_err() {
+            eprintln!("[inbox] a started plan stayed open");
+        }
+    }
+    if let Some((why, captain)) = unread {
+        // Apart: this agent's lock is still held here.
+        let (state, agent) = (state.clone(), recipient.to_owned());
+        tokio::spawn(async move {
+            if !state.put_repair_letter(&agent, captain, &told, &why).await {
+                eprintln!("[inbox] the officer could not be told why their block was not taken");
+            }
+        });
+    } else if again && !refused.is_empty() {
+        let (state, agent) = (state.clone(), recipient.to_owned());
+        let why = format!("The board did not take this of what you asked: {refused}");
+        tokio::spawn(async move {
+            if port::send(&state, "task-turns", &agent, &told, &why, None)
+                .await
+                .is_err()
+            {
+                eprintln!("[inbox] the officer could not be told what the board refused");
+            }
+        });
+    }
+    let result = json!({
+        "status": "open",
+        "letterIds": lease.letter_ids,
+        "responseText": text,
+        "completedAtMs": now,
+    });
+    if let Some(post) = post {
+        // Apart: it writes into another mailbox, and this agent's lock is still held here.
+        let (state, agent) = (state.clone(), recipient.to_owned());
+        tokio::spawn(async move { post.publish(&state, &agent, &lease.letter_ids).await });
+    }
+    Ok(result)
+}
+
+/// Notes what a work turn handed in beside the letters of its claim, before they are answered.
+async fn keep_hand_in(
+    state: &InboxState,
+    recipient: &str,
+    claim_id: &str,
+    hand_in: Value,
+) -> Result<(), Failure> {
+    let _guard = state.locks.lock(recipient).await?;
+    let mut doc = state.load_doc(recipient).await?;
+    for id in require_lease(&doc, claim_id)?.letter_ids {
+        if let Some(m) = doc.meta.get_mut(&id) {
+            m.hand_in = Some(hand_in.clone());
+        }
+    }
+    state.save_doc(recipient, doc).await
+}
+
+async fn fail_claim(
+    State(state): State<InboxState>,
+    Path(recipient): Path<String>,
+    Json(body): Json<FailBody>,
+) -> Result<Json<Value>, Failure> {
+    fail_inner(
+        &state,
+        &recipient,
+        &body.claim_id,
+        body.reason.as_deref(),
+        body.reason_code.as_deref(),
+        body.ambiguous,
+    )
+    .await
+    .map(Json)
+}
+
+pub(super) async fn fail_inner(
+    state: &InboxState,
+    recipient: &str,
+    claim_id: &str,
+    raw_reason: Option<&str>,
+    raw_reason_code: Option<&str>,
+    ambiguous: bool,
+) -> Result<Value, Failure> {
+    if !valid_agent_id(recipient) {
+        return Err(fail(StatusCode::BAD_REQUEST, "Некорректный получатель"));
+    }
+    let reason = sanitize_label(
+        raw_reason.unwrap_or("Неопределённый сбой доставки"),
+        MAX_REASON_LEN,
+        "Неопределённый сбой доставки",
+    );
+    let reason_code = raw_reason_code
+        .filter(|code| app_core::protocol::valid_refusal_code(code))
+        .map(str::to_owned);
+
+    let _guard = state.locks.lock(recipient).await?;
+    let mut doc = state.load_doc(recipient).await?;
+    let now = state.now();
+
+    let lease = require_lease(&doc, claim_id)?;
+    // A turn that may have begun and fails as the server goes was broken off by it: the claim stays, and the
+    // next start judges it.
+    if ambiguous && (state.leaving)() {
+        return Ok(json!({ "status": "open", "letterIds": lease.letter_ids, "reason": reason }));
+    }
+    doc.lease = None;
+    let epoch = state.current_pause_epoch();
+    doc.requeue(&lease, now, epoch, ambiguous);
+    // The answer is gone over there, and nothing kept here tells of it: the same request id would only be
+    // refused again.
+    if reason_code.as_deref() == Some("outcome_unknown") {
+        for id in &lease.letter_ids {
+            if let Some(m) = doc.meta.get_mut(id) {
+                m.retry.cut = true;
+                m.retry.again = m.retry.again.saturating_add(1);
+            }
+        }
+    }
+    // F96: a letter that met the closed door of a server leaving for a new version has not failed: the next
+    // start takes it at once, before the ones that came after it.
+    if reason_code.as_deref() == Some("restarting") {
+        for id in &lease.letter_ids {
+            if let Some(m) = doc.meta.get_mut(id) {
+                m.retry.at_ms = None;
+            }
+        }
+    }
+    // A busy line frees by itself, soon.
+    if reason_code.as_deref() == Some("busy") {
+        for id in &lease.letter_ids {
+            if let Some(m) = doc.meta.get_mut(id) {
+                m.retry.at_ms = Some(now.saturating_add(CHECK_MS));
+            }
+        }
+    }
+    if reason_code.as_deref() == Some("instructions_lost") {
+        for id in &lease.letter_ids {
+            if let Some(m) = doc.meta.get_mut(id) {
+                m.retry.lost = true;
+            }
+        }
+    }
+    // Why it waits, told beside the waiting letter until it is taken again.
+    for id in &lease.letter_ids {
+        if let Some(m) = doc.meta.get_mut(id) {
+            m.error_code.clone_from(&reason_code);
+        }
+    }
+    doc.waiting_owner_action = reason_code.filter(|c| c.starts_with("owner_action_"));
+    let payload = json!({ "status": "open", "letterIds": lease.letter_ids, "reason": reason });
+    state.save_doc(recipient, doc).await?;
+    Ok(payload)
+}
+
+/// A task's turn that did not start: its letter leaves with why, and the board asks again with a new one.
+pub(super) async fn give_up(
+    state: &InboxState,
+    recipient: &str,
+    claim_id: &str,
+    why: &str,
+) -> Result<(), Failure> {
+    let _guard = state.locks.lock(recipient).await?;
+    let mut doc = state.load_doc(recipient).await?;
+    let now = state.now();
+    let lease = require_lease(&doc, claim_id)?;
+    doc.lease = None;
+    let mut mailbox = doc.load_mailbox()?;
+    close(&mut doc, &mut mailbox, &lease.letter_ids, now)?;
+    for id in &lease.letter_ids {
+        if let Some(m) = doc.meta.get_mut(id) {
+            m.error_code = Some(why.to_owned());
+        }
+    }
+    state.save_doc(recipient, doc).await?;
+    groups::settled(state, &lease.scope);
+    Ok(())
+}
+
+/// A command without its instruction can never be given: it leaves the queue unanswered.
+fn close(
+    doc: &mut MailboxFile,
+    mailbox: &mut Mailbox,
+    ids: &[String],
+    now: u64,
+) -> Result<(), Failure> {
+    let changed = mailbox.abandon(ids).map_err(|_| {
+        fail(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Не удалось снять письма с обработки в хранилище",
+        )
+    })?;
+    if changed {
+        doc.sync_mailbox(mailbox);
+    }
+    for lid in ids {
+        if let Some(m) = doc.meta.get_mut(lid) {
+            m.delivery_state = DeliveryState::Abandoned;
+            m.instruction = None;
+            m.abandoned_at_ms = Some(now);
+        }
+    }
+    Ok(())
+}
+
+async fn mark_read(
+    State(state): State<InboxState>,
+    Path(recipient): Path<String>,
+    Json(body): Json<ReadBody>,
+) -> Result<Json<Value>, Failure> {
+    if !valid_agent_id(&recipient) {
+        return Err(fail(StatusCode::BAD_REQUEST, "Некорректный получатель"));
+    }
+    let _guard = state.locks.lock(&recipient).await?;
+    let mut doc = state.load_doc(&recipient).await?;
+    let mut mailbox = doc.load_mailbox()?;
+
+    match mailbox.mark_checked(body.all, &body.ids, false) {
+        Ok((_, mailbox_changed)) => {
+            if mailbox_changed {
+                doc.sync_mailbox(&mailbox);
+            }
+            let mut meta_changed = false;
+            if body.all {
+                for m in doc.meta.values_mut() {
+                    if !m.human_read {
+                        m.human_read = true;
+                        meta_changed = true;
+                    }
+                }
+            } else {
+                for id in &body.ids {
+                    if let Some(m) = doc.meta.get_mut(id)
+                        && !m.human_read
+                    {
+                        m.human_read = true;
+                        meta_changed = true;
+                    }
+                }
+            }
+            let (unread_count, _, _) = doc.counts_at(0, state.now());
+            if mailbox_changed || meta_changed {
+                state.save_doc(&recipient, doc).await?;
+            }
+            Ok(Json(json!({ "unreadCount": unread_count })))
+        }
+        Err(400) => Err(fail(
+            StatusCode::BAD_REQUEST,
+            "Укажите либо all, либо список писем",
+        )),
+        Err(404) => Err(fail(StatusCode::NOT_FOUND, "Письмо не найдено")),
+        Err(507) => Err(fail(
+            StatusCode::INSUFFICIENT_STORAGE,
+            "Недостаточно места для сохранения",
+        )),
+        Err(_) => Err(fail(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Не удалось отметить прочтение",
+        )),
+    }
+}
+
+fn load_page_selection(
+    doc: &MailboxFile,
+    mailbox: &Mailbox,
+    queue: bool,
+    before: &str,
+    limit: usize,
+    now: u64,
+) -> Result<mailbox::Page, u16> {
+    if queue {
+        mailbox.page_where(before, limit, |id| {
+            doc.meta.get(id).is_none_or(|m| {
+                matches!(
+                    doc.shown_state(id, m, now),
+                    DeliveryState::Pending | DeliveryState::Claimed
+                )
+            })
+        })
+    } else {
+        mailbox.page(before, limit)
+    }
+}
+
+async fn page(
+    State(state): State<InboxState>,
+    Extension(access): Extension<Access>,
+    Path(recipient): Path<String>,
+    Query(query): Query<PageQuery>,
+) -> Result<Json<Value>, Failure> {
+    if !valid_agent_id(&recipient) {
+        return Err(fail(StatusCode::BAD_REQUEST, "Некорректный получатель"));
+    }
+    // owner_guard has authenticated this exact principal before the handler.
+    let owner_id = access.user.map(|user| user.id);
+    let limit = query
+        .limit
+        .unwrap_or(DEFAULT_PAGE_LIMIT)
+        .clamp(1, MAX_PAGE_LIMIT);
+    let before = query.before.as_deref().unwrap_or("");
+    let scope_filter = sanitize_opt(query.scope, MAX_SCOPE_LEN);
+
+    let _guard = state.locks.lock(&recipient).await?;
+    let doc = state.load_doc(&recipient).await?;
+    let mailbox = doc.load_mailbox()?;
+    let now = state.now();
+    let mailbox_page = load_page_selection(&doc, &mailbox, query.queue, before, limit, now)
+        .map_err(|code| {
+            let (st, msg) = if code == 400 {
+                (StatusCode::BAD_REQUEST, "Некорректный курсор или лимит")
+            } else {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Не удалось загрузить страницу ящика",
+                )
+            };
+            fail(st, msg)
+        })?;
+    let (status, active_lease) = doc.effective_status(now);
+    let (unread_count, pending_count, abandoned_count) = doc.counts_at(mailbox_page.total, now);
+    let letters: Vec<EnrichedLetter> = mailbox_page
+        .letters
+        .into_iter()
+        .map(|l| doc.enrich_at(l, now))
+        .collect();
+    let conversation = if query.queue {
+        Vec::new()
+    } else {
+        doc.public_direct_conversation(&mailbox, owner_id.as_deref(), scope_filter.as_deref())
+    };
+    let head_pending = if status == "open" {
+        head_pending_entry(&doc, &mailbox, now)
+    } else {
+        None
+    };
+    let mut payload = json!({
+        "recipientId": recipient,
+        "status": status,
+        "letters": letters,
+        "total": mailbox_page.total,
+        "unreadCount": unread_count,
+        "pendingCount": pending_count,
+        "abandonedCount": abandoned_count,
+        "more": mailbox_page.more,
+        "activeLease": active_lease,
+        "headPending": head_pending,
+        "conversation": conversation,
+    });
+    if let Some(waiting) = &doc.waiting_owner_action {
+        payload["waitingReasonCode"] = json!(waiting);
+    }
+    Ok(Json(payload))
+}
+
+/// The beginning of a turn, for who takes only so much: a model's history and a messenger's port. The chat shows
+/// every turn whole.
+fn shortened(text: &str) -> &str {
+    match text.char_indices().nth(MAX_CONVERSATION_TURN_CHARS) {
+        Some((end, _)) => &text[..end],
+        None => text,
+    }
+}
+
+pub(super) async fn public_history_for(
+    state: &InboxState,
+    recipient: &str,
+    owner_id: &str,
+    scope: &str,
+) -> Vec<app_platform::work::ChatTurn> {
+    let Ok(_guard) = state.locks.lock(recipient).await else {
+        return Vec::new();
+    };
+    let Ok(doc) = state.load_doc(recipient).await else {
+        return Vec::new();
+    };
+    let Ok(mailbox) = doc.load_mailbox() else {
+        return Vec::new();
+    };
+    let turns = doc.public_direct_conversation(&mailbox, Some(owner_id), Some(scope));
+    let older = turns.len().saturating_sub(MAX_MODEL_HISTORY);
+    let mut chars = 0;
+    let fit = turns
+        .iter()
+        .rev()
+        .take_while(|turn| {
+            chars += shortened(&turn.text).chars().count();
+            chars <= MAX_MODEL_HISTORY_CHARS
+        })
+        .count();
+    let older = older.max(turns.len() - fit);
+    turns
+        .into_iter()
+        .skip(older)
+        .skip_while(|turn| turn.role != "user")
+        .map(|turn| app_platform::work::ChatTurn {
+            role: if turn.role == "assistant" {
+                app_platform::work::ChatRole::Assistant
+            } else {
+                app_platform::work::ChatRole::User
+            },
+            text: shortened(&turn.text).to_owned(),
+        })
+        .collect()
+}
+
+async fn letter_status(
+    State(state): State<InboxState>,
+    Path((recipient, letter_id)): Path<(String, String)>,
+) -> Result<Json<Value>, Failure> {
+    if !valid_agent_id(&recipient) || letter_id.is_empty() || letter_id.len() > 128 {
+        return Err(fail(StatusCode::BAD_REQUEST, "Некорректный запрос"));
+    }
+    let _guard = state.locks.lock(&recipient).await?;
+    let doc = state.load_doc(&recipient).await?;
+    let now = state.now();
+
+    let Some(meta) = doc.meta.get(&letter_id) else {
+        return Err(fail(StatusCode::NOT_FOUND, "Письмо не найдено"));
+    };
+    let (mailbox_status, _) = doc.effective_status(now);
+    let delivery_state = doc.shown_state(&letter_id, meta, now);
+    Ok(Json(json!({
+        "id": letter_id,
+        "requestId": meta.request_id,
+        "source": meta.source,
+        "scope": meta.scope,
+        "binding": meta.binding,
+        "unread": !meta.human_read,
+        "agentReceipt": delivery_state == DeliveryState::Completed,
+        "deliveryState": delivery_state,
+        "deliveryKind": meta.effective_kind(),
+        "hasOverride": meta.has_override,
+        "responseText": meta.response_text,
+        "responseCompacted": meta.response_compacted,
+        "completedAtMs": meta.completed_at_ms,
+        "abandonedAtMs": meta.abandoned_at_ms,
+        "error": meta.error,
+        "errorCode": meta.error_code,
+        "attempts": meta.attempts,
+        "mailboxStatus": mailbox_status,
+    })))
+}
+
+/// The state of a letter and its answer, found by the request id its sender gave it (F89 I2: the
+/// Telegram handler takes the answer back to the chat it came from).
+async fn letter_by_request(
+    State(state): State<InboxState>,
+    Path((recipient, request)): Path<(String, String)>,
+) -> Result<Json<Value>, Failure> {
+    if !valid_agent_id(&recipient) || !valid_request_token(&request) {
+        return Err(fail_code(
+            StatusCode::BAD_REQUEST,
+            "bad_request",
+            "Некорректный запрос",
+            Value::Null,
+        ));
+    }
+    let _guard = state.locks.lock(&recipient).await?;
+    let doc = state.load_doc(&recipient).await?;
+    let now = state.now();
+    let mut found = doc.meta.iter().filter(|(_, m)| m.request_id == request);
+    let Some((letter_id, meta)) = found.next() else {
+        return Err(fail_code(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            "Письмо не найдено",
+            Value::Null,
+        ));
+    };
+    if found.next().is_some() {
+        return Err(fail_code(
+            StatusCode::CONFLICT,
+            "ambiguous_request",
+            "Несколько писем с этим идентификатором",
+            Value::Null,
+        ));
+    }
+    let delivery_state = doc.shown_state(letter_id, meta, now);
+    let mut out = json!({ "letterId": letter_id, "deliveryState": delivery_state });
+    if delivery_state == DeliveryState::Completed
+        && let Some(text) = &meta.response_text
+    {
+        let locale = (state.seats)().and_then(|crew| crew.locale);
+        let whole = read::with_plan(text, meta.shown_plan(), locale.as_deref());
+        out["responseText"] = json!(whole);
+    }
+    Ok(Json(out))
+}
+
+#[cfg(test)]
+#[path = "../tests/api_tests.rs"]
+mod tests;
+
+#[cfg(test)]
+#[path = "../tests/telegram_tests.rs"]
+mod telegram_tests;
+
+#[cfg(test)]
+#[path = "../tests/off_tab_tests.rs"]
+mod off_tab_tests;
+
+#[cfg(test)]
+#[path = "../tests/waiting_tests.rs"]
+mod waiting_tests;
+
+#[cfg(test)]
+#[path = "../tests/recovery_tests.rs"]
+mod recovery_tests;
+
+#[cfg(test)]
+#[path = "../tests/port_tests.rs"]
+mod port_tests;

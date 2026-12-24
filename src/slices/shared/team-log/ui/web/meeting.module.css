@@ -1,0 +1,487 @@
+.room {
+  --edge-line: #29445b;
+  --ink: #e4f2ff;
+  --soft: #a2bdd1;
+  --cyan: var(--ui-accent);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  height: 100%;
+  max-height: 100dvh;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  container: meeting / inline-size;
+  color: var(--ink);
+  font:
+    470 14px/1.4 Onest,
+    sans-serif;
+  color-scheme: dark;
+}
+.room * {
+  box-sizing: border-box;
+  min-width: 0;
+}
+.room p,
+.room h3,
+.room strong {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.room small {
+  font:
+    450 12px/1.38 Onest,
+    sans-serif;
+  color: var(--soft);
+}
+.room button {
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.room button:disabled {
+  cursor: default;
+}
+.room button[data-tone] {
+  min-height: 36px;
+  padding: 7px 11px;
+  font:
+    550 13px/1.25 Onest,
+    sans-serif;
+  gap: 6px;
+}
+.room button svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.head,
+.row,
+.people,
+.chips,
+.chips > span,
+.chips button,
+.line,
+.byline,
+.address,
+.entry,
+.warning {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.head {
+  border-bottom: 1px solid var(--edge-line);
+  padding-bottom: 10px;
+}
+.head,
+.people,
+.warning,
+.compose {
+  flex: none;
+}
+.title {
+  flex: 1;
+  display: grid;
+  gap: 3px;
+}
+.title > strong {
+  font:
+    570 17px/1.2 Tektur,
+    sans-serif;
+}
+.title small,
+.person small,
+.person strong,
+.chips b,
+.address {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.room .warning {
+  background: #163047a0;
+  padding: 8px 10px;
+  flex-wrap: wrap;
+}
+.warning > div {
+  flex: 1 1 210px;
+}
+.warning button {
+  flex: none;
+}
+.people {
+  width: 100%;
+}
+.invite {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+  width: 100%;
+}
+.invite .row button:last-child {
+  margin-left: auto;
+}
+.options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(196px, 100%), 1fr));
+  gap: 6px;
+  max-height: min(180px, 28dvh);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.room .person {
+  --edge: #2b475f;
+  --face: #102334;
+  justify-content: flex-start;
+  text-align: left;
+  padding: 7px 9px;
+  min-height: 52px;
+  color: var(--ink);
+}
+.room [data-tone][aria-pressed="true"] {
+  --edge: #6cc7e9;
+  --face: #16394d;
+  color: var(--cyan);
+}
+.person > span:nth-child(2) {
+  flex: 1;
+}
+.person small {
+  margin-top: 3px;
+}
+.avatar {
+  --edge: #3c6379;
+  --face: #152e43;
+  --frame-cut: 6px;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  color: #beeaff;
+  font:
+    610 13px/1.2 Tektur,
+    sans-serif;
+}
+.avatar > span {
+  position: absolute;
+  inset: 1px;
+  clip-path: inherit;
+  background-repeat: no-repeat;
+}
+.chips {
+  width: 100%;
+  gap: 6px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.chips > span {
+  flex: none;
+  border: 1px solid var(--edge-line);
+  background: #0e2131;
+  gap: 0;
+}
+.chips [data-lost="true"] {
+  border-color: #bf7369;
+}
+.chips button,
+.byline button {
+  background: none;
+  appearance: none;
+  border: 0;
+  padding: 0;
+  color: var(--cyan);
+  font:
+    560 13px/1.25 Onest,
+    sans-serif;
+  text-align: left;
+}
+.chips button:hover,
+.byline button:hover {
+  color: white;
+}
+.chips button:first-child {
+  padding: 3px 4px;
+}
+.chips button:last-child {
+  padding: 0 8px;
+  min-height: 34px;
+  color: var(--soft);
+}
+.chips button:focus-visible,
+.byline button:focus-visible,
+.follow summary:focus-visible {
+  outline: 1px solid var(--cyan);
+  outline-offset: -1px;
+}
+.chips b {
+  font-weight: 550;
+  max-width: 124px;
+}
+.chips .avatar {
+  width: 27px;
+  height: 27px;
+  font-size: 11px;
+}
+.chips button:last-child svg {
+  width: 13px;
+  height: 13px;
+}
+.transcript {
+  flex: 1 1 300px;
+  min-height: 106px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: #3e637d transparent;
+  scrollbar-width: thin;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 8px 7px;
+  background: #05132166;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.transcript > * {
+  flex: none;
+}
+.empty {
+  margin: auto !important;
+  color: var(--soft);
+  text-align: center;
+  text-wrap: pretty;
+  padding: 12px;
+}
+.line {
+  align-items: flex-start;
+}
+.line[data-own="true"] {
+  flex-direction: row-reverse;
+}
+.bubble {
+  background: #112538;
+  border: 1px solid #254056;
+  max-width: min(86%, 790px);
+  padding: 10px 12px;
+  border-radius: 0 10px 10px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.line[data-own="true"] .bubble {
+  background: #14344a;
+  border-radius: 10px 0 10px 10px;
+  border-color: #35617b;
+}
+.byline {
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+}
+.bubble p {
+  font:
+    440 15px/1.48 Onest,
+    sans-serif;
+  white-space: pre-wrap;
+  margin-top: 4px;
+}
+.bubble small {
+  font-size: 11.5px;
+}
+.bubble .address {
+  color: var(--cyan);
+  display: flex;
+  white-space: normal;
+}
+.address svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.caption {
+  font-size: 13px;
+  color: #ffd0af;
+}
+.line[data-pending="true"] .caption {
+  color: #afe8ff;
+}
+.label {
+  color: #9ae7cc;
+  font-size: 12px;
+}
+.follow {
+  padding-top: 4px;
+}
+.follow summary {
+  font-size: 12px;
+  color: var(--cyan);
+  cursor: pointer;
+}
+.follow .row {
+  margin-top: 8px;
+}
+.room .inline {
+  font-size: 12px;
+  padding: 4px 0;
+  justify-self: start;
+  justify-content: flex-start;
+  text-align: left;
+}
+.compose {
+  display: grid;
+  gap: 8px;
+  border-top: 1px solid var(--edge-line);
+  padding-top: 10px;
+}
+.row {
+  flex-wrap: wrap;
+}
+.entry textarea {
+  background: transparent;
+  border: 0;
+  color: var(--ink);
+  padding: 7px 9px;
+  min-height: 38px;
+  flex: 1;
+  font:
+    480 13px/1.37 Onest,
+    sans-serif;
+  overflow-wrap: anywhere;
+}
+.who {
+  flex: 1 1 160px;
+  max-width: 100%;
+}
+.entry {
+  position: relative;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 4px;
+  padding: 3px;
+  background: #081825;
+  border: 1px solid #345269;
+}
+.entry:focus-within {
+  border-color: var(--cyan);
+  box-shadow: 0 0 0 1px var(--cyan);
+}
+.entry textarea {
+  min-width: 0;
+  outline: 0;
+  resize: none;
+  field-sizing: content;
+  min-height: 38px;
+  max-height: 156px;
+  padding: 8px 6px 8px 8px;
+  font-size: 15px;
+  user-select: text;
+  -webkit-user-select: text;
+}
+/* The row draws the one frame: the chat's and the window's focus rings would be a second inside it. */
+.room .entry textarea:focus-visible {
+  outline: 0;
+}
+.entry textarea::placeholder {
+  color: #93b0c3;
+}
+.room .entry button[data-tone="primary"] {
+  width: 38px;
+  height: 38px;
+  min-height: 38px;
+  padding: 0;
+  flex: none;
+  justify-content: center;
+}
+.room .entry button[data-tone="primary"]:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 2px;
+}
+.entry button svg {
+  width: 19px;
+  height: 19px;
+}
+@container meeting (max-width:590px) {
+  .room {
+    gap: 7px;
+  }
+  .head {
+    flex-wrap: wrap;
+    padding-bottom: 7px;
+  }
+  .head button[data-tone],
+  .row button[data-tone] {
+    min-height: 40px;
+    padding-inline: 8px;
+  }
+  .title > strong {
+    font-size: 15px;
+  }
+  .head .title {
+    min-width: 90px;
+  }
+  .compose .row .who {
+    flex-basis: 100%;
+  }
+  .compose .row button {
+    flex: 1;
+  }
+  .room .row {
+    gap: 5px;
+  }
+  .options {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .room .person {
+    padding-inline: 6px;
+  }
+  .person .avatar {
+    width: 29px;
+    height: 29px;
+  }
+  .transcript {
+    min-height: 136px;
+    padding: 5px 0;
+    gap: 10px;
+  }
+  .entry textarea {
+    font-size: 16px;
+  }
+  .line {
+    gap: 6px;
+  }
+  .line .avatar {
+    width: 30px;
+    height: 30px;
+  }
+  .bubble {
+    max-width: calc(100% - 39px);
+    padding: 8px 9px;
+  }
+  .bubble p {
+    font-size: 14px;
+  }
+}
+@container meeting (max-width:370px) {
+  .room .row button,
+  .room .head button {
+    font-size: 12px;
+    padding-inline: 6px;
+  }
+  .head .title {
+    min-width: 75px;
+  }
+  .options {
+    grid-template-columns: minmax(0, 1fr);
+    max-height: 155px;
+  }
+  .head {
+    gap: 4px;
+  }
+  .room .head button[data-tone="danger"] svg {
+    display: none;
+  }
+}
