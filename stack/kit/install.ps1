@@ -23,8 +23,7 @@ try {
         try {
             Invoke-WebRequest -UseBasicParsing -Uri "$release-windows-$arch.ps1" -OutFile $file
         } catch {
-            # Russian words as escapes: this file is read with whatever encoding the server's answer is taken for.
-            throw ([regex]::Unescape('Hornhoof: \u0434\u043b\u044f \u044d\u0442\u043e\u0439 \u0441\u0438\u0441\u0442\u0435\u043c\u044b ({0}) \u043a\u043e\u043c\u043f\u043b\u0435\u043a\u0442\u0430 \u043f\u043e\u043a\u0430 \u043d\u0435\u0442 \u0438\u043b\u0438 GitHub \u043d\u0435 \u043e\u0442\u0432\u0435\u0447\u0430\u0435\u0442.') -f "windows-$arch")
+            throw "Hornhoof: there is no kit for this system (windows-$arch) yet, or GitHub does not answer."
         }
     }
     $env:HORNHOOF_INSTANCE = 'node-' + $joinArgs[2].Substring(0,16)

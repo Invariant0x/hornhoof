@@ -19,19 +19,19 @@ esac
 [ "$os-$(sysctl -n hw.optional.arm64 2>/dev/null || true)" != macos-1 ] || arch=arm64
 kit=$(mktemp "${TMPDIR:-/tmp}/hornhoof.XXXXXXXX")
 trap 'rm -f "$kit"' EXIT
-echo "Hornhoof · Скачиваем установщик для ${os}-${arch}…" >&2
+echo "Hornhoof · Downloading the installer for ${os}-${arch}…" >&2
 zip=""
 status=$(curl --proto '=https' -fS --progress-bar "$site/kits/${os}-${arch}/hornhoof.sh" -o "$kit" -w '%{http_code}') || {
   if [ "$status" != 404 ]; then
-    echo "Hornhoof · Не удалось скачать установщик для ${os}-${arch}." >&2
+    echo "Hornhoof · Could not download the installer for ${os}-${arch}." >&2
     exit 1
   fi
   zip="$release-${os}-${arch}.zip"
   curl --proto '=https' --proto-redir '=https' -fSL --progress-bar "$release-${os}-${arch}.sh" -o "$kit" || {
-    echo "Hornhoof · Для этой системы (${os}-${arch}) комплекта пока нет или GitHub не отвечает." >&2
+    echo "Hornhoof · There is no kit for this system (${os}-${arch}) yet, or GitHub does not answer." >&2
     exit 1
   }
 }
-echo "Hornhoof · Проверяем, установлен ли комплект…" >&2
+echo "Hornhoof · Checking whether the kit is installed…" >&2
 # Keep this company's machine separate from an existing local project.
 HORNHOOF_KIT_ORIGIN="$site" HORNHOOF_KIT_URL="$zip" HORNHOOF_INSTANCE="node-${3:0:16}" sh "$kit" "$@"
