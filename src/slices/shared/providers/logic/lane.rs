@@ -103,6 +103,8 @@ const OPENCODE_POLL: Duration = Duration::from_millis(500);
 /// How long one run of `session list` or `export` may take.
 const OPENCODE_RUN: Duration = Duration::from_secs(20);
 const SETTLE: Duration = Duration::from_millis(300);
+/// How long a paste may take to show on the screen of a loaded machine.
+const SHOWN: Duration = Duration::from_secs(10);
 const CAP: usize = 64 * 1024 * 1024;
 /// The home of the usage pane, inside its own folder.
 pub(super) const HOME: &str = "home";
@@ -1202,11 +1204,7 @@ impl NativeLane {
             if !terminal::session_alive(self).await {
                 return Ready::No;
             }
-            let screen =
-                terminal::run(self, &["capture-pane", "-p", "-t", terminal::SESSION], None)
-                    .await
-                    .map(|b| String::from_utf8_lossy(&b).trim().to_owned())
-                    .unwrap_or_default();
+            let screen = super::consent::picture(self).await;
             if let Some(found) = super::consent::owner_action(self.cli.name(), &screen) {
                 super::consent::remember(self.dir().path(), Some(found));
                 return Ready::Yes;
@@ -1566,9 +1564,23 @@ impl NativeLane {
         Ok(())
     }
 
+    /// The text and its Enter. A CLI at its input draws the paste; a menu somebody left open ignores it, and the
+    /// Enter would choose its marked line. So no Enter goes until the screen is another one: with the same
+    /// screen the line waits for the owner (`other`).
     async fn paste(&self, text: &str) -> Result<(), String> {
+        let before = super::consent::picture(self).await;
         self.insert(text).await?;
-        tokio::time::sleep(SETTLE).await;
+        let deadline = Instant::now() + SHOWN;
+        loop {
+            tokio::time::sleep(SETTLE).await;
+            if super::consent::picture(self).await != before {
+                break;
+            }
+            if Instant::now() >= deadline {
+                super::consent::ignored(self.dir().path(), &before);
+                return Err(super::consent::refusal("other"));
+            }
+        }
         // Enter as the pane's own byte, not `send-keys` through a read-only view (F66).
         terminal::keys(self, b"\r")
             .await
@@ -1623,7 +1635,7 @@ impl NativeLane {
         // lane and a pause are neither.
         match &result {
             Ok(_) => activity::report(Source::Terminal, &self.agent, State::Recovered),
-            Err(e) if e == BUSY || e == PAUSED => {}
+            Err(e) if e == BUSY || e == PAUSED || super::consent::refused(e).is_some() => {}
             Err(_) => activity::report(Source::Terminal, &self.agent, State::Failure),
         }
         result
@@ -1676,7 +1688,11 @@ impl NativeLane {
             abandon.armed = false;
             return Err(error);
         }
-        self.paste(text).await?;
+        if let Err(error) = self.paste(text).await {
+            // Without its Enter nothing was submitted: no reply is to be waited for.
+            abandon.armed = super::consent::refused(&error).is_none();
+            return Err(error);
+        }
         let reply = self.read_reply(start, &mut abandon).await;
         if reply.is_err() && self.cli == Cli::Claude {
             let since = self.since(start);

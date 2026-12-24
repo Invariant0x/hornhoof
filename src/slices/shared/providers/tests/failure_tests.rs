@@ -13,4 +13,7 @@ fn only_a_turn_with_nothing_done_is_given_again() {
     // Its mark comes off, or the letter that waits for room would never be given again.
     let busy = super::super::lane::BUSY;
     assert!(nothing_done(busy, true) && nothing_done(busy, false));
+    // A menu that ignored the paste got no Enter.
+    let held = super::super::consent::refusal("other");
+    assert!(nothing_done(&held, true) && nothing_done(&held, false));
 }

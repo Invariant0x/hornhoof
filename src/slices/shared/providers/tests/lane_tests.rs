@@ -53,7 +53,17 @@ while True:
         break
     with open(home + "/keys", "ab") as f:
         f.write(data)
+    if os.path.exists(home + "/menu"):
+        # A picker somebody left open: it draws nothing for a paste, and Esc closes it.
+        if data == b"\x1b":
+            os.remove(home + "/menu")
+            put("\r\n(closed)\r\n")
+        continue
     buf += data
+    if b"DRAWSLATE" in data:
+        time.sleep(3)
+    if b"\x1b[201~" in buf:
+        os.write(1, b"\r\n[Pasted %s]" % os.urandom(3).hex().encode())
     while b"\x1b[200~" in buf and b"\x1b[201~" in buf and b"\r" in buf.split(b"\x1b[201~", 1)[1]:
         head, rest = buf.split(b"\x1b[200~", 1)
         body, tail = rest.split(b"\x1b[201~", 1)
@@ -716,6 +726,42 @@ async fn a_turn_dropped_before_its_end_stops_the_cli_and_a_turn_that_returned_se
     lanes.revoke_profile(&rig.target.id).await;
 }
 
+/// A letter pasted into a menu somebody left open is ignored there, and an Enter would choose the marked line: none is
+/// written, the line waits for its owner until the screen is another one, and then the letter goes out once. A slow
+/// CLI that draws the paste seconds later is given its letter.
+#[tokio::test]
+async fn a_paste_the_screen_ignores_gets_no_enter_and_goes_out_once_after_esc() {
+    use super::super::consent;
+    let rig = Rig::new("menu");
+    let lanes = Lanes::default();
+    let (lane, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
+    lane.ask("первое").await.unwrap();
+    fs::write(rig.target.home.join("menu"), "").unwrap();
+    let before = keys(&rig).len();
+    for _ in 0..2 {
+        assert_eq!(
+            lane.ask("письмо").await.err(),
+            Some(consent::refusal("other"))
+        );
+    }
+    let typed = keys(&rig)[before..].to_vec();
+    assert!(!typed.contains(&b'\r'), "an Enter went into the menu");
+    assert_eq!(
+        typed.windows(6).filter(|w| *w == b"\x1b[200~").count(),
+        1,
+        "nothing is pasted while the menu stands"
+    );
+    terminal::keys(lane.as_ref(), b"\x1b").await.unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(lane.ask("письмо").await, Ok("ответ #2: письмо".into()));
+    assert_eq!(
+        lane.ask("DRAWSLATE третье").await,
+        Ok("ответ #3: DRAWSLATE третье".into())
+    );
+    assert_eq!(rig.count(), 3);
+    lanes.revoke_profile(&rig.target.id).await;
+}
+
 // Stand-ins for the other two CLIs. Their journal shapes are the ones the adapters assume
 // (Kimi: from the CLI's own code; Antigravity: unknown, so a guess), not real recordings.
 const STAND_IN_KIMI: &str = r#"#!/usr/bin/python3
@@ -752,6 +798,8 @@ while True:
     if not data:
         break
     buf += data
+    if b"\x1b[201~" in buf:
+        os.write(1, b"\r\n[Pasted %s]" % os.urandom(3).hex().encode())
     while b"\x1b[200~" in buf and b"\x1b[201~" in buf and b"\r" in buf.split(b"\x1b[201~", 1)[1]:
         _, rest = buf.split(b"\x1b[200~", 1)
         body, tail = rest.split(b"\x1b[201~", 1)
@@ -841,6 +889,8 @@ while True:
     if not data:
         break
     buf += data
+    if b"\x1b[201~" in buf:
+        os.write(1, b"\r\n[Pasted %s]" % os.urandom(3).hex().encode())
     while b"\x1b[200~" in buf and b"\x1b[201~" in buf and b"\r" in buf.split(b"\x1b[201~", 1)[1]:
         _, rest = buf.split(b"\x1b[200~", 1)
         body, tail = rest.split(b"\x1b[201~", 1)
@@ -4597,6 +4647,8 @@ while True:
     if not data:
         break
     buf += data
+    if b"\x1b[201~" in buf:
+        os.write(1, b"\r\n[Pasted %s]" % os.urandom(3).hex().encode())
     while b"\x1b[200~" in buf and b"\x1b[201~" in buf and b"\r" in buf.split(b"\x1b[201~", 1)[1]:
         _, rest = buf.split(b"\x1b[200~", 1)
         body, tail = rest.split(b"\x1b[201~", 1)

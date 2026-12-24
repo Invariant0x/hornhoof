@@ -141,12 +141,15 @@ const SCREENS: &[Screen] = &[
         all: &[&[&["would you like to run the following command?"]]],
     },
 ];
-// OpenCode: its real screen (qa/f66/matrix/opencode/source.txt) shows no owner's dialog, and its
-// work goes through its server, not a pasted pane; nothing is recognised for it here.
+// OpenCode: its real screen (qa/f66/matrix/opencode/source.txt) shows no owner's dialog: no row
+// here. A screen of its lane that ignored a paste is still the owner's `other`.
 
 /// CLIs whose pane is looked at for the owner's screens (a row above, or a native lane's `other`).
 fn watched(provider: &str) -> bool {
-    matches!(provider, "antigravity" | "claude" | "kimi" | "plan")
+    matches!(
+        provider,
+        "antigravity" | "claude" | "kimi" | "opencode" | "plan"
+    )
 }
 
 /// The owner's decision this screen waits for, if any (the first row of `SCREENS` that is on it).
@@ -164,19 +167,26 @@ pub(super) fn owner_action(provider: &str, screen: &str) -> Option<&'static str>
         .map(|s| s.kind)
 }
 
-/// Panes whose CLI was not ready within the lane's start time: the last screen and since when it
-/// has stood. Such a pane is the owner's `other` until its screen stands still for `STILL`
-/// (then the CLI is ready, the same rule as the start) or shows a known owner's screen.
-static OTHER: LazyLock<Mutex<HashMap<PathBuf, (String, Instant)>>> = LazyLock::new(Mutex::default);
+/// Panes that are the owner's `other`, each with its last screen. A CLI that was not ready within the lane's start
+/// time: since when that screen has stood; `other` until it stands still for `STILL` (then the CLI is ready, the
+/// same rule as the start). A screen that ignored a paste (`None`): `other` until it is another screen.
+type Others = HashMap<PathBuf, (String, Option<Instant>)>;
+static OTHER: LazyLock<Mutex<Others>> = LazyLock::new(Mutex::default);
 const STILL: Duration = Duration::from_millis(700);
 
 /// The lane's CLI was not ready in time and shows no known screen: the owner looks (`other`).
 pub(super) fn not_ready(pane: &Path, screen: &str) {
+    wait_on(pane, screen, Some(Instant::now()));
+}
+
+/// The screen ignored a paste: a menu is open. It stands still, so only another screen ends this.
+pub(super) fn ignored(pane: &Path, screen: &str) {
+    wait_on(pane, screen, None);
+}
+
+fn wait_on(pane: &Path, screen: &str, since: Option<Instant>) {
     if let Ok(mut other) = OTHER.lock() {
-        other.insert(
-            pane.to_path_buf(),
-            (screen.trim().to_owned(), Instant::now()),
-        );
+        other.insert(pane.to_path_buf(), (screen.trim().to_owned(), since));
     }
     remember(pane, Some("other"));
 }
@@ -197,6 +207,13 @@ fn still_other(pane: &Path, screen: &str) -> Option<&'static str> {
     let mut other = OTHER.lock().ok()?;
     let (last, since) = other.get_mut(pane)?;
     let screen = screen.trim();
+    let Some(since) = since else {
+        if screen == last.as_str() {
+            return Some("other");
+        }
+        other.remove(pane);
+        return None;
+    };
     if screen.is_empty() || screen != last.as_str() {
         *last = screen.to_owned();
         *since = Instant::now();
@@ -240,6 +257,14 @@ pub(super) fn remember(pane: &Path, found: Option<&'static str>) {
     seen.insert(pane.to_path_buf(), (Instant::now(), found));
 }
 
+/// The pane's picture, the same for the look before a paste and for every look after it: they are compared.
+pub(super) async fn picture(t: &dyn PaneTarget) -> String {
+    terminal::run(t, &["capture-pane", "-p", "-t", terminal::SESSION], None)
+        .await
+        .map(|b| String::from_utf8_lossy(&b).trim().to_owned())
+        .unwrap_or_default()
+}
+
 /// What the pane waits for now. `fresh`: look at the screen whatever was seen a moment ago
 /// (before handing work to the CLI); otherwise a look less than `FRESH` old is reused.
 pub(super) async fn seen(t: &dyn PaneTarget, provider: &str, fresh: bool) -> Option<&'static str> {
@@ -255,10 +280,7 @@ pub(super) async fn seen(t: &dyn PaneTarget, provider: &str, fresh: bool) -> Opt
     {
         return found;
     }
-    let screen = terminal::run(t, &["capture-pane", "-p", "-t", terminal::SESSION], None)
-        .await
-        .map(|b| String::from_utf8_lossy(&b).into_owned())
-        .unwrap_or_default();
+    let screen = picture(t).await;
     let found = owner_action(provider, &screen).or_else(|| still_other(t.dir().path(), &screen));
     remember(t.dir().path(), found);
     found
