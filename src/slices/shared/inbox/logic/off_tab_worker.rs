@@ -252,6 +252,9 @@ async fn tell_stuck(state: &InboxState, officer: &str, owed: &Value, why: &str) 
     }
 }
 
+/// How long a start may fail without saying why before the captain hears of it.
+const START_SILENT_MS: u64 = 600_000;
+
 /// Tells the crew the officer's kept answers, then writes into their box, once, the letter that configures
 /// each hire of the crew's queue. Neither needs a tab.
 pub(in super::super) async fn hire_round(state: InboxState) {
@@ -275,6 +278,12 @@ pub(in super::super) async fn hire_round(state: InboxState) {
             tell_stuck(&state, &officer, &answer, why).await;
             state.off_tab.set_cooldown(request);
         } else if done.is_null() {
+            let since = answer["since"].as_u64();
+            if since.is_some_and(|since| state.now() >= since + START_SILENT_MS) {
+                let why =
+                    "it has failed for ten minutes without a reason, and is still being tried";
+                tell_stuck(&state, &officer, &answer, why).await;
+            }
             state.off_tab.set_cooldown(request);
         } else {
             state.answer_told(&officer, &answer).await;
@@ -434,7 +443,7 @@ struct BatchCtx<'a> {
 
 impl BatchCtx<'_> {
     async fn fail(&self, msg: &str, code: Option<&str>, ambiguous: bool) {
-        // The record keeps no reason once the letter is back in the queue; the letter's text is not told.
+        // The record keeps only the code once the letter is back in the queue; the letter's text is not told.
         eprintln!(
             "inbox: a turn of {} failed ({}): {msg}",
             self.agent_id,
@@ -521,12 +530,16 @@ impl BatchCtx<'_> {
             // Too long to be sent: no model was asked, so no turn is lost.
             Err(DeliveryError::Status(StatusCode::PAYLOAD_TOO_LARGE)) => {
                 self.state.off_tab.set_cooldown(self.agent_id);
-                self.fail("Сообщение слишком длинное для запроса", None, false)
-                    .await;
+                self.fail(
+                    "Сообщение слишком длинное для запроса",
+                    Some("too_long"),
+                    false,
+                )
+                .await;
             }
             Err(DeliveryError::Status(status)) => {
                 let msg = format!("Сбой фоновой обработки агента ({})", status.as_u16());
-                self.fail(&msg, None, true).await;
+                self.fail(&msg, Some("no_answer"), true).await;
             }
         }
     }

@@ -461,6 +461,15 @@ impl Dispatch {
                         guard.finish(State::Cancelled);
                         return Err(DeliveryError::Busy);
                     }
+                    // The ship's log keeps what was said of the failure; the letter itself keeps only a code.
+                    let said = serde_json::from_slice::<Value>(&bytes).unwrap_or_default();
+                    let said: String = said["error"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .chars()
+                        .take(200)
+                        .collect();
+                    eprintln!("turn of {agent_id} failed: {status} {said}");
                     guard.finish(state_for_error(status, remote_machine));
                     if status == StatusCode::CONFLICT && coded(&bytes, "outcome_unknown") {
                         return Err(DeliveryError::Lost);

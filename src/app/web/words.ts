@@ -34,6 +34,9 @@ const en = {
   noAccess: "Only the owner can change this project.",
   loading: "Loading…",
   skillsLoadFailed: "Project skills didn’t refresh; the list is the old one.",
+  noAnswer: "The model did not respond.",
+  tooLong: "The request is larger than the model’s window.",
+  limitReached: "The limit is used up for now.",
   dismiss: "Dismiss",
 };
 export const words: Copy<typeof en> = {
@@ -73,6 +76,9 @@ export const words: Copy<typeof en> = {
     noAccess: "Только владелец может изменить проект.",
     loading: "Загрузка…",
     skillsLoadFailed: "Навыки проекта не обновились, список прежний.",
+    noAnswer: "Модель не ответила.",
+    tooLong: "Запрос больше окна модели.",
+    limitReached: "Лимит пока исчерпан.",
     dismiss: "Скрыть",
   },
   "pt-BR": {
@@ -110,6 +116,9 @@ export const words: Copy<typeof en> = {
     noAccess: "Apenas o proprietário pode alterar o projeto.",
     loading: "Carregando…",
     skillsLoadFailed: "As habilidades do projeto não atualizaram; a lista é a anterior.",
+    noAnswer: "O modelo não respondeu.",
+    tooLong: "O pedido é maior que a janela do modelo.",
+    limitReached: "O limite acabou por enquanto.",
     dismiss: "Fechar",
   },
 };

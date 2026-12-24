@@ -351,6 +351,8 @@ async fn summary(
     let mut unread = 0;
     let mut latest: Option<Latest> = None;
     let mut writing = Vec::new();
+    // Why a letter of the person still waits for the agent: the code of the last failed turn.
+    let mut why = serde_json::Map::new();
     // The newest plan shown to the person, however many words were said after it.
     let mut plan: Option<(u64, String, String)> = None;
     let (own, now) = (format!("direct:{}", person.id), state.now());
@@ -361,6 +363,15 @@ async fn summary(
         let doc = state.load_doc(agent).await?;
         if doc.writing(&own, now) {
             writing.push(agent);
+        }
+        let waits = |m: &&LetterMeta| m.scope == own && m.delivery_state == DeliveryState::Pending;
+        if let Some(code) = doc
+            .meta
+            .values()
+            .filter(waits)
+            .find_map(|m| m.error_code.as_ref())
+        {
+            why.insert((*agent).clone(), json!(code));
         }
         let mailbox = doc.load_mailbox()?;
         let dialogue = Dialogue::of(&doc, &mailbox, &person.id, epoch_ms);
@@ -392,6 +403,9 @@ async fn summary(
         }
     }
     let mut out = json!({ "unread": unread, "writing": writing });
+    if !why.is_empty() {
+        out["why"] = why.into();
+    }
     if let Some((_, id, block)) = plan {
         out["plan"] = json!({ "id": id, "block": block });
     }

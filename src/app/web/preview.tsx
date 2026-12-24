@@ -1042,7 +1042,11 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
   };
   const restoreRef = useRef(restoreState);
   restoreRef.current = restoreState;
-  const waitNote = (id: string) => capWait(directory, id, language);
+  // Why the captain's letter waits: the crew's limit first, else what the server saw of the last turn.
+  const waitNote = (id: string) => {
+    const why = { no_answer: t.noAnswer, empty_reply: t.noAnswer, too_long: t.tooLong, limit: t.limitReached };
+    return capWait(directory, id, language) ?? why[comms.why?.[id] as keyof typeof why];
+  };
   // The officer's chat holds only what was said; its first turn is the model's own (`open`).
   const loadConversation = useCallback((id: string) => loadChatOf(id, () => restoreRef.current), []);
 

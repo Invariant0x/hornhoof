@@ -3,8 +3,8 @@ import { api } from "#api";
 import { sanitizePublicHistory } from "./hostInbox";
 
 /** READ: the signed-in person's unread lines and the last line an agent said to them; one summary for every screen. */
-/** `plan`: the newest plan the officer showed in the person's talk and nobody started yet, as its JSON block. */
-export type InboxSummary = { unread: number; plan?: { id: string; block: string }; writing?: readonly string[]; latest?: { agentId: string; id: string; body: string; unread: boolean } };
+/** `why`: by agent, why the person's letter still waits. `plan`: the newest plan the officer showed in the person's talk and nobody started yet, as its JSON block. */
+export type InboxSummary = { unread: number; plan?: { id: string; block: string }; why?: Readonly<Record<string, string>>; writing?: readonly string[]; latest?: { agentId: string; id: string; body: string; unread: boolean } };
 
 export type SummaryPorts = {
   get(signal?: AbortSignal): Promise<InboxSummary>;
@@ -43,7 +43,7 @@ function shown(raw: InboxSummary, clean: (agentId: string, body: string) => stri
   const unread = Number.isFinite(raw.unread) && raw.unread > 0 ? Math.floor(raw.unread) : 0;
   // Whole: a long line is cut on screen by the card's styles, never here (no broken emoji, no second cut).
   const body = raw.latest ? clean(raw.latest.agentId, raw.latest.body) : "";
-  const writing = { ...(raw.writing?.length ? { writing: raw.writing } : {}), ...(raw.plan ? { plan: raw.plan } : {}) };
+  const writing = { ...(raw.writing?.length ? { writing: raw.writing } : {}), ...(raw.plan ? { plan: raw.plan } : {}), ...(raw.why ? { why: raw.why } : {}) };
   return raw.latest && body ? { unread, ...writing, latest: { ...raw.latest, body } } : { unread, ...writing };
 }
 
