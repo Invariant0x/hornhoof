@@ -1,7 +1,7 @@
-import { useCopy, useLocale } from "#locale";
-import { Button, Select, Typing } from "#controls";
+import { useCopy } from "#locale";
+import { Button, DayLabel, MessageFoot, Select, Typing, dayStarts } from "#controls";
 import { CornerDownRight, RotateCcw } from "lucide-react";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { useAtEnd } from "./atEnd";
 import { copy } from "./copy";
 import { lineState } from "./lineState";
@@ -23,7 +23,6 @@ type Props = {
 
 function Bubble({ line, runtime, snapshot, locked, send, address }: { line: Line } & Props) {
   const t = useCopy(copy);
-  const { language } = useLocale();
   const { meeting, active } = snapshot;
   const own = line.status === "captain";
   const parent = meeting.lines.find((l) => l.id === line.replyTo);
@@ -63,13 +62,6 @@ function Bubble({ line, runtime, snapshot, locked, send, address }: { line: Line
               {line.author.name}
             </button>
           )}
-          <time
-            dateTime={new Date(line.at).toISOString()}
-            title={new Date(line.at).toLocaleString(language)}
-          >
-            {new Date(line.at).toLocaleTimeString(language, { hour: "2-digit", minute: "2-digit" })}
-          </time>
-          {read && <ReceiptMark receipt="read" />}
         </div>
         {!own && <small>{line.author.source}</small>}
         {own && recipients.length > 0 && (
@@ -125,6 +117,7 @@ function Bubble({ line, runtime, snapshot, locked, send, address }: { line: Line
             </div>
           </details>
         )}
+        <MessageFoot at={line.at}>{read && <ReceiptMark receipt="read" />}</MessageFoot>
       </div>
     </article>
   );
@@ -135,6 +128,7 @@ export function Transcript(props: Props) {
   const { lines, members } = props.snapshot.meeting;
   const [limit, show] = useState(40);
   const box = useAtEnd(props.snapshot.meeting.scope, lines.filter((l) => l.status === "captain").length);
+  const days = dayStarts(lines.slice(-limit));
   return (
     <div
       role="log"
@@ -149,8 +143,11 @@ export function Transcript(props: Props) {
         </Button>
       )}
       {lines.length === 0 && <p className={s.empty}>{members.length ? t.empty : t.noOne}</p>}
-      {lines.slice(-limit).map((line) => (
-        <Bubble key={line.id} line={line} {...props} />
+      {lines.slice(-limit).map((line, i) => (
+        <Fragment key={line.id}>
+          <DayLabel at={days[i]} />
+          <Bubble line={line} {...props} />
+        </Fragment>
       ))}
     </div>
   );

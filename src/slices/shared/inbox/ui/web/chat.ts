@@ -9,7 +9,7 @@ import { repairLetter, receiptOfLetter, type StoredLetter } from "./receipts";
 /** A row of the conversation as the inbox page or the project's history lists it. */
 export type ChatRow = HistoryEntry & { senderId?: string; scope?: string; letterId?: string; at?: string };
 /** A chat line as the Bridge and WorkChat show it; `id` is the letter it belongs to (READ), `receipt` only from real inbox facts. */
-export type ChatLine = { who: "mira" | "me"; body: string; id?: string; receipt?: Receipt };
+export type ChatLine = { who: "mira" | "me"; body: string; id?: string; receipt?: Receipt; at?: number };
 
 /** A public line of the conversation before it becomes a chat line. */
 export type PublicLine = { role: "user" | "assistant"; text: string; id?: string; at?: string };
@@ -22,6 +22,11 @@ const parseTime = (value: string | undefined): number | undefined => {
   if (!value) return undefined;
   const ms = Date.parse(value);
   return Number.isFinite(ms) ? ms : undefined;
+};
+
+const timed = (value: string | undefined): { at?: number } => {
+  const at = parseTime(value);
+  return at === undefined ? {} : { at };
 };
 
 /** The public lines of a direct chat with their letter IDs and timestamps; agents' replies cleaned as on a card (`publicLine`). */
@@ -43,7 +48,7 @@ export function conversationBubbles(lines: readonly PublicLine[], byId: Readonly
     const who = line.role === "user" ? ("me" as const) : ("mira" as const);
     const meta = line.id ? byId.get(line.id) : undefined;
     const receipt = who === "me" && line.id ? (repliedIds.has(line.id) ? "read" : meta ? receiptOfLetter(meta) : undefined) : undefined;
-    return { who, body: line.text, ...(line.id ? { id: line.id } : {}), ...(receipt ? { receipt } : {}) };
+    return { who, body: line.text, ...timed(line.at), ...(line.id ? { id: line.id } : {}), ...(receipt ? { receipt } : {}) };
   });
 }
 
@@ -68,7 +73,7 @@ export function savedDirectLines(
     const body = sanitizePublicHistory([{ role: "user", text: letter.text }])[0]?.text ?? "";
     if (!body) return [];
     const receipt = receiptOfLetter(letter);
-    return [{ line: { who: "me" as const, body, id: letter.id, ...(receipt ? { receipt } : {}) }, at: parseTime(letter.receivedAt) }];
+    return [{ line: { who: "me" as const, body, id: letter.id, ...timed(letter.receivedAt), ...(receipt ? { receipt } : {}) }, at: parseTime(letter.receivedAt) }];
   });
 }
 

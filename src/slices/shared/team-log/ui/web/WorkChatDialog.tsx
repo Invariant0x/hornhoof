@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { Fragment, useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { mayMark, type ReadMarks } from "./readMarks";
 import { answered, type DeliveryNotes } from "./deliveryNotes";
 import { MessagesSquare, RotateCw, SendHorizontal, SquareTerminal, UserMinus } from "lucide-react";
-import { Button, CutFrame, MemberSettingsIcon, Typing, Markdown } from "#controls";
+import { Button, CutFrame, DayLabel, MemberSettingsIcon, MessageFoot, Typing, Markdown, dayStarts } from "#controls";
 import { useCopy } from "#locale";
 import { LETTER_CODES, split, type MediaPorts } from "./attachments";
 import { author, keyOf, type ChatStore, type Contact, type Group, type Line, type ThreadKey } from "./workChatState";
@@ -197,6 +197,7 @@ function Feed({ id, store, whose, contacts, media, marks, notes, waiting, writin
   const writers = writing ? [id.slice(id.indexOf(":") + 1)] : (thread.writing ?? []);
   const sole = writers.length === 1 ? contacts[writers[0]!] : undefined;
   useReadWhenShown(id, thread.messages, end, marks);
+  const days = dayStarts(thread.messages ?? []);
   return (
     <div {...box} className={s.feed} role="log" aria-live="polite">
       {!thread.messages && (thread.loading || !thread.error) && <p className={s.placeholder}>{t.loading}</p>}
@@ -216,7 +217,10 @@ function Feed({ id, store, whose, contacts, media, marks, notes, waiting, writin
         </figure>
       )}
       {thread.messages?.map((m, i, all) => (
-        <Bubble key={i} line={m} whose={whose} contacts={contacts} thread={id} media={media} notes={notes} hasAnswer={answered(all, i)} />
+        <Fragment key={i}>
+          <DayLabel at={days[i]} />
+          <Bubble line={m} whose={whose} contacts={contacts} thread={id} media={media} notes={notes} hasAnswer={answered(all, i)} />
+        </Fragment>
       ))}
       {waiting && (thread.sending || thread.messages?.some((m) => "receipt" in m && m.receipt === "deferred")) && (
         <p className={s.waiting}>{waiting}</p>
@@ -280,7 +284,9 @@ function Bubble({ line, whose, contacts, thread, media, notes, hasAnswer }: Bubb
           </button>
         )}
         {files.length > 0 && <Files files={files} thread={thread} media={media} notes={asked} />}
-        {line.who === "me" && "receipt" in line && line.receipt && <ReceiptMark receipt={line.receipt} />}
+        <MessageFoot at={line.at}>
+          {line.who === "me" && "receipt" in line && line.receipt && <ReceiptMark receipt={line.receipt} />}
+        </MessageFoot>
       </CutFrame>
     </div>
   );

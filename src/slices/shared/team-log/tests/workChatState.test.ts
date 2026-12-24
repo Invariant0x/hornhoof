@@ -37,6 +37,21 @@ test("a thread is loaded once when it is opened, and reopening does not load it 
   expect(store.thread("a").messages).toEqual([{ who: "mira", body: "Hi" }]);
 });
 
+test("your line has the time of sending at once and keeps it when the server's line takes its place", async () => {
+  const saved = deferred<Line[]>();
+  const { store } = rig({ send: () => saved.promise });
+  store.open("group:crew");
+  await flush();
+  vi.useFakeTimers({ now: 1_000 });
+  store.draft("group:crew", "mine");
+  const sent = store.send("group:crew");
+  expect(store.thread("group:crew").messages).toEqual([{ who: "me", body: "mine", at: 1_000 }]);
+  saved.resolve([{ who: "me", body: "mine", id: "g-1", at: 61_000 }]);
+  await sent;
+  vi.useRealTimers();
+  expect(store.thread("group:crew").messages).toEqual([{ who: "me", body: "mine", id: "g-1", at: 1_000 }]);
+});
+
 test("onSend gets the feed before the new message, and the answer is appended", async () => {
   const history: Messages = [
     { who: "me", body: "One" },
@@ -48,7 +63,7 @@ test("onSend gets the feed before the new message, and the answer is appended", 
   store.draft("a", "  Three  ");
   expect(await store.send("a")).toBe(true);
   expect(ports.send).toHaveBeenCalledWith("a", "Three", history, expect.any(String), expect.any(Function));
-  expect(store.thread("a").messages).toEqual([...history, { who: "me", body: "Three" }, { who: "mira", body: "ok" }]);
+  expect(store.thread("a").messages).toEqual([...history, { who: "me", body: "Three", at: expect.any(Number) }, { who: "mira", body: "ok" }]);
   expect(store.thread("a").draft).toBe("");
 });
 
@@ -94,7 +109,7 @@ test("switching agents keeps each draft and each answer; a late answer lands in 
   answer.resolve("answer of a");
   await sent;
   expect(store.thread("a").messages).toEqual([
-    { who: "me", body: "Question to a" },
+    { who: "me", body: "Question to a", at: expect.any(Number) },
     { who: "mira", body: "answer of a" },
   ]);
   expect(store.thread("b").messages).toEqual([]);
@@ -172,7 +187,7 @@ test("a double Enter sends once: two sends in the same tick call onSend once", a
   expect(both).toEqual([true, false]);
   expect(ports.send).toHaveBeenCalledTimes(1);
   expect(store.thread("a").messages).toEqual([
-    { who: "me", body: "Once" },
+    { who: "me", body: "Once", at: expect.any(Number) },
     { who: "mira", body: "ok" },
   ]);
 });
@@ -263,7 +278,7 @@ test("a line is never shown twice, and lines stand in the server's order", async
   late.resolve([me("mine", "g-03")]);
   await sending;
   await slow.store.poll(crew);
-  expect(slow.store.thread(crew).messages).toEqual([me("before", "g-01"), agent("bo", "g-02"), me("mine", "g-03")]);
+  expect(slow.store.thread(crew).messages).toEqual([me("before", "g-01"), agent("bo", "g-02"), { ...me("mine", "g-03"), at: expect.any(Number) }]);
 });
 
 test("a refused letter comes back into the field, and a failed reading changes nothing", async () => {
@@ -346,7 +361,7 @@ test("a letter that is in the box shows the clock, never the mark of delivery, a
   });
   expect(await d.write("one")).toBe(true);
   expect(d.store.thread(dm)).toMatchObject({ sending: false, draft: "" });
-  expect(d.store.thread(dm).messages).toEqual([{ who: "me", body: "one", receipt: "deferred" }]);
+  expect(d.store.thread(dm).messages).toEqual([{ who: "me", body: "one", receipt: "deferred", at: expect.any(Number) }]);
 });
 
 test("two waiting letters answered by one request show that answer once, after both", async () => {

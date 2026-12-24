@@ -42,7 +42,7 @@ export function hostPorts(host: () => Host): ChatPorts {
       const h = host();
       if (kind === "direct") {
         const reply = await h.onSend(id, text, history as Messages, told);
-        return reply ? [{ who: "mira", body: reply }] : [];
+        return reply ? [{ who: "mira", body: reply, at: Date.now() }] : [];
       }
       if (!h.onSendGroup) return noGroups();
       return h.onSendGroup(id, text, history as GroupMessages, clientId);

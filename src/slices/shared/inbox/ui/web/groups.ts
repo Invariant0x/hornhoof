@@ -65,7 +65,8 @@ function author(row: Row, body: string): GroupMessage | undefined {
 function message(row: Row): GroupMessage | undefined {
   const line = text(row.body) && row.body.trim() ? author(row, row.body) : undefined;
   if (!line) return undefined;
-  return { ...line, ...(text(row.id) ? { id: row.id } : {}), ...(via(row.via) ? { via: row.via } : {}) };
+  const at = typeof row.at === "number" ? { at: row.at } : {};
+  return { ...line, ...at, ...(text(row.id) ? { id: row.id } : {}), ...(via(row.via) ? { via: row.via } : {}) };
 }
 
 function messages(rowsOf: Row[]): GroupMessages {

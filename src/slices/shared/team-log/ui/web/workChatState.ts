@@ -11,7 +11,7 @@ import { Listeners } from "./listeners";
 import { followed, wasSaved } from "./receipts";
 
 /** A line of a direct dialog; `id` is the letter's id when the server has one (READ). */
-export type Message = { who: "mira" | "me"; body: string; id?: string; receipt?: Receipt };
+export type Message = { who: "mira" | "me"; body: string; id?: string; receipt?: Receipt; at?: number };
 export type Messages = Array<Message>;
 export type Via = NonNullable<GroupMessage["via"]>;
 /** A line of any feed: a direct reply is `mira`, a group reply names its agent. */
@@ -282,7 +282,7 @@ export class ChatStore {
     const before = this.thread(id);
     const text = compose(before.draft, ready(before.files));
     const history = [...(before.messages ?? [])];
-    const mine: Line = { who: "me", body: text };
+    const mine: Line = { who: "me", body: text, at: Date.now() };
     this.put(id, { messages: [...history, mine], draft: "", files: [], sending: true, error: undefined, code: undefined });
     const own = this.follow(id, mine);
     try {
@@ -344,8 +344,11 @@ export class ChatStore {
   private answered(id: string, replies: Line[], mine: Line, freed: boolean) {
     const t = this.thread(id);
     let now = t.messages ?? [];
-    // A group gives your own line back as saved: it takes the place of the one shown at once.
-    if (replies.some((r) => r.who === "me")) now = now.filter((m) => m !== mine);
+    // A group gives your own line back as saved: it takes the place of the one shown at once, and keeps its time.
+    if (replies.some((r) => r.who === "me")) {
+      now = now.filter((m) => m !== mine);
+      replies = replies.map((r) => (r.who === "me" ? { ...r, at: mine.at } : r));
+    }
     else if (freed && !t.sending && (t.loading || now.at(-1) !== mine)) return void this.load(id);
     const messages = id.startsWith("group:") ? joined(now, replies) : [...now, ...replies.filter((r) => r.body)];
     this.put(id, { messages });
@@ -374,7 +377,7 @@ export class ChatStore {
       const { done, clientId } = await this.recording(id, file);
       const body = compose("", [done]);
       const history = [...(this.thread(id).messages ?? [])];
-      const mine: Line = { who: "me", body };
+      const mine: Line = { who: "me", body, at: Date.now() };
       this.put(id, { messages: [...history, mine] });
       own = this.follow(id, mine);
       await this.post(id, body, history, clientId, own);

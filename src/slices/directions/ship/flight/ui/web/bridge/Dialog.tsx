@@ -1,7 +1,7 @@
 import { tr } from "./labels";
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ArrowUpRight } from "lucide-react";
-import { Markdown, Notice, Typing } from "#controls";
+import { DayLabel, Markdown, MessageFoot, Notice, Typing, dayStarts } from "#controls";
 import type { BridgeVoice, Receipt } from "@contract";
 import panel from "../assets/bridge/panel.svg";
 import type { Contact, Transcript } from "./communications";
@@ -40,7 +40,7 @@ export async function sendVoiceReply(voice: Pick<DialogVoice, "send">, file: Fil
   const line = outgoing(sink);
   try {
     const { body, answer } = await voice.send(file, line.told);
-    if (sink.alive()) line.put(body, { who: "mira", body: answer });
+    if (sink.alive()) line.put(body, { who: "mira", body: answer, at: Date.now() });
   } catch (error) {
     if (!wasSaved(error)) {
       if (sink.alive()) sink.show(fileRefusal(error), false);
@@ -62,7 +62,7 @@ export async function sendText(
   line.put(body);
   try {
     const answer = await reply(body, line.told);
-    if (sink.alive()) sink.add([...sink.transcript(), { who: "mira", body: answer }]);
+    if (sink.alive()) sink.add([...sink.transcript(), { who: "mira", body: answer, at: Date.now() }]);
   } catch (error) {
     if (wasSaved(error) || !sink.alive()) return;
     line.drop();
@@ -137,6 +137,7 @@ export function Dialog({
   const [held, setHeld] = useState(false);
   const [failure, setFailure] = useState("");
   const history = messages;
+  const days = dayStarts(history);
   // A letter that cannot be answered now: why is said, and nobody is typing.
   const why = waiting || history.some((line) => line.receipt === "deferred") ? waitNote : undefined;
   const typing = sending || (waiting > 0 && !why);
@@ -270,11 +271,14 @@ export function Dialog({
       </button>
       <div className={styles.thread} inert={!expanded}>
         <div ref={log} className={styles.log} role="log" aria-label={tr("История чата")}>
-          {expanded && history.map(({ who, body, receipt }, i) => (
-            <div key={i} data-who={who}>
-              {voice && who === "me" ? <voice.Body body={body} agentId={voice.agentId} /> : <Markdown text={body} />}
-              {who === "me" && <ReceiptMark receipt={receipt} />}
-            </div>
+          {expanded && history.map(({ who, body, receipt, at }, i) => (
+            <Fragment key={i}>
+              <DayLabel at={days[i]} />
+              <div data-who={who}>
+                {voice && who === "me" ? <voice.Body body={body} agentId={voice.agentId} /> : <Markdown text={body} />}
+                <MessageFoot at={at}>{who === "me" && receipt && <ReceiptMark receipt={receipt} />}</MessageFoot>
+              </div>
+            </Fragment>
           ))}
           {typing ? <div><Typing /></div> : null}
         </div>

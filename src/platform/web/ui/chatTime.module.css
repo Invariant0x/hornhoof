@@ -1,0 +1,31 @@
+.foot {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+  color: var(--ui-muted);
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+/* The mark of a receipt stands on the line of the time. */
+.foot > span {
+  margin: 0;
+}
+
+.day {
+  display: flex;
+  justify-content: center;
+  flex: none;
+  margin: 4px 0;
+}
+
+.day .label {
+  --frame-cut: 6px;
+  padding: 2px 10px;
+  color: var(--ui-muted);
+  font-size: 12px;
+  line-height: 18px;
+}

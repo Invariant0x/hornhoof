@@ -77,7 +77,7 @@ test("a saved letter stays without a mark: nothing returns to the composer and n
   expect(t.messages).toHaveLength(1);
   expect(store.canSend(key)).toBe(false);
   await store.sendVoice(key, new File([new Uint8Array(3)], "voice.webm"));
-  expect(store.thread(key).messages?.at(-1)).toEqual({ who: "me", body: marker(done) });
+  expect(store.thread(key).messages?.at(-1)).toEqual({ who: "me", body: marker(done), at: expect.any(Number) });
   expect(send).toHaveBeenCalledTimes(2);
 });
 
