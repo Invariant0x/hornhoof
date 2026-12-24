@@ -7,7 +7,7 @@ import { api, ApiError } from "#api";
 import styles from "./link.module.css";
 
 const endpoint = "/api/shared/public-link";
-export type Link = { state: "configured" | "active" | "off" | "saved" | "lost" | "unavailable"; url?: string; name?: string; message?: string };
+export type Link = { state: "configured" | "active"; url: string };
 type Props = Partial<Feature> & { onUrl?: (url?: string) => void };
 
 export function ensureAddress() {
@@ -67,7 +67,6 @@ export function Panel({ link, busy, issue, submit, refresh }: {
     if (!validName(name)) return mark(true);
     void submit(name).then((ok) => { if (ok) edit(undefined); });
   }
-  const error = issue || link?.message;
   return (
     <Card
       className={styles.link}
@@ -76,8 +75,8 @@ export function Panel({ link, busy, issue, submit, refresh }: {
       headingId="external-heading"
       icon={<Globe aria-hidden />}
       heading={tr("Адрес проекта")}
-      action={link?.url && link.state !== "configured" && name === undefined && (
-        <Button variant="ghost" onClick={() => edit(new URL(link.url!).hostname.split(".")[0])}>
+      action={link && link.state !== "configured" && name === undefined && (
+        <Button variant="ghost" onClick={() => edit(new URL(link.url).hostname.split(".")[0])}>
           <Pencil />{tr("Изменить")}
         </Button>
       )}
@@ -96,11 +95,11 @@ export function Panel({ link, busy, issue, submit, refresh }: {
             <Button type="button" variant="ghost" disabled={busy} onClick={() => { edit(undefined); mark(false); refresh(); }}>{tr("Отмена")}</Button>
           </div>
         </form>
-      ) : link?.url ? (
+      ) : link ? (
         <Address key={link.url} url={link.url} />
-      ) : !error && <p role="status">{tr("Проверяем адрес…")}</p>}
-      {error && <Notice error>{tr(error)}</Notice>}
-      {error && !link?.url && <Button disabled={busy} onClick={refresh}><RefreshCw/>{tr("Повторить")}</Button>}
+      ) : !issue && <p role="status">{tr("Проверяем адрес…")}</p>}
+      {issue && <Notice error>{tr(issue)}</Notice>}
+      {issue && !link && <Button disabled={busy} onClick={refresh}><RefreshCw/>{tr("Повторить")}</Button>}
     </Card>
   );
 }

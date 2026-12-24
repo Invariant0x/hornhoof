@@ -2,8 +2,8 @@ import { useEffect, useRef, useState, type ChangeEvent, type ReactNode, type For
 import { ArrowLeft, ArrowRight, X } from "lucide-react";
 import { BrandMark, Button, CutFrame, Field, LanguageMenu, Notice } from "#controls";
 import { useCopy } from "#locale";
+import { ifStill } from "#api";
 import {
-  afterSave,
   keepDraft,
   leaveWizard,
   profileSaver,
@@ -159,7 +159,7 @@ export default function Introduction({
     try {
       const save = profileSaver(onProfile, { memory: remembered, storage, kept: kept.current });
       const { next, problem } = await save(data);
-      edit((now) => afterSave(now, data, next));
+      edit(ifStill(data, next));
       if (problem) report(problem);
       else if (connection) setStepKind("connection");
     } finally {

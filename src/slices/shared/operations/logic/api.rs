@@ -133,15 +133,26 @@ fn look(port: &Port, who: &Principal, op: &str, input: Value) -> Option<Value> {
 /// Where the line of an agent is, as `screen` and `press` take it; `None` for one on no subscription.
 fn line_of(crew: &Value, agent: &Value) -> Option<Value> {
     let subscription = list(crew, "subscriptions").find(|s| s["id"] == agent["subscriptionId"])?;
-    let machine = agent["machineId"]
-        .as_str()
-        .or_else(|| subscription["machineId"].as_str())
-        .filter(|m| !m.is_empty() && *m != "local");
     Some(json!({
         "agent": agent["id"],
         "profile": subscription["profileId"].as_str()?,
-        "machine": machine,
+        "machine": machine_of(crew, agent),
     }))
+}
+
+/// The joined computer the agent works on; `None` for this server. As the mailbox binds a turn: the
+/// subscription names it, and only one that names none leaves it to the agent.
+fn machine_of<'a>(crew: &'a Value, agent: &'a Value) -> Option<&'a str> {
+    list(crew, "subscriptions")
+        .find(|s| s["id"] == agent["subscriptionId"])
+        .and_then(|s| s["machineId"].as_str())
+        .or_else(|| agent["machineId"].as_str())
+        .and_then(joined)
+}
+
+/// `None` for the ways this server is written: nothing, or "local".
+fn joined(machine: &str) -> Option<&str> {
+    Some(machine).filter(|m| !m.is_empty() && *m != "local")
 }
 
 fn hash(screen: &str) -> u64 {
@@ -240,6 +251,8 @@ fn troubles(seen: &Seen, ask: &Ask) -> Option<Vec<(String, String)>> {
     }
     let profiles: Vec<(&str, &str)> = list(seen.crew, "subscriptions")
         .filter(|s| agents(seen.crew).any(|a| a["subscriptionId"] == s["id"]))
+        // Providers here knows its own profiles only: another computer's it would answer as not confirmed.
+        .filter(|s| joined(str_of(s, "machineId")).is_none())
         .filter_map(|s| Some((s["profileId"].as_str()?, str_of(s, "name"))))
         .collect();
     let ids: Vec<&str> = profiles.iter().map(|p| p.0).collect();
@@ -263,7 +276,7 @@ fn troubles(seen: &Seen, ask: &Ask) -> Option<Vec<(String, String)>> {
     let machines = ask("fleet_machines", json!({}))?;
     for machine in machines.as_array().into_iter().flatten() {
         let on: Vec<String> = agents(seen.crew)
-            .filter(|a| a["machineId"] == machine["id"])
+            .filter(|a| machine_of(seen.crew, a) == machine["id"].as_str())
             .map(|a| name(seen.crew, str_of(a, "id")))
             .collect();
         if machine["revoked"] == true && !on.is_empty() {
@@ -372,9 +385,10 @@ fn patrol(seen: &Seen, ask: &Ask, duty: &mut Duty) {
         .enumerate()
         .map(|(n, (agent, _, sender))| {
             format!(
-                "письмо {}: для {} от {sender} ждёт больше 30 минут",
+                "письмо {}: для {} от {} ждёт больше 30 минут",
                 n + 1,
-                name(seen.crew, agent)
+                name(seen.crew, agent),
+                name(seen.crew, sender)
             )
         })
         .collect();

@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { api, errorText } from "#api";
+import { api, errorText, ifStill } from "#api";
 import { Button, Field, Notice, Select } from "#controls";
 import { useCopy, type Copy } from "#locale";
 import { AddEntry, listEntries, type Entry } from "../../../vault/ui/web";
@@ -57,11 +57,13 @@ export const words: Copy<typeof en> = {
 const path = "/api/shared/repository";
 
 /** The ship's repository as the owner named it; only the owner is answered. */
-export const readRepository = (signal?: AbortSignal) => api<Record>(path, { signal });
+export const readRepository = (signal?: AbortSignal) => api<Partial<Record>>(path, { signal });
+
+const blank: Record = { url: "", branch: "main", entry: "" };
 
 export default function Repository() {
   const t = useCopy(words);
-  const [record, setRecord] = useState<Record>({ url: "", branch: "main", entry: "" });
+  const [record, setRecord] = useState(blank);
   const [entries, setEntries] = useState<Entry[]>([]);
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -69,8 +71,7 @@ export default function Repository() {
 
   const failed = (error: unknown) => setSaid({ text: errorText(error, {}, t.failed), error: true });
   useEffect(() => {
-    // Nothing saved yet is an answer of `null`, which `api` refuses as silence.
-    readRepository().then(setRecord, () => {});
+    readRepository().then((saved) => setRecord(ifStill(blank, { ...blank, ...saved })), failed);
     listEntries().then(setEntries, failed);
   }, []);
 
@@ -83,7 +84,8 @@ export default function Repository() {
     setBusy(true);
     setSaid(undefined);
     try {
-      setRecord(await api<Record>(path, { method: "PUT", body: JSON.stringify(record) }));
+      const saved = await api<Record>(path, { method: "PUT", body: JSON.stringify(record) });
+      setRecord(ifStill(record, saved));
       setSaid({ text: t.saved, error: false });
     } catch (error) {
       failed(error);

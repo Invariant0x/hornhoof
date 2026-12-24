@@ -86,6 +86,11 @@ export function bounded(signal: AbortSignal | undefined, ms: number): AbortSigna
   return signal ? AbortSignal.any([signal, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms);
 }
 
+/** A state update for a late answer: it changes the panel or form only while that is still the one that asked. */
+export function ifStill<T>(asked: T, next: T): (now: T) => T {
+  return (now) => (now === asked ? next : now);
+}
+
 /** The addresses whose state writes wait out a full disk (507) and retry; the host's composition table names them. */
 let storageWrites: RegExp | undefined;
 export function allowStorageWrites(routes: RegExp) {

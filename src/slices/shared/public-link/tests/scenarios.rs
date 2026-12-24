@@ -2,10 +2,9 @@
 use super::*;
 
 #[tokio::test]
-async fn a_lost_connection_is_reported_and_restoring_or_releasing_still_works() {
+async fn a_lost_connection_closes_the_address_and_restoring_does_not_register_again() {
     let (_data, publication, fake, app) = stand();
     let owner = || access(false, true);
-    let status = || call(&app, "GET", "/", Value::Null, owner());
     // The client starts, then drops by itself.
     fake.drops.store(true, Ordering::Relaxed);
     let created = call(&app, "POST", "/", json!({"name":"team-8"}), owner()).await;
@@ -13,30 +12,22 @@ async fn a_lost_connection_is_reported_and_restoring_or_releasing_still_works() 
     for _ in 0..50 {
         tokio::task::yield_now().await;
     }
-    let lost = status().await.1;
-    assert_eq!(lost["state"], "lost", "{lost}");
-    assert_eq!(lost["name"], "team-8");
     assert!(
-        lost.get("url").is_none(),
-        "no address while the connection is lost"
-    );
-    assert!(
-        publication.origin().is_none(),
+        publication.origin().is_none() && publication.audience().is_none(),
         "the external entrance is closed"
     );
-    // Restore brings it back, and a stop by the owner is never reported as a loss.
     fake.drops.store(false, Ordering::Relaxed);
     let restored = call(&app, "POST", "/restore", Value::Null, owner()).await;
     assert_eq!(restored.1["state"], "active");
-    assert_eq!(status().await.1["state"], "active");
     assert_eq!(restored.1["url"], fixture().url());
+    assert_eq!(publication.origin(), Some(fixture().url()));
+    assert_eq!(fake.started.load(Ordering::Relaxed), 2);
     assert_eq!(fake.registered.load(Ordering::Relaxed), 1);
 }
 
 /// Every action of the panel, as `(method, path, body)`.
-fn actions() -> [(&'static str, &'static str, Value); 3] {
+fn actions() -> [(&'static str, &'static str, Value); 2] {
     [
-        ("GET", "/", Value::Null),
         ("POST", "/", json!({"name":"team-8"})),
         ("POST", "/restore", Value::Null),
     ]
@@ -67,7 +58,7 @@ async fn signed_in_participants_see_the_same_address_and_cannot_disable_it() {
     )
     .await;
     assert_eq!(
-        call(&app, "GET", "/", Value::Null, access(true, false))
+        call(&app, "POST", "/restore", Value::Null, access(true, false))
             .await
             .1["url"],
         fixture().url()
@@ -83,20 +74,17 @@ async fn signed_in_participants_see_the_same_address_and_cannot_disable_it() {
 }
 
 #[tokio::test]
-async fn the_panel_is_told_why_nothing_can_be_done() {
+async fn restoring_says_why_nothing_can_be_done() {
     let (data, _publication, fake, app) = stand();
     let owner = || access(false, true);
-    async fn status(app: &Router) -> Value {
-        call(app, "GET", "/", Value::Null, access(false, true))
-            .await
-            .1
+    async fn refusal(app: &Router) -> (u16, Value) {
+        call(app, "POST", "/restore", Value::Null, access(false, true)).await
     }
-    // An empty installation without the client program: off is not offered, the reason is.
+    // An empty installation without the client program.
     fake.unavailable.store(true, Ordering::Relaxed);
-    let none = status(&app).await;
-    assert_eq!(none["state"], "unavailable", "{none}");
-    assert_eq!(none["message"], Failure::CLIENT.1);
-    // An address is saved, the server restarts and the client program is gone: still saved, with the reason.
+    let none = refusal(&app).await;
+    assert_eq!((none.0, &none.1["error"]), (503, &json!(Failure::CLIENT.1)));
+    // An address is saved, the server restarts and the client program is gone.
     fake.unavailable.store(false, Ordering::Relaxed);
     assert_eq!(
         call(&app, "POST", "/", json!({"name":"team-8"}), owner())
@@ -104,27 +92,18 @@ async fn the_panel_is_told_why_nothing_can_be_done() {
             .0,
         200
     );
-    let restarted = || {
-        routes(fake.clone(), data.vault(Some(15))).layer(Extension(Publication::new(9817, None)))
-    };
+    let restarted =
+        |key| routes(fake.clone(), data.vault(key)).layer(Extension(Publication::new(9817, None)));
     fake.unavailable.store(true, Ordering::Relaxed);
-    let saved = status(&restarted()).await;
-    assert_eq!(saved["state"], "saved", "{saved}");
-    assert_eq!(saved["name"], "team-8");
-    assert_eq!(saved["message"], Failure::CLIENT.1);
-    assert!(saved.get("url").is_none());
-    // Restoring says the same thing instead of pretending.
-    let restore = call(&restarted(), "POST", "/restore", Value::Null, owner()).await;
-    assert_eq!(restore.0, 503, "{}", restore.1);
-    assert_eq!(restore.1["error"], Failure::CLIENT.1);
-    // The saved address with no installation key, or a wrong one, cannot be read: the reason is shown, not an address.
+    let saved = refusal(&restarted(Some(15))).await;
+    assert_eq!(
+        (saved.0, &saved.1["error"]),
+        (503, &json!(Failure::CLIENT.1))
+    );
+    // The saved address with no installation key, or a wrong one, cannot be read.
     for (key, why) in [(None, Failure::MISSING_KEY), (Some(99), Failure::LOCKED)] {
-        let app =
-            routes(fake.clone(), data.vault(key)).layer(Extension(Publication::new(9817, None)));
-        let shown = status(&app).await;
-        assert_eq!(shown["state"], "unavailable", "{shown}");
-        assert_eq!(shown["message"], why.1);
-        assert!(shown.get("url").is_none() && shown.get("name").is_none());
+        let locked = refusal(&restarted(key)).await;
+        assert_eq!((locked.0, &locked.1["error"]), (503, &json!(why.1)));
     }
 }
 

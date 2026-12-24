@@ -331,3 +331,62 @@ fn a_late_letter_carries_the_screen_and_a_screen_that_ticks_is_not_news() {
     let again = ship.round(&crew(), NOW + 600_000, &mut duty);
     assert!(again.iter().all(|a| a.0 != "send"), "{again:?}");
 }
+
+/// Lev is on a subscription of the joined computer `m1`, Mira on one of this server with a computer left in
+/// her record.
+fn crew_of_two_computers() -> Value {
+    json!({ "locale": "ru", "members": [
+        { "id": "eng", "kind": "agent", "name": "Эли", "skills": [SKILL] },
+        { "id": "mira", "kind": "agent", "name": "Мира", "subscriptionId": "here", "machineId": "m1" },
+        { "id": "lev", "kind": "agent", "name": "Лев", "subscriptionId": "far" },
+    ], "subscriptions": [
+        { "id": "here", "profileId": "p1", "name": "Здесь", "machineId": "local" },
+        { "id": "far", "profileId": "p2", "name": "Там", "machineId": "m1" },
+    ] })
+}
+
+#[test]
+fn a_subscription_of_another_computer_is_not_asked_of_this_server() {
+    // providers here knows only its own profiles: another one it answers as not confirmed.
+    let ship = Ship {
+        usage: json!({ "usage": { "p2": { "confirmed": false } } }),
+        machines: json!([]),
+        ..Ship::default()
+    };
+    let acts = ship.round(&crew_of_two_computers(), NOW, &mut Duty::default());
+    assert!(acts.is_empty(), "{acts:?}");
+}
+
+#[test]
+fn a_late_letter_names_its_sender() {
+    let mut late = letter("lev", "l1", 1);
+    late["sender"] = json!("mira");
+    let ship = Ship {
+        waiting: json!({ "letters": [late] }),
+        ..Ship::default()
+    };
+    let acts = ship.round(&crew(), NOW, &mut Duty::default());
+    let text = acts[0].1["text"].as_str().unwrap();
+    assert!(text.contains("для Лев от Мира ждёт"), "{text}");
+}
+
+#[test]
+fn the_computer_of_the_subscription_is_where_the_agent_works() {
+    let crew = crew_of_two_computers();
+    let machine = |id: &str| {
+        let agent = agents(&crew).find(|a| a["id"] == id).unwrap();
+        line_of(&crew, agent).unwrap()["machine"].clone()
+    };
+    assert_eq!(machine("mira"), Value::Null);
+    assert_eq!(machine("lev"), json!("m1"));
+    let ship = Ship {
+        machines: json!([{ "id": "m1", "name": "Mac mini", "revoked": true }]),
+        ..Ship::default()
+    };
+    let acts = ship.round(&crew, NOW, &mut Duty::default());
+    let text = acts[0].1["text"].as_str().unwrap();
+    assert!(
+        text.contains("«Mac mini» отключена, на ней: Лев\n"),
+        "{text}"
+    );
+}

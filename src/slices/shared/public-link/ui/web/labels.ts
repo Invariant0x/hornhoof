@@ -27,7 +27,7 @@ export const tr = labels({
     "Use Latin letters, digits, and single hyphens inside the name.",
     "Use letras latinas, números e hifens isolados dentro do nome.",
   ],
-  // What the server answers with (logic/*.rs): a refusal, or the reason shown with a state.
+  // What the server answers with (logic/*.rs) when it refuses.
   "Укажите имя из 1–63 строчных латинских букв, цифр и одиночных дефисов внутри имени.": [
     "Enter a name of 1–63 lowercase Latin letters, digits and single hyphens inside the name.",
     "Informe um nome de 1 a 63 letras latinas minúsculas, números e hifens isolados dentro do nome.",

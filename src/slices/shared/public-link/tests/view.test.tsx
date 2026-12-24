@@ -14,7 +14,7 @@ test("validates one DNS label, never a destination or a path", () => {
     expect(validName(bad)).toBe(false);
 });
 
-// Every sentence the server can answer with (a refusal, or the reason shown with a state) is Russian in logic/*.rs;
+// Every sentence the server can refuse with is Russian in logic/*.rs;
 // the panel shows it through `tr`, so it must have an English and a Portuguese text.
 const reasons = [
   ...new Set(
@@ -34,7 +34,7 @@ const escape = (s: string) =>
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#x27;");
-const show = (link: Link, issue = "") =>
+const show = (link?: Link, issue = "") =>
   renderToStaticMarkup(<Panel link={link} busy={false} issue={issue} submit={vi.fn()} refresh={vi.fn()} />);
 const button = (html: string, label: string) =>
   (html.match(/<button\b[\s\S]*?<\/button>/g) ?? []).find((b) => b.replace(/<[^>]*>/g, "").trim() === label);
@@ -50,13 +50,13 @@ test("every Russian reason the server gives has an English and a Portuguese text
   }
 });
 
-test("the panel shows the reason in the language of the page, for a state and for a refusal", () => {
-  const unavailable = show({ state: "unavailable", message: CLIENT });
+test("the panel shows the refusal in the language of the page", () => {
+  const none = show(undefined, CLIENT);
   expect(tr(CLIENT, "en")).not.toBe(CLIENT);
-  expect(unavailable).toContain(escape(tr(CLIENT, "en")));
-  expect(unavailable).not.toContain(CLIENT);
-  expect(button(unavailable, "Retry")).toBeDefined();
-  const refused = show({ state: "saved", name: "orbit" }, TAKEN);
+  expect(none).toContain(escape(tr(CLIENT, "en")));
+  expect(none).not.toContain(CLIENT);
+  expect(button(none, "Retry")).toBeDefined();
+  const refused = show({ state: "active", url: "https://orbit.hornhoof.org" }, TAKEN);
   expect(refused).toContain(escape(tr(TAKEN, "en")));
   expect(refused).not.toContain(TAKEN);
 });
@@ -68,5 +68,5 @@ test("an assigned name can be copied and renamed, never disabled or released", (
   expect(button(html, "Edit")).toBeDefined();
   expect(html).not.toMatch(/Disable|Restore|Release|Connect|my-team/);
   expect(button(show({ state: "configured", url }), "Edit")).toBeUndefined();
-  expect(show({ state: "saved", name: "orbit" })).toContain('role="status"');
+  expect(show()).toContain('role="status"');
 });

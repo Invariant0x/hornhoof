@@ -4,7 +4,7 @@ use axum::{
     extract::{DefaultBodyLimit, State, rejection::JsonRejection},
     http::{HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::post,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -83,36 +83,22 @@ struct Clients {
 
 type Shared<G> = Arc<Controller<G>>;
 
-#[derive(Default, Serialize)]
+#[derive(Serialize)]
 struct Status {
     state: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    url: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    name: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    message: Option<&'static str>,
+    url: String,
 }
 
 impl Status {
-    fn message(state: &'static str, message: &'static str) -> Self {
-        Self {
-            state,
-            message: Some(message),
-            ..Self::default()
-        }
-    }
     fn active(url: String) -> Self {
         Self {
             state: "active",
-            url: Some(url),
-            ..Self::default()
+            url,
         }
     }
 }
 
 enum Action {
-    Show,
     Enable(String),
     Restore,
 }
@@ -158,50 +144,19 @@ impl<G: Gateway> Controller<G> {
             }
             return Ok(Status {
                 state: "configured",
-                url: Some(fixed.clone()),
-                ..Status::default()
+                url: fixed.clone(),
             });
         }
         let requested = match &action {
             Action::Enable(name) if !valid_name(name) => return Err(Failure::NAME),
             Action::Enable(name) => Some(name.as_str()),
-            _ => None,
+            Action::Restore => None,
         };
         let mut clients = self.clients.lock().await;
-        let saved = match self.vault.load() {
-            Ok(binding) => binding,
-            Err(e) if matches!(action, Action::Show) => {
-                return Ok(Status::message("unavailable", e.1));
-            }
-            Err(e) => return Err(e),
-        };
+        let saved = self.vault.load()?;
         let alias_vault = self.vault.alias();
         let alias = alias_vault.load()?;
-        let available = publication.port != 0 && self.gateway.available();
-        if matches!(action, Action::Show) {
-            if let Some(url) = publication.origin() {
-                return Ok(Status::active(url));
-            }
-            let lost = clients.transport.as_ref().is_some_and(Running::lost)
-                || clients.alias.as_ref().is_some_and(Running::lost);
-            let name = alias.or(saved).map(|b| b.name);
-            let state = if lost {
-                "lost"
-            } else if name.is_some() {
-                "saved"
-            } else if available {
-                "off"
-            } else {
-                "unavailable"
-            };
-            return Ok(Status {
-                state,
-                name,
-                message: (!available).then_some(Failure::CLIENT.1),
-                url: None,
-            });
-        }
-        if !available {
+        if publication.port == 0 || !self.gateway.available() {
             return Err(Failure::CLIENT);
         }
         let primary = match saved {
@@ -286,9 +241,6 @@ async fn run<G: Gateway>(
     if access.user.is_none() {
         return Err(Failure(StatusCode::UNAUTHORIZED, "Войдите в проект."));
     }
-    if matches!(action, Action::Show) {
-        return service.apply(publication, action).await.map(Json);
-    }
     // Closing a tab during a reservation must not drop its key or leave
     // a partially completed release. Each transaction has bounded I/O.
     tokio::spawn(async move { service.apply(publication, action).await })
@@ -352,7 +304,7 @@ fn serve<G: Gateway>(state: Shared<G>) -> Router {
     Router::new()
         .route(
             "/",
-            get(|s, a, p| run::<G>(s, a, p, Action::Show)).post(
+            post(
                 |s, a, p, form: std::result::Result<Json<Enable>, JsonRejection>| async move {
                     let Json(input) = form.map_err(|_| Failure::NAME)?;
                     run::<G>(s, a, p, Action::Enable(input.name)).await

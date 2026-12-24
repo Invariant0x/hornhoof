@@ -326,16 +326,14 @@ pub async fn open_with(
         publication,
         binding.url(),
         move |mut stop| async move {
-            let mut by_itself = true;
             loop {
                 tokio::select! {
-                    _=&mut stop=>{ by_itself = false; break },
-                    _=child.wait()=>return true,
+                    _=&mut stop=>break,
+                    _=child.wait()=>return,
                     signal=signals.recv()=>if signal!=Some(Signal::Ready){break},
                 }
             }
             let _ = child.kill().await;
-            by_itself
         },
     ))
 }

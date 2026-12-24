@@ -110,18 +110,11 @@ struct Example {
     registered: AtomicUsize,
     released: AtomicUsize,
     started: AtomicUsize,
-    /// The client received the order to stop (and did not just vanish).
-    stopped: AtomicBool,
     no_client: AtomicBool,
-    refuse_release: AtomicBool,
     /// The client program is not there (no frpc, or no CA bundle): `available` says so.
     unavailable: AtomicBool,
     /// The client starts and then ends by itself, as when the connection drops.
     drops: AtomicBool,
-    /// `start` announces itself on `entered` and then waits for `go`: a slow client.
-    slow: AtomicBool,
-    entered: tokio::sync::Notify,
-    go: tokio::sync::Notify,
 }
 
 impl Gateway for Arc<Example> {
@@ -143,33 +136,20 @@ impl Gateway for Arc<Example> {
             return Err(Failure::START);
         }
         self.started.fetch_add(1, Ordering::Relaxed);
-        if self.slow.load(Ordering::Relaxed) {
-            self.entered.notify_one();
-            self.go.notified().await;
-        }
         let drops = self.drops.load(Ordering::Relaxed);
-        let fake = self.clone();
         Ok(Running::monitor(
             publication,
             binding.url(),
             move |rx| async move {
-                if drops {
-                    return true;
+                if !drops {
+                    let _ = rx.await;
                 }
-                if rx.await.is_ok() {
-                    fake.stopped.store(true, Ordering::Relaxed);
-                }
-                false
             },
         ))
     }
     async fn release(&self, _: &Binding) -> Result<()> {
         self.released.fetch_add(1, Ordering::Relaxed);
-        if self.refuse_release.load(Ordering::Relaxed) {
-            Err(Failure::REMOTE)
-        } else {
-            Ok(())
-        }
+        Ok(())
     }
 }
 
@@ -287,9 +267,7 @@ async fn no_key_and_fixed_origin_never_reserve_or_start_a_client() {
     for fixed in [None, Some("https://team.example.test".to_owned())] {
         let app = routes(fake.clone(), data.vault(None))
             .layer(Extension(Publication::new(9488, fixed.clone())));
-        let status = call(&app, "GET", "/", Value::Null, access(false, true))
-            .await
-            .1;
+        let restored = call(&app, "POST", "/restore", Value::Null, access(false, true)).await;
         let code = call(
             &app,
             "POST",
@@ -300,10 +278,13 @@ async fn no_key_and_fixed_origin_never_reserve_or_start_a_client() {
         .await
         .0;
         if let Some(url) = fixed {
-            assert_eq!(status["url"], url);
+            assert_eq!((restored.0, &restored.1["url"]), (200, &json!(url)));
             assert_eq!(code, 409);
         } else {
-            assert_eq!(status["state"], "unavailable");
+            assert_eq!(
+                (restored.0, &restored.1["error"]),
+                (503, &json!(Failure::MISSING_KEY.1))
+            );
             assert_eq!(code, 503);
         }
     }
@@ -335,7 +316,7 @@ async fn storage_failure_rolls_back_the_reservation_and_no_url_survives_exit() {
     assert_eq!(result.0, 507);
     assert_eq!(fake.released.load(Ordering::Relaxed), 1);
     assert!(publication.origin().is_none());
-    let running = Running::monitor(publication.clone(), fixture().url(), |_| async { false });
+    let running = Running::monitor(publication.clone(), fixture().url(), |_| async {});
     tokio::task::yield_now().await;
     running.shutdown().await;
     assert!(publication.origin().is_none());
