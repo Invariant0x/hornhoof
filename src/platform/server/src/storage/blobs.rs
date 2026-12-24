@@ -1,6 +1,6 @@
 //! Binary files of a slice (MEDIA, F08): the bytes a person attached to a conversation.
 //!
-//! The same guarantees as the JSON records: one atomic replacement under the logical quota,
+//! The same guarantees as the JSON records: one atomic replacement counted against the quota,
 //! no symlinks on the way, nothing outside the slice's own folder. A slice names a blob
 //! `<its folder>/…/<stem>.bin`; any other name is refused, so a blob can never become a
 //! record, a platform file or another slice's data.
@@ -50,7 +50,7 @@ impl FileStamp {
 impl Store {
     /// Platform-internal unrestricted binary write. Slices write through [`SliceStore::write_blob`].
     pub(crate) fn write_bytes(&self, rel: &str, data: &[u8]) -> Result<(), StoreError> {
-        self.write_bytes_with_writer(rel, data, true, write_atomic)
+        self.write_bytes_with_writer(rel, data, write_atomic)
     }
 
     /// The regular file at `rel` and its length, opened without following a symlink.
@@ -97,7 +97,7 @@ impl Store {
 }
 
 impl SliceStore {
-    /// Writes a binary file of this slice: `<slice folder>/…/<stem>.bin`, under the quota.
+    /// Writes a binary file of this slice: `<slice folder>/…/<stem>.bin`.
     pub fn write_blob(&self, rel: &str, data: &[u8]) -> Result<(), StoreError> {
         self.check_blob(rel)?;
         self.store.write_bytes(rel, data)
@@ -235,7 +235,7 @@ impl SliceStore {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{SliceStore, Store, StoreError};
+    use super::super::{SliceStore, Store};
     use std::io::{Read, Seek, SeekFrom};
     use std::path::PathBuf;
 
@@ -281,13 +281,12 @@ mod tests {
     }
 
     #[test]
-    fn a_blob_over_the_quota_is_refused_and_leaves_nothing() {
+    fn a_blob_is_kept_past_the_quota() {
         let t = tmp("quota");
         let s = slice(&t.0, 64);
         let rel = "message-media/direct-mira/big.bin";
-        let err = s.write_blob(rel, &[7u8; 128]).unwrap_err();
-        assert!(matches!(err, StoreError::Quota), "{err}");
-        assert!(s.open_blob(rel).unwrap().is_none());
+        s.write_blob(rel, &[7u8; 128]).unwrap();
+        assert!(s.open_blob(rel).unwrap().is_some());
     }
 
     #[test]

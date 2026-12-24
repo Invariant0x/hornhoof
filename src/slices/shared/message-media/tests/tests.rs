@@ -390,7 +390,7 @@ async fn the_type_comes_from_the_bytes_and_markup_is_never_shown_inline() {
 }
 
 #[tokio::test]
-async fn too_large_over_quota_and_paused_uploads_say_why_and_keep_nothing() {
+async fn too_large_and_paused_uploads_say_why_and_keep_nothing() {
     let rig = rig();
     let big = vec![0u8; MAX_BYTES + 1];
     let res = call(
@@ -402,16 +402,6 @@ async fn too_large_over_quota_and_paused_uploads_say_why_and_keep_nothing() {
     assert_eq!(res.status(), StatusCode::PAYLOAD_TOO_LARGE);
     assert_eq!(json_of(res).await["code"], "media_too_large");
 
-    let small = rig_with_quota(16);
-    let res = call(
-        &small,
-        post("direct:mira", PNG, "a.png", "image/png"),
-        Some(access(true, false)),
-    )
-    .await;
-    assert_eq!(res.status(), StatusCode::INSUFFICIENT_STORAGE);
-    assert_eq!(json_of(res).await["code"], "quota_exceeded");
-
     rig.paused.store(true, Ordering::SeqCst);
     let res = call(
         &rig,
@@ -421,11 +411,9 @@ async fn too_large_over_quota_and_paused_uploads_say_why_and_keep_nothing() {
     .await;
     assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(json_of(res).await["code"], "paused");
-    for r in [&rig, &small] {
-        let dir = r.tmp.0.join("data/message-media/direct-mira");
-        let files = std::fs::read_dir(&dir).map(|d| d.count()).unwrap_or(0);
-        assert_eq!(files, 0, "a refused upload leaves no file");
-    }
+    let dir = rig.tmp.0.join("data/message-media/direct-mira");
+    let files = std::fs::read_dir(&dir).map(|d| d.count()).unwrap_or(0);
+    assert_eq!(files, 0, "a refused upload leaves no file");
 }
 
 #[tokio::test]

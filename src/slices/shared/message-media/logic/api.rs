@@ -14,7 +14,7 @@
 //! installation uses it, here and in `facts.rs`. A new file needs the other side of the
 //! conversation to exist; reading and removing do not, so the history of an excluded agent still
 //! opens. The type comes from the bytes; the name and the declared MIME of the request are never
-//! trusted. Files live in the slice's own folder of the project storage, under its quota:
+//! trusted. Files live in the slice's own folder of the project storage:
 //! `message-media/<thread>/<id>.bin` plus the record `<id>.json`. A draft nobody sent is removed
 //! after a day.
 #[path = "library.rs"]
