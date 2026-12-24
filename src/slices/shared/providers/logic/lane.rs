@@ -1980,14 +1980,9 @@ impl NativeLane {
             .env_clear()
             .envs(self.env())
             .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
             .kill_on_drop(true);
-        let out = tokio::time::timeout(OPENCODE_RUN, cmd.output())
-            .await
-            .ok()?
-            .ok()?;
-        out.status.success().then_some(out.stdout)
+        opencode::output(cmd, &self.own, OPENCODE_RUN).await
     }
 
     /// A test build's account of a message the CLI did not take (F66 on the captain's Mac): what

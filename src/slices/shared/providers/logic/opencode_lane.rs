@@ -18,8 +18,10 @@ use super::super::runtime::gateway::Limits;
 use serde_json::{Value, json};
 use std::{
     ffi::OsString,
-    io,
+    io::{self, Read},
     path::{Path, PathBuf},
+    process::Stdio,
+    time::Duration,
 };
 
 /// The lane's own folder for OpenCode, beside its socket.
@@ -49,6 +51,38 @@ pub(in super::super) fn args(session: Option<&str>, model: &str) -> Vec<String> 
     }
     a.extend(["--model".to_owned(), format!("project/{model}")]);
     a
+}
+
+/// What one run of OpenCode beside the TUI printed, when it ends well within `patience`. Its stdout is a
+/// regular file, never a pipe: OpenCode 1.19.6 ends before a pipe is emptied, and a long export comes cut.
+/// The file (0600, it holds a conversation) loses its name before the run starts, so no two runs share one
+/// and nothing stays behind however the run ends.
+pub(super) async fn output(
+    mut cmd: tokio::process::Command,
+    own: &Dir,
+    patience: Duration,
+) -> Option<Vec<u8>> {
+    let name = format!("output-{}", super::uuid());
+    let mut write = None;
+    own.write_with(&name, 0o600, |file| {
+        write = Some(file.try_clone()?);
+        Ok(())
+    })
+    .ok()?;
+    let read = own.open_read(&name);
+    own.remove_file(&name).ok()?;
+    let mut read = read.ok()?;
+    cmd.stdout(Stdio::from(write?));
+    let status = tokio::time::timeout(patience, cmd.status())
+        .await
+        .ok()?
+        .ok()?;
+    if !status.success() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    read.read_to_end(&mut bytes).ok()?;
+    Some(bytes)
 }
 
 /// The line that exports the lane's session as JSON, in the copy, as the TUI runs.

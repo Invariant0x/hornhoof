@@ -10,6 +10,7 @@ use std::{
     fs,
     os::unix::fs::PermissionsExt,
     process::Command,
+    time::Duration,
 };
 
 /// What never stands on an OpenCode command line of a lane: a server or an attach to one (step 0), a port,
@@ -1407,4 +1408,32 @@ async fn a_task_turn_on_an_opencode_profile_without_its_gateway_is_refused_and_s
     }
     assert!(!bin.with_file_name("calls").exists(), "OpenCode ran");
     drop(rig);
+}
+
+/// OpenCode cuts a long export off in a pipe: a run writes into a regular file, read once it has ended.
+#[tokio::test]
+async fn a_long_answer_comes_whole_through_a_file_that_leaves_no_name() {
+    let scene = Scene::new("oc-output");
+    let run = |script: &str| {
+        fs::write(&scene.bin, script).unwrap();
+        let mut cmd = tokio::process::Command::new(&scene.bin);
+        cmd.kill_on_drop(true);
+        cmd
+    };
+    let long = run(
+        "#!/bin/sh\n[ -f /dev/stdout ] && echo file || echo other\n/usr/bin/head -c 1500000 /dev/zero\n",
+    );
+    let out = output(long, &scene.lane, Duration::from_secs(20))
+        .await
+        .expect("the run ends well");
+    assert!(out.starts_with(b"file\n"), "stdout is not a regular file");
+    assert_eq!(out.len(), "file\n".len() + 1_500_000);
+    assert!(scene.lane.list("").unwrap().is_empty());
+    let late = run("#!/bin/sh\nexec /bin/sleep 30\n");
+    assert!(
+        output(late, &scene.lane, Duration::from_millis(200))
+            .await
+            .is_none()
+    );
+    assert!(scene.lane.list("").unwrap().is_empty());
 }
