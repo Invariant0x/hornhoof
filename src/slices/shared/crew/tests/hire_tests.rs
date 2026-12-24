@@ -400,3 +400,59 @@ fn the_block_of_an_answer_is_never_shown() {
         assert_eq!(said(talk, true, "en"), json!({}));
     }
 }
+
+#[test]
+fn every_block_of_an_answer_is_taken_by_its_own_rule() {
+    let board = r#"{"action":"tasks","change":[],"add":[{"title":"Cart"}]}"#;
+    let both = format!(
+        "I will hire, and the cart is on the board.\n```json\n{ORDER}\n```\nAnd the task:\n```json\n{board}\n```"
+    );
+    let shown = said(&both, false, "en");
+    assert_eq!(
+        shown["text"],
+        "I will hire, and the cart is on the board.\nAnd the task:"
+    );
+    let tasks: Value = serde_json::from_str(shown["tasks"].as_str().unwrap()).unwrap();
+    assert_eq!(tasks["add"][0]["title"], "Cart");
+    assert!(shown["refused"].is_null());
+    let hired = order(&crew(), &both, "hire-r1").expect("staged");
+    assert_eq!(hired["hiring"].as_array().unwrap().len(), 1);
+
+    let two = format!("{ORDER}\n{ORDER}");
+    let hired = order(&crew(), &two, "hire-r1").expect("staged");
+    let queue = hired["hiring"].as_array().unwrap();
+    assert_eq!(
+        (&queue[0]["id"], &queue[1]["id"]),
+        (&json!("hire-r1"), &json!("hire-r1-2"))
+    );
+    assert_ne!(queue[0]["person"]["name"], queue[1]["person"]["name"]);
+    assert_eq!(order(&hired, &two, "hire-r1"), None);
+}
+
+#[test]
+fn a_broken_block_refuses_only_itself() {
+    let broken = r#"{"action":"tasks","add":[{"title":"Cart",}]}"#;
+    for answer in [
+        format!("Both.\n```json\n{broken}\n```\n```json\n{ORDER}\n```"),
+        format!("Both. {broken} {ORDER}"),
+    ] {
+        let shown = said(&answer, false, "en");
+        assert_eq!(shown["text"], "Both.", "{answer}");
+        assert_eq!(shown["partly"], true);
+        let why = shown["refused"].as_str().unwrap();
+        assert!(why.contains(r#"{"action":"tasks""#), "{why}");
+        assert!(order(&crew(), &answer, "hire-r1").is_some(), "{answer}");
+    }
+}
+
+#[test]
+fn several_blocks_keep_the_boards_own_words() {
+    let board = |text: &str| format!(r#"{{"action":"tasks","change":[],"text":"{text}"}}"#);
+    let added = board("The task is added.");
+    let shown = said(&format!("I hire.\n{ORDER}\n{added}"), false, "en");
+    assert_eq!(shown["text"], "I hire.\nThe task is added.");
+    let repeated = said(&format!("The task is added. {ORDER}\n{added}"), false, "en");
+    assert_eq!(repeated["text"], "The task is added.");
+    let two = said(&format!("{added}\n{}", board("I wait.")), false, "en");
+    assert_eq!(two["text"], "The task is added.\nI wait.");
+}

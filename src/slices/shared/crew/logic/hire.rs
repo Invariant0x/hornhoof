@@ -34,9 +34,25 @@ const PROVIDERS: [&str; 9] = [
 /// The crew with the hire of `answer` waiting in `hiring` under `id`, or None when the answer orders
 /// none or the hire is already there.
 pub(super) fn order(crew: &Value, answer: &str, id: &str) -> Option<Value> {
-    let order = cut(answer)?.1?;
+    let blocks = cut(answer)?.1.into_iter().filter_map(Result::ok);
+    let mut next = None;
+    for (number, block) in blocks.filter(|b| b["action"] == "hire").enumerate() {
+        // The first keeps the letter's id.
+        let id = match number {
+            0 => id.to_owned(),
+            _ => format!("{id}-{}", number + 1),
+        };
+        if let Some(staged) = stage(next.as_ref().unwrap_or(crew), &block, &id) {
+            next = Some(staged);
+        }
+    }
+    next
+}
+
+/// The crew with the newcomer of one hire order waiting, `None` when it cannot be taken.
+fn stage(crew: &Value, order: &Value, id: &str) -> Option<Value> {
     let role = order["role"].as_str()?.trim();
-    if order["action"] != "hire" || role.is_empty() || utf16(&order["role"]) > 100 {
+    if role.is_empty() || utf16(&order["role"]) > 100 {
         return None;
     }
     let members = list(crew, "members");
@@ -53,7 +69,7 @@ pub(super) fn order(crew: &Value, answer: &str, id: &str) -> Option<Value> {
     let wanted = order["name"].as_str().map(str::trim);
     let wanted = wanted.filter(|n| !n.is_empty() && utf16(&order["name"]) <= 100);
     let (avatar, name) = candidate(&taken, wanted)?;
-    let mut person = newcomer(crew, &json!(id), &order, (avatar, name), sub);
+    let mut person = newcomer(crew, &json!(id), order, (avatar, name), sub);
     if let Some(prompt) = order["instructions"].as_str() {
         person["prompt"] = json!(brief(prompt.trim()));
     }
@@ -260,103 +276,186 @@ fn duty(order: &Value) -> Option<Value> {
     duties.into_iter().find(|d| d["skill"] == order["duty"])
 }
 
-/// The one block of an answer that is not for people (a plan, a yes to it, a hire order, a change of the board),
-/// and the words around it.
-/// A block that does not parse reaches to the end: nobody is ever shown a brace of it.
-fn cut(answer: &str) -> Option<(String, Option<Value>)> {
-    let mark = ["\"branches\"", "\"action\"", "\"approve\""]
-        .iter()
-        .filter_map(|m| answer.find(m))
-        .min()?;
-    let start = answer[..mark].find('{')?;
-    let mut end = answer.rfind('}').map_or(answer.len(), |i| i + 1);
-    let block = answer
-        .get(start..end)
-        .and_then(|text| serde_json::from_str::<Value>(text).ok());
-    match &block {
-        Some(v)
-            if !v["branches"].is_array()
-                && v["action"] != "hire"
-                && v["action"] != "tasks"
-                && v.get("approve").is_none() =>
-        {
-            return None;
-        }
-        Some(_) => {}
-        None => end = answer.len(),
+/// A block of an answer that is not for people: read, or the first words of one that cannot be.
+type Block = Result<Value, String>;
+
+/// The JSON value `text` begins with, and the bytes it takes.
+fn leading(text: &str) -> Option<(Value, usize)> {
+    let mut stream = serde_json::Deserializer::from_str(text).into_iter::<Value>();
+    let value = stream.next()?.ok()?;
+    Some((value, stream.byte_offset()))
+}
+
+/// A plan, a yes to it, a hire order or a change of the board.
+fn acts(v: &Value) -> bool {
+    v["branches"].is_array()
+        || v["action"] == "hire"
+        || v["action"] == "tasks"
+        || v.get("approve").is_some()
+}
+
+/// Where a block that does not parse ends: its closing fence, the next block, or the answer's end.
+fn broken_end(answer: &str, start: usize) -> usize {
+    let fence = answer[start..].find("\n```");
+    let fence = fence.map_or(answer.len(), |i| start + i);
+    answer[start + 1..fence]
+        .match_indices('{')
+        .map(|(i, _)| start + 1 + i)
+        .find(|&i| leading(&answer[i..]).is_some_and(|(v, _)| acts(&v)))
+        .unwrap_or(fence)
+}
+
+/// The blocks of an answer, and the words around them: nobody is ever shown a brace of a block, read or not.
+fn cut(answer: &str) -> Option<(String, Vec<Block>)> {
+    let marks = ["\"branches\"", "\"action\"", "\"approve\""];
+    let (mut words, mut blocks) = (Vec::new(), Vec::new());
+    let (mut taken, mut at) = (0, 0);
+    while let Some(start) = answer[at..].find('{').map(|i| at + i) {
+        let (block, end) = match leading(&answer[start..]) {
+            Some((v, len)) if acts(&v) => (Ok(v), start + len),
+            Some((_, len)) => {
+                at = start + len;
+                continue;
+            }
+            None => {
+                let end = broken_end(answer, start);
+                let text = &answer[start..end];
+                if !marks.iter().any(|mark| text.contains(mark)) {
+                    at = start + 1;
+                    continue;
+                }
+                (Err(text.chars().take(60).collect()), end)
+            }
+        };
+        words.push(&answer[taken..start]);
+        blocks.push(block);
+        (taken, at) = (end, end);
     }
-    let before = answer[..start].trim_end();
-    let before = before
-        .strip_suffix("```json")
-        .or_else(|| before.strip_suffix("```"))
-        .unwrap_or(before);
-    let after = answer[end..].trim_start();
-    let after = after.strip_prefix("```").unwrap_or(after);
-    let words: Vec<&str> = [before.trim(), after.trim()]
-        .into_iter()
-        .filter(|part| !part.is_empty())
-        .collect();
-    Some((words.join("\n"), block))
+    if blocks.is_empty() {
+        return None;
+    }
+    words.push(&answer[taken..]);
+    // The fences around a block go with it.
+    let words = words.iter().enumerate().map(|(i, part)| {
+        let mut part = part.trim();
+        if i > 0 {
+            part = part.strip_prefix("```").unwrap_or(part);
+        }
+        if i < blocks.len() {
+            let open = part.strip_suffix("```json");
+            part = open.or_else(|| part.strip_suffix("```")).unwrap_or(part);
+        }
+        part.trim()
+    });
+    let words: Vec<&str> = words.filter(|part| !part.is_empty()).collect();
+    Some((words.join("\n"), blocks))
+}
+
+/// Two changes of the board in one answer are one change.
+fn gather(board: &mut Option<Value>, more: &Value) {
+    let Some(board) = board else {
+        *board = Some(more.clone());
+        return;
+    };
+    for key in ["change", "add", "goals"] {
+        let mut rows = list(board, key).to_vec();
+        rows.extend_from_slice(list(more, key));
+        board[key] = json!(rows);
+    }
 }
 
 /// The one place the officer's acts are cut out of an answer: what people read of it, the plan the page draws
 /// as a card, the captain's yes to it and the change of the board the mailbox applies. A change that came
 /// without words is told with `done` or `kept`; a yes to a plan is taken only from the answer to the captain's own word
-/// (`owners`); `refused` is why a plan cannot be drawn: it goes back to the officer, not to people.
+/// (`owners`); `refused` is why a block was not taken: it goes back to the officer, not to people, and
+/// `partly` says that others were.
 fn said(answer: &str, owners: bool, locale: &str) -> Value {
-    let Some((words, block)) = cut(answer) else {
+    let Some((words, blocks)) = cut(answer) else {
         return json!({});
     };
-    let text = |otherwise: String| {
-        if words.is_empty() {
-            otherwise
-        } else {
-            words.clone()
+    let (mut board, mut plan, mut yes) = (None, None, false);
+    let (mut hires, mut refused) = (Vec::new(), Vec::new());
+    for block in &blocks {
+        match block {
+            Err(head) => refused.push(format!("the one beginning `{head}` is not valid JSON")),
+            Ok(block) if block["action"] == "tasks" => gather(&mut board, block),
+            Ok(block) if block["action"] == "hire" => hires.push(hire_words(block, locale)),
+            Ok(block) if block["approve"] == true => yes = true,
+            Ok(block) if block.get("approve").is_some() => {
+                refused.push("a yes is exactly {\"approve\":true}".to_owned());
+            }
+            Ok(block) => match unread(block) {
+                Some(why) => refused.push(why.to_owned()),
+                None => {
+                    let mut shown = block.clone();
+                    mask_keys(&mut shown);
+                    plan = Some(shown);
+                }
+            },
         }
+    }
+    // Only an answer to the captain's own word takes their yes, and not to a plan shown in this same answer.
+    let go = yes && owners && plan.is_none();
+    let start = match (go, locale) {
+        (true, "ru") => "Стартуем.",
+        (true, "pt-BR") => "Vamos começar.",
+        (true, _) => "Here we go.",
+        (false, "ru") => "Жду «да» капитана.",
+        (false, "pt-BR") => "Aguardo o sim do capitão.",
+        (false, _) => "Waiting for the captain's yes.",
     };
+    // One block's own words stand in place of those around it; several add theirs below, each once.
+    let mut lines: Vec<&str> = Vec::new();
+    if blocks.len() > 1 && !words.is_empty() {
+        lines.push(&words);
+    }
+    let changes = blocks.iter().flatten().filter(|b| b["action"] == "tasks");
+    for own in changes.filter_map(|b| b["text"].as_str()) {
+        if !own.is_empty() && !lines.iter().any(|line| line.contains(own)) {
+            lines.push(own);
+        }
+    }
+    let spoken = lines.join("\n");
     let first = first_the_plan(locale);
-    let Some(block) = block else {
-        return json!({ "text": text(first.to_owned()), "refused": "its block is not valid JSON" });
+    let text = if !spoken.is_empty() {
+        spoken
+    } else if !words.is_empty() {
+        words
+    } else if !hires.is_empty() {
+        hires.join("\n")
+    } else if yes && plan.is_none() {
+        start.to_owned()
+    } else if board.is_some() {
+        // The board's own word tells it, once it is known whether it was written.
+        String::new()
+    } else {
+        first.to_owned()
     };
-    if block["action"] == "tasks" {
-        let text = match block["text"].as_str() {
-            Some(text) if !text.is_empty() => text.to_owned(),
-            _ => words.clone(),
-        };
+    let mut out = json!({ "text": text });
+    if !refused.is_empty() {
+        out["refused"] = json!(refused.join("; "));
+        if board.is_some() || plan.is_some() || yes || !hires.is_empty() {
+            out["partly"] = json!(true);
+        }
+    }
+    if let Some(board) = board {
         let (done, kept) = match locale {
             "ru" => ("Доска изменена.", "Доска не изменена."),
             "pt-BR" => ("O quadro foi alterado.", "O quadro não foi alterado."),
             _ => ("The board is changed.", "The board is not changed."),
         };
-        return json!({ "text": text, "tasks": block.to_string(), "done": done, "kept": kept });
+        out["tasks"] = json!(board.to_string());
+        out["done"] = json!(done);
+        out["kept"] = json!(kept);
     }
-    if block["action"] == "hire" {
-        return json!({ "text": text(hire_words(&block, locale)) });
+    if yes {
+        out["go"] = json!(go);
+        out["unshown"] = json!(first);
     }
-    if block["approve"] == true {
-        // Only an answer to the captain's own word takes their yes; to anybody else nothing starts.
-        let start = match (owners, locale) {
-            (true, "ru") => "Стартуем.",
-            (true, "pt-BR") => "Vamos começar.",
-            (true, _) => "Here we go.",
-            (false, "ru") => "Жду «да» капитана.",
-            (false, "pt-BR") => "Aguardo o sim do capitão.",
-            (false, _) => "Waiting for the captain's yes.",
-        };
-        return json!({ "text": text(start.to_owned()), "go": owners, "unshown": first });
+    if let Some(plan) = plan {
+        out["plan"] = json!(plan.to_string());
     }
-    // A yes that is not one starts nothing, and says so to the officer alone.
-    if block.get("approve").is_some() {
-        return json!({ "text": text(first.to_owned()), "refused": "a yes is exactly {\"approve\":true}" });
-    }
-    match unread(&block) {
-        Some(why) => json!({ "text": text(first.to_owned()), "refused": why }),
-        None => {
-            let mut plan = block;
-            mask_keys(&mut plan);
-            json!({ "text": text(first.to_owned()), "plan": plan.to_string() })
-        }
-    }
+    out
 }
 
 /// The plan goes to the card and to a messenger, so a real key in it is masked here, by its known form.

@@ -269,7 +269,7 @@ pub(super) fn result_letters(
             let result = task["output"]["text"].as_str()?;
             let part = |key: &str| task[key].as_str().unwrap_or_default();
             let text = format!(
-                "A result of your team. You head the crew: decide what happens to it.\nTask {id}: {}\nDetails: {}\nReadiness criteria: {}\nBy: {}\nResult:\n{result}\nYou can change the board with one JSON: {{\"action\":\"tasks\",\"change\":[{{\"id\":\"{id}\",\"status\":\"done\"}}],\"add\":[],\"goals\":[]}}. Status done accepts a result; \"remark\" gives it back to its executor with what to fix or what was missing. A change may also set title, detail, acceptanceCriteria, ownerIds and status; add puts new tasks (goalId, title, detail, ownerIds), goals adds or changes sub-goals (id, title, reason).",
+                "A result of your team. You head the crew: decide what happens to it.\nTask {id}: {}\nDetails: {}\nReadiness criteria: {}\nBy: {}\nResult:\n{result}\nYou can change the board with this JSON: {{\"action\":\"tasks\",\"change\":[{{\"id\":\"{id}\",\"status\":\"done\"}}],\"add\":[],\"goals\":[]}}. Status done accepts a result; \"remark\" gives it back to its executor with what to fix or what was missing. A change may also set title, detail, acceptanceCriteria, ownerIds and status; add puts new tasks (goalId, title, detail, ownerIds), goals adds or changes sub-goals (id, title, reason).",
                 part("title"),
                 part("detail"),
                 part("acceptanceCriteria"),
