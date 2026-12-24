@@ -1,0 +1,348 @@
+.viewport,
+.invites {
+  --ice: var(--ui-accent, #9ae7ff);
+  --text: var(--ui-text);
+  --muted: #9db6ca;
+  --line: #334c61;
+  box-sizing: border-box;
+  color: var(--text);
+  color-scheme: dark;
+  font:
+    450 15px/1.5 Onest,
+    sans-serif;
+}
+.viewport *,
+.invites * {
+  box-sizing: border-box;
+}
+.viewport {
+  position: relative;
+  display: grid;
+  align-content: safe center;
+  justify-items: center;
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
+  isolation: isolate;
+  overflow: auto;
+  padding: max(22px, env(safe-area-inset-top)) clamp(14px, 4vw, 60px)
+    max(22px, env(safe-area-inset-bottom));
+  background:
+    linear-gradient(165deg, #05233a36 25%, transparent 58%),
+    radial-gradient(ellipse at 50% 35%, #164463a1, transparent 63%), #050e19ee;
+}
+.viewport::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background:
+    radial-gradient(circle, #9ae7ff48 1px, transparent 1.3px) 0 0/64px 64px,
+    linear-gradient(90deg, #6bb1d912 1px, transparent 1px) center/64px 64px,
+    linear-gradient(#6bb1d912 1px, transparent 1px) center/64px 64px;
+  mask-image: radial-gradient(ellipse at 50% 45%, black 28%, transparent 94%);
+}
+.card {
+  width: min(100%, 450px);
+  min-width: 0;
+  padding: clamp(23px, 4vw, 36px);
+  display: grid;
+  gap: 22px;
+  --frame-cut: 24px;
+  --edge: linear-gradient(145deg, #7ab7d6, #304861 38%, #37586d 72%, #74b2cc);
+  --face: linear-gradient(150deg, #11273c 0%, #0b1929 36%, #091523 95%);
+}
+.card::after {
+  content: "";
+  position: absolute;
+  width: 74px;
+  height: 3px;
+  top: 0;
+  left: 37px;
+  background: var(--ice);
+  box-shadow: 0 2px 16px #63c5ed55;
+}
+.brand,
+.heading,
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.brand {
+  font:
+    610 15px/1.2 Tektur,
+    sans-serif;
+  letter-spacing: 0.115em;
+  padding-bottom: 19px;
+  border-bottom: 1px solid var(--line);
+}
+.brand > svg {
+  width: 32px;
+  color: var(--ice);
+}
+.brand > div {
+  margin-left: auto;
+}
+.card h1,
+.invites h2,
+.invites h3 {
+  margin: 0;
+  font:
+    550 24px/1.27 Tektur,
+    sans-serif;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+.card p,
+.invites p {
+  margin: 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  line-height: 1.48;
+}
+.intro p {
+  margin-top: 9px;
+}
+.form {
+  display: grid;
+  gap: 17px;
+}
+.form button[type="submit"] {
+  min-height: 47px;
+  margin-top: 3px;
+  font-size: 15px;
+}
+.invites {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: var(--line) transparent;
+  scrollbar-width: thin;
+  font-size: 14px;
+  container-type: inline-size;
+}
+.content {
+  display: grid;
+  gap: 21px;
+  margin-inline: auto;
+  max-width: 1090px;
+  padding: 2px 4px 16px;
+}
+.content .back {
+  justify-self: start;
+  padding: 4px 0;
+  margin-bottom: -11px;
+}
+.columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+}
+.external {
+  display: grid;
+  min-width: 0;
+}
+.box b {
+  color: #cde4f4;
+  font-weight: 550;
+}
+.box .warning {
+  color: #e7be93;
+}
+.result {
+  display: grid;
+  gap: 9px;
+  border-top: 1px solid var(--line);
+  padding-top: 13px;
+}
+.result input {
+  color: var(--ice);
+  font:
+    13px/1.4 Menlo,
+    monospace;
+}
+.list h3 {
+  font-size: 17px;
+}
+.heading {
+  flex-wrap: wrap;
+}
+.heading small {
+  font-size: 13px;
+  color: var(--muted);
+}
+.heading button {
+  margin-left: auto;
+}
+.list ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  border-top: 1px solid var(--line);
+  padding-block: 12px;
+}
+.item b {
+  overflow-wrap: anywhere;
+  font-weight: 550;
+}
+.item time {
+  display: block;
+  font-size: 13px;
+  margin-top: 3px;
+  color: var(--muted);
+}
+.item .actions {
+  margin-left: auto;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+@container (width >= 890px) {
+  .columns:has(.external) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (width < 502px) {
+  .content {
+    padding-inline: 0;
+    gap: 15px;
+  }
+  .columns {
+    gap: 16px;
+  }
+  .heading small {
+    order: 1;
+    width: 100%;
+  }
+  .item .actions button {
+    padding-inline: 10px;
+  }
+}
+@media (max-width: 400px), (max-height: 604px) {
+  .card {
+    padding: 23px 18px;
+    gap: 16px;
+  }
+  .brand {
+    font-size: 13px;
+    gap: 7px;
+    padding-bottom: 14px;
+  }
+  .brand > svg {
+    width: 27px;
+  }
+  .card h1 {
+    font-size: 21px;
+  }
+  .card p {
+    font-size: 14px;
+  }
+  .form {
+    gap: 13px;
+  }
+}
+
+.copyValue {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.copyValue > div:first-child {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid #395871;
+  background: #081624;
+  padding: 7px 7px 7px 12px;
+  min-width: 0;
+}
+.copyValue code {
+  flex: 1;
+  min-width: 0;
+  font:
+    13px/1.6 ui-monospace,
+    Menlo,
+    monospace;
+  color: var(--ice);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: all;
+  -webkit-user-select: all;
+}
+.copyValue button {
+  width: 41px;
+  flex: none;
+  padding: 6px;
+}
+.modes {
+  --tab-height: 42px;
+  --tab-pad: 11px;
+  gap: 3px;
+  border-bottom: 1px solid var(--line);
+  font-size: 14px;
+}
+.select {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  color: #c9dae8;
+}
+.select.select button[aria-haspopup] {
+  font-size: 15px;
+}
+.card > * {
+  min-width: 0;
+}
+@media (max-width: 374px) {
+  .brand > svg {
+    width: 23px;
+  }
+  .brand > span {
+    font-size: 12px;
+    letter-spacing: 0.04em;
+  }
+  .brand > div button {
+    font-size: 12px;
+  }
+}
+@media (max-width: 337px) {
+  .brand > svg {
+    display: none;
+  }
+}
+.accountEmail {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.accountEmail > div,
+.accountEmail form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 10px;
+}
+.accountEmail form > label,
+.accountEmail > div > span {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.accountEmail strong {
+  display: block;
+  color: var(--ui-text, #e5f0fa);
+}
+.accountEmail small {
+  color: var(--ui-muted, #a3bdcf);
+}
