@@ -167,26 +167,44 @@ pub(super) fn owner_action(provider: &str, screen: &str) -> Option<&'static str>
         .map(|s| s.kind)
 }
 
-/// Panes that are the owner's `other`, each with its last screen. A CLI that was not ready within the lane's start
-/// time: since when that screen has stood; `other` until it stands still for `STILL` (then the CLI is ready, the
-/// same rule as the start). A screen that ignored a paste (`None`): `other` until it is another screen.
-type Others = HashMap<PathBuf, (String, Option<Instant>)>;
+/// Columns and rows of a pane's window.
+pub(super) type Size = (u16, u16);
+
+/// A pane that is the owner's `other`, with its last screen.
+struct Other {
+    screen: String,
+    /// A CLI that was not ready within the lane's start time: since when the screen has stood; `other` until it
+    /// stands still for `STILL` (then the CLI is ready, the same rule as the start). A screen that ignored a paste
+    /// (`None`): `other` until it is another screen of the same window.
+    since: Option<Instant>,
+    size: Size,
+    /// When the window of a screen that ignored a paste last changed its size.
+    resized: Option<Instant>,
+}
+type Others = HashMap<PathBuf, Other>;
 static OTHER: LazyLock<Mutex<Others>> = LazyLock::new(Mutex::default);
 const STILL: Duration = Duration::from_millis(700);
 
 /// The lane's CLI was not ready in time and shows no known screen: the owner looks (`other`).
 pub(super) fn not_ready(pane: &Path, screen: &str) {
-    wait_on(pane, screen, Some(Instant::now()));
+    wait_on(pane, (0, 0), screen, Some(Instant::now()));
 }
 
 /// The screen ignored a paste: a menu is open. It stands still, so only another screen ends this.
-pub(super) fn ignored(pane: &Path, screen: &str) {
-    wait_on(pane, screen, None);
+pub(super) fn ignored(pane: &Path, size: Size, screen: &str) {
+    wait_on(pane, size, screen, None);
 }
 
-fn wait_on(pane: &Path, screen: &str, since: Option<Instant>) {
+fn wait_on(pane: &Path, size: Size, screen: &str, since: Option<Instant>) {
     if let Ok(mut other) = OTHER.lock() {
-        other.insert(pane.to_path_buf(), (screen.trim().to_owned(), since));
+        let screen = screen.trim().to_owned();
+        let mark = Other {
+            screen,
+            since,
+            size,
+            resized: None,
+        };
+        other.insert(pane.to_path_buf(), mark);
     }
     remember(pane, Some("other"));
 }
@@ -203,11 +221,24 @@ pub(super) fn forget(pane: &Path) {
 
 /// `other` while the pane of a CLI that was not ready keeps changing or is empty; none once its
 /// screen has stood still for `STILL`.
-fn still_other(pane: &Path, screen: &str) -> Option<&'static str> {
+fn still_other(pane: &Path, size: Size, screen: &str) -> Option<&'static str> {
     let mut other = OTHER.lock().ok()?;
-    let (last, since) = other.get_mut(pane)?;
+    let mark = other.get_mut(pane)?;
+    let (last, since) = (&mut mark.screen, &mut mark.since);
     let screen = screen.trim();
     let Some(since) = since else {
+        // The terminal page changes the window as it opens or shows its banner, and the CLI draws the same menu
+        // anew a moment later: what it shows until that has stood is the menu still.
+        if mark.size != size {
+            (mark.size, mark.resized) = (size, Some(Instant::now()));
+        }
+        if let Some(resized) = mark.resized {
+            *last = screen.to_owned();
+            if resized.elapsed() >= STILL {
+                mark.resized = None;
+            }
+            return Some("other");
+        }
         if screen == last.as_str() {
             return Some("other");
         }
@@ -265,6 +296,12 @@ pub(super) async fn picture(t: &dyn PaneTarget) -> String {
         .unwrap_or_default()
 }
 
+/// The size of the pane's window, zeros when tmux does not tell.
+pub(super) async fn size(t: &dyn PaneTarget) -> Size {
+    let facts = terminal::facts(t).await;
+    facts.map_or((0, 0), |f| (f.cols, f.rows))
+}
+
 /// What the pane waits for now. `fresh`: look at the screen whatever was seen a moment ago
 /// (before handing work to the CLI); otherwise a look less than `FRESH` old is reused.
 pub(super) async fn seen(t: &dyn PaneTarget, provider: &str, fresh: bool) -> Option<&'static str> {
@@ -281,7 +318,9 @@ pub(super) async fn seen(t: &dyn PaneTarget, provider: &str, fresh: bool) -> Opt
         return found;
     }
     let screen = picture(t).await;
-    let found = owner_action(provider, &screen).or_else(|| still_other(t.dir().path(), &screen));
+    let size = size(t).await;
+    let found =
+        owner_action(provider, &screen).or_else(|| still_other(t.dir().path(), size, &screen));
     remember(t.dir().path(), found);
     found
 }
