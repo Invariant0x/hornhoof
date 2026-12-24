@@ -5,7 +5,7 @@
 //! Codex client here is a stand-in script that notes each call in `ran`; no account, network or real client is
 //! used.
 use super::*;
-use axum::body::to_bytes;
+use axum::{body::to_bytes, http::HeaderValue};
 use std::{env, fs, os::unix::fs::PermissionsExt, path::Path, process::Command};
 
 const CHILD: &str = "HORNHOOF_F45_CONFIRMED_FIXTURE";

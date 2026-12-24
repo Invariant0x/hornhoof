@@ -3,7 +3,7 @@
 //! 409 with a machine code, and the next read after it gets 200. No profile and no CLI exist here: each read
 //! answers "unavailable" with 200 once it may look its profile up.
 use super::*;
-use axum::body::to_bytes;
+use axum::{body::to_bytes, http::HeaderValue};
 
 fn pinned() -> HeaderMap {
     let mut headers = HeaderMap::new();

@@ -1,5 +1,5 @@
 //! What membership offers to other slices (see `contract/operations.json`): whether a person still belongs
-//! to the project (F89 port M1), and who that person may write to (`may_reach`, `may_join`, `reachable`:
+//! to the project (F89 port M1), and who that person may write to (`may_reach`, `reachable`:
 //! the one rule of access, `reach.rs`). Only the account id's status, the owner flag and the display name
 //! leave this slice; emails, invitations, links and sessions never do. There is no HTTP route: only the
 //! server code of another slice calls it, through `app_platform::operations::call`.
@@ -34,12 +34,6 @@ pub(super) fn handle(who: &Principal, op: &str, input: Value) -> Result<Value, O
             let (user, company) = records(who, id)?;
             Ok(reach::may_reach(user.as_ref(), agent, &company))
         }
-        "may_join" => {
-            let id = account(&input["person"], "person")?;
-            let department = group(&input["conversation"])?;
-            let (user, company) = records(who, id)?;
-            Ok(reach::may_join(user.as_ref(), department, &company))
-        }
         "reachable" => {
             let id = account(&input["person"], "person")?;
             let (user, company) = records(who, id)?;
@@ -55,15 +49,6 @@ fn account<'a>(value: &'a Value, name: &'static str) -> Result<&'a str, Operatio
         .as_str()
         .filter(|id| !id.is_empty() && id.chars().count() <= 200)
         .ok_or(OperationError::Invalid(name))
-}
-
-/// The department of a `group:<department id>` conversation; any other conversation is refused.
-fn group(value: &Value) -> Result<&str, OperationError> {
-    value
-        .as_str()
-        .and_then(|c| c.strip_prefix("group:"))
-        .filter(|id| !id.is_empty() && id.chars().count() <= 200)
-        .ok_or(OperationError::Invalid("conversation"))
 }
 
 /// The person's stored account and the company, both read now. A record that cannot be read is

@@ -13,18 +13,11 @@
     "output": { "allowed": "true when the person may write to the agent", "reason": "when not allowed: inactive | unknown_agent | no_department" },
     "rule": "the one rule of reach (telegram and slack keep no copy): active && (owner || agent is the orchestrator || a department has both the person and the agent). Unknown and removed accounts are both inactive (as in person); an agent that is not an active (not excluded) agent of the crew is unknown_agent. The orchestrator is the first officer as the crew record names it (firstOfficer). Records (membership, crew, departments roster) are read on every call; one that cannot be read is an error (membership_unavailable: wait and ask again, never a no). A bad input is Invalid(person | agent)"
   },
-  "may_join": {
-    "callers": ["shared/telegram"],
-    "caller": "the server code of telegram (F89), as the person they act for; there is no HTTP route",
-    "input": { "person": "the account id", "conversation": "group:<department id>" },
-    "output": { "allowed": "true when the person may take part in the group conversation", "reason": "when not allowed: inactive | unknown_conversation | not_in_department" },
-    "rule": "active && the department has the person. No exception for the owner. A conversation that is not group:<id> is Invalid(conversation) (bad_conversation); records as in may_reach"
-  },
   "reachable": {
     "callers": ["shared/telegram", "shared/slack"],
     "caller": "the server code of telegram and slack (F89/F90), as the person they act for, to build their structure; there is no HTTP route",
     "input": { "person": "the account id" },
-    "output": { "agents": "[{ id, name }] the agents may_reach allows, in crew order", "groups": "[{ conversation: group:<id>, name }] the conversations may_join allows, in board order", "orchestrator": "optional: the orchestrator's agent id, when the crew has one and the person is active" },
+    "output": { "agents": "[{ id, name }] the agents may_reach allows, in crew order", "groups": "[{ conversation: group:<id>, name }] the groups of the departments that have the person (no exception for the owner), in board order", "orchestrator": "optional: the orchestrator's agent id, when the crew has one and the person is active" },
     "rule": "only what this person is allowed; an unknown or removed account gets {agents: [], groups: []}; records as in may_reach"
   }
 }

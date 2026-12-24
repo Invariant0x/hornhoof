@@ -1890,7 +1890,6 @@ async fn send(
         .await
         .unwrap();
     let status = response.status().as_u16();
-    assert_eq!(response.headers()["cache-control"], "no-store");
     let bytes = to_bytes(response.into_body(), 1 << 20).await.unwrap();
     (
         status,

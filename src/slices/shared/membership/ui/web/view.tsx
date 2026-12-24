@@ -66,6 +66,14 @@ function Login({ session, token, onSession }: Ready) {
       wait(false);
     }
   }
+  // At this computer nobody signs in by mail: the owner's profile opens by itself, "Already a member?" included.
+  const opening = !session.user && !creating && !session.external;
+  function open() {
+    void run(async () => onSession(await post<Session>("local")));
+  }
+  useEffect(() => {
+    if (opening) open();
+  }, [opening]);
   function logout() {
     void run(async () => {
       await post<void>("logout");
@@ -113,8 +121,8 @@ function Login({ session, token, onSession }: Ready) {
         <p>{t.localFirst}</p>
       </Gate>
     );
-  if (!creating && !session.external)
-    return <Gate><p role="status">{t.loading}</p></Gate>;
+  if (opening)
+    return <Gate><Loading text={t.loading} error={error && t[error]} onRetry={open} /></Gate>;
   if (!creating && !session.mailReady)
     return (
       <Gate>

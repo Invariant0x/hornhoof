@@ -1,10 +1,10 @@
-//! The one rule of who may write to whom (F90/F89 §10–§11), for the operations `may_reach`, `may_join` and
+//! The one rule of who may write to whom (F90/F89 §10–§11), for the operations `may_reach` and
 //! `reachable`. Telegram and Slack ask it instead of keeping their own copies. Nothing is decided from what a
 //! message or a service says: the answer comes from the records read at the moment of the call (the person
-//! from membership, the agents and their roles from crew, the departments from departments `roster`).
+//! from membership, the agents from crew, the departments from departments `roster`).
 //!
 //! - reach: `active && (owner || agent == orchestrator || ∃ department: person ∈ people && agent ∈ agents)`;
-//! - join: `active && ∃ department id: person ∈ people` (the owner has no exception).
+//! - groups: `active && ∃ department: person ∈ people` (the owner has no exception).
 use app_core::access::Principal;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -14,7 +14,6 @@ use std::collections::BTreeSet;
 pub(crate) struct Agent {
     pub id: String,
     pub name: String,
-    pub role: String,
 }
 
 /// A department and who is in it, as `roster` answers it.
@@ -47,7 +46,6 @@ impl Company {
                 Some(Agent {
                     id: id.to_owned(),
                     name: m["name"].as_str().unwrap_or(id).to_owned(),
-                    role: text(&m["role"]),
                 })
             })
             .collect();
@@ -58,8 +56,7 @@ impl Company {
                 .filter_map(|x| x.as_str().map(str::to_owned))
                 .collect()
         };
-        let list = roster.get("departments").unwrap_or(roster);
-        let departments = list
+        let departments = roster
             .as_array()
             .into_iter()
             .flatten()
@@ -116,21 +113,8 @@ pub(crate) fn may_reach(person: Option<&Principal>, agent: &str, company: &Compa
     }
 }
 
-/// May this person take part in the group conversation of a department. `department` is the id after
-/// `group:`; the caller has already refused any other conversation.
-pub(crate) fn may_join(person: Option<&Principal>, department: &str, company: &Company) -> Value {
-    let Some(person) = person else {
-        return refused("inactive");
-    };
-    match company.departments.iter().find(|d| d.id == department) {
-        None => refused("unknown_conversation"),
-        Some(d) if d.people.contains(&person.id) => allowed(),
-        Some(_) => refused("not_in_department"),
-    }
-}
-
 /// Everything this person may write to, with names: the agents [`may_reach`] allows, in crew order, and
-/// the group conversations [`may_join`] allows, in board order; `orchestrator` when the crew has one. An
+/// the group conversations of the person's departments (the owner has no exception), in board order; `orchestrator` when the crew has one. An
 /// unknown or removed person reaches nothing.
 pub(crate) fn reachable(person: Option<&Principal>, company: &Company) -> Value {
     let Some(person) = person else {
