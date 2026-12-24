@@ -83,3 +83,7 @@ test("the rule tells a raw value from a token", () => {
     expect(raw(property, value), property + ": " + value).toBe(false);
   }
 });
+
+test("a connecting line of the goal graph is drawn by one thing: its stylesheet adds no piece beside the SVG", () => {
+  expect(readFileSync("src/slices/shared/assignments/ui/web/graph.module.css", "utf8")).not.toMatch(/::(before|after)/);
+});
