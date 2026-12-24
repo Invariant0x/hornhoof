@@ -41,3 +41,13 @@ test("the name of an excluded participant is plain text, not a button that addre
   // a participant who is still aboard keeps the address button
   expect(html).toMatch(/<button[^>]*title="[^"]*mira"/);
 });
+
+test("a file of an agent's line is shown, not its marker", () => {
+  const mira = person("mira");
+  const text = "Notes\n[[hh-file:" + "a".repeat(32) + ":39:text/markdown:crew-note.md]]";
+  const said: Line = { ...reply(mira), status: "answered", text };
+  const meeting: Meeting = { scope: "project", version: 1, members: [mira], lines: [ask, said] };
+  const html = render({ members: [agent("mira")], machines: [], subscriptions: [] }, meeting);
+  expect(html).not.toContain("[[hh-file");
+  expect(html).toContain("crew-note.md");
+});

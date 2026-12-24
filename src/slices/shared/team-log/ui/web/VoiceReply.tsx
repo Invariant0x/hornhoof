@@ -276,7 +276,7 @@ export function VoiceReply({ onSend, disabled, onHold, onLost }: VoiceReplyProps
   return <VoiceControls {...{ state, seconds, view, press, disabled }} stream={voice.live()} />;
 }
 
-/** One of your own lines: its text, set as in the Communications centre, and the files its letter carries (a voice reply plays in place). */
+/** A line: its text, set as in the Communications centre, and the files its letter carries (a voice reply plays in place). */
 export function FileBody({ body, thread, media }: { body: string; thread: string; media?: MediaPorts }) {
   const { text, files } = split(body);
   return (

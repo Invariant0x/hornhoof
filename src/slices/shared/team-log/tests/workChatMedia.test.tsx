@@ -103,11 +103,22 @@ test("your letter shows its picture, video, sound and file in place, and never t
   expect(out).not.toMatch(/<(iframe|object|embed)/);
 });
 
-test("a marker in an agent's reply stays text: only your own letters, checked by inbox, carry files", async () => {
-  const body = "Look\n" + marker(photo);
-  const out = await render(host({ loadConversation: async () => [{ who: "mira", body }] }), { kind: "direct", id: "mira" });
-  expect(out).not.toContain("<img");
-  expect(out).toContain("[[hh-file:" + photo.id);
+test.each([
+  { kind: "direct", id: "mira", line: { who: "mira" } },
+  { kind: "group", id: "crew", line: { who: "agent", agentId: "ada" } },
+  { kind: "group", id: "ops", line: { who: "person", personId: "p1", name: "Anna" } },
+] as const)("a file of another's line in $kind $id is shown as your own, with no word on its delivery", async ({ kind, id, line }) => {
+  const thread = kind + ":" + id;
+  const notes = new DeliveryNotes(async () => ({ cli: "codex", outcome: "received" }));
+  notes.answered(thread, [doc.id]);
+  await flush();
+  const lines = [{ ...line, body: "Look\n" + marker(doc) }];
+  const load = async () => lines as never;
+  const out = await render(host({ loadConversation: load, loadGroup: load }), { kind, id }, "en", notes);
+  expect(out).not.toContain("[[hh-file");
+  expect(out).toContain("Look");
+  expect(out).toContain('href="/api/m/' + encodeURIComponent(thread) + "/" + doc.id + '" download="plan.pdf"');
+  expect(out).not.toContain("data-outcome");
 });
 
 test("an agent's line has its portrait beside it, and yours has none", async () => {
@@ -167,9 +178,6 @@ test("your line in a group shows its files in place under the group's thread, an
   expect(out).toMatch(/<video[^>]*src="\/api\/m\/group%3Aops\/2{32}#t=0\.001"/);
   expect(out).toContain('href="/api/m/group%3Aops/' + doc.id + '" download="plan.pdf"');
   expect(out).toMatch(/<audio[^>]*src="\/api\/m\/group%3Aops\/3{32}"/);
-  // An agent's line in the group stays text: only the captain's own lines carry files.
-  const agent = await render(host({ loadGroup: async () => [{ who: "agent", agentId: "ada", body }] }), { kind: "group", id: "ops" });
-  expect(agent).not.toContain("<img");
 });
 
 test("the composer speaks the interface language", async () => {

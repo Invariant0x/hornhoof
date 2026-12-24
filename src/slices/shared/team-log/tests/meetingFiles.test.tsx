@@ -156,10 +156,3 @@ test("the captain's line shows its files in place under the meeting's thread, an
   expect(bare).not.toContain("<img");
   expect(bare).toContain("f1.png");
 });
-
-test("an agent's reply with a marker stays text: only the captain's own lines carry files", () => {
-  const { media } = rig();
-  const out = transcript([line("q", person("captain"), "captain", "Look"), line("r", person("mira"), "answered", "see\n" + marker(ref(1)))], media);
-  expect(out).not.toContain("<img");
-  expect(out).toContain("[[hh-file:" + "1".repeat(32));
-});
