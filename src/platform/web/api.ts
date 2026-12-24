@@ -27,6 +27,12 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * Marks a part of a letter that stays the same from one letter to the next: the server gives it to the client in
+ * its system place (`app_core::standing`, the same two characters).
+ */
+export const standing = (text: string) => (text ? `\uE000${text}\uE001` : "");
+
 /** Keep only the server's public error code. Older transports wrap it in a body. */
 export function apiCode(error: unknown): string | undefined {
   if (error instanceof ApiError && error.code) return error.code;

@@ -276,6 +276,7 @@ impl Room {
         work: &Dir,
         text: &str,
         whole: Option<&str>,
+        system: Option<&str>,
         schema: Option<Arc<Value>>,
     ) -> Response {
         if pause::is_paused() {
@@ -330,7 +331,7 @@ impl Room {
 
         let mut life_rx = self.life.subscribe();
         let prompt_result = tokio::select! {
-            res = session.prompt(&msg_id, text) => Some(res),
+            res = session.prompt(&msg_id, text, system) => Some(res),
             _ = fired(&mut life_rx) => None,
             // The turn watches the pause itself: it must end whoever waits for its answer.
             _ = app_platform::work::wait_paused_since(pause_gen) => None,
@@ -1087,9 +1088,10 @@ impl Runtime {
             return Err(StatusCode::BAD_REQUEST);
         }
         if op == "chat"
-            && data
-                .get("whole")
-                .is_some_and(|w| !w.as_str().is_some_and(filters::prompt))
+            && ["whole", "system"].iter().any(|key| {
+                data.get(key)
+                    .is_some_and(|w| !w.as_str().is_some_and(filters::prompt))
+            })
         {
             return Err(StatusCode::BAD_REQUEST);
         }
@@ -1138,7 +1140,9 @@ impl Runtime {
                     let room = self.bind(&ctx).await?;
                     let prompt = data["prompt"].as_str().unwrap_or_default();
                     let whole = data["whole"].as_str();
-                    room.prompt(self, &work, prompt, whole, schema).await
+                    let system = data["system"].as_str();
+                    room.prompt(self, &work, prompt, whole, system, schema)
+                        .await
                 }
                 _ => Err(StatusCode::BAD_REQUEST),
             }

@@ -4,6 +4,7 @@ use super::super::{
     ClaimedBatch, DeliveryKind, Failure, InboxState, MailboxFile, is_public_direct_source,
 };
 use super::{CREW_ID, PostBody, failure, group, post_as};
+use app_core::standing;
 use app_platform::documents::crew_principal;
 use axum::http::StatusCode;
 use serde_json::{Value, json};
@@ -133,27 +134,46 @@ pub(in super::super) async fn context(
     data["peers"]=Value::Array(crew["members"].as_array().into_iter().flatten()
        .filter(|m|m["kind"]=="agent" && m["id"]!=agent && m["excluded"].is_null())
        .map(|m|json!({"id":m["id"],"name":m["name"],"round":m["memoryResetAt"].as_u64().unwrap_or(0),"votes":m["memoryVotes"]})).collect());
+    // What stands from letter to letter is marked ([`standing`]) and goes before what is new in this one.
     let orientation = super::super::memory::ORIENTATION;
     let vault = app_core::vault_words::HOW;
     let phones = app_core::phone_words::HOW;
     let files = app_core::file_words::HOW;
-    let mut context = format!(
-        "{vault}
-{phones}
-{files}
-{orientation}
-{data}"
-    );
+    let mut context = standing::mark(&format!("{vault}\n{phones}\n{files}\n{orientation}"));
+    let mut news = None;
     // The letter that sets a hire up asks for JSON alone.
     if officer && !batch.scope.starts_with("plan:hire:") {
         let hiring = super::super::hire_step(state, json!({ "do": "instruction" })).await;
+        news = hiring["news"].as_str().map(str::to_owned);
         if let Some(rule) = hiring["instructions"].as_str().filter(|r| !r.is_empty()) {
             context.push('\n');
-            context.push_str(rule);
+            context.push_str(&standing::mark(rule));
         }
     }
     if officer {
-        context.push_str(BOARD_OF_THE_OFFICER);
+        context.push('\n');
+        context.push_str(&standing::mark(BOARD_OF_THE_OFFICER.trim_start()));
+    }
+    let lounge = batch.scope == super::LOUNGE;
+    // Every turn has every act: a colleague, the lounge, the captain, a vote.
+    let members = super::roster::agents(&super::roster::lounge(&crew), &crew);
+    let colleagues = names(&crew, &members, agent);
+    for part in [
+        acts(!colleagues.is_empty()),
+        format!("{}{VOTE}", SHARE.trim_start()),
+        voice(&crew, agent),
+    ] {
+        context.push('\n');
+        context.push_str(&standing::mark(&part));
+    }
+    context.push('\n');
+    context.push_str(&data.to_string());
+    // Who is here and where a hire can go change: news, never part of the rules above.
+    if let Some(news) = news {
+        context.push_str(&format!("\n{news}"));
+    }
+    if !colleagues.is_empty() {
+        context.push_str(&format!("\nColleagues: {colleagues}."));
     }
     if officer
         && let Ok(Some((needed, room, waits))) = tokio::task::spawn_blocking(|| {
@@ -189,18 +209,11 @@ pub(in super::super) async fn context(
             (step, origin.is_some(), held)
         },
     );
-    // Every turn has every act: a colleague, the lounge, the captain, a vote.
-    let members = super::roster::agents(&super::roster::lounge(&crew), &crew);
-    context.push_str(&talk(batch, step, asked_for, held, agent, &members, &crew));
-    context.push('\n');
+    context.push_str(&talk(batch, step, asked_for, held, agent));
     if lounge {
+        context.push('\n');
         context.push_str(PUBLIC_REPLY);
-    } else {
-        context.push_str(SHARE);
     }
-    context.push_str(VOTE);
-    context.push('\n');
-    context.push_str(&voice(&crew, agent));
     Some(context)
 }
 
@@ -908,32 +921,28 @@ fn names(crew: &Value, ids: &[String], but: &str) -> String {
 }
 
 /// F93: how the agent speaks with colleagues in this turn.
-fn talk(
-    batch: &ClaimedBatch,
-    step: u8,
-    asked_for: bool,
-    held: bool,
-    agent: &str,
-    members: &[String],
-    crew: &Value,
-) -> String {
-    let others = names(crew, members, agent);
+/// How a turn of any kind ends and whom it can tell: an agent does not know by itself when its turn is over.
+fn acts(colleagues: bool) -> String {
+    let mut ask =
+        "Your answer ends the turn: nothing you write after it reaches anyone, not even when a command you left running ends.\nTo say something to the captain from any turn: {\"action\":\"captain\",\"text\":\"…\"}."
+            .to_owned();
+    if colleagues {
+        ask.push_str(
+            "\nTo ask colleagues privately: {\"action\":\"direct\",\"to\":\"name, several names or @all\",\"text\":\"question\"}; each answer comes back to you.",
+        );
+    }
+    ask
+}
+
+/// What this letter is in an exchange between colleagues; nothing for a letter that starts one.
+fn talk(batch: &ClaimedBatch, step: u8, asked_for: bool, held: bool, agent: &str) -> String {
     let Some(first) = batch.letters.first() else {
         return String::new();
     };
-    // Every turn of every kind gets this: an agent does not know by itself when its turn is over.
-    let mut ask =
-        "\nYour answer ends the turn: nothing you write after it reaches anyone, not even when a command you left running ends.\nTo say something to the captain from any turn: {\"action\":\"captain\",\"text\":\"…\"}."
-            .to_owned();
-    if !others.is_empty() {
-        ask.push_str(&format!(
-            "\nTo ask colleagues privately: {{\"action\":\"direct\",\"to\":\"name, several names or @all\",\"text\":\"question\"}}; each answer comes back to you. Colleagues: {others}."
-        ));
-    }
     match step {
-        0 => ask,
+        0 => String::new(),
         s if s % 2 == 1 => format!(
-            "\n{} asks you privately. Answer in plain text: it goes back to them. A file reaches them only as {{\"action\":\"direct\",\"to\":\"name\",\"text\":\"…\",\"files\":[\"ID or name\"]}}: naming it in words sends nothing.{ask}",
+            "\n{} asks you privately. Answer in plain text: it goes back to them. A file reaches them only as {{\"action\":\"direct\",\"to\":\"name\",\"text\":\"…\",\"files\":[\"ID or name\"]}}: naming it in words sends nothing.",
             first.sender.name
         ),
         _ => {
@@ -950,7 +959,6 @@ fn talk(
             } else if asked_for {
                 told.push_str(" What you say now is added to your answer to the person who asked.");
             }
-            told.push_str(&ask);
             told
         }
     }

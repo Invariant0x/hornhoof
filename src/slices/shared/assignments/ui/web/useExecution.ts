@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { cleanText } from "#api";
+import { cleanText, standing } from "#api";
 import { useCopy, useLocale, type Language } from "#locale";
 import type { Directory, HandIn, Member, Connection, WorkItem } from "@contract";
 import { chatTaskContext } from "./executionContext";
@@ -156,8 +156,7 @@ export function useTaskExecution<P extends ExecPurpose>(context: Context<P>, por
       ? await ports.skillInstructions(actor.id, language, signal)
       : "";
     const message = [
-      agentContext(actor),
-      skillBlocks,
+      standing([agentContext(actor), skillBlocks].filter(Boolean).join("\n")),
       confirmed && purpose.title && "Goal: " + purpose.title,
       confirmed && purpose.result && "Outcome: " + purpose.result,
       ...chatTaskContext(actor, ports.officer(directory)?.id === actor.id, purpose.tasks, ports.skillLibrary),

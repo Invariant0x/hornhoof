@@ -748,7 +748,7 @@ fn synthesize_delivery(
     let message = if compiled.is_empty() {
         text.to_owned()
     } else {
-        format!("{compiled}\n\n{text}")
+        format!("{}\n\n{text}", app_core::standing::mark(&compiled))
     };
     if message.len() > crate::TEXT_BYTES {
         return Err(StatusCode::PAYLOAD_TOO_LARGE);

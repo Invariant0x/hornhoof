@@ -267,6 +267,7 @@ async fn turn_of(
         developer_context: "ctx",
         public_message: "Привет",
         images: &[],
+        standing: &[],
     };
     mgr.reply_in(
         target,
@@ -948,6 +949,7 @@ async fn f54_a_pause_ends_a_codex_turn_of_a_silent_model() {
         developer_context: "ctx",
         public_message: "Silent",
         images: &[],
+        standing: &[],
     };
     let talk = mgr.reply_in(
         &stage.target,
@@ -1262,5 +1264,55 @@ async fn a_codex_task_line_hands_in_the_branch_of_its_copy() {
         mgr.hand_in("mira", "t1", ways).await,
         Some(json!({ "outcome": "taken", "commit": head }))
     );
+    stage.passed();
+}
+
+/// The constant part of the letters is a new thread's own (`developerInstructions`); a part it did not have
+/// goes with every letter that has it.
+#[tokio::test]
+async fn a_thread_is_started_with_the_constant_block_and_leaves_only_that_out_of_letters() {
+    let Some(stage) = stage().await else {
+        return;
+    };
+    let mgr = managed();
+    let hub = Hub::default();
+    let turn = |block: &'static str| {
+        let (mgr, hub, stage) = (&mgr, &hub, &stage);
+        async move {
+            let Ok(turn) = hub.reserve(&stage.target.id, "mira") else {
+                panic!("the line is free");
+            };
+            let standing = ["rules".to_owned(), block.to_owned()];
+            let context = format!(
+                "rules Use English.\n{}\nnews",
+                app_core::standing::mark(block)
+            );
+            let said = Said {
+                developer_context: &context,
+                public_message: "Привет",
+                images: &[],
+                standing: &standing,
+            };
+            mgr.reply_in(
+                &stage.target,
+                said,
+                Setting::Unspecified,
+                Setting::Unspecified,
+                &turn,
+                None,
+            )
+            .await
+            .unwrap();
+        }
+    };
+    turn("old block").await;
+    turn("new block").await;
+    turn("new block").await;
+    let read = |file: &str| fs::read_to_string(stage.log.join(file)).unwrap();
+    let start: serde_json::Value = serde_json::from_str(&read("thread-1.json")).unwrap();
+    assert_eq!(start["developerInstructions"], "rules\n\nold block");
+    assert_eq!(read("inject-1-1.txt"), "Use English.\nnews");
+    assert_eq!(read("inject-1-2.txt"), "Use English.\nnew block\nnews");
+    assert_eq!(read("inject-1-3.txt"), "Use English.\nnew block\nnews");
     stage.passed();
 }

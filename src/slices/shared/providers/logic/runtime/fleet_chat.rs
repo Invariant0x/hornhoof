@@ -245,6 +245,7 @@ impl Sessions {
         agent: &str,
         prompt: &str,
         whole: &str,
+        system: &str,
     ) -> Response {
         if !agent_id(agent) {
             return Err(StatusCode::BAD_REQUEST);
@@ -260,7 +261,7 @@ impl Sessions {
                 &target,
                 agent,
                 "chat",
-                json!({ "prompt": prompt, "whole": whole }),
+                json!({ "prompt": prompt, "whole": whole, "system": system }),
             )
             .await
     }

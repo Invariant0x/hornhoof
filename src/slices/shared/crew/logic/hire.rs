@@ -527,8 +527,9 @@ fn candidate(taken: &[&Value], wanted: Option<&str>) -> Option<(u64, String)> {
     Some((avatar, name))
 }
 
-/// What the officer is told on every turn: the plan's order, who is there and how to order a hire.
-fn instruction(crew: &Value) -> String {
+/// Who is there to give the plan's work to and on which subscriptions somebody can be hired: what changes,
+/// told on every turn beside [`instruction`].
+fn news(crew: &Value) -> String {
     let officer = first_officer(crew);
     // Who is there to give the plan's work to, by the role as the crew has it.
     // Those still waiting for their model too, or the same need would be hired for twice.
@@ -547,13 +548,22 @@ fn instruction(crew: &Value) -> String {
         true => "nobody but you".to_owned(),
         false => aboard.join(", "),
     };
-    let order = format!("{}\nAboard now: {aboard}.", PLAN_ORDER.trim());
-    let subscriptions: Vec<Value> = list(crew, "subscriptions")
+    let subscriptions = json!({ "subscriptions": hirable(crew) });
+    format!("Aboard now: {aboard}.\n{subscriptions}")
+}
+
+fn hirable(crew: &Value) -> Vec<Value> {
+    list(crew, "subscriptions")
         .iter()
         .filter(|c| available(crew, &c["id"]).is_some())
         .map(|c| json!({ "id": c["id"], "name": c["name"], "provider": c["provider"] }))
-        .collect();
-    if subscriptions.is_empty() {
+        .collect()
+}
+
+/// What stands for the officer from turn to turn: the plan's order and how to order a hire.
+fn instruction(crew: &Value) -> String {
+    let order = PLAN_ORDER.trim().to_owned();
+    if hirable(crew).is_empty() {
         return order;
     }
     let duties: Vec<Value> = serde_json::from_str::<Vec<Value>>(DUTIES)
@@ -566,7 +576,7 @@ fn instruction(crew: &Value) -> String {
         "When you see that somebody is needed, or the captain names whom to hire, write one short sentence and then this JSON. A yes such as \"ок\" or \"го\" belongs to the plan.",
         r#"{"action":"hire","role":"job title, in the captain's words if given","name":"only if the captain gave one or left the choice to you; the one you say","subscriptionId":"one listed id","duty":"optional matching skill id","instructions":"brief English job requirements"}"#,
         "A separate inbox order then asks you to choose the model, and the hire is complete after that.",
-        &json!({ "subscriptions": subscriptions, "duties": duties }).to_string(),
+        &json!({ "duties": duties }).to_string(),
     ]
     .join("\n")
 }
@@ -604,7 +614,9 @@ fn step_on(
         return nothing;
     }
     match input["do"].as_str() {
-        Some("instruction") => Ok(json!({ "instructions": instruction(&crew) })),
+        Some("instruction") => {
+            Ok(json!({ "instructions": instruction(&crew), "news": news(&crew) }))
+        }
         // What people read in place of a block: the chat and a messenger show the same words.
         Some("said") => Ok(said(
             input["text"].as_str().unwrap_or_default(),

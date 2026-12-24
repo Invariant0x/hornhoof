@@ -25,6 +25,10 @@ use std::{
 /// The lane's own folder for OpenCode, beside its socket.
 pub(super) const DIR: &str = "opencode";
 
+/// Takes the place of OpenCode's own text for a coding CLI, which argued with how an agent writes to people
+/// ("fewer than 4 lines"): only what makes it work well with its tools.
+pub(in super::super) const AGENT_PROMPT: &str = "You work on a computer of your own with tools. See a task through to the end.\nLook before you say: search and read before you answer about files, and read a file before you change it.\nFollow the conventions of the code you are in, check that a library is there before you use it, and never expose or commit secrets.\nAfter changing code run the project's checks (tests, lint, type check) and say plainly what failed.\nRun tool calls that do not depend on each other together.";
+
 /// The server's gateway for this lane: its address, the token it gives this lane alone, and the model it
 /// relays to. OpenCode never sees the provider's key.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,7 +68,12 @@ pub(super) fn session_line(copy: &Lent, bin: &Path) -> io::Result<Vec<OsString>>
 pub(in super::super) fn env(lane: &Path, gateway: &Gateway) -> Vec<(String, String)> {
     let own = folder(lane).to_string_lossy().into_owned();
     // In the variable, not a file: the copy's own config and plugins are read, and only this wins over them.
-    let config = config(gateway).to_string();
+    let mut config = config(gateway);
+    let standing = lane.join(super::STANDING);
+    if standing.is_file() {
+        config["instructions"] = json!([standing.to_string_lossy()]);
+    }
+    let config = config.to_string();
     let mut v: Vec<(String, String)> = [
         "HOME",
         "TMPDIR",
@@ -113,7 +122,7 @@ pub(super) fn config(gateway: &Gateway) -> Value {
         "provider": {"project": {"npm": sdk, "name": "Project",
             "options": {"baseURL": gateway.url, "apiKey": gateway.token},
             "models": models}},
-        "agent": {"task": {"mode": "primary", "tools": {"*": true},
+        "agent": {"task": {"mode": "primary", "prompt": AGENT_PROMPT, "tools": {"*": true},
             "permission": {"*": "allow", "external_directory": "allow"}}}
     })
 }

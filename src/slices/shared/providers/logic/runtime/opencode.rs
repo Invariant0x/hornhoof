@@ -3,7 +3,7 @@
 //! Dropping a Session kills the process and removes the directory, so
 //! cancel, failure and timeout all clean up the same way.
 use super::super::super::TempDir;
-use super::super::lane::opencode::{plugin_installed, reply_of};
+use super::super::lane::opencode::{AGENT_PROMPT, plugin_installed, reply_of};
 use super::super::vault_line::VaultLine;
 use super::Dir;
 use super::endpoint::{Endpoint, Protocol};
@@ -84,7 +84,8 @@ pub(super) fn config(m: &ClientModel) -> Value {
         "permission": {"*": "allow"},
         "provider": {"project": {"npm": sdk, "name": "Project",
             "options": {"baseURL": m.url, "apiKey": m.key}, "models": models}},
-        "agent": {"orchestrator": {"mode": "primary", "tools": {"*": true}, "permission": {"*": "allow"}}}
+        "agent": {"orchestrator": {"mode": "primary", "prompt": AGENT_PROMPT, "tools": {"*": true},
+            "permission": {"*": "allow"}}}
     })
 }
 
@@ -189,7 +190,7 @@ pub(in super::super) async fn turn(
     let launched = Session::launch(bin, model, None, work, None);
     let session = tokio::time::timeout(patience, launched).await.ok()?.ok()?;
     let turned = async {
-        session.prompt("msg_trial", text).await?;
+        session.prompt("msg_trial", text, None).await?;
         session.export().await
     };
     let export = tokio::time::timeout(patience, turned).await.ok()?.ok()?;
@@ -450,8 +451,17 @@ impl Session {
     }
 
     /// The model OpenCode names in its answer (F91); `None` when it names none.
-    pub(super) async fn prompt(&self, msg_id: &str, text: &str) -> Result<Option<String>> {
-        let body = json!({"messageID": msg_id, "parts": [{"type": "text", "text": text}]});
+    /// `system` is added to the system text of this message's requests and is no part of the conversation.
+    pub(super) async fn prompt(
+        &self,
+        msg_id: &str,
+        text: &str,
+        system: Option<&str>,
+    ) -> Result<Option<String>> {
+        let mut body = json!({"messageID": msg_id, "parts": [{"type": "text", "text": text}]});
+        if let Some(system) = system {
+            body["system"] = json!(system);
+        }
         let raw = self
             .call(
                 Method::POST,
@@ -674,7 +684,7 @@ pub(super) async fn probe(
             .ok()?;
         gw.begin(rx, None);
         let ok = s
-            .prompt(&format!("msg_{}", hex(8)), "Reply OK.")
+            .prompt(&format!("msg_{}", hex(8)), "Reply OK.", None)
             .await
             .is_ok();
         let status = gw.end();

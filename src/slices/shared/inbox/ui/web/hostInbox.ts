@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
-import { cleanText } from "#api";
+import { cleanText, standing } from "#api";
 import type { Language } from "#locale";
 import type { Connection, Directory, Member } from "@contract";
 import { createInbox, type HistoryEntry, type InboxController } from "./delivery";
@@ -341,8 +341,7 @@ export function useInboxDelivery({
         ? await ports.skillInstructions(actor.id, "en", message.signal)
         : "";
       const prompt = [
-        agentContext(actor),
-        skillBlocks,
+        standing([agentContext(actor), skillBlocks].filter(Boolean).join("\n\n")),
         message.entry,
         message.mode === "chat"
           ? meetingToolPrompt(current.directory, "en", message.recipientId)

@@ -320,8 +320,8 @@ fn an_unfit_answer_is_written_at_the_hire_and_not_asked_again() {
     assert_eq!(next["members"], crew["members"]);
     assert!(waiting(&next).is_empty());
     let name = next["hiring"][0]["person"]["name"].as_str().unwrap();
-    assert!(!instruction(&next).contains(name));
-    assert!(instruction(&crew).contains(name));
+    assert!(!news(&next).contains(name));
+    assert!(news(&crew).contains(name));
 }
 
 /// The officer learns the order's format from the server.
@@ -331,17 +331,20 @@ fn the_officer_is_told_how_to_order_a_hire_on_the_listed_subscriptions() {
     assert!(told.starts_with("You are here to find out what the captain wants"));
     assert!(told.contains("somebody is needed"));
     assert!(told.contains(r#"{"action":"hire","role":"job title"#));
-    let listed: Value = serde_json::from_str(told.lines().last().unwrap()).unwrap();
+    let now = news(&crew());
+    let listed: Value = serde_json::from_str(now.lines().last().unwrap()).unwrap();
     assert_eq!(
         listed["subscriptions"][0]["id"],
         crew()["subscriptions"][0]["id"]
     );
     assert!(listed["subscriptions"][0]["profileId"].is_null());
-    assert!(!listed["duties"].as_array().unwrap().is_empty());
+    let rule: Value = serde_json::from_str(told.lines().last().unwrap()).unwrap();
+    assert!(!rule["duties"].as_array().unwrap().is_empty());
+    assert!(rule["subscriptions"].is_null());
     let mut none = crew();
     none["subscriptions"] = json!([]);
     assert!(instruction(&none).starts_with(PLAN_ORDER.trim()));
-    assert!(instruction(&none).contains("\nAboard now: "));
+    assert!(news(&none).starts_with("Aboard now: "));
 }
 
 /// A real key in a plan reaches neither the card nor a messenger; a word that only looks like one stays.
