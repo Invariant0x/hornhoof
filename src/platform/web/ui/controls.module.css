@@ -152,11 +152,60 @@ label.field > textarea {
   color: var(--ui-muted);
   font: var(--ui-regular) var(--ui-size-body)/var(--ui-leading-row) var(--ui-font);
 }
+/* In the middle of whatever room the place leaves it. */
 .failed {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: center;
+  gap: var(--ui-space-12);
+  margin: auto;
+  padding: var(--ui-space-24) var(--ui-space-16);
+  text-align: center;
+  color: var(--ui-text);
+  font: var(--ui-regular) var(--ui-size-body)/var(--ui-leading-row) var(--ui-font);
+}
+.failed > svg:first-child {
+  width: 40px;
+  height: 40px;
+  color: var(--ui-error);
+}
+.failed > p {
+  max-width: 42ch;
+  margin: 0;
+  text-wrap: balance;
+}
+.failed > button {
+  margin-top: var(--ui-space-4);
+}
+
+/* LostNotice: the glass of it is half clear, so the edge is too (the face lies over the edge). */
+.lost {
+  --edge: color-mix(in srgb, var(--ui-error) 45%, transparent);
+  --face: color-mix(in srgb, color-mix(in srgb, var(--ui-error) 20%, var(--ui-bg)) 86%, transparent);
+  display: flex;
+  align-items: center;
   gap: var(--ui-space-10);
+  max-width: calc(100vw - 2 * var(--ui-space-16));
+  padding: var(--ui-space-10) var(--ui-space-16);
+  color: var(--ui-text);
+  font: var(--ui-medium) var(--ui-size-body)/var(--ui-leading-row) var(--ui-font);
+}
+.lost > svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  color: var(--ui-error);
+  animation: blink 2s ease-in-out infinite;
+}
+@keyframes blink {
+  50% {
+    opacity: 0.3;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lost > svg {
+    animation: none;
+  }
 }
 
 /* ToolRow: one row of an agent's card. */

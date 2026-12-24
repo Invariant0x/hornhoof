@@ -84,6 +84,9 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   });
   if (res.status === 204) return undefined as T;
   const value = await res.json().catch(() => null);
+  // A proxy in front of a server that is away answers with a page of its own: the line is down, as when nothing answers.
+  const gateway = res.status === 502 || res.status === 504 || (res.status >= 520 && res.status <= 530);
+  if (gateway && typeof value?.error !== "string") throw new TypeError(unsaid("silent"));
   if (!res.ok) {
     const code = typeof value?.code === "string" ? value.code : undefined;
     throw new ApiError(

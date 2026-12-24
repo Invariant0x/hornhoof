@@ -283,3 +283,15 @@ it("shows the server's English refusal in the page's language, its reason kept",
   vi.stubGlobal("document", { documentElement: { lang: "en" } });
   expect(await said("Repository not found")).toBe("Repository not found");
 });
+
+it("takes a proxy's own page for a lost line, and the server's refusal with the same status for a refusal", async () => {
+  const met = async (answer: Response) => {
+    vi.stubGlobal("fetch", async () => answer);
+    return api("/api/x").catch((error: unknown) => error);
+  };
+  for (const status of [502, 504, 522, 530]) {
+    expect(await met(new Response("<html>Bad gateway</html>", { status }))).toBeInstanceOf(TypeError);
+    expect(await met(Response.json({ error: "no model" }, { status }))).toMatchObject({ name: "ApiError", status });
+  }
+  vi.unstubAllGlobals();
+});

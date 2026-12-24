@@ -165,8 +165,8 @@ export default function InboxView({
           options={agents.map((agent) => ({ value: agent.id, label: agent.name }))} />
       )}
       {!activeId && <p className={styles.empty}>{copy.emptyDirectory}</p>}
-      {error && <Notice error>{error}</Notice>}
-      {activeId && loading && !data && <Loading text={copy.loading} />}
+      {data && error && <Notice error>{error}</Notice>}
+      {activeId && !data && (loading || error) && <Loading text={copy.loading} error={!loading && error} onRetry={() => void load()} />}
       {data && data.letters.length === 0 && <p className={styles.empty}>{copy.emptyLetters}</p>}
       {data && data.letters.length > 0 && (
         <ul className={styles.list}>

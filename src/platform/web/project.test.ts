@@ -79,9 +79,25 @@ it("a write that failed with the server gone gives the screen its records back, 
   expect(await owner.put("b", 2)).toBe(false);
   vi.unstubAllGlobals();
   expect(told).toEqual([
-    [[], "The connection to the server is lost"],
-    [["b"], undefined],
+    [[], undefined],
+    [["b"], "The changes are not saved"],
   ]);
+  expect(owner.lost).toBe("The connection to the server is lost");
+});
+
+it("the lost line is told once and leaves by itself when the server answers", async () => {
+  const owner = new ProjectClient<R>(session(true), () => undefined, wiring);
+  const told: (string | undefined)[] = [];
+  vi.stubGlobal("setInterval", () => 0);
+  vi.stubGlobal("document", { hidden: false, addEventListener: () => {}, removeEventListener: () => {} });
+  owner.listen(() => told.push(owner.lost));
+  vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("offline"))));
+  await owner.refresh();
+  await owner.refresh();
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 204 })));
+  await owner.refresh();
+  vi.unstubAllGlobals();
+  expect(told).toEqual(["The connection to the server is lost", undefined]);
 });
 
 it("people are not asked for while a write is under way", async () => {

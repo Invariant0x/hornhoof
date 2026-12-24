@@ -13,7 +13,7 @@ import {
 import { HullPinGate } from "./lazyWorld";
 import { useWorldPresent } from "./shell";
 import { useCopy } from "#locale";
-import { Button, Notice } from "#controls";
+import { Loading } from "#controls";
 import { Project } from "./project";
 import { initialTeam, mergePeople } from "../../slices/shared/crew/ui/web";
 import { initialGoal } from "../../slices/shared/goals/ui/web";
@@ -21,21 +21,18 @@ import ui from "./access.module.css";
 
 const copy = {
   en: {
-    retry: "Try again",
     load: "Opening your ship…",
     failed: "Couldn’t reach the project.",
     invalid: "This sign-in link is invalid or has expired. Request a new link.",
     leave: "Couldn’t sign out.",
   },
   ru: {
-    retry: "Повторить",
     load: "Открываем корабль…",
     failed: "Нет связи с проектом.",
     invalid: "Ссылка недействительна или истекла. Запросите новую ссылку.",
     leave: "Не удалось выйти.",
   },
   "pt-BR": {
-    retry: "Tentar de novo",
     load: "Abrindo sua nave…",
     failed: "Não foi possível acessar o projeto.",
     invalid: "Este link é inválido ou expirou. Solicite outro.",
@@ -158,15 +155,14 @@ export function Access({ children }: { children: (project?: Project, logout?: ()
   if (error)
     return (
       <div className={ui.wait}>
-        <Notice error>{text[error]}</Notice>
-        <Button
-          onClick={() => {
+        <Loading
+          text={text.load}
+          error={text[error]}
+          onRetry={() => {
             fail(undefined);
             refresh((n) => n + 1);
           }}
-        >
-          {text.retry}
-        </Button>
+        />
       </div>
     );
   if (project) {

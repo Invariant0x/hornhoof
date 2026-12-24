@@ -79,7 +79,7 @@ export default function View() {
   return (
     <section className={s.root} aria-label={t.title}>
       <h2>{t.title}</h2>
-      {failure && <Notice error>{failure}</Notice>}
+      {failure && (entries || panel.mode !== "list") && <Notice error>{failure}</Notice>}
       {panel.mode === "add" || panel.mode === "edit" ? (
         <EntryForm
           entry={panel.mode === "edit" ? panel.entry : undefined}
@@ -106,7 +106,7 @@ export default function View() {
             </Button>
           </div>
           {!entries ? (
-            !failure && <Loading text={t.loading} />
+            <Loading text={t.loading} error={failure} onRetry={() => { setFailure(""); void load(); }} />
           ) : !entries.length ? (
             <p>{t.none}</p>
           ) : (

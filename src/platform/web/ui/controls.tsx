@@ -103,9 +103,31 @@ export function Loading({ text, error, onRetry }: { text: string; error?: ReactN
   if (!error) return <p className={styles.waiting} role="status">{text}</p>;
   return (
     <div className={styles.failed}>
-      <Notice error>{error}</Notice>
+      <LostLinkIcon />
+      <p role="alert">{error}</p>
       {onRetry && <Button onClick={onRetry}>{t.retry}</Button>}
     </div>
+  );
+}
+
+/** A plug pulled out of its socket: what did not come over the line, and the line that is down. */
+function LostLinkIcon() {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      strokeWidth="1.75" strokeLinecap="square" strokeLinejoin="miter">
+      <path vectorEffect="non-scaling-stroke" transform="rotate(-45 12 12)"
+        d="M0 12H3M10 7H6L3 10V14L6 17H10ZM10 10H12M10 14H12M24 12H21M15 7H18L21 10V14L18 17H15Z" />
+    </svg>
+  );
+}
+
+/** Over the screen while the server does not answer: it takes no clicks and leaves by itself. */
+export function LostNotice({ text }: { text: string }) {
+  return (
+    <CutFrame as="div" className={styles.lost} role="alert">
+      <LostLinkIcon />
+      {text}
+    </CutFrame>
   );
 }
 
