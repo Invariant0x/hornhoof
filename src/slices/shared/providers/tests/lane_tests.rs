@@ -2573,33 +2573,39 @@ async fn the_claude_trust_names_the_folder_the_cli_runs_in() {
 }
 
 /// A home new to this computer (a new sign-in, or one carried from another) holds no mark of Antigravity's first run:
-/// its colour screen is not recognised, so a letter pasted into it went nowhere. The lane writes the mark the client
-/// itself keeps after that run; nothing is pressed and nothing about sharing data is sent.
+/// its colour screen is not recognised, so a letter pasted into it went nowhere. The mark the client itself keeps
+/// after that run is written before any start of the client; nothing is pressed and nothing about sharing data is
+/// sent.
 #[tokio::test]
 async fn antigravity_is_started_past_its_first_run_screens() {
     let rig = rig_for("agy-first", STAND_IN_AGY, "antigravity");
-    let lanes = Lanes::default();
-    let mut spec = rig.spec();
-    spec.cli = Cli::Antigravity;
-    lanes.ensure(&rig.target, "mira", spec).await.unwrap();
-    let mark = rig
-        .target
-        .home
-        .join(".gemini/antigravity-cli/cache/onboarding.json");
-    let mark: Value = serde_json::from_slice(&fs::read(mark).unwrap()).unwrap();
-    assert_eq!(mark["onboardingComplete"], true);
-    assert_eq!(mark["consumerOnboardingComplete"], true);
-    lanes.revoke_profile(&rig.target.id).await;
-    // The client's own file is left as it is at the next start.
     let file = rig
         .target
         .home
         .join(".gemini/antigravity-cli/cache/onboarding.json");
-    fs::write(&file, "{}").unwrap();
+    let read = || -> Value { serde_json::from_slice(&fs::read(&file).unwrap()).unwrap() };
+    let passed = |mark: &Value| {
+        assert_eq!(mark["onboardingComplete"], true);
+        assert_eq!(mark["consumerOnboardingComplete"], true);
+    };
+    // In a home that has just arrived the limits are read before any lane starts.
+    super::super::native::query_antigravity(&rig.target, false).await;
+    passed(&read());
+    assert_eq!(read()["enterpriseOnboardingComplete"], false);
+    // A broken file, or one that is no object, is written anew.
+    for broken in ["{\"onboardingComp", "[]"] {
+        fs::write(&file, broken).unwrap();
+        super::super::native::query_antigravity(&rig.target, false).await;
+        passed(&read());
+    }
+    // A file that says the run is not passed is set right, and the rest of it stays.
+    fs::write(&file, r#"{"onboardingComplete":false,"theme":"solar"}"#).unwrap();
+    let lanes = Lanes::default();
     let mut spec = rig.spec();
     spec.cli = Cli::Antigravity;
     lanes.ensure(&rig.target, "mira", spec).await.unwrap();
-    assert_eq!(fs::read(&file).unwrap(), b"{}");
+    passed(&read());
+    assert_eq!(read()["theme"], "solar");
     lanes.revoke_profile(&rig.target.id).await;
 }
 
