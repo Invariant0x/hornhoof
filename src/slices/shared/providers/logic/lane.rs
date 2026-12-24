@@ -188,6 +188,8 @@ enum Ready {
 pub(super) enum Record {
     /// A message of the person (a pasted work message). Tool results and meta lines are not.
     User,
+    /// A message put into the CLI's queue while a turn runs: taken, its place in a turn still to come.
+    Queued,
     Assistant {
         /// Text blocks only; thinking and tool calls are never shown.
         text: String,
@@ -202,6 +204,27 @@ pub(super) enum Record {
     },
     /// The CLI's own record that the turn is over.
     End,
+}
+
+/// The words of a message given to Claude Code, as this line of its journal holds them; `None`: it holds none.
+/// One pasted while a turn runs is taken into that turn and written only as a queued command. The CLI's own note
+/// that a background task ended is a `user` line too, and nobody's message: it opens a turn the CLI takes by itself.
+pub(super) fn claude_said(v: &Value) -> Option<&Value> {
+    match v["type"].as_str()? {
+        "user" => {
+            let meta = v["isMeta"] == true || v["toolUseResult"].is_object();
+            let note = v["origin"]["kind"] == "task-notification";
+            (!meta && !note).then_some(&v["message"]["content"])
+        }
+        "attachment" => {
+            let queued = &v["attachment"];
+            let ours = queued["type"] == "queued_command"
+                && queued["commandMode"] == "prompt"
+                && queued["isMeta"] != true;
+            ours.then_some(&queued["prompt"])
+        }
+        _ => None,
+    }
 }
 
 /// Parses one line of Claude Code's session journal
@@ -233,11 +256,8 @@ pub(super) fn claude_record(line: &str) -> Option<Record> {
         }
     };
     match v["type"].as_str()? {
-        "user" => {
-            if v["isMeta"] == true || v["toolUseResult"].is_object() {
-                return None;
-            }
-            let (_, tool) = blocks(&v["message"]["content"]);
+        "user" | "attachment" => {
+            let (_, tool) = blocks(claude_said(&v)?);
             (!tool).then_some(Record::User)
         }
         "assistant" => {
@@ -252,6 +272,10 @@ pub(super) fn claude_record(line: &str) -> Option<Record> {
             })
         }
         "system" => (v["subtype"] == "turn_duration").then_some(Record::End),
+        "queue-operation" => {
+            let note = v["content"].as_str()?.starts_with("<task-notification>");
+            (v["operation"] == "enqueue" && !note).then_some(Record::Queued)
+        }
         _ => None,
     }
 }
@@ -260,11 +284,15 @@ pub(super) fn claude_record(line: &str) -> Option<Record> {
 /// Format taken from the CLI's own code and its context-recovery note: `context.append_message`
 /// carries the person's messages, `context.append_loop_event` carries `step.begin`,
 /// `content.part` (text or think), `tool.call`, `tool.result` and `step.end` with a
-/// `finishReason`. Verified against a live session: no.
+/// `finishReason`. A finished background task is a `user` message with `origin.kind` `task` (from the code of
+/// 2.10.0), nobody's message. Verified against a live session: no.
 pub(super) fn kimi_record(line: &str) -> Option<Record> {
     let v: Value = serde_json::from_str(line).ok()?;
     match v["type"].as_str()? {
-        "context.append_message" => (v["message"]["role"] == "user").then_some(Record::User),
+        "context.append_message" => {
+            let said = &v["message"];
+            (said["role"] == "user" && said["origin"]["kind"] != "task").then_some(Record::User)
+        }
         "context.append_loop_event" => {
             let e = &v["event"];
             match e["type"].as_str()? {
@@ -343,7 +371,7 @@ pub(super) fn fold(records: &[Record]) -> Progress {
                 split,
             } => (text, message, stop, *error, *split),
             Record::End if answering => return Progress::Done(reply_of(joined(&parts))),
-            Record::End | Record::User => continue,
+            Record::End | Record::User | Record::Queued => continue,
         };
         answering = true;
         if error {
@@ -403,6 +431,13 @@ pub(super) fn ripe(progress: &Progress, quiet: Duration) -> Option<Result<String
         },
         Progress::Waiting => None,
     }
+}
+
+/// Whether the CLI has the pasted message: in a turn, or in its queue.
+fn taken(records: &[Record]) -> bool {
+    records
+        .iter()
+        .any(|r| matches!(r, Record::User | Record::Queued))
 }
 
 /// Whether an abandoned reply is over, so that the next message may be pasted: it can be taken ([`ripe`]),
@@ -1979,7 +2014,7 @@ impl NativeLane {
                     self.cli.says(what)
                 });
             }
-            if progress == Progress::Waiting && began.elapsed() >= ACCEPT {
+            if !taken(&all) && began.elapsed() >= ACCEPT {
                 abandon.armed = false;
                 #[cfg(test)]
                 eprintln!("{}", self.explain().await);

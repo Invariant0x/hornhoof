@@ -947,6 +947,67 @@ async fn kimi_lane_reads_the_wire_journal() {
 }
 
 #[test]
+fn a_turn_the_cli_takes_by_itself_is_not_taken_for_the_letter() {
+    let note = rec(
+        serde_json::json!({"type":"user","origin":{"kind":"task-notification"},
+        "message":{"role":"user","content":"<task-notification>made up</task-notification>"}}),
+    );
+    assert_eq!(note, None);
+    let queued = |mode: &str, prompt: Value| {
+        rec(serde_json::json!({"type":"attachment",
+            "attachment":{"type":"queued_command","commandMode":mode,"prompt":prompt}}))
+    };
+    assert_eq!(queued("task-notification", "made up".into()), None);
+    let letter = queued("prompt", "a made-up letter".into());
+    assert_eq!(letter, Some(Record::User));
+    let blocks = serde_json::json!([{"type":"text","text":"a made-up letter"}]);
+    assert_eq!(queued("prompt", blocks), Some(Record::User));
+    let said = |text: &str| {
+        rec(serde_json::json!({"type":"assistant","message":{"id":text,
+            "content":[{"type":"text","text":text}],"stop_reason":"end_turn"}}))
+        .unwrap()
+    };
+    // The CLI's own turn between the paste and our letter is not its answer.
+    let after = [
+        said("own words"),
+        Record::End,
+        Record::User,
+        said("answer"),
+        Record::End,
+    ];
+    assert_eq!(fold(&after), Progress::Done(Ok("answer".into())));
+    // The letter taken into a turn of the CLI's own is answered by what follows it there.
+    let inside = [
+        said("own words"),
+        letter.unwrap(),
+        said("answer"),
+        Record::End,
+    ];
+    assert_eq!(fold(&inside), Progress::Done(Ok("answer".into())));
+    // An abandoned turn with no answer, then a turn of the CLI's own: the wait for it ends.
+    assert!(over(&[Record::User, said("own words"), Record::End], HOUR));
+
+    // Queued while the CLI's own turn sits in a tool: taken, though its place in a turn is still to come.
+    let enqueued = |content: &str| {
+        rec(serde_json::json!({"type":"queue-operation","operation":"enqueue","content":content}))
+    };
+    assert_eq!(
+        enqueued("<task-notification>made up</task-notification>"),
+        None
+    );
+    let mut all = vec![said("own words")];
+    assert!(!taken(&all));
+    all.push(enqueued("a made-up letter").unwrap());
+    assert!(taken(&all));
+    assert_eq!(fold(&all), Progress::Waiting);
+    all.extend([Record::User, said("answer"), Record::End]);
+    assert_eq!(fold(&all), Progress::Done(Ok("answer".into())));
+
+    let kimi = r#"{"type":"context.append_message","message":{"role":"user","content":[],"origin":{"kind":"task"}}}"#;
+    assert_eq!(kimi_record(kimi), None);
+}
+
+#[test]
 fn kimi_lines_become_records() {
     let user = r#"{"type":"context.append_message","agentId":"main","message":{"role":"user","content":[]}}"#;
     assert_eq!(kimi_record(user), Some(Record::User));
