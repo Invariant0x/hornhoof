@@ -1806,8 +1806,10 @@ impl NativeLane {
         let first = known.is_none();
         let result = self.opencode_turn_in(gateway, copy, text, known).await;
         // F65 L1 (the edge): after any end of a first turn (answered, failed, paused, timed out), its
-        // session is read once more, so a later turn does not take an answer of this one for its own.
+        // session is read once more, so a later turn does not take an answer of this one for its own. Not for a
+        // stopped line: no turn comes after, and the run would unpack the libraries `stop` has just dropped.
         if first
+            && !self.revoked()
             && self
                 .opencode_session
                 .lock()

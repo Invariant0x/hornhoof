@@ -929,6 +929,75 @@ async fn a_move_to_a_computer_that_does_not_answer_is_refused_as_offline_before_
     assert_eq!(held(&w.server), (0, 0, 0));
 }
 
+/// F98: the copy a busy computer keeps is taken off by the ship later, and never once the crew works on it again.
+#[tokio::test]
+async fn a_copy_a_busy_computer_keeps_is_taken_off_later_by_the_ship() {
+    let w = work(lane_of(Ok(Some(lane())))).await;
+    w.server.set_crew(crew_source(&[]));
+    let kept = || w.server.read(|book| book.leftovers.len()).unwrap();
+    let release = || {
+        let wanted = json!({"machine": w.id, "profileId": "prof-1"});
+        sign_in::release(
+            axum::extract::State(Some(w.server.clone())),
+            Extension(access(true, false)),
+            None,
+            axum::Json(serde_json::from_value(wanted).unwrap()),
+        )
+    };
+    let busy = json!({"status": 409, "body": {"code": "busy"}});
+    let (answer, ()) = tokio::join!(release(), answers(&w, busy.clone()));
+    assert_eq!(answer.unwrap().0, StatusCode::OK);
+    assert_eq!(kept(), 1);
+    let done = json!({"status": 200, "body": {}});
+    tokio::join!(sign_in::release_kept(&w.server), answers(&w, done));
+    assert_eq!(kept(), 0);
+    let (answer, ()) = tokio::join!(release(), answers(&w, busy));
+    assert_eq!(answer.unwrap().0, StatusCode::OK);
+    // A subscription of the crew is there again: nothing is asked of the computer.
+    let back = app_platform::documents::CrewSnapshot {
+        members: Vec::new(),
+        subscriptions: vec![json!({"id":"sub","profileId":"prof-1","machineId":w.id})],
+        locale: None,
+    };
+    w.server
+        .set_crew(CrewSource(Arc::new(move || Some(back.clone()))));
+    sign_in::release_kept(&w.server).await;
+    assert_eq!(kept(), 0);
+    assert_eq!(held(&w.server), (0, 0, 0));
+}
+
+/// F98: a sign-in put where a later pair of the same round points is not taken off.
+#[tokio::test]
+async fn a_round_does_not_take_off_what_was_put_back_while_it_waited() {
+    let w = work(lane_of(Ok(Some(lane())))).await;
+    w.server.set_crew(crew_source(&[]));
+    let pair = |profile: &str| (w.id.clone(), profile.to_owned());
+    w.server
+        .update(|book| {
+            book.leftovers = vec![pair("p1"), pair("p2")];
+            Ok(())
+        })
+        .unwrap();
+    let computer = async {
+        let order = next_order(&w.server, &w.machine).await;
+        // As `copy` does before it puts a sign-in there.
+        w.server
+            .update(|book| {
+                book.leftovers.retain(|kept| *kept != pair("p2"));
+                Ok(())
+            })
+            .unwrap();
+        let id = order["order"].as_str().unwrap();
+        let done = json!({"status": 200, "body": {}});
+        reply_to(&w.server, &w.machine, id, "ok", done).await;
+    };
+    let round = async { tokio::join!(sign_in::release_kept(&w.server), computer) };
+    tokio::time::timeout(std::time::Duration::from_secs(3), round)
+        .await
+        .expect("nothing is asked about the second pair");
+    assert_eq!(w.server.read(|book| book.leftovers.len()).unwrap(), 0);
+}
+
 /// F46: the crew configures a hire on a subscription of another computer, whose models only that computer knows.
 #[tokio::test]
 async fn the_models_of_a_profile_of_another_computer_are_asked_of_it() {

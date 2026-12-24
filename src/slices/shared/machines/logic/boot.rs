@@ -4,4 +4,5 @@
 
 pub(super) fn start(worker: app_platform::work::Dispatch) {
     tokio::spawn(super::api::keep_client(worker.port()));
+    tokio::spawn(super::api::keep_releasing());
 }
