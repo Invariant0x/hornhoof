@@ -117,6 +117,11 @@ fn rows<'a>(value: &'a Value, name: &str) -> impl Iterator<Item = &'a Value> {
     value[name].as_array().into_iter().flatten()
 }
 
+/// A plan writes a number as a number or as a string.
+fn number(word: &Value) -> Option<u64> {
+    word.as_u64().or_else(|| word.as_str()?.trim().parse().ok())
+}
+
 fn clipped(word: &Value, most: usize) -> String {
     let word = word.as_str().unwrap_or_default().trim();
     word.chars().take(most).collect()
@@ -198,16 +203,12 @@ fn planned(plan: &Value, crew: &Value, officer: &str, seed: &str) -> Planned {
             if !criteria.is_empty() {
                 row["acceptanceCriteria"] = json!(criteria);
             }
-            let difficulty = &task["difficulty"];
-            let difficulty = difficulty
-                .as_u64()
-                .or_else(|| difficulty.as_str()?.trim().parse().ok());
-            if let Some(level @ 1..=10) = difficulty {
+            if let Some(level @ 1..=10) = number(&task["difficulty"]) {
                 row["difficulty"] = json!(level);
             }
             // The plan numbers its tasks from 1 across the branches.
             let after: Vec<Value> = rows(task, "after")
-                .filter_map(|n| n.as_u64().or_else(|| n.as_str()?.trim().parse().ok()))
+                .filter_map(number)
                 .filter(|n| *n >= 1)
                 .map(|n| json!(format!("{seed}-t{n}")))
                 .collect();
