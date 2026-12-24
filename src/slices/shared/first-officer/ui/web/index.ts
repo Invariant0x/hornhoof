@@ -1,6 +1,6 @@
 export { PlanCard } from "./PlanCard";
 export { goalContinuationRule, useMission } from "./mission";
-export { conversationOf, mayOpenOfficer, mayRestoreThread, mayShowConversation, officerInstructions, officerReadiness, officerSeat, withOfficer, withoutOpeningLabel, queueOf, type QueueState } from "./officerRules";
+export { conversationOf, mayOpenOfficer, mayRestoreThread, mayShowConversation, officerReadiness, officerSeat, withOfficer, withoutOpeningLabel, queueOf, type QueueState } from "./officerRules";
 export { attemptAnswered, attemptTurnKey, forgetAttempt } from "./attempt";
 export { officerWords } from "./words";
 export { heldChances, heldDelivery, heldKey, holdMore, nextLetter, releaseHeld, withHeld } from "./held";

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { cleanText, standing } from "#api";
-import { useCopy, useLocale, type Language } from "#locale";
+import { useCopy } from "#locale";
 import type { Directory, HandIn, Member, Connection, WorkItem } from "@contract";
 import { chatTaskContext } from "./executionContext";
 
@@ -34,7 +34,6 @@ export type ExecutionPorts = {
   agentContext: (member: Member) => string;
   /** The first officer (crew `officerOf`). */
   officer: (directory: Directory) => Member | undefined;
-  skillInstructions: (agentId: string, language: Language, signal?: AbortSignal) => Promise<string>;
   /** Optional bounded project skill library labels (display names only, never internal IDs). */
   skillLibrary?: () => readonly { label: string }[];
   messages: { paused: string; cancelled: string; failed: string; unavailable: string };
@@ -63,8 +62,7 @@ type Context<P extends ExecPurpose> = {
 };
 
 export function useTaskExecution<P extends ExecPurpose>(context: Context<P>, ports: ExecutionPorts) {
-  const { language } = useLocale(),
-    t = ports.messages,
+  const t = ports.messages,
     n = useCopy(notices);
   const { backend, chatAt, activeAccount, agentContext } = ports;
   const live = useRef(context);
@@ -152,11 +150,8 @@ export function useTaskExecution<P extends ExecPurpose>(context: Context<P>, por
     const actor = directory.members.find((m) => m.id === id);
     const source = activeAccount(directory, actor);
     if (!actor || !source) throw Error(t.unavailable);
-    const skillBlocks = live.current.server?.owner
-      ? await ports.skillInstructions(actor.id, language, signal)
-      : "";
     const message = [
-      standing([agentContext(actor), skillBlocks].filter(Boolean).join("\n")),
+      standing(agentContext(actor)),
       confirmed && purpose.title && "Goal: " + purpose.title,
       confirmed && purpose.result && "Outcome: " + purpose.result,
       ...chatTaskContext(actor, ports.officer(directory)?.id === actor.id, purpose.tasks, ports.skillLibrary),

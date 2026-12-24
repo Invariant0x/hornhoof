@@ -3,7 +3,6 @@ import type { Directory, Receipt } from "@contract";
 import { useCopy } from "#locale";
 import { activeAccount, agentContext } from "../../slices/shared/crew/ui/web";
 import { loadGroup, sanitizePublicHistory, sendGroup, useInboxDelivery, type GroupDraft, type HistoryEntry, freshFor, publicLine, useInboxSummary } from "../../slices/shared/inbox/ui/web";
-import { fetchAgentSkillInstructions } from "../../slices/shared/skills/ui/web";
 import { meetingToolPrompt } from "../../slices/shared/team-log/ui/web";
 import { words } from "./words";
 import { dialogTo, filesIn } from "./messenger";
@@ -25,7 +24,6 @@ export function useHostInbox({ parseMeetingTurnReply, ...params }: Params & { di
     ports: {
       activeAccount,
       agentContext,
-      skillInstructions: fetchAgentSkillInstructions,
       meetingToolPrompt,
       parseMeetingTurnReply,
       messages,

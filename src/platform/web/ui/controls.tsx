@@ -1,7 +1,7 @@
 export { default as dialogStyles } from "./dialog.module.css";
 export { Window } from "./Window";
 export { Typing } from "./Typing";
-export { useInitialLoad, useViewState } from "./viewState";
+export { useViewState } from "./viewState";
 export { useViewActions, viewActions, type ActionState, type Revisioned, type ViewRead } from "./viewActions";
 import { Children, createElement, isValidElement, useState, type ComponentPropsWithRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type TextareaHTMLAttributes } from "react";
 import { ChevronDown, ChevronRight, X } from "lucide-react";

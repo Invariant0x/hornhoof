@@ -18,7 +18,6 @@ import ProjectTools, {
   useProjectToolChat,
   type SandboxSnapshot,
 } from "../../slices/shared/project-tools/ui/web";
-import { listProjectSkillBlocks, type ProjectSkillBlock } from "../../slices/shared/skills/ui/web";
 import { portraitUrl } from "../../platform/web/portrait";
 import { keepSame, left, pollVisible } from "#api";
 import { type Project } from "./project";
@@ -28,7 +27,7 @@ import Membership, { AccountEmail, updateProfile, removePerson } from "../../sli
 import Machines, { allOffline, listingInterval, listMachines, revokeMachine } from "../../slices/shared/machines/ui/web";
 import PublicLink, { ensureAddress } from "../../slices/shared/public-link/ui/web/view";
 import Repository, { readRepository } from "../../slices/shared/repository/ui/web/view";
-import { PlanCard, useMission, goalContinuationRule, mayOpenOfficer, officerReadiness, officerSeat, officerWords, withOfficer, officerInstructions, conversationOf, withoutOpeningLabel, type QueueState, attemptAnswered, attemptTurnKey, forgetAttempt, heldChances, openingRequestId, redeliver, releasedOpening, heldDelivery, heldKey, holdMore, nextLetter, opensOfficerChat, releaseHeld, resumesOfficerThread, withFiles } from "../../slices/shared/first-officer/ui/web";
+import { PlanCard, useMission, goalContinuationRule, mayOpenOfficer, officerReadiness, officerSeat, officerWords, withOfficer, conversationOf, withoutOpeningLabel, type QueueState, attemptAnswered, attemptTurnKey, forgetAttempt, heldChances, openingRequestId, redeliver, releasedOpening, heldDelivery, heldKey, holdMore, nextLetter, opensOfficerChat, releaseHeld, resumesOfficerThread, withFiles } from "../../slices/shared/first-officer/ui/web";
 import { useCompanyClock } from "../../slices/shared/control/ui/web";
 import { proposeScheduleIntent } from "../../slices/shared/schedules/ui/web";
 import { directScope, historyFromLog, joinPrompts, ownBox, writeToOwnAgent, createTurnKeyGenerator, stableRequestId, deliverLetter, savedError, wasSavedError } from "../../slices/shared/inbox/ui/web";
@@ -66,7 +65,6 @@ import Terminal, { useLiveTerminal } from "../../slices/shared/terminals/ui/web"
 import { useWorkshop } from "./Workshop";
 import { afterWizard, guideStep, Intro, opensGuide, shipNameOf, type Profile } from "../../slices/shared/welcome/ui/web";
 import Vault from "../../slices/shared/vault/ui/web/view";
-import { fetchAgentSkillInstructions } from "../../slices/shared/skills/ui/web";
 import Assignments from "../../slices/shared/assignments/ui/web";
 import { saveBoard } from "./boardApproval";
 import { read, save } from "#storage";
@@ -260,24 +258,17 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     if (panel === "terminal") back();
     dispatch(next);
   };
-  const [projectSkills, setProjectSkills] = useState<ProjectSkillBlock[]>([]);
-  const [projectSkillsError, setProjectSkillsError] = useState(false);
   const [departments, setDepartments] = useState<readonly Department[]>([]);
   const departmentNames = useMemo(() => departments.map((d) => d.name), [departments]);
   const teamDirectory = useMemo(() => teamDirectoryOf(directory), [directory]);
   const teamDepartments = useMemo(() => teamDepartmentsOf(departments), [departments]);
-  const skillLibrary = useMemo(
-    () => [...projectSkills, ...skillLibraryOptions(language)],
-    [language, projectSkills],
-  );
+  const skillLibrary = useMemo(() => skillLibraryOptions(language), [language]);
   skillLibraryRef.current = skillLibrary;
   const [repositoryConnected, setRepositoryConnected] = useState(false);
   const mission = useMission(directory);
   const hasMissionThread = Boolean(mission.thread);
   useEffect(() => {
     if (!server || !owner) {
-      setProjectSkills([]);
-      setProjectSkillsError(false);
       setDepartments([]);
       return;
     }
@@ -288,17 +279,6 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
         if (!ctrl.signal.aborted) setRepositoryConnected(!!record.url);
       })
       .catch(() => {});
-    void listProjectSkillBlocks(ctrl.signal)
-      .then((items) => {
-        if (!ctrl.signal.aborted) {
-          setProjectSkills(items);
-          setProjectSkillsError(false);
-        }
-      })
-      .catch(() => {
-        // Keep the last loaded list visible and surface a non-destructive notice instead of silently emptying.
-        if (!ctrl.signal.aborted) setProjectSkillsError(true);
-      });
     return () => ctrl.abort();
   }, [server, owner, hasMissionThread, shownPanel]);
   useEffect(() => {
@@ -801,8 +781,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     setOfficerBusy(true);
     const before = sentRef.current.size;
     try {
-      const skillBlocks = await fetchAgentSkillInstructions(mira.id, "en");
-      const instructions = officerInstructions(agentPrompt(mira, "en"), skillBlocks);
+      const instructions = agentPrompt(mira, "en");
       const scopes = [directScope(userId), heldAtRef.current];
       const history = mission.thread?.history ?? (await savedLines(userId));
       const said = history.map((line) => ({ who: line.role === "user" ? ("me" as const) : ("mira" as const), body: line.text }));
@@ -862,8 +841,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     let saved = false;
     let receipt: Receipt | undefined;
     try {
-      const skillBlocks = await fetchAgentSkillInstructions(mira.id, "en");
-      const instructions = officerInstructions(agentPrompt(mira, "en"), skillBlocks);
+      const instructions = agentPrompt(mira, "en");
       return await withFiles(mission.reply)(
         input,
         (prompt, history, visible) => {
@@ -985,8 +963,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     setOfficerBusy(true);
     const run = (async () => {
       try {
-        const skillBlocks = await fetchAgentSkillInstructions(mira.id, "en");
-        const instructions = officerInstructions(agentPrompt(mira, "en"), skillBlocks);
+        const instructions = agentPrompt(mira, "en");
         const { letters } = await inbox.page(mira.id, { limit: 100 });
         const firstTurn = openingRequestId(mira.id, userId, releasedOpening(letters, userId));
         const openingId = mira.memoryResetAt ? firstTurn + "-" + mira.memoryResetAt : firstTurn;
@@ -1630,7 +1607,6 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
             )}
             {(shownPanel === "crew" || shownPanel === "add") && (
               <>
-                {projectSkillsError && owner && <Notice>{t.skillsLoadFailed}</Notice>}
                 <Crew
                   key={shownPanel}
                   {...address.crew}

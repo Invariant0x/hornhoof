@@ -136,7 +136,6 @@ describe("F72 hostInbox and localization parity", () => {
     const ports: HostInboxPorts = {
       activeAccount: (d, m) => d.subscriptions.find((s) => s.id === m?.subscriptionId && s.enabled),
       agentContext: () => "",
-      skillInstructions: async () => "",
       meetingToolPrompt: () => "",
       parseMeetingTurnReply: (raw) => ({ ok: true, reply: raw }),
       messages: { paused: "paused", cancelled: "cancelled", failed: "failed", unavailable: "unavailable", noAccess: "noAccess" },

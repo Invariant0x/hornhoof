@@ -151,15 +151,6 @@ function stubInbox(batch: number, crewContext?: string) {
           completedAtMs: Date.now(),
         });
       }
-      if (url.startsWith("/api/shared/skills/prompt")) {
-        return Response.json({
-          agentId: "mira",
-          language: "en",
-          included: [],
-          excludedBlockIds: [],
-          compiledText: "",
-        });
-      }
       throw new Error(`unexpected fetch: ${url}`);
     }),
   );
@@ -590,9 +581,6 @@ describe("host chat calls", () => {
       "fetch",
       vi.fn(async (input: string | URL, init?: RequestInit) => {
         const url = String(input);
-        if (url.startsWith("/api/shared/skills/prompt")) {
-          return Response.json({ agentId: "mira", language: "en", included: [], excludedBlockIds: [], compiledText: "" });
-        }
         if (url === "/api/shared/providers/chat") {
           bodies.push(JSON.parse(String(init?.body ?? "{}")));
           return Response.json({ reply: "Done." });
@@ -623,102 +611,13 @@ describe("host chat calls", () => {
     }
   });
 
-  it("injects real First Officer blocks once + F06 blocks, drops disabled blocks, and fails closed on prompt error before charging", async () => {
-    const dir = makeDirectory();
-    const mira = dir.members.find((m) => m.id === "mira")!;
-    mira.skills = [
-      "mission-dialogue",
-      "mission-scope",
-      "mission-research",
-      "mission-team",
-      "mission-display",
-    ];
-    let blockEnabled = true;
-    let promptShouldFail = false;
-    const chatMessages: string[] = [];
-
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: string | URL, init?: RequestInit) => {
-        const url = String(input);
-        if (url.startsWith("/api/shared/skills/prompt")) {
-          if (promptShouldFail) {
-            return Response.json({ error: "Skills store unavailable" }, { status: 500 });
-          }
-          const parsed = new URL(url, "http://127.0.0.1");
-          const agentId = parsed.searchParams.get("agentId");
-          const text =
-            agentId === "mira" && blockEnabled
-              ? "## Docking Guard\n- [instruction] Evidence note: CITE_LIVE_BLOCK_505"
-              : "";
-          return Response.json({
-            agentId,
-            language: "en",
-            included: [],
-            excludedBlockIds: blockEnabled ? [] : ["blk-505"],
-            compiledText: text,
-          });
-        }
-        if (url === "/api/shared/providers/chat") {
-          const body = JSON.parse(String(init?.body ?? "{}")) as { message?: string };
-          chatMessages.push(body.message ?? "");
-          return Response.json({ reply: "Acknowledged." });
-        }
-        throw new Error(`Unexpected URL: ${url}`);
-      }),
-    );
-
-    let exec!: ReturnType<typeof useExecution>;
-    function Probe() {
-      exec = useExecution({
-        server: { owner: true } as unknown as Parameters<typeof useExecution>[0]["server"],
-        directory: dir,
-        purpose: { title: "Ship launch", result: "Ready", tasks: [], board: emptyBoard() },
-        confirmed: true,
-        paused: false,
-      });
-      return null;
-    }
-    renderToStaticMarkup(createElement(Probe));
-
-    try {
-      // 1. Standard 5 First Officer blocks appear once (no duplication) + enabled F06 block enters real call.
-      await exec.ask("mira", "Status check", []);
-      expect(chatMessages).toHaveLength(1);
-      expect(chatMessages[0]!.split("Goal discovery").length - 1).toBe(1);
-      expect(chatMessages[0]!.split("Ambition and milestones").length - 1).toBe(1);
-      expect(chatMessages[0]!.split("Review supplied materials").length - 1).toBe(1);
-      expect(chatMessages[0]!.split("Team design").length - 1).toBe(1);
-      expect(chatMessages[0]!.split("Project dashboard").length - 1).toBe(1);
-      expect(chatMessages[0]).toContain("CITE_LIVE_BLOCK_505");
-
-      // 2. Disabling one standard block (mission-scope) and the F06 block removes both immediately.
-      mira.skills = ["mission-dialogue", "mission-research", "mission-team", "mission-display"];
-      blockEnabled = false;
-      await exec.ask("mira", "Second check", []);
-      expect(chatMessages).toHaveLength(2);
-      expect(chatMessages[1]).not.toContain("Ambition and milestones");
-      expect(chatMessages[1]).not.toContain("CITE_LIVE_BLOCK_505");
-
-      // 3. Prompt fetch failure fails closed: visible error thrown, ZERO paid /providers/chat call sent.
-      promptShouldFail = true;
-      await expect(exec.ask("mira", "Third check", [])).rejects.toThrow("Skills store unavailable");
-      expect(chatMessages).toHaveLength(2);
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  });
-
-  it("enforces host pause on team updates, resets projectSkills/departmentNames on !server/!owner, preloads departments, preserves state on error, and leaves the team panel free of game and department management", () => {
+  it("enforces host pause on team updates, resets departmentNames on !server/!owner, preloads departments, preserves state on error, and leaves the team panel free of game and department management", () => {
     expect(previewSrc).toMatch(/function updateTeam\(input: Directory\)\s*\{\s*if \(paused\) return;/);
     expect(previewSrc).toMatch(
-      /if \(!server \|\| !owner\)\s*\{\s*setProjectSkills\(\[\]\);\s*setProjectSkillsError\(false\);\s*setDepartments\(\[\]\);\s*return;\s*\}/,
+      /if \(!server \|\| !owner\)\s*\{\s*setDepartments\(\[\]\);\s*return;\s*\}/,
     );
-    expect(previewSrc).toMatch(/listProjectSkillBlocks\(ctrl\.signal\)[\s\S]*setProjectSkillsError\(true\)/);
-    expect(previewSrc).not.toMatch(/listProjectSkillBlocks\(ctrl\.signal\)[\s\S]*?catch\([\s\S]*?setProjectSkills\(\[\]\)/);
     expect(previewSrc).toMatch(/fetchDepartments\(ctrl\.signal\)[\s\S]*setDepartments\(state\.departments\)/);
     expect(previewSrc).toMatch(/const departmentNames = useMemo\(\(\) => departments\.map\(\(d\) => d\.name\), \[departments\]\)/);
-    expect(previewSrc).toContain("t.skillsLoadFailed");
     expect(previewSrc).not.toMatch(/<Skills\b/);
     expect(previewSrc).not.toMatch(/departmentsPanel=|lifePanel=|<Departments\b/);
     expect(previewSrc).toContain("deckContacts={bridgeContacts}");

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { bounded, READ_LIMIT_MS } from "../api";
 
 /** A screen with an initial snapshot needs no request. Close and parameter changes cancel the old read. */
-export function useInitialLoad(ready: boolean, load: (signal: AbortSignal) => Promise<void>) {
+function useInitialLoad(ready: boolean, load: (signal: AbortSignal) => Promise<void>) {
   useEffect(() => {
     if (ready) return;
     const controller = new AbortController();
