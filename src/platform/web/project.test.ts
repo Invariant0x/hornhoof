@@ -49,7 +49,7 @@ it("a refused initialize keeps the server's answer as its cause, and another wri
 it("§29: a write refused for a revision conflict is told in the interface language from its code, not in the server's text", async () => {
   const owner = new ProjectClient<R>(session(true), () => undefined, wiring);
   const told: (string | undefined)[] = [];
-  vi.stubGlobal("window", { setInterval: () => 0 });
+  vi.stubGlobal("setInterval", () => 0);
   vi.stubGlobal("document", { hidden: true, addEventListener: () => {}, removeEventListener: () => {} });
   const unlisten = owner.listen((_keys, message) => told.push(message));
   vi.stubGlobal(
@@ -72,7 +72,7 @@ it("§29: a write refused for a revision conflict is told in the interface langu
 it("a write that failed with the server gone gives the screen its records back, with one message", async () => {
   const owner = new ProjectClient<R>(session(true), () => undefined, wiring);
   const told: [string[], string | undefined][] = [];
-  vi.stubGlobal("window", { setInterval: () => 0 });
+  vi.stubGlobal("setInterval", () => 0);
   vi.stubGlobal("document", { hidden: true, addEventListener: () => {}, removeEventListener: () => {} });
   owner.listen((keys, message) => told.push([[...keys], message]));
   vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("offline"))));
@@ -123,9 +123,12 @@ function client() {
   const project = new ProjectClient<R>(named("old"), expired, wiring);
   const told: (string | undefined)[] = [];
   const polls: (() => void)[] = [];
-  vi.stubGlobal("window", { setInterval: (run: () => void) => polls.push(run) });
-  vi.stubGlobal("document", { hidden: false, addEventListener: () => {}, removeEventListener: () => {} });
+  vi.stubGlobal("setInterval", (run: () => void) => polls.push(run));
+  // Listened to while hidden, so that only the test's ticks poll.
+  const page = { hidden: true, addEventListener: () => {}, removeEventListener: () => {} };
+  vi.stubGlobal("document", page);
   project.listen((_keys, message) => told.push(message));
+  page.hidden = false;
   return { project, expired, told, tick: () => polls.forEach((run) => run()) };
 }
 /** A session change the test ends by hand. */
@@ -270,7 +273,7 @@ it.each([
 it("what the server stored differently is told to the screen, unless another write waits", async () => {
   const owner = new ProjectClient<R>(session(true), () => undefined, wiring);
   const told: string[][] = [];
-  vi.stubGlobal("window", { setInterval: () => 0 });
+  vi.stubGlobal("setInterval", () => 0);
   vi.stubGlobal("document", { hidden: true, addEventListener: () => {}, removeEventListener: () => {} });
   owner.listen((keys) => told.push([...keys]));
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ credits: 0, revision: 1, value: 7 })));

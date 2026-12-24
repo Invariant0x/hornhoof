@@ -3,9 +3,9 @@
    and an element: what must hold here names two classes. */
 .files {
   display: grid;
-  gap: 6px;
+  gap: var(--ui-space-6);
   justify-items: start;
-  margin-top: 8px;
+  margin-top: var(--ui-space-8);
   white-space: normal;
 }
 .files:first-child {
@@ -13,14 +13,14 @@
 }
 /* Under a text: a thin line that fades out keeps what is attached apart from it. */
 [data-text] ~ .files {
-  margin-top: 10px;
+  margin-top: var(--ui-space-10);
 }
 [data-text] ~ .files::before {
   content: "";
   justify-self: stretch;
   height: 1px;
-  margin-bottom: 3px;
-  background: linear-gradient(90deg, color-mix(in srgb, var(--ui-accent, #9ae7ff) 70%, transparent), transparent);
+  margin-bottom: var(--ui-space-4);
+  background: linear-gradient(90deg, color-mix(in srgb, var(--ui-accent) 70%, transparent), transparent);
 }
 /* A picture or a video in the cut frame, which is as large as it is: no bars around it. */
 .shown {
@@ -28,7 +28,7 @@
   box-sizing: border-box;
   width: fit-content;
   max-width: 100%;
-  padding: 1px;
+  padding: var(--ui-border);
   border: none;
 }
 button.shown {
@@ -52,7 +52,7 @@ button.shown {
 .grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 4px;
+  gap: var(--ui-space-4);
   width: 320px;
   max-width: 100%;
 }
@@ -81,7 +81,7 @@ button.shown {
   overflow: visible;
 }
 .large::backdrop {
-  background: #000812d9;
+  background: color-mix(in srgb, var(--ui-backdrop) 90%, transparent);
   backdrop-filter: blur(4px);
 }
 .large .shown {
@@ -94,8 +94,8 @@ button.shown {
 .actions {
   display: flex;
   justify-content: center;
-  gap: 8px;
-  margin-top: 8px;
+  gap: var(--ui-space-8);
+  margin-top: var(--ui-space-8);
 }
 .large .action {
   display: grid;
@@ -104,7 +104,7 @@ button.shown {
   height: var(--ui-control-height, 43px);
   padding: 0;
   border: none;
-  color: var(--ui-accent, #9ae7ff);
+  color: var(--ui-accent);
   cursor: pointer;
 }
 .files .toggle {
@@ -116,8 +116,8 @@ button.shown {
   padding: 0;
   border: none;
   border-radius: 50%;
-  background: var(--ui-accent, #9ae7ff);
-  color: #071723;
+  background: var(--ui-accent);
+  color: var(--ui-bg);
   cursor: pointer;
 }
 .files .toggle svg {
@@ -127,17 +127,17 @@ button.shown {
 }
 .toggle:focus-visible,
 .wave:focus-visible {
-  outline: 2px solid var(--ui-frame-focus, #9ce5ff);
+  outline: var(--ui-border-bold) solid var(--ui-frame-focus);
   outline-offset: 2px;
 }
 .files .sound {
   display: flex;
   align-items: center;
   justify-self: stretch;
-  gap: 10px;
+  gap: var(--ui-space-10);
   /* Under a long caption the bars would stand too far apart. */
   max-width: 340px;
-  padding: 4px 0;
+  padding: var(--ui-space-4) 0;
 }
 .sound > audio {
   display: none;
@@ -147,7 +147,7 @@ button.shown {
   /* The width a voice message asks for; it shrinks with a narrow column and grows under a caption. */
   flex: 1 1 auto;
   width: 228px;
-  gap: 2px;
+  gap: var(--ui-space-2);
   min-width: 0;
 }
 .title,
@@ -157,13 +157,13 @@ button.shown {
   white-space: nowrap;
 }
 .title {
-  font-size: 13px;
+  font-size: var(--ui-size-note);
 }
 .wave {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 2px;
+  gap: var(--ui-space-2);
   height: 28px;
   cursor: pointer;
   touch-action: none;
@@ -172,29 +172,29 @@ button.shown {
   flex: 1;
   min-width: 1px;
   max-width: 3px;
-  border-radius: 2px;
-  background: var(--ui-accent, #9ae7ff);
+  border-radius: 0;
+  background: var(--ui-accent);
   opacity: 0.35;
 }
 .wave i[data-played] {
   opacity: 1;
 }
 .track .time {
-  color: var(--ui-muted, #a3bdcf);
-  font-size: 12px;
+  color: var(--ui-muted);
+  font-size: var(--ui-size-small);
   font-variant-numeric: tabular-nums;
 }
 .file {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto auto;
   align-items: center;
-  gap: 8px;
+  gap: var(--ui-space-8);
   box-sizing: border-box;
   width: 280px;
   max-width: 100%;
-  padding: 9px 11px;
+  padding: var(--ui-space-10) var(--ui-space-12);
   border: none;
-  color: var(--ui-accent, #9ae7ff);
+  color: var(--ui-accent);
   text-decoration: none;
 }
 .file svg {
@@ -202,16 +202,16 @@ button.shown {
   height: 18px;
 }
 .file small {
-  color: var(--ui-muted, #a3bdcf);
+  color: var(--ui-muted);
   white-space: nowrap;
 }
 .file[data-missing] {
-  color: var(--ui-muted, #a3bdcf);
+  color: var(--ui-muted);
   pointer-events: none;
 }
 .kept {
   display: grid;
-  gap: 4px;
+  gap: var(--ui-space-4);
   justify-items: start;
   max-width: 100%;
 }

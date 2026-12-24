@@ -32,12 +32,12 @@
   max-width: 90vw;
   transform: translateX(-50%);
   z-index: 15;
-  padding: 10px;
-  background: #102438;
-  border: 1px solid #48677f;
+  padding: var(--ui-space-10);
+  background: var(--ui-elevated);
+  border: var(--ui-border) solid var(--ui-line-strong);
   display: flex;
-  gap: 10px;
-  color: #c3e7f4;
+  gap: var(--ui-space-10);
+  color: var(--ui-text);
   cursor: pointer;
 }
 /* Quiet success confirmation: a small strip in the bottom corner that never
@@ -48,34 +48,34 @@
   bottom: max(12px, env(safe-area-inset-bottom));
   max-width: min(360px, calc(100vw - 24px));
   z-index: 15;
-  padding: 6px 10px;
-  background: rgba(16, 36, 56, 0.88);
+  padding: var(--ui-space-6) var(--ui-space-10);
+  background: color-mix(in srgb, var(--ui-elevated) 90%, transparent);
   pointer-events: none;
 }
 .status > * {
-  font-size: 13px;
+  font-size: var(--ui-size-note);
 }
 .discussion {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--ui-space-6);
   flex-wrap: wrap;
 }
 .discussion button {
   min-height: 30px;
-  padding: 4px 11px;
-  font-size: 12.5px;
+  padding: var(--ui-space-4) var(--ui-space-12);
+  font-size: var(--ui-size-small);
 }
 .boardReview {
   display: flex;
   flex-direction: column;
   min-height: 0;
   height: 100%;
-  gap: 16px;
+  gap: var(--ui-space-16);
 }
 .boardReview > div:first-child {
   display: flex;
-  gap: 10px;
+  gap: var(--ui-space-10);
   flex-wrap: wrap;
   justify-content: flex-end;
 }
@@ -87,7 +87,7 @@
 
 .dashboardStack {
   display: grid;
-  gap: 16px;
+  gap: var(--ui-space-16);
   align-content: start;
   height: 100%;
   overflow: auto;
@@ -101,18 +101,18 @@
   right: 0;
   z-index: 16;
   display: flex;
-  gap: 6px;
-  padding: max(8px, env(safe-area-inset-top)) 12px 8px;
-  background: rgba(16, 36, 56, 0.88);
+  gap: var(--ui-space-6);
+  padding: max(8px, env(safe-area-inset-top)) var(--ui-space-12) var(--ui-space-8);
+  background: color-mix(in srgb, var(--ui-elevated) 90%, transparent);
 }
 .worldlessNav button {
   min-height: 36px;
-  padding: 0 12px;
+  padding: 0 var(--ui-space-12);
   color: inherit;
   background: transparent;
   border: 0;
   cursor: pointer;
 }
 .worldlessNav button[aria-current="page"] {
-  background: rgba(255, 255, 255, 0.12);
+  background: color-mix(in srgb, var(--ui-glint) 10%, transparent);
 }

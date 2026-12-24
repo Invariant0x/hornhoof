@@ -1,6 +1,6 @@
 import { Fragment, useState } from "react";
-import { ArrowLeft, Users, Plus, MessagesSquare } from "lucide-react";
-import { Button, Field, Checkbox, Portrait, SearchField, type Connector } from "#controls";
+import { Users, Plus, MessagesSquare } from "lucide-react";
+import { Back, Button, Field, Checkbox, Portrait, SearchField, type Connector } from "#controls";
 import { useCopy } from "#locale";
 import { localImage, matching, matchingGroups, toggled, type Contact, type Group, type ThreadKey } from "./workChatState";
 import { Connectors } from "./Connectors";
@@ -133,7 +133,7 @@ function NewGroup(p: ListProps & { submit: CreateGroup; cancel: () => void }) {
   };
   return (
     <aside className={s.list} aria-label={t.newGroup} data-focus="list">
-      <Button variant="ghost" disabled={busy} onClick={p.cancel}>‹ {t.back}</Button>
+      <Back label={t.back} disabled={busy} onClick={p.cancel} />
       <Field label={t.groupName} value={name} maxLength={80} disabled={busy} onChange={(e) => rename(e.target.value)} />
       <div className={s.people}>
         {teams.length > 0 && <h3 className={s.section}>{t.departments}</h3>}
@@ -177,9 +177,5 @@ function Row({ id, contact, current, owned, onPick }: RowProps) {
 
 export function BackButton({ onBack }: { onBack: () => void }) {
   const t = useCopy(workChatCopy);
-  return (
-    <Button variant="ghost" className={s.back} aria-label={t.back} onClick={onBack}>
-      <ArrowLeft aria-hidden />
-    </Button>
-  );
+  return <Back compact label={t.back} className={s.back} onClick={onBack} />;
 }

@@ -13,7 +13,7 @@ export function ProviderMark({ provider }: { provider: string }) {
       {image && (id === "codex" || id === "claude") ? (
         <span className={styles.symbol} style={{ "--mark": `url("${image}")` } as CSSProperties} />
       ) : image ? <img src={image} alt="" /> : (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
           {id === "local_model" ? (
             <path d="M2.5 4H20l1.5 1.5V16h-19zM12 16v4.5M7 20.5h10" />
           ) : (

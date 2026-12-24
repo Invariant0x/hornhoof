@@ -4,11 +4,10 @@
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
   min-width: 0;
-  gap: 16px;
-  color: #dbeaf6;
+  gap: var(--ui-space-16);
+  color: var(--ui-text);
   font:
-    480 15px/1.4 Onest,
-    sans-serif;
+    var(--ui-medium) var(--ui-size-large)/var(--ui-leading-text) var(--ui-font);
 }
 
 .sheet * {
@@ -23,29 +22,28 @@
 /* The names of the services connected to the ship. */
 .sheet > h2 {
   margin: 1em 0 0;
-  font-size: 1.17em;
+  font-size: var(--ui-size-large);
 }
 
 .sheet p {
   font:
-    450 14px/1.47 Onest,
-    sans-serif;
-  color: #aec7db;
+    var(--ui-regular) var(--ui-size-body)/var(--ui-leading-text) var(--ui-font);
+  color: var(--ui-muted);
 }
 
 .sheet a {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--ui-space-8);
   color: var(--ui-accent);
   text-decoration: none;
-  font-size: 14px;
+  font-size: var(--ui-size-body);
   min-height: 42px;
-  border-top: 1px solid #284257;
-  padding-top: 10px;
+  border-top: var(--ui-border) solid var(--ui-line);
+  padding-top: var(--ui-space-10);
 }
 .sheet a:hover {
-  color: #edfcff;
+  color: var(--ui-glint);
 }
 .sheet a svg {
   width: 17px;
@@ -54,7 +52,7 @@
 .sheet a:focus-visible,
 .command code:focus-visible,
 .limit input:focus-visible {
-  outline: 2px solid #99e8ff;
+  outline: var(--ui-border-bold) solid var(--ui-accent);
   outline-offset: -2px;
 }
 
@@ -65,42 +63,42 @@
 .info > div {
   display: flex;
   align-items: center;
-  gap: 11px;
+  gap: var(--ui-space-12);
 }
 .tabs {
-  gap: 5px;
-  border-bottom: 1px solid #2c4558;
-  padding-bottom: 12px;
+  gap: var(--ui-space-6);
+  border-bottom: var(--ui-border) solid var(--ui-line);
+  padding-bottom: var(--ui-space-12);
 }
 .tabs button[aria-pressed="true"] {
-  --edge: #54758d;
-  --face: #132e43;
-  color: #adf0ff;
+  --edge: var(--ui-line-strong);
+  --face: var(--ui-surface);
+  color: var(--ui-accent);
 }
 .tabs button[aria-pressed="false"]:hover,
 .sheet .switch:hover {
-  --face: #11273a;
-  color: white;
+  --face: var(--ui-surface);
+  color: var(--ui-glint);
 }
 
 .buttons {
   justify-content: flex-end;
-  border-top: 1px solid #284257;
-  padding-top: 15px;
+  border-top: var(--ui-border) solid var(--ui-line);
+  padding-top: var(--ui-space-16);
   flex-wrap: wrap;
 }
 
 .line,
 .info > div {
   justify-content: space-between;
-  color: #b9d3e7;
+  color: var(--ui-text);
 }
 
 .sheet .switch {
   justify-content: flex-start;
-  color: #d6eaf8;
-  font-size: 15px;
-  padding-inline: 9px;
+  color: var(--ui-text);
+  font-size: var(--ui-size-large);
+  padding-inline: var(--ui-space-10);
   text-align: left;
 }
 
@@ -110,7 +108,7 @@
   flex: none;
   margin-left: auto;
   background: #122233;
-  border: 1px solid #46667f;
+  border: var(--ui-border) solid #46667f;
   padding: 3px;
 }
 
@@ -131,38 +129,37 @@
 }
 
 .switch svg {
-  color: #8ed8fa;
+  color: var(--ui-accent);
 }
 
 .product {
   flex-wrap: wrap;
-  gap: 16px;
+  gap: var(--ui-space-16);
 }
 .product > svg {
   width: 52px;
   height: 50px;
-  color: #a8e7ff;
+  color: var(--ui-accent);
 }
 .product h2 {
   font:
-    630 21px/1.4 Tektur,
-    sans-serif;
-  letter-spacing: 0.13em;
+    var(--ui-bold) var(--ui-size-heading)/var(--ui-leading-text) var(--ui-display);
+  letter-spacing: var(--ui-tracking-caps);
 }
 .product > button {
   margin-left: auto;
 }
 .info {
   display: grid;
-  gap: 6px;
-  font-size: 14px;
+  gap: var(--ui-space-6);
+  font-size: var(--ui-size-body);
 }
 .info dt {
-  color: #9dbace;
+  color: var(--ui-muted);
 }
 .info dd {
   text-align: right;
-  color: #e1f3ff;
+  color: var(--ui-text);
   overflow-wrap: anywhere;
 }
 
@@ -175,73 +172,72 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 0.84fr) 123px;
   align-items: center;
-  gap: 12px;
+  gap: var(--ui-space-12);
 }
 .head {
-  font-size: 13px;
-  color: #9bb9cf;
-  padding-bottom: 9px;
+  font-size: var(--ui-size-note);
+  color: var(--ui-muted);
+  padding-bottom: var(--ui-space-10);
 }
 .limit {
-  border-top: 1px solid var(--ui-line);
-  padding-block: 8px;
-  font-size: 14px;
+  border-top: var(--ui-border) solid var(--ui-line);
+  padding-block: var(--ui-space-8);
+  font-size: var(--ui-size-body);
 }
 .limit > span:first-child,
 .limit > span:last-child {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--ui-space-8);
 }
 .limit > span:nth-child(2) {
   overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
-  color: #bcddef;
+  color: var(--ui-text);
 }
 .limit > span:last-child {
-  color: #9bb9cf;
+  color: var(--ui-muted);
 }
 .limit svg {
   width: 17px;
   height: 17px;
-  color: #90cde6;
+  color: var(--ui-accent);
   flex: none;
 }
 .limit input {
   width: 84px;
   min-width: 0;
   min-height: 40px;
-  color: #e5f6ff;
-  background: #081623;
-  border: 1px solid #395469;
-  padding: 6px 8px;
+  color: var(--ui-text);
+  background: var(--ui-bg);
+  border: var(--ui-border) solid var(--ui-deep);
+  padding: var(--ui-space-6) var(--ui-space-8);
   font:
-    500 16px Onest,
-    sans-serif;
+    var(--ui-medium) var(--ui-size-large) var(--ui-font);
   color-scheme: dark;
 }
 .general input[readonly] {
-  color: #adc6d9;
-  border-color: #293f52;
+  color: var(--ui-muted);
+  border-color: var(--ui-line);
 }
 .limit input[aria-invalid="true"],
 .general input[aria-invalid="true"] {
-  border-color: #cf7a77;
+  border-color: var(--ui-error);
 }
 
 .command {
   display: grid;
-  gap: 10px;
+  gap: var(--ui-space-10);
 }
 .command code {
-  color: #a9edff;
-  background: #07121d;
-  border: 1px solid #2c4d62;
+  color: var(--ui-accent);
+  background: var(--ui-bg);
+  border: var(--ui-border) solid var(--ui-line);
   font:
-    13px/1.6 ui-monospace,
+    var(--ui-size-note)/var(--ui-leading-text) ui-monospace,
     Menlo,
     monospace;
-  padding: 11px 13px;
+  padding: var(--ui-space-12) var(--ui-space-12);
   overflow-wrap: anywhere;
   user-select: all;
   -webkit-user-select: all;
@@ -250,36 +246,36 @@
 @media (max-width: 480px) {
   .sheet,
   .general {
-    gap: 12px;
+    gap: var(--ui-space-12);
   }
   .line,
   .buttons {
-    gap: 7px;
+    gap: var(--ui-space-8);
   }
   .product > svg {
     width: 41px;
   }
   .buttons button {
-    padding-inline: 10px;
+    padding-inline: var(--ui-space-10);
   }
   .head,
   .limit {
     grid-template-columns: minmax(0, 1fr) minmax(0, 0.87fr) 100px;
-    gap: 6px;
+    gap: var(--ui-space-6);
   }
   .limit > span:first-child svg {
     display: none;
   }
   .limit input {
     width: 69px;
-    padding-inline: 6px;
+    padding-inline: var(--ui-space-6);
   }
   .limit > span:last-child {
-    gap: 5px;
+    gap: var(--ui-space-6);
   }
   .limit,
   .info {
-    font-size: 13px;
+    font-size: var(--ui-size-note);
   }
 }
 @media (max-width: 366px) {

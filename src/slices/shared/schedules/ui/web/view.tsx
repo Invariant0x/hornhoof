@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 
 import type { Feature } from "@contract";
 import { Badge, Button, CutFrame, Field, Notice, Select, Loading } from "#controls";
 import { useCopy, useLocale, type Copy, type Language } from "#locale";
-import { keepSame, pollVisible } from "#api";
+import { keepSame, left, pollVisible } from "#api";
 import {
   deleteSchedule,
   getSchedules,
@@ -236,8 +236,8 @@ export default function View({
         setData(keepSame<SchedulesSnapshot | null>(snapshot));
         setError((shown) => (shown?.fromRead ? null : shown));
       } catch (err) {
-        if (signal?.aborted || read !== lastRead.current) return;
-        const text = err instanceof Error ? err.message : t.loadFailed;
+        if (left(signal) || read !== lastRead.current) return;
+        const text = err instanceof Error && !signal?.aborted ? err.message : t.loadFailed;
         setError((shown) => (shown && !shown.fromRead ? shown : { text, fromRead: true }));
       }
     },
@@ -307,10 +307,10 @@ export default function View({
 
       {effectivePaused && <Notice>{t.pausedBanner}</Notice>}
       {data && !data.workerConnected && <Notice>{t.offlineWorker}</Notice>}
-      {error && <Notice error>{error.text}</Notice>}
+      {data && error && <Notice error>{error.text}</Notice>}
 
       {!data ? (
-        <Loading text={t.loading} />
+        <Loading text={t.loading} error={error?.text} onRetry={() => void reload()} />
       ) : data.plans.length === 0 ? (
         <p className={styles.empty}>{t.empty}</p>
       ) : (

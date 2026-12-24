@@ -3,23 +3,23 @@
 .services {
   display: flex;
   flex-wrap: nowrap;
-  gap: 8px;
-  padding: 0 12px 8px;
+  gap: var(--ui-space-8);
+  padding: 0 var(--ui-space-12) var(--ui-space-8);
 }
 .service {
   position: relative;
   display: inline-grid;
   grid-auto-flow: column;
   place-items: center;
-  gap: 6px;
+  gap: var(--ui-space-6);
   flex: none;
   height: 36px;
-  padding: 0 12px 0 10px;
-  border: 1px solid var(--ui-line, #294356);
-  background: var(--ui-elevated, #102133);
-  color: var(--ui-text, #e6f1f8);
+  padding: 0 var(--ui-space-12) 0 var(--ui-space-10);
+  border: var(--ui-border) solid var(--ui-line);
+  background: var(--ui-elevated);
+  color: var(--ui-text);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--ui-size-note);
   white-space: nowrap;
 }
 .service svg {
@@ -34,13 +34,13 @@
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--ui-success, #77e0bf);
+  background: var(--ui-success);
 }
 /* Not set up yet: muted and dashed, with no dot: nothing claims it works. */
 .service[data-state="setup"] {
   border-style: dashed;
-  color: var(--ui-muted, #a3bdcf);
+  color: var(--ui-muted);
 }
 .service[data-state="error"] {
-  border-color: var(--ui-error, #ffa2a3);
+  border-color: var(--ui-error);
 }

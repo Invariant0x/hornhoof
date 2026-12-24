@@ -2,5 +2,5 @@
   display: flex;
   flex-wrap: wrap;
   align-items: end;
-  gap: 8px;
+  gap: var(--ui-space-8);
 }

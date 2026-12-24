@@ -20,11 +20,12 @@ import ProjectTools, {
 } from "../../slices/shared/project-tools/ui/web";
 import { listProjectSkillBlocks, type ProjectSkillBlock } from "../../slices/shared/skills/ui/web";
 import { portraitUrl } from "../../platform/web/portrait";
+import { keepSame, left, pollVisible } from "#api";
 import { type Project } from "./project";
 import { currentPurpose } from "./expedition";
 import { earnedMaterials, localLedger, phoneText, saveTasks, taskWords } from "../../slices/shared/assignments/ui/web";
 import Membership, { AccountEmail, updateProfile, removePerson } from "../../slices/shared/membership/ui/web";
-import Machines, { allOffline, keepMachines, listingInterval, listMachines, revokeMachine } from "../../slices/shared/machines/ui/web";
+import Machines, { allOffline, listingInterval, listMachines, revokeMachine } from "../../slices/shared/machines/ui/web";
 import PublicLink, { ensureAddress } from "../../slices/shared/public-link/ui/web/view";
 import Repository, { readRepository } from "../../slices/shared/repository/ui/web/view";
 import { PlanCard, useMission, goalContinuationRule, mayOpenOfficer, officerReadiness, officerSeat, officerWords, withOfficer, officerInstructions, conversationOf, withoutOpeningLabel, type QueueState, attemptAnswered, attemptTurnKey, forgetAttempt, heldChances, openingRequestId, redeliver, releasedOpening, heldDelivery, heldKey, holdMore, nextLetter, opensOfficerChat, releaseHeld, resumesOfficerThread, withFiles } from "../../slices/shared/first-officer/ui/web";
@@ -140,10 +141,10 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
   const [remotes, setRemotes] = useState<Machine[]>();
   const [machineResources, setResources] = useState<Record<string, MachineResources>>();
   const receiveResources = useCallback((next: Record<string, MachineResources>) => {
-    setResources((old) => JSON.stringify(old) === JSON.stringify(next) ? old : next);
+    setResources(keepSame<Record<string, MachineResources> | undefined>(next));
   }, []);
   const install = useCallback((nodes: Machine[]) => {
-    setRemotes((old) => keepMachines(old, nodes));
+    setRemotes(keepSame<Machine[] | undefined>(nodes));
   }, []);
 
   const directory = useMemo(() => {
@@ -380,26 +381,14 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
   const onlinePhones = useOnlinePhones(!!server?.session.user && listingMachines && !paused);
   useEffect(() => {
     if (!server?.session.user || deviceListOpen) return;
-    const controller = new AbortController();
-    const refresh = async () => {
+    return pollVisible(listingInterval(listingMachines), async (signal) => {
       try {
-        const nodes = await listMachines(controller.signal, receiveResources);
-        if (!controller.signal.aborted) install(nodes);
+        const nodes = await listMachines(signal, receiveResources);
+        if (!signal.aborted) install(nodes);
       } catch {
-        if (!controller.signal.aborted) setRemotes(allOffline);
+        if (!left(signal)) setRemotes(allOffline);
       }
-    };
-    void refresh();
-    const timer = window.setInterval(
-      () => {
-        if (!document.hidden) void refresh();
-      },
-      listingInterval(listingMachines),
-    );
-    return () => {
-      controller.abort();
-      clearInterval(timer);
-    };
+    });
   }, [canLink, install, listingMachines, receiveResources, deviceListOpen, server]);
 
   // F54/P3: the officer's seat — aboard, empty (a skipped welcome) or gone (never brought back).

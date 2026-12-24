@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent, type ReactNode, type FormEvent } from "react";
-import { ArrowLeft, ArrowRight } from "lucide-react";
-import { BrandMark, Button, CloseButton, CutFrame, Field, LanguageMenu, Notice } from "#controls";
+import { ArrowRight } from "lucide-react";
+import { Back, BrandMark, Button, CloseButton, CutFrame, Field, LanguageMenu, Notice } from "#controls";
 import { useCopy } from "#locale";
 import { ifStill } from "#api";
 import {
@@ -241,10 +241,7 @@ export default function Introduction({
               <ProfileFields data={data} edit={typed} clear={() => report(undefined)} />
               {error && <Notice error>{text[error]}</Notice>}
               <div className={s.actions}>
-                <Button onClick={back} disabled={pending}>
-                  <ArrowLeft />
-                  {text.back}
-                </Button>
+                <Back label={text.back} onClick={back} disabled={pending} />
                 <Button type="submit" variant="primary" disabled={pending}>
                   {pending ? text.saving : text.next}
                   <ArrowRight />

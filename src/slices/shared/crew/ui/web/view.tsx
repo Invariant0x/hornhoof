@@ -1,5 +1,5 @@
 import { useComputerMove } from "./computerMove";
-import { Button, CutFrame, Notice, SearchField, Select, Tabs } from "#controls";
+import { Back, Button, CutFrame, Notice, SearchField, Select, Tabs } from "#controls";
 import { useCopy } from "#locale";
 import { connectionCopy } from "./connectCopy";
 import { skillIds } from "./skills";
@@ -12,7 +12,6 @@ import { saveNotice } from "./saveNotice";
 import { Tokens } from "./Tokens";
 import type { Connection, CrewPanelProps, Directory, Member } from "@contract";
 import {
-  ArrowLeft,
   ChevronRight,
   Layers3,
   LoaderCircle,
@@ -813,15 +812,12 @@ export default function View({
             {screen !== "list" && (
               <div ref={panel} tabIndex={-1} className={styles.detail}>
                 {!editing && tab !== "members" && (
-                  <Button variant="ghost" className={styles.back} onClick={back}>
-                    <ArrowLeft />
-                    {words.back}
-                  </Button>
+                  <Back className={styles.back} label={words.back} onClick={back} />
                 )}
                 {notice && <ActionLine shown refused={refused} notice={notice} dismiss={() => lastAction("")} />}
                 {tab === "members" && hire ? (
                   <>
-                    <Button variant="ghost" className={styles.back} onClick={back}><ArrowLeft />{words.back}</Button>
+                    <Back className={styles.back} label={words.back} onClick={back} />
                     <div className={styles.approval} role="status">
                       {!hire.unfit && <LoaderCircle aria-hidden />}
                       {hire.unfit ? words.unfit : words.selecting}

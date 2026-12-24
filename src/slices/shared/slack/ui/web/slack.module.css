@@ -1,4 +1,4 @@
 .code {
   display: grid;
-  gap: 4px;
+  gap: var(--ui-space-4);
 }

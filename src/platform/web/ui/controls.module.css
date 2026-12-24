@@ -2,22 +2,21 @@
 .field > :is(input, textarea) {
   appearance: none;
   min-height: var(--ui-control-height);
-  border: 1px solid #395469;
-  background: #112537;
-  color: #d4eafa;
-  padding: 9px 15px;
+  border: var(--ui-border) solid var(--ui-deep);
+  background: var(--ui-elevated);
+  color: var(--ui-text);
+  padding: var(--ui-space-10) var(--ui-space-16);
   font:
-    500 14px/1.34 Onest,
-    sans-serif;
+    var(--ui-medium) var(--ui-size-body)/var(--ui-leading-row) var(--ui-font);
   box-sizing: border-box;
 }
 .button {
   display: inline-flex;
-  gap: 8px;
+  gap: var(--ui-space-8);
   justify-content: center;
   align-items: center;
   /* Capitals sit above the middle of their line. */
-  padding-block: 10px 8px;
+  padding-block: var(--ui-space-10) var(--ui-space-8);
   cursor: pointer;
 }
 .frame {
@@ -59,30 +58,29 @@
 .button svg {
   width: 17px;
   height: 17px;
-  stroke-width: 1.65;
 }
 /* A drawing keeps about 3px of empty room inside its box. */
 .button[data-worded] {
-  gap: 11px;
+  gap: var(--ui-space-12);
 }
 .button[data-worded] > svg {
   margin-inline: -3px;
 }
 .button[data-tone="primary"] {
-  --edge: #a8ebff;
-  --face: #9ae7ff;
-  color: #071723;
-  font-weight: 630;
+  --edge: var(--ui-accent);
+  --face: var(--ui-accent);
+  color: var(--ui-bg);
+  font-weight: var(--ui-bold);
 }
 .button[data-tone="danger"] {
-  color: #ffb0aa;
-  --edge: #a26671;
-  --face: #3d2230;
+  color: var(--ui-error);
+  --edge: color-mix(in srgb, var(--ui-error) 60%, var(--ui-bg));
+  --face: color-mix(in srgb, var(--ui-error) 20%, var(--ui-bg));
 }
 .button[data-tone="ghost"] {
   --edge: transparent;
   --face: transparent;
-  color: #a7c6dc;
+  color: var(--ui-muted);
 }
 a.button {
   text-decoration: none;
@@ -100,77 +98,74 @@ a.button {
   outline: none;
 }
 .field > :is(input, textarea):focus-visible {
-  outline: 2px solid #9ce5ff;
+  outline: var(--ui-border-bold) solid var(--ui-accent);
   outline-offset: -2px;
 }
 .field {
   display: grid;
   min-width: 0;
-  gap: 6px;
-  color: #c9dae8;
+  gap: var(--ui-space-6);
+  color: var(--ui-text);
   font:
-    480 14px/1.4 Onest,
-    sans-serif;
+    var(--ui-medium) var(--ui-size-body)/var(--ui-leading-text) var(--ui-font);
 }
 /* `label` in the selector: a screen's own rule for every input inside it must not undo the field. */
 label.field > :is(input, textarea) {
   min-width: 0;
   width: 100%;
-  background: #081623;
-  font-size: 16px;
+  background: var(--ui-bg);
+  font-size: var(--ui-size-large);
   user-select: text;
   -webkit-user-select: text;
 }
 label.field > textarea {
-  line-height: 1.5;
+  line-height: var(--ui-leading-text);
   resize: vertical;
 }
 .field > :is(input, textarea)::placeholder {
-  color: #7e9aaf;
+  color: var(--ui-muted);
 }
 .field small {
-  font-size: 13px;
-  color: #99afc3;
+  font-size: var(--ui-size-note);
+  color: var(--ui-muted);
 }
 .badge {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--ui-space-6);
   font:
-    520 12px Tektur,
-    sans-serif;
-  color: #abe8ff;
-  padding: 2px 6px;
-  border: 1px solid #39586a;
+    var(--ui-medium) var(--ui-size-small) var(--ui-display);
+  color: var(--ui-accent);
+  padding: var(--ui-space-2) var(--ui-space-6);
+  border: var(--ui-border) solid var(--ui-line-strong);
   text-transform: uppercase;
 }
 .notice {
-  color: #89e1c7;
+  color: var(--ui-success);
   font:
-    460 14px/1.35 Onest,
-    sans-serif;
+    var(--ui-regular) var(--ui-size-body)/var(--ui-leading-row) var(--ui-font);
 }
 .notice[role="alert"] {
-  color: #ffb1a6;
+  color: var(--ui-error);
 }
 
 /* Loading: waiting for data, or why it did not come. */
 .waiting {
   margin: 0;
-  color: var(--ui-muted, #a3bdcf);
-  font: 400 14px/1.35 Onest, sans-serif;
+  color: var(--ui-muted);
+  font: var(--ui-regular) var(--ui-size-body)/var(--ui-leading-row) var(--ui-font);
 }
 .failed {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 10px;
+  gap: var(--ui-space-10);
 }
 
 /* ToolRow: one row of an agent's card. */
 .toolRow {
-  --edge: var(--ui-line, #294356);
-  --face: var(--ui-elevated, #102133);
+  --edge: var(--ui-line);
+  --face: var(--ui-elevated);
   --frame-cut: 8px;
   display: grid;
   gap: 0;
@@ -179,14 +174,14 @@ label.field > textarea {
 .toolToggle {
   width: 100%;
   justify-content: space-between;
-  padding: 8px 12px;
+  padding: var(--ui-space-8) var(--ui-space-12);
   min-height: 40px;
 }
 
 .toolHeading {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--ui-space-8);
   min-width: 0;
 }
 
@@ -199,19 +194,19 @@ label.field > textarea {
 .toolMeta {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--ui-space-6);
   flex: none;
 }
 
 .toolBody {
-  padding: 10px 12px 12px;
-  border-top: 1px solid var(--ui-line, #294356);
+  padding: var(--ui-space-10) var(--ui-space-12) var(--ui-space-12);
+  border-top: var(--ui-border) solid var(--ui-line);
 }
 
 /* The field of a secret and its button: apart, and the button keeps its own width. */
 .secretForm {
   display: grid;
-  gap: 12px;
+  gap: var(--ui-space-12);
 }
 .secretForm > button {
   justify-self: start;

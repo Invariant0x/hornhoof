@@ -1,39 +1,39 @@
 .consent {
   display: grid;
-  gap: 12px;
+  gap: var(--ui-space-12);
 }
 
 .consentHead {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--ui-space-10);
   flex-wrap: wrap;
-  font-size: 13px;
+  font-size: var(--ui-size-note);
 }
 
 .consentMeta {
   margin: 0;
-  font-size: 14px;
+  font-size: var(--ui-size-body);
 }
 
 .consentLabel {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--ui-size-small);
   text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing: var(--ui-tracking);
 }
 
 .consentText {
   margin: 0;
-  padding: 10px 12px;
+  padding: var(--ui-space-10) var(--ui-space-12);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font-size: 14px;
+  font-size: var(--ui-size-body);
 }
 
 .consentActions {
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
+  gap: var(--ui-space-8);
   flex-wrap: wrap;
 }

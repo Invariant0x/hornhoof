@@ -2,11 +2,11 @@
   display: flex;
   justify-content: flex-end;
   align-items: center;
-  gap: 4px;
-  margin-top: 2px;
+  gap: var(--ui-space-4);
+  margin-top: var(--ui-space-2);
   color: var(--ui-muted);
-  font-size: 11px;
-  line-height: 16px;
+  font-size: var(--ui-size-small);
+  line-height: var(--ui-leading-row);
   white-space: nowrap;
 }
 
@@ -19,15 +19,15 @@
   display: flex;
   justify-content: center;
   flex: none;
-  margin: 4px 0;
+  margin: var(--ui-space-4) 0;
 }
 
 .day .label {
   --frame-cut: 6px;
-  padding: 2px 10px;
+  padding: var(--ui-space-2) var(--ui-space-10);
   color: var(--ui-muted);
-  font-size: 12px;
-  line-height: 18px;
+  font-size: var(--ui-size-small);
+  line-height: var(--ui-leading-row);
 }
 
 .receipt {
@@ -35,7 +35,7 @@
 }
 
 .receipt[data-receipt="deferred"] {
-  color: #f1c58a;
+  color: var(--ui-attention);
 }
 
 .receipt[data-receipt="read"] {

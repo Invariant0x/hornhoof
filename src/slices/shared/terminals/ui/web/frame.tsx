@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeft, Eye, RefreshCw, SquareTerminal } from "lucide-react";
-import { Button } from "#controls";
+import { Eye, RefreshCw, SquareTerminal } from "lucide-react";
+import { Back, Button } from "#controls";
 import { useCopy } from "#locale";
 import { copy } from "./copy";
 import type { Phase } from "./session";
@@ -40,10 +40,7 @@ function Bar({ name, state, stateName, typing = false, readOnly = false, details
   return (
     <header className={styles.bar}>
       {onBack && (
-        <Button onClick={onBack} aria-label={backLabel} title={backLabel}>
-          <ArrowLeft aria-hidden />
-          <span>{backLabel}</span>
-        </Button>
+        <Back label={backLabel} title={backLabel} onClick={onBack} />
       )}
       <div className={styles.title}>
         <SquareTerminal aria-hidden />

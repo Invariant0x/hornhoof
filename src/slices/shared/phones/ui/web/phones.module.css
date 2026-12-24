@@ -1,18 +1,17 @@
 .phones {
-  --line: #30495e;
-  --ink: #e2f0fc;
-  --soft: #acc6db;
+  --line: var(--ui-line);
+  --ink: var(--ui-text);
+  --soft: var(--ui-muted);
   --accent: var(--ui-accent);
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   width: 100%;
   min-width: 0;
-  gap: 15px;
-  padding: 4px 0 18px;
+  gap: var(--ui-space-16);
+  padding: var(--ui-space-4) 0 var(--ui-space-16);
   color: var(--ink);
   font:
-    470 14px/1.42 Onest,
-    sans-serif;
+    var(--ui-regular) var(--ui-size-body)/var(--ui-leading-text) var(--ui-font);
   text-align: left;
   color-scheme: dark;
   container: phones / inline-size;
@@ -26,23 +25,22 @@
 }
 .phones button[data-tone] {
   position: relative;
-  border: 1px solid transparent;
+  border: var(--ui-border) solid transparent;
   background: var(--edge);
-  color: #d4eafa;
+  color: var(--ui-text);
   min-height: 44px;
-  padding: 9px 13px;
+  padding: var(--ui-space-10) var(--ui-space-12);
   font:
-    540 14px/1.26 Onest,
-    sans-serif;
+    var(--ui-medium) var(--ui-size-body)/var(--ui-leading-title) var(--ui-font);
   justify-content: center;
   text-align: center;
   touch-action: manipulation;
 }
 .phones button[data-tone="primary"] {
-  color: #071723;
+  color: var(--ui-bg);
 }
 .phones button[data-tone="danger"] {
-  color: #ffb0aa;
+  color: var(--ui-error);
 }
 .phones button[data-tone="ghost"] {
   color: var(--accent);
@@ -63,55 +61,53 @@
 .preview {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--ui-space-10);
 }
 .phones .head h3 {
   flex: 1;
   font:
-    570 19px/1.25 Tektur,
-    sans-serif;
+    var(--ui-bold) var(--ui-size-title)/var(--ui-leading-title) var(--ui-display);
   overflow-wrap: anywhere;
 }
 .head {
-  border-bottom: 1px solid var(--line);
-  padding-bottom: 12px;
+  border-bottom: var(--ui-border) solid var(--line);
+  padding-bottom: var(--ui-space-12);
 }
 .devices {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(365px, 100%), 1fr));
-  gap: 12px;
+  gap: var(--ui-space-12);
 }
 .card,
 .empty {
-  padding: 18px;
-  background: linear-gradient(112deg, #13283c, #0e1d2d);
-  border: 1px solid var(--line);
+  padding: var(--ui-space-16);
+  background: linear-gradient(112deg, var(--ui-surface), var(--ui-elevated));
+  border: var(--ui-border) solid var(--line);
 }
 .card {
-  gap: 14px;
+  gap: var(--ui-space-12);
 }
 .bio {
   flex: 1;
   display: grid;
-  gap: 6px;
+  gap: var(--ui-space-6);
 }
 .bio strong,
 .draft strong {
   font:
-    560 16px/1.3 Tektur,
-    sans-serif;
+    var(--ui-medium) var(--ui-size-large)/var(--ui-leading-row) var(--ui-display);
   overflow-wrap: anywhere;
 }
 .bio small {
-  font-size: 13px;
+  font-size: var(--ui-size-note);
   color: var(--soft);
 }
 .bio span {
-  color: #ffc691;
-  font-size: 13px;
+  color: var(--ui-attention);
+  font-size: var(--ui-size-note);
 }
 .bio [data-ready="true"] {
-  color: #91e8c4;
+  color: var(--ui-success);
 }
 .icon,
 .empty > svg {
@@ -119,41 +115,38 @@
   height: 35px;
   color: var(--accent);
   flex: none;
-  stroke-width: 1.45;
 }
 .icon svg {
   width: 100%;
   height: 100%;
-  stroke-width: 1.45;
 }
 .empty {
   display: grid;
   place-items: center;
-  gap: 13px;
+  gap: var(--ui-space-12);
   padding-block: 31px;
 }
 .phones p {
   color: var(--soft);
   font:
-    460 14px/1.45 Onest,
-    sans-serif;
+    var(--ui-regular) var(--ui-size-body)/var(--ui-leading-text) var(--ui-font);
   text-wrap: pretty;
 }
 .control {
   display: grid;
-  gap: 20px;
+  gap: var(--ui-space-24);
   grid-template-columns: minmax(215px, 1fr) minmax(255px, 1fr);
   align-items: start;
 }
 .frame {
   display: grid;
-  gap: 9px;
+  gap: var(--ui-space-10);
   justify-items: center;
   position: sticky;
   top: 8px;
-  background: #040b13;
-  border: 1px solid var(--line);
-  padding: 10px;
+  background: var(--ui-backdrop);
+  border: var(--ui-border) solid var(--line);
+  padding: var(--ui-space-10);
 }
 .frame img,
 .frame canvas {
@@ -176,26 +169,26 @@
 .draft {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
+  gap: var(--ui-space-12);
 }
 .typing {
-  gap: 7px;
+  gap: var(--ui-space-8);
 }
 .typing small {
   color: var(--soft);
-  font-size: 13px;
+  font-size: var(--ui-size-note);
   overflow-wrap: anywhere;
 }
 .typing [data-limit="true"] {
-  color: #fca69e;
+  color: var(--ui-error);
 }
 .phones input[hidden] {
   display: none;
 }
 .draft,
 .typing {
-  border-top: 1px solid var(--line);
-  padding-top: 14px;
+  border-top: var(--ui-border) solid var(--line);
+  padding-top: var(--ui-space-12);
 }
 .draft .typing {
   border: none;
@@ -217,27 +210,27 @@
 @container phones (max-width:560px) {
   .control {
     grid-template-columns: minmax(0, 1fr);
-    gap: 13px;
+    gap: var(--ui-space-12);
   }
   .frame {
     position: static;
-    padding: 7px;
+    padding: var(--ui-space-8);
   }
   .frame img,
   .frame canvas {
     max-height: min(53dvh, 490px);
   }
   .card {
-    padding: 13px 12px;
-    gap: 10px;
+    padding: var(--ui-space-12) var(--ui-space-12);
+    gap: var(--ui-space-10);
     flex-wrap: wrap;
   }
   .phones .head h3 {
-    font-size: 16px;
+    font-size: var(--ui-size-large);
   }
   .phones button[data-tone] {
-    font-size: 13px;
-    padding: 8px 11px;
+    font-size: var(--ui-size-note);
+    padding: var(--ui-space-8) var(--ui-space-12);
   }
 }
 @container phones (max-width:380px) {
@@ -245,11 +238,11 @@
     width: 100%;
   }
   .head {
-    gap: 6px;
+    gap: var(--ui-space-6);
     flex-wrap: wrap;
   }
   .phones .head button {
-    padding: 7px 9px;
+    padding: var(--ui-space-8) var(--ui-space-10);
   }
   .phones .head button[data-tone="danger"] svg {
     display: none;
@@ -261,33 +254,33 @@
 }
 
 .group {
-  margin: 4px 0 -4px;
+  margin: var(--ui-space-4) 0 -4px;
   color: var(--soft);
-  font-weight: 540;
+  font-weight: var(--ui-medium);
 }
 .cardActions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--ui-space-8);
 }
 .pool {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
-  gap: 10px;
-  padding: 10px;
-  border: 1px dashed var(--line);
+  gap: var(--ui-space-10);
+  padding: var(--ui-space-10);
+  border: var(--ui-border) dashed var(--line);
 }
 .pool > p {
   grid-column: 1 / -1;
-  padding: 10px 4px;
+  padding: var(--ui-space-10) var(--ui-space-4);
 }
 .near {
-  padding: 10px 14px;
-  background: #0b1824;
+  padding: var(--ui-space-10) var(--ui-space-12);
+  background: var(--ui-bg);
   color: var(--soft);
 }
 .near strong {
-  font-size: 14px;
+  font-size: var(--ui-size-body);
 }
 @container phones (max-width:560px) {
   .cardActions {

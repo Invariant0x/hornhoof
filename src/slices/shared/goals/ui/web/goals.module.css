@@ -6,7 +6,7 @@
   display: grid;
   place-items: center;
   pointer-events: auto;
-  color: var(--ink, #e6f2fa);
+  color: var(--ink, var(--ui-text));
   font-variant-numeric: tabular-nums;
 }
 .instrument * {
@@ -22,12 +22,12 @@
   height: 100%;
   margin: 0;
   padding: 0;
-  background: radial-gradient(ellipse at center, #3385ad12 0%, transparent 72%);
+  background: radial-gradient(ellipse at center, color-mix(in srgb, color-mix(in srgb, var(--ui-accent) 50%, var(--ui-bg)) 5%, transparent) 0%, transparent 72%);
   color: inherit;
   border: 0;
   text-align: left;
   font:
-    520 17px/1.2 Tektur,
+    var(--ui-medium) var(--ui-size-large)/var(--ui-leading-title) Tektur,
     ui-monospace,
     monospace;
 }
@@ -35,18 +35,18 @@ button.display {
   cursor: pointer;
 }
 button.display:focus-visible {
-  outline: 1px solid var(--signal);
+  outline: var(--ui-border) solid var(--signal);
   outline-offset: -2px;
 }
 button.display:hover {
-  color: #c2f3ff;
+  color: var(--ui-text);
 }
 .signal {
   width: 24px;
   height: 24px;
   color: var(--signal);
   flex: none;
-  filter: drop-shadow(0 0 6px #73d2ff45);
+  filter: drop-shadow(0 0 6px color-mix(in srgb, var(--ui-accent) 20%, transparent));
 }
 .wait,
 .compact {
@@ -55,10 +55,10 @@ button.display:hover {
   justify-content: center;
   width: 100%;
   height: 100%;
-  gap: 14px;
+  gap: var(--ui-space-12);
 }
 .wait {
-  color: #b6ecff;
+  color: var(--ui-accent);
   letter-spacing: 0;
 }
 .wait::before,
@@ -68,8 +68,8 @@ button.display:hover {
   max-width: 13%;
   height: 8px;
   background:
-    linear-gradient(90deg, transparent 0%, #8edeff82 94%, #a7eaff 94%) center/100% 1px no-repeat,
-    linear-gradient(#76dafd, #76dafd) right/2px 100% no-repeat;
+    linear-gradient(90deg, transparent 0%, color-mix(in srgb, var(--ui-accent) 50%, transparent) 94%, var(--ui-accent) 94%) center/100% 1px no-repeat,
+    linear-gradient(var(--ui-accent), var(--ui-accent)) right/2px 100% no-repeat;
   opacity: 0.75;
 }
 .wait::after {
@@ -80,11 +80,11 @@ button.display:hover {
   flex: none;
   color: inherit;
   font:
-    510 clamp(13px, 5.6cqw, 20px)/1.25 Tektur,
+    var(--ui-medium) clamp(var(--ui-size-note), 5.6cqw, var(--ui-size-heading))/var(--ui-leading-title) Tektur,
     Onest,
     monospace;
   padding-right: 0.5em;
-  text-shadow: 0 0 10px #73d9ff42;
+  text-shadow: 0 0 10px color-mix(in srgb, var(--ui-accent) 20%, transparent);
   --typing: calc(var(--letters) * 73ms) steps(var(--letters), end) both;
 }
 .text {
@@ -99,8 +99,8 @@ button.display:hover {
   inset-block: 9%;
   left: calc(100% - 0.39em);
   width: 0.36em;
-  background: #8be6ff;
-  box-shadow: 0 0 8px #85dfff85;
+  background: var(--ui-accent);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--ui-accent) 50%, transparent);
   animation:
     print var(--typing),
     cursor 1.5s ease-in-out infinite;
@@ -138,7 +138,7 @@ button.display:hover {
 }
 .compact {
   justify-content: flex-start;
-  padding-inline: 12px;
+  padding-inline: var(--ui-space-12);
 }
 .compact strong,
 .reading b,
@@ -148,29 +148,28 @@ button.display:hover {
   white-space: nowrap;
 }
 .compact strong {
-  font-size: clamp(14px, 4.3cqw, 21px);
-  font-weight: 540;
+  font-size: clamp(var(--ui-size-body), 4.3cqw, var(--ui-size-heading));
+  font-weight: var(--ui-medium);
   flex: 1;
 }
 .reading {
   max-width: 46%;
   display: grid;
-  gap: 3px;
-  border-left: 1px solid #6d97ae70;
-  padding-left: 18px;
+  gap: var(--ui-space-4);
+  border-left: var(--ui-border) solid color-mix(in srgb, var(--ui-muted) 50%, transparent);
+  padding-left: var(--ui-space-16);
   text-align: right;
 }
 .reading small {
-  color: #a7c4d8;
+  color: var(--ui-muted);
   font:
-    480 13px/1.2 Onest,
-    sans-serif;
+    var(--ui-medium) var(--ui-size-note)/var(--ui-leading-title) var(--ui-font);
 }
 .reading b {
-  font-weight: 560;
-  font-size: clamp(16px, 5cqw, 25px);
+  font-weight: var(--ui-medium);
+  font-size: clamp(var(--ui-size-large), 5cqw, var(--ui-size-heading));
   color: var(--signal);
-  text-shadow: 0 0 10px #64c9ec35;
+  text-shadow: 0 0 10px color-mix(in srgb, var(--ui-accent) 20%, transparent);
 }
 @container mission (max-width:355px) {
   .signal {
@@ -179,16 +178,16 @@ button.display:hover {
   }
   .wait,
   .compact {
-    gap: 8px;
+    gap: var(--ui-space-8);
   }
   .compact {
-    padding-inline: 2px;
+    padding-inline: var(--ui-space-2);
   }
   .reading small {
-    font-size: 12px;
+    font-size: var(--ui-size-small);
   }
   .reading {
-    padding-left: 9px;
+    padding-left: var(--ui-space-10);
   }
   .wait::before,
   .wait::after {
@@ -206,7 +205,7 @@ button.display:hover {
     justify-content: center;
     justify-items: center;
     align-content: center;
-    gap: 4px;
+    gap: var(--ui-space-4);
   }
   .compact strong {
     max-width: 100%;
@@ -217,9 +216,9 @@ button.display:hover {
     border: 0;
     grid-template-columns: minmax(0, auto) auto;
     align-items: center;
-    gap: 5px;
+    gap: var(--ui-space-6);
   }
   .track {
-    font-size: clamp(9px, 7cqw, 14px);
+    font-size: clamp(var(--ui-size-small), 7cqw, var(--ui-size-body));
   }
 }

@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { keepSame, pollVisible } from "./api";
+import { keepSame, left, pollVisible, READ_LIMIT_MS } from "./api";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -35,6 +35,18 @@ it("reads on return and every interval, without overlapping or polling a hidden 
   await vi.advanceTimersByTimeAsync(4000);
   visible(true);
   expect(reads).toHaveLength(3);
+});
+
+it("fails a read that hangs past the limit, unlike a left one, and the next one goes out", async () => {
+  vi.useFakeTimers();
+  const signals: AbortSignal[] = [];
+  const stop = pollVisible(2000, (signal) => new Promise(() => signals.push(signal)));
+  await vi.advanceTimersByTimeAsync(READ_LIMIT_MS - 1);
+  expect(signals).toHaveLength(1);
+  await vi.advanceTimersByTimeAsync(4000);
+  expect(signals.map((signal) => signal.aborted)).toEqual([true, false]);
+  stop();
+  expect(signals.map((signal) => left(signal))).toEqual([false, true]);
 });
 
 it("keeps the old object for an answer that says the same", () => {

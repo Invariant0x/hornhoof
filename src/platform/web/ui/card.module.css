@@ -3,16 +3,15 @@
   container-type: inline-size;
   display: grid;
   align-content: start;
-  gap: 13px;
-  padding: 21px;
+  gap: var(--ui-space-12);
+  padding: var(--ui-space-24);
   min-width: 0;
   font:
-    450 14px/1.48 Onest,
-    sans-serif;
+    var(--ui-regular) var(--ui-size-body)/var(--ui-leading-text) var(--ui-font);
   color: var(--ui-text);
   --frame-cut: 14px;
-  --edge: linear-gradient(132deg, #58809b, #263b50 78%);
-  --face: linear-gradient(150deg, #11273c 0%, #0b1929 36%, #091523 95%);
+  --edge: linear-gradient(132deg, var(--ui-line-strong), var(--ui-line) 78%);
+  --face: linear-gradient(150deg, var(--ui-surface) 0%, var(--ui-bg) 36%, var(--ui-bg) 95%);
 }
 .card > * {
   min-width: 0;
@@ -22,17 +21,16 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: var(--ui-space-10);
   min-height: var(--ui-control-height);
 }
 .card .head h2 {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--ui-space-10);
   margin: 0;
   font:
-    550 19px/1.27 Tektur,
-    sans-serif;
+    var(--ui-medium) var(--ui-size-title)/var(--ui-leading-title) var(--ui-display);
 }
 .head h2 svg {
   width: 20px;
@@ -44,17 +42,17 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: end;
-  gap: 10px;
+  gap: var(--ui-space-10);
 }
 .row button {
   min-height: var(--ui-control-height);
 }
 @media (max-width: 560px) {
   .card {
-    padding: 16px;
+    padding: var(--ui-space-16);
   }
   .card .head h2 {
-    font-size: 17px;
+    font-size: var(--ui-size-large);
   }
   .row:has(button[data-worded]) {
     grid-template-columns: minmax(0, 1fr);

@@ -16,7 +16,7 @@
   background: none;
   color: var(--ui-muted);
   font: inherit;
-  font-weight: 510;
+  font-weight: var(--ui-medium);
   white-space: nowrap;
   cursor: pointer;
 }

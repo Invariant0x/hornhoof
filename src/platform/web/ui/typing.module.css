@@ -5,7 +5,7 @@
 }
 .dots {
   display: flex;
-  gap: 4px;
+  gap: var(--ui-space-4);
 }
 .dots i {
   width: 6px;

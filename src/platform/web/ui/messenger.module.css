@@ -1,30 +1,30 @@
 .panel {
   display: grid;
-  gap: 16px;
+  gap: var(--ui-space-16);
 }
 
 .card {
   display: grid;
-  gap: 12px;
-  padding: 16px;
+  gap: var(--ui-space-12);
+  padding: var(--ui-space-16);
   /* A button keeps its own width instead of filling the column. */
   justify-items: start;
 }
 
 .card a:not([data-tone]) {
-  color: #9ae7ff;
+  color: var(--ui-accent);
 }
 
 .row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: var(--ui-space-12);
 }
 
 .list {
   display: grid;
-  gap: 8px;
+  gap: var(--ui-space-8);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -37,5 +37,5 @@
 
 .warn {
   margin: 0;
-  color: var(--warning, #b45309);
+  color: var(--ui-attention);
 }

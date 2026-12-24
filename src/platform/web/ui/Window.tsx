@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { useCopy } from "#locale";
-import { X, ArrowLeft } from "lucide-react";
+import { X } from "lucide-react";
+import { Back } from "./Back";
 import { Modal } from "./Modal";
 import s from "./window.module.css";
 
@@ -14,9 +15,9 @@ type Props = {
 
 export function Window({ title, children, onClose, size = "large", back }: Props) {
   const text = useCopy({
-    en: { back: "Back", close: "Close" },
-    ru: { back: "Назад", close: "Закрыть окно" },
-    "pt-BR": { back: "Voltar", close: "Fechar" },
+    en: { close: "Close" },
+    ru: { close: "Закрыть окно" },
+    "pt-BR": { close: "Fechar" },
   });
   const screen = size === "large" || size === "medium";
   const dismiss = useRef(back ?? onClose);
@@ -40,10 +41,7 @@ export function Window({ title, children, onClose, size = "large", back }: Props
       <section className={s.screen} data-size={size} aria-label={title}>
         <div className={s.content}>
           {back && (
-            <button type="button" className={s.return} aria-label={text.back} onClick={back}>
-              <ArrowLeft size={15} />
-              {text.back}
-            </button>
+            <Back className={s.return} onClick={back} />
           )}
           <div className={s.surface}>{children}</div>
         </div>
@@ -54,9 +52,7 @@ export function Window({ title, children, onClose, size = "large", back }: Props
       <div className={s.frame}>
         <header className={s.head}>
           {back ? (
-            <button className={s.icon} type="button" onClick={back} aria-label={text.back}>
-              <ArrowLeft />
-            </button>
+            <Back compact className={s.icon} onClick={back} />
           ) : (
             <i />
           )}

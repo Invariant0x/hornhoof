@@ -4,8 +4,8 @@
   z-index: 60;
   display: grid;
   place-items: center;
-  padding: 20px;
-  background: rgb(4 10 16 / 74%);
+  padding: var(--ui-space-24);
+  background: color-mix(in srgb, var(--ui-shade) 75%, transparent);
   backdrop-filter: blur(4px);
   /* a <dialog> that is the whole dimmed page */
   box-sizing: border-box;
@@ -22,57 +22,53 @@
 }
 
 .modal {
-  --edge: #4e738f;
-  --face: #0d1e2d;
+  --edge: color-mix(in srgb, var(--ui-accent) 50%, var(--ui-bg));
+  --face: var(--ui-elevated);
   --frame-cut: 11px;
   width: min(410px, 100%);
-  padding: 22px 24px 20px;
+  padding: var(--ui-space-24) var(--ui-space-24) var(--ui-space-24);
   display: grid;
-  gap: 14px;
-  color: #d4eafa;
-  box-shadow: 0 20px 44px rgb(0 0 0 / 55%);
+  gap: var(--ui-space-12);
+  color: var(--ui-text);
+  box-shadow: 0 20px 44px color-mix(in srgb, var(--ui-shade) 50%, transparent);
   box-sizing: border-box;
 }
 
 .title {
   margin: 0;
   font:
-    600 18px/1.25 Tektur,
-    sans-serif;
-  color: #e9f6ff;
+    var(--ui-bold) var(--ui-size-title)/var(--ui-leading-title) var(--ui-display);
+  color: var(--ui-text);
 }
 
 .body {
   margin: 0;
   font:
-    440 14px/1.45 Onest,
-    sans-serif;
-  color: #a8c4d9;
+    var(--ui-regular) var(--ui-size-body)/var(--ui-leading-text) var(--ui-font);
+  color: var(--ui-muted);
 }
 
 .actions {
   display: flex;
   justify-content: flex-end;
   flex-wrap: wrap;
-  gap: 10px;
-  margin-top: 4px;
+  gap: var(--ui-space-10);
+  margin-top: var(--ui-space-4);
 }
 
 .panel {
   display: inline-flex;
   align-items: center;
-  gap: 12px;
-  padding: 10px 14px;
-  color: #d4eafa;
+  gap: var(--ui-space-12);
+  padding: var(--ui-space-10) var(--ui-space-12);
+  color: var(--ui-text);
   font:
-    500 14px/1.3 Onest,
-    sans-serif;
+    var(--ui-medium) var(--ui-size-body)/var(--ui-leading-row) var(--ui-font);
 }
 
 .clock {
   font:
-    600 15px/1.2 Tektur,
-    sans-serif;
+    var(--ui-bold) var(--ui-size-large)/var(--ui-leading-title) var(--ui-display);
   font-variant-numeric: tabular-nums;
-  color: #e9f6ff;
+  color: var(--ui-text);
 }
