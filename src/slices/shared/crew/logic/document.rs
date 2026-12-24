@@ -543,6 +543,10 @@ pub(super) fn save(
     // Validate forward references against the complete new snapshot. A missing
     // machine override means the agent inherits the subscription's machine.
     for member in value["members"].as_array().into_iter().flatten() {
+        // Who was excluded works nowhere: what their record still names holds nobody back.
+        if !member["excluded"].is_null() {
+            continue;
+        }
         let assigned = match member.get("subscriptionId") {
             Some(v) => Some(
                 identifier(v)
@@ -605,6 +609,26 @@ mod tests {
         // A writer of the server sends back the stored record as it is, the pin with it.
         let saved = save(&owner(), &old, old.clone()).unwrap().value;
         assert_eq!(saved["members"][1].get("machineId"), None);
+    }
+
+    #[test]
+    fn an_excluded_agent_holds_back_no_move_of_its_old_subscription() {
+        let mut old = directory();
+        old["machines"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"id":"deck","name":"Deck","platform":"Linux","online":true}));
+        old["members"].as_array_mut().unwrap().push(json!({
+            "id":"diego","name":"Diego","role":"Ops","kind":"agent","subscriptionId":"primary",
+            "machineId":"installation","excluded":{"at":1,"by":"captain"}
+        }));
+        let mut moved = old.clone();
+        moved["subscriptions"][0]["machineId"] = json!("deck");
+        assert!(save(&owner(), &old, moved.clone()).is_ok());
+        // The record it names may be gone too: the others moved to the one already over there.
+        moved["subscriptions"][0]["id"] = json!("there");
+        moved["members"][1]["subscriptionId"] = json!("there");
+        assert!(save(&owner(), &old, moved).is_ok());
     }
 
     #[test]
