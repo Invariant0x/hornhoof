@@ -234,11 +234,11 @@ test("under each sent file a plain line names the CLI and what it made of the fi
   const en = await render(p, { kind: "direct", id: "mira" }, "en", notes);
   expect(en).toContain(">Antigravity: cat.png received</small>");
   expect(en).toContain(">Antigravity: voice voice.webm sent as a file, no speech recognition</small>");
-  expect(en).toContain(">Codex: plan.pdf not delivered: this file type is not accepted</small>");
+  expect(en).toContain(">Codex: plan.pdf not delivered</small>");
   expect(en).toMatch(/role="status" data-outcome="not_delivered"/);
   const ru = await render(p, { kind: "direct", id: "mira" }, "ru", notes);
   expect(ru).toContain(">Antigravity: голос voice.webm передан файлом, распознавания нет</small>");
-  expect(ru).toContain(">Codex: plan.pdf не передан: такие файлы не принимаются</small>");
+  expect(ru).toContain(">Codex: plan.pdf не передан</small>");
   // Without the outcome nothing is claimed.
   const quiet = await render(p, { kind: "direct", id: "mira" }, "en");
   expect(quiet).not.toContain('role="status" data-outcome');

@@ -10,14 +10,6 @@ import type { ChatStore, Pending } from "./workChatState";
 import { mediaCopy } from "./mediaCopy";
 import s from "./workChatMedia.module.css";
 
-/** What the server accepts; anything else it refuses with media_type_unsupported anyway. */
-const ACCEPT = [
-  "image/jpeg,image/png,image/webp,image/gif",
-  "video/mp4,video/webm,video/quicktime",
-  "audio/webm,audio/ogg,audio/mp4,audio/wav,audio/mpeg",
-  "application/pdf,text/plain,text/markdown,text/csv,application/json",
-].join(",");
-
 const none = () => () => undefined;
 const zero = () => 0;
 
@@ -96,7 +88,7 @@ export function Tray({ id, store }: TrayProps) {
           >
             <Paperclip aria-hidden />
           </Button>
-          <input ref={input} type="file" multiple accept={ACCEPT} hidden onChange={pick} />
+          <input ref={input} type="file" multiple hidden onChange={pick} />
         </div>
       )}
       {can && library && choosing === id && (

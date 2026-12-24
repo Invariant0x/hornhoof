@@ -243,8 +243,7 @@ pub(super) fn receive(
     }
     let name = media::clean_name(input["name"].as_str().unwrap_or_default());
     let declared = input["type"].as_str().unwrap_or_default();
-    // A type nobody knows is only ever downloaded.
-    let mime = media::sniff(&bytes, declared, &name).unwrap_or("application/octet-stream");
+    let mime = media::sniff(&bytes, declared, &name);
     let size = bytes.len() as u64;
     let mut a = Attachment::draft(
         &thread,

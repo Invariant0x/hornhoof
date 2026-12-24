@@ -122,69 +122,71 @@ impl Kind {
 }
 
 /// The type of the file, from its first bytes; `declared` (the browser's MIME) only chooses
-/// between audio and video for containers that carry either. `None`: not an allowed type.
-pub(crate) fn sniff(bytes: &[u8], declared: &str, name: &str) -> Option<&'static str> {
+/// between audio and video for containers that carry either. Any file is taken: what is not
+/// known here is `application/octet-stream`, which is only ever downloaded.
+pub(crate) fn sniff(bytes: &[u8], declared: &str, name: &str) -> &'static str {
+    const OTHER: &str = "application/octet-stream";
     let audio_declared = declared.trim().to_ascii_lowercase().starts_with("audio/");
     let starts = |sig: &[u8]| bytes.starts_with(sig);
     if starts(&[0xFF, 0xD8, 0xFF]) {
-        return Some("image/jpeg");
+        return "image/jpeg";
     }
     if starts(b"\x89PNG\r\n\x1a\n") {
-        return Some("image/png");
+        return "image/png";
     }
     if starts(b"GIF87a") || starts(b"GIF89a") {
-        return Some("image/gif");
+        return "image/gif";
     }
     if bytes.len() >= 12 && starts(b"RIFF") {
         return match &bytes[8..12] {
-            b"WEBP" => Some("image/webp"),
-            b"WAVE" => Some("audio/wav"),
-            _ => None,
+            b"WEBP" => "image/webp",
+            b"WAVE" => "audio/wav",
+            _ => OTHER,
         };
     }
     if starts(b"OggS") {
-        return Some("audio/ogg");
+        return "audio/ogg";
     }
     if starts(&[0x1A, 0x45, 0xDF, 0xA3]) {
-        return Some(if audio_declared {
+        return if audio_declared {
             "audio/webm"
         } else {
             "video/webm"
-        });
+        };
     }
     if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" {
         return match &bytes[8..12] {
-            b"qt  " => Some("video/quicktime"),
-            b"M4A " | b"M4B " | b"M4P " => Some("audio/mp4"),
-            // Pictures in the same container (HEIC, AVIF) and 3GPP are not in the list.
+            b"qt  " => "video/quicktime",
+            b"M4A " | b"M4B " | b"M4P " => "audio/mp4",
+            // Pictures in the same container (HEIC, AVIF) and 3GPP are not played here.
             b"heic" | b"heix" | b"hevc" | b"hevx" | b"heim" | b"heis" | b"mif1" | b"msf1"
-            | b"avif" | b"avis" => None,
-            brand if brand.starts_with(b"3g") => None,
-            _ if audio_declared => Some("audio/mp4"),
-            _ => Some("video/mp4"),
+            | b"avif" | b"avis" => OTHER,
+            brand if brand.starts_with(b"3g") => OTHER,
+            _ if audio_declared => "audio/mp4",
+            _ => "video/mp4",
         };
     }
     // An older QuickTime movie starts with an atom of its own instead of `ftyp`.
     if bytes.len() >= 8 && matches!(&bytes[4..8], b"moov" | b"mdat" | b"wide" | b"pnot") {
-        return Some("video/quicktime");
+        return "video/quicktime";
     }
     if starts(b"ID3") || mpeg_frames(bytes) {
-        return Some("audio/mpeg");
+        return "audio/mpeg";
     }
     if starts(b"%PDF-") {
-        return Some("application/pdf");
+        return "application/pdf";
     }
     // Text and code: UTF-8 without NUL. Shown as text, downloaded, never rendered.
     if !bytes.is_empty() && !bytes.contains(&0) && std::str::from_utf8(bytes).is_ok() {
         let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());
-        return Some(match ext.as_deref() {
+        return match ext.as_deref() {
             Some("md" | "markdown") => "text/markdown",
             Some("csv") => "text/csv",
             Some("json") => "application/json",
             _ => "text/plain",
-        });
+        };
     }
-    None
+    OTHER
 }
 
 /// The length of the MPEG audio Layer III frame whose header starts `b`, if it is one.

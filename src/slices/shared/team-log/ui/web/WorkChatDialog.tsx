@@ -301,7 +301,7 @@ function fileRefusal(code: string | undefined, m: { sendRefused: (c: string) => 
   return FILE_CODES.has(code) ? m.refused(code) : undefined;
 }
 
-const FILE_CODES: ReadonlySet<string> = new Set(["media_too_large", "media_type_unsupported", "quota_exceeded"]);
+const FILE_CODES: ReadonlySet<string> = new Set(["media_too_large", "quota_exceeded"]);
 
 type ComposerProps = { input: RefObject<HTMLTextAreaElement | null>; id: string; store: ChatStore; paused: boolean; actions?: ReactNode; hidden: boolean };
 

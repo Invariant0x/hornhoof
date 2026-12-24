@@ -177,7 +177,7 @@ fn keep(
         return Err((413, "The file is empty or bigger than 50 MB."));
     }
     let name = media::clean_name(name);
-    let mime = media::sniff(bytes, "", &name).ok_or((415, "This type of file is not taken."))?;
+    let mime = media::sniff(bytes, "", &name);
     let thread = match holder.task.as_deref() {
         Some(task) => of_task(task),
         None => Thread::parse(&format!("direct:{}", holder.agent)),

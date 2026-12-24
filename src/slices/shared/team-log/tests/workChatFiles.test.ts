@@ -71,10 +71,10 @@ test("while a file is uploading, or after it was refused, nothing is sent; remov
   const uploading = r.store.attach(id, file());
   expect(r.store.thread(id).files[0]?.state).toBe("uploading");
   expect(r.store.canSend(id)).toBe(false);
-  wait.reject(refused("media_type_unsupported"));
+  wait.reject(refused("quota_exceeded"));
   await uploading;
   const failed = present(r.store.thread(id).files[0]);
-  expect(failed).toMatchObject({ state: "failed", error: "media_type_unsupported" });
+  expect(failed).toMatchObject({ state: "failed", error: "quota_exceeded" });
   expect(r.store.canSend(id)).toBe(false);
   r.store.detach(id, failed.key);
   expect(r.store.canSend(id)).toBe(true);

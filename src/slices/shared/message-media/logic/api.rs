@@ -482,13 +482,7 @@ async fn upload(
         .get(header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
-    let Some(mime) = media::sniff(&bytes, declared, &name) else {
-        return fail(
-            StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            "media_type_unsupported",
-            "Такой тип файла не поддерживается",
-        );
-    };
+    let mime = media::sniff(&bytes, declared, &name);
     let now = (state.now)();
     let attachment = Attachment::draft(
         &thread,
