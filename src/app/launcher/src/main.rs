@@ -123,9 +123,16 @@ fn restart_locked(d: &dyn Docker, root: &Path) -> Result<()> {
 fn deploy(d: &dyn Docker, root: &Path, limits: &Limits) -> Result<()> {
     let _lock = lock()?;
     lifecycle::install(d, root, limits)?;
+    keep_one_kit(root);
     #[cfg(unix)]
     phones_adb::after_install(docker::instance());
     lifecycle::open(d, &mut || sync_door(d, root))
+}
+
+fn keep_one_kit(root: &Path) {
+    if let Ok(data) = host_os::app_data_dir() {
+        storage_cmd::drop_other_kits(&data.join("kits"), root);
+    }
 }
 
 fn resources_locked(d: &dyn Docker, root: &Path, limits: &Limits) -> Result<()> {
@@ -163,6 +170,10 @@ fn join_locked(d: &dyn Docker, root: &Path, words: &[&str]) -> Result<()> {
         }
         lifecycle::start(d).map(|_| ())
     })?;
+    // Not where a newer version stays: the older kit that was run is no one's to keep.
+    if let Ok(lifecycle::Standing::SameImage) = lifecycle::standing(d, root) {
+        keep_one_kit(root);
+    }
     // A colleague's computer is set up this way, and its phones are the ones they bring.
     #[cfg(unix)]
     phones_adb::after_install(container);

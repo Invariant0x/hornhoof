@@ -435,22 +435,6 @@ function Install-VerifiedKit {
             Remove-Item -LiteralPath $DestDir -Recurse -Force
         }
         Move-Item -LiteralPath $kitStage -Destination $DestDir
-        # Keep active kit plus at most one previous 64-hex kit directory; never follow reparse points.
-        $kitsParent = Split-Path -Parent $DestDir
-        $activeHex = Split-Path -Leaf $DestDir
-        if ($kitsParent -and (Test-Path -LiteralPath $kitsParent -PathType Container)) {
-            $oldKits = @(Get-ChildItem -LiteralPath $kitsParent -Directory -ErrorAction SilentlyContinue |
-                Where-Object {
-                    ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0 -and
-                    $_.Name -match '^[0-9a-f]{64}$' -and
-                    $_.Name -ne $activeHex
-                } | Sort-Object LastWriteTimeUtc -Descending)
-            if ($oldKits.Count -gt 1) {
-                foreach ($stale in $oldKits[1..($oldKits.Count - 1)]) {
-                    Remove-Item -LiteralPath $stale.FullName -Recurse -Force -ErrorAction SilentlyContinue
-                }
-            }
-        }
         Write-Say 'Installation complete.'
         return $launcherPath
     } finally {
