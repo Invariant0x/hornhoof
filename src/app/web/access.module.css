@@ -1,0 +1,35 @@
+.wait {
+  display: grid;
+  place-content: center;
+  gap: 16px;
+  min-height: 100dvh;
+  padding: 24px;
+  box-sizing: border-box;
+  color: #b3dcec;
+  background: radial-gradient(circle at 45% 50%, #17364e, #061421);
+  font:
+    500 16px Onest,
+    sans-serif;
+}
+
+.card {
+  max-width: 440px;
+  display: grid;
+  gap: 14px;
+  justify-items: center;
+  text-align: center;
+}
+
+.title {
+  margin: 0;
+  font:
+    560 20px/1.25 Tektur,
+    sans-serif;
+  color: #eef6ff;
+}
+
+.actions {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+}

@@ -1,0 +1,247 @@
+.review {
+  display: grid;
+  color: var(--ui-text);
+  font:
+    460 15px/1.42 Onest,
+    sans-serif;
+  gap: 18px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.review h2,
+.review h3 {
+  margin: 0;
+  font:
+    560 18px/1.3 Tektur,
+    sans-serif;
+}
+.review h2 {
+  font-size: 22px;
+}
+.review h3 span {
+  color: #87d8ee;
+  margin-right: 10px;
+  font-size: 14px;
+}
+.review p {
+  font-size: 14px;
+  color: #b3cbdb;
+  margin: 5px 0 0;
+}
+.review section {
+  border-top: 1px solid #47617380;
+  padding-top: 13px;
+}
+.review section p {
+  margin-bottom: 8px;
+}
+.review label {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  background: #1b334590;
+  margin-top: 4px;
+  padding: 11px;
+  cursor: pointer;
+}
+.review label > span {
+  flex: 1;
+}
+.review label:hover {
+  background: #23465d;
+}
+.review small,
+.detail {
+  display: block;
+  font:
+    460 13px/1.44 Onest,
+    sans-serif;
+  color: #95d7eb;
+  margin-top: 3px;
+}
+.detail {
+  color: #b8cbdd;
+}
+.review footer {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  z-index: 1;
+  position: sticky;
+  bottom: -1px;
+  background: #091623;
+  border-top: 1px solid #47617380;
+  padding-block: 12px;
+}
+.review footer button:last-child {
+  flex: 1;
+}
+@media (max-width: 440px) {
+  .review footer button {
+    padding-inline: 8px;
+    font-size: 13px;
+  }
+}
+
+.review * {
+  min-width: 0;
+  box-sizing: border-box;
+}
+.review label:has(:disabled) {
+  opacity: 0.67;
+  cursor: default;
+}
+.review p,
+.detail {
+  white-space: pre-wrap;
+}
+.team {
+  margin-top: 7px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(196px, 100%), 1fr));
+  gap: 7px;
+}
+.team label {
+  font-size: 14px;
+  margin: 0;
+  padding: 10px;
+}
+.role {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: auto;
+  align-content: space-between;
+  background: #1b334590;
+}
+.inactive {
+  opacity: 0.72;
+}
+.skillsBlock {
+  display: grid;
+  gap: 6px;
+  padding: 0 10px 8px;
+}
+.skillList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.skillChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2px 7px;
+  font-size: 12px;
+  line-height: 1.35;
+  color: #bde9f8;
+  background: #102636;
+  border: 1px solid #355770;
+}
+.skillRemove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  padding: 2px;
+  background: transparent;
+  color: #95d7eb;
+  cursor: pointer;
+}
+.skillRemove:hover {
+  color: #ffffff;
+}
+.skillRemove svg {
+  width: 12px;
+  height: 12px;
+}
+.role .skillAdd {
+  display: grid;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+}
+.role .skillAdd:hover {
+  background: transparent;
+}
+.skillAdd.skillAdd button[aria-haspopup] {
+  min-height: 36px;
+  padding-block: 6px;
+  font-size: 13px;
+}
+.role > label {
+  background: transparent;
+}
+.role .account {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 0 10px 10px;
+  font-size: 13px;
+  color: #a8c9de;
+}
+.only {
+  padding: 0 10px 11px;
+  color: #aad2e5;
+  font-size: 13px;
+}
+@media (max-width: 520px) {
+  .team {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .account.account button[aria-haspopup],
+  .skillAdd.skillAdd button[aria-haspopup] {
+    font-size: 16px;
+  }
+}
+.review .launch {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border-left: 2px solid #88dfc7;
+  background: #163d4280;
+}
+.taskItem {
+  background: #1b334590;
+  margin-top: 4px;
+}
+.taskItem > label {
+  background: transparent;
+  margin-top: 0;
+}
+.criteria {
+  display: block;
+  margin-top: 4px;
+  font: 460 12.5px/1.4 Onest, sans-serif;
+  color: #a9d9eb;
+}
+.criteria b {
+  font-weight: 560;
+  color: #87d8ee;
+}
+.taskDifficulty {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 0 11px 10px 39px;
+  font: 460 12.5px/1.3 Onest, sans-serif;
+  color: #a8c9de;
+}
+.diffSelect button.compact[aria-haspopup] {
+  width: auto;
+  min-width: 78px;
+  min-height: 30px;
+  padding: 4px 8px;
+  font: 500 12.5px/1.3 Tektur, Onest, sans-serif;
+}
+@media (max-width: 520px) {
+  .taskDifficulty {
+    justify-content: space-between;
+    padding-left: 11px;
+  }
+  .diffSelect button.compact[aria-haspopup] {
+    min-height: 36px;
+    font-size: 16px;
+  }
+}

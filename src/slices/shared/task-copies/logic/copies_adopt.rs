@@ -1,0 +1,252 @@
+//! An address named after the ship worked in its own repository: the own mirror becomes the mirror of that
+//! address, and everything it holds is pushed there, never forced.
+
+use super::*;
+/// Lies in an adopted mirror until the repository has its base.
+const PENDING: &str = "to-push";
+
+impl Place {
+    /// The own mirror becomes the mirror of the address `target` names, or, where that address has one
+    /// already, gives it everything it holds; the address has it all from [`Place::publish`] on. In a step.
+    /// Nothing left to take is not an error.
+    pub(in super::super) fn adopt(&self, own: &Target, target: &Target) -> Result<(), Refusal> {
+        let own_rel = self.mirror_rel(own)?;
+        let new_rel = self.mirror_rel(target)?;
+        if self.root.exists(&own_rel) {
+            let (seal, alarm) = config_notes(&own_rel);
+            // A mirror somebody else wrote into is the owner's to look at, not to send anywhere.
+            if self.root.exists(&alarm) {
+                return Err(refuse(
+                    "unsafe_path",
+                    "the own repository's config was changed",
+                ));
+            }
+            self.take_mirror(own)?;
+            self.config_kept(&own_rel)?;
+            if self.root.exists(&new_rel) {
+                self.move_into(own, target)?;
+            } else {
+                self.mark_pending(&own_rel)?;
+                let _ = self.root.remove_file(seal);
+                self.root
+                    .rename(&own_rel, &new_rel)
+                    .map_err(|_| refuse("storage", "the mirror cannot be put in its place"))?;
+                self.forget_unsealed(&own_rel);
+                self.forget_unsealed(&new_rel);
+            }
+        }
+        if !self.pending(target) {
+            return Ok(());
+        }
+        // A mirror just renamed has no address yet, after a stop half way too.
+        let mirror = self.abs(&new_rel)?;
+        if !self
+            .own(&mirror, &["config", "--get", "remote.origin.url"])?
+            .ok()
+        {
+            self.own_must(&mirror, &["remote", "add", "origin", &target.url])?;
+        }
+        self.take_mirror(target)?;
+        let old = format!("refs/heads/{}", own.base);
+        let base = format!("refs/heads/{}", target.base);
+        if self.commit_of(&mirror, &base)?.is_none()
+            && let Some(head) = self.commit_of(&mirror, &old)?
+        {
+            self.must(&mirror, &["update-ref", &base, &head])?;
+            self.must(&mirror, &["symbolic-ref", "HEAD", &base])?;
+            self.must(&mirror, &["update-ref", "-d", &old])?;
+        }
+        Ok(())
+    }
+
+    /// The own mirror's branches into the mirror the address already has: the base is joined with the one
+    /// there, a task's branch takes its name, and one that would be lost under it stays as
+    /// `<name>-was-<commit>`. The own mirror goes when all is moved.
+    fn move_into(&self, own: &Target, target: &Target) -> Result<(), Refusal> {
+        let own_rel = self.mirror_rel(own)?;
+        let new_rel = self.mirror_rel(target)?;
+        self.take_mirror(target)?;
+        let mirror = self.abs(&new_rel)?;
+        let bundle = self
+            .abs(&own_rel.join("moving.bundle"))?
+            .to_string_lossy()
+            .into_owned();
+        self.must(
+            &self.abs(&own_rel)?,
+            &["bundle", "create", "-q", &bundle, "--branches"],
+        )?;
+        self.mark_pending(&new_rel)?;
+        let moved = self.run(&mirror, Reach::Local, &["bundle", "unbundle", &bundle])?;
+        if !moved.ok() {
+            return Err(refuse("git", first_line(&moved.err)));
+        }
+        for (commit, name) in moved.out.lines().filter_map(|line| line.split_once(' ')) {
+            let is_base = name == format!("refs/heads/{}", own.base);
+            let name = if is_base {
+                format!("refs/heads/{}", target.base)
+            } else {
+                name.to_owned()
+            };
+            let old = self.commit_of(&mirror, &name)?;
+            if let Some(old) = &old
+                && !is_base
+                && old != commit
+            {
+                if self.is_ancestor(&mirror, commit, old)? {
+                    continue;
+                }
+                if !self.is_ancestor(&mirror, old, commit)? {
+                    let kept = format!("{name}-was-{}", &old[..8]);
+                    self.must(&mirror, &["update-ref", &kept, old])?;
+                }
+            }
+            self.must(&mirror, &["update-ref", &name, commit])?;
+            if is_base && let Some(old) = old {
+                self.join_base(&mirror, &name, commit, &old)?;
+            }
+        }
+        self.root
+            .remove_dir_all(&own_rel)
+            .map_err(|_| refuse("storage", "the own repository cannot be removed"))?;
+        self.forget_unsealed(&own_rel);
+        Ok(())
+    }
+
+    fn mark_pending(&self, mirror_rel: &Path) -> Result<(), Refusal> {
+        self.root
+            .write(mirror_rel.join(PENDING), b"", 0o600)
+            .map_err(|_| refuse("storage", "the mirror cannot be marked"))
+    }
+
+    /// The copy's `origin` is written over in its `.git/config`, as a file: the server runs no Git in a clone.
+    pub(in super::super) fn point_origin(&self, target: &Target) -> Result<(), Refusal> {
+        if self.copy_kind(target)? != CopyKind::Clone {
+            return Ok(());
+        }
+        let git = self.copy_rel(&target.task_id)?.join(".git");
+        let failed = |_| refuse("storage", "the copy's origin cannot be written");
+        let config = self.root.read(git.join("config")).map_err(failed)?;
+        let config = String::from_utf8_lossy(&config);
+        let new = config.replace(
+            &format!("url = {ORIGIN_REPOSITORY}\n"),
+            &format!("url = {}\n", target.url),
+        );
+        if new != config {
+            self.root
+                .write(git.join("config"), new.as_bytes(), 0o600)
+                .map_err(failed)?;
+            // The repository that stood in for the address is read by nobody now.
+            let _ = self
+                .root
+                .remove_dir_all(self.copy_rel(&target.task_id)?.join(ORIGIN_REPOSITORY));
+        }
+        Ok(())
+    }
+
+    /// Whether the mirror of `target` still has to be pushed to its address.
+    pub(in super::super) fn pending(&self, target: &Target) -> bool {
+        self.mirror_rel(target)
+            .is_ok_and(|rel| self.root.exists(rel.join(PENDING)))
+    }
+
+    /// Everything the adopted mirror holds goes to the address: the base (joined first with what the address
+    /// already has; a base that cannot be joined or sent goes as `hornhoof-<base>`, and the address keeps its
+    /// own), then every task's branch. The network is asked outside a step. The mark stays until the
+    /// repository has everything it will take. `true`: the base went as a branch of its own.
+    pub(in super::super) fn publish(&self, target: &Target) -> Result<bool, Refusal> {
+        match self.fetch(target) {
+            Ok(()) => {}
+            // An empty repository has no branch yet: everything is new to it.
+            Err(r) if r.reason.as_deref() == Some("copy_branch") => {}
+            Err(r) => return Err(r),
+        }
+        let mirror = self.mirror(target)?;
+        let base = format!("refs/heads/{}", target.base);
+        {
+            let _step = self.step_lock()?;
+            let theirs =
+                self.commit_of(&mirror, &format!("refs/remotes/origin/{}", target.base))?;
+            if let (Some(ours), Some(theirs)) = (self.commit_of(&mirror, &base)?, theirs) {
+                self.join_base(&mirror, &base, &ours, &theirs)?;
+            }
+        }
+        let spec = format!("{base}:{base}");
+        let apart = !self
+            .remote(&mirror, target, &["push", "origin", &spec])?
+            .ok();
+        if apart {
+            let spec = format!("{base}:refs/heads/hornhoof-{}", target.base);
+            let aside = self.remote(&mirror, target, &["push", "origin", &spec])?;
+            if !aside.ok() {
+                return Err(refuse("git", first_line(&aside.err)));
+            }
+        }
+        let branches = self.run(
+            &mirror,
+            Reach::Local,
+            &["for-each-ref", "--format=%(refname)", "refs/heads/task-*"],
+        )?;
+        let mut refused = None;
+        for branch in branches.out.lines() {
+            let spec = format!("{branch}:{branch}");
+            let sent = self.remote(&mirror, target, &["push", "--porcelain", "origin", &spec])?;
+            // One the repository has another history of stays here; any other refusal is tried again.
+            if !sent.ok() && !sent.out.contains("[rejected]") {
+                refused.get_or_insert_with(|| refuse("git", first_line(&sent.err)));
+            }
+        }
+        if let Some(refused) = refused {
+            return Err(refused);
+        }
+        let _ = self
+            .root
+            .remove_file(self.mirror_rel(target)?.join(PENDING));
+        Ok(apart)
+    }
+
+    /// The repository's base brought into ours: ours moves to it, or a merge of both is made (of unrelated
+    /// histories too: the own repository started from an empty commit). On a conflict ours stays.
+    fn join_base(
+        &self,
+        mirror: &Path,
+        base: &str,
+        ours: &str,
+        theirs: &str,
+    ) -> Result<(), Refusal> {
+        if self.is_ancestor(mirror, theirs, ours)? {
+            return Ok(());
+        }
+        let merged = self.run(
+            mirror,
+            Reach::Local,
+            &[
+                "merge-tree",
+                "--write-tree",
+                "--allow-unrelated-histories",
+                "--no-messages",
+                ours,
+                theirs,
+            ],
+        )?;
+        let tree = merged.line();
+        let commit = match merged.code {
+            Some(0) => {
+                let commit = [
+                    "commit-tree",
+                    &tree,
+                    "-p",
+                    theirs,
+                    "-p",
+                    ours,
+                    "-m",
+                    "Join the ship's own repository",
+                ];
+                self.signing(&commit, |args| self.must(mirror, args))?
+            }
+            Some(1) => return Ok(()),
+            _ => return Err(refuse("git", first_line(&merged.err))),
+        };
+        self.must(mirror, &["update-ref", base, &commit, ours])?;
+        Ok(())
+    }
+}

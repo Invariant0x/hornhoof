@@ -1,0 +1,190 @@
+//! F94: the model a downloaded client is tried against: on this machine alone, in Anthropic's, OpenAI's
+//! Responses and OpenAI's Chat protocol. Whatever is asked, it answers some thinking and then [`TEXT`].
+use axum::{
+    Json, Router,
+    extract::Request,
+    http::header,
+    response::{IntoResponse, Response},
+};
+use serde_json::{Value, json};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// What the trial says to the client, and what it must read back.
+pub(super) const ASKED: &str = "say the word";
+pub(super) const TEXT: &str = "hh-trial-text";
+const THOUGHT: &str = "hh-trial-thought";
+const BODY: usize = 16 << 20;
+static SERIAL: AtomicU64 = AtomicU64::new(0);
+
+/// The model while it is held; dropping it closes its port.
+pub(super) struct Model {
+    pub url: String,
+    server: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for Model {
+    fn drop(&mut self) {
+        self.server.abort();
+    }
+}
+
+pub(super) async fn start() -> Option<Model> {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.ok()?;
+    let url = format!("http://{}", listener.local_addr().ok()?);
+    let app = Router::new().fallback(serve);
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    Some(Model { url, server })
+}
+
+async fn serve(request: Request) -> Response {
+    let path = request.uri().path().to_owned();
+    let Ok(bytes) = axum::body::to_bytes(request.into_body(), BODY).await else {
+        return Json(json!({})).into_response();
+    };
+    let body: Value = serde_json::from_slice(&bytes).unwrap_or_default();
+    let serial = SERIAL.fetch_add(1, Ordering::Relaxed);
+    if path.ends_with("/count_tokens") {
+        Json(json!({"input_tokens": 1})).into_response()
+    } else if path.ends_with("/messages") {
+        anthropic(&body, serial)
+    } else if path.ends_with("/responses") {
+        responses(&body, serial)
+    } else if path.ends_with("/chat/completions") {
+        chat(&body, serial)
+    } else {
+        Json(json!({"object": "list", "data": [{"id": "stub", "object": "model"}]})).into_response()
+    }
+}
+
+/// Server-sent events: each with its name when the protocol names them.
+fn events(list: Vec<(Option<&str>, String)>) -> Response {
+    let body: String = list
+        .into_iter()
+        .map(|(name, data)| match name {
+            Some(name) => format!("event: {name}\ndata: {data}\n\n"),
+            None => format!("data: {data}\n\n"),
+        })
+        .collect();
+    ([(header::CONTENT_TYPE, "text/event-stream")], body).into_response()
+}
+
+/// Events named after their own `type`.
+fn named(list: Vec<Value>) -> Response {
+    let list = list
+        .iter()
+        .map(|data| (data["type"].as_str(), data.to_string()));
+    events(list.collect())
+}
+
+fn anthropic(body: &Value, serial: u64) -> Response {
+    let thought = json!({"type": "thinking", "thinking": THOUGHT, "signature": "c3R1Yg=="});
+    let said = json!({"type": "text", "text": TEXT});
+    let mut message = json!({
+        "id": format!("msg_{serial}"), "type": "message", "role": "assistant", "model": body["model"],
+        "content": [thought, said], "stop_reason": "end_turn", "stop_sequence": null,
+        "usage": {"input_tokens": 1, "output_tokens": 1},
+    });
+    if body["stream"] != true {
+        return Json(message).into_response();
+    }
+    message["content"] = json!([]);
+    message["stop_reason"] = Value::Null;
+    let block = |index: u8, empty: Value, deltas: &[Value]| {
+        let start = json!({"type": "content_block_start", "index": index, "content_block": empty});
+        let deltas = deltas
+            .iter()
+            .map(|delta| json!({"type": "content_block_delta", "index": index, "delta": delta}));
+        let stop = json!({"type": "content_block_stop", "index": index});
+        std::iter::once(start)
+            .chain(deltas)
+            .chain([stop])
+            .collect::<Vec<_>>()
+    };
+    let mut list = vec![json!({"type": "message_start", "message": message})];
+    list.extend(block(
+        0,
+        json!({"type": "thinking", "thinking": "", "signature": ""}),
+        &[
+            json!({"type": "thinking_delta", "thinking": THOUGHT}),
+            json!({"type": "signature_delta", "signature": "c3R1Yg=="}),
+        ],
+    ));
+    list.extend(block(
+        1,
+        json!({"type": "text", "text": ""}),
+        &[json!({"type": "text_delta", "text": TEXT})],
+    ));
+    list.push(json!({"type": "message_delta",
+        "delta": {"stop_reason": "end_turn", "stop_sequence": null}, "usage": {"output_tokens": 1}}));
+    list.push(json!({"type": "message_stop"}));
+    named(list)
+}
+
+fn responses(body: &Value, serial: u64) -> Response {
+    let thought = json!({"type": "reasoning", "id": format!("rs_{serial}"),
+        "summary": [{"type": "summary_text", "text": THOUGHT}]});
+    let said = json!({"type": "message", "id": format!("msg_{serial}"), "role": "assistant",
+        "status": "completed", "content": [{"type": "output_text", "text": TEXT, "annotations": []}]});
+    let response = |status: &str, output: Value| {
+        json!({"id": format!("resp_{serial}"), "object": "response", "status": status,
+            "model": body["model"], "output": output,
+            "usage": {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2,
+                "input_tokens_details": {"cached_tokens": 0},
+                "output_tokens_details": {"reasoning_tokens": 0}}})
+    };
+    let mut list =
+        vec![json!({"type": "response.created", "response": response("in_progress", json!([]))})];
+    for (index, item) in [&thought, &said].into_iter().enumerate() {
+        list.push(
+            json!({"type": "response.output_item.added", "output_index": index, "item": item}),
+        );
+        if item["type"] == "message" {
+            list.push(
+                json!({"type": "response.output_text.delta", "output_index": index,
+                "content_index": 0, "item_id": item["id"], "delta": TEXT}),
+            );
+        }
+        list.push(
+            json!({"type": "response.output_item.done", "output_index": index, "item": item}),
+        );
+    }
+    list.push(json!({"type": "response.completed",
+        "response": response("completed", json!([thought, said]))}));
+    named(list)
+}
+
+fn chat(body: &Value, serial: u64) -> Response {
+    let usage = json!({"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2});
+    let whole = |object: &str, choices: Value| {
+        json!({"id": format!("chatcmpl-{serial}"), "object": object, "created": 0,
+            "model": body["model"], "choices": choices})
+    };
+    if body["stream"] != true {
+        let message = json!({"role": "assistant", "content": TEXT});
+        let choices = json!([{"index": 0, "finish_reason": "stop", "message": message}]);
+        let mut answer = whole("chat.completion", choices);
+        answer["usage"] = usage;
+        return Json(answer).into_response();
+    }
+    let chunk = |delta: Value, finish: Option<&str>| {
+        let choices = json!([{"index": 0, "delta": delta, "finish_reason": finish}]);
+        whole("chat.completion.chunk", choices).to_string()
+    };
+    let mut last = whole("chat.completion.chunk", json!([]));
+    last["usage"] = usage;
+    let list = [
+        chunk(json!({"role": "assistant", "content": ""}), None),
+        chunk(json!({"reasoning_content": THOUGHT}), None),
+        chunk(json!({"content": TEXT}), None),
+        chunk(json!({}), Some("stop")),
+        last.to_string(),
+        "[DONE]".into(),
+    ];
+    events(list.into_iter().map(|data| (None, data)).collect())
+}
+
+#[cfg(test)]
+#[path = "../tests/trial_model_tests.rs"]
+mod tests;

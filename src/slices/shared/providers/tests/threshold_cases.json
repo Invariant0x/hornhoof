@@ -1,0 +1,23 @@
+{ "now": 1000, "cases": [
+  {"name": "no figures at all", "antigravity": false, "figures": {}, "used": null},
+  {"name": "no windows", "antigravity": false, "figures": {"windows": []}, "used": null},
+  {"name": "the fullest running window", "antigravity": false, "figures": {"windows": [{"percent": 20, "minutes": 300, "reset": 2000}, {"percent": 61, "minutes": 10080, "reset": 2000}]}, "used": 61},
+  {"name": "a window of an unknown length counts", "antigravity": false, "figures": {"windows": [{"percent": 10, "minutes": 300, "reset": 2000}, {"percent": 90, "minutes": 60, "reset": 2000}]}, "used": 90},
+  {"name": "a window with no length counts", "antigravity": false, "figures": {"windows": [{"percent": 55, "reset": 2000}]}, "used": 55},
+  {"name": "a window with no reset counts", "antigravity": false, "figures": {"windows": [{"percent": 60, "minutes": 300}]}, "used": 60},
+  {"name": "a null reset counts", "antigravity": false, "figures": {"windows": [{"percent": 60, "reset": null, "minutes": 300}]}, "used": 60},
+  {"name": "a reset that cannot be read counts", "antigravity": false, "figures": {"windows": [{"percent": 60, "reset": "soon"}]}, "used": 60},
+  {"name": "a reset far ahead counts", "antigravity": false, "figures": {"windows": [{"percent": 60, "minutes": 300, "reset": 9999999}]}, "used": 60},
+  {"name": "a passed reset is dropped", "antigravity": false, "figures": {"windows": [{"percent": 90, "reset": 999}, {"percent": 5, "reset": 2000}]}, "used": 5},
+  {"name": "a reset at this second is dropped", "antigravity": false, "figures": {"windows": [{"percent": 90, "reset": 1000}]}, "used": null},
+  {"name": "a percent that is no number is skipped", "antigravity": false, "figures": {"windows": [{"percent": "90", "reset": 2000}, {"percent": 3, "reset": 2000}]}, "used": 3},
+  {"name": "zero is a figure", "antigravity": false, "figures": {"windows": [{"percent": 0}]}, "used": 0},
+  {"name": "an empty group list reads the windows", "antigravity": false, "figures": {"windows": [{"percent": 42, "reset": 2000}], "groups": []}, "used": 42},
+  {"name": "of groups the first with a figure counts", "antigravity": false, "figures": {"windows": [{"percent": 99, "reset": 2000}], "groups": [{"name": "A", "windows": [{"percent": 80, "reset": 999}]}, {"name": "B", "windows": [{"percent": 30, "reset": 2000}]}, {"name": "C", "windows": [{"percent": 70, "reset": 2000}]}]}, "used": 30},
+  {"name": "groups without a figure do not fall back to the windows", "antigravity": false, "figures": {"windows": [{"percent": 99, "reset": 2000}], "groups": [{"name": "A", "windows": []}]}, "used": null},
+  {"name": "antigravity counts the Gemini group only", "antigravity": true, "figures": {"groups": [{"name": "Claude and GPT", "windows": [{"percent": 90, "reset": 2000}]}, {"name": "Gemini Models", "windows": [{"percent": 4, "reset": 2000}, {"percent": 47, "reset": 2000}]}]}, "used": 47},
+  {"name": "antigravity takes the first Gemini group", "antigravity": true, "figures": {"groups": [{"name": "gemini-pro", "windows": [{"percent": 12, "reset": 2000}]}, {"name": "Gemini", "windows": [{"percent": 80, "reset": 2000}]}]}, "used": 12},
+  {"name": "antigravity needs gemini as a whole word", "antigravity": true, "figures": {"groups": [{"name": "Geminix", "windows": [{"percent": 90, "reset": 2000}]}, {"name": "gemini_pro", "windows": [{"percent": 90, "reset": 2000}]}]}, "used": null},
+  {"name": "antigravity without a figure for Gemini knows nothing", "antigravity": true, "figures": {"groups": [{"name": "Claude", "windows": [{"percent": 90, "reset": 2000}]}, {"name": "Gemini", "windows": [{"percent": 50, "reset": 999}]}]}, "used": null},
+  {"name": "antigravity without groups reads the windows", "antigravity": true, "figures": {"windows": [{"percent": 33, "reset": 2000}]}, "used": 33}
+] }

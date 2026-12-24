@@ -1,0 +1,633 @@
+{
+  "crew-own-locale-beats-settings": {
+    "crewSnapshot": {
+      "Ok": {
+        "locale": "fr",
+        "members": [
+          {
+            "id": "captain",
+            "kind": "human",
+            "name": "Captain",
+            "prompt": "secret",
+            "role": "Owner"
+          },
+          {
+            "customSkills": [],
+            "effort": "high",
+            "id": "mira",
+            "kind": "agent",
+            "locale": "ru",
+            "machineId": "m1",
+            "model": "gpt-5",
+            "name": "Mira",
+            "prompt": "Be brief.",
+            "role": "Officer",
+            "skills": [
+              "summary"
+            ],
+            "subscriptionId": "s1"
+          }
+        ],
+        "subscriptions": [
+          {
+            "enabled": true,
+            "id": "s1",
+            "machineId": "m1",
+            "ownerId": "captain",
+            "profileId": "p1",
+            "provider": "codex"
+          },
+          {
+            "enabled": false,
+            "id": "s2"
+          }
+        ]
+      }
+    },
+    "readable": [
+      "shared/crew"
+    ],
+    "shipModules": [
+      1
+    ],
+    "snapshot": {
+      "body": {
+        "credits": 8,
+        "milestones": 0,
+        "records": {
+          "shared/crew": {
+            "revision": 3,
+            "value": {
+              "firstOfficer": "mira",
+              "locale": "fr",
+              "machines": [
+                {
+                  "address": "10.0.0.1",
+                  "id": "m1",
+                  "online": true
+                }
+              ],
+              "members": [
+                {
+                  "avatar": "x",
+                  "id": "captain",
+                  "kind": "human",
+                  "name": "Captain",
+                  "prompt": "secret",
+                  "role": "Owner"
+                },
+                {
+                  "customSkills": [],
+                  "effort": "high",
+                  "id": "mira",
+                  "kind": "agent",
+                  "locale": "ru",
+                  "machineId": "m1",
+                  "managerId": "captain",
+                  "model": "gpt-5",
+                  "name": "Mira",
+                  "portrait": "p",
+                  "prompt": "Be brief.",
+                  "role": "Officer",
+                  "skills": [
+                    "summary"
+                  ],
+                  "subscriptionId": "s1"
+                }
+              ],
+              "subscriptions": [
+                {
+                  "enabled": true,
+                  "id": "s1",
+                  "machineId": "m1",
+                  "ownerId": "captain",
+                  "profileId": "p1",
+                  "provider": "codex",
+                  "token": "no"
+                },
+                {
+                  "enabled": false,
+                  "id": "s2"
+                }
+              ]
+            }
+          }
+        },
+        "revision": 9
+      },
+      "status": 200
+    },
+    "workingSet": {
+      "machines": [
+        {
+          "id": "m1",
+          "online": true
+        }
+      ],
+      "members": [
+        {
+          "id": "captain",
+          "kind": "human"
+        },
+        {
+          "id": "mira",
+          "kind": "agent",
+          "managerId": "captain",
+          "skills": [
+            "summary"
+          ],
+          "subscriptionId": "s1"
+        }
+      ],
+      "revision": 9,
+      "subscriptions": [
+        {
+          "enabled": true,
+          "id": "s1",
+          "machineId": "m1"
+        },
+        {
+          "enabled": false,
+          "id": "s2"
+        }
+      ],
+      "tasks": []
+    }
+  },
+  "crew-settings-locale-and-shipyard": {
+    "crewSnapshot": {
+      "Ok": {
+        "locale": "de",
+        "members": [
+          {
+            "id": "captain",
+            "kind": "human",
+            "name": "Captain",
+            "prompt": "secret",
+            "role": "Owner"
+          },
+          {
+            "customSkills": [],
+            "effort": "high",
+            "id": "mira",
+            "kind": "agent",
+            "locale": "ru",
+            "machineId": "m1",
+            "model": "gpt-5",
+            "name": "Mira",
+            "prompt": "Be brief.",
+            "role": "Officer",
+            "skills": [
+              "summary"
+            ],
+            "subscriptionId": "s1"
+          }
+        ],
+        "subscriptions": [
+          {
+            "enabled": true,
+            "id": "s1",
+            "machineId": "m1",
+            "ownerId": "captain",
+            "profileId": "p1",
+            "provider": "codex"
+          },
+          {
+            "enabled": false,
+            "id": "s2"
+          }
+        ]
+      }
+    },
+    "readable": [
+      "shared/crew"
+    ],
+    "shipModules": [
+      1,
+      2,
+      10
+    ],
+    "snapshot": {
+      "body": {
+        "credits": 16,
+        "milestones": 0,
+        "records": {
+          "directions/ship/shipyard": {
+            "revision": 3,
+            "value": {
+              "ids": [
+                1,
+                2,
+                10,
+                300,
+                "x"
+              ]
+            }
+          },
+          "shared/assignments": {
+            "revision": 3,
+            "value": {
+              "items": [
+                {
+                  "detail": "no",
+                  "id": "t1",
+                  "ownerIds": [
+                    "mira"
+                  ],
+                  "status": "active",
+                  "title": "T"
+                },
+                {
+                  "id": "t2",
+                  "ownerIds": [],
+                  "status": "pending"
+                }
+              ]
+            }
+          },
+          "shared/crew": {
+            "revision": 3,
+            "value": {
+              "firstOfficer": "mira",
+              "machines": [
+                {
+                  "address": "10.0.0.1",
+                  "id": "m1",
+                  "online": true
+                }
+              ],
+              "members": [
+                {
+                  "avatar": "x",
+                  "id": "captain",
+                  "kind": "human",
+                  "name": "Captain",
+                  "prompt": "secret",
+                  "role": "Owner"
+                },
+                {
+                  "customSkills": [],
+                  "effort": "high",
+                  "id": "mira",
+                  "kind": "agent",
+                  "locale": "ru",
+                  "machineId": "m1",
+                  "managerId": "captain",
+                  "model": "gpt-5",
+                  "name": "Mira",
+                  "portrait": "p",
+                  "prompt": "Be brief.",
+                  "role": "Officer",
+                  "skills": [
+                    "summary"
+                  ],
+                  "subscriptionId": "s1"
+                }
+              ],
+              "subscriptions": [
+                {
+                  "enabled": true,
+                  "id": "s1",
+                  "machineId": "m1",
+                  "ownerId": "captain",
+                  "profileId": "p1",
+                  "provider": "codex",
+                  "token": "no"
+                },
+                {
+                  "enabled": false,
+                  "id": "s2"
+                }
+              ]
+            }
+          }
+        },
+        "revision": 9
+      },
+      "status": 200
+    },
+    "workingSet": {
+      "machines": [
+        {
+          "id": "m1",
+          "online": true
+        }
+      ],
+      "members": [
+        {
+          "id": "captain",
+          "kind": "human"
+        },
+        {
+          "id": "mira",
+          "kind": "agent",
+          "managerId": "captain",
+          "skills": [
+            "summary"
+          ],
+          "subscriptionId": "s1"
+        }
+      ],
+      "revision": 9,
+      "subscriptions": [
+        {
+          "enabled": true,
+          "id": "s1",
+          "machineId": "m1"
+        },
+        {
+          "enabled": false,
+          "id": "s2"
+        }
+      ],
+      "tasks": [
+        {
+          "id": "t1",
+          "ownerIds": [
+            "mira"
+          ],
+          "status": "active"
+        },
+        {
+          "id": "t2",
+          "ownerIds": [],
+          "status": "pending"
+        }
+      ]
+    }
+  },
+  "crew-without-settings": {
+    "crewSnapshot": {
+      "Ok": {
+        "locale": null,
+        "members": [
+          {
+            "id": "captain",
+            "kind": "human",
+            "name": "Captain",
+            "prompt": "secret",
+            "role": "Owner"
+          },
+          {
+            "customSkills": [],
+            "effort": "high",
+            "id": "mira",
+            "kind": "agent",
+            "locale": "ru",
+            "machineId": "m1",
+            "model": "gpt-5",
+            "name": "Mira",
+            "prompt": "Be brief.",
+            "role": "Officer",
+            "skills": [
+              "summary"
+            ],
+            "subscriptionId": "s1"
+          }
+        ],
+        "subscriptions": [
+          {
+            "enabled": true,
+            "id": "s1",
+            "machineId": "m1",
+            "ownerId": "captain",
+            "profileId": "p1",
+            "provider": "codex"
+          },
+          {
+            "enabled": false,
+            "id": "s2"
+          }
+        ]
+      }
+    },
+    "readable": [
+      "shared/crew"
+    ],
+    "shipModules": [
+      1
+    ],
+    "snapshot": {
+      "body": {
+        "credits": 8,
+        "milestones": 0,
+        "records": {
+          "shared/assignments": {
+            "revision": 3,
+            "value": {
+              "items": [
+                {
+                  "detail": "no",
+                  "id": "t1",
+                  "ownerIds": [
+                    "mira"
+                  ],
+                  "status": "active",
+                  "title": "T"
+                },
+                {
+                  "id": "t2",
+                  "ownerIds": [],
+                  "status": "pending"
+                }
+              ]
+            }
+          },
+          "shared/crew": {
+            "revision": 3,
+            "value": {
+              "firstOfficer": "mira",
+              "machines": [
+                {
+                  "address": "10.0.0.1",
+                  "id": "m1",
+                  "online": true
+                }
+              ],
+              "members": [
+                {
+                  "avatar": "x",
+                  "id": "captain",
+                  "kind": "human",
+                  "name": "Captain",
+                  "prompt": "secret",
+                  "role": "Owner"
+                },
+                {
+                  "customSkills": [],
+                  "effort": "high",
+                  "id": "mira",
+                  "kind": "agent",
+                  "locale": "ru",
+                  "machineId": "m1",
+                  "managerId": "captain",
+                  "model": "gpt-5",
+                  "name": "Mira",
+                  "portrait": "p",
+                  "prompt": "Be brief.",
+                  "role": "Officer",
+                  "skills": [
+                    "summary"
+                  ],
+                  "subscriptionId": "s1"
+                }
+              ],
+              "subscriptions": [
+                {
+                  "enabled": true,
+                  "id": "s1",
+                  "machineId": "m1",
+                  "ownerId": "captain",
+                  "profileId": "p1",
+                  "provider": "codex",
+                  "token": "no"
+                },
+                {
+                  "enabled": false,
+                  "id": "s2"
+                }
+              ]
+            }
+          }
+        },
+        "revision": 4
+      },
+      "status": 200
+    },
+    "workingSet": {
+      "machines": [
+        {
+          "id": "m1",
+          "online": true
+        }
+      ],
+      "members": [
+        {
+          "id": "captain",
+          "kind": "human"
+        },
+        {
+          "id": "mira",
+          "kind": "agent",
+          "managerId": "captain",
+          "skills": [
+            "summary"
+          ],
+          "subscriptionId": "s1"
+        }
+      ],
+      "revision": 4,
+      "subscriptions": [
+        {
+          "enabled": true,
+          "id": "s1",
+          "machineId": "m1"
+        },
+        {
+          "enabled": false,
+          "id": "s2"
+        }
+      ],
+      "tasks": [
+        {
+          "id": "t1",
+          "ownerIds": [
+            "mira"
+          ],
+          "status": "active"
+        },
+        {
+          "id": "t2",
+          "ownerIds": [],
+          "status": "pending"
+        }
+      ]
+    }
+  },
+  "empty": {
+    "crewSnapshot": {
+      "Ok": null
+    },
+    "readable": [],
+    "shipModules": [
+      1
+    ],
+    "snapshot": {
+      "body": {
+        "credits": 0,
+        "milestones": 0,
+        "records": {},
+        "revision": 1
+      },
+      "status": 200
+    },
+    "workingSet": null
+  },
+  "no-crew": {
+    "crewSnapshot": {
+      "Ok": null
+    },
+    "readable": [],
+    "shipModules": [
+      1
+    ],
+    "snapshot": {
+      "body": {
+        "credits": 4,
+        "milestones": 0,
+        "records": {
+          "shared/goals": {
+            "revision": 3,
+            "value": {
+              "onboarded": true
+            }
+          }
+        },
+        "revision": 2
+      },
+      "status": 200
+    },
+    "workingSet": null
+  },
+  "private-and-unknown-keys": {
+    "crewSnapshot": {
+      "Ok": null
+    },
+    "readable": [
+      "shared/other",
+      "shared/vaultx"
+    ],
+    "shipModules": [
+      1
+    ],
+    "snapshot": {
+      "body": {
+        "credits": 72,
+        "milestones": 0,
+        "records": {
+          "directions/ship/unknown": {
+            "revision": 3,
+            "value": {
+              "marker": "directions/ship/unknown"
+            }
+          },
+          "shared/other": {
+            "revision": 3,
+            "value": {
+              "marker": "shared/other"
+            }
+          },
+          "shared/vaultx": {
+            "revision": 3,
+            "value": {
+              "marker": "shared/vaultx"
+            }
+          }
+        },
+        "revision": 7
+      },
+      "status": 200
+    },
+    "workingSet": null
+  }
+}

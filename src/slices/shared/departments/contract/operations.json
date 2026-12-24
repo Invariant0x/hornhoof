@@ -1,0 +1,17 @@
+{
+  "roster": {
+    "callers": ["shared/inbox", "shared/membership", "shared/message-media"],
+    "caller": "the inbox and membership as the signed-in person they act for; message-media as the owner (attach) or the crew principal of the agent (export, delivered), to check that an agent is in the department now",
+    "input": {},
+    "output": "[{ id, name, leadId?, agentIds: string[], personIds: string[] }] in board order; ids without repeats, at most 150 of each",
+    "rule": "read only; the lead is in agentIds when the crew knows it as an agent. Only who is in each group: no queue, permissions, repositories, history, names or contacts of people"
+  },
+  "conversations": {
+    "callers": ["shared/telegram"],
+    "serviceActors": {"shared/telegram": "telegram"},
+    "caller": "the server code of another slice that carries department groups to an outside service, as the principal it acts for; the permitted callers are bound at integration",
+    "input": {},
+    "output": "[[\"group:<department id>\", \"<department name>\"], …] in the board order of roster",
+    "rule": "read only; only the conversation id and the department's name: no agentIds, personIds, lead, queue, permissions, repositories or history. A principal without an id is Forbidden, as for roster"
+  }
+}

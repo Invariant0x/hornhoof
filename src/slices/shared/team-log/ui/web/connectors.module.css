@@ -1,0 +1,46 @@
+/* Buttons of the messaging services above the conversations: the service's own mark and its name, in one row of
+   the 292px list. A dot when linked, a red edge on an error; not set up yet is muted and dashed, with no dot. */
+.services {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 8px;
+  padding: 0 12px 8px;
+}
+.service {
+  position: relative;
+  display: inline-grid;
+  grid-auto-flow: column;
+  place-items: center;
+  gap: 6px;
+  flex: none;
+  height: 36px;
+  padding: 0 12px 0 10px;
+  border: 1px solid var(--ui-line, #294356);
+  background: var(--ui-elevated, #102133);
+  color: var(--ui-text, #e6f1f8);
+  font: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.service svg {
+  width: 18px;
+  height: 18px;
+}
+.service[data-state="linked"]::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ui-success, #77e0bf);
+}
+/* Not set up yet: muted and dashed, with no dot: nothing claims it works. */
+.service[data-state="setup"] {
+  border-style: dashed;
+  color: var(--ui-muted, #a3bdcf);
+}
+.service[data-state="error"] {
+  border-color: var(--ui-error, #ffa2a3);
+}
