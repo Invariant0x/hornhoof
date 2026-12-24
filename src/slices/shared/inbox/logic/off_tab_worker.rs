@@ -278,8 +278,12 @@ pub(in super::super) async fn hire_round(state: InboxState) {
             tell_stuck(&state, &officer, &answer, why).await;
             state.off_tab.set_cooldown(request);
         } else if done.is_null() {
-            let since = answer["since"].as_u64();
-            if since.is_some_and(|since| state.now() >= since + START_SILENT_MS) {
+            // Only a start waits for so long: it is the answer that says what to approve.
+            let pause = state.current_pause_epoch();
+            if answer["do"] == "approve"
+                && state.now()
+                    >= state.off_tab.silent_since(request, pause, state.now()) + START_SILENT_MS
+            {
                 let why =
                     "it has failed for ten minutes without a reason, and is still being tried";
                 tell_stuck(&state, &officer, &answer, why).await;

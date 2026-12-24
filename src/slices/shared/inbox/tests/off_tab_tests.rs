@@ -1530,12 +1530,27 @@ async fn a_start_failing_without_a_reason_is_told_after_ten_minutes() {
             .count()
     };
     run_tick(&fx, runner.clone()).await;
-    assert_eq!(told(&runner), 0);
-    fx.advance(600_000);
-    for _ in 0..2 {
-        fx.restart();
+    off_tab_worker::hire_round(fx.state.clone()).await;
+    let start = fx.state.answers_owed("mira").await[0]["requestId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let round = async |fx: &TestFixture| {
+        fx.state.off_tab.forget_cooldown(&start);
         off_tab_worker::hire_round(fx.state.clone()).await;
-        run_tick(&fx, runner.clone()).await;
+        run_tick(fx, runner.clone()).await;
+    };
+    // Ten minutes that hold a pause or a restart are not ten minutes of failing.
+    fx.advance(600_000);
+    fx.set_pause(2);
+    round(&fx).await;
+    fx.advance(600_000);
+    fx.restart();
+    round(&fx).await;
+    assert_eq!(told(&runner), 0);
+    for _ in 0..2 {
+        fx.advance(600_000);
+        round(&fx).await;
     }
     assert_eq!(told(&runner), 1);
 }

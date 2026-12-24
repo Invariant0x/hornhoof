@@ -341,7 +341,7 @@ export type Directory = {
 export type TokenSum = { input: number | null; output: number | null; cacheRead: number | null; cacheWrite: number | null };
 /** `available: false`: nothing counts them. `week` is 7 days and `month` 30, both with today. */
 export type TokenPeriods =
-  | { available: false }
+  | { available: false; unread?: true }
   | { available: true; today: TokenSum; week: TokenSum; month: TokenSum; all: TokenSum };
 export type CrewPanelProps = Partial<Feature> & {
   /** @deprecated Ignored by the roster. */

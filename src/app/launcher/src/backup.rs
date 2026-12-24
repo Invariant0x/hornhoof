@@ -18,6 +18,8 @@ pub const PRIVATE_ARCHIVE: &str = "private.tar";
 const BACKUP_FORMAT: u32 = 1;
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 const KEEP_AUTO_BACKUPS: usize = 3;
+/// Stands in the safety snapshot of a restore that has not ended.
+const UNFINISHED: &str = "unfinished";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct BackupManifest {
@@ -614,33 +616,40 @@ fn parse_auto_backup_key(name: &str, prefix: &str) -> Option<(u64, u32, String)>
     Some((ts, seq, name.to_string()))
 }
 
-/// Keep only the newest automatic snapshots matching `<prefix><unix>-<seq>` inside `root`.
-/// Manual backups (even if starting with the same prefix), symlinks and `spare` (what is being restored
-/// from, however its path is written) are never removed.
-pub fn prune_auto_backups(root: &Path, prefix: &str, keep: usize, spare: Option<&Path>) {
-    let Ok(entries) = fs::read_dir(root) else {
-        return;
-    };
-    let mut dirs: Vec<((u64, u32, String), PathBuf)> = entries
+/// The automatic snapshots `<prefix><unix>-<seq>` inside `root` with their place in time: real folders only,
+/// so that nothing is ever done through a symlink.
+fn auto_snapshots(root: &Path, prefix: &str) -> Vec<((u64, u32, String), PathBuf)> {
+    fs::read_dir(root)
+        .into_iter()
+        .flatten()
         .filter_map(Result::ok)
         .filter_map(|e| {
             let name = e.file_name().into_string().ok()?;
             let key = parse_auto_backup_key(&name, prefix)?;
             let path = e.path();
-            // Never follow symlinks when pruning backup directories.
             let is_real_dir = fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir());
             is_real_dir.then_some((key, path))
         })
-        .collect();
+        .collect()
+}
+
+/// Keep only the newest automatic snapshots matching `<prefix><unix>-<seq>` inside `root`.
+/// Manual backups (even if starting with the same prefix), symlinks and `spare` (what is being restored
+/// from, however its path is written) are never removed.
+pub fn prune_auto_backups(root: &Path, prefix: &str, keep: usize, spare: &[&Path]) {
+    let mut dirs = auto_snapshots(root, prefix);
     if dirs.len() <= keep {
         return;
     }
     // Sort numerically descending by (unix_ts, seq) so multi-digit sequences
     // (e.g. -10 vs -9) always preserve the newest snapshots.
     dirs.sort_by(|a, b| b.0.cmp(&a.0));
-    let spare = spare.and_then(|p| fs::canonicalize(p).ok());
+    let spare: Vec<PathBuf> = spare
+        .iter()
+        .filter_map(|p| fs::canonicalize(p).ok())
+        .collect();
     for (_, path) in dirs.into_iter().skip(keep) {
-        if spare.is_some() && fs::canonicalize(&path).ok() == spare {
+        if fs::canonicalize(&path).is_ok_and(|p| spare.contains(&p)) {
             continue;
         }
         let _ = fs::remove_dir_all(path);
@@ -648,9 +657,24 @@ pub fn prune_auto_backups(root: &Path, prefix: &str, keep: usize, spare: Option<
 }
 
 fn prune_pre_restore_backups_in(base: &Path, instance: &str, source: &Path) {
-    if let Ok(Some(root)) = existing_backup_root_in(base, instance) {
-        prune_auto_backups(&root, "pre-restore-", KEEP_AUTO_BACKUPS, Some(source));
+    let Ok(Some(root)) = existing_backup_root_in(base, instance) else {
+        return;
+    };
+    // The first of the restores that never ended holds what was there before them all: it stays this once.
+    let mut unended = auto_snapshots(&root, "pre-restore-");
+    unended.retain(|(_, path)| path.join(UNFINISHED).is_file());
+    unended.sort();
+    for (_, path) in &unended {
+        end_restore(path);
     }
+    let mut spare = vec![source];
+    spare.extend(unended.first().map(|(_, path)| path.as_path()));
+    prune_auto_backups(&root, "pre-restore-", KEEP_AUTO_BACKUPS, &spare);
+}
+
+/// The restore that took this safety snapshot has ended: the data is whole, restored or put back.
+pub fn end_restore(snapshot: &Path) {
+    let _ = fs::remove_file(snapshot.join(UNFINISHED));
 }
 
 pub fn prune_pre_restore_backups(instance: &str, source: &Path) {
@@ -677,7 +701,7 @@ where
     let prunes = prefix == "pre-update";
     if prunes {
         let before = KEEP_AUTO_BACKUPS.saturating_sub(1);
-        prune_auto_backups(&root, &match_prefix, before, None);
+        prune_auto_backups(&root, &match_prefix, before, &[]);
     }
     let dir = allocate_in_root(&root, prefix)?;
     if let Err(e) = write_snapshot(&dir) {
@@ -685,7 +709,9 @@ where
         return Err(e);
     }
     if prunes {
-        prune_auto_backups(&root, &match_prefix, KEEP_AUTO_BACKUPS, None);
+        prune_auto_backups(&root, &match_prefix, KEEP_AUTO_BACKUPS, &[]);
+    } else {
+        let _ = fs::write(dir.join(UNFINISHED), "");
     }
     Ok(dir)
 }
@@ -844,7 +870,7 @@ mod tests {
             fs::create_dir_all(&target).unwrap();
             std::os::unix::fs::symlink(&target, t.0.join("pre-restore-1-0")).unwrap();
         }
-        prune_auto_backups(&t.0, "pre-update-", 2, None);
+        prune_auto_backups(&t.0, "pre-update-", 2, &[]);
         assert!(!t.0.join("pre-update-100-0").exists());
         assert!(!t.0.join("pre-update-200-0").exists());
         assert!(t.0.join("pre-update-300-0").exists());
@@ -852,7 +878,7 @@ mod tests {
         assert!(t.0.join("pre-update-before-migration").exists());
         assert!(t.0.join("manual-keep").exists());
 
-        prune_auto_backups(&t.0, "pre-restore-", 2, None);
+        prune_auto_backups(&t.0, "pre-restore-", 2, &[]);
         assert!(!t.0.join("pre-restore-1000-2").exists());
         assert!(!t.0.join("pre-restore-1000-9").exists());
         assert!(t.0.join("pre-restore-1000-10").exists());
@@ -1174,6 +1200,11 @@ mod tests {
             })
             .collect();
         assert!(taken.iter().all(|dir| dir.is_dir()));
+        // Then one succeeds: the first of the cut ones stays beside the newest, and only until the next.
+        prune_pre_restore_backups_in(&t.0, "hornhoof-keel", &t.0);
+        assert!(taken[0].is_dir() && !taken[0].join(UNFINISHED).exists());
+        prune_pre_restore_backups_in(&t.0, "hornhoof-keel", &t.0);
+        assert!(!taken[0].exists());
     }
 
     #[cfg(unix)]

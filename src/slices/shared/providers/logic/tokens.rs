@@ -437,9 +437,9 @@ pub(super) fn report(home: &Path, kind: &str, since: u64) -> Value {
     if journals(kind).is_none() && !super::runtime::keeps(kind) {
         return json!({ "available": false });
     }
-    // Sums that cannot be read are a dash, not zeros.
+    // Sums that cannot be read are a dash, not zeros: the card names this computer beside the others' sum.
     let Some(spent) = folder(home).and_then(|dir| load(&dir)) else {
-        return json!({ "available": false });
+        return json!({ "available": false, "unread": true });
     };
     let from = |start: u64| {
         let mut sum = Counts::default();
