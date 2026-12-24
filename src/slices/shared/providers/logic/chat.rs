@@ -728,7 +728,7 @@ mod tests {
         ];
 
         // Turn 1 completes on (air, hugo).
-        let t1 = hub.reserve("air", "hugo").unwrap();
+        let t1 = hub.reserve("air", "hugo", false).unwrap();
         t1.begin("Control word is ALBATROSS-42");
         // In-flight start() must not count as already-successful before complete().
         assert_eq!(unseen_history(&hist_ab, &t1), hist_ab.as_slice());
@@ -736,7 +736,7 @@ mod tests {
         drop(t1);
 
         // Turn 2 on the same (air, hugo) lane sends no duplicate transcript.
-        let t2 = hub.reserve("air", "hugo").unwrap();
+        let t2 = hub.reserve("air", "hugo", false).unwrap();
         t2.begin("Follow-up on air");
         let same_lane = unseen_history(&hist_ab, &t2);
         assert!(same_lane.is_empty());
@@ -746,7 +746,7 @@ mod tests {
         drop(t2);
 
         // Reassigning Hugo to studio-lab gets bounded public context from caller.
-        let t3 = hub.reserve("studio-lab", "hugo").unwrap();
+        let t3 = hub.reserve("studio-lab", "hugo", false).unwrap();
         t3.begin("What is the control word?");
         let reassigned = unseen_history(&hist_ab, &t3);
         assert_eq!(reassigned, hist_ab.as_slice());
@@ -763,7 +763,7 @@ mod tests {
             (Role::User, "What is the control word?".to_string()),
             (Role::Assistant, "ALBATROSS-42".to_string()),
         ];
-        let t4 = hub.reserve("air", "hugo").unwrap();
+        let t4 = hub.reserve("air", "hugo", false).unwrap();
         t4.begin("Back on air");
         assert_eq!(
             unseen_history(&hist_with_suffix, &t4),
@@ -773,7 +773,7 @@ mod tests {
 
         // Server restart (fresh Hub) falls back to caller public context.
         let restarted = console::Hub::default();
-        let t5 = restarted.reserve("air", "hugo").unwrap();
+        let t5 = restarted.reserve("air", "hugo", false).unwrap();
         t5.begin("After restart");
         assert_eq!(
             unseen_history(&hist_with_suffix, &t5),
@@ -797,7 +797,7 @@ mod tests {
         let hub = console::Hub::default();
 
         // Empty history stays empty.
-        let t_empty = hub.reserve("p1", "hugo").unwrap();
+        let t_empty = hub.reserve("p1", "hugo", false).unwrap();
         t_empty.begin("Hello");
         assert!(unseen_history(&[], &t_empty).is_empty());
         let empty_prompt = build_prompt(&[], "Hello", None, "en");
@@ -806,7 +806,7 @@ mod tests {
 
         // Old history evicted past lane capacity (or never seen) falls back to caller context.
         for i in 0..70 {
-            let t = hub.reserve("p1", "hugo").unwrap();
+            let t = hub.reserve("p1", "hugo", false).unwrap();
             t.begin(&format!("q{i}"));
             t.complete(&format!("a{i}"));
         }
@@ -814,7 +814,7 @@ mod tests {
             (Role::User, "q0".to_string()),
             (Role::Assistant, "a0".to_string()),
         ];
-        let t_old = hub.reserve("p1", "hugo").unwrap();
+        let t_old = hub.reserve("p1", "hugo", false).unwrap();
         t_old.begin("Check old");
         assert_eq!(unseen_history(&old_hist, &t_old), old_hist.as_slice());
         let latest_hist = vec![

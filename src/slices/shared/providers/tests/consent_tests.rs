@@ -157,7 +157,7 @@ async fn the_consent_screen_waits_for_the_owner_and_the_line_comes_back_live_wit
 
     // chat answers 409 owner_action_required, and the agent is waiting, not failed.
     let hub = console::Hub::default();
-    let turn = hub.reserve(&rig.target.id, "consent-agent").unwrap();
+    let turn = hub.reserve(&rig.target.id, "consent-agent", false).unwrap();
     let error = lane.ask("ещё").await.unwrap_err();
     let reply = chat_answer(Err(error), &turn, "consent-agent", false, None);
     assert_eq!(reply.status(), StatusCode::CONFLICT);

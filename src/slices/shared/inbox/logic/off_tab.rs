@@ -15,6 +15,16 @@ const COOLDOWN: Duration = Duration::from_secs(60);
 /// The pause, the memory reset and the binding under which a time of the next try was set.
 pub(super) type Stamp = (u64, u64, Binding);
 
+/// The key of one worker: an agent has one for the work of its tasks and one for everything else, and they
+/// run side by side.
+pub(super) fn seat(agent: &str, work: bool) -> String {
+    if work {
+        format!("{agent}\nwork")
+    } else {
+        agent.to_owned()
+    }
+}
+
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
 }
@@ -22,7 +32,8 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 #[derive(Default)]
 pub(super) struct OffTabRuntime {
     indexed: OnceCell<()>,
-    ready: Mutex<HashSet<String>>,
+    /// The workers that have something to do, `(work, agent)`.
+    ready: Mutex<HashSet<(bool, String)>>,
     active: Mutex<HashSet<String>>,
     cooldown: Mutex<HashMap<String, Instant>>,
     later: Mutex<HashMap<String, (u64, Stamp)>>,
@@ -33,13 +44,18 @@ pub(super) struct OffTabRuntime {
 impl OffTabRuntime {
     /// Called under the recipient lock, after a durable write or once during recovery.
     /// A parked reply only needs acknowledgement. Other active leases must never replay.
-    pub(super) fn observe(&self, agent: &str, ready: bool) {
-        lock(&self.later).remove(agent);
+    pub(super) fn observe(&self, agent: &str, ready: [bool; 2]) {
+        self.observe_seat(agent, false, ready[0]);
+        self.observe_seat(agent, true, ready[1]);
+    }
+
+    pub(super) fn observe_seat(&self, agent: &str, work: bool, ready: bool) {
+        lock(&self.later).remove(&seat(agent, work));
         let mut waiting = lock(&self.ready);
         if ready {
-            waiting.insert(agent.to_owned());
+            waiting.insert((work, agent.to_owned()));
         } else {
-            waiting.remove(agent);
+            waiting.remove(&(work, agent.to_owned()));
         }
     }
 
@@ -56,7 +72,8 @@ impl OffTabRuntime {
 
     /// Seed once from disk. The crew covers older projects whose mailboxes predate the index.
     /// Later ticks consult only the ready set, even on a ship with many idle agents.
-    pub(super) async fn waiting(&self, state: &InboxState) -> Vec<String> {
+    /// Every talk comes before any work.
+    pub(super) async fn waiting(&self, state: &InboxState) -> Vec<(bool, String)> {
         let _ = self
             .indexed
             .get_or_try_init(|| async {
@@ -80,7 +97,9 @@ impl OffTabRuntime {
                 Ok::<_, Failure>(())
             })
             .await;
-        lock(&self.ready).iter().cloned().collect()
+        let mut waiting: Vec<_> = lock(&self.ready).iter().cloned().collect();
+        waiting.sort();
+        waiting
     }
 
     pub(super) fn is_running(&self, agent_id: &str) -> bool {

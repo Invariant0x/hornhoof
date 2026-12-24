@@ -40,8 +40,9 @@ impl MailboxFile {
         if since <= self.memory.since {
             return self;
         }
-        // The turn that ran goes back to the queue, to be asked how it ended.
-        self.release(since, 0);
+        // The turns that ran go back to the queue, to be asked how it ended.
+        self.release(false, since, 0);
+        self.release(true, since, 0);
         self.memory = Memory {
             since,
             ..Memory::default()

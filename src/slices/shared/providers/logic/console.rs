@@ -19,11 +19,11 @@ pub(super) fn agent_id(id: &str) -> bool {
 }
 
 #[derive(Default)]
-pub(super) struct Hub(Mutex<HashMap<(String, String), Lane>>);
+pub(super) struct Hub(Mutex<HashMap<(String, String, bool), Lane>>);
 impl Hub {
-    fn lane(&self, profile: &str, agent: &str) -> Result<Lane, Failure> {
+    fn lane(&self, profile: &str, agent: &str, task: bool) -> Result<Lane, Failure> {
         let mut map = self.0.lock().map_err(|_| Failure::BAD_GATEWAY)?;
-        let key = (profile.into(), agent.into());
+        let key = (profile.into(), agent.into(), task);
         if let Some(existing) = map.get(&key) {
             return Ok(existing.clone());
         }
@@ -51,7 +51,7 @@ impl Hub {
             .lock()
             .map(|map| {
                 map.iter()
-                    .any(|((p, _), s)| p == id && s.lock().is_ok_and(|s| s.busy))
+                    .any(|((p, ..), s)| p == id && s.lock().is_ok_and(|s| s.busy))
             })
             .unwrap_or(true)
     }
@@ -59,15 +59,16 @@ impl Hub {
         self.0
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .retain(|(_, a), _| a != agent);
+            .retain(|(_, a, _), _| a != agent);
     }
     pub(super) fn forget(&self, id: &str) {
         if let Ok(mut map) = self.0.lock() {
-            map.retain(|(p, _), _| p != id)
+            map.retain(|(p, ..), _| p != id)
         }
     }
-    pub(super) fn reserve(&self, profile: &str, agent: &str) -> Result<Turn, Failure> {
-        let lane = self.lane(profile, agent)?;
+    /// One turn at a time of the agent's talk, and beside it one of a task's (`task`): each has its own line.
+    pub(super) fn reserve(&self, profile: &str, agent: &str, task: bool) -> Result<Turn, Failure> {
+        let lane = self.lane(profile, agent, task)?;
         {
             let mut session = lane.lock().map_err(|_| Failure::BAD_GATEWAY)?;
             if session.busy {

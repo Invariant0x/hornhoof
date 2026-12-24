@@ -1,7 +1,7 @@
 //! An agent passes files itself: what it hands in from a task stays with the task, a colleague gets it only when it
 //! is passed on. Driven as a joined computer's line, in pieces.
 use super::super::hand as handle_in;
-use super::{of_machine, on};
+use super::of_machine;
 use app_platform::storage::{SliceStore, Store};
 use serde_json::{Value, json};
 
@@ -97,25 +97,6 @@ fn a_piece_out_of_order_keeps_nothing() {
     let file = json!({ "do": "put", "name": "plan.png", "from": 5, "data": "AAAA", "done": true });
     assert_eq!(ask(&rig, "mira", None, file)["status"], 409);
     assert!(seen(&rig, "mira", None).is_empty());
-}
-
-#[test]
-fn a_line_told_of_no_task_hands_in_to_the_task_of_the_running_turn() {
-    let rig = rig("on");
-    on("nils", Some("t2"));
-    let id = put(&rig, "nils", None);
-    assert_eq!(
-        seen(&rig, "nils", None),
-        vec![(id, "meeting:task/t2".to_owned())]
-    );
-    on("nils", None);
-    put(&rig, "nils", None);
-    assert!(
-        seen(&rig, "nils", None)
-            .iter()
-            .any(|(_, of)| of == "direct:nils"),
-        "after the turn it stays in the agent's own talk"
-    );
 }
 
 /// What an agent made is kept: it is small beside the copies, and they are what gives way.

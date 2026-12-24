@@ -700,10 +700,10 @@ fn model_settings_are_scoped_and_do_not_overwrite_fixed_profiles() {
 #[test]
 fn native_turns_are_reserved_per_agent_and_provider() {
     let hub = console::Hub::default();
-    let first = hub.reserve("p1", "anna").unwrap();
-    assert!(hub.reserve("p1", "anna").is_err());
-    assert!(hub.reserve("p1", "mira").is_ok());
-    assert!(hub.reserve("p2", "anna").is_ok());
+    let first = hub.reserve("p1", "anna", false).unwrap();
+    assert!(hub.reserve("p1", "anna", false).is_err());
+    assert!(hub.reserve("p1", "mira", false).is_ok());
+    assert!(hub.reserve("p2", "anna", false).is_ok());
     first.begin("Visible");
     assert!(hub.busy("p1"));
     drop(first);

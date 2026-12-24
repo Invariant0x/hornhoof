@@ -45,13 +45,6 @@ pub(super) fn handle(who: &Principal, op: &str, input: Value) -> Result<Value, O
             lines::close(input["token"].as_str().unwrap_or_default());
             Ok(json!({}))
         }
-        "on" => {
-            let agent = input["agent"]
-                .as_str()
-                .ok_or(OperationError::Invalid("agent"))?;
-            lines::on(agent, input["task"].as_str());
-            Ok(json!({}))
-        }
         "agent" => lines::of_machine(&store, input),
         _ => Err(OperationError::UnknownOperation),
     }

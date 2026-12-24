@@ -41,30 +41,6 @@ pub(super) struct VaultLine {
     files: Option<(String, String)>,
 }
 
-/// The mark of the task the running turn is about: an agent's line told of no task works with it (a client's
-/// session keeps the line it was started with over many turns). Taken away when the turn ends, however it does.
-pub(super) struct OnTask(String);
-
-impl OnTask {
-    /// None for a turn without a task. Without an answer the files go to the agent's own talk.
-    pub(super) fn mark(agent: &str, task: Option<&str>) -> Option<Self> {
-        tell_task(agent, Some(task?));
-        Some(Self(agent.to_owned()))
-    }
-}
-
-impl Drop for OnTask {
-    fn drop(&mut self) {
-        tell_task(&self.0, None);
-    }
-}
-
-fn tell_task(agent: &str, task: Option<&str>) {
-    let asked = json!({ "agent": agent, "task": task });
-    let resources = super::super::resources();
-    let _ = app_platform::operations::call(FILES, &itself(), "on", asked, resources);
-}
-
 impl VaultLine {
     /// None when the vault does not answer: the line runs, and has nothing to take from.
     pub(super) fn open(agent: &str, task: Option<&str>) -> Option<Self> {
