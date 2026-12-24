@@ -1720,7 +1720,7 @@ async fn chat_turn(state: &Shared, value: Value, opening: &mut lane::Opening) ->
         .as_str()
         .unwrap_or("standalone")
         .to_owned();
-    let Ok(turn) = state.hub.reserve(&target.id, &agent) else {
+    let Ok(turn) = state.hub.reserve(&target.id, &agent, task.is_some()) else {
         return busy();
     };
     drop(listed);
@@ -1776,8 +1776,6 @@ async fn chat_turn(state: &Shared, value: Value, opening: &mut lane::Opening) ->
             .or_else(|| request["message"].as_str())
             .unwrap_or_default(),
     );
-    // The turn is the agent's one now: what it hands in while it runs goes with its task.
-    let _on_task = vault_line::OnTask::mark(&agent, request["taskId"].as_str());
     let managed = runtime::handles(&target.kind);
     let mut cancel_guard = CancelGuard {
         agent: agent.clone(),

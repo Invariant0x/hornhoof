@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::{
     ActiveLease, Failure, InboxState, MailboxFile, StatusCode, fail, groups, new_claim_id,
-    off_tab_worker, settle_complete, usable_reply,
+    off_tab_worker, settle_complete, usable_reply, work_task,
 };
 
 /// The `turn_outcome` operation of `shared/providers`; `None` when it could not be asked.
@@ -185,8 +185,13 @@ pub(super) async fn answer(
     };
     let (binding, scope) = (meta.binding.clone(), meta.scope.clone());
     let now = state.now();
-    doc.lease = Some(ActiveLease {
-        claim_id: new_claim_id()?,
+    let letters = doc.load_mailbox()?.chronological_letters();
+    let work = letters
+        .iter()
+        .any(|l| letter_ids.contains(&l.id) && work_task(l).is_some());
+    let claim_id = new_claim_id()?;
+    *doc.place(work) = Some(ActiveLease {
+        claim_id: claim_id.clone(),
         holder: "recover".into(),
         letter_ids: letter_ids.to_vec(),
         binding,
@@ -196,6 +201,6 @@ pub(super) async fn answer(
         pause_epoch: None,
         parked_response: None,
     });
-    settle_complete(state, recipient, doc, reply, now).await?;
+    settle_complete(state, recipient, doc, &claim_id, reply, now).await?;
     Ok(())
 }

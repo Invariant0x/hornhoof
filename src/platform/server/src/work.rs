@@ -153,48 +153,55 @@ pub struct Dispatch {
     publication: Publication,
     compile_instructions: Option<InstructionCompiler>,
     extra_compilers: Vec<InstructionCompiler>,
-    in_flight: Arc<Mutex<HashSet<String>>>,
+    in_flight: InFlight,
 }
 
+type InFlight = Arc<Mutex<HashSet<(String, bool)>>>;
+
 struct InFlightGuard {
-    in_flight: Arc<Mutex<HashSet<String>>>,
-    subject: String,
-    finished: bool,
+    in_flight: InFlight,
+    /// The agent, and whether the turn is a task's: one of each may run side by side.
+    turn: (String, bool),
+    /// How it ended; cancelled when nothing says.
+    state: State,
 }
 
 impl InFlightGuard {
-    fn try_start(in_flight: &Arc<Mutex<HashSet<String>>>, subject: &str) -> Option<Self> {
+    fn try_start(in_flight: &InFlight, subject: &str, task: bool) -> Option<Self> {
         let mut active = in_flight
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if !active.insert(subject.to_owned()) {
+        if !active.insert((subject.to_owned(), task)) {
             return None;
         }
         drop(active);
         activity::report(subject, State::Working);
         Some(Self {
             in_flight: in_flight.clone(),
-            subject: subject.to_owned(),
-            finished: false,
+            turn: (subject.to_owned(), task),
+            state: State::Cancelled,
         })
     }
 
     fn finish(mut self, state: State) {
-        self.finished = true;
-        activity::report(&self.subject, state);
+        self.state = state;
     }
 }
 
 impl Drop for InFlightGuard {
     fn drop(&mut self) {
-        if !self.finished {
-            activity::report(&self.subject, State::Cancelled);
-        }
         let mut active = self
             .in_flight
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        active.remove(&self.subject);
+        active.remove(&self.turn);
+        let (subject, task) = &self.turn;
+        // The agent is at work while either turn goes, whatever the other came to.
+        let state = match active.contains(&(subject.clone(), !task)) {
+            true => State::Working,
+            false => self.state,
+        };
+        activity::report(subject, state);
     }
 }
 
@@ -422,7 +429,8 @@ impl Dispatch {
             return Err(DeliveryError::Status(StatusCode::SERVICE_UNAVAILABLE));
         }
 
-        self.send_chat(&bound, body, generation).await
+        self.send_chat(&bound, body, generation, task.is_some())
+            .await
     }
 
     async fn send_chat(
@@ -430,6 +438,7 @@ impl Dispatch {
         bound: &BoundAgent,
         body: String,
         generation: u64,
+        task: bool,
     ) -> Result<TaskReply, DeliveryError> {
         let uri = match &bound.machine_id {
             None => agent_chat_route(),
@@ -440,7 +449,7 @@ impl Dispatch {
         }
         let remote_machine = bound.machine_id.is_some();
 
-        let guard = InFlightGuard::try_start(&self.in_flight, &bound.worker.id)
+        let guard = InFlightGuard::try_start(&self.in_flight, &bound.worker.id, task)
             .ok_or(DeliveryError::Status(StatusCode::LOCKED))?;
         let outcome = self.send_internal(&uri, body, generation).await;
 

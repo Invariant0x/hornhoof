@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::groups::LOUNGE;
-use super::off_tab::{HOLDER, OffTabRuntime};
+use super::off_tab::{self, HOLDER, OffTabRuntime};
 use super::{
     Binding, ClaimMode, ClaimedBatch, DeliveryKind, InboxState, Letter, LetterMeta, claim_inner,
     complete_inner, fail_inner, give_up, keep_hand_in, public_history_for,
@@ -331,31 +331,39 @@ pub(in super::super) async fn tick_once(
         return Vec::new();
     }
     let mut handles = Vec::new();
-    for agent_id in state.off_tab.waiting(state).await {
+    for (work, agent_id) in state.off_tab.waiting(state).await {
         // Who asked one that left the crew hears of it.
         if state.is_excluded(&agent_id) {
             super::groups::turn::bounce(state, &agent_id).await;
             continue;
         }
-        if state.off_tab.is_running(&agent_id) || state.off_tab.in_cooldown(&agent_id) {
+        let seat = off_tab::seat(&agent_id, work);
+        if state.off_tab.is_running(&seat) || state.off_tab.in_cooldown(&seat) {
             continue;
         }
-        if !state.off_tab.try_start(&agent_id) {
+        if !state.off_tab.try_start(&seat) {
             continue;
         }
         handles.push(tokio::spawn(process_agent(
             state.clone(),
             Arc::clone(&runner),
             agent_id,
+            work,
         )));
     }
     handles
 }
 
-async fn process_agent(state: InboxState, runner: Arc<dyn OffTabRunner>, agent_id: String) {
+async fn process_agent(
+    state: InboxState,
+    runner: Arc<dyn OffTabRunner>,
+    agent_id: String,
+    work: bool,
+) {
+    let seat = off_tab::seat(&agent_id, work);
     let _guard = RunGuard {
         runtime: Arc::clone(&state.off_tab),
-        agent_id: agent_id.clone(),
+        agent_id: seat.clone(),
     };
     if state.is_paused() || state.is_excluded(&agent_id) {
         return;
@@ -372,7 +380,7 @@ async fn process_agent(state: InboxState, runner: Arc<dyn OffTabRunner>, agent_i
         return;
     }
     let stamp = state.stamp(&agent_id, &current);
-    if state.off_tab.too_early(&agent_id, state.now(), &stamp) {
+    if state.off_tab.too_early(&seat, state.now(), &stamp) {
         return;
     }
     let Ok(Some(batch)) = claim_inner(
@@ -381,7 +389,7 @@ async fn process_agent(state: InboxState, runner: Arc<dyn OffTabRunner>, agent_i
         current,
         HOLDER,
         DEFAULT_LEASE_TTL_MS,
-        ClaimMode::Worker,
+        ClaimMode::Worker(work),
     )
     .await
     else {
@@ -449,6 +457,11 @@ struct BatchCtx<'a> {
 }
 
 impl BatchCtx<'_> {
+    fn cool(&self) {
+        let seat = off_tab::seat(self.agent_id, self.batch.task.is_some());
+        self.state.off_tab.set_cooldown(&seat);
+    }
+
     async fn fail(&self, msg: &str, code: Option<&str>, ambiguous: bool) {
         // The record keeps only the code once the letter is back in the queue; the letter's text is not told.
         eprintln!(
@@ -487,7 +500,7 @@ impl BatchCtx<'_> {
                 .await;
             }
             Err(DeliveryError::OwnerAction(kind)) => {
-                self.state.off_tab.set_cooldown(self.agent_id);
+                self.cool();
                 let code = owner_action_reason_code(kind.as_deref());
                 self.fail("owner_action_required", Some(code), false).await;
             }
@@ -495,7 +508,7 @@ impl BatchCtx<'_> {
             Err(DeliveryError::Refused(why))
                 if self.batch.task.is_some() && !app_platform::activity::leaving() =>
             {
-                self.state.off_tab.set_cooldown(self.agent_id);
+                self.cool();
                 let claim = &self.batch.claim_id;
                 let _ = give_up(self.state, self.agent_id, claim, &why).await;
             }
@@ -516,7 +529,7 @@ impl BatchCtx<'_> {
             }
             // Another conflict, or the chat refused the request: no model was asked.
             Err(DeliveryError::Refused(_) | DeliveryError::Status(StatusCode::CONFLICT)) => {
-                self.state.off_tab.set_cooldown(self.agent_id);
+                self.cool();
                 self.fail(
                     "Агент ещё занят. Сообщение остаётся в очереди.",
                     app_platform::activity::leaving().then_some("restarting"),
@@ -526,7 +539,7 @@ impl BatchCtx<'_> {
             }
             // F45: refused at a limit before any model was asked, so it waits and goes out by itself.
             Err(DeliveryError::Status(StatusCode::TOO_MANY_REQUESTS)) => {
-                self.state.off_tab.set_cooldown(self.agent_id);
+                self.cool();
                 self.fail(
                     "Достигнут лимит подписки. Сообщение остаётся в очереди.",
                     Some("limit"),
@@ -536,7 +549,7 @@ impl BatchCtx<'_> {
             }
             // Too long to be sent: no model was asked, so no turn is lost.
             Err(DeliveryError::Status(StatusCode::PAYLOAD_TOO_LARGE)) => {
-                self.state.off_tab.set_cooldown(self.agent_id);
+                self.cool();
                 self.fail(
                     "Сообщение слишком длинное для запроса",
                     Some("too_long"),

@@ -39,8 +39,6 @@ struct Kept {
     open: agent_lines::Lines<Holder>,
     /// A file a joined computer is sending in pieces, by agent and name.
     coming: Mutex<HashMap<(String, String), Vec<u8>>>,
-    /// The task each agent's running turn is about.
-    on: Mutex<HashMap<String, String>>,
 }
 static KEPT: OnceLock<Kept> = OnceLock::new();
 fn kept() -> &'static Kept {
@@ -61,24 +59,6 @@ pub(super) fn open(agent: &str, task: Option<&str>) -> Option<Value> {
 
 pub(super) fn close(token: &str) {
     kept().open.close(token);
-}
-
-/// `on {agent, task?}` of the operations: what the running turn of the agent is about, none once it ended. A line outlives
-/// its turn (a client's session keeps the one it was started with), so a line told of no task asks here.
-pub(super) fn on(agent: &str, task: Option<&str>) {
-    let mut on = locked(&kept().on);
-    match task {
-        Some(task) => on.insert(agent.to_owned(), task.to_owned()),
-        None => on.remove(agent),
-    };
-}
-
-/// The holder with the task it is on now.
-fn current(mut holder: Holder) -> Holder {
-    if holder.task.is_none() {
-        holder.task = locked(&kept().on).get(&holder.agent).cloned();
-    }
-    holder
 }
 
 /// Where the files of a task lie: the same conversation its card reads.
@@ -238,7 +218,7 @@ pub(super) fn of_machine(store: &SliceStore, input: Value) -> Result<Value, Oper
     let invalid = || OperationError::Invalid("the input of the operation");
     let FromMachine { agent, task, file } = serde_json::from_value(input).map_err(|_| invalid())?;
     let ask: Ask = serde_json::from_value(file).map_err(|_| invalid())?;
-    let holder = current(Holder { agent, task });
+    let holder = Holder { agent, task };
     let no = |status: u16, words: &str| json!({ "status": status, "body": { "error": words } });
     let yes = |body: Value| json!({ "status": 200, "body": body });
     Ok(match ask {
@@ -302,7 +282,7 @@ fn no(status: u16, words: &str) -> Response {
 fn holder(headers: &HeaderMap) -> Result<Holder, Response> {
     let found = kept().open.holder(headers);
     found
-        .map(|(holder, _)| current(holder))
+        .map(|(holder, _)| holder)
         .ok_or_else(|| no(401, "This line's token does not work."))
 }
 

@@ -171,14 +171,6 @@
     "output": { "url": "the listener on this computer", "token": "the line's own, for Authorization: Bearer" },
     "rule": "GET url gives {files: [{id, name, type, size, in}]}; GET url/get?id= the bytes; POST url/put?name= a file the agent made, kept with the line's task, else in the agent's own talk"
   },
-  "on": {
-    "callers": ["shared/providers"],
-    "serviceActors": { "shared/providers": "providers" },
-    "caller": "shared/providers, as its service account, when a turn of an agent about a task starts and when it ends",
-    "input": { "agent": "the agent of the turn", "task": "the task of the turn; absent when the turn has ended" },
-    "output": {},
-    "rule": "a line of the agent that was told of no task works with this one: what it hands in goes to the task, its list starts with the task's files. A client's session keeps its line over many turns, so the task is told for each and taken away with it"
-  },
   "line_end": {
     "callers": ["shared/providers"],
     "serviceActors": { "shared/providers": "providers" },

@@ -304,3 +304,76 @@ async fn a_work_turn_answers_with_what_it_handed_in() {
     let repeated = op(&fx, "task-turns", "send", letter).await;
     assert_eq!(repeated, Ok(json!({ "state": "completed" })));
 }
+
+/// A task's work and the talk are held apart: the captain is answered while the work runs, and the talk's
+/// worker leaves the work's lease alone.
+#[tokio::test]
+async fn the_talk_goes_on_beside_a_running_work_turn() {
+    let fx = fixture("port-beside");
+    let task = json!({ "id": "t-1", "turn": "work" });
+    let letter = json!({ "agent": "mira", "id": "w-1", "text": "Do it", "task": task });
+    op(&fx, "task-turns", "send", letter).await.unwrap();
+    let gate = std::sync::Arc::new(tokio::sync::Semaphore::new(0));
+    let wait = gate.clone();
+    let runner = super::off_tab_tests::MockRunner::new(&[("mira", binding_a())], move |_, text| {
+        let wait = wait.clone();
+        Box::pin(async move {
+            if text == "Do it" {
+                let _permit = wait.acquire().await;
+            }
+            Ok("Done".to_owned())
+        })
+    });
+    let work = super::off_tab_worker::tick_once(&fx.state, runner.clone()).await;
+    while runner.count() == 0 {
+        tokio::task::yield_now().await;
+    }
+    let asked = fx
+        .send_plain("mira", "m-1", "Where are you?", binding_a())
+        .await;
+    super::off_tab_tests::run_tick(&fx, runner.clone()).await;
+    let talk = fx.letter("mira", &asked).await;
+    assert_eq!(talk["deliveryState"], "completed", "{talk}");
+    let doc = fx.state.load_doc("mira").await.unwrap();
+    assert!(doc.work.is_some() && doc.lease.is_none());
+    gate.add_permits(1);
+    for handle in work {
+        handle.await.unwrap();
+    }
+    let asked = json!({ "agent": "mira", "requestIds": ["w-1"] });
+    let told = op(&fx, "task-turns", "answer", asked).await.unwrap();
+    assert_eq!(told["answers"][0]["state"], "completed", "{told}");
+    assert_eq!(runner.count(), 2);
+}
+
+/// Each place holds one turn: a second talk letter waits, and a pause parks both answers.
+#[tokio::test]
+async fn each_place_holds_one_turn_and_a_pause_parks_both() {
+    let fx = fixture("port-places");
+    let task = json!({ "id": "t-1", "turn": "work" });
+    let letter = json!({ "agent": "mira", "id": "w-1", "text": "Do it", "task": task });
+    op(&fx, "task-turns", "send", letter).await.unwrap();
+    let (_, work) = fx.claim("mira", binding_a(), "tab").await;
+    fx.send_plain("mira", "m-1", "One", binding_a()).await;
+    let (_, talk) = fx.claim("mira", binding_a(), "tab").await;
+    assert_eq!(talk["batch"]["letters"][0]["requestId"], "m-1", "{talk}");
+    fx.send_plain("mira", "m-2", "Two", binding_a()).await;
+    let (status, body) = fx.claim("mira", binding_a(), "tab").await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+
+    fx.set_pause(1);
+    for batch in [&work["batch"], &talk["batch"]] {
+        let done =
+            json!({ "claimId": batch["claimId"], "responseText": "Done", "binding": binding_a() });
+        let access = Some(super::tests::owner_access());
+        let uri = "/mira/complete";
+        let (status, body) = fx
+            .call(axum::http::Method::POST, uri, access, Some(done))
+            .await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    }
+    let doc = fx.state.load_doc("mira").await.unwrap();
+    for held in [&doc.lease, &doc.work] {
+        assert!(held.as_ref().is_some_and(|l| l.parked_response.is_some()));
+    }
+}
