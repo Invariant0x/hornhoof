@@ -1,0 +1,104 @@
+use super::*;
+
+fn board() -> Value {
+    json!({
+        "scope": "Project",
+        "subgoals": [{"id": "data", "title": "Collect data", "reason": "For the report"}],
+        "items": [
+            {"id": "a", "goalId": "data", "title": "Table", "detail": "", "ownerIds": [], "status": "done"},
+        ],
+    })
+}
+
+fn dev() -> Value {
+    json!({"id": "dev", "name": "Anna", "role": "Developer"})
+}
+
+#[test]
+fn a_letter_is_written_for_an_empty_queue_under_agreed_sub_goals() {
+    let dev = dev();
+    let text = letter(&board(), &[&dev]).unwrap().1;
+    assert!(text.contains("- dev «Anna» Developer"), "{text}");
+    assert!(
+        text.contains("- data «Collect data»") && text.contains("- a «Table» done"),
+        "{text}"
+    );
+    for status in ["pending", "active"] {
+        let mut busy = board();
+        busy["items"][0]["status"] = json!(status);
+        assert_eq!(letter(&busy, &[&dev]), None, "{status}");
+    }
+    let mut none = board();
+    none["subgoals"] = json!([]);
+    assert_eq!(letter(&none, &[&dev]), None, "no agreed goal yet");
+}
+
+/// The tasks are saved by the board's own rule, as the tick writes them; what may not be added is left out.
+#[test]
+fn a_reply_adds_what_is_allowed_and_leaves_out_the_rest() {
+    super::super::super::ensure_catalog();
+    let reply = r#"Here: {"action":"tasks","add":[{"goalId":"new","title":"Outside","ownerIds":["dev"]},
+        {"goalId":"data","title":"","ownerIds":["dev"]},{"goalId":"data","title":"Nobody"},
+        {"goalId":"data","title":"Stranger","ownerIds":["ghost"]},
+        {"goalId":"data","title":"Check","acceptanceCriteria":"Totals match","ownerIds":["ghost","dev"]}],
+        "cancel":["a"]}"#;
+    let next = apply(reply, &board(), &[&dev()], 7).0.unwrap();
+    assert_eq!(rows(&next, "items").count(), 2);
+    assert_eq!(next["items"][0]["status"], "done");
+    assert_eq!(next["items"][1]["title"], "Check");
+    assert_eq!(next["items"][1]["ownerIds"], json!(["dev"]));
+    assert_eq!(next["items"][1]["acceptanceCriteria"], "Totals match");
+}
+
+/// A task added by the answer is named by its number, one on the board by its id; a change may set the list.
+#[test]
+fn a_reply_says_what_a_task_follows() {
+    super::super::super::ensure_catalog();
+    let reply = r#"{"action":"tasks","add":[{"goalId":"data","title":"Count","ownerIds":["dev"],"after":["a"]},
+        {"goalId":"data","title":"Check","ownerIds":["dev"],"after":[1]}],
+        "change":[{"id":"a","after":["x"]}]}"#;
+    let next = apply(reply, &board(), &[&dev()], 7).0.unwrap();
+    assert_eq!(next["items"][0]["after"], json!(["x"]));
+    assert_eq!(next["items"][1]["after"], json!(["a"]));
+    assert_eq!(next["items"][2]["after"], json!(["officer-7-0"]));
+}
+
+#[test]
+fn a_reply_without_an_allowed_task_changes_nothing() {
+    super::super::super::ensure_catalog();
+    for reply in [
+        "Nothing to add.",
+        r#"{"action":"crew_vote"}"#,
+        r#"{"action":"tasks","add":[]}"#,
+        r#"{"action":"tasks","add":[{"goalId":"new","title":"Outside","ownerIds":["dev"]}]}"#,
+    ] {
+        assert_eq!(apply(reply, &board(), &[&dev()], 1).0, None, "{reply}");
+    }
+}
+
+#[test]
+fn the_officer_changes_the_board_as_the_captain_does() {
+    super::super::super::ensure_catalog();
+    let mut board = board();
+    let result = json!({"agentId": "dev", "text": "Done", "at": 5});
+    board["items"][0] = json!({"id": "a", "goalId": "data", "title": "Table", "detail": "",
+        "ownerIds": ["dev"], "status": "active", "output": result});
+    let accept = r#"{"action":"tasks","change":[{"id":"a","status":"done"}]}"#;
+    let next = apply(accept, &board, &[], 1).0.unwrap();
+    assert_eq!(next["items"][0]["status"], "done");
+    let back = r#"{"action":"tasks","change":[{"id":"a","remark":"Add totals"}],
+        "goals":[{"id":"send","title":"Send it","reason":"They wait"}]}"#;
+    let next = apply(back, &board, &[], 1).0.unwrap();
+    assert_eq!(next["items"][0]["remark"], "Add totals");
+    assert_eq!(next["items"][0]["returns"], 1);
+    assert_eq!(next["subgoals"][1]["id"], "send");
+    assert_eq!(
+        apply(back, &next, &[], 1).0,
+        None,
+        "read again, it changes nothing"
+    );
+    let forged =
+        r#"{"action":"tasks","change":[{"id":"a","output":{"text":"Mine"}},{"id":"none"}]}"#;
+    assert_eq!(apply(forged, &board, &[], 1).0, None);
+    assert_eq!(apply(forged, &board, &[], 1).1, ["none: no such task"]);
+}

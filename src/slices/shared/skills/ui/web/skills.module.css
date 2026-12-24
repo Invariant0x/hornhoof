@@ -1,0 +1,437 @@
+.shell {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-12);
+  height: 100%;
+  min-height: 0;
+  overflow: auto;
+  color: var(--ui-text);
+  font-family: var(--ui-font, Onest, sans-serif);
+}
+
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--ui-space-12);
+}
+
+.headerText h2 {
+  margin: 0;
+  font: var(--ui-medium) var(--ui-size-heading)/var(--ui-leading-title) var(--ui-display, Tektur, sans-serif);
+  color: var(--ui-glint);
+}
+
+.headerText p {
+  margin: var(--ui-space-4) 0 0;
+  font-size: var(--ui-size-note);
+  color: var(--ui-muted);
+}
+
+.headerActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-8);
+  align-items: center;
+}
+
+.toolbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(160px, 0.8fr) minmax(170px, 0.9fr);
+  gap: var(--ui-space-10);
+  align-items: end;
+}
+
+.bannerRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-10);
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--ui-space-10) var(--ui-space-12);
+  background: var(--ui-elevated);
+  border: var(--ui-border) solid var(--ui-deep);
+}
+
+.bannerRow[data-tone="error"] {
+  border-color: color-mix(in srgb, var(--ui-error) 60%, var(--ui-bg));
+  background: color-mix(in srgb, var(--ui-error) 20%, var(--ui-bg));
+}
+
+.workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.15fr);
+  gap: var(--ui-space-12);
+  flex: 1;
+  min-height: 0;
+  align-items: stretch;
+}
+
+.pane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-12);
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding-right: var(--ui-space-4);
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-10);
+}
+
+.card {
+  --edge: var(--ui-deep);
+  --face: var(--ui-elevated);
+  --frame-cut: 9px;
+  padding: var(--ui-space-12) var(--ui-space-12);
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-8);
+}
+
+.card[data-selected="true"] {
+  --edge: var(--ui-accent);
+  --face: var(--ui-surface);
+}
+
+.cardHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--ui-space-8);
+}
+
+.cardTitle {
+  margin: 0;
+  font: var(--ui-medium) var(--ui-size-large)/var(--ui-leading-row) var(--ui-display, Tektur, sans-serif);
+  color: var(--ui-glint);
+  overflow-wrap: anywhere;
+}
+
+.cardMeta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-6);
+  align-items: center;
+}
+
+.cardDesc {
+  margin: 0;
+  font-size: var(--ui-size-note);
+  color: var(--ui-muted);
+  line-height: var(--ui-leading-text);
+}
+
+.flowChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-6);
+}
+
+.chip {
+  font-size: var(--ui-size-small);
+  padding: var(--ui-space-4) var(--ui-space-8);
+  background: var(--ui-bg);
+  border: var(--ui-border) solid var(--ui-line);
+  color: var(--ui-text);
+}
+
+.chip[data-off="true"] {
+  opacity: 0.55;
+  text-decoration: line-through;
+}
+
+.cardActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-8);
+  margin-top: var(--ui-space-2);
+}
+
+.cardActions button {
+  min-height: 36px;
+  padding: var(--ui-space-6) var(--ui-space-12);
+  font-size: var(--ui-size-note);
+}
+
+.sectionBox {
+  --edge: var(--ui-line-strong);
+  --face: var(--ui-elevated);
+  --frame-cut: 10px;
+  padding: var(--ui-space-12);
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-12);
+}
+
+.sectionTitle {
+  margin: 0;
+  font: var(--ui-medium) var(--ui-size-large)/var(--ui-leading-title) var(--ui-display, Tektur, sans-serif);
+  color: var(--ui-glint);
+}
+
+.slotGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ui-space-10);
+}
+
+.slotCard {
+  padding: var(--ui-space-10);
+  background: var(--ui-bg);
+  border: var(--ui-border) solid var(--ui-line);
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-8);
+}
+
+.slotHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-8);
+  font-size: var(--ui-size-small);
+  font-weight: var(--ui-bold);
+  color: var(--ui-accent);
+}
+
+.checkRow {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-space-6);
+  font-size: var(--ui-size-note);
+  color: var(--ui-text);
+  cursor: pointer;
+}
+
+.checkRow input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  accent-color: var(--ui-accent);
+}
+
+.constraintList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-8);
+}
+
+.constraintItem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-8);
+  padding: var(--ui-space-8) var(--ui-space-10);
+  background: var(--ui-bg);
+  border: var(--ui-border) solid var(--ui-line);
+}
+
+.constraintText {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.constraintText strong {
+  font-size: var(--ui-size-note);
+  color: var(--ui-text);
+}
+
+.constraintText small {
+  font-size: var(--ui-size-small);
+  color: var(--ui-muted);
+}
+
+.thresholdInput {
+  width: 84px;
+  min-height: 36px;
+  padding: var(--ui-space-6) var(--ui-space-8);
+  background: var(--ui-bg);
+  border: var(--ui-border) solid var(--ui-deep);
+  color: var(--ui-text);
+  font: var(--ui-medium) var(--ui-size-note) var(--ui-font, Onest, sans-serif);
+}
+
+.textarea {
+  width: 100%;
+  min-height: 76px;
+  padding: var(--ui-space-10) var(--ui-space-12);
+  background: var(--ui-bg);
+  border: var(--ui-border) solid var(--ui-deep);
+  color: var(--ui-text);
+  font: var(--ui-regular) var(--ui-size-note)/var(--ui-leading-text) var(--ui-font, Onest, sans-serif);
+  resize: vertical;
+}
+
+.textarea:focus-visible {
+  outline: var(--ui-border-bold) solid var(--ui-frame-focus);
+  outline-offset: -2px;
+}
+
+.instructionBlockCard {
+  padding: var(--ui-space-10);
+  background: var(--ui-bg);
+  border: var(--ui-border) solid var(--ui-line);
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-8);
+}
+
+.instructionBlockHead {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-8);
+}
+
+.instructionBlockHead input[type="text"] {
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  padding: var(--ui-space-6) var(--ui-space-10);
+  background: var(--ui-bg);
+  border: var(--ui-border) solid var(--ui-deep);
+  color: var(--ui-text);
+  font: var(--ui-medium) var(--ui-size-note) var(--ui-font, Onest, sans-serif);
+}
+
+.formActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-8);
+  justify-content: flex-end;
+}
+
+.promptPre {
+  margin: 0;
+  padding: var(--ui-space-12);
+  background: var(--ui-bg);
+  border: var(--ui-border) solid var(--ui-line);
+  color: var(--ui-text);
+  font: var(--ui-regular) var(--ui-size-small)/var(--ui-leading-text) ui-monospace, SFMono-Regular, Menlo, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 340px;
+  overflow: auto;
+}
+
+.simGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ui-space-10);
+}
+
+.simChecks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-12);
+}
+
+.resultBox {
+  padding: var(--ui-space-12);
+  background: var(--ui-bg);
+  border: var(--ui-border) solid var(--ui-line-strong);
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-8);
+}
+
+.resultBox[data-status="proposed"] {
+  border-color: color-mix(in srgb, var(--ui-success) 60%, var(--ui-bg));
+}
+
+.resultBox[data-status="blocked"] {
+  border-color: var(--ui-attention);
+}
+
+.stepList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-6);
+}
+
+.stepRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-6);
+  align-items: baseline;
+  font-size: var(--ui-size-small);
+  padding: var(--ui-space-6) var(--ui-space-8);
+  background: var(--ui-elevated);
+  border-left: var(--ui-border-bold) solid var(--ui-line-strong);
+}
+
+.stepRow[data-passed="true"] {
+  border-left-color: var(--ui-success);
+}
+
+.stepRow[data-passed="false"] {
+  border-left-color: var(--ui-error);
+}
+
+.stepRow[data-enabled="false"] {
+  opacity: 0.65;
+  border-left-color: var(--ui-line-strong);
+}
+
+.hashCode {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--ui-size-small);
+  color: var(--ui-accent);
+}
+
+.hint {
+  margin: 0;
+  font-size: var(--ui-size-small);
+  color: var(--ui-muted);
+}
+
+.empty {
+  padding: var(--ui-space-16) var(--ui-space-12);
+  text-align: center;
+  border: var(--ui-border) dashed var(--ui-line);
+  color: var(--ui-muted);
+  font-size: var(--ui-size-note);
+}
+
+@media (max-width: 900px) {
+  .workspace {
+    grid-template-columns: 1fr;
+    flex: none;
+  }
+  .pane {
+    overflow: visible;
+    padding-right: 0;
+  }
+  .toolbar {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 560px) {
+  .slotGrid,
+  .simGrid {
+    grid-template-columns: 1fr;
+  }
+  .headerActions {
+    width: 100%;
+  }
+  .headerActions > * {
+    flex: 1 1 auto;
+  }
+  .sectionBox,
+  .card {
+    padding: var(--ui-space-12);
+  }
+}

@@ -1,0 +1,224 @@
+.instrument {
+  --signal: var(--ice, var(--ui-accent));
+  container: mission / inline-size;
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  pointer-events: auto;
+  color: var(--ink, var(--ui-text));
+  font-variant-numeric: tabular-nums;
+}
+.instrument * {
+  box-sizing: border-box;
+  min-width: 0;
+}
+.display {
+  appearance: none;
+  display: grid;
+  place-items: center;
+  position: relative;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background: radial-gradient(ellipse at center, color-mix(in srgb, color-mix(in srgb, var(--ui-accent) 50%, var(--ui-bg)) 5%, transparent) 0%, transparent 72%);
+  color: inherit;
+  border: 0;
+  text-align: left;
+  font:
+    var(--ui-medium) var(--ui-size-large)/var(--ui-leading-title) Tektur,
+    ui-monospace,
+    monospace;
+}
+button.display {
+  cursor: pointer;
+}
+button.display:focus-visible {
+  outline: var(--ui-border) solid var(--signal);
+  outline-offset: -2px;
+}
+button.display:hover {
+  color: var(--ui-text);
+}
+.signal {
+  width: 24px;
+  height: 24px;
+  color: var(--signal);
+  flex: none;
+  filter: drop-shadow(0 0 6px color-mix(in srgb, var(--ui-accent) 20%, transparent));
+}
+.wait,
+.compact {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  gap: var(--ui-space-12);
+}
+.wait {
+  color: var(--ui-accent);
+  letter-spacing: 0;
+}
+.wait::before,
+.wait::after {
+  content: "";
+  flex: 0 1 62px;
+  max-width: 13%;
+  height: 8px;
+  background:
+    linear-gradient(90deg, transparent 0%, color-mix(in srgb, var(--ui-accent) 50%, transparent) 94%, var(--ui-accent) 94%) center/100% 1px no-repeat,
+    linear-gradient(var(--ui-accent), var(--ui-accent)) right/2px 100% no-repeat;
+  opacity: 0.75;
+}
+.wait::after {
+  transform: rotate(180deg);
+}
+.track {
+  position: relative;
+  flex: none;
+  color: inherit;
+  font:
+    var(--ui-medium) clamp(var(--ui-size-note), 5.6cqw, var(--ui-size-heading))/var(--ui-leading-title) Tektur,
+    Onest,
+    monospace;
+  padding-right: 0.5em;
+  text-shadow: 0 0 10px color-mix(in srgb, var(--ui-accent) 20%, transparent);
+  --typing: calc(var(--letters) * 73ms) steps(var(--letters), end) both;
+}
+.text {
+  display: grid;
+  grid-template-columns: repeat(var(--letters), 0.73em);
+  justify-items: center;
+  animation: reveal var(--typing);
+}
+.track::after {
+  content: "";
+  position: absolute;
+  inset-block: 9%;
+  left: calc(100% - 0.39em);
+  width: 0.36em;
+  background: var(--ui-accent);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--ui-accent) 50%, transparent);
+  animation:
+    print var(--typing),
+    cursor 1.5s ease-in-out infinite;
+}
+@keyframes reveal {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(0);
+  }
+}
+@keyframes print {
+  from {
+    left: 0;
+  }
+  to {
+    left: calc(100% - 0.39em);
+  }
+}
+@keyframes cursor {
+  50% {
+    opacity: 0.28;
+  }
+}
+.instrument[data-paused="true"] .text,
+.instrument[data-paused="true"] .track::after {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .text,
+  .track::after {
+    animation: none;
+  }
+}
+.compact {
+  justify-content: flex-start;
+  padding-inline: var(--ui-space-12);
+}
+.compact strong,
+.reading b,
+.reading small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.compact strong {
+  font-size: clamp(var(--ui-size-body), 4.3cqw, var(--ui-size-heading));
+  font-weight: var(--ui-medium);
+  flex: 1;
+}
+.reading {
+  max-width: 46%;
+  display: grid;
+  gap: var(--ui-space-4);
+  border-left: var(--ui-border) solid color-mix(in srgb, var(--ui-muted) 50%, transparent);
+  padding-left: var(--ui-space-16);
+  text-align: right;
+}
+.reading small {
+  color: var(--ui-muted);
+  font:
+    var(--ui-medium) var(--ui-size-note)/var(--ui-leading-title) var(--ui-font);
+}
+.reading b {
+  font-weight: var(--ui-medium);
+  font-size: clamp(var(--ui-size-large), 5cqw, var(--ui-size-heading));
+  color: var(--signal);
+  text-shadow: 0 0 10px color-mix(in srgb, var(--ui-accent) 20%, transparent);
+}
+@container mission (max-width:355px) {
+  .signal {
+    height: 18px;
+    width: 18px;
+  }
+  .wait,
+  .compact {
+    gap: var(--ui-space-8);
+  }
+  .compact {
+    padding-inline: var(--ui-space-2);
+  }
+  .reading small {
+    font-size: var(--ui-size-small);
+  }
+  .reading {
+    padding-left: var(--ui-space-10);
+  }
+  .wait::before,
+  .wait::after {
+    max-width: 7%;
+  }
+}
+@container mission (max-width:240px) {
+  .signal,
+  .wait::before,
+  .wait::after {
+    display: none;
+  }
+  .compact {
+    display: grid;
+    justify-content: center;
+    justify-items: center;
+    align-content: center;
+    gap: var(--ui-space-4);
+  }
+  .compact strong {
+    max-width: 100%;
+  }
+  .reading {
+    max-width: 100%;
+    padding: 0;
+    border: 0;
+    grid-template-columns: minmax(0, auto) auto;
+    align-items: center;
+    gap: var(--ui-space-6);
+  }
+  .track {
+    font-size: clamp(var(--ui-size-small), 7cqw, var(--ui-size-body));
+  }
+}

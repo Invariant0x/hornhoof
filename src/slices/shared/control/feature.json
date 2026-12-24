@@ -1,0 +1,10 @@
+{
+  "id": "shared/control",
+  "screen": true,
+  "title": "Pause the whole company's work and resume it",
+  "acceptance": [
+    "Switching tabs does not change work state. Time and distance keep running, enabled music plays in the background.",
+    "Only the owner, after explicit confirmation, pauses the project. Cancel does not interrupt work. After the stop no new actions, timers or jobs start, cancellable requests are stopped.",
+    "State and time are shared by tabs and restored on the server. Resuming does not repeat external operations with unknown outcome or catch up on missed firings."
+  ]
+}

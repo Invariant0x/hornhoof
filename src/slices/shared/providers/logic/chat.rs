@@ -1,0 +1,845 @@
+use super::{
+    claude,
+    codex::{self, Setting},
+    console::{self, Turn},
+    failure, lane, native,
+    profiles::Target,
+    runtime::{self, Runtime},
+};
+use app_core::crew_words::{RULES, talk_line};
+use serde_json::{Value, json};
+use std::sync::Arc;
+
+use super::attachments::{self, Place};
+
+use super::{MAX_HISTORY_TOTAL, MAX_MESSAGE, MAX_TEXT};
+const MAX_HISTORY_IN: usize = 100;
+const KEEP_EVENTS: usize = 12;
+pub(super) const REPLY_TOO_LARGE: &str = "Ответ модели слишком большой";
+
+#[derive(Debug, PartialEq)]
+enum Role {
+    User,
+    Assistant,
+}
+
+fn clean(s: &str) -> String {
+    s.chars()
+        .filter(|c| *c == '\n' || *c == '\t' || !c.is_control())
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+fn parse(body: &Value) -> Result<(Vec<(Role, String)>, String), String> {
+    let obj = body
+        .as_object()
+        .ok_or_else(|| "Некорректный запрос.".to_string())?;
+
+    let message = obj
+        .get("message")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| "Сообщение должно быть строкой.".to_string())?;
+    if message.trim().is_empty() {
+        return Err("Сообщение не должно быть пустым.".to_string());
+    }
+    if message.chars().count() > MAX_MESSAGE {
+        return Err("Сообщение слишком длинное.".to_string());
+    }
+
+    let mut history = Vec::new();
+    match obj.get("history") {
+        None | Some(Value::Null) => {}
+        Some(Value::Array(items)) => {
+            if items.len() > MAX_HISTORY_IN {
+                return Err("История слишком длинная.".to_string());
+            }
+            let start = items.len().saturating_sub(KEEP_EVENTS);
+            for item in &items[start..] {
+                let role = match item.get("role").and_then(Value::as_str) {
+                    Some("user") => Role::User,
+                    Some("assistant") => Role::Assistant,
+                    _ => return Err("Некорректная роль в истории.".to_string()),
+                };
+                let text = item
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .map(clean)
+                    .ok_or_else(|| "Некорректный текст в истории.".to_string())?;
+                if text.chars().count() > MAX_TEXT {
+                    return Err("Сообщение в истории слишком длинное.".to_string());
+                }
+                if !text.is_empty() {
+                    history.push((role, text));
+                }
+            }
+        }
+        Some(_) => return Err("История должна быть массивом.".to_string()),
+    }
+    Ok((history, message))
+}
+
+fn unseen_history<'a>(history: &'a [(Role, String)], turn: &Turn) -> &'a [(Role, String)] {
+    let pairs = history.windows(2).enumerate().filter_map(|(i, pair)| {
+        (pair[0].0 == Role::User && pair[1].0 == Role::Assistant).then_some((
+            i + 2,
+            pair[0].1.as_str(),
+            pair[1].1.as_str(),
+        ))
+    });
+    &history[turn.unseen_offset(pairs)..]
+}
+
+/// The rules a chat's prompt opens with: a client with a system place gets them there.
+fn rules(language: &str) -> String {
+    format!("{RULES}\n\n{}", talk_line(language))
+}
+
+fn build_prompt(history: &[(Role, String)], message: &str, language: &str) -> String {
+    let header = format!("{}\n\n", rules(language));
+    let tail = format!("User: {message}\nAssistant:");
+    let mut remaining_bytes =
+        runtime::filters::PROMPT_BYTES.saturating_sub(header.len() + tail.len());
+    let mut remaining_chars = MAX_HISTORY_TOTAL;
+    let mut kept: Vec<(&'static str, String)> = Vec::new();
+    let mut truncated = false;
+    for (role, text) in history.iter().rev() {
+        let shown = clean(&console::visible(text));
+        if shown.is_empty() {
+            continue;
+        }
+        let who = match role {
+            Role::User => "User",
+            Role::Assistant => "Assistant",
+        };
+        let line_bytes = who.len() + 2 + shown.len() + 1;
+        let line_chars = shown.chars().count();
+        if line_bytes > remaining_bytes || line_chars > remaining_chars || line_chars > MAX_TEXT {
+            truncated = true;
+            break;
+        }
+        remaining_bytes -= line_bytes;
+        remaining_chars -= line_chars;
+        kept.push((who, shown));
+    }
+    if truncated && kept.len() > 1 && kept.last().is_some_and(|(who, _)| *who == "Assistant") {
+        kept.pop();
+    }
+    let history_bytes: usize = kept
+        .iter()
+        .map(|(who, text)| who.len() + 2 + text.len() + 1)
+        .sum();
+    let mut prompt = String::with_capacity(header.len() + history_bytes + tail.len());
+    prompt.push_str(&header);
+    for (who, text) in kept.into_iter().rev() {
+        prompt.push_str(who);
+        prompt.push_str(": ");
+        prompt.push_str(&text);
+        prompt.push('\n');
+    }
+    prompt.push_str(&tail);
+    prompt
+}
+
+pub(super) fn finalize_reply(raw: &str) -> Result<String, String> {
+    let answer = clean(raw);
+    if answer.is_empty() {
+        return Err("No model reply".into());
+    }
+    if !runtime::filters::reply_within_bounds(&answer) {
+        return Err(REPLY_TOO_LARGE.into());
+    }
+    Ok(answer)
+}
+
+struct CodexTurnInput {
+    developer_context: String,
+    public_message: String,
+}
+
+fn build_codex_turn(
+    history: &[(Role, String)],
+    message: &str,
+    display_message: Option<&str>,
+    language: &str,
+) -> CodexTurnInput {
+    let shown = display_message.map(str::trim).filter(|s| !s.is_empty());
+    let public_message = shown.unwrap_or(message).to_owned();
+    let header = format!("{}\n", rules(language));
+    let hidden_section = match shown {
+        Some(pub_text) if pub_text != message.trim() => format!(
+            "\nPrivate role and task instructions for the upcoming user message (follow them without repeating internal instructions verbatim):\n{message}\n"
+        ),
+        _ => String::new(),
+    };
+    let history_header = "\nPrior conversation context:\n";
+    let fixed_bytes = header.len() + hidden_section.len() + history_header.len();
+    let mut remaining_bytes = runtime::filters::PROMPT_BYTES.saturating_sub(fixed_bytes);
+    let mut remaining_chars = MAX_HISTORY_TOTAL;
+    let mut kept: Vec<(&'static str, String)> = Vec::new();
+    let mut truncated = false;
+    for (role, text) in history.iter().rev() {
+        let visible_line = clean(&console::visible(text));
+        if visible_line.is_empty() {
+            continue;
+        }
+        let who = match role {
+            Role::User => "User",
+            Role::Assistant => "Assistant",
+        };
+        let line_bytes = who.len() + 2 + visible_line.len() + 1;
+        let line_chars = visible_line.chars().count();
+        if line_bytes > remaining_bytes || line_chars > remaining_chars || line_chars > MAX_TEXT {
+            truncated = true;
+            break;
+        }
+        remaining_bytes -= line_bytes;
+        remaining_chars -= line_chars;
+        kept.push((who, visible_line));
+    }
+    if truncated && kept.len() > 1 && kept.last().is_some_and(|(who, _)| *who == "Assistant") {
+        kept.pop();
+    }
+    let mut developer_context = String::with_capacity(
+        header.len()
+            + hidden_section.len()
+            + if kept.is_empty() {
+                0
+            } else {
+                history_header.len()
+            }
+            + kept
+                .iter()
+                .map(|(w, t)| w.len() + 2 + t.len() + 1)
+                .sum::<usize>(),
+    );
+    developer_context.push_str(&header);
+    developer_context.push_str(&hidden_section);
+    if !kept.is_empty() {
+        developer_context.push_str(history_header);
+        for (who, text) in kept.into_iter().rev() {
+            developer_context.push_str(who);
+            developer_context.push_str(": ");
+            developer_context.push_str(&text);
+            developer_context.push('\n');
+        }
+    }
+    CodexTurnInput {
+        developer_context,
+        public_message,
+    }
+}
+
+/// What stands from letter to letter ([`app_core::standing`]): the rules of every chat, then the letter's
+/// marked parts.
+fn standing_of(message: &str, language: &str) -> Vec<String> {
+    let mut standing = vec![rules(language)];
+    app_core::standing::sift(message, |part| {
+        standing.push(part.to_owned());
+        false
+    });
+    standing
+}
+
+/// The prompt for a client that holds the rules of every chat already.
+fn without_rules(prompt: String, language: &str) -> String {
+    match prompt.strip_prefix(&rules(language)) {
+        Some(rest) => rest.trim_start().to_owned(),
+        None => prompt,
+    }
+}
+
+/// F69 P3: the prompts of a turn on a fleet machine's line, which keeps no marks of what its session has seen:
+/// `prompt` is the message alone (the line's session holds the earlier turns) and `whole` the history and the
+/// message, which a session opened with none of them takes instead (the runtime picks).
+pub(super) fn fleet_prompts(body: &Value) -> Result<(String, String, String), String> {
+    let (history, message) = parse(body)?;
+    let language = body["language"].as_str().unwrap_or("en");
+    let standing = standing_of(&message, language);
+    let message = app_core::standing::sift(&message, |_| false);
+    let asked = |history: &[(Role, String)]| {
+        without_rules(build_prompt(history, &message, language), language)
+    };
+    Ok((asked(&[]), asked(&history), standing.join("\n\n")))
+}
+
+/// What a chat asks of an OpenCode line. The model only when the member chose one (API profiles
+/// take another model): otherwise the line runs with its profile's model, the one opening the
+/// terminal starts and `facts` shows, never one made up here.
+pub(super) fn opencode_call(kind: &str, body: &Value, prompt: &str) -> Value {
+    let mut call = json!({"prompt":prompt});
+    if kind == "api"
+        && let (Some(model), _) = lane::assignment::choice(body)
+    {
+        call["model"] = json!(model)
+    }
+    if kind == "local_model"
+        && let Some(schema) = body.get("responseSchema")
+    {
+        call["responseSchema"] = schema.clone();
+    }
+    call
+}
+
+/// F65 H3: a letter with files to a lane whose CLI receives none (OpenCode in a task's copy) is refused
+/// before the turn, never sent on without them.
+pub(super) const ATTACHMENTS_UNSUPPORTED: &str =
+    "Этот CLI не получает файлы: письмо с файлами не отправлено";
+
+/// A way of calling a model that this profile's kind does not have (409 `profile_not_supported`).
+pub(super) const PROFILE_NOT_SUPPORTED: &str = "Профиль не для этой работы";
+
+/// F45: after a refusal by limit the profile is used up until the reset. The caller is told what the turn left.
+fn failed(
+    profile: &str,
+    since: lane::Since,
+    reason: Option<failure::Reason>,
+    said: String,
+) -> String {
+    if let Some(until) = since.until {
+        super::limits_cache::shared().used_up(profile, until);
+    }
+    failure::left(since.worked, since.until, reason, said)
+}
+
+/// `task`: the executor's turn on a task with a repository (F91): its lane works in the task's copy. The
+/// caller has already refused such a turn for a CLI that has no lane. The lane is that of
+/// [`lane::Cli::for_task`] (the hook-up: an OpenCode runtime's turn on a task goes to OpenCode in the copy,
+/// through the lane's own gateway, never to the runtime's one-off call); without a task, [`lane::Cli::of`].
+pub(super) async fn reply(
+    target: &Target,
+    body: Value,
+    runtime: &Runtime,
+    codex_mgr: &codex::Manager,
+    lanes: &lane::Lanes,
+    turn: &Turn,
+    // The task's copy, and what is called once nothing but asking the client is left (`Guard::sent`).
+    (task, sent): (Option<lane::TaskWork>, &mut lane::Sent<'_>),
+) -> Result<String, String> {
+    // F46 v2: the CLI gets the assigned effort (V1 `effortFor`), the one a card shows as `setting`;
+    // the orchestrator's role level is `xhigh`, fitted to what the model takes.
+    let choice = lane::assignment::request_choice(&body);
+    let officer = app_platform::documents::first_officer("shared/crew");
+    let role = lane::assignment::role_of(&turn.agent, officer.as_deref());
+    let body = lane::assignment::fit_request(&target.kind, &target.id, body, role);
+    let (history, message) = parse(&body)?;
+    let cli = match task {
+        Some(_) => lane::Cli::for_task(&target.kind),
+        None => lane::Cli::of(&target.kind),
+    };
+    let language = body["language"].as_str().unwrap_or("en").to_owned();
+    let standing = standing_of(&message, &language);
+    // Turns before this one are counted before their program tidies its old journals away.
+    super::tokens::later(&target.home, &target.kind);
+    if codex::takes_copy(&target.kind) {
+        // MEDIA: Codex gets a letter's files by path, and its images as items of the turn too.
+        let display = body["displayMessage"].as_str().map(str::to_owned);
+        let files =
+            attachments::for_turn(Place::Codex, &turn.agent, history, message, display).await?;
+        let (history, message) = (files.history, files.message);
+        // Real Codex app-server thread lane: persist one thread per (profile, employee),
+        // inject private context once per turn as hidden developer item, and send only
+        // the public displayMessage on turn/start. Never fall back to exec --ephemeral.
+        // Seam 3: a task's turn goes on its task's own line, in its copy; any other on the employee's.
+        let task_id = task.as_ref().map(|work| work.task.clone());
+        let context = if codex_mgr.has_live_thread_in(&target.id, &turn.agent, task_id.as_deref()) {
+            unseen_history(&history, turn)
+        } else {
+            &history
+        };
+        let input = build_codex_turn(
+            context,
+            &message,
+            files.display.as_deref(),
+            body["language"].as_str().unwrap_or("en"),
+        );
+        let model = Setting::from_model(body["model"].as_str());
+        let effort = Setting::from_effort(body["effort"].as_str());
+        sent(None)?;
+        let answer = codex_mgr
+            .reply_in(
+                target,
+                codex::Said {
+                    developer_context: &input.developer_context,
+                    public_message: &input.public_message,
+                    images: &files.images,
+                    standing: &standing,
+                },
+                model,
+                effort,
+                turn,
+                task,
+            )
+            .await?;
+        // What Codex said it took for the thread is kept for the card after a restart.
+        if let Some(facts) = codex_mgr.actual_in(&target.id, &turn.agent, task_id.as_deref()) {
+            lane::facts_cache::observe(&target.id, &turn.agent, &choice, &facts);
+        }
+        let reply = finalize_reply(&answer)?;
+        attachments::report(&turn.agent, "codex", files.outcomes).await;
+        return Ok(reply);
+    }
+    // OpenCode persists its own (profile, agent) session, so send only the
+    // unseen public suffix after the latest already-successful pair on this
+    // lane (or bounded public context from the caller when there is no match).
+    // A Claude lane is one live TUI session: it already holds the earlier conversation.
+    let mut rewritten = false;
+    let native = match cli {
+        Some(cli) => {
+            if standing.len() > 1 && matches!(cli, lane::Cli::Claude | lane::Cli::OpenCode) {
+                let work = task.as_ref().map(|work| work.task.as_str());
+                rewritten = lane::stand(&target.id, &turn.agent, cli, work, &standing.join("\n\n"));
+            }
+            Some(claude_lane(target, &body, cli, lanes, turn, task).await?)
+        }
+        None => None,
+    };
+    // MEDIA: a lane gets a letter's files copied into its work folder; OpenCode's chat, which has no lane,
+    // into the slice's folder for the agent. The note names the full path.
+    let place = match &native {
+        Some((line, _)) => Place::Lane(line.work_dir()),
+        None => Place::Own,
+    };
+    // The letter is what the client has not been given in its system place: a line says what it was started
+    // with, OpenCode's chat takes the block beside every message; any other gets the letter whole.
+    let system_place = match &native {
+        Some((line, _)) => matches!(line.cli(), lane::Cli::Claude | lane::Cli::OpenCode),
+        None => runtime::handles(&target.kind),
+    };
+    // An OpenCode line reads that file for every request, so it has all that was just written into it.
+    let knows = |part: &str| match &native {
+        Some((line, _)) => {
+            (rewritten && line.cli() == lane::Cli::OpenCode && line.stood()) || line.knows(part)
+        }
+        None => true,
+    };
+    let message = if system_place {
+        app_core::standing::sift(&message, |part| !knows(part))
+    } else {
+        app_core::standing::sift(&message, |_| true)
+    };
+    let holds_rules = system_place && knows(&standing[0]);
+    let asked = |history: &[(Role, String)], message: &str| {
+        let prompt = build_prompt(history, message, &language);
+        match holds_rules {
+            true => without_rules(prompt, &language),
+            false => prompt,
+        }
+    };
+    let cli = cli
+        .map(lane::Cli::name)
+        .or_else(|| runtime::handles(&target.kind).then_some("opencode"));
+    let files = attachments::for_turn(place, &turn.agent, history, message, None).await?;
+    let (history, message) = (files.history, files.message);
+    let continuing = match &native {
+        Some((_, fresh)) => !fresh,
+        None => runtime::handles(&target.kind),
+    };
+    let context = if continuing {
+        unseen_history(&history, turn)
+    } else {
+        &history
+    };
+    let prompt = asked(context, &message);
+    let answer = if let Some((line, _)) = native {
+        // F72: the line that holds this letter's turn is known to whoever asks how it ended.
+        let key = body["requestId"]
+            .as_str()
+            .map(|id| super::replay::key(&target.id, &turn.agent, id));
+        let mut held = |trace| {
+            if let Some(key) = &key {
+                lane::outcome::asking(key.clone(), &line);
+            }
+            sent(trace)
+        };
+        // Dropped before the answer (the order of a machine broken off): the CLI is told to stop.
+        let cut = lane::Cut::new(&line);
+        let answer = line.ask_marked(&prompt, &mut held).await;
+        cut.over();
+        super::limits_cache::after_turn(line.clone(), target.id.clone());
+        let answer = match answer {
+            Ok(answer) => answer,
+            Err(error) => {
+                let reason = line.failure();
+                return Err(match line.left() {
+                    Some(since) => failed(&target.id, since, reason, error),
+                    None => failure::marked(reason, error),
+                });
+            }
+        };
+        // What the CLI reported (Claude's journal, Antigravity's status line) is kept.
+        let facts = line.actual().await;
+        lane::facts_cache::observe(&target.id, &turn.agent, &choice, &facts);
+        answer
+    } else if runtime::handles(&target.kind) {
+        let mut call = opencode_call(&target.kind, &body, &prompt);
+        // A session the runtime opens with no checkpoint has seen none of it: it takes the whole history.
+        call["whole"] = json!(asked(&history, &message));
+        call["system"] = json!(standing.join("\n\n"));
+        sent(None)?;
+        let out = runtime
+            .call(target, &turn.agent, "chat", call)
+            .await
+            .map_err(|status| {
+                if status == super::capacity::FULL {
+                    return lane::BUSY.to_string();
+                }
+                let said = match status {
+                    axum::http::StatusCode::PAYLOAD_TOO_LARGE => REPLY_TOO_LARGE,
+                    _ => "OpenCode unavailable",
+                };
+                failure::marked(failure::Reason::of(status.as_u16()), said.into())
+            })?;
+        if out["unprimed"] == true {
+            // Its lane starts from this turn: no earlier pair counts as seen.
+            turn.reset_completed();
+        }
+        // F91: the model OpenCode answered with, kept as any other line's report.
+        let model = out["model"].as_str().map(str::to_owned);
+        let via = lane::runtime_facts::Via::Protocol;
+        let facts = lane::runtime_facts::RuntimeFacts::reported(model, None, via);
+        lane::facts_cache::observe(&target.id, &turn.agent, &choice, &facts);
+        out["reply"].as_str().unwrap_or_default().to_owned()
+    } else {
+        return Err(PROFILE_NOT_SUPPORTED.into());
+    };
+    let reply = finalize_reply(&answer)?;
+    if let Some(cli) = cli {
+        attachments::report(&turn.agent, cli, files.outcomes).await;
+    }
+    Ok(reply)
+}
+
+/// The native TUI lane that does this employee's work with this profile (started on first use).
+async fn claude_lane(
+    target: &Target,
+    body: &Value,
+    cli: lane::Cli,
+    lanes: &lane::Lanes,
+    turn: &Turn,
+    task: Option<lane::TaskWork>,
+) -> Result<(Arc<lane::NativeLane>, bool), String> {
+    let spec = match cli {
+        lane::Cli::Claude => {
+            let (model, effort) = claude::options(body)?;
+            lane::Spec {
+                cli,
+                bin: claude::Client::installed().binary().to_path_buf(),
+                lead: vec![],
+                model: model.map(str::to_owned),
+                effort: effort.map(str::to_owned),
+            }
+        }
+        _ => native::lane_spec(cli, body)?,
+    };
+    let work = (
+        target.id.clone(),
+        turn.agent.clone(),
+        cli,
+        task.as_ref().map(|t| t.task.clone()),
+    );
+    // "auto" is named too; a turn that says nothing keeps what runs.
+    let named = |key: &str| body[key].as_str().is_some_and(|v| !v.is_empty());
+    lanes
+        .end_other(
+            &work,
+            named("model").then_some(spec.model.as_deref()),
+            named("effort").then_some(spec.effort.as_deref()),
+        )
+        .await;
+    let (found, fresh) = lanes.ensure_in(target, &turn.agent, spec, task).await?;
+    if fresh {
+        turn.reset_completed();
+    }
+    Ok((found, fresh))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn an_opencode_chat_names_only_a_model_the_member_chose() {
+        // Nothing chosen, or "auto": no model, the line runs with its profile's (never "gpt-5").
+        for body in [json!({}), json!({"model": "auto"}), json!({"model": ""})] {
+            let call = opencode_call("api", &body, "Привет");
+            assert_eq!(call, json!({"prompt": "Привет"}), "{body}");
+        }
+        let chosen = json!({"model": "gpt-5-mini", "effort": "low"});
+        assert_eq!(
+            opencode_call("api", &chosen, "Привет"),
+            json!({"prompt": "Привет", "model": "gpt-5-mini"})
+        );
+        // Other OpenCode profiles take no model from a chat at all.
+        assert!(
+            opencode_call("local_model", &chosen, "x")
+                .get("model")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn the_constant_block_goes_to_the_system_place_and_not_into_the_letter() {
+        let letter = format!(
+            "{}\nnews of today\n\nПривет",
+            app_core::standing::mark("how to use the vault")
+        );
+        let body = json!({"message": letter, "history": [], "language": "ru"});
+        let (prompt, whole, system) = fleet_prompts(&body).unwrap();
+        assert_eq!(system, format!("{}\n\nhow to use the vault", rules("ru")));
+        for asked in [prompt, whole] {
+            assert!(
+                asked.contains("news of today") && asked.contains("Привет"),
+                "{asked}"
+            );
+            assert!(!asked.contains("how to use the vault"), "{asked}");
+            assert!(!asked.contains(RULES), "{asked}");
+        }
+    }
+
+    #[test]
+    fn prompt_validation() {
+        assert!(parse(&json!({"message": "   ", "history": []})).is_err());
+        assert!(
+            parse(&json!({"message": "привет", "history": [{"role": "system", "text": "x"}]}))
+                .is_err()
+        );
+        assert!(parse(&json!({"message": "я".repeat(MAX_MESSAGE + 1)})).is_err());
+        let prompt = format!("  \n{}\n", "я".repeat(MAX_MESSAGE - 4));
+        assert_eq!(parse(&json!({"message":prompt})).unwrap().1, prompt);
+
+        let items: Vec<Value> = (0..20)
+            .map(|i| json!({"role": if i % 2 == 0 { "user" } else { "assistant" }, "text": format!("т{i}")}))
+            .collect();
+        let (history, message) = parse(&json!({"message": "привет", "history": items})).unwrap();
+        assert_eq!(history.len(), KEEP_EVENTS);
+        assert_eq!(history[0].1, "т8");
+        let prompt = build_prompt(&history, &message, "ru");
+        assert!(prompt.ends_with("User: привет\nAssistant:"));
+        assert!(!prompt.contains("JSON"));
+        assert!(prompt.contains("Write to people and to each other in Russian,"));
+        // A language the screen does not offer yet is named by its code.
+        assert!(build_prompt(&[], "Hello", "zh").contains("in zh,"));
+        // Explicit separate plan request from first-officer passes through intact.
+        let plan = build_prompt(
+            &[],
+            "Return only JSON matching {\"goal\":\"string\"}.",
+            "en",
+        );
+        assert!(plan.contains("Return only JSON matching"));
+        assert!(!plan.starts_with("If a JSON"));
+    }
+
+    #[test]
+    fn reply_bound_preserves_valid_proposals_and_rejects_oversized() {
+        // 12,000-char Cyrillic proposal (previously silently truncated at 8,000) stays intact.
+        let valid_proposal = format!("{{\"plan\":\"{}\"}}", "п".repeat(12_000));
+        assert_eq!(finalize_reply(&valid_proposal).unwrap(), valid_proposal);
+
+        // The byte ceiling passes whole; past it the answer is too large, never cut.
+        let exact = "я".repeat(runtime::filters::REPLY_BYTES / 2);
+        assert_eq!(finalize_reply(&exact).unwrap(), exact);
+        let over = format!("{exact}я");
+        assert_eq!(finalize_reply(&over).unwrap_err(), REPLY_TOO_LARGE);
+    }
+
+    #[test]
+    fn runtime_hand_off_across_profiles_and_no_duplicate_within_lane() {
+        let hub = console::Hub::default();
+        let hist_ab = vec![
+            (Role::User, "Control word is ALBATROSS-42".to_string()),
+            (Role::Assistant, "Noted ALBATROSS-42".to_string()),
+        ];
+
+        // Turn 1 completes on (air, hugo).
+        let t1 = hub.reserve("air", "hugo", false).unwrap();
+        t1.begin("Control word is ALBATROSS-42");
+        // In-flight start() must not count as already-successful before complete().
+        assert_eq!(unseen_history(&hist_ab, &t1), hist_ab.as_slice());
+        t1.complete("Noted ALBATROSS-42");
+        drop(t1);
+
+        // Turn 2 on the same (air, hugo) lane sends no duplicate transcript.
+        let t2 = hub.reserve("air", "hugo", false).unwrap();
+        t2.begin("Follow-up on air");
+        let same_lane = unseen_history(&hist_ab, &t2);
+        assert!(same_lane.is_empty());
+        let same_prompt = build_prompt(same_lane, "Follow-up on air", "en");
+        assert!(!same_prompt.contains("ALBATROSS-42"));
+        assert!(same_prompt.ends_with("User: Follow-up on air\nAssistant:"));
+        drop(t2);
+
+        // Reassigning Hugo to studio-lab gets bounded public context from caller.
+        let t3 = hub.reserve("studio-lab", "hugo", false).unwrap();
+        t3.begin("What is the control word?");
+        let reassigned = unseen_history(&hist_ab, &t3);
+        assert_eq!(reassigned, hist_ab.as_slice());
+        let handoff_prompt = build_prompt(reassigned, "What is the control word?", "en");
+        assert!(handoff_prompt.contains("User: Control word is ALBATROSS-42\n"));
+        assert!(handoff_prompt.contains("Assistant: Noted ALBATROSS-42\n"));
+        t3.complete("ALBATROSS-42");
+        drop(t3);
+
+        // Switching back to (air, hugo) sends only the unseen suffix after the matched pair.
+        let hist_with_suffix = vec![
+            (Role::User, "Control word is ALBATROSS-42".to_string()),
+            (Role::Assistant, "Noted ALBATROSS-42".to_string()),
+            (Role::User, "What is the control word?".to_string()),
+            (Role::Assistant, "ALBATROSS-42".to_string()),
+        ];
+        let t4 = hub.reserve("air", "hugo", false).unwrap();
+        t4.begin("Back on air");
+        assert_eq!(
+            unseen_history(&hist_with_suffix, &t4),
+            &hist_with_suffix[2..]
+        );
+        drop(t4);
+
+        // Server restart (fresh Hub) falls back to caller public context.
+        let restarted = console::Hub::default();
+        let t5 = restarted.reserve("air", "hugo", false).unwrap();
+        t5.begin("After restart");
+        assert_eq!(
+            unseen_history(&hist_with_suffix, &t5),
+            hist_with_suffix.as_slice()
+        );
+        drop(t5);
+
+        // Credential lines in caller history are scrubbed while normal words remain intact.
+        let leaky = vec![(
+            Role::User,
+            "Check task-list\nAuthorization: Bearer secret-999\nsk-live-secret-123456".to_string(),
+        )];
+        let scrubbed = build_prompt(&leaky, "Continue", "en");
+        assert!(scrubbed.contains("Check task-list"));
+        assert!(!scrubbed.contains("secret-999"));
+        assert!(!scrubbed.contains("sk-live-secret-123456"));
+    }
+
+    #[test]
+    fn old_empty_and_oversized_histories_preserve_whole_newest_turns_and_message() {
+        let hub = console::Hub::default();
+
+        // Empty history stays empty.
+        let t_empty = hub.reserve("p1", "hugo", false).unwrap();
+        t_empty.begin("Hello");
+        assert!(unseen_history(&[], &t_empty).is_empty());
+        let empty_prompt = build_prompt(&[], "Hello", "en");
+        assert!(empty_prompt.ends_with("User: Hello\nAssistant:"));
+        drop(t_empty);
+
+        // Old history evicted past lane capacity (or never seen) falls back to caller context.
+        for i in 0..70 {
+            let t = hub.reserve("p1", "hugo", false).unwrap();
+            t.begin(&format!("q{i}"));
+            t.complete(&format!("a{i}"));
+        }
+        let old_hist = vec![
+            (Role::User, "q0".to_string()),
+            (Role::Assistant, "a0".to_string()),
+        ];
+        let t_old = hub.reserve("p1", "hugo", false).unwrap();
+        t_old.begin("Check old");
+        assert_eq!(unseen_history(&old_hist, &t_old), old_hist.as_slice());
+        let latest_hist = vec![
+            (Role::User, "q69".to_string()),
+            (Role::Assistant, "a69".to_string()),
+        ];
+        assert!(unseen_history(&latest_hist, &t_old).is_empty());
+        drop(t_old);
+
+        // Oversized UTF-8 history with max Cyrillic message keeps newest whole turn and full message.
+        let max_cyrillic = "я".repeat(runtime::filters::PROMPT_BYTES / 2 - 6_000);
+        let oversized_utf8 = vec![
+            (Role::User, "ж".repeat(10_000)),
+            (Role::Assistant, "old-answer".to_string()),
+            (Role::User, "keep-user".to_string()),
+            (Role::Assistant, "keep-assistant".to_string()),
+        ];
+        let bounded = build_prompt(&oversized_utf8, &max_cyrillic, "ru");
+        assert!(bounded.len() <= runtime::filters::PROMPT_BYTES);
+        assert!(bounded.contains("User: keep-user\nAssistant: keep-assistant\n"));
+        assert!(!bounded.contains("old-answer"));
+        assert!(bounded.ends_with(&format!("User: {max_cyrillic}\nAssistant:")));
+
+        // Oversized 4-byte emoji history stays under PROMPT_BYTES preserving newest whole turns.
+        let emoji_history: Vec<(Role, String)> = (0..6)
+            .map(|i| {
+                let role = if i % 2 == 0 {
+                    Role::User
+                } else {
+                    Role::Assistant
+                };
+                (role, format!("m{i}-{}", "🚀".repeat(4_000)))
+            })
+            .collect();
+        let long = "x".repeat(runtime::filters::PROMPT_BYTES - 40_000);
+        let emoji_prompt = build_prompt(&emoji_history, &long, "en");
+        assert!(emoji_prompt.len() <= runtime::filters::PROMPT_BYTES);
+        assert!(emoji_prompt.contains("m5-"));
+        assert!(emoji_prompt.contains("m4-"));
+        assert!(!emoji_prompt.contains("m0-"));
+        assert!(emoji_prompt.ends_with(&format!("User: {long}\nAssistant:")));
+
+        // ASCII history exceeding MAX_HISTORY_TOTAL drops oldest whole turns without shortening message.
+        let ascii_history: Vec<(Role, String)> = (0..8)
+            .map(|i| {
+                let role = if i % 2 == 0 {
+                    Role::User
+                } else {
+                    Role::Assistant
+                };
+                (role, format!("t{i}-{}", "a".repeat(6_000)))
+            })
+            .collect();
+        let ascii_prompt = build_prompt(&ascii_history, "Current question", "en");
+        assert!(ascii_prompt.len() <= runtime::filters::PROMPT_BYTES);
+        assert!(ascii_prompt.contains("t7-"));
+        assert!(ascii_prompt.contains("t6-"));
+        assert!(!ascii_prompt.contains("t0-"));
+        assert!(ascii_prompt.ends_with("User: Current question\nAssistant:"));
+
+        // Current message itself is never silently shortened even when it leaves zero room for history.
+        let huge_msg = "🚀".repeat(runtime::filters::PROMPT_BYTES / 4);
+        let no_room = build_prompt(&old_hist, &huge_msg, "en");
+        assert!(!no_room.contains("User: q0"));
+        assert!(no_room.ends_with(&format!("User: {huge_msg}\nAssistant:")));
+    }
+
+    #[test]
+    fn codex_turn_splits_hidden_role_prompt_and_public_display_message() {
+        let hist = vec![
+            (Role::User, "Earlier Bearer secret-tok-12345".to_string()),
+            (Role::Assistant, "Earlier reply".to_string()),
+        ];
+        let full = "Role: First Officer. Hidden instructions.\nUser asked: Привет, план?";
+        let turn = build_codex_turn(&hist, full, Some("Привет, план?"), "en");
+        assert_eq!(turn.public_message, "Привет, план?");
+        assert!(turn.developer_context.contains("in English,"));
+        assert!(turn.developer_context.contains("Hidden instructions."));
+        assert!(turn.developer_context.contains("Earlier reply"));
+        assert!(!turn.developer_context.contains("secret-tok-12345"));
+
+        // Plain turn without separate displayMessage keeps message public and omits duplicate wrapper.
+        let plain = build_codex_turn(&[], "Hello team", None, "en");
+        assert_eq!(plain.public_message, "Hello team");
+        assert!(
+            !plain
+                .developer_context
+                .contains("Private role and task instructions")
+        );
+    }
+
+    /// A letter with the crew's context around it, about 200 KB: the provider is given all of it, beside a
+    /// history at its most.
+    #[test]
+    fn a_large_message_is_in_the_prompt_whole_beside_a_full_history() {
+        let message = "Экипаж и навыки. ".repeat(6_000);
+        let history = vec![(Role::Assistant, "x".repeat(MAX_HISTORY_TOTAL))];
+        let prompt = build_prompt(&history, &message, "ru");
+        assert!(prompt.contains(&message), "{}", prompt.len());
+        assert!(prompt.contains(&history[0].1));
+    }
+}

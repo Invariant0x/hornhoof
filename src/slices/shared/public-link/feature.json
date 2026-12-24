@@ -1,0 +1,11 @@
+{
+  "id": "shared/public-link",
+  "screen": true,
+  "title": "Get and change the project address",
+  "acceptance": [
+    "On project creation an address of 14 random characters is issued automatically. After restart it comes up with the same key.",
+    "In settings any member sees the address, copies it or chooses a free name. There is no off switch. A taken name does not change the current address.",
+    "Already connected machines use a permanent address when the name changes. The administrator address is read-only.",
+    "The registration key is stored encrypted. The temporary setting is removed after start."
+  ]
+}

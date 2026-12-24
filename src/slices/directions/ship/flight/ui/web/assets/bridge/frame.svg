@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 960" width="1600" height="960" preserveAspectRatio="none" fill="none">
+ <defs>
+   <linearGradient id="alloy" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#394956"/><stop offset=".06" stop-color="#121f2c"/><stop offset=".6" stop-color="#0c1520"/><stop offset="1" stop-color="#070c14"/></linearGradient>
+   <linearGradient id="face" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#192735"/><stop offset=".17" stop-color="#101b28"/><stop offset=".78" stop-color="#0a121f"/><stop offset="1" stop-color="#1b2c3c"/></linearGradient>
+   <linearGradient id="blade"><stop stop-color="#101b26"/><stop offset=".35" stop-color="#33424f"/><stop offset="1" stop-color="#0b1521"/></linearGradient>
+   <linearGradient id="rise" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#8cb8de" stop-opacity="0"/><stop offset=".36" stop-color="#7898b5" stop-opacity=".7"/><stop offset="1" stop-color="#a0c0dd"/></linearGradient>
+   <linearGradient id="top"><stop stop-color="#304457"/><stop offset=".25" stop-color="#5c7791"/><stop offset=".5" stop-color="#92b0c9"/><stop offset=".75" stop-color="#5c7791"/><stop offset="1" stop-color="#304457"/></linearGradient>
+   <filter id="shine" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="3.4"/></filter>
+   <g id="leftwing">
+     <path d="M0 382L10 506V670Q10 684 16 700L33 741V796Q33 805 43 814L69 838V960H0Z" fill="url(#blade)" opacity=".93"/>
+     <path d="M12 294V620Q12 637 18 650L42 710Q47 723 47 738V773Q47 788 60 800L90 826" stroke="url(#rise)" stroke-width="1.2"/>
+     <path d="M20 343V620Q20 631 24 641L51 707Q56 721 56 733V766Q56 782 68 791L99 817" stroke="url(#rise)" opacity=".36"/>
+     <path d="M2 415L10 496V660L33 728V790Q33 808 48 819L82 848" stroke="url(#rise)" stroke-width="1.5"/>
+     <path d="M12 590V623Q12 635 18 650L29 677" stroke="#8de3fc" stroke-width="2" filter="url(#shine)"/>
+     <path d="M12 590V623Q12 635 18 650L29 677" stroke="#8de3fc" stroke-width="1.5"/>
+     <path d="M0 85H35L60 63H267L300 77H428L447 72H572" stroke="#829fba" stroke-opacity=".36"/>
+     <path d="M1 405V161Q1 144 14 130L20 124V100L60 64" stroke="url(#rise)" opacity=".69"/>
+     <path d="M60 63h67" stroke="#9fbed5" stroke-width="1.6"/>
+   </g>
+   <g id="fins" stroke="#94b7cb" stroke-width="1.35" opacity=".65">
+     <path d="M0 0l12 13m-5-13 12 13m-5-13 12 13m-5-13 12 13m-5-13 12 13m-5-13 12 13m-5-13 12 13m-5-13 12 13"/>
+   </g>
+ </defs>
+ <use href="#leftwing"/><use href="#leftwing" transform="translate(1600 0) scale(-1 1)"/>
+ <path fill="url(#alloy)" stroke="url(#top)" stroke-width="1.5" d="M-4 755L65 819Q80 833 104 833H376Q391 833 402 839L465 865H1135L1198 839Q1209 833 1224 833H1496Q1520 833 1535 819L1604 755V966H-4Z"/>
+ <path fill="#030810" d="M0 782L62 835L392 841L451 867H1150L1208 841L1538 835L1600 782V960H0Z"/>
+ <path fill="url(#face)" stroke="#384d61" d="M-4 794L55 842Q63 848 78 848H376Q392 848 402 852L463 877H1137L1198 852Q1209 848 1224 848H1522Q1537 848 1545 842L1604 794V964H-4Z"/>
+ <path d="M0 796L65 851L390 852L460 881H1140L1210 852H1535L1600 796" stroke="#7992a4" opacity=".24"/>
+ <path fill="#101c28" stroke="#40576c" d="M0 943H381L460 860Q470 850 489 850H1111Q1130 850 1140 860L1219 943H1600V966H0Z"/>
+ <path fill="#08101a" stroke="#283e51" d="M0 952H389L467 871Q476 862 493 862H1107Q1124 862 1133 871L1211 952H1600V965H0Z"/>
+ <path d="M381 943L460 860Q470 850 489 850H1111Q1130 850 1140 860L1219 943" stroke="url(#top)" stroke-width="1.45"/>
+ <path d="M471 854L492 850H599M1129 854L1108 850H1001" stroke="#98ddf0" stroke-width="1.4"/>
+ <path d="M747 851H853" stroke="#8bd5f5" stroke-width="5" filter="url(#shine)" opacity=".45"/>
+ <path d="M747 851H853" stroke="#c4f1ff" stroke-width="2"/>
+ <path d="M0 819L34 850Q43 858 43 871V929L59 945M1600 819L1566 850Q1557 858 1557 871V929L1541 945" stroke="#5a7084"/>
+ <path d="M33 867V908M1567 867V908" stroke="#9ce0fc" stroke-width="3" filter="url(#shine)"/>
+ <path d="M33 867V908M1567 867V908" stroke="#a4d6ec" stroke-width="1.5"/>
+ <path d="M79 841H247M1353 841H1521" stroke="#adc7db" stroke-width="1.5"/>
+ <path d="M244 875V923" stroke="#314658"/>
+ <use href="#fins" transform="translate(59 929) scale(.78 .54)"/><use href="#fins" transform="translate(1541 929) scale(-.78 .54)"/>
+ <path d="M0 79H41M1559 79H1600" stroke="#6c859d"/>
+</svg>

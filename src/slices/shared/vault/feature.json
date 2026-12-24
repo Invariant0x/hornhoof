@@ -1,0 +1,13 @@
+{
+  "id": "shared/vault",
+  "screen": true,
+  "title": "Project vault",
+  "acceptance": [
+    "The owner adds, changes and deletes records: name, site or service, login (may be empty), password or key. Names do not repeat.",
+    "The password or key is stored sealed with the ship key and after saving is not shown on screen or in responses.",
+    "A running agent lane gets an address and its own token in the environment: list of names and take by name with a reason; refused without a reason. The token works while the lane lives.",
+    "An agent on another computer of the ship takes the same way: its listener asks the ship, that computer stores no keys; the ship gives only while it holds an order to that computer for that agent.",
+    "The record log says who added, changed or took it and when.",
+    "An agent has one notes text (up to 32 KB): a running lane reads and rewrites it whole, also from another computer; others' notes are inaccessible, resetting the agent's memory erases them."
+  ]
+}
