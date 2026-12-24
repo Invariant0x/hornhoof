@@ -1,0 +1,31 @@
+{
+  "id": "shared/providers",
+  "screen": false,
+  "title": "Subscriptions",
+  "acceptance": [
+    "The captain chooses Claude, Codex, Kimi, GLM, Antigravity, API or a local model. The assignment stores the verified profile's ID.",
+    "Claude sign-in goes through the official client. The link is checked before display, the one-time code goes only to the active process. Code and system data are never written to chat history.",
+    "A stale or foreign attempt cannot finish or cancel a new sign-in. Cancel, refusal and timeout delete the temporary directory. A confirmed profile can be reused or deleted.",
+    "A profile can be chosen on the local server or on an explicitly assigned machine. An unknown path does not fall back to a local profile.",
+    "Chat uses exactly the passed profile and its counter regardless of the choice in another window. A paid send is not repeated automatically.",
+    "Supported model and level are passed to the client. Every client in every turn runs in full mode: the container is the boundary. Claude offers Sonnet, Opus and Haiku subject to model capabilities.",
+    "The embedded form supports English, Russian and Brazilian Portuguese. Sign-in data does not reach browser storage or error responses.",
+    "A new subscription appears in the list after confirmation via CLI. Cancels and failed attempts consume no slots. Deletion on a remote machine is unavailable.",
+    "A limits request requires the profile identifier. For Claude only recent client events with a known share and reset time are used. No data, no estimate.",
+    "A letter and reply up to 1 MB are passed whole. When the request lacks room, old history is dropped.",
+    "OpenAI Chat Completions or Anthropic Messages setup checks address and model through a private OpenCode process. For GLM the parameters are fixed; for a local server the key is optional.",
+    "A terminal window attaches to a profile and employee pair. Viewing spends no extra calls, starts no shell and does not resend a message.",
+    "The captain types in their agent's terminal on a connected computer as on the ship; the ship's pause and threshold apply, a paired one does not type.",
+    "For the current employee and profile pair a model via OpenCode gets the missing public dialogue context. On profile switch the conversation thread is kept; resending the full session is not required.",
+    "A Claude Code refusal over the subscription limit (by log fields, not words) marks the profile spent until the named reset time, 30 minutes if none; the agent moves to reserve or waits. A refusal before work starts answers 429 with code subscription_cap and reset time, the letter leaves by itself; after tools have run the answer stays 502 and the letter has unknown outcome.",
+    "At the project's subscription threshold a new turn is neither started nor counted: chat and profile check answer 429 with code subscription_cap, a fleet machine gets a limit refusal, and Enter in the terminal sends no new request. A running turn and an answer to a recognised CLI question pass.",
+    "Claude sign-in is done with setup-token. The one-year token lies only in the profile home with mode 0600, does not reach responses, logs or errors and replaces the former sign-in after CLI confirmation. A cancelled or failed attempt does not change a working profile.",
+    "After a new sign-in to a profile its lanes end: the next turn or terminal starts with the new sign-in, chat passes the new lane the conversation history.",
+    "No client asks about trusting the folder a lane works in: its own or a task copy, on the ship or a connected computer. Claude does not ask about the no-permissions mode either.",
+    "Claude, Codex, Kimi and OpenCode versions update by themselves at server start and once a day, for clients with a connected subscription; the owner also takes a new version by button. Antigravity is not updated: its publisher has no version list with checksums.",
+    "A new version is put into use only after checking the registry sha512, a `--version` match and a trial run without an account: Hornhoof recognises the sign-in screen or input line, and Claude setup-token gives an acceptable link. Otherwise the previous version stays. A wrong version, a known bad screen or a rejected link are final; silence within the allotted time is retried by the next daily run and the button and is final after the third time.",
+    "A busy agent is not interrupted: its lane is replaced after the turn. The previous version stays until the next server start or next update: a running turn works from it. Versions count against the allotted disk; a download that does not fit is rejected with code client_update_no_space.",
+    "A client missing from the image is downloaded by the server from the publisher in the version the release was built with, checking archive and file sums: at start for connected subscriptions and before sign-in or a new lane. Waiters share one download; a failure names the reason and is retried by button.",
+    "A downloaded client's checksum is verified at server start and before each new lane. Limit: the agent in the container runs as the same user as the server and can change the personal folder; a sum from the same folder does not protect against that, nor against a compromised publisher."
+  ]
+}

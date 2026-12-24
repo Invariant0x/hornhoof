@@ -1,0 +1,1165 @@
+/* The platform's portrait in this list's size, weight and corner. */
+span.photo {
+  width: var(--portrait, 44px);
+  height: var(--portrait, 44px);
+  font: var(--ui-medium) var(--initial, var(--ui-size-large))/1 var(--ui-display);
+  --ui-cut: var(--cut, none);
+}
+.roster {
+  --columns: 1.25fr 0.82fr 0.8fr 0.94fr 1.7fr;
+  padding-bottom: var(--ui-space-6);
+}
+.roster[data-list="subscriptions"] {
+  --columns: minmax(150px, 0.62fr) 96px 340px minmax(200px, 2fr) 30px;
+}
+.roster[data-list="machines"] {
+  --columns: minmax(150px, 0.7fr) 84px 316px minmax(260px, 1.7fr) 18px;
+}
+.roster[data-list="machines"] .arrow {
+  grid-column: -2;
+}
+.roster section + section {
+  margin-top: var(--ui-space-16);
+}
+.roster .title {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-8);
+  margin-bottom: var(--ui-space-10);
+  color: var(--ui-text);
+}
+.title svg {
+  color: var(--ui-muted);
+}
+.roster .title span {
+  margin-left: 0;
+}
+.title::after {
+  content: "";
+  height: 1px;
+  flex: 1;
+  background: linear-gradient(90deg, var(--border), transparent);
+  margin-left: var(--ui-space-6);
+}
+.records {
+  display: grid;
+  gap: var(--ui-space-8);
+}
+.roster[data-list="subscriptions"] .records {
+  grid-auto-rows: 1fr;
+}
+/* The members' grid follows its own width, not the panel's or the page's: beside an open card the list column is
+ * narrow even on a wide screen (452px at 1512×862). A track is at least --member-min (portrait, name and role side by
+ * side) and at least a third of the row, so auto-fill holds one, two or at most three columns; no @media or
+ * @container sets them. auto-fill fits floor((W + gap) / (track + gap)) tracks, track = max(290, (W − 2·gap) / 3):
+ * with gap 12 one column below 2·290 + 12 = 592px (452px → 1, the name keeps 452 − 122 − 8 − 15 − 14 = 293px), two
+ * from 592px, three from 3·290 + 2·12 = 894px, and never more. */
+.roster[data-list="members"] {
+  --member-min: 290px;
+  --records-gap: 12px;
+}
+.roster[data-list="members"] .records {
+  grid-template-columns: repeat(
+    auto-fill,
+    minmax(min(100%, max(var(--member-min), (100% - 2 * var(--records-gap)) / 3)), 1fr)
+  );
+  gap: var(--records-gap);
+}
+.roster .member {
+  --portrait: 50px;
+  padding: var(--ui-space-12);
+  gap: var(--ui-space-12);
+}
+.roster .member[data-agent="true"] {
+  --portrait: clamp(88px, 8.15cqi, 122px);
+  padding: var(--ui-space-8) var(--ui-space-16) var(--ui-space-8) var(--ui-space-8);
+}
+.member[data-agent="true"] .photo {
+  --initial: 32px;
+}
+.member[data-agent="true"] .photo > span,
+.member[data-agent="true"] .photo::before {
+  box-shadow: inset 0 -9px 22px color-mix(in srgb, var(--ui-bg) 20%, transparent);
+}
+.member[data-agent="true"] .photo svg {
+  width: 40%;
+  height: 40%;
+  opacity: 0.65;
+}
+.bio {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  align-self: stretch;
+  padding-block: var(--ui-space-2);
+}
+.name {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-8);
+}
+.name strong {
+  font:
+    var(--ui-medium) var(--ui-size-title)/var(--ui-leading-title) var(--ui-display);
+}
+.name svg,
+.roster .arrow {
+  width: 15px;
+  height: 15px;
+  color: var(--ui-muted);
+}
+.name strong,
+.role,
+.identifier strong,
+.identifier small {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.role {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--ui-muted);
+  font-size: var(--ui-size-note);
+  margin-top: var(--ui-space-4);
+}
+.task {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  padding: 0;
+  font-size: var(--ui-size-body);
+  line-height: var(--ui-leading-row);
+  color: var(--ui-text);
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.dim {
+  color: var(--ui-muted);
+}
+.heading,
+.roster .record {
+  display: grid;
+  grid-template-columns: var(--columns);
+  gap: var(--ui-space-12);
+  align-items: center;
+  padding: var(--ui-space-16);
+  font-size: var(--ui-size-body);
+  overflow-wrap: anywhere;
+}
+.roster .heading {
+  padding-block: var(--ui-space-8);
+  color: var(--soft);
+  font-size: var(--ui-size-note);
+  margin-bottom: var(--ui-space-6);
+}
+.roster .identifier {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-12);
+}
+.identifier strong {
+  font-size: var(--ui-size-large);
+}
+.identifier small {
+  margin-top: var(--ui-space-4);
+  font-size: var(--ui-size-note);
+  color: var(--soft);
+}
+.badge {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  flex: none;
+  background: var(--ui-line);
+  color: var(--ui-accent);
+  clip-path: var(--cut);
+}
+.badge svg {
+  width: 21px;
+  height: 21px;
+}
+.state {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-8);
+  color: var(--soft);
+  font-size: var(--ui-size-note);
+}
+.state::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: currentColor;
+}
+.state[data-on="true"] {
+  color: var(--good);
+}
+.state[data-warn] {
+  color: var(--warn);
+}
+.state[data-on="true"]::before {
+  box-shadow: 0 0 7px color-mix(in srgb, var(--ui-success) 50%, transparent);
+}
+.quota {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: var(--ui-space-10) var(--ui-space-16);
+}
+.meter {
+  color: var(--ui-muted);
+  display: grid;
+  gap: var(--ui-space-6);
+  font-size: var(--ui-size-small);
+  --signal: var(--ice);
+}
+.meter[data-level="warning"] {
+  --signal: var(--warn);
+}
+.meter[data-level="exhausted"] {
+  --signal: var(--ui-error);
+}
+.quota[data-both="false"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+.meter > span:first-child {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-6);
+  white-space: nowrap;
+}
+.meter b {
+  font:
+    var(--ui-medium) var(--ui-size-body)/1 var(--ui-display);
+  color: var(--signal);
+}
+.track {
+  position: relative;
+  overflow: hidden;
+  display: block;
+  height: 7px;
+  background: var(--ui-deep);
+  mask: repeating-linear-gradient(90deg, var(--ui-shade) 0 calc(10% - 2px), transparent calc(10% - 2px) 10%);
+}
+.track > span {
+  display: block;
+  height: 100%;
+  background: var(--signal);
+}
+.meterMeta {
+  display: grid;
+  gap: var(--ui-space-4);
+}
+.remaining {
+  color: var(--ui-text);
+  line-height: var(--ui-leading-title);
+}
+.meter[data-level="exhausted"] .remaining {
+  color: var(--signal);
+}
+.reset {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--ui-space-6);
+  color: var(--soft);
+  font-size: var(--ui-size-small);
+  line-height: var(--ui-leading-title);
+  overflow-wrap: anywhere;
+  grid-column: 1/-1;
+}
+.loading {
+  display: grid;
+  gap: var(--ui-space-8);
+  color: var(--soft);
+  font-size: var(--ui-size-small);
+}
+.updating {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.loading .track::after,
+:is(.groups, .quota):has(> .updating) .track::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 20%, var(--ice) 50%, transparent 80%);
+  animation: scan 1.55s ease-in-out infinite;
+}
+:is(.groups, .quota):has(> .updating) .track::after {
+  opacity: 0.4;
+}
+@keyframes scan {
+  from { transform: translateX(-80%); }
+  to { transform: translateX(80%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .loading .track::after,
+  :is(.groups, .quota):has(> .updating) .track::after {
+    animation: none;
+  }
+}
+
+@container crew (max-width:1120px) {
+  .roster .member[data-agent="true"] {
+    --portrait: 102px;
+    gap: var(--ui-space-12);
+    padding-right: var(--ui-space-12);
+  }
+  .roster[data-list="members"] {
+    --records-gap: 8px;
+  }
+  .name strong {
+    font-size: var(--ui-size-large);
+  }
+  .task {
+    font-size: var(--ui-size-note);
+  }
+  .heading,
+  .roster .record {
+    gap: var(--ui-space-10);
+    padding-inline: var(--ui-space-10);
+    font-size: var(--ui-size-note);
+  }
+  .roster .identifier {
+    gap: var(--ui-space-10);
+  }
+  .roster .badge {
+    width: 34px;
+    height: 34px;
+  }
+  .quota {
+    column-gap: var(--ui-space-10);
+  }
+}
+@container crew (max-width:965px) {
+  .roster .member[data-agent="true"] {
+    --portrait: clamp(98px, 14.1cqi, 131px);
+  }
+  .roster .heading {
+    display: none;
+  }
+  .roster:not([data-list="members"]) .records {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--ui-space-10);
+  }
+  .roster .record {
+    grid-template-columns: 1.3fr 1fr;
+    gap: var(--ui-space-12) var(--ui-space-10);
+    padding: var(--ui-space-16);
+  }
+  .roster[data-list="machines"] .record {
+    grid-template-columns: minmax(0, 1fr) minmax(76px, 28%);
+  }
+  .roster .identifier {
+    grid-area: 1/1;
+  }
+  .roster .arrow {
+    display: none;
+  }
+  .roster .state {
+    grid-area: 1/2;
+    justify-self: end;
+  }
+  .roster .resources {
+    grid-column: 1 / -1;
+    border-top: var(--ui-border) solid var(--border);
+    padding-top: var(--ui-space-10);
+  }
+  .roster .quota {
+    grid-column: 1/-1;
+    border-top: var(--ui-border) solid var(--border);
+    padding-top: var(--ui-space-12);
+    column-gap: var(--ui-space-16);
+  }
+  .roster .quota .meter {
+    font-size: var(--ui-size-note);
+  }
+  .roster .quota[data-caption]::before {
+    content: attr(data-caption);
+    color: var(--soft);
+    grid-column: 1/-1;
+  }
+}
+@container crew (max-width:720px) {
+  .roster .member[data-agent="true"] {
+    --portrait: 85px;
+    gap: var(--ui-space-10);
+  }
+  .roster .record {
+    padding: var(--ui-space-12);
+  }
+}
+@container crew (max-width:645px) {
+  .roster[data-list] .records {
+    grid-template-columns: 1fr;
+    gap: var(--ui-space-8);
+  }
+  .roster .member[data-agent="true"] {
+    --portrait: clamp(78px, 23cqi, 102px);
+  }
+  .roster .member {
+    padding: var(--ui-space-10);
+    gap: var(--ui-space-12);
+  }
+  .role {
+    font-size: var(--ui-size-small);
+  }
+  .roster .title {
+    margin-bottom: var(--ui-space-8);
+  }
+  .task {
+    font-size: var(--ui-size-note);
+  }
+  .roster .identifier strong {
+    font-size: var(--ui-size-large);
+  }
+  .roster .record {
+    padding: var(--ui-space-12) var(--ui-space-12);
+  }
+  .name strong {
+    font-size: var(--ui-size-large);
+  }
+}
+@container crew (max-width:320px) {
+  .roster .member[data-agent="true"] {
+    --portrait: 73px;
+  }
+  .identifier strong {
+    font-size: var(--ui-size-body);
+  }
+  .quota {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@container crew (min-width:646px) {
+  .roster[data-group="department"] {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--ui-space-16) var(--ui-space-12);
+  }
+  .roster[data-group="department"] section {
+    margin: 0;
+  }
+  .roster[data-group="department"] .records {
+    grid-template-columns: 1fr;
+  }
+}
+@container crew (min-width:966px) {
+  .roster[data-group="department"] {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.roster .member {
+  display: flex;
+  align-items: center;
+  text-align: left;
+}
+
+.member .bio {
+  display: flex;
+  gap: 0;
+  align-items: stretch;
+  justify-content: center;
+  flex-direction: column;
+  height: 100%;
+  text-align: left;
+  min-width: 0;
+  min-height: 0;
+  background: none;
+  outline-offset: -1px;
+}
+
+/* The inset bevel follows the outer one at a constant one-pixel distance. */
+.roster :is(.member, .account, .chip) {
+  --edge: var(--ui-line);
+  --face: linear-gradient(112deg, var(--ui-surface), var(--ui-elevated) 78%);
+  color: var(--ink);
+}
+.roster :is(.member, .account, .chip):is(:hover, :focus-within) {
+  --edge: color-mix(in srgb, var(--ui-accent) 50%, var(--ui-bg));
+  --face: linear-gradient(120deg, var(--ui-surface), var(--ui-elevated));
+}
+.roster .member[data-pending="true"] {
+  --edge: var(--ui-line-strong);
+  --face: linear-gradient(115deg, var(--ui-surface), var(--ui-elevated));
+}
+.member[data-pending] .bio {
+  height: auto;
+}
+.approval {
+  display: grid;
+  gap: var(--ui-space-6);
+  margin-top: var(--ui-space-10);
+  color: var(--ice);
+  font-size: var(--ui-size-small);
+  line-height: var(--ui-leading-row);
+  overflow-wrap: anywhere;
+}
+.approval::after {
+  content: "";
+  height: 6px;
+  background: linear-gradient(90deg, var(--ui-deep) 32%, var(--ice) 50%, var(--ui-deep) 68%) 50% 0 / 240% 100%;
+  mask-image: repeating-linear-gradient(115deg, var(--ui-shade) 0 8px, transparent 8px 11px);
+}
+/* A hire that failed needs attention and is not being worked on: no runway. */
+.approval[data-unfit] {
+  color: var(--ui-attention);
+}
+.approval[data-unfit]::after {
+  content: none;
+}
+/* Its button keeps the left edge of the lines above. */
+.member .bio .drop {
+  align-self: flex-start;
+  padding-inline: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .approval::after {
+    animation: runway 1.8s linear infinite;
+  }
+}
+@keyframes runway {
+  from { background-position: 115% 0; }
+  to { background-position: -15% 0; }
+}
+.roster .account {
+  display: flex;
+  flex-direction: column;
+}
+.account .record {
+  width: 100%;
+  flex: 1;
+}
+.roster .moves {
+  grid-column: 1 / -1;
+  display: grid;
+}
+.account .staff {
+  display: grid;
+  gap: var(--ui-space-8);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--ui-accent) 15%, transparent);
+  padding: var(--ui-space-12) var(--ui-space-16);
+  margin-inline: var(--ui-border);
+  background: color-mix(in srgb, var(--ui-bg) 20%, transparent);
+  margin-bottom: var(--ui-border);
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 8.4px), calc(100% - 8.4px) 100%, 0 100%);
+}
+.roster .settings {
+  flex: none;
+  gap: var(--ui-space-8);
+  padding: var(--ui-space-4) var(--ui-space-8);
+  color: var(--ui-text);
+  font-size: var(--ui-size-note);
+}
+.settings svg {
+  width: 16px;
+  height: 16px;
+}
+.staff > div {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--ui-space-8) var(--ui-space-12);
+}
+.staff .place {
+  --provider-size: 16px;
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-6);
+  min-width: 108px;
+  color: var(--soft);
+  font-size: var(--ui-size-note);
+}
+.place svg,
+.place img {
+  width: 14px;
+  height: 14px;
+}
+.staff > [data-target="ready"] {
+  background: color-mix(in srgb, color-mix(in srgb, var(--ui-accent) 50%, var(--ui-bg)) 20%, transparent);
+}
+.roster .chips {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ui-space-8);
+  font-size: var(--ui-size-note);
+}
+.chips .chip {
+  display: flex;
+  align-items: center;
+  --portrait: 27px;
+  --initial: var(--ui-size-small);
+  --edge: var(--ui-line-strong);
+  --face: var(--ui-surface);
+  max-width: 100%;
+  min-height: 39px;
+  padding: var(--ui-space-6) var(--ui-space-12) var(--ui-space-6) var(--ui-space-6);
+  gap: var(--ui-space-8);
+  font-size: var(--ui-size-body);
+}
+.chips .chip strong {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chips .chip .photo {
+  --ui-cut: polygon(0 5px, 5px 0, 100% 0, 100% calc(100% - 5px), calc(100% - 5px) 100%, 0 100%);
+}
+.chips .chip:disabled {
+  opacity: 1;
+  padding-inline: var(--ui-space-10);
+}
+.chip:disabled svg {
+  display: none;
+}
+.chips .chip > svg,
+.member .grip svg {
+  height: 17px;
+  width: 16px;
+  color: var(--ui-accent);
+}
+.roster [draggable="true"],
+.roster [data-moving="true"] .bio,
+.roster .member .grip {
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grab;
+}
+.roster .member .grip {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 32px;
+  min-height: 32px;
+  color: var(--ui-accent);
+}
+.roster .member .grip:hover svg,
+.roster .chip:hover svg {
+  color: var(--ice);
+}
+.roster [data-moving="true"] .name {
+  padding-right: var(--ui-space-24);
+}
+.roster .member[data-carry="true"],
+.roster .chip[data-carry="true"] {
+  opacity: 0.48;
+}
+.roster .account[data-target="available"] {
+  --edge: color-mix(in srgb, var(--ui-accent) 50%, var(--ui-bg));
+}
+.roster .account[data-target="ready"] {
+  --edge: var(--ice);
+  --face: var(--ui-surface);
+}
+.roster section[data-target="available"] > .title {
+  color: var(--ice);
+}
+.roster section[data-target="ready"] {
+  background: color-mix(in srgb, color-mix(in srgb, var(--ui-accent) 50%, var(--ui-bg)) 20%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, color-mix(in srgb, var(--ui-accent) 50%, var(--ui-bg)) 20%, transparent);
+}
+.roster section[data-target="ready"] .member,
+.roster section[data-target="ready"] .chip {
+  --face: var(--ui-surface);
+  --edge: var(--ice);
+}
+.roster .vacant {
+  border: var(--ui-border) dashed var(--ui-line-strong);
+  padding: var(--ui-space-24) var(--ui-space-10);
+  color: var(--soft);
+  font-size: var(--ui-size-note);
+  text-align: center;
+}
+.chooser {
+  border: 0;
+  background: transparent;
+  width: min(360px, calc(100vw - 32px));
+  padding: 0;
+  margin: auto;
+  color: var(--ink);
+  font:
+    var(--ui-regular) var(--ui-size-large)/var(--ui-leading-row) var(--ui-font);
+}
+.chooser::backdrop {
+  background: color-mix(in srgb, var(--ui-bg) 75%, transparent);
+}
+.chooser > div {
+  --edge: color-mix(in srgb, var(--ui-accent) 50%, var(--ui-bg));
+  --face: var(--ui-elevated);
+  display: flex;
+  flex-direction: column;
+  max-height: min(74dvh, 470px);
+}
+.chooser header,
+.chooser .options button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-8);
+}
+.chooser header {
+  padding: var(--ui-space-12) var(--ui-space-12) var(--ui-space-12) var(--ui-space-16);
+  background: var(--ui-surface);
+}
+.chooser header strong {
+  font: var(--ui-medium) var(--ui-size-title) var(--ui-display);
+}
+.chooser header button {
+  width: 38px;
+  justify-content: center;
+  color: var(--ui-accent);
+}
+.chooser span {
+  display: grid;
+  gap: var(--ui-space-4);
+}
+.chooser small {
+  color: var(--soft);
+  font-size: var(--ui-size-small);
+}
+.options {
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--ui-space-6);
+}
+.chooser .options button {
+  width: 100%;
+  padding: var(--ui-space-10) var(--ui-space-12);
+  min-height: 44px;
+}
+.chooser .options button:hover:enabled {
+  background: var(--ui-surface);
+}
+.chooser .options button[aria-current="true"] {
+  color: var(--good);
+  opacity: 1;
+}
+@container crew (max-width:965px) {
+  .account .staff {
+    padding: var(--ui-space-10) var(--ui-space-12);
+  }
+  .roster[data-list="subscriptions"] .record {
+    grid-template-columns: minmax(0, 1fr) auto 30px;
+  }
+  .roster .record > [data-flow] {
+    grid-column: 1 / -1;
+  }
+  .account .record > .settings {
+    grid-area: 1 / 3;
+  }
+  .account .chips {
+    flex: 1 1 100%;
+    gap: var(--ui-space-6);
+  }
+  .roster .chips .chip {
+    min-height: 42px;
+    font-size: var(--ui-size-note);
+    padding-right: var(--ui-space-10);
+    gap: var(--ui-space-6);
+  }
+  .member .grip svg {
+    width: 18px;
+    height: 18px;
+  }
+}
+
+.roster .task {
+  margin-top: var(--ui-space-12);
+  font-size: var(--ui-size-note);
+  line-height: var(--ui-leading-row);
+  color: var(--ui-text);
+}
+.root + .root {
+  margin-top: var(--ui-space-24);
+}
+.roster .ownerNode,
+.roster .node {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-10);
+}
+.roster .ownerNode {
+  --portrait: 35px;
+  --initial: var(--ui-size-large);
+  font-size: var(--ui-size-body);
+  min-height: 39px;
+}
+.roster .ownerNode strong {
+  font:
+    var(--ui-medium) var(--ui-size-title) var(--ui-display);
+}
+.roster .ownerNode > span:not(.photo),
+.roster .node > span {
+  color: var(--soft);
+  font-size: var(--ui-size-note);
+}
+.roster .ownerNode > svg,
+.roster .node > svg:last-child {
+  width: 14px;
+  height: 14px;
+  color: var(--ui-muted);
+}
+.branch {
+  /* The line to a row is as long as the row stands off: it ends on the row. */
+  --reach: var(--ui-space-24);
+  position: relative;
+  padding: var(--ui-space-6) 0 0 var(--reach);
+  margin-left: var(--ui-space-16);
+}
+.branch::before,
+.branch:not(:last-child)::after {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: var(--reach);
+  height: 24px;
+  border-color: var(--ui-line-strong);
+  border-style: solid;
+  border-width: 0 0 var(--ui-border) var(--ui-border);
+  border-bottom-left-radius: 0;
+  content: "";
+  pointer-events: none;
+}
+.branch:not(:last-child)::after {
+  height: 100%;
+  border-bottom: none;
+  border-radius: 0;
+}
+.roster .ownerNode[data-quiet] {
+  --portrait: 24px;
+  --initial: var(--ui-size-small);
+  min-height: 28px;
+  gap: var(--ui-space-10);
+  font-size: var(--ui-size-small);
+}
+.roster .ownerNode[data-quiet] strong {
+  font: var(--ui-medium) var(--ui-size-note) var(--ui-font);
+}
+.roster:not([data-list="members"]) .root + .root {
+  margin-top: var(--ui-space-12);
+}
+/* The titles stand over their columns: the rows are indented by the tree's lines. */
+@container crew (min-width: 966px) {
+  .roster:not([data-list="members"]) .heading {
+    margin-left: 40px;
+  }
+}
+@container crew (max-width: 645px) {
+  .roster .account .record .quota {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+/* With a mouse the chips of an opened row are small; a finger keeps the large ones. */
+@media (pointer: fine) {
+  .roster .staff .chips .chip {
+    --portrait: 20px;
+    --initial: var(--ui-size-small);
+    min-height: 28px;
+    padding-block: var(--ui-space-2);
+    gap: var(--ui-space-6);
+    font-size: var(--ui-size-note);
+  }
+  .staff .chips .chip svg {
+    width: 14px;
+    height: 14px;
+  }
+}
+.roster .node {
+  font-size: var(--ui-size-body);
+  min-height: 36px;
+}
+.roster .node > svg:first-child {
+  width: 16px;
+  height: 16px;
+  color: var(--ui-accent);
+}
+.roster .node .disabled {
+  color: var(--warn);
+}
+.roster .node .devices {
+  display: flex;
+  gap: var(--ui-space-6);
+  align-items: center;
+}
+.node .devices svg {
+  width: 14px;
+  height: 14px;
+}
+.roster .branch .records {
+  margin-top: var(--ui-space-4);
+}
+.roster .branch .vacant {
+  padding: var(--ui-space-10);
+  text-align: left;
+  border: 0;
+  background: color-mix(in srgb, var(--ui-elevated) 50%, transparent);
+}
+.roster .idle {
+  padding-block: var(--ui-space-12) var(--ui-space-4);
+  margin-top: var(--ui-space-16);
+  border-top: var(--ui-border) solid var(--border);
+  min-height: 70px;
+}
+.roster article[data-target="available"]:is(.branch, .idle) .node,
+.roster .idle[data-target="available"] .title {
+  color: var(--ice);
+}
+.roster article[data-target="ready"]:is(.branch, .idle) {
+  background: color-mix(in srgb, color-mix(in srgb, var(--ui-accent) 50%, var(--ui-bg)) 20%, transparent);
+}
+.roster article[data-target="ready"] .member {
+  --face: var(--ui-surface);
+  --edge: var(--ice);
+}
+.roster .node > span,
+.roster .node > strong,
+.roster .ownerNode > span,
+.roster .ownerNode > strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.roster .node > strong {
+  max-width: 52%;
+}
+@container crew (max-width:645px) {
+  .branch {
+    --reach: var(--ui-space-12);
+    margin-left: var(--ui-space-8);
+  }
+  .roster .node,
+  .roster .ownerNode {
+    gap: var(--ui-space-6);
+  }
+  .roster .node > strong {
+    font-size: var(--ui-size-note);
+  }
+  .roster .node > span,
+  .roster .ownerNode > span:not(.photo) {
+    font-size: var(--ui-size-small);
+  }
+  .roster .task {
+    margin-top: var(--ui-space-8);
+  }
+  .roster .member .grip {
+    top: 0;
+    right: 0;
+    width: 37px;
+    min-height: 39px;
+  }
+  .roster .member[data-moving="true"] .name {
+    padding-right: var(--ui-space-24);
+  }
+}
+
+.chip .chipName {
+  min-height: 0;
+  padding: 0;
+  cursor: grab;
+}
+.chip span.chipName {
+  cursor: auto;
+}
+.chipName::after,
+.roster .openMachine::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.roster .openMachine {
+  justify-content: flex-start;
+  align-self: stretch;
+}
+.roster .openMachine .identifier {
+  width: 100%;
+}
+
+.roster .openMachine .identifier small {
+  white-space: normal;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+.groups {
+  display: grid;
+  gap: var(--ui-space-10);
+  min-width: 0;
+}
+.group {
+  display: grid;
+  gap: var(--ui-space-6);
+  min-width: 0;
+}
+.group > small {
+  color: var(--soft);
+  font-size: var(--ui-size-small);
+  line-height: var(--ui-leading-title);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@container crew (max-width:965px) {
+  .roster .groups {
+    grid-column: 1/-1;
+    border-top: var(--ui-border) solid var(--border);
+    padding-top: var(--ui-space-12);
+  }
+  .roster .group .quota {
+    border-top: 0;
+    padding-top: 0;
+  }
+}
+.sourceMark {
+  display: inline-flex;
+  --provider-size: 28px;
+  flex-shrink: 0;
+}
+.member[aria-current="true"] {
+  --edge: var(--ice);
+  --face: linear-gradient(100deg, var(--ui-line), var(--ui-surface) 68%, var(--ui-surface));
+}
+.member[aria-current="true"] .name {
+  color: var(--ice);
+}
+
+/* A subscription's record stands low: the air is taken out, the text keeps its size; the agents' field below is as it was. */
+.roster .account .record {
+  padding-block: var(--ui-space-10);
+  row-gap: var(--ui-space-6);
+}
+.account .record .identifier small {
+  margin-top: var(--ui-border);
+}
+.account .record .quota {
+  row-gap: var(--ui-space-4);
+}
+/* A row's window is its bar with the percent at the end, and one line under them. A lone week is named by the
+   column's title; two windows each keep their name. */
+.account .record .meter {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--ui-space-4) 0;
+}
+.account .record .meter > span:first-child {
+  display: contents;
+}
+.account .record .period {
+  grid-area: 1 / 1;
+  margin-right: var(--ui-space-8);
+}
+.account .record .meter b {
+  grid-area: 1 / 3;
+  margin-left: var(--ui-space-10);
+}
+.account .record .meter > :not(span:first-child, .meterMeta) {
+  grid-area: 1 / 2;
+}
+.roster[data-week] .account .record .period {
+  display: none;
+}
+.account .record .meterMeta {
+  grid-column: 1 / -1;
+}
+.account .record .quota::before {
+  display: none;
+}
+.account .record .meterMeta {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--ui-border) var(--ui-space-8);
+}
+.account .record .groups {
+  gap: var(--ui-space-6);
+}
+.account .record .group {
+  gap: var(--ui-space-4);
+}
+@container crew (max-width:965px) {
+  .roster .account .record {
+    padding-block: var(--ui-space-8);
+  }
+  .account .record > .quota,
+  .account .record > .groups {
+    padding-top: var(--ui-space-6);
+  }
+}
+
+/* The titles that sort. On a narrow list they alone stay, as one line above it. */
+.roster .heading .sort {
+  display: inline-flex;
+  justify-self: start;
+  align-items: center;
+  gap: var(--ui-space-4);
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.short {
+  display: none;
+}
+.roster .heading .sort:hover,
+.roster .heading .sort[aria-pressed="true"] {
+  color: var(--ice);
+}
+.sort svg {
+  width: 13px;
+  height: 13px;
+}
+.sort[aria-pressed="false"] svg {
+  opacity: 0.45;
+}
+@container crew (max-width:965px) {
+  .roster[data-list="subscriptions"] .heading {
+    display: flex;
+    gap: var(--ui-space-24);
+    padding-block: 0;
+    margin-bottom: var(--ui-space-4);
+  }
+  .roster[data-list="subscriptions"] .heading > span {
+    display: none;
+  }
+  .roster .heading .sort {
+    min-height: 32px;
+  }
+}
+/* On a phone the three titles stand on one line. */
+@container crew (max-width:420px) {
+  .roster[data-list="subscriptions"] .heading {
+    gap: var(--ui-space-12);
+  }
+  .full {
+    display: none;
+  }
+  .short {
+    display: inline;
+  }
+}
+/* A computer's bars take the room up to the arrow. */
+.roster .resources > * {
+  max-width: none;
+}

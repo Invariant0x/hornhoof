@@ -1,0 +1,11 @@
+{
+  "id": "shared/slack",
+  "title": "Continue the team's direct and group conversations in Slack",
+  "acceptance": [
+    "A member links their Slack user ID to the current profile by a one-time code and confirmation in the app. Matching name or e-mail is not enough. Company, department and conversation powers apply; rights revocation and unlinking are immediate.",
+    "The owner creates a Slack app from a ready link, connects it (enters the token themselves; it is stored only in private storage) and presses «Перенести в Slack»: a private channel per communications centre group, holding exactly those linked people who see the group on the ship, a thread per agent and the last lines once; new groups and agents appear by themselves. Foreign channels are not taken by name. An unsupported case gives a clear reason code.",
+    "A message from any client and its reply reach one permitted conversation with the correct author and the regular queue exactly once, including event replay, pause, unavailable employee and restart. The token is absent from client, logs and reports.",
+    "Sending to Slack, creating a channel and invitations happen only after the owner's explicit decision in the interface; without it the server refuses with a code."
+  ],
+  "screen": true
+}

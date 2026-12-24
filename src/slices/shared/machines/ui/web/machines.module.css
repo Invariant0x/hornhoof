@@ -1,0 +1,134 @@
+.panel {
+  container: machine / inline-size;
+  min-width: 0;
+  display: grid;
+  gap: var(--ui-space-10);
+  color: var(--ui-text);
+  font:
+    var(--ui-regular) var(--ui-size-body)/var(--ui-leading-text) var(--ui-font);
+}
+.body {
+  display: grid;
+  gap: var(--ui-space-12);
+  min-width: 0;
+}
+.panel > .body {
+  border-left: var(--ui-border-bold) solid var(--ui-accent);
+  padding: var(--ui-space-6) 0 var(--ui-space-8) var(--ui-space-16);
+}
+.body > p {
+  margin: 0;
+  color: var(--ui-muted);
+  overflow-wrap: anywhere;
+}
+.body > p strong {
+  color: var(--ui-accent);
+  white-space: nowrap;
+  font-weight: var(--ui-medium);
+}
+.footer,
+.row {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  gap: var(--ui-space-8);
+  align-items: center;
+}
+.footer {
+  padding-top: var(--ui-space-16);
+  justify-content: space-between;
+  gap: var(--ui-space-12) var(--ui-space-24);
+}
+@container machine (max-width: 480px) {
+  .footer > .row { flex-basis: 100%; }
+}
+form.body > .row {
+  align-items: end;
+}
+form.body .row > label {
+  flex: 1 1 150px;
+  min-width: 0;
+}
+.system {
+  flex: 0 0 174px;
+}
+.command {
+  display: flex;
+  align-items: center;
+  min-height: 83px;
+  min-width: 0;
+  box-sizing: border-box;
+  border: var(--ui-border) solid var(--ui-deep);
+  background: var(--ui-bg);
+  padding-right: var(--ui-space-4);
+}
+.command:focus-within {
+  outline: var(--ui-border-bold) solid var(--ui-frame-focus);
+  outline-offset: -2px;
+}
+.link {
+  flex: 1;
+  min-width: 0;
+  box-sizing: border-box;
+  background: transparent;
+  border: 0;
+  outline: none;
+  padding: var(--ui-space-10) var(--ui-space-12);
+  resize: none;
+  field-sizing: content;
+  min-height: 81px;
+  font: var(--ui-size-body)/var(--ui-leading-text) ui-monospace, monospace;
+  overflow-wrap: anywhere;
+  color: var(--ui-accent);
+  user-select: text;
+  -webkit-user-select: text;
+}
+.command .copy {
+  flex: 0 0 44px;
+  height: 44px;
+  padding: 0;
+  color: var(--ui-accent);
+}
+.command .copy:hover {
+  --face: var(--ui-surface);
+}
+.command .copy svg {
+  width: 19px;
+  height: 19px;
+}
+.feedback {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-10);
+  flex-wrap: wrap;
+  padding: var(--ui-space-10) var(--ui-space-12);
+  color: var(--ui-muted);
+}
+.feedback > svg {
+  width: 18px;
+  height: 18px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .feedback > svg { animation: preparing 1s linear infinite; }
+}
+@keyframes preparing {
+  to { transform: rotate(360deg); }
+}
+@container machine (max-width:640px) {
+  .panel > .body {
+    padding-left: var(--ui-space-12);
+  }
+  .row > button {
+    flex: 1 1 auto;
+    padding-inline: var(--ui-space-10);
+  }
+  .system { flex-basis: 100%; }
+  .link { font-size: var(--ui-size-note); word-break: break-all; }
+  .command .copy { align-self: flex-start; margin-top: var(--ui-space-4); }
+  @supports not (field-sizing: content) {
+    .link { min-height: 12em; }
+  }
+  form.body .row > label {
+    flex-basis: 100%;
+  }
+}

@@ -1,0 +1,20 @@
+//! What this slice tells the platform: its record is private; the app, the links of others and repeating the
+//! chats are the owner's; each signed-in person manages their own link.
+use app_platform::facts::{Facts, Methods, Route, Sub, Who};
+
+pub(super) const FACTS: Facts = Facts {
+    private: true,
+    access: &[
+        Route::new(Sub::Prefix("/app"), Methods::Any)
+            .who(Who::Owner)
+            .closed(),
+        Route::new(Sub::Prefix("/links"), Methods::Any)
+            .who(Who::Owner)
+            .closed(),
+        Route::new(Sub::Prefix("/repeat"), Methods::Any)
+            .who(Who::Owner)
+            .closed(),
+        Route::new(Sub::Slice, Methods::Any),
+    ],
+    ..Facts::NONE
+};
