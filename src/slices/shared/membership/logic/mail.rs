@@ -130,7 +130,10 @@ pub(super) fn configured(env: impl Fn(&str) -> Option<String>) -> Option<Sender>
                 "from": from, "to": [message.to], "subject": message.subject, "text": message.text
             }));
         tokio::spawn(async move {
-            let _ = request.send().await;
+            // The one who asked hears the same either way; the refusal of the mail service is for the server's log.
+            if let Err(e) = request.send().await.and_then(|r| r.error_for_status()) {
+                eprintln!("[membership] mail was not sent: {}", e.without_url());
+            }
         });
     }))
 }

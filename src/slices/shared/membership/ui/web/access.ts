@@ -5,7 +5,7 @@ import type { Session } from "@contract";
 
 export const endpoint = "/api/shared/membership";
 export type Pending = { id: string; email: string; expiresAt: number; login?: boolean };
-export type Issued = { invitation: Pending; token: string; login?: boolean };
+export type Issued = { invitation: Pending; token: string };
 export type Entry = "login" | "accept" | "setup";
 
 export function post<T>(

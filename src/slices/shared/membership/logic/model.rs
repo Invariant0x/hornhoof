@@ -143,7 +143,6 @@ struct Invitation {
 pub struct Issued {
     pub invitation: Pending,
     pub token: String,
-    pub login: bool,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -305,11 +304,7 @@ impl Membership {
             digest: token_digest(&token),
             audience,
         });
-        Ok(Issued {
-            invitation,
-            token,
-            login: false,
-        })
+        Ok(Issued { invitation, token })
     }
 
     pub fn revoke(&mut self, id: &str) {
@@ -453,11 +448,7 @@ impl Links {
                 purpose,
             },
         );
-        Ok(Issued {
-            invitation,
-            token,
-            login: true,
-        })
+        Ok(Issued { invitation, token })
     }
     pub fn redeem(
         &mut self,

@@ -1,7 +1,7 @@
-//! F90/F89 §10–§11: who may write to whom is one rule of membership (`may_reach`, `may_join`,
+//! F90/F89 §10–§11: who may write to whom is one rule of membership (`may_reach`,
 //! `reachable`), asked by telegram and slack instead of keeping copies. The answer comes from the records
-//! of the moment: the account (membership), the agents and roles (crew), the departments (`roster`).
-use super::super::operations::reach::{Company, may_join, may_reach, reachable};
+//! of the moment: the account (membership), the agents (crew), the departments (`roster`).
+use super::super::operations::reach::{Company, may_reach, reachable};
 use super::*;
 use app_platform::operations::OperationError;
 
@@ -95,30 +95,10 @@ fn a_removed_member_is_inactive_at_once_for_every_question() {
     let bo = member(Some(&after), "member-1");
     assert_eq!(may_reach(bo.as_ref(), "dev", &c), no("inactive"));
     assert_eq!(may_reach(bo.as_ref(), "kai", &c), no("inactive"));
-    assert_eq!(may_join(bo.as_ref(), "eng", &c), no("inactive"));
     assert_eq!(
         reachable(bo.as_ref(), &c),
         json!({"agents": [], "groups": []})
     );
-}
-
-#[test]
-fn a_group_is_joined_only_by_the_people_of_its_department_the_owner_included() {
-    let (doc, c) = (team(), company());
-    let bo = member(Some(&doc), "member-1");
-    assert_eq!(may_join(bo.as_ref(), "eng", &c), yes());
-    assert_eq!(may_join(bo.as_ref(), "ops", &c), no("not_in_department"));
-    assert_eq!(
-        may_join(bo.as_ref(), "nope", &c),
-        no("unknown_conversation")
-    );
-    // No exception for the owner: only people of the department.
-    let captain = member(Some(&doc), "captain");
-    assert_eq!(
-        may_join(captain.as_ref(), "eng", &c),
-        no("not_in_department")
-    );
-    assert_eq!(may_join(None, "eng", &c), no("inactive"));
 }
 
 #[test]
@@ -164,18 +144,6 @@ fn the_operations_are_declared_and_refuse_a_bad_request() {
             "may_reach",
             json!({"person": "member-1", "agent": 7}),
             "agent",
-        ),
-        ("may_join", json!({"conversation": "group:eng"}), "person"),
-        ("may_join", json!({"person": "member-1"}), "conversation"),
-        (
-            "may_join",
-            json!({"person": "member-1", "conversation": "direct:dev"}),
-            "conversation",
-        ),
-        (
-            "may_join",
-            json!({"person": "member-1", "conversation": "group:"}),
-            "conversation",
         ),
         ("reachable", json!({}), "person"),
         ("reachable", json!({"person": "x".repeat(201)}), "person"),

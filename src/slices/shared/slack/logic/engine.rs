@@ -55,7 +55,7 @@ pub(crate) struct Reach {
     pub orchestrator: Option<String>,
 }
 
-/// The company as the server has it right now. The rules of access (`may_reach`, `may_join`, `reachable`)
+/// The company as the server has it right now. The rules of access (`may_reach`, `reachable`)
 /// are the membership operations; this slice has no copy of them.
 pub(crate) trait Directory: Send + Sync {
     fn person(&self, member: &str, link: &Link) -> Option<Person>;

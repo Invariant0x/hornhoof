@@ -216,10 +216,10 @@ export function Invitations({ session, onBack, externalLink, publicUrl }: Member
                 {address.local && <p className={styles.warning}>{t.local}</p>}
                 {issued && (
                   <div className={styles.result}>
-                    <strong>{issued.login ? t.personal : t.invitation}</strong>
+                    <strong>{issued.invitation.login ? t.personal : t.invitation}</strong>
                     <CopyValue
                       key={issued.invitation.id}
-                      value={invitation(address.value, issued.token, issued.login)}
+                      value={invitation(address.value, issued.token, issued.invitation.login)}
                     />
                     <p>
                       {t.private} <b>{issued.invitation.email}</b>. {t.once}

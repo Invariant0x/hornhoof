@@ -139,7 +139,7 @@ async fn setup_join_reissue_and_revoke() {
         )
     };
     let first = issue().await.1;
-    assert_eq!(first["login"], false);
+    assert_eq!(first["invitation"]["login"], false);
     assert_eq!(issue().await.0, 409);
     assert_eq!(
         call(&app, &captain, "/invitations", None).await.1,
@@ -188,7 +188,7 @@ async fn setup_join_reissue_and_revoke() {
         403
     );
     let issued = issue().await.1;
-    assert_eq!(issued["login"], true);
+    assert_eq!(issued["invitation"]["login"], true);
     assert_eq!(revoke(&issued).await.0, 204);
     let redeem = |link: &Value| {
         call(
