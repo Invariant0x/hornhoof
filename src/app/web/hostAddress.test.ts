@@ -207,6 +207,20 @@ describe("U1-2: the Communications centre, the crew's subtabs and who may be nam
     expect(hostOfPlace({ screen: "group", id: "ops" }, known)).toEqual({ panels: ["chat"], groupId: "ops" });
   });
 
+  it("the card of a subscription or computer and the Docker page are their own screens", () => {
+    const has = knownOf({ members: [], subscriptions: [{ id: "cl" }], machines: [{ id: "mac" }] }, []);
+    const card = { screen: "crewTab", tab: "machines", id: "mac" } as const;
+    expect(placeOfHost(view({ panels: ["crew"], crewTab: "machines", cardId: "mac" }))).toEqual(card);
+    expect(hostOfPlace(card, has)).toEqual({ panels: ["crew"], crewTab: "machines", cardId: "mac" });
+    expect(hostOfPlace({ screen: "crewTab", tab: "subscriptions", id: "gone" }, has)).toEqual({
+      panels: ["crew"],
+      crewTab: "subscriptions",
+      corrected: { screen: "crewTab", tab: "subscriptions" },
+    });
+    expect(placeOfHost(view({ panels: ["settings"], docker: true }))).toEqual({ screen: "docker" });
+    expect(hostOfPlace({ screen: "docker" }, has)).toEqual({ panels: ["settings"], docker: true });
+  });
+
   it("the crew's subtabs Team, Subscriptions and Devices are kept", () => {
     expect(placeOfHost(view({ panels: ["crew"], crewTab: "subscriptions" }))).toEqual({ screen: "crewTab", tab: "subscriptions" });
     expect(placeOfHost(view({ panels: ["crew"], crewTab: "machines" }))).toEqual({ screen: "crewTab", tab: "machines" });
@@ -243,6 +257,8 @@ describe("U1-2: the crew panel and the address, as the host drives them", () => 
     closeMeeting: vi.fn<() => void>(),
     selectWorkId: vi.fn<(id: string | undefined) => void>(),
     setCrewTab: vi.fn<(tab: string) => void>(),
+    setCardId: vi.fn<(id: string | undefined) => void>(),
+    setDocker: vi.fn<(docker: boolean) => void>(),
     setConnect: vi.fn<(service: string | undefined) => void>(),
     selectGroup: vi.fn<(id: string | undefined) => void>(),
     dispatch: vi.fn<(intent: { view: "talk"; id: string }) => void>(),
@@ -306,6 +322,8 @@ describe("Communications: the panel of a messaging service in the centre", () =>
     closeMeeting: vi.fn<() => void>(),
     selectWorkId: vi.fn<(id: string | undefined) => void>(),
     setCrewTab: vi.fn<(tab: string) => void>(),
+    setCardId: vi.fn<(id: string | undefined) => void>(),
+    setDocker: vi.fn<(docker: boolean) => void>(),
     setConnect: vi.fn<(service: string | undefined) => void>(),
     selectGroup: vi.fn<(id: string | undefined) => void>(),
     dispatch: vi.fn<(intent: { view: "talk"; id: string }) => void>(),
@@ -375,6 +393,8 @@ describe("Communications: the groups of the centre and their addresses", () => {
     closeMeeting: vi.fn<() => void>(),
     selectWorkId: vi.fn<(id: string | undefined) => void>(),
     setCrewTab: vi.fn<(tab: string) => void>(),
+    setCardId: vi.fn<(id: string | undefined) => void>(),
+    setDocker: vi.fn<(docker: boolean) => void>(),
     setConnect: vi.fn<(service: string | undefined) => void>(),
     selectGroup: vi.fn<(id: string | undefined) => void>(),
     dispatch: vi.fn<(intent: { view: "talk"; id: string }) => void>(),

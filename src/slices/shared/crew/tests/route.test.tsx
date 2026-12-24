@@ -46,3 +46,9 @@ test("adding opens Subscriptions, and a member's address opens Team, whatever th
   expect(pressed(render({ tab: "machines", startAdding: true }))).toEqual(["Subscriptions"]);
   expect(pressed(render({ tab: "machines", initialMemberId: "kim" }))).toEqual(["Team"]);
 });
+
+test("the address of a subscription or computer opens its card", () => {
+  expect(render({ tab: "machines", initialCardId: "mac" })).toContain("Back to list");
+  expect(render({ tab: "subscriptions", initialCardId: "km" })).toContain("Back to list");
+  expect(render({ tab: "machines" })).not.toContain("Back to list");
+});

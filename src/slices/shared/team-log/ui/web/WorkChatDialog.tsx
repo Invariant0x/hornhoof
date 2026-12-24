@@ -191,15 +191,26 @@ function Feed({ id, store, whose, contacts, media, marks, notes, waiting, writin
   const thread = store.thread(id);
   const end = useRef<HTMLDivElement>(null);
   const count = thread.messages?.length ?? 0;
-  useEffect(() => {
+  const feed = useRef<HTMLDivElement>(null);
+  /** The end is still to be shown: a phone keeps the feed hidden behind the list, where nothing scrolls. */
+  const due = useRef(false);
+  const toEnd = () => {
+    due.current = !feed.current?.clientHeight;
     end.current?.scrollIntoView?.({ block: "end" });
-  }, [id, count, writing, thread.writing]);
+  };
+  useEffect(toEnd, [id, count, writing, thread.writing]);
+  useEffect(() => {
+    if (!feed.current || typeof ResizeObserver !== "function") return;
+    const watch = new ResizeObserver(() => void (due.current && toEnd()));
+    watch.observe(feed.current);
+    return () => watch.disconnect();
+  }, []);
   const writers = writing ? [id.slice(id.indexOf(":") + 1)] : (thread.writing ?? []);
   const sole = writers.length === 1 ? contacts[writers[0]!] : undefined;
   useReadWhenShown(id, thread.messages, end, marks);
   return (
-    <div className={s.feed} role="log" aria-live="polite">
-      {(thread.loading || (!thread.messages && !thread.error)) && <p className={s.placeholder}>{t.loading}</p>}
+    <div ref={feed} className={s.feed} role="log" aria-live="polite">
+      {!thread.messages && (thread.loading || !thread.error) && <p className={s.placeholder}>{t.loading}</p>}
       {thread.error === "load" && (
         <p className={s.placeholder} role="alert">
           {t.loadError}{" "}

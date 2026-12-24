@@ -35,7 +35,9 @@ fn screen(path: &str) -> bool {
         }
         ["tasks" | "chat" | "crew" | "bridge", id]
         | ["chat" | "crew" | "bridge", id, "terminal"]
-        | ["chat", "group" | "connect", id] => !id.is_empty(),
+        | ["chat", "group" | "connect", id]
+        | ["crew", "subscriptions" | "devices", id] => !id.is_empty(),
+        ["settings", "docker"] => true,
         _ => false,
     }
 }

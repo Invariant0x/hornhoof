@@ -21,6 +21,21 @@ async fn op(fx: &TestFixture, who: &str, op: &str, input: Value) -> Result<Value
     on_own_thread(&fx.state, &crew_principal(who, who), op, &input)
 }
 
+/// The claimed `batch` of mira is answered with `text`.
+async fn complete(fx: &TestFixture, batch: &Value, text: &str) {
+    let done = json!({ "claimId": batch["claimId"], "responseText": text, "binding": binding_a() });
+    let access = Some(super::tests::owner_access());
+    let (status, body) = fx
+        .call(
+            axum::http::Method::POST,
+            "/mira/complete",
+            access,
+            Some(done),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
 #[tokio::test]
 async fn a_sent_letter_lies_once_and_its_answer_is_read_back() {
     let fx = fixture("port-send");
@@ -40,18 +55,7 @@ async fn a_sent_letter_lies_once_and_its_answer_is_read_back() {
         Ok(json!({ "answers": [{ "state": "waiting" }] }))
     );
 
-    let done =
-        json!({ "claimId": batch["claimId"], "responseText": "Ready", "binding": binding_a() });
-    let access = Some(super::tests::owner_access());
-    let (status, body) = fx
-        .call(
-            axum::http::Method::POST,
-            "/mira/complete",
-            access,
-            Some(done),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
+    complete(&fx, batch, "Ready").await;
     assert_eq!(
         op(&fx, "schedules", "answer", by_request.clone()).await,
         Ok(json!({ "answers": [{ "state": "completed", "text": "Ready" }] }))
@@ -68,6 +72,36 @@ async fn a_sent_letter_lies_once_and_its_answer_is_read_back() {
         op(&fx, "operations", "answer", by_request).await,
         Ok(json!({ "answers": [{ "state": "absent" }] }))
     );
+}
+
+/// F05: "forget memory" keeps the receipts of the board's letters. The board offers the letter of a task handed
+/// over again at every tick, after a restart too, and it is not put a second time.
+#[tokio::test]
+async fn a_handover_letter_is_not_put_again_after_a_memory_reset() {
+    let mut fx = fixture("port-handover");
+    let letter = json!({ "agent": "mira", "id": "handoff-lev-t1-0-0", "text": "Handed over" });
+    op(&fx, "task-turns", "send", letter.clone()).await.unwrap();
+    let (_, body) = fx.claim("mira", binding_a(), "tab").await;
+    complete(&fx, &body["batch"], "Taken").await;
+
+    let reset = fx
+        .state
+        .load_doc("mira")
+        .await
+        .unwrap()
+        .for_generation(u64::MAX);
+    fx.state
+        .store
+        .write_json("inbox/mira.json", &reset)
+        .unwrap();
+    fx.restart();
+
+    assert_eq!(
+        op(&fx, "task-turns", "send", letter).await,
+        Ok(json!({ "state": "completed", "text": "Taken" }))
+    );
+    let (_, body) = fx.claim("mira", binding_a(), "tab").await;
+    assert!(body["batch"].is_null(), "a second letter: {body}");
 }
 
 #[tokio::test]

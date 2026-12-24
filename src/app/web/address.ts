@@ -24,8 +24,10 @@ export type Service = (typeof SERVICES)[number];
 export type Place =
   | { screen: "home" }
   | { screen: "tab"; tab: Tab }
-  /** The crew's Subscriptions or Devices. */
-  | { screen: "crewTab"; tab: Exclude<CrewTab, "members"> }
+  /** The crew's Subscriptions or Devices, or the card of one of them. */
+  | { screen: "crewTab"; tab: Exclude<CrewTab, "members">; id?: string }
+  /** The Docker page of the settings. */
+  | { screen: "docker" }
   /** A crew member's card. */
   | { screen: "member"; id: string }
   /** A conversation with a crew member in the Communications centre. */
@@ -66,6 +68,7 @@ const TERMINAL_FROM = { crew: "member", chat: "chat", bridge: "bridge" } as cons
 
 function placeOf([first = "", second, third, ...rest]: string[]): Place | undefined {
   if (rest.length) return undefined;
+  if (first === "settings" && second === "docker" && third === undefined) return { screen: "docker" };
   if (second === undefined) return first === "" ? HOME : isTab(first) ? { screen: "tab", tab: first } : undefined;
   if (first === "chat" && second === "group") {
     const group = third === undefined ? undefined : decodeId(third);
@@ -82,6 +85,11 @@ function placeOf([first = "", second, third, ...rest]: string[]): Place | undefi
     if (first === "tasks") return { screen: "task", id };
     return undefined;
   }
+  if (first === "crew") {
+    const list = crewPlace(second, id);
+    const card = decodeId(third);
+    if (list.screen === "crewTab" && card) return { ...list, id: card };
+  }
   if (third !== "terminal") return undefined;
   if (first === "crew" || first === "chat" || first === "bridge") return { screen: "terminal", id, from: TERMINAL_FROM[first] };
   return undefined;
@@ -95,14 +103,16 @@ export function readPlace(address: string): Place | undefined {
 }
 
 export function placePath(place: Place): string {
-  const id = "id" in place ? encodeURIComponent(place.id) : "";
+  const id = "id" in place && place.id ? encodeURIComponent(place.id) : "";
   switch (place.screen) {
     case "home":
       return "/";
     case "tab":
       return `/${place.tab}`;
     case "crewTab":
-      return `/crew/${CREW_SEGMENTS[place.tab]}`;
+      return `/crew/${CREW_SEGMENTS[place.tab]}${id && `/${id}`}`;
+    case "docker":
+      return "/settings/docker";
     case "member":
       return `/crew/${id}`;
     case "chat":
