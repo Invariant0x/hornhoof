@@ -3,6 +3,7 @@ import type { Copy } from "#locale";
 const en = {
   board: "Board",
   goals: "Goals",
+  graph: "Graph",
   addGoal: "Add goal",
   mainGoal: "Main goal",
   noGoal: "No goal yet",
@@ -130,6 +131,7 @@ export const copy: Copy<typeof en> = {
   ru: {
     board: "Доска",
     goals: "Цели",
+    graph: "Граф",
     addGoal: "Добавить цель",
     mainGoal: "Главная цель",
     noGoal: "Цели пока нет",
@@ -255,6 +257,7 @@ export const copy: Copy<typeof en> = {
   "pt-BR": {
     board: "Quadro",
     goals: "Metas",
+    graph: "Grafo",
     addGoal: "Adicionar meta",
     mainGoal: "Meta principal",
     noGoal: "Ainda não há meta",

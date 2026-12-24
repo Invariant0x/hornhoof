@@ -205,6 +205,15 @@ fn planned(plan: &Value, crew: &Value, officer: &str, seed: &str) -> Planned {
             if let Some(level @ 1..=10) = difficulty {
                 row["difficulty"] = json!(level);
             }
+            // The plan numbers its tasks from 1 across the branches.
+            let after: Vec<Value> = rows(task, "after")
+                .filter_map(|n| n.as_u64().or_else(|| n.as_str()?.trim().parse().ok()))
+                .filter(|n| *n >= 1)
+                .map(|n| json!(format!("{seed}-t{n}")))
+                .collect();
+            if !after.is_empty() {
+                row["after"] = json!(after);
+            }
             tasks.push(row);
         }
     }

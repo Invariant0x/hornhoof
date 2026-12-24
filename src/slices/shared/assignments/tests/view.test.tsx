@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { LocaleProvider } from "#locale";
 import View from "../ui/web/view";
 import Goals from "../ui/web/Goals";
+import Graph from "../ui/web/Graph";
 import { Due } from "../ui/web/TaskParts";
 import TaskRun, { wholeHtmlDocument } from "../ui/web/TaskRun";
 import { TaskFileList, attachToTask } from "../ui/web/TaskFiles";
@@ -284,7 +285,7 @@ test("board uses shared CutFrame/Button without adding navigation tabs", () => {
       onSendToPhone={() => {}}
     />,
   );
-  expect(html.match(/aria-pressed="/g)).toHaveLength(4);
+  expect(html.match(/aria-pressed="/g)).toHaveLength(5);
   expect(html).toMatch(/<article class="[^"]*frame[^"]*card/);
   expect(html).toMatch(/data-tone="primary"/);
 });
@@ -620,4 +621,39 @@ test("a file put on a task is uploaded to its conversation and then kept", async
   vi.unstubAllGlobals();
   const at = "/api/shared/message-media/meeting%3Atask%2Ft1/media";
   expect(calls).toEqual(["POST " + at, `POST ${at}/${id}/keep`]);
+});
+
+const graph = (subgoals: string[], items: WorkItem[]) =>
+  renderToStaticMarkup(
+    <Graph
+      goal="Магазин"
+      subgoals={subgoals.map((id) => ({ id, title: "Ветка " + id, reason: "r" }))}
+      rows={visibleRows(items, directoryIndex(team, items), clean)}
+      open={() => {}}
+      toGoals={() => {}}
+    />,
+  );
+const node = (id: string, more: Partial<WorkItem> = {}): WorkItem => ({ ...task, id, title: "Дело " + id, goalId: "g1", status: "pending", ...more });
+
+test("the graph opens with the goal and its sub-goals; a task with no sub-goal hangs under the goal", () => {
+  const html = graph(["g1", "g2"], [node("1", { status: "done" }), node("2"), node("3", { goalId: undefined })]);
+  expect(html).toContain("Ветка g1");
+  expect(html).toContain("<b>1<i>/2</i></b>");
+  expect(html).not.toContain("Дело 1");
+  expect(html).toContain("Дело 3");
+});
+
+test("an only sub-goal is open, and a link is drawn when both of its tasks are on the screen", () => {
+  const plain = graph(["g1"], [node("1"), node("2")]);
+  expect(plain).toContain("Дело 2");
+  expect(plain).not.toContain("<polygon");
+  expect(graph(["g1"], [node("1"), node("2", { after: ["1", "gone"] })]).match(/<polygon/g)).toHaveLength(1);
+  // The sub-goal of the other task is closed: no line out of nowhere.
+  expect(graph(["g1", "g2"], [node("1"), node("2", { goalId: undefined, after: ["1"] })])).not.toContain("<polygon");
+});
+
+test("tasks that follow each other round are all still shown", () => {
+  const html = graph(["g1"], [node("1", { after: ["2"] }), node("2", { after: ["1"] })]);
+  expect(html).toContain("Дело 1");
+  expect(html).toContain("Дело 2");
 });

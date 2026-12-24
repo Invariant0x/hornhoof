@@ -15,3 +15,4 @@ export { captainOf, renameCaptain, connectedAgent, dismissedIds, firstAgentId, g
 export { chatGate } from "./chatGate";
 export { ARCHITECT_SKILL, DUTIES, SOFTWARE_AREA, WATCH_SKILL, dutyOf, openDuties, softwareTeam, type ProjectTeam } from "./duties";
 export { capWait } from "./cap";
+export { Portrait } from "./Roster";

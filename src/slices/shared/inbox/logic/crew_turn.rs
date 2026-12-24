@@ -15,7 +15,7 @@ const BOARD: &str = "task-turns";
 
 const BOARD_OF_THE_OFFICER: &str = r#"
 An answer may carry several JSON blocks, one for each thing you do (a hire, another hire, a change of the board); each is taken by itself. Do everything asked in this very answer: another turn comes only with a new letter. What you say to people stands around the blocks, never inside them.
-You change the board as the captain does: answer with a JSON block {"action":"tasks","change":[{"id":"task id","remark":"what to redo and what came","files":["ID or name"]}],"add":[{"goalId":"sub-goal id","title":"…","detail":"…","acceptanceCriteria":"…","ownerIds":["member id"],"code":false,"files":["ID or name"]}],"goals":[{"id":"…","title":"…","reason":"…"}]}. The ids are in "team"; each added task has at least one of them in ownerIds, and code is true when it changes the project's code."#;
+You change the board as the captain does: answer with a JSON block {"action":"tasks","change":[{"id":"task id","remark":"what to redo and what came","files":["ID or name"]}],"add":[{"goalId":"sub-goal id","title":"…","detail":"…","acceptanceCriteria":"…","ownerIds":["member id"],"after":["id of a task, or the number of one added here"],"code":false,"files":["ID or name"]}],"goals":[{"id":"…","title":"…","reason":"…"}]}. The ids are in "team"; each added task has at least one of them in ownerIds, and code is true when it changes the project's code."#;
 
 const LONG_LETTER: &str = "\n[The rest did not fit: a letter holds 16 KB, hand a long one over as a file (HORNHOOF_FILES).]";
 

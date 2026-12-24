@@ -21,6 +21,7 @@ import {
   UserRoundPen,
   Users,
   X,
+  Waypoints,
 } from "lucide-react";
 import type {
   AssignmentsProps,
@@ -61,6 +62,7 @@ import {
 import { Button, Checkbox, CutFrame, Select, Tabs } from "#controls";
 import { AcceptControls } from "./AcceptancePanel";
 import Goals from "./Goals";
+import Graph from "./Graph";
 import { Avatar, DifficultyBadge, DifficultySelect, Due, TaskMeta, Who, State } from "./TaskParts";
 import TaskRun, { type Execution } from "./TaskRun";
 import TaskFiles from "./TaskFiles";
@@ -77,6 +79,7 @@ const modes = [
   ["list", List],
   ["people", Users],
   ["goals", Network],
+  ["graph", Waypoints],
 ] as const;
 type Mode = (typeof modes)[number][0];
 type Open = (item: WorkItem) => void;
@@ -861,7 +864,9 @@ export default function View({
   useEffect(() => onOpen?.(selected?.draft ? undefined : selected?.id), [selected?.id, selected?.draft]);
   const chosen = selected?.draft ?? items.find((t) => t.id === selected?.id);
   const index = directoryIndex(directory, items);
-  const rows = visibleRows(items, index, mode === "goals" ? clean : filters, language);
+  // The goals and their graph show the whole board: no filters, no strip of the goal, no button of a new task.
+  const whole = mode === "goals" || mode === "graph";
+  const rows = visibleRows(items, index, whole ? clean : filters, language);
   const { done, total } = progressOf(items);
   const active = Boolean(filters.owner || filters.status || filters.subscription);
   const narrowed = active || Boolean(filters.query.trim());
@@ -960,7 +965,7 @@ export default function View({
         title: "",
         detail: "",
         ownerIds:
-          mode !== "goals" && filters.owner && filters.owner !== unassigned ? [filters.owner] : [],
+          !whole && filters.owner && filters.owner !== unassigned ? [filters.owner] : [],
         status: "pending",
       },
     });
@@ -1020,8 +1025,8 @@ export default function View({
             </button>
           </div>
         )}
-        <div className={s.banner} data-tabs={!items.length || mode === "goals"}>
-          {items.length > 0 && mode !== "goals" && (
+        <div className={s.banner} data-tabs={!items.length || whole}>
+          {items.length > 0 && !whole && (
             <div className={s.goal} title={goal}>
               <Target />
               <b>{goal || t.allTeam}</b>
@@ -1051,7 +1056,7 @@ export default function View({
               </button>
             ))}
           </Tabs>
-          {items.length > 0 && mode !== "goals" && createTask}
+          {items.length > 0 && !whole && createTask}
         </div>
         {mode === "goals" ? (
           <Goals
@@ -1063,6 +1068,8 @@ export default function View({
             paused={paused}
             add={write ? add : undefined}
           />
+        ) : mode === "graph" ? (
+          <Graph goal={goal} subgoals={subgoals} rows={rows} open={open} toGoals={() => show("goals")} />
         ) : !items.length ? (
           <section className={s.welcome}>
             <img className={s.orbit} src={orbit} alt="" draggable={false} />

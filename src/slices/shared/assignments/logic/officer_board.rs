@@ -16,7 +16,7 @@ struct Answer {
 }
 
 /// What of a row a change sets: what the board's own forms edit, not results, reviews or acceptances.
-const FIELDS: [&str; 10] = [
+const FIELDS: [&str; 11] = [
     "title",
     "detail",
     "acceptanceCriteria",
@@ -27,6 +27,7 @@ const FIELDS: [&str; 10] = [
     "dueOn",
     "remark",
     "reason",
+    "after",
 ];
 
 #[derive(Deserialize)]
@@ -40,6 +41,9 @@ struct Add {
     acceptance_criteria: String,
     #[serde(default)]
     owner_ids: Vec<String>,
+    /// The tasks it follows: an id on the board, or the number of a task added by this answer, from 1.
+    #[serde(default)]
+    after: Value,
     /// Files of the officer's that go with the task, by id or name.
     #[serde(default)]
     files: Vec<String>,
@@ -138,6 +142,7 @@ pub(super) fn apply(
             refused.push(format!("{}: {why}", text(row, "id")));
         }
     }
+    let added = answer.add.len();
     for (number, add) in answer.add.into_iter().enumerate() {
         let mut owners = add.owner_ids;
         owners.retain(|id| team.iter().any(|m| m["id"] == *id));
@@ -156,6 +161,23 @@ pub(super) fn apply(
         });
         if !add.acceptance_criteria.is_empty() {
             row["acceptanceCriteria"] = json!(add.acceptance_criteria);
+        }
+        let after: Vec<String> = add
+            .after
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|word| {
+                word.as_str()
+                    .map_or_else(|| word.to_string(), str::to_owned)
+            })
+            .map(|word| match word.parse() {
+                Ok(n @ 1..) if n <= added => row_id(stamp, n - 1),
+                _ => word,
+            })
+            .collect();
+        if !after.is_empty() {
+            row["after"] = json!(after);
         }
         let mut with = next.clone();
         if let Some(items) = with["items"].as_array_mut() {
