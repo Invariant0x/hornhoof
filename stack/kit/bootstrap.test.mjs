@@ -308,56 +308,6 @@ test("POSIX bootstrapper preserves launcher flags, normalizes uppercase SHA-256,
   }
 });
 
-test("install.sh.in hh_prune_old_kits handles macOS paths with spaces safely", () => {
-  const src = readFileSync(INSTALL_SH_IN, "utf8");
-  const start = src.indexOf("hh_prune_old_kits()");
-  assert.ok(start > 0, "hh_prune_old_kits must exist in install.sh.in");
-  const end = src.indexOf("\n}\n", start) + 3;
-  const fn = src.slice(start, end);
-
-  const base = mkdtempSync(join(tmpdir(), "hh-prune-spaces-"));
-  try {
-    const kitsDir = join(base, "Library", "Application Support", "Hornhoof Trading", "kits");
-    mkdirSync(kitsDir, { recursive: true });
-    const hex1 = "1".repeat(64);
-    const hex2 = "2".repeat(64);
-    const hex3 = "3".repeat(64);
-    const hexSym = "4".repeat(64);
-    const extTarget = join(base, "external-keep");
-    mkdirSync(extTarget);
-    writeFileSync(join(extTarget, "keep.txt"), "ok");
-
-    const now = Date.now() / 1000;
-    for (const [name, offset] of [
-      [hex1, -300],
-      [hex2, -100],
-      [hex3, 0],
-      ["non-hex-manual", -400],
-    ]) {
-      const p = join(kitsDir, name);
-      mkdirSync(p);
-      utimesSync(p, now + offset, now + offset);
-    }
-    symlinkSync(extTarget, join(kitsDir, hexSym));
-
-    const r = spawnSync(
-      "/bin/sh",
-      ["-eu", "-c", `${fn}\nroot="$1"\nHH_SHA256="$2"\nhh_prune_old_kits`, "--", kitsDir, hex3],
-      { encoding: "utf8" },
-    );
-    assert.equal(r.status, 0, r.stderr);
-    // Active (hex3) + newest previous (hex2) kept; oldest (hex1) pruned.
-    assert.equal(existsSync(join(kitsDir, hex3)), true);
-    assert.equal(existsSync(join(kitsDir, hex2)), true);
-    assert.equal(existsSync(join(kitsDir, hex1)), false);
-    // Negative: symlink target and non-hex directory untouched.
-    assert.equal(existsSync(join(kitsDir, "non-hex-manual")), true);
-    assert.equal(existsSync(join(extTarget, "keep.txt")), true);
-  } finally {
-    rmSync(base, { recursive: true, force: true });
-  }
-});
-
 test("I1 recovery: a run killed mid-install leaves .tmp. folders that the next run removes after an hour", () => {
   const base = mkdtempSync(join(tmpdir(), "hornhoof-i1-stale-"));
   try {
@@ -590,9 +540,6 @@ test("I1-2/I1-3: legacy build-kit.sh assembly preserves local data, instance pre
     writeFileSync(join(dataRoot, "backups", "hornhoof-keel", "snap.txt"), "keep-keel");
     writeFileSync(join(dataRoot, "backups", "hornhoof-trading", "snap.txt"), "keep-legacy");
     writeFileSync(join(dataRoot, "launcher-keel.lock"), "");
-    const now = Date.now() / 1000;
-    utimesSync(join(kitsDir, oldHex1), now - 500, now - 500);
-    utimesSync(join(kitsDir, oldHex2), now - 100, now - 100);
 
     // Assemble kit via exact build-kit.sh awk substitution (@SHA256@, @INSTANCE@, @PAYLOAD@; NO @PLATFORM@)
     const w = join(base, "kit-build");
@@ -619,14 +566,14 @@ test("I1-2/I1-3: legacy build-kit.sh assembly preserves local data, instance pre
     assert.equal(rUnset.status, 0, rUnset.stderr);
     assert.match(rUnset.stdout, /INST=<keel> ARGS=<status>/);
 
-    // Legacy local data preserved; oldHex1 pruned, oldHex2 + active + custom folder survive
+    // Legacy local data preserved; the installer removes no kit, the launcher does after a good installation
     assert.equal(readFileSync(join(dataRoot, "backups", "hornhoof-keel", "snap.txt"), "utf8"), "keep-keel");
     assert.equal(readFileSync(join(dataRoot, "backups", "hornhoof-trading", "snap.txt"), "utf8"), "keep-legacy");
     assert.equal(existsSync(join(dataRoot, "launcher-keel.lock")), true);
     assert.equal(existsSync(join(kitsDir, "custom-user-folder")), true);
     assert.equal(existsSync(join(kitsDir, installerHash)), true);
     assert.equal(existsSync(join(kitsDir, oldHex2)), true);
-    assert.equal(existsSync(join(kitsDir, oldHex1)), false);
+    assert.equal(existsSync(join(kitsDir, oldHex1)), true);
 
     // 2. Explicit empty HORNHOOF_INSTANCE="" preserves legacy default instance (empty string)
     const rEmpty = spawnSync("sh", [built.installerPath, "status"], {

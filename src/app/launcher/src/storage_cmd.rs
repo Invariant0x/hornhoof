@@ -24,6 +24,33 @@ pub struct StorageReport {
     pub pressure: &'static str,
 }
 
+/// After a good installation the unpacked kit it ran from is the only one kept: an installer unpacks its own
+/// again whenever it is run. A launcher that runs from elsewhere touches nothing, and what cannot be removed
+/// (Windows keeps a running program) stays.
+pub fn drop_other_kits(kits: &Path, root: &Path) {
+    let own = root.parent().and_then(|kit| kit.canonicalize().ok());
+    let (Ok(kits), Some(own)) = (kits.canonicalize(), own) else {
+        return;
+    };
+    if own.parent() != Some(&kits) {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(&kits) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let (kit, name) = (entry.path(), entry.file_name());
+        let unpacked = name
+            .to_str()
+            .is_some_and(|n| n.len() == 64 && n.bytes().all(|b| b.is_ascii_hexdigit()));
+        if unpacked && kit != own && entry.file_type().is_ok_and(|t| t.is_dir()) {
+            // The mark first: a copy that goes only in part is unpacked anew.
+            let _ = std::fs::remove_file(kit.join(".complete"));
+            let _ = std::fs::remove_dir_all(&kit);
+        }
+    }
+}
+
 /// Read the one named variable of an owned container without leaking other env vars.
 pub fn container_variable(d: &dyn Docker, container: &str, name: &str) -> Option<String> {
     let format = format!(
@@ -264,6 +291,23 @@ pub fn format_report(r: &StorageReport) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_kit_the_launcher_runs_from_is_kept() {
+        let base = std::env::temp_dir().join(format!("hornhoof-one-kit-{}", std::process::id()));
+        let kits = base.join("kits");
+        let [own, old] = ["a", "b"].map(|c| kits.join(c.repeat(64)));
+        let other = kits.join("mine");
+        for kit in [&own, &old, &other] {
+            std::fs::create_dir_all(kit.join("top")).unwrap();
+        }
+        // Run from elsewhere, nothing goes.
+        drop_other_kits(&kits, &other.join("top").join("bin"));
+        assert!(old.exists());
+        drop_other_kits(&kits, &own.join("top"));
+        assert!(own.exists() && other.exists() && !old.exists());
+        std::fs::remove_dir_all(base).unwrap();
+    }
 
     #[test]
     fn pressure_classification_matches_platform_thresholds_without_overflow() {
