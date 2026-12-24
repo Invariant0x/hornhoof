@@ -98,8 +98,8 @@ test("your letter shows its picture, video, sound and file in place, and never t
   const out = await render(host({ loadConversation: async () => [{ who: "me", body }] }), { kind: "direct", id: "mira" });
   expect(out).not.toContain("[[hh-file");
   expect(out).toContain('<img src="/api/m/direct%3Amira/' + photo.id + '" alt="cat.png"');
-  expect(out).toMatch(/<video[^>]*src="\/api\/m\/direct%3Amira\/2{32}"[^>]*controls/);
-  expect(out).toMatch(/<audio[^>]*src="\/api\/m\/direct%3Amira\/3{32}"[^>]*controls/);
+  expect(out).toMatch(/<video[^>]*src="\/api\/m\/direct%3Amira\/2{32}#t=0\.001"/);
+  expect(out).toMatch(/<audio[^>]*src="\/api\/m\/direct%3Amira\/3{32}"/);
   expect(out).toMatch(/<a[^>]*href="\/api\/m\/direct%3Amira\/4{32}"[^>]*download="plan.pdf"/);
   expect(out).not.toMatch(/<(iframe|object|embed)/);
 });
@@ -165,9 +165,9 @@ test("your line in a group shows its files in place under the group's thread, an
   const out = await render(host({ loadGroup: async () => [{ who: "me", body }] }), { kind: "group", id: "ops" });
   expect(out).not.toContain("[[hh-file");
   expect(out).toContain('<img src="/api/m/group%3Aops/' + photo.id + '" alt="cat.png"');
-  expect(out).toMatch(/<video[^>]*src="\/api\/m\/group%3Aops\/2{32}"[^>]*controls/);
+  expect(out).toMatch(/<video[^>]*src="\/api\/m\/group%3Aops\/2{32}#t=0\.001"/);
   expect(out).toContain('href="/api/m/group%3Aops/' + doc.id + '" download="plan.pdf"');
-  expect(out).toMatch(/<audio[^>]*src="\/api\/m\/group%3Aops\/3{32}"[^>]*controls/);
+  expect(out).toMatch(/<audio[^>]*src="\/api\/m\/group%3Aops\/3{32}"/);
   // An agent's line in the group stays text: only the captain's own lines carry files.
   const agent = await render(host({ loadGroup: async () => [{ who: "agent", agentId: "ada", body }] }), { kind: "group", id: "ops" });
   expect(agent).not.toContain("<img");

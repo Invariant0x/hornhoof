@@ -1,4 +1,4 @@
-import { byteSize, fileRefused } from "#controls";
+import { byteSize, clock as mmss, fileRefused } from "#controls";
 import type { Copy } from "#locale";
 
 type Words = {
@@ -38,7 +38,8 @@ const CLI: Readonly<Record<string, string>> = {
 };
 const cliName = (cli: string) => CLI[cli] ?? cli;
 
-export const mmss = (s: number) => Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+// The platform's "m:ss", under the name the recorder calls it by.
+export { mmss };
 
 export const mediaCopy: Copy<Words> = {
   en: {

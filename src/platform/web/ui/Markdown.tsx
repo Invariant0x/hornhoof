@@ -166,7 +166,7 @@ function blocks(lines: string[]): ReactNode[] {
 
 export function Markdown({ text }: { text: string }) {
   return (
-    <div className={s.markdown} dir="auto">
+    <div className={s.markdown} dir="auto" data-text>
       {blocks(text.replace(/\r\n?/g, "\n").split("\n"))}
     </div>
   );

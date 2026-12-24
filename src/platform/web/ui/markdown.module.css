@@ -5,10 +5,11 @@
   font-size: 15px;
   line-height: 1.56;
 }
-.markdown > * {
+/* Named twice, as below: a screen that clears the margins of its paragraphs does not clear those of a text. */
+.markdown.markdown > * {
   margin: 0 0 10px;
 }
-.markdown > :last-child {
+.markdown.markdown > :last-child {
   margin-bottom: 0;
 }
 .markdown p {

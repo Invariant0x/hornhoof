@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type R
 import { mayMark, type ReadMarks } from "./readMarks";
 import { answered, type DeliveryNotes } from "./deliveryNotes";
 import { MessagesSquare, RotateCw, SendHorizontal, SquareTerminal, UserMinus } from "lucide-react";
-import { Button, CutFrame, MemberSettingsIcon, Typing } from "#controls";
+import { Button, CutFrame, MemberSettingsIcon, Typing, Markdown } from "#controls";
 import { useCopy } from "#locale";
 import { LETTER_CODES, split, type MediaPorts } from "./attachments";
 import { author, keyOf, type ChatStore, type Contact, type Group, type Line, type ThreadKey } from "./workChatState";
@@ -283,7 +283,7 @@ function Bubble({ line, whose, contacts, thread, media, notes, hasAnswer }: Bubb
           whose.members && <small className={s.by}>{by.kind === "name" ? by.name : t.outsider}</small>
         )}
         {via && <small className={s.via}>{t.via[via]}</small>}
-        {folded ? text.slice(0, SHOWN_CHARS) + "…" : text}
+        {text && <Markdown text={folded ? text.slice(0, SHOWN_CHARS) + "…" : text} />}
         {folded && (
           <button type="button" className={s.more} onClick={() => setWhole(true)}>
             {t.showAll}
