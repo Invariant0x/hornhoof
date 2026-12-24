@@ -1,7 +1,8 @@
 import { useCopy, useLocale } from "#locale";
 import { Button, Select, Typing } from "#controls";
 import { CornerDownRight, RotateCcw } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useState } from "react";
+import { useAtEnd } from "./atEnd";
 import { copy } from "./copy";
 import { lineState } from "./lineState";
 import { Avatar } from "./People";
@@ -132,24 +133,15 @@ function Bubble({ line, runtime, snapshot, locked, send, address }: { line: Line
 export function Transcript(props: Props) {
   const t = useCopy(copy);
   const { lines, members } = props.snapshot.meeting;
-  const ref = useRef<HTMLDivElement>(null);
-  const pinned = useRef(true);
   const [limit, show] = useState(40);
-  useLayoutEffect(() => {
-    const box = ref.current;
-    if (box && pinned.current) box.scrollTop = box.scrollHeight;
-  }, [lines]);
+  const box = useAtEnd(props.snapshot.meeting.scope, lines.filter((l) => l.status === "captain").length);
   return (
     <div
       role="log"
       className={s.transcript}
       aria-label={t.title}
       aria-live="polite"
-      ref={ref}
-      onScroll={(e) => {
-        const el = e.currentTarget;
-        pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
-      }}
+      {...box}
     >
       {lines.length > limit && (
         <Button variant="ghost" onClick={() => show(limit + 40)}>

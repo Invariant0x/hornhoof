@@ -467,7 +467,7 @@ async fn an_image_that_has_the_client_fetches_nothing() {
 async fn an_image_without_the_command_host_holds_no_client() {
     static IMAGE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     let temp = super::super::super::resources()
-        .temp_short("codex-img")
+        .temp_short("cdx-img")
         .unwrap();
     let work = temp.join("work").unwrap();
     let bin = format!("package/vendor/{}/bin", arch().1);

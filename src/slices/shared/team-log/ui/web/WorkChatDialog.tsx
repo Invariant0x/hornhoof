@@ -11,6 +11,7 @@ import { Files, Tray, pasteLink } from "./WorkChatMedia";
 import { ReceiptMark } from "./ReceiptMark";
 import { VoiceReply } from "./VoiceReply";
 import { micInstead } from "./voicePress";
+import { useAtEnd } from "./atEnd";
 import { workChatCopy } from "./workChatCopy";
 import { mediaCopy } from "./mediaCopy";
 import conversation from "./assets/conversation.svg?inline";
@@ -192,25 +193,12 @@ function Feed({ id, store, whose, contacts, media, marks, notes, waiting, writin
   const thread = store.thread(id);
   const end = useRef<HTMLDivElement>(null);
   const count = thread.messages?.length ?? 0;
-  const feed = useRef<HTMLDivElement>(null);
-  /** The end is still to be shown: a phone keeps the feed hidden behind the list, where nothing scrolls. */
-  const due = useRef(false);
-  const toEnd = () => {
-    due.current = !feed.current?.clientHeight;
-    end.current?.scrollIntoView?.({ block: "end" });
-  };
-  useEffect(toEnd, [id, count, writing, thread.writing]);
-  useEffect(() => {
-    if (!feed.current || typeof ResizeObserver !== "function") return;
-    const watch = new ResizeObserver(() => void (due.current && toEnd()));
-    watch.observe(feed.current);
-    return () => watch.disconnect();
-  }, []);
+  const box = useAtEnd(id, thread.messages?.filter((m) => m.who === "me").length ?? 0);
   const writers = writing ? [id.slice(id.indexOf(":") + 1)] : (thread.writing ?? []);
   const sole = writers.length === 1 ? contacts[writers[0]!] : undefined;
   useReadWhenShown(id, thread.messages, end, marks);
   return (
-    <div ref={feed} className={s.feed} role="log" aria-live="polite">
+    <div {...box} className={s.feed} role="log" aria-live="polite">
       {!thread.messages && (thread.loading || !thread.error) && <p className={s.placeholder}>{t.loading}</p>}
       {thread.error === "load" && (
         <p className={s.placeholder} role="alert">
@@ -287,7 +275,7 @@ function Bubble({ line, whose, contacts, thread, media, notes, hasAnswer }: Bubb
         {via && <small className={s.via}>{t.via[via]}</small>}
         {text && <Markdown text={folded ? text.slice(0, SHOWN_CHARS) + "…" : text} />}
         {folded && (
-          <button type="button" className={s.more} onClick={() => setWhole(true)}>
+          <button type="button" className={s.more} data-unfold onClick={() => setWhole(true)}>
             {t.showAll}
           </button>
         )}
