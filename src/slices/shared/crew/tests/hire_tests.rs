@@ -18,7 +18,7 @@ const ORDER: &str =
 
 #[test]
 fn an_order_waits_in_the_queue_once_and_is_no_member_yet() {
-    let next = order(&crew(), ORDER, "hire-r1", "en").expect("staged");
+    let next = order(&crew(), ORDER, "hire-r1").expect("staged");
     assert_eq!(next["members"], crew()["members"]);
     let person = &next["hiring"][0]["person"];
     assert_eq!(next["hiring"][0]["id"], "hire-r1");
@@ -30,7 +30,7 @@ fn an_order_waits_in_the_queue_once_and_is_no_member_yet() {
     assert_eq!(person["skills"], json!(["ops-task-watch"]));
     assert!(person["name"].as_str().is_some_and(|n| !n.is_empty()));
     // The same answer again, also after a restart: the stored record refuses it.
-    assert_eq!(order(&next, ORDER, "hire-r1", "en"), None);
+    assert_eq!(order(&next, ORDER, "hire-r1"), None);
 }
 
 #[test]
@@ -40,7 +40,7 @@ fn an_older_tab_that_staged_or_hired_first_is_not_doubled() {
         .as_array_mut()
         .unwrap()
         .push(json!({"id":"hire-r1","kind":"agent","name":"Sofia","role":"Operator"}));
-    assert_eq!(order(&hired, ORDER, "hire-r1", "en"), None);
+    assert_eq!(order(&hired, ORDER, "hire-r1"), None);
 }
 
 #[test]
@@ -50,7 +50,7 @@ fn talk_and_an_unknown_subscription_hire_nobody() {
         r#"{"action":"hire","role":"  ","subscriptionId":"main"}"#,
         r#"{"action":"hire","role":"Operator","subscriptionId":"gone"}"#,
     ] {
-        assert_eq!(order(&crew(), answer, "hire-r1", "en"), None, "{answer}");
+        assert_eq!(order(&crew(), answer, "hire-r1"), None, "{answer}");
     }
 }
 
@@ -58,7 +58,7 @@ fn talk_and_an_unknown_subscription_hire_nobody() {
 fn a_subscription_at_its_limit_still_takes_the_hire_into_the_queue() {
     let mut full = crew();
     full["subscriptions"][0]["limitPercent"] = json!(1);
-    let next = order(&full, ORDER, "hire-r1", "en").expect("staged");
+    let next = order(&full, ORDER, "hire-r1").expect("staged");
     assert_eq!(next["hiring"][0]["id"], "hire-r1");
 }
 
@@ -67,7 +67,7 @@ fn the_officer_says_whom_she_takes_and_not_her_order() {
     let words = |order: &str| hire_words(&serde_json::from_str(order).unwrap(), "en");
     assert_eq!(
         words(ORDER),
-        "Taking on a new colleague: On-duty operations specialist. I will pick the model now."
+        "Taking on a new colleague: Operator. I will pick the model now."
     );
     assert_eq!(
         words(r#"{"action":"hire","role":" Analyst "}"#),
@@ -75,8 +75,35 @@ fn the_officer_says_whom_she_takes_and_not_her_order() {
     );
 }
 
+#[test]
+fn the_order_keeps_its_own_role_words_when_a_duty_matches() {
+    let next = order(&crew(), ORDER, "hire-r1").expect("staged");
+    assert_eq!(next["hiring"][0]["person"]["role"], "Operator");
+}
+
+#[test]
+fn the_name_of_the_order_is_the_name_of_the_hire() {
+    let named = |name: &str| {
+        let answer = format!(
+            r#"{{"action":"hire","role":"Tester","subscriptionId":"main","name":"{name}"}}"#
+        );
+        order(&crew(), &answer, "hire-r1").expect("staged")["hiring"][0]["person"].clone()
+    };
+    let female = |person: &Value| super::female(person["avatar"].as_u64().unwrap());
+    // The portrait is picked at random: a listed name must fit it every time.
+    for _ in 0..20 {
+        let mark = named(" marco ");
+        assert_eq!(mark["name"], "marco");
+        assert!(!female(&mark));
+        assert!(female(&named("Ada")));
+    }
+    assert_eq!(named("Марк")["name"], "Марк");
+    assert_eq!(named("lara")["name"], "lara 2");
+    assert!(!named("  ")["name"].as_str().unwrap().is_empty());
+}
+
 fn staged() -> Value {
-    order(&crew(), ORDER, "hire-r1", "en").expect("staged")
+    order(&crew(), ORDER, "hire-r1").expect("staged")
 }
 
 /// The page gives this id to the same letter (`stableRequestId` of the mailbox): an order waiting through
@@ -111,7 +138,7 @@ fn a_long_brief_still_makes_the_member() {
     let order_long = format!(
         r#"{{"action":"hire","role":"Tester","subscriptionId":"main","instructions":"{long}"}}"#
     );
-    let crew = order(&crew(), &order_long, "hire-r1", "en").expect("staged");
+    let crew = order(&crew(), &order_long, "hire-r1").expect("staged");
     let pending = &crew["hiring"][0];
     let models = [json!({ "id": "actual", "efforts": [] })];
     let choice = r#"{"model":"actual","effort":null,"instructions":"Verify."}"#;
@@ -219,7 +246,7 @@ fn the_officer_is_told_how_to_order_a_hire_on_the_listed_subscriptions() {
     let told = instruction(&crew());
     assert!(told.starts_with("You are here to find out what the captain wants"));
     assert!(told.contains("somebody is needed"));
-    assert!(told.contains(r#"{"action":"hire","role":"job title""#));
+    assert!(told.contains(r#"{"action":"hire","role":"job title"#));
     let listed: Value = serde_json::from_str(told.lines().last().unwrap()).unwrap();
     assert_eq!(
         listed["subscriptions"][0]["id"],
@@ -254,7 +281,7 @@ fn the_block_of_an_answer_is_never_shown() {
     let hire = said(&format!("Taking them.\n{ORDER}"), false, "en");
     assert_eq!(hire, json!({ "text": "Taking them." }));
     assert_ne!(said(ORDER, false, "en")["text"], "");
-    assert!(order(&crew(), &format!("Taking them. {ORDER}"), "hire-r1", "en").is_some());
+    assert!(order(&crew(), &format!("Taking them. {ORDER}"), "hire-r1").is_some());
     let yes = said(r#"Поехали. {"approve":true}"#, true, "ru");
     assert_eq!(yes["text"], "Поехали.");
     assert_eq!(yes["go"], true);

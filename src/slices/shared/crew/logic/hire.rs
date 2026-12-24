@@ -31,7 +31,7 @@ const PROVIDERS: [&str; 9] = [
 
 /// The crew with the hire of `answer` waiting in `hiring` under `id`, or None when the answer orders
 /// none or the hire is already there.
-pub(super) fn order(crew: &Value, answer: &str, id: &str, locale: &str) -> Option<Value> {
+pub(super) fn order(crew: &Value, answer: &str, id: &str) -> Option<Value> {
     let order = cut(answer)?.1?;
     let role = order["role"].as_str()?.trim();
     if order["action"] != "hire" || role.is_empty() || utf16(&order["role"]) > 100 {
@@ -47,13 +47,15 @@ pub(super) fn order(crew: &Value, answer: &str, id: &str, locale: &str) -> Optio
     if members.iter().any(|m| m["id"] == id) || pending.iter().any(|q| q["person"]["id"] == id) {
         return None;
     }
-    let (avatar, name) = candidate(&taken)?;
+    // The name the officer's sentence promised, if the order carries one.
+    let wanted = order["name"].as_str().map(str::trim);
+    let wanted = wanted.filter(|n| !n.is_empty() && utf16(&order["name"]) <= 100);
+    let (avatar, name) = candidate(&taken, wanted)?;
     let mut person = json!({
         "id": id, "kind": "agent", "name": name, "avatar": avatar, "role": role,
         "subscriptionId": sub["id"], "machineId": sub["machineId"],
     });
     if let Some(duty) = duty(&order) {
-        person["role"] = title(&duty, locale).clone();
         person["skills"] = json!([duty["skill"]]);
         if let Some(department) = duty["department"].as_str() {
             person["department"] = json!(department);
@@ -76,10 +78,6 @@ pub(super) fn order(crew: &Value, answer: &str, id: &str, locale: &str) -> Optio
 fn duty(order: &Value) -> Option<Value> {
     let duties: Vec<Value> = serde_json::from_str(DUTIES).ok()?;
     duties.into_iter().find(|d| d["skill"] == order["duty"])
-}
-
-fn title<'a>(duty: &'a Value, locale: &str) -> &'a Value {
-    duty["title"].get(locale).unwrap_or(&duty["title"]["en"])
 }
 
 /// The one block of an answer that is not for people (a plan, a yes to it, a hire order, a change of the board),
@@ -258,19 +256,30 @@ fn available<'a>(crew: &'a Value, id: &Value) -> Option<&'a Value> {
     })
 }
 
-/// A portrait nobody wears and a name nobody has (`candidate` of the page).
-fn candidate(taken: &[&Value]) -> Option<(u64, String)> {
+/// Whether the portrait is a woman's (`female` of the page).
+fn female(avatar: u64) -> bool {
+    ((avatar / 5) % 5).is_multiple_of(2)
+}
+
+/// A portrait nobody wears and a name nobody has (`candidate` of the page). A `wanted` name is kept, with a
+/// number when somebody has it; a listed one takes a portrait of its half of the list.
+fn candidate(taken: &[&Value], wanted: Option<&str>) -> Option<(u64, String)> {
     let names: Vec<String> = serde_json::from_str(NAMES).ok()?;
     let used: Vec<u64> = taken.iter().filter_map(|m| m["avatar"].as_u64()).collect();
     let labels: Vec<String> = taken.iter().map(|m| tag(&m["name"])).collect();
-    let free: Vec<u64> = (0..100).filter(|a| !used.contains(a)).collect();
+    // The first 60 names of the list are women's.
+    let listed = wanted.and_then(|w| {
+        let w = w.to_lowercase();
+        names.iter().position(|n| n.to_lowercase() == w)
+    });
+    let fits = |a: &u64| listed.is_none_or(|i| female(*a) == (i < 60));
+    let mut free: Vec<u64> = (0..100).filter(|a| fits(a) && !used.contains(a)).collect();
+    if free.is_empty() {
+        free = (0..100).filter(fits).collect();
+    }
     let pick = |len: usize| OsRng.next_u32() as usize % len;
-    let avatar = match free.is_empty() {
-        true => pick(100) as u64,
-        false => free[pick(free.len())],
-    };
-    let female = (avatar / 5) % 5 % 2 == 0;
-    let pool = if female {
+    let avatar = free[pick(free.len())];
+    let pool = if female(avatar) {
         names.get(..60)?
     } else {
         names.get(60..)?
@@ -279,11 +288,12 @@ fn candidate(taken: &[&Value]) -> Option<(u64, String)> {
         .iter()
         .filter(|n| !labels.contains(&n.to_lowercase()))
         .collect();
-    let base = match open.is_empty() {
-        true => &pool[pick(pool.len())],
-        false => open[pick(open.len())],
+    let base = match (wanted, open.is_empty()) {
+        (Some(wanted), _) => wanted,
+        (None, true) => &pool[pick(pool.len())],
+        (None, false) => open[pick(open.len())],
     };
-    let mut name = base.clone();
+    let mut name = base.to_owned();
     let mut i = 2;
     while labels.contains(&name.to_lowercase()) {
         name = format!("{base} {i}");
@@ -328,7 +338,7 @@ fn instruction(crew: &Value) -> String {
     [
         &order,
         "When you see that somebody is needed, or the captain names whom to hire, write one short sentence and then this JSON. A yes such as \"ок\" or \"го\" belongs to the plan.",
-        r#"{"action":"hire","role":"job title","subscriptionId":"one listed id","duty":"optional matching skill id","instructions":"brief English job requirements"}"#,
+        r#"{"action":"hire","role":"job title, in the captain's words if given","name":"only if the captain gave one or left the choice to you; the one you say","subscriptionId":"one listed id","duty":"optional matching skill id","instructions":"brief English job requirements"}"#,
         "A separate inbox order then asks you to choose the model, and the hire is complete after that.",
         &json!({ "subscriptions": subscriptions, "duties": duties }).to_string(),
     ]
@@ -394,7 +404,7 @@ fn step_on(
                 write(who, &|old| choose(old, pending, &models, answer));
             } else {
                 let id = format!("hire-{request}");
-                write(who, &|old| order(old, answer, &id, locale(old)));
+                write(who, &|old| order(old, answer, &id));
             }
             nothing
         }
@@ -451,13 +461,7 @@ fn locale(crew: &Value) -> &str {
 
 /// What the officer says in place of her order, with the role as the hired one will carry it.
 fn hire_words(order: &Value, locale: &str) -> String {
-    let named = duty(order);
-    let role = named
-        .as_ref()
-        .map_or(&order["role"], |d| title(d, locale))
-        .as_str()
-        .unwrap_or_default()
-        .trim();
+    let role = order["role"].as_str().unwrap_or_default().trim();
     match locale {
         "ru" => format!("Беру в команду: {role}. Сейчас подберу модель."),
         "pt-BR" => format!("Vou trazer para a equipe: {role}. Agora escolho o modelo."),
