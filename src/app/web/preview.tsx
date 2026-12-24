@@ -109,7 +109,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
   };
   const owner = !server || server.owner;
   const hosted = !!server;
-  const canLink = !!server?.localOwner;
+  const canLink = !!server?.owner;
   const artOnly = !server && sampleHash(location.hash);
   const [saved] = useState(() => server?.goal());
   const [settings, configure] = useState(() =>
@@ -297,7 +297,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     return () => ctrl.abort();
   }, [server, owner, hasMissionThread, shownPanel]);
   useEffect(() => {
-    if (!server || !owner || server.session.external) return;
+    if (!server || !owner) return;
     const ctrl = new AbortController();
     void fetchDepartments(ctrl.signal)
       .then((state) => {

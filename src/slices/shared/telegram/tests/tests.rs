@@ -2410,12 +2410,9 @@ async fn review_held_group_lines_do_not_crowd_out_a_personal_answer() {
     );
 }
 
-/// Through a public link a participant links and unlinks their own Telegram. The owner takes a new link only at
-/// the local address, and sees and drops it from outside. The bot, the links of others and repeating stay local,
-/// and the owner's part of the overview is not given.
+/// The captain at the published address is the captain; a participant there is a participant, as before.
 #[tokio::test]
-async fn through_a_public_link_a_participant_writes_their_nick_and_nothing_of_the_owners_is_given()
-{
+async fn through_a_public_link_the_captain_is_given_the_owners_part_and_a_participant_is_not() {
     let w = world();
     let app = routes(Arc::clone(&w.engine));
     let body = Some(json!({"nick": "eve_a"}));
@@ -2424,24 +2421,21 @@ async fn through_a_public_link_a_participant_writes_their_nick_and_nothing_of_th
     assert_eq!(status, 200);
     let (status, view) = call_outside(&app, Method::GET, "/", None, "cap", true).await;
     assert_eq!(status, 200);
-    assert!(view.get("admin").is_none(), "{view}");
-    assert_eq!(view["writes"], false);
-    let before = w.state();
-    let requests = [
-        (Method::PUT, "/nick/cap", body.clone()),
-        (Method::PUT, "/nick/eve", body),
+    assert!(view.get("admin").is_some(), "{view}");
+    let (status, _) = call_outside(&app, Method::PUT, "/nick/eve", body.clone(), "cap", true).await;
+    assert_eq!(status, 200);
+    for (method, path, body) in [
+        (Method::PUT, "/nick/cap", body),
         (Method::PUT, "/bot", Some(json!({"token": TOKEN}))),
         (Method::DELETE, "/bot", None),
-    ];
-    for (method, path, body) in requests {
-        let (status, answer) = call_outside(&app, method.clone(), path, body, "cap", true).await;
+    ] {
+        let (status, answer) = call_outside(&app, method.clone(), path, body, "eve", false).await;
         assert_eq!(
             (status, answer["error"].as_str()),
             (403, Some("forbidden")),
             "{method} {path}"
         );
     }
-    assert_eq!(w.state(), before);
     assert!(w.bot.calls.lock().unwrap().is_empty());
 }
 

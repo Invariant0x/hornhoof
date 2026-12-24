@@ -142,7 +142,7 @@ async fn local_owner_only_uses_private_files_and_rejects_stale_or_extra_data() {
         .unwrap();
     let base = routes(store.clone());
     let body = json!({"scope":"project","version":0,"event":members()});
-    for access in [session(true, true), session(false, false)] {
+    for access in [session(false, true), session(false, false)] {
         let response = base
             .clone()
             .layer(Extension(access))

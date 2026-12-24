@@ -12,7 +12,6 @@ use serde_json::json;
 
 const OWNER_ONLY: OwnerOnly<'static> = OwnerOnly {
     sign_in: "Требуется локальный вход",
-    local_only: "Задачи запускаются только в локальном интерфейсе",
     no_user: "Войдите в проект",
     owner_only: "Запускать задачи может только капитан (владелец)",
 };

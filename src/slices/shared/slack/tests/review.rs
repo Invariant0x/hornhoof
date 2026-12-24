@@ -337,7 +337,7 @@ async fn a_failing_thread_or_a_temporary_error_skips_that_one_and_the_rest_is_re
 // ---------- R5-3: a public link serves a person's own link, not the owner's part ----------
 
 #[tokio::test]
-async fn through_a_public_link_a_participant_links_and_the_owner_does_it_at_home() {
+async fn through_a_public_link_a_participant_and_the_owner_link_as_at_home() {
     let stand = Stand::new();
     stand.connect_app();
     stand.people.add("anna", true, false);
@@ -351,34 +351,22 @@ async fn through_a_public_link_a_participant_links_and_the_owner_does_it_at_home
     let (status, _) = call(&stand, "POST", "/link/confirm", confirm, anna()).await;
     assert_eq!(status, 200);
 
-    // The owner: a code and its confirmation at home only.
-    let code = code_for_owner(&stand).await;
-    assert!(send_code(&stand, &code, "U2", "D2").is_ok());
+    // The owner is the owner from outside too.
+    let outside = || who("captain", true, true);
+    let (status, issued) = call(&stand, "POST", "/link", Value::Null, outside()).await;
+    assert_eq!(status, 200, "{issued}");
+    let code = issued["code"].as_str().unwrap_or_default();
+    assert!(send_code(&stand, code, "U2", "D2").is_ok());
     let confirm = json!({ "slackId": "U2" });
-    let before = state_of(&stand);
-    for (path, body) in [("/link", Value::Null), ("/link/confirm", confirm.clone())] {
-        let outside = who("captain", true, true);
-        let (status, e) = call(&stand, "POST", path, body, outside).await;
-        let refused = (status, &e["error"]);
-        assert_eq!(refused, (403, &json!("forbidden")), "{path}");
-    }
-    assert_eq!(state_of(&stand), before);
-    let (status, _) = call(&stand, "POST", "/link/confirm", confirm, captain()).await;
+    let (status, _) = call(&stand, "POST", "/link/confirm", confirm, outside()).await;
     assert_eq!(status, 200);
 
     for (id, owner) in [("anna", false), ("captain", true)] {
         let outside = who(id, owner, true);
         let (status, view) = call(&stand, "GET", "/", Value::Null, outside).await;
         assert_eq!((status, &view["link"]["state"]), (200, &json!("linked")));
-        assert!(view.get("admin").is_none(), "{id}: {view}");
+        assert_eq!(view.get("admin").is_some(), owner, "{id}: {view}");
     }
-}
-
-/// The owner's code, taken at the local address.
-async fn code_for_owner(stand: &Stand) -> String {
-    let (status, body) = call(stand, "POST", "/link", Value::Null, captain()).await;
-    assert_eq!(status, 200, "{body}");
-    body["code"].as_str().unwrap_or_default().to_owned()
 }
 
 #[tokio::test]

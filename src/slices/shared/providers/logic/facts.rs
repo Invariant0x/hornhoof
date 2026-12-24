@@ -1,4 +1,4 @@
-//! What this slice tells the platform: private record, owner-only and local-only API, the address workers
+//! What this slice tells the platform: private record, owner-only API closed to outsiders, the address workers
 //! chat through, and the calls a paired installation may make for a machine it approved.
 use app_platform::facts::{
     Acting, Facts, Headers, Methods, Pause, PortBody, PortRoute, PortSub, Route, Sub, Who,

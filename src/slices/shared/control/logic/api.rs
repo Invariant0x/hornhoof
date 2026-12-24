@@ -562,13 +562,12 @@ fn authorize(
         error_json(StatusCode::FORBIDDEN, text)
     })?;
 
+    let expected_scheme = if access.external {
+        "https://"
+    } else {
+        "http://"
+    };
     if mutate {
-        if access.external {
-            return Err(error_json(
-                StatusCode::FORBIDDEN,
-                "Управление паузой доступно только локальному владельцу",
-            ));
-        }
         if !user.owner {
             return Err(error_json(
                 StatusCode::FORBIDDEN,
@@ -593,7 +592,7 @@ fn authorize(
                 "Запрос отклонён: требуется заголовок Origin",
             ));
         };
-        let Some(origin_host) = origin.strip_prefix("http://") else {
+        let Some(origin_host) = origin.strip_prefix(expected_scheme) else {
             return Err(error_json(
                 StatusCode::FORBIDDEN,
                 "Некорректный заголовок Origin",
@@ -615,11 +614,6 @@ fn authorize(
                 "Origin не совпадает с Host",
             ));
         };
-        let expected_scheme = if access.external {
-            "https://"
-        } else {
-            "http://"
-        };
         let Some(origin_host) = origin.strip_prefix(expected_scheme) else {
             return Err(error_json(
                 StatusCode::FORBIDDEN,
@@ -634,7 +628,7 @@ fn authorize(
         }
     }
 
-    Ok(user.owner && !access.external)
+    Ok(user.owner)
 }
 
 async fn get_status(
@@ -1042,15 +1036,15 @@ mod tests {
             .await;
             assert_eq!(status, StatusCode::FORBIDDEN, "member {path}");
 
-            // External owner also cannot POST
+            // Nor can a member from outside.
             let (status, _, _) = read_json_response(
                 app.clone()
-                    .oneshot(post_request(path, payload, Some(access(true, true))))
+                    .oneshot(post_request(path, payload, Some(access(false, true))))
                     .await
                     .unwrap(),
             )
             .await;
-            assert_eq!(status, StatusCode::FORBIDDEN, "external owner {path}");
+            assert_eq!(status, StatusCode::FORBIDDEN, "member from outside {path}");
         }
 
         // External member can GET status with matching HTTPS origin

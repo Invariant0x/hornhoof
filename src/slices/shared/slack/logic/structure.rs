@@ -8,7 +8,7 @@ use super::web::{WebApi, WebError};
 use super::{Answer, storage};
 use app_core::access::Access;
 use app_platform::{
-    access::local_owner,
+    access::captain,
     errors::{body, coded},
     ports::company::principal,
 };
@@ -442,7 +442,7 @@ pub(super) async fn repeat(
     access: Option<Extension<Access>>,
     input: Result<Json<Press>, JsonRejection>,
 ) -> Answer {
-    local_owner(access)?;
+    captain(access)?;
     if (engine.paused)() {
         return Err(coded(StatusCode::LOCKED, "paused"));
     }

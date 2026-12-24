@@ -86,7 +86,7 @@ pub(super) async fn reset(
     let user = access
         .user
         .as_ref()
-        .filter(|u| u.owner && !access.external)
+        .filter(|u| u.owner)
         .ok_or_else(|| fail(StatusCode::FORBIDDEN, "Forbidden"))?;
     if !sound(&body.member_id) {
         return Err(fail(StatusCode::BAD_REQUEST, "Invalid member"));

@@ -11,7 +11,6 @@ afterEach(() => vi.unstubAllGlobals());
 
 const owner = {
   me: "captain",
-  writes: true,
   nick: "mira",
   linked: false,
   ready: true,
@@ -28,7 +27,7 @@ const owner = {
 
 test("the overview is checked before anything is shown", () => {
   const view = parseOverview(owner);
-  expect(view).toMatchObject({ me: "captain", writes: true, nick: "mira", linked: false });
+  expect(view).toMatchObject({ me: "captain", nick: "mira", linked: false });
   expect(view.admin?.people.eve).toEqual({ nick: "eve_a", linked: true });
   expect(view.admin?.groups[0]).toMatchObject({ topics: 2, blocked: "topic_gone" });
   expect(parseOverview({ ready: false, status: "idle", bot: null }).admin).toBeUndefined();

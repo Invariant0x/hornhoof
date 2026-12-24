@@ -123,6 +123,7 @@ export function useCommsHost(p: {
     actions: workContact === officerId ? p.actions : undefined,
     paused,
     groupPaused: p.paused,
+    closed: !!p.server && !p.canLink,
     connectors: services.connectors,
     servicePanel: services.panel,
     // To conversations: the address goes back to the conversation under the panel (one step back in history).

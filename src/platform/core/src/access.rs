@@ -31,6 +31,14 @@ pub struct Access {
     pub end: Arc<dyn Fn() -> String + Send + Sync>,
 }
 
+impl Access {
+    /// Came by the published address and is not the captain. The captain signed in by their own session is the
+    /// captain wherever they come from; `external` alone says only which address the request used.
+    pub fn outsider(&self) -> bool {
+        self.external && !self.user.as_ref().is_some_and(|u| u.owner)
+    }
+}
+
 /// Only the infrastructure can start an external listener. The address
 /// controller publishes a verified HTTPS origin, never the tunnel key.
 #[derive(Clone, Default)]

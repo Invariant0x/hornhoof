@@ -603,7 +603,7 @@ describe("host chat calls", () => {
     let exec!: ReturnType<typeof useExecution>;
     function Probe() {
       exec = useExecution({
-        server: { localOwner: true } as unknown as Parameters<typeof useExecution>[0]["server"],
+        server: { owner: true } as unknown as Parameters<typeof useExecution>[0]["server"],
         directory: dir,
         purpose: { title: "Ship launch", result: "Ready", tasks: [], board: emptyBoard() },
         confirmed: true,
@@ -671,7 +671,7 @@ describe("host chat calls", () => {
     let exec!: ReturnType<typeof useExecution>;
     function Probe() {
       exec = useExecution({
-        server: { localOwner: true } as unknown as Parameters<typeof useExecution>[0]["server"],
+        server: { owner: true } as unknown as Parameters<typeof useExecution>[0]["server"],
         directory: dir,
         purpose: { title: "Ship launch", result: "Ready", tasks: [], board: emptyBoard() },
         confirmed: true,

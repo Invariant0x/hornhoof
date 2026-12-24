@@ -84,6 +84,12 @@ test("while paused the message field and Send are off and the reason is said", (
   expect(out).toMatch(/<textarea[^>]*disabled/);
 });
 
+test("a member gets no field in a direct dialog, and no word of a pause that is not there", () => {
+  const out = html(props({ paused: true, closed: true }));
+  expect(out).not.toContain("<textarea");
+  expect(out).not.toContain(workChatCopy.en.paused);
+});
+
 test("nothing is invented: no lines before the conversation loaded, no agent without contacts", () => {
   const out = html(props());
   expect(out).toContain("Loading conversation…");

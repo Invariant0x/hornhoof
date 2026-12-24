@@ -133,7 +133,7 @@ struct Denied {
 }
 
 /// The proofs of an owner of the system: a signed-in session of the installation (the user exists only when the
-/// session table holds it), a request that is not delegated and not from the external listener, and the one principal
+/// session table holds it), a request that is not delegated and not an outsider's, and the one principal
 /// bound in `owner.json`. The role of the captain of a project gives nothing: the binding alone does. The `X-Hornhoof` header proves nothing and is not read.
 fn gate(deps: &Deps, access: Option<Access>, delegated: bool) -> Result<Verified, Denied> {
     let (system, canon) = match ((deps.system)(), (deps.canon)()) {
@@ -161,7 +161,7 @@ fn gate(deps: &Deps, access: Option<Access>, delegated: bool) -> Result<Verified
     };
     let interactive = access
         .as_ref()
-        .is_some_and(|a| a.user.is_some() && !a.external)
+        .is_some_and(|a| a.user.is_some() && !a.outsider())
         && !delegated;
     let Some(user) = access.and_then(|a| a.user).filter(|_| interactive) else {
         return Err(deny(refusal(

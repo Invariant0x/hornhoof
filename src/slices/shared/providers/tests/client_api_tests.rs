@@ -5,7 +5,7 @@ use app_core::access::{Access, Delegated, Principal};
 use std::sync::Arc;
 
 #[tokio::test]
-async fn only_the_local_owner_reads_versions_and_asks_for_an_update() {
+async fn only_the_owner_reads_versions_and_asks_for_an_update() {
     let person = |owner, external| {
         Extension(Access {
             user: Some(Principal {
@@ -20,14 +20,15 @@ async fn only_the_local_owner_reads_versions_and_asks_for_an_update() {
         })
     };
     let delegated = || Some(Extension(Delegated));
-    assert!(local_owner(None, Some(person(true, false))).is_ok());
+    for outside in [false, true] {
+        assert!(captain(None, Some(person(true, outside))).is_ok());
+    }
     for (from, access) in [
         (None, None),
         (None, Some(person(false, false))),
-        (None, Some(person(true, true))),
         (delegated(), Some(person(true, false))),
     ] {
-        let refused = local_owner(from, access).unwrap_err();
+        let refused = captain(from, access).unwrap_err();
         assert_eq!(refused.status(), StatusCode::FORBIDDEN);
     }
 }

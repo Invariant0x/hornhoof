@@ -10,32 +10,30 @@ use axum::{Extension, http::StatusCode};
 /// A running line of an agent asks too: its token, its door.
 pub mod lines;
 
-/// The signed-in person and whether they came through a public link. An agent is not a person.
-pub fn person(access: Option<Extension<Access>>) -> Result<(Principal, bool), Refusal> {
+/// The signed-in person. An agent is not a person.
+pub fn person(access: Option<Extension<Access>>) -> Result<Principal, Refusal> {
     let unauthorized = || coded(StatusCode::UNAUTHORIZED, "unauthorized");
     let Extension(access) = access.ok_or_else(unauthorized)?;
     let user = access.user.ok_or_else(unauthorized)?;
     if user.id.starts_with(CREW_PREFIX) || user.id.trim().is_empty() {
         return Err(coded(StatusCode::FORBIDDEN, "forbidden"));
     }
-    Ok((user, access.external))
+    Ok(user)
 }
 
-/// The owner, on the local address only.
-pub fn local_owner(access: Option<Extension<Access>>) -> Result<Principal, Refusal> {
+/// The captain, by whichever address they came.
+pub fn captain(access: Option<Extension<Access>>) -> Result<Principal, Refusal> {
     match person(access)? {
-        (user, false) if user.owner => Ok(user),
+        user if user.owner => Ok(user),
         _ => Err(coded(StatusCode::FORBIDDEN, "forbidden")),
     }
 }
 
-/// What a slice answers a request that is not its local owner's: one text per case.
+/// What a slice answers a request that is not its owner's: one text per case.
 #[derive(Clone, Copy, Debug)]
 pub struct OwnerOnly<'a> {
-    /// No local sign-in (401).
+    /// No sign-in (401).
     pub sign_in: &'a str,
-    /// From outside the local interface (403).
-    pub local_only: &'a str,
     /// Signed in with no user of the project (401).
     pub no_user: &'a str,
     /// A user who is not the owner (403).
@@ -43,15 +41,12 @@ pub struct OwnerOnly<'a> {
 }
 
 impl<'a> OwnerOnly<'a> {
-    /// The local owner passes; anyone else gets the status of the refusal (401: signing in
+    /// The owner passes; anyone else gets the status of the refusal (401: signing in
     /// helps; 403: it does not) and the slice's text for the case.
     pub fn check(&self, access: Option<Extension<Access>>) -> Result<(), (StatusCode, &'a str)> {
         let Some(Extension(access)) = access else {
             return Err((StatusCode::UNAUTHORIZED, self.sign_in));
         };
-        if access.external {
-            return Err((StatusCode::FORBIDDEN, self.local_only));
-        }
         owner(&access, self.no_user, self.owner_only).map(|_| ())
     }
 }
@@ -68,7 +63,7 @@ fn owner<'a, 'm>(
     }
 }
 
-/// For owner actions with a pause gate. Transport restrictions remain with the route.
+/// For owner actions with a pause gate.
 pub struct OwnerAction {
     pub paused: &'static str,
     pub sign_in: &'static str,
@@ -106,13 +101,12 @@ mod tests {
     use super::*;
     use std::sync::Arc;
 
-    /// A3-R3: the local owner passes; no sign-in, outside access, no user and a member who is not
-    /// the owner are refused with their status and the slice's own text for each.
+    /// A3-R3: the owner passes by either address; no sign-in, no user and a member who is not the owner are
+    /// refused with their status and the slice's own text for each.
     #[test]
-    fn only_the_local_owner_passes_and_each_refusal_is_the_slices_text() {
+    fn only_the_owner_passes_and_each_refusal_is_the_slices_text() {
         let texts = OwnerOnly {
             sign_in: "sign in",
-            local_only: "local only",
             no_user: "no user",
             owner_only: "owner only",
         };
@@ -135,9 +129,10 @@ mod tests {
             texts.check(None),
             Err((StatusCode::UNAUTHORIZED, "sign in"))
         );
+        assert_eq!(texts.check(access(Some(principal(true)), true)), Ok(()));
         assert_eq!(
-            texts.check(access(Some(principal(true)), true)),
-            Err((StatusCode::FORBIDDEN, "local only"))
+            texts.check(access(Some(principal(false)), true)),
+            Err((StatusCode::FORBIDDEN, "owner only"))
         );
         assert_eq!(
             texts.check(access(None, false)),

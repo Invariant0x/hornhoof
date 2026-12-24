@@ -63,15 +63,14 @@ fn fail((status, message): Failure) -> Response {
     (status, Json(json!({ "error": message }))).into_response()
 }
 
-/// Schedules are the local owner's only; what anyone else is told.
+/// Schedules are the owner's only; what anyone else is told.
 const OWNER_ONLY: OwnerOnly<'static> = OwnerOnly {
     sign_in: "Требуется локальный вход",
-    local_only: "Расписания доступны только в локальном интерфейсе",
     no_user: "Войдите в проект",
     owner_only: "Управлять расписаниями может только капитан (владелец)",
 };
 
-/// The local owner's request body; anyone else is refused first, a body that does not parse is
+/// The owner's request body; anyone else is refused first, a body that does not parse is
 /// told `invalid` (422).
 fn owner_request<T: DeserializeOwned>(
     access: Option<Extension<Access>>,
@@ -599,8 +598,14 @@ mod tests {
         let (status, _, _) = send(h.router(), "GET", "/", None, None).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
 
-        let (status, _, _) =
-            send(h.router(), "GET", "/", Some(owner_access(true, true)), None).await;
+        let (status, _, _) = send(
+            h.router(),
+            "GET",
+            "/",
+            Some(owner_access(true, false)),
+            None,
+        )
+        .await;
         assert_eq!(status, StatusCode::FORBIDDEN);
 
         let (status, _, _) = send(

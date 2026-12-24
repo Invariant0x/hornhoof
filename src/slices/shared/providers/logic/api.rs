@@ -379,13 +379,16 @@ fn routes(state: Shared) -> Router {
 }
 
 async fn guard(req: Request, next: Next) -> Response {
-    if let Err(message) = check(req.headers()) {
+    // From outside the platform's gate has matched Host and Origin against the published address already, and lets
+    // through only the routes this slice opens.
+    let published = req.extensions().get::<app_core::access::Access>();
+    if let Err(message) = check(req.headers(), published.is_some_and(|a| a.external)) {
         return fail(StatusCode::FORBIDDEN, message);
     }
     next.run(req).await
 }
 
-fn check(headers: &HeaderMap) -> Result<(), &'static str> {
+fn check(headers: &HeaderMap, published: bool) -> Result<(), &'static str> {
     let marker = headers.get("x-hornhoof").and_then(|v| v.to_str().ok());
     if marker != Some("bridge") {
         return Err("Запрос отклонён: нет заголовка X-Hornhoof");
@@ -397,7 +400,7 @@ fn check(headers: &HeaderMap) -> Result<(), &'static str> {
         .get(header::HOST)
         .and_then(|v| v.to_str().ok())
         .ok_or("Запрос отклонён: некорректный Host")?;
-    if !local_authority(host) {
+    if !published && !local_authority(host) {
         return Err("Запрос отклонён: допустим только локальный адрес");
     }
     let origins = headers.get_all(header::ORIGIN).iter().count();
@@ -1020,8 +1023,7 @@ async fn session_info(
         Err(e) => return e,
     };
     // Who calls is the server's knowledge: a paired machine, the local owner, or someone else.
-    let owner = access
-        .is_some_and(|axum::Extension(a)| !a.external && a.user.as_ref().is_some_and(|u| u.owner));
+    let owner = access.is_some_and(|axum::Extension(a)| a.user.as_ref().is_some_and(|u| u.owner));
     let caller = match (delegated.is_some(), owner) {
         (true, _) => mirror::Caller::Delegated,
         (false, true) => mirror::Caller::Owner,
@@ -1882,7 +1884,7 @@ async fn hand_in_again(
     let (Some(task), Some(agent)) = (id("taskId"), id("agentId")) else {
         return fail(StatusCode::BAD_REQUEST, "Нужны taskId и agentId");
     };
-    let caller = access.and_then(|axum::Extension(a)| (!a.external).then_some(a.user).flatten());
+    let caller = access.and_then(|axum::Extension(a)| (!a.outsider()).then_some(a.user).flatten());
     let allowed = caller.is_some_and(|p| {
         p.owner || app_platform::documents::crew_actor(&p) == Some(agent.as_str())
     });
@@ -2113,19 +2115,19 @@ mod tests {
 
     #[test]
     fn requires_bridge_header() {
-        assert!(check(&headers(&[("host", "127.0.0.1:3000")])).is_err());
+        assert!(check(&headers(&[("host", "127.0.0.1:3000")]), false).is_err());
         assert!(
-            check(&headers(&[
-                ("host", "127.0.0.1:3000"),
-                ("x-hornhoof", "other")
-            ]))
+            check(
+                &headers(&[("host", "127.0.0.1:3000"), ("x-hornhoof", "other")]),
+                false
+            )
             .is_err()
         );
         assert!(
-            check(&headers(&[
-                ("host", "127.0.0.1:3000"),
-                ("x-hornhoof", "bridge")
-            ]))
+            check(
+                &headers(&[("host", "127.0.0.1:3000"), ("x-hornhoof", "bridge")]),
+                false
+            )
             .is_ok()
         );
     }
@@ -2134,7 +2136,7 @@ mod tests {
     fn requires_local_host() {
         for host in ["127.0.0.1", "localhost:5173", "[::1]:8080", "LOCALHOST"] {
             let map = headers(&[("host", host), ("x-hornhoof", "bridge")]);
-            assert!(check(&map).is_ok(), "{host}");
+            assert!(check(&map, false).is_ok(), "{host}");
         }
         for host in [
             "evil.com",
@@ -2145,9 +2147,12 @@ mod tests {
             "10.0.0.1:80",
         ] {
             let map = headers(&[("host", host), ("x-hornhoof", "bridge")]);
-            assert!(check(&map).is_err(), "{host}");
+            assert!(check(&map, false).is_err(), "{host}");
         }
-        assert!(check(&headers(&[("x-hornhoof", "bridge")])).is_err());
+        assert!(check(&headers(&[("x-hornhoof", "bridge")]), false).is_err());
+        // Through the published address the platform's gate is the one that matches Host.
+        let outside = headers(&[("host", "ship.example"), ("x-hornhoof", "bridge")]);
+        assert!(check(&outside, true).is_ok() && check(&outside, false).is_err());
     }
 
     #[test]
@@ -2157,19 +2162,19 @@ mod tests {
             ("origin", "http://localhost:5173"),
             ("x-hornhoof", "bridge"),
         ]);
-        assert!(check(&vite).is_ok());
+        assert!(check(&vite, false).is_ok());
         let foreign = headers(&[
             ("host", "localhost:5173"),
             ("origin", "http://evil.com"),
             ("x-hornhoof", "bridge"),
         ]);
-        assert!(check(&foreign).is_err());
+        assert!(check(&foreign, false).is_err());
         let null = headers(&[
             ("host", "127.0.0.1:3000"),
             ("origin", "null"),
             ("x-hornhoof", "bridge"),
         ]);
-        assert!(check(&null).is_err());
+        assert!(check(&null, false).is_err());
     }
 
     #[test]
