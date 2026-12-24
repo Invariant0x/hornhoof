@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { Connection, CrewPanelProps, TokenPeriods, TokenSum } from "@contract";
+import type { Connection, CrewPanelProps, Directory, TokenPeriods, TokenSum } from "@contract";
 import { useLocale } from "#locale";
 import { useCrewCopy } from "./crewCopy";
 import styles from "./crew.module.css";
@@ -10,7 +10,7 @@ const sum = (...values: (number | null)[]) =>
 
 /** A period is one short number over its parts as shares of a bar; the exact figures show under the tiles
     for the one hovered, focused or tapped, and are always there for reading aids. */
-export function TokenReport({ tokens }: { tokens: TokenPeriods }) {
+export function TokenReport({ tokens, without = [] }: { tokens: TokenPeriods; without?: string[] }) {
   const words = useCrewCopy();
   const { language } = useLocale();
   const exact = new Intl.NumberFormat(language);
@@ -59,6 +59,7 @@ export function TokenReport({ tokens }: { tokens: TokenPeriods }) {
       ) : (
         <p>{words.tokensNone}</p>
       )}
+      {without.length > 0 && <p>{words.tokensWithout(without.join(", "))}</p>}
     </div>
   );
 }
@@ -80,18 +81,25 @@ export function together(reports: TokenPeriods[]): TokenPeriods {
   );
 }
 
-/** Read once when the card opens, from every computer of the subscription. There is no block until all have answered:
- * a sum without one of them would pass for the whole. */
-export function Tokens({ accounts, load }: { accounts: Connection[]; load: NonNullable<CrewPanelProps["loadTokens"]> }) {
-  const [tokens, set] = useState<TokenPeriods>();
+type Load = NonNullable<CrewPanelProps["loadTokens"]>;
+
+/** The sum of the computers that answered and the records of those that did not; nothing when none did. */
+export async function readTogether(accounts: Connection[], load: Load, signal: AbortSignal) {
+  const reports = await Promise.all(accounts.map((account) => load(account, signal).catch(() => undefined)));
+  const missing = accounts.filter((_, i) => !reports[i]);
+  if (missing.length < accounts.length) return { tokens: together(reports.flatMap((r) => r ?? [])), missing };
+}
+
+/** Read once when the card opens, from every computer of the subscription; a sum that lacks one of them says whose. */
+export function Tokens({ accounts, machines, load }: { accounts: Connection[]; machines: Directory["machines"]; load: Load }) {
+  const [read, set] = useState<Awaited<ReturnType<typeof readTogether>>>();
   useEffect(() => {
     const controller = new AbortController();
     set(undefined);
-    Promise.all(accounts.map((account) => load(account, controller.signal))).then(
-      (reports) => !controller.signal.aborted && reports.every((r) => !!r) && set(together(reports)),
-      () => {},
-    );
+    void readTogether(accounts, load, controller.signal).then((all) => !controller.signal.aborted && set(all));
     return () => controller.abort();
   }, [accounts.map((a) => [a.id, a.profileId, a.machineId].join(" ")).join("\n"), load]);
-  return tokens ? <TokenReport tokens={tokens} /> : null;
+  if (!read) return null;
+  const names = read.missing.map((a) => machines.find((m) => m.id === a.machineId)?.name ?? a.machineId!);
+  return <TokenReport tokens={read.tokens} without={names} />;
 }

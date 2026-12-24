@@ -2,7 +2,7 @@ import { isValidElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
 import type { Directory, TokenPeriods } from "@contract";
-import { together, TokenReport, Tokens } from "../ui/web/Tokens";
+import { readTogether, together, TokenReport, Tokens } from "../ui/web/Tokens";
 import { Detail } from "../ui/web/view";
 
 const none = { input: 0, output: 0, cacheRead: 0, cacheWrite: null };
@@ -40,6 +40,24 @@ test("a subscription on two computers shows what it spent on both", () => {
   const both = { input: 12, output: 3, cacheRead: 30, cacheWrite: null };
   expect(together([report(here), { available: false }, report(there)])).toEqual({ available: true, today: none, week: both, month: both, all: both });
   expect(together([{ available: false }])).toEqual({ available: false });
+});
+
+test("a computer that does not answer is left out of the sum and named; with none answering there is no block", async () => {
+  const five = { input: 5, output: 0, cacheRead: null, cacheWrite: null };
+  const report: TokenPeriods = { available: true, today: five, week: five, month: five, all: five };
+  const at = (machineId: string) => ({ ...claude, id: machineId, machineId });
+  const load = async (account: { machineId?: string }) => {
+    if (account.machineId === "asleep") throw new Error("offline");
+    return account.machineId === "unsigned" ? undefined : report;
+  };
+  const signal = new AbortController().signal;
+  const read = await readTogether([at("local"), at("asleep"), at("unsigned")], load, signal);
+  expect(read?.tokens).toEqual(report);
+  expect(read?.missing.map((a) => a.machineId)).toEqual(["asleep", "unsigned"]);
+  expect(await readTogether([at("asleep")], load, signal)).toBeUndefined();
+  const html = renderToStaticMarkup(<TokenReport tokens={report} without={["Mini", "Air"]} />);
+  expect(html).toContain("<p>without Mini, Air</p>");
+  expect(render(report)).not.toContain("without");
 });
 
 /** The card of the first subscription, as elements. */
