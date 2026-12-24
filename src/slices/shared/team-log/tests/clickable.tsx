@@ -3,7 +3,7 @@
 import { createElement, type ComponentProps, type ReactNode } from "react";
 import type { Loading as RealLoading } from "#controls";
 
-type Shown = { "aria-label"?: string; disabled?: boolean; onClick?: () => void; children?: ReactNode };
+type Shown = { "aria-label"?: string; disabled?: boolean; onClick?: (e: { detail: number }) => void; children?: ReactNode };
 const shown: Shown[] = [];
 
 export function withClickable<T extends { Loading: typeof RealLoading }>(real: T): T {
@@ -25,5 +25,6 @@ export const buttonLabels = () => shown.map((b) => b["aria-label"]);
 export function press(label: string) {
   const button = [...shown].reverse().find((b) => b["aria-label"] === label);
   if (!button?.onClick) throw new Error("no button \"" + label + "\" was shown");
-  button.onClick();
+  // As a screen reader or a script presses: a click with no pointer behind it.
+  button.onClick({ detail: 0 });
 }

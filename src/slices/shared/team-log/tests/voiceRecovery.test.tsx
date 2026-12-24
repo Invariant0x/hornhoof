@@ -19,7 +19,7 @@ const words = (language: Language) => mediaCopy[language] as unknown as Record<s
 const sentence = (language: Language, code: string) => mediaCopy[language].voice(code);
 
 function show(state: VoiceState, over: Partial<Controls> = {}, language: Language = "en") {
-  const press = { click: vi.fn(), cancel: vi.fn(), retry: vi.fn() };
+  const press = { down: vi.fn(), up: vi.fn(), interrupt: vi.fn(), cancel: vi.fn(), retry: vi.fn() };
   const html = renderToStaticMarkup(
     <LocaleProvider initial={language}>
       <VoiceControls state={state} seconds={3} view={{ busy: false }} press={press} {...over} />
@@ -39,14 +39,15 @@ test("R3: a recording under way can be cancelled: the microphone is freed and no
   expect(r.voice.take(), "a cancelled recording became a file").toBeUndefined();
 });
 
-test("R3: a recording under way has the bin, the time, the wave and the send button, and no words of a gesture", () => {
+test("R3: a recording under way has the bin, the time, the wave, the send button and the way out", () => {
   const { html, press: calls } = show({ kind: "recording", since: 0 }, {}, "ru");
   expect(html).toContain(">0:03</small>");
   expect(html).toContain("<canvas");
+  expect(html).toContain(mediaCopy.ru.slide);
   expect(buttonLabels()).toContain(mediaCopy.ru.send);
   press(mediaCopy.ru.cancelRecording);
   expect(calls.cancel).toHaveBeenCalledTimes(1);
-  expect(calls.click).not.toHaveBeenCalled();
+  expect(calls.up).not.toHaveBeenCalled();
 });
 
 test("while sending is closed a recording under way can be ended, and a finished one waits", () => {
@@ -54,6 +55,17 @@ test("while sending is closed a recording under way can be ended, and a finished
   const button = (state: VoiceState) => show(state, { disabled: true }).html.split("<button").find((b) => b.includes(send));
   expect(button({ kind: "recording", since: 0 })).not.toContain("disabled");
   expect(button({ kind: "recorded", file: new File(["x"], "a.webm"), seconds: 3 })).toContain("disabled");
+});
+
+test("a screen reader's lone click sends a kept recording and starts none", () => {
+  const kept = show({ kind: "recorded", file: new File(["x"], "a.webm"), seconds: 3 });
+  press(mediaCopy.en.send);
+  expect(kept.press.down).toHaveBeenCalledTimes(1);
+  expect(kept.press.up).toHaveBeenCalledTimes(1);
+  forgetButtons();
+  const idle = show({ kind: "idle" });
+  press(mediaCopy.en.record);
+  expect(idle.press.down).not.toHaveBeenCalled();
 });
 
 test("at rest there is the microphone alone", () => {
@@ -80,7 +92,7 @@ test("R3: a recording that is thrown away sends no file, and the text goes witho
   const { press: calls } = show(r.voice.state());
   press(mediaCopy.en.cancelRecording);
   expect(calls.cancel).toHaveBeenCalledTimes(1);
-  expect(calls.click).not.toHaveBeenCalled();
+  expect(calls.up).not.toHaveBeenCalled();
   r.voice.discard();
   expect(r.voice.state().kind).toBe("idle");
   store.draft("direct:mira", "No voice, just text");

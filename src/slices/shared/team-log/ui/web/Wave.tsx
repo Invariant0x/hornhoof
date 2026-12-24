@@ -7,11 +7,11 @@ const BAR = 3;
 const PITCH = 5;
 
 /**
- * The microphone's loudness as thin rounded bars that come in at the right and run to the left. It also tells its row
- * how loud it is now (`--level`). Without a stream the last picture stays. The audio context lives as long as the
+ * The microphone's loudness as thin rounded bars that come in at the right and run to the left. It also tells
+ * how loud it is now (`onLevel`, 0 to 1). Without a stream the last picture stays. The audio context lives as long as the
  * stream is shown.
  */
-export function Wave({ stream }: { stream?: MediaStream }) {
+export function Wave({ stream, onLevel }: { stream?: MediaStream; onLevel?: (level: number) => void }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const el = canvas.current;
@@ -58,14 +58,14 @@ export function Wave({ stream }: { stream?: MediaStream }) {
         paint.roundRect(x, (el.clientHeight - tall) / 2, BAR, tall, BAR / 2);
       }
       paint.fill();
-      el.parentElement?.style.setProperty("--level", level.toFixed(2));
+      onLevel?.(level);
       frame = requestAnimationFrame(draw);
     });
     return () => {
       cancelAnimationFrame(frame);
-      el.parentElement?.style.setProperty("--level", "0");
+      onLevel?.(0);
       void context.close();
     };
-  }, [stream]);
+  }, [stream, onLevel]);
   return <canvas ref={canvas} className={s.wave} aria-hidden />;
 }

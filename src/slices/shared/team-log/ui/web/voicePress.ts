@@ -1,24 +1,32 @@
-// The microphone that stands in the send arrow's place (F08), apart from React: one press starts the recording, the
-// next press of the same button sends it, and the bin or Esc throws it away. The same for a mouse, a finger and a key.
+// The microphone that stands in the send arrow's place (F08), apart from React: it records while it is held and
+// letting go sends; pulling away, the bin or Esc throws it away. The same for a mouse, a finger and a key.
 import { Listeners } from "./listeners";
 import { sendRecorded } from "./sendRecorded";
-import type { VoiceRecorder, VoiceState } from "./voice";
+import { isRecording, type VoiceRecorder, type VoiceState } from "./voice";
 
-export type PressView = Readonly<{ busy: boolean }>;
+/** `hint`: a press too short to record. `ended`: how the recording just left, for as long as it takes to show it. */
+export type PressView = Readonly<{ busy: boolean; hint?: boolean; ended?: "sent" | "cancelled" }>;
 type Recorder = Pick<VoiceRecorder, "state" | "subscribe" | "start" | "stop" | "discard">;
 type Ports = {
   send: (file: File) => Promise<void>;
   /** A refused recording whose composer went away: it must not be lost with it. */
   lost?: (file: File) => void;
+  now?: () => number;
 };
+
+const SHORTEST_MS = 500;
+const HINT_MS = 1800;
+const ENDED_MS = 280;
 
 export class VoicePress {
   private current: PressView = { busy: false };
   private readonly listeners = new Listeners();
+  private holding = false;
   /** The recording is to be sent as soon as the browser has made it. */
   private wanted = false;
   private refused?: File;
   private closed = false;
+  private fading?: ReturnType<typeof setTimeout>;
   private readonly sending = { current: false };
 
   constructor(
@@ -37,24 +45,68 @@ export class VoicePress {
     return () => {
       off();
       this.closed = true;
+      clearTimeout(this.fading);
       if (this.refused && !this.sending.current) this.ports.lost?.(this.refused);
     };
   }
 
-  click() {
+  down() {
+    if (this.holding || this.current.busy) return;
+    this.holding = true;
+    this.flash({});
     const { kind } = this.voice.state();
-    if (kind === "recorded") void this.run();
-    else if (kind === "recording") {
-      this.wanted = true;
-      this.voice.stop();
-    } else if (kind !== "asking") void this.voice.start();
+    if (kind === "idle" || kind === "error") void this.voice.start();
   }
 
-  readonly retry = () => void this.voice.start();
+  up() {
+    const state = this.letGo();
+    if (state?.kind === "recorded") {
+      this.flash({ ended: "sent" });
+      void this.run();
+    } else if (state && isRecording(state.kind)) {
+      if (this.tooShort(state)) return this.drop();
+      this.wanted = true;
+      this.flash({ ended: "sent" });
+      this.voice.stop();
+    }
+  }
+
+  /** The hold was taken away (another window, a system gesture): nothing is sent, and what was said is kept. */
+  interrupt() {
+    const state = this.letGo();
+    if (!state || !isRecording(state.kind)) return;
+    if (this.tooShort(state)) this.drop();
+    else this.voice.stop();
+  }
+
+  /** A press of Try again only asks for the microphone once more: recording takes a hold. */
+  readonly retry = () =>
+    void this.voice.start().then(() => {
+      if (!this.holding && this.voice.state().kind === "recording") this.drop();
+    });
 
   cancel() {
+    this.holding = false;
     this.wanted = false;
     this.refused = undefined;
+    if (this.voice.state().kind === "idle") return;
+    this.flash({ ended: "cancelled" });
+    this.voice.discard();
+  }
+
+  private letGo() {
+    if (!this.holding) return;
+    this.holding = false;
+    return this.voice.state();
+  }
+
+  private tooShort(state: VoiceState) {
+    const now = this.ports.now ?? Date.now;
+    return state.kind !== "recording" || now() - state.since < SHORTEST_MS;
+  }
+
+  private drop() {
+    this.flash({ hint: true });
     this.voice.discard();
   }
 
@@ -76,8 +128,16 @@ export class VoicePress {
     this.set({ busy: false });
   }
 
-  private set(next: PressView) {
-    this.current = next;
+  /** Shows the hint or an ending for its short time. */
+  private flash({ hint, ended }: Pick<PressView, "hint" | "ended">) {
+    clearTimeout(this.fading);
+    this.set({ hint, ended });
+    if (!hint && !ended) return;
+    this.fading = setTimeout(() => this.set({ hint: false, ended: undefined }), hint ? HINT_MS : ENDED_MS);
+  }
+
+  private set(next: Partial<PressView>) {
+    this.current = { ...this.current, ...next };
     this.listeners.notify();
   }
 }
