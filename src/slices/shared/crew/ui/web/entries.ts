@@ -28,6 +28,13 @@ export function entries(data: Directory, list: Connection[]): Entry[] {
   return rows;
 }
 
+/** The rows of the subscriptions of which some record was found: one found shows the whole. */
+export const shownRows = (data: Directory, found: readonly unknown[]) =>
+  entries(data, data.subscriptions).filter(({ records }) => records.some((s) => found.includes(s)));
+
+/** The record a row speaks for and opens: the one that needs its owner, else the one with the freshest figures. */
+export const standsFor = (entry: Entry) => entry.records.find((s) => s.limitsState === "signed-out") ?? freshest(entry);
+
 // A window whose reset has passed is not given at all, and usage only grows within one, so the larger percent is
 // the later reading.
 const used = (l: UsageLimits) => l.used ?? Math.max(l.window ?? 0, l.week ?? 0);

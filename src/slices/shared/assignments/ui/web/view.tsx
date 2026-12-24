@@ -48,6 +48,7 @@ import {
   statuses,
   TaskError,
   unassigned,
+  firstOf,
   visibleRows,
   watchLocalDay,
   workloads,
@@ -1122,7 +1123,9 @@ export default function View({
                   options={[
                     { value: "", label: t.subscription },
                     { value: unassigned, label: t.noSubscription },
-                    ...directory.subscriptions.map((m) => ({ value: m.id, label: m.name })),
+                    ...directory.subscriptions
+                      .filter((s, _, all) => firstOf(all, s) === s)
+                      .map((m) => ({ value: m.id, label: m.name })),
                   ]}
                 />
                 <Select

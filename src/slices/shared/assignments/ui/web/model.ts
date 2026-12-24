@@ -1,5 +1,6 @@
 import type { Directory, Member, TaskContribution, WorkItem } from "@contract";
 import type { Language } from "#locale";
+import { sameSubscription } from "../../../crew/ui/web";
 import { copy } from "./copy";
 import {
   acceptItem as buildAccepted,
@@ -154,6 +155,10 @@ export function allowedStatuses(original: Pick<WorkItem, "status" | "output"> | 
   return status === "handed-off" ? [handedOff, ...columns, ...cancel] : [...columns, ...cancel];
 }
 
+/** One subscription on several computers is one choice of the filter: its first record stands for it. */
+export const firstOf = (all: Directory["subscriptions"], link: Directory["subscriptions"][number]) =>
+  all.find((s) => sameSubscription(s, link))!;
+
 export function directoryIndex(directory: Directory, items: readonly WorkItem[]) {
   const people = new Map(directory.members.map((m) => [m.id, m]));
   const links = new Map(directory.subscriptions.map((s) => [s.id, s]));
@@ -168,7 +173,11 @@ export function directoryIndex(directory: Directory, items: readonly WorkItem[])
         current.get(id)!.push(t);
       }
   });
-  return { people, links, devices, connection, current };
+  const subscription = (person?: Member) => {
+    const link = connection(person);
+    return link && firstOf(directory.subscriptions, link).id;
+  };
+  return { people, links, devices, connection, subscription, current };
 }
 export type Index = ReturnType<typeof directoryIndex>;
 export type Row = { item: WorkItem; no: string; owners: Member[] };
@@ -214,7 +223,7 @@ export function visibleRows(
       if (f.owner && (f.owner === unassigned ? owners.length > 0 : !item.ownerIds.includes(f.owner)))
         return false;
       if (f.subscription) {
-        const assigned = owners.map((m) => index.connection(m)?.id).filter(Boolean);
+        const assigned = owners.map(index.subscription).filter(Boolean);
         if (f.subscription === unassigned ? assigned.length > 0 : !assigned.includes(f.subscription))
           return false;
       }
@@ -319,7 +328,7 @@ export function workloads(rows: Row[], index: Index, filters: Filters): Workload
   const groups = new Map<string, Workload>();
   for (const [id, person] of index.people) {
     if (filters.owner && filters.owner !== id) continue;
-    if (filters.subscription && filters.subscription !== (index.connection(person)?.id ?? unassigned))
+    if (filters.subscription && filters.subscription !== (index.subscription(person) ?? unassigned))
       continue;
     groups.set(id, { id, person, now: [], next: [] });
   }

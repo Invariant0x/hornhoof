@@ -52,6 +52,19 @@ test("combines assignment, participant subscription, status and multiword search
   expect(view.map((r) => r.item.id)).toEqual(["work"]);
   expect(directoryIndex(team, items).current.get("b")).toHaveLength(2);
 });
+test("one subscription on two computers is one choice of the filter and takes the agents of both", () => {
+  const sub = team.subscriptions[0]!;
+  const twice: Directory = {
+    ...team,
+    members: team.members.map((m) => (m.id === "b" ? { ...m, subscriptionId: "s2" } : m)),
+    subscriptions: [{ ...sub, group: "g" }, { ...sub, id: "s2", group: "g" }],
+  };
+  const items = [{ ...task, ownerIds: ["b"] }];
+  const index = directoryIndex(twice, items);
+  const filters = { ...clean, subscription: "s" };
+  expect(visibleRows(items, index, filters)).toHaveLength(1);
+  expect(workloads([], index, filters).map((g) => g.id)).toContain("b");
+});
 test("assigning changes only the executors and adds no task", () => {
   const draft = { ...task, title: "Changed", status: "done" as const, ownerIds: ["b", "b"] };
   expect(replaceItem([task], draft, true)).toEqual([{ ...task, ownerIds: ["b"] }]);
