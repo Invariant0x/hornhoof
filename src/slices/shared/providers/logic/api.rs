@@ -875,6 +875,9 @@ async fn profiles_change(
     if matches!(value["action"].as_str(), Some("take" | "put" | "drop")) {
         return move_sign_in(&state, delegated.is_some(), &value).await;
     }
+    if matches!(value["action"].as_str(), Some("spent" | "add-spent")) {
+        return move_spent(delegated.is_some(), &value).await;
+    }
     if let Err(message) = validate_profile(&value) {
         return fail(StatusCode::BAD_REQUEST, message);
     }
@@ -935,6 +938,36 @@ async fn profiles_change(
         }
     }
     Json(catalog).into_response()
+}
+
+/// F97: what a moved subscription spent is read where it was (`spent`) and added where it lives (`add-spent`).
+/// A line at work is no hindrance: the sums have their own lock.
+async fn move_spent(delegated: bool, value: &Value) -> Response {
+    if !delegated {
+        return fail(StatusCode::FORBIDDEN, profiles::DELEGATED_DENIED);
+    }
+    let adding = value["action"] == "add-spent";
+    let Ok(target) = profiles::target(Some(value["id"].as_str().unwrap_or_default())) else {
+        // A profile that is gone has nothing to give, and nothing can be added to it yet.
+        return match adding {
+            false => Json(json!({ "spent": {} })).into_response(),
+            true => busy(),
+        };
+    };
+    let told = serde_json::from_value(value["spent"].clone());
+    let done = tokio::task::spawn_blocking(move || match adding {
+        false => tokens::give(&target.home, &target.kind).map(|spent| json!({ "spent": spent })),
+        true => told
+            .ok()
+            .and_then(|told| tokens::take(&target.home, told).then(|| json!({}))),
+    })
+    .await
+    .ok()
+    .flatten();
+    match done {
+        Some(answer) => Json(answer).into_response(),
+        None => busy(),
+    }
 }
 
 /// F98: the sign-in of a profile leaves this installation or comes into it, on the owner's signed order only: what it
