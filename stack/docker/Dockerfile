@@ -15,9 +15,13 @@ FROM debian:12-slim AS base
 RUN echo "deb http://deb.debian.org/debian bookworm-backports main" > /etc/apt/sources.list.d/backports.list \
  && apt-get update && apt-get install -y --no-install-recommends -t bookworm-backports adb \
  && apt-get install -y --no-install-recommends curl git tmux ca-certificates libstdc++6 \
+      python3 python3-venv gcc g++ libc6-dev make pkg-config zip unzip xz-utils bzip2 jq ripgrep patch file procps openssh-client \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=provider /usr/local/bin/codex /usr/local/bin/codex-code-mode-host /usr/local/bin/opencode /usr/local/bin/node /usr/local/bin/
 COPY --from=provider /opt/hornhoof/ /opt/hornhoof/
+COPY --from=provider /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+ && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
 
 # The web files are the same for every architecture: build them on the machine itself.
 FROM --platform=$BUILDPLATFORM node:22-bookworm AS web
