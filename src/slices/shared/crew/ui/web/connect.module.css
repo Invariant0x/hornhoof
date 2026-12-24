@@ -1,0 +1,430 @@
+/* PlanPicker's V2 radio, glyph, name and detail grid. The outer frame is
+   supplied by the host in both the introduction and the crew panel. */
+.picker {
+  --ice: var(--ui-accent, #9ae7ff);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  width: 100%;
+  max-width: 950px;
+  margin: 0 auto;
+  min-width: 0;
+  container: choice / inline-size;
+  color: #e4f2fc;
+  color-scheme: dark;
+  text-align: left;
+  font:
+    470 14px/1.4 Onest,
+    sans-serif;
+}
+.picker * {
+  box-sizing: border-box;
+  min-width: 0;
+}
+.picker .note {
+  font:
+    450 15px/1.38 Onest,
+    sans-serif;
+  text-wrap: pretty;
+  color: #bed2e4;
+  margin: 0;
+}
+.picker h3 {
+  color: #e4f2fc;
+  font:
+    560 23px/1.23 Tektur,
+    sans-serif;
+  margin: 0;
+}
+.picker .plans {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  border: 0;
+  padding: 0;
+  margin: 0;
+  gap: 9px;
+}
+.picker .plans[data-group="models"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.plans legend {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  margin: 0 0 8px;
+  padding: 0;
+  color: #b5cbe0;
+  font:
+    540 13px/1.25 Tektur,
+    sans-serif;
+  letter-spacing: 0.025em;
+}
+.plans legend::after {
+  content: "";
+  height: 1px;
+  background: linear-gradient(90deg, #37576e, #37576e44);
+  flex: 1;
+}
+.picker .plan {
+  --edge: #34526b;
+  --face: linear-gradient(112deg, #162b3d, #102132);
+  --frame-cut: 8px;
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  align-items: center;
+  gap: 3px 9px;
+  padding: 12px;
+  min-height: 68px;
+  color: #e4f0ff;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.picker .plan:hover {
+  --edge: #6094ad;
+}
+.picker .plan[data-selected="true"] {
+  --edge: #94e7ff;
+  --face: linear-gradient(111deg, #1c4257, #112b3e);
+  color: #bcf2ff;
+}
+.picker .plan:focus-within {
+  --edge: #b3efff;
+}
+.picker .plan:has(:focus-visible) {
+  --frame-rim: 2px;
+}
+.picker .plan input[type="radio"] {
+  margin: 0;
+  padding: 0;
+  grid-row: span 2;
+  width: 15px;
+  height: 15px;
+  min-height: 0;
+  appearance: none;
+  border: 1.5px solid #809bb3;
+  background: #0c1926;
+  border-radius: 50%;
+  cursor: pointer;
+  outline: none;
+  accent-color: var(--ice);
+}
+.picker .plan input[type="radio"]:checked {
+  background: radial-gradient(circle, var(--ui-accent) 0 41%, #102030 45%);
+  border-color: var(--ui-accent);
+}
+.plans:disabled .plan {
+  cursor: default;
+  opacity: 0.65;
+}
+.picker .plan b {
+  font:
+    600 15px/1.18 Onest,
+    sans-serif;
+  align-self: end;
+  overflow-wrap: anywhere;
+}
+.hint {
+  color: #a3bdd2;
+  font:
+    450 12px/1.26 Onest,
+    sans-serif;
+  align-self: start;
+  overflow-wrap: anywhere;
+}
+.plan[data-selected="true"] .hint {
+  color: #b8d7e6;
+}
+
+.mark {
+  color: var(--ice, var(--ui-accent));
+  display: grid;
+  flex: none;
+  place-items: center;
+  background: color-mix(in srgb, currentColor 11%, #0e1b2a);
+  clip-path: polygon(0 6px, 6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%);
+  width: var(--provider-size, 40px);
+  aspect-ratio: 1;
+}
+.mark :is(img, svg) {
+  width: 58%;
+  height: 58%;
+}
+.picker .plan .mark {
+  grid-row: span 2;
+  width: 23px;
+  background: none;
+  clip-path: none;
+}
+.picker .mark :is(img, svg) {
+  width: 100%;
+  height: 100%;
+  stroke-width: 1.6;
+}
+.mark .symbol {
+  width: 65%;
+  height: 65%;
+  background: currentColor;
+  mask: var(--mark) center / contain no-repeat;
+}
+.mark[data-mark="claude"] {
+  color: #f29b73;
+}
+.mark[data-mark="codex"] {
+  color: #fff;
+}
+.mark[data-mark="codex"] .symbol {
+  width: 100%;
+  height: 100%;
+  mask-size: 126%;
+}
+.picker .mark .symbol {
+  width: 100%;
+  height: 100%;
+}
+.picker .mark[data-mark="codex"] .symbol {
+  mask-size: 190%;
+}
+.mark[data-mark="kimi"] {
+  color: #91bfff;
+}
+.mark[data-mark="glm"] {
+  color: #b2acff;
+}
+.mark[data-mark="antigravity"] {
+  color: #8ce7a4;
+}
+
+.details {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.details[data-machines="true"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.picker .details label {
+  position: relative;
+  display: grid;
+  gap: 6px;
+  align-content: start;
+  color: #c9deee;
+  font:
+    500 14px/1.34 Onest,
+    sans-serif;
+}
+.picker .details input {
+  appearance: none;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 44px;
+  padding: 9px 12px;
+  border: 1px solid #395469;
+  background: #081623;
+  font:
+    460 16px/1.34 Onest,
+    sans-serif;
+  color: #def2ff;
+  outline: none;
+}
+.picker .details input:focus-visible {
+  border-color: var(--ice);
+}
+.picker .details input:disabled {
+  opacity: 0.65;
+}
+.picker .machine button[aria-haspopup] {
+  min-height: 44px;
+  font-size: 16px;
+}
+.machine small {
+  font-size: 12px;
+  color: #a3bed3;
+  overflow-wrap: anywhere;
+}
+.actions {
+  border-top: 1px solid #2d495f;
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+  align-items: center;
+  padding-top: 16px;
+  margin-top: 2px;
+}
+.actions[data-skip="true"] {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.2fr;
+}
+.actions[data-skip="true"][data-blocked="true"] {
+  grid-template-columns: 1fr 1fr;
+}
+.picker .actions button {
+  border: 1px solid transparent;
+  background: var(--edge);
+  justify-content: center;
+  font:
+    540 14px/1.24 Onest,
+    sans-serif;
+  min-height: 44px;
+  text-align: center;
+  padding: 10px 16px;
+  gap: 7px;
+  color: #d4eafa;
+}
+.picker .actions button[data-tone="primary"] {
+  color: #071723;
+  font-weight: 640;
+}
+.picker .actions button svg {
+  height: 16px;
+  width: 16px;
+  flex: none;
+}
+.picker .actions button:focus-visible {
+  outline: none;
+}
+@container choice (max-width:815px) {
+  .picker .plans[data-group="personal"] {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .plans[data-group="personal"] .plan {
+    grid-column: span 2;
+  }
+  .plans[data-group="personal"] .plan:nth-last-child(-n + 2) {
+    grid-column: span 3;
+  }
+  .picker .plan {
+    min-height: 63px;
+    padding: 10px 11px;
+    gap: 3px 8px;
+  }
+  .picker .plan b {
+    font-size: 14px;
+  }
+}
+@container choice (max-width:530px) {
+  .picker .plan {
+    gap: 2px 7px;
+    padding: 10px;
+  }
+  .picker .plan .mark {
+    width: 21px;
+  }
+  .picker .actions button {
+    padding-inline: 9px;
+  }
+}
+@container choice (max-width:455px) {
+  .picker .plans[data-group="personal"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .plans[data-group="personal"] .plan:nth-child(n) {
+    grid-column: span 1;
+  }
+  .plans[data-group="personal"] .plan:last-child {
+    grid-column: 1/-1;
+  }
+  .picker .plans {
+    gap: 7px;
+  }
+  .picker .plan {
+    gap: 2px 7px;
+    padding: 8px 9px;
+    min-height: 55px;
+  }
+  .picker .plan .mark {
+    width: 19px;
+  }
+  .picker .plan input[type="radio"] {
+    width: 14px;
+    height: 14px;
+  }
+  .picker .details[data-machines="true"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .picker .actions {
+    gap: 6px;
+    padding-top: 12px;
+  }
+  .picker .actions[data-skip="true"] {
+    grid-template-columns: 0.85fr 1fr 1.23fr;
+  }
+  .picker .actions[data-blocked="true"] {
+    grid-template-columns: 1fr 1fr;
+  }
+  .picker .actions button {
+    font-size: 13px;
+    padding: 8px 6px;
+    gap: 5px;
+  }
+  .picker .actions button[data-tone="primary"] svg {
+    display: none;
+  }
+  .picker .note {
+    font-size: 14px;
+  }
+}
+@container choice (max-width:350px) {
+  .picker .plan b {
+    font-size: 13px;
+  }
+  .picker .plan .mark {
+    width: 17px;
+  }
+  .picker .plan input[type="radio"] {
+    width: 13px;
+    height: 13px;
+  }
+  .picker .plan {
+    gap: 3px 6px;
+    min-height: 53px;
+    padding-inline: 8px;
+  }
+  .plans legend {
+    margin-bottom: 6px;
+  }
+  .picker .actions button svg {
+    display: none;
+  }
+  .hint {
+    font-size: 11.5px;
+  }
+}
+@container choice (max-width:305px) {
+  .picker .plan {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 3px 4px;
+    padding-inline: 6px;
+  }
+  .picker .plan .mark {
+    width: 16px;
+    grid-row: 1;
+    grid-column: 1;
+  }
+  .picker .plan input[type="radio"] {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .picker .plan b {
+    grid-row: 1;
+    grid-column: 2;
+    font-size: 12.5px;
+  }
+  .picker .hint {
+    grid-row: 2;
+    grid-column: 1/-1;
+  }
+  .picker .actions button {
+    font-size: 12px;
+    padding-inline: 3px;
+  }
+}
+@media (forced-colors: active) {
+  .picker .plan input[type="radio"] {
+    appearance: auto;
+  }
+  .picker .plan {
+    border: 1px solid currentColor;
+    clip-path: none;
+  }
+}

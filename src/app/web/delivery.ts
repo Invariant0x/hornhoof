@@ -1,0 +1,134 @@
+import { useEffect, type ReactNode } from "react";
+import type { Directory, Receipt } from "@contract";
+import { useCopy } from "#locale";
+import { activeAccount, agentContext } from "../../slices/shared/crew/ui/web";
+import { loadGroup, sanitizePublicHistory, sendGroup, useInboxDelivery, type GroupDraft, type HistoryEntry, freshFor, publicLine, useInboxSummary } from "../../slices/shared/inbox/ui/web";
+import { fetchAgentSkillInstructions } from "../../slices/shared/skills/ui/web";
+import { meetingToolPrompt } from "../../slices/shared/team-log/ui/web";
+import { words } from "./words";
+import { dialogTo, filesIn } from "./messenger";
+import { fileLink, listFiles, mediaDelivery, mediaUrl, removeMedia, takeFile, uploadMedia, MAX_MEDIA_BYTES } from "../../slices/shared/message-media/ui/web";
+import type { Project } from "./project";
+import { useServices, type ServiceRoute } from "./services";
+
+export { sanitizePublicHistory, type HistoryEntry };
+
+type DeliveryOptions = Parameters<typeof useInboxDelivery>[0];
+type Params = Omit<DeliveryOptions, "ports"> & Pick<DeliveryOptions["ports"], "parseMeetingTurnReply">;
+
+/** The inbox delivery of inbox, fed with the crew, skills and meeting rules and the wording of this host. */
+export function useHostInbox({ parseMeetingTurnReply, ...params }: Params & { directory: Directory }) {
+  const t = useCopy(words);
+  const messages = { paused: t.paused, cancelled: t.cancelled, failed: t.failed, unavailable: t.unavailable, noAccess: t.noAccess };
+  return useInboxDelivery({
+    ...params,
+    ports: {
+      activeAccount,
+      agentContext,
+      skillInstructions: fetchAgentSkillInstructions,
+      meetingToolPrompt,
+      parseMeetingTurnReply,
+      messages,
+    },
+  });
+}
+
+const media = { upload: uploadMedia, remove: removeMedia, url: mediaUrl, delivery: mediaDelivery, files: listFiles, take: takeFile, link: fileLink, maxBytes: MAX_MEDIA_BYTES };
+
+type Log = Array<{ who: "me" | "mira"; body: string }>;
+type Thread = Readonly<{ kind: "direct" | "group"; id: string }>;
+type GroupLines = Parameters<typeof sendGroup>[2];
+
+/**
+ * READ + U3, the other half of the host's inbox: one summary of unread lines per user for the Bridge, the worldless
+ * tabs and the Communications centre; a reply through the chat refreshes it; WorkChat's host props (the officer's
+ * lines go to the officer, files in every direct dialog, an opened direct dialog is the chosen contact; the user's
+ * groups, the open one first, their lines through the inbox slice's client and no files in them; the buttons of
+ * Telegram and Slack, and the panel of the service the address opens, which WorkChat shows in place of the
+ * conversation until To conversations).
+ */
+export function useCommsHost(p: {
+  canLink: boolean;
+  server?: { session: { user?: Pick<NonNullable<Project["session"]["user"]>, "id"> | null } };
+  mira?: { id: string };
+  /** The conversation the address names in the centre. The picked contact (`selectedId`) is it, while it is a contact,
+   *  else the officer, else the first contact; only the named thread is `selected`. */
+  workId?: string;
+  bridgeContacts: Readonly<Record<string, unknown>>;
+  /** The centre's groups (useCentreGroups). */
+  /** The host's pause. Without the captain's link the direct dialogs are paused as well; the groups are not, since the
+   *  server checks each member's rights there (`groupPaused`). */
+  paused: boolean;
+  connect: ServiceRoute;
+  groups: { create?: (draft: GroupDraft) => Promise<string>; list?: Readonly<Record<string, Readonly<{ name: string; members: readonly string[] }>>>; id?: string; open: (id: string | undefined) => void };
+  selectWorkId: (id: string | undefined) => void;
+  closeMeeting: () => void;
+  sendChat: (id: string, text: string, log: Log, told?: (receipt: Receipt) => void) => Promise<string>;
+  officerReply?: (text: string, told?: (receipt: Receipt) => void) => Promise<string>;
+  officerRevision?: string;
+  actions?: ReactNode;
+  /** The words of an officer's reply, without the blocks meant for the app. */
+  officerText: (text: string) => string;
+  /** Tells of every letter taken or answered: the summary, with who is writing, is asked again then. */
+  inbox?: { subscribe: (listener: () => void) => () => void } | null;
+}) {
+  const userId = p.server?.session.user?.id;
+  const officerId = p.mira?.id;
+  const contacts = p.bridgeContacts;
+  const workContact = p.workId && contacts[p.workId] ? p.workId
+    : officerId && contacts[officerId] ? officerId : Object.keys(contacts)[0];
+  const open = p.groups.id;
+  const paused = p.paused || !p.canLink;
+  const services = useServices(paused, p.connect);
+  // Never the auto-picked contact: a narrow screen opens a conversation only when the address names it.
+  const selected: Thread | undefined = open ? { kind: "group", id: open } : p.workId ? { kind: "direct", id: p.workId } : undefined;
+  const { summary, refresh, read } = useInboxSummary(p.canLink && !!p.server?.session.user, userId, (agentId, body) =>
+    publicLine(body, agentId === officerId, p.officerText),
+  );
+  useEffect(() => p.inbox?.subscribe(refresh), [p.inbox, refresh]);
+  const withRefresh = (run: Promise<string>) => {
+    run.then(refresh, refresh);
+    return run;
+  };
+  const reply: typeof p.sendChat = (id, text, log, told) => withRefresh(p.sendChat(id, text, log, told));
+  const officer = p.officerReply;
+  const officerReply: typeof officer = officer && ((text, told) => withRefresh(officer(text, told)));
+  const workChat = {
+    revision: !open && workContact === officerId ? p.officerRevision : undefined,
+    unread: summary?.unread,
+    onReadConversation: read,
+    fresh: freshFor(summary, workContact),
+    writing: summary?.writing,
+    filesIn,
+    media: userId ? media : undefined,
+    onDialog: dialogTo(p.selectWorkId, p.groups.open),
+    onSelect: (id: string) => {
+      p.closeMeeting();
+      p.selectWorkId(id);
+    },
+    groups: p.groups.list,
+    onCreateGroup: p.groups.create,
+    selectedId: workContact,
+    selected,
+    onSelectThread: (key: Thread) => {
+      p.closeMeeting();
+      p.connect.open(undefined);
+      if (key.kind === "direct") p.selectWorkId(key.id);
+      p.groups.open(key.kind === "group" ? key.id : undefined);
+    },
+    loadGroup: (id: string, after?: string) => loadGroup(id, { after }),
+    onSendGroup: (id: string, text: string, history: GroupLines, clientId: string) => sendGroup(id, text, history, clientId),
+    onSend: (id: string, text: string, log: Log, told?: (receipt: Receipt) => void) =>
+      id === officerId && officerReply ? officerReply(text, told) : reply(id, text, log, told),
+    actions: workContact === officerId ? p.actions : undefined,
+    paused,
+    groupPaused: p.paused,
+    closed: !!p.server && !p.canLink,
+    connectors: services.connectors,
+    servicePanel: services.panel,
+    // To conversations: the address goes back to the conversation under the panel (one step back in history).
+    onServiceBack: () => p.connect.open(undefined),
+  };
+  const bridge = { inboxSummary: summary, onReadConversation: read };
+  return { key: userId ?? "local", unread: summary?.unread, plan: summary?.plan, why: summary?.why, reply, officerReply, bridge, workChat };
+}

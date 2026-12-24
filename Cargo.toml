@@ -1,0 +1,13 @@
+[workspace]
+members = ["src/platform/core", "src/platform/resources", "src/platform/server", "src/app/server", "src/app/launcher"]
+default-members = ["src/app/server"]
+resolver = "3"
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.92"
+publish = false
+version = "2.0.15"
+
+[profile.dev]
+debug = 1
