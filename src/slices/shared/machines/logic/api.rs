@@ -1048,8 +1048,10 @@ async fn proxy_post(
     Extension(access): Extension<Access>,
     Path((id, path)): Path<(String, String)>,
     crew: Option<Extension<CrewSource>>,
-    lane: Option<Extension<fleet::LaneOf>>,
-    files: Option<Extension<fleet::LetterFiles>>,
+    (lane, files): (
+        Option<Extension<fleet::LaneOf>>,
+        Option<Extension<fleet::LetterFiles>>,
+    ),
     judge: Option<Extension<caps::Judge>>,
     Json(body): Json<Value>,
 ) -> DataResult {
