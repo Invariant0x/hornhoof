@@ -239,41 +239,39 @@ fn a_ready_screen_of_a_real_cli_waits_for_nobody() {
     }
 }
 
-const SIZE: Size = (120, 36);
-
-/// An open terminal page changes the window, and the menu is drawn anew at the other size.
+/// Its window may change its size and the menu be drawn anew: only a key ends the wait, and not that of a CLI that is
+/// not ready.
 #[test]
-fn a_screen_that_ignored_a_paste_stays_marked_when_its_window_changes_size() {
-    let pane = std::path::PathBuf::from("/pane/menu-resized");
-    ignored(&pane, SIZE, "  Select model  ");
-    let smaller = (120, 35);
-    // Not drawn anew yet, then drawn anew, then standing.
-    assert_eq!(still_other(&pane, smaller, "Select model"), Some("other"));
-    assert_eq!(still_other(&pane, smaller, "Select\nmodel"), Some("other"));
-    std::thread::sleep(STILL);
-    assert_eq!(still_other(&pane, smaller, "Select\nmodel"), Some("other"));
-    assert_eq!(still_other(&pane, smaller, "Select\nmodel"), Some("other"));
-    // The menu is gone.
-    assert_eq!(still_other(&pane, smaller, "> "), None);
+fn a_screen_that_ignored_a_paste_stays_marked_until_a_key_is_pressed() {
+    let pane = std::path::PathBuf::from("/pane/menu");
+    ignored(&pane);
+    assert_eq!(still_other(&pane, "Select model"), Some("other"));
+    assert_eq!(still_other(&pane, "Select\nmodel"), Some("other"));
+    pressed(&pane);
+    assert_eq!(still_other(&pane, "> "), None);
+    not_ready(&pane, "spinner");
+    pressed(&pane);
+    assert_eq!(still_other(&pane, "spinner"), Some("other"));
+    forget(&pane);
 }
 
 #[test]
 fn a_cli_that_was_not_ready_is_other_until_its_screen_stands_still() {
     let pane = std::env::temp_dir().join(format!("hh-consent-other-{}", std::process::id()));
     // Nothing was said about this pane: it waits for nobody.
-    assert_eq!(still_other(&pane, SIZE, "spinner |"), None);
+    assert_eq!(still_other(&pane, "spinner |"), None);
     not_ready(&pane, "spinner |");
-    assert_eq!(still_other(&pane, SIZE, "spinner /"), Some("other"));
-    assert_eq!(still_other(&pane, SIZE, ""), Some("other"));
-    assert_eq!(still_other(&pane, SIZE, "  > ready  "), Some("other"));
+    assert_eq!(still_other(&pane, "spinner /"), Some("other"));
+    assert_eq!(still_other(&pane, ""), Some("other"));
+    assert_eq!(still_other(&pane, "  > ready  "), Some("other"));
     std::thread::sleep(STILL + Duration::from_millis(100));
     // The same screen for longer than STILL: the CLI is ready; the pane is no longer watched.
-    assert_eq!(still_other(&pane, SIZE, "> ready"), None);
-    assert_eq!(still_other(&pane, SIZE, "spinner -"), None);
+    assert_eq!(still_other(&pane, "> ready"), None);
+    assert_eq!(still_other(&pane, "spinner -"), None);
     // A new lane on the pane starts with nothing remembered.
     not_ready(&pane, "x");
     forget(&pane);
-    assert_eq!(still_other(&pane, SIZE, "y"), None);
+    assert_eq!(still_other(&pane, "y"), None);
 }
 
 #[test]

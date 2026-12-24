@@ -129,30 +129,30 @@ impl Verified {
             .strip_prefix(dir.path())
             .map_err(|_| DIRECTORY)?
             .to_path_buf();
-        let backup = fresh.join(PRIOR);
+        let (home, backup) = (fresh.join("home"), fresh.join(PRIOR));
         let old = match dir.rename(&target, &backup) {
             Ok(()) => true,
             Err(e) if e.kind() == ErrorKind::NotFound => false,
             Err(_) => return Err(DIRECTORY.into()),
         };
-        let home = fresh.join("home");
-        // What the subscription spent and the journals it is counted from are no part of a sign-in. They move
-        // before the new home does, so that once it is in place `prior` holds the old sign-in alone ([`sweep`]).
-        let carry = |from: &Path, to: &Path| {
-            for kept in KEPT {
-                let _ = dir.rename(from.join(kept), to.join(kept));
-            }
-        };
-        if old {
-            carry(&backup, &home);
-        }
-        if dir.rename(&home, &target).is_err() {
-            if old {
-                carry(&home, &backup);
-                if dir.rename(&backup, &target).is_err() {
-                    // Do not delete the only copy of the previous profile.
-                    std::mem::forget(self.fresh);
+        // What the subscription spent and the journals it is counted from go over first, in place of what the
+        // sign-in made of the same name: if they cannot, the old home comes back whole and the sign-in is refused.
+        // Once the new home is in place `prior` holds the old sign-in alone ([`sweep`]).
+        let mut moved = Vec::new();
+        let carried = !old
+            || KEPT.into_iter().all(|kept| {
+                let _ = dir.remove_dir_all(home.join(kept));
+                match dir.rename(backup.join(kept), home.join(kept)) {
+                    Ok(()) => moved.push(kept),
+                    Err(e) => return e.kind() == ErrorKind::NotFound,
                 }
+                true
+            });
+        if !carried || dir.rename(&home, &target).is_err() {
+            let back = |kept: &str| dir.rename(home.join(kept), backup.join(kept)).is_ok();
+            if old && !(moved.into_iter().all(back) && dir.rename(&backup, &target).is_ok()) {
+                // Do not delete the only copy of the previous profile.
+                std::mem::forget(self.fresh);
             }
             return Err(DIRECTORY.into());
         }

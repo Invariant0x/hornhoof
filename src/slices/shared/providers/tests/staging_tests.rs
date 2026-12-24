@@ -69,6 +69,46 @@ fn a_renewed_sign_in_keeps_the_count_and_the_journals_and_not_the_old_sign_in() 
     assert_eq!(read(".credentials.json"), None);
 }
 
+/// F97: what cannot be moved to the new home is not lost: the old home comes back whole and the sign-in is refused.
+/// A folder the sign-in made itself stands in the way of nothing.
+#[test]
+fn a_renewed_sign_in_that_cannot_take_the_journals_over_changes_nothing() {
+    let private = super::super::super::resources().dir("private").unwrap();
+    let kind = Scratch::within(&private).unwrap();
+    let target = kind.0.join("profile");
+    let journal = ".gemini/antigravity-cli/brain/s.jsonl";
+    std::fs::create_dir_all(target.join(".gemini/antigravity-cli/brain")).unwrap();
+    std::fs::create_dir(target.join("projects")).unwrap();
+    for (file, text) in [
+        ("tokens.json", "spent"),
+        ("projects/s.jsonl", "said"),
+        (journal, "said"),
+        ("token", "old"),
+    ] {
+        std::fs::write(target.join(file), text).unwrap();
+    }
+    let renew = |blocked: bool| {
+        let fresh = Scratch::create(&kind.0).unwrap();
+        let home = fresh.0.join("home");
+        std::fs::create_dir_all(home.join("projects/made")).unwrap();
+        std::fs::write(home.join("token"), "new").unwrap();
+        if blocked {
+            // A file where the folder of the journals belongs.
+            std::fs::write(home.join(".gemini"), "").unwrap();
+        }
+        let target = target.clone();
+        Verified { fresh, target }.publish()
+    };
+    let read = |file: &str| std::fs::read_to_string(target.join(file)).ok();
+    for (blocked, token) in [(true, "old"), (false, "new")] {
+        assert_eq!(renew(blocked).is_err(), blocked);
+        assert_eq!(read("token").as_deref(), Some(token));
+        assert_eq!(read("tokens.json").as_deref(), Some("spent"));
+        assert_eq!(read("projects/s.jsonl").as_deref(), Some("said"));
+        assert_eq!(read(journal).as_deref(), Some("said"));
+    }
+}
+
 /// A server killed in the middle of a sign-in leaves its folder, maybe with a token: the next one takes it away.
 #[test]
 fn the_folders_of_broken_off_sign_ins_go_at_the_start() {
