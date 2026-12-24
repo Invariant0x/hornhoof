@@ -953,6 +953,61 @@ async fn several_names_in_one_string_are_several_letters_with_the_file() {
     }
 }
 
+/// An agent that works before it writes to a colleague says a few words and ends with the command: the command is
+/// carried out, and the captain reads the words and what the command says, never its JSON.
+#[tokio::test]
+async fn an_action_after_words_is_carried_out() {
+    let h = Harness::custom("after-words", |s| {
+        s.with_groups(Sources::fixed(vec![ops()], crew()))
+            .with_media(|_, _, _| {
+                let id = "0123456789abcdef0123456789abcdef";
+                Ok(json!({ "id": id, "size": 5, "type": "image/png", "name": "a.png" }))
+            })
+    });
+    let acts = [
+        (
+            json!({"action":"direct","to":"Zed","text":"Take it","files":["a.png"]}),
+            "@Zed: Take it",
+        ),
+        (json!({"action":"captain","text":"Come"}), "Come"),
+        (
+            json!({"action":"crew","reply":"Ready","text":"News"}),
+            "Ready",
+        ),
+        (
+            json!({"action":"crew_vote","target":"zed","round":0,"decision":"keep","text":"Keep"}),
+            "Keep",
+        ),
+    ];
+    for (n, (act, said)) in acts.into_iter().enumerate() {
+        let send = json!({"id":format!("t-{n}"),"text":"Go","binding":binding()});
+        h.call(Method::POST, "/mira/send", who("captain", true), Some(send))
+            .await;
+        h.answer("mira", &format!("Checked.\n\nDone.\n\n{act}"))
+            .await;
+        let (_, page) = h
+            .call(Method::GET, "/mira/page", who("captain", true), None)
+            .await;
+        let talk = page["conversation"].as_array().unwrap();
+        let read = format!("Checked.\n\nDone.\n\n{said}");
+        assert!(talk.iter().any(|line| line["text"] == read), "{page}");
+        let json = talk
+            .iter()
+            .any(|line| line["text"].as_str().is_some_and(|t| t.contains('{')));
+        assert!(!json, "{page}");
+    }
+    assert_eq!(h.mail("zed", "direct:mira", 1).await, 1);
+    let body = Some(json!({ "binding": binding() }));
+    let (_, claimed) = h
+        .call(Method::POST, "/zed/claim", who("captain", true), body)
+        .await;
+    let claimed = claimed.to_string();
+    assert!(
+        claimed.contains("[[hh-file:") && !claimed.contains("Checked."),
+        "{claimed}"
+    );
+}
+
 #[tokio::test]
 async fn a_letter_too_long_to_go_says_to_send_a_file() {
     let h = Harness::custom("long-letter", |s| {

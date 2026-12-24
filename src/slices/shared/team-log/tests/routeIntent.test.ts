@@ -90,6 +90,19 @@ test("the words decision or решение in the text change nothing: only the 
   expect(act(decision("Clarification for mira: decide this"), "nav", route)).toMatchObject({ proposal: { recipientId: "eng" } });
 });
 
+test("a command after words is read and the words stay; a JSON example with words after it is text", () => {
+  const route = inbox("mira");
+  const said = act(`Checked.\n\n${direct("eng", "Where is the log?")}`, "nav", route);
+  expect(said).toMatchObject({ kind: "consent", words: "Checked.", proposal: { recipientId: "eng", text: "Where is the log?" } });
+  expect(chatAnswer(said, consentWords.en).text).toBe(`Checked.\n\n${consentWords.en.consentPending}`);
+  const fenced = act(`Checked.\n\n\`\`\`json\n${decision("Go?")}\n\`\`\``, "nav", route);
+  expect(fenced).toMatchObject({ kind: "consent", words: "Checked." });
+  const meeting = parseMeetingTurnReply(`Checked.\n\n${direct("eng", "x")}`, directory, "nav", members, "chat", chatPorts(route));
+  expect(meeting).toEqual({ ok: true, reply: { text: "Checked.\n\nx", recipientId: "eng" } });
+  const example = `Like this:\n${direct("eng", "x")}\nThat is all.`;
+  expect(act(example, "nav", route)).toEqual({ kind: "text", text: example });
+});
+
 test("a clarification to a member the crew excluded is refused", () => {
   const route = inbox("mira", ["old"]);
   expect(act(direct("old", "Where is the log?"), "nav", route)).toEqual({ kind: "invalid" });
