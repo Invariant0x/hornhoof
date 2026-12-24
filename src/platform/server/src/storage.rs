@@ -1,10 +1,10 @@
 //! Native Rust storage layer with folder confinement, process-wide write
-//! serialization, logical quota enforcement, private-volume space accounting,
+//! serialization, quota accounting, private-volume space accounting,
 //! headroom checks, and controlled retention cleanup.
 //!
 //! # Precise limitation
 //!
-//! This store enforces a **logical quota** across managed `Store` writes and
+//! This store counts a **logical quota** over managed `Store` writes and
 //! accounted usage (`APP_DATA_DIR` plus optional `HORNHOOF_PRIVATE_DIR`) within
 //! the single installation process. **Docker host disk space cannot be capped
 //! by the application for unrestricted files** written directly by external
@@ -411,14 +411,11 @@ impl Store {
         }
     }
 
-    /// Report a real outstanding refusal, with a fresh per-root measurement and no paths.
+    /// Report a real outstanding refusal, or files past the quota, with a fresh per-root measurement and no
+    /// paths.
     pub fn storage_shortfall(&self) -> Option<(u64, StorageHeadroom)> {
         let coord = coordinator_for(&self.dir);
         let mut state = coord.lock();
-        let needed = state.pending_bytes;
-        if needed == 0 {
-            return None;
-        }
         let totals = state
             .measure(&self.dir, self.private_dir.as_deref(), true)
             .ok()?;
@@ -426,11 +423,14 @@ impl Store {
             return None;
         }
         let room = self.headroom_of(totals);
-        if room.can_fit(needed) {
-            state.pending_bytes = 0;
-            return None;
+        let needed = state.pending_bytes;
+        if needed > 0 && !room.can_fit(needed) {
+            return Some((needed, room));
         }
-        Some((needed, room))
+        state.pending_bytes = 0;
+        // The quota refuses no write, so what is kept may pass it by itself: that is told the same way.
+        let over = totals.total_bytes().checked_sub(self.quota_bytes)?;
+        (over > 0).then(|| (room.available_bytes.saturating_add(over), room))
     }
 
     /// Runs one controlled retention pass strictly inside `self.dir` (stale
@@ -557,12 +557,6 @@ impl Store {
         })
     }
 
-    /// The bytes a record of `value` would take, written as a file is: held by the quota.
-    #[cfg(test)]
-    pub(crate) fn write_held<T: Serialize>(&self, rel: &str, value: &T) -> Result<(), StoreError> {
-        self.write_bytes(rel, &serde_json::to_vec_pretty(value).expect("a value"))
-    }
-
     /// Platform-internal unrestricted write. Slices must write through [`SliceStore`].
     pub(crate) fn write_json<T: Serialize>(&self, rel: &str, value: &T) -> Result<(), StoreError> {
         self.write_json_with_writer(rel, value, write_atomic)
@@ -604,16 +598,15 @@ impl Store {
                 format!("Не удалось подготовить данные для «{rel}»: {e}"),
             ))
         })?;
-        // A record is small and says what happened: the quota holds files, not this.
-        self.write_bytes_with_writer(rel, &data, false, writer)
+        self.write_bytes_with_writer(rel, &data, writer)
     }
 
-    /// One atomic, quota-accounted replacement of the file at `rel` with `data`. `held`: refused past the quota.
+    /// One atomic replacement of the file at `rel` with `data`. The quota refuses no write: what is written
+    /// is small and worth keeping, and what gives way is the copies. Only a full disk refuses.
     fn write_bytes_with_writer<F>(
         &self,
         rel: &str,
         data: &[u8],
-        held: bool,
         mut writer: F,
     ) -> Result<(), StoreError>
     where
@@ -626,46 +619,6 @@ impl Store {
         let mut state = coord.lock();
 
         self.check_root_if_present()?;
-
-        if held && new_len > self.quota_bytes {
-            state.pending_bytes = new_len;
-            return Err(StoreError::Quota);
-        }
-
-        let mut cleaned_for_pressure = false;
-        let mut totals = state.measure(&self.dir, self.private_dir.as_deref(), false)?;
-        let fits = |t: MeasuredTotals| {
-            !incomplete(&t)
-                && t.total_bytes()
-                    .checked_add(new_len)
-                    .is_some_and(|peak| peak <= self.quota_bytes)
-        };
-
-        if held && !fits(totals) {
-            totals = state.measure(&self.dir, self.private_dir.as_deref(), true)?;
-            if !fits(totals) {
-                cleaned_for_pressure = true;
-                // How far the write is from fitting; unknown after a partial measure.
-                let need = (!incomplete(&totals)).then(|| {
-                    let peak = totals.total_bytes().saturating_add(new_len);
-                    peak.saturating_sub(self.quota_bytes)
-                });
-                state.cleanup(
-                    &self.dir,
-                    self.private_dir.as_deref(),
-                    &self.retention,
-                    SystemTime::now(),
-                    need,
-                )?;
-                totals = state.measure(&self.dir, self.private_dir.as_deref(), true)?;
-                if !fits(totals) {
-                    if !incomplete(&totals) {
-                        state.pending_bytes = new_len;
-                    }
-                    return Err(StoreError::Quota);
-                }
-            }
-        }
 
         self.ensure_root()?;
         let mut parent = self.ensure_parents(rel, &parts)?;
@@ -700,8 +653,7 @@ impl Store {
                     }
                     state.invalidate();
                     if is_space_error(&err) {
-                        if !cleaned_for_pressure && !retried_after_enospc {
-                            cleaned_for_pressure = true;
+                        if !retried_after_enospc {
                             retried_after_enospc = true;
                             // The disk is full by more than anyone measured.
                             let report = state.cleanup(
@@ -712,16 +664,12 @@ impl Store {
                                 None,
                             )?;
                             if report.removed_any() {
-                                let fresh =
-                                    state.measure(&self.dir, self.private_dir.as_deref(), true)?;
-                                if fits(fresh) {
-                                    self.ensure_root()?;
-                                    parent = self.ensure_parents(rel, &parts)?;
-                                    target = parent.join(name);
-                                    (old_existed, old_len, old_single_link) =
-                                        inspect_target(rel, &target)?;
-                                    continue;
-                                }
+                                self.ensure_root()?;
+                                parent = self.ensure_parents(rel, &parts)?;
+                                target = parent.join(name);
+                                (old_existed, old_len, old_single_link) =
+                                    inspect_target(rel, &target)?;
+                                continue;
                             }
                         }
                         state.pending_bytes = new_len;

@@ -32,13 +32,6 @@ pub(super) struct AccountingState {
     pub(super) last_cleanup: Option<CleanupReport>,
     // Set only when an actual operation could not fit. Shared by stores of this root.
     pub(super) pending_bytes: u64,
-    #[cfg(test)]
-    pub(super) data_scan_count: u64,
-    /// Test clock for this coordinator only (never global): `Some(t)` makes every
-    /// interval check read `t`, so a test decides when time passes. Production
-    /// always reads `Instant::now()`.
-    #[cfg(test)]
-    pub(super) test_now: Option<Instant>,
 }
 
 #[derive(Debug, Clone)]
@@ -98,15 +91,6 @@ impl RootCoordinator {
 }
 
 impl AccountingState {
-    /// Current time for rescan-interval decisions.
-    fn now(&self) -> Instant {
-        #[cfg(test)]
-        if let Some(t) = self.test_now {
-            return t;
-        }
-        Instant::now()
-    }
-
     pub(super) fn invalidate(&mut self) {
         self.data = None;
         self.private = None;
@@ -120,7 +104,7 @@ impl AccountingState {
         private_dir: Option<&Path>,
         force_rescan: bool,
     ) -> io::Result<MeasuredTotals> {
-        let now = self.now();
+        let now = Instant::now();
         let data_mtime = dir_mtime(data_dir);
         let need_data_scan = force_rescan
             || match &self.data {
@@ -135,11 +119,7 @@ impl AccountingState {
 
         if need_data_scan {
             let snap = measure_dir_usage(data_dir)?;
-            #[cfg(test)]
-            {
-                self.data_scan_count = self.data_scan_count.saturating_add(1);
-            }
-            let measured_at = self.now();
+            let measured_at = Instant::now();
             match &mut self.data {
                 // An unfinished walk is not an answer: the last finished one stands.
                 Some(last) if snap.unfinished => {
@@ -206,7 +186,7 @@ impl AccountingState {
                 .expect("data usage initialized")
                 .seen_inodes;
             let p = measure_private_usage(priv_path, Some(seen_inodes), Some(data_dir));
-            let measured_at = self.now();
+            let measured_at = Instant::now();
             match &mut self.private {
                 Some(last) if p.unfinished && !p.unreadable && last.path == priv_key => {
                     (last.measured_at, last.root_mtime) = (measured_at, dir_mtime(priv_path));

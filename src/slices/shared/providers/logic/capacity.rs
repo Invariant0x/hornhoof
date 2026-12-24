@@ -10,8 +10,9 @@ use std::{
 };
 use tokio::sync::Mutex;
 
-/// What one line takes; an idle one was measured at about 550 MB.
-const LINE: u64 = 550 << 20;
+/// What one line takes at work: an OpenCode server and the client that shows it were measured at up to 710 MB
+/// together. A line at rest is smaller, so its size at rest lets one too many in.
+const LINE: u64 = 750 << 20;
 /// What a start says when there is no room; a chat answers it as busy, so the letter waits.
 pub(super) const FULL: StatusCode = StatusCode::TOO_EARLY;
 /// A view has one word for a line that does not start now, whether for room, a pause or its end.
@@ -21,8 +22,9 @@ pub(super) fn for_view(status: StatusCode) -> StatusCode {
         other => other,
     }
 }
-/// A line just started has not taken its memory yet: for this long it is counted as if it had not.
-const GROWING: Duration = Duration::from_secs(20);
+/// A line takes its memory through its first turns, not at its start: for this long it is counted as if it
+/// had taken none.
+const GROWING: Duration = Duration::from_secs(120);
 
 pub(super) type Step<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 

@@ -48,126 +48,6 @@ fn write_aged(path: &Path, bytes: &[u8], age: Duration) {
 }
 
 #[test]
-fn long_running_tight_quota_cleans_stale_preserves_tasks_and_recovers_after_free() {
-    let tmp = TempDir::new("cycles");
-    let data = tmp.path().join("data");
-    let priv_dir = tmp.path().join("private");
-    fs::create_dir_all(&data).unwrap();
-    fs::create_dir_all(&priv_dir).unwrap();
-
-    // Small 8 KiB logical quota shared by data + private directories.
-    const QUOTA: u64 = 8 * 1024;
-    let store = Store::new(data.clone(), QUOTA).with_private_dir(priv_dir.clone());
-    let secret_path = priv_dir.join("owner.key");
-    fs::write(&secret_path, vec![b'K'; 512]).unwrap();
-
-    let stale_temp_age = Duration::from_secs(3600);
-    let stale_cache_age = DEFAULT_CACHE_AGE + Duration::from_secs(3600);
-    let stale_log_age = DEFAULT_ROTATED_DIAGNOSTICS_AGE + Duration::from_secs(3600);
-    let pid = std::process::id();
-    let fresh_tmp = data
-        .join("state")
-        .join(format!(".active.json.tmp-{pid}-999999"));
-
-    // 120 cycles of updates under tight quota with continuous stale temp/cache/log churn.
-    let mut last_committed = json!({});
-    let mut total_freed = 0u64;
-    for cycle in 1..=120u64 {
-        let tasks = json!({
-            "revision": cycle,
-            "records": {
-                "tasks": {
-                    "items": [
-                        { "id": format!("t-{cycle}"), "title": "Active task", "status": "in_progress" }
-                    ]
-                }
-            }
-        });
-        // Same-PID stale leftover, aged cache, aged rotated log, and a fresh temp that must survive.
-        if cycle % 3 == 0 {
-            write_aged(
-                &data
-                    .join("state")
-                    .join(format!(".project.json.tmp-{pid}-{cycle}")),
-                &[b't'; 1400],
-                stale_temp_age,
-            );
-            write_aged(
-                &data.join("cache").join(format!("tile-{cycle}.bin")),
-                &[b'c'; 2200],
-                stale_cache_age,
-            );
-            write_aged(
-                &data.join("diagnostics").join(format!("server.log.{cycle}")),
-                &[b'l'; 1800],
-                stale_log_age,
-            );
-        }
-        if cycle == 1 {
-            fs::create_dir_all(fresh_tmp.parent().unwrap()).unwrap();
-            fs::write(&fresh_tmp, b"fresh-in-flight").unwrap();
-        }
-        // Oversized spike every 10 cycles must fail cleanly with Quota and keep prior state.
-        if cycle % 10 == 0 {
-            let err = store
-                .write_held("state/project.json", &json!({ "blob": "X".repeat(9000) }))
-                .unwrap_err();
-            assert!(matches!(err, StoreError::Quota), "cycle {cycle}: {err:?}");
-            let kept: Value = store.read_json("state/project.json").unwrap().unwrap();
-            assert_eq!(kept, last_committed, "cycle {cycle} corrupted prior state");
-        }
-        store.write_held("state/project.json", &tasks).unwrap();
-        last_committed = tasks;
-        if let Some(report) = store.maintenance_info().unwrap().last_cleanup {
-            total_freed = total_freed.max(report.freed_bytes);
-        }
-    }
-
-    assert!(
-        total_freed > 0,
-        "expected stale data reclamation during pressure"
-    );
-    assert!(fresh_tmp.is_file(), "fresh temp file must not be deleted");
-    assert_eq!(fs::read(&secret_path).unwrap(), vec![b'K'; 512]);
-    // Reopen fresh handle to confirm durability.
-    let reopened = Store::new(data.clone(), QUOTA).with_private_dir(priv_dir.clone());
-    assert_eq!(
-        reopened.read_json::<Value>("state/project.json").unwrap(),
-        Some(last_committed.clone())
-    );
-
-    // Fill remaining space legitimately with an external blob inside private_dir so
-    // retention has nothing expendable to delete -> writes fail cleanly with Quota.
-    let filler = priv_dir.join("external-cli-cache.bin");
-    fs::write(&filler, vec![b'F'; 7200]).unwrap();
-    let err = reopened
-        .write_held(
-            "state/project.json",
-            &json!({ "revision": 121, "pad": "Z".repeat(500) }),
-        )
-        .unwrap_err();
-    assert!(
-        matches!(err, StoreError::Quota),
-        "expected hard Quota, got {err:?}"
-    );
-    assert_eq!(
-        reopened.read_json::<Value>("state/project.json").unwrap(),
-        Some(last_committed)
-    );
-
-    // Free space externally and verify immediate recovery on the very next write (no 5s wait).
-    fs::remove_file(&filler).unwrap();
-    let recovered = json!({ "revision": 122, "recovered": true });
-    reopened
-        .write_held("state/project.json", &recovered)
-        .unwrap();
-    assert_eq!(
-        reopened.read_json::<Value>("state/project.json").unwrap(),
-        Some(recovered)
-    );
-}
-
-#[test]
 fn concurrent_writers_readers_and_maintain_under_tight_quota() {
     let tmp = TempDir::new("concurrent-pressure");
     let data = tmp.path().join("data");
@@ -175,7 +55,7 @@ fn concurrent_writers_readers_and_maintain_under_tight_quota() {
     const QUOTA: u64 = 12 * 1024;
 
     let init = Store::new(data.clone(), QUOTA);
-    init.write_held("state/project.json", &json!({ "rev": 0, "ok": true }))
+    init.write_json("state/project.json", &json!({ "rev": 0, "ok": true }))
         .unwrap();
 
     // Seed expendable stale cache so check() and quota-triggered writes race safely.
@@ -195,9 +75,8 @@ fn concurrent_writers_readers_and_maintain_under_tight_quota() {
             let mut ok = 0u64;
             for step in 1..=30u64 {
                 let doc = json!({ "rev": w * 100 + step, "ok": true });
-                match s.write_held("state/project.json", &doc) {
+                match s.write_json("state/project.json", &doc) {
                     Ok(()) => ok += 1,
-                    Err(StoreError::Quota) => {}
                     Err(e) => panic!("unexpected write error: {e:?}"),
                 }
             }

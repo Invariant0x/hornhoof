@@ -118,17 +118,16 @@ fn a_line_told_of_no_task_hands_in_to_the_task_of_the_running_turn() {
     );
 }
 
+/// What an agent made is kept: it is small beside the copies, and they are what gives way.
 #[test]
-fn a_file_with_no_room_leaves_neither_record_nor_bytes() {
+fn a_result_is_taken_past_the_quota() {
     use base64::{Engine, engine::general_purpose::STANDARD};
     let rig = rig("full");
     let mut big = PNG.to_vec();
     big.resize(2 << 20, 0);
     let file = json!({ "do": "put", "name": "big.png", "from": 0, "data": STANDARD.encode(big), "done": true });
-    assert_eq!(ask(&rig, "mira", Some("t1"), file)["status"], 507);
-    assert!(seen(&rig, "mira", None).is_empty());
-    let records = super::records(&rig.store);
-    assert!(records.is_empty(), "the record written first is taken away");
+    let told = ask(&rig, "mira", Some("t1"), file);
+    assert_eq!(told["status"], 200, "{told}");
 }
 
 #[test]
