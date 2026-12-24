@@ -4,6 +4,7 @@ use super::{
     DataResult, Error, Result, Service, Shared, ask_newer, ask_node, local, policy, same_version,
 };
 use app_core::access::{Access, Delegated, Principal};
+use app_platform::work::written_machine;
 use axum::{Extension, Json, extract::State, http::StatusCode};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -12,6 +13,8 @@ use std::time::Duration;
 const LOCAL: &str = "local";
 /// The longest the new computer is waited for before anything of the sign-in is taken.
 const ANSWERS_WITHIN: Duration = Duration::from_secs(10);
+/// How often a copy that a computer could not take off yet is tried again.
+const RELEASE_AGAIN: Duration = Duration::from_secs(10);
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -106,6 +109,8 @@ pub(super) async fn copy(
         return Ok((status, Json(sign_in)));
     }
     let id = copy_id(&wanted.from, &wanted.profile_id);
+    // A copy put where one is still to be taken off stays.
+    forget(&dir, &wanted.to, &id)?;
     sign_in["action"] = json!("put");
     sign_in["id"] = json!(id);
     let (status, told) = on(&dir, &wanted.to, sign_in).await?;
@@ -119,25 +124,83 @@ pub(super) async fn copy(
     Ok((StatusCode::OK, Json(json!({ "profileId": id }))))
 }
 
-/// `POST /sign-in/release` `{machine, profileId}`: the copy that nobody works on any more is taken off.
+/// `POST /sign-in/release` `{machine, profileId}`: the copy that nobody works on any more is taken off. It is kept in
+/// the book until the computer has done it, so a busy or absent one is asked again by the ship, after a restart too.
 pub(super) async fn release(
     State(dir): State<Service>,
     Extension(access): Extension<Access>,
     delegated: Option<Extension<Delegated>>,
     Json(wanted): Json<Release>,
 ) -> DataResult {
-    let who = owner_at_the_screen(&access, &delegated)?;
+    owner_at_the_screen(&access, &delegated)?;
     let dir = local(&access, dir)?;
-    let drop = json!({"action": "drop", "id": wanted.profile_id});
-    // Tried once: a copy left there has no subscription in the record and gets no turns.
-    let done = on(&dir, &wanted.machine, drop).await;
-    if !matches!(&done, Ok((status, _)) if status.is_success()) {
-        eprintln!(
-            "sign-in stayed: subscription {} on {}, asked by {}",
-            wanted.profile_id, wanted.machine, who.id
-        );
+    let left = (wanted.machine, wanted.profile_id);
+    dir.update(|book| {
+        if !book.leftovers.contains(&left) {
+            book.leftovers.push(left.clone());
+        }
+        Ok(())
+    })?;
+    take_off(&dir, &left.0, &left.1).await?;
+    Ok((StatusCode::OK, Json(json!({}))))
+}
+
+fn forget(dir: &Shared, machine: &str, profile: &str) -> Result<()> {
+    dir.update(|book| {
+        book.leftovers
+            .retain(|kept| kept.0 != machine || kept.1 != profile);
+        Ok(())
+    })
+}
+
+/// Whether a subscription of the crew is this very copy again. `None`: the crew cannot be read.
+fn works_there(dir: &Shared, machine: &str, profile: &str) -> Option<bool> {
+    let crew = dir.crew().ok()?.read()?;
+    Some(crew.subscriptions.iter().any(|s| {
+        let at = written_machine(s, &Value::Null);
+        s["profileId"] == profile && at.as_deref().unwrap_or(LOCAL) == machine
+    }))
+}
+
+/// Takes one kept copy off, unless the crew works on it again. It stays kept until the computer answers with success.
+async fn take_off(dir: &Shared, machine: &str, profile: &str) -> Result<()> {
+    // The list of a round is old by now: a copy put here since is no longer in the book.
+    if !dir.read(|book| {
+        book.leftovers
+            .iter()
+            .any(|k| k.0 == machine && k.1 == profile)
+    })? {
+        return Ok(());
     }
-    done
+    match works_there(dir, machine, profile) {
+        None => return Ok(()),
+        Some(false) => {
+            let done = on(dir, machine, json!({"action": "drop", "id": profile})).await;
+            if !matches!(done, Ok((status, _)) if status.is_success()) {
+                return Ok(());
+            }
+        }
+        Some(true) => {}
+    }
+    forget(dir, machine, profile)
+}
+
+pub(super) async fn release_kept(dir: &Shared) {
+    for (machine, profile) in dir.read(|book| book.leftovers.clone()).unwrap_or_default() {
+        // What it came to is in the book.
+        let _ = take_off(dir, &machine, &profile).await;
+    }
+}
+
+/// The ship's own round over the copies still to be taken off.
+pub(in super::super) async fn keep_releasing() {
+    let mut ticker = tokio::time::interval(RELEASE_AGAIN);
+    loop {
+        ticker.tick().await;
+        if let Some(dir) = super::operating() {
+            release_kept(&dir).await;
+        }
+    }
 }
 
 #[cfg(test)]

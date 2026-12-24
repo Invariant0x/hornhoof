@@ -98,6 +98,9 @@ pub struct Book {
     /// What this installation kept of joining the fleet of another (logic/client.rs); none until it has.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client: Option<super::client::Client>,
+    /// F98: copies of a sign-in still to be taken off a computer, as (computer, profile); `local` is the ship.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub leftovers: Vec<(String, String)>,
 }
 
 /// The server a machine of the fleet speaks to.

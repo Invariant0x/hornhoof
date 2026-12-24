@@ -44,6 +44,7 @@ mod protocol;
 mod received;
 #[path = "sign_in.rs"]
 mod sign_in;
+pub(super) use sign_in::keep_releasing;
 #[path = "transport.rs"]
 mod transport;
 

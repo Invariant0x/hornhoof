@@ -124,7 +124,7 @@ async function settle(move: Move, memberId: string, sub: Connection, to: string,
   if (!alone) return;
   try {
     const body = JSON.stringify({ machine: sub.machineId, profileId: sub.profileId });
-    await whenFree(move, "/api/shared/machines/sign-in/release", body);
+    await api("/api/shared/machines/sign-in/release", { method: "POST", body });
   } catch {
     const before = data.machines.find((m) => m.id === sub.machineId)?.name ?? sub.machineId!;
     say(fill(move.words.moveStayed, before));
