@@ -344,6 +344,19 @@ fn the_officer_is_told_how_to_order_a_hire_on_the_listed_subscriptions() {
     assert!(instruction(&none).contains("\nAboard now: "));
 }
 
+/// A real key in a plan reaches neither the card nor a messenger; a word that only looks like one stays.
+#[test]
+fn a_plan_is_written_with_its_keys_masked() {
+    let plan = r#"{"title":"Site","result":"Up","branches":[{"title":"A","reason":"r","tasks":[
+        {"title":"t","detail":"key sk-0123456789abc,\nghp_0123456789abc and task-description-long","role":"x"}]}]}"#;
+    let shown = said(plan, true, "en");
+    let kept: Value = serde_json::from_str(shown["plan"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        kept["branches"][0]["tasks"][0]["detail"],
+        "key …,\n… and task-description-long"
+    );
+}
+
 /// Whatever reads the chat gets words: the block of a plan or an order is cut off, a broken one too.
 #[test]
 fn the_block_of_an_answer_is_never_shown() {

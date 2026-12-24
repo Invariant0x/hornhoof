@@ -1433,14 +1433,18 @@ async fn a_plan_of_an_older_mailbox_is_not_offered_again() {
 }
 
 /// A turn proven never given to a client is tried again five minutes later every time; one that may have been
-/// sent, and may be paid for again, waits twice as long each time.
+/// sent to a paid account waits twice as long each time. A local model is not paid for.
 #[tokio::test]
 async fn only_a_turn_that_may_have_been_sent_waits_longer_each_time() {
-    for (tag, outcome, turns) in [("lost-unsent", "not_sent", 6), ("lost-sent", "unknown", 3)] {
+    for (tag, provider, outcome, turns) in [
+        ("lost-unsent", "codex", "not_sent", 6),
+        ("lost-sent", "codex", "unknown", 3),
+        ("lost-local", "local_model", "unknown", 6),
+    ] {
         let mut fx = TestFixture::new(tag);
         fx.set_crew(
             vec![json!({ "id": "mira", "subscriptionId": "sub-1", "machineId": "local" })],
-            vec![json!({ "id": "sub-1", "profileId": "prof-1" })],
+            vec![json!({ "id": "sub-1", "profileId": "prof-1", "provider": provider })],
         );
         fx.state.outcomes = Arc::new(move |_, _| Some(json!({ "outcome": outcome })));
         let runner = MockRunner::new(&[("mira", binding_a())], |_, _| {
@@ -1459,6 +1463,36 @@ async fn only_a_turn_that_may_have_been_sent_waits_longer_each_time() {
         let (_, body) = fx.call(Method::GET, "/summary", access, None).await;
         assert_eq!(body["why"]["mira"], "no_answer", "{body}");
     }
+}
+
+/// Tries that never reached a client do not lengthen the pause of the first turn that was sent.
+#[tokio::test]
+async fn turns_never_sent_do_not_lengthen_the_pause_of_a_sent_one() {
+    let mut fx = TestFixture::new("lost-unsent-then-sent");
+    fx.set_crew(
+        vec![json!({ "id": "mira", "subscriptionId": "sub-1", "machineId": "local" })],
+        vec![json!({ "id": "sub-1", "profileId": "prof-1" })],
+    );
+    let asked = Arc::new(AtomicUsize::new(0));
+    fx.state.outcomes = Arc::new(move |_, _| {
+        let lost = if asked.fetch_add(1, Ordering::SeqCst) < 3 {
+            "not_sent"
+        } else {
+            "unknown"
+        };
+        Some(json!({ "outcome": lost }))
+    });
+    let runner = MockRunner::new(&[("mira", binding_a())], |_, _| {
+        Box::pin(async { Err(DeliveryError::Status(StatusCode::BAD_GATEWAY)) })
+    });
+    fx.send_plain("mira", "a", "One", binding_a()).await;
+    for _ in 0..5 {
+        run_tick(&fx, runner.clone()).await;
+        run_tick(&fx, runner.clone()).await;
+        fx.advance(300_000);
+    }
+    // Three never sent, then a sent one: the next goes five minutes later, not forty.
+    assert_eq!(runner.count(), 5);
 }
 
 /// A start that keeps failing with no reason is told to the officer once, after ten minutes.

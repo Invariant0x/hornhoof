@@ -6,9 +6,8 @@ export type Plan = {
   departments: { name: string; purpose: string }[];
 };
 
-// Nothing the captain writes is checked. Of the officer's text on the card only a real key is masked, by its
-// known form, and the signs that would turn a line around or hide in it are dropped.
-const key = /(?<![\w-])(?:sk-|ghp_|github_pat_|xox[baprs]-)[\w-]{10,}/g;
+// Nothing the captain writes is checked. Of the officer's text on the card the signs that would turn a line around
+// or hide in it are dropped; a real key is masked by the server before the block is written.
 const hidden = /[^\P{Cc}\t\n]|[\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff\p{Cs}]/gu;
 
 function bad(): never {
@@ -19,10 +18,10 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
   return Boolean(v && typeof v === "object" && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype);
 }
 
-// Whatever can be kept is taken: a key is masked, markup and signs out of place are dropped, a long text is cut.
+// Whatever can be kept is taken: markup and signs out of place are dropped, a long text is cut.
 function text(v: unknown, max: number, multiline = false) {
   if (typeof v !== "string") bad();
-  let s = v.normalize("NFC").replace(key, "…").replace(/[<>\x60]/g, "").replace(hidden, "");
+  let s = v.normalize("NFC").replace(/[<>\x60]/g, "").replace(hidden, "");
   if (!multiline) s = s.replace(/[\n\t]+/g, " ");
   s = s.trim();
   if (!s) bad();

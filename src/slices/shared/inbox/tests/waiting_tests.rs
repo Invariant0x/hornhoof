@@ -53,7 +53,7 @@ async fn by_request(fx: &TestFixture, request: &str) -> Value {
 }
 
 #[tokio::test]
-async fn a_failed_letter_waits_and_is_delivered_later_each_time_further_off() {
+async fn a_failed_letter_waits_and_is_delivered_later() {
     let mut fx = TestFixture::new("wait-later");
     stub(
         &mut fx,
@@ -63,19 +63,20 @@ async fn a_failed_letter_waits_and_is_delivered_later_each_time_further_off() {
 
     let batch = take(&fx, binding_a()).await;
     lose(&fx, &batch).await;
-    for delay in [5 * MINUTE, 10 * MINUTE, 20 * MINUTE] {
+    // Never given to a client: five minutes every time.
+    for last in [false, false, true] {
         assert_eq!(take(&fx, binding_a()).await, Value::Null);
         let letter = fx.letter("mira", &a).await;
         assert_eq!(letter["deliveryState"], "pending", "{letter}");
         assert_eq!(letter["error"], Value::Null);
         assert_eq!(fx.page("mira", "").await["status"], "open");
-        fx.advance(delay - 1);
+        fx.advance(5 * MINUTE - 1);
         assert_eq!(take(&fx, binding_a()).await, Value::Null);
         fx.advance(1);
         let batch = take(&fx, binding_a()).await;
         assert_eq!(batch["letters"][0]["id"], json!(a), "{batch}");
         assert_eq!(batch["requestId"], "a");
-        if delay == 20 * MINUTE {
+        if last {
             break;
         }
         lose(&fx, &batch).await;

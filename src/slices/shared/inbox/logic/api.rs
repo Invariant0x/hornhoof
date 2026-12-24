@@ -710,9 +710,9 @@ impl Retry {
 
 /// A refusal before anything was sent: the agent is busy elsewhere, not the letter bad.
 const AGENT_PAUSE_MS: u64 = 60_000;
-/// Before a lost turn is sent again. One proven never given to a client costs nothing to repeat: this long every
-/// time, so that what is back is not left waiting. One that may have been sent may be paid for again: doubled each
-/// time, up to a day. Not for the first turn cut by a restart of the ship, which goes at once, and a letter that has
+/// Before a lost turn is sent again. One proven never given to a client, and any of a local model, costs nothing to
+/// repeat: this long every time, so that what is back is not left waiting. One that may have been sent to a paid
+/// account may be paid for again: doubled each time, up to a day. Not for the first turn cut by a restart of the ship, which goes at once, and a letter that has
 /// met one counts its pauses from the next loss. Asking how it ended does not wait.
 const RETRY_MS: u64 = 300_000;
 const RETRY_MAX_MS: u64 = 86_400_000;
@@ -2165,6 +2165,16 @@ async fn claim_inner(
                     doc = state.load_doc(recipient).await?;
                 }
                 turn => {
+                    // A local model takes no money: a turn of its own costs nothing to repeat.
+                    let free = (state.seats)().is_some_and(|crew| {
+                        let member = crew.members.iter().find(|m| m["id"] == recipient);
+                        member.is_some_and(|m| {
+                            crew.subscriptions.iter().any(|s| {
+                                s["id"] == m["subscriptionId"] && s["provider"] == "local_model"
+                            })
+                        })
+                    });
+                    let paid = !free && !matches!(turn, recover::Turn::NotSent);
                     for id in &ids {
                         if let Some(m) = doc.meta.get_mut(id) {
                             m.retry.check = false;
@@ -2173,12 +2183,11 @@ async fn claim_inner(
                             // Every update restarts the ship: the first turn it cuts goes again at once.
                             let cut = m.cut_by_restart(state.started_ms);
                             let waits = m.retry.failures.checked_sub(1 + u32::from(cut));
-                            m.retry.at_ms = waits.filter(|_| stays).map(|n| {
+                            m.retry.at_ms = waits.filter(|_| stays).map(|_| {
+                                // Only losses of a turn that may have been sent make it longer.
+                                let n = m.retry.again.saturating_sub(u32::from(cut));
                                 let doubled = (RETRY_MS << n.min(9)).min(RETRY_MAX_MS);
-                                now.saturating_add(match turn {
-                                    recover::Turn::NotSent => RETRY_MS,
-                                    _ => doubled,
-                                })
+                                now.saturating_add(if paid { doubled } else { RETRY_MS })
                             });
                             m.retry.epoch = pause_epoch;
                             if matches!(turn, recover::Turn::Unknown) {
