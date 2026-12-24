@@ -627,8 +627,7 @@ describe("host chat calls", () => {
 describe("F07/F54 host wiring", () => {
   it("wires owner={owner} into Assignments and forwards skillLibrary into useExecution", () => {
     expect(previewSrc).toMatch(/<Assignments[\s\S]*owner=\{owner\}/);
-    expect(previewSrc).toMatch(/useExecution\(\{[\s\S]*skillLibrary:\s*\(\)\s*=>\s*skillLibraryRef\.current/);
-    expect(previewSrc).toContain("skillLibraryRef.current = skillLibrary;");
+    expect(previewSrc).toMatch(/useExecution\(\{[\s\S]*skillLibrary:\s*\(\)\s*=>\s*skillLibraryOptions\(language\)/);
   });
 
 });

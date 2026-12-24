@@ -53,6 +53,7 @@ export class ProjectClient<R extends Record<string, unknown>> {
   private epoch = 0;
   private reloading = false;
   private stopped = false;
+  private down = false;
   private readonly pending = new AbortController();
   private subscriber?: (changed: Set<Key<R>>, message?: string) => void;
   constructor(
@@ -69,6 +70,15 @@ export class ProjectClient<R extends Record<string, unknown>> {
   get credits() {
     return this.data.credits;
   }
+  /** What to say while the server does not answer; nothing once it answers again. */
+  get lost() {
+    return this.down ? said[currentLanguage()].lost : undefined;
+  }
+  private link(down: boolean) {
+    if (down === this.down) return;
+    this.down = down;
+    this.subscriber?.(new Set());
+  }
   read<K extends Key<R>>(key: K): R[K] | undefined {
     return this.data.records[key]?.value as R[K] | undefined;
   }
@@ -84,6 +94,7 @@ export class ProjectClient<R extends Record<string, unknown>> {
         signal: this.pending.signal,
       });
       if (this.stopped || generation !== this.generation) return;
+      this.link(false);
       const changed = new Set<Key<R>>();
       if (next) {
         for (const id of Object.keys(next.records) as Key<R>[]) {
@@ -105,8 +116,8 @@ export class ProjectClient<R extends Record<string, unknown>> {
       this.pending.abort();
       this.stopped = true;
       this.expired();
-    } else
-      this.subscriber?.(new Set(), error instanceof ApiError ? refused(error) : said[currentLanguage()].lost);
+    } else if (error instanceof ApiError) this.subscriber?.(new Set(), refused(error));
+    else this.link(true);
   }
   /** Read the server now (after a server-side change such as an exclusion), not at the next poll. */
   async refresh() {
@@ -119,6 +130,7 @@ export class ProjectClient<R extends Record<string, unknown>> {
       const next = await api<Session>(this.wiring.people, { signal: this.pending.signal });
       // As in poll: an answer overtaken by a write or a session change is dropped, a refusal included.
       if (this.stopped || generation !== this.generation) return;
+      this.link(false);
       if (!next.user || next.user.id !== this.session.user?.id) {
         this.pending.abort();
         this.stopped = true;
@@ -276,7 +288,8 @@ export class ProjectClient<R extends Record<string, unknown>> {
           } catch (e) {
             // The screen goes back to what the server last said; the failure has been told already.
             if (e instanceof ApiError && e.status === 401) this.report(e);
-            else if (!this.stopped) this.subscriber?.(new Set(keys));
+            // With the line down the refusal above said nothing of the write itself.
+            else if (!this.stopped) this.subscriber?.(new Set(keys), quiet || error instanceof ApiError ? undefined : said[currentLanguage()].unsaved);
           } finally {
             this.reloading = false;
           }

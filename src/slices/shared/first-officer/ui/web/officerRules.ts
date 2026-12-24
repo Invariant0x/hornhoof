@@ -3,7 +3,6 @@ import { OFFICER_ID, officerOf } from "../../../crew/ui/web";
 import { repairLetter, type QueueLetter } from "../../../inbox/ui/web";
 import { mission } from "./missionCopy";
 
-/** The officer's prompt: its own role text and the instructions of its skills, blank parts left out. */
 type Thread = {
   kind: string;
   history?: readonly unknown[];

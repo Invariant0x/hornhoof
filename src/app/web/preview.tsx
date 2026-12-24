@@ -2,7 +2,7 @@ import Phones, { useOnlinePhones } from "../../slices/shared/phones/ui/web/view"
 import { flushSync } from "react-dom";
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { useCopy, useLocale } from "#locale";
-import { Button, Notice, Window } from "#controls";
+import { Button, LostNotice, Notice, Window } from "#controls";
 import { listModels, periodLabel, readTokens, retryHandIn, runtimeFacts, useClientUpdates, useUsage, useSignIns, sameKind, twinOf, withNoTelemetry, ProviderLink, request } from "../../slices/shared/providers/ui/web";
 import { backend } from "./route";
 import { firstPanels, knownOf, talkOf, useAddressHost, useAddressStart } from "./hostAddress";
@@ -166,14 +166,13 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
   const [initialElapsed] = useState(() => hosted ? 0 : readFlightSeconds());
   const clock = useCompanyClock({ hosted, owner, initialElapsed, started: inFlight });
   const paused = clock.paused;
-  const skillLibraryRef = useRef<readonly { label: string }[]>([]);
   const execution = useExecution({
     server,
     directory,
     purpose,
     confirmed,
     paused,
-    skillLibrary: () => skillLibraryRef.current,
+    skillLibrary: () => skillLibraryOptions(language),
   });
   const [dismissed, discharge] = useState<readonly string[]>(() => {
     return dismissedIds(read("dismissed"));
@@ -262,8 +261,6 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
   const departmentNames = useMemo(() => departments.map((d) => d.name), [departments]);
   const teamDirectory = useMemo(() => teamDirectoryOf(directory), [directory]);
   const teamDepartments = useMemo(() => teamDepartmentsOf(departments), [departments]);
-  const skillLibrary = useMemo(() => skillLibraryOptions(language), [language]);
-  skillLibraryRef.current = skillLibrary;
   const [repositoryConnected, setRepositoryConnected] = useState(false);
   const mission = useMission(directory);
   const hasMissionThread = Boolean(mission.thread);
@@ -1462,11 +1459,14 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
         </Window>
       )}
       {!panel && !meeting && bar}
-      {feedback && !showGuide && (
-        <button className={styles.feedback} onClick={() => inform("")}>
-          <Notice error>{feedback}</Notice> ×
-        </button>
-      )}
+      <div className={styles.alerts}>
+        {server?.lost && <LostNotice text={server.lost} />}
+        {feedback && !showGuide && (
+          <button className={styles.feedback} onClick={() => inform("")}>
+            <Notice error>{feedback}</Notice> ×
+          </button>
+        )}
+      </div>
       {status.text && !feedback && !showGuide && (
         <div className={styles.status}>
           <Notice>{status.text}</Notice>
