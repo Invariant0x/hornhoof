@@ -224,7 +224,7 @@ impl Updater {
         if let Some(known) = self.shelf.image_version(client) {
             return Some(known);
         }
-        let asked = self.version_of(client, &(self.image)(client)).await?;
+        let asked = self.version_of(client, &self.held(client)?).await?;
         self.shelf.keep_image_version(client, &asked);
         Some(asked)
     }
@@ -263,7 +263,17 @@ impl Updater {
 
     /// Whether a line of the client has a file to start: the image's, or one of the shelf.
     pub(super) fn present(&self, client: Client) -> bool {
-        self.shelf.placed(client).is_some() || (self.image)(client).is_file()
+        self.shelf.placed(client).is_some() || self.held(client).is_some()
+    }
+
+    /// The image's file, when the image holds the whole client: one without its helper holds none. A computer set up
+    /// from an older image keeps such a file through every update of the server.
+    fn held(&self, client: Client) -> Option<PathBuf> {
+        let file = (self.image)(client);
+        let helped = client
+            .helper()
+            .is_none_or(|helper| file.with_file_name(helper).is_file());
+        (file.is_file() && helped).then_some(file)
     }
 
     /// The client is there, or the pinned file is fetched from its publisher first. One download at a time: who

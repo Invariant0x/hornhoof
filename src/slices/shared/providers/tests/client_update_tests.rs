@@ -461,6 +461,65 @@ async fn an_image_that_has_the_client_fetches_nothing() {
     assert_eq!(store.asked(), 0);
 }
 
+/// A computer set up from an older image has that image's Codex, which has no command host: the pinned one is fetched and,
+/// though its number is the image's, stays after a restart. An image with the host is used as it is.
+#[tokio::test]
+async fn an_image_without_the_command_host_holds_no_client() {
+    static IMAGE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    let temp = super::super::super::resources()
+        .temp_short("codex-img")
+        .unwrap();
+    let work = temp.join("work").unwrap();
+    let bin = format!("package/vendor/{}/bin", arch().1);
+    fs::create_dir_all(work.join(&bin)).unwrap();
+    let (program, host) = (
+        format!("{bin}/codex"),
+        format!("{bin}/codex-code-mode-host"),
+    );
+    let script = "#!/bin/sh\necho 'codex-cli 2.0.0'\n";
+    fs::write(work.join(&program), script).unwrap();
+    fs::write(work.join(&host), "host\n").unwrap();
+    let published = Published::default();
+    pack(&published, &work, "2.0.0", &[&program, &host]);
+    let image = IMAGE.get_or_init(|| temp.join("codex").unwrap());
+    fs::write(image, script).unwrap();
+    fs::set_permissions(image, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    let base = registry(published.clone()).await;
+    let pin = ClientPin {
+        version: "2.0.0".into(),
+        url: format!("{base}/p.tgz"),
+        archive_sha256: sha2::Sha256::digest(&published.lock().unwrap().1).to_vec(),
+        sha256: sha2::Sha256::digest(script).into(),
+        bytes: script.len() as u64,
+        member: program,
+    };
+    let mut updater = Updater {
+        shelf: Arc::new(Shelf::new(temp.sub_create("shelf", 0o700).unwrap())),
+        registry: base,
+        room: |_| true,
+        trial: passes,
+        image: |_| IMAGE.get().unwrap().clone(),
+        node: "/bin/sh".into(),
+    };
+    assert!(!updater.present(Client::Codex));
+    assert_eq!(updater.ensure(Client::Codex, pin.clone()).await, Ok(()));
+    updater.shelf = Arc::new(Shelf::new(temp.sub_create("shelf", 0o700).unwrap()));
+    let held = updater.image_version(Client::Codex).await;
+    updater.shelf.load(Client::Codex, held.as_deref());
+    assert_eq!(
+        updater.shelf.placed(Client::Codex).map(|k| k.version),
+        Some("2.0.0".into())
+    );
+
+    fs::write(temp.join("codex-code-mode-host").unwrap(), "host\n").unwrap();
+    updater.shelf = Arc::new(Shelf::new(temp.sub_create("fresh", 0o700).unwrap()));
+    assert_eq!(updater.ensure(Client::Codex, pin).await, Ok(()));
+    assert!(
+        updater.shelf.placed(Client::Codex).is_none(),
+        "nothing fetched"
+    );
+}
+
 /// The list built into the server names every client, with a version the shelf can compare.
 #[test]
 fn every_client_has_a_pin_in_the_built_in_list() {
