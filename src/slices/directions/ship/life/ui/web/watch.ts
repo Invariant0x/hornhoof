@@ -162,6 +162,8 @@ const freeTime: Record<Role, string[]> = {
   engineer: ["room12", "driveAisle", "room3", "room18", "backup"],
 };
 const EPSILON = 1e-7;
+/** A longer gap between two frames is one nobody watched (a hidden tab gives none): it is not replayed. */
+const UNWATCHED_SECONDS = 60;
 export class Watch {
   private readonly routes: Routes;
   private readonly traffic: Traffic;
@@ -1008,20 +1010,31 @@ export class Watch {
     if (!Number.isFinite(time)) return;
     this.syncRoster(rosterIds);
     this.life(life);
-    const first = this.time === undefined || time < this.time;
+    const gap = this.time !== undefined && time - this.time > UNWATCHED_SECONDS;
+    // As at the opening, nobody walks here from where they were last seen: the old places hold nothing.
+    if (gap)
+      for (const p of this.team) {
+        this.arrive(p, p.post);
+        p.target = p.post;
+        p.fresh = true;
+      }
+    const back = this.time !== undefined && time < this.time;
+    const first = this.time === undefined || back || gap;
     let now = first ? Math.max(0, time) : this.time!;
     for (const p of this.team) {
       const active = mode === "work" && (!workingIds || workingIds.has(p.id));
       const hasTask = active && !!workingIds?.has(p.id);
       if (first || p.fresh || p.active !== active || p.hasTask !== hasTask) {
         p.hasTask = hasTask;
-        if (first && this.time !== undefined) {
+        if (back) {
           p.missed = 0;
           p.wakeBy = Infinity;
         }
         if (active && p.order?.type === "rest") p.order = undefined;
         p.active = active;
         this.refresh(p, now, first || p.fresh);
+        // An order and an invitation last: their holder is there already.
+        if (gap && (p.order || p.meeting)) this.arrive(p, p.target);
         p.fresh = false;
       }
     }
