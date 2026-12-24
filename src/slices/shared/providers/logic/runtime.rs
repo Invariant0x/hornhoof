@@ -811,6 +811,11 @@ impl LaneGateway {
         tx
     }
 
+    /// The requests of the open turn so far, and whether one is still being answered.
+    pub(super) fn requests(&self) -> (u32, bool) {
+        self.gateway.requests()
+    }
+
     /// Closes the lane's turn: the upstream's status (the first failure, else the last success; 0 when
     /// nothing reached it).
     pub(super) fn end_turn(&self) -> u16 {
