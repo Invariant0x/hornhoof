@@ -1,34 +1,18 @@
 import { useCopy } from "#locale";
-import { Button, CutFrame } from "#controls";
+import { Button, Portrait } from "#controls";
 import { Check, Plus, Users } from "lucide-react";
 import { copy } from "./copy";
 import type { Runtime } from "./meeting";
-import { initials, localImage } from "./workChatState";
+import { localImage } from "./workChatState";
 import s from "./meeting.module.css";
 
 export function Avatar({ id, name, runtime }: { id: string; name: string; runtime: Runtime }) {
   const person = runtime.directory?.members.find((p) => p.id === id);
   const profile = runtime.profiles?.[id];
   const image = person?.photo ?? profile?.image;
-  const position = person?.photo ? undefined : profile?.position;
   return (
-    <CutFrame className={s.avatar} aria-hidden>
-      {localImage(image) ? (
-        <span
-          style={{
-            backgroundImage: "url(" + JSON.stringify(image) + ")",
-            backgroundPosition: position ?? "center",
-            backgroundSize: position
-              ? person?.avatar === undefined
-                ? "300% 300%"
-                : "500% 500%"
-              : "cover",
-          }}
-        />
-      ) : (
-        initials(name)
-      )}
-    </CutFrame>
+    <Portrait name={name} image={localImage(image) ? image : undefined} position={person?.photo ? undefined : profile?.position}
+      sheet={person?.avatar === undefined ? "300%" : "500%"} className={s.avatar} />
   );
 }
 

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeft, Users, Send, Square, X, NotebookText } from "lucide-react";
-import { Button, Notice, Select } from "#controls";
+import { Button, CloseButton, Notice, Select } from "#controls";
 import { useCopy, useLocale } from "#locale";
 import { copy } from "./copy";
 import { MeetingEngine, empty, type Snapshot } from "./engine";
@@ -13,6 +13,7 @@ import {
 } from "./meeting";
 import { meetingLetter, useMeetingFiles } from "./meetingFiles";
 import { People, Avatar } from "./People";
+import { Entry } from "./Entry";
 import { Transcript } from "./Transcript";
 import { Tray, pasteLink } from "./WorkChatMedia";
 import { VoiceReply } from "./VoiceReply";
@@ -331,9 +332,7 @@ function Room(props: MeetingProps) {
                   ]}
                 />
                 {summary !== undefined && (
-                  <Button variant="ghost" aria-label={t.close} onClick={() => chooseSummary(undefined)}>
-                    <X />
-                  </Button>
+                  <CloseButton label={t.close} onClick={() => chooseSummary(undefined)} />
                 )}
                 <Button
                   variant={summary !== undefined ? "primary" : "ghost"}
@@ -366,33 +365,26 @@ function Room(props: MeetingProps) {
               {summary === undefined && (
                 <>
                   <Tray id={thread} store={files} />
-                  <div className={s.entry}>
-                    <textarea
-                      rows={1}
-                      ref={field}
-                      maxLength={1600}
-                      aria-label={t.input}
-                      placeholder={t.input}
-                      autoComplete="off"
-                      value={draft}
-                      readOnly={locked}
-                      onChange={(e) => write(e.target.value)}
-                      onPaste={locked ? undefined : pasteLink(files, thread)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                          e.preventDefault();
-                          post();
-                        }
-                      }}
-                    />
-                    {mic && props.visible !== false ? (
+                  <Entry
+                    className={s.entry}
+                    ref={field}
+                    maxLength={1600}
+                    placeholder={t.input}
+                    autoComplete="off"
+                    value={draft}
+                    readOnly={locked}
+                    onChange={(e) => write(e.target.value)}
+                    onPaste={locked ? undefined : pasteLink(files, thread)}
+                    send={post}
+                    voice={mic && props.visible !== false && (
                       <VoiceReply
                         disabled={blocked || !addressed.length}
                         onHold={setHeld}
                         onSend={say}
                         onLost={(file) => files.keepRecording(thread, file)}
                       />
-                    ) : (
+                    )}
+                    button={
                       <Button
                         type="submit"
                         variant="primary"
@@ -402,8 +394,8 @@ function Room(props: MeetingProps) {
                       >
                         <Send />
                       </Button>
-                    )}
-                  </div>
+                    }
+                  />
                   <small>
                       {t.cost} · {addressed.length}.{" "}
                       {members.length > 1 && props.deliver ? t.extra : t.saved}

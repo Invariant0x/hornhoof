@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent, type ReactNode, type FormEvent } from "react";
-import { ArrowLeft, ArrowRight, X } from "lucide-react";
-import { BrandMark, Button, CutFrame, Field, LanguageMenu, Notice } from "#controls";
+import { ArrowLeft, ArrowRight } from "lucide-react";
+import { BrandMark, Button, CloseButton, CutFrame, Field, LanguageMenu, Notice } from "#controls";
 import { useCopy } from "#locale";
 import { ifStill } from "#api";
 import {
@@ -194,15 +194,7 @@ export default function Introduction({
             <span>{text.start}</span>
             <LanguageMenu />
             {close && (
-              <button
-                type="button"
-                className={s.close}
-                onClick={close}
-                aria-label={text.close}
-                disabled={pending}
-              >
-                <X size={19} />
-              </button>
+              <CloseButton className={s.close} label={text.close} onClick={close} disabled={pending} />
             )}
           </div>
           <div

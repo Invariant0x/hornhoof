@@ -1,29 +1,16 @@
 import { Fragment, useState } from "react";
-import { ArrowLeft, Search, Users, Plus, MessagesSquare } from "lucide-react";
-import { Button, Field, Checkbox, type Connector } from "#controls";
+import { ArrowLeft, Users, Plus, MessagesSquare } from "lucide-react";
+import { Button, Field, Checkbox, Portrait, SearchField, type Connector } from "#controls";
 import { useCopy } from "#locale";
-import { initials, localImage, matching, matchingGroups, toggled, type Contact, type Group, type ThreadKey } from "./workChatState";
+import { localImage, matching, matchingGroups, toggled, type Contact, type Group, type ThreadKey } from "./workChatState";
 import { Connectors } from "./Connectors";
 import { workChatCopy } from "./workChatCopy";
 import s from "./workChat.module.css";
 
 export function Face({ contact }: { contact: Contact }) {
-  const image = localImage(contact.image) ? contact.image : undefined;
   return (
-    <span className={s.face} aria-hidden data-online={contact.online || undefined}>
-      {image ? (
-        <span
-          className={s.photo}
-          style={{
-            backgroundImage: "url(" + JSON.stringify(image) + ")",
-            backgroundPosition: contact.position ?? "center",
-            backgroundSize: contact.position ? (contact.avatar === undefined ? "300% 300%" : "500% 500%") : "cover",
-          }}
-        />
-      ) : (
-        initials(contact.name)
-      )}
-    </span>
+    <Portrait name={contact.name} image={localImage(contact.image) ? contact.image : undefined} position={contact.position}
+      sheet={contact.avatar === undefined ? "300%" : "500%"} online={contact.online} className={s.face} />
   );
 }
 
@@ -46,10 +33,7 @@ export function ContactList(p: ListProps) {
   if (creating && p.onCreateGroup) return <NewGroup {...p} submit={p.onCreateGroup} cancel={() => create(false)} />;
   return (
     <aside className={s.list} aria-label={t.agents} data-focus="list">
-      <label className={s.search}>
-        <Search aria-hidden />
-        <input type="search" value={query} placeholder={t.search} aria-label={t.search} onChange={(e) => setQuery(e.target.value)} />
-      </label>
+      <SearchField value={query} onChange={setQuery} label={t.search} />
       {!!p.unread && (
         <p className={s.unread} role="status">
           {t.unread(p.unread)}
@@ -81,9 +65,7 @@ function Groups(p: ListProps & { groups: Readonly<Record<string, Group>>; query:
           return (
             <li key={id} className={s.person} data-current={current || undefined}>
               <button type="button" className={s.pick} aria-current={current || undefined} onClick={() => p.onPick({ kind: "group", id })}>
-                <span className={s.face} aria-hidden>
-                  <MessagesSquare />
-                </span>
+                <Portrait name="" className={s.face}><MessagesSquare /></Portrait>
                 <span className={s.who}>
                   <strong>{p.groups[id]?.name}</strong>
                   <small>{t.members(p.groups[id]?.members.length ?? 0)}</small>

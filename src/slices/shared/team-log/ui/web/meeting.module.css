@@ -152,25 +152,21 @@
 .person small {
   margin-top: 3px;
 }
-.avatar {
-  --edge: #3c6379;
-  --face: #152e43;
-  --frame-cut: 6px;
-  display: grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  flex: none;
+/* The platform's portrait in the meeting's size, inside the thin rim of a cut frame. */
+span.avatar {
+  --portrait: 36px;
+  --ui-cut: polygon(0 6px, 6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%);
   color: #beeaff;
-  font:
-    610 13px/1.2 Tektur,
-    sans-serif;
+  font: 610 var(--initial, 13px)/1.2 Tektur, sans-serif;
+  background: #3c6379;
+  clip-path: var(--ui-cut);
 }
-.avatar > span {
-  position: absolute;
+span.avatar::before,
+span.avatar > span {
   inset: 1px;
-  clip-path: inherit;
-  background-repeat: no-repeat;
+}
+span.avatar::before {
+  background: #152e43;
 }
 .chips {
   width: 100%;
@@ -221,10 +217,9 @@
   font-weight: 550;
   max-width: 124px;
 }
-.chips .avatar {
-  width: 27px;
-  height: 27px;
-  font-size: 11px;
+.chips span.avatar {
+  --portrait: 27px;
+  --initial: 11px;
 }
 .chips button:last-child svg {
   width: 13px;
@@ -438,9 +433,8 @@
   .room .person {
     padding-inline: 6px;
   }
-  .person .avatar {
-    width: 29px;
-    height: 29px;
+  .person span.avatar {
+    --portrait: 29px;
   }
   .transcript {
     min-height: 136px;
@@ -453,9 +447,8 @@
   .line {
     gap: 6px;
   }
-  .line .avatar {
-    width: 30px;
-    height: 30px;
+  .line span.avatar {
+    --portrait: 30px;
   }
   .bubble {
     max-width: calc(100% - 39px);

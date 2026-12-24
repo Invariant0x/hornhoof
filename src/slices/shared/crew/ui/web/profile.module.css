@@ -152,7 +152,6 @@
 .profile button.compact,
 .persona button.compact,
 .persona button.toggle,
-.profile .find button,
 .linkPicker header button {
   clip-path: none;
   min-height: 36px;
@@ -207,27 +206,6 @@
 .persona textarea {
   max-height: 270px;
 }
-.persona .find input {
-  background: #07121e;
-  color: var(--ink);
-  border: 1px solid var(--border);
-  font:
-    440 15px/1.5 Onest,
-    sans-serif;
-  min-height: 66px;
-  resize: vertical;
-  padding: 10px 12px;
-  width: 100%;
-  max-height: 270px;
-  cursor: text;
-  user-select: text;
-}
-.persona .find input::placeholder {
-  color: #88a0b3;
-}
-.persona .find input:focus-visible {
-  outline: 1px solid var(--ice);
-}
 .profile .preview,
 .persona .preview {
   padding: 8px 12px;
@@ -251,33 +229,6 @@
 .buttons {
   justify-content: flex-end;
 }
-.find {
-  position: relative;
-}
-.find > svg,
-.profile .find button {
-  position: absolute;
-  top: 50%;
-  transform: translateY(-50%);
-}
-.find > svg {
-  left: 11px;
-  color: var(--soft);
-  pointer-events: none;
-}
-.profile .find input,
-.persona .find input {
-  min-height: 0;
-  max-height: none;
-  padding: 10px 43px 10px 39px;
-  font-size: 15px;
-}
-.profile .find button {
-  right: 2px;
-  height: 38px;
-  width: 38px;
-}
-.find button[aria-expanded="true"] svg,
 .choice [aria-expanded="true"] svg {
   transform: rotate(180deg);
 }
@@ -313,8 +264,7 @@
   .face {
     --portrait: 87px;
   }
-  .profile .fields button[aria-haspopup="listbox"],
-  .profile .find input {
+  .profile .fields button[aria-haspopup="listbox"] {
     font-size: 16px;
   }
   .fields label {
@@ -552,9 +502,4 @@
 .held strong {
   color: var(--soft);
   font-weight: 500;
-}
-@container tools (max-width:465px) {
-  .persona .find input {
-    font-size: 16px;
-  }
 }

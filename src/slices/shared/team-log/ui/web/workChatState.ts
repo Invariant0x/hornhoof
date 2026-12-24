@@ -459,19 +459,6 @@ export function toggled(ids: readonly string[], id: string, contacts: Readonly<R
   return Object.keys(contacts).filter((v) => next.includes(v));
 }
 
-/** Initials for an agent without a picture. */
-export function initials(name: string) {
-  return (
-    name
-      .trim()
-      .split(/\s+/)
-      .slice(0, 2)
-      .map((n) => Array.from(n)[0] ?? "")
-      .join("")
-      .toUpperCase() || "·"
-  );
-}
-
 /** Only a picture of this product (data URL of an image, blob, or a path of this site) is shown. */
 export function localImage(image?: string) {
   return Boolean(image && /^(data:image\/(?:png|webp|jpeg);base64,|blob:|\/(?!\/)|\.\/)/i.test(image));

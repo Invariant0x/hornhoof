@@ -14,7 +14,6 @@ import {
   MessageSquare,
   Pencil,
   Plus,
-  Search,
   ShieldCheck,
   SlidersHorizontal,
   Target,
@@ -59,7 +58,7 @@ import {
   type Row,
   type Status,
 } from "./model";
-import { Button, Checkbox, CutFrame, Select, Tabs } from "#controls";
+import { Button, Checkbox, CloseButton, CutFrame, SearchField, Select, Tabs } from "#controls";
 import { AcceptControls } from "./AcceptancePanel";
 import Goals from "./Goals";
 import Graph from "./Graph";
@@ -571,9 +570,7 @@ export function Panel({
               {wide ? <Minimize2 /> : <Maximize2 />}
             </button>
           )}
-          <button type="button" className={s.icon} aria-label={t.close} onClick={close}>
-            <X />
-          </button>
+          <CloseButton className={s.icon} label={t.close} onClick={close} />
         </header>
         {editing ? (
           <form onSubmit={(e) => void submit(e)} className={s.form} noValidate>
@@ -1079,27 +1076,13 @@ export default function View({
         ) : (
           <>
             <div className={s.tools}>
-              <label className={s.search}>
-                <Search />
-                <input
-                  type="search"
-                  placeholder={t.search}
-                  aria-label={t.search}
-                  value={filters.query}
-                  onFocus={() => pick(false)}
-                  onChange={(e) => filter({ ...filters, query: e.target.value })}
-                />
-                {filters.query && (
-                  <button
-                    type="button"
-                    className={s.icon}
-                    aria-label={t.clear}
-                    onClick={() => filter({ ...filters, query: "" })}
-                  >
-                    <X />
-                  </button>
-                )}
-              </label>
+              <SearchField
+                className={s.search}
+                label={t.search}
+                value={filters.query}
+                onFocus={() => pick(false)}
+                onChange={(query) => filter({ ...filters, query })}
+              />
               <Button
                 type="button"
                 className={s.pick}

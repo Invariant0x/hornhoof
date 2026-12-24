@@ -75,32 +75,6 @@
   padding: 0 var(--pad) var(--pad) 0;
   border-right: 1px solid var(--line);
 }
-.search {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 12px;
-  min-height: var(--ui-control-height);
-  border: 1px solid #395469;
-  background: #081623;
-  color: var(--soft);
-}
-.search:focus-within {
-  outline: 2px solid var(--ice);
-  outline-offset: -2px;
-}
-/* The row draws the one frame: the field's own focus ring would be a second inside it. */
-.search input:focus-visible {
-  outline: none;
-}
-.search input {
-  flex: 1;
-  border: 0;
-  background: transparent;
-  color: var(--ink);
-  font: inherit;
-  outline: none;
-}
 .people {
   flex: 1;
   min-height: 0;
@@ -175,45 +149,6 @@
   gap: 8px;
   padding-top: 12px;
   border-top: 1px solid var(--line);
-}
-
-/* Faces: a picture of the product, or initials; a dot says online. The cut belongs to the ground and
- * the picture, not to the box that carries the dot. */
-.face {
-  position: relative;
-  display: inline-grid;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  flex: none;
-  isolation: isolate;
-  color: #b7eeff;
-  font: 600 14px/1 var(--ui-display, Tektur, sans-serif);
-}
-.face::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  background: linear-gradient(135deg, #265362, #122e40);
-  clip-path: var(--ui-cut);
-}
-.face[data-online]::after {
-  content: "";
-  position: absolute;
-  right: 3px;
-  bottom: 3px;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--good);
-  box-shadow: 0 0 0 2px var(--deep);
-}
-.photo {
-  position: absolute;
-  inset: 0;
-  background-repeat: no-repeat;
-  clip-path: var(--ui-cut);
 }
 
 /* Right: the dialog or the host's meeting. */
@@ -361,15 +296,6 @@
   --cut-br: 0;
   --cut-bl: 1;
 }
-.link {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  border: 0;
-  background: transparent;
-  color: var(--ice);
-  text-decoration: underline;
-}
 .sr {
   position: absolute;
   width: 1px;
@@ -512,9 +438,8 @@
   margin-left: 40px;
 }
 .row .face {
-  width: 32px;
-  height: 32px;
-  font-size: 12px;
+  --portrait: 32px;
+  --initial: 12px;
 }
 @container workchat (max-width: 640px) {
   .row {

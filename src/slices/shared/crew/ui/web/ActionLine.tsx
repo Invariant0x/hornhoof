@@ -1,4 +1,4 @@
-import { X } from "lucide-react";
+import { CloseButton } from "#controls";
 import { useCrewCopy } from "./crewCopy";
 import styles from "./crew.module.css";
 
@@ -14,9 +14,7 @@ export function ActionLine({ shown, refused, notice, dismiss }: Props) {
     <div role="status" className={seen ? styles.feedback : styles.announcement} data-refused={refused}>
       {notice}
       {seen && (
-        <button type="button" title={words.hide} aria-label={words.dismiss} onClick={dismiss}>
-          <X />
-        </button>
+        <CloseButton title={words.hide} label={words.dismiss} onClick={dismiss} />
       )}
     </div>
   );
