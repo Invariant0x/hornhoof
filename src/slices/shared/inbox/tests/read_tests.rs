@@ -368,7 +368,7 @@ fn doc_year(doc: &Value) -> String {
 }
 
 #[tokio::test]
-async fn remote_history_keeps_the_opening_private_and_never_exposes_mailbox_controls() {
+async fn the_captain_outside_reads_as_at_home_and_a_colleague_sees_none_of_it() {
     let h = Harness::new("external-history");
     let mut captain = owner_access();
     let opening = json!({
@@ -404,7 +404,7 @@ async fn remote_history_keeps_the_opening_private_and_never_exposes_mailbox_cont
         h.call(Method::GET, "/nav/page", Some(captain), None)
             .await
             .0,
-        StatusCode::FORBIDDEN
+        StatusCode::OK
     );
     let mut colleague = member("colleague");
     colleague.external = true;

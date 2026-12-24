@@ -199,7 +199,7 @@ async fn reading_needs_a_login_and_unchanged_revisions_answer_204() {
 }
 
 #[tokio::test]
-async fn only_the_local_owner_may_command_the_crew() {
+async fn only_the_owner_may_command_the_crew() {
     let dir = Dir::new();
     let app = routes(running(&dir, 5));
     for (path, payload) in [
@@ -223,11 +223,11 @@ async fn only_the_local_owner_may_command_the_crew() {
             "{path} member"
         );
         assert_eq!(
-            send(&app, post(path, payload, Some(access(true, true))))
+            send(&app, post(path, payload, Some(access(false, true))))
                 .await
                 .0,
             StatusCode::FORBIDDEN,
-            "{path} external owner"
+            "{path} member from outside"
         );
     }
     // A missing bridge header is refused even for the owner.
@@ -714,11 +714,11 @@ fn muster_is_the_owners_order_validated_visible_and_lifted_by_the_all_clear() {
                 "{path} member"
             );
             assert_eq!(
-                send(&app, post(path, payload, Some(access(true, true))))
+                send(&app, post(path, payload, Some(access(false, true))))
                     .await
                     .0,
                 StatusCode::FORBIDDEN,
-                "{path} external owner"
+                "{path} member from outside"
             );
         }
         let owner = || Some(access(true, false));

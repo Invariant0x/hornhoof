@@ -562,7 +562,7 @@ pub async fn guard(State(gate): State<Gate>, mut req: Request, next: Next) -> Re
     let (access, own) = gate
         .sessions
         .context_with_token(req.headers(), remote, lease.clone());
-    if remote && policy.remote == Remote::Closed {
+    if access.outsider() && policy.remote == Remote::Closed {
         return fail();
     }
     let open = match policy.who {
@@ -756,7 +756,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn schedules_is_local_owner_only_and_control_allows_get_only_for_members_and_remote() {
+    async fn the_captain_passes_from_outside_as_at_home_and_nobody_else_gains() {
         let _guard = crate::work::pause_test_guard().await;
         let sessions = Sessions::default();
         let local_owner = issue_cookie(&sessions, false, true);
@@ -767,7 +767,7 @@ mod tests {
         let local_app = guarded_app(sessions.clone(), false);
         let remote_app = guarded_app(sessions, true);
 
-        // shared/schedules: local owner only
+        // shared/schedules: the owner only, closed outside to everyone else
         assert_eq!(
             local_app
                 .clone()
@@ -796,20 +796,20 @@ mod tests {
                 .status(),
             StatusCode::FORBIDDEN
         );
-        assert_eq!(
-            remote_app
-                .clone()
-                .oneshot(build_request(
-                    Method::GET,
-                    "/api/shared/schedules",
-                    true,
-                    Some(&remote_owner)
-                ))
-                .await
-                .unwrap()
-                .status(),
-            StatusCode::FORBIDDEN
-        );
+        for (cookie, expected) in [
+            (Some(&remote_owner), StatusCode::OK),
+            (Some(&remote_member), StatusCode::FORBIDDEN),
+            (None, StatusCode::FORBIDDEN),
+        ] {
+            let request = build_request(
+                Method::GET,
+                "/api/shared/schedules",
+                true,
+                cookie.map(String::as_str),
+            );
+            let reply = remote_app.clone().oneshot(request).await.unwrap();
+            assert_eq!(reply.status(), expected);
+        }
         assert_eq!(
             local_app
                 .clone()
@@ -908,7 +908,7 @@ mod tests {
                 .await
                 .unwrap()
                 .status(),
-            StatusCode::FORBIDDEN
+            StatusCode::OK
         );
         assert_eq!(
             local_app

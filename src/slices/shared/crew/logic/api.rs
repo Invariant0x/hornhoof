@@ -159,7 +159,7 @@ async fn exclude(
     Extension(access): Extension<Access>,
     body: Result<Json<Request>, JsonRejection>,
 ) -> Result<Json<Value>, Failure> {
-    let Some(user) = access.user.as_ref().filter(|u| u.owner && !access.external) else {
+    let Some(user) = access.user.as_ref().filter(|u| u.owner) else {
         return Err(fail(
             StatusCode::FORBIDDEN,
             "Исключить из команды может только владелец",
@@ -351,7 +351,7 @@ mod tests {
             StatusCode::FORBIDDEN
         );
         assert_eq!(
-            send("ada", who(true, true)).await.unwrap().status(),
+            send("ada", who(false, true)).await.unwrap().status(),
             StatusCode::FORBIDDEN
         );
         assert_eq!(
@@ -421,7 +421,7 @@ mod tests {
     async fn only_the_owner_excludes_an_agent_and_the_rest_is_refused() {
         let h = harness();
         assert_eq!(call(&h, who(false, false), "ada", "r1").await.0, 403);
-        assert_eq!(call(&h, who(true, true), "ada", "r1").await.0, 403);
+        assert_eq!(call(&h, who(false, true), "ada", "r1").await.0, 403);
         assert_eq!(
             call(&h, who(true, false), "cap", "r1").await.0,
             400,

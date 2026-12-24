@@ -60,9 +60,9 @@ fn installation(get: impl Fn(&str) -> Option<String>) -> Installation {
     }
 }
 
-fn local_owner(access: Access) -> Result<(), StatusCode> {
+fn captain(access: Access) -> Result<(), StatusCode> {
     let actor = access.user.ok_or(StatusCode::UNAUTHORIZED)?;
-    if access.external || !actor.owner {
+    if !actor.owner {
         return Err(StatusCode::FORBIDDEN);
     }
     Ok(())
@@ -70,7 +70,7 @@ fn local_owner(access: Access) -> Result<(), StatusCode> {
 
 /// F96: the version that is offered and the owner's checkbox; `null` where the image takes no versions.
 async fn update(Extension(access): Extension<Access>) -> Result<Response, StatusCode> {
-    local_owner(access)?;
+    captain(access)?;
     Ok(Json(app_platform::ports::update::status()).into_response())
 }
 
@@ -86,7 +86,7 @@ async fn choose(
     Extension(access): Extension<Access>,
     Json(choice): Json<Choice>,
 ) -> Result<StatusCode, StatusCode> {
-    local_owner(access)?;
+    captain(access)?;
     if let Some(auto) = choice.auto {
         app_platform::ports::update::set_auto(auto).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     }
@@ -97,7 +97,7 @@ async fn choose(
 }
 
 async fn limits(Extension(access): Extension<Access>) -> Result<Response, StatusCode> {
-    local_owner(access)?;
+    captain(access)?;
     // Only what resources.json grants this slice; a value that is unset or not text reads as `None`.
     let data = installation(|key| super::resources().env(key).ok().flatten());
     Ok(Json(data).into_response())
@@ -224,10 +224,9 @@ mod tests {
     ];
 
     #[tokio::test]
-    async fn installation_and_updates_are_for_the_local_owner_only() {
+    async fn installation_and_updates_are_for_the_owner_only() {
         let forbidden = [
             StatusCode::UNAUTHORIZED,
-            StatusCode::FORBIDDEN,
             StatusCode::FORBIDDEN,
             StatusCode::FORBIDDEN,
         ];
@@ -254,7 +253,7 @@ mod tests {
                 "POST /update for {owner:?}, external {external}"
             );
         }
-        // The installation is read without touching the data directory, so the local owner is asked over HTTP.
+        // The installation is read without touching the data directory, so the owner is asked over HTTP.
         let response = get_as("/", Some(true), false).await;
         assert_eq!(response.status(), StatusCode::OK);
     }

@@ -1,5 +1,5 @@
-//! Access facts for shared/departments (F55): local-only management by owner,
-//! read access for signed-in local members, closed on the published external address.
+//! Access facts for shared/departments (F55): management by the owner,
+//! read access for signed-in local members, closed to outsiders at the published address.
 use app_platform::facts::{Facts, Methods, Route, Sub, Who};
 
 // The roster of a department's group (agentIds, personIds) is set only by the owner's POST above; other

@@ -58,7 +58,6 @@ fn owner(req: &Request) -> Option<Principal> {
     let user = access.user.as_ref()?;
     let h = req.headers();
     if !user.owner
-        || access.external
         || user.id.is_empty()
         || h.get_all(header::HOST).iter().count() != 1
         || origin::single(h).is_err()
@@ -69,16 +68,19 @@ fn owner(req: &Request) -> Option<Principal> {
         return None;
     }
     let host = h.get(header::HOST)?.to_str().ok()?;
-    if host.contains('@')
-        || !matches!(
-            host.parse::<Authority>().ok()?.host(),
-            "localhost" | "127.0.0.1" | "[::1]"
-        )
-    {
+    // At the published address the platform's gate is the one that matches Host.
+    let here = matches!(
+        host.parse::<Authority>().ok()?.host(),
+        "localhost" | "127.0.0.1" | "[::1]"
+    );
+    if host.contains('@') || !(here || access.external) {
         return None;
     }
     let trusted = match h.get(header::ORIGIN) {
-        Some(v) => v.as_bytes() == format!("http://{host}").as_bytes(),
+        Some(v) => {
+            let scheme = if access.external { "https" } else { "http" };
+            v.as_bytes() == format!("{scheme}://{host}").as_bytes()
+        }
         None => req.method() == Method::GET,
     };
     trusted.then(|| user.clone())

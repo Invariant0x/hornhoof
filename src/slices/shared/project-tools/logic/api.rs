@@ -126,7 +126,7 @@ fn revision_conflict(expected: u64, actual: u64) -> ApiErr {
 
 fn require_member(access: Option<Extension<Access>>) -> Result<String, ApiErr> {
     let user = access
-        .and_then(|Extension(a)| (!a.external).then_some(a.user).flatten())
+        .and_then(|Extension(a)| (!a.outsider()).then_some(a.user).flatten())
         .ok_or_else(|| ApiErr {
             status: StatusCode::FORBIDDEN,
             code: "forbidden",
@@ -137,7 +137,7 @@ fn require_member(access: Option<Extension<Access>>) -> Result<String, ApiErr> {
 
 fn require_owner(access: Option<Extension<Access>>) -> Result<String, ApiErr> {
     let user = access
-        .and_then(|Extension(a)| (!a.external).then_some(a.user).flatten())
+        .and_then(|Extension(a)| (!a.outsider()).then_some(a.user).flatten())
         .filter(|u| u.owner)
         .ok_or_else(|| ApiErr {
             status: StatusCode::FORBIDDEN,

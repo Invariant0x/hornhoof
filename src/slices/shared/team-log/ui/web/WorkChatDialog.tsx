@@ -25,6 +25,7 @@ type DialogProps = {
   notes?: DeliveryNotes;
   paused: boolean;
   groupPaused?: boolean;
+  closed?: boolean;
   actions?: ReactNode;
   onBack: () => void;
   onTerminal: (id: string) => void;
@@ -81,7 +82,7 @@ export function Dialog(p: DialogProps) {
       {contact && <Head {...p} id={p.open.id} contact={contact} />}
       {group && <GroupHead {...p} group={group} mention={key === "group:crew" && !paused ? mention : undefined} />}
       <Feed id={key} store={p.store} whose={whose} contacts={p.contacts} media={p.media} marks={p.marks} notes={p.notes} waiting={contact && p.waitNote?.(p.open.id)} writing={contact && p.writing?.includes(p.open.id)} />
-      <Composer input={input} id={key} store={p.store} paused={paused} actions={group ? undefined : p.actions} hidden={p.visible === false} />
+      {(group || !p.closed) && <Composer input={input} id={key} store={p.store} paused={paused} actions={group ? undefined : p.actions} hidden={p.visible === false} />}
     </div>
   );
 }

@@ -106,7 +106,7 @@ async fn a_token_slack_refuses_is_not_kept() {
 }
 
 #[tokio::test]
-async fn only_the_local_owner_manages_the_app_and_repeats_the_chats() {
+async fn only_the_owner_manages_the_app_and_repeats_the_chats() {
     let stand = Stand::new();
     stand.fake.set("auth.test", auth_ok());
     stand.link("anna", "U1", "D1", false);
@@ -118,7 +118,7 @@ async fn only_the_local_owner_manages_the_app_and_repeats_the_chats() {
     ];
     for (who_, actor) in [
         ("a member", who("anna", false, false)),
-        ("the owner from outside", who("captain", true, true)),
+        ("a member from outside", who("anna", false, true)),
     ] {
         for (method, path, body) in &routes {
             let (code, _) = call(&stand, method, path, body.clone(), actor.clone()).await;

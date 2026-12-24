@@ -66,9 +66,9 @@ impl From<ModelError> for ApiErr {
     }
 }
 
-/// The signed-in member of this installation; nobody at the external address.
+/// The signed-in member of this installation; at the published address the captain alone.
 fn local_user(access: Option<Extension<Access>>) -> Option<Principal> {
-    access.and_then(|Extension(a)| (!a.external).then_some(a.user).flatten())
+    access.and_then(|Extension(a)| (!a.outsider()).then_some(a.user).flatten())
 }
 
 fn forbidden(message: &str) -> ApiErr {

@@ -1,4 +1,4 @@
-//! What this slice tells the platform: private record, owner-only and local-only API except the signed
+//! What this slice tells the platform: private record, owner-only API closed to outsiders, except the signed
 //! machine-to-machine door, the owner's move of a sign-in (by any way in), the fleet (any signed-in person, by any way in), and the address workers chat through on a paired machine.
 use app_platform::facts::{
     Acting, Facts, Methods, Pause, PortBody, PortRoute, PortSub, Route, Sub, Who,

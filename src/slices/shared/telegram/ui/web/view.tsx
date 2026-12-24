@@ -26,7 +26,7 @@ export function TelegramNick({ endpoint = ENDPOINT, member, paused = false }: Te
   if (!data) return member ? null : <Loading text={t.loading} error={error && messengerError(t.errors, error)} />;
   const id = member ?? data.me;
   const mine = id === data.me;
-  if (!data.writes || (!mine && !data.admin)) return null;
+  if (!mine && !data.admin) return null;
   const saved = mine ? { nick: data.nick, linked: data.linked } : (data.admin?.people[id] ?? { nick: "", linked: false });
   const off = busy || paused;
   return (

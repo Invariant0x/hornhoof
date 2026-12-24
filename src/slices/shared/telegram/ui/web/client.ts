@@ -18,7 +18,6 @@ export type Overview = {
   /** Who looks. */
   me: string;
   /** Whether they may write their field from here: the owner only on the local address. */
-  writes: boolean;
   nick: string;
   linked: boolean;
   ready: boolean;
@@ -65,7 +64,6 @@ export function parseOverview(v: unknown): Overview {
   const bot = isRecord(v.bot) && text(v.bot.username) ? { username: v.bot.username } : null;
   return {
     me: text(v.me) ? v.me : "",
-    writes: v.writes === true,
     ...person(v),
     ready: v.ready,
     status: v.status,

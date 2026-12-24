@@ -35,6 +35,8 @@ export type WorkChatProps = {
   /** Writing in department groups is closed. Not given, it is `paused` (an older host). Who may write in a
       group the server decides (403 not_member); the chat does not guess it. */
   groupPaused?: boolean;
+  /** This person does not write to agents directly (a member): the direct dialog has no message field. */
+  closed?: boolean;
   onTerminal: (id: string) => void;
   onProfile: (id: string) => void;
   /** F76: remove the agent of the open chat from the crew, as its card does. */

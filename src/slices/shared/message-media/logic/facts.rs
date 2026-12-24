@@ -1,4 +1,4 @@
-//! What this slice tells the platform: attachments are the owner's and local only, except that a task's
+//! What this slice tells the platform: attachments are the owner's and closed to outsiders, except that a task's
 //! files are read by any member. A company pause holds a new upload; viewing a file and removing a draft
 //! (which frees space) go on.
 use app_platform::facts::{Facts, Methods, Pause, Route, Sub, Who};

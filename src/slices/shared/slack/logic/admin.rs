@@ -9,7 +9,7 @@ use super::web::token_shape;
 use super::{Answer, slack_failure, storage};
 use app_core::access::Access;
 use app_platform::{
-    access::local_owner,
+    access::captain,
     errors::{body, coded},
 };
 use axum::{
@@ -91,7 +91,7 @@ pub(super) async fn connect(
     access: Option<Extension<Access>>,
     input: Result<Json<Connect>, JsonRejection>,
 ) -> Answer {
-    local_owner(access)?;
+    captain(access)?;
     let token = body(input)?.token.trim().to_owned();
     if !token_shape(&token) {
         return Err(coded(StatusCode::BAD_REQUEST, "token_invalid"));
@@ -130,7 +130,7 @@ pub(super) async fn disconnect(
     State(engine): State<Arc<Engine>>,
     access: Option<Extension<Access>>,
 ) -> Answer {
-    local_owner(access)?;
+    captain(access)?;
     let _ = engine.keep().set_token(None);
     engine
         .change(|s| {
@@ -146,7 +146,7 @@ pub(super) async fn revoke(
     access: Option<Extension<Access>>,
     Path(member): Path<String>,
 ) -> Answer {
-    local_owner(access)?;
+    captain(access)?;
     if !engine
         .change(|s| s.unlink(&member))
         .map_err(|_| storage())?

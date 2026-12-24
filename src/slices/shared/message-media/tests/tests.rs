@@ -163,14 +163,14 @@ async fn an_owner_uploads_reads_and_removes_a_photo_and_the_space_is_freed() {
 }
 
 #[tokio::test]
-async fn only_the_local_owner_reaches_attachments() {
+async fn only_the_owner_reaches_attachments() {
     let rig = rig();
     let r = upload_png(&rig).await;
     let id = r["id"].as_str().unwrap();
     for (who, status) in [
         (None, StatusCode::UNAUTHORIZED),
         (Some(access(false, false)), StatusCode::FORBIDDEN),
-        (Some(access(true, true)), StatusCode::FORBIDDEN),
+        (Some(access(false, true)), StatusCode::FORBIDDEN),
     ] {
         let res = call(
             &rig,

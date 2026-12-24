@@ -478,12 +478,12 @@ async fn summary(
     Ok(Json(out))
 }
 
-/// The signed-in person, or `None` when they are excluded or came through the published address.
+/// The signed-in person, or `None` when they are excluded or are an outsider at the published address.
 fn reader(
     state: &InboxState,
     access: Option<Extension<Access>>,
 ) -> Result<Option<Principal>, Failure> {
-    let outside = access.as_ref().is_some_and(|a| a.external);
+    let outside = access.as_ref().is_some_and(|a| a.outsider());
     let user = signed_in(access)?;
     Ok((!outside && !(state.excluded)(&user.id)).then_some(user))
 }

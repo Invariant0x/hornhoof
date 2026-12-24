@@ -85,7 +85,7 @@ pub enum Who {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Remote {
     Open,
-    /// Not served on the published address.
+    /// On the published address served to the captain alone (`Access::outsider` is refused).
     Closed,
 }
 

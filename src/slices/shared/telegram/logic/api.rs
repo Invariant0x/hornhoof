@@ -1,5 +1,5 @@
 //! shared/telegram: personal dialogs with agents and department group conversations carried to Telegram.
-//! The bot is the owner's to set up on the local address. The bot knows a person by the nick written in their
+//! The bot is the owner's to set up. The bot knows a person by the nick written in their
 //! card: their own, or anyone's for the owner.
 //! Errors are machine codes: `{"error": "<code>"}`.
 
@@ -20,7 +20,7 @@ use app_core::access::Access;
 use app_core::clock::now_ms;
 use app_core::relay;
 use app_platform::{
-    access::{local_owner, person},
+    access::{captain, person},
     errors::{Refusal, body, coded},
     ports::{Port, company::Records},
 };
@@ -133,14 +133,13 @@ pub(crate) fn routes(engine: Arc<Engine>) -> Router {
 }
 
 async fn overview(State(engine): State<Arc<Engine>>, access: Option<Extension<Access>>) -> Answer {
-    let (me, external) = person(access)?;
+    let me = person(access)?;
     let token = engine.keep().token().is_some();
-    let admin = me.owner && !external;
+    let admin = me.owner;
     let out = engine
         .read(|s| {
             let mut out = json!({
                 "me": me.id,
-                "writes": !(me.owner && external),
                 "ready": engine.ready(),
                 "status": engine.status(),
                 "bot": s.bot.as_ref().filter(|_| token).map(|b| json!({ "username": b.username })),
@@ -178,16 +177,15 @@ struct Typed {
     nick: String,
 }
 
-/// The «Telegram» field of a card: the person writes their own, the owner anyone's. The owner's rights in the
-/// messenger come with the owner's binding, so through a public link the owner writes nothing.
+/// The «Telegram» field of a card: the person writes their own, the owner anyone's.
 async fn nick(
     State(engine): State<Arc<Engine>>,
     access: Option<Extension<Access>>,
     Path(member): Path<String>,
     input: Result<Json<Typed>, JsonRejection>,
 ) -> Answer {
-    let (me, external) = person(access)?;
-    if (me.owner && external) || (!me.owner && member != me.id) {
+    let me = person(access)?;
+    if !me.owner && member != me.id {
         return Err(coded(StatusCode::FORBIDDEN, "forbidden"));
     }
     let nick = model::nick_of(&body(input)?.nick)
@@ -234,7 +232,7 @@ async fn connect(
     access: Option<Extension<Access>>,
     input: Result<Json<Connect>, JsonRejection>,
 ) -> Answer {
-    local_owner(access)?;
+    captain(access)?;
     let token = body(input)?.token.trim().to_owned();
     if !bot::token_shape(&token) {
         return Err(coded(StatusCode::BAD_REQUEST, "token_invalid"));
@@ -274,7 +272,7 @@ async fn disconnect(
     State(engine): State<Arc<Engine>>,
     access: Option<Extension<Access>>,
 ) -> Answer {
-    local_owner(access)?;
+    captain(access)?;
     let _ = engine.keep().set_token(None);
     engine
         .change(|s| {

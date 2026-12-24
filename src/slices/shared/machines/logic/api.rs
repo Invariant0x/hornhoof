@@ -633,7 +633,7 @@ fn routes(dir: Service) -> Router {
         .with_state(dir)
 }
 fn owner(access: &Access) -> Result<()> {
-    if access.external || !access.user.as_ref().is_some_and(|u| u.owner) {
+    if !access.user.as_ref().is_some_and(|u| u.owner) {
         return Err(Error::DENIED);
     }
     Ok(())

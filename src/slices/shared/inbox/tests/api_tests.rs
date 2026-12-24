@@ -2208,7 +2208,7 @@ async fn dialogue_pairs_restore_separately_and_filter_suggestions_and_other_send
     assert_eq!(os, StatusCode::OK);
     assert_eq!(other_page["conversation"], json!([]));
 
-    // Non-owner and external access remain strictly forbidden
+    // A non-owner stays forbidden; the captain from outside is the captain.
     let non_owner = make_access(
         Some(Principal {
             id: "captain".into(),
@@ -2234,7 +2234,7 @@ async fn dialogue_pairs_restore_separately_and_filter_suggestions_and_other_send
         )
         .await
         .0,
-        StatusCode::FORBIDDEN
+        StatusCode::OK
     );
 }
 

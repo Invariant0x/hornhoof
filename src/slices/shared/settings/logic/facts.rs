@@ -1,4 +1,4 @@
-//! What this slice tells the platform: private record, local only except reading the version.
+//! What this slice tells the platform: private record, closed to outsiders except reading the version.
 use app_platform::facts::{Facts, Methods, Route, Sub};
 use axum::http::Method;
 

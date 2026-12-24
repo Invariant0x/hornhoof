@@ -30,7 +30,7 @@ function captureHook(tasks: WorkItem[], skillLibrary?: () => readonly { label: s
   function Harness() {
     api = useTaskExecution(
       {
-        server: { localOwner: true },
+        server: { owner: true },
         directory: dir,
         purpose: { title: "Ship readiness", result: "Safe launch", tasks },
         paused: false,
@@ -125,7 +125,7 @@ test("a reply is taken when the list of machines could not be read once while it
   function Harness() {
     api = useTaskExecution(
       {
-        server: { localOwner: true },
+        server: { owner: true },
         directory,
         purpose: { title: "Ship", tasks: [] },
         paused: false,

@@ -167,7 +167,7 @@ export function Access({ children }: { children: (project?: Project, logout?: ()
         </Button>
       </div>
     );
-  if (project) return children(project, project.localOwner ? undefined : leave);
+  if (project) return children(project, project.owner && !project.session.external ? undefined : leave);
   if (pinRecovery) {
     return (
       <HullPinGate

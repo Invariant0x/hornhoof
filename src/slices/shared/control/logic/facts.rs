@@ -1,5 +1,5 @@
 //! What this slice tells the platform: private record; reading is for members, changing is for the owner,
-//! local only, and a change moves the pause state the platform watches.
+//! closed to outsiders, and a change moves the pause state the platform watches.
 use app_platform::facts::{Facts, Methods, Route, Sub, Who};
 
 pub(super) const FACTS: Facts = Facts {

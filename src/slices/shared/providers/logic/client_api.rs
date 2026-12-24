@@ -195,12 +195,12 @@ async fn row(updater: &Updater, client: Client) -> Value {
     })
 }
 
-fn local_owner(
+fn captain(
     delegated: Option<Extension<app_core::access::Delegated>>,
     access: Option<Extension<app_core::access::Access>>,
 ) -> Result<(), Response> {
-    let owner = delegated.is_none()
-        && access.is_some_and(|Extension(a)| !a.external && a.user.is_some_and(|u| u.owner));
+    let owner =
+        delegated.is_none() && access.is_some_and(|Extension(a)| a.user.is_some_and(|u| u.owner));
     match owner {
         true => Ok(()),
         false => Err(fail(
@@ -247,7 +247,7 @@ pub(super) async fn versions(
     delegated: Option<Extension<app_core::access::Delegated>>,
     access: Option<Extension<app_core::access::Access>>,
 ) -> Response {
-    if let Err(no) = local_owner(delegated, access) {
+    if let Err(no) = captain(delegated, access) {
         return no;
     }
     let Some(updater) = updater() else {
@@ -278,7 +278,7 @@ pub(super) async fn update(
     access: Option<Extension<app_core::access::Access>>,
     body: Body,
 ) -> Response {
-    if let Err(no) = local_owner(delegated, access) {
+    if let Err(no) = captain(delegated, access) {
         return no;
     }
     let value = match read_object(body).await {

@@ -10,7 +10,7 @@ type Msg = { role: "user" | "assistant"; text: string };
 export type ChatTurn = { text: string; handIn?: HandIn };
 /** The part of a purpose that running a task reads and rewrites (the goals slice's `Purpose` has these fields). */
 type ExecPurpose = { title: string; result?: string; tasks: WorkItem[] };
-type ExecServer = { localOwner: boolean };
+type ExecServer = { owner: boolean };
 
 /** What running a task needs from other slices and from the host's wording; the host supplies it. */
 export type ExecutionPorts = {
@@ -92,7 +92,7 @@ export function useTaskExecution<P extends ExecPurpose>(context: Context<P>, por
   ) {
     if (live.current.paused) throw Error(t.paused);
     if (external?.aborted) throw new DOMException(t.cancelled, "AbortError");
-    if (!live.current.server?.localOwner || !account.profileId || person.kind !== "agent")
+    if (!live.current.server?.owner || !account.profileId || person.kind !== "agent")
       throw Error(t.unavailable);
     if (Array.from(message).length > 1 << 20) throw Error(n.limit);
     const signal = new AbortController();
@@ -152,7 +152,7 @@ export function useTaskExecution<P extends ExecPurpose>(context: Context<P>, por
     const actor = directory.members.find((m) => m.id === id);
     const source = activeAccount(directory, actor);
     if (!actor || !source) throw Error(t.unavailable);
-    const skillBlocks = live.current.server?.localOwner
+    const skillBlocks = live.current.server?.owner
       ? await ports.skillInstructions(actor.id, language, signal)
       : "";
     const message = [

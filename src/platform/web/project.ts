@@ -62,9 +62,6 @@ export class ProjectClient<R extends Record<string, unknown>> {
   get owner() {
     return !!this.session.user?.owner;
   }
-  get localOwner() {
-    return this.owner && !this.session.external;
-  }
   get milestones() {
     return this.data.milestones ?? 0;
   }

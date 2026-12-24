@@ -333,14 +333,11 @@ async fn owner_guard(req: Request, next: Next) -> Response {
     let Some(access) = req.extensions().get::<Access>() else {
         return fail(StatusCode::UNAUTHORIZED, "Войдите в проект").into_response();
     };
-    if access.external {
-        return fail(StatusCode::FORBIDDEN, "Доступ закрыт").into_response();
-    }
     let Some(user) = &access.user else {
         return fail(StatusCode::UNAUTHORIZED, "Войдите в проект").into_response();
     };
     if !user.owner {
-        return fail(StatusCode::FORBIDDEN, "Только для локального владельца").into_response();
+        return fail(StatusCode::FORBIDDEN, "Только для владельца").into_response();
     }
     next.run(req).await
 }

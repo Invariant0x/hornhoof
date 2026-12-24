@@ -465,15 +465,15 @@ fn authorize(
     access: Option<Extension<Access>>,
     mutate: bool,
 ) -> Result<Principal, Failure> {
-    let user = access.and_then(|Extension(a)| a.user.map(|u| (u, a.external)));
-    let Some((user, external)) = user else {
+    let user = access.and_then(|Extension(a)| a.user);
+    let Some(user) = user else {
         return Err(failure(StatusCode::UNAUTHORIZED, "Войдите в проект"));
     };
     if origin::cross_site(headers) {
         return Err(failure(StatusCode::FORBIDDEN, "Доступ закрыт"));
     }
     if mutate {
-        if !user.owner || external {
+        if !user.owner {
             return Err(failure(
                 StatusCode::FORBIDDEN,
                 "Распоряжаться бытом экипажа может только владелец",

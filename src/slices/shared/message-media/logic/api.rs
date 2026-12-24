@@ -337,7 +337,7 @@ fn storage_failed(err: &StoreError) -> Response {
     broken("Не удалось сохранить вложение")
 }
 
-/// The local owner only (the gateway already checks it; the handler does not rely on that).
+/// The owner only (the gateway already checks it; the handler does not rely on that).
 fn owner(access: Option<Extension<Access>>) -> Result<(), Response> {
     let Some(Extension(access)) = access else {
         return Err(fail(
@@ -347,7 +347,7 @@ fn owner(access: Option<Extension<Access>>) -> Result<(), Response> {
         ));
     };
     match &access.user {
-        Some(user) if user.owner && !access.external => Ok(()),
+        Some(user) if user.owner => Ok(()),
         Some(_) => Err(denied()),
         None => Err(fail(
             StatusCode::UNAUTHORIZED,
