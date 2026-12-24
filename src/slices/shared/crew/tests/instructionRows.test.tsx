@@ -19,7 +19,7 @@ const name = (id: string, language: Language = "en") => profileOf(id)?.[language
 const open = (member: Member, language: Language = "en") =>
   renderToStaticMarkup(
     <LocaleProvider initial={language}>
-      <Persona member={member} patch={vi.fn()} readOnly={false} initiallyOpen />
+      <Persona officerId="mira" member={member} patch={vi.fn()} readOnly={false} initiallyOpen />
     </LocaleProvider>,
   );
 

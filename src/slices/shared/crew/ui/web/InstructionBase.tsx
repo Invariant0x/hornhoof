@@ -19,7 +19,7 @@ const page = 12;
  * a skill rewritten as the agent's own and a new one written. A profile is one id (its short instruction goes into the
  * prompt); it copies no skills. It edits the card's draft, saved with the card.
  */
-export function InstructionBase({ member, patch, rulesOpen = false, officerId }: Props & { rulesOpen?: boolean; officerId?: string }) {
+export function InstructionBase({ member, patch, rulesOpen = false, officerId }: Props & { rulesOpen?: boolean; officerId: string }) {
   const text = useCopy(profileCopy);
   const { language } = useLocale();
   const [query, search] = useState("");
@@ -59,7 +59,7 @@ export function InstructionBase({ member, patch, rulesOpen = false, officerId }:
   );
 }
 
-function Profiles({ member, patch, profiles, language, officerId }: Props & { profiles: Profile[]; language: Language; officerId?: string }) {
+function Profiles({ member, patch, profiles, language, officerId }: Props & { profiles: Profile[]; language: Language; officerId: string }) {
   const text = useCopy(profileCopy);
   const held = chosenProfiles(member, officerId);
   if (!profiles.length) return null;
@@ -211,7 +211,7 @@ function SkillEditor({ draft, problem, edit, save }: { draft: Draft; problem: st
 }
 
 /** A removed or paused agent's profiles and skills, as words: nothing to switch. */
-export function HeldList({ member, officerId }: { member: Member; officerId?: string }) {
+export function HeldList({ member, officerId }: { member: Member; officerId: string }) {
   const text = useCopy(profileCopy);
   const { language } = useLocale();
   const skills = listedSkills(member, language);

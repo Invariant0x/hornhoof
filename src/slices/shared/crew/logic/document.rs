@@ -379,6 +379,7 @@ pub(super) fn save(
             }
         }
     }
+    officer::hand_over(old, &mut value);
     // The first officer reports to nobody: dropped, not refused, so no stored crew becomes unsaveable.
     if let Some(id) = officer::first_officer(&value).map(str::to_owned) {
         let members = value.get_mut("members").and_then(Value::as_array_mut);
@@ -682,6 +683,25 @@ mod tests {
         let saved = save(&owner(), &Value::Null, crew).unwrap().value;
         assert_eq!(saved["members"][1]["managerId"], "lead");
         assert!(saved["members"][2].get("managerId").is_none(), "{saved}");
+    }
+
+    #[test]
+    fn the_coordination_and_the_officers_skills_go_with_the_post() {
+        let mut crew = directory();
+        crew["members"][1]["profiles"] = json!(["coordination"]);
+        crew["members"][1]["skills"] = json!(["mission-dialogue", "ops-meeting", "eng-testing"]);
+        let old = save(&owner(), &Value::Null, crew).unwrap().value;
+        assert_eq!(old["members"][1]["profiles"], json!(["coordination"]));
+        let mut passed = old.clone();
+        passed["members"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"id":"lead","kind":"agent","role":"Orchestrator","name":"Sol"}));
+        let saved = save(&owner(), &old, passed).unwrap().value;
+        assert_eq!(saved["members"][1]["profiles"], json!([]));
+        assert_eq!(saved["members"][1]["skills"], json!(["eng-testing"]));
+        assert_eq!(saved["members"][2]["profiles"], json!(["coordination"]));
+        assert_eq!(saved["members"][2]["skills"], json!(["mission-dialogue"]));
     }
 
     #[test]

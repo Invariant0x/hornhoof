@@ -1,7 +1,6 @@
 import type { Language } from "#locale";
 import type { Member } from "@contract";
 import catalog from "../../contract/profile-catalog.json";
-import { OFFICER_ID } from "./aboard";
 import { findProfiles, type Profile } from "./profiles";
 import { isPrivilegedSkillId, listSkills, matchesSkill, skillIds, type Skill } from "./skills";
 
@@ -12,11 +11,11 @@ import { isPrivilegedSkillId, listSkills, matchesSkill, skillIds, type Skill } f
  * it offered, found or granted to anyone else.
  */
 // `officerId` is the first officer by role (`officerOf`); one who held the place before is not.
-export const isOfficer = (member: Member, officerId: string = OFFICER_ID) => member.id === officerId;
+export const isOfficer = (member: Member, officerId: string) => member.id === officerId;
 export const fixedProfile = (profile: Profile) => !!profile.officerOnly;
 
 /** The profiles the agent holds: its own choice, once each, and for the officer its coordination. */
-export function chosenProfiles(member: Member, officerId?: string): string[] {
+export function chosenProfiles(member: Member, officerId: string): string[] {
   const own = [...new Set(member.profiles ?? [])].filter((id) => catalog.some((p) => p.id === id && !p.officerOnly));
   return isOfficer(member, officerId) ? ["coordination", ...own] : own;
 }
@@ -33,7 +32,7 @@ export function choiceOf(
   member: Member,
   language: Language,
   query: string,
-  officerId?: string,
+  officerId: string,
 ): { profiles: Profile[]; skills: Skill[] } {
   const officer = isOfficer(member, officerId);
   const profiles = query.trim() ? findProfiles(query, language, { officer }) : catalog.filter((p) => officer || !p.officerOnly);

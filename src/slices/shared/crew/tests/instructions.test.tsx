@@ -116,7 +116,7 @@ test("the first officer's coordination is the officer's alone: never offered, fo
   expect(open(lara, { language: "ru" })).not.toContain(coordination.ru[0]);
   // A search by the profile's name or alias, or a privileged skill's name, finds nothing for an ordinary agent.
   for (const query of [coordination.en[0] ?? "", ...coordination.aliases.en, label("ops-task-watch")]) {
-    const found = choiceOf(lara, "en", query);
+    const found = choiceOf(lara, "en", query, "mira");
     expect(found.profiles.map((p) => p.id), query).not.toContain("coordination");
     expect(found.skills.filter((s) => isPrivilegedSkillId(s.id)), query).toEqual([]);
   }

@@ -70,7 +70,7 @@ test("a fold unmounts only the editor: the text is the card's draft, so a reopen
   const html = (open: boolean) =>
     renderToStaticMarkup(
       <LocaleProvider initial="en">
-        <Persona member={draft} patch={vi.fn()} readOnly={false} initiallyOpen={open} />
+        <Persona officerId="mira" member={draft} patch={vi.fn()} readOnly={false} initiallyOpen={open} />
       </LocaleProvider>,
     );
   expect(html(false)).not.toContain("<textarea");
@@ -82,7 +82,7 @@ test("a fold unmounts only the editor: the text is the card's draft, so a reopen
 test("an excluded agent's instructions are read only inside the same row", () => {
   const html = renderToStaticMarkup(
     <LocaleProvider initial="en">
-      <Persona member={mira} patch={vi.fn()} readOnly initiallyOpen />
+      <Persona officerId="mira" member={mira} patch={vi.fn()} readOnly initiallyOpen />
     </LocaleProvider>,
   );
   expect(html).not.toContain("<textarea");

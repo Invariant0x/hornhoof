@@ -1,7 +1,7 @@
 //! Hiring, carried by the server so that no tab need be open: the officer's order stands in the queue
 //! (`hiring`), the officer chooses the model in a letter of their own, and the answer makes the member.
 
-use super::super::document::officer::first_officer;
+use super::super::document::officer::{first_officer, officers_skill};
 use app_core::access::Principal;
 use app_platform::{documents, operations, operations::OperationError};
 use rand_core::{OsRng, RngCore};
@@ -208,12 +208,7 @@ fn fold(word: &str) -> String {
 /// only a duty or the officer may hold are left out.
 fn learn(person: &mut Value, words: &[Value], people: &[&Value]) {
     let catalog: Vec<Value> = serde_json::from_str(CATALOG).unwrap_or_default();
-    let privileged = |id: &str| {
-        matches!(
-            id,
-            "ops-task-watch" | "ops-schedule" | "ops-meeting" | "goal-discovery"
-        ) || id.starts_with("mission-")
-    };
+    let privileged = |id: &str| id == "ops-task-watch" || officers_skill(id);
     let (mut skills, mut own): (Vec<String>, Vec<Value>) = (Vec::new(), Vec::new());
     for word in words.iter().filter_map(Value::as_str).map(str::trim) {
         let key = fold(word);
