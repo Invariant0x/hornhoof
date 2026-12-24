@@ -86,7 +86,6 @@
 .attention,
 .person,
 .busy,
-.panel header,
 .panel footer,
 .cause b,
 .issue,
@@ -126,18 +125,6 @@
   --tab-height: 38px;
   gap: var(--ui-space-4);
   align-self: stretch;
-}
-.tracker .icon {
-  min-height: 38px;
-  padding: 0 var(--ui-space-12);
-  font-weight: var(--ui-medium);
-  gap: var(--ui-space-8);
-  white-space: nowrap;
-}
-.tracker .icon {
-  width: 36px;
-  color: var(--soft);
-  padding: 0;
 }
 .tools {
   position: relative;
@@ -470,39 +457,19 @@
   height: 29px;
   color: var(--ui-muted);
 }
-.scrim {
-  position: absolute;
-  inset: 0;
-  z-index: 5;
-  background: color-mix(in srgb, var(--ui-backdrop) 50%, transparent);
-  display: flex;
-  justify-content: flex-end;
-}
+/* The card of a task, inside the shared window: what scrolls, and the actions under it. */
 .panel {
-  background: linear-gradient(155deg, var(--ui-elevated), var(--ui-bg) 58%);
-  border-left: var(--ui-border) solid var(--ui-line-strong);
   display: flex;
+  flex: auto;
   flex-direction: column;
-  width: min(450px, 100%);
+  min-height: 0;
   color: var(--ink);
+  font: var(--ui-regular) var(--ui-size-body)/var(--ui-leading-text) var(--ui-font);
+  text-align: left;
 }
-.panel header,
 .panel footer {
   justify-content: space-between;
   padding: var(--ui-space-8) var(--ui-space-16) var(--ui-space-8) var(--ui-space-24);
-}
-.panel header {
-  border-bottom: var(--ui-border) solid var(--line);
-}
-.panel header .widen {
-  margin-left: auto;
-}
-.panel[data-wide="true"] {
-  width: calc(100% - 24px);
-}
-/* The text keeps a line a person can read, in the middle of a wide card. */
-.panel[data-wide="true"] .scroll {
-  padding-inline: max(22px, calc((100% - 800px) / 2));
 }
 .panel footer {
   justify-content: flex-end;
@@ -511,6 +478,7 @@
   flex-wrap: wrap;
 }
 .panel .scroll {
+  flex: auto;
   padding: var(--ui-space-16) var(--ui-space-24);
 }
 .panel h2 {
@@ -682,10 +650,6 @@
   }
 }
 @container tasks (max-width:650px) {
-  /* The card is as wide as the screen here. */
-  .panel header .widen {
-    display: none;
-  }
   .main {
     gap: var(--ui-space-10);
   }
@@ -765,7 +729,6 @@
   .panel .scroll {
     padding: var(--ui-space-16);
   }
-  .panel header,
   .panel footer {
     padding: var(--ui-space-6) var(--ui-space-12);
   }
@@ -815,7 +778,6 @@
   .filters[data-open="true"] {
     max-height: calc(100cqh - 94px);
   }
-  .panel header,
   .panel footer {
     padding-block: var(--ui-space-2);
   }
@@ -967,28 +929,18 @@
   width: 15px;
   height: 15px;
 }
-.scrim[data-quick="true"] {
-  align-items: center;
-  justify-content: center;
-  background: color-mix(in srgb, var(--ui-backdrop) 75%, transparent);
-}
-.scrim[data-quick="true"] .panel {
-  width: min(402px, 100%);
-  max-height: 100%;
-  border: var(--ui-border) solid var(--ui-line-strong);
-}
-.scrim[data-quick="true"] .panel h3 {
-  font:
-    var(--ui-medium) var(--ui-size-large) var(--ui-display);
-}
-.scrim[data-quick="true"] .panel h2 {
-  font:
-    var(--ui-medium) var(--ui-size-large)/var(--ui-leading-text) var(--ui-font);
+/* The choice of who does it: the small window brings its own margins. */
+.panel[data-quick="true"] h2 {
+  font: var(--ui-medium) var(--ui-size-large)/var(--ui-leading-text) var(--ui-font);
   margin-bottom: var(--ui-space-10);
   color: var(--ui-text);
 }
-.scrim[data-quick="true"] .scroll {
-  padding-block: var(--ui-space-12);
+.panel[data-quick="true"] .scroll {
+  padding: 0 0 var(--ui-space-16);
+}
+.panel[data-quick="true"] footer {
+  border: 0;
+  padding: var(--ui-space-4) 0 0;
 }
 .form .selection {
   margin-top: var(--ui-space-12);

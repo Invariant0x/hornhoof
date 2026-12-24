@@ -289,7 +289,7 @@ it("takes a proxy's own page for a lost line, and the server's refusal with the 
     vi.stubGlobal("fetch", async () => answer);
     return api("/api/x").catch((error: unknown) => error);
   };
-  for (const status of [502, 504, 522, 530]) {
+  for (const status of [502, 503, 504, 522, 530]) {
     expect(await met(new Response("<html>Bad gateway</html>", { status }))).toBeInstanceOf(TypeError);
     expect(await met(Response.json({ error: "no model" }, { status }))).toMatchObject({ name: "ApiError", status });
   }

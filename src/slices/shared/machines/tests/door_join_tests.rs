@@ -96,7 +96,7 @@ async fn a_key_that_is_not_the_one_named_is_door_key_and_the_line_is_used_up() {
     assert!(
         journal
             .iter()
-            .any(|line| line.contains("ключ входа не тот, возьмите новую команду")),
+            .any(|line| line.contains("the join key is wrong, get a new command")),
         "{journal:?}"
     );
 }

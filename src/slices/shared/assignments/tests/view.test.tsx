@@ -582,8 +582,8 @@ test("the address of a task opens its card", () => {
         <View directory={team} items={[task]} openId={openId} />
       </LocaleProvider>,
     );
-  expect(html("work")).toContain('aria-label="Close task"');
-  expect(html()).not.toContain('aria-label="Close task"');
+  expect(html("work")).toContain("<dialog ");
+  expect(html()).not.toContain("<dialog ");
 });
 
 test("the card shows the task's files: given first, pictures and sound in place, everything downloads", () => {

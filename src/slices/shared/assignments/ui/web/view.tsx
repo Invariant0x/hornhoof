@@ -4,8 +4,6 @@ import {
   Bot,
   ChevronRight,
   ChevronsUp,
-  Maximize2,
-  Minimize2,
   SearchX,
   CirclePause,
   Columns3,
@@ -58,7 +56,7 @@ import {
   type Row,
   type Status,
 } from "./model";
-import { Button, Checkbox, CloseButton, CutFrame, SearchField, Select, Tabs } from "#controls";
+import { Button, Checkbox, CutFrame, SearchField, Select, Tabs, Window } from "#controls";
 import { AcceptControls } from "./AcceptancePanel";
 import Goals from "./Goals";
 import Graph from "./Graph";
@@ -478,7 +476,6 @@ export function Panel({
   const { language } = useLocale();
   const dueId = useId();
   const [editing, edit] = useState(draft || assignOnly);
-  const [wide, widen] = useState(false);
   // Only what the person changed is kept: every other field is the task's own at the time it is shown or saved.
   const [edits, change] = useState<FormEdits>({});
   const [owners, mark] = useState<OwnerMarks>({});
@@ -486,7 +483,7 @@ export function Panel({
   const form = formOf(item, edits, owners);
   const [error, fail] = useState<TaskError["key"] | "failed" | "missingGoal" | SaveFailure | null>(null);
   const [saving, setSaving] = useState(false);
-  const ref = useRef<HTMLElement>(null);
+  const ref = useRef<HTMLDivElement>(null);
   // What had the focus when a save began.
   const focused = useRef<HTMLElement | null>(null);
   const statusOptions = allowedStatuses(draft ? undefined : item, owner);
@@ -544,38 +541,18 @@ export function Panel({
     const now = document.activeElement;
     if (was?.isConnected && (!now || now === document.body)) was.focus({ preventScroll: true });
   }, [saving]);
+  // The window takes the focus itself and gives it back; a new task starts in its title.
   useEffect(() => {
-    const previous = document.activeElement;
-    ref.current?.querySelector<HTMLElement>(draft ? "input" : "button")?.focus({ preventScroll: true });
-    return () => {
-      if (previous instanceof HTMLElement) previous.focus({ preventScroll: true });
-    };
+    if (draft) ref.current?.querySelector("input")?.focus({ preventScroll: true });
   }, [draft]);
   return (
-    <div
-      className={s.scrim}
-      data-quick={assignOnly}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) close();
-      }}
+    <Window
+      size={assignOnly ? "note" : "reading"}
+      title={assignOnly ? t.assign : draft ? t.newTask : t.details}
+      heading={assignOnly ? t.who : <State status={item.status} />}
+      onClose={close}
     >
-      <aside
-        className={s.panel}
-        data-wide={wide && !assignOnly}
-        role="dialog"
-        aria-label={assignOnly ? t.assign : draft ? t.newTask : t.details}
-        aria-modal="true"
-        ref={ref}
-      >
-        <header>
-          {assignOnly ? <h3>{t.who}</h3> : <State status={item.status} />}
-          {!assignOnly && (
-            <button type="button" className={`${s.icon} ${s.widen}`} aria-label={wide ? t.narrow : t.widen} onClick={() => widen(!wide)}>
-              {wide ? <Minimize2 /> : <Maximize2 />}
-            </button>
-          )}
-          <CloseButton className={s.icon} label={t.close} onClick={close} />
-        </header>
+      <div className={s.panel} data-quick={assignOnly} ref={ref}>
         {editing ? (
           <form onSubmit={(e) => void submit(e)} className={s.form} noValidate>
             <div className={s.scroll} inert={saving}>
@@ -818,8 +795,8 @@ export function Panel({
             )}
           </>
         )}
-      </aside>
-    </div>
+      </div>
+    </Window>
   );
 }
 
@@ -1008,15 +985,14 @@ export default function View({
       aria-label={t.tracker}
       onKeyDown={(e) => {
         if (e.key !== "Escape") return;
-        if (chosen) select(null);
-        else if (picking) pick(false);
+        if (picking) pick(false);
         else if (filters.query) filter({ ...filters, query: "" });
         else return;
         e.preventDefault();
         e.stopPropagation();
       }}
     >
-      <div className={s.main} inert={!!chosen}>
+      <div className={s.main}>
         {!chosen && failure && items.some((item) => item.id === failure.taskId) && (
           <div className={s.runError} role="alert">
             <button type="button" onClick={() => select({ id: failure.taskId })}>

@@ -168,7 +168,7 @@ pub(super) async fn send(
         text: text.to_owned(),
         sender: Party {
             kind: "system".into(),
-            name: name.into(),
+            name,
             id: sender.to_owned(),
             role: None,
             department: None,
@@ -245,7 +245,7 @@ impl InboxState {
             text: text.to_owned(),
             sender: Party {
                 kind: "system".into(),
-                name: name_of("crew", None).into(),
+                name: name_of("crew", None),
                 id: "crew".into(),
                 role: None,
                 department: None,
