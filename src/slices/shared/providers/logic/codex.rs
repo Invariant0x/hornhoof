@@ -3162,9 +3162,12 @@ case "${{1-}}" in
       refresh-client\ -C\ *) ;;
       *) exit 9 ;;
     esac
-    printf '%%output %%0 \\033[32mlive codex frame\\033[0m sk-live-secret987654\n'
     while IFS= read -r line; do
       case "$line" in
+        *capture-pane*)
+          printf '%%begin 1 2 1\nhh-cursor 0 0 1\n%%end 1 2 1\n%%begin 1 3 1\n\033[36mCodex TUI\033[0m sock=%s Bearer secret-tui-555\n%%end 1 3 1\n' "$sdir/app.sock"
+          printf '%%output %%0 \\033[32mlive codex frame\\033[0m sk-live-secret987654\n'
+          ;;
         refresh-client\ -C\ *) printf '%s\n' "$line" >> "$sdir/tmux.resizes" ;;
       esac
     done

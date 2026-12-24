@@ -346,7 +346,7 @@ async fn a_model_that_thinks_past_one_request_is_asked_once_and_its_answer_is_ta
     assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
 
-// ---- F64: the ship's vault, for an agent that has a turn on the machine ----
+// ---- F64: the ship's vault, for an agent the crew binds to the machine ----
 
 fn wanted(agent: &str) -> Command {
     Command::Vault {
@@ -360,7 +360,8 @@ fn wanted(agent: &str) -> Command {
 }
 
 #[tokio::test]
-async fn the_ships_vault_answers_a_machine_only_while_it_has_a_turn_of_that_agent() {
+async fn the_ships_vault_answers_a_machine_for_an_agent_the_crew_binds_to_it_with_or_without_a_turn()
+ {
     let _pause_guard = app_platform::work::pause_test_guard().await;
     let work = work(lane_of(Ok(Some(lane())))).await;
     let w = &work;
@@ -371,7 +372,8 @@ async fn the_ships_vault_answers_a_machine_only_while_it_has_a_turn_of_that_agen
             kept.lock().unwrap().push(input);
             json!({"status": 200, "body": {"secret": "made-up"}})
         })));
-    assert_eq!(ask(&w.server, &w.machine, wanted("a1")).await.0, 403);
+    // Typed by hand in the agent's terminal: no order of the ship, and no task.
+    assert_eq!(ask(&w.server, &w.machine, wanted("a1")).await.0, 200);
     let (told, another_agent, another_machine) = while_open(&work, |_| async move {
         (
             ask(&w.server, &w.machine, wanted("a1")).await,
@@ -383,8 +385,6 @@ async fn the_ships_vault_answers_a_machine_only_while_it_has_a_turn_of_that_agen
     assert_eq!(told.0, 200, "{}", told.1);
     assert_eq!(told.1["body"]["secret"], "made-up");
     assert_eq!((another_agent, another_machine), (403, 403));
-    // The call is over: nothing more.
-    assert_eq!(ask(&w.server, &w.machine, wanted("a1")).await.0, 403);
     asked.lock().unwrap().truncate(1);
     assert_eq!(
         *asked.lock().unwrap(),
@@ -407,12 +407,7 @@ async fn the_ships_vault_answers_a_machine_only_while_it_has_a_turn_of_that_agen
     })
     .await;
     assert_eq!(asked.lock().unwrap().pop().unwrap()["notes"], "mine");
-    let body = json!({"agentId": "a1", "expectedProfile": "prof-1", "message": "Hi"});
-    w.server
-        .forget(|book| book.fleet.queue_provider(&w.id, "chat", body, None))
-        .unwrap()
-        .unwrap();
-    let order = next_order(&w.server, &w.machine).await;
+    // The line of a subscription of that computer goes by the computer's name for the agent; the log is told the server's.
     let there = |agent: &str| {
         delegation::local_id(&w.server.identity.id, delegation::FLEET, "prof-1", agent)
     };
@@ -426,8 +421,5 @@ async fn the_ships_vault_answers_a_machine_only_while_it_has_a_turn_of_that_agen
         403
     );
     assert_eq!(ask(&w.server, &w.other, wanted(&there("a1"))).await.0, 403);
-    // The log is told the server's agent.
     assert_eq!(asked.lock().unwrap()[0]["agent"], "a1");
-    let id = order["order"].as_str().unwrap();
-    reply_to(&w.server, &w.machine, id, "ok", ok_reply("done")).await;
 }

@@ -786,7 +786,8 @@ async fn opencode_runs_in_the_lane_pane_in_the_copy_and_ends_with_it() {
     }
 
     // A viewer sees that same process; viewing starts nothing.
-    let (_, life) = tokio::sync::watch::channel(false);
+    // Held while the view is open: a dropped one reads as the lane's end.
+    let (_held, life) = tokio::sync::watch::channel(false);
     let viewer = Viewer::attach(lane.clone(), 100, 30, Redactor::new(&[]), life).await;
     assert!(viewer.is_ok(), "the viewer did not attach");
     assert_eq!(lane.pid().await, Some(pid));

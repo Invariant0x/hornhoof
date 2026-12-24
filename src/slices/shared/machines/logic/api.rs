@@ -1154,17 +1154,7 @@ fn uses_node_profile(
         Refusal::Offline => Error::MACHINE_OFFLINE,
         _ => Error::DENIED,
     })?;
-    let member = crew
-        .members
-        .iter()
-        .find(|m| m["kind"] == "agent" && m["id"].as_str().map(str::trim) == Some(agent))
-        .ok_or(Error::DENIED)?;
-    let assigned = delegation::field(member, "subscriptionId")?.trim();
-    let subscription = crew
-        .subscriptions
-        .iter()
-        .find(|s| s["enabled"] == true && s["id"].as_str().map(str::trim) == Some(assigned))
-        .ok_or(Error::DENIED)?;
+    let subscription = delegation::subscription_of(crew, agent).ok_or(Error::DENIED)?;
     match subscription["machineId"].as_str().map(str::trim) {
         None | Some("local" | "") => return Ok(false),
         Some(id) if id == machine => (),

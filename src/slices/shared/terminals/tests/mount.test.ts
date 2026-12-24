@@ -35,6 +35,7 @@ let dataHandler: ((d: string) => void) | undefined;
 const terms: { options: Record<string, unknown>; textarea: { readOnly: boolean; tabIndex: number } }[] = [];
 const lastTerm = () => terms.at(-1)!;
 let resets = 0;
+let focuses = 0;
 const sizes: [number, number][] = [];
 vi.mock("@xterm/xterm", () => ({
   Terminal: class {
@@ -56,6 +57,9 @@ vi.mock("@xterm/xterm", () => ({
     constructor(options: Record<string, unknown>) {
       this.options = { ...options };
       terms.push(this);
+    }
+    focus() {
+      focuses += 1;
     }
     loadAddon() {}
     open() {}
@@ -85,6 +89,7 @@ afterEach(() => {
   dataHandler = undefined;
   sizes.length = 0;
   resets = 0;
+  focuses = 0;
 });
 
 test("real TUI frames reach the emulator byte for byte, with the server's size and a reset on redraw", async () => {
@@ -301,4 +306,28 @@ test("F66: a paste of several lines or with control characters is taken before t
   expect(captures.get("paste")).toBe(true);
   view.dispose();
   expect([...listeners.keys()]).toEqual([]);
+});
+
+test("the console takes the focus once, when keys may first go to it", async () => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  vi.stubGlobal("document", { fonts: undefined });
+  vi.stubGlobal("requestAnimationFrame", () => 0);
+  const { mount } = await import("../ui/web/xterm");
+  let receive!: (f: TerminalFrame) => void;
+  const channel: TerminalChannel = {
+    activation: "1",
+    assignment: { memberId: "a", ownerId: "h", subscriptionId: "s", machineId: "x", provider: "claude", profileId: "p" },
+    attach: (_, listener) => {
+      receive = listener;
+      return { send() {}, dispose() {} };
+    },
+  };
+  const view = mount(host(), () => {}, channel);
+  const screen = { cols: 80, rows: 24, historyLines: 0, kind: "claude" as const, busy: false, write: true };
+  expect(focuses).toBe(0);
+  receive({ type: "mirror", state: "live", screen });
+  receive({ type: "mirror", state: "paused", screen });
+  receive({ type: "mirror", state: "live", screen });
+  expect(focuses).toBe(1);
+  view.dispose();
 });
