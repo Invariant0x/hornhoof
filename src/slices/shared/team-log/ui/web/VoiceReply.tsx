@@ -15,10 +15,10 @@ import {
   type RefObject,
 } from "react";
 import { ChevronLeft, Mic, SendHorizontal, Trash2 } from "lucide-react";
-import { Button, CutFrame } from "#controls";
+import { Button, CutFrame, clock } from "#controls";
 import { useCopy } from "#locale";
 import { split, type MediaPorts } from "./attachments";
-import { mediaCopy, mmss } from "./mediaCopy";
+import { mediaCopy } from "./mediaCopy";
 import { VoicePress, type PressView } from "./voicePress";
 import { isRecording, type VoiceState } from "./voice";
 import { Wave } from "./Wave";
@@ -157,7 +157,7 @@ function Row({ state, seconds, view, press, stream, onLevel }: ControlsProps & {
       {held && <i className={s.dot} data-off={!live || undefined} aria-hidden />}
       {held && (
         <small className={s.time} role="status" aria-label={t.recording(lasted)}>
-          {mmss(lasted)}
+          {clock(lasted)}
         </small>
       )}
       <Wave stream={stream} onLevel={onLevel} />
@@ -282,7 +282,8 @@ export function FileBody({ body, thread, media }: { body: string; thread: string
   if (!files.length) return body;
   return (
     <>
-      {text}
+      {/* Marked as the text of the letter: the files set themselves apart from it. */}
+      {text && <div data-text>{text}</div>}
       <Files files={files} thread={thread} media={media} />
     </>
   );

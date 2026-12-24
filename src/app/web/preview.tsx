@@ -1418,6 +1418,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
         }}
         leave={close}
         intent={intent}
+        onChat={address.onChat}
         motion={settings.motion}
         workingIds={workingIds}
         duty={!connected ? "offline" : "work"}

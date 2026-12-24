@@ -137,6 +137,8 @@ type Props = TeamSource & {
   activePage?: string;
   leave: () => void;
   intent?: { view: "talk"; id?: string };
+  /** Told whose chat stands open over the deck, and that it closed. */
+  onChat?: (id: string | undefined) => void;
   motion: boolean;
   workingIds: ReadonlySet<string>;
   contacts: Record<string, Contact>;
@@ -188,6 +190,7 @@ export default function Bridge({
   leave,
   navigate,
   intent,
+  onChat,
   motion,
   workingIds,
   contacts,
@@ -394,6 +397,13 @@ export default function Bridge({
     return () => clearTimeout(timer);
   }, [hint]);
   state.chat = mode === "chat" && !activePage && !mapVisible;
+  const talking = state.chat ? activeId : undefined;
+  const toldTalking = useRef<string>(undefined);
+  useEffect(() => {
+    if (toldTalking.current === talking) return;
+    toldTalking.current = talking;
+    onChat?.(talking);
+  }, [talking]);
   state.paused = paused;
   state.life = life;
   setFlightStatus(state, flightStarted);

@@ -135,3 +135,6 @@ export function startingCrew(
   if (hosted) return from.project();
   return artOnly ? from.gallery() : from.saved();
 }
+
+/** The card id of the Devices tab's phones: they have an address as a computer's card has. */
+export const PHONES = "phones";

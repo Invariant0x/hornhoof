@@ -13,7 +13,7 @@ export { mergePeople, profileChanged } from "./people";
 export { isConnectedAgent } from "./connected";
 export { ExcludeDialog } from "./ExcludeDialog";
 export { useExclusion } from "./useExclusion";
-export { captainOf, isConnectedMember, renameCaptain, connectedAgent, dismissedIds, firstAgentId, goneIds, localMachine, namesById, OFFICER_ID, officerOf, onAccount, keepHidden, reachable, rosterOf, startingCrew } from "./aboard";
+export { captainOf, isConnectedMember, renameCaptain, connectedAgent, dismissedIds, firstAgentId, goneIds, localMachine, namesById, OFFICER_ID, officerOf, onAccount, PHONES, keepHidden, reachable, rosterOf, startingCrew } from "./aboard";
 export { moveMember } from "./directory";
 export { chatGate } from "./chatGate";
 export { ARCHITECT_SKILL, DUTIES, SOFTWARE_AREA, WATCH_SKILL, declineDuties, dutyFields, dutyOf, openDuties, vacantDuties, softwareTeam, type Duty, type ProjectTeam } from "./duties";

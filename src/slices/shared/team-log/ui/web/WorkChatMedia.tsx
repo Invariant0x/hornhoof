@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ChangeEvent, type ClipboardEvent } from "react";
-import { Paperclip, X } from "lucide-react";
-import { Button, Files as FileList } from "#controls";
+import { AudioLines, Paperclip, X } from "lucide-react";
+import { Button, CutFrame, Files as FileList, kindOf } from "#controls";
 import { useCopy } from "#locale";
 import { AttachDialog } from "./AttachDialog";
-import { MAX_FILES, type MediaFile, type MediaPorts } from "./attachments";
+import { MAX_FILES, addressOf, type MediaFile, type MediaPorts } from "./attachments";
 import type { DeliveryNotes } from "./deliveryNotes";
 import { VoiceRecorder, browserVoice, type VoiceState } from "./voice";
 import type { ChatStore, Pending } from "./workChatState";
@@ -17,14 +17,6 @@ const ACCEPT = [
   "audio/webm,audio/ogg,audio/mp4,audio/wav,audio/mpeg",
   "application/pdf,text/plain,text/markdown,text/csv,application/json",
 ].join(",");
-
-function address(media: MediaPorts | undefined, thread: string, id: string) {
-  try {
-    return media?.url(thread, id);
-  } catch {
-    return undefined;
-  }
-}
 
 const none = () => () => undefined;
 const zero = () => 0;
@@ -50,7 +42,7 @@ type FilesProps = { files: readonly MediaFile[]; thread: string; media?: MediaPo
 /** The files of a sent letter, with what the agent's CLI made of each. */
 export function Files({ files, thread, media, notes }: FilesProps) {
   return (
-    <FileList files={files} url={(id) => address(media, thread, id)}>
+    <FileList files={files} url={(id) => addressOf(media, thread, id)}>
       <Delivered files={files} thread={thread} notes={notes} />
     </FileList>
   );
@@ -83,7 +75,12 @@ export function Tray({ id, store }: TrayProps) {
       {files.length > 0 && (
         <ul className={s.pending}>
           {files.map((f) => (
-            <Chip key={f.key} file={f} onRemove={() => store.detach(id, f.key)} />
+            <Chip
+              key={f.key}
+              file={f}
+              href={f.file && store.address(id, f.file.id)}
+              onRemove={() => store.detach(id, f.key)}
+            />
           ))}
         </ul>
       )}
@@ -120,19 +117,24 @@ export function Tray({ id, store }: TrayProps) {
   );
 }
 
-function Chip({ file, onRemove }: { file: Pending; onRemove: () => void }) {
+function Chip({ file, href, onRemove }: { file: Pending; href?: string; onRemove: () => void }) {
   const t = useCopy(mediaCopy);
   // A pasted address says nothing about the file until the server answers, or ever if it refuses.
   const name = file.name || t.projectFile;
+  const kind = file.file && kindOf(file.file.type);
   return (
-    <li className={s.chip} data-state={file.state}>
-      <span className={s.name}>{name}</span>
-      <small role={file.state === "failed" ? "alert" : undefined}>
-        {file.state === "uploading" ? t.uploading : file.state === "failed" ? t.refused(file.error ?? "") : t.size(file.size)}
-      </small>
-      <Button variant="ghost" className={s.tool} aria-label={t.remove(name)} title={t.remove(name)} onClick={onRemove}>
-        <X aria-hidden />
-      </Button>
+    <li>
+      <CutFrame as="div" className={s.chip} data-state={file.state}>
+        {kind === "image" && href && <img className={s.look} src={href} alt="" />}
+        {kind === "audio" && <AudioLines className={s.look} aria-hidden />}
+        <span className={s.name}>{name}</span>
+        <small role={file.state === "failed" ? "alert" : undefined}>
+          {file.state === "uploading" ? t.uploading : file.state === "failed" ? t.refused(file.error ?? "") : t.size(file.size)}
+        </small>
+        <Button variant="ghost" className={s.tool} aria-label={t.remove(name)} title={t.remove(name)} onClick={onRemove}>
+          <X aria-hidden />
+        </Button>
+      </CutFrame>
     </li>
   );
 }

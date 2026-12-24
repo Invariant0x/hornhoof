@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Directory } from "@contract";
 import { read } from "#storage";
-import { dismissedIds, goneIds } from "../../slices/shared/crew/ui/web";
+import { dismissedIds, goneIds, PHONES } from "../../slices/shared/crew/ui/web";
 import { createRouteHistory, placePath, readPlace, screenAddress, TABS, type CrewTab, type Place, type Service, type Tab } from "./address";
 import type { Panel } from "./panel";
 
@@ -71,7 +71,7 @@ export const knownOf = (
   memberIds: new Set(crew.members.map((m) => m.id).filter((id) => !gone.includes(id))),
   taskIds: new Set(tasks.map((t) => t.id)),
   groupIds: groups && new Set(groups),
-  cardIds: new Set([...(crew.subscriptions ?? []), ...(crew.machines ?? [])].map((card) => card.id)),
+  cardIds: new Set([PHONES, ...[...(crew.subscriptions ?? []), ...(crew.machines ?? [])].map((card) => card.id)]),
 });
 
 const isTab = (panel: Panel | undefined): panel is Tab => !!panel && (TABS as readonly string[]).includes(panel);
@@ -282,7 +282,7 @@ export function useHostAddress(
     // Only the arrival of the groups is checked here; every other address is checked when it is opened.
   }, [groups]);
 
-  return { task: { openId: taskId, onOpen: setTaskId } };
+  return { task: { openId: taskId, onOpen: setTaskId }, onChat: setChatId };
 }
 
 /**

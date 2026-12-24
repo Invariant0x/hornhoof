@@ -642,6 +642,8 @@
   padding: 1px 9px 0 0;
 }
 .log > div {
+  /* The column of the small chat is narrow: what a picture may take of it. */
+  --ui-media-width: 232px;
   border-left: 2px solid #6bc1e3;
   padding: 2px 12px;
   margin: 0 25px 17px 0;
