@@ -153,6 +153,7 @@ type Props = TeamSource & {
   posts: Record<string, number>;
   assign: (id: string, room?: number) => void;
   notice: string;
+  waitNote?: (agentId: string) => string | undefined;
   crew: CrewFactory;
   duty: Duty;
   paused: boolean;
@@ -204,6 +205,7 @@ export default function Bridge({
   posts,
   assign,
   notice,
+  waitNote,
   summary,
   radio,
   portrait,
@@ -737,6 +739,7 @@ export default function Bridge({
               if (next === "chat") control(activeId);
             }}
             notice={initial}
+            waitNote={waitNote?.(activeId)}
             reply={send}
             voice={
               voice && sendVoice

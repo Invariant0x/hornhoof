@@ -1397,6 +1397,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
         agentReply={comms.reply}
         yard={yard}
         {...comms.bridge}
+        waitNote={waitNote}
         name={shownName(settings.name, t.unnamed)}
         channel={resetVersion ? server?.session.user?.id + ":" + resetVersion : server?.session.user?.id}
         portrait=""

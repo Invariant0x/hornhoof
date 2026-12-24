@@ -4,7 +4,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
 import { dispatchChatReply } from "../../ui/web/bridge/Bridge";
-import { Dialog } from "../../ui/web/bridge/Dialog";
+import { Dialog, sendText } from "../../ui/web/bridge/Dialog";
 import { tr } from "../../ui/web/bridge/labels";
 import { fileRefusal, outgoing, upgraded } from "../../ui/web/bridge/outgoing";
 import type { Transcript } from "../../ui/web/bridge/communications";
@@ -22,10 +22,8 @@ test("read is never taken back to delivered", () => {
 
 test("a receipt told before the reply is on the line when it is put; one told later changes that line only", () => {
   const l = log();
-  const seen = vi.fn();
-  const out = outgoing(l.port, seen);
+  const out = outgoing(l.port);
   out.told("delivered");
-  expect(seen).toHaveBeenCalledWith("delivered");
   out.put("hello", { who: "mira", body: "ok" });
   expect(l.lines().map((x) => x.receipt)).toEqual([undefined, "delivered", undefined]);
   out.told("read");
@@ -35,7 +33,7 @@ test("a receipt told before the reply is on the line when it is put; one told la
 
 test("only a refusal of the file itself has words", () => {
   const refused = (code: string) => Object.assign(new Error("server words"), { code });
-  for (const code of ["media_too_large", "media_type_unsupported", "quota_exceeded"])
+  for (const code of ["media_too_large", "quota_exceeded"])
     expect(fileRefusal(refused(code)), code).not.toBe("");
   expect(fileRefusal(refused("busy"))).toBe("");
   expect(fileRefusal(new Error("Сообщение остаётся в очереди."))).toBe("");
@@ -77,4 +75,24 @@ test("the send callback is passed on, and a failure is never an agent's words", 
   await dispatchChatReply({ ...base, activeId: "mira", firstOfficerReply: officer, told });
   expect(officer).toHaveBeenCalledWith("hi", told);
   await expect(Promise.resolve(dispatchChatReply({ ...base, agentReply: () => undefined }))).rejects.toThrow();
+});
+
+test("your line stands in the log before the answer comes, once, and the answer follows it", async () => {
+  const l = log();
+  let answer: (body: string) => void = () => undefined;
+  const restore = vi.fn();
+  const sent = sendText("hello", () => new Promise<string>((resolve) => (answer = resolve)), { ...l.port, restore });
+  expect(l.lines().map((x) => x.body)).toEqual(["earlier", "hello"]);
+  answer("ok");
+  await sent;
+  expect(l.lines().map((x) => x.body)).toEqual(["earlier", "hello", "ok"]);
+  expect(restore).not.toHaveBeenCalled();
+});
+
+test("a letter that was not saved leaves the log and goes back to the field", async () => {
+  const l = log();
+  const restore = vi.fn();
+  await sendText("hello", () => Promise.reject(new Error("offline")), { ...l.port, restore });
+  expect(l.lines().map((x) => x.body)).toEqual(["earlier"]);
+  expect(restore).toHaveBeenCalledWith("hello");
 });

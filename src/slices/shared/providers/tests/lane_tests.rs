@@ -763,7 +763,11 @@ async fn a_paste_the_screen_ignores_gets_no_enter_and_goes_out_once_after_esc() 
     use super::super::consent;
     let rig = rig_for("menu", STAND_IN, "claude");
     let app = bridge(&rig);
-    let (lane, _) = app.lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
+    let (lane, _) = app
+        .lanes
+        .ensure(&rig.target, "mira", rig.spec())
+        .await
+        .unwrap();
     lane.ask("первое").await.unwrap();
     fs::write(rig.target.home.join("menu"), "").unwrap();
     let before = keys(&rig).len();
@@ -806,7 +810,15 @@ async fn a_window_resized_during_a_paste_sends_no_enter_into_a_menu() {
     let before = keys(&rig).len();
     let resize = async {
         typed_since(&rig, before, 1).await;
-        let window = ["resize-window", "-t", terminal::SESSION, "-x", "90", "-y", "30"];
+        let window = [
+            "resize-window",
+            "-t",
+            terminal::SESSION,
+            "-x",
+            "90",
+            "-y",
+            "30",
+        ];
         terminal::run(lane.as_ref(), &window, None).await.unwrap();
     };
     let (answer, ()) = tokio::join!(lane.ask("письмо"), resize);
