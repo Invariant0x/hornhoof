@@ -171,7 +171,8 @@ export function Clock({
 }: {
   state: Pilot;
   paused: boolean;
-  toggle: () => void;
+  /** Absent for one who may not pause: there is no button. */
+  toggle?: () => void;
   useElapsedSeconds?: () => number | undefined;
   canPause?: boolean;
 }) {
@@ -180,28 +181,28 @@ export function Clock({
   state.flightSeconds = active;
   return (
     <div className={styles.clock} data-frozen={paused}>
-      <button
-        type="button"
-        className={styles.halt}
-        disabled={!canPause}
-        aria-label={paused ? tr("Возобновить всё") : tr("Остановить всё")}
-        aria-pressed={paused}
-        title={
-          !canPause
-            ? // Before the flight there is nothing to pause, for the owner too.
-              state.flightStarted === false
+      {toggle && (
+        <button
+          type="button"
+          className={styles.halt}
+          disabled={!canPause}
+          aria-label={paused ? tr("Возобновить всё") : tr("Остановить всё")}
+          aria-pressed={paused}
+          title={
+            // Before the flight there is nothing to pause.
+            !canPause
               ? undefined
-              : tr("Паузой управляет владелец")
-            : paused
-              ? tr("Продолжить полёт и работу команды")
-              : tr("Остановить полёт и работу команды")
-        }
-        onClick={() => {
-          if (canPause) toggle();
-        }}
-      >
-        <Mark name={paused ? "play" : "stop"} />
-      </button>
+              : paused
+                ? tr("Продолжить полёт и работу команды")
+                : tr("Остановить полёт и работу команды")
+          }
+          onClick={() => {
+            if (canPause) toggle();
+          }}
+        >
+          <Mark name={paused ? "play" : "stop"} />
+        </button>
+      )}
       <div>
         <time title={tr("Время в игре")}>{formatFlightTime(active)}</time>
       </div>

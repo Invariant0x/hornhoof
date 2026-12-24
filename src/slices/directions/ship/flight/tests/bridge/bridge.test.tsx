@@ -88,6 +88,14 @@ describe("flight clock and pause contract", () => {
     // The scene and the route arc take the seconds from the clock, which alone is drawn by a tick.
     expect(state.flightSeconds).toBe(3661);
   });
+
+  test("one who may not pause sees the clock and no button", () => {
+    const html = renderToStaticMarkup(
+      createElement(Clock, { state: startingCamera(), paused: false, useElapsedSeconds: () => 60 }),
+    );
+    expect(html).not.toContain("<button");
+    expect(html).toContain(formatFlightTime(60));
+  });
 });
 
 describe("orbit simulation clock and crew events", () => {

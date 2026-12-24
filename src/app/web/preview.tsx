@@ -1309,7 +1309,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
         life={life.snapshot}
         onCrewHold={owner && server ? life.hold : undefined}
         paused={clock.paused}
-        setPaused={clock.request}
+        setPaused={owner ? clock.request : undefined}
         flightStarted={inFlight}
         useElapsedSeconds={clock.useSeconds}
         canPause={inFlight && clock.canControl}
@@ -1321,7 +1321,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
           openProfile(id);
           setPanels(["crew"]);
         }}
-        onTerminal={(id) => openAgentTerminal(id, "chat")}
+        onTerminal={owner ? (id) => openAgentTerminal(id, "chat") : undefined}
         contacts={bridgeContacts}
         deckContacts={bridgeContacts}
         rosterIds={rosterIds}
@@ -1407,10 +1407,10 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
               key={comms.key + resetVersion}
               visible={panel === "chat"}
               contacts={bridgeContacts}
-              onTerminal={(id) => openAgentTerminal(id, "messenger")}
+              onTerminal={owner ? (id) => openAgentTerminal(id, "messenger") : undefined}
               onProfile={(id) => { openProfile(id); go("crew"); }}
               onExclude={owner && server ? exclusion.request : undefined}
-              onConnect={() => go("add")}
+              onConnect={owner ? () => go("add") : undefined}
               loadConversation={loadConversation}
               {...comms.workChat}
               waitNote={waitNote}
@@ -1434,10 +1434,10 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
                     setMeeting((prev) => (prev ? { task: prev.task } : undefined));
                   }}
                   onBack={closeMeeting}
-                  onConnect={() => {
+                  onConnect={owner ? () => {
                     closeMeeting();
                     go("add");
-                  }}
+                  } : undefined}
                   onParticipants={handleMeetingParticipants}
                 />
               ) : undefined}
@@ -1673,7 +1673,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
                   onLive={canLink ? live : undefined}
                   onSignIn={canLink ? signInAgain : undefined}
                   onDeleteSignIn={canLink && owner ? deleteSignIn : undefined}
-                  onTerminal={(id) => openAgentTerminal(id, "profile")}
+                  onTerminal={owner ? (id) => openAgentTerminal(id, "profile") : undefined}
                   onChat={openAgentChat}
                   onExclude={owner && server ? exclusion.request : undefined}
                 />
