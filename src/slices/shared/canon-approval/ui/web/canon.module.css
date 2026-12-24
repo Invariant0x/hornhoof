@@ -1,0 +1,6 @@
+.card {
+  padding: 16px;
+}
+.card > :first-child {
+  margin-top: 0;
+}

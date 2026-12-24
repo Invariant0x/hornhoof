@@ -1,0 +1,104 @@
+.flight-canvas {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  touch-action: pan-y;
+}
+.flight-open canvas {
+  cursor: grab;
+}
+.flight-open canvas:active {
+  cursor: grabbing;
+}
+.flight-tools {
+  position: absolute;
+  bottom: 1.5%;
+  right: 2.5%;
+  display: flex;
+  gap: 4px;
+}
+.flight-tools button,
+.flight-officer {
+  cursor: pointer;
+  background: #09101bd9;
+  color: #ffd598;
+  border: 1px solid #d9a25182;
+  font:
+    500 18px Tektur,
+    sans-serif;
+  line-height: 1;
+  padding: 0;
+  width: 35px;
+  height: 35px;
+}
+.flight-tools button:hover,
+.flight-officer:hover {
+  background: #f6b650;
+  color: #121318;
+}
+.flight-officer {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  height: 28px;
+  width: auto;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 10px;
+  letter-spacing: 0.08em;
+  font-size: 12px;
+}
+.flight-officer:after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  height: 12px;
+  width: 1px;
+  background: #edc893;
+}
+.flight-officer span {
+  background: #88f4c1;
+  width: 5px;
+  height: 5px;
+  border-radius: 100%;
+  box-shadow: 0 0 5px #88f4c1;
+}
+@media (max-width: 650px) {
+  .flight-tools {
+    bottom: -32px;
+    right: 0;
+  }
+  .flight-tools button {
+    height: 30px;
+    width: 30px;
+  }
+  .flight-officer {
+    font-size: 10px;
+    height: 23px;
+  }
+}
+
+.flight-tools .flight-toggle {
+  width: auto;
+  font:
+    500 12px Tektur,
+    sans-serif;
+  padding: 0 0.8em;
+  letter-spacing: 0.035em;
+}
+@media (max-width: 650px) {
+  .flight-tools .flight-toggle {
+    font-size: 10px;
+  }
+  .flight-tools {
+    bottom: -1px;
+    right: 2px;
+  }
+  .flight-tools button {
+    height: 29px;
+    width: 29px;
+  }
+}
+
+@media(max-width:650px){:global([data-stage="onboard"]) .flight-tools{bottom:-30px}}
