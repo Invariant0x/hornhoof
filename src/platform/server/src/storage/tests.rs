@@ -2010,6 +2010,9 @@ fn the_disk_alone_holds_back_a_launch() {
 fn room_asked_for_and_not_had_is_reported_until_it_is_there() {
     let tmp = TempDir::new("short-of-room");
     let store = Store::new(tmp.path().join("data"), 1 << 20);
+    // What was asked for stays with the root's coordinator. Another test's new store drops an idle one whose
+    // folder is not there, as here; a server holds its folder from the start.
+    let _held = crate::storage::coord::coordinator_for(store.data_dir());
     assert!(store.storage_shortfall().is_none());
     store.short_of_room(100, Some("Task t2 waits".into()));
     let (needed, room, waits) = store.storage_shortfall().expect("reported");
