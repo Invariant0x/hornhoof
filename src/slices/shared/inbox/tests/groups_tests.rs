@@ -1214,3 +1214,48 @@ async fn an_order_an_agent_answers_a_department_with_is_not_shown_to_the_group()
     let page = h.history("boris").await;
     assert_eq!(page["messages"][1]["body"], "", "{page}");
 }
+
+#[tokio::test]
+async fn a_turn_of_the_first_officer_is_one_persons_word_and_its_answer_names_the_member() {
+    let h = Harness::custom("asker", |mut state| {
+        state.hiring = Arc::new(|input| match input["do"].as_str() {
+            Some("asker") => json!({ "note": format!("word of {}", input["asker"]) }),
+            _ => json!({}),
+        });
+        state
+    });
+    h.say("anna", "Hire a tester.", "c-1").await;
+    h.say("boris", "Hire a writer.", "c-2").await;
+    for member in ["anna", "boris"] {
+        let (status, claimed) = h
+            .call(
+                Method::POST,
+                "/mira/claim",
+                who("captain", true),
+                Some(json!({ "binding": binding() })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{claimed}");
+        let batch = &claimed["batch"];
+        assert_eq!(batch["letters"].as_array().unwrap().len(), 1, "{batch}");
+        let note = format!("word of \"{member}\"");
+        assert!(
+            batch["crewContext"].as_str().unwrap().contains(&note),
+            "{batch}"
+        );
+        let done =
+            json!({ "claimId": batch["claimId"], "responseText": "Ok.", "binding": binding() });
+        let (status, done) = h
+            .call(
+                Method::POST,
+                "/mira/complete",
+                who("captain", true),
+                Some(done),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{done}");
+    }
+    let owed = h.state.answers_owed("mira").await;
+    let askers: Vec<&str> = owed.iter().filter_map(|o| o["asker"].as_str()).collect();
+    assert_eq!(askers, ["anna", "boris"]);
+}

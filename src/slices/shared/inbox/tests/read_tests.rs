@@ -530,7 +530,8 @@ async fn a_person_writes_to_their_own_agent_and_to_no_other() {
     assert_eq!(seen.get("total"), None, "{seen}");
     assert!(!seen.to_string().contains("Secret"), "{seen}");
 
-    // The agent is told who writes, and a member's word orders no hire and changes no board.
+    // The agent is told who writes, and a member's word changes no board, and a hire
+    // on it is theirs alone.
     let claim = json!({ "binding": binding_a() });
     let (_, claimed) = post(&h, owner_access(), "/nav/claim", claim).await;
     let told = claimed["batch"]["crewContext"].as_str().unwrap_or_default();
@@ -541,7 +542,11 @@ async fn a_person_writes_to_their_own_agent_and_to_no_other() {
     let (status, body) = post(&h, owner_access(), "/nav/complete", done).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let doc = kept.load_doc("nav").await.unwrap();
-    assert!(doc.answers_owed.is_empty(), "{:?}", doc.answers_owed);
+    assert_eq!(
+        doc.answers_owed[0]["asker"], "lena",
+        "{:?}",
+        doc.answers_owed
+    );
 
     // A member's word from a messenger stays marked with it, so that it is not sent back to them.
     let messenger = json!({

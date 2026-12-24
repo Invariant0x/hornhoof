@@ -26,6 +26,7 @@ mod recover;
 
 use app_core::access::Access;
 use app_core::clock::now_ms;
+use app_platform::documents::{CrewSnapshot, agent_owner};
 use app_platform::storage::{SliceStore, Store, StoreError};
 use axum::{
     Extension, Json, Router,
@@ -1894,6 +1895,34 @@ impl ClaimedBatch {
     }
 }
 
+/// Whose word a letter is when it is not the captain's: the person who wrote it, or who pays for the agent
+/// that did.
+fn asker(crew: Option<&CrewSnapshot>, from: &mailbox::Party) -> Option<String> {
+    let whose = match from.kind.as_str() {
+        "person" => Some(from.id.as_str()),
+        _ => crew.and_then(|c| agent_owner(&c.members, &c.subscriptions, &from.id)),
+    };
+    whose.filter(|id| *id != "captain").map(str::to_owned)
+}
+
+/// What the agent is told of whose word the turn is; the first officer also what a hire of theirs goes on.
+pub(super) async fn writer_note(
+    state: &InboxState,
+    recipient: &str,
+    batch: &ClaimedBatch,
+) -> Option<String> {
+    if state.officer().as_deref() == Some(recipient)
+        && let Some(letter) = batch.letters.first()
+        && let Some(asker) = asker((state.seats)().as_ref(), &letter.sender)
+    {
+        let told = hire_step(state, json!({ "do": "asker", "asker": asker })).await;
+        if let Some(note) = told["note"].as_str() {
+            return Some(note.to_owned());
+        }
+    }
+    batch.member_writing()
+}
+
 /// A person of the crew who is not the captain, writing in their own talk.
 fn members_talk(scope: &str, from: &mailbox::Party) -> bool {
     scope.starts_with("direct:") && from.kind == "person" && from.id != "captain"
@@ -1948,7 +1977,7 @@ async fn claim(
             });
             result["requestId"] = json!(batch.request_id);
             let crew = groups::turn::context(&state, &recipient, &batch).await;
-            let writer = batch.member_writing();
+            let writer = writer_note(&state, &recipient, &batch).await;
             let member = (state.seats)().and_then(|c| {
                 c.members
                     .into_iter()
@@ -1987,6 +2016,7 @@ fn select_claim_batch(
     doc: &MailboxFile,
     pending_letters: Vec<Letter>,
     binding: &Binding,
+    whose: &dyn Fn(&mailbox::Party) -> Option<String>,
 ) -> Result<Option<(Vec<Letter>, Binding, String)>, Failure> {
     let Some(head) = pending_letters.first() else {
         return Ok(None);
@@ -2028,11 +2058,12 @@ fn select_claim_batch(
             .collect();
         return Ok(Some((chosen, binding.clone(), head_scope)));
     }
-    // A plain letter takes every other waiting one of its conversation with it, whoever wrote it, as far as
-    // one request holds; any other letter goes alone.
+    // A plain letter takes every other waiting one of its conversation with it, whoever wrote it but for the
+    // first officer, whose answer is one person's word; any other letter goes alone.
     let size = |l: &Letter| l.sender.name.chars().count() + l.text.chars().count() + 4;
     let mut rest = pending_letters.into_iter();
     let mut chosen: Vec<Letter> = rest.next().into_iter().collect();
+    let head_sender = chosen[0].sender.clone();
     let mut total: usize = chosen.iter().map(size).sum();
     for letter in rest.filter(|_| head_is_plain) {
         let same = doc.meta.get(&letter.id).is_some_and(|m| {
@@ -2042,6 +2073,7 @@ fn select_claim_batch(
                 && work_task(&letter).is_none()
                 && off_tab_worker::bindings_match(&m.binding, &head_binding)
                 && m.scope == head_scope
+                && whose(&letter.sender) == whose(&head_sender)
                 // Answers to different letters of the board never go together.
                 && m.origin.as_ref() == head_meta.and_then(|h| h.origin.as_ref())
         });
@@ -2140,6 +2172,7 @@ async fn claim_inner(
         state.save_doc(recipient, doc.clone()).await?;
     }
     let crew = (state.seats)();
+    let officer = state.officer().as_deref() == Some(recipient);
     loop {
         doc.clear_waits(pause_epoch, &binding);
         let mailbox = doc.load_mailbox()?;
@@ -2305,7 +2338,9 @@ async fn claim_inner(
             }
         }
         let Some((chosen, head_binding, head_scope)) =
-            select_claim_batch(&doc, pending_letters, &given)?
+            select_claim_batch(&doc, pending_letters, &given, &|from| {
+                asker(crew.as_ref(), from).filter(|_| officer)
+            })?
         else {
             return Ok(None);
         };
@@ -2561,26 +2596,34 @@ async fn settle_complete(
     let held = doc.held(claim_id);
     let leased = held.map_or(&[][..], |l| &l.letter_ids);
     let scope = held.map_or("", |l| l.scope.as_str()).to_owned();
-    // A member's word orders no hire and changes no board: only an answer to the captain does.
-    let member = doc
-        .load_mailbox()?
-        .chronological_letters()
-        .into_iter()
+    // A member's own talk changes no board; their word to the officer hires on their own subscription alone.
+    let letters = doc.load_mailbox()?.chronological_letters();
+    let member = letters
+        .iter()
         .any(|l| leased.contains(&l.id) && members_talk(&scope, &l.sender));
     let officer = state.officer().as_deref() == Some(recipient);
+    let crew = (state.seats)();
+    let asker = letters
+        .iter()
+        .filter(|l| officer && leased.contains(&l.id))
+        .find_map(|l| asker(crew.as_ref(), &l.sender));
     // Kept with the answer itself, whichever way it came: the round of hiring tells the crew, outside this lock.
-    let owed = (officer && !member).then(|| {
+    let owed = officer.then(|| {
         let requests: Vec<&str> = leased
             .iter()
             .filter_map(|id| doc.meta.get(id))
             .map(|m| m.request_id.as_str())
             .collect();
-        json!({
+        let mut owed = json!({
             "do": "apply",
             "agent": recipient,
             "requestId": off_tab_worker::batch_request_id(&requests),
             "text": text,
-        })
+        });
+        if let Some(asker) = asker {
+            owed["asker"] = json!(asker);
+        }
+        owed
     });
     // The officer's acts are cut out of any answer of theirs in one place: the chat, the history and a
     // messenger keep the words.
