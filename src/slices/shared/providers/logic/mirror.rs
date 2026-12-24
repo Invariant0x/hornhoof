@@ -850,6 +850,7 @@ async fn type_in(
             let _ = why;
             return Err(INPUT_FAILED);
         }
+        super::consent::pressed(pane.target.dir().path());
         return Ok(json!({ "pressed": true }));
     }
     let (Some(seq), Some(connection)) = (req.seq, req.connection.as_deref()) else {
@@ -881,6 +882,7 @@ async fn type_in(
         let _ = why;
         return Err(INPUT_FAILED);
     }
+    super::consent::pressed(pane.target.dir().path());
     viewer.touch();
     Ok(json!({ "accepted": data.len(), "seq": seq }))
 }

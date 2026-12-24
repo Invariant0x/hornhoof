@@ -1620,7 +1620,8 @@ impl NativeLane {
 
     /// The text and its Enter. A CLI at its input draws the paste; a menu somebody left open ignores it, and the
     /// Enter would choose its marked line. So no Enter goes until the screen is another one: with the same
-    /// screen the line waits for the owner (`other`).
+    /// screen the line waits for the owner (`other`). A window that changed its size meanwhile draws any screen
+    /// anew, a menu too: nobody can tell whether the paste was taken, and the letter fails.
     async fn submit(&self, text: &str) -> Result<(), String> {
         let size = super::consent::size(self).await;
         let before = super::consent::picture(self).await;
@@ -1629,10 +1630,13 @@ impl NativeLane {
         loop {
             tokio::time::sleep(SETTLE).await;
             if super::consent::picture(self).await != before {
+                if super::consent::size(self).await != size {
+                    return Err(self.failed("the window changed its size during the paste"));
+                }
                 break;
             }
             if Instant::now() >= deadline {
-                super::consent::ignored(self.dir().path(), size, &before);
+                super::consent::ignored(self.dir().path());
                 return Err(super::consent::refusal("other"));
             }
         }

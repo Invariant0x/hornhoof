@@ -45,6 +45,12 @@ def write(entry):
     entry.update({"sessionId": session, "cwd": cwd, "isSidechain": False})
     with open(journal, "a") as f:
         f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+import signal
+def redraw(*_):
+    # A picker is drawn anew when its window changes its size.
+    if os.path.exists(home + "/menu"):
+        put("\x1b[2J\x1b[HSelect model\r\n")
+signal.signal(signal.SIGWINCH, redraw)
 buf = b""
 count = 0
 while True:
@@ -750,14 +756,14 @@ async fn a_turn_dropped_before_its_end_stops_the_cli_and_a_turn_that_returned_se
 }
 
 /// A letter pasted into a menu somebody left open is ignored there, and an Enter would choose the marked line: none is
-/// written, the line waits for its owner until the screen is another one, and then the letter goes out once. A slow
+/// written, the line waits for its owner until a key is pressed, and then the letter goes out once. A slow
 /// CLI that draws the paste seconds later is given its letter.
 #[tokio::test]
 async fn a_paste_the_screen_ignores_gets_no_enter_and_goes_out_once_after_esc() {
     use super::super::consent;
-    let rig = Rig::new("menu");
-    let lanes = Lanes::default();
-    let (lane, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
+    let rig = rig_for("menu", STAND_IN, "claude");
+    let app = bridge(&rig);
+    let (lane, _) = app.lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
     lane.ask("первое").await.unwrap();
     fs::write(rig.target.home.join("menu"), "").unwrap();
     let before = keys(&rig).len();
@@ -774,7 +780,11 @@ async fn a_paste_the_screen_ignores_gets_no_enter_and_goes_out_once_after_esc() 
         1,
         "nothing is pasted while the menu stands"
     );
-    terminal::keys(lane.as_ref(), b"\x1b").await.unwrap();
+    let open = json!({"agentId":"mira","action":"attach","cols":100,"rows":30,"expectedProfile":rig.target.id});
+    let view = mirror::handle_for(&app, &rig.target, open).await.unwrap();
+    assert_eq!(view["state"], "owner-action", "{view}");
+    let esc = keystroke(view["connection"].as_str().unwrap(), 1, "\x1b");
+    type_in(&app, &rig, esc).await.unwrap();
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(lane.ask("письмо").await, Ok("ответ #2: письмо".into()));
     assert_eq!(
@@ -782,6 +792,28 @@ async fn a_paste_the_screen_ignores_gets_no_enter_and_goes_out_once_after_esc() 
         Ok("ответ #3: DRAWSLATE третье".into())
     );
     assert_eq!(rig.count(), 3);
+    app.lanes.revoke_profile(&rig.target.id).await;
+}
+
+/// The window changes its size while the letter is pasted into an open menu: the menu drawn anew is not the paste.
+#[tokio::test]
+async fn a_window_resized_during_a_paste_sends_no_enter_into_a_menu() {
+    let rig = Rig::new("menu-resized");
+    let lanes = Lanes::default();
+    let (lane, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
+    lane.ask("первое").await.unwrap();
+    fs::write(rig.target.home.join("menu"), "").unwrap();
+    let before = keys(&rig).len();
+    let resize = async {
+        typed_since(&rig, before, 1).await;
+        let window = ["resize-window", "-t", terminal::SESSION, "-x", "90", "-y", "30"];
+        terminal::run(lane.as_ref(), &window, None).await.unwrap();
+    };
+    let (answer, ()) = tokio::join!(lane.ask("письмо"), resize);
+    assert_eq!(answer, Err(lane.cli.says(Said::Failed)));
+    let typed = keys(&rig)[before..].to_vec();
+    assert!(!typed.contains(&b'\r'), "an Enter went into the menu");
+    assert_eq!(rig.count(), 1);
     lanes.revoke_profile(&rig.target.id).await;
 }
 
