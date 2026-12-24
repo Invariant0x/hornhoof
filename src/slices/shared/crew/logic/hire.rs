@@ -22,8 +22,8 @@ const CATALOG: &str = include_str!("../contract/skill-catalog.json");
 const PLAN_ORDER: &str = include_str!("../contract/plan-order.txt");
 
 /// The crew with the hire of `answer` waiting in `hiring` under `id`, or None when the answer orders
-/// none or the hire is already there.
-pub(super) fn order(crew: &Value, answer: &str, id: &str) -> Option<Value> {
+/// none or the hire is already there. `asker`: the member whose word it was, `None` for the captain's.
+pub(super) fn order(crew: &Value, answer: &str, id: &str, asker: Option<&str>) -> Option<Value> {
     let blocks = cut(answer)?.1.into_iter().filter_map(Result::ok);
     let mut next = None;
     for (number, block) in blocks.filter(|b| b["action"] == "hire").enumerate() {
@@ -32,7 +32,7 @@ pub(super) fn order(crew: &Value, answer: &str, id: &str) -> Option<Value> {
             0 => id.to_owned(),
             _ => format!("{id}-{}", number + 1),
         };
-        if let Some(staged) = stage(next.as_ref().unwrap_or(crew), &block, &id) {
+        if let Some(staged) = stage(next.as_ref().unwrap_or(crew), &block, &id, asker) {
             next = Some(staged);
         }
     }
@@ -40,7 +40,7 @@ pub(super) fn order(crew: &Value, answer: &str, id: &str) -> Option<Value> {
 }
 
 /// The crew with the newcomer of one hire order waiting, `None` when it cannot be taken.
-fn stage(crew: &Value, order: &Value, id: &str) -> Option<Value> {
+fn stage(crew: &Value, order: &Value, id: &str, asker: Option<&str>) -> Option<Value> {
     let role = order["role"].as_str()?.trim();
     // A newcomer with the officer's role would take the post from whoever holds it.
     if role.is_empty() || utf16(&order["role"]) > 100 || officers_role(&order["role"]) {
@@ -48,7 +48,7 @@ fn stage(crew: &Value, order: &Value, id: &str) -> Option<Value> {
     }
     let members = list(crew, "members");
     let pending = list(crew, "hiring");
-    let sub = available(crew, &order["subscriptionId"])?;
+    let sub = place(crew, &order["subscriptionId"], asker)?;
     let taken: Vec<&Value> = members
         .iter()
         .chain(pending.iter().map(|q| &q["person"]))
@@ -542,6 +542,38 @@ fn available<'a>(crew: &'a Value, id: &Value) -> Option<&'a Value> {
     })
 }
 
+/// The connection a hire goes to. The captain's word takes the one named; a member's takes only their own:
+/// the one named if it is theirs, else their first, and none of theirs means no hire.
+fn place<'a>(crew: &'a Value, named: &Value, asker: Option<&str>) -> Option<&'a Value> {
+    let Some(asker) = asker else {
+        return available(crew, named);
+    };
+    let theirs = |c: &&Value| c["ownerId"] == asker;
+    available(crew, named).filter(theirs).or_else(|| {
+        let mut own = list(crew, "subscriptions").iter().filter(theirs);
+        own.find_map(|c| available(crew, &c["id"]))
+    })
+}
+
+/// What the first officer is told before a turn on the word of a member.
+fn members_word(crew: &Value, asker: &str) -> String {
+    let name = list(crew, "members")
+        .iter()
+        .find(|m| m["id"] == asker)
+        .and_then(|m| m["name"].as_str())
+        .unwrap_or(asker);
+    let own: Vec<&str> = list(crew, "subscriptions")
+        .iter()
+        .filter(|c| c["ownerId"] == asker && available(crew, &c["id"]).is_some())
+        .filter_map(|c| c["id"].as_str())
+        .collect();
+    let hire = match own.is_empty() {
+        true => "They have no subscription that works now: if they ask for a hire, say in one sentence that they connect theirs under Subscriptions, and order no hire.".to_owned(),
+        false => format!("A hire they ask for goes on their own subscription: {}.", own.join(", ")),
+    };
+    format!("This is the word of {name}, a member of the crew, not the captain. {hire}")
+}
+
 /// Whether the portrait is a woman's (`female` of the page).
 fn female(avatar: u64) -> bool {
     ((avatar / 5) % 5).is_multiple_of(2)
@@ -679,6 +711,12 @@ fn step_on(
         return nothing;
     }
     match input["do"].as_str() {
+        Some("asker") => {
+            let asker = input["asker"]
+                .as_str()
+                .ok_or(OperationError::Invalid("asker"))?;
+            Ok(json!({ "note": members_word(&crew, asker) }))
+        }
         Some("instruction") => {
             Ok(json!({ "instructions": instruction(&crew), "news": news(&crew) }))
         }
@@ -714,7 +752,8 @@ fn step_on(
                 return Err(OperationError::Internal);
             } else {
                 let id = format!("hire-{request}");
-                write(&|old| order(old, answer, &id))?;
+                let asker = input["asker"].as_str();
+                write(&|old| order(old, answer, &id, asker))?;
             }
             nothing
         }

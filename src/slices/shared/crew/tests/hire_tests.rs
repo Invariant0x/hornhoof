@@ -74,7 +74,7 @@ fn a_yes_that_is_not_one_goes_back_to_the_officer() {
 
 #[test]
 fn an_order_waits_in_the_queue_once_and_is_no_member_yet() {
-    let next = order(&crew(), ORDER, "hire-r1").expect("staged");
+    let next = order(&crew(), ORDER, "hire-r1", None).expect("staged");
     assert_eq!(next["members"], crew()["members"]);
     let person = &next["hiring"][0]["person"];
     assert_eq!(next["hiring"][0]["id"], "hire-r1");
@@ -86,7 +86,7 @@ fn an_order_waits_in_the_queue_once_and_is_no_member_yet() {
     assert_eq!(person["skills"], json!(["ops-task-watch"]));
     assert!(person["name"].as_str().is_some_and(|n| !n.is_empty()));
     // The same answer again, also after a restart: the stored record refuses it.
-    assert_eq!(order(&next, ORDER, "hire-r1"), None);
+    assert_eq!(order(&next, ORDER, "hire-r1", None), None);
 }
 
 #[test]
@@ -96,7 +96,7 @@ fn an_older_tab_that_staged_or_hired_first_is_not_doubled() {
         .as_array_mut()
         .unwrap()
         .push(json!({"id":"hire-r1","kind":"agent","name":"Sofia","role":"Operator"}));
-    assert_eq!(order(&hired, ORDER, "hire-r1"), None);
+    assert_eq!(order(&hired, ORDER, "hire-r1", None), None);
 }
 
 #[test]
@@ -106,7 +106,7 @@ fn talk_and_an_unknown_subscription_hire_nobody() {
         r#"{"action":"hire","role":"  ","subscriptionId":"main"}"#,
         r#"{"action":"hire","role":"Operator","subscriptionId":"gone"}"#,
     ] {
-        assert_eq!(order(&crew(), answer, "hire-r1"), None, "{answer}");
+        assert_eq!(order(&crew(), answer, "hire-r1", None), None, "{answer}");
     }
 }
 
@@ -114,7 +114,7 @@ fn talk_and_an_unknown_subscription_hire_nobody() {
 fn a_subscription_at_its_limit_still_takes_the_hire_into_the_queue() {
     let mut full = crew();
     full["subscriptions"][0]["limitPercent"] = json!(1);
-    let next = order(&full, ORDER, "hire-r1").expect("staged");
+    let next = order(&full, ORDER, "hire-r1", None).expect("staged");
     assert_eq!(next["hiring"][0]["id"], "hire-r1");
 }
 
@@ -133,7 +133,7 @@ fn the_officer_says_whom_she_takes_and_not_her_order() {
 
 #[test]
 fn the_order_keeps_its_own_role_words_when_a_duty_matches() {
-    let next = order(&crew(), ORDER, "hire-r1").expect("staged");
+    let next = order(&crew(), ORDER, "hire-r1", None).expect("staged");
     assert_eq!(next["hiring"][0]["person"]["role"], "Operator");
 }
 
@@ -143,7 +143,7 @@ fn the_name_of_the_order_is_the_name_of_the_hire() {
         let answer = format!(
             r#"{{"action":"hire","role":"Tester","subscriptionId":"main","name":"{name}"}}"#
         );
-        order(&crew(), &answer, "hire-r1").expect("staged")["hiring"][0]["person"].clone()
+        order(&crew(), &answer, "hire-r1", None).expect("staged")["hiring"][0]["person"].clone()
     };
     let female = |person: &Value| super::female(person["avatar"].as_u64().unwrap());
     // The portrait is picked at random: a listed name must fit it every time.
@@ -159,7 +159,7 @@ fn the_name_of_the_order_is_the_name_of_the_hire() {
 }
 
 fn staged() -> Value {
-    order(&crew(), ORDER, "hire-r1").expect("staged")
+    order(&crew(), ORDER, "hire-r1", None).expect("staged")
 }
 
 /// The page gives this id to the same letter (`stableRequestId` of the mailbox): an order waiting through
@@ -194,7 +194,7 @@ fn a_long_brief_still_makes_the_member() {
     let order_long = format!(
         r#"{{"action":"hire","role":"Tester","subscriptionId":"main","instructions":"{long}"}}"#
     );
-    let crew = order(&crew(), &order_long, "hire-r1").expect("staged");
+    let crew = order(&crew(), &order_long, "hire-r1", None).expect("staged");
     let pending = &crew["hiring"][0];
     let models = [json!({ "id": "actual", "efforts": [] })];
     let choice = r#"{"model":"actual","effort":null,"instructions":"Verify."}"#;
@@ -429,7 +429,7 @@ fn the_block_of_an_answer_is_never_shown() {
     let hire = said(&format!("Taking them.\n{ORDER}"), false, "en");
     assert_eq!(hire, json!({ "text": "Taking them." }));
     assert_ne!(said(ORDER, false, "en")["text"], "");
-    assert!(order(&crew(), &format!("Taking them. {ORDER}"), "hire-r1").is_some());
+    assert!(order(&crew(), &format!("Taking them. {ORDER}"), "hire-r1", None).is_some());
     let yes = said(r#"Поехали. {"approve":true}"#, true, "ru");
     assert_eq!(yes["text"], "Поехали.");
     assert_eq!(yes["go"], true);
@@ -455,7 +455,7 @@ fn nobody_is_hired_as_a_second_first_officer() {
     for role in ["Coordinator", " Старпом "] {
         let answer =
             json!({ "action": "hire", "role": role, "subscriptionId": "main" }).to_string();
-        assert_eq!(order(&crew(), &answer, "hire-r1"), None, "{role}");
+        assert_eq!(order(&crew(), &answer, "hire-r1", None), None, "{role}");
         let shown = said(&format!("Look. {answer}"), false, "en");
         assert_eq!(shown["text"], "Look.");
         let why = shown["refused"].as_str().unwrap();
@@ -477,18 +477,18 @@ fn every_block_of_an_answer_is_taken_by_its_own_rule() {
     let tasks: Value = serde_json::from_str(shown["tasks"].as_str().unwrap()).unwrap();
     assert_eq!(tasks["add"][0]["title"], "Cart");
     assert!(shown["refused"].is_null());
-    let hired = order(&crew(), &both, "hire-r1").expect("staged");
+    let hired = order(&crew(), &both, "hire-r1", None).expect("staged");
     assert_eq!(hired["hiring"].as_array().unwrap().len(), 1);
 
     let two = format!("{ORDER}\n{ORDER}");
-    let hired = order(&crew(), &two, "hire-r1").expect("staged");
+    let hired = order(&crew(), &two, "hire-r1", None).expect("staged");
     let queue = hired["hiring"].as_array().unwrap();
     assert_eq!(
         (&queue[0]["id"], &queue[1]["id"]),
         (&json!("hire-r1"), &json!("hire-r1-2"))
     );
     assert_ne!(queue[0]["person"]["name"], queue[1]["person"]["name"]);
-    assert_eq!(order(&hired, &two, "hire-r1"), None);
+    assert_eq!(order(&hired, &two, "hire-r1", None), None);
 }
 
 #[test]
@@ -503,7 +503,10 @@ fn a_broken_block_refuses_only_itself() {
         assert_eq!(shown["partly"], true);
         let why = shown["refused"].as_str().unwrap();
         assert!(why.contains(r#"{"action":"tasks""#), "{why}");
-        assert!(order(&crew(), &answer, "hire-r1").is_some(), "{answer}");
+        assert!(
+            order(&crew(), &answer, "hire-r1", None).is_some(),
+            "{answer}"
+        );
     }
 }
 
@@ -517,4 +520,30 @@ fn the_words_around_the_blocks_are_what_people_read() {
     assert_eq!(one["text"], "Igor is aboard already.");
     let two = said(&format!("{added}\n{}", board("I wait.")), false, "en");
     assert_eq!(two["text"], "The task is added.\nI wait.");
+}
+
+#[test]
+fn the_word_of_a_member_hires_on_their_own_subscription_or_not_at_all() {
+    let mut crew = crew();
+    // Nothing of theirs: the captain's subscription is not taken, named or not.
+    assert_eq!(order(&crew, ORDER, "hire-r1", Some("anna")), None);
+    assert!(members_word(&crew, "anna").contains("order no hire"));
+    let people = crew["members"].as_array_mut().unwrap();
+    people.push(json!({"id":"anna","kind":"human","name":"Anna"}));
+    let subscriptions = crew["subscriptions"].as_array_mut().unwrap();
+    subscriptions.push(
+        json!({"id":"hers","provider":"Claude","name":"Hers","profileId":"q",
+        "machineId":"local","ownerId":"anna","enabled":true}),
+    );
+    // The officer named the captain's: the hire goes on hers.
+    let next = order(&crew, ORDER, "hire-r1", Some("anna")).expect("staged");
+    assert_eq!(next["hiring"][0]["person"]["subscriptionId"], "hers");
+    let note = members_word(&crew, "anna");
+    assert!(
+        note.contains("word of Anna") && note.ends_with("subscription: hers."),
+        "{note}"
+    );
+    // The captain keeps every choice.
+    let next = order(&crew, ORDER, "hire-r1", None).expect("staged");
+    assert_eq!(next["hiring"][0]["person"]["subscriptionId"], "main");
 }
