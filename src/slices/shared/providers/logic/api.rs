@@ -1599,6 +1599,11 @@ pub(super) fn fleet_lane(
     fleet::lane(&crew, agent, message, asked, &runtime::Runtime::default())
 }
 
+/// The files of a letter for a machine that runs its own profile (`letter_files`, operations.rs).
+pub(super) fn letter_files(agent: &str, message: &str, shown: Option<&str>) -> Value {
+    attachments::for_machine(agent, message, shown)
+}
+
 /// F45: the rule of the threshold on another computer's figures (`threshold`, operations.rs).
 pub(super) fn threshold_of(figures: &Value, provider: &str) -> Value {
     threshold::judged(figures, provider)

@@ -128,6 +128,7 @@ async fn a_letter_the_machine_could_not_be_sent_is_runtime_not_ready_and_nothing
         crew: Some(crew_source(&[("a1", Some(w.id.as_str()))])),
         call: FleetCall {
             lane: Some(lanes),
+            files: None,
             user: access(true, false).user,
             judge: None,
             officer: None,

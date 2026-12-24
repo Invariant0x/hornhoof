@@ -411,6 +411,7 @@ async fn a_task_on_the_computers_own_subscription_takes_its_package_and_hands_th
     let body = json!({"expectedProfile":"main","agentId":"a1","message":"hello","taskId":"t-1"});
     let call = FleetCall {
         lane: None,
+        files: None,
         user: access(true, false).user,
         judge: None,
         officer: None,

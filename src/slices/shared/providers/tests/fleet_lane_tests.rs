@@ -194,6 +194,20 @@ async fn a_fleet_lane_carries_the_text_of_a_letters_files_and_counts_no_refused_
         "{message}"
     );
     assert_eq!(charged_to(&app, &sealed).await, 5);
+    // A machine on its own profile is given the same text, and nothing is charged for it.
+    let shown = format!("Посмотри\n{}", line(id));
+    let told = attachments::for_machine("mira", &shown, Some(&shown));
+    assert_eq!(told["message"], answer["message"]);
+    assert_eq!(told["displayMessage"], "Посмотри");
+    assert_eq!(
+        attachments::for_machine("mira", &letter, None),
+        json!({"refused": {"error": attachments::UNAVAILABLE}})
+    );
+    assert_eq!(
+        attachments::for_machine("mira", "без файла", None),
+        json!({})
+    );
+    assert_eq!(charged_to(&app, &sealed).await, 5);
 
     let handle = super::super::super::operations::handle;
     let machines = app_core::access::Principal {

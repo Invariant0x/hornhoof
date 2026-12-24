@@ -105,6 +105,7 @@ async fn as_the_proxy(w: &Work, lanes: fleet::LaneOf, agent: &str, body: Value) 
         crew: Some(crew_source(&[(agent, Some(w.id.as_str()))])),
         call: FleetCall {
             lane: Some(lanes),
+            files: None,
             user: access(true, false).user,
             judge: None,
             officer: None,

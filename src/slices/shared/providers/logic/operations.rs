@@ -1,6 +1,7 @@
 //! What the providers slice offers to other slices (see `contract/operations.json`): to a fleet machine's
 //! installation, through `shared/machines`, the line an agent may run there (`fleet_lane`) and the model request
-//! of that line, relayed to the profile's sealed point (`relay_model`), and how the turn of a letter ended
+//! of that line, relayed to the profile's sealed point (`relay_model`), the files of a letter for a machine that runs its own
+//! profile (`letter_files`), and how the turn of a letter ended
 //! (`fleet_done`), so a repeat of it is not paid for again. The profile is always the crew's of this server,
 //! never anything the caller names, and nothing of a profile's address or key is ever in an answer.
 //! To `shared/inbox`, how the turn of a blocked letter ended (`turn_outcome`), so it is never paid for twice.
@@ -70,6 +71,14 @@ pub(super) fn handle(_: &Principal, op: &str, input: Value) -> Result<Value, Ope
                 letter,
                 since,
             ))
+        }
+        // The files of a letter for a computer that runs its own profile.
+        "letter_files" => {
+            let message = input["message"]
+                .as_str()
+                .ok_or(OperationError::Invalid("message"))?;
+            let shown = input["displayMessage"].as_str();
+            Ok(super::api::letter_files(&agent_of(&input)?, message, shown))
         }
         "fleet_lane" => {
             // The letter of the turn asked for is optional; given, it is a string.

@@ -49,6 +49,23 @@
     },
     "rule": "figures are the last read ones; stale figures of a confirmed profile are read behind the answer by the profile's own CLI, within the cache's times; no name, account, reset or key is in the answer"
   },
+  "letter_files": {
+    "callers": [
+      "shared/machines"
+    ],
+    "caller": "the machines slice of this server, before it sends a chat to a fleet machine that runs its own profile: that machine cannot open the files of this server",
+    "input": {
+      "agent": "the crew member (an agent) the letter is for",
+      "message": "the whole text of the letter's turn",
+      "displayMessage": "optional: the shown text of the same letter"
+    },
+    "output": {
+      "message": "only for a letter that names files: the message with each file put into it, as fleet_lane puts them; absent otherwise",
+      "displayMessage": "with message: the shown text without its file lines; absent when none is left",
+      "refused": "instead, {error}: the words for the owner, when the agent may not have a file"
+    },
+    "rule": "files are read as the agent (message-media export); nothing is charged, marked or recorded"
+  },
   "fleet_lane": {
     "callers": [
       "shared/machines"
