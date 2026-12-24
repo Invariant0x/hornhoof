@@ -1317,7 +1317,10 @@ fn planning(name: &'static str) -> (TestFixture, Arc<MockRunner>, Arc<Mutex<Vec<
 async fn say(fx: &TestFixture, runner: &Arc<MockRunner>, id: &str, word: &str) {
     fx.send_plain("mira", id, &format!("say {word}"), binding_a())
         .await;
-    run_tick(fx, runner.clone()).await;
+    // A letter of the server's may stand before this one: each has its own turn.
+    for _ in 0..2 {
+        run_tick(fx, runner.clone()).await;
+    }
     off_tab_worker::hire_round(fx.state.clone()).await;
     fx.advance(1_000);
 }
