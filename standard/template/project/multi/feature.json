@@ -1,9 +1,9 @@
 {
   "id": "shared/place-object",
-  "title": "Размещение объекта",
+  "title": "Object placement",
   "acceptance": [
-    "Объект ставится на поле один раз: повторный id ничего не меняет.",
-    "Точка вне поля ничего не меняет.",
-    "Экран каждой выбранной цели показывает размещённые объекты."
+    "An object is placed on the field once: a repeated id changes nothing.",
+    "A point outside the field changes nothing.",
+    "The screen of every chosen target shows the placed objects."
   ]
 }

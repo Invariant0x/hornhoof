@@ -80,10 +80,10 @@ export function platformNameErrors({ root = ".", rules = loadRules() } = {}) {
       // One error per file and name; it lists every line where the name stands.
       const lines = new Map();
       for (const { name, line } of names) lines.set(name, [...(lines.get(name) ?? []), line]);
-      for (const [name, at] of lines) errors.push(`${rel}:${at.join(",")}: ${label} называет срез ${name}; это знание принадлежит срезу (каталог, контракт или параметр)`);
+      for (const [name, at] of lines) errors.push(`${rel}:${at.join(",")}: ${label} names slice ${name}; that knowledge belongs to the slice (folder, contract or parameter)`);
     }
   };
-  scanArea("src/platform", "платформа");
-  scanArea("standard", "инструмент контроля standard/", new Set(["template"]));
+  scanArea("src/platform", "the platform");
+  scanArea("standard", "the standard/ control tool", new Set(["template"]));
   return errors;
 }

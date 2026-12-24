@@ -1,8 +1,8 @@
 {
   "id": "shared/notes",
-  "title": "Заметки",
+  "title": "Notes",
   "acceptance": [
-    "Пустая заметка не добавляется.",
-    "Добавленная заметка видна в списке."
+    "An empty note is not added.",
+    "An added note is visible in the list."
   ]
 }

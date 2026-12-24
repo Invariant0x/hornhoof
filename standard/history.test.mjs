@@ -236,7 +236,7 @@ test("the command line: index and find refuse without --as; check names a closed
   for (const args of [[], ["--as", "agent-1"], ["--as", "stranger"]]) {
     const failed = cli("check", p.root, ...args);
     assert.notEqual(failed.status, 0);
-    assert.match(failed.stderr, /rejected-in-approved: закрытая запись/);
+    assert.match(failed.stderr, /rejected-in-approved: closed record/);
     assert.ok(!/campaign-002|bad\.txt|Winter|d-003/.test(failed.stderr), `leak for ${args.join(" ")}: ${failed.stderr}`);
   }
   assert.match(cli("check", p.root, "--as", "owner-1").stderr, /rejected-in-approved.*runs\/campaign-002\/approved\/bad\.txt/);
@@ -269,8 +269,8 @@ test("access.json at the level «separate» does not belong in a shared reposito
 });
 
 test("the honest boundary is written in the memo of the canon, word for word", () => {
-  const sentence = "`access.json` ограничивает выдачу инструментом; настоящая раздельность — отдельный корень с отдельными правами";
-  const star = "«*» в readers значит «любой принципал», а не только участники проекта";
+  const sentence = "`access.json` limits what the tool hands out; real separation is a separate root with separate permissions";
+  const star = "`*` in readers means any principal, not only project members";
   for (const file of ["AGENTS.md", "standard/README.md"]) {
     const text = readFileSync(join(HERE, "..", file), "utf8");
     assert.ok(text.includes(sentence) && text.includes(star), file);
@@ -318,7 +318,7 @@ test("materials: present in the store with the right hash — clean", (t) => {
   assert.deepEqual(history.checkHistory(p.root, { store: p.dir }), []);
   const done = checkCli(p, "--store", p.dir);
   assert.equal(done.status, 0, done.stderr);
-  assert.ok(!/не проверены/.test(done.stdout), "a checked material is not reported as unchecked");
+  assert.ok(!/not checked/.test(done.stdout), "a checked material is not reported as unchecked");
 });
 
 test("materials: no file in the store is lost-material, a different content is changed-material", (t) => {
@@ -327,7 +327,7 @@ test("materials: no file in the store is lost-material, a different content is c
   const changed = withMaterial(t, { bytes: "Substituted\n" });
   assert.deepEqual(history.checkHistory(changed.root, { store: changed.dir }).map((e) => e.code), ["changed-material"]);
   assert.match(checkCli(lost, "--store", lost.dir, "--as", "owner-1").stderr, /lost-material: runs\/campaign-002\/artifacts\.json/);
-  assert.match(checkCli(lost, "--store", lost.dir).stderr, /lost-material: закрытая запись/, "an unnamed asker gets the code of a closed record, not its path");
+  assert.match(checkCli(lost, "--store", lost.dir).stderr, /lost-material: closed record/, "an unnamed asker gets the code of a closed record, not its path");
   assert.notEqual(checkCli(changed, "--store", changed.dir).status, 0);
   assert.notEqual(checkCli(lost, "--store", lost.dir).status, 0);
 });
@@ -345,10 +345,10 @@ test("materials: without --store the exit is 0 but the unchecked ones are named 
   const p = withMaterial(t, { store: false });
   const done = checkCli(p, "--as", "owner-1");
   assert.equal(done.status, 0, done.stderr);
-  assert.match(done.stdout, /внешние материалы не проверены: 1/);
-  assert.ok(!/не проверены/.test(checkCli(p).stdout), "the count of closed records is not told to whoever may not read them");
+  assert.match(done.stdout, /external materials not checked: 1/);
+  assert.ok(!/not checked/.test(checkCli(p).stdout), "the count of closed records is not told to whoever may not read them");
   const plain = project(t);
-  assert.ok(!/не проверены/.test(checkCli(plain).stdout), "no refs, nothing to say");
+  assert.ok(!/not checked/.test(checkCli(plain).stdout), "no refs, nothing to say");
 });
 
 test("materials: the codes are in the rules, and the scheme is one, in rules.json", () => {
@@ -414,7 +414,7 @@ test("ROUND4 M-8 & L-7: duplicate-id redacts closed record path/ID for guest (ow
   assert.ok(forGuest.length >= 1);
   assert.ok(forGuest.every((f) => !f.message.includes("secret-dec") && !f.message.includes("decisions/secret-dec.md")),
     `guest must not see closed decision path/ID: ${JSON.stringify(forGuest)}`);
-  assert.ok(forGuest.some((f) => f.message === "конфликт с закрытой записью"));
+  assert.ok(forGuest.some((f) => f.message === "conflict with a closed record"));
 
   // L-7: malformed access.json emits bad-record while staying fail-closed for guest
   p.put("access.json", "{ broken json");

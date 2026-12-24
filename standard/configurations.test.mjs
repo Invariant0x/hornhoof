@@ -99,13 +99,13 @@ test("negative controls: routes.rs and Vite bundle isolation checks reject leake
   const leakedRoutes = validRoutes + '\nmod directions_in_ship_in_flight {}\n';
   assert.throws(
     () => assertRoutesIsolation(leakedRoutes, ["directions/minimal/surface"], ["directions/ship/flight"]),
-    /исключённый срез directions\/ship\/flight/,
+    /excluded slice directions\/ship\/flight/,
   );
 
   // Missing included slice in routes.rs
   assert.throws(
     () => assertRoutesIsolation("fn registry() { vec![] }", ["directions/minimal/surface"], []),
-    /отсутствует включённый срез directions\/minimal\/surface/,
+    /included slice directions\/minimal\/surface is missing/,
   );
 
   // Valid Vite manifest & bundle
@@ -143,13 +143,13 @@ test("negative controls: routes.rs and Vite bundle isolation checks reject leake
   };
   assert.throws(
     () => assertBundleIsolation(leakedManifest, validFiles, ["directions/minimal/surface"], ["shared/optional-module"], []),
-    /исключённый срез shared\/optional-module/,
+    /excluded slice shared\/optional-module/,
   );
 
   // Missing required marker for included slice
   assert.throws(
     () => assertBundleIsolation(validManifest, validFiles, ["directions/minimal/surface"], [], [], ["MISSING_SLICE_MARKER"]),
-    /отсутствует обязательный маркер.*MISSING_SLICE_MARKER/,
+    /required marker.*MISSING_SLICE_MARKER/,
   );
 });
 
@@ -171,8 +171,8 @@ test("a failing cargo step names the compiler errors and keeps its stage: error[
   assert.match(failure.message, /error\[E0425\]: cannot find value n0/);
   assert.doesNotMatch(failure.message, /unused variable/, "warnings are not errors");
   assert.doesNotMatch(failure.message, /"reason":"compiler-artifact"/, "no tail of the JSON stream");
-  assert.match(failure.message, /ещё 2 ошибок/, "the first ten are shown and the rest counted");
-  const path = /полный вывод: (\S+)/.exec(failure.message)?.[1];
+  assert.match(failure.message, /2 more errors/, "the first ten are shown and the rest counted");
+  const path = /full output: (\S+)/.exec(failure.message)?.[1];
   assert.ok(path && existsSync(path), "the path of the full output is named and the file exists");
   assert.match(readFileSync(path, "utf8"), /compiler-artifact/);
   dropStage(dir); // a stage of a failure stays for the reader
@@ -201,12 +201,12 @@ test("the manifest must contain declared views and omit API-only slices", (t) =>
   const declare = (screen) => writeFileSync(join(dir, "feature.json"), JSON.stringify({ id, screen }));
   declare(false);
   assert.doesNotThrow(() => check({}));
-  assert.throws(() => check(manifest), /экран серверного/);
+  assert.throws(() => check(manifest), /screen of a server/);
   declare(true);
-  assert.throws(() => check({}), /отсутствует view/);
+  assert.throws(() => check({}), /view of included slice/);
   assert.doesNotThrow(() => check(manifest));
   declare(undefined);
   assert.doesNotThrow(() => check({}));
   writeFileSync(join(dir, "ui/web/view.tsx"), "export const title = 'mail';");
-  assert.throws(() => check({}), /отсутствует view/);
+  assert.throws(() => check({}), /view of included slice/);
 });

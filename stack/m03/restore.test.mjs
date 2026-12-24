@@ -59,7 +59,7 @@ test("backup and restore: a full restore counts, a restore that lost the access 
 test("a large material lives outside the repository and is checked by link, version and sha256", () => {
   const { text } = runRestore({ repo: REPO });
   assert.match(text, /крупный материал вне репозитория \(store:campaign-001\/brief-video\.txt@v1\): history check --store: код 0/);
-  assert.match(text, /без --store: внешние материалы не проверены: 1/);
+  assert.match(text, /без --store: external materials not checked: 1/);
 });
 
 test("the scenario is reproducible: two runs give the same text", () => {

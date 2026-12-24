@@ -2,7 +2,6 @@
 //! what the board stores, so the same question after a restart names the same letter, and a report
 //! about an older letter changes nothing. Who carries the letters (`shared/task-turns`) decides nothing.
 
-use app_core::crew_words::language_name;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
@@ -236,20 +235,9 @@ fn handoff_letter(task: &Value, crew: &Value) -> Option<Value> {
         Some(text) => format!("Result so far: {}", brief(text)),
         None => "No result yet.".to_owned(),
     };
-    let locale = crew["locale"].as_str().unwrap_or("en");
-    let text = if locale.starts_with("ru") {
-        format!(
-            "Задача передана вам: «{title}» ({id}). Исполнитель {from} исключён из экипажа. Остались исполнители: {left}. Ход работы: {progress}\nПереназначьте задачу; уже выполненные шаги заново не запускайте."
-        )
-    } else if locale.starts_with("pt") {
-        format!(
-            "Tarefa entregue a você: «{title}» ({id}). O responsável {from} foi excluído da tripulação. Responsáveis restantes: {left}. Andamento: {progress}\nReatribua a tarefa; não repita as etapas já concluídas."
-        )
-    } else {
-        format!(
-            "Task handed to you: \"{title}\" ({id}). Assignee {from} was excluded from the crew. Remaining assignees: {left}. Progress: {progress}\nReassign the task; do not rerun steps that are already done."
-        )
-    };
+    let text = format!(
+        "Task handed to you: \"{title}\" ({id}). Assignee {from} was excluded from the crew. Remaining assignees: {left}. Progress: {progress}\nReassign the task; do not rerun steps that are already done."
+    );
     Some(json!({
         "agent": mark["to"].as_str()?,
         "id": letter_id(id, letter, 0, 0),
@@ -355,9 +343,8 @@ pub(super) fn due(
                 "agent": officer,
                 "id": format!("{}-stop", letter_id(id, "stop", over(task), count)),
                 "text": format!(
-                    "The task \"{}\" ({id}) is waiting. {why}. Answer in {}.",
+                    "The task \"{}\" ({id}) is waiting. {why}.",
                     task["title"].as_str().unwrap_or_default(),
-                    language_name(crew["locale"].as_str().unwrap_or_default()),
                 ),
                 "send": "now",
             }));

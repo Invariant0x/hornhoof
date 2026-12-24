@@ -10,7 +10,7 @@ import type { Assignment, TerminalChannel, TerminalFrame } from "../ui/web/sessi
 import View, { Unavailable, failure, phaseName, phaseText, viewOnly, withoutScreen } from "../ui/web/view";
 import viewSource from "../ui/web/view.tsx?raw";
 
-// TERMINAL-ETA п.2: opening the terminal asks for the lane; no dead end, and "view only" only where the server said so.
+// TERMINAL-ETA item 2: opening the terminal asks for the lane; no dead end, and "view only" only where the server said so.
 const languages = ["en", "ru", "pt-BR"] as const;
 const assignment: Assignment = {
   memberId: "a",

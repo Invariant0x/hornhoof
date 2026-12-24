@@ -33,7 +33,7 @@ test("leaves plain text untouched and rejects extra keys on schedule proposals",
       JSON.stringify({ action: "schedule", order: "password: secret", minutes: 15 }),
     ),
   ).toEqual({ matched: true, ok: true, order: "password: secret", minutes: 15 });
-  expect(scheduleToolPrompt("en")).toContain('"action":"schedule"');
+  expect(scheduleToolPrompt()).toContain('"action":"schedule"');
 });
 
 test("F74: a daily proposal without a time zone runs at the captain's local time, and the tool does not suggest UTC", () => {
@@ -48,7 +48,5 @@ test("F74: a daily proposal without a time zone runs at the captain's local time
   // Without an explicit zone the browser's own zone is the captain's local time.
   const local = Intl.DateTimeFormat().resolvedOptions().timeZone;
   expect(read(daily)).toMatchObject({ ok: true, timeZone: local });
-  for (const language of ["en", "ru", "pt-BR"] as const) {
-    expect(scheduleToolPrompt(language)).not.toContain('"timeZone":"UTC"');
-  }
+  expect(scheduleToolPrompt()).not.toContain('"timeZone":"UTC"');
 });

@@ -38,7 +38,7 @@ export function loadIterationState(statePath = defaultStatePath()) {
   if (!existsSync(statePath)) return { version: ITERATION_STATE_VERSION, iterations: {}, rootCauses: {} };
   const parsed = JSON.parse(readFileSync(statePath, "utf8"));
   if (!parsed || parsed.version !== ITERATION_STATE_VERSION) {
-    throw new Error(`Неподдерживаемый формат состояния итераций: ${statePath}`);
+    throw new Error(`Unsupported iteration state format: ${statePath}`);
   }
   return {
     version: ITERATION_STATE_VERSION,
@@ -71,7 +71,7 @@ function withStateLock(statePath, fn) {
       try {
         if (Date.now() - statSync(lockPath).mtimeMs > 15_000) unlinkSync(lockPath);
       } catch { /* another process released or replaced lock */ }
-      if (Date.now() >= deadline) throw new Error(`Не удалось получить блокировку состояния итераций: ${lockPath}`);
+      if (Date.now() >= deadline) throw new Error(`Could not lock the iteration state: ${lockPath}`);
       sleepMs(10);
     }
   }
@@ -87,7 +87,7 @@ export function canonicalRootCauseKey(rootCause) {
   if (!rootCause) return null;
   const cause = norm(rootCause.cause);
   const context = norm(rootCause.context);
-  if (!cause || !context) throw new Error("rootCause обязан задавать непустые cause и context (не одно имя файла)");
+  if (!cause || !context) throw new Error("rootCause must give non-empty cause and context (not just a file name)");
   return `${cause}::${context}`;
 }
 
@@ -95,22 +95,22 @@ function validateBudget(budget) {
   const ok = budget && Number.isInteger(budget.maxAttempts) && budget.maxAttempts >= 1 &&
     Number.isFinite(budget.maxMinutes) && budget.maxMinutes > 0 &&
     Number.isInteger(budget.maxCommandRuns) && budget.maxCommandRuns >= 1;
-  return ok ? [] : ["Поле budget должно задавать maxAttempts (>=1), конечное maxMinutes (>0) и maxCommandRuns (>=1)"];
+  return ok ? [] : ["The budget field must give maxAttempts (>=1), a finite maxMinutes (>0) and maxCommandRuns (>=1)"];
 }
 
 export function validateStartSpec(spec) {
-  if (!spec || typeof spec !== "object") return ["Спецификация итерации должна быть JSON-объектом"];
+  if (!spec || typeof spec !== "object") return ["The iteration spec must be a JSON object"];
   const required = ["taskId", "goal", "base", "expectedOutcome", "allowedRisk", "stopCondition"];
-  const errors = required.filter((f) => !nonEmpty(spec[f])).map((f) => `Отсутствует обязательное поле: ${f}`);
+  const errors = required.filter((f) => !nonEmpty(spec[f])).map((f) => `Missing required field: ${f}`);
   const b = spec.baseline;
   const hasBaseline = b && (nonEmpty(b.repro) || (nonEmpty(b.metric) && Number.isFinite(b.value)));
-  if (!hasBaseline) errors.push("Отсутствует baseline: нужен конечный замер (metric + value) или воспроизводимый дефект (repro)");
+  if (!hasBaseline) errors.push("baseline is missing: a finite measurement (metric + value) or a reproducible defect (repro) is required");
   if (!Array.isArray(spec.scope) || !spec.scope.length || !spec.scope.every(nonEmpty)) {
-    errors.push("Поле scope должно быть непустым массивом путей или областей");
+    errors.push("The scope field must be a non-empty array of paths or areas");
   } else {
     const invalidScope = spec.scope.filter((entry) => entry !== "*" && entry !== "." && normalizeRelPath(entry) === null);
     if (invalidScope.length) {
-      errors.push(`Недопустимые пути в scope (запрещены абсолютные и «..»): ${invalidScope.join(", ")}`);
+      errors.push(`Invalid paths in scope (absolute and ".." are forbidden): ${invalidScope.join(", ")}`);
     }
   }
   errors.push(...validateBudget(spec.budget));
@@ -174,16 +174,16 @@ function resolveStartOutcome(spec, existing, rcResult) {
     return {
       status: "needs-owner",
       exitCode: 3,
-      stopReason: spec.ownerQuestion || "Требуется уточнение владельца по правам, данным или поведению до реализации",
-      nextSafeStep: "Зафиксировать вопрос в NEED и переключиться на следующую независимую задачу из очереди",
+      stopReason: spec.ownerQuestion || "The owner must clarify rights, data or behaviour before implementation",
+      nextSafeStep: "Record the question in NEED and switch to the next independent task in the queue",
     };
   }
   if (rcResult.escalated) {
     return {
       status: "escalated-review",
       exitCode: 2,
-      stopReason: `3-й повтор первопричины «${rcResult.key}» (${rcResult.count} случаев): точечная заплатка запрещена до независимого пересмотра блока`,
-      nextSafeStep: "Остановить локальные правки, инициировать независимый пересмотр блока (iteration review) и взять другую задачу",
+      stopReason: `3rd repeat of root cause "${rcResult.key}" (${rcResult.count} cases): a local patch is forbidden until an independent review of the block`,
+      nextSafeStep: "Stop local edits, start an independent review of the block (iteration review) and take another task",
     };
   }
   const existingStatus = existing?.status ?? "active";
@@ -206,18 +206,18 @@ function isScopeCovered(entry, allowedScope) {
 
 function validateRestartLimits(taskId, existing, nextBudget, nextScope) {
   if (existing.status === "finished") {
-    return [`Итерация «${taskId}» уже завершена (${existing.outcome}); повторный start запрещён`];
+    return [`Iteration "${taskId}" is already finished (${existing.outcome}); a repeated start is forbidden`];
   }
   const errors = [];
   for (const field of ["maxAttempts", "maxMinutes", "maxCommandRuns", "maxNoProgress"]) {
     const prev = existing.budget?.[field];
     if (Number.isFinite(prev) && nextBudget[field] > prev) {
-      errors.push(`Нельзя расширить бюджет итерации «${taskId}»: ${field} (${prev} -> ${nextBudget[field]})`);
+      errors.push(`Cannot widen the budget of iteration "${taskId}": ${field} (${prev} -> ${nextBudget[field]})`);
     }
   }
   const wider = nextScope.filter((entry) => !isScopeCovered(entry, existing.scope ?? []));
   if (wider.length) {
-    errors.push(`Нельзя расширить область (scope) итерации «${taskId}»: ${wider.join(", ")}`);
+    errors.push(`Cannot widen the scope of iteration "${taskId}": ${wider.join(", ")}`);
   }
   return errors;
 }
@@ -299,25 +299,25 @@ function budgetExhausted(it) {
 export function assertIterationRunnable(taskId, { statePath = defaultStatePath() } = {}) {
   const state = loadIterationState(statePath);
   const it = state.iterations[taskId];
-  if (!it) return { ok: false, exitCode: 2, reason: `Итерация «${taskId}» не зарегистрирована (выполните iteration start)` };
+  if (!it) return { ok: false, exitCode: 2, reason: `Iteration "${taskId}" is not registered (run iteration start)` };
   const escalatedKey = findEscalatedRootCause(state, it);
   if (escalatedKey) {
-    return { ok: false, exitCode: 2, reason: `Итерация «${taskId}» заблокирована: первопричина «${escalatedKey}» на пересмотре (3-й повтор)`, iteration: it };
+    return { ok: false, exitCode: 2, reason: `Iteration "${taskId}" is blocked: root cause "${escalatedKey}" is under review (3rd repeat)`, iteration: it };
   }
-  if (it.status === "escalated-review") return { ok: false, exitCode: 2, reason: it.stopReason || "Требуется независимый пересмотр блока", iteration: it };
+  if (it.status === "escalated-review") return { ok: false, exitCode: 2, reason: it.stopReason || "An independent review of the block is required", iteration: it };
   if (it.status === "needs-owner" || it.status.startsWith("stopped-")) return { ok: false, exitCode: 3, reason: `${it.status}: ${it.stopReason}`, iteration: it };
-  if (it.status === "finished") return { ok: false, exitCode: 2, reason: `Итерация «${taskId}» уже завершена (${it.outcome})`, iteration: it };
-  if (budgetExhausted(it)) return { ok: false, exitCode: 3, reason: `Бюджет итерации «${taskId}» исчерпан`, iteration: it };
+  if (it.status === "finished") return { ok: false, exitCode: 2, reason: `Iteration "${taskId}" is already finished (${it.outcome})`, iteration: it };
+  if (budgetExhausted(it)) return { ok: false, exitCode: 3, reason: `Budget of iteration "${taskId}" is exhausted`, iteration: it };
   return { ok: true, exitCode: 0, iteration: it };
 }
 
 function validateAttemptInputs(entry) {
   const errors = [];
   if (entry.metricValue !== undefined && !Number.isFinite(entry.metricValue)) {
-    errors.push(`Недопустимое значение metricValue (${entry.metricValue}): требуется конечное число`);
+    errors.push(`Invalid metricValue (${entry.metricValue}): a finite number is required`);
   }
   if (entry.durationMinutes !== undefined && (!Number.isFinite(entry.durationMinutes) || entry.durationMinutes < 0)) {
-    errors.push(`Недопустимое значение durationMinutes (${entry.durationMinutes}): требуется конечное число >= 0`);
+    errors.push(`Invalid durationMinutes (${entry.durationMinutes}): a finite number >= 0 is required`);
   }
   return errors;
 }
@@ -345,14 +345,14 @@ function applyStopBoundary(it, goalMet) {
   if (goalMet === true) return 0;
   if (budgetExhausted(it)) {
     it.status = "stopped-budget";
-    it.stopReason = `Исчерпан бюджет (попыток ${it.attemptsUsed}/${it.budget.maxAttempts}, команд ${it.commandRuns}/${it.budget.maxCommandRuns}, минут ${it.elapsedMinutes}/${it.budget.maxMinutes})`;
-    it.nextSafeStep = "Сохранить состояние и взять независимую задачу из очереди";
+    it.stopReason = `Budget exhausted (attempts ${it.attemptsUsed}/${it.budget.maxAttempts}, commands ${it.commandRuns}/${it.budget.maxCommandRuns}, minutes ${it.elapsedMinutes}/${it.budget.maxMinutes})`;
+    it.nextSafeStep = "Save the state and take an independent task from the queue";
     return 3;
   }
   if (it.consecutiveNoProgress >= it.budget.maxNoProgress) {
     it.status = "stopped-no-progress";
-    it.stopReason = `Нет измеримого прогресса ${it.consecutiveNoProgress} попыток подряд (лимит ${it.budget.maxNoProgress})`;
-    it.nextSafeStep = "Остановить текущую попытку, пересмотреть гипотезу или взять независимую задачу";
+    it.stopReason = `No measurable progress for ${it.consecutiveNoProgress} attempts in a row (limit ${it.budget.maxNoProgress})`;
+    it.nextSafeStep = "Stop the current attempt, revise the hypothesis or take an independent task";
     return 3;
   }
   return 0;
@@ -374,8 +374,8 @@ export function recordAttempt(taskId, entry, { statePath = defaultStatePath(), n
     const outOfScope = rawTouched.filter((file) => !pathWithinScope(file, it.scope));
     if (outOfScope.length || entry.outOfAuthority) {
       it.status = "stopped-authority";
-      it.stopReason = outOfScope.length ? `Выход за согласованную область (scope): ${outOfScope.join(", ")}` : entry.authorityReason || "Выход за полномочия";
-      it.nextSafeStep = "Откатить лишние правки или запросить согласование через NEED и взять независимую задачу";
+      it.stopReason = outOfScope.length ? `Left the agreed scope: ${outOfScope.join(", ")}` : entry.authorityReason || "Exceeded authority";
+      it.nextSafeStep = "Roll back the extra edits or ask for approval through NEED and take an independent task";
       it.updatedAt = now;
       saveIterationState(state, statePath);
       return { ok: false, exitCode: 3, errors: [it.stopReason], iteration: it };
@@ -423,8 +423,8 @@ export function recordAttempt(taskId, entry, { statePath = defaultStatePath(), n
       it.policy = maxPolicy(it.policy, rc.policy);
       if (rc.escalated) {
         it.status = "escalated-review";
-        it.stopReason = `3-й повтор первопричины «${rc.key}»: локальная заплатка запрещена до независимого пересмотра блока`;
-        it.nextSafeStep = "Передать блок на независимый пересмотр (iteration review) и взять другую задачу";
+        it.stopReason = `3rd repeat of root cause "${rc.key}": a local patch is forbidden until an independent review of the block`;
+        it.nextSafeStep = "Hand the block to an independent review (iteration review) and take another task";
         exitCode = 2;
       }
     }
@@ -436,29 +436,29 @@ export function recordAttempt(taskId, entry, { statePath = defaultStatePath(), n
 }
 
 export function recordBlockReview(taskId, { reviewer, decision, statePath = defaultStatePath(), now = new Date().toISOString() } = {}) {
-  if (!nonEmpty(reviewer) || !nonEmpty(decision)) return { ok: false, exitCode: 2, errors: ["Для пересмотра блока обязательны --reviewer и --decision"] };
+  if (!nonEmpty(reviewer) || !nonEmpty(decision)) return { ok: false, exitCode: 2, errors: ["A block review requires --reviewer and --decision"] };
   return withStateLock(statePath, () => {
     const state = loadIterationState(statePath);
     const it = state.iterations[taskId];
     const escalatedKey = it ? findEscalatedRootCause(state, it) ?? it.rootCauseKey : null;
     const rc = escalatedKey ? state.rootCauses[escalatedKey] : null;
-    if (!rc) return { ok: false, exitCode: 2, errors: [`У итерации «${taskId}» нет эскалированной первопричины`] };
+    if (!rc) return { ok: false, exitCode: 2, errors: [`Iteration "${taskId}" has no escalated root cause`] };
     const lastAuthor = rc.occurrences.at(-1)?.author || it.author;
     if (norm(reviewer) === norm(it.author) || norm(reviewer) === norm(lastAuthor)) {
-      return { ok: false, exitCode: 2, errors: [`Независимый пересмотр не может утверждать сам автор (${reviewer})`] };
+      return { ok: false, exitCode: 2, errors: [`The author cannot approve their own independent review (${reviewer})`] };
     }
     rc.escalated = false;
     rc.reviewDecision = { reviewer: reviewer.trim(), decision: decision.trim(), at: now, clearedUpToCount: rc.occurrences.length };
     const remainingEscalated = findEscalatedRootCause(state, it);
     if (remainingEscalated) {
       it.status = "escalated-review";
-      it.stopReason = `Остаётся эскалированная первопричина «${remainingEscalated}»: требуется независимый пересмотр`;
-      it.nextSafeStep = `Провести независимый пересмотр для «${remainingEscalated}»`;
+      it.stopReason = `An escalated root cause remains "${remainingEscalated}": an independent review is required`;
+      it.nextSafeStep = `Run an independent review for "${remainingEscalated}"`;
     } else {
       it.status = "active";
       it.policy = "post-review-redesign";
       it.stopReason = null;
-      it.nextSafeStep = `Выполнить переработку блока по решению ${reviewer.trim()}`;
+      it.nextSafeStep = `Rework the block as decided by ${reviewer.trim()}`;
     }
     it.updatedAt = now;
     saveIterationState(state, statePath);
@@ -473,21 +473,21 @@ function hasVerifiedPass(it) {
 function validateFinishOutcome(opts, it) {
   const errors = [];
   if (opts.outcome === "no-changes-needed") {
-    if (opts.openDefect === true) errors.push("Открытый подтверждённый дефект нельзя закрыть исходом no-changes-needed");
+    if (opts.openDefect === true) errors.push("An open confirmed defect cannot be closed with outcome no-changes-needed");
   } else if (opts.outcome === "delivered") {
-    if (opts.checksPassed !== true) errors.push("Исход delivered требует реального прохождения проверок (checksPassed=true)");
+    if (opts.checksPassed !== true) errors.push("Outcome delivered requires checks that really passed (checksPassed=true)");
     if (!hasVerifiedPass(it)) {
-      errors.push("Исход delivered требует хотя бы одной зафиксированной успешной попытки проверки (recordAttempt с checkPassed=true)");
+      errors.push("Outcome delivered requires at least one recorded successful check attempt (recordAttempt with checkPassed=true)");
     }
-    if (!nonEmpty(opts.beforeAfter)) errors.push("Исход delivered требует сравнения до/после (--before-after)");
-    if (opts.controlsVerified !== true) errors.push("Исход delivered требует положительного и отрицательного контролей (controlsVerified=true)");
+    if (!nonEmpty(opts.beforeAfter)) errors.push("Outcome delivered requires a before/after comparison (--before-after)");
+    if (opts.controlsVerified !== true) errors.push("Outcome delivered requires a positive and a negative control (controlsVerified=true)");
   } else if (opts.outcome === "deleted") {
-    if (opts.checksPassed !== true) errors.push("Исход deleted требует подтверждённого сохранения гарантий проверками (checksPassed=true)");
+    if (opts.checksPassed !== true) errors.push("Outcome deleted requires checks confirming the guarantees are kept (checksPassed=true)");
     if (!hasVerifiedPass(it)) {
-      errors.push("Исход deleted требует хотя бы одной зафиксированной успешной попытки проверки сохранения гарантий");
+      errors.push("Outcome deleted requires at least one recorded successful check that guarantees are kept");
     }
-    if (!Array.isArray(opts.removedItems) || !opts.removedItems.length) errors.push("Исход deleted требует списка удалённого (--removed)");
-    if (opts.guaranteesPreserved !== true) errors.push("Исход deleted требует подтверждения сохранения гарантий (guaranteesPreserved=true)");
+    if (!Array.isArray(opts.removedItems) || !opts.removedItems.length) errors.push("Outcome deleted requires a list of what was removed (--removed)");
+    if (opts.guaranteesPreserved !== true) errors.push("Outcome deleted requires confirmation that guarantees are kept (guaranteesPreserved=true)");
   }
   return errors;
 }
@@ -508,23 +508,23 @@ export function finishIteration(taskId, opts, { statePath = defaultStatePath(), 
   return withStateLock(statePath, () => {
     const state = loadIterationState(statePath);
     const it = state.iterations[taskId];
-    if (!it) return { ok: false, exitCode: 2, errors: [`Итерация «${taskId}» не найдена`] };
+    if (!it) return { ok: false, exitCode: 2, errors: [`Iteration "${taskId}" not found`] };
     const errors = [];
     if (!canFinishStatus(it)) {
-      errors.push(`Завершить можно только активную итерацию (или stopped-budget после успешной финальной проверки); текущий статус «${it.status}» (${it.stopReason || "требуется устранить причину остановки или открыть новую задачу"})`);
+      errors.push(`Only an active iteration can be finished (or stopped-budget after a successful final check); current status "${it.status}" (${it.stopReason || "remove the reason for the stop or open a new task"})`);
     }
     if (findEscalatedRootCause(state, it)) {
-      errors.push("Нельзя завершить итерацию при эскалированной первопричине без независимого пересмотра блока");
+      errors.push("An iteration with an escalated root cause cannot be finished without an independent review of the block");
     }
-    if (!VALID_OUTCOMES.includes(opts.outcome)) errors.push(`Недопустимый исход «${opts.outcome}»; допустимы: ${VALID_OUTCOMES.join(", ")}`);
+    if (!VALID_OUTCOMES.includes(opts.outcome)) errors.push(`Invalid outcome "${opts.outcome}"; allowed: ${VALID_OUTCOMES.join(", ")}`);
     if (opts.deliveryStage && opts.deliveryStage !== "ready-for-review") {
-      errors.push(`Исполнитель не может ставить статус «${opts.deliveryStage}» (самоприёмка запрещена; допустимо только ready-for-review)`);
+      errors.push(`The executor cannot set status "${opts.deliveryStage}" (self-acceptance is forbidden; only ready-for-review is allowed)`);
     }
-    if (opts.weakenedChecks === true) errors.push("Ослабление порогов, подавление ошибок или фиктивная проверка запрещены");
+    if (opts.weakenedChecks === true) errors.push("Weakening thresholds, suppressing errors or fake checks are forbidden");
     if (it.policy === "analyze-with-history" && !nonEmpty(opts.priorDecisionRef)) {
-      errors.push("Повтор первопричины (2-й случай): обязательна ссылка на предыдущее решение (--prior-decision)");
+      errors.push("A repeat of a root cause (2nd case): a reference to the previous decision is mandatory (--prior-decision)");
     }
-    if (!nonEmpty(opts.evidence)) errors.push("Обязательны доказательства проверки (--evidence)");
+    if (!nonEmpty(opts.evidence)) errors.push("Check evidence is mandatory (--evidence)");
     errors.push(...validateFinishOutcome(opts, it));
     if (errors.length) return { ok: false, exitCode: 2, errors, iteration: it };
 
@@ -543,7 +543,7 @@ export function finishIteration(taskId, opts, { statePath = defaultStatePath(), 
       openDefect: Boolean(opts.openDefect), finishedAt: now,
     };
     it.stopReason = null;
-    it.nextSafeStep = "Передать на независимую проверку (самоприёмка запрещена)";
+    it.nextSafeStep = "Hand over to an independent check (self-acceptance is forbidden)";
     it.updatedAt = now;
     saveIterationState(state, statePath);
     return { ok: true, exitCode: 0, iteration: it, errors: [] };
@@ -553,16 +553,16 @@ export function finishIteration(taskId, opts, { statePath = defaultStatePath(), 
 export function gateIteration(taskId, { statePath = defaultStatePath() } = {}) {
   const state = loadIterationState(statePath);
   const it = state.iterations[taskId];
-  if (!it) return { ok: false, exitCode: 2, errors: [`Итерация «${taskId}» не найдена`] };
+  if (!it) return { ok: false, exitCode: 2, errors: [`Iteration "${taskId}" not found`] };
   const errors = [];
-  if (it.status !== "finished") errors.push(`Статус итерации «${it.status}», ожидается finished`);
-  if (it.deliveryStage !== "ready-for-review") errors.push(`Недопустимая стадия сдачи «${it.deliveryStage}» (ожидается ready-for-review)`);
-  if (!VALID_OUTCOMES.includes(it.outcome)) errors.push(`Недопустимый исход: ${it.outcome}`);
+  if (it.status !== "finished") errors.push(`Iteration status "${it.status}", expected finished`);
+  if (it.deliveryStage !== "ready-for-review") errors.push(`Invalid delivery stage "${it.deliveryStage}" (expected ready-for-review)`);
+  if (!VALID_OUTCOMES.includes(it.outcome)) errors.push(`Invalid outcome: ${it.outcome}`);
   const escalatedKey = findEscalatedRootCause(state, it);
-  if (escalatedKey) errors.push(`Первопричина «${escalatedKey}» остаётся на пересмотре`);
-  if (!it.finishDetails || !nonEmpty(it.finishDetails.evidence)) errors.push("Отсутствуют доказательства завершения");
+  if (escalatedKey) errors.push(`Root cause "${escalatedKey}" is still under review`);
+  if (!it.finishDetails || !nonEmpty(it.finishDetails.evidence)) errors.push("Completion evidence is missing");
   if (it.policy === "analyze-with-history" && !nonEmpty(it.finishDetails?.priorDecisionRef)) {
-    errors.push("Для 2-го повтора первопричины отсутствует ссылка на предыдущее решение (priorDecisionRef)");
+    errors.push("The 2nd repeat of a root cause has no reference to the previous decision (priorDecisionRef)");
   }
   if (it.finishDetails) {
     errors.push(...validateFinishOutcome({ ...it.finishDetails, outcome: it.outcome }, it));
@@ -652,23 +652,23 @@ function parseFlags(args) {
 
 const CLI_HANDLERS = {
   start(flags, _pos, { root, statePath }) {
-    if (!flags.spec) return { ok: false, exitCode: 1, errors: ["Укажите --spec <файл|->"] };
+    if (!flags.spec) return { ok: false, exitCode: 1, errors: ["Give --spec <file|->"] };
     const raw = readFileSync(flags.spec === "-" ? 0 : resolve(root, flags.spec), "utf8");
     const r = startIteration(JSON.parse(raw), { statePath });
-    return { ...r, message: `Итерация ${r.iteration?.taskId}: ${r.iteration?.status} (${r.iteration?.policy})` };
+    return { ...r, message: `Iteration ${r.iteration?.taskId}: ${r.iteration?.status} (${r.iteration?.policy})` };
   },
   record(flags, pos, { statePath }) {
-    if (!pos[0]) return { ok: false, exitCode: 1, errors: ["Укажите <taskId>"] };
+    if (!pos[0]) return { ok: false, exitCode: 1, errors: ["Give <taskId>"] };
     const r = recordAttempt(pos[0], {
       attemptKey: flags["attempt-key"], command: flags.command, checkPassed: isTrue(flags.passed), goalMet: isTrue(flags["goal-met"]),
       progressImproved: isTrue(flags.improved), metricValue: flags.metric !== undefined ? Number(flags.metric) : undefined,
       durationMinutes: flags.minutes !== undefined ? Number(flags.minutes) : 0, failureFingerprint: flags.fingerprint,
       touchedPaths: flags.touched ? String(flags.touched).split(",").filter(Boolean) : [], note: flags.note,
     }, { statePath });
-    return { ...r, message: `Попытка ${pos[0]}: ${r.deduplicated ? "дубль пропущен" : r.iteration?.status}` };
+    return { ...r, message: `Attempt ${pos[0]}: ${r.deduplicated ? "duplicate skipped" : r.iteration?.status}` };
   },
   finish(flags, pos, { statePath }) {
-    if (!pos[0]) return { ok: false, exitCode: 1, errors: ["Укажите <taskId>"] };
+    if (!pos[0]) return { ok: false, exitCode: 1, errors: ["Give <taskId>"] };
     const r = finishIteration(pos[0], {
       outcome: flags.outcome, evidence: flags.evidence, beforeAfter: flags["before-after"], priorDecisionRef: flags["prior-decision"],
       deliveryStage: flags.stage, openDefect: isTrue(flags["open-defect"]), weakenedChecks: isTrue(flags.weakened),
@@ -676,30 +676,30 @@ const CLI_HANDLERS = {
       guaranteesPreserved: isTrue(flags["guarantees-preserved"]),
       removedItems: flags.removed ? String(flags.removed).split(",").filter(Boolean) : [],
     }, { statePath });
-    return { ...r, message: `Итерация ${pos[0]} завершена: ${r.iteration?.outcome} (${r.iteration?.deliveryStage})` };
+    return { ...r, message: `Iteration ${pos[0]} finished: ${r.iteration?.outcome} (${r.iteration?.deliveryStage})` };
   },
   review(flags, pos, { statePath }) {
-    if (!pos[0]) return { ok: false, exitCode: 1, errors: ["Укажите <taskId>"] };
+    if (!pos[0]) return { ok: false, exitCode: 1, errors: ["Give <taskId>"] };
     const r = recordBlockReview(pos[0], { reviewer: flags.reviewer, decision: flags.decision, statePath });
-    return { ...r, message: `Независимый пересмотр ${pos[0]} принят (${flags.reviewer})` };
+    return { ...r, message: `Independent review ${pos[0]} accepted (${flags.reviewer})` };
   },
   gate(_flags, pos, { statePath }) {
-    if (!pos[0]) return { ok: false, exitCode: 1, errors: ["Укажите <taskId>"] };
+    if (!pos[0]) return { ok: false, exitCode: 1, errors: ["Give <taskId>"] };
     const r = gateIteration(pos[0], { statePath });
-    return { ...r, message: `Шлюз сдачи ${pos[0]}: OK (${r.iteration?.outcome}, ${r.iteration?.deliveryStage})` };
+    return { ...r, message: `Delivery gate ${pos[0]}: OK (${r.iteration?.outcome}, ${r.iteration?.deliveryStage})` };
   },
   status(_flags, pos, { statePath }) {
     if (pos[0]) {
       const it = loadIterationState(statePath).iterations[pos[0]];
-      if (!it) return { ok: false, exitCode: 2, errors: [`Итерация «${pos[0]}» не найдена`] };
-      return { ok: true, exitCode: 0, iteration: it, message: `${it.taskId}: ${it.status} · ${it.deliveryStage} · попыток ${it.attemptsUsed}/${it.budget.maxAttempts}` };
+      if (!it) return { ok: false, exitCode: 2, errors: [`Iteration "${pos[0]}" not found`] };
+      return { ok: true, exitCode: 0, iteration: it, message: `${it.taskId}: ${it.status} · ${it.deliveryStage} · attempts ${it.attemptsUsed}/${it.budget.maxAttempts}` };
     }
     const s = queueSummary({ statePath });
-    return { ok: true, exitCode: 0, ...s, message: `Активных: ${s.active.length} · готово: ${s.readyForReview.length} · остановлено: ${s.stopped.length} · на пересмотре: ${s.escalated.length} · следующая: ${s.nextUnblocked ?? "нет"}` };
+    return { ok: true, exitCode: 0, ...s, message: `Active: ${s.active.length} · ready: ${s.readyForReview.length} · stopped: ${s.stopped.length} · under review: ${s.escalated.length} · next: ${s.nextUnblocked ?? "none"}` };
   },
   queue(_flags, _pos, { statePath }) {
     const s = queueSummary({ statePath });
-    return { ok: true, exitCode: 0, ...s, message: `Следующая независимая задача: ${s.nextUnblocked ?? "нет"} (активных: ${s.active.join(", ") || "нет"})` };
+    return { ok: true, exitCode: 0, ...s, message: `Next independent task: ${s.nextUnblocked ?? "none"} (active: ${s.active.join(", ") || "none"})` };
   },
 };
 
@@ -710,10 +710,10 @@ export function runIterationCli(args, { root = "." } = {}) {
   const handler = CLI_HANDLERS[command];
   const result = handler
     ? handler(flags, positional, { root, statePath })
-    : { ok: false, exitCode: 1, errors: ["Использование: npm run check -- iteration start|record|finish|review|gate|status|queue ..."] };
+    : { ok: false, exitCode: 1, errors: ["Usage: npm run check -- iteration start|record|finish|review|gate|status|queue ..."] };
   if (flags.json) console.log(JSON.stringify(result, null, 2));
   else if (result.ok) console.log(result.message || `iteration ${command}: OK`);
-  else console.error((result.errors || [result.reason || "Ошибка"]).join("\n"));
+  else console.error((result.errors || [result.reason || "Error"]).join("\n"));
   return result.exitCode ?? (result.ok ? 0 : 1);
 }
 

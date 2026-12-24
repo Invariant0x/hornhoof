@@ -5,8 +5,8 @@ export default function View() {
   const [objects, setObjects] = useState<Placed[]>([]);
   return (
     <main>
-      <h1>Поле</h1>
-      <button onClick={() => setObjects(placeObject(objects, { id: `o${objects.length + 1}`, x: objects.length, y: 0 }))}>Поставить</button>
+      <h1>Field</h1>
+      <button onClick={() => setObjects(placeObject(objects, { id: `o${objects.length + 1}`, x: objects.length, y: 0 }))}>Place</button>
       <ul>{objects.map((object) => <li key={object.id}>{object.id}: {object.x}, {object.y}</li>)}</ul>
     </main>
   );

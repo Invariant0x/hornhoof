@@ -45,9 +45,9 @@ export function linkLines(root) {
   return treeEntries(root).links.map((rel) => {
     const target = readlinkSync(join(root, rel));
     const absolute = isAbsolute(target) ? target : resolve(dirname(join(root, rel)), target);
-    let kind = "битая";
-    try { const real = realpathSync(absolute); kind = real === base || real.startsWith(`${base}/`) ? "внутрь" : "наружу"; } catch { /* broken */ }
-    return `${rel}: символьная ссылка (${kind}) → ${target}; ссылки в проекте не допускаются`;
+    let kind = "broken";
+    try { const real = realpathSync(absolute); kind = real === base || real.startsWith(`${base}/`) ? "inward" : "outward"; } catch { /* broken */ }
+    return `${rel}: symbolic link (${kind}) → ${target}; links are not allowed in a project`;
   });
 }
 
@@ -81,10 +81,10 @@ export function standardDiff(root, releaseDir) {
   const theirs = new Map(standardFiles(releaseDir).map((rel) => [rel, sha256(readFileSync(join(releaseDir, rel)))]));
   const lines = [];
   for (const [rel, hash] of theirs) {
-    if (!mine.has(rel)) lines.push(`${rel}: нет в проекте (удалён)`);
-    else if (mine.get(rel) !== hash) lines.push(`${rel}: отличается от выпуска`);
+    if (!mine.has(rel)) lines.push(`${rel}: not in the project (deleted)`);
+    else if (mine.get(rel) !== hash) lines.push(`${rel}: differs from the release`);
   }
-  for (const rel of mine.keys()) if (!theirs.has(rel)) lines.push(`${rel}: нет в выпуске (лишний файл)`);
+  for (const rel of mine.keys()) if (!theirs.has(rel)) lines.push(`${rel}: not in the release (extra file)`);
   return lines;
 }
 
@@ -112,21 +112,21 @@ function releaseChecks({ root, systemDir, releaseDir, releaseId, hash, testRunne
   const errors = [];
   const at = (message) => errors.push(message);
   let manifest = null;
-  try { manifest = readJson(join(releaseDir, "release.json")); } catch { at("release.json: не читается"); }
+  try { manifest = readJson(join(releaseDir, "release.json")); } catch { at("release.json: cannot be read"); }
   if (manifest) {
     const version = readFileSync(join(releaseDir, "standard/VERSION"), "utf8").trim();
-    if (manifest.release_id !== releaseId) at("release.json: release_id не совпадает с папкой");
-    if (manifest.version !== version) at(`release.json: version ${manifest.version} не равна standard/VERSION (${version})`);
-    if (manifest.sha256 !== hash) at("release.json: sha256 не равен пересчитанному хешу выпуска");
-    if (manifest.canon_rules_hash !== sha256(readFileSync(join(releaseDir, "standard/canon/rules.json")))) at("release.json: canon_rules_hash не равен хешу standard/canon/rules.json выпуска");
-    if (manifest.status !== "qa-unapproved") at(`release.json: status «${manifest.status}»; выпуск неизменяем, подтверждение живёт только в approvals/`);
-    if (manifest.parent !== null && !(typeof manifest.parent === "string" && RELEASE_ID.test(manifest.parent) && existsSync(join(systemDir, "canon/releases", manifest.parent, "release.json")))) at(`release.json: parent ${manifest.parent} — такого выпуска нет в системе`);
+    if (manifest.release_id !== releaseId) at("release.json: release_id does not match the folder");
+    if (manifest.version !== version) at(`release.json: version ${manifest.version} differs from standard/VERSION (${version})`);
+    if (manifest.sha256 !== hash) at("release.json: sha256 differs from the recomputed hash of the release");
+    if (manifest.canon_rules_hash !== sha256(readFileSync(join(releaseDir, "standard/canon/rules.json")))) at("release.json: canon_rules_hash differs from the hash of the release's standard/canon/rules.json");
+    if (manifest.status !== "qa-unapproved") at(`release.json: status "${manifest.status}"; a release is immutable, approval lives only in approvals/`);
+    if (manifest.parent !== null && !(typeof manifest.parent === "string" && RELEASE_ID.test(manifest.parent) && existsSync(join(systemDir, "canon/releases", manifest.parent, "release.json")))) at(`release.json: parent ${manifest.parent}: the system has no such release`);
   }
-  for (const rel of listFiles(releaseDir, (rel) => rel === "release.json" || rel === "node_modules")) if (!rel.startsWith("standard/")) at(`${rel}: в выпуске только standard/ и release.json; лишнее и исключения не допускаются`);
+  for (const rel of listFiles(releaseDir, (rel) => rel === "release.json" || rel === "node_modules")) if (!rel.startsWith("standard/")) at(`${rel}: a release holds only standard/ and release.json; extras and exceptions are not allowed`);
   const diff = standardDiff(root, releaseDir);
-  if (diff.length) at(`кандидат не равен standard/ проекта: ${diff.join("; ")}`);
+  if (diff.length) at(`the candidate differs from the project's standard/: ${diff.join("; ")}`);
   const tests = testRunner(root);
-  if (!tests.ok) at(`тесты стандарта на дереве выпуска красные: ${tests.summary}`);
+  if (!tests.ok) at(`standard tests are red on the release tree: ${tests.summary}`);
   return [{ check: "release", errors }];
 }
 
@@ -136,15 +136,15 @@ function validProjectId(id) {
 }
 
 function writeEvidence(systemDir, projectId, record) {
-  if (!validProjectId(projectId)) throw new Error(`недопустимый project_id «${projectId}»: запись доказательства запрещена`);
-  if (!STAGES.includes(record.stage)) throw new Error(`недопустимая стадия «${record.stage}»: запись доказательства запрещена`);
+  if (!validProjectId(projectId)) throw new Error(`invalid project_id "${projectId}": writing evidence is forbidden`);
+  if (!STAGES.includes(record.stage)) throw new Error(`invalid stage "${record.stage}": writing evidence is forbidden`);
   const evidenceRoot = resolve(systemDir, "evidence");
   const dir = resolve(evidenceRoot, projectId);
   const file = resolve(dir, `${record.tree}-${record.stage}.json`);
   const relDir = relative(evidenceRoot, dir);
   const relFile = relative(evidenceRoot, file);
   if (relDir.startsWith("..") || isAbsolute(relDir) || relFile.startsWith("..") || isAbsolute(relFile)) {
-    throw new Error(`путь доказательства выходит за пределы evidence/: ${projectId}`);
+    throw new Error(`evidence path leaves evidence/: ${projectId}`);
   }
   mkdirSync(dir, { recursive: true });
   const tmp = `${file}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2, 8)}.tmp`;
@@ -160,19 +160,19 @@ export async function runStage({ root, stage, trial = false, systemDir, releaseD
   const tree = treeId(root);
   const record = { project_id: project.project_id, tree, release_id: releaseId, stage, at: new Date().toISOString(), results: [], notes: [], verdict: "fail" };
   const refuse = (message) => { record.verdict = "refused"; record.results.push({ check: "system", errors: [message] }); return record; };
-  if (!validProjectId(project.project_id)) return refuse(`недопустимый project_id «${project.project_id}»: ожидается идентификатор по rules.json без путей`);
-  if (!STAGES.includes(stage)) return refuse(`неизвестная стадия «${stage}» (create, feature, merge, release)`);
+  if (!validProjectId(project.project_id)) return refuse(`invalid project_id "${project.project_id}": expected an identifier per rules.json without paths`);
+  if (!STAGES.includes(stage)) return refuse(`unknown stage "${stage}" (create, feature, merge, release)`);
   const links = linkLines(root);
   if (links.length) return refuse(links.join("\n"));
   const extra = Object.keys(pin).filter((key) => key !== "version" && key !== "release_id");
-  if (extra.length) return refuse(`пин canon: лишнее поле ${extra.map((key) => `«${key}»`).join(", ")}; проект не объявляет ни роль, ни исключения, источник канона назначает система (canon/sources.json)`);
+  if (extra.length) return refuse(`canon pin: extra field ${extra.map((key) => `"${key}"`).join(", ")}; a project declares neither a role nor exceptions, the system names the canon source (canon/sources.json)`);
   const sources = sourceProjects(systemDir);
   if (sources.errors.length) return refuse(sources.errors.join("\n"));
-  if (pin.version !== readFileSync(join(releaseDir, "standard/VERSION"), "utf8").trim()) return refuse(`версия пина ${pin.version} не совпадает с версией выпуска ${releaseId}`);
+  if (pin.version !== readFileSync(join(releaseDir, "standard/VERSION"), "utf8").trim()) return refuse(`pin version ${pin.version} does not match the version of release ${releaseId}`);
   const status = approvalStatus(systemDir, releaseId, hash);
   if (status.errors.length) return refuse(status.errors.join("\n"));
   const unapproved = !status.approved;
-  if (unapproved && !trial && stage !== "release") return refuse(`нет подтверждения выпуска ${releaseId} в <система>/canon/approvals/; без него выпуск проходит только как qa-unapproved с --trial. Файл или ссылка в проекте силы не имеют`);
+  if (unapproved && !trial && stage !== "release") return refuse(`no approval of release ${releaseId} in <system>/canon/approvals/; without it a release passes only as qa-unapproved with --trial. A file or link in the project has no force`);
   const source = sources.ids.includes(project.project_id);
   if (stage === "release") {
     record.results = releaseChecks({ root, systemDir, releaseDir, releaseId, hash, testRunner });
@@ -180,7 +180,7 @@ export async function runStage({ root, stage, trial = false, systemDir, releaseD
     return record;
   }
   const diff = standardDiff(root, releaseDir);
-  if (diff.length && source) record.notes.push(...diff.map((line) => `источник канона: ${line}`));
+  if (diff.length && source) record.notes.push(...diff.map((line) => `canon source: ${line}`));
   else if (diff.length) record.results.push({ check: "standard", errors: diff });
   record.results.push(...(diff.length && !source ? [] : checks(root)));
   if (record.results.some((r) => r.errors.length)) record.verdict = "fail";
@@ -194,23 +194,23 @@ function accepted({ root, stage, systemDir, releaseId, hash }) {
   const sources = sourceProjects(systemDir);
   if (sources.errors.length) return { ok: false, reason: sources.errors.join("; ") };
   const project = readJson(join(root, PROJECT_FILE));
-  if (!validProjectId(project.project_id)) return { ok: false, reason: `недопустимый project_id «${project.project_id}»` };
-  if (!STAGES.includes(stage)) return { ok: false, reason: `неизвестная стадия «${stage}»` };
+  if (!validProjectId(project.project_id)) return { ok: false, reason: `invalid project_id "${project.project_id}"` };
+  if (!STAGES.includes(stage)) return { ok: false, reason: `unknown stage "${stage}"` };
   const status = approvalStatus(systemDir, releaseId, hash);
   if (status.errors.length) return { ok: false, reason: status.errors.join("; ") };
   const tree = treeId(root);
   const file = join(systemDir, "evidence", project.project_id, `${tree}-${stage}.json`);
-  if (!existsSync(file)) return { ok: false, reason: `в системе нет записи для дерева ${tree} на стадии ${stage}: нужна новая проверка` };
+  if (!existsSync(file)) return { ok: false, reason: `the system has no record for tree ${tree} at stage ${stage}: a new check is needed` };
   const record = readJson(file);
   if (record.release_id !== releaseId || record.tree !== tree || record.project_id !== project.project_id || record.stage !== stage) {
-    return { ok: false, reason: "запись относится к другому проекту, выпуску, стадии или дереву" };
+    return { ok: false, reason: "the record belongs to another project, release, stage or tree" };
   }
   const ok = record.verdict === "pass";
   if (standardDiff(root, join(systemDir, "canon/releases", releaseId)).length)
-    return { ok: false, reason: "standard/ проекта отличается от выпуска" };
-  if (!ok) return { ok: false, reason: `не принято: вердикт ${record.verdict}` };
-  if (!status.approved) return { ok: false, reason: `выпуск ${releaseId} не подтверждён в <система>/canon/approvals/` };
-  return { ok: true, reason: `принято: ${record.verdict}` };
+    return { ok: false, reason: "the project's standard/ differs from the release" };
+  if (!ok) return { ok: false, reason: `not accepted: verdict ${record.verdict}` };
+  if (!status.approved) return { ok: false, reason: `release ${releaseId} is not approved in <system>/canon/approvals/` };
+  return { ok: true, reason: `accepted: ${record.verdict}` };
 }
 
 /** The entry of the launcher: `--stage <s> [--trial] [--verify] [--print-tree]`. Returns the exit code. */
@@ -220,7 +220,7 @@ export async function main({ argv, root, systemDir, releaseDir, releaseId, hash 
   if (stageIdx >= 0) {
     const val = argv[stageIdx + 1];
     if (!val || val.startsWith("-")) {
-      console.error("canon-check: флаг --stage требует имя стадии (create, feature, merge, release)");
+      console.error("canon-check: the --stage flag needs a stage name (create, feature, merge, release)");
       return 2;
     }
     stage = val;
@@ -233,9 +233,9 @@ export async function main({ argv, root, systemDir, releaseDir, releaseId, hash 
   }
   const record = await runStage({ root, stage, trial: argv.includes("--trial"), systemDir, releaseDir, releaseId, hash });
   const canRecord = validProjectId(record.project_id) && STAGES.includes(record.stage);
-  const file = canRecord ? writeEvidence(systemDir, record.project_id, record) : "(не записано: недопустимый project_id или stage)";
+  const file = canRecord ? writeEvidence(systemDir, record.project_id, record) : "(not written: invalid project_id or stage)";
   for (const note of record.notes) console.log(`canon-check: ${note}`);
   for (const result of record.results) for (const line of result.errors) console.error(`canon-check: ${result.check}: ${line}`);
-  console.log(`canon-check: ${stage} · ${releaseId} · ${record.verdict} · запись ${file}`);
+  console.log(`canon-check: ${stage} · ${releaseId} · ${record.verdict} · record ${file}`);
   return canRecord ? EXIT[record.verdict] : 2;
 }

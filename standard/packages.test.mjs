@@ -97,7 +97,7 @@ test("rejects unused npm dependencies, unused devDependencies and orphan @types 
       devDependencies: { "@types/react": "^19.0.0", oxlint: "^1", typescript: "^6", vite: "^8", vitest: "^4" },
     }),
   });
-  assert.throws(() => assertPackagesClean({ root: unusedDep }), /лишний неиспользуемый пакет: lodash/);
+  assert.throws(() => assertPackagesClean({ root: unusedDep }), /superfluous unused package: lodash/);
 
   const unusedDev = makeFixture(t, {
     "package.json": JSON.stringify({
@@ -108,7 +108,7 @@ test("rejects unused npm dependencies, unused devDependencies and orphan @types 
       devDependencies: { "@types/react": "^19.0.0", oxlint: "^1", typescript: "^6", vite: "^8", vitest: "^4", prettier: "^3" },
     }),
   });
-  assert.throws(() => assertPackagesClean({ root: unusedDev }), /лишний неиспользуемый пакет: prettier/);
+  assert.throws(() => assertPackagesClean({ root: unusedDev }), /superfluous unused package: prettier/);
 
   const orphanTypes = makeFixture(t, {
     "package.json": JSON.stringify({
@@ -119,24 +119,24 @@ test("rejects unused npm dependencies, unused devDependencies and orphan @types 
       devDependencies: { "@types/react": "^19.0.0", "@types/lodash": "^4.0.0", oxlint: "^1", typescript: "^6", vite: "^8", vitest: "^4" },
     }),
   });
-  assert.throws(() => assertPackagesClean({ root: orphanTypes }), /лишний неиспользуемый пакет: @types\/lodash/);
+  assert.throws(() => assertPackagesClean({ root: orphanTypes }), /superfluous unused package: @types\/lodash/);
 });
 
 test("rejects undeclared phantom npm packages and devDependencies imported in runtime code", (t) => {
   const phantomRuntime = makeFixture(t, {
     "shared/features/alpha/view.tsx": 'import axios from "axios";\nexport default function V() { void axios; return null; }\n',
   });
-  assert.throws(() => assertPackagesClean({ root: phantomRuntime }), /необъявленный npm-пакет в рабочем коде: axios/);
+  assert.throws(() => assertPackagesClean({ root: phantomRuntime }), /undeclared npm package in production code: axios/);
 
   const devInRuntime = makeFixture(t, {
     "shared/features/alpha/view.tsx": 'import { expect } from "vitest";\nexport default function V() { void expect; return null; }\n',
   });
-  assert.throws(() => assertPackagesClean({ root: devInRuntime }), /devDependencies импортирован в рабочем коде: vitest/);
+  assert.throws(() => assertPackagesClean({ root: devInRuntime }), /devDependencies package is imported in production code: vitest/);
 
   const phantomTest = makeFixture(t, {
     "shared/features/alpha/view.test.tsx": 'import { expect, test } from "vitest";\nimport { z } from "zod";\ntest("ok", () => expect(Boolean(z)).toBe(true));\n',
   });
-  assert.throws(() => assertPackagesClean({ root: phantomTest }), /необъявленный npm-пакет в dev\/тестовом файле: zod/);
+  assert.throws(() => assertPackagesClean({ root: phantomTest }), /undeclared npm package in a dev\/test file: zod/);
 });
 
 test("rejects unused Cargo crates and external dependencies in core/Cargo.toml", (t) => {
@@ -155,7 +155,7 @@ test("rejects unused Cargo crates and external dependencies in core/Cargo.toml",
   });
   const serverRes = auditPackages({ root: unusedServerCrate });
   assert.equal(serverRes.ok, false);
-  assert.match(serverRes.errors.join("\n"), /лишний неиспользуемый пакет Rust: unused-extra/);
+  assert.match(serverRes.errors.join("\n"), /superfluous unused Rust package: unused-extra/);
 
   const unusedBuildCrate = makeFixture(t, {
     "src/app/server/Cargo.toml": [
@@ -177,7 +177,7 @@ test("rejects unused Cargo crates and external dependencies in core/Cargo.toml",
     "src/platform/core/Cargo.toml": '[package]\nname = "app-core"\nversion = "0.1.0"\n[dependencies]\nserde = "1"\n',
     "src/platform/core/src/lib.rs": "use serde::Serialize;\n#[derive(Serialize)] pub struct X;\n",
   });
-  assert.throws(() => assertPackagesClean({ root: coreDep }), /стандартной библиотеки.*serde/);
+  assert.throws(() => assertPackagesClean({ root: coreDep }), /standard library.*serde/);
 });
 
 test("blocks test-support feature leakage outside [dev-dependencies] while allowing dev-dependencies and feature declarations", (t) => {
@@ -338,8 +338,8 @@ test("every crate of the workspace carries the anchor test of the tree under che
     const result = auditPackages({ root });
     assert.equal(result.ok, false, main);
     assert.deepEqual(
-      result.errors.filter((e) => e.includes("якор")),
-      ["src/app/tool: нет теста-якоря дерева (#[test] fn built_from_the_tree_under_check с app_core::tree::assert_built_in_checked_tree в src/main.rs)"],
+      result.errors.filter((e) => e.includes("anchor")),
+      ["src/app/tool: no tree anchor test (#[test] fn built_from_the_tree_under_check with app_core::tree::assert_built_in_checked_tree in src/main.rs)"],
     );
   }
   // The anchor in a library root is accepted.
@@ -349,5 +349,5 @@ test("every crate of the workspace carries the anchor test of the tree under che
     "src/app/tool/Cargo.toml": '[package]\nname = "tool"\nversion = "0.1.0"\n',
     "src/app/tool/src/lib.rs": "#[test]\nfn built_from_the_tree_under_check() { app_core::tree::assert_built_in_checked_tree(\"d\"); }\n",
   });
-  assert.deepEqual(auditPackages({ root: fine }).errors.filter((e) => e.includes("якор")), []);
+  assert.deepEqual(auditPackages({ root: fine }).errors.filter((e) => e.includes("anchor")), []);
 });

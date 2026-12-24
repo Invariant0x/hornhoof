@@ -12,7 +12,7 @@ describe("C1: the messenger section is the Communications centre", () => {
     expect(words["pt-BR"].chat).toBe("Comunicações");
   });
 
-  it("keeps the chat key: the chat page is the one shown as Центр связи", () => {
+  it("keeps the chat key: the chat page is the one shown as the comms centre", () => {
     const key: Panel = "chat";
     const html = renderToStaticMarkup(
       <LocaleProvider initial="ru">

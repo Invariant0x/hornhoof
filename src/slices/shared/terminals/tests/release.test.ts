@@ -1,4 +1,4 @@
-// F66: «Обновить» and a quick return never collide with this window's own unfinished detach or attach.
+// F66: an update and a quick return never collide with this window's own unfinished detach or attach.
 import { afterEach, expect, test, vi } from "vitest";
 import { ApiError } from "#api";
 import { createLiveChannel, type LiveRequest } from "../ui/web/live";

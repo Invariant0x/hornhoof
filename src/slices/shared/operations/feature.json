@@ -1,10 +1,10 @@
 {
   "id": "shared/operations",
   "screen": false,
-  "title": "Дежурный инженер",
+  "title": "Duty engineer",
   "acceptance": [
-    "Раз в десять минут, кроме паузы, всё, что стоит (ход кончился ошибкой, письмо дольше 30 минут у того, кто не работает, отказ подписки, отключённая машина), уходит одним письмом нанятому агенту с навыком ops-task-watch; без такого агента ничего не происходит, а уже рассказанное не повторяется.",
-    "С письмом идёт экран линии, стоящей на вопросе своей программы или с письмом дольше 30 минут; экран входа не идёт, владелец получает «нужен вход». Из ответа дежурного выполняются только строки «снять письмо N», «написать <кому>: текст» и «нажать <кому>: клавиша» (на том же экране, что он видел).",
-    "О том, что старший помощник или сам дежурный не отвечает дольше 30 минут, владелец получает одну записку без участия модели; долгий идущий ход бедой не считается. Круг, не сумевший прочитать письма, подписки или машины, ничего не меняет."
+    "Every ten minutes, except on pause, everything stuck (a turn ended in error, a letter older than 30 minutes with someone not working, a subscription refusal, a disconnected machine) goes as one letter to a hired agent with the ops-task-watch skill; without such an agent nothing happens, and what was already reported is not repeated.",
+    "The letter carries the screen of a lane stopped at its program's question or with a letter older than 30 minutes; a sign-in screen is not sent, the owner gets «нужен вход». From the duty officer's reply only the lines «снять письмо N», «написать <кому>: текст» and «нажать <кому>: клавиша» are executed (on the same screen they saw).",
+    "If the first officer or the duty officer does not answer for over 30 minutes, the owner gets one note without any model; a long running turn is not trouble. A round that failed to read letters, subscriptions or machines changes nothing."
   ]
 }

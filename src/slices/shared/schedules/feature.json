@@ -1,10 +1,10 @@
 {
   "id": "shared/schedules",
   "screen": true,
-  "title": "Задать сотруднику периодическое или ежедневное поручение",
+  "title": "Give an employee a periodic or daily assignment",
   "acceptance": [
-    "Капитан задаёт поручение любому нанятому сотруднику в чате или профиле. Сотрудник может планировать собственную работу в рамках доступных ему прав. Поддерживаются интервалы и местное время дня.",
-    "Выполнение запускается на сервере без открытой вкладки. События из разных вкладок не дублируют выполнение. Виден следующий срок и статус предыдущего запуска.",
-    "Пауза, занятость, смена профиля и потеря связи не приводят к переносу на другую подписку. При возобновлении не повторяются пропущенные операции."
+    "The captain gives an assignment to any hired employee in chat or profile. An employee can plan own work within its rights. Intervals and local time of day are supported.",
+    "Execution starts on the server without an open tab. Events from different tabs do not duplicate execution. The next due time and previous run status are visible.",
+    "Pause, busyness, profile change and lost connection do not move it to another subscription. Resuming does not repeat missed operations."
   ]
 }

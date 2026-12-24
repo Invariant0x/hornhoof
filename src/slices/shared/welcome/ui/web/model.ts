@@ -7,7 +7,7 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
-/** Название корабля: после trim 2..32 символа Unicode, буквы/цифры/пробел/дефис, минимум одна буква или цифра. */
+/** Ship name: trimmed, 2..32 Unicode characters, letters/digits/space/hyphen, at least one letter or digit. */
 export function validName(s: string): boolean {
   const t = s.trim();
   const len = Array.from(t).length;

@@ -1,9 +1,9 @@
 {
   "id": "shared/departments",
   "screen": false,
-  "title": "Создать отдел под конкретную задачу",
+  "title": "Create a department for a specific task",
   "acceptance": [
-    "Когда для задачи нужен отдел, старпом создаёт его без ручной формы, повтор использует существующие отделы. Они могут делить помещение. Рабочие права не зависят от мест на корабле.",
-    "Человек может перенести агента в другой отдел, не затронув подписку. При переносе между подписками меняется доступ, а отдел сохраняется."
+    "When a task needs a department, the first officer creates it without a manual form; a repeat uses existing departments. They may share a room. Work rights do not depend on places on the ship.",
+    "A person can move an agent to another department without touching the subscription. Moving between subscriptions changes access and keeps the department."
   ]
 }

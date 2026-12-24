@@ -3,7 +3,7 @@ import { windowOf, type Panel } from "./panel";
 import previewSrc from "./preview.tsx?raw";
 
 describe("the window of a panel", () => {
-  it("«О программе» is shown in the window of «Настройки», so the settings draft is not rebuilt", () => {
+  it("About is shown in the Settings window, so the settings draft is not rebuilt", () => {
     expect(windowOf("about")).toBe(windowOf("settings"));
   });
 

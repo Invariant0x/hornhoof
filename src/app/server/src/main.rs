@@ -142,7 +142,7 @@ fn app() -> Router {
     )
 }
 
-/// `dist = Some(..)` — режим контейнера (APP_DIST), `None` — dev.
+/// `dist = Some(..)` is container mode (APP_DIST), `None` is dev.
 fn build(dist: Option<PathBuf>) -> Router {
     let mut routes = Router::new();
     let mut entries = Vec::new();

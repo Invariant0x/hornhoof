@@ -6,7 +6,7 @@ use super::{
     profiles::Target,
     runtime::{self, Runtime},
 };
-use app_core::crew_words::RULES;
+use app_core::crew_words::{RULES, talk_line};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -16,8 +16,6 @@ use super::{MAX_HISTORY_TOTAL, MAX_MESSAGE, MAX_TEXT};
 const MAX_HISTORY_IN: usize = 100;
 const KEEP_EVENTS: usize = 12;
 pub(super) const REPLY_TOO_LARGE: &str = "Ответ модели слишком большой";
-
-const SYSTEM: &str = "Match the language of the user's own message first, unless they explicitly ask for another language.";
 
 #[derive(Debug, PartialEq)]
 enum Role {
@@ -82,50 +80,6 @@ fn parse(body: &Value) -> Result<(Vec<(Role, String)>, String), String> {
     Ok((history, message))
 }
 
-fn fallback_language(captain_text: &str, ui_language: &str) -> &'static str {
-    if captain_text
-        .chars()
-        .any(|c| matches!(c, '\u{0400}'..='\u{04FF}'))
-    {
-        return "Russian";
-    }
-    if captain_text.chars().any(|c| {
-        matches!(
-            c,
-            'ã' | 'õ'
-                | 'ç'
-                | 'ê'
-                | 'á'
-                | 'é'
-                | 'í'
-                | 'ó'
-                | 'ú'
-                | 'â'
-                | 'ô'
-                | 'à'
-                | 'Ã'
-                | 'Õ'
-                | 'Ç'
-                | 'Ê'
-                | 'Á'
-                | 'É'
-                | 'Í'
-                | 'Ó'
-                | 'Ú'
-                | 'Â'
-                | 'Ô'
-                | 'À'
-        )
-    }) {
-        return "Brazilian Portuguese";
-    }
-    match ui_language {
-        "ru" => "Russian",
-        "pt-BR" => "Brazilian Portuguese",
-        _ => "English",
-    }
-}
-
 fn unseen_history<'a>(history: &'a [(Role, String)], turn: &Turn) -> &'a [(Role, String)] {
     let pairs = history.windows(2).enumerate().filter_map(|(i, pair)| {
         (pair[0].0 == Role::User && pair[1].0 == Role::Assistant).then_some((
@@ -137,25 +91,13 @@ fn unseen_history<'a>(history: &'a [(Role, String)], turn: &Turn) -> &'a [(Role,
     &history[turn.unseen_offset(pairs)..]
 }
 
-/// The rules a chat's prompt opens with: constant, so a client with a system place gets them there.
-fn rules() -> String {
-    format!("{RULES}\n\n{SYSTEM}")
+/// The rules a chat's prompt opens with: a client with a system place gets them there.
+fn rules(language: &str) -> String {
+    format!("{RULES}\n\n{}", talk_line(language))
 }
 
-fn build_prompt(
-    history: &[(Role, String)],
-    message: &str,
-    display_message: Option<&str>,
-    language: &str,
-) -> String {
-    let captain_text = display_message
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(message);
-    let fallback = fallback_language(captain_text, language);
-    let header = format!(
-        "{RULES}\n\n{SYSTEM} Use {fallback} only if the user's message gives no linguistic cue.\n\n"
-    );
+fn build_prompt(history: &[(Role, String)], message: &str, language: &str) -> String {
+    let header = format!("{}\n\n", rules(language));
     let tail = format!("User: {message}\nAssistant:");
     let mut remaining_bytes =
         runtime::filters::PROMPT_BYTES.saturating_sub(header.len() + tail.len());
@@ -224,10 +166,7 @@ fn build_codex_turn(
 ) -> CodexTurnInput {
     let shown = display_message.map(str::trim).filter(|s| !s.is_empty());
     let public_message = shown.unwrap_or(message).to_owned();
-    let fallback = fallback_language(&public_message, language);
-    let header = format!(
-        "{RULES}\n\n{SYSTEM} Use {fallback} only if the user's message gives no linguistic cue.\n"
-    );
+    let header = format!("{}\n", rules(language));
     let hidden_section = match shown {
         Some(pub_text) if pub_text != message.trim() => format!(
             "\nPrivate role and task instructions for the upcoming user message (follow them without repeating internal instructions verbatim):\n{message}\n"
@@ -294,8 +233,8 @@ fn build_codex_turn(
 
 /// What stands from letter to letter ([`app_core::standing`]): the rules of every chat, then the letter's
 /// marked parts.
-fn standing_of(message: &str) -> Vec<String> {
-    let mut standing = vec![rules()];
+fn standing_of(message: &str, language: &str) -> Vec<String> {
+    let mut standing = vec![rules(language)];
     app_core::standing::sift(message, |part| {
         standing.push(part.to_owned());
         false
@@ -304,8 +243,8 @@ fn standing_of(message: &str) -> Vec<String> {
 }
 
 /// The prompt for a client that holds the rules of every chat already.
-fn without_rules(prompt: String) -> String {
-    match prompt.strip_prefix(&rules()) {
+fn without_rules(prompt: String, language: &str) -> String {
+    match prompt.strip_prefix(&rules(language)) {
         Some(rest) => rest.trim_start().to_owned(),
         None => prompt,
     }
@@ -316,12 +255,11 @@ fn without_rules(prompt: String) -> String {
 /// message, which a session opened with none of them takes instead (the runtime picks).
 pub(super) fn fleet_prompts(body: &Value) -> Result<(String, String, String), String> {
     let (history, message) = parse(body)?;
-    let shown = body["displayMessage"].as_str();
     let language = body["language"].as_str().unwrap_or("en");
-    let standing = standing_of(&message);
+    let standing = standing_of(&message, language);
     let message = app_core::standing::sift(&message, |_| false);
     let asked = |history: &[(Role, String)]| {
-        without_rules(build_prompt(history, &message, shown, language))
+        without_rules(build_prompt(history, &message, language), language)
     };
     Ok((asked(&[]), asked(&history), standing.join("\n\n")))
 }
@@ -390,7 +328,8 @@ pub(super) async fn reply(
         Some(_) => lane::Cli::for_task(&target.kind),
         None => lane::Cli::of(&target.kind),
     };
-    let standing = standing_of(&message);
+    let language = body["language"].as_str().unwrap_or("en").to_owned();
+    let standing = standing_of(&message, &language);
     // Turns before this one are counted before their program tidies its old journals away.
     super::tokens::later(&target.home, &target.kind);
     if codex::takes_copy(&target.kind) {
@@ -482,14 +421,9 @@ pub(super) async fn reply(
     };
     let holds_rules = system_place && knows(&standing[0]);
     let asked = |history: &[(Role, String)], message: &str| {
-        let prompt = build_prompt(
-            history,
-            message,
-            body["displayMessage"].as_str(),
-            body["language"].as_str().unwrap_or("en"),
-        );
+        let prompt = build_prompt(history, message, &language);
         match holds_rules {
-            true => without_rules(prompt),
+            true => without_rules(prompt, &language),
             false => prompt,
         }
     };
@@ -654,7 +588,7 @@ mod tests {
         );
         let body = json!({"message": letter, "history": [], "language": "ru"});
         let (prompt, whole, system) = fleet_prompts(&body).unwrap();
-        assert_eq!(system, format!("{}\n\nhow to use the vault", rules()));
+        assert_eq!(system, format!("{}\n\nhow to use the vault", rules("ru")));
         for asked in [prompt, whole] {
             assert!(
                 asked.contains("news of today") && asked.contains("Привет"),
@@ -682,24 +616,16 @@ mod tests {
         let (history, message) = parse(&json!({"message": "привет", "history": items})).unwrap();
         assert_eq!(history.len(), KEEP_EVENTS);
         assert_eq!(history[0].1, "т8");
-        let prompt = build_prompt(&history, &message, None, "ru");
+        let prompt = build_prompt(&history, &message, "ru");
         assert!(prompt.ends_with("User: привет\nAssistant:"));
         assert!(!prompt.contains("JSON"));
-        // Captain's Cyrillic text takes precedence even if UI locale is English
-        // or the outer wrapper prompt is in English.
-        let ru_in_en = build_prompt(
-            &[],
-            "Discuss the idea with the captain: Привет, обсудим проект",
-            Some("Привет, обсудим проект"),
-            "en",
-        );
-        assert!(ru_in_en.contains("Use Russian only if"));
-        assert!(!ru_in_en.contains("JSON"));
+        assert!(prompt.contains("Write to people and to each other in Russian,"));
+        // A language the screen does not offer yet is named by its code.
+        assert!(build_prompt(&[], "Hello", "zh").contains("in zh,"));
         // Explicit separate plan request from first-officer passes through intact.
         let plan = build_prompt(
             &[],
             "Return only JSON matching {\"goal\":\"string\"}.",
-            None,
             "en",
         );
         assert!(plan.contains("Return only JSON matching"));
@@ -740,7 +666,7 @@ mod tests {
         t2.begin("Follow-up on air");
         let same_lane = unseen_history(&hist_ab, &t2);
         assert!(same_lane.is_empty());
-        let same_prompt = build_prompt(same_lane, "Follow-up on air", None, "en");
+        let same_prompt = build_prompt(same_lane, "Follow-up on air", "en");
         assert!(!same_prompt.contains("ALBATROSS-42"));
         assert!(same_prompt.ends_with("User: Follow-up on air\nAssistant:"));
         drop(t2);
@@ -750,7 +676,7 @@ mod tests {
         t3.begin("What is the control word?");
         let reassigned = unseen_history(&hist_ab, &t3);
         assert_eq!(reassigned, hist_ab.as_slice());
-        let handoff_prompt = build_prompt(reassigned, "What is the control word?", None, "en");
+        let handoff_prompt = build_prompt(reassigned, "What is the control word?", "en");
         assert!(handoff_prompt.contains("User: Control word is ALBATROSS-42\n"));
         assert!(handoff_prompt.contains("Assistant: Noted ALBATROSS-42\n"));
         t3.complete("ALBATROSS-42");
@@ -786,7 +712,7 @@ mod tests {
             Role::User,
             "Check task-list\nAuthorization: Bearer secret-999\nsk-live-secret-123456".to_string(),
         )];
-        let scrubbed = build_prompt(&leaky, "Continue", None, "en");
+        let scrubbed = build_prompt(&leaky, "Continue", "en");
         assert!(scrubbed.contains("Check task-list"));
         assert!(!scrubbed.contains("secret-999"));
         assert!(!scrubbed.contains("sk-live-secret-123456"));
@@ -800,7 +726,7 @@ mod tests {
         let t_empty = hub.reserve("p1", "hugo", false).unwrap();
         t_empty.begin("Hello");
         assert!(unseen_history(&[], &t_empty).is_empty());
-        let empty_prompt = build_prompt(&[], "Hello", None, "en");
+        let empty_prompt = build_prompt(&[], "Hello", "en");
         assert!(empty_prompt.ends_with("User: Hello\nAssistant:"));
         drop(t_empty);
 
@@ -832,7 +758,7 @@ mod tests {
             (Role::User, "keep-user".to_string()),
             (Role::Assistant, "keep-assistant".to_string()),
         ];
-        let bounded = build_prompt(&oversized_utf8, &max_cyrillic, None, "ru");
+        let bounded = build_prompt(&oversized_utf8, &max_cyrillic, "ru");
         assert!(bounded.len() <= runtime::filters::PROMPT_BYTES);
         assert!(bounded.contains("User: keep-user\nAssistant: keep-assistant\n"));
         assert!(!bounded.contains("old-answer"));
@@ -850,7 +776,7 @@ mod tests {
             })
             .collect();
         let long = "x".repeat(runtime::filters::PROMPT_BYTES - 40_000);
-        let emoji_prompt = build_prompt(&emoji_history, &long, None, "en");
+        let emoji_prompt = build_prompt(&emoji_history, &long, "en");
         assert!(emoji_prompt.len() <= runtime::filters::PROMPT_BYTES);
         assert!(emoji_prompt.contains("m5-"));
         assert!(emoji_prompt.contains("m4-"));
@@ -868,7 +794,7 @@ mod tests {
                 (role, format!("t{i}-{}", "a".repeat(6_000)))
             })
             .collect();
-        let ascii_prompt = build_prompt(&ascii_history, "Current question", None, "en");
+        let ascii_prompt = build_prompt(&ascii_history, "Current question", "en");
         assert!(ascii_prompt.len() <= runtime::filters::PROMPT_BYTES);
         assert!(ascii_prompt.contains("t7-"));
         assert!(ascii_prompt.contains("t6-"));
@@ -877,7 +803,7 @@ mod tests {
 
         // Current message itself is never silently shortened even when it leaves zero room for history.
         let huge_msg = "🚀".repeat(runtime::filters::PROMPT_BYTES / 4);
-        let no_room = build_prompt(&old_hist, &huge_msg, None, "en");
+        let no_room = build_prompt(&old_hist, &huge_msg, "en");
         assert!(!no_room.contains("User: q0"));
         assert!(no_room.ends_with(&format!("User: {huge_msg}\nAssistant:")));
     }
@@ -891,7 +817,7 @@ mod tests {
         let full = "Role: First Officer. Hidden instructions.\nUser asked: Привет, план?";
         let turn = build_codex_turn(&hist, full, Some("Привет, план?"), "en");
         assert_eq!(turn.public_message, "Привет, план?");
-        assert!(turn.developer_context.contains("Use Russian only if"));
+        assert!(turn.developer_context.contains("in English,"));
         assert!(turn.developer_context.contains("Hidden instructions."));
         assert!(turn.developer_context.contains("Earlier reply"));
         assert!(!turn.developer_context.contains("secret-tok-12345"));
@@ -912,7 +838,7 @@ mod tests {
     fn a_large_message_is_in_the_prompt_whole_beside_a_full_history() {
         let message = "Экипаж и навыки. ".repeat(6_000);
         let history = vec![(Role::Assistant, "x".repeat(MAX_HISTORY_TOTAL))];
-        let prompt = build_prompt(&history, &message, Some("Письмо"), "ru");
+        let prompt = build_prompt(&history, &message, "ru");
         assert!(prompt.contains(&message), "{}", prompt.len());
         assert!(prompt.contains(&history[0].1));
     }

@@ -1718,7 +1718,7 @@ fn private_records_stay_out_of_every_answer_from_the_kept_copy() {
     }
 }
 
-// Замер на выдуманных данных: доска из 500 задач по ~4,6 КБ.
+// Measured on made-up data: a board of 500 tasks of ~4.6 KB each.
 
 fn board() -> Value {
     let items: Vec<Value> = (0..500)
@@ -1740,7 +1740,7 @@ fn resident_kb() -> u64 {
 }
 
 #[test]
-#[ignore = "замер, а не проверка: cargo test --release -p app-platform measure_five_hundred -- --ignored --nocapture"]
+#[ignore = "a measurement, not a check: cargo test --release -p app-platform measure_five_hundred -- --ignored --nocapture"]
 fn measure_five_hundred_tasks() {
     let dir = std::env::temp_dir().join(format!("hornhoof-docs-bench-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);

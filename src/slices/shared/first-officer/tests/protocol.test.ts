@@ -62,8 +62,8 @@ test("the infinite voyage rule follows mission-dialogue", () => {
   const team = officer({ skills: [MISSION_DIALOGUE] });
   // Infinite voyage continuation rule is gated strictly by mission-dialogue.
   expect(goalContinuationRule(team)).toBe(GOAL_CONTINUATION_RULE);
-  expect(dialoguePrompt("We achieved the goal", "", "en", true)).toContain(GOAL_CONTINUATION_RULE);
+  expect(dialoguePrompt("We achieved the goal", "", true)).toContain(GOAL_CONTINUATION_RULE);
   const off = officer({ skills: [] });
   expect(goalContinuationRule(off)).toBe("");
-  expect(dialoguePrompt("We achieved the goal", "", "en", false)).not.toContain(GOAL_CONTINUATION_RULE);
+  expect(dialoguePrompt("We achieved the goal", "", false)).not.toContain(GOAL_CONTINUATION_RULE);
 });

@@ -1,12 +1,12 @@
 {
   "id": "shared/task-copies",
-  "title": "Выполнить задачу в своей рабочей копии репозитория",
+  "title": "Do a task in its own working copy of the repository",
   "acceptance": [
-    "Каждая задача получает отдельную рабочую копию репозитория корабля на ветке task-<id> от его ветки, с настоящим origin; повторная подготовка не трогает начатую работу, другие задачи живут в своих копиях.",
-    "Репозиторий без адреса корабль держит сам: задача получает копию и тогда, origin копии приносит текущую базу и ветки задач, влитая ветка законченной задачи уходит сама вместе с копией, так же всё это получает и подключённый компьютер, а сданная вместе с веткой задачи база принимается только продолжением (fast-forward); сливает по-прежнему команда агентов.",
-    "Адрес, названный позже, получает всё, что накоплено: базу и все ветки задач, никогда принудительно; то, что в нём уже есть, объединяется с нашим, а если объединить нельзя, наша база уходит веткой hornhoof-<база>.",
-    "Сданная работа уходит в репозиторий под веткой задачи, никогда не принудительно; как её вливать, решает команда агентов, программа работу не задерживает.",
-    "Копия с незакоммиченной, невлитой или невосстановимой работой не удаляется; пути берутся только из проверенных идентификаторов внутри своего каталога; токены не хранятся; обычный разговор с агентом в копии не работает. Сами копии удаляются только при достижении предела места: копии законченных и отменённых задач, всё содержимое которых сохранено."
+    "Each task gets a separate working copy of the ship repository on branch task-<id> from the ship's branch, with the real origin; repeated preparation does not touch started work, other tasks live in their own copies.",
+    "A repository without an address the ship keeps itself: the task gets a copy then too, the copy's origin brings the current base and task branches, a finished task's merged branch goes away with the copy, a connected computer gets all this too, and a base handed in with a task branch is accepted only as a fast-forward; merging is still done by the agent team.",
+    "An address named later receives everything accumulated: base and all task branches, never by force; what it already holds is merged with ours, and if merging is impossible our base goes as branch hornhoof-<base>.",
+    "Handed-in work goes to the repository under the task branch, never by force; the agent team decides how to merge it, the program does not delay work.",
+    "A copy with uncommitted, unmerged or unrecoverable work is not removed; paths come only from verified identifiers inside their own directory; tokens are not stored; ordinary conversation with the agent does not work in a copy. Copies themselves are removed only on reaching the space limit: copies of finished and cancelled tasks whose whole content is saved."
   ],
   "screen": false
 }

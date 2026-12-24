@@ -1,10 +1,10 @@
 {
   "id": "directions/ship/decor",
   "screen": true,
-  "title": "Переставить оборудование и сохранить планировку",
+  "title": "Rearrange equipment and keep the layout",
   "acceptance": [
-    "Владелец открывает расстановку на верфи, выбирает предмет в уже построенном отсеке, перемещает его по полу или в другой отсек и поворачивает на четверть оборота.",
-    "Вещь можно убрать на хранение и вернуть без повторной покупки. Сброс возвращает исходную расстановку. Отмена оставляет прежний план.",
-    "Нельзя ставить за стеной, поверх оборудования или в проходе. После сохранения экипаж использует новые места, при перезагрузке видна прежняя расстановка."
+    "The owner opens placement in the shipyard, picks an item in an already built compartment, moves it on the floor or into another compartment and turns it a quarter turn.",
+    "An item can be stored and brought back without buying again. Reset restores the original placement. Cancel keeps the previous plan.",
+    "Items cannot be placed behind a wall, over equipment or in a passage. After saving the crew uses the new places; after reload the placement persists."
   ]
 }

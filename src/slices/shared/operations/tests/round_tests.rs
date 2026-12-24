@@ -300,7 +300,7 @@ fn a_line_at_a_question_is_shown_to_the_engineer_and_the_named_key_is_pressed_on
         "Screen of Мира",
         "Trust this folder?",
         "press <who>",
-        "Answer in Russian",
+        "Keep the lines of action",
     ] {
         assert!(text.contains(part), "{part} in {text}");
     }

@@ -78,8 +78,8 @@ export function hardcodedLists(source, rules) {
   ]);
   const found = [];
   const declared = source.match(KNOWN_NAMES);
-  if (declared) found.push(`объявление ${declared[0]}`);
-  for (const value of distinctive) if (!GENERIC.has(value) && source.includes(`"${value}"`)) found.push(`строка «${value}»`);
+  if (declared) found.push(`declaration ${declared[0]}`);
+  for (const value of distinctive) if (!GENERIC.has(value) && source.includes(`"${value}"`)) found.push(`string "${value}"`);
   return found;
 }
 
@@ -87,7 +87,7 @@ test("no check keeps a list of the canon: tree, boundaries, ownership, slices an
   const rules = deriveRules(loadRules(), "web-server");
   const sources = readdirSync(HERE).filter((name) => name.endsWith(".mjs") && !name.endsWith(".test.mjs") && name !== "fixture-paths.mjs");
   const bad = sources.flatMap((name) => hardcodedLists(readFileSync(join(HERE, name), "utf8"), rules).map((what) => `${name}: ${what}`));
-  assert.deepEqual(bad, [], "списки канона должны жить только в standard/canon/rules.json");
+  assert.deepEqual(bad, [], "canon lists must live only in standard/canon/rules.json");
 });
 
 test("the detector sees a returning list and lets a reader of the rules pass", () => {
@@ -104,7 +104,7 @@ test("editing rules.json changes the tree check, the boundary check, the ownersh
   const root = project(t, { "src/app/launcher/main.rs": "fn main() {}\n" });
   assert.deepEqual(treeErrors({ root }), []);
   const without = withRules((r) => { r.nodes["web-server"].tree.app = ["server", "web"]; });
-  failing(treeErrors({ root, rules: without }), /src\/app\/launcher: не входит в дерево/);
+  failing(treeErrors({ root, rules: without }), /src\/app\/launcher: not part of the tree/);
 
   const bad = project(t, { "src/slices/shared/a/ui/web/Use.tsx": 'import { read } from "#storage";\nexport default read;\n' });
   assert.doesNotThrow(() => validateBoundaries(["all"], { root: bad }));
@@ -114,7 +114,7 @@ test("editing rules.json changes the tree check, the boundary check, the ownersh
   const write = project(t, { "src/slices/shared/a/logic/api.rs": 'fn w() { app_platform::documents::put_as("shared/b", 1); }\n' });
   assert.deepEqual(ownershipErrors({ root: write }), []);
   const putAs = withRules((r) => { r.ownership["web-server"].writers = ["resource", "commit_as", "put_as"]; });
-  failing(ownershipErrors({ root: write, rules: putAs }), /запись в чужой ключ shared\/b/);
+  failing(ownershipErrors({ root: write, rules: putAs }), /write to another's key shared\/b/);
 
   const moved = withRules((r) => { r.slices.root = "src/features"; });
   assert.equal(directory("shared/a", root), "src/slices/shared/a");
@@ -123,9 +123,9 @@ test("editing rules.json changes the tree check, the boundary check, the ownersh
 
 test("the memo is generated from the rules: a change of a role changes it", () => {
   const rules = deriveRules(loadRules(), "web-server");
-  const changed = deriveRules(withRules((r) => { r.nodes["web-server"].places["src/app"].role = "Новая роль узла"; }), "web-server");
-  assert.match(renderMemo("AGENTS.md", changed), /Новая роль узла/);
-  assert.doesNotMatch(renderMemo("AGENTS.md", rules), /Новая роль узла/);
+  const changed = deriveRules(withRules((r) => { r.nodes["web-server"].places["src/app"].role = "New node role"; }), "web-server");
+  assert.match(renderMemo("AGENTS.md", changed), /New node role/);
+  assert.doesNotMatch(renderMemo("AGENTS.md", rules), /New node role/);
 });
 
 // --- 3. the memo between the marks is compared byte by byte ---
@@ -137,35 +137,35 @@ test("the memo of AGENTS.md, ARCHITECTURE.md and standard/README.md must equal w
   for (const file of ["AGENTS.md", "ARCHITECTURE.md", "standard/README.md"]) {
     const full = join(root, file);
     const text = readFileSync(full, "utf8");
-    writeFileSync(full, text.replace("<!-- canon:end -->", "Лишняя строка.\n<!-- canon:end -->"));
-    failing(memoErrors({ root }), new RegExp(`${file.replace(".", "\\.")}: памятка расходится с standard/canon/rules.json`));
-    failing(canonErrors({ root }), /памятка расходится/);
+    writeFileSync(full, text.replace("<!-- canon:end -->", "An extra line.\n<!-- canon:end -->"));
+    failing(memoErrors({ root }), new RegExp(`${file.replace(".", "\\.")}: the memo differs from standard/canon/rules.json`));
+    failing(canonErrors({ root }), /the memo differs/);
     writeFileSync(full, text.replaceAll("<!-- canon:begin -->", "").replaceAll("<!-- canon:end -->", ""));
-    failing(memoErrors({ root }), new RegExp(`${file.replace(".", "\\.")}: нет меток`));
+    failing(memoErrors({ root }), new RegExp(`${file.replace(".", "\\.")}: no .* marks`));
     writeFileSync(full, text);
   }
   assert.deepEqual(memoErrors({ root }), []);
   // The text outside the marks is the author's own.
   const agents = join(root, "AGENTS.md");
-  writeFileSync(agents, readFileSync(agents, "utf8") + "\nПосле меток — своё.\n");
+  writeFileSync(agents, readFileSync(agents, "utf8") + "\nAfter the marks, own text.\n");
   assert.deepEqual(memoErrors({ root }), []);
 });
 
 test("the memo of AGENTS.md gives the owner's table of places: every role is filled", () => {
   const memo = renderMemo("AGENTS.md", deriveRules(loadRules(), "web-server"));
   for (const row of [
-    ["decisions/", "Решения, утверждённые эскизы, план и история изменений"],
-    ["standard/", "Версия канона, шаблоны, проверки и их тесты"],
-    ["stack/<target>/ либо предписанное самим стеком место", "Настройка сборки конкретной цели, упаковка, инструменты"],
-    ["src/app/<target>/", "Запуск, маршрутизация и сборка зависимостей"],
-    ["src/platform/", "Повторно используемые технические механизмы"],
-    ["src/external/<slice>/", "Импортированный внешний контракт, только чтение"],
-    ["src/slices/<id>/feature.json", "Функция и локальные критерии"],
-    ["src/slices/<id>/contract/", "Публичные команды, события, форматы"],
-    ["src/slices/<id>/logic/", "Правила, проверки прав и изменение собственных данных"],
-    ["src/slices/<id>/ui/<target>/", "Экраны и клиентские ресурсы"],
-    ["src/slices/<id>/tests/", "Проверки поведения, отказов и контрактов"],
-  ]) assert.ok(memo.includes(`| ${row[1]} | ${row[0]} |`), `нет строки «${row[1]}» → ${row[0]}`);
+    ["decisions/", "Decisions, approved sketches, plan and change history"],
+    ["standard/", "Canon version, templates, checks and their tests"],
+    ["stack/<target>/ or the place the stack itself prescribes", "Build settings of a target, packaging, tools"],
+    ["src/app/<target>/", "Startup, routing and dependency wiring"],
+    ["src/platform/", "Reusable technical mechanisms"],
+    ["src/external/<slice>/", "Imported external contract, read only"],
+    ["src/slices/<id>/feature.json", "Feature and local criteria"],
+    ["src/slices/<id>/contract/", "Public commands, events, formats"],
+    ["src/slices/<id>/logic/", "Rules, permission checks and changes to own data"],
+    ["src/slices/<id>/ui/<target>/", "Screens and client resources"],
+    ["src/slices/<id>/tests/", "Tests of behaviour, refusals and contracts"],
+  ]) assert.ok(memo.includes(`| ${row[1]} | ${row[0]} |`), `no row "${row[1]}" → ${row[0]}`);
   assert.doesNotMatch(memo, /…/);
 });
 
@@ -174,11 +174,11 @@ test("the memo of AGENTS.md gives the owner's table of places: every role is fil
 test("a project needs project.json with a known kind; the tree check says so", (t) => {
   const none = project(t, {}, { memo: false });
   rmSync(join(none, "project.json"));
-  failing(treeErrors({ root: none }), /project\.json: нет файла; без него канон не знает вид проекта/);
+  failing(treeErrors({ root: none }), /project\.json: file missing; without it the canon does not know the project kind/);
   const unknown = project(t, { "project.json": JSON.stringify({ project_id: "p-demo-1a2b3c", title: "Demo", owner: "captain", kind: "other" }) }, { memo: false });
-  failing(treeErrors({ root: unknown }), /неизвестный kind «other»/);
+  failing(treeErrors({ root: unknown }), /unknown kind "other"/);
   const bad = project(t, { "project.json": JSON.stringify({ project_id: "demo", title: "Demo", owner: "captain", kind: "web-server", targets: ["web", "server"] }) }, { memo: false });
-  failing(treeErrors({ root: bad }), /project_id вида p-<имя>-<6 hex>/);
+  failing(treeErrors({ root: bad }), /project_id like p-<name>-<6 hex>/);
   assert.deepEqual(treeErrors({ root: project(t) }), []);
 });
 
@@ -195,12 +195,12 @@ test("secrets, keys, databases and installation data inside the tree fail; a tem
     ["src/slices/shared/a/tests/store.sqlite", "SQLite"],
     ["src/slices/shared/a/tests/data.db", "db"],
     ["decisions/state/project.json", "{\"revision\":1}\n"],
-  ]) failing(treeErrors({ root: project(t, { [file]: content }, { memo: false }) }), new RegExp(`${file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}: секрет или данные установки`));
+  ]) failing(treeErrors({ root: project(t, { [file]: content }, { memo: false }) }), new RegExp(`${file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}: a secret or installation data`));
   // A template that only names the variables is documentation.
   for (const body of ["# Токен выдаёт владелец\nAPP_TOKEN=\nAPP_URL=<адрес сервера>\n", "APP_TOKEN=\n"]) {
     assert.deepEqual(treeErrors({ root: project(t, { "stack/docker/.env.example": body }, { memo: false }) }), []);
   }
-  failing(treeErrors({ root: project(t, { "stack/docker/.env.example": "APP_TOKEN=abc123\n" }, { memo: false }) }), /stack\/docker\/\.env\.example:1: шаблон переменных не должен содержать значений/);
+  failing(treeErrors({ root: project(t, { "stack/docker/.env.example": "APP_TOKEN=abc123\n" }, { memo: false }) }), /stack\/docker\/\.env\.example:1: a variable template must hold no values/);
   // Build products are outside the tree and are not looked into.
   assert.deepEqual(treeErrors({ root: project(t, { "target/debug/secret.key": "k\n", "node_modules/p/.env": "X=1\n" }, { memo: false }) }), []);
 });
@@ -226,7 +226,7 @@ test("a restricted platform module (app_platform::system) is open to the slice t
     ["a raw identifier", "use app_platform::r#system::Store;\npub(super) fn router() {}\n"],
   ]) {
     const root = project(t, sliceFiles("other", "shared/other", api));
-    assert.throws(() => validateBoundaries(["all"], { root }), /недопустимое: app_platform::system/, what);
+    assert.throws(() => validateBoundaries(["all"], { root }), /forbidden from the platform: app_platform::system/, what);
   }
   // The permission lives in rules.json: without the slice in the list the owner of the module loses it too.
   const closed = withRules((r) => { r.dependencies["web-server"].platformModulesRestricted = { system: [] }; });
@@ -241,6 +241,6 @@ test("generated guidance and checks use the same module roles and review thresho
   const result = deriveRules(next, "web-server");
   const memo = renderMemo("ARCHITECTURE.md", result);
   assert.ok(memo.includes("private_engine"));
-  assert.ok(memo.includes("это " + next.quality.thresholds.functionLines + " строк"));
+  assert.ok(memo.includes("it is " + next.quality.thresholds.functionLines + " lines"));
   assert.notEqual(memo, renderMemo("ARCHITECTURE.md", deriveRules(r, "web-server")));
 });

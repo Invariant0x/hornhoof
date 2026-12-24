@@ -1,3 +1,4 @@
+import { tr } from "./labels";
 import type { LifeSnapshot } from "@contract";
 import * as T from "three";
 import { targeting, type Instruction, type Orders } from "./targeting";
@@ -299,7 +300,7 @@ export function mountOrbit(
   const canvas = renderer.domElement;
   renderer.autoClear = false;
   renderer.setClearColor(0x050913);
-  canvas.setAttribute("aria-label", "Киль в полёте. Вращение мышью, масштаб колесом, перемещение с Shift.");
+  canvas.setAttribute("aria-label", tr("Киль в полёте. Вращение мышью, масштаб колесом, перемещение с Shift."));
   canvas.tabIndex = 0;
   canvas.style.cssText = "width:100%;height:100%;display:block;touch-action:none;outline:none;cursor:grab";
   el.appendChild(canvas);

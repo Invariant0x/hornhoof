@@ -1,8 +1,6 @@
-//! Давление на логическую квоту хранилища: классификация, безопасное
-//! обслуживание и фоновый монитор.
+//! Logical storage quota pressure: classification, safe maintenance and a background monitor.
 //!
-//! Модуль не выдаёт пути и имена файлов. Монитор работает по реальному
-//! времени сервера и не зависит от игрового времени.
+//! Exposes no paths or file names. The monitor runs on real server time, not game time.
 
 use std::io;
 use std::sync::OnceLock;
@@ -17,30 +15,27 @@ pub use app_core::storage_pressure::LEVEL_WARNING;
 pub use app_core::storage_pressure::{LEVEL_CRITICAL, LEVEL_OK};
 use app_core::storage_pressure::{bytes_over_ok, classify_usage};
 
-/// Период фоновой проверки.
+/// Background check period.
 const MONITOR_PERIOD: Duration = Duration::from_secs(60);
 
-/// Сводка давления на квоту. Не содержит путей.
+/// Quota pressure summary, no paths.
 #[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pressure {
     pub quota_bytes: u64,
     pub used_bytes: u64,
     pub available_bytes: u64,
-    /// Освобождено проходом обслуживания, выполненным этим вызовом
-    /// (для `Store::pressure` всегда 0).
+    /// Freed by the maintenance pass of this call (always 0 for `Store::pressure`).
     pub freed_bytes: u64,
     pub level: &'static str,
 }
 
-/// Сколько осталось занято сверх порога после уборки монитора: для среза,
-/// который держит копии, какие можно получить заново.
+/// What is still over the threshold after the monitor's cleanup: for a slice keeping copies it can fetch again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OverLimit {
-    /// Байты сверх порога в посчитанной части: нижняя граница. 0, когда
-    /// порог не достигнут или это не доказано.
+    /// Counted bytes over the threshold, a lower bound; 0 when below it or unproven.
     pub bytes: u64,
-    /// `false` после неполного или неудавшегося замера и до первого замера.
+    /// `false` before the first measure and after a partial or failed one.
     pub complete: bool,
 }
 
@@ -56,16 +51,15 @@ fn signal() -> &'static watch::Sender<OverLimit> {
     SIGNAL.get_or_init(|| watch::channel(OverLimit::UNKNOWN).0)
 }
 
-/// Приёмник этого числа. Монитор публикует после каждой проверки, даже если
-/// число прежнее. Он стартует раньше срезов, поэтому первое значение читают
-/// через `borrow_and_update`.
+/// Receiver of this number. The monitor publishes after every check, unchanged or not. It starts before the
+/// slices, so read the first value with `borrow_and_update`.
 pub fn over_limit() -> watch::Receiver<OverLimit> {
     signal().subscribe()
 }
 
-/// `checked` пуст, когда замер не удался.
+/// `checked` is `None` when the measure failed.
 fn publish(to: &watch::Sender<OverLimit>, checked: Option<OverLimit>) {
-    // `send_replace` сохраняет значение и тогда, когда приёмников ещё нет.
+    // `send_replace` keeps the value even with no receivers yet.
     to.send_replace(checked.unwrap_or(OverLimit::UNKNOWN));
 }
 
@@ -85,7 +79,7 @@ fn over_of(info: &MaintenanceInfo) -> OverLimit {
     }
 }
 
-/// Чистая классификация без переполнения: общие пороги в `app_core::storage_pressure`.
+/// Pure, overflow-free classification; shared thresholds in `app_core::storage_pressure`.
 pub(super) fn classify(
     quota_bytes: u64,
     used_bytes: u64,
@@ -149,17 +143,15 @@ impl super::SliceStore {
 
 #[allow(dead_code)]
 impl Store {
-    /// Текущее давление на квоту по `maintenance_info`, без уборки.
+    /// Current quota pressure from `maintenance_info`, no cleanup.
     #[cfg(test)]
     pub fn pressure(&self) -> io::Result<Pressure> {
         let info = self.maintenance_info()?;
         Ok(pressure_from_info(&info, 0))
     }
 
-    /// Сначала проверяет давление; только при пороге (warning или critical)
-    /// запускает один существующий безопасный проход обслуживания и
-    /// пересчитывает результат. Проход удаляет самые старые файлы, пока
-    /// уровень не станет `ok`. Вторым возвращает то, что осталось сверх порога.
+    /// Measures first; only at warning or critical runs one existing safe maintenance pass, which removes the
+    /// oldest files until the level is `ok`, and measures again. The second value is what remains over.
     pub(super) fn check(&self) -> io::Result<(Pressure, OverLimit)> {
         let info = self.maintenance_info()?;
         let before = pressure_from_info(&info, 0);
@@ -178,11 +170,9 @@ impl Store {
     }
 }
 
-/// Фоновый монитор: первая проверка сразу, затем раз в 60 секунд с мягким
-/// экспоненциальным backoff (до 5 минут), если давление остаётся устойчивым
-/// и очистка ничего не освобождает. Тяжёлая работа с диском идёт в
-/// `spawn_blocking`. Ошибки не останавливают цикл; сообщения печатаются
-/// только при смене состояния и без путей.
+/// Background monitor: checks at once, then every 60 s, backing off (up to 5 min) while pressure persists and
+/// cleanup frees nothing. Disk work runs in `spawn_blocking`. Errors do not stop the loop; messages are printed
+/// only on a state change, without paths.
 #[allow(dead_code)]
 pub fn start_pressure_monitor() -> tokio::task::JoinHandle<()> {
     const MAX_BACKOFF: Duration = Duration::from_secs(300);

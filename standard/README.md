@@ -1,117 +1,117 @@
-# standard — канон проекта
+# standard: project canon
 
-Версия канона — в файле [`VERSION`](VERSION). Здесь лежит всё, что делает дерево проекта единым: карта, генератор, механические проверки. Проверки входят в `npm test` (`npm run check -- all`); глушить предупреждения нельзя.
+The canon version is in [`VERSION`](VERSION). Here is everything that makes a project tree uniform: the map, the generator, mechanical checks. The checks are part of `npm test` (`npm run check -- all`); silencing warnings is not allowed.
 
-Канон обязателен для каждого нового проекта, созданного системой: решение владельца M03, `decisions/canon-for-projects.md` в репозитории Hornhoof. Генератор, проверки и памятка берут правила из одного источника.
+The canon is mandatory for every new project the system creates: owner decision M03, `decisions/canon-for-projects.md` in the Hornhoof repository. Generator, checks and memo take the rules from one source.
 
-## Карта дерева
+## Tree map
 
 ```
-standard/                канон: VERSION, эта карта, генератор и шаблон, проверки
-decisions/               FEATURES.md, PLAN.md, ROADMAP.md, planning/, slices/<имя>/ (рабочие заметки срезов)
-stack/                   docker/, kit/ (установщик), vite.config.mjs, bridge/ (сборка «Bridge»), art/ (инструменты моделей)
-src/app/server/          крейт app-server: main.rs, build.rs, маршруты и порты
-src/app/web/             веб-клиент: index.html, main.tsx и склейка экранов
-src/app/launcher/        крейт launcher: CLI установщика
-src/platform/core/       крейт app_core
-src/platform/resources/  крейт hornhoof-resources
-src/platform/server/     крейт app-platform: документы, сессии, хранение, работа, операции владельцев, Catalog
-src/platform/web/        общий клиентский слой: api.ts, contract.ts (@contract), ui/, shell.css, public/
-src/slices/<id>/        срезы
+standard/                canon: VERSION, this map, generator and template, checks
+decisions/               FEATURES.md, PLAN.md, ROADMAP.md, planning/, slices/<name>/ (slice working notes)
+stack/                   docker/, kit/ (installer), vite.config.mjs, bridge/ ("Bridge" build), art/ (model tools)
+src/app/server/          crate app-server: main.rs, build.rs, routes and ports
+src/app/web/             web client: index.html, main.tsx and screen wiring
+src/app/launcher/        crate launcher: installer CLI
+src/platform/core/       crate app_core
+src/platform/resources/  crate hornhoof-resources
+src/platform/server/     crate app-platform: documents, sessions, storage, work, owner operations, Catalog
+src/platform/web/        shared client layer: api.ts, contract.ts (@contract), ui/, shell.css, public/
+src/slices/<id>/        slices
 ```
 
-Корень содержит только: `Cargo.toml`, `Cargo.lock`, `package.json`, `package-lock.json`, `tsconfig.json`, `.gitignore`, `.dockerignore`, `AGENTS.md`, `ARCHITECTURE.md`, `README.md`.
+The root holds only: `Cargo.toml`, `Cargo.lock`, `package.json`, `package-lock.json`, `tsconfig.json`, `.gitignore`, `.dockerignore`, `AGENTS.md`, `ARCHITECTURE.md`, `README.md`.
 
 <!-- canon:begin -->
-Раздел создаётся из `standard/canon/rules.json`. После изменения правил запустите `node standard/memo.mjs --write`.
+This section is generated from `standard/canon/rules.json`. After changing the rules run `node standard/memo.mjs --write`.
 
-### Адрес среза и зависимости
+### Slice address and dependencies
 
-Публичный ID повторяет путь внутри каталога `src/slices/`. Общий сценарий хранится в `src/slices/shared/<имя>`, сценарий направления в `src/slices/directions/<направление>/<имя>`. Поле `id` идёт первым в `feature.json`.
+The public ID repeats the path inside `src/slices/`. A shared scenario lives in `src/slices/shared/<name>`, a direction scenario in `src/slices/directions/<direction>/<name>`. The `id` field comes first in `feature.json`.
 
-В направлении может быть сколько угодно самостоятельных срезов. Имя можно повторить в другом направлении. Вложенных срезов и пустых направлений нет. Другой облик одного экрана храните в `ui/web/looks/<облик>`, другое поведение выделяйте в самостоятельный срез.
-Общие сценарии не обращаются к направлениям. Одно направление не зависит от другого. Внутри своей области и из направления в общую часть допустимы только публичный вход, контракты и объявленные операции владельца.
+A direction holds any number of independent slices. A name may repeat in another direction. No nested slices, no empty directions. Keep another look of the same screen in `ui/web/looks/<look>`, make other behaviour its own slice.
+Shared scenarios do not reach into directions. One direction does not depend on another. Within your own area, and from a direction into the shared part, only the public entry, contracts and the owner's declared operations are allowed.
 
-У среза с экраном укажите `"screen": true` и реализуйте `ui/web/view.tsx`. Серверному сценарию достаточно паспорта, API и тестов. Создайте его командой `npm run feature -- add shared/report --no-screen` или с `"screen": false` в плане.
+For a slice with a screen set `"screen": true` and implement `ui/web/view.tsx`. A server scenario needs only a passport, an API and tests. Create it with `npm run feature -- add shared/report --no-screen` or with `"screen": false` in the plan.
 
-### Карта дерева
+### Tree map
 
-Корень проекта вида `web-server`: `project.json`, `access.json`, `Cargo.toml`, `Cargo.lock`, `package.json`, `package-lock.json`, `tsconfig.json`, `.gitignore`, `.dockerignore`, `AGENTS.md`, `ARCHITECTURE.md`, `README.md`; папки `standard`, `decisions`, `runs`, `stack`, `src`. Продукты сборки (`.git`, `node_modules`, `target`, `dist`, `.history`) в дерево не входят.
+Root of a `web-server` project: `project.json`, `access.json`, `Cargo.toml`, `Cargo.lock`, `package.json`, `package-lock.json`, `tsconfig.json`, `.gitignore`, `.dockerignore`, `AGENTS.md`, `ARCHITECTURE.md`, `README.md`; folders `standard`, `decisions`, `runs`, `stack`, `src`. Build products (`.git`, `node_modules`, `target`, `dist`, `.history`) are not part of the tree.
 
-| Папка | Допустимо внутри |
+| Folder | Allowed inside |
 | --- | --- |
 | `src` | `app`, `platform`, `slices`, `external` |
 | `src/app` | `server`, `web`, `launcher` |
 | `src/platform` | `core`, `resources`, `server`, `web` |
 
-### Узлы среза
+### Slice nodes
 
-| Узел | Адрес | Роль | Обязательность |
+| Node | Address | Role | Required |
 | --- | --- | --- | --- |
-| `feature.json` | `src/slices/<id>/feature.json` | Функция и локальные критерии | паспорт |
-| `contract` | `src/slices/<id>/contract/` | Публичные команды, события, форматы | по необходимости |
-| `logic` | `src/slices/<id>/logic/` | Правила, проверки прав и изменение собственных данных | api.rs (точка входа Rust) |
-| `ui` | `src/slices/<id>/ui/<target>/` | Экраны и клиентские ресурсы | по необходимости |
-| `tests` | `src/slices/<id>/tests/` | Проверки поведения, отказов и контрактов | проверки |
+| `feature.json` | `src/slices/<id>/feature.json` | Feature and local criteria | passport |
+| `contract` | `src/slices/<id>/contract/` | Public commands, events, formats | as needed |
+| `logic` | `src/slices/<id>/logic/` | Rules, permission checks and changes to own data | api.rs (Rust entry point) |
+| `ui` | `src/slices/<id>/ui/<target>/` | Screens and client resources | as needed |
+| `tests` | `src/slices/<id>/tests/` | Tests of behaviour, refusals and contracts | tests |
 
-Свалки запрещены: `helpers`, `misc` в дереве и `utils`, `common`, `shared`, `util` внутри среза. В `decisions/`: Только документы и эскизы; код запрещён: он живёт в src/, проверки в standard/.
+Dumping grounds are forbidden: `helpers`, `misc` in the tree and `utils`, `common`, `shared`, `util` inside a slice. In `decisions/`: Documents and sketches only; no code: it lives in src/, checks in standard/.
 
-Секреты, ключи, базы и данные установки в исходники не входят: `.env`, `.env.*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa*`, `id_ed25519*`, `*.sqlite`, `*.sqlite3`, `*.db`; шаблон переменных (`.env.example`, `.env.sample`, `.env.template`) допустим только без значений.
+Secrets, keys, databases and installation data stay out of the sources: `.env`, `.env.*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa*`, `id_ed25519*`, `*.sqlite`, `*.sqlite3`, `*.db`; a variable template (`.env.example`, `.env.sample`, `.env.template`) is allowed only without values.
 
-Доступ к истории: `access.json` ограничивает выдачу инструментом; настоящая раздельность — отдельный корень с отдельными правами; «*» в readers значит «любой принципал», а не только участники проекта; крупные материалы лежат вне репозитория (ref вида store:<путь>, version, sha256), проверка — node standard/history.mjs check <корень> --store <папка>.
+History access: `access.json` limits what the tool hands out; real separation is a separate root with separate permissions; `*` in readers means any principal, not only project members; large materials live outside the repository (ref like store:<path>, version, sha256), check with node standard/history.mjs check <root> --store <folder>.
 <!-- canon:end -->
 
-## Выпуски и системная проверка
+## Releases and the system check
 
-Проверку, которой подчиняется проект, не правит агент, редактирующий проект. Выпуск канона — неизменяемая папка системы `<система>/canon/releases/<версия>-<12 hex хеша>/` (копия `standard/` и `release.json`), вне любого проекта. Делает его `node standard/release.mjs --system <система>`; он выпускает только `qa-unapproved` и ничего не подтверждает: выпуск подтверждает владелец системы в интерфейсе, запись ложится в `<система>/canon/approvals/<id>.json`.
+The check a project is subject to is not edited by the agent editing the project. A canon release is an immutable system folder `<system>/canon/releases/<version>-<12 hex of hash>/` (a copy of `standard/` and `release.json`), outside any project. `node standard/release.mjs --system <system>` makes it; it issues only `qa-unapproved` and approves nothing: the system owner approves a release in the interface, the record goes to `<system>/canon/approvals/<id>.json`.
 
-`<система>/bin/canon-check <проект> --stage create|feature|merge|release` читает пин `project.json` (`canon: {version, release_id}`), пересчитывает хеш выпуска и только потом запускает код этого выпуска против дерева. Копия `standard/` в проекте обязана совпадать с выпуском (правка, удалённый скрипт, пустышка и своё исключение — отказ; исключения принимаются только из выпуска, у новых проектов их нет). Принятие — запись в `<система>/evidence/<project_id>/<дерево>-<стадия>.json`; для изменённого дерева записи нет. Выпуск без подтверждения проходит только с `--trial` и записывается как `trial`, принятием это не считается. Проект сам ничего о себе не объявляет: поля пина кроме `version` и `release_id` — отказ. Репозиторий, где канон делается, называет система записью `<система>/canon/sources.json` (`{"project_ids": [...]}`, пишется на машине, как `owner.json`); он показывает отличие своего `standard/` от выпуска строкой вердикта `source-diff` и своим кодом выхода 4 (не 0); с таким отличием `--verify` отказывает в приёмке. Для изменения стандарта готовят отдельный выпуск. Комплект для испытания в контейнерах: `stack/docker/canon-check/`.
+`<system>/bin/canon-check <project> --stage create|feature|merge|release` reads the pin in `project.json` (`canon: {version, release_id}`), recomputes the release hash and only then runs that release's code against the tree. The project's copy of `standard/` must match the release (an edit, a deleted script, a stub or an own exception is refused; exceptions are accepted only from the release, new projects have none). Acceptance is a record in `<system>/evidence/<project_id>/<tree>-<stage>.json`; a changed tree has no record. An unapproved release passes only with `--trial` and is recorded as `trial`, which is not acceptance. A project declares nothing about itself: pin fields other than `version` and `release_id` are refused. The repository where the canon is made is named by the system in `<system>/canon/sources.json` (`{"project_ids": [...]}`, written on the machine, like `owner.json`); it shows how its `standard/` differs from the release with the verdict line `source-diff` and its own exit code 4 (not 0); with such a difference `--verify` refuses acceptance. A change of the standard is prepared as a separate release. The container test kit: `stack/docker/canon-check/`.
 
-У команды `npm run check -- clean` есть отдельная задача. Она распаковывает содержимое HEAD без незаписанных файлов и проверяет дерево и границы теми же правилами. При наличии Git полный прогон включает эту проверку. Документы не должны ссылаться на файлы, скрытые правилами исключения Git.
+The `npm run check -- clean` command has its own job. It unpacks the content of HEAD without unrecorded files and checks the tree and boundaries by the same rules. With Git present the full run includes this check. Documents must not reference files hidden by Git ignore rules.
 
-## Срез
+## Slice
 
-Публичный ID (`shared/<имя>` или `directions/<направление>/<имя>`) записан в `feature.json` первым полем и остаётся в API, `APP_SLICE`, ключах записей и сохранениях. Путь среза под `src/slices/` совпадает со всем ID.
+The public ID (`shared/<name>` or `directions/<direction>/<name>`) is the first field of `feature.json` and stays in the API, `APP_SLICE`, record keys and saves. The slice path under `src/slices/` matches the whole ID.
 
-| Узел | Что в нём | Когда |
+| Node | What is in it | When |
 |---|---|---|
-| `feature.json` | `id`, `title`, `acceptance`, при необходимости `screen` | всегда |
-| `logic/` | весь Rust среза: `api.rs` (обязателен), `document.rs`, `boot.rs`, `instructions.rs`, `operations.rs`, `facts.rs`, прочее | всегда (без `api.rs` срез не собирается) |
-| `ui/web/` | `view.tsx` и локальные ресурсы экрана | при `screen: true` |
-| `ui/web/index.ts` | единственный публичный вход для `src/app/web` и других срезов | если кто-то снаружи импортирует не только `view` |
-| `contract/` | типы и JSON, которые читают другие (или обе стороны: Rust и клиент) | только если такое есть |
-| `tests/` | отдельные файлы проверок; встроенные `#[cfg(test)]` остаются на месте | всегда |
+| `feature.json` | `id`, `title`, `acceptance`, `screen` if needed | always |
+| `logic/` | all Rust of the slice: `api.rs` (mandatory), `document.rs`, `boot.rs`, `instructions.rs`, `operations.rs`, `facts.rs`, other | always (without `api.rs` the slice does not build) |
+| `ui/web/` | `view.tsx` and local screen resources | with `screen: true` |
+| `ui/web/index.ts` | the only public entry for `src/app/web` and other slices | if someone outside imports more than `view` |
+| `contract/` | types and JSON that others read (or both sides: Rust and client) | only if there is such a thing |
+| `tests/` | separate test files; inline `#[cfg(test)]` stay in place | always |
 
-Платформу срезы импортируют через алиасы `#api`, `#controls`, `#locale` и `@contract`. Чужой срез — только через `src/slices/<id>/ui/web/index.ts` или `contract/`, если область разрешает зависимость.
+Slices import the platform through the aliases `#api`, `#controls`, `#locale` and `@contract`. Another slice only through `src/slices/<id>/ui/web/index.ts` or `contract/`, if the scope allows the dependency.
 
-## Команды
+## Commands
 
-| Команда | Что делает |
+| Command | What it does |
 |---|---|
-| `npm run feature -- add <id> [заголовок]` | создаёт срез по каноническому пути из шаблона `standard/template/` |
-| `npm run feature -- plan <файл>` / `apply <файл>` | то же для пакета задач; `plan` ничего не пишет |
-| `npm run check -- <id>` | срез: границы, дерево, владение данными, контракты, Cargo, tsc, vitest |
-| `npm run check -- all` (`npm test`) | всё, включая аудит пакетов, сборку Vite и тесты инструментов |
-| `npm run check -- canon` | только дерево, владение данными и контракты |
-| `npm run check -- merged <ветка>` | те же проверки на результате слияния `HEAD` с веткой (слияние только в объектах git, рабочее дерево не меняется) |
-| `npm run check -- changed [база]` / `quality [база]` | затронутые срезы по diff / аудит качества |
-| `npm run check -- iteration start\|record\|finish\|review\|gate\|status\|queue` | конечные итерации: паспорт, бюджет, остановка без прогресса, эскалация на 3-м повторе первопричины и шлюз сдачи (`HORNHOOF_ITERATION=<id>` подключает автоконтроль в `check`/`feature`) |
-| `npm run check -- canon-skill [путь] [--system <папка>]` | сверка привязки версии канона, машинных правил `rules.json`, действующих решений, владельцев срезов и инструкций/навыка (`AGENTS.md`, `SKILL.md`) без обхода доверенной системы |
+| `npm run feature -- add <id> [title]` | creates a slice at the canonical path from the `standard/template/` template |
+| `npm run feature -- plan <file>` / `apply <file>` | the same for a batch of tasks; `plan` writes nothing |
+| `npm run check -- <id>` | slice: boundaries, tree, data ownership, contracts, Cargo, tsc, vitest |
+| `npm run check -- all` (`npm test`) | everything, including package audit, Vite build and tool tests |
+| `npm run check -- canon` | only tree, data ownership and contracts |
+| `npm run check -- merged <branch>` | the same checks on the result of merging `HEAD` with the branch (merge only in git objects, the working tree is not changed) |
+| `npm run check -- changed [base]` / `quality [base]` | slices affected by the diff / quality audit |
+| `npm run check -- iteration start\|record\|finish\|review\|gate\|status\|queue` | finite iterations (`standard/iterations.mjs`): passport, budget, stop without progress, escalation on the 3rd repeat of a root cause and the delivery gate (`HORNHOOF_ITERATION=<id>` turns on automatic control in `check`/`feature`) |
+| `npm run check -- canon-skill [path] [--system <folder>]` | verifies the canon version binding, machine rules `rules.json`, decisions in force, slice owners and instructions/skill (`AGENTS.md`, `SKILL.md`) without bypassing the trusted system |
 
-## Проверки
+## Checks
 
-| Модуль | Что проверяет |
+| Module | What it checks |
 |---|---|
-| `tree.mjs` | корень по перечню; узлы `src/` и срезов; обязательные `feature.json`, `logic/api.rs`, `ui/web/view.tsx`, `tests/`; запрет `helpers/`, `misc/`, свалок в срезе, правил данных в `src/app/server`, пустых папок и заглушек |
-| `boundaries.mjs` | изоляция срезов (импорты, `#[path]`, `include!`, симлинки, CSS), чистота `app_core`, общий слой без импорта срезов, импорт чужого среза только через публичный вход |
-| `ownership.mjs` | срез пишет (`resource`, `commit_as`, `for_slice`, `open_private_slice`, `write_json`) только в записи и пути со своим ID; читать можно любые. Известные нарушения и legacy-пути — в `frozen.json` |
-| `canon.mjs` | собирает три проверки выше; `validateMerged` проверяет результат слияния |
-| `packages.mjs`, `configurations.mjs`, `quality.mjs`, `cycle.mjs`, `affected.mjs` | пакеты npm и Cargo, четыре эталонные сборки, качество кода, состав цикла проверки, затронутые срезы |
+| `tree.mjs` | root by the list; `src/` and slice nodes; mandatory `feature.json`, `logic/api.rs`, `ui/web/view.tsx`, `tests/`; no `helpers/`, `misc/`, dumping grounds in a slice, data rules in `src/app/server`, empty folders or stubs |
+| `boundaries.mjs` | slice isolation (imports, `#[path]`, `include!`, symlinks, CSS), purity of `app_core`, shared layer without slice imports, another slice imported only through its public entry |
+| `ownership.mjs` | a slice writes (`resource`, `commit_as`, `for_slice`, `open_private_slice`, `write_json`) only to records and paths with its own ID; it may read any. Known violations and legacy paths are in `frozen.json` |
+| `canon.mjs` | combines the three checks above; `validateMerged` checks a merge result |
+| `packages.mjs`, `configurations.mjs`, `quality.mjs`, `cycle.mjs`, `affected.mjs` | npm and Cargo packages, four reference builds, code quality, composition of the check cycle, affected slices |
 
-`frozen.json` — известные отклонения, замороженные как найдены, со сроком пересмотра. Список только уменьшается: новое нарушение блокируется, запись без соответствующего нарушения тоже ошибка.
+`frozen.json`: known deviations, frozen as found, with a review date. The list only shrinks: a new violation is blocked, an entry without a matching violation is also an error.
 
-Контрольные образцы (каждый обязан падать, положительный — проходить) собраны в `canon.test.mjs` и строятся во временных копиях.
+Control samples (each must fail, the positive one must pass) are collected in `canon.test.mjs` and built in temporary copies.
 
-## Старые папки
+## Old folders
 
-`shared/`, `directions/`, `core/` и `infrastructure/` в корне — ошибка дерева. Проверка сопоставляет `src/slices/shared/<имя>/feature.json` или `src/slices/directions/<направление>/<имя>/feature.json` с полем `id`. При `screen: false` серверная сборка работает без файла представления. При отсутствии поля учитывается фактическое наличие экрана.
+`shared/`, `directions/`, `core/` and `infrastructure/` in the root are a tree error. The check matches `src/slices/shared/<name>/feature.json` or `src/slices/directions/<direction>/<name>/feature.json` with the `id` field. With `screen: false` the server build works without a view file. Without the field, the actual presence of a screen counts.

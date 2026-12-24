@@ -1,6 +1,6 @@
-//! Срез shared/canon-approval (P4.M03-7): правило канона утверждает только владелец всей системы, явным
-//! подтверждением точной редакции. Подтверждение, действующая редакция и история лежат в системном хранилище
-//! (`APP_SYSTEM_DIR`), вне проекта; отсюда они читаются и пишутся только этим срезом.
+//! Slice shared/canon-approval (P4.M03-7): only the owner of the whole system approves a canon rule, by explicit
+//! confirmation of an exact revision. Confirmation, current revision and history live in the system storage
+//! (`APP_SYSTEM_DIR`), outside the project; only this slice reads and writes them there.
 
 #[path = "chain.rs"]
 pub(super) mod chain;

@@ -11,18 +11,18 @@ const target = (id) => directory(id); // validates the ID and names the one plac
 
 const nonempty = value => typeof value === "string" && value.trim();
 function plan(tasks) {
-  if (!Array.isArray(tasks) || !tasks.length) throw new Error("Нужен непустой массив задач");
+  if (!Array.isArray(tasks) || !tasks.length) throw new Error("A non-empty array of tasks is required");
   const pending = new Map();
   for (const task of tasks) {
     const { id, title, acceptance, after = [], screen } = task;
     const path = target(id);
     if (pending.has(id) || existsSync(path) || discover().includes(id) ||
-        [...pending.values()].some(other => other.path === path)) throw new Error(`Срез уже существует: ${id}`);
+        [...pending.values()].some(other => other.path === path)) throw new Error(`Slice already exists: ${id}`);
     if (!nonempty(title) || !Array.isArray(acceptance) || !acceptance.length ||
         !acceptance.every(nonempty) || !Array.isArray(after) ||
         (screen !== undefined && typeof screen !== "boolean") ||
         Object.keys(task).some(k => !["id", "title", "acceptance", "after", "screen"].includes(k))) {
-      throw new Error(`Проверьте поля id, title, acceptance и after у ${id}`);
+      throw new Error(`Check the id, title, acceptance and after fields of ${id}`);
     }
     pending.set(id, { id, title, acceptance, after, path, screen });
   }
@@ -31,7 +31,7 @@ function plan(tasks) {
   const done = new Set();
   while (pending.size) {
     const wave = [...pending.values()].filter(t => t.after.every(id => done.has(id)));
-    if (!wave.length) throw new Error(`Цикл или неизвестная зависимость: ${[...pending.keys()]}`);
+    if (!wave.length) throw new Error(`Cycle or unknown dependency: ${[...pending.keys()]}`);
     waves.push(wave);
     for (const { id } of wave) {
       done.add(id);
@@ -65,7 +65,7 @@ function stripIterationFlag(argv) {
     if (argv[i] === "--iteration") {
       const next = argv[i + 1];
       if (!next || next.startsWith("-") || FEATURE_ACTIONS.has(next)) {
-        throw new Error("Флаг --iteration требует явный идентификатор итерации (не имя команды)");
+        throw new Error("The --iteration flag needs an explicit iteration id (not a command name)");
       }
       iterationId = argv[++i];
     } else cleaned.push(argv[i]);
@@ -87,7 +87,7 @@ try {
       const apiOnly = rest.includes("--no-screen");
       tasks = [{ id: arg, title: rest.filter((s) => s !== "--no-screen").join(" ") || arg.split("/").at(-1),
         screen: apiOnly ? false : undefined,
-        acceptance: [apiOnly ? "Серверная операция возвращает результат по контракту." : "Экран получает корректный ответ своего API."] }];
+        acceptance: [apiOnly ? "The server operation returns a result per the contract." : "The screen gets a correct answer from its API."] }];
     } else if (["plan", "apply"].includes(action) && arg && !rest.length) {
       tasks = JSON.parse(readFileSync(arg === "-" ? 0 : arg, "utf8"));
     } else {
@@ -95,14 +95,14 @@ try {
     }
     const waves = plan(tasks);
     if (tasks.some((t) => t.screen !== undefined) && !rulesFor(".").slice.screen) {
-      throw new Error("Для этого вида проекта экран определяется шаблоном");
+      throw new Error("For this project kind the screen is defined by the template");
     }
     let blocked = false;
     const touchedPaths = waves.flat().map((task) => task.path);
     if (action !== "plan" && iterationId) {
       const gate = assertIterationRunnable(iterationId);
       if (!gate.ok) {
-        console.error(`Отказ по итерации «${iterationId}»: ${gate.reason}`);
+        console.error(`Iteration "${iterationId}" refused: ${gate.reason}`);
         process.exitCode = gate.exitCode;
         blocked = true;
       } else {
@@ -114,7 +114,7 @@ try {
             countsAsVerification: false,
             touchedPaths,
           });
-          console.error(`Остановка итерации «${iterationId}»: ${rec.errors.join("\n")}`);
+          console.error(`Iteration "${iterationId}" stopped: ${rec.errors.join("\n")}`);
           process.exitCode = rec.exitCode;
           blocked = true;
         }
@@ -122,7 +122,7 @@ try {
     }
     if (!blocked) {
       for (const [index, wave] of waves.entries()) {
-        console.log(`Этап ${index + 1} · параллельно: ${wave.length}`);
+        console.log(`Stage ${index + 1} · in parallel: ${wave.length}`);
         for (const task of wave) {
           if (action !== "plan") create(task);
           console.log(`  ${task.title} → ${task.path}\n  npm run check -- ${task.id}`);
@@ -137,7 +137,7 @@ try {
           touchedPaths,
         });
         if (!rec.ok) {
-          console.error(`Остановка итерации «${iterationId}»: ${rec.errors.join("\n")}`);
+          console.error(`Iteration "${iterationId}" stopped: ${rec.errors.join("\n")}`);
           process.exitCode = rec.exitCode;
         }
       }

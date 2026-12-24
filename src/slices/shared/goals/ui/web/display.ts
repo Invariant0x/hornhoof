@@ -124,7 +124,7 @@ export function decodeBoard(text: string): { answer: string; board: Board } {
 export function boardInstructions(): string {
   return [
     "Answer ordinary messages in plain text. To propose a dashboard or revise one at the user's request, return one JSON object with keys answer and board. No markdown.",
-    "answer: short message in the user's language asking for approval. The change applies after approval.",
+    "answer: short message asking for approval. The change applies after approval.",
     "board: {v:2,label:string,glyph:string,primary?:string,blocks:Block[]}. Block: {id:string,title:string,kind:string,source:string,description?:string,caption?:string,fact?:string}. Required: v, label, glyph, blocks, and in every block id, title, kind, source. No other keys.",
     "Pick the relevant sources. Allowed source → kinds: " + JSON.stringify(schema.sources) + ".",
     "metric counts the source rows. tasks progress is completed / total. results are tasks with saved output. owners are assigned people and agents. Groups use actual membership. fact requires an explicitly supplied fact ID. Use its progress only when a positive target exists. Omit fact for all other sources.",

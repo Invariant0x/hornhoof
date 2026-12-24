@@ -6,7 +6,7 @@ use app_platform::storage::Store;
 use std::{path::Path, sync::atomic::AtomicUsize};
 use tokio::{io::AsyncWriteExt, net::TcpStream, sync::mpsc};
 
-/// The gateway's refusal codes (READY, «Контракт имён и типов» and the v2 additions).
+/// The gateway's refusal codes (READY, the names and types contract and the v2 additions).
 const CODES: [&str; 10] = [
     "lane_token",
     "lane_revoked",
@@ -1040,7 +1040,7 @@ fn the_gateway_writes_nothing_to_the_journal() {
 }
 
 /// §7 M4: a provider's refusal reaches Codex as `upstream_rejected` with the gateway's own words: its 429
-/// as «Поставщик ограничил запросы», any other as «Поставщик отклонил запрос»; never the provider's.
+/// as rate limiting, any other as a rejected request; never the provider's.
 #[tokio::test]
 async fn a_providers_refusal_has_the_gateways_words() {
     let st = stage().await;

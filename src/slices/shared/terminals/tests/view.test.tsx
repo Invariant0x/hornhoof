@@ -117,7 +117,7 @@ test("the header names the CLI, model, effort and machine the server reports", (
 test("no channel is a state: no local shell, no input, no mock", () => {
   const html = renderToStaticMarkup(<View directory={directory} memberId="a" onBack={vi.fn()} onConnect={vi.fn()} />);
   expect(html).toContain(copy.en.noService);
-  // Nothing was said about writing: no "view only" claim (TERMINAL-ETA п.2).
+  // Nothing was said about writing: no "view only" claim (TERMINAL-ETA item 2).
   expect(html).not.toContain(copy.en.readOnly);
   expect(html).not.toContain("<input");
   expect(html).not.toContain("<form");

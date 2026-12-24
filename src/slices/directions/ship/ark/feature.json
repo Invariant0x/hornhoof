@@ -1,9 +1,9 @@
 {
   "id": "directions/ship/ark",
   "screen": true,
-  "title": "Криоархив и активный полёт ковчега",
+  "title": "Cryo archive and active ark flight",
   "acceptance": [
-    "В защищённом ядре виден криоархив: число спящих и бодрствующих, пройденное расстояние (единый счётчик активного времени компании × 103 км/с без конечной цели и без высадки). Ядро нельзя отстыковать.",
-    "Пробуждение меняет статус без увеличения числа живых, требует подтверждения кода капсулы и свободной койки. История пути и старые сохранения читаются без потерь."
+    "The protected core shows the cryo archive: number asleep and awake, distance travelled (one counter of the company's active time × 103 km/s, with no destination and no landing). The core cannot be undocked.",
+    "Waking changes status without increasing the number of living and requires confirming the capsule code and a free bunk. Route history and old saves are read without loss."
   ]
 }

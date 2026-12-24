@@ -15,16 +15,16 @@ const asList = (value) => (Array.isArray(value) ? value : value === undefined ||
 /** `---` header of `key: value` lines; a value is a text, `[a, b]`, `{k: v}` or `key:` followed by `- item` lines. */
 export function parseRecord(text) {
   const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
-  if (!match) return { error: "нет заголовка между строками ---" };
+  if (!match) return { error: "no header between --- lines" };
   const fields = {};
   const lines = match[1].split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     if (!line.trim()) continue;
     const pair = /^([A-Za-z_][\w-]*):\s*(.*)$/.exec(line);
-    if (!pair) return { error: `строка заголовка не вида «ключ: значение»: ${line.slice(0, 60)}` };
+    if (!pair) return { error: `header line is not of the form "key: value": ${line.slice(0, 60)}` };
     const [, key, raw] = pair;
-    if (key in fields) return { error: `ключ ${key} повторён` };
+    if (key in fields) return { error: `key ${key} is repeated` };
     const value = raw.trim();
     if (value === "") {
       const items = [];
@@ -82,12 +82,12 @@ function load(root, rules) {
     if (error) { add("bad-record", file, error); continue; }
     const stem = name.slice(0, -3);
     const missing = h.decision.required.filter((key) => fields[key] === undefined || fields[key] === "" && !h.decision.lists.includes(key));
-    if (missing.length) add("bad-record", file, `нет полей: ${missing.join(", ")}`);
+    if (missing.length) add("bad-record", file, `missing fields: ${missing.join(", ")}`);
     const unknown = Object.keys(fields).filter((key) => ![...h.decision.required, ...h.decision.optional].includes(key));
-    if (unknown.length) add("bad-record", file, `неизвестные поля: ${unknown.join(", ")}`);
-    if (fields.id !== undefined && fields.id !== stem) add("bad-record", file, `id «${fields.id}» не совпадает с именем файла «${stem}»`);
-    if (!idPattern.test(String(fields.id ?? stem))) add("bad-record", file, `id вида ${h.idPattern}`);
-    if (fields.status !== undefined && !h.decision.statuses.includes(fields.status)) add("bad-record", file, `status «${fields.status}»: допустимо ${h.decision.statuses.join(", ")}`);
+    if (unknown.length) add("bad-record", file, `unknown fields: ${unknown.join(", ")}`);
+    if (fields.id !== undefined && fields.id !== stem) add("bad-record", file, `id "${fields.id}" does not match the file name "${stem}"`);
+    if (!idPattern.test(String(fields.id ?? stem))) add("bad-record", file, `id must be like ${h.idPattern}`);
+    if (fields.status !== undefined && !h.decision.statuses.includes(fields.status)) add("bad-record", file, `status "${fields.status}": allowed ${h.decision.statuses.join(", ")}`);
     decisions.push({ file, id: fields.id ?? stem, fields, title: fields.reason ?? "" });
   }
   const runs = [];
@@ -96,15 +96,15 @@ function load(root, rules) {
     if (!statSync(join(runsDir, name)).isDirectory()) continue;
     const dir = `${h.dirs.runs}/${name}`;
     const file = `${dir}/README.md`;
-    if (!existsSync(join(root, file))) { add("bad-record", dir, "нет README.md запуска"); continue; }
+    if (!existsSync(join(root, file))) { add("bad-record", dir, "the run has no README.md"); continue; }
     const { fields, error } = parseRecord(readFileSync(join(root, file), "utf8"));
     if (error) { add("bad-record", file, error); continue; }
     const missing = h.run.required.filter((key) => fields[key] === undefined);
-    if (missing.length) add("bad-record", file, `нет полей: ${missing.join(", ")}`);
+    if (missing.length) add("bad-record", file, `missing fields: ${missing.join(", ")}`);
     const unknown = Object.keys(fields).filter((key) => ![...h.run.required, ...h.run.optional].includes(key));
-    if (unknown.length) add("bad-record", file, `неизвестные поля: ${unknown.join(", ")}`);
-    if (!idPattern.test(name)) add("bad-record", dir, `имя запуска вида ${h.idPattern}`);
-    if (fields.outcome !== undefined && !h.run.outcomes.includes(fields.outcome)) add("bad-record", file, `outcome «${fields.outcome}»: допустимо ${h.run.outcomes.join(", ")}`);
+    if (unknown.length) add("bad-record", file, `unknown fields: ${unknown.join(", ")}`);
+    if (!idPattern.test(name)) add("bad-record", dir, `run name must be like ${h.idPattern}`);
+    if (fields.outcome !== undefined && !h.run.outcomes.includes(fields.outcome)) add("bad-record", file, `outcome "${fields.outcome}": allowed ${h.run.outcomes.join(", ")}`);
     runs.push({ file, dir, id: name, fields, title: fields.goal ?? "" });
   }
   const artifacts = [];
@@ -112,20 +112,20 @@ function load(root, rules) {
     const listFile = `${run.dir}/${h.artifacts.file}`;
     if (!existsSync(join(root, listFile))) continue;
     let parsed;
-    try { parsed = JSON.parse(readFileSync(join(root, listFile), "utf8")); } catch { add("bad-record", listFile, "не JSON"); continue; }
-    if (!Array.isArray(parsed?.artifacts)) { add("bad-record", listFile, "ожидается {\"artifacts\": [...]}"); continue; }
+    try { parsed = JSON.parse(readFileSync(join(root, listFile), "utf8")); } catch { add("bad-record", listFile, "not JSON"); continue; }
+    if (!Array.isArray(parsed?.artifacts)) { add("bad-record", listFile, "expected {\"artifacts\": [...]}"); continue; }
     parsed.artifacts.forEach((row, i) => {
       const where = `${listFile}[${i}]`;
-      if (typeof row?.id !== "string" || !idPattern.test(row.id)) { add("bad-record", listFile, `${where}: нет id вида ${h.idPattern}`); return; }
-      if (!h.artifacts.states.includes(row.state)) add("bad-record", listFile, `${row.id}: state «${row.state}», допустимо ${h.artifacts.states.join(", ")}`);
-      if (row.path === undefined && row.ref === undefined) add("bad-record", listFile, `${row.id}: нужен path или ref с версией`);
-      if (row.path !== undefined && !/^[0-9a-f]{64}$/.test(row.sha256 ?? "")) add("bad-record", listFile, `${row.id}: нужен sha256`);
+      if (typeof row?.id !== "string" || !idPattern.test(row.id)) { add("bad-record", listFile, `${where}: no id like ${h.idPattern}`); return; }
+      if (!h.artifacts.states.includes(row.state)) add("bad-record", listFile, `${row.id}: state "${row.state}", allowed ${h.artifacts.states.join(", ")}`);
+      if (row.path === undefined && row.ref === undefined) add("bad-record", listFile, `${row.id}: path or ref with a version is required`);
+      if (row.path !== undefined && !/^[0-9a-f]{64}$/.test(row.sha256 ?? "")) add("bad-record", listFile, `${row.id}: sha256 is required`);
       if (row.ref !== undefined) {
         const m = h.materials;
-        if (row.path !== undefined) add("bad-record", listFile, `${row.id}: path и ref вместе: материал либо в запуске, либо во внешнем хранилище`);
-        if (!/^[0-9a-f]{64}$/.test(row.sha256 ?? "")) add("bad-record", listFile, `${row.id}: у внешнего материала (ref) обязателен sha256 самого материала`);
-        if (typeof row.version !== "string" || !new RegExp(m.versionPattern).test(row.version)) add("bad-record", listFile, `${row.id}: у ref нужна version вида ${m.versionPattern}`);
-        if (materialPath(row.ref, m) === null) add("bad-record", listFile, `${row.id}: ref «${row.ref}» не вида ${m.refPattern} (путь без «..» и без начального «/»)`);
+        if (row.path !== undefined) add("bad-record", listFile, `${row.id}: path and ref together: a material is either in the run or in external storage`);
+        if (!/^[0-9a-f]{64}$/.test(row.sha256 ?? "")) add("bad-record", listFile, `${row.id}: an external material (ref) must have the sha256 of the material itself`);
+        if (typeof row.version !== "string" || !new RegExp(m.versionPattern).test(row.version)) add("bad-record", listFile, `${row.id}: ref needs a version like ${m.versionPattern}`);
+        if (materialPath(row.ref, m) === null) add("bad-record", listFile, `${row.id}: ref "${row.ref}" is not like ${m.refPattern} (a path without ".." and without a leading "/")`);
       }
       artifacts.push({ file: listFile, run: run.id, runDir: run.dir, projectId: row.project_id ?? parsed.project_id, ...row });
     });
@@ -142,10 +142,10 @@ export function checkHistory(root, { rules = loadRules(), store } = {}) {
   let level;
   const accessPath = join(root, h.access.file);
   if (existsSync(accessPath)) {
-    try { level = JSON.parse(readFileSync(accessPath, "utf8")).level; } catch { add("bad-record", h.access.file, "не JSON"); level = undefined; }
+    try { level = JSON.parse(readFileSync(accessPath, "utf8")).level; } catch { add("bad-record", h.access.file, "not JSON"); level = undefined; }
   }
   if (level === "separate" && basename(dirname(resolve(root))) === rules.layout.sharedProjects) {
-    add("confidential-in-shared", h.access.file, `уровень separate обещает раздельные права, а проект лежит в общем репозитории (${rules.layout.sharedProjects}/<id>/): вынесите его в отдельный корень`);
+    add("confidential-in-shared", h.access.file, `level separate promises separate permissions, but the project lies in the shared repository (${rules.layout.sharedProjects}/<id>/): move it to a separate root`);
   }
   const decisionById = new Map(decisions.map((d) => [d.id, d]));
   const runById = new Map(runs.map((r) => [r.id, r]));
@@ -153,9 +153,9 @@ export function checkHistory(root, { rules = loadRules(), store } = {}) {
 
   // One namespace for decisions, runs and artifacts: an ID names exactly one thing.
   const seen = new Map();
-  for (const [kind, list] of [["решение", decisions], ["запуск", runs], ["артефакт", artifacts]]) {
+  for (const [kind, list] of [["decision", decisions], ["run", runs], ["artifact", artifacts]]) {
     for (const item of list) {
-      if (seen.has(item.id)) add("duplicate-id", item.file, `ID «${item.id}» уже занят (${seen.get(item.id)})`);
+      if (seen.has(item.id)) add("duplicate-id", item.file, `ID "${item.id}" is already taken (${seen.get(item.id)})`);
       else seen.set(item.id, `${kind}, ${item.file}`);
     }
   }
@@ -163,17 +163,17 @@ export function checkHistory(root, { rules = loadRules(), store } = {}) {
   for (const d of decisions) {
     for (const old of asList(d.fields.supersedes)) {
       const target = decisionById.get(old);
-      if (!target) add("lost-link", d.file, `supersedes: решения «${old}» нет`);
-      else if (target.fields.status !== "superseded") add("unsuperseded", d.file, `заменяет «${old}», но то остаётся в статусе ${target.fields.status}: прежнее решение становится superseded`);
+      if (!target) add("lost-link", d.file, `supersedes: there is no decision "${old}"`);
+      else if (target.fields.status !== "superseded") add("unsuperseded", d.file, `replaces "${old}", but that one stays in status ${target.fields.status}: the previous decision becomes superseded`);
     }
-    for (const id of asList(d.fields.runs)) if (!runById.has(id)) add("lost-link", d.file, `runs: запуска «${id}» нет`);
+    for (const id of asList(d.fields.runs)) if (!runById.has(id)) add("lost-link", d.file, `runs: there is no run "${id}"`);
     if (d.fields.status === "superseded" && !decisions.some((other) => asList(other.fields.supersedes).includes(d.id))) {
-      add("unsuperseded", d.file, "superseded, но его никто не заменяет");
+      add("unsuperseded", d.file, "superseded, but nothing replaces it");
     }
   }
   for (const r of runs) {
-    for (const id of asList(r.fields.decisions)) if (!decisionById.has(id)) add("lost-link", r.file, `decisions: решения «${id}» нет`);
-    if (r.fields.reconciles !== undefined && !runById.has(r.fields.reconciles)) add("lost-link", r.file, `reconciles: запуска «${r.fields.reconciles}» нет`);
+    for (const id of asList(r.fields.decisions)) if (!decisionById.has(id)) add("lost-link", r.file, `decisions: there is no decision "${id}"`);
+    if (r.fields.reconciles !== undefined && !runById.has(r.fields.reconciles)) add("lost-link", r.file, `reconciles: there is no run "${r.fields.reconciles}"`);
   }
 
   // Files in approved/ and results/ are accounted for; an approved one never changes or gets replaced without a trace.
@@ -184,42 +184,42 @@ export function checkHistory(root, { rules = loadRules(), store } = {}) {
     const rows = rowsByRun.get(r.id) ?? [];
     const seenPaths = new Set();
     for (const a of rows) {
-      if (a.projectId !== undefined && a.projectId !== project.project_id) add("foreign-result", a.file, `${a.id}: результат проекта «${a.projectId}», а этот проект «${project.project_id}»`);
+      if (a.projectId !== undefined && a.projectId !== project.project_id) add("foreign-result", a.file, `${a.id}: result of project "${a.projectId}", but this project is "${project.project_id}"`);
       for (const field of ["path", "source"]) {
         const value = a[field];
         if (typeof value !== "string") continue;
-        if (posix.isAbsolute(value) || value.split("/").includes("..") || value.startsWith("projects/")) add("foreign-result", a.file, `${a.id}: ${field} «${value}» выходит за запуск «${r.id}»`);
+        if (posix.isAbsolute(value) || value.split("/").includes("..") || value.startsWith("projects/")) add("foreign-result", a.file, `${a.id}: ${field} "${value}" leaves run "${r.id}"`);
       }
       if (typeof a.path === "string" && !posix.isAbsolute(a.path) && !a.path.split("/").includes("..")) {
         const full = join(root, r.dir, a.path);
-        if (!existsSync(full)) add("lost-link", a.file, `${a.id}: файла ${r.dir}/${a.path} нет`);
+        if (!existsSync(full)) add("lost-link", a.file, `${a.id}: there is no file ${r.dir}/${a.path}`);
         else if (/^(approved|results)\//.test(a.path) && a.state !== "draft" && sha(readFileSync(full)) !== a.sha256) {
-          add("approved-without-history", `${r.dir}/${a.path}`, `${a.id}: файл изменён после одобрения (sha256 не совпадает); новая редакция идёт отдельным артефактом с replaces`);
+          add("approved-without-history", `${r.dir}/${a.path}`, `${a.id}: the file was changed after approval (sha256 does not match); a new revision is a separate artifact with replaces`);
         }
         if (a.path.startsWith("approved/") && a.state === "approved") {
-          if (seenPaths.has(a.path)) add("approved-without-history", a.file, `${a.id}: путь ${a.path} одобрен второй раз без replaces`);
+          if (seenPaths.has(a.path)) add("approved-without-history", a.file, `${a.id}: path ${a.path} approved a second time without replaces`);
           seenPaths.add(a.path);
         }
       }
       if (a.replaces !== undefined) {
         const old = artifactById.get(a.replaces);
-        if (!old) add("lost-link", a.file, `${a.id}: replaces «${a.replaces}» — такого артефакта нет`);
-        else if (old.state !== "superseded") add("unsuperseded", a.file, `${a.id} заменяет «${a.replaces}», но тот остаётся в состоянии ${old.state}`);
+        if (!old) add("lost-link", a.file, `${a.id}: replaces "${a.replaces}": no such artifact`);
+        else if (old.state !== "superseded") add("unsuperseded", a.file, `${a.id} replaces "${a.replaces}", but that one stays in state ${old.state}`);
       }
       if (a.decision !== undefined) {
         const decision = decisionById.get(a.decision);
-        if (!decision) add("lost-link", a.file, `${a.id}: decision «${a.decision}» нет`);
-        else if (decision.fields.status === "rejected" && ["approved", "superseded"].includes(a.state)) add("rejected-in-approved", a.file, `${a.id}: одобрен по решению «${a.decision}» со status rejected`);
+        if (!decision) add("lost-link", a.file, `${a.id}: there is no decision "${a.decision}"`);
+        else if (decision.fields.status === "rejected" && ["approved", "superseded"].includes(a.state)) add("rejected-in-approved", a.file, `${a.id}: approved by decision "${a.decision}" with status rejected`);
       }
-      if (a.state === "superseded" && !artifacts.some((other) => other.replaces === a.id)) add("unsuperseded", a.file, `${a.id}: superseded, но его никто не заменяет`);
+      if (a.state === "superseded" && !artifacts.some((other) => other.replaces === a.id)) add("unsuperseded", a.file, `${a.id}: superseded, but nothing replaces it`);
     }
     const listed = new Set(rows.map((a) => a.path));
     for (const folder of ["approved", "results"]) {
       for (const name of listFiles(join(root, r.dir, folder), `${folder}/`)) {
         const file = `${r.dir}/${name}`;
         const data = readFileSync(join(root, file));
-        if (folder === "approved" && rejectedHashes.has(sha(data))) add("rejected-in-approved", file, "содержимое совпадает с отклонённым черновиком");
-        if (!listed.has(name)) add("approved-without-history", file, `файла нет в ${r.dir}/${h.artifacts.file}: одобренное и результат записываются с sha256 и источником`);
+        if (folder === "approved" && rejectedHashes.has(sha(data))) add("rejected-in-approved", file, "content matches a rejected draft");
+        if (!listed.has(name)) add("approved-without-history", file, `the file is not in ${r.dir}/${h.artifacts.file}: approved work and results are recorded with sha256 and source`);
       }
     }
   }
@@ -230,8 +230,8 @@ export function checkHistory(root, { rules = loadRules(), store } = {}) {
       const path = a.ref === undefined ? null : materialPath(a.ref, h.materials);
       if (path === null || typeof a.version !== "string" || !new RegExp(h.materials.versionPattern).test(a.version)) continue;
       const file = join(store, h.materials.file.replace("{path}", path).replace("{version}", a.version));
-      if (!existsSync(file) || !statSync(file).isFile()) add("lost-material", a.file, `${a.id}: материала ${a.ref}@${a.version} нет в хранилище`);
-      else if (sha(readFileSync(file)) !== a.sha256) add("changed-material", a.file, `${a.id}: материал ${a.ref}@${a.version} в хранилище не тот, что записан (sha256 не совпадает)`);
+      if (!existsSync(file) || !statSync(file).isFile()) add("lost-material", a.file, `${a.id}: material ${a.ref}@${a.version} is not in storage`);
+      else if (sha(readFileSync(file)) !== a.sha256) add("changed-material", a.file, `${a.id}: material ${a.ref}@${a.version} in storage is not the one recorded (sha256 does not match)`);
     }
   }
 
@@ -243,7 +243,7 @@ export function checkHistory(root, { rules = loadRules(), store } = {}) {
     for (const earlier of ordered.slice(0, i)) {
       if (earlier.fields.external?.action !== action || earlier.fields.external?.outcome !== "unknown") continue;
       const settled = ordered.slice(0, i + 1).some((r) => r.fields.reconciles === earlier.id);
-      if (!settled) add("unreconciled-external", later.file, `«${action}» уже шло в запуске «${earlier.id}» с неизвестным исходом: сначала сверка (reconciles: ${earlier.id})`);
+      if (!settled) add("unreconciled-external", later.file, `"${action}" already ran in run "${earlier.id}" with an unknown outcome: reconcile first (reconciles: ${earlier.id})`);
     }
   });
   return findings.sort((a, b) => `${a.file}|${a.code}|${a.message}`.localeCompare(`${b.file}|${b.code}|${b.message}`));
@@ -317,7 +317,7 @@ export function viewFor(index, principal) {
   return { project_id: records.length || principal === index.owner ? index.project_id : null, records };
 }
 
-/** Findings as the asker may see them: one about a record they cannot read is its code and «закрытая запись», nothing else. */
+/** Findings as the asker may see them: one about a record they cannot read is its code and "closed record", nothing else. */
 export function redactFindings(findings, index, principal, { rules = loadRules() } = {}) {
   const { decisions, runs } = rules.history.dirs;
   const holderRe = new RegExp(`(?:^|[^\\w/-])(?:${decisions}/([^/\\s),;]+)\\.md|${runs}/([^/\\s),;]+)(?:/|$|[),;\\s]))`, "g");
@@ -325,13 +325,13 @@ export function redactFindings(findings, index, principal, { rules = loadRules()
   return findings.map((f) => {
     const holder = holderOf(f.file);
     if (holder !== undefined && !mayRead(index, principal, holder)) {
-      return { code: f.code, file: null, message: "закрытая запись" };
+      return { code: f.code, file: null, message: "closed record" };
     }
     if (typeof f.message === "string") {
       for (const match of f.message.matchAll(holderRe)) {
         const refHolder = match[1] || match[2];
         if (refHolder && !mayRead(index, principal, refHolder)) {
-          return { code: f.code, file: f.file, message: "конфликт с закрытой записью" };
+          return { code: f.code, file: f.file, message: "conflict with a closed record" };
         }
       }
     }
@@ -355,10 +355,10 @@ function main(argv) {
   }
   const at = rest.indexOf("--as");
   const who = at < 0 ? undefined : rest[at + 1];
-  if (at >= 0 && !who) { console.error("--as: назовите, от чьего имени"); return 2; }
+  if (at >= 0 && !who) { console.error("--as: name on whose behalf"); return 2; }
   const storeAt = rest.indexOf("--store");
   const store = storeAt < 0 ? undefined : rest[storeAt + 1];
-  if (storeAt >= 0 && !store) { console.error("--store: назовите папку хранилища материалов"); return 2; }
+  if (storeAt >= 0 && !store) { console.error("--store: name the material storage folder"); return 2; }
   if (command === "check") {
     const findings = checkHistory(root, { store });
     const index = buildIndex(root);
@@ -366,7 +366,7 @@ function main(argv) {
     for (const f of shown) console.error(f.file ? `${f.code}: ${f.file}: ${f.message}` : `${f.code}: ${f.message}`);
     // Without a store a ref is only a link: say so, for the records the asker may read (the count of closed ones would tell they exist).
     const unchecked = store === undefined ? viewFor(index, who ?? "").records.filter((r) => r.kind === "artifact" && r.ref !== undefined).length : 0;
-    if (unchecked) console.log(`внешние материалы не проверены: ${unchecked} (передайте --store <папка хранилища>)`);
+    if (unchecked) console.log(`external materials not checked: ${unchecked} (pass --store <storage folder>)`);
     return findings.length ? 1 : 0;
   }
   const index = buildIndex(root);
@@ -377,7 +377,7 @@ function main(argv) {
     writeFileSync(join(dir, "index.json"), `${JSON.stringify(viewFor(index, "*"), null, 2)}\n`);
     return 0;
   }
-  if (!who) { console.error(`${command}: нужно --as <кто спрашивает>; без этого индекс не выдаётся (--as — заявление вызывающего, а не проверка прав)`); return 2; }
+  if (!who) { console.error(`${command}: --as <who is asking> is required; without it the index is not given out (--as is the caller's claim, not a permission check)`); return 2; }
   if (command === "index") { process.stdout.write(`${JSON.stringify(viewFor(index, who), null, 2)}\n`); return 0; }
   const words = rest.filter((word, i) => word !== "--as" && rest[i - 1] !== "--as");
   process.stdout.write(`${JSON.stringify(findRecords(index, who, words.join(" ")), null, 2)}\n`);

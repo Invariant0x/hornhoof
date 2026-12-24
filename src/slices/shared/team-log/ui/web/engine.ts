@@ -409,7 +409,7 @@ export class MeetingEngine {
     try {
       const current = this.room.lines.find((item) => item.id === line.id);
       if (!current || current.status !== "pending") return;
-      const {entry,history,senderId,publicText,participants,mode} = request(this.room, current, runtime);
+      const {entry,history,senderId,publicText,participants,mode} = request(this.room, current);
       const delivery: Delivery = {
         id: line.id,
         recipientId: person.id,

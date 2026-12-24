@@ -15,8 +15,8 @@ export function loadFrozen(root = ".") {
   for (const [index, entry] of entries.entries()) {
     const missing = ["kind", "owner", "file", "reason", "reviewBy"].filter((key) => !entry[key]);
     if ((entry.kind === "foreign-read" || entry.kind === "tool-path") && !entry.target) missing.push("target");
-    if (missing.length) errors.push(`standard/frozen.json: запись ${index + 1}: нет полей ${missing.join(", ")}`);
-    if (entry.kind && !KINDS.has(entry.kind)) errors.push(`standard/frozen.json: запись ${index + 1}: неизвестный вид ${entry.kind}`);
+    if (missing.length) errors.push(`standard/frozen.json: entry ${index + 1}: missing fields ${missing.join(", ")}`);
+    if (entry.kind && !KINDS.has(entry.kind)) errors.push(`standard/frozen.json: entry ${index + 1}: unknown kind ${entry.kind}`);
   }
   if (errors.length) throw new Error(errors.join("\n"));
   return entries;
@@ -105,29 +105,29 @@ export function frozenReport(root = ".") {
   for (const dev of deviations) {
     if (!entries.some((entry) => covers(entry, dev))) {
       errors.push(dev.kind === "foreign-read"
-        ? `${dev.file}: путь в чужой срез ${dev.target} (${dev.text}) — читайте через contract/ или операцию владельца`
-        : `${dev.file}: инструмент импортирует внутренности среза ${dev.target} (${dev.text}) — только ui/web/index или contract/`);
+        ? `${dev.file}: path into another slice ${dev.target} (${dev.text}): read through contract/ or the owner's operation`
+        : `${dev.file}: a tool imports slice internals ${dev.target} (${dev.text}): only ui/web/index or contract/`);
     }
   }
   for (const entry of entries) {
     const where = entry.key ? `${entry.owner} → ${entry.key}` : `${entry.owner}: ${entry.file}`;
-    lines.push(`${entry.kind} · ${where} · пересмотр ${entry.reviewBy}`);
+    lines.push(`${entry.kind} · ${where} · review by ${entry.reviewBy}`);
     if (entry.kind === "foreign-read" || entry.kind === "tool-path") {
-      if (!existsSync(join(root, entry.file))) errors.push(`standard/frozen.json: ${entry.file} больше нет; уберите запись ${entry.kind}`);
-      else if (!deviations.some((dev) => covers(entry, dev))) errors.push(`standard/frozen.json: запись ${entry.kind} ${entry.file} → ${entry.target} больше ничему не соответствует; уберите её`);
+      if (!existsSync(join(root, entry.file))) errors.push(`standard/frozen.json: ${entry.file} no longer exists; remove the ${entry.kind} entry`);
+      else if (!deviations.some((dev) => covers(entry, dev))) errors.push(`standard/frozen.json: entry ${entry.kind} ${entry.file} → ${entry.target} no longer matches anything; remove it`);
     }
     if (entry.kind === "feature-schema") {
       let meta = null;
       try { meta = JSON.parse(readFileSync(join(root, entry.file), "utf8")); } catch { /* reported below */ }
-      if (!meta || !(entry.key in meta)) errors.push(`standard/frozen.json: у ${entry.file} больше нет поля ${entry.key}; уберите запись`);
+      if (!meta || !(entry.key in meta)) errors.push(`standard/frozen.json: ${entry.file} no longer has field ${entry.key}; remove the entry`);
     }
     if (entry.kind === "platform-in-app") {
       for (const module of entry.modules ?? []) {
         if (!existsSync(join(root, entry.file, `${module}.rs`)) && !existsSync(join(root, entry.file, module))) {
-          errors.push(`standard/frozen.json: модуля ${module} в ${entry.file} больше нет; уберите его из записи`);
+          errors.push(`standard/frozen.json: module ${module} is no longer in ${entry.file}; remove it from the entry`);
         }
       }
-      if (!existsSync(join(root, entry.file))) errors.push(`standard/frozen.json: ${entry.file} больше нет; уберите запись`);
+      if (!existsSync(join(root, entry.file))) errors.push(`standard/frozen.json: ${entry.file} no longer exists; remove the entry`);
     }
   }
   return { lines, errors };

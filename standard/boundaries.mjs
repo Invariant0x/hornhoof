@@ -14,7 +14,7 @@ import { targetBranchErrors } from "./tree.mjs";
 let R = null;
 let rulesOverride = null; // the raw rules a caller passed in, handed on to discover() and directory()
 const rules = () => {
-  if (!R) throw new Error("boundaries: правила проекта не загружены (вызовите validateBoundaries)");
+  if (!R) throw new Error("boundaries: project rules not loaded (call validateBoundaries)");
   return R;
 };
 
@@ -222,7 +222,7 @@ function resolveCandidateFile(candidatePath, mode) {
 
 function checkPhysicalPath(candidatePath, boundaryDir, realBoundaryDir, mode, label, rawSpec, errors) {
   if (!isWithin(candidatePath, boundaryDir)) {
-    errors.push(`${label}: путь выходит за пределы границы: ${rawSpec}`);
+    errors.push(`${label}: path leaves the boundary: ${rawSpec}`);
     return;
   }
   const found = resolveCandidateFile(candidatePath, mode);
@@ -230,17 +230,17 @@ function checkPhysicalPath(candidatePath, boundaryDir, realBoundaryDir, mode, la
     try {
       const realFound = realpathSync(found);
       if (!isWithin(realFound, realBoundaryDir)) {
-        errors.push(`${label}: физический путь выходит за пределы границы: ${rawSpec}`);
+        errors.push(`${label}: physical path leaves the boundary: ${rawSpec}`);
       }
     } catch {
       // Broken symlink: check link target lexically.
       try {
         const target = resolve(dirname(found), readlinkSync(found));
         if (!isWithin(target, boundaryDir)) {
-          errors.push(`${label}: симлинк указывает за пределы границы: ${rawSpec}`);
+          errors.push(`${label}: symlink points outside the boundary: ${rawSpec}`);
         }
       } catch {
-        errors.push(`${label}: недоступный физический путь: ${rawSpec}`);
+        errors.push(`${label}: unreachable physical path: ${rawSpec}`);
       }
     }
     return;
@@ -253,10 +253,10 @@ function checkPhysicalPath(candidatePath, boundaryDir, realBoundaryDir, mode, la
       try {
         const realAncestor = realpathSync(cursor);
         if (!isWithin(realAncestor, realBoundaryDir)) {
-          errors.push(`${label}: физический путь предка выходит за пределы границы: ${rawSpec}`);
+          errors.push(`${label}: physical path of an ancestor leaves the boundary: ${rawSpec}`);
         }
       } catch {
-        errors.push(`${label}: недоступный путь предка: ${rawSpec}`);
+        errors.push(`${label}: unreachable ancestor path: ${rawSpec}`);
       }
       return;
     }
@@ -291,7 +291,7 @@ function walkBoundary(boundaryDir, realBoundaryDir, labelPrefix, errors, { exclu
         }
         if (realTarget) {
           if (!isWithin(realTarget, realBoundaryDir)) {
-            errors.push(`${fileLabel}: симлинк выходит за пределы границы (${linkRaw})`);
+            errors.push(`${fileLabel}: symlink leaves the boundary (${linkRaw})`);
             continue;
           }
           const targetStat = lstatSync(realTarget);
@@ -305,7 +305,7 @@ function walkBoundary(boundaryDir, realBoundaryDir, labelPrefix, errors, { exclu
           }
         } else {
           if (!isWithin(linkResolved, boundaryDir)) {
-            errors.push(`${fileLabel}: симлинк указывает за пределы границы (${linkRaw})`);
+            errors.push(`${fileLabel}: symlink points outside the boundary (${linkRaw})`);
           }
         }
         continue;
@@ -314,7 +314,7 @@ function walkBoundary(boundaryDir, realBoundaryDir, labelPrefix, errors, { exclu
       if (st.isDirectory()) {
         const realSub = realpathSync(fullPath);
         if (!isWithin(realSub, realBoundaryDir)) {
-          errors.push(`${fileLabel}: физический каталог выходит за пределы границы`);
+          errors.push(`${fileLabel}: physical folder leaves the boundary`);
           continue;
         }
         if (!visitedRealDirs.has(realSub)) {
@@ -518,7 +518,7 @@ function checkScope(from, to, at, errors) {
   const scope = (id) => id.slice(0, id.lastIndexOf("/"));
   const dest = scope(to);
   if (dest === rules().slice.common || dest === scope(from)) return;
-  errors.push(`${at}: запрещённая зависимость между областями ${from} → ${to}`);
+  errors.push(`${at}: forbidden dependency between scopes ${from} → ${to}`);
 }
 
 function validateSliceJsTsSpecifier(ref, filePath, sliceDir, realSliceDir, policy, label, errors) {
@@ -527,7 +527,7 @@ function validateSliceJsTsSpecifier(ref, filePath, sliceDir, realSliceDir, polic
   if (ref.kind === "new-url") {
     if (/^(?:https?:|data:|blob:)/i.test(rawSpec)) return;
     if (isAbsoluteSpec(rawSpec) || hasUrlScheme(rawSpec)) {
-      errors.push(`${label}: абсолютный путь запрещён: ${rawSpec}`);
+      errors.push(`${label}: absolute path is forbidden: ${rawSpec}`);
       return;
     }
     const clean = stripQueryHash(rawSpec);
@@ -537,7 +537,7 @@ function validateSliceJsTsSpecifier(ref, filePath, sliceDir, realSliceDir, polic
 
   if (ref.kind === "reference-path") {
     if (isAbsoluteSpec(rawSpec) || hasUrlScheme(rawSpec)) {
-      errors.push(`${label}: абсолютный путь в reference запрещён: ${rawSpec}`);
+      errors.push(`${label}: absolute path in reference is forbidden: ${rawSpec}`);
       return;
     }
     checkPhysicalPath(resolve(dirname(filePath), rawSpec), sliceDir, realSliceDir, "ts", label, rawSpec, errors);
@@ -545,20 +545,20 @@ function validateSliceJsTsSpecifier(ref, filePath, sliceDir, realSliceDir, polic
   }
 
   if (ref.kind === "dynamic-import-computed") {
-    errors.push(`${label}: нестатический динамический импорт внутри среза запрещён`);
+    errors.push(`${label}: non-static dynamic import inside a slice is forbidden`);
     return;
   }
 
   if (ref.kind === "dynamic-import-template") {
     const head = rawSpec;
     if (!head) {
-      errors.push(`${label}: динамический импорт без статического префикса внутри среза запрещён`);
+      errors.push(`${label}: dynamic import without a static prefix inside a slice is forbidden`);
       return;
     }
     if (isAbsoluteSpec(head) || hasUrlScheme(head) || head.startsWith("#") ||
         head === rules().deps.contractAlias || head.startsWith(rules().deps.contractAlias + "/") ||
         head.startsWith("..") || head.split("/").includes("..")) {
-      errors.push(`${label}: динамический импорт выходит за пределы среза: ${head}`);
+      errors.push(`${label}: dynamic import leaves the slice: ${head}`);
       return;
     }
     if (head.startsWith("./")) {
@@ -567,18 +567,18 @@ function validateSliceJsTsSpecifier(ref, filePath, sliceDir, realSliceDir, polic
     }
     const pkg = npmPackageName(head.replace(/\/$/, ""));
     if (!pkg || matchesDisallowedAlias(head, policy) || !policy.externalDeps.has(pkg)) {
-      errors.push(`${label}: недопустимый динамический импорт: ${head}`);
+      errors.push(`${label}: invalid dynamic import: ${head}`);
     }
     return;
   }
 
   if (ref.kind === "import-meta-glob") {
     if (isAbsoluteSpec(rawSpec) || hasUrlScheme(rawSpec) || !rawSpec.startsWith("./")) {
-      errors.push(`${label}: import.meta.glob за пределами среза: ${rawSpec}`);
+      errors.push(`${label}: import.meta.glob outside the slice: ${rawSpec}`);
       return;
     }
     if (rawSpec.split("/").includes("..")) {
-      errors.push(`${label}: import.meta.glob за пределами среза: ${rawSpec}`);
+      errors.push(`${label}: import.meta.glob outside the slice: ${rawSpec}`);
       return;
     }
     const staticPrefix = rawSpec.split(/[*?[{]/, 1)[0];
@@ -591,7 +591,7 @@ function validateSliceJsTsSpecifier(ref, filePath, sliceDir, realSliceDir, polic
   if (ref.kind === "reference-types") {
     const pkg = npmPackageName(rawSpec);
     if (!pkg || matchesDisallowedAlias(rawSpec, policy) || !policy.externalDeps.has(pkg)) {
-      errors.push(`${label}: недопустимая директива reference types: ${rawSpec}`);
+      errors.push(`${label}: invalid reference types directive: ${rawSpec}`);
     }
     return;
   }
@@ -605,20 +605,20 @@ function validateSliceJsTsSpecifier(ref, filePath, sliceDir, realSliceDir, polic
   // @contract is allowed ONLY for TypeScript type-only imports/re-exports
   if (rawSpec === rules().deps.contractAlias) {
     if (!ref.isTypeOnly) {
-      errors.push(`${label}: @contract разрешён только для импорта типов (import type / export type)`);
+      errors.push(`${label}: @contract is allowed only for type imports (import type / export type)`);
     }
     return;
   }
 
   // Reject any other #... subpath or @contract/... / @contract?...
   if (rawSpec.startsWith("#") || rawSpec.startsWith(rules().deps.contractAlias + "/") || rawSpec.startsWith(rules().deps.contractAlias + "?")) {
-    errors.push(`${label}: недопустимый псевдоним импорта: ${rawSpec}`);
+    errors.push(`${label}: invalid import alias: ${rawSpec}`);
     return;
   }
 
   // Reject absolute paths, Vite /@fs /@id, Windows paths, URL schemes
   if (isAbsoluteSpec(rawSpec) || hasUrlScheme(rawSpec)) {
-    errors.push(`${label}: прямой абсолютный путь или схема запрещены: ${rawSpec}`);
+    errors.push(`${label}: direct absolute path or scheme is forbidden: ${rawSpec}`);
     return;
   }
 
@@ -632,16 +632,16 @@ function validateSliceJsTsSpecifier(ref, filePath, sliceDir, realSliceDir, polic
       checkScope(foreign.from, foreign.name, label, errors);
       if (foreign.public && !foreign.contract) sliceEdges.add(`${foreign.from}\0${foreign.name}`);
       // Another slice is reachable only through its public entry or its contract.
-      if (!foreign.public) { errors.push(`${label}: импорт внутренностей чужого среза ${foreign.name}: ${rawSpec}`); return; }
+      if (!foreign.public) { errors.push(`${label}: import of another slice's internals ${foreign.name}: ${rawSpec}`); return; }
       const found = resolveCandidateFile(target, "ts");
-      if (!found) { errors.push(`${label}: публичного входа чужого среза ${foreign.name} нет: ${rawSpec}`); return; }
+      if (!found) { errors.push(`${label}: another slice ${foreign.name} has no such public entry: ${rawSpec}`); return; }
       // The public place must be public physically too: a symlink in contract/ must not lead inside (Neon M01 BLOCKER-2).
       let real = null;
       try { real = realpathSync(found); } catch { /* a broken link is not a public entry */ }
       const realForeign = real && foreignSlice(real, realSliceDir);
       if (!realForeign || realForeign.name !== foreign.name || !realForeign.public
         || relative(dirname(realSliceDir), real) !== relative(dirname(sliceDir), resolve(found))) {
-        errors.push(`${label}: публичный вход чужого среза ${foreign.name} физически ведёт не в его публичную зону: ${rawSpec}`);
+        errors.push(`${label}: the public entry of another slice ${foreign.name} physically leads outside its public area: ${rawSpec}`);
       }
       return;
     }
@@ -651,14 +651,14 @@ function validateSliceJsTsSpecifier(ref, filePath, sliceDir, realSliceDir, polic
 
   // Reject configured Vite/tsconfig aliases
   if (matchesDisallowedAlias(cleanSpec, policy) || matchesDisallowedAlias(rawSpec, policy)) {
-    errors.push(`${label}: псевдоним импорта запрещён: ${rawSpec}`);
+    errors.push(`${label}: import alias is forbidden: ${rawSpec}`);
     return;
   }
 
   // Bare specifier must be a declared npm external dependency without path traversal
   const pkg = npmPackageName(cleanSpec);
   if (!pkg || !policy.externalDeps.has(pkg)) {
-    errors.push(`${label}: недопустимый внешний или корневой импорт: ${rawSpec}`);
+    errors.push(`${label}: invalid external or root import: ${rawSpec}`);
   }
 }
 
@@ -809,12 +809,12 @@ function validateSliceCssSpecifier(ref, filePath, sliceDir, realSliceDir, policy
   }
 
   if (rawSpec.startsWith("#") || rawSpec.startsWith("~")) {
-    errors.push(`${label}: недопустимый CSS-путь (${ref.kind}): ${rawSpec}`);
+    errors.push(`${label}: invalid CSS path (${ref.kind}): ${rawSpec}`);
     return;
   }
 
   if (isAbsoluteSpec(rawSpec) || hasUrlScheme(rawSpec)) {
-    errors.push(`${label}: прямой абсолютный путь в CSS запрещён (${ref.kind}): ${rawSpec}`);
+    errors.push(`${label}: direct absolute path in CSS is forbidden (${ref.kind}): ${rawSpec}`);
     return;
   }
 
@@ -825,7 +825,7 @@ function validateSliceCssSpecifier(ref, filePath, sliceDir, realSliceDir, policy
   }
 
   if (matchesDisallowedAlias(cleanSpec, policy) || matchesDisallowedAlias(rawSpec, policy)) {
-    errors.push(`${label}: псевдоним в CSS запрещён (${ref.kind}): ${rawSpec}`);
+    errors.push(`${label}: alias in CSS is forbidden (${ref.kind}): ${rawSpec}`);
     return;
   }
 
@@ -845,7 +845,7 @@ function validateSliceCssSpecifier(ref, filePath, sliceDir, realSliceDir, policy
     }
   }
 
-  errors.push(`${label}: недопустимый CSS-путь (${ref.kind}): ${rawSpec}`);
+  errors.push(`${label}: invalid CSS path (${ref.kind}): ${rawSpec}`);
 }
 
 // --- Rust tokenization & analysis ---
@@ -986,7 +986,7 @@ function validateRustFile(filePath, boundaryDir, realBoundaryDir, label, errors,
   const checkRustPathValue = (kind, rawPath) => {
     if (isFrozenRead(frozenEntries, relative(frozenRoot, filePath), relative(frozenRoot, resolve(dirname(filePath), rawPath)))) return;
     if (isAbsoluteSpec(rawPath)) {
-      errors.push(`${label}: абсолютный путь в ${kind} запрещён: ${rawPath}`);
+      errors.push(`${label}: absolute path in ${kind} is forbidden: ${rawPath}`);
       return;
     }
     const target = resolve(dirname(filePath), rawPath);
@@ -996,7 +996,7 @@ function validateRustFile(filePath, boundaryDir, realBoundaryDir, label, errors,
       checkScope(foreign.from, foreign.name, label, errors);
       const contractDir = join(foreign.dir, rules().deps.contractDir);
       if (!isWithin(target, contractDir)) {
-        errors.push(`${label}: чтение внутренностей чужого среза ${foreign.name}: ${kind}(${rawPath})`);
+        errors.push(`${label}: reading another slice's internals ${foreign.name}: ${kind}(${rawPath})`);
         return;
       }
       let realContract = contractDir;
@@ -1013,7 +1013,7 @@ function validateRustFile(filePath, boundaryDir, realBoundaryDir, label, errors,
       const expr = attrTokens.slice(2);
       const evaluated = evalRustStringExpr(expr);
       if (!evaluated.ok) {
-        errors.push(`${label}: #[path = ...] должен быть относительным строковым литералом`);
+        errors.push(`${label}: #[path = ...] must be a relative string literal`);
       } else {
         checkRustPathValue("#[path]", evaluated.value);
       }
@@ -1068,7 +1068,7 @@ function validateRustFile(filePath, boundaryDir, realBoundaryDir, label, errors,
         if (balanced) {
           const evaluated = evalRustStringExpr(balanced.inner);
           if (!evaluated.ok) {
-            errors.push(`${label}: динамический путь в ${tok.value}! запрещён`);
+            errors.push(`${label}: dynamic path in ${tok.value}! is forbidden`);
           } else {
             checkRustPathValue(`${tok.value}!`, evaluated.value);
           }
@@ -1086,7 +1086,7 @@ function validateRustFile(filePath, boundaryDir, realBoundaryDir, label, errors,
         (prev?.type === "ident" && prev.value === "use") ||
         (next?.type === "punct" && next.value === "::");
       if (isModPath) {
-        errors.push(`${label}: запрещённая ссылка на соседний срез Rust: ${tok.value}`);
+        errors.push(`${label}: forbidden reference to a neighbouring Rust slice: ${tok.value}`);
       }
     }
   }
@@ -1108,7 +1108,7 @@ function validateCoreInternal(root, errors) {
 
   const coreStat = lstatSync(coreDir);
   if (coreStat.isSymbolicLink()) {
-    errors.push(`${coreRel}: каталог ядра не может быть симлинком`);
+    errors.push(`${coreRel}: the core folder cannot be a symlink`);
     return;
   }
   const realCoreDir = realpathSync(coreDir);
@@ -1130,7 +1130,7 @@ function validateCoreInternal(root, errors) {
       if (match) {
         const depPath = match[1] ?? match[2];
         if (isAbsoluteSpec(depPath)) {
-          errors.push(`${coreRel}/Cargo.toml: абсолютный path в зависимостях запрещён: ${depPath}`);
+          errors.push(`${coreRel}/Cargo.toml: absolute path in dependencies is forbidden: ${depPath}`);
         } else {
           checkPhysicalPath(resolve(coreDir, depPath), coreDir, realCoreDir, "rust", `${coreRel}/Cargo.toml`, depPath, errors);
         }
@@ -1140,7 +1140,7 @@ function validateCoreInternal(root, errors) {
           ? line.match(/^([A-Za-z0-9_-]+)\s*=/)?.[1]
           : section.slice("dependencies.".length);
         if (depKey) {
-          errors.push(`${coreRel}/Cargo.toml: ядро должно зависеть только от стандартной библиотеки (найдена зависимость ${depKey})`);
+          errors.push(`${coreRel}/Cargo.toml: the core must depend only on the standard library (found dependency ${depKey})`);
         }
       }
     }
@@ -1158,31 +1158,31 @@ function validateSliceInternal(id, root, policy, errors) {
   const sliceRel = directory(id, root, rulesOverride);
   const sliceDir = resolve(root, sliceRel);
   if (!existsSync(sliceDir)) {
-    errors.push(`${id}: каталог среза не найден (${sliceRel})`);
+    errors.push(`${id}: slice folder not found (${sliceRel})`);
     return;
   }
   const sliceStat = lstatSync(sliceDir);
   if (sliceStat.isSymbolicLink()) {
-    errors.push(`${id}: каталог среза не может быть симлинком`);
+    errors.push(`${id}: the slice folder cannot be a symlink`);
     return;
   }
   const realSliceDir = realpathSync(sliceDir);
 
   const metaPath = join(sliceDir, "feature.json");
   if (!existsSync(metaPath)) {
-    errors.push(`${id}: отсутствует feature.json`);
+    errors.push(`${id}: feature.json is missing`);
   } else {
     const meta = JSON.parse(readFileSync(metaPath, "utf8"));
-    if (meta.id !== id) errors.push(`${sliceRel}: путь не совпадает с id ${meta.id}`);
+    if (meta.id !== id) errors.push(`${sliceRel}: path does not match id ${meta.id}`);
     if (!Array.isArray(meta.acceptance) || !meta.acceptance.length ||
         meta.acceptance.some(s => typeof s !== "string" || !s.trim())) {
-      errors.push(`${id}: заполните acceptance`);
+      errors.push(`${id}: fill in acceptance`);
     }
   }
 
   const files = walkBoundary(sliceDir, realSliceDir, id, errors);
   if (!files.some((f) => rules().slice.testFile.test(f.relPath))) {
-    errors.push(`${id}: нет теста среза`);
+    errors.push(`${id}: the slice has no test`);
   }
 
   const levels = rustModuleLevels(files.filter((f) => RUST_EXT.test(f.relPath)).map((f) => f.fullPath));
@@ -1221,7 +1221,7 @@ function validateSharedInternal(root, errors) {
     const dir = resolve(absRoot, relContainer);
     if (!existsSync(dir)) return;
     if (lstatSync(dir).isSymbolicLink()) {
-      errors.push(`${relContainer}: каталог не может быть симлинком`);
+      errors.push(`${relContainer}: the folder cannot be a symlink`);
       return;
     }
     for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
@@ -1230,12 +1230,12 @@ function validateSharedInternal(root, errors) {
       const relPath = `${relContainer}/${entry.name}`;
       const st = lstatSync(fullPath);
       if (st.isSymbolicLink()) {
-        errors.push(`${relPath}: симлинк в корне срезов запрещён`);
+        errors.push(`${relPath}: a symlink in the slices root is forbidden`);
         continue;
       }
       if (st.isFile()) {
         if (REGISTRY_FILE.test(entry.name) || (allowDirsOnly && CODE_EXT.test(entry.name))) {
-          errors.push(`${relPath}: общий индекс или реестр срезов запрещён`);
+          errors.push(`${relPath}: a common index or registry of slices is forbidden`);
         }
       }
     }
@@ -1251,7 +1251,7 @@ function validateSharedInternal(root, errors) {
   for (const { rel, exclude } of shared) {
     const dir = resolve(absRoot, rel);
     if (lstatSync(dir).isSymbolicLink()) {
-      errors.push(`${rel}: каталог не может быть симлинком`);
+      errors.push(`${rel}: the folder cannot be a symlink`);
       continue;
     }
     const real = realpathSync(dir);
@@ -1288,14 +1288,14 @@ function validateSharedInternal(root, errors) {
     try {
       const realFile = realpathSync(fullPath);
       if (isSliceRepoPath(relative(realRoot, realFile))) {
-        errors.push(`${label}: симлинк в общем модуле указывает на срез`);
+        errors.push(`${label}: a symlink in a shared module points to a slice`);
         continue;
       }
     } catch {
       continue;
     }
     if (REGISTRY_FILE.test(basename(relPath))) {
-      errors.push(`${label}: общий индекс или реестр экспортов запрещён`);
+      errors.push(`${label}: a common index or export registry is forbidden`);
     }
     if (JS_TS_EXT.test(relPath)) {
       const text = readFileSync(fullPath, "utf8");
@@ -1303,14 +1303,14 @@ function validateSharedInternal(root, errors) {
         // Dynamic convention-based import.meta.glob with wildcard is allowed in shell
         if (ref.kind === "import-meta-glob" && /[*?[{]/.test(ref.spec)) continue;
         if (pointsToSlice(ref.spec, fullPath)) {
-          errors.push(`${label}: общий модуль не должен статически импортировать срез: ${ref.spec}`);
+          errors.push(`${label}: a shared module must not statically import a slice: ${ref.spec}`);
         }
       }
     } else if (CSS_EXT.test(relPath)) {
       const text = readFileSync(fullPath, "utf8");
       for (const ref of collectCssReferences(text)) {
         if (pointsToSlice(ref.spec, fullPath)) {
-          errors.push(`${label}: общий CSS не должен ссылаться на срез: ${ref.spec}`);
+          errors.push(`${label}: shared CSS must not reference a slice: ${ref.spec}`);
         }
       }
     } else if (RUST_EXT.test(relPath)) {
@@ -1334,11 +1334,11 @@ function operationContract(file, label, errors) {
   try {
     contract = JSON.parse(readFileSync(file, "utf8"));
   } catch {
-    errors.push(`${label}: не удалось прочитать контракт операций`);
+    errors.push(`${label}: cannot read the operations contract`);
     return null;
   }
   if (!contract || typeof contract !== "object" || Array.isArray(contract)) {
-    errors.push(`${label}: ожидается объект операций`);
+    errors.push(`${label}: expected an object of operations`);
     return null;
   }
   const methods = new Map();
@@ -1346,16 +1346,16 @@ function operationContract(file, label, errors) {
     const callers = rule?.callers;
     if (!Array.isArray(callers) || !callers.length || new Set(callers).size !== callers.length
       || callers.some((id) => typeof id !== "string" || !rules().slice.idPattern.test(id))) {
-      errors.push(`${label}: ${op} требует callers с уникальными полными ID срезов`);
+      errors.push(`${label}: ${op} requires callers with unique full slice IDs`);
       continue;
     }
     const actors = rule.serviceActors === undefined ? {} : rule.serviceActors;
     if (!actors || typeof actors !== "object" || Array.isArray(actors)
       || Object.entries(actors).some(([id, actor]) => !callers.includes(id) || typeof actor !== "string" || !actor.trim())) {
-      errors.push(`${label}: у ${op} неверная привязка serviceActors к callers`);
+      errors.push(`${label}: ${op} has serviceActors wrongly bound to callers`);
     }
     if (rule.returns !== undefined && !["dir", "json"].includes(rule.returns)) {
-      errors.push(`${label}: у ${op} неизвестная форма ответа`);
+      errors.push(`${label}: ${op} has an unknown response shape`);
     }
     methods.set(op, { callers, dir: rule.returns === "dir" });
   }
@@ -1364,12 +1364,12 @@ function operationContract(file, label, errors) {
 
 function checkOperationAccess(methods, owner, name, caller, dir, at, errors) {
   const file = `contract/${rules().deps.operations.file}`;
-  if (!methods) return errors.push(`${at}: у среза ${owner} нет ${file} (вызов ${name ?? "по имени"})`);
-  if (name !== null && !methods.has(name)) return errors.push(`${at}: операции ${name} нет в ${file} среза ${owner}`);
+  if (!methods) return errors.push(`${at}: slice ${owner} has no ${file} (call of ${name ?? "by name"})`);
+  if (name !== null && !methods.has(name)) return errors.push(`${at}: operation ${name} is not in ${file} of slice ${owner}`);
   // Wrappers may pass several names. The server authorizes the actual operation again on every request.
   const options = name === null ? [...methods.values()] : [methods.get(name)];
   if (!options.some((m) => m.dir === dir && m.callers.includes(caller))) {
-    errors.push(`${at}: ${caller} не разрешён вызов ${owner} / ${name ?? "по имени"} через ${dir ? "open" : "call"}`);
+    errors.push(`${at}: ${caller} is not allowed to call ${owner} / ${name ?? "by name"} through ${dir ? "open" : "call"}`);
   }
 }
 
@@ -1405,7 +1405,7 @@ function validateOperationCalls(root, ids, errors, selected = ids) {
       tokens.forEach((token, i) => { if (token.value === "const" && tokens[i + 1]?.type === "ident") { const eq = tokens.findIndex((other, j) => j > i && other.value === "=" ); if (eq > 0 && tokens[eq + 1]?.type === "string" && tokens[eq + 2]?.value === ";") consts.set(tokens[i + 1].value, tokens[eq + 1].value); } });
       for (const hit of operationUses(tokens, spec)) {
         const at = `${label}:${tokens[hit.at].line}`;
-        if (!hit.called) { errors.push(`${at}: значение вызова операции без вызова: ${hit.path.join("::")} нельзя брать как значение`); continue; }
+        if (!hit.called) { errors.push(`${at}: operation call used as a value without a call: ${hit.path.join("::")} cannot be taken as a value`); continue; }
         const args = [[]];
         let depth = 0;
         for (let j = hit.last + 2; j < tokens.length; j++) {
@@ -1415,12 +1415,12 @@ function validateOperationCalls(root, ids, errors, selected = ids) {
           if (depth === 0 && value === "," && tokens[j].type === "punct") args.push([]); else args.at(-1).push(tokens[j]);
         }
         const first = args[spec.ownerArg] ?? [];
-        if (args.length <= Math.max(spec.ownerArg, spec.opArg) || !first.length) { errors.push(`${at}: вызов операции не разобран: ожидается минимум ${Math.max(spec.ownerArg, spec.opArg) + 1} аргументов`); continue; }
+        if (args.length <= Math.max(spec.ownerArg, spec.opArg) || !first.length) { errors.push(`${at}: operation call not parsed: at least ${Math.max(spec.ownerArg, spec.opArg) + 1} arguments expected`); continue; }
         const ownerId = first.length === 1 && first[0].type === "string" ? first[0].value : consts.get(first.at(-1)?.value);
-        if (ownerId === undefined) { errors.push(`${at}: владелец операции ${first.map((x) => x.value).join("")} не задан строкой в этом файле`); continue; }
+        if (ownerId === undefined) { errors.push(`${at}: the operation owner ${first.map((x) => x.value).join("")} is not given as a string in this file`); continue; }
         const ownerName = ownerId;
         checkScope(id, ownerId, at, errors);
-        if (!byId.has(ownerId)) { errors.push(`${at}: вызов операции у несуществующего владельца ${ownerId}`); continue; }
+        if (!byId.has(ownerId)) { errors.push(`${at}: operation call on a non-existent owner ${ownerId}`); continue; }
         if (ownerName !== name) sliceEdges.add(`${name}\0${ownerName}`);
         const op = args[spec.opArg]?.length === 1 && args[spec.opArg][0].type === "string" ? args[spec.opArg][0].value : null;
         checkOperationAccess(declared(ownerId), ownerName, op, id, hit.dir, at, errors);
@@ -1447,7 +1447,7 @@ function validateSliceCycles(errors) {
     stack.pop(); state.set(node, 2);
   };
   for (const node of [...graph.keys()].sort()) if (!state.get(node)) visit(node);
-  for (const ring of found) errors.push(`цикл срезов (публичные входы и вызовы операций): ${ring}`);
+  for (const ring of found) errors.push(`slice cycle (public entries and operation calls): ${ring}`);
 }
 
 // The core of an engine (e.g. src/platform/engine/core) is common math. It is bound by the engine's contract: it exports exactly what
@@ -1465,11 +1465,11 @@ function coreExports(file, source) {
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) imports.push(node.moduleSpecifier.text);
     if (ts.isExportDeclaration(node)) {
       if (node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) imports.push(node.moduleSpecifier.text);
-      if (!node.exportClause) errors.push("export * в ядре запрещён: экспорты ядра должны быть названы в контракте движка");
+      if (!node.exportClause) errors.push("export * in the core is forbidden: core exports must be named in the engine contract");
       else if (ts.isNamedExports(node.exportClause)) for (const el of node.exportClause.elements) found.set(el.name.text, { kind: null });
     } else if (ts.isExportAssignment(node)) found.set("default", { kind: null });
     else if (exported(node) && ts.isFunctionDeclaration(node) && node.name) {
-      if (!node.type) errors.push(`функция ядра без явного типа результата: ${node.name.text}`);
+      if (!node.type) errors.push(`core function without an explicit return type: ${node.name.text}`);
       found.set(node.name.text, { kind: "function", signature: `(${node.parameters.map((p) => p.getText()).join(", ")}) => ${node.type?.getText() ?? ""}` });
     } else if (exported(node) && ts.isVariableStatement(node)) for (const d of node.declarationList.declarations) found.set(d.name.getText(), { kind: "value", signature: d.type?.getText() ?? "" });
     else if (exported(node) && (ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node) || ts.isClassDeclaration(node) || ts.isEnumDeclaration(node)) && node.name) found.set(node.name.text, { kind: ts.isClassDeclaration(node) ? "class" : "type" });
@@ -1485,12 +1485,12 @@ function validateEngineCore(root, errors) {
   if (!dir || !existsSync(dir)) return;
   const contractFile = resolve(root, spec.contract);
   let contract = [];
-  if (!existsSync(contractFile)) errors.push(`${spec.contract}: нет контракта движка`);
+  if (!existsSync(contractFile)) errors.push(`${spec.contract}: the engine contract is missing`);
   else {
     let raw = "";
     try { raw = readFileSync(contractFile, "utf8"); contract = JSON.parse(raw).exports; } catch { contract = null; }
-    if (!Array.isArray(contract)) { errors.push(`${spec.contract}: ожидается {"exports": [{name, kind, signature}]}`); contract = []; }
-    for (const ref of [rules().slice.root, rules().deps.contractAlias]) if (raw.includes(ref)) errors.push(`${spec.contract}: контракт движка ссылается на срез (${ref}): типы срезов в ядро не попадают`);
+    if (!Array.isArray(contract)) { errors.push(`${spec.contract}: expected {"exports": [{name, kind, signature}]}`); contract = []; }
+    for (const ref of [rules().slice.root, rules().deps.contractAlias]) if (raw.includes(ref)) errors.push(`${spec.contract}: the engine contract references a slice (${ref}): slice types do not go into the core`);
   }
   const declared = new Map(contract.map((entry) => [entry.name, entry]));
   const have = new Map();
@@ -1502,16 +1502,16 @@ function validateEngineCore(root, errors) {
     for (const [name, info] of found) have.set(name, info);
     for (const spec_ of imports) {
       const target = spec_.startsWith(".") ? relative(root, resolve(dirname(file), spec_)).replace(/\\/g, "/") : spec_;
-      if (spec.noImportFrom.some((from) => target === from || target.startsWith(`${from}/`)) || spec_ === rules().deps.contractAlias || spec_.startsWith(`${rules().deps.contractAlias}/`)) errors.push(`${rel}: ядро движка импортирует срез или приложение: ${spec_}`);
+      if (spec.noImportFrom.some((from) => target === from || target.startsWith(`${from}/`)) || spec_ === rules().deps.contractAlias || spec_.startsWith(`${rules().deps.contractAlias}/`)) errors.push(`${rel}: the engine core imports a slice or the application: ${spec_}`);
     }
   }
   for (const [name, info] of have) {
     const entry = declared.get(name);
-    if (!entry) { errors.push(`${spec.dir}: экспорт ядра не объявлен в контракте движка: ${name}`); continue; }
-    if (info.kind && entry.kind !== info.kind) errors.push(`${spec.dir}: вид экспорта ядра не совпадает с контрактом движка: ${name}`);
-    else if (info.kind === "function" && squash(entry.signature ?? "") !== squash(info.signature)) errors.push(`${spec.dir}: сигнатура экспорта ядра не совпадает с контрактом движка: ${name}`);
+    if (!entry) { errors.push(`${spec.dir}: core export not declared in the engine contract: ${name}`); continue; }
+    if (info.kind && entry.kind !== info.kind) errors.push(`${spec.dir}: core export kind differs from the engine contract: ${name}`);
+    else if (info.kind === "function" && squash(entry.signature ?? "") !== squash(info.signature)) errors.push(`${spec.dir}: core export signature differs from the engine contract: ${name}`);
   }
-  for (const name of declared.keys()) if (!have.has(name)) errors.push(`${spec.contract}: контракт движка объявляет экспорт, которого нет в ядре: ${name}`);
+  for (const name of declared.keys()) if (!have.has(name)) errors.push(`${spec.contract}: the engine contract declares an export the core lacks: ${name}`);
 }
 
 function resolveSpecTarget(file, clean) {
@@ -1551,14 +1551,14 @@ function validateStandardSelf(absRoot, errors) {
       const clean = stripQueryHash(ref.spec);
       const { target, invalidFileUrl } = resolveSpecTarget(file, clean);
       if (invalidFileUrl) {
-        errors.push(`${rel}: некорректный file:// импорт в standard/ запрещён (${ref.spec})`);
+        errors.push(`${rel}: invalid file:// import in standard/ is forbidden (${ref.spec})`);
         continue;
       }
       if (!target) continue;
       if (isWithin(target, srcDir)) {
-        errors.push(`${rel}: инструмент контроля standard/ не может импортировать код продукта (${ref.spec})`);
+        errors.push(`${rel}: a standard/ control tool cannot import product code (${ref.spec})`);
       } else if (!isWithin(target, absRoot)) {
-        errors.push(`${rel}: импорт standard/ выходит за пределы репозитория (${ref.spec})`);
+        errors.push(`${rel}: standard/ import leaves the repository (${ref.spec})`);
       }
     }
   }
@@ -1588,19 +1588,19 @@ function validateHostWebInternal(absRoot, errors) {
       const clean = stripQueryHash(ref.spec);
       const { target, invalidFileUrl } = resolveSpecTarget(file, clean);
       if (invalidFileUrl) {
-        errors.push(`${rel}: некорректный file:// импорт в хосте запрещён (${ref.spec})`);
+        errors.push(`${rel}: invalid file:// import in the host is forbidden (${ref.spec})`);
         continue;
       }
       if (!target || !isWithin(target, slicesDir)) continue;
       const slice = locate(relative(absRoot, target), rules().raw);
       if (!slice) {
-        if (ref.kind !== "import-meta-glob") errors.push(`${rel}: путь за пределами адреса среза: ${ref.spec}`);
+        if (ref.kind !== "import-meta-glob") errors.push(`${rel}: path outside the slice address: ${ref.spec}`);
         continue;
       }
       const sliceName = slice.name;
       const inner = slice.inner.replace(/\.(?:tsx?|jsx?|mjs|cjs)$/, "");
       if (!isAllowedHostSliceInner(inner, contractDir)) {
-        errors.push(`${rel}: хост импортирует внутренний модуль среза ${sliceName}: ${ref.spec} (допустимы ui/web/index, view, ${contractDir}/ и type)`);
+        errors.push(`${rel}: the host imports an internal slice module ${sliceName}: ${ref.spec} (allowed: ui/web/index, view, ${contractDir}/ and type)`);
       }
     }
   }
@@ -1630,7 +1630,7 @@ function validateHostRustInternal(absRoot, errors) {
       if (inTest(i)) continue;
       const owner = tokens[i].type === "string" ? sliceOfRoute(tokens[i].value) : undefined;
       if (owner) {
-        errors.push(`${rel}:${tokens[i].line ?? 1}: хост сервера ведёт маршрут среза ${owner} сам: ${tokens[i].value} (маршруты среза — в его logic/api.rs)`);
+        errors.push(`${rel}:${tokens[i].line ?? 1}: the server host serves a route of slice ${owner} itself: ${tokens[i].value} (slice routes belong in its logic/api.rs)`);
         continue;
       }
       let targetStr = null;
@@ -1651,7 +1651,7 @@ function validateHostRustInternal(absRoot, errors) {
       if (!targetStr) continue;
       const resolved = resolve(dirname(file), targetStr);
       if (isWithin(resolved, slicesDir) || /(?:^|\/)src\/slices\//.test(targetStr.replace(/\\/g, "/"))) {
-        errors.push(`${rel}:${tokens[i].line ?? 1}: хост сервера обходит build.rs через ${label} в ${targetStr}`);
+        errors.push(`${rel}:${tokens[i].line ?? 1}: the server host bypasses build.rs through ${label} in ${targetStr}`);
       }
     }
   }

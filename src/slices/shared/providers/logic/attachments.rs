@@ -556,7 +556,7 @@ pub(super) mod tests {
 
     const A: &str = "0123456789abcdef0123456789abcdef";
     const B: &str = "fedcba9876543210fedcba9876543210";
-    /// A voice message sent to mira (`голос.webm`, 4 bytes).
+    /// A voice message sent to mira (a webm of 4 bytes).
     const V: &str = "00112233445566778899aabbccddeeff";
     pub(in super::super) const PHOTO: &str = A;
     pub(in super::super) const VOICE: &str = V;
@@ -704,7 +704,7 @@ pub(super) mod tests {
         }
     }
 
-    /// message-media as it answers: A (`фото.png`, 5 bytes) was sent to mira; B is someone else's.
+    /// message-media as it answers: A (a png of 5 bytes) was sent to mira; B is someone else's.
     fn media(who: &Principal, op: &str, input: Value) -> Result<Value, OperationError> {
         assert_eq!(op, "export");
         assert!(!who.owner);

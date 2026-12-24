@@ -1,7 +1,6 @@
-//! Интеграционный аналог Go-теста TestCloseFinishesActiveWriteAndRejectsLateOperations.
-//! mmap и Close в Rust нет, их роль играет axum graceful_shutdown:
-//! shutdown ждёт запрос, который сейчас пишет, и отвергает новые соединения.
-//! Production-код не меняется, используется только Store::write_json_with_writer.
+//! Counterpart of the Go test TestCloseFinishesActiveWriteAndRejectsLateOperations. Rust has no mmap or Close;
+//! axum graceful_shutdown plays their part: it waits for the request being written and refuses new connections.
+//! Production code is untouched, only Store::write_json_with_writer is used.
 
 use super::Store;
 use axum::{Router, extract::State, http::StatusCode, routing::get, routing::post};
@@ -32,7 +31,7 @@ async fn write(State(s): State<St>) -> StatusCode {
             "turn.json",
             &json!({ "turn": "first last" }),
             move |tmp, target, data| {
-                // Запись началась, но результат ещё не опубликован (rename впереди).
+                // The write has started, the result is not published yet (rename ahead).
                 if let Some(e) = entered.take() {
                     let _ = e.send(());
                 }
@@ -93,7 +92,7 @@ async fn shutdown_waits_for_active_write_rejects_new_and_data_survives_reopen() 
             .await
     });
 
-    // Активная запись: ждём, пока writer реально начал работу.
+    // Wait until the writer has really started.
     let active = {
         let url = format!("{base}/write");
         tokio::spawn(async move { client().post(url).send().await })
@@ -103,17 +102,16 @@ async fn shutdown_waits_for_active_write_rejects_new_and_data_survives_reopen() 
         .expect("writer did not start")
         .unwrap();
 
-    // Запускаем shutdown посреди записи.
+    // Shut down in the middle of the write.
     stop_tx.send(()).unwrap();
 
-    // Новые соединения в итоге отвергаются.
     let deadline = Instant::now() + Duration::from_secs(3);
     while client().get(format!("{base}/ping")).send().await.is_ok() {
         assert!(Instant::now() < deadline, "new connections still accepted");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 
-    // Shutdown ждёт активный запрос, а результат ещё не опубликован.
+    // Shutdown waits for the active request; the result is still unpublished.
     assert!(
         tokio::time::timeout(Duration::from_millis(200), &mut server)
             .await
@@ -122,7 +120,7 @@ async fn shutdown_waits_for_active_write_rejects_new_and_data_survives_reopen() 
     );
     assert!(store.read_json::<Value>("turn.json").unwrap().is_none());
 
-    // Отпускаем запись: запрос завершается успешно, затем останавливается сервер.
+    // Release the write: the request succeeds, then the server stops.
     release_tx.send(()).unwrap();
     let resp = tokio::time::timeout(Duration::from_secs(5), active)
         .await
@@ -136,7 +134,7 @@ async fn shutdown_waits_for_active_write_rejects_new_and_data_survives_reopen() 
         .unwrap()
         .unwrap();
 
-    // Переоткрытие: новый Store читает то, что записал завершённый запрос.
+    // A new Store reads what the finished request wrote.
     let reopened = Store::new(dir.clone(), quota);
     assert_eq!(
         reopened.read_json::<Value>("turn.json").unwrap(),

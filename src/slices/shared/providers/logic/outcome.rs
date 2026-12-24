@@ -116,7 +116,7 @@ fn kept(
                 return Outcome::NotSent;
             }
             // Only a letter older than the marks is looked for by its words, and only one long enough to be
-            // told from another: "да" stands inside "да, сделай".
+            // told from another: a bare "yes" stands inside "yes, do it".
             let older = replays.marking_since().is_some_and(|from| since < from);
             let target = claude().filter(|_| older && text.chars().count() >= TOLD_APART);
             let Some(target) = target else {

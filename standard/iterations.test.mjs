@@ -107,7 +107,7 @@ test("root-cause 1/2/3-strike rule persists across restart, rename, author switc
     { statePath },
   );
   assert.equal(missingPrior.ok, false);
-  assert.match(missingPrior.errors.join("\n"), /prior-decision|предыдущее решение/i);
+  assert.match(missingPrior.errors.join("\n"), /prior-decision|previous decision/i);
 
   // Different cause in the SAME file/context does NOT collide with missing-realpath
   const otherCause = startIteration(
@@ -429,7 +429,7 @@ test("real CLI integration: check.mjs and feature.mjs automatically enforce and 
     encoding: "utf8",
   });
   assert.equal(blockedCheck.status, 2);
-  assert.match(blockedCheck.stderr, /пересмотр|escalated|заблокирована/i);
+  assert.match(blockedCheck.stderr, /review|escalated|blocked/i);
 
   const blockedFeature = spawnSync(process.execPath, ["standard/feature.mjs", "add", "shared/never-created"], {
     cwd: REPO_ROOT,
@@ -437,7 +437,7 @@ test("real CLI integration: check.mjs and feature.mjs automatically enforce and 
     encoding: "utf8",
   });
   assert.equal(blockedFeature.status, 2);
-  assert.match(blockedFeature.stderr, /пересмотр|заблокирована/i);
+  assert.match(blockedFeature.stderr, /review|blocked/i);
 
   // Missing value for --iteration (or action name after --iteration) fails closed in both check.mjs and feature.mjs
   assert.equal(spawnSync(process.execPath, ["standard/check.mjs", "--iteration"], { cwd: REPO_ROOT, encoding: "utf8" }).status, 1);

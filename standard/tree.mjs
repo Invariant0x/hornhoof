@@ -43,7 +43,7 @@ function checkSymlinks(dir, rel, errors) {
   for (const entry of entries(dir)) {
     if (R.root.products.has(entry.name)) continue;
     const path = `${rel}/${entry.name}`;
-    if (entry.isSymbolicLink()) errors.push(`${path}: симлинк запрещён в дереве (src, standard, stack, decisions)`);
+    if (entry.isSymbolicLink()) errors.push(`${path}: a symlink is forbidden in the tree (src, standard, stack, decisions)`);
     else if (entry.isDirectory()) checkSymlinks(join(dir, entry.name), path, errors);
   }
 }
@@ -55,55 +55,55 @@ function checkEmptyFolders(dir, rel, errors) {
     if (entry.isDirectory()) files += checkEmptyFolders(join(dir, entry.name), `${rel}/${entry.name}`, errors);
     else files++;
   }
-  if (!files) errors.push(`${rel}: пустая папка`);
+  if (!files) errors.push(`${rel}: empty folder`);
   return files;
 }
 
 function checkSlice(root, name, errors, ids) {
   const base = `${R.slice.root}/${name}`;
   const dir = join(root, base);
-  if (lstatSync(dir).isSymbolicLink()) { errors.push(`${base}: срез не может быть симлинком`); return; }
+  if (lstatSync(dir).isSymbolicLink()) { errors.push(`${base}: a slice cannot be a symlink`); return; }
   for (const entry of entries(dir)) {
-    if (entry.name.startsWith(".")) { errors.push(`${base}/${entry.name}: лишний узел в срезе`); continue; }
+    if (entry.name.startsWith(".")) { errors.push(`${base}/${entry.name}: extra node in a slice`); continue; }
     if (!R.slice.nodeNames.has(entry.name)) {
-      errors.push(`${base}/${entry.name}: лишний узел в срезе (допустимы ${[...R.slice.nodeNames].map((n) => (R.slice.nodes[n].kind === "dir" ? `${n}/` : n)).join(", ")})`);
+      errors.push(`${base}/${entry.name}: extra node in a slice (allowed: ${[...R.slice.nodeNames].map((n) => (R.slice.nodes[n].kind === "dir" ? `${n}/` : n)).join(", ")})`);
     } else if (R.slice.nodes[entry.name].kind === "file" ? !entry.isFile() : !entry.isDirectory()) {
-      errors.push(`${base}/${entry.name}: неверный тип узла`);
+      errors.push(`${base}/${entry.name}: wrong node type`);
     }
   }
   if (existsSync(join(dir, "ui"))) {
     for (const entry of entries(join(dir, "ui"))) {
-      if (!entry.isDirectory() || !R.slice.uiTargets.has(entry.name)) errors.push(`${base}/ui/${entry.name}: цель клиента не из перечня (${[...R.slice.uiTargets].join(", ")})`);
+      if (!entry.isDirectory() || !R.slice.uiTargets.has(entry.name)) errors.push(`${base}/ui/${entry.name}: client target not in the list (${[...R.slice.uiTargets].join(", ")})`);
     }
   }
   for (const [path, why] of R.slice.required) {
-    if (!existsSync(join(dir, path))) errors.push(`${base}/${path}: нет обязательного узла (${why})`);
+    if (!existsSync(join(dir, path))) errors.push(`${base}/${path}: required node is missing (${why})`);
   }
   for (const file of walkFiles(dir, base)) {
     const parts = file.rel.slice(base.length + 1).split("/");
-    if (parts.slice(0, -1).some((part, i) => R.slice.bannedNames.has(part) && !(parts[i - 1] === "ui" && R.slice.uiTargets.has(part)))) errors.push(`${file.rel}: каталог-свалка в срезе`);
+    if (parts.slice(0, -1).some((part, i) => R.slice.bannedNames.has(part) && !(parts[i - 1] === "ui" && R.slice.uiTargets.has(part)))) errors.push(`${file.rel}: dumping-ground folder in a slice`);
   }
   // The full public ID is the path from the slice root.
   const passport = join(dir, "feature.json");
   if (existsSync(passport)) {
     let meta;
-    try { meta = JSON.parse(readFileSync(passport, "utf8")); } catch { errors.push(`${base}/feature.json: не JSON`); return; }
+    try { meta = JSON.parse(readFileSync(passport, "utf8")); } catch { errors.push(`${base}/feature.json: not JSON`); return; }
     const keys = Object.keys(meta ?? {});
-    if (!meta || typeof meta !== "object" || Array.isArray(meta)) { errors.push(`${base}/feature.json: нужен объект`); return; }
+    if (!meta || typeof meta !== "object" || Array.isArray(meta)) { errors.push(`${base}/feature.json: an object is required`); return; }
     const screen = R.slice.screen;
     if (screen) {
       const value = meta[screen.flag];
       const file = join(dir, screen.file);
-      if (value !== undefined && typeof value !== "boolean") errors.push(`${base}/feature.json: ${screen.flag} ожидает true или false`);
-      if (value === true && (!existsSync(file) || !lstatSync(file).isFile())) errors.push(`${base}/${screen.file}: нет объявленного экрана`);
-      if (value === false && existsSync(file)) errors.push(`${base}/${screen.file}: экран противоречит паспорту среза`);
+      if (value !== undefined && typeof value !== "boolean") errors.push(`${base}/feature.json: ${screen.flag} expects true or false`);
+      if (value === true && (!existsSync(file) || !lstatSync(file).isFile())) errors.push(`${base}/${screen.file}: the declared screen is missing`);
+      if (value === false && existsSync(file)) errors.push(`${base}/${screen.file}: the screen contradicts the slice passport`);
     }
-    if (keys[0] !== "id") errors.push(`${base}/feature.json: поле id должно быть первым`);
+    if (keys[0] !== "id") errors.push(`${base}/feature.json: the id field must be first`);
     const match = typeof meta.id === "string" ? meta.id.match(R.slice.idPattern) : null;
-    if (!match) errors.push(`${base}/feature.json: недопустимый id ${JSON.stringify(meta.id)}`);
-    else if (meta.id !== name) errors.push(`${base}/feature.json: путь ${name} не совпадает с id ${meta.id}`);
+    if (!match) errors.push(`${base}/feature.json: invalid id ${JSON.stringify(meta.id)}`);
+    else if (meta.id !== name) errors.push(`${base}/feature.json: path ${name} does not match id ${meta.id}`);
     if (match) {
-      if (ids.has(meta.id)) errors.push(`${base}/feature.json: id ${meta.id} уже занят срезом ${ids.get(meta.id)}`);
+      if (ids.has(meta.id)) errors.push(`${base}/feature.json: id ${meta.id} is already taken by slice ${ids.get(meta.id)}`);
       else ids.set(meta.id, name);
     }
   }
@@ -116,14 +116,14 @@ function sourceErrors(file) {
     const errors = [];
     readFileSync(file.full, "utf8").split(/\r?\n/).forEach((line, index) => {
       if (line.trim() && !line.trimStart().startsWith("#") && !/^[A-Za-z_][A-Za-z0-9_]*=(?:|<[^>]*>)\s*$/.test(line)) {
-        errors.push(`${file.rel}:${index + 1}: шаблон переменных не должен содержать значений (только NAME= или NAME=<описание>)`);
+        errors.push(`${file.rel}:${index + 1}: a variable template must hold no values (only NAME= or NAME=<description>)`);
       }
     });
     return errors;
   }
   const data = dataPaths.some((path) => file.rel === path || file.rel.endsWith(`/${path}`) || file.rel.includes(`/${path}/`));
   if (data || exclude.some((pattern) => pattern.test(file.name))) {
-    return [`${file.rel}: секрет или данные установки не входят в исходники (ключи, пароли, базы и данные работающей установки хранятся вне дерева)`];
+    return [`${file.rel}: a secret or installation data does not belong in the sources (keys, passwords, databases and data of a running installation are kept outside the tree)`];
   }
   return [];
 }
@@ -147,7 +147,7 @@ export function brokenLinks(root, files) {
       const target = normalize(join(dirname(file), path));
       const line = prose.slice(0, match.index).split("\n").length;
       if (target.startsWith("..") || !existsSync(join(root, target))) {
-        errors.push(`${file}:${line}: ссылка ведёт в несуществующий путь: ${url}`);
+        errors.push(`${file}:${line}: the link leads to a non-existent path: ${url}`);
       } else if (!references.has(target)) {
         references.set(target, file + ":" + line);
       }
@@ -162,14 +162,14 @@ function ignoredLinks(root, refs) {
   if (!refs.size) return [];
   const repo = spawnSync("git", ["rev-parse", "--is-inside-work-tree"], { cwd: root, encoding: "utf8" });
   if (repo.status !== 0 || repo.stdout.trim() !== "true") {
-    return existsSync(join(root, ".git")) ? ["Git не смог проверить доступность файлов документации"] : [];
+    return existsSync(join(root, ".git")) ? ["Git could not check that documentation files are available"] : [];
   }
   const input = [...refs.keys()].join("\0") + "\0";
   const result = spawnSync("git", ["check-ignore", "--stdin", "-z"], { cwd: root, input, encoding: "utf8" });
   if (result.status === 1) return [];
   if (result.status !== 0) return ["git check-ignore: " + (result.error?.message ?? result.stderr.trim())];
   return result.stdout.split("\0").filter(Boolean).map((path) =>
-    refs.get(path) + ": " + path + " скрыт правилами .gitignore и не попадёт в чистую копию");
+    refs.get(path) + ": " + path + " is hidden by .gitignore rules and will not be in a clean copy");
 }
 
 // A mention of a folder of the tree before the move sends the reader nowhere (Neon M01 D2). Which folders those are
@@ -183,12 +183,12 @@ export function staleMentions(root, files) {
   for (const file of files) {
     readFileSync(join(root, file), "utf8").split("\n").forEach((line, index) => {
       const match = R.deprecated.mentions ? line.match(R.deprecated.mentions) : null;
-      if (match) errors.push(`${file}:${index + 1}: старый путь до переноса: ${match[1]} — назовите место в src/, stack/ или standard/`);
+      if (match) errors.push(`${file}:${index + 1}: old path from before the move: ${match[1]}: name the place in src/, stack/ or standard/`);
       for (const [, top, rest] of line.matchAll(MOVED_MENTION)) {
         if (!Object.hasOwn(R.deprecated.moved, top)) continue;
         const path = rest.replace(/[./]+$/, "");
         if (path && existsSync(join(root, R.deprecated.moved[top], path))) {
-          errors.push(`${file}:${index + 1}: старый путь до переноса: ${top}/${path} — теперь ${R.deprecated.moved[top]}/${path}`);
+          errors.push(`${file}:${index + 1}: old path from before the move: ${top}/${path}, now ${R.deprecated.moved[top]}/${path}`);
         }
       }
     });
@@ -212,7 +212,7 @@ function scanTop(root, top, errors) {
     const [dir, rel] = stack.pop();
     for (const entry of entries(dir)) {
       if (R.root.products.has(entry.name) || !entry.isDirectory()) continue;
-      if (R.bannedNames.has(entry.name)) errors.push(`${rel}/${entry.name}: каталог-свалка запрещён`);
+      if (R.bannedNames.has(entry.name)) errors.push(`${rel}/${entry.name}: dumping-ground folder is forbidden`);
       stack.push([join(dir, entry.name), `${rel}/${entry.name}`]);
     }
   }
@@ -221,11 +221,11 @@ function scanTop(root, top, errors) {
   for (const file of walkFiles(join(root, top), top)) {
     errors.push(...sourceErrors(file));
     if (file.rel.startsWith("standard/template/") || /\.(?:png|jpe?g|glb|gltf|woff2?|mp3|ogg|wav|webp|bin|sculta|ico)$/i.test(file.name)) continue;
-    if (isStub(file.name, readFileSync(file.full, "utf8"))) errors.push(`${file.rel}: пустая заглушка`);
+    if (isStub(file.name, readFileSync(file.full, "utf8"))) errors.push(`${file.rel}: empty stub`);
   }
 }
 
-/** The branch of a target the project does not declare (M03.md п.32: unused branches are not created): data `kinds.<kind>.branches`. */
+/** The branch of a target the project does not declare (M03.md item 32: unused branches are not created): data `kinds.<kind>.branches`. */
 export function targetBranchErrors({ root = ".", rules } = {}) {
   let derived;
   try { derived = rulesFor(root, { rules }); } catch (error) { if (error instanceof CanonSourceError) return []; throw error; }
@@ -245,8 +245,8 @@ export function targetBranchErrors({ root = ".", rules } = {}) {
       for (const entry of entries(join(root, base))) {
         if (!entry.isDirectory()) continue;
         const where = `${base}/${entry.name}`;
-        if (kindTargets.includes(entry.name) && !projectTargets.includes(entry.name)) errors.push(`${where}: ветвь цели ${entry.name} без цели в project.json`);
-        else if (branches.shared && entry.name === branches.shared.name && projectTargets.length < branches.shared.min) errors.push(`${where}: ветвь ${entry.name} допустима при ${branches.shared.min} и более целях, в project.json их ${projectTargets.length}`);
+        if (kindTargets.includes(entry.name) && !projectTargets.includes(entry.name)) errors.push(`${where}: branch of target ${entry.name} without that target in project.json`);
+        else if (branches.shared && entry.name === branches.shared.name && projectTargets.length < branches.shared.min) errors.push(`${where}: branch ${entry.name} is allowed with ${branches.shared.min} or more targets, project.json has ${projectTargets.length}`);
       }
     }
   }
@@ -262,11 +262,11 @@ function checkApp(src, errors) {
   services.delete("main");
   for (const file of walkFiles(join(src, "app"), "src/app")) {
     if (R.appRuleFiles.test(file.name) && file.rel.startsWith("src/app/server/")) {
-      errors.push(`${file.rel}: правило данных принадлежит срезу (logic/), а не серверу`);
+      errors.push(`${file.rel}: a data rule belongs to the slice (logic/), not to the server`);
     }
     const module = file.rel.match(/^src\/app\/server\/src\/([^/]+?)(?:\.rs$|\/)/)?.[1];
     if (services.has(module)) {
-      errors.push(`${file.rel}: платформенный сервис сервера принадлежит src/platform/server, а не приложению`);
+      errors.push(`${file.rel}: a server platform service belongs in src/platform/server, not in the application`);
     }
   }
 }
@@ -281,10 +281,10 @@ export function treeErrors({ root = ".", rules } = {}) {
   const errors = [...targetBranchErrors({ root, rules })];
   for (const entry of entries(root)) {
     if (R.root.products.has(entry.name)) continue;
-    if (entry.isSymbolicLink()) { errors.push(`${entry.name}: симлинк в корне запрещён`); continue; }
+    if (entry.isSymbolicLink()) { errors.push(`${entry.name}: a symlink in the root is forbidden`); continue; }
     if (entry.isFile() && R.root.files.has(entry.name)) continue;
     if (entry.isDirectory() && R.root.dirs.has(entry.name)) continue;
-    errors.push(`${entry.name}: не входит в перечень корня${entry.isDirectory() ? " (старые папки workspace, worlds, core, infrastructure запрещены)" : ""}`);
+    errors.push(`${entry.name}: not in the root list${entry.isDirectory() ? " (the old folders workspace, worlds, core, infrastructure are forbidden)" : ""}`);
   }
 
   const src = join(root, "src");
@@ -293,7 +293,7 @@ export function treeErrors({ root = ".", rules } = {}) {
       const dir = parent ? join(src, parent) : src;
       if (!existsSync(dir)) continue;
       for (const entry of entries(dir)) {
-        if (!entry.isDirectory() || !names.includes(entry.name)) errors.push(`src/${parent ? parent + "/" : ""}${entry.name}: не входит в дерево (${names.join(", ")})`);
+        if (!entry.isDirectory() || !names.includes(entry.name)) errors.push(`src/${parent ? parent + "/" : ""}${entry.name}: not part of the tree (${names.join(", ")})`);
       }
     }
     const ids = new Map();
@@ -305,7 +305,7 @@ export function treeErrors({ root = ".", rules } = {}) {
   const documents = markdownFiles(root);
   errors.push(...brokenLinks(root, documents), ...staleMentions(root, documents));
   for (const file of walkFiles(join(root, "decisions"), "decisions")) {
-    if (!R.decisionFiles.test(file.name)) errors.push(`${file.rel}: в decisions/ ${R.decisionsRole[0].toLowerCase()}${R.decisionsRole.slice(1)}`);
+    if (!R.decisionFiles.test(file.name)) errors.push(`${file.rel}: in decisions/ ${R.decisionsRole[0].toLowerCase()}${R.decisionsRole.slice(1)}`);
   }
   return errors;
 }

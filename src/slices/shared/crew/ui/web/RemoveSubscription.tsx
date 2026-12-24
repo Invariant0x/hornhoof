@@ -32,7 +32,7 @@ export async function takeOff(data: Directory, records: Connection[], remove: Pr
   return { gone };
 }
 
-/** F100: «Удалить» of a subscription, on every computer it lives on. */
+/** F100: "Delete" of a subscription, on every computer it lives on. */
 export function RemoveSubscription({ data, item, change, locked, remove, done }: Props) {
   const words = useCrewCopy();
   const [asked, ask] = useState(false);

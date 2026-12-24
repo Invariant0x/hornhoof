@@ -1,16 +1,16 @@
-# Работа с проектом «{{title}}»
+# Working on project "{{title}}"
 
-Пиши пользователю по-русски, если он не выбрал другой язык. Прежде чем создать файл, найди его место по таблице ниже. Свои варианты дерева не вводи: канон меняет только владелец системы.
+Write to the user in Russian unless they chose another language. Before creating a file, find its place in the table below. Do not introduce your own tree variants: only the system owner changes the canon.
 
 <!-- canon:begin -->
 <!-- canon:end -->
 
-Проверка проекта идёт вне этой папки: `canon-check <корень проекта> --stage feature`. Результат внутри проекта доверия не даёт.
+The project is checked outside this folder: `canon-check <project root> --stage feature`. A result inside the project gives no trust.
 
-Решения проекта — `decisions/<id>.md`, запуски — `runs/<id>/README.md`; эти папки появляются с первой записью. `access.json` ограничивает выдачу инструментом; настоящая раздельность — отдельный корень с отдельными правами.
+Project decisions are `decisions/<id>.md`, runs `runs/<id>/README.md`; these folders appear with the first record. `access.json` limits what the tool hands out; real separation is a separate root with separate permissions.
 
-## Конечные итерации (P4)
+## Finite iterations (P4)
 
-- Одна итерация — одна подтверждённая проблема с зафиксированными целью, базой, замером/дефектом, областью (`scope`), бюджетом и условием остановки (`node standard/iterations.mjs start --spec <файл>`). Состояние хранится в `.history/iterations.json` и переживает перезапуск.
-- По одной первопричине `(cause, context)` 1-й случай — воспроизведение и проверка, 2-й — анализ с предыдущим решением, 3-й — запрет локальной заплатки до независимого пересмотра блока. Остановка по бюджету или отсутствию прогресса не блокирует независимые задачи (`node standard/iterations.mjs queue`).
-- Допустимы исходы `delivered`, `deleted` (удаление лишнего при сохранении гарантий) и `no-changes-needed` (без открытого дефекта). Исполнитель сдаёт только в `ready-for-review` и не ослабляет проверки.
+- One iteration is one confirmed problem with a recorded goal, base, measurement/defect, area (`scope`), budget and stop condition (`node standard/iterations.mjs start --spec <file>`). State is kept in `.history/iterations.json` and survives a restart.
+- For one root cause `(cause, context)`: 1st case, reproduce and check; 2nd, analyse with the previous decision; 3rd, a local patch is forbidden until an independent review of the block. A stop on budget or lack of progress does not block independent tasks (`node standard/iterations.mjs queue`).
+- Allowed outcomes: `delivered`, `deleted` (removing the superfluous while keeping guarantees) and `no-changes-needed` (no open defect). The executor hands in only as `ready-for-review` and does not weaken checks.

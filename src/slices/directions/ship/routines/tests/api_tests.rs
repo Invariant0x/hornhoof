@@ -937,7 +937,7 @@ fn the_agent_block_is_readable_by_the_owner_and_the_member_only() {
         let text = body["text"].as_str().unwrap();
         // The card shows the traits; the model gets the voice from the same ones.
         assert!(
-            text.starts_with("Характер на борту") && text.contains("\nТерпение "),
+            text.starts_with("Терпение ") && !text.contains('\n'),
             "{text}"
         );
         let (_, human) = send(&app, get("/character/m0", Some(access(true, false)))).await;

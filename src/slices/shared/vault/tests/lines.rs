@@ -144,7 +144,10 @@ async fn a_line_reads_and_rewrites_the_notes_of_its_own_agent_only() {
     assert_eq!(run(&lara, read.clone()).1, "");
     std::fs::write(&file, "x".repeat(32 * 1024 + 1)).unwrap();
     let (ok, said) = run(&ada, save);
-    assert!(!ok && said.contains("Заметки длиннее 32 КБ"), "{said}");
+    assert!(
+        !ok && said.contains("Notes are longer than 32 KB"),
+        "{said}"
+    );
     let told = asked(&vault, "ada", None, None, "", Some(&json!(true)));
     assert!(
         told["body"]["text"]
@@ -219,7 +222,7 @@ async fn on_a_computer_that_joined_a_ship_the_line_takes_from_the_ship_and_is_to
                 200,
                 json!({ "name": "GitHub", "login": "ship", "secret": "made-up" }),
             ),
-            _ => (403, json!({ "error": "Корабль не даёт ключи этому ходу" })),
+            _ => (403, json!({ "error": "The ship gives this turn no keys" })),
         };
         Some(Box::pin(async move { answer }))
     });
@@ -248,7 +251,11 @@ async fn on_a_computer_that_joined_a_ship_the_line_takes_from_the_ship_and_is_to
     );
     let refused = said(http.get(url)).await;
     assert_eq!(refused.0, 403);
-    assert!(refused.1.contains("Корабль не даёт"), "{}", refused.1);
+    assert!(
+        refused.1.contains("The ship gives this turn no keys"),
+        "{}",
+        refused.1
+    );
     assert_eq!(
         asked.lock().unwrap()[0],
         json!({ "agent": "ada", "name": "GitHub", "reason": "push" })

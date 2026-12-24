@@ -81,7 +81,7 @@ pub(super) fn letter(board: &Value, team: &[&Value]) -> Option<(String, String)>
             .join("\n")
     };
     let words = format!(
-        "No task is waiting in the queue.\nYour team:\n{}\nThe owner agreed to these sub-goals:\n{}\nTasks on the board:\n{}\nAdd tasks with the board's {{\"action\":\"tasks\"}} JSON, in the language of the sub-goals. When nothing is to be done, say so in words.",
+        "No task is waiting in the queue.\nYour team:\n{}\nThe owner agreed to these sub-goals:\n{}\nTasks on the board:\n{}\nAdd tasks with the board's {{\"action\":\"tasks\"}} JSON. When nothing is to be done, say so in words.",
         team.iter()
             .map(|m| format!(
                 "- {} «{}» {}",

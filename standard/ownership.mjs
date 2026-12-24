@@ -284,7 +284,7 @@ function scanFile(file, known, writers, pathWriters = new Set(), meta = emptyOwn
         call: last,
         index: entry.start,
         line: tokens[entry.start]?.line ?? 1,
-        misuse: `${last} переименован в use (as ${entry.alias})`,
+        misuse: `${last} is renamed in use (as ${entry.alias})`,
       });
     }
   }
@@ -299,7 +299,7 @@ function scanFile(file, known, writers, pathWriters = new Set(), meta = emptyOwn
     const line = tok.line ?? 1;
     const openIdx = skipTurbofish(tokens, i + 1);
     if (!(tokens[openIdx]?.type === "punct" && tokens[openIdx].value === "(")) {
-      found.push({ kind, key: null, call: tok.value, index: i, line, misuse: `${tok.value} взят как значение, а не вызван` });
+      found.push({ kind, key: null, call: tok.value, index: i, line, misuse: `${tok.value} is taken as a value, not called` });
       continue;
     }
     const args = callArgs(tokens, openIdx);
@@ -340,7 +340,7 @@ export function ownershipErrors({ root = ".", ids = null, rules: override } = {}
     const prefix = sliceStoragePrefix(id);
     const prev = byPrefix.get(prefix);
     if (prev && prev !== id) {
-      errors.push(`${id}: префикс хранилища «${prefix}» совпадает с ${prev}`);
+      errors.push(`${id}: storage prefix "${prefix}" clashes with ${prev}`);
     } else {
       byPrefix.set(prefix, id);
     }
@@ -379,42 +379,42 @@ export function ownershipErrors({ root = ".", ids = null, rules: override } = {}
     for (const { rel, isProdLogic, writes } of perFile) {
       for (const write of writes) {
         if (write.misuse) {
-          errors.push(`${id}: ${rel}:${write.line}: ${write.misuse} — запись в документы должна быть видна как прямой вызов`);
+          errors.push(`${id}: ${rel}:${write.line}: ${write.misuse}: a document write must be visible as a direct call`);
           continue;
         }
         if (write.kind === "owner") {
           if (isProdLogic && !write.inTest && ownership.dataBinders.has(write.call) && sliceHasProdCustomStore) {
-            errors.push(`${id}: ${rel}:${write.line}: привязка ${write.call}(…) поверх произвольного ${customCtorLabel}(…) в продакшен-коде запрещена`);
+            errors.push(`${id}: ${rel}:${write.line}: binding ${write.call}(…) over an arbitrary ${customCtorLabel}(…) is forbidden in production code`);
             continue;
           }
           if (write.key === id) continue;
           const entry = frozen.find((item) => item.owner === id && item.key === write.key && rel.endsWith(item.file));
           if (entry) { used.add(entry); continue; }
           errors.push(write.key === null
-            ? `${id}: ${rel}:${write.line}: ключ записи ${write.call}(…) не задан литералом или константой среза`
-            : `${id}: ${rel}:${write.line}: запись в чужой ключ ${write.key} (владелец — только срез с таким id)`);
+            ? `${id}: ${rel}:${write.line}: the write key of ${write.call}(…) is not given as a literal or constant of the slice`
+            : `${id}: ${rel}:${write.line}: write to another's key ${write.key} (the owner is only the slice with that id)`);
           continue;
         }
         if (write.unboundStore) {
-          errors.push(`${id}: ${rel}:${write.line}: непривязанный вызов ${rawTypeLabel}::${write.call}(…) запрещён — используйте привязку через ${binderHint}`);
+          errors.push(`${id}: ${rel}:${write.line}: unbound call ${rawTypeLabel}::${write.call}(…) is forbidden: bind through ${binderHint}`);
           continue;
         }
         if (write.key === null) {
           if (!hasSliceBinding) {
-            errors.push(`${id}: ${rel}:${write.line}: динамическая запись ${write.call}(…) без привязки к владельцу среза (${binderHint})`);
+            errors.push(`${id}: ${rel}:${write.line}: dynamic write ${write.call}(…) without binding to the slice owner (${binderHint})`);
           }
           continue;
         }
         if (isValidSlicePath(write.key, id, ownership, { allowPrivateLeaf })) continue;
         const entry = frozen.find((item) => item.owner === id && item.key === write.key && rel.endsWith(item.file));
         if (entry) { used.add(entry); continue; }
-        errors.push(`${id}: ${rel}:${write.line}: запись в чужой или служебный путь ${write.key} (владелец — ${id})`);
+        errors.push(`${id}: ${rel}:${write.line}: write to another's or a service path ${write.key} (the owner is ${id})`);
       }
     }
   }
   if (!ids) {
     for (const entry of frozen) {
-      if (!used.has(entry)) errors.push(`standard/frozen.json: запись ${entry.owner} → ${entry.key} больше ничему не соответствует; уберите её`);
+      if (!used.has(entry)) errors.push(`standard/frozen.json: entry ${entry.owner} → ${entry.key} no longer matches anything; remove it`);
     }
   }
   return errors;

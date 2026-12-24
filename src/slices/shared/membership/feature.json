@@ -1,14 +1,14 @@
 {
   "id": "shared/membership",
   "screen": true,
-  "title": "Войти и пригласить человека",
+  "title": "Sign in and invite a person",
   "acceptance": [
-    "Для входа и смены адреса письма с простого адреса получают имя отправителя Hornhoof. Адрес остаётся тем, который настроен в почтовой службе. Формат соответствует Cloudflare или Resend.",
-    "Первый владелец регистрируется локально по имени и почте. Сохранённые профили прежнего формата доступны без запроса пароля.",
-    "Вход по почте возвращает нейтральный ответ. Одноразовая ссылка действует 10 минут в своей области доступа. Старые ссылки владельца теряют силу при смене почты.",
-    "Без настроенной почты локальный владелец может получить ссылку командой установщика. Внешний посетитель видит просьбу обратиться к владельцу.",
-    "Владелец приглашает нового участника на 24 часа или выдаёт уже зарегистрированному участнику ссылку для входа. Ссылку можно отозвать до первого использования.",
-    "В настройках участник видит свою почту. До подтверждения ссылки на новом адресе действует прежний адрес. Ссылка другого участника, повторная ссылка и занятый адрес не меняют учётную запись.",
-    "Капитан убирает человека из «Команды»: сначала кончается его вход, затем уходят его подписки и компьютеры, агенты остаются без подписки. Повторное нажатие доделывает начатое. Приглашённый снова приходит как новый."
+    "Sign-in and address-change letters from a plain address get the sender name Hornhoof. The address stays as configured in the mail service. The format matches Cloudflare or Resend.",
+    "The first owner registers locally by name and email. Saved profiles of the old format are available without a password request.",
+    "Email sign-in returns a neutral response. A one-time link is valid 10 minutes in its access scope. Old owner links stop working when the email changes.",
+    "Without configured mail the local owner can get a link by an installer command. An outside visitor sees a request to contact the owner.",
+    "The owner invites a new member for 24 hours or gives a registered member a sign-in link. A link can be revoked before first use.",
+    "In settings a member sees their email. Until the link at the new address is confirmed the old address stays. Another member's link, a reused link and a taken address do not change the account.",
+    "The captain removes a person from «Команда»: first their sign-in ends, then their subscriptions and computers go, agents are left without a subscription. Pressing again finishes what was started. An invited person comes back as new."
   ]
 }

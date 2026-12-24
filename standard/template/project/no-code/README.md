@@ -1,5 +1,5 @@
 # {{title}}
 
-Проект без кода, создан по канону версии {{version}}. Идентификатор: `{{project_id}}`.
+Project without code, created by canon version {{version}}. Identifier: `{{project_id}}`.
 
-Работа идёт через решения и запуски: что решено и почему, что было запущено и с каким результатом. Подробности — в [AGENTS.md](AGENTS.md).
+Work goes through decisions and runs: what was decided and why, what was run and with what result. Details in [AGENTS.md](AGENTS.md).

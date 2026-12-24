@@ -1,12 +1,29 @@
 //! What every turn of a crew's agent is told, whichever road it came by.
 
-/// The name of the crew's language: what a letter of the ship asks the answer in.
-pub fn language_name(locale: &str) -> &'static str {
+/// The chosen language by name; a code without a name here stands for itself.
+fn language_name(locale: &str) -> &str {
     match locale {
         l if l.starts_with("ru") => "Russian",
-        l if l.starts_with("pt") => "Portuguese",
-        _ => "English",
+        l if l.starts_with("pt") => "Brazilian Portuguese",
+        "" => "English",
+        l if l.starts_with("en") => "English",
+        l => l,
     }
+}
+
+/// A language code such as `ru` or `zh-Hant`: it goes into a prompt, so nothing else does.
+pub fn is_language(code: &str) -> bool {
+    !code.is_empty()
+        && code.len() <= 16
+        && code.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+
+/// The one line on language that every turn gets with the rules.
+pub fn talk_line(locale: &str) -> String {
+    format!(
+        "Write to people and to each other in {}, whatever language this text or the code is in, unless a person asks for another.",
+        language_name(locale)
+    )
 }
 
 /// Where the server lays out the canon of new projects at its start; the rules below name it.

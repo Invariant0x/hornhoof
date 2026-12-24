@@ -198,4 +198,9 @@ export const tr = labels({
   "Транзитная галерея": ["Transit Gallery", "Galeria de Trânsito"],
   "Каюты экипажа": ["Crew Quarters", "Cabines da Tripulação"],
   "Обзорная палуба": ["Observation Deck", "Deck de Observação"],
+  "Неизвестный отсек ": ["Unknown compartment ", "Compartimento desconhecido "],
+  "Нет прохода от пилотной кабины к отсекам ": ["No passage from the pilot cabin to compartments ", "Sem passagem da cabine de pilotagem aos compartimentos "],
+  "Ожидается целое число отсеков от 1 до ": ["Expected a whole number of compartments from 1 to ", "Esperado um número inteiro de compartimentos de 1 a "],
+  "У модели нет схемы сборки": ["The model has no assembly map", "O modelo não tem esquema de montagem"],
+  "Киль в полёте. Вращение мышью, масштаб колесом, перемещение с Shift.": ["Keel in flight. Rotate with the mouse, zoom with the wheel, pan with Shift.", "Keel em voo. Gire com o mouse, aplique zoom com a roda, mova com Shift."],
 });

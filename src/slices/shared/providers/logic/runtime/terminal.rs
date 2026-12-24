@@ -1227,7 +1227,7 @@ mod tests {
     #[test]
     fn split_utf8_cyrillic_and_large_frames_preserve_all_output() {
         let mut pend = Vec::new();
-        // Split "П" (0xD0 0x9F) and "🚀" (0xF0 0x9F 0x9A 0x80) across separate %output payloads.
+        // Split a Cyrillic letter (0xD0 0x9F) and "🚀" (0xF0 0x9F 0x9A 0x80) across separate %output payloads.
         unescape(br"\033[32m\320", &mut pend);
         let p1 = take_text(&mut pend);
         assert_eq!(p1, "\x1b[32m");

@@ -75,35 +75,35 @@ async function types(ids, full) {
 
 async function check(targets) {
   const plan = buildCheckPlan(targets);
-  if (plan.mode === "empty") { console.log("Изменений кода нет."); return; }
-  console.log("Проверка:", targets.join(", "));
+  if (plan.mode === "empty") { console.log("No code changes."); return; }
+  console.log("Checking:", targets.join(", "));
 
   if (plan.mode === "canon") {
     validateCanon();
     validateBoundaries(["all"]);
-    console.log("Дерево, владение данными и повторы кода прошли проверку");
+    console.log("Tree, data ownership and duplicate code passed the check");
     const frozen = frozenReport().lines;
-    console.log(frozen.length ? "Заморожено (standard/frozen.json):\n  " + frozen.join("\n  ") : "Заморожено (standard/frozen.json): нет");
+    console.log(frozen.length ? "Frozen (standard/frozen.json):\n  " + frozen.join("\n  ") : "Frozen (standard/frozen.json): none");
     return;
   }
 
   if (plan.mode === "clean") {
     validateClean();
-    console.log("Структура и границы в чистой копии HEAD прошли проверку");
+    console.log("Structure and boundaries of a clean copy of HEAD passed the check");
     return;
   }
 
   if (plan.mode === "merged") {
-    if (!targets[1]) throw new Error("Укажите ветку или SHA: npm run check -- merged <ветка>");
+    if (!targets[1]) throw new Error("Name a branch or SHA: npm run check -- merged <branch>");
     validateMerged(targets[1]);
-    console.log(`Объединённая версия с ${targets[1]}: OK`);
+    console.log(`Version merged with ${targets[1]}: OK`);
     return;
   }
 
   if (plan.mode === "packages") {
     const result = assertPackagesClean();
     console.log(
-      `Аудит пакетов: OK · npm (${result.npm.dependencies.length} runtime, ${result.npm.devDependencies.length} dev) · Cargo (${result.cargo.members.length} crates)`,
+      `Package audit: OK · npm (${result.npm.dependencies.length} runtime, ${result.npm.devDependencies.length} dev) · Cargo (${result.cargo.members.length} crates)`,
     );
     return;
   }
@@ -116,7 +116,7 @@ async function check(targets) {
   if (plan.mode === "quality") {
     const report = auditQuality({ base: targets[1] || "HEAD" });
     console.log(formatQualityReport(report));
-    if (!report.ok) throw new Error("Проверка качества кода выявила блокирующие нарушения");
+    if (!report.ok) throw new Error("The code quality check found blocking violations");
     return;
   }
 
@@ -152,7 +152,7 @@ function stripIterationFlag(argv) {
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--iteration") {
       const next = argv[i + 1];
-      if (!next || next.startsWith("-")) throw new Error("Флаг --iteration требует идентификатор итерации");
+      if (!next || next.startsWith("-")) throw new Error("The --iteration flag needs an iteration id");
       iterationId = argv[++i];
     } else {
       cleaned.push(argv[i]);
@@ -173,7 +173,7 @@ function recordIterationCheck(iterationId, base, cleaned, startedAt, checkError)
     touchedPaths,
   });
   if (!recorded.ok) {
-    console.error(`Остановка итерации «${iterationId}»: ${recorded.errors.join("\n")}`);
+    console.error(`Iteration "${iterationId}" stopped: ${recorded.errors.join("\n")}`);
     return recorded.exitCode;
   }
   return 0;
@@ -192,13 +192,13 @@ async function runCli() {
   const { iterationId, cleaned } = stripIterationFlag(rawArgs);
   const [target = "changed", base, ...rest] = cleaned;
   if (rest.length || (!["changed", "quality", "merged"].includes(target) && base)) {
-    throw new Error("Укажите одну цель проверки");
+    throw new Error("Name one check target");
   }
   let iterationBase = null;
   if (iterationId) {
     const gate = assertIterationRunnable(iterationId);
     if (!gate.ok) {
-      console.error(`Отказ по итерации «${iterationId}»: ${gate.reason}`);
+      console.error(`Iteration "${iterationId}" refused: ${gate.reason}`);
       process.exitCode = gate.exitCode;
       return;
     }

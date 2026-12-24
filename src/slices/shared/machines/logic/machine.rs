@@ -387,7 +387,7 @@ impl Directory {
     /// F64: what a line of this computer asks of the vault, asked of the ship it joined; nothing of the answer is kept or written down.
     pub(super) async fn ship_vault(&self, client: Option<Client>, input: Value) -> (u16, Value) {
         let unreachable = || {
-            let word = "Корабль не отвечает: ключи берутся у него";
+            let word = "The ship does not answer: keys are taken from it";
             (503, json!({"error": word}))
         };
         let Some(client) = client else {
@@ -408,7 +408,7 @@ impl Directory {
                 receipt.data["status"].as_u64().unwrap_or(502) as u16,
                 receipt.data["body"].clone(),
             ),
-            Ok(_) => (403, json!({"error": "Корабль не даёт ключи этому ходу"})),
+            Ok(_) => (403, json!({"error": "The ship gives this turn no keys"})),
             Err(_) => unreachable(),
         }
     }

@@ -118,7 +118,7 @@ fn clean_members(raw: &[String]) -> Result<Vec<String>, ModelError> {
     Ok(ids)
 }
 
-/// One name whatever its case or spelling of «ё».
+/// One name whatever its case or spelling of the Russian yo.
 pub(super) fn fold_name(s: &str) -> String {
     s.trim().to_lowercase().replace('ё', "е")
 }
@@ -129,7 +129,7 @@ fn department_name(raw: &str) -> Result<String, ModelError> {
         .ok_or(ModelError::BadRequest("department name is required"))
 }
 
-/// No two departments may have one name, whatever its case or spelling of «ё».
+/// No two departments may have one name, whatever its case or spelling of the Russian yo.
 fn check_name_free(store: &DepartmentsStore, name: &str) -> Result<(), ModelError> {
     let key = fold_name(name);
     if store.departments.iter().any(|d| fold_name(&d.name) == key) {

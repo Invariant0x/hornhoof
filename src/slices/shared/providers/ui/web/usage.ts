@@ -50,7 +50,7 @@ function counted(n: number, forms: readonly string[], language: string): string 
   return forms[i < 0 ? forms.length - 1 : Math.min(i, forms.length - 1)] ?? "";
 }
 
-/** Pure: seconds left to "3 дня 5 часов". At most two non-zero parts; under a minute is 1 minute. */
+/** Pure: seconds left to words like "3 days 5 hr". At most two non-zero parts; under a minute is 1 minute. */
 export function formatLeft(sec: number, language: string): string {
   const words = wordsFor(language);
   const total = Math.max(1, Math.ceil(sec / 60));
@@ -111,7 +111,7 @@ const current = (p: Point, now: number) => p.reset === undefined || p.reset > no
 
 const HOUR_MARKS = { en: "hr", ru: "ч", pt: "h" } as const;
 
-/** The name of a limit window by its length in the interface language: "5 hr", "24 ч", "2 дня", "7 dias". Under two days it is hours. */
+/** The name of a limit window by its length in the interface language: "5 hr", "7 dias". Under two days it is hours. */
 export function periodLabel(minutes: number, language: string): string {
   if (minutes < 2880) {
     const key = language.slice(0, 2).toLowerCase();

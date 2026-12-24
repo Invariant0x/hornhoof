@@ -7,9 +7,9 @@ export default function View() {
   const [text, setText] = useState("");
   return (
     <main>
-      <h1>Заметки</h1>
+      <h1>Notes</h1>
       <input value={text} onChange={(event) => setText(event.target.value)} />
-      <button onClick={() => { setNotes(addNote(notes, text)); setText(""); }}>Добавить</button>
+      <button onClick={() => { setNotes(addNote(notes, text)); setText(""); }}>Add</button>
       <ul>{notes.map((note) => <li key={note.id}>{note.text}</li>)}</ul>
     </main>
   );

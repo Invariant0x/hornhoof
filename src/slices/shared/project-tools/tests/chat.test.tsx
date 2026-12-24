@@ -32,55 +32,51 @@ const sampleProposalJson = (extra: Record<string, unknown> = {}) =>
   });
 
 test("projectToolPrompt is compact (<=780 chars), shows real await SDK without .then(), and valid JSON without pipes", () => {
-  for (const lang of ["en", "ru", "pt-BR"] as const) {
-    const prompt = projectToolPrompt(lang);
-    expect(prompt.length, lang).toBeLessThanOrEqual(780);
-    expect(prompt).toContain("project_tool");
-    expect(prompt).toContain("web.text");
-    expect(prompt).toContain("web.json");
-    expect(prompt).toContain("web:read");
-    expect(prompt).toContain(".then()");
-    expect(prompt).toContain("name");
-    expect(prompt).toContain("source");
-    expect(prompt).not.toContain("rfc-editor");
-    expect(prompt).not.toContain("Время чтения");
-    const jsonLine = prompt.split("\n").find((line) => line.startsWith('{"action":"project_tool"'));
-    expect(jsonLine, lang).toBeDefined();
-    expect(jsonLine, lang).not.toContain("|");
-    const parsedExample = JSON.parse(jsonLine!);
-    expect(parsedExample.action).toBe("project_tool");
-    expect(parsedExample.mode).toBeUndefined();
-    expect(parsedExample.toolId).toBeUndefined();
-    expect(parsedExample.source).toContain("const data = await web.json(");
-    expect(parsedExample.source).not.toContain(".then");
-    expect(parsedExample.source).toContain("label");
-    expect(parsedExample.answer).not.toMatch(/^(?:Готово|Done|Pronto)\b/i);
-    expect(parseProjectToolAction(jsonLine!).matched).toBe(true);
+  const prompt = projectToolPrompt();
+  expect(prompt.length).toBeLessThanOrEqual(780);
+  expect(prompt).toContain("project_tool");
+  expect(prompt).toContain("web.text");
+  expect(prompt).toContain("web.json");
+  expect(prompt).toContain("web:read");
+  expect(prompt).toContain(".then()");
+  expect(prompt).toContain("name");
+  expect(prompt).toContain("source");
+  expect(prompt).not.toContain("rfc-editor");
+  expect(prompt).not.toContain("Время чтения");
+  const jsonLine = prompt.split("\n").find((line) => line.startsWith('{"action":"project_tool"'));
+  expect(jsonLine).toBeDefined();
+  expect(jsonLine).not.toContain("|");
+  const parsedExample = JSON.parse(jsonLine!);
+  expect(parsedExample.action).toBe("project_tool");
+  expect(parsedExample.mode).toBeUndefined();
+  expect(parsedExample.toolId).toBeUndefined();
+  expect(parsedExample.source).toContain("const data = await web.json(");
+  expect(parsedExample.source).not.toContain(".then");
+  expect(parsedExample.source).toContain("label");
+  expect(parsedExample.answer).not.toMatch(/^(?:Готово|Done|Pronto)\b/i);
+  expect(parseProjectToolAction(jsonLine!).matched).toBe(true);
 
-    const withFailed = projectToolPrompt(lang, [
-      {
-        id: "rel",
-        name: "Release",
-        versions: [{ version: 2, lastTrial: { passed: false, checkedAt: 1, summary: "SyntaxError: bad await", rows: [], usedSources: [] } }],
-      },
-    ]);
-    expect(withFailed).toContain("Release (v2 error: SyntaxError: bad await)");
-  }
+  const withFailed = projectToolPrompt([
+    {
+      id: "rel",
+      name: "Release",
+      versions: [{ version: 2, lastTrial: { passed: false, checkedAt: 1, summary: "SyntaxError: bad await", rows: [], usedSources: [] } }],
+    },
+  ]);
+  expect(withFailed).toContain("Release (v2 error: SyntaxError: bad await)");
 });
 
-test("projectToolInitiativePrompt is a single compact localized line without pseudo-JSON", () => {
-  for (const lang of ["en", "ru", "pt-BR"] as const) {
-    const line = projectToolInitiativePrompt(lang);
-    expect(line, lang).not.toContain("\n");
-    expect(line.length, lang).toBeLessThanOrEqual(270);
-    expect(line, lang).not.toContain("{");
-    expect(line, lang).not.toContain("}");
-    expect(line).toContain("action=project_tool");
-    for (const key of ["name", "kind", "purpose", "inputs", "permissions", "verificationHint", "source", "answer"]) {
-      expect(line, `${lang}:${key}`).toContain(key);
-    }
-    expect(line).not.toContain("web.json");
+test("projectToolInitiativePrompt is a single compact line without pseudo-JSON", () => {
+  const line = projectToolInitiativePrompt();
+  expect(line).not.toContain("\n");
+  expect(line.length).toBeLessThanOrEqual(270);
+  expect(line).not.toContain("{");
+  expect(line).not.toContain("}");
+  expect(line).toContain("action=project_tool");
+  for (const key of ["name", "kind", "purpose", "inputs", "permissions", "verificationHint", "source", "answer"]) {
+    expect(line, key).toContain(key);
   }
+  expect(line).not.toContain("web.json");
 });
 
 test("formatProjectToolOutcome reports factual trial results and real errors across locales without model claims", () => {

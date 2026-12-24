@@ -4929,7 +4929,7 @@ async fn antigravity_is_trusted_in_its_own_folder_and_in_a_task_copy() {
 
 /// The trust dialog of Antigravity (a folder that is not one the lane trusts itself) is the owner's question:
 /// the lane stays up and waiting, nothing is pasted or pressed, the mirror says `owner-action`/`trust`, chat
-/// answers 409 `owner_action_required`/`trust` (never "В сети" and then "Нет ответа"), and after the owner's
+/// answers 409 `owner_action_required`/`trust` (never "online" and then "no answer"), and after the owner's
 /// Enter in the real terminal the same lane works.
 #[tokio::test]
 async fn antigravity_trust_dialog_waits_for_the_owner_and_nothing_is_pasted_into_it() {
@@ -5072,8 +5072,8 @@ if not trusted:
     )
 }
 
-/// The screen of a Claude that is not signed in is the owner's login, not a lane that is "В сети" and then
-/// "Нет ответа": the lane stays up and waiting, nothing is pasted or pressed, the mirror says
+/// The screen of a Claude that is not signed in is the owner's login, not a lane that is "online" and then
+/// "no answer": the lane stays up and waiting, nothing is pasted or pressed, the mirror says
 /// `owner-action`/`login`, chat answers 409 `owner_action_required`/`login`, and after the owner's sign-in the
 /// same lane works.
 #[tokio::test]

@@ -59,7 +59,7 @@ fn holder(vault: &Vault, headers: &HeaderMap) -> Result<Holder, Failure> {
     let found = vault.lines.holder(headers);
     found
         .map(|(holder, _)| holder)
-        .ok_or_else(|| fail(StatusCode::UNAUTHORIZED, "Токен этой линии не действует"))
+        .ok_or_else(|| fail(StatusCode::UNAUTHORIZED, "This line's token is not valid"))
 }
 
 async fn list(State(vault): State<Arc<Vault>>, headers: HeaderMap) -> Result<Json<Value>, Failure> {
@@ -108,7 +108,7 @@ fn noted(vault: &Vault, agent: &str, text: Option<&str>) -> Result<String, Failu
     let file = format!("vault/notes/{agent}.json");
     if let Some(text) = text {
         if text.len() > MAX_NOTES {
-            return Err(refused("Заметки длиннее 32 КБ"));
+            return Err(refused("Notes are longer than 32 KB"));
         }
         let at = app_core::clock::now_ms();
         let notes = Notes {

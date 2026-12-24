@@ -1,6 +1,5 @@
 // The self-schedule tool an agent may use in chat: the instruction it is given and the strict reader of
 // its JSON reply. The host saves it as it comes.
-import type { Language } from "#locale";
 
 const MAX_ORDER_CHARS = 2000;
 const MAX_MIN_INTERVAL = 43200;
@@ -11,15 +10,11 @@ const SCHEDULE_DAILY_KEYS = ["action", "order", "at", "timeZone"] as const;
 // The agent does not know where the captain is: a daily time without a zone is the captain's local time.
 const SCHEDULE_LOCAL_KEYS = ["action", "order", "at"] as const;
 
-const SCHEDULE_PROMPTS: Record<Language, string> = {
-  en: 'Schedule tool. For a recurring reminder or timer, reply with ONE JSON object instead of plain text: {"action":"schedule","order":"...","minutes":15} or {"action":"schedule","order":"...","at":"09:00"} (the captain’s local time of day). The order is plain text up to 2000 chars. For a colleague add "for":"their name or id".',
-  ru: 'Инструмент расписания. Чтобы поставить повторяющийся таймер, ответь ОДНИМ JSON-объектом вместо текста: {"action":"schedule","order":"...","minutes":15} или {"action":"schedule","order":"...","at":"09:00"} (местное время капитана). Поручение обычным текстом до 2000 символов. Для коллеги добавь "for":"имя или id".',
-  "pt-BR":
-    'Ferramenta de agendamento. Para um temporizador recorrente, responda com UM objeto JSON em vez de texto: {"action":"schedule","order":"...","minutes":15} ou {"action":"schedule","order":"...","at":"09:00"} (horário local do capitão). A ordem é texto simples até 2000 caracteres. Para um colega acrescente "for":"nome ou id".',
-};
+const SCHEDULE_PROMPT =
+  'Schedule tool. For a recurring reminder or timer, reply with ONE JSON object instead of plain text: {"action":"schedule","order":"...","minutes":15} or {"action":"schedule","order":"...","at":"09:00"} (the captain’s local time of day). The order is plain text up to 2000 chars. For a colleague add "for":"their name or id".';
 
-export function scheduleToolPrompt(language: Language = "en"): string {
-  return SCHEDULE_PROMPTS[language] ?? SCHEDULE_PROMPTS.en;
+export function scheduleToolPrompt(): string {
+  return SCHEDULE_PROMPT;
 }
 
 function hasExactKeys(obj: Record<string, unknown>, allowed: readonly string[]): boolean {

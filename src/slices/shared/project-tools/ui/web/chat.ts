@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { fillTemplate, useCopy, useLocale, type Language } from "#locale";
+import { fillTemplate, useCopy } from "#locale";
 import { balancedObjects, commandOf } from "#api";
 import { withTool } from "./actions";
 import {
@@ -163,13 +163,7 @@ function formatToolEntry(tool: PromptToolRef): string {
 }
 
 /** Single-line initiative hint for ordinary first-officer chats (no examples or tool lists). */
-export function projectToolInitiativePrompt(language: Language): string {
-  if (language === "ru") {
-    return "При необходимости предложи модуль одним JSON-объектом с полями action=project_tool, name, kind=dashboard, purpose, inputs[], permissions[], verificationHint, source (JS с return), answer. До включения нужно согласие капитана; иначе обычный текст.";
-  }
-  if (language === "pt-BR") {
-    return "Se precisar, proponha um módulo em um objeto JSON com campos action=project_tool, name, kind=dashboard, purpose, inputs[], permissions[], verificationHint, source (JS com return), answer. Exige aprovação do capitão antes de ativar; senão texto simples.";
-  }
+export function projectToolInitiativePrompt(): string {
   return "When needed, propose a module as one JSON object with fields action=project_tool, name, kind=dashboard, purpose, inputs[], permissions[], verificationHint, source (JS with return), answer. Captain approval is required before activation; else plain text.";
 }
 
@@ -178,7 +172,6 @@ const PROMPT_VALUES =
 
 /** Compact prompt block for the first officer describing optional sandboxed JS modules. */
 export function projectToolPrompt(
-  language: Language,
   existingTools: readonly PromptToolRef[] = [],
 ): string {
   const existing = existingTools.length
@@ -186,30 +179,7 @@ export function projectToolPrompt(
         .slice(0, 16)
         .map(formatToolEntry)
         .join(", ")
-    : language === "ru"
-      ? "нет"
-      : language === "pt-BR"
-        ? "nenhuma"
-        : "none";
-
-  if (language === "ru") {
-    return [
-      "JS-модуль. Иначе текст; для кода ТОЛЬКО JSON:",
-      '{"action":"project_tool","name":"Сводка","kind":"dashboard","purpose":"Данные","inputs":["web"],"permissions":["web:read"],"verificationHint":"Сверить","source":"const data = await web.json(\'https://example.invalid/data.json\'); return { summary: String(data.title), rows: [{ label: \'Value\', value: data.value }] };","answer":"Черновик модуля подготовлен для проверки."}',
-      "web.json/web.text дают значение сразу (await ок, .then() нельзя). Для правки укажи точное name и новый source (без дубля и ID/mode).",
-      PROMPT_VALUES,
-      `Модули: ${existing}.`,
-    ].join("\n");
-  }
-  if (language === "pt-BR") {
-    return [
-      "Módulo JS. Se texto bastar, responda texto. Senão SÓ JSON:",
-      '{"action":"project_tool","name":"Resumo","kind":"dashboard","purpose":"Dados","inputs":["web"],"permissions":["web:read"],"verificationHint":"Conferir","source":"const data = await web.json(\'https://example.invalid/data.json\'); return { summary: String(data.title), rows: [{ label: \'Value\', value: data.value }] };","answer":"Rascunho do módulo preparado para teste."}',
-      "web.json/web.text retornam direto (await ok, sem .then()). Para editar, use o name exato e novo source (sem duplicar nem ID/mode).",
-      PROMPT_VALUES,
-      `Módulos: ${existing}.`,
-    ].join("\n");
-  }
+    : "none";
   return [
     "JS module. If text suffices, reply text. Else ONLY JSON:",
     '{"action":"project_tool","name":"Digest","kind":"dashboard","purpose":"Data","inputs":["web"],"permissions":["web:read"],"verificationHint":"Check","source":"const data = await web.json(\'https://example.invalid/data.json\'); return { summary: String(data.title), rows: [{ label: \'Value\', value: data.value }] };","answer":"Module draft prepared for testing."}',
@@ -555,7 +525,6 @@ export function useProjectToolChat({
   onChanged,
 }: UseProjectToolChatOptions) {
   const t = useCopy(copy);
-  const { language } = useLocale();
   const [tools, setTools] = useState<ProjectTool[]>([]);
   const [pending, setPending] = useState<PendingProjectToolProposal | null>(null);
   const [busy, setBusy] = useState(false);
@@ -747,8 +716,8 @@ export function useProjectToolChat({
     [closePending],
   );
 
-  const promptBlock = projectToolPrompt(language, tools);
-  const initiativePromptBlock = projectToolInitiativePrompt(language);
+  const promptBlock = projectToolPrompt(tools);
+  const initiativePromptBlock = projectToolInitiativePrompt();
   return {
     pending,
     busy,

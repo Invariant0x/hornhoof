@@ -37,7 +37,7 @@ test("plan is read-only, respects dependencies and applies disjoint tasks once",
   const tasks = [third, second, first];
   const preview = run("plan", tasks);
   assert.equal(preview.status, 0, preview.stderr);
-  assert.match(preview.stdout, /Этап 1 · параллельно: 2[\s\S]*Этап 2 · параллельно: 1/);
+  assert.match(preview.stdout, /Stage 1 · in parallel: 2[\s\S]*Stage 2 · in parallel: 1/);
   assert.ok(!existsSync(join(cwd, "src")));
   const applied = run("apply", tasks);
   assert.equal(applied.status, 0, applied.stderr);

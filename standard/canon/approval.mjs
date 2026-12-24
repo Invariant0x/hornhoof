@@ -17,11 +17,11 @@ export function verifyHistory(systemDir) {
   rows.forEach((row, index) => {
     const at = `canon/history.jsonl:${index + 1}`;
     let entry;
-    try { entry = JSON.parse(row); } catch { errors.push(`${at}: не JSON`); return; }
-    if (entry.seq !== index + 1) errors.push(`${at}: seq ${entry.seq}, ожидалось ${index + 1} (разрыв цепочки)`);
+    try { entry = JSON.parse(row); } catch { errors.push(`${at}: not JSON`); return; }
+    if (entry.seq !== index + 1) errors.push(`${at}: seq ${entry.seq}, expected ${index + 1} (broken chain)`);
     const expected = index ? sha256(rows[index - 1]) : null;
-    if (entry.prev !== expected) errors.push(`${at}: prev не совпадает с хешем предыдущей строки (строка вне цепочки)`);
-    if (!KINDS.has(entry.kind)) errors.push(`${at}: неизвестный kind «${entry.kind}»`);
+    if (entry.prev !== expected) errors.push(`${at}: prev does not match the hash of the previous line (line outside the chain)`);
+    if (!KINDS.has(entry.kind)) errors.push(`${at}: unknown kind "${entry.kind}"`);
     entries.push(entry);
   });
   return { entries, errors, rows };
@@ -29,9 +29,9 @@ export function verifyHistory(systemDir) {
 
 /** The record names the line of the chain it was written with (`history_line: {seq, line_sha256}`); a history cut at the tail or rewritten no longer has that line. */
 export function anchorError(rows, line, what) {
-  if (!line || !Number.isInteger(line.seq) || typeof line.line_sha256 !== "string") return `${what}: нет history_line {seq, line_sha256}`;
-  if (line.seq < 1 || line.seq > rows.length) return `${what}: history_truncated: строки ${line.seq} нет в history.jsonl (${rows.length} строк)`;
-  return sha256(rows[line.seq - 1]) === line.line_sha256 ? null : `${what}: history_truncated: строка ${line.seq} в history.jsonl не та, что записана в подтверждении`;
+  if (!line || !Number.isInteger(line.seq) || typeof line.line_sha256 !== "string") return `${what}: no history_line {seq, line_sha256}`;
+  if (line.seq < 1 || line.seq > rows.length) return `${what}: history_truncated: line ${line.seq} is not in history.jsonl (${rows.length} lines)`;
+  return sha256(rows[line.seq - 1]) === line.line_sha256 ? null : `${what}: history_truncated: line ${line.seq} of history.jsonl is not the one recorded in the approval`;
 }
 
 /** `{ approved, errors }`: errors are integrity errors (refuse even with --trial); `approved` is false without errors when there is simply no approval. */
@@ -45,32 +45,32 @@ export function approvalStatus(systemDir, releaseId, hash) {
       const { release_id: activeId, history_line: activeLine } = readJson(active);
       const anchor = anchorError(rows, activeLine, "canon/active.json");
       if (anchor) errors.push(anchor);
-      if (typeof activeId !== "string" || !existsSync(join(canon, "approvals", `${activeId}.json`))) errors.push(`canon/active.json: действующий выпуск ${activeId} без подтверждения: нет подтверждения в approvals/`);
-    } catch { errors.push("canon/active.json: не читается"); }
+      if (typeof activeId !== "string" || !existsSync(join(canon, "approvals", `${activeId}.json`))) errors.push(`canon/active.json: active release ${activeId} is unapproved: no approval in approvals/`);
+    } catch { errors.push("canon/active.json: cannot be read"); }
   }
   const declines = join(canon, "declines");
   if (existsSync(declines)) for (const name of readdirSync(declines).filter((n) => n.endsWith(".json"))) {
     try {
       const anchor = anchorError(rows, readJson(join(declines, name)).history_line, `canon/declines/${name}`);
       if (anchor) errors.push(anchor);
-    } catch { errors.push(`canon/declines/${name}: не читается`); }
+    } catch { errors.push(`canon/declines/${name}: cannot be read`); }
   }
   if (!existsSync(approvalFile)) return { approved: false, errors };
   let record;
-  try { record = readJson(approvalFile); } catch { return { approved: false, errors: [...errors, `canon/approvals/${releaseId}.json: не читается`] }; }
+  try { record = readJson(approvalFile); } catch { return { approved: false, errors: [...errors, `canon/approvals/${releaseId}.json: cannot be read`] }; }
   const bad = (message) => errors.push(`canon/approvals/${releaseId}.json: ${message}`);
-  if (record.release_id !== releaseId) bad("release_id не совпадает с именем файла");
-  if (record.decision !== "approved") bad("decision не «approved»");
-  if (record.sha256 !== hash) bad("подтверждение относится к другому содержимому (sha256 не совпадает с пересчитанным хешем выпуска)");
-  if (typeof record.approved_by !== "string" || !record.approved_by) bad("нет approved_by");
+  if (record.release_id !== releaseId) bad("release_id does not match the file name");
+  if (record.decision !== "approved") bad("decision is not \"approved\"");
+  if (record.sha256 !== hash) bad("the approval belongs to other content (sha256 does not match the recomputed hash of the release)");
+  if (typeof record.approved_by !== "string" || !record.approved_by) bad("no approved_by");
   const ownerFile = join(systemDir, "owner.json");
   let owner = null;
   try { owner = readJson(ownerFile).principal_id; } catch { /* reported below */ }
-  if (!owner) bad("нет owner.json: владелец системы не привязан");
-  else if (record.approved_by !== owner) bad(`approved_by ${record.approved_by} — не владелец системы`);
+  if (!owner) bad("no owner.json: the system owner is not bound");
+  else if (record.approved_by !== owner) bad(`approved_by ${record.approved_by} is not the system owner`);
   const anchor = anchorError(rows, record.history_line, `canon/approvals/${releaseId}.json`);
   if (anchor) errors.push(anchor);
-  if (!entries.some((entry) => entry.kind === "approve" && entry.release_id === releaseId && entry.sha256 === hash)) bad("в history.jsonl нет строки approve для этого выпуска и хеша");
+  if (!entries.some((entry) => entry.kind === "approve" && entry.release_id === releaseId && entry.sha256 === hash)) bad("history.jsonl has no approve line for this release and hash");
   return { approved: errors.length === 0, errors };
 }
 
@@ -82,5 +82,5 @@ export function sourceProjects(systemDir) {
     const { project_ids: ids } = readJson(file);
     if (Array.isArray(ids) && ids.every((id) => typeof id === "string")) return { ids, errors: [] };
   } catch { /* reported below */ }
-  return { ids: [], errors: ["canon/sources.json: ожидается {\"project_ids\": [\"p-…\"]}"] };
+  return { ids: [], errors: ["canon/sources.json: expected {\"project_ids\": [\"p-…\"]}"] };
 }

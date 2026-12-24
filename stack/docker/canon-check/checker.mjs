@@ -15,8 +15,8 @@ for (const variant of VARIANTS) {
   const out = `${result.stdout}${result.stderr}`;
   const ok = result.status === variant.expect.code && variant.expect.text.test(out);
   if (!ok) failed++;
-  console.log(`${ok ? "ОЖИДАЕМО" : "СБОЙ   "} ${variant.name.padEnd(22)} код ${result.status} (ждали ${variant.expect.code}) · ${variant.note}`);
+  console.log(`${ok ? "EXPECTED" : "FAILED  "} ${variant.name.padEnd(22)} code ${result.status} (expected ${variant.expect.code}) · ${variant.note}`);
   if (!ok) console.log(out.split("\n").map((line) => `    ${line}`).join("\n"));
 }
-console.log(failed ? `Сбоев: ${failed}` : "Все подмены отвергнуты, подтверждённый выпуск принят.");
+console.log(failed ? `Failures: ${failed}` : "All substitutions rejected, the approved release accepted.");
 process.exitCode = failed ? 1 : 0;
