@@ -744,6 +744,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
           if (paused) throw Error(t.paused);
           if (officerBusyRef.current && !confirmed) chances.renew();
           // A held answer goes only before the goal is approved, so after that it is refused, not held.
+          if (confirmed && canLink && !mira.subscriptionId) throw Object.assign(Error(t.noSubscription), { code: "noSubscription" });
           if (confirmed && (!canLink || !subscription)) throw Error(t.unavailable);
           if (!canLink || !subscription || (officerBusyRef.current && !confirmed)) return hold(input);
           const attempt = { kind: "mission" as const, recipient: mira.id, scope: heldAtRef.current };
@@ -1101,7 +1102,8 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     told?: (receipt: Receipt) => void,
   ): Promise<string> {
     const gate = chatGate(directory, uid, { paused, canLink });
-    if (!gate.ok) return Promise.reject(Error(t[gate.reason]));
+    // The code is what the composer of the Communications centre has words for.
+    if (!gate.ok) return Promise.reject(Object.assign(Error(t[gate.reason]), { code: gate.reason }));
     const history = historyFromLog(log);
     const scope = directScope(server?.session.user?.id);
     const attempt = { kind: "chat" as const, recipient: uid, scope };
@@ -1349,7 +1351,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
         reply={(value) => {
           if (paused) return Promise.reject(Error(t.paused));
           if (!owner) return Promise.reject(Error(t.noAccess));
-          if (!mira || !subscription || !canLink) return Promise.reject(Error(t.offline));
+          if (!mira || !subscription || !canLink) return Promise.reject(Error(t.noSubscription));
           const scope = directScope(server?.session.user?.id);
           const attempt = { kind: "direct" as const, recipient: mira.id, scope };
           const id = stableRequestId("direct", mira.id, attemptTurnKey({ read, save }, { ...attempt, text: value }, nextTurnKey), value);
