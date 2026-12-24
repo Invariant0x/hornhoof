@@ -109,18 +109,22 @@ async fn showing(bridge: &Bridge, service: Option<&str>) -> Vec<SocketAddr> {
 
 /// Pairs with whichever of the phones showing a code takes this one.
 async fn paired(bridge: &Bridge, code: &str, at: Vec<SocketAddr>) -> Result<Wanted> {
-    if at.is_empty() {
-        return Err(Error::NotSeen);
-    }
+    // A phone that answered and refused tells more than one that did not answer.
+    let mut why = Error::NotSeen;
     for address in at {
-        if let Some(guid) = bridge.adb.pair(address, code).await? {
-            return Ok(Wanted {
-                guid: Some(guid),
-                address,
-            });
+        match bridge.adb.pair(address, code).await {
+            Ok(Some(guid)) => {
+                return Ok(Wanted {
+                    guid: Some(guid),
+                    address,
+                });
+            }
+            Ok(None) => why = Error::Code,
+            Err(Error::NotSeen) => {}
+            Err(err) => return Err(err),
         }
     }
-    Err(Error::Code)
+    Err(why)
 }
 
 /// The phone, once adb lists it ready; one it has not connected to by itself is asked to.
@@ -167,7 +171,11 @@ pub(super) async fn join(bridge: &Bridge, asked: &Pairing) -> Result<Device> {
             paired(bridge, code, at).await?
         }
         (None, Some(address)) => {
-            bridge.adb.connect(address).await?;
+            // Silence at a typed address is a phone not seen, as with a code.
+            bridge.adb.connect(address).await.map_err(|err| match err {
+                Error::Timeout => Error::NotSeen,
+                err => err,
+            })?;
             Wanted {
                 guid: None,
                 address,

@@ -51,6 +51,40 @@ async fn a_wrong_code_and_a_phone_that_is_not_seen_add_nothing() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn an_address_that_does_not_answer_is_a_phone_not_seen_and_not_a_wrong_code_or_no_adb() {
+    let rig = rig();
+    let bridge = rig.local();
+    rig.stand.show(NO_PHONE);
+    rig.stand.takes("123456", CONNECTED);
+    let body = json!({"code": "123456", "address": "192.168.1.66:40000"});
+    for said in ["", "Failed: Unable to start pairing client."] {
+        rig.stand.deaf("192.168.1.66:40000", said);
+        let unseen = pairs(&bridge, body.clone()).await;
+        assert_eq!(unseen, (409, json!({"error": "not_seen"})), "{said:?}");
+    }
+    let only = pairs(&bridge, json!({"address": "192.168.1.66:40000"})).await;
+    assert_eq!(only, (409, json!({"error": "not_seen"})), "only connecting");
+    assert!(records(&rig).is_empty());
+    // A silent one among those that announce a code does not keep the next from being tried.
+    let silent = "adb-OLD\t_adb-tls-pairing._tcp\t192.168.1.66:40000\n";
+    rig.stand.announce(&format!("{silent}{SHOWS_CODE}"));
+    let (status, added) = pairs(&bridge, json!({"code": "123456"})).await;
+    assert_eq!(status, 200, "{added}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_pairing_the_adb_server_leaves_unanswered_is_given_up_within_ten_seconds() {
+    let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut adb = super::adb::Adb::new(false);
+    adb.probe = server.local_addr().unwrap();
+    adb.platform = Some(super::server::Platform::MacOs);
+    let since = tokio::time::Instant::now();
+    let phone = "192.168.1.66:40000".parse().unwrap();
+    assert_eq!(adb.pair(phone, "123456").await, Err(Error::NotSeen));
+    assert!(since.elapsed() <= std::time::Duration::from_secs(10));
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_typed_address_is_connected_and_said_when_nothing_appears_there() {
     let rig = rig();
     let bridge = rig.local();
