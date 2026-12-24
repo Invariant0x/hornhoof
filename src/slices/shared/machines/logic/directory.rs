@@ -101,6 +101,9 @@ pub struct Book {
     /// F98: copies of a sign-in still to be taken off a computer, as (computer, profile); `local` is the ship.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub leftovers: Vec<(String, String)>,
+    /// F97: where what such a copy spent goes, as `computer/profile` of the copy to (computer, profile).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub heirs: std::collections::BTreeMap<String, (String, String)>,
 }
 
 /// The server a machine of the fleet speaks to.

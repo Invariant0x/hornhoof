@@ -110,13 +110,61 @@ function bind(move: Move, data: Directory, person: Member, sub: Connection, next
   return { members: put(data.members, bound), said };
 }
 
+/** The copy at the computer that was left is taken off. `now` is the record the subscription lives on: what the copy
+ * spent goes there, whatever the copy's profile is called. */
+async function release(move: Move, data: Directory, left: Connection, now: Connection) {
+  try {
+    const into = { machine: now.machineId, profileId: now.profileId };
+    const body = JSON.stringify({ machine: left.machineId, profileId: left.profileId, into });
+    await api("/api/shared/machines/sign-in/release", { method: "POST", body });
+  } catch {
+    const before = data.machines.find((m) => m.id === left.machineId)?.name ?? left.machineId!;
+    move.latest().say(fill(move.words.moveStayed, before));
+  }
+}
+
+/** F98: whether the captain's record `sub` can leave its computer: nobody works on it, waits to be hired onto it or
+ * returns to it from a reserve, and no reserve needs it there. */
+const deserted = (data: Directory, sub: Connection) =>
+  sub.ownerId === captain(data)?.id &&
+  !assignedTo(data, sub.id).length &&
+  !data.members.some((m) => m.homeSubscriptionId === sub.id) &&
+  !data.hiring?.some((hire) => hire.person.subscriptionId === sub.id) &&
+  !sub.reserveId &&
+  !data.subscriptions.some((s) => s.reserveId === sub.id);
+
+/** F98: whether `sub` goes as a whole when the agent `id` leaves it. */
+const leaves = (data: Directory, sub: Connection, id: string) =>
+  deserted({ ...data, members: data.members.filter((m) => m.id !== id) }, sub);
+
+/** F100: the subscription is already where the agent goes: it is bound there, and nothing is carried. The record it
+ * leaves empty goes with its sign-in. */
+async function rebind(move: Move, person: Member, sub: Connection, there: Connection, computer: string) {
+  const { data, change, stay } = move.latest();
+  const members = put(data.members, bindMember(person, there, sub));
+  // A sign-in that ran out over there: the one that works here stays.
+  const gone = there.limitsState !== "signed-out" && deserted({ ...data, members }, sub);
+  const bound = bind(move, data, person, sub, there, gone, computer);
+  const next = gone
+    ? {
+        ...data,
+        subscriptions: data.subscriptions.filter((s) => s.id !== sub.id),
+        // Those who are not aboard now follow the subscription.
+        members: bound.members.map((m) => (m.subscriptionId === sub.id ? bindMember(m, there, sub) : m)),
+      }
+    : { ...data, members: bound.members };
+  if (!(await change(next, bound.said))) return;
+  stay(bound.said);
+  if (gone) await release(move, data, sub, there);
+}
+
 /** The record: the agent is bound over there; the copy nobody works on any more is taken off. */
 async function settle(move: Move, memberId: string, from: Connection, to: string, profileId: string, computer: string) {
-  const { data, change, say, stay } = move.latest();
+  const { data, change, stay } = move.latest();
   const person = data.members.find((m) => m.id === memberId);
   const sub = current(data, from);
   if (!person || !sub || person.subscriptionId !== sub.id) return;
-  const alone = assignedTo(data, sub.id).length === 1;
+  const alone = leaves(data, sub, memberId);
   const twin = data.subscriptions.find((s) => s.machineId === to && s.profileId === profileId);
   const own = { name: sub.name, provider: sub.provider, ownerId: sub.ownerId, enabled: sub.enabled };
   const found: Connection = twin
@@ -131,14 +179,7 @@ async function settle(move: Move, memberId: string, from: Connection, to: string
   const kept = await change({ ...data, subscriptions: put(rest, next), members }, said);
   if (!kept) return;
   stay(said);
-  if (!alone) return;
-  try {
-    const body = JSON.stringify({ machine: sub.machineId, profileId: sub.profileId });
-    await api("/api/shared/machines/sign-in/release", { method: "POST", body });
-  } catch {
-    const before = data.machines.find((m) => m.id === sub.machineId)?.name ?? sub.machineId!;
-    say(fill(move.words.moveStayed, before));
-  }
+  if (alone) await release(move, data, sub, next);
 }
 
 /** F98: an agent dragged to another computer takes its subscription along. */
@@ -149,22 +190,16 @@ export async function moveAgent(move: Move, person: Member, to: string) {
   const computer = data.machines.find((m) => m.id === to)?.name;
   if (!computer || machineFor(data, person)?.id === to) return;
   if (!sub?.profileId || !sub.machineId || sub.machineId === to) return say(words.moveNoSignIn);
-  // F100: the subscription is already on that computer: the agent is bound to it there, and nothing is carried.
   const there = data.subscriptions.find(
     (s) => s.machineId === to && s.profileId && s.enabled && sameSubscription(s, sub),
   );
-  if (there) {
-    const { change, stay } = move.latest();
-    const { members, said } = bind(move, data, person, sub, there, false, computer);
-    if (await change({ ...data, members }, said)) stay(said);
-    return;
-  }
+  if (there) return rebind(move, person, sub, there, computer);
   // F98: another person's subscription is not moved without them. Said before anything of the sign-in leaves.
   if (sub.ownerId !== captain(data)?.id) return say(words.moveForeign);
   // Only a subscription that goes as a whole takes its reserve along, and the record wants both on one computer.
   const paired = !!sub.reserveId || data.subscriptions.some((s) => s.reserveId === sub.id);
   if (paired && assignedTo(data, sub.id).length === 1) return say(words.moveReserve);
-  if (ROTATES.includes(sub.provider) && assignedTo(data, sub.id).length > 1)
+  if (ROTATES.includes(sub.provider) && !leaves(data, sub, person.id))
     return signInThere(move, sub, to, computer, person.id);
   move.mark(person.id, { to, waiting: false });
   try {

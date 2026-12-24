@@ -205,11 +205,16 @@ describe("a move to another computer", () => {
 describe("a move to a computer that has the subscription already", () => {
   beforeEach(() => api.mockReset());
 
-  it("only binds the agent to the record there, and leaves both sign-ins", async () => {
+  const both = (provider: string, agents: string[]) => {
+    const data = record(provider, agents);
+    data.subscriptions[0]!.group = "s1";
+    data.subscriptions.push({ ...data.subscriptions[0]!, id: "s2", machineId: "tablet", profileId: "p2" });
+    return data;
+  };
+
+  it("only binds the agent to the record there while others stay, and leaves both sign-ins", async () => {
     for (const provider of ["Claude", "ChatGPT"]) {
-      const data = record(provider, ["mira"]);
-      data.subscriptions[0]!.group = "s1";
-      data.subscriptions.push({ ...data.subscriptions[0]!, id: "s2", machineId: "tablet", profileId: "p2" });
+      const data = both(provider, ["mira", "hugo"]);
       const { change, onLive } = await move(data);
       expect(api).not.toHaveBeenCalled();
       expect(onLive).not.toHaveBeenCalled();
@@ -217,6 +222,70 @@ describe("a move to a computer that has the subscription already", () => {
       expect(next.subscriptions).toEqual(data.subscriptions);
       expect(next.members[0]).toMatchObject({ subscriptionId: "s2", machineId: "tablet" });
     }
+  });
+
+  it("F98: the last agent to leave takes the record and its sign-in, and says where the sums go", async () => {
+    const data = both("Claude", ["mira"]);
+    data.members.push({ ...agent("gone"), excluded: true } as never);
+    const { change } = await move(data);
+    const [next, said] = change.mock.calls[0]!;
+    expect(next.subscriptions).toEqual([data.subscriptions[1]]);
+    expect(next.members.at(-1)).toMatchObject({ subscriptionId: "s2", machineId: "tablet" });
+    expect(said).toBe("mira now works on Tablet, the Claude subscription moved along");
+    expect(asked()).toEqual(["/api/shared/machines/sign-in/release"]);
+    expect(JSON.parse(api.mock.calls[0]![1].body)).toEqual({
+      machine: "local",
+      profileId: "p1",
+      into: { machine: "tablet", profileId: "p2" },
+    });
+  });
+
+  it("F98: keeps the sign-in that someone still waits for, returns to or needs as a reserve", async () => {
+    const spare = { id: "s3", name: "Spare", provider: "Claude", ownerId: "captain", machineId: "local", profileId: "p3" };
+    const reasons: ((data: Directory) => void)[] = [
+      (data) => Object.assign(data, { hiring: [{ id: "h", person: agent("new"), profileId: "p1" }] }),
+      (data) => data.members.push({ ...agent("away"), subscriptionId: "s3", homeSubscriptionId: "s1" } as never),
+      (data) => {
+        data.subscriptions.push(spare as never);
+        data.subscriptions[0]!.reserveId = "s3";
+      },
+      (data) => data.subscriptions.push({ ...spare, reserveId: "s1" } as never),
+      (data) => (data.subscriptions[0]!.ownerId = "guest"),
+      // The sign-in over there ran out: the good one here is the only one that works.
+      (data) => (data.subscriptions[1]!.limitsState = "signed-out"),
+    ];
+    for (const reason of reasons) {
+      api.mockClear();
+      const data = both("Claude", ["mira"]);
+      reason(data);
+      // A record of another person is one subscription with another of the same person only.
+      data.subscriptions[1]!.ownerId = data.subscriptions[0]!.ownerId;
+      const { change } = await move(data);
+      expect(change.mock.calls[0]![0].subscriptions).toEqual(data.subscriptions);
+      expect(api).not.toHaveBeenCalled();
+    }
+  });
+
+  it("F98: a subscription a hire waits for is not carried away from it", async () => {
+    for (const provider of ["Claude", "ChatGPT"]) {
+      api.mockReset();
+      api.mockResolvedValue({ profileId: "p1" });
+      const data = record(provider, ["mira"]);
+      Object.assign(data, { hiring: [{ id: "h", person: agent("new"), profileId: "p1" }] });
+      const { change, onLive } = await move(data);
+      if (provider === "ChatGPT") {
+        expect(api).not.toHaveBeenCalled();
+        expect(onLive).toHaveBeenCalled();
+        continue;
+      }
+      expect(asked()).toEqual(["/api/shared/machines/sign-in"]);
+      expect(change.mock.calls[0]![0].subscriptions.map((s) => s.machineId)).toEqual(["local", "tablet"]);
+    }
+  });
+
+  it("F98: keeps both sign-ins when the record was not written", async () => {
+    await move(both("Claude", ["mira"]), false);
+    expect(api).not.toHaveBeenCalled();
   });
 });
 
