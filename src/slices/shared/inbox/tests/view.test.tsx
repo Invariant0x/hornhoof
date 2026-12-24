@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { LocaleProvider } from "#locale";
-import { allowStorageWrites, ApiError, subscribeStorageWait } from "#api";
+import { allowStorageWrites, ApiError } from "#api";
 import type { Directory, Member } from "@contract";
 import type { CrewReads, RouteIntent } from "../ui/web/routing";
 import InboxView, {
@@ -811,8 +811,6 @@ describe("inbox storage retry", () => {
       }
       return baseFetch(input, init);
     });
-    const statuses: boolean[] = [];
-    const unsubscribe = subscribeStorageWait((w) => statuses.push(w));
     const ask = vi.fn(async () => "Direct reply");
     const inbox = createInbox({ directory: () => makeDirectory(), ask });
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -834,7 +832,6 @@ describe("inbox storage retry", () => {
       expect(await p).toBe("Direct reply");
     } finally {
       vi.useRealTimers();
-      unsubscribe();
       inbox.dispose();
     }
     const bodies = (suffix: string) =>
@@ -848,7 +845,6 @@ describe("inbox storage retry", () => {
     expect(completes[1].responseText).toBe(completes[0].responseText);
     expect(completes[1].responseText).toBe("Direct reply");
     expect(ask).toHaveBeenCalledTimes(1);
-    expect(statuses).toEqual([false, true, false]);
     expect(server.boxes.get("nav")?.letters[0]?.deliveryState).toBe("completed");
   });
 });

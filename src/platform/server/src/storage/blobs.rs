@@ -67,7 +67,7 @@ impl Store {
     pub(crate) fn remove_file(&self, rel: &str) -> Result<bool, StoreError> {
         let parts = validate_rel(rel)?;
         let coord = coordinator_for(&self.dir);
-        let mut state = coord.lock();
+        let _state = coord.lock();
         let Some(path) = self.resolve_existing(rel, &parts)? else {
             return Ok(false);
         };
@@ -90,8 +90,6 @@ impl Store {
         if let Some(parent) = path.parent() {
             sync_dir(parent);
         }
-        // The cached total no longer matches the disk: the next write measures again.
-        state.invalidate();
         Ok(true)
     }
 }

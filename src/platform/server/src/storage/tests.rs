@@ -1,5 +1,4 @@
 use super::*;
-use crate::storage::coord::SMALL_TREE_ENTRY_THRESHOLD;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Barrier};
@@ -478,7 +477,7 @@ fn private_dir_actual_space_counts_against_quota_and_is_never_purged() {
     // Maintenance info accounts for private space without leaking any filename.
     let info = store.maintenance_info().unwrap();
     assert!(info.private_dir_configured);
-    assert!(!info.private_dir_unreadable);
+    assert!(!info.incomplete);
     assert_eq!(info.private_used_bytes, 200);
     assert_eq!(info.data_used_bytes, 60);
     assert_eq!(info.total_used_bytes, 260);
@@ -554,7 +553,7 @@ fn quota_env_parsing_defaults_and_bounds() {
 
 #[cfg(unix)]
 #[test]
-fn unreadable_private_dir_zeroes_headroom_and_refuses_without_purging() {
+fn unreadable_private_dir_zeroes_headroom_without_purging() {
     use std::os::unix::fs::symlink;
     let tmp = TempDir::new("private-unreadable");
     let data = tmp.path().join("data");
@@ -570,7 +569,6 @@ fn unreadable_private_dir_zeroes_headroom_and_refuses_without_purging() {
 
     let store = Store::new(data, 1000).with_private_dir(link);
     assert_eq!(store.headroom().unwrap().available_bytes, 0);
-    assert!(matches!(store.ensure_headroom(0), Err(StoreError::Quota)));
     assert!(real.join("k.key").is_file());
 }
 
@@ -708,7 +706,7 @@ fn physical_free_space_only_lowers_headroom() {
     let totals = MeasuredTotals {
         data_bytes: 100,
         private_bytes: 0,
-        private_unreadable: false,
+        incomplete: false,
     };
     let logical = super::StorageHeadroom::from_totals(1000, totals, None);
     assert_eq!(logical.available_bytes, 800);
@@ -800,7 +798,7 @@ fn retention_refuses_to_delete_fresh_or_protected_data_and_symlinks() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn headroom_reserves_space_for_atomic_write_and_recovers_via_cleanup() {
+fn headroom_reserves_space_for_atomic_write() {
     let tmp = TempDir::new("headroom");
     let root = tmp.path().join("data");
     // Quota = 1000 bytes -> the reserve for one write is a tenth of it, whatever the files weigh.
@@ -824,16 +822,6 @@ fn headroom_reserves_space_for_atomic_write_and_recovers_via_cleanup() {
         Duration::from_secs(10 * 86400),
     );
     assert_eq!(store.headroom().unwrap().available_bytes, 250);
-
-    // Requesting 300 bytes for a provider triggers cleanup and recovers 600 bytes headroom.
-    let recovered = store.ensure_headroom(300).unwrap();
-    assert_eq!(recovered.available_bytes, 600);
-    assert!(!root.join("cache/old-artifact.bin").exists());
-
-    // Requesting more than total recoverable headroom (650 > 600) refuses cleanly.
-    let refused = store.ensure_headroom(650).unwrap_err();
-    assert!(matches!(refused, StoreError::Quota));
-    assert_eq!(refused.code(), StoreErrorCode::QuotaExceeded);
 }
 
 #[test]
@@ -854,11 +842,7 @@ fn maintenance_info_reports_stats_and_explicit_docker_limitation() {
 }
 
 // ---------------------------------------------------------------------------
-// Hot-path performance on large directory trees (cached incremental accounting)
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// Consistency regression tests: restart collisions, ENOSPC retry accounting,
+// Consistency regression tests: restart collisions, ENOSPC retry,
 // shared roots, hardlinks, nested private dirs, concurrent compaction, safety
 // ---------------------------------------------------------------------------
 
@@ -904,35 +888,21 @@ fn restart_temp_collision_retries_without_deleting_preexisting_staging_file() {
 }
 
 #[test]
-fn enospc_retry_after_cleanup_recreates_deleted_parent_and_keeps_accounting_exact() {
-    let tmp = TempDir::new("enospc-cache-parent");
+fn enospc_retry_after_cleanup_recreates_deleted_parent() {
+    let tmp = TempDir::new("enospc-parent");
     let root = tmp.path().join("data");
-    let bulk = root.join("bulk");
-    fs::create_dir_all(&bulk).unwrap();
-    let bulk_count = SMALL_TREE_ENTRY_THRESHOLD + 20;
-    for i in 0..bulk_count {
-        fs::write(bulk.join(format!("item-{i:04}.dat")), b"1234567890").unwrap();
-    }
-    let bulk_bytes = (bulk_count as u64) * 10;
-
     write_aged(
         &root.join("cache/old-sub/item.json"),
         &[b'c'; 500],
         Duration::from_secs(10 * 86400),
     );
 
-    // Quota allows bulk + 500 (existing old item) + 200 (new write) so the write
-    // reaches `writer` without pre-write cleanup, then triggers ENOSPC cleanup.
-    // Cleanup deletes both `cache/old-sub/item.json` (500 B) and the empty
-    // `cache/old-sub/` dir. Without re-ensuring parents and refreshing `old_len`,
-    // retry fails with NotFound or undercounts cached bytes by 500 B.
-    let quota = bulk_bytes + 700;
-    let store = Store::new(root.clone(), quota).with_retention_policy(RetentionPolicy {
+    // Cleanup deletes both `cache/old-sub/item.json` and the empty `cache/old-sub/` dir. Without
+    // re-ensuring parents the retry fails with NotFound.
+    let store = Store::new(root.clone(), 700).with_retention_policy(RetentionPolicy {
         cache_max_age: Duration::ZERO,
         ..RetentionPolicy::default()
     });
-    // Prime cache while old-sub/item.json is present.
-    assert_eq!(store.used_bytes().unwrap(), bulk_bytes + 500);
 
     let mut attempts = 0usize;
     store
@@ -951,48 +921,30 @@ fn enospc_retry_after_cleanup_recreates_deleted_parent_and_keeps_accounting_exac
 
     assert_eq!(attempts, 2);
     assert!(root.join("cache/old-sub/item.json").is_file());
-    let verifier = Store::new(root.clone(), quota);
-    assert_eq!(verifier.used_bytes().unwrap(), bulk_bytes + 200);
+    assert_eq!(store.used_bytes().unwrap(), 200);
 }
 
 #[test]
-fn data_dir_nested_inside_private_dir_never_double_counted_on_hot_path() {
+fn data_dir_nested_inside_private_dir_is_never_double_counted() {
     let tmp = TempDir::new("data-inside-private");
     let private = tmp.path().join("vol");
     let data = private.join("data");
-    let bulk = data.join("bulk");
-    fs::create_dir_all(&bulk).unwrap();
-
-    let bulk_count = SMALL_TREE_ENTRY_THRESHOLD + 20;
-    for i in 0..bulk_count {
-        fs::write(bulk.join(format!("item-{i:04}.dat")), b"1234567890").unwrap();
-    }
-    let bulk_bytes = (bulk_count as u64) * 10;
+    fs::create_dir_all(&data).unwrap();
     fs::write(private.join("secret.key"), vec![b'K'; 120]).unwrap();
 
-    // Tight quota: if data_dir were double-counted inside private_dir on a hot-path
-    // write, total would jump by +bulk_bytes and falsely reject writes.
-    let quota = bulk_bytes + 120 + 300;
-    let plain_handle = Store::new(data.clone(), quota);
+    let quota = 1000;
     let priv_handle = Store::new(data.clone(), quota).with_private_dir(private.clone());
-
-    // First write warms `self.data` cache without scanning `private_dir`.
-    plain_handle
-        .write_json("state/a.json", &string_of_json_len(80))
-        .unwrap();
-    // Second write hits cached `self.data` while scanning `private_dir` for the first time.
-    priv_handle
-        .write_json("state/b.json", &string_of_json_len(80))
-        .unwrap();
-    // Third write exercises repeated hot-path accounting with small `private_dir`.
     priv_handle
         .write_json("state/a.json", &string_of_json_len(90))
         .unwrap();
+    priv_handle
+        .write_json("state/b.json", &string_of_json_len(80))
+        .unwrap();
 
     let info = priv_handle.maintenance_info().unwrap();
-    assert_eq!(info.data_used_bytes, bulk_bytes + 170);
+    assert_eq!(info.data_used_bytes, 170);
     assert_eq!(info.private_used_bytes, 120);
-    assert_eq!(info.total_used_bytes, bulk_bytes + 290);
+    assert_eq!(info.total_used_bytes, 290);
 
     #[cfg(unix)]
     {
@@ -1001,7 +953,7 @@ fn data_dir_nested_inside_private_dir_never_double_counted_on_hot_path() {
         symlink(&data, &sym_priv).unwrap();
         let sym_store = Store::new(data.clone(), quota).with_private_dir(sym_priv);
         let sym_info = sym_store.maintenance_info().unwrap();
-        assert!(sym_info.private_dir_unreadable);
+        assert!(sym_info.incomplete);
         assert_eq!(sym_info.private_used_bytes, 0);
     }
 }
@@ -1010,14 +962,6 @@ fn data_dir_nested_inside_private_dir_never_double_counted_on_hot_path() {
 fn concurrent_updates_compaction_and_restart_preserve_accounting_and_last_good_data() {
     let tmp = TempDir::new("concurrent-compact-restart");
     let root = tmp.path().join("data");
-    let bulk = root.join("bulk");
-    fs::create_dir_all(&bulk).unwrap();
-    let bulk_count = SMALL_TREE_ENTRY_THRESHOLD + 16;
-    for i in 0..bulk_count {
-        fs::write(bulk.join(format!("item-{i:04}.dat")), b"1234567890").unwrap();
-    }
-    let bulk_bytes = (bulk_count as u64) * 10;
-
     // Seed expendable stale cache + diagnostics alongside protected saves.
     write_aged(
         &root.join("cache/old-tile.bin"),
@@ -1030,7 +974,7 @@ fn concurrent_updates_compaction_and_restart_preserve_accounting_and_last_good_d
         Duration::from_secs(20 * 86400),
     );
 
-    let quota = bulk_bytes + 4096;
+    let quota = 4096;
     let init = Store::new(root.clone(), quota);
     init.write_json("state/project.json", &json!({"rev": 0, "ok": true}))
         .unwrap();
@@ -1087,7 +1031,6 @@ fn concurrent_updates_compaction_and_restart_preserve_accounting_and_last_good_d
 
     // Simulate process restart under tight quota with one stale temp leftover
     // and one fresh staging leftover.
-    coordinator_for(&root).lock().invalidate();
     write_aged(
         &root.join("state/.project.json.tmp-999-1"),
         &[b'x'; 250],
@@ -1098,7 +1041,7 @@ fn concurrent_updates_compaction_and_restart_preserve_accounting_and_last_good_d
     let proj_len = fs::metadata(root.join("state/project.json")).unwrap().len();
     let ship_len = fs::metadata(root.join("state/ship.json")).unwrap().len();
     let fresh_len = 11u64;
-    let tight_quota = bulk_bytes + proj_len + ship_len + fresh_len + 100;
+    let tight_quota = proj_len + ship_len + fresh_len + 100;
     let restarted = Store::new(root.clone(), tight_quota);
 
     restarted
@@ -1121,7 +1064,7 @@ fn concurrent_updates_compaction_and_restart_preserve_accounting_and_last_good_d
     let new_proj_len = fs::metadata(root.join("state/project.json")).unwrap().len();
     assert_eq!(
         restarted.used_bytes().unwrap(),
-        bulk_bytes + new_proj_len + ship_len + fresh_len
+        new_proj_len + ship_len + fresh_len
     );
 }
 
@@ -1317,42 +1260,17 @@ fn coordinator_registry_evicts_deleted_roots_without_unbounded_growth() {
 
 #[cfg(unix)]
 #[test]
-fn hardlink_between_data_and_private_counted_once_after_unpaired_warmup() {
-    let base = TempDir::new("hardlink-warmup");
+fn hardlink_between_data_and_private_is_counted_once() {
+    let base = TempDir::new("hardlink");
     let data = base.path().join("data");
     let priv_dir = base.path().join("private");
-    fs::create_dir_all(data.join("bulk")).unwrap();
+    fs::create_dir_all(&data).unwrap();
     fs::create_dir_all(&priv_dir).unwrap();
+    fs::write(data.join("shared.bin"), vec![b'x'; 2000]).unwrap();
+    fs::hard_link(data.join("shared.bin"), priv_dir.join("shared-link.bin")).unwrap();
 
-    // Populate > SMALL_TREE_ENTRY_THRESHOLD entries so hot-path caching activates.
-    for i in 0..80u32 {
-        fs::write(data.join("bulk").join(format!("f-{i}.txt")), b"1234567890").unwrap();
-    }
-    let shared_payload = vec![b'x'; 2000];
-    let shared_data = data.join("bulk").join("shared.bin");
-    fs::write(&shared_data, &shared_payload).unwrap();
-    fs::hard_link(&shared_data, priv_dir.join("shared-link.bin")).unwrap();
-
-    // Quota fits 80*10 (800) + 2000 (counted once) + small JSON write + reserve,
-    // but would FAIL if shared.bin were double-counted (+2000 more -> 4800 > 4000).
-    let quota = 4000u64;
-
-    // Handle A has private_dir = None and warms the shared RootCoordinator cache.
-    let store_a = Store::new(data.clone(), quota);
-    store_a
-        .write_json("state/a.json", &json!({ "ok": 1 }))
-        .unwrap();
-
-    // Handle B attaches private_dir immediately on the warm cache: shared hardlink
-    // must still be counted once, so a tiny update succeeds.
-    let store_b = Store::new(data.clone(), quota).with_private_dir(priv_dir.clone());
-    store_b
-        .write_json("state/a.json", &json!({ "ok": 2 }))
-        .unwrap();
-
-    // Counted twice, it would be 2000 B more.
-    let used = store_b.maintenance_info().unwrap().total_used_bytes;
-    assert!(used < quota, "{used}");
+    let store = Store::new(data, 4000).with_private_dir(priv_dir);
+    assert_eq!(store.used_bytes().unwrap(), 2000);
 }
 
 #[test]
@@ -1913,8 +1831,10 @@ fn age_decides_before_the_kind_of_file() {
     let files = ["cache/old.bin", "state/.ship.json.tmp-42-1"];
     write_aged(&root.join(files[0]), &[b'c'; 100], DAY * 30);
     write_aged(&root.join(files[1]), &[b't'; 100], DAY / 24);
-    // 200 used and a reserve of 30: 70 are free, 150 are asked for.
-    Store::new(root.clone(), 300).ensure_headroom(150).unwrap();
+    // One of the two is enough.
+    Store::new(root.clone(), 300)
+        .cleanup_until(Some(80))
+        .unwrap();
     assert_eq!(kept(&root, &files), [false, true]);
 }
 
@@ -1931,25 +1851,10 @@ fn a_file_that_cannot_be_removed_frees_nothing_and_the_next_oldest_goes() {
     }
     let locked = root.join("cache/a");
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o500)).unwrap();
-    // 300 used and a reserve of 40: 60 are free, 150 are asked for.
-    let room = Store::new(root.clone(), 400).ensure_headroom(150);
+    let report = Store::new(root.clone(), 400).cleanup_until(Some(90));
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
-    room.unwrap();
+    assert_eq!(report.unwrap().freed_bytes, 100);
     assert_eq!(kept(&root, &files), [true, false, true]);
-}
-
-#[test]
-fn headroom_frees_only_what_it_is_short_of() {
-    let tmp = TempDir::new("oldest-headroom");
-    let root = tmp.path().join("data");
-    let files = ["cache/a/one.bin", "cache/b/two.bin", "cache/c/three.bin"];
-    for (rel, age) in files.iter().zip([10, 20, 30]) {
-        write_aged(&root.join(rel), &[b'c'; 100], DAY * age);
-    }
-    // 300 used and a reserve of 100 by the floor of a tenth: 600 are free, 650 are asked for.
-    let room = Store::new(root.clone(), 1000).ensure_headroom(650).unwrap();
-    assert_eq!(room.available_bytes, 700);
-    assert_eq!(kept(&root, &files), [true, true, false]);
 }
 
 #[test]
@@ -1980,12 +1885,13 @@ fn an_unfinished_measure_is_not_an_answer() {
     let data = tmp.path().join("data");
     fs::create_dir_all(data.join("state")).unwrap();
     fs::write(data.join("state/a.bin"), [0u8; 100]).unwrap();
-
-    slow(true);
     let store = Store::new(data.clone(), 1 << 20);
-    let first = store.ensure_headroom(1000).unwrap();
-    assert!(first.available_bytes > 0, "{first:?}");
-    assert_eq!(store.pressure().unwrap().level, "ok");
+    let _held = crate::storage::coord::coordinator_for(&data);
+
+    // With no walk finished yet the count is partial, not zero bytes used.
+    slow(true);
+    assert!(!store.over_now().unwrap().complete);
+    assert_eq!(store.headroom().unwrap().available_bytes, 0);
 
     slow(false);
     let finished = store.headroom().unwrap();
@@ -1993,9 +1899,45 @@ fn an_unfinished_measure_is_not_an_answer() {
 
     slow(true);
     assert_eq!(store.headroom().unwrap(), finished);
-    store.ensure_headroom(1000).unwrap();
     assert_eq!(store.pressure().unwrap().level, "ok");
     slow(false);
+}
+
+#[test]
+fn an_unfinished_walk_after_a_cleanup_is_not_zero() {
+    let tmp = TempDir::new("unfinished-cleanup");
+    let data = tmp.path().join("data");
+    fs::create_dir_all(data.join("state")).unwrap();
+    fs::write(data.join("state/a.bin"), [0u8; 100]).unwrap();
+    let hour = Duration::from_secs(3600);
+    write_aged(&data.join("state/.a.json.tmp-1-1"), &[0u8; 10], hour);
+    let store = Store::new(data.clone(), 1 << 20);
+    let _held = crate::storage::coord::coordinator_for(&data);
+    assert_eq!(store.used_bytes().unwrap(), 110);
+    assert_eq!(store.run_maintenance().unwrap().removed_temp_files, 1);
+
+    super::retention::TEST_BUDGET.set(Some(Duration::ZERO));
+    let after = store.used_bytes();
+    super::retention::TEST_BUDGET.set(None);
+    assert_eq!(after.unwrap(), 110, "the last finished walk stands");
+}
+
+#[test]
+fn a_write_passes_while_the_walk_goes_on() {
+    let tmp = TempDir::new("walk-write");
+    let store = Store::new(tmp.path().join("data"), 1 << 20);
+    store.write_json("state/a.json", &json!(1)).unwrap();
+    let other = store.clone();
+    let (done, wrote) = std::sync::mpsc::channel();
+    super::retention::TEST_ON_WALK.set(Some(Box::new(move || {
+        thread::spawn(move || done.send(other.write_json("state/b.json", &json!(2)).is_ok()));
+        assert_eq!(wrote.recv_timeout(Duration::from_secs(5)), Ok(true));
+    })));
+    store.used_bytes().unwrap();
+    assert!(
+        super::retention::TEST_ON_WALK.take().is_none(),
+        "the walk ran"
+    );
 }
 
 #[test]

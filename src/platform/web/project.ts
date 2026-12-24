@@ -41,7 +41,6 @@ export class ProjectClient<R extends Record<string, unknown>> {
   private queue = Promise.resolve();
   private writes = 0;
   private polling = false;
-  private changing = 0;
   private generation = 0;
   private epoch = 0;
   private reloading = false;
@@ -109,7 +108,7 @@ export class ProjectClient<R extends Record<string, unknown>> {
     await this.poll(true);
   }
   async refreshPeople() {
-    if (this.stopped || this.changing) return;
+    if (this.stopped || this.writes) return;
     const generation = this.generation;
     try {
       const next = await api<Session>(this.wiring.people, { signal: this.pending.signal });
@@ -137,12 +136,10 @@ export class ProjectClient<R extends Record<string, unknown>> {
   changeSession(change: () => Promise<Session>): Promise<void> {
     this.generation++;
     this.writes++;
-    this.changing++;
     const run = async () => {
       try {
         this.session = await change();
       } finally {
-        this.changing--;
         this.writes--;
       }
     };
@@ -279,7 +276,9 @@ export class ProjectClient<R extends Record<string, unknown>> {
             }
             this.subscriber?.(changed, error instanceof ApiError ? refusalText(error, error.message) : "Изменения не сохранены");
           } catch (e) {
-            this.report(e);
+            // The screen goes back to what the server last said; the failure has been told already.
+            if (e instanceof ApiError && e.status === 401) this.report(e);
+            else if (!this.stopped) this.subscriber?.(new Set(keys));
           } finally {
             this.reloading = false;
           }

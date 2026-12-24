@@ -312,10 +312,18 @@ fn running_port(d: &dyn Docker, is_running: bool) -> Option<u16> {
     is_running.then(|| docker::port(d).ok()).flatten()
 }
 
-fn restart_port_notice(d: &dyn Docker, target: &str, previous_port: Option<u16>) -> Option<String> {
+/// Start the previous container again. A refusal leaves the ship off, which the person has to be told.
+fn start_again(d: &dyn Docker, target: &str) -> crate::Result<()> {
     docker::exec(d, &["start", target])
-        .ok()
-        .and_then(|_| format_port_change_notice(previous_port, docker::port(d).ok()))
+        .map(|_| ())
+        .map_err(|e| format!("Hornhoof is stopped: {e}"))
+}
+
+fn restart_port_notice(d: &dyn Docker, target: &str, previous_port: Option<u16>) -> Option<String> {
+    match start_again(d, target) {
+        Ok(()) => format_port_change_notice(previous_port, docker::port(d).ok()),
+        Err(stopped) => Some(stopped),
+    }
 }
 
 fn with_port_notice(msg: String, notice: Option<String>) -> String {
@@ -468,7 +476,7 @@ fn rollback(
     }
     docker::exec(d, &["rename", backup, container])?;
     if was_running {
-        docker::exec(d, &["start", old_id])?;
+        start_again(d, old_id)?;
         return Ok(docker::port(d).ok());
     }
     Ok(None)
@@ -542,6 +550,7 @@ fn install_with(
     limits.validate()?;
     let names = crate::integrity::verify(root)?;
     let host = docker::host(d)?;
+    take_back_cut_off(d)?;
     // The flags are made before anything is renamed or removed: the door that the old container has is read from it.
     let mut flags = limits.docker_args(&host)?;
     flags.extend(crate::door::flags(
@@ -711,7 +720,8 @@ fn install_with(
                 }
                 Err(r) => Err(format!(
                     "{e}. Recovery failed: {r}. \
-                     The backup container is {backup_container} (ID {old}) and data backup is at {}.",
+                     The previous container (ID {old}) was set aside as {backup_container}; \
+                     the data backup is at {}.",
                     pre_update_dir.display()
                 )),
             }
@@ -779,6 +789,7 @@ pub fn start(d: &dyn Docker) -> crate::Result<u16> {
 
 fn start_with(d: &dyn Docker, probe: &dyn Fn(u16) -> bool) -> crate::Result<u16> {
     let container = docker::instance();
+    take_back_cut_off(d)?;
     if !docker::owned(d, "container", container)? {
         return Err("Hornhoof is not installed. Run install first.".into());
     }
@@ -1068,28 +1079,31 @@ pub fn take_back_cut_off(d: &dyn Docker) -> crate::Result<()> {
     if docker::owned(d, "container", container)? {
         return Ok(());
     }
-    let names = docker::exec(
-        d,
-        &[
-            "ps",
-            "-a",
-            "--filter",
-            &format!("label={LABEL}"),
-            "--format",
-            "{{.Names}}",
-        ],
-    )?;
-    let prefix = format!("{container}-backup-");
-    let left = names
-        .lines()
-        .map(str::trim)
-        .filter(|name| name.starts_with(&prefix) && is_rollback_container(name))
-        .max();
-    if let Some(name) = left {
+    if let Some(name) = set_aside(d, container)?.iter().max() {
         println!("Обновление было прервано: возвращаем прежний контейнер {name}.");
         docker::exec(d, &["rename", name, container])?;
     }
     Ok(())
+}
+
+/// The containers an update of this installation set aside: `<container>-backup-<ts>-<n>` with our label.
+fn set_aside(d: &dyn Docker, container: &str) -> crate::Result<Vec<String>> {
+    let filter = format!("label={LABEL}");
+    let names = docker::exec(
+        d,
+        &["ps", "-a", "--filter", &filter, "--format", "{{.Names}}"],
+    )?;
+    Ok(names
+        .lines()
+        .map(str::trim)
+        .filter(|name| {
+            // The last `-backup-`: an installation may have these words in its own name.
+            name.rsplit_once("-backup-")
+                .is_some_and(|(owner, _)| owner == container)
+                && is_rollback_container(name)
+        })
+        .map(str::to_owned)
+        .collect())
 }
 
 /// Change CPU, memory, and disk limits of an existing installation while keeping all data.
@@ -1143,9 +1157,10 @@ pub fn backup_instance(d: &dyn Docker, root: &Path, dest: Option<&Path>) -> crat
     if result.is_err() && allocated_default {
         let _ = std::fs::remove_dir_all(&target_dir);
     }
+    let mut stopped = None;
     if was_running {
-        if let Err(e) = docker::exec(d, &["start", container]) {
-            eprintln!("Warning: could not restart {container} after backup: {e}");
+        if let Err(e) = start_again(d, container) {
+            stopped = Some(e);
         } else {
             let restarted_port = match wait_healthy(d) {
                 Ok(p) => Some(p),
@@ -1161,14 +1176,20 @@ pub fn backup_instance(d: &dyn Docker, root: &Path, dest: Option<&Path>) -> crat
             }
         }
     }
-    let manifest = result?;
+    let manifest = match result {
+        Ok(manifest) => manifest,
+        Err(e) => return Err(with_port_notice(e, stopped)),
+    };
     println!(
         "Backup created at {} (data={} bytes, private={} bytes).",
         target_dir.display(),
         manifest.data_bytes,
         manifest.private_bytes
     );
-    Ok(target_dir)
+    match stopped {
+        Some(stopped) => Err(stopped),
+        None => Ok(target_dir),
+    }
 }
 
 fn create_pre_restore_safety(
@@ -1178,19 +1199,21 @@ fn create_pre_restore_safety(
     had_existing_data: bool,
     had_existing_private: bool,
     restores_private: bool,
+    source: &Path,
 ) -> crate::Result<Option<backup::SafetySnapshot>> {
     if had_existing_data {
-        let path = backup::create_auto_pre_restore(d, image_id, container).map_err(|e| {
-            format!("Could not create pre-restore safety snapshot; restore aborted: {e}")
-        })?;
+        let path =
+            backup::create_auto_pre_restore(d, image_id, container, source).map_err(|e| {
+                format!("Could not create pre-restore safety snapshot; restore aborted: {e}")
+            })?;
         println!(
             "Saved safety snapshot before restore at {}.",
             path.display()
         );
         Ok(Some(backup::SafetySnapshot::Full(path)))
     } else if had_existing_private && restores_private {
-        let path =
-            backup::create_auto_pre_restore_private(d, image_id, container).map_err(|e| {
+        let path = backup::create_auto_pre_restore_private(d, image_id, container, source)
+            .map_err(|e| {
                 format!(
                     "Could not create pre-restore private safety snapshot; restore aborted: {e}"
                 )
@@ -1231,6 +1254,7 @@ pub fn restore_instance(d: &dyn Docker, root: &Path, dir: &Path) -> crate::Resul
         had_existing_data,
         had_existing_private,
         manifest.private_sha256.is_some(),
+        dir,
     ) {
         Ok(s) => s,
         Err(e) => {
@@ -1247,7 +1271,7 @@ pub fn restore_instance(d: &dyn Docker, root: &Path, dir: &Path) -> crate::Resul
             eprintln!("Restore failed ({e}). Rolling back to pre-restore snapshot...");
             let rb = backup::restore_safety_snapshot(d, &image_id, container, snap);
             // Keep the newest safety snapshot while bounding repeated failure growth.
-            backup::prune_pre_restore_backups(container);
+            backup::prune_pre_restore_backups(container, dir);
             if let Err(rb_err) = rb {
                 return Err(format!(
                     "{e}. Rollback to safety snapshot {} also failed: {rb_err}. \
@@ -1264,7 +1288,7 @@ pub fn restore_instance(d: &dyn Docker, root: &Path, dir: &Path) -> crate::Resul
 
     if was_running {
         println!("Starting Hornhoof after restore...");
-        let res = docker::exec(d, &["start", container]).and_then(|_| {
+        let res = start_again(d, container).and_then(|()| {
             wait_healthy(d)
                 .map(|port| {
                     if let Some(notice) = format_port_change_notice(previous_port, Some(port)) {
@@ -1296,7 +1320,7 @@ pub fn restore_instance(d: &dyn Docker, root: &Path, dir: &Path) -> crate::Resul
         println!("Restored data for {container} from {}.", dir.display());
     }
     if safety.is_some() {
-        backup::prune_pre_restore_backups(container);
+        backup::prune_pre_restore_backups(container, dir);
     }
     Ok(())
 }
@@ -1366,14 +1390,16 @@ pub fn remove(d: &dyn Docker, delete_data: bool, confirm: Option<&str>) -> crate
     let has_network = docker::owned(d, "network", &network)?;
     let has_volume = docker::owned(d, "volume", &volume)?;
     let has_private = docker::owned(d, "volume", &private)?;
+    let aside = set_aside(d, container)?;
+    let nothing_runs = !has_container && !has_network && aside.is_empty();
 
     if delete_data {
-        if !has_container && !has_network && !has_volume && !has_private {
+        if nothing_runs && !has_volume && !has_private {
             println!("Nothing to remove. Hornhoof instance {container} does not exist.");
             return Ok(());
         }
         require_delete_data_confirmation(container, short, &volume, &private, confirm)?;
-    } else if !has_container && !has_network {
+    } else if nothing_runs {
         if has_volume || has_private {
             let preserved = format_preserved_volumes(has_volume, has_private, &volume, &private);
             println!(
@@ -1399,6 +1425,11 @@ pub fn remove(d: &dyn Docker, delete_data: bool, confirm: Option<&str>) -> crate
         }
         docker::exec(d, &["rm", container])?;
         println!("Removed container {container}.");
+    }
+    // Left behind, `start` would bring an old image back over newer data, and each would hold the volumes.
+    for name in &aside {
+        docker::exec(d, &["rm", "-f", name])?;
+        println!("Removed container {name}.");
     }
     if has_network {
         docker::exec(d, &["network", "rm", &network])?;

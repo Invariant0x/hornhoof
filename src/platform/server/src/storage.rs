@@ -189,9 +189,8 @@ impl StorageHeadroom {
     fn from_totals(quota_bytes: u64, totals: MeasuredTotals, physical_free: Option<u64>) -> Self {
         let total_used_bytes = totals.total_bytes();
         let atomic_write_reserve_bytes = totals.atomic_write_reserve(quota_bytes);
-        // Incomplete accounting (an unreadable private dir) must
-        // never be reported as free space.
-        let available_bytes = if incomplete(&totals) {
+        // Incomplete accounting must never be reported as free space.
+        let available_bytes = if totals.incomplete {
             0
         } else {
             let logical = quota_bytes
@@ -219,7 +218,8 @@ pub struct MaintenanceInfo {
     pub data_used_bytes: u64,
     pub private_used_bytes: u64,
     pub private_dir_configured: bool,
-    pub private_dir_unreadable: bool,
+    /// The count is partial: see `MeasuredTotals::incomplete`.
+    pub incomplete: bool,
     pub total_used_bytes: u64,
     pub atomic_write_reserve_bytes: u64,
     pub available_headroom_bytes: u64,
@@ -343,12 +343,12 @@ impl Store {
     #[allow(dead_code)]
     pub fn used_bytes(&self) -> io::Result<u64> {
         let coord = coordinator_for(&self.dir);
-        let mut state = coord.lock();
-        let totals = state.measure(&self.dir, self.private_dir.as_deref(), true)?;
+        let totals = coord.measure(&self.dir, self.private_dir.as_deref())?;
         Ok(totals.total_bytes())
     }
 
-    /// Whether the disk itself can take `required_bytes` more, the quota aside: what a CLI is launched under.
+    /// Whether the disk itself can take `required_bytes` more, the quota aside: what a CLI is downloaded and
+    /// launched under.
     /// The quota holds files; started work and talk go on past it, or nothing would ever be finished or said.
     pub fn disk_has(&self, required_bytes: u64) -> bool {
         self.physical_free()
@@ -360,56 +360,28 @@ impl Store {
     #[allow(dead_code)]
     pub fn headroom(&self) -> io::Result<StorageHeadroom> {
         let coord = coordinator_for(&self.dir);
-        let mut state = coord.lock();
-        let totals = state.measure(&self.dir, self.private_dir.as_deref(), true)?;
+        let totals = coord.measure(&self.dir, self.private_dir.as_deref())?;
         Ok(self.headroom_of(totals))
-    }
-
-    /// Verifies that at least `required_bytes` of headroom remain before
-    /// launching a provider or heavy task (preserving room for one atomic
-    /// replacement write). Under pressure, runs one controlled retention pass
-    /// before refusing with [`StoreError::Quota`].
-    #[allow(dead_code)]
-    pub fn ensure_headroom(&self, required_bytes: u64) -> Result<StorageHeadroom, StoreError> {
-        let coord = coordinator_for(&self.dir);
-        let mut state = coord.lock();
-        let mut totals = state.measure(&self.dir, self.private_dir.as_deref(), true)?;
-        let mut room = self.headroom_of(totals);
-        if !incomplete(&totals) && room.can_fit(required_bytes) {
-            return Ok(room);
-        }
-        state.cleanup(
-            &self.dir,
-            self.private_dir.as_deref(),
-            &self.retention,
-            SystemTime::now(),
-            short_of(totals, &room, required_bytes),
-        )?;
-        // One standard re-measure after cleanup, even if nothing was removed.
-        totals = state.measure(&self.dir, self.private_dir.as_deref(), true)?;
-        room = self.headroom_of(totals);
-        if !incomplete(&totals) && room.can_fit(required_bytes) {
-            Ok(room)
-        } else {
-            if !incomplete(&totals) {
-                state.pending_bytes = required_bytes;
-                state.waits = None;
-            }
-            Err(StoreError::Quota)
-        }
     }
 
     /// Room asked for and not had, `short_by` bytes of it: reported by [`Self::storage_shortfall`] as a refused
     /// write is. `waits` says who waits for it and what holds it; it goes with the shortfall.
     pub fn short_of_room(&self, short_by: u64, waits: Option<String>) {
         let coord = coordinator_for(&self.dir);
-        let mut state = coord.lock();
-        if let Ok(totals) = state.measure(&self.dir, self.private_dir.as_deref(), true) {
-            state.pending_bytes = self
-                .headroom_of(totals)
-                .available_bytes
-                .saturating_add(short_by);
+        if let Ok(totals) = coord.measure(&self.dir, self.private_dir.as_deref()) {
+            let available = self.headroom_of(totals).available_bytes;
+            let mut state = coord.lock();
+            state.pending_bytes = available.saturating_add(short_by);
             state.waits = waits;
+        }
+    }
+
+    /// What was waited for as told to [`Self::short_of_room`] was had after all: nothing of it is reported.
+    pub fn wait_is_over(&self) {
+        let coord = coordinator_for(&self.dir);
+        let mut state = coord.lock();
+        if state.waits.take().is_some() {
+            state.pending_bytes = 0;
         }
     }
 
@@ -417,14 +389,12 @@ impl Store {
     /// paths.
     pub fn storage_shortfall(&self) -> Option<(u64, StorageHeadroom, Option<String>)> {
         let coord = coordinator_for(&self.dir);
-        let mut state = coord.lock();
-        let totals = state
-            .measure(&self.dir, self.private_dir.as_deref(), true)
-            .ok()?;
-        if incomplete(&totals) {
+        let totals = coord.measure(&self.dir, self.private_dir.as_deref()).ok()?;
+        if totals.incomplete {
             return None;
         }
         let room = self.headroom_of(totals);
+        let mut state = coord.lock();
         let needed = state.pending_bytes;
         if needed > 0 && !room.can_fit(needed) {
             return Some((needed, room, state.waits.clone()));
@@ -461,8 +431,7 @@ impl Store {
     #[allow(dead_code)]
     pub fn maintenance_info(&self) -> io::Result<MaintenanceInfo> {
         let coord = coordinator_for(&self.dir);
-        let mut state = coord.lock();
-        let totals = state.measure(&self.dir, self.private_dir.as_deref(), true)?;
+        let totals = coord.measure(&self.dir, self.private_dir.as_deref())?;
         let free = self.physical_free();
         let room = StorageHeadroom::from_totals(self.quota_bytes, totals, free);
         Ok(MaintenanceInfo {
@@ -470,12 +439,12 @@ impl Store {
             data_used_bytes: totals.data_bytes,
             private_used_bytes: totals.private_bytes,
             private_dir_configured: self.private_dir.is_some(),
-            private_dir_unreadable: totals.private_unreadable,
+            incomplete: totals.incomplete,
             total_used_bytes: room.total_used_bytes,
             atomic_write_reserve_bytes: room.atomic_write_reserve_bytes,
             available_headroom_bytes: room.available_bytes,
             physical_free_bytes: free,
-            last_cleanup: state.last_cleanup.clone(),
+            last_cleanup: coord.lock().last_cleanup.clone(),
             limitation: LOGICAL_QUOTA_LIMITATION,
         })
     }
@@ -627,7 +596,7 @@ impl Store {
         let mut parent = self.ensure_parents(rel, &parts)?;
         let name = &parts[parts.len() - 1];
         let mut target = parent.join(name);
-        let (mut old_existed, mut old_len, mut old_single_link) = inspect_target(rel, &target)?;
+        inspect_target(rel, &target)?;
 
         let mut retried_after_enospc = false;
         let mut collision_retries = 0usize;
@@ -637,11 +606,6 @@ impl Store {
             match writer(&tmp, &target, data) {
                 Ok(()) => {
                     sync_dir(&parent);
-                    if old_single_link {
-                        state.record_write(&self.dir, old_len, old_existed, new_len);
-                    } else {
-                        state.invalidate();
-                    }
                     return Ok(());
                 }
                 Err(err) => {
@@ -654,7 +618,6 @@ impl Store {
                     if err.kind() != ErrorKind::AlreadyExists {
                         let _ = fs::remove_file(&tmp);
                     }
-                    state.invalidate();
                     if is_space_error(&err) {
                         if !retried_after_enospc {
                             retried_after_enospc = true;
@@ -670,8 +633,7 @@ impl Store {
                                 self.ensure_root()?;
                                 parent = self.ensure_parents(rel, &parts)?;
                                 target = parent.join(name);
-                                (old_existed, old_len, old_single_link) =
-                                    inspect_target(rel, &target)?;
+                                inspect_target(rel, &target)?;
                                 continue;
                             }
                         }
@@ -894,6 +856,10 @@ impl SliceStore {
         self.store.short_of_room(short_by, waits);
     }
 
+    pub fn wait_is_over(&self) {
+        self.store.wait_is_over();
+    }
+
     pub fn owner(&self) -> &FeatureId {
         &self.owner
     }
@@ -928,10 +894,6 @@ impl SliceStore {
 
     pub fn headroom(&self) -> io::Result<StorageHeadroom> {
         self.store.headroom()
-    }
-
-    pub fn ensure_headroom(&self, required_bytes: u64) -> Result<StorageHeadroom, StoreError> {
-        self.store.ensure_headroom(required_bytes)
     }
 
     pub fn maintenance_info(&self) -> io::Result<MaintenanceInfo> {
@@ -1089,23 +1051,6 @@ fn check_private_paths_disjoint_from_data_roots(
     Ok(())
 }
 
-/// The bytes `ensure_headroom` is short of, with the same reserve for one write; `None` when a cleanup cannot
-/// know them: a partial measure, or the disk itself leaving less room than the quota does.
-fn short_of(totals: MeasuredTotals, room: &StorageHeadroom, required_bytes: u64) -> Option<u64> {
-    let taken = room
-        .total_used_bytes
-        .saturating_add(room.atomic_write_reserve_bytes);
-    let by_quota = room.quota_bytes.saturating_sub(taken);
-    if incomplete(&totals) || room.available_bytes < by_quota {
-        return None;
-    }
-    Some(
-        taken
-            .saturating_add(required_bytes)
-            .saturating_sub(room.quota_bytes),
-    )
-}
-
 /// Lowers (never raises) the logical headroom to the physical free space that
 /// remains after the atomic-write reserve. `None` keeps the logical value.
 fn cap_by_physical(logical: u64, reserve: u64, physical_free: Option<u64>) -> u64 {
@@ -1144,10 +1089,6 @@ fn physical_free_bytes(path: &Path) -> Option<u64> {
 #[cfg(not(unix))]
 fn physical_free_bytes(_path: &Path) -> Option<u64> {
     None
-}
-
-fn incomplete(t: &MeasuredTotals) -> bool {
-    t.private_unreadable
 }
 
 /// Unset or blank means the default; otherwise an integer in `1..=MAX_QUOTA_BYTES`.
@@ -1240,24 +1181,15 @@ fn not_dir_error(rel: &str) -> io::Error {
     ))
 }
 
-fn inspect_target(rel: &str, target: &Path) -> Result<(bool, u64, bool), StoreError> {
+/// Refuses to write over a link or a folder.
+fn inspect_target(rel: &str, target: &Path) -> Result<(), StoreError> {
     match fs::symlink_metadata(target) {
-        Ok(m) => {
-            if m.file_type().is_symlink() {
-                return Err(StoreError::Io(symlink_error(rel)));
-            }
-            if !m.is_file() {
-                return Err(StoreError::Io(io::Error::other(format!(
-                    "Путь «{rel}» занят и не является файлом данных"
-                ))));
-            }
-            #[cfg(unix)]
-            let single_link = m.nlink() == 1;
-            #[cfg(not(unix))]
-            let single_link = true;
-            Ok((true, m.len(), single_link))
-        }
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok((false, 0, true)),
+        Ok(m) if m.file_type().is_symlink() => Err(StoreError::Io(symlink_error(rel))),
+        Ok(m) if !m.is_file() => Err(StoreError::Io(io::Error::other(format!(
+            "Путь «{rel}» занят и не является файлом данных"
+        )))),
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
         Err(e) => Err(StoreError::Io(e)),
     }
 }

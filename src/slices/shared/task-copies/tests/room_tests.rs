@@ -305,6 +305,55 @@ async fn a_new_copy_waits_over_the_limit_only_while_a_turn_runs_in_another() {
     assert!(room.here("t1") && room.here("t2"));
 }
 
+#[tokio::test]
+async fn a_copy_that_is_made_leaves_nothing_to_tell() {
+    let mut room = Room::new("room-made-copy", &[("t1", 100)]);
+    let target = room.rig.world.target("t2");
+    room.rig.others.lock().unwrap().push(target);
+    let data = room.rig.world.dir.join("data");
+    // A file that stays: past the warning level of this quota and under the quota itself.
+    std::fs::write(data.join("ballast.bin"), vec![0u8; 1_000_000]).unwrap();
+    let kept = data.clone();
+    room.deps.store = Arc::new(move || Store::new(kept.clone(), 1_100_000).for_slice(SLICE_ID));
+    let store = (room.deps.store)().unwrap();
+    let turn = Turn {
+        board: board_of(&[("t1", "blocked"), ("t2", "active")]),
+    };
+    let ask = || {
+        prepare_for(
+            &store,
+            &room.rig.world.place,
+            &*room.deps.resolve,
+            &turn,
+            &local_owner(),
+            "t2",
+            NOW,
+        )
+    };
+    let mark = |running: bool| {
+        let mut record = load(&store).ok().unwrap();
+        let entry = record.copies.get_mut("t1").unwrap();
+        entry.turns = Vec::new();
+        if running {
+            entry.turns.push(TurnMark {
+                started_at: NOW,
+                by: "mira".into(),
+                boot: boot().to_owned(),
+                token: "a".repeat(32),
+            });
+        }
+        assert!(save(&store, &record).is_ok());
+    };
+    let told = || Store::new(data.clone(), 1_100_000).storage_shortfall();
+    mark(true);
+    assert_eq!(ask(), Err(OperationError::Invalid("busy")));
+    assert!(told().is_some());
+    mark(false);
+    assert_eq!(ask(), Ok(()));
+    assert!(room.here("t2"));
+    assert!(told().is_none());
+}
+
 // ── 1: only the copy of a task that is finished ──────────────────────────────────────────────────────────────
 
 #[tokio::test]
