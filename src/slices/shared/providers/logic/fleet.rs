@@ -13,7 +13,6 @@ use super::{
     runtime::{Runtime, filters},
     threshold,
 };
-use app_core::activity::{self, Source, State};
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, sync::Mutex};
 
@@ -107,7 +106,6 @@ pub(super) fn lane(
     };
     // F45: a fleet machine's turn is held at the project's threshold as a chat's is.
     if threshold::holds(Some(crew), &limits_cache::shared(), &target) {
-        activity::report(Source::Subscription, &target.id, State::Limit);
         return refused("limit");
     }
     let letter = match message.map_or(Ok(None), |message| attachments::taken(agent, message)) {
@@ -125,7 +123,6 @@ pub(super) fn lane(
         if let Some((key, letter, replays)) = &asked {
             replays.unmark(key, letter);
         }
-        activity::report(Source::Subscription, &target.id, State::Limit);
         return refused("limit");
     }
     paid().insert((target.id.clone(), agent.to_owned()));
@@ -184,12 +181,7 @@ pub(super) async fn relay(crew: &Value, agent: &str, request: &Value, runtime: &
                 Ok(answer) => json!({
                     "status": answer.status, "contentType": answer.content_type, "body": answer.body,
                 }),
-                Err(why) => {
-                    if why.code() == "limit" {
-                        activity::report(Source::Subscription, &target.id, State::Limit);
-                    }
-                    refused(why.code())
-                }
+                Err(why) => refused(why.code()),
             }
         }
     }

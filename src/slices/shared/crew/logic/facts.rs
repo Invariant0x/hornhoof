@@ -1,5 +1,5 @@
-//! What this slice tells the platform: its instruction compiler is the agent's own, the part of the
-//! operational view that comes from the crew, and the crew bindings that workers run on.
+//! What this slice tells the platform: its instruction compiler is the agent's own, and the crew
+//! bindings that workers run on.
 #[path = "seat.rs"]
 mod seat;
 
@@ -7,7 +7,9 @@ use app_platform::{
     documents::CrewSnapshot,
     facts::{Facts, View, rows},
 };
-use serde_json::{Map, Value, json};
+#[cfg(test)]
+use serde_json::json;
+use serde_json::{Map, Value};
 
 fn explicit_locale(value: &Value) -> Option<String> {
     value
@@ -32,15 +34,6 @@ fn active_members(crew: &Value, keys: &[&str]) -> Vec<Value> {
         .zip(members.as_array().into_iter().flatten())
         .filter_map(|(row, member)| (!member["excluded"].is_object()).then_some(row))
         .collect()
-}
-
-fn working_set(view: &View) -> Option<Value> {
-    let crew = view.get("shared/crew")?;
-    Some(json!({
-        "members": active_members(crew, &["id", "kind", "managerId", "subscriptionId", "skills"]),
-        "subscriptions": rows(&crew["subscriptions"], &["id", "enabled", "machineId"]),
-        "machines": rows(&crew["machines"], &["id", "online"]),
-    }))
 }
 
 /// F45: while an agent sits on the reserve its owner chose for its own subscription (the server marked it
@@ -127,7 +120,6 @@ fn as_read(crew: &mut Value) {
 
 pub(super) const FACTS: Facts = Facts {
     primary_instructions: true,
-    working_set: Some(working_set),
     derived: Some(as_read),
     crew_view: Some(crew_view),
     seat: Some(seat::seat),
@@ -143,12 +135,10 @@ fn a_removed_agent_keeps_history_but_no_machine_or_work_assignment() {
     ]});
     let view = View::new([("shared/crew", &crew)]);
     let snapshot = crew_view(&view).unwrap();
-    let work = working_set(&view).unwrap();
-    for members in [&snapshot.members, work["members"].as_array().unwrap()] {
-        assert_eq!(members.len(), 2);
-        assert_eq!(members[0]["id"], "captain");
-        assert_eq!(members[1]["id"], "active");
-    }
+    let members = &snapshot.members;
+    assert_eq!(members.len(), 2);
+    assert_eq!(members[0]["id"], "captain");
+    assert_eq!(members[1]["id"], "active");
     assert_eq!(crew["members"][2]["id"], "gone");
 }
 

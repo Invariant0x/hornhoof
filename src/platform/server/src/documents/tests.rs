@@ -243,11 +243,10 @@ async fn call_json(
 }
 
 #[test]
-fn snapshot_and_working_set_exclude_private_material_and_do_not_create_dir() {
+fn snapshot_and_crew_exclude_private_material_and_do_not_create_dir() {
     let fresh = TempDir::new();
     let store = Store::new(fresh.dir.clone(), 4 * 1024 * 1024);
     assert!(snapshot_from(&store, None).unwrap().is_some());
-    assert!(working_set_from(&store).is_none());
     assert!(crew_snapshot(&store).unwrap().is_none());
     assert!(
         !fresh.dir.exists(),
@@ -321,14 +320,6 @@ fn snapshot_and_working_set_exclude_private_material_and_do_not_create_dir() {
     assert!(!serialized.contains("private-invite"));
     assert!(!serialized.contains("never-leak"));
     assert!(snapshot_from(&store, Some(3)).unwrap().is_none());
-
-    let ws = working_set_from(&store).unwrap();
-    let ws_text = ws.to_string();
-    assert!(!ws_text.contains("Secret prompt"));
-    assert!(!ws_text.contains("customSkills"));
-    assert!(!ws_text.contains("prof-1"));
-    assert!(!ws_text.contains("bad-secret"));
-    assert!(!ws_text.contains("data:image/png"));
 
     let crew = crew_snapshot(&store).unwrap().unwrap();
     assert_eq!(crew.members.len(), 1);

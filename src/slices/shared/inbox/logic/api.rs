@@ -275,7 +275,6 @@ impl InboxState {
         if doc.memory.since < app_core::exclusion::memory_reset_at(recipient) {
             return Err(fail(StatusCode::CONFLICT, "Agent memory was reset"));
         }
-        let waiting = doc.waits_turn(self.now());
         let ready = doc.ready_for_worker();
         let store = self.store.clone();
         let rel = storage_path(recipient);
@@ -284,25 +283,8 @@ impl InboxState {
             .map_err(|e| StoreError::Io(std::io::Error::other(e)))
             .and_then(|result| result)
             .map_err(map_store_error)
-            .inspect(|_| {
-                self.off_tab.observe(recipient, ready);
-                report_queue(recipient, waiting);
-            })
+            .inspect(|_| self.off_tab.observe(recipient, ready))
     }
-}
-
-/// Waiting letters are queue time, not silence.
-fn report_queue(recipient: &str, waiting: bool) {
-    use app_core::activity::{Source, State, report};
-    report(
-        Source::Queue,
-        recipient,
-        if waiting {
-            State::Waiting
-        } else {
-            State::Finished
-        },
-    );
 }
 
 fn map_store_error(err: StoreError) -> Failure {
@@ -1187,14 +1169,6 @@ impl MailboxFile {
                 DeliveryState::Pending | DeliveryState::Claimed
             )
         })
-    }
-
-    /// What the duty officer needs to know about this mailbox, without any text: whether
-    /// letters wait their turn.
-    fn waits_turn(&self, now: u64) -> bool {
-        self.meta
-            .iter()
-            .any(|(id, m)| self.shown_state(id, m, now) == DeliveryState::Pending)
     }
 
     fn counts_at(&self, total: usize, now: u64) -> (usize, usize, usize) {

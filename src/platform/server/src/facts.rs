@@ -280,9 +280,6 @@ pub struct Facts {
     pub access: &'static [Route],
     /// Addresses of this slice's API that the platform calls itself, by name.
     pub routes: &'static [(&'static str, &'static str)],
-    /// This slice's part of the operational view of the project: an object whose keys are merged, or `None`
-    /// when the project has nothing to show yet (then there is no view at all).
-    pub working_set: Option<fn(&View) -> Option<Value>>,
     /// The project clock returns elapsed time, never its underlying state or storage handle.
     pub elapsed_ms: Option<Elapsed>,
     /// Existing accounts: remembered browser sessions are checked against them at startup, and the system's
@@ -313,7 +310,6 @@ impl Facts {
         private: false,
         access: &[],
         routes: &[],
-        working_set: None,
         elapsed_ms: None,
         session_users: None,
         derived: None,

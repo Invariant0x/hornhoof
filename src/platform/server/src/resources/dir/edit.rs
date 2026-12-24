@@ -51,10 +51,10 @@ impl Dir {
     }
 
     /// Replaces the file atomically with what `fill` writes, making missing folders (mode `0o700`). The content
-    /// goes to a new temporary file next to the name (`create_new`, no link followed, mode `mode`), is synced, and
-    /// is renamed over the name: a reader sees the old or the new file, never a part, and when `fill` or the sync
-    /// fails the temporary file is removed. A link standing at the name is refused, not replaced and not
-    /// followed (to replace it, `remove_file` first).
+    /// goes to a new temporary file next to the name (`create_new`, no link followed, mode `mode`), is synced, is
+    /// renamed over the name, and the folder is synced: a reader sees the old or the new file, never a part, and
+    /// when `fill` or the sync fails the temporary file is removed. A link standing at the name is refused, not
+    /// replaced and not followed (to replace it, `remove_file` first).
     pub fn write_with(
         &self,
         rel: impl AsRef<Path>,
@@ -71,7 +71,8 @@ impl Dir {
         sys::renameat(parent.as_fd(), tag.as_str(), parent.as_fd(), last).map_err(|e| {
             let _ = sys::unlinkat(parent.as_fd(), tag.as_str(), AtFlags::empty());
             errno(e)
-        })
+        })?;
+        sys::fsync(&parent).map_err(errno)
     }
 
     /// Creates the file only if the name is free (`AlreadyExists` otherwise); the content appears complete.
@@ -87,7 +88,8 @@ impl Dir {
             AtFlags::empty(),
         );
         let _ = sys::unlinkat(parent.as_fd(), tag.as_str(), AtFlags::empty());
-        linked.map_err(errno)
+        linked.map_err(errno)?;
+        sys::fsync(&parent).map_err(errno)
     }
 
     /// Sets the permission bits of a file or folder (never of what a link points to).

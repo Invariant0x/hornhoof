@@ -22,10 +22,7 @@ use super::{
         terminal::{self, PaneTarget, Viewer},
     },
 };
-use app_core::{
-    activity::{self, Source, State},
-    pause,
-};
+use app_core::pause;
 use axum::http::StatusCode;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -987,10 +984,6 @@ impl View<'_> {
         out
     }
 
-    fn signal(&self, state: State) {
-        activity::report(Source::Terminal, &self.req.agent_id, state);
-    }
-
     /// Opens the one read-only view of this work (a second one needs `takeover` or a stale one).
     async fn attach(&self, slots: &Slots) -> Reply {
         if self.paused {
@@ -1019,10 +1012,7 @@ impl View<'_> {
             Ok(v) => Arc::new(v),
             // The lane ended between the lookup and the attach.
             Err(MISSING) => return Ok(self.base("stopped", self.cols, self.rows, 0)),
-            Err(status) => {
-                self.signal(State::Failure);
-                return Err(status);
-            }
+            Err(status) => return Err(status),
         };
         let f = settled(pane.target.as_ref(), viewer.dimensions()).await;
         let history = f.map_or(0, |f| f.history);
@@ -1049,14 +1039,12 @@ impl View<'_> {
                 typed: None,
             },
         );
-        self.signal(State::Working);
         Ok(out)
     }
 
     async fn detach(&self, slots: &Slots, viewer: &Viewer, history: u32) -> Reply {
         slots.lock().await.remove(&self.key);
         viewer.close().await;
-        self.signal(State::Finished);
         let state = if self.paused { "paused" } else { "live" };
         Ok(self.base(state, self.cols, self.rows, history))
     }
@@ -1090,7 +1078,6 @@ impl View<'_> {
         };
         if packet.closed {
             slots.lock().await.remove(&self.key);
-            self.signal(State::Finished);
             return Ok(self.base("stopped", self.cols, self.rows, history));
         }
         let mut out = self.base("live", self.cols, self.rows, history);
@@ -1177,8 +1164,6 @@ async fn serve(state: &Shared, t: &Target, req: Request, caller: Caller) -> Repl
             let old = slots.lock().await.remove(&key);
             if let Some(old) = old {
                 old.viewer.close().await;
-                // A view closing is not a fault: the lane tells the watch when it really failed.
-                activity::report(Source::Terminal, &req.agent_id, State::Finished);
             }
             let why = match why {
                 // `revoked` too: `admit` has just found the agent on this profile, so an old line's mark
@@ -1242,8 +1227,6 @@ async fn revoked_view(state: &Shared, req: &Request) -> Option<Value> {
     let slot = state.mirrors.slots.lock().await.remove(&key)?;
     let (cols, rows) = slot.viewer.dimensions();
     slot.viewer.close().await;
-    // Read only: a revoked work is an owner's decision, not a fault, and needs no signal of its own.
-    activity::report(Source::Terminal, &req.agent_id, State::Finished);
     Some(json!({
         "state": "revoked",
         "profileId": req.expected_profile,

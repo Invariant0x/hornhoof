@@ -27,7 +27,7 @@ pub(super) mod tests;
 use super::super::{Dir, resources};
 use super::profiles::Target;
 use app_core::{
-    activity::{self, Source, State},
+    activity::{self, State},
     pause,
 };
 use axum::http::StatusCode;
@@ -280,7 +280,7 @@ impl Room {
         schema: Option<Arc<Value>>,
     ) -> Response {
         if pause::is_paused() {
-            activity::report(Source::Agent, &self.agent, State::Cancelled);
+            activity::report(&self.agent, State::Cancelled);
             return Err(StatusCode::CONFLICT);
         }
         let pause_gen = pause::epoch();
@@ -289,9 +289,8 @@ impl Room {
             return Err(super::capacity::FULL);
         };
         self.touch();
-        activity::report(Source::Agent, &self.agent, State::Working);
+        activity::report(&self.agent, State::Working);
         let mut cancel_activity = ActivityCancelGuard {
-            source: Source::Agent,
             subject: self.agent.clone(),
             active: true,
         };
@@ -306,7 +305,7 @@ impl Room {
         };
         if pause::paused_since(pause_gen) || *self.life.borrow() {
             cancel_activity.active = false;
-            activity::report(Source::Agent, &self.agent, State::Cancelled);
+            activity::report(&self.agent, State::Cancelled);
             return Err(StatusCode::CONFLICT);
         }
 
@@ -346,7 +345,7 @@ impl Room {
             self.life.send_replace(true);
             session.stop().await;
             cancel_activity.active = false;
-            activity::report(Source::Agent, &self.agent, State::Cancelled);
+            activity::report(&self.agent, State::Cancelled);
             return Err(StatusCode::CONFLICT);
         }
 
@@ -372,7 +371,7 @@ impl Room {
             failed => {
                 self.life.send_replace(true);
                 cancel_activity.active = false;
-                activity::report(Source::Agent, &self.agent, State::Failure);
+                activity::report(&self.agent, State::Failure);
                 let why = failed.and_then(Result::err).map(|why| why.to_string());
                 return Err(lost("prompt", why.unwrap_or_default()));
             }
@@ -388,16 +387,16 @@ impl Room {
         let Some(Ok(mut snapshot)) = export_res else {
             cancel_activity.active = false;
             if *self.life.borrow() || pause::paused_since(pause_gen) {
-                activity::report(Source::Agent, &self.agent, State::Cancelled);
+                activity::report(&self.agent, State::Cancelled);
                 return Err(StatusCode::CONFLICT);
             }
-            activity::report(Source::Agent, &self.agent, State::Failure);
+            activity::report(&self.agent, State::Failure);
             return Err(StatusCode::BAD_GATEWAY);
         };
         if *self.life.borrow() || pause::paused_since(pause_gen) {
             wipe(&mut snapshot);
             cancel_activity.active = false;
-            activity::report(Source::Agent, &self.agent, State::Cancelled);
+            activity::report(&self.agent, State::Cancelled);
             return Err(StatusCode::CONFLICT);
         }
         let save_res = self.archive.write(&snapshot);
@@ -405,31 +404,31 @@ impl Room {
         wipe(&mut snapshot);
         if save_res.is_err() {
             cancel_activity.active = false;
-            activity::report(Source::Agent, &self.agent, State::Failure);
+            activity::report(&self.agent, State::Failure);
             return Err(StatusCode::INTERNAL_SERVER_ERROR);
         }
         let answer = match answer {
             Ok(text) => text,
             Err(opencode::ReplyError::TooLarge) => {
                 cancel_activity.active = false;
-                activity::report(Source::Agent, &self.agent, State::Failure);
+                activity::report(&self.agent, State::Failure);
                 return Err(StatusCode::PAYLOAD_TOO_LARGE);
             }
             Err(opencode::ReplyError::Missing) => {
                 cancel_activity.active = false;
-                activity::report(Source::Agent, &self.agent, State::Failure);
+                activity::report(&self.agent, State::Failure);
                 return Err(lost("reply", "none in the export"));
             }
         };
         let clean = self.redactor(&gw, &session).scrub(&answer);
         if !filters::reply_within_bounds(&clean) {
             cancel_activity.active = false;
-            activity::report(Source::Agent, &self.agent, State::Failure);
+            activity::report(&self.agent, State::Failure);
             return Err(StatusCode::PAYLOAD_TOO_LARGE);
         }
         self.touch();
         cancel_activity.active = false;
-        activity::report(Source::Agent, &self.agent, State::Finished);
+        activity::report(&self.agent, State::Finished);
         Ok(json!({ "reply": clean, "unprimed": unprimed, "model": model }))
     }
 
@@ -481,7 +480,6 @@ impl Drop for Room {
 }
 
 struct ActivityCancelGuard {
-    source: Source,
     subject: String,
     active: bool,
 }
@@ -489,7 +487,7 @@ struct ActivityCancelGuard {
 impl Drop for ActivityCancelGuard {
     fn drop(&mut self) {
         if self.active {
-            activity::report(self.source, &self.subject, State::Cancelled);
+            activity::report(&self.subject, State::Cancelled);
         }
     }
 }
@@ -896,18 +894,7 @@ fn report_agent_error(agent: &str, status: StatusCode) {
         StatusCode::CONFLICT | super::capacity::FULL => State::Cancelled,
         _ => State::Failure,
     };
-    activity::report(Source::Agent, agent, state);
-}
-
-fn report_subscription_error(profile: &str, status: StatusCode) {
-    let state = match status {
-        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => State::SignIn,
-        StatusCode::TOO_MANY_REQUESTS => State::Limit,
-        StatusCode::GATEWAY_TIMEOUT => State::Timeout,
-        StatusCode::CONFLICT => State::Cancelled,
-        _ => State::Failure,
-    };
-    activity::report(Source::Subscription, profile, state);
+    activity::report(agent, state);
 }
 
 fn has_disallowed_config_fields(data: &Value) -> bool {
@@ -1173,12 +1160,7 @@ impl Runtime {
         }
         timeout(Duration::from_secs(seconds), work_fut)
             .await
-            .map_err(|_| {
-                if op == "configure" {
-                    activity::report(Source::Subscription, &target.id, State::Timeout);
-                }
-                StatusCode::GATEWAY_TIMEOUT
-            })?
+            .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
     }
 
     async fn manage(&self, ctx: &OpCtx<'_>) -> Response {
@@ -1198,7 +1180,6 @@ impl Runtime {
             "close" => {
                 if let Some(room) = rooms.remove(ctx.agent) {
                     room.stop().await;
-                    activity::report(Source::Terminal, ctx.agent, State::Finished);
                 }
                 Ok(json!({ "closed": true }))
             }
@@ -1218,7 +1199,6 @@ impl Runtime {
                 ctx.store
                     .forget(ctx.loc)
                     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-                activity::report(Source::Subscription, &ctx.target.id, State::Offline);
                 Ok(json!({ "closed": true }))
             }
             "configure" => {
@@ -1226,7 +1206,6 @@ impl Runtime {
                     return Err(StatusCode::FORBIDDEN);
                 }
                 if pause::is_paused() {
-                    activity::report(Source::Subscription, &ctx.target.id, State::Cancelled);
                     return Err(StatusCode::CONFLICT);
                 }
                 let pause_gen = pause::epoch();
@@ -1242,50 +1221,26 @@ impl Runtime {
                     None
                 };
                 super::room_to_launch().await?;
-                activity::report(Source::Subscription, &ctx.target.id, State::Waiting);
-                let mut cancel_activity = ActivityCancelGuard {
-                    source: Source::Subscription,
-                    subject: ctx.target.id.clone(),
-                    active: true,
-                };
                 if let Some(bin) = bin {
                     let local = ctx.loc.kind == Kind::LocalModel;
-                    let upstream = match self.upstream(&ep, local).await {
-                        Ok(u) => u,
-                        Err(code) => {
-                            cancel_activity.active = false;
-                            report_subscription_error(&ctx.target.id, code);
-                            return Err(code);
-                        }
-                    };
+                    let upstream = self.upstream(&ep, local).await?;
                     let status = opencode::probe(&bin, &ep, upstream, ctx.work).await;
                     if status != 200 {
-                        let code = endpoint::provider_error(status);
-                        cancel_activity.active = false;
-                        report_subscription_error(&ctx.target.id, code);
-                        return Err(code);
+                        return Err(endpoint::provider_error(status));
                     }
                 }
                 if pause::paused_since(pause_gen) {
-                    cancel_activity.active = false;
-                    activity::report(Source::Subscription, &ctx.target.id, State::Cancelled);
                     return Err(StatusCode::CONFLICT);
                 }
                 // Stop active rooms before committing the new sealed endpoint so
                 // dropping this future at any await point never overwrites disk state.
                 ProfileRooms::shutdown_all(&mut rooms).await;
                 if pause::paused_since(pause_gen) {
-                    cancel_activity.active = false;
-                    activity::report(Source::Subscription, &ctx.target.id, State::Cancelled);
                     return Err(StatusCode::CONFLICT);
                 }
                 if ctx.store.save(ctx.loc, &ep).is_err() {
-                    cancel_activity.active = false;
-                    activity::report(Source::Subscription, &ctx.target.id, State::Failure);
                     return Err(StatusCode::INTERNAL_SERVER_ERROR);
                 }
-                cancel_activity.active = false;
-                activity::report(Source::Subscription, &ctx.target.id, State::Finished);
                 Ok(json!({ "connected": true }))
             }
             _ => Err(StatusCode::BAD_REQUEST),
@@ -1305,7 +1260,6 @@ impl Runtime {
         let mut model = match ctx.store.read(ctx.loc, true) {
             Ok(ep) => ep,
             Err(e) if e.kind() == ErrorKind::NotFound => {
-                activity::report(Source::Subscription, &ctx.target.id, State::SignIn);
                 return Err(StatusCode::UNAUTHORIZED);
             }
             Err(_) => return Err(StatusCode::INTERNAL_SERVER_ERROR),

@@ -189,42 +189,6 @@ async fn an_answer_received_during_a_pause_is_kept_and_confirmed_after_resume_wi
 }
 
 #[tokio::test]
-async fn waiting_letters_are_reported_as_queue_time_without_any_text() {
-    use app_core::activity::{Source, State, snapshot};
-    let h = Harness::new("queue-signal");
-    let who = "queue-signal-bot";
-    let state_of = |source: Source, who: &str| {
-        snapshot()
-            .into_iter()
-            .find(|s| s.source == source && s.subject == who)
-            .map(|s| s.state)
-    };
-    let body = |id: &str| json!({ "id": id, "text": id, "source": "captain", "scope": "direct:captain", "binding": binding_a() });
-    let url = |action: &str| format!("/{who}/{action}");
-    let owner = || Some(owner_access());
-    h.call(Method::POST, &url("send"), owner(), Some(body("q1")))
-        .await;
-    assert_eq!(state_of(Source::Queue, who), Some(State::Waiting));
-    // Leaving the queue (claimed) ends the wait.
-    let (_, claimed) = h
-        .call(
-            Method::POST,
-            &url("claim"),
-            owner(),
-            Some(json!({ "binding": binding_a() })),
-        )
-        .await;
-    assert_eq!(claimed["claimed"], json!(true), "{claimed}");
-    assert_eq!(state_of(Source::Queue, who), Some(State::Finished));
-    // A second letter waits behind the first: queue time again.
-    h.call(Method::POST, &url("send"), owner(), Some(body("q2")))
-        .await;
-    assert_eq!(state_of(Source::Queue, who), Some(State::Waiting));
-    // The text of a letter is never part of a signal.
-    assert!(snapshot().iter().all(|s| !s.subject.contains("q1")));
-}
-
-#[tokio::test]
 async fn a_parked_answer_is_confirmed_by_the_next_claim_after_resume() {
     let paused = Arc::new(AtomicU64::new(0));
     let tmp = TempDir::new("parked-claim");

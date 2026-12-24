@@ -1,10 +1,7 @@
 //! Focused ports of V1 phone-adb, phone-identity, phone-session and access tests.
 //! The real executable is disabled in test builds.
 use super::*;
-use app_core::{
-    access::Principal,
-    activity::{self, Source, State as ActivityState},
-};
+use app_core::access::Principal;
 use axum::body::{Body, to_bytes};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::Value;
@@ -16,8 +13,6 @@ use std::{
     time::Duration,
 };
 use tower::ServiceExt;
-
-static ADB_SIGNAL_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 const DEVICES: &str = "List of devices attached\nSIMULATED_USB device usb:1-2 model:Test_Phone transport_id:7\nadb-SIMULATED._adb-tls-connect._tcp device model:Wireless transport_id:9\nUNKNOWN unauthorized transport_id:3\nOFFLINE offline transport_id:4\nemulator-5554 device transport_id:5\n\n";
 
@@ -114,12 +109,6 @@ impl Fake {
     }
 }
 
-fn phone_signal(subject: &str) -> Option<ActivityState> {
-    activity::snapshot()
-        .into_iter()
-        .find(|s| s.source == Source::Phone && s.subject == subject)
-        .map(|s| s.state)
-}
 pub(super) fn access(owner: bool, external: bool) -> Access {
     Access {
         external,
@@ -516,8 +505,7 @@ async fn wireless_and_usb_hints_never_expose_serial_or_network_address() {
 }
 
 #[tokio::test]
-async fn read_only_list_timeout_and_unavailable_report_adb_and_recover_stale_signal() {
-    let _guard = ADB_SIGNAL_LOCK.lock().await;
+async fn read_only_list_answers_timeout_and_unavailable_and_works_again() {
     let fake = Arc::new(Fake::default());
     let mut slow_adb = fake.adb();
     slow_adb.delay = Some(Duration::from_millis(80));
@@ -530,16 +518,14 @@ async fn read_only_list_timeout_and_unavailable_report_adb_and_recover_stale_sig
         .unwrap();
     assert_eq!(timed_out.status(), 504);
     assert_eq!(json_body(timed_out).await, json!({"error": "timeout"}));
-    assert_eq!(phone_signal("adb"), Some(ActivityState::Timeout));
 
-    // Once discovery responds again on the same bridge, the stale adb signal recovers.
+    // Discovery responds again on the same bridge.
     let mut fast_bridge = slow_bridge;
     fast_bridge.adb.delay = None;
     fast_bridge.adb.list_timeout = None;
     assert_eq!(fast_bridge.list().await.unwrap().len(), 4);
-    assert_eq!(phone_signal("adb"), Some(ActivityState::Recovered));
 
-    // Unavailable discovery reports Offline on fixed "adb" and recovers on healthy list.
+    // Unavailable discovery is answered so, and a healthy list comes back.
     *fake.list_error.lock().unwrap() = Some(Error::Unavailable);
     let unavailable = routes(fast_bridge.clone())
         .layer(Extension(access(true, false)))
@@ -551,15 +537,13 @@ async fn read_only_list_timeout_and_unavailable_report_adb_and_recover_stale_sig
         json_body(unavailable).await,
         json!({"error": "unavailable"})
     );
-    assert_eq!(phone_signal("adb"), Some(ActivityState::Offline));
 
     *fake.list_error.lock().unwrap() = None;
     assert_eq!(fast_bridge.list().await.unwrap().len(), 4);
-    assert_eq!(phone_signal("adb"), Some(ActivityState::Recovered));
 }
 
 #[tokio::test]
-async fn device_timeout_ends_nothing_reports_opaque_id_and_recovers_when_stale() {
+async fn device_timeout_of_a_gesture_is_answered() {
     let fake = Arc::new(Fake::default());
     let bridge = fake.bridge();
     let devices = bridge.list().await.unwrap();
@@ -575,18 +559,6 @@ async fn device_timeout_ends_nothing_reports_opaque_id_and_recovers_when_stale()
             .unwrap_err(),
         Error::Timeout
     );
-    assert_eq!(phone_signal(&dev_id), Some(ActivityState::Timeout));
-
-    *fake.action_error.lock().unwrap() = None;
-
-    // A list that still shows the same device does not prematurely clear its fault.
-    bridge.list().await.unwrap();
-    assert_eq!(phone_signal(&dev_id), Some(ActivityState::Timeout));
-
-    // When the faulted transport disappears from fresh discovery, the stale signal recovers.
-    *fake.devices.lock().unwrap() = "List of devices attached\n\n".to_owned();
-    assert!(bridge.list().await.unwrap().is_empty());
-    assert_eq!(phone_signal(&dev_id), Some(ActivityState::Recovered));
 }
 
 #[tokio::test]
@@ -622,7 +594,6 @@ async fn pause_and_fast_resume_prevent_gesture_input_and_file_transfer_replay() 
         );
     }
     assert_eq!(fake.calls.lock().unwrap().len(), calls_after_open);
-    assert_eq!(phone_signal(&dev_id), Some(ActivityState::Cancelled));
 
     // While actively paused, opening a new session is also rejected.
     pause.set(true);
@@ -630,12 +601,6 @@ async fn pause_and_fast_resume_prevent_gesture_input_and_file_transfer_replay() 
         bridge.open("a", &dev_id, false).await.err(),
         Some(Error::Gone)
     );
-    assert_eq!(phone_signal(&dev_id), Some(ActivityState::Cancelled));
-
-    // After unpausing, fresh discovery recovers the cancelled signal.
-    pause.set(false);
-    bridge.list().await.unwrap();
-    assert_eq!(phone_signal(&dev_id), Some(ActivityState::Recovered));
 }
 
 async fn open_usb_session(draft: bool) -> (Arc<Fake>, Bridge, String) {
@@ -765,12 +730,11 @@ async fn draft_text_only_and_photo_validation_block_exif_and_empty_drafts() {
 }
 
 #[tokio::test]
-async fn failed_open_and_unknown_ids_release_lease_and_bound_faulted_map() {
+async fn failed_open_and_unknown_ids_release_the_lease() {
     let fake = Arc::new(Fake::default());
-    let pause = session::PauseGate::isolated();
-    let bridge = Bridge::with_pause(fake.adb(), pause.clone());
+    let bridge = fake.bridge();
 
-    // 100 failed opens with non-existent device IDs neither retain a dead Lease nor grow faulted map.
+    // 100 failed opens with non-existent device IDs retain no dead Lease.
     for i in 0..100_u32 {
         let missing = format!("{i:064x}");
         assert_eq!(
@@ -778,18 +742,5 @@ async fn failed_open_and_unknown_ids_release_lease_and_bound_faulted_map() {
             Some(Error::Changed)
         );
     }
-    assert_eq!(bridge.debug_state_counts(), (false, 0));
-
-    // Even under pause bursts with distinct IDs, faulted map stays strictly bounded (<= 64)
-    // with deterministic FIFO eviction (oldest entries evicted, newest preserved).
-    pause.set(true);
-    for i in 0..90_u32 {
-        let id = format!("{i:064x}");
-        assert_eq!(bridge.open("a", &id, false).await.err(), Some(Error::Gone));
-    }
-    let (has_lease, faulted) = bridge.debug_state_counts();
-    assert!(!has_lease);
-    assert_eq!(faulted, 64, "faulted map should cap at 64, got {faulted}");
-    assert!(!bridge.debug_faulted_contains(&format!("{:064x}", 0_u32)));
-    assert!(bridge.debug_faulted_contains(&format!("{:064x}", 89_u32)));
+    assert!(!bridge.debug_holds_lease());
 }

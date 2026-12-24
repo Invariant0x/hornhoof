@@ -75,13 +75,11 @@ fn letter(agent: &str, id: &str, since: u64) -> Value {
     json!({ "agent": agent, "id": id, "sender": "Капитан", "sinceMs": since })
 }
 
-fn signal(subject: &str, state: State) -> Signal {
+fn signal(agent: &str, state: State) -> Signal {
     Signal {
-        source: Source::Agent,
-        subject: subject.into(),
+        agent: agent.into(),
         state,
-        since_ms: 5,
-        at_ms: 5,
+        done_ms: 0,
     }
 }
 
@@ -116,6 +114,28 @@ fn what_stands_goes_to_the_engineer_in_one_letter_and_only_once() {
         ship.round(&crew(), NOW + 600_000, &mut duty).is_empty(),
         "told once"
     );
+}
+
+#[test]
+fn the_same_refusal_repeated_is_told_once_until_a_turn_goes_well() {
+    let mut ship = Ship {
+        signals: vec![signal("lev", State::Limit)],
+        answer: json!({ "state": "completed", "text": "Вижу." }),
+        ..Ship::default()
+    };
+    let mut duty = Duty::default();
+    assert_eq!(ship.round(&crew(), NOW, &mut duty).len(), 1);
+    // The letter is tried again every minute and refused the same way.
+    assert!(ship.round(&crew(), NOW + 600_000, &mut duty).is_empty());
+    // A round that falls on the attempt itself forgets nothing.
+    ship.signals = vec![signal("lev", State::Working)];
+    assert!(ship.round(&crew(), NOW + 900_000, &mut duty).is_empty());
+    ship.signals = vec![signal("lev", State::Limit)];
+    assert!(ship.round(&crew(), NOW + 1_200_000, &mut duty).is_empty());
+    assert_eq!(duty.told.len(), 1);
+    // A good turn between two rounds makes the next refusal news.
+    ship.signals[0].done_ms = NOW + 1_500_000;
+    assert_eq!(ship.round(&crew(), NOW + 1_800_000, &mut duty).len(), 1);
 }
 
 #[test]

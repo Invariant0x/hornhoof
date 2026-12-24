@@ -11,7 +11,7 @@ mod tests;
 
 use app_core::{
     access::{Access, Principal},
-    activity::{Signal, Source, State},
+    activity::{Signal, State},
 };
 use app_platform::{
     ports::{Caller, Port},
@@ -239,11 +239,16 @@ fn stuck(seen: &Seen, ask: &Ask) -> Option<Vec<(String, String, String)>> {
     Some(late)
 }
 
+/// Names the troubles of an agent since its last good turn.
+fn turn_key(signal: &Signal) -> String {
+    format!("turn:{}:{}:", signal.agent, signal.done_ms)
+}
+
 /// Turns that ended badly, subscriptions that refuse and machines that are gone: (stable key, line).
 /// `None` when the subscriptions or the machines could not be read.
 fn troubles(seen: &Seen, ask: &Ask) -> Option<Vec<(String, String)>> {
     let mut found = Vec::new();
-    for signal in seen.signals.iter().filter(|s| s.source == Source::Agent) {
+    for signal in seen.signals {
         let how = match signal.state {
             State::Failure => "ход кончился ошибкой",
             State::Timeout => "ход оборвался без ответа",
@@ -251,10 +256,10 @@ fn troubles(seen: &Seen, ask: &Ask) -> Option<Vec<(String, String)>> {
             State::Limit => "подписка отказала по лимиту",
             _ => continue,
         };
-        if agents(seen.crew).any(|a| a["id"] == signal.subject.as_str()) {
+        if agents(seen.crew).any(|a| a["id"] == signal.agent.as_str()) {
             found.push((
-                format!("turn:{}:{}", signal.subject, signal.since_ms),
-                format!("{}: {how}", name(seen.crew, &signal.subject)),
+                format!("{}{how}", turn_key(signal)),
+                format!("{}: {how}", name(seen.crew, &signal.agent)),
             ));
         }
     }
@@ -432,6 +437,13 @@ fn patrol(seen: &Seen, ask: &Ask, duty: &mut Duty) {
         }
         lines.push(format!("Экран {who}:\n{screen}\n(конец экрана {who})"));
         shown.push((id.to_owned(), hash(screen)));
+    }
+    // Until a turn goes well, what was told of the agent stays told, also while the letter is tried again.
+    for signal in seen.signals {
+        let of = turn_key(signal);
+        let held = duty.told.iter().filter(|k| k.starts_with(&of));
+        let held: Vec<String> = held.filter(|k| !keys.contains(k)).cloned().collect();
+        keys.extend(held);
     }
     if keys.iter().all(|k| duty.told.contains(k)) {
         duty.told = keys;

@@ -2421,47 +2421,33 @@ async fn a_member_moved_to_another_profile_loses_the_native_lane_of_the_old_one_
     assert!(!again.alive().await);
 }
 
-fn terminal_signal(agent: &str) -> Option<app_core::activity::State> {
-    app_core::activity::snapshot()
-        .into_iter()
-        .find(|s| s.source == app_core::activity::Source::Terminal && s.subject == agent)
-        .map(|s| s.state)
-}
-
 #[tokio::test]
-async fn a_lane_that_dies_or_fails_tells_the_watch_and_a_working_lane_says_it_recovered() {
-    use app_core::activity::State;
+async fn a_lane_that_dies_is_ended_and_one_that_cannot_start_errs() {
     let rig = Rig::new("signals");
     let lanes = Lanes::default();
     let agent = "terminal-signals-a";
     let (lane, _) = lanes.ensure(&rig.target, agent, rig.spec()).await.unwrap();
-    assert_eq!(terminal_signal(agent), Some(State::Recovered));
     lane.ask("раз").await.unwrap();
-    assert_eq!(terminal_signal(agent), Some(State::Recovered));
     // The CLI's session is gone: the lane ended by itself.
     terminal::kill_server(lane.as_ref()).await;
     assert!(matches!(
         lanes.status(&rig.target.id, agent, Cli::Claude).await,
         Status::Ended(End::Stopped)
     ));
-    assert_eq!(terminal_signal(agent), Some(State::Offline));
-    // The next work starts a lane again: an explicit recovery.
+    // The next work starts a lane again. A turn that fails leaves it able to work again.
     let (fresh, _) = lanes.ensure(&rig.target, agent, rig.spec()).await.unwrap();
-    assert_eq!(terminal_signal(agent), Some(State::Recovered));
-    // A turn that fails is an error of the line; one that works again clears it.
     assert!(fresh.ask("LIMIT").await.is_err());
-    assert_eq!(terminal_signal(agent), Some(State::Failure));
     fresh.ask("снова").await.unwrap();
-    assert_eq!(terminal_signal(agent), Some(State::Recovered));
-    // Ending a lane on purpose (revoked) is not a fault.
     lanes.revoke_profile(&rig.target.id).await;
-    assert_eq!(terminal_signal(agent), Some(State::Recovered));
-    // A lane that cannot start is an error of the line.
-    let other = "terminal-signals-b";
+    // A lane that cannot start is an error.
     let mut missing = rig.spec();
     missing.bin = rig.root.join("absent");
-    assert!(lanes.ensure(&rig.target, other, missing).await.is_err());
-    assert_eq!(terminal_signal(other), Some(State::Failure));
+    assert!(
+        lanes
+            .ensure(&rig.target, "terminal-signals-b", missing)
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test]

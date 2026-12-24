@@ -116,42 +116,6 @@
         "revision": 9
       },
       "status": 200
-    },
-    "workingSet": {
-      "machines": [
-        {
-          "id": "m1",
-          "online": true
-        }
-      ],
-      "members": [
-        {
-          "id": "captain",
-          "kind": "human"
-        },
-        {
-          "id": "mira",
-          "kind": "agent",
-          "managerId": "captain",
-          "skills": [
-            "summary"
-          ],
-          "subscriptionId": "s1"
-        }
-      ],
-      "revision": 9,
-      "subscriptions": [
-        {
-          "enabled": true,
-          "id": "s1",
-          "machineId": "m1"
-        },
-        {
-          "enabled": false,
-          "id": "s2"
-        }
-      ],
-      "tasks": []
     }
   },
   "crew-settings-locale-and-shipyard": {
@@ -305,55 +269,6 @@
         "revision": 9
       },
       "status": 200
-    },
-    "workingSet": {
-      "machines": [
-        {
-          "id": "m1",
-          "online": true
-        }
-      ],
-      "members": [
-        {
-          "id": "captain",
-          "kind": "human"
-        },
-        {
-          "id": "mira",
-          "kind": "agent",
-          "managerId": "captain",
-          "skills": [
-            "summary"
-          ],
-          "subscriptionId": "s1"
-        }
-      ],
-      "revision": 9,
-      "subscriptions": [
-        {
-          "enabled": true,
-          "id": "s1",
-          "machineId": "m1"
-        },
-        {
-          "enabled": false,
-          "id": "s2"
-        }
-      ],
-      "tasks": [
-        {
-          "id": "t1",
-          "ownerIds": [
-            "mira"
-          ],
-          "status": "active"
-        },
-        {
-          "id": "t2",
-          "ownerIds": [],
-          "status": "pending"
-        }
-      ]
     }
   },
   "crew-without-settings": {
@@ -493,55 +408,6 @@
         "revision": 4
       },
       "status": 200
-    },
-    "workingSet": {
-      "machines": [
-        {
-          "id": "m1",
-          "online": true
-        }
-      ],
-      "members": [
-        {
-          "id": "captain",
-          "kind": "human"
-        },
-        {
-          "id": "mira",
-          "kind": "agent",
-          "managerId": "captain",
-          "skills": [
-            "summary"
-          ],
-          "subscriptionId": "s1"
-        }
-      ],
-      "revision": 4,
-      "subscriptions": [
-        {
-          "enabled": true,
-          "id": "s1",
-          "machineId": "m1"
-        },
-        {
-          "enabled": false,
-          "id": "s2"
-        }
-      ],
-      "tasks": [
-        {
-          "id": "t1",
-          "ownerIds": [
-            "mira"
-          ],
-          "status": "active"
-        },
-        {
-          "id": "t2",
-          "ownerIds": [],
-          "status": "pending"
-        }
-      ]
     }
   },
   "empty": {
@@ -560,8 +426,7 @@
         "revision": 1
       },
       "status": 200
-    },
-    "workingSet": null
+    }
   },
   "no-crew": {
     "crewSnapshot": {
@@ -586,8 +451,7 @@
         "revision": 2
       },
       "status": 200
-    },
-    "workingSet": null
+    }
   },
   "private-and-unknown-keys": {
     "crewSnapshot": {
@@ -627,7 +491,6 @@
         "revision": 7
       },
       "status": 200
-    },
-    "workingSet": null
+    }
   }
 }

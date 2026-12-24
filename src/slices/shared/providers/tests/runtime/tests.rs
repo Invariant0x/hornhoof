@@ -1120,7 +1120,7 @@ async fn f45_04_runtime_isolated_lifecycle_checkpoints_terminal_cancel_pause_and
     Roots::under(&base).unwrap();
     let private = base.path().join("private");
 
-    // 1. Configure rejects on 401 without saving, persists on 200, emits Subscription activity.
+    // 1. Configure rejects on 401 without saving, persists on 200.
     let calls = Arc::new(AtomicUsize::new(0));
     let calls_c = calls.clone();
     let block_next = Arc::new(AtomicBool::new(false));
@@ -1482,20 +1482,11 @@ async fn f45_04_runtime_isolated_lifecycle_checkpoints_terminal_cancel_pause_and
     );
     pause::set(false);
 
-    // 7. Activity signals were recorded for Agent and Subscription with safe subjects.
+    // 7. Activity signals were recorded for the agent with safe subjects.
     let signals = activity::snapshot();
-    assert!(
-        signals
-            .iter()
-            .any(|s| s.source == Source::Agent && s.subject == "mira")
-    );
-    assert!(
-        signals
-            .iter()
-            .any(|s| s.source == Source::Subscription && s.subject == "p012")
-    );
+    assert!(signals.iter().any(|s| s.agent == "mira"));
     for sig in &signals {
-        assert!(!sig.subject.contains(TEST_KEY));
+        assert!(!sig.agent.contains(TEST_KEY));
     }
 
     // 8. Idle reap + forget cleans sealed profile & archives & disconnects.

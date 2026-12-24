@@ -629,6 +629,23 @@ async fn every_line_is_a_link_of_the_chain_and_a_broken_chain_stops_decisions() 
     }
 }
 
+#[tokio::test]
+async fn a_new_line_of_the_history_comes_whole_or_not_at_all() {
+    let f = fixture(Some("sys-owner"));
+    let (id, hash) = f.release("1.0", &rules(&[]));
+    let (id2, hash2) = f.release("2.0", &rules(&[("strict", 1)]));
+    f.approve(&owner(), &id, &hash, None).await;
+    let before = f.raw_history();
+    // What was there stays as it was until the new file takes its name.
+    let mut held = fs::File::open(f.canon().join("history.jsonl")).unwrap();
+    let (s, b) = f.approve(&owner(), &id2, &hash2, Some(&id)).await;
+    assert_eq!(s, StatusCode::CREATED, "{b}");
+    let mut old = String::new();
+    std::io::Read::read_to_string(&mut held, &mut old).unwrap();
+    assert_eq!(old, before);
+    assert!(f.raw_history().starts_with(&before) && f.history().len() == 2);
+}
+
 /// The history without its last line, as an editor that cuts a decision out would leave it.
 fn cut_last_line(f: &Fixture) {
     let text = f.raw_history();

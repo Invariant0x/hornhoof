@@ -249,23 +249,6 @@ fn profile_model_admission_keeps_credentials_and_local_destinations_in_their_own
     }
 }
 
-#[tokio::test]
-async fn a_running_call_beats_for_its_agent_and_returns_its_own_result() {
-    let agent = "beat-agent-machines";
-    let result = with_beat(Some(agent), std::time::Duration::from_millis(5), async {
-        tokio::time::sleep(std::time::Duration::from_millis(80)).await;
-        7
-    })
-    .await;
-    assert_eq!(result, 7);
-    let seen = app_core::activity::snapshot()
-        .into_iter()
-        .find(|s| s.source == app_core::activity::Source::Agent && s.subject == agent)
-        .expect("a signal");
-    assert_eq!(seen.state, app_core::activity::State::Progress);
-    assert_eq!(with_beat(None, BEAT, async { 8 }).await, 8);
-}
-
 // ---- F69: the pairs that stay (regression), whatever comes next ----
 
 #[test]

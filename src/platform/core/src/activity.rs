@@ -6,22 +6,10 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Source {
-    Agent,
-    Terminal,
-    Subscription,
-    Machine,
-    Phone,
-    Queue,
-    Test,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
     Waiting,
     Working,
-    Progress,
     Finished,
     Cancelled,
     Offline,
@@ -29,30 +17,28 @@ pub enum State {
     SignIn,
     Limit,
     Failure,
-    UpdatePrompt,
-    Recovered,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Signal {
-    pub source: Source,
-    pub subject: String,
+    pub agent: String,
     pub state: State,
-    pub since_ms: u64,
-    pub at_ms: u64,
+    /// When a turn of the agent last went well; 0 for never.
+    pub done_ms: u64,
 }
 
-type Samples = BTreeMap<(Source, String), Signal>;
+/// The last state of each agent, when it was told and when a turn last went well: past `SLOTS` the oldest goes.
+type Samples = BTreeMap<String, (State, u64, u64)>;
 const SLOTS: usize = 1024;
 fn signals() -> &'static Mutex<Samples> {
     static CURRENT: OnceLock<Mutex<Samples>> = OnceLock::new();
     CURRENT.get_or_init(Mutex::default)
 }
 
-pub fn report(source: Source, subject: &str, state: State) {
-    if subject.is_empty()
-        || subject.len() > 128
-        || !subject
+pub fn report(agent: &str, state: State) {
+    if agent.is_empty()
+        || agent.len() > 128
+        || !agent
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
     {
@@ -63,54 +49,50 @@ pub fn report(source: Source, subject: &str, state: State) {
         .unwrap_or_default()
         .as_millis() as u64;
     if let Ok(mut samples) = signals().lock() {
-        record(&mut samples, source, subject, state, now);
+        if samples.len() >= SLOTS
+            && !samples.contains_key(agent)
+            && let Some((oldest, _)) = samples.iter().min_by_key(|(_, (_, at_ms, _))| *at_ms)
+        {
+            let oldest = oldest.clone();
+            samples.remove(&oldest);
+        }
+        let done_ms = match state {
+            State::Finished => now,
+            _ => samples.get(agent).map_or(0, |(_, _, done_ms)| *done_ms),
+        };
+        samples.insert(agent.to_owned(), (state, now, done_ms));
     }
-}
-
-fn record(samples: &mut Samples, source: Source, subject: &str, state: State, now: u64) {
-    let key = (source, subject.to_owned());
-    if samples.len() >= SLOTS
-        && !samples.contains_key(&key)
-        && let Some((oldest, _)) = samples.iter().min_by_key(|(_, signal)| signal.at_ms)
-    {
-        let oldest = oldest.clone();
-        samples.remove(&oldest);
-    }
-    let since_ms = samples
-        .get(&key)
-        .filter(|previous| previous.state == state && state != State::Working)
-        .map_or(now, |s| s.since_ms);
-    samples.insert(
-        key,
-        Signal {
-            source,
-            subject: subject.to_owned(),
-            state,
-            since_ms,
-            at_ms: now,
-        },
-    );
 }
 
 pub fn snapshot() -> Vec<Signal> {
     signals()
         .lock()
-        .map(|s| s.values().cloned().collect())
+        .map(|s| {
+            s.iter()
+                .map(|(agent, (state, _, done_ms))| Signal {
+                    agent: agent.clone(),
+                    state: *state,
+                    done_ms: *done_ms,
+                })
+                .collect()
+        })
         .unwrap_or_default()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
-    fn waiting_and_running_are_distinct_and_same_fault_has_a_single_start() {
-        let mut map = Samples::new();
-        record(&mut map, Source::Agent, "one", State::Waiting, 5);
-        record(&mut map, Source::Agent, "one", State::Working, 10);
-        record(&mut map, Source::Phone, "one", State::Offline, 12);
-        record(&mut map, Source::Phone, "one", State::Offline, 14);
-        assert_eq!(map[&(Source::Agent, "one".into())].since_ms, 10);
-        let phone = &map[&(Source::Phone, "one".into())];
-        assert_eq!((phone.since_ms, phone.at_ms), (12, 14));
+    fn the_last_good_turn_is_kept_through_what_comes_after_it() {
+        let of = || snapshot().into_iter().find(|s| s.agent == "one").unwrap();
+        report("one", State::Limit);
+        assert_eq!(of().done_ms, 0);
+        report("one", State::Finished);
+        let done = of().done_ms;
+        assert!(done > 0);
+        report("one", State::Working);
+        report("one", State::Limit);
+        assert_eq!((of().state, of().done_ms), (State::Limit, done));
     }
 }

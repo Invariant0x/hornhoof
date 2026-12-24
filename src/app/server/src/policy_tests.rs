@@ -592,7 +592,6 @@ async fn facts_of_one_fixture() {
     });
     let facts = json!({
         "snapshot": snapshot,
-        "workingSet": documents::working_set(),
         "crewSnapshot": crew.map_err(|code| code.as_u16()),
         "shipModules": documents::ship_modules(&store),
         "readable": documents::read_records(&PRIVATE.iter().copied().chain(["shared/vaultx", "shared/other", "shared/crew"]).collect::<Vec<_>>())
@@ -644,7 +643,7 @@ fn contains_str(arr: &Value, key: &str) -> bool {
 }
 
 #[test]
-fn private_records_working_set_crew_and_ship_modules_are_pinned() {
+fn private_records_crew_and_ship_modules_are_pinned() {
     // As the server does: the catalog first, then the routers (`has` builds them all).
     install_catalog();
     if let Some(selected) = app_slice_selection() {
@@ -716,9 +715,6 @@ fn private_records_working_set_crew_and_ship_modules_are_pinned() {
             );
             let crew_expected = &baseline["crew-without-settings"];
             assert_eq!(crew_actual["crewSnapshot"], crew_expected["crewSnapshot"]);
-            if has("shared/assignments") {
-                assert_eq!(crew_actual["workingSet"], crew_expected["workingSet"]);
-            }
         }
         if has("directions/ship/shipyard") {
             let ship_actual = run_fixture(
