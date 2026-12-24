@@ -80,6 +80,8 @@ async fn next_order(server: &Shared, machine: &Shared) -> Value {
                 1,
                 "the other orders would be lost here: {told}"
             );
+            // Who signs on that computer comes with the turns.
+            assert!(told["author"]["email"].is_string(), "{told}");
             return order.clone();
         }
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;

@@ -29,6 +29,8 @@ async fn soon<T>(what: impl std::future::Future<Output = T>) -> T {
 struct Fixture(super::super::TempDir);
 impl Fixture {
     fn new() -> Self {
+        // A poll that brings orders asks the repository who signs.
+        super::super::ensure_catalog();
         Self(super::super::resources().temp("machine-fixture").unwrap())
     }
     /// What the grant `identity` is in production: `<private>/machines`.

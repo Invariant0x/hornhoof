@@ -61,15 +61,14 @@ impl Place {
             return Ok(false);
         }
         let message = format!("Result of task {}", target.task_id);
-        let mut commit = IDENTITY.to_vec();
-        commit.extend(["commit-tree", &tree, "-p", &work]);
+        let mut commit = vec!["commit-tree", &tree, "-p", &work];
         if let Some(before) = before.as_deref()
             && !self.is_ancestor(&mirror, before, &work)?
         {
             commit.extend(["-p", before]);
         }
         commit.extend(["-m", &message]);
-        let commit = self.must(&mirror, &commit)?;
+        let commit = self.signing(&commit, |args| self.must(&mirror, args))?;
         self.must(&mirror, &["update-ref", &branch_ref, &commit, &tip])?;
         self.must(&mirror, &["update-ref", &results_ref(target), &commit])?;
         Ok(true)

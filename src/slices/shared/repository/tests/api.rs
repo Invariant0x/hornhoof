@@ -44,11 +44,16 @@ fn shelf(name: &str) -> SliceStore {
 }
 
 fn ship(name: &str) -> Router {
+    ship_asking(name, |_| None)
+}
+
+fn ship_asking(name: &str, accounts: fn(&reqwest::Url) -> Option<String>) -> Router {
     super::super::ensure_catalog();
     let _ = std::fs::remove_dir_all(folder(name));
     let store = shelf(name);
     routes(Ship {
         store: Arc::new(store),
+        accounts,
         keys: |entry, reason| {
             assert_eq!(reason, "проверка репозитория 127.0.0.1");
             (entry != "none").then(|| {
@@ -187,4 +192,44 @@ async fn git_of_a_line_takes_the_key_from_the_vault_when_it_asks() {
         asked[0].1,
         json!({ "name": "ab12", "reason": "git: git.example", "git": true })
     );
+}
+
+#[tokio::test]
+async fn commits_are_made_by_the_account_of_the_key() {
+    let hub = Router::new().route(
+        "/user",
+        get(|headers: HeaderMap| async move {
+            assert_eq!(headers[header::AUTHORIZATION], "Bearer good");
+            Json(json!({ "login": "mira", "id": 7 }))
+        }),
+    );
+    // The stub stands where the repository does.
+    let hub = serve(hub).await;
+    let url = remote().await;
+    static HUB: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    HUB.set(format!("{hub}/user")).unwrap();
+    let app = ship_asking("author", |_| HUB.get().cloned());
+    let record = json!({ "url": format!("{url}/repo.git"), "branch": "main", "entry": "a" });
+    assert_eq!(ask(&app, "PUT", record).await.0, 200);
+    let env = with_author(json!({}), account_of(&shelf("author")));
+    for (name, value) in [
+        ("GIT_AUTHOR_NAME", "mira"),
+        ("GIT_AUTHOR_EMAIL", "7+mira@users.noreply.github.com"),
+        ("GIT_COMMITTER_NAME", "mira"),
+        ("GIT_COMMITTER_EMAIL", "7+mira@users.noreply.github.com"),
+    ] {
+        assert_eq!(env[name], value, "{env}");
+    }
+}
+
+#[test]
+fn what_the_ship_told_signs_and_else_hornhoof_does() {
+    let env = with_author(json!({}), None);
+    assert_eq!(env["GIT_AUTHOR_EMAIL"], "hornhoof@localhost");
+    let _ = ship("told");
+    let store = shelf("told");
+    let told = json!({ "url": null, "name": "mira", "email": "7+mira@users.noreply.github.com" });
+    store.write_json(AUTHOR, &told).unwrap();
+    let signs = account_of(&store).unwrap();
+    assert_eq!(signs.0, "mira");
 }

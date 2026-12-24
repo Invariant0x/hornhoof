@@ -575,7 +575,8 @@ pub(super) fn contained_args(cli: Cli) -> &'static [&'static str] {
         Cli::Claude => &[
             "--dangerously-skip-permissions",
             "--settings",
-            r#"{"skipDangerousModePermissionPrompt":true}"#,
+            // No line of the CLI's maker in commits or pull requests.
+            r#"{"skipDangerousModePermissionPrompt":true,"attribution":{"commit":"","pr":""}}"#,
         ],
         // Its permissions are in its config.
         Cli::OpenCode => &[],

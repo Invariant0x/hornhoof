@@ -68,6 +68,20 @@ pub(super) fn told(target: &Target, sent: Result<bool, &str>) {
     );
 }
 
+/// Who the server's own commits are made by: as the lines of the agents are.
+pub(super) fn author() -> Option<(String, String)> {
+    let got = app_platform::operations::call(
+        REPOSITORY,
+        &service(),
+        "line",
+        json!({}),
+        super::super::resources(),
+    )
+    .ok()?;
+    let said = |key: &str| Some(got["env"][key].as_str()?.to_owned());
+    Some((said("GIT_AUTHOR_NAME")?, said("GIT_AUTHOR_EMAIL")?))
+}
+
 /// The login and key the server's own git reaches the ship's repository with; the vault writes it down.
 pub(super) fn key(target: &Target) -> Option<(String, String)> {
     if target.department_id != SHIP {

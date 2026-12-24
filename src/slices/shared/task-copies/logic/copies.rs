@@ -60,13 +60,6 @@ const REBUILDABLE: &[&str] = &[
     ".DS_Store",
 ];
 const MAX_LISTED: usize = 50;
-/// The server's identity for the refs and commits it writes itself.
-const IDENTITY: [&str; 4] = [
-    "-c",
-    "user.name=Hornhoof",
-    "-c",
-    "user.email=hornhoof@localhost",
-];
 /// The largest bundle taken (A3, F65): the bundle, its pack and the repacked pack stay well inside the
 /// room a hand-in needs.
 pub(super) const MAX_BUNDLE: u64 = 256 << 20;
@@ -95,10 +88,13 @@ pub(super) struct Place {
     root: Arc<Dir>,
     transports: Transports,
     keys: Keys,
+    author: Author,
 }
 
 /// The login and key a target's remote is reached with, when the ship holds one.
 type Keys = fn(&Target) -> Option<(String, String)>;
+/// The name and address the server commits with, when somebody is known.
+type Author = fn() -> Option<(String, String)>;
 
 /// The repository a copy was made from.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -285,7 +281,35 @@ impl Place {
             root: Arc::new(root),
             transports,
             keys: |_| None,
+            author: || None,
         }
+    }
+
+    pub(super) fn authored(mut self, author: Author) -> Self {
+        self.author = author;
+        self
+    }
+
+    /// Runs a git command that writes, with the options naming who does before `args`.
+    pub(super) fn signing<T>(&self, args: &[&str], run: impl FnOnce(&[&str]) -> T) -> T {
+        let identity = self.identity();
+        let mut all: Vec<&str> = identity.iter().map(String::as_str).collect();
+        all.extend_from_slice(args);
+        run(&all)
+    }
+
+    fn identity(&self) -> [String; 4] {
+        let (name, email) = (self.author)().unwrap_or_else(|| {
+            let (name, email) = app_core::git_ref::NOBODY;
+            (name.to_owned(), email.to_owned())
+        });
+        let option = |key: &str, value: String| format!("user.{key}={value}");
+        [
+            "-c".to_owned(),
+            option("name", name),
+            "-c".to_owned(),
+            option("email", email),
+        ]
     }
 
     pub(super) fn keyed(mut self, keys: Keys) -> Self {
@@ -888,9 +912,8 @@ impl Place {
     /// An empty commit on `base`, which HEAD names: what the first task of a new repository starts from.
     fn first_commit(&self, mirror: &Path, base: &str) -> Result<(), Refusal> {
         let tree = self.own_must(mirror, &["hash-object", "-w", "-t", "tree", "/dev/null"])?;
-        let mut commit = IDENTITY.to_vec();
-        commit.extend(["commit-tree", tree.as_str(), "-m", "Start"]);
-        let commit = self.own_must(mirror, &commit)?;
+        let commit = ["commit-tree", tree.as_str(), "-m", "Start"];
+        let commit = self.signing(&commit, |args| self.own_must(mirror, args))?;
         let branch = format!("refs/heads/{base}");
         self.own_must(mirror, &["update-ref", &branch, &commit, ""])?;
         self.own_must(mirror, &["symbolic-ref", "HEAD", &branch])?;
@@ -960,10 +983,17 @@ impl Place {
                 // cleanly; otherwise the base stays as it is.
                 if let Ok(tree) = self.merge(&mirror, &local, &origin)? {
                     let message = format!("Merge origin/{base} into {base}");
-                    let mut commit = IDENTITY.to_vec();
-                    commit.extend(["commit-tree", &tree, "-p", &local, "-p", &origin]);
-                    commit.extend(["-m", &message]);
-                    let commit = self.must(&mirror, &commit)?;
+                    let commit = [
+                        "commit-tree",
+                        &tree,
+                        "-p",
+                        &local,
+                        "-p",
+                        &origin,
+                        "-m",
+                        &message,
+                    ];
+                    let commit = self.signing(&commit, |args| self.must(&mirror, args))?;
                     self.must(&mirror, &["update-ref", &local_ref, &commit, &local])?;
                 }
             }

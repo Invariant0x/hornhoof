@@ -3,6 +3,9 @@
 
 const MAX_BRANCH: usize = 120;
 
+/// The name and address the project's own commits carry while no account is known.
+pub const NOBODY: (&str, &str) = ("Hornhoof", "hornhoof@localhost");
+
 /// A plain branch name: 1..=120 bytes, not `HEAD`, no leading `-`, `/` or `.`, no trailing `/` or `.`,
 /// no `..`, `//`, `@{`, `/.`, no whitespace or control character, none of `~^:?*[\`, and no `.lock`
 /// at the end of any `/`-separated segment (git refuses such a ref).

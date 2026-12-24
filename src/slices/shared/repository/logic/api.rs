@@ -12,6 +12,8 @@ const RECORD: &str = "repository/record.json";
 const ASK: Duration = Duration::from_secs(30);
 /// The most an advertisement of refs may weigh.
 const MAX_REFS: usize = 4 << 20;
+/// The account of the key, beside the record: an earlier version reads the record as it always did.
+const AUTHOR: &str = "repository/author.json";
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -26,6 +28,15 @@ struct Record {
     /// What the repository said when it would not take what the ship had kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     refused: Option<String>,
+}
+
+/// Who commits and pushes are made by: the account whose key the repository is reached with.
+#[derive(Clone, Serialize, Deserialize)]
+struct Author {
+    /// The repository it was asked for; none when the ship told it to this computer.
+    url: Option<String>,
+    name: String,
+    email: String,
 }
 
 /// The login (it may be empty) and the key of an entry, taken for a reason the vault writes down.
@@ -45,6 +56,85 @@ fn refused(why: &str) -> Failure {
 struct Ship {
     store: Arc<SliceStore>,
     keys: Keys,
+    /// Where the account of a key is asked for, by the repository's link; none when its host tells none.
+    accounts: fn(&reqwest::Url) -> Option<String>,
+}
+
+fn accounts(url: &reqwest::Url) -> Option<String> {
+    (url.host_str() == Some("github.com")).then(|| "https://api.github.com/user".to_owned())
+}
+
+/// Asks who the key is of and keeps the answer; without one the next start asks again.
+async fn ask_account(ship: &Ship, url: &reqwest::Url, record: &str, key: &str) -> Option<()> {
+    let said: Value = client()?
+        .get((ship.accounts)(url)?)
+        .bearer_auth(key)
+        .header(reqwest::header::USER_AGENT, "hornhoof")
+        .send()
+        .await
+        .ok()?
+        .error_for_status()
+        .ok()?
+        .json()
+        .await
+        .ok()?;
+    let login = said["login"].as_str()?;
+    let author = Author {
+        url: Some(record.to_owned()),
+        name: login.to_owned(),
+        email: format!("{}+{login}@users.noreply.github.com", said["id"].as_u64()?),
+    };
+    ship.store.write_json(AUTHOR, &author).ok()
+}
+
+/// The account of the repository named now, or the one the ship told.
+fn account_of(store: &SliceStore) -> Option<(String, String)> {
+    let author = store.read_json::<Author>(AUTHOR).ok().flatten()?;
+    let asked_for = author.url.as_ref();
+    asked_for
+        .is_none_or(|url| load(store).is_some_and(|record| record.url == *url))
+        .then_some((author.name, author.email))
+}
+
+/// The account the ship signs with, told with its turns to a computer that joined it, for `operations.rs`.
+pub(super) fn told(said: &Value) -> Option<()> {
+    let author = Author {
+        url: None,
+        name: said["name"].as_str()?.to_owned(),
+        email: said["email"].as_str()?.to_owned(),
+    };
+    store().write_json(AUTHOR, &author).ok()
+}
+
+/// A repository named before its account was asked for: asked once, at the start.
+pub(super) async fn learn_account() {
+    let ship = configured();
+    let Some(record) = load(&ship.store) else {
+        return;
+    };
+    let Some(url) = link(&record.url) else {
+        return;
+    };
+    if account_of(&ship.store).is_some() || (ship.accounts)(&url).is_none() {
+        return;
+    }
+    let reason = format!("автор коммитов {}", url.host_str().unwrap_or_default());
+    if let Some((_, key)) = (ship.keys)(&record.entry, &reason) {
+        ask_account(&ship, &url, &record.url, &key).await;
+    }
+}
+
+/// git takes these over whatever a config says.
+fn with_author(mut env: Value, account: Option<(String, String)>) -> Value {
+    let (name, email) = account.unwrap_or_else(|| {
+        let (name, email) = app_core::git_ref::NOBODY;
+        (name.to_owned(), email.to_owned())
+    });
+    for who in ["AUTHOR", "COMMITTER"] {
+        env[format!("GIT_{who}_NAME")] = json!(name);
+        env[format!("GIT_{who}_EMAIL")] = json!(email);
+    }
+    env
 }
 
 fn store() -> SliceStore {
@@ -69,11 +159,16 @@ fn vault_keys(entry: &str, reason: &str) -> Option<(String, String)> {
     ))
 }
 
-pub(super) fn router() -> Router {
-    routes(Ship {
+fn configured() -> Ship {
+    Ship {
         store: Arc::new(store()),
         keys: vault_keys,
-    })
+        accounts,
+    }
+}
+
+pub(super) fn router() -> Router {
+    routes(configured())
 }
 
 fn routes(ship: Ship) -> Router {
@@ -210,6 +305,9 @@ async fn save(ship: &Ship, record: Record) -> Result<Json<Value>, Failure> {
             "Не удалось сохранить репозиторий",
         )
     })?;
+    // The account of a key that was here before signs nothing more.
+    let _ = ship.store.remove(AUTHOR);
+    ask_account(ship, &parsed, &record.url, &key).await;
     Ok(Json(json!(record)))
 }
 
@@ -239,10 +337,12 @@ pub(super) fn source() -> Option<Value> {
     kept(&store())
 }
 
-/// What an agent's line is given for the ship's repository, for `operations.rs`: its link and branch, and
-/// git told to ask the vault for the key of that one host. Empty when the ship has no repository.
+/// What an agent's line is given, for `operations.rs`: who its commits are made by, and for the ship's
+/// repository its link and branch, and git told to ask the vault for the key of that one host.
 pub(super) fn line_env() -> Value {
-    load(&store()).map_or_else(|| json!({}), |record| env_of(&record))
+    let store = store();
+    let env = load(&store).map_or_else(|| json!({}), |record| env_of(&record));
+    with_author(env, account_of(&store))
 }
 
 fn env_of(record: &Record) -> Value {

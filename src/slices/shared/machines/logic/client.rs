@@ -261,6 +261,18 @@ pub async fn begin(dir: &Directory, source: &JoinSource) -> Begun {
     }
 }
 
+/// Hands the repository what the ship said of who signs.
+fn sign_as(author: Value) {
+    let who = app_platform::documents::crew_principal("machines", "Service");
+    let _ = app_platform::operations::call(
+        "shared/repository",
+        &who,
+        "told",
+        author,
+        super::super::resources(),
+    );
+}
+
 /// How long a joined machine waits after a round that failed, and while it has nothing to join: the server's hold of a poll is
 /// 20 s, so a round that ended in an error is not repeated at once.
 const PAUSE: Duration = Duration::from_secs(10);
@@ -440,6 +452,10 @@ impl Directory {
             if let Some(order) = order.as_str() {
                 self.break_off(order);
             }
+        }
+        // The ship says who signs the turns it sends; before any of them starts.
+        if let Some(author) = polled.data.get("author") {
+            sign_as(author.clone());
         }
         let orders = polled.data["orders"].as_array().ok_or(Error::INVALID)?;
         let mut answered = 0;
