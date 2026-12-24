@@ -1,0 +1,294 @@
+import { api, apiWrite, ApiError } from "./api";
+import { refusalText } from "./refusals";
+import type { Session } from "@contract";
+
+/** The keys of a project's documents (the records map is the host's composition table). */
+type Key<R> = keyof R & string;
+
+/**
+ * What the platform client is told about the project it serves (the host passes it from its composition table;
+ * the platform knows no slice): where the signed-in people are read, which record they change, which
+ * records a participant (not the owner) may write, how a record is saved on its own, and which saves must survive a closing page.
+ */
+export type ProjectWiring<R> = {
+  /** The project document endpoint (read whole or since a revision, written as a batch). */
+  project: string;
+  /** The endpoint that returns the session with its members. */
+  people: string;
+  /** The record that holds the crew; it is re-read when the members change. */
+  crew: Key<R>;
+  /** The records a participant may write (the owner writes all). */
+  participantMay: readonly Key<R>[];
+  /** The endpoint a single record is saved at. */
+  state: (key: Key<R>) => string;
+  /** Whether saving this record must survive the page closing (`keepalive`). */
+  keepalive: (key: Key<R>) => boolean;
+};
+type Snapshot<R> = {
+  milestones?: number;
+  revision: number;
+  credits: number;
+  records: { [K in Key<R>]?: { revision: number; value: R[K] } };
+};
+/** A receipt names a record's `value` only when the server stored something else than was sent. */
+type Saved = { revision: number; credits: number; milestones?: number; value?: unknown };
+
+// Each slice owns its endpoint. Mutations are serialised in this tab,
+// and compared against the per-slice revision on the server. A competing
+// edit can never be silently replaced by a stale whole-project snapshot.
+export class ProjectClient<R extends Record<string, unknown>> {
+  private data: Snapshot<R> = { revision: -1, credits: 0, records: {} };
+  private queue = Promise.resolve();
+  private writes = 0;
+  private polling = false;
+  private generation = 0;
+  private epoch = 0;
+  private reloading = false;
+  private stopped = false;
+  private readonly pending = new AbortController();
+  private subscriber?: (changed: Set<Key<R>>, message?: string) => void;
+  constructor(
+    public session: Session,
+    private expired: () => void,
+    private readonly wiring: ProjectWiring<R>,
+  ) {}
+  get owner() {
+    return !!this.session.user?.owner;
+  }
+  get localOwner() {
+    return this.owner && !this.session.external;
+  }
+  get milestones() {
+    return this.data.milestones ?? 0;
+  }
+  get credits() {
+    return this.data.credits;
+  }
+  read<K extends Key<R>>(key: K): R[K] | undefined {
+    return this.data.records[key]?.value as R[K] | undefined;
+  }
+  async hydrate(signal?: AbortSignal) {
+    this.data = await api<Snapshot<R>>(this.wiring.project, { signal });
+  }
+  private async poll(force = false) {
+    if (this.stopped || this.polling || this.writes || (!force && document.hidden)) return;
+    this.polling = true;
+    const generation = this.generation;
+    try {
+      const next = await api<Snapshot<R> | undefined>(this.wiring.project + "?since=" + this.data.revision, {
+        signal: this.pending.signal,
+      });
+      if (this.stopped || generation !== this.generation) return;
+      const changed = new Set<Key<R>>();
+      if (next) {
+        for (const id of Object.keys(next.records) as Key<R>[]) {
+          if (next.records[id]!.revision !== this.data.records[id]?.revision) changed.add(id);
+        }
+        this.data = next;
+      }
+      if (changed.size) this.subscriber?.(changed);
+    } catch (error) {
+      // A write or a session change started meanwhile: the request may have left with a cookie that is gone.
+      if (generation === this.generation) this.report(error);
+    } finally {
+      this.polling = false;
+    }
+  }
+  private report(error: unknown) {
+    if (this.stopped) return;
+    if (error instanceof ApiError && error.status === 401) {
+      this.pending.abort();
+      this.stopped = true;
+      this.expired();
+    } else
+      this.subscriber?.(new Set(), error instanceof ApiError ? refusalText(error, error.message) : "Связь с сервером прервана");
+  }
+  /** Read the server now (after a server-side change such as an exclusion), not at the next poll. */
+  async refresh() {
+    await this.poll(true);
+  }
+  async refreshPeople() {
+    if (this.stopped || this.writes) return;
+    const generation = this.generation;
+    try {
+      const next = await api<Session>(this.wiring.people, { signal: this.pending.signal });
+      // As in poll: an answer overtaken by a write or a session change is dropped, a refusal included.
+      if (this.stopped || generation !== this.generation) return;
+      if (!next.user || next.user.id !== this.session.user?.id) {
+        this.pending.abort();
+        this.stopped = true;
+        this.expired();
+        return;
+      }
+      if (!this.stopped && JSON.stringify(next.members) !== JSON.stringify(this.session.members)) {
+        this.session = next;
+        this.subscriber?.(new Set([this.wiring.crew]));
+      }
+    } catch (error) {
+      if (generation === this.generation) this.report(error);
+    }
+  }
+  /**
+   * A change that replaces the session (a new name brings a new cookie). It takes its turn in the write queue: writes
+   * made before it finish under the old session, writes made during it wait for the new one, and nothing is polled
+   * meanwhile. A refusal is the caller's alone: queued writes go on and nobody is signed out by it.
+   */
+  changeSession(change: () => Promise<Session>): Promise<void> {
+    this.generation++;
+    this.writes++;
+    const run = async () => {
+      try {
+        this.session = await change();
+      } finally {
+        this.writes--;
+      }
+    };
+    const result = this.queue.then(run);
+    this.queue = result.catch(() => undefined);
+    return result;
+  }
+  listen(callback: (keys: Set<Key<R>>, message?: string) => void) {
+    this.subscriber = callback;
+    const refresh = () => {
+      void this.poll();
+    };
+    const timer = window.setInterval(refresh, 1800);
+    const members = window.setInterval(() => {
+      if (!document.hidden) void this.refreshPeople();
+    }, 5000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      this.subscriber = undefined;
+      clearInterval(timer);
+      clearInterval(members);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }
+  async idle() {
+    let timer: number | undefined;
+    const late = new Promise<false>((resolve) => {
+      timer = window.setTimeout(() => resolve(false), 15000);
+    });
+    const drained = await Promise.race([this.queue.then(() => true as const), late]);
+    clearTimeout(timer);
+    // A write stuck in the 507 retry loop must not block sign-out, and must
+    // never be replayed under another session afterwards.
+    if (!drained) this.stop();
+    await this.queue;
+  }
+  stop() {
+    this.pending.abort();
+    this.stopped = true;
+  }
+  put<K extends Key<R>>(key: K, value: R[K]) {
+    return this.write({ [key]: value } as unknown as Partial<R>, false);
+  }
+  async initialize(records: Partial<R>) {
+    let cause: unknown; // of this write alone: writes are queued, another one's refusal is not ours
+    const saved = await this.write(records, true, (error) => (cause = error));
+    if (!saved) throw Error("Не удалось сохранить план", { cause });
+  }
+  private write(values: Partial<R>, batch: boolean, failed?: (error: unknown) => void) {
+    const keys = Object.keys(values) as Key<R>[];
+    if (this.reloading) {
+      this.subscriber?.(new Set(keys), "Подождите завершения синхронизации");
+      return Promise.resolve(false);
+    }
+    if (this.stopped || (!this.owner && (batch || keys.some((k) => !this.wiring.participantMay.includes(k)))))
+      return Promise.resolve(false);
+    const epoch = this.epoch;
+    this.generation++;
+    this.writes++;
+    const send = async () => {
+      try {
+        if (this.stopped) return false;
+        if (this.epoch !== epoch) {
+          this.subscriber?.(new Set(keys), "Пропущены устаревшие изменения. Проверьте состояние проекта.");
+          return false;
+        }
+        const changes = Object.fromEntries(
+          keys.map((key) => [key, { revision: this.data.records[key]?.revision ?? 0, value: values[key] }]),
+        );
+        let credits: number;
+        let milestones: number | undefined;
+        const revisions: Partial<Record<Key<R>, number>> = {};
+        let stored: Partial<R> = {};
+        if (batch) {
+          const receipt = await apiWrite<{
+            credits: number;
+            milestones?: number;
+            revisions: Partial<Record<Key<R>, number>>;
+            values?: Partial<R>;
+          }>(
+            this.wiring.project,
+            {
+              method: "POST",
+              body: JSON.stringify(changes),
+              signal: this.pending.signal,
+            },
+          );
+          credits = receipt.credits;
+          milestones = receipt.milestones;
+          Object.assign(revisions, receipt.revisions);
+          stored = receipt.values ?? {};
+        } else {
+          const id = keys[0]!;
+          if (JSON.stringify(this.data.records[id]?.value) === JSON.stringify(values[id])) return true;
+          const res = await apiWrite<Saved>(this.wiring.state(id), {
+            method: "PUT",
+            body: JSON.stringify(changes[id]),
+            signal: this.pending.signal,
+            keepalive: this.wiring.keepalive(id),
+          });
+          credits = res.credits;
+          milestones = res.milestones;
+          revisions[id] = res.revision;
+          if (res.value !== undefined) stored = { [id]: res.value } as Partial<R>;
+        }
+        if (this.stopped) return false;
+        const previous = this.data.credits;
+        const oldCount = this.milestones;
+        this.data.milestones = milestones ?? oldCount;
+        this.data.credits = credits;
+        for (const key of keys)
+          this.data.records = {
+            ...this.data.records,
+            [key]: { revision: revisions[key], value: stored[key] ?? values[key] },
+          };
+        // What the server stored differently is shown as it is, or the next write from the screen would take it back.
+        // A write still waiting carries the screen as it is now and brings its own answer.
+        const differs = new Set(this.writes > 1 ? [] : keys.filter((key) => stored[key] !== undefined));
+        if (!this.stopped && (differs.size || previous !== credits || this.milestones !== oldCount)) this.subscriber?.(differs);
+        return true;
+      } catch (error) {
+        // Never apply a queued stale payload against a newer revision.
+        this.epoch++;
+        this.reloading = true;
+        failed?.(error);
+        this.report(error);
+        if (!this.stopped)
+          try {
+            const previous = this.data;
+            await this.hydrate(this.pending.signal);
+            const changed = new Set(keys);
+            for (const id of Object.keys(this.data.records) as Key<R>[]) {
+              if (this.data.records[id]?.revision !== previous.records[id]?.revision) changed.add(id);
+            }
+            this.subscriber?.(changed, error instanceof ApiError ? refusalText(error, error.message) : "Изменения не сохранены");
+          } catch (e) {
+            // The screen goes back to what the server last said; the failure has been told already.
+            if (e instanceof ApiError && e.status === 401) this.report(e);
+            else if (!this.stopped) this.subscriber?.(new Set(keys));
+          } finally {
+            this.reloading = false;
+          }
+        return false;
+      } finally {
+        this.writes--;
+      }
+    };
+    const result = this.queue.then(send, send);
+    this.queue = result.then(() => undefined);
+    return result;
+  }
+}

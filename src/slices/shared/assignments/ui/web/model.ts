@@ -1,0 +1,349 @@
+import type { Directory, Member, TaskContribution, WorkItem } from "@contract";
+import type { Language } from "#locale";
+import { copy } from "./copy";
+import {
+  acceptItem as buildAccepted,
+  canAcceptTask,
+  eligibleContributors,
+  equalContributions,
+  isCriteriaText,
+  isDifficulty,
+  MAX_CRITERIA_CHARS,
+  MAX_DIFFICULTY,
+  MIN_DIFFICULTY,
+  validateContributions,
+  validateDraftMeta,
+} from "./acceptance";
+
+export {
+  canAcceptTask,
+  eligibleContributors,
+  equalContributions,
+  isCriteriaText,
+  isDifficulty,
+  MAX_CRITERIA_CHARS,
+  MAX_DIFFICULTY,
+  MIN_DIFFICULTY,
+  validateContributions,
+};
+
+export const states = copy.en.states;
+export type Status = WorkItem["status"];
+export const statuses = Object.keys(states) as Status[];
+export const columns: Status[] = ["pending", "active", "blocked", "done"];
+// Shown only while the orchestrator still has handed-off tasks to reassign.
+export const handedOff: Status = "handed-off";
+export type Filters = { query: string; status: Status | ""; owner: string; subscription: string };
+export const clean: Filters = { query: "", status: "", owner: "", subscription: "" };
+export const unassigned = ":none";
+export const nameOf = (m?: Member, language: Language = "en") => m?.name || copy[language].unassigned;
+export const numberOf = (n: number) => "#" + String(n + 1).padStart(2, "0");
+
+const DUE_ON_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const MONTH_DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] as const;
+
+export function isDueOn(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const match = DUE_ON_RE.exec(value);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (year < 1 || year > 9999 || month < 1 || month > 12) return false;
+  const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+  const maxDay = month === 2 && leap ? 29 : MONTH_DAYS[month - 1]!;
+  return day >= 1 && day <= maxDay;
+}
+
+export function localToday(now: Date = new Date()): string {
+  const year = String(now.getFullYear()).padStart(4, "0");
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+export function msUntilLocalMidnight(now: Date = new Date()): number {
+  const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 0, 0);
+  return Math.max(1, next.getTime() - now.getTime());
+}
+
+export function watchLocalDay(onChange: (today: string) => void): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let last = localToday();
+  const schedule = () => {
+    timer = setTimeout(sync, msUntilLocalMidnight());
+  };
+  const sync = () => {
+    const current = localToday();
+    if (current !== last) {
+      last = current;
+      onChange(current);
+    }
+    schedule();
+  };
+  const onVisible = () => {
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+    if (timer !== undefined) clearTimeout(timer);
+    sync();
+  };
+  schedule();
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", onVisible);
+  }
+  return () => {
+    if (timer !== undefined) clearTimeout(timer);
+    if (typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", onVisible);
+    }
+  };
+}
+
+export type DueState = "overdue" | "today" | "scheduled";
+
+export function dueState(
+  item: Pick<WorkItem, "dueOn" | "status">,
+  today: string = localToday(),
+): DueState | null {
+  if (!isDueOn(item.dueOn)) return null;
+  if (item.status === "done" || item.status === "cancelled") return "scheduled";
+  if (item.dueOn < today) return "overdue";
+  if (item.dueOn === today) return "today";
+  return "scheduled";
+}
+
+export function formatDueOn(
+  dueOn: string,
+  language: Language = "en",
+  today: string = localToday(),
+  includeYear = false,
+): string {
+  if (!isDueOn(dueOn)) return dueOn;
+  const year = Number(dueOn.slice(0, 4));
+  const month = Number(dueOn.slice(5, 7));
+  const day = Number(dueOn.slice(8, 10));
+  const sameYear = !includeYear && isDueOn(today) && dueOn.slice(0, 4) === today.slice(0, 4);
+  const date = new Date(Date.UTC(2000, month - 1, day, 12, 0, 0));
+  date.setUTCFullYear(year, month - 1, day);
+  return new Intl.DateTimeFormat(language, {
+    day: "numeric",
+    month: "short",
+    ...(sameYear ? {} : { year: "numeric" }),
+    timeZone: "UTC",
+  }).format(date);
+}
+
+export function progressOf(items: readonly Pick<WorkItem, "status">[]) {
+  let done = 0;
+  let total = 0;
+  for (const item of items) {
+    if (item.status === "cancelled") continue;
+    total++;
+    if (item.status === "done") done++;
+  }
+  return { done, total };
+}
+
+/** The captain cancels any saved task, others only pending or blocked work without a result; a cancelled one
+ * only goes back to the queue. The server refuses the rest. */
+export function allowedStatuses(original: Pick<WorkItem, "status" | "output"> | undefined, captain = true): Status[] {
+  if (!original) return [...columns];
+  const { status } = original;
+  const free = captain || !original.output;
+  if (status === "cancelled") return free ? ["cancelled", "pending"] : ["cancelled"];
+  const cancel: Status[] = captain || (free && (status === "pending" || status === "blocked")) ? ["cancelled"] : [];
+  return status === "handed-off" ? [handedOff, ...columns, ...cancel] : [...columns, ...cancel];
+}
+
+export function directoryIndex(directory: Directory, items: readonly WorkItem[]) {
+  const people = new Map(directory.members.map((m) => [m.id, m]));
+  const links = new Map(directory.subscriptions.map((s) => [s.id, s]));
+  const devices = new Map(directory.machines.map((s) => [s.id, s]));
+  const connection = (person?: Member) =>
+    person?.subscriptionId ? links.get(person.subscriptionId) : undefined;
+  const current = new Map<string, WorkItem[]>();
+  items.forEach((t) => {
+    if (t.status === "active")
+      for (const id of new Set(t.ownerIds)) {
+        if (!current.has(id)) current.set(id, []);
+        current.get(id)!.push(t);
+      }
+  });
+  return { people, links, devices, connection, current };
+}
+export type Index = ReturnType<typeof directoryIndex>;
+export type Row = { item: WorkItem; no: string; owners: Member[] };
+
+// The subscription owns the provider profile and the installation that can run it.
+// An agent's display preferences cannot turn an offline connection into a live one.
+export function availableAgents(item: WorkItem, index: Index): Member[] {
+  if (item.status !== "pending" && item.status !== "active") return [];
+  return [...new Set(item.ownerIds)].flatMap((id) => {
+    const person = index.people.get(id);
+    if (person?.kind !== "agent") return [];
+    const link = index.connection(person);
+    if (!link?.enabled || !link.profileId?.trim() || !link.machineId) return [];
+    return index.devices.get(link.machineId)?.online ? [person] : [];
+  });
+}
+
+const norm = (value: string) =>
+  value
+    .trim()
+    .toLowerCase()
+    .replaceAll("ё", "е")
+    .normalize("NFD")
+    .replace(/([a-z])[\u0300-\u036f]+/g, "$1")
+    .normalize("NFC");
+export function visibleRows(
+  items: readonly WorkItem[],
+  index: Index,
+  f: Filters,
+  language: Language = "en",
+): Row[] {
+  const needle = norm(f.query),
+    words = needle.split(/\s+/);
+  const exact = /^#?\d+$/.test(needle) ? Number(needle.replace("#", "")) : null;
+  return items
+    .map((item, i) => ({
+      item,
+      no: numberOf(i),
+      owners: item.ownerIds.flatMap((id) => index.people.get(id) ?? []),
+    }))
+    .filter(({ item, no, owners }) => {
+      if (f.status && item.status !== f.status) return false;
+      if (f.owner && (f.owner === unassigned ? owners.length > 0 : !item.ownerIds.includes(f.owner)))
+        return false;
+      if (f.subscription) {
+        const assigned = owners.map((m) => index.connection(m)?.id).filter(Boolean);
+        if (f.subscription === unassigned ? assigned.length > 0 : !assigned.includes(f.subscription))
+          return false;
+      }
+      if (!needle || exact === Number(no.slice(1))) return true;
+      const text = norm(
+        [
+          item.title,
+          item.detail,
+          item.acceptanceCriteria,
+          item.reason,
+          item.dueOn,
+          item.id,
+          copy[language].states[item.status],
+          ...owners.flatMap((m) => [m.name, m.role, index.connection(m)?.name]),
+        ].join(" "),
+      );
+      return words.every((w) => text.includes(w));
+    })
+    .sort(
+      (a, b) =>
+        Number(exact === Number(b.no.slice(1))) - Number(exact === Number(a.no.slice(1))) ||
+        Number(b.item.priority === "high") - Number(a.item.priority === "high"),
+    );
+}
+
+export class TaskError extends Error {
+  constructor(
+    readonly key:
+      | "locked"
+      | "missingTitle"
+      | "missingReason"
+      | "invalidDue"
+      | "invalidStatus"
+      | "statusChanged"
+      | "invalidDifficulty"
+      | "invalidCriteria"
+      | "invalidShares",
+  ) {
+    super(copy.en[key]);
+  }
+}
+
+const throwTaskError = (key: TaskError["key"]): never => {
+  throw new TaskError(key);
+};
+
+export function replaceItem(
+  items: readonly WorkItem[],
+  draft: WorkItem,
+  assignOnly: boolean,
+) {
+  const original = items.find((t) => t.id === draft.id);
+  const ownerIds = [...new Set(draft.ownerIds.filter(Boolean))];
+  if (!original && assignOnly) throw new TaskError("locked");
+  if (original && assignOnly) {
+    return items.map((t) => (t === original ? { ...t, ownerIds } : t));
+  }
+  const title = draft.title.trim();
+  if (!title) throw new TaskError("missingTitle");
+  const allowed = allowedStatuses(original);
+  if (!allowed.includes(draft.status)) throw new TaskError("invalidStatus");
+  const reason = draft.status === "blocked" ? draft.reason?.trim() : undefined;
+  if (draft.status === "blocked" && !reason) throw new TaskError("missingReason");
+  if (draft.dueOn !== undefined) {
+    if (typeof draft.dueOn !== "string") throw new TaskError("invalidDue");
+    if (draft.dueOn !== "" && !isDueOn(draft.dueOn)) throw new TaskError("invalidDue");
+  }
+  const { difficulty, acceptanceCriteria } = validateDraftMeta(draft, throwTaskError);
+  const dueOn = draft.dueOn || undefined;
+  // A settings form may be older than a just-finished run. Only the host writes output & acceptance.
+  const next: WorkItem = {
+    ...draft,
+    title,
+    ownerIds,
+    detail: draft.detail.trim(),
+    reason,
+    output: original?.output,
+    acceptance: original?.acceptance,
+  };
+  if (dueOn) next.dueOn = dueOn;
+  else delete next.dueOn;
+  if (difficulty !== undefined) next.difficulty = difficulty;
+  else delete next.difficulty;
+  if (acceptanceCriteria) next.acceptanceCriteria = acceptanceCriteria;
+  else delete next.acceptanceCriteria;
+  return original ? items.map((t) => (t === original ? next : t)) : [...items, next];
+}
+
+export function acceptItem(
+  items: readonly WorkItem[],
+  original: WorkItem,
+  contributions?: readonly TaskContribution[],
+): WorkItem[] {
+  return buildAccepted(items, original, contributions, throwTaskError);
+}
+
+export type Workload = { id: string; person?: Member; now: Row[]; next: Row[] };
+
+// Tasks retain the priority order of the board. Completed work stays in the
+// history. Joint work is visible to each participant, including co-owners.
+export function workloads(rows: Row[], index: Index, filters: Filters): Workload[] {
+  const groups = new Map<string, Workload>();
+  for (const [id, person] of index.people) {
+    if (filters.owner && filters.owner !== id) continue;
+    if (filters.subscription && filters.subscription !== (index.connection(person)?.id ?? unassigned))
+      continue;
+    groups.set(id, { id, person, now: [], next: [] });
+  }
+  for (const row of rows) {
+    const status = row.item.status;
+    if (status === "done" || status === "cancelled") continue;
+    if (
+      !row.owners.length &&
+      (!filters.owner || filters.owner === unassigned) &&
+      !groups.has(unassigned)
+    ) {
+      groups.set(unassigned, { id: unassigned, now: [], next: [] });
+    }
+    for (const id of row.owners.length ? new Set(row.owners.map((m) => m.id)) : [unassigned]) {
+      const group = groups.get(id);
+      if (group) (status === "pending" ? group.next : group.now).push(row);
+    }
+  }
+  const rank = (w: Workload) =>
+    w.now.length ? (w.now[0]!.item.status === "active" ? 0 : 1) : w.next.length ? 2 : 3;
+  const displayed = [...groups.values()].filter(
+    (g) => g.now.length || g.next.length || (!filters.status && !filters.query.trim()),
+  );
+  for (const group of displayed)
+    group.now.sort((a, b) => Number(b.item.status === "active") - Number(a.item.status === "active"));
+  return displayed.sort((a, b) => rank(a) - rank(b));
+}
