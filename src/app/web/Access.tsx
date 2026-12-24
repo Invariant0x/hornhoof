@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Session } from "@contract";
-import Membership, { currentSession, inviteToken, loginTicket, ownerFor, redeemLogin, registerOwner, signOut, updateProfile } from "../../slices/shared/membership/ui/web";
+import Membership, { LeaveWindow, currentSession, inviteToken, loginTicket, mayLeave, ownerFor, redeemLogin, registerOwner, signOut, updateProfile } from "../../slices/shared/membership/ui/web";
 import { Intro, type Profile } from "../../slices/shared/welcome/ui/web";
 import {
   extractErrorCode,
@@ -57,6 +57,7 @@ export function Access({ children }: { children: (project?: Project, logout?: ()
   const [error, fail] = useState<"failed" | "invalid" | "leave">();
   const [retry, refresh] = useState(0);
   const text = useCopy(copy);
+  const [asked, ask] = useState<"asked" | "leaving">();
 
   const [token, setToken] = useState(() => inviteToken(location.hash));
   const ticket = useRef(loginTicket(location.hash));
@@ -150,6 +151,7 @@ export function Access({ children }: { children: (project?: Project, logout?: ()
       project?.stop();
       location.replace(location.pathname + location.search);
     } catch {
+      ask(undefined);
       fail("leave");
     }
   }
@@ -167,7 +169,27 @@ export function Access({ children }: { children: (project?: Project, logout?: ()
         </Button>
       </div>
     );
-  if (project) return children(project, project.owner && !project.session.external ? undefined : leave);
+  if (project) {
+    const { user, external } = project.session;
+    const here = project.owner && !external;
+    return (
+      <>
+        {children(project, mayLeave(project.session) ? () => ask("asked") : undefined)}
+        {asked && (
+          <LeaveWindow
+            email={user!.email}
+            here={here}
+            busy={asked === "leaving"}
+            onCancel={() => ask(undefined)}
+            onConfirm={() => {
+              ask("leaving");
+              void leave();
+            }}
+          />
+        )}
+      </>
+    );
+  }
   if (pinRecovery) {
     return (
       <HullPinGate

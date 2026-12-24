@@ -141,9 +141,14 @@ impl Service {
             setup: doc.new_installation(),
             external,
             mail_ready: self.send.is_some(),
+            closed: !external && self.local_closed(doc),
             instance: (!external).then(|| self.instance.clone()),
             machine_name,
         }
+    }
+    /// Without mail there would be no way back, so then the mark closes nothing.
+    fn local_closed(&self, doc: &Membership) -> bool {
+        doc.signed_out_here && self.send.is_some()
     }
     fn reply(&self, access: &Access, user: Principal, doc: &Membership) -> Result<Response> {
         let cookie = (access.begin)(user.clone()).ok_or(Failure::INTERNAL)?;
@@ -268,6 +273,7 @@ struct Session {
     setup: bool,
     external: bool,
     mail_ready: bool,
+    closed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     instance: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -285,6 +291,9 @@ async fn local_session(
     run(service, move |s, _, doc| {
         if let Some(user) = doc.principal(access.user.as_ref()) {
             return Ok(Json(s.current(&doc, Some(user), false)).into_response());
+        }
+        if s.local_closed(&doc) {
+            return Ok(Json(s.current(&doc, None, false)).into_response());
         }
         let owner = doc.members().find(|member| member.owner).ok_or(NO_ACCESS)?;
         s.reply(&access, owner, &doc)
@@ -572,12 +581,30 @@ async fn redeem(
             }
             owner
         };
+        if user.owner && !access.external && doc.signed_out_here {
+            doc.signed_out_here = false;
+            state.save(&doc)?;
+        }
         s.reply(&access, user, &doc)
     })
     .await
 }
 
-async fn logout(Extension(access): Extension<Access>) -> Result<Response> {
+async fn logout(
+    State(service): State<Shared>,
+    Extension(access): Extension<Access>,
+) -> Result<Response> {
+    if !access.external && access.user.as_ref().is_some_and(|user| user.owner) {
+        let user = access.user.clone();
+        run(service, move |s, state, mut doc| {
+            if s.send.is_some() && doc.owner(user.as_ref()).is_ok() {
+                doc.signed_out_here = true;
+                state.save(&doc)?;
+            }
+            Ok(())
+        })
+        .await?;
+    }
     let cookie = HeaderValue::from_str(&(access.end)()).map_err(|_| Failure::INTERNAL)?;
     Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, cookie)]).into_response())
 }

@@ -145,6 +145,10 @@ pub struct Issued {
 pub struct Membership {
     accounts: Vec<Account>,
     invitations: Vec<Invitation>,
+    /// The owner signed out at the ship's own computer: it no longer opens their profile by itself until a
+    /// link signs them in there again.
+    #[serde(default)]
+    pub signed_out_here: bool,
 }
 
 impl Membership {

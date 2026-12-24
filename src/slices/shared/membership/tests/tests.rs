@@ -574,6 +574,96 @@ async fn only_the_local_browser_can_open_an_existing_installation_without_a_tick
     assert!(headers.contains_key(header::SET_COOKIE));
 }
 
+#[tokio::test]
+async fn signing_out_at_the_ships_computer_closes_its_door_until_a_link_signs_the_owner_in() {
+    let f = Fixture::new();
+    let (app, mail) = emulated(&f);
+    let desktop = app.clone().layer(Extension(app_core::access::LocalBrowser));
+    let nobody = access(None, false);
+    let joined = call(&app, &nobody, "/setup", Some(owner())).await.1;
+    let captain = access(Some(principal(&joined)), false);
+    // Any browser of this computer asks the same way: without a cookie of its own.
+    let open = || async { call(&desktop, &nobody, "/local", Some(json!({}))).await };
+    let leave = |who: Access| {
+        let app = &app;
+        async move { call(app, &who, "/logout", Some(json!({}))).await.0 }
+    };
+
+    let link = call(
+        &app,
+        &captain,
+        "/invitations",
+        Some(json!({"email":"guest@example.test"})),
+    )
+    .await
+    .1;
+    let guest = call(
+        &app,
+        &nobody,
+        "/accept",
+        Some(json!({"name":"Guest","email":"guest@example.test","token":link["token"]})),
+    )
+    .await
+    .1;
+    for other in [
+        access(Some(principal(&joined)), true),
+        access(Some(principal(&guest)), false),
+    ] {
+        assert_eq!(leave(other).await, 204);
+        assert!(open().await.2.contains_key(header::SET_COOKIE));
+    }
+
+    assert_eq!(leave(captain.clone()).await, 204);
+    let (status, session, headers) = open().await;
+    assert_eq!(status, 200);
+    assert!(session["user"].is_null() && session["closed"] == true);
+    assert!(!headers.contains_key(header::SET_COOKIE));
+    // Those signed in elsewhere do not see a closed door, and it survives a restart.
+    let outside = access(None, true);
+    assert_eq!(call(&app, &outside, "/", None).await.1["closed"], false);
+    let (again, _outbox) = emulated(&f);
+    assert_eq!(call(&again, &nobody, "/", None).await.1["closed"], true);
+    // A ship that lost its mail has no other way back, so it opens by itself.
+    let silent = routes(f.store(), None).layer(Extension(app_core::access::LocalBrowser));
+    let opened = call(&silent, &nobody, "/local", Some(json!({}))).await;
+    assert!(opened.2.contains_key(header::SET_COOKIE));
+
+    let login = json!({"email":"mira@example.test","language":"en"});
+    assert_eq!(call(&app, &nobody, "/login", Some(login)).await.0, 202);
+    let letter = mail.try_recv().unwrap();
+    let token = letter.text.split_once("#login=").unwrap().1;
+    let back = call(&app, &nobody, "/redeem", Some(json!({"token":token}))).await;
+    assert_eq!(back.0, 200);
+    assert_eq!(back.1["closed"], false);
+    assert!(open().await.2.contains_key(header::SET_COOKIE));
+
+    // The link given on this computer by the installer's command opens it too.
+    assert_eq!(leave(captain).await, 204);
+    let operator = app_platform::owner_link::issue(f.store().as_store()).unwrap();
+    let claim = call(&app, &nobody, "/redeem", Some(json!({"token":operator}))).await;
+    assert_eq!(claim.0, 200);
+    assert!(open().await.2.contains_key(header::SET_COOKIE));
+}
+
+#[tokio::test]
+async fn a_ship_without_mail_is_not_closed_by_signing_out() {
+    let f = Fixture::new();
+    let app = routes(f.store(), None);
+    let joined = call(&app, &access(None, false), "/setup", Some(owner()))
+        .await
+        .1;
+    let captain = access(Some(principal(&joined)), false);
+    assert_eq!(
+        call(&app, &captain, "/logout", Some(json!({}))).await.0,
+        204
+    );
+    assert!(
+        !std::fs::read_to_string(f.0.join(DOCUMENT))
+            .unwrap()
+            .contains("\"signed_out_here\":true")
+    );
+}
+
 /// F101: a person the captain removed is no member any more: their session and links end, a new invitation
 /// makes a new account. Only the captain removes, never themselves; a repeat is not a refusal.
 #[tokio::test]
