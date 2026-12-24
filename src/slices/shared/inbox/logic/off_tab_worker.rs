@@ -464,7 +464,14 @@ impl BatchCtx<'_> {
                 )
                 .await;
             }
-            // The line is still busy with another turn, or the chat refused the request: no model was asked.
+            // The line is at another turn: nothing was asked. It is asked again in a moment, and not told in the
+            // log, which would get a line every time for as long as that turn goes.
+            Err(DeliveryError::Busy) => {
+                let claim = &self.batch.claim_id;
+                let _ =
+                    fail_inner(self.state, self.agent_id, claim, None, Some("busy"), false).await;
+            }
+            // Another conflict, or the chat refused the request: no model was asked.
             Err(DeliveryError::Refused(_) | DeliveryError::Status(StatusCode::CONFLICT)) => {
                 self.state.off_tab.set_cooldown(self.agent_id);
                 self.fail(

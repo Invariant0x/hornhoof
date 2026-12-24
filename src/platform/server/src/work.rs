@@ -119,6 +119,8 @@ pub enum DeliveryError {
     OwnerAction(Option<String>),
     /// A turn that did not start and says why (409 with `reason`): no model was asked. A busy line gives none.
     Refused(String),
+    /// The line is at another turn (409 `busy`): no model was asked, and it frees by itself.
+    Busy,
     /// Dispatch had begun. Retrying automatically could repeat a paid request.
     Interrupted,
     /// Whoever ran the turn says it was broken off and what came of it is not known (409 `outcome_unknown`).
@@ -129,7 +131,9 @@ impl DeliveryError {
     pub fn status(&self) -> StatusCode {
         match self {
             Self::Status(status) => *status,
-            Self::OwnerAction(_) | Self::Refused(_) | Self::Lost => StatusCode::CONFLICT,
+            Self::OwnerAction(_) | Self::Refused(_) | Self::Busy | Self::Lost => {
+                StatusCode::CONFLICT
+            }
             Self::Interrupted => StatusCode::SERVICE_UNAVAILABLE,
         }
     }
@@ -453,8 +457,12 @@ impl Dispatch {
                         guard.finish(State::Waiting);
                         return Err(DeliveryError::OwnerAction(kind));
                     }
+                    if status == StatusCode::CONFLICT && coded(&bytes, "busy") {
+                        guard.finish(State::Cancelled);
+                        return Err(DeliveryError::Busy);
+                    }
                     guard.finish(state_for_error(status, remote_machine));
-                    if status == StatusCode::CONFLICT && lost_turn(&bytes) {
+                    if status == StatusCode::CONFLICT && coded(&bytes, "outcome_unknown") {
                         return Err(DeliveryError::Lost);
                     }
                     if status == StatusCode::CONFLICT
@@ -804,8 +812,8 @@ fn parse_refusal(bytes: &[u8]) -> Option<String> {
     app_core::protocol::valid_refusal_code(why).then(|| why.to_owned())
 }
 
-fn lost_turn(bytes: &[u8]) -> bool {
-    serde_json::from_slice::<Value>(bytes).is_ok_and(|v| v["code"] == "outcome_unknown")
+fn coded(bytes: &[u8], code: &str) -> bool {
+    serde_json::from_slice::<Value>(bytes).is_ok_and(|v| v["code"] == code)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2386,8 +2394,11 @@ mod tests {
             call("offline").await.unwrap_err(),
             DeliveryError::Status(StatusCode::SERVICE_UNAVAILABLE)
         );
+        // A line at another turn is told apart from every other conflict.
+        *status.lock().unwrap() = (StatusCode::CONFLICT, json!({"code":"busy"}));
+        assert_eq!(call("busy").await.unwrap_err(), DeliveryError::Busy);
         let calls = captured.lock().unwrap();
-        assert_eq!(calls.len(), 3);
+        assert_eq!(calls.len(), 4);
         for (_, payload) in calls.iter() {
             assert_eq!(payload["displayMessage"], "Visible");
             assert_eq!(payload["history"], json!([]));

@@ -78,6 +78,8 @@ impl Drop for Pending {
 #[derive(Default)]
 pub(super) struct Login {
     pending: Option<Pending>,
+    /// The last attempt that ended connected. After a restart none is: better a sign-in again than a false one.
+    connected: Option<Ticket>,
 }
 
 async fn line(r: &mut BufReader<ChildStdout>) -> Option<Value> {
@@ -132,6 +134,10 @@ impl Login {
         self.pending
             .as_ref()
             .is_some_and(|p| Instant::now() < p.until)
+    }
+
+    pub fn connected(&self, ticket: Option<&Ticket>) -> bool {
+        self.connected.as_ref().is_some_and(|c| Some(c) == ticket)
     }
 
     pub fn deadline(&self) -> Option<Instant> {
@@ -249,14 +255,13 @@ impl Login {
             }
             let mut finished = self.pending.take().expect("pending login");
             match (&mut finished.task).await {
-                Ok(Ok(Verified::Profile(home))) => {
-                    home.publish()?;
-                    return Ok(json!({"status":"connected"}));
-                }
+                Ok(Ok(Verified::Profile(home))) => home.publish()?,
                 // The client itself said so.
-                Ok(Ok(Verified::Codex)) => return Ok(json!({"status":"connected"})),
+                Ok(Ok(Verified::Codex)) => {}
                 _ => return Ok(json!({"status":"failed"})),
             }
+            self.connected = Some(finished.ticket.clone());
+            return Ok(json!({"status":"connected"}));
         }
         let state = if session::signed_in(target, runtime).await? {
             "connected"
@@ -337,6 +342,7 @@ mod tests {
                 task: tokio::spawn(std::future::pending()),
                 until: Instant::now() + EXPIRY,
             }),
+            connected: None,
         };
         assert!(state.matches(scope.as_ref()));
         assert!(!state.matches(other.as_ref()));

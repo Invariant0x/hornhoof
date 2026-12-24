@@ -79,10 +79,18 @@ fn the_folders_of_broken_off_sign_ins_go_at_the_start() {
     // A profile, and the only copy of one whose replacement was broken off.
     let kept = ["antigravity/p1kept", "antigravity/.hh-claude-kept"];
     private.create_dir_all(kept[0], 0o700).unwrap();
-    let prior = Path::new(kept[1]).join("prior");
-    private.create_dir_all(prior, 0o700).unwrap();
+    for half in ["prior", "home"] {
+        private
+            .create_dir_all(Path::new(kept[1]).join(half), 0o700)
+            .unwrap();
+    }
+    // Killed after the new home was in place: what is left is the old sign-in.
+    private
+        .create_dir_all("antigravity/.hh-claude-done/prior", 0o700)
+        .unwrap();
     sweep();
     assert!(!private.exists("antigravity/.hh-claude-left"));
+    assert!(!private.exists("antigravity/.hh-claude-done"));
     for folder in kept {
         assert!(private.exists(folder), "{folder}");
         private.remove_dir_all(folder).unwrap();

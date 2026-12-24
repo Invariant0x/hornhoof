@@ -313,6 +313,37 @@ async fn off_tab_limit_refusal_keeps_the_letter_waiting_and_delivers_it_later() 
     assert_eq!(done["deliveryState"], "completed", "{done}");
 }
 
+/// A line at another turn, or no room for one more: both answer busy, and neither asks the model.
+#[tokio::test]
+async fn a_busy_line_that_frees_gives_the_letter_within_seconds() {
+    let fx = TestFixture::new("busy-line");
+    let letter = fx.send_plain("mira", "busy-1", "Hello", binding_a()).await;
+    let refusals = Arc::new(AtomicUsize::new(2));
+    let left = refusals.clone();
+    let runner = MockRunner::new(&[("mira", binding_a())], move |_, _| {
+        let busy = left
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+            .is_ok();
+        Box::pin(async move {
+            if busy {
+                Err(DeliveryError::Busy)
+            } else {
+                Ok("ok".into())
+            }
+        })
+    });
+    run_tick(&fx, runner.clone()).await;
+    run_tick(&fx, runner.clone()).await;
+    assert_eq!(runner.count(), 1, "not asked again at once");
+    for _ in 0..2 {
+        fx.advance(5_000);
+        run_tick(&fx, runner.clone()).await;
+    }
+    assert_eq!(runner.count(), 3);
+    let done = fx.letter("mira", &letter).await;
+    assert_eq!(done["deliveryState"], "completed", "{done}");
+}
+
 /// Mira at home on `main`, or moved by the crew to `spare` with her permissions still bound to `main`.
 fn set_seat(fx: &mut TestFixture, moved: bool) {
     let mut member = json!({"id":"mira","kind":"agent","subscriptionId":"main"});

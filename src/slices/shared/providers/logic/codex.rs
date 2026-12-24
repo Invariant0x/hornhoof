@@ -660,6 +660,8 @@ struct Server {
     tmux_started: AtomicBool,
     dead: Arc<AtomicBool>,
     turn_active: Arc<AtomicBool>,
+    /// The thread is at a turn, ours or one typed into its TUI, as the app-server tells it.
+    at_turn: Arc<AtomicBool>,
     next_id: AtomicU64,
     out_tx: mpsc::Sender<Message>,
     ev_rx: Mutex<mpsc::Receiver<RpcEvent>>,
@@ -979,6 +981,7 @@ impl Server {
         let (ev_tx, ev_rx) = mpsc::channel::<RpcEvent>(64);
         let dead = Arc::new(AtomicBool::new(false));
         let turn_active = Arc::new(AtomicBool::new(false));
+        let at_turn = Arc::new(AtomicBool::new(false));
 
         // From here on, Drop owns cleanup of the child process and private socket dir.
         let server = Server {
@@ -1000,6 +1003,7 @@ impl Server {
             tmux_started: AtomicBool::new(false),
             dead: dead.clone(),
             turn_active: turn_active.clone(),
+            at_turn: at_turn.clone(),
             next_id: AtomicU64::new(1),
             out_tx,
             ev_rx: Mutex::new(ev_rx),
@@ -1099,6 +1103,9 @@ impl Server {
                                     }
                                 }
                                 continue;
+                            }
+                            if let Some(turn @ ("turn/started" | "turn/completed")) = method {
+                                at_turn.store(turn == "turn/started", Ordering::SeqCst);
                             }
                             if !pump_turn_active.load(Ordering::SeqCst) {
                                 continue;
@@ -1870,7 +1877,7 @@ impl Manager {
     }
 
     /// The lines to end: those nobody has used or watched for long, and at once those on another file than
-    /// `current`, the one a new line would start (F94). Never one at a turn, starting or ending.
+    /// `current`, the one a new line would start (F94), when their turn is over. Never one starting or ending.
     fn collect_reapable(&self, now: Instant, current: &Path) -> Vec<Arc<Lane>> {
         let mut map = self.lanes.lock().unwrap_or_else(|e| e.into_inner());
         let expired_keys: Vec<Key> = map
@@ -1883,9 +1890,10 @@ impl Manager {
                 let server = live.server.as_ref();
                 let kept = now.saturating_duration_since(lane.last_used()) < IDLE_TTL
                     || server.is_some_and(|s| terminal::watched(s.as_ref()));
-                // A turn that took the line and is not at it yet holds it.
-                let taken = Arc::strong_count(lane) > 1;
-                if kept && (taken || server.is_none_or(|s| s.bin == current)) {
+                // A turn that took the line and is not at it yet holds it, and so does one typed into its TUI.
+                let held = Arc::strong_count(lane) > 1
+                    || server.is_some_and(|s| s.at_turn.load(Ordering::SeqCst));
+                if kept && (held || server.is_none_or(|s| s.bin == current)) {
                     return None;
                 }
                 Some(key.clone())
@@ -2787,6 +2795,12 @@ mod tests {
                                     .into(),
                                 ))
                                 .await;
+                            // A turn somebody types into the TUI starts.
+                            if pub_text == "Typed next" {
+                                let started = json!({"jsonrpc": "2.0", "method": "turn/started",
+                                    "params": {"threadId": thread_id, "turn": {"id": "typed"}}});
+                                let _ = ws.send(Message::Text(started.to_string().into())).await;
+                            }
                         }
                         _ => {}
                     }
@@ -3346,8 +3360,8 @@ esac
         assert!(started.is_file());
         assert_eq!(app.codex.line("stranger", &started), None);
 
-        // 4. F94: a lane on another file than a new one would start ends at once, its console open; the
-        // viewer is then told there is no lane.
+        // 4. F94: a lane on another file than a new one would start ends once its turn is over, its console
+        // open; the viewer is then told there is no lane.
         let open = ask(json!({"expectedProfile":"main","agentId":"mira","action":"attach"}))
             .await
             .unwrap();
@@ -3360,6 +3374,24 @@ esac
         app.codex.reap(Instant::now(), Path::new("/newer")).await;
         assert_eq!(app.codex.lane_count(), 1, "a turn has just taken it");
         drop(taken);
+        // A turn typed into the TUI, as the app-server tells it, holds the line until it is over.
+        // Sent with the first turn's choice: what is kept under it is not shown to a member on "auto".
+        let turn = |message: &str| {
+            let body = json!({"expectedProfile":"main","agentId":"mira","message":message,"model":"gpt-5","effort":"high"});
+            chat_reply(State(app.clone()), Body::from(body.to_string()))
+        };
+        assert!(turn("Typed next").await.status().is_success());
+        let server = app.codex.server_for_test("main", "mira", None).unwrap();
+        for _ in 0..500 {
+            if server.at_turn.load(Ordering::SeqCst) {
+                break;
+            }
+            sleep(Duration::from_millis(10)).await;
+        }
+        drop(server);
+        app.codex.reap(Instant::now(), Path::new("/newer")).await;
+        assert_eq!(app.codex.lane_count(), 1, "the typed turn is not cut");
+        assert!(turn("Its end").await.status().is_success());
         app.codex.reap(Instant::now(), Path::new("/newer")).await;
         assert_eq!(app.codex.lane_count(), 0);
         assert!(log_dir.join("tmux.killed").exists());

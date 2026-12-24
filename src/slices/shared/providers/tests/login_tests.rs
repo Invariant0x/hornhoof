@@ -439,6 +439,15 @@ async fn only_a_renewed_sign_in_ends_old_lanes(run: &mut Run, profile: &str, goo
                 call(operate(run.state.clone(), code, confirm, false).await).await;
             }
             let status = run.settle(&who).await["status"].clone();
+            // The answer was lost on the way and is asked for again: the same.
+            let again = operate(run.state.clone(), who.clone(), Operation::Check, false).await;
+            assert_eq!(call(again).await.1["status"], status, "{end}");
+            if end == "connected" {
+                // A restarted server saw no attempt end, so it vouches for none.
+                run.state.auth.write().await.login = Default::default();
+                let after = operate(run.state.clone(), who.clone(), Operation::Check, false).await;
+                assert_eq!(call(after).await.1["status"], "failed");
+            }
             if status
                 != if end == "connected" {
                     "connected"

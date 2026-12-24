@@ -2636,6 +2636,14 @@ pub(super) async fn fail_inner(
             }
         }
     }
+    // A busy line frees by itself, soon.
+    if reason_code.as_deref() == Some("busy") {
+        for id in &lease.letter_ids {
+            if let Some(m) = doc.meta.get_mut(id) {
+                m.retry.at_ms = Some(now.saturating_add(CHECK_MS));
+            }
+        }
+    }
     if reason_code.as_deref() == Some("instructions_lost") {
         for id in &lease.letter_ids {
             if let Some(m) = doc.meta.get_mut(id) {
