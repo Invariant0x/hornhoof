@@ -252,7 +252,12 @@ pub(crate) fn write_new(
     store.write_json(&record, attachment)?;
     store.write_blob(&blob, bytes).inspect_err(|_| {
         let _ = store.remove(&record);
-    })
+    })?;
+    // Every voice message is born here, whichever way it came in.
+    if attachment.mime.starts_with("audio/") {
+        super::speech::hear(&blob);
+    }
+    Ok(())
 }
 
 /// Removes bytes that have no record: the server stopped between the two writes, nothing names them and nothing
@@ -271,17 +276,22 @@ fn drop_orphans(store: &SliceStore) -> usize {
             continue;
         };
         for (name, _) in files.iter().filter(|(_, is_folder)| !*is_folder) {
-            let Some(id) = name.strip_suffix(".bin").filter(|id| media::valid_id(id)) else {
+            // The words of a voice message are the record's as its bytes are.
+            let Some(leaf) = name.strip_suffix(".bin") else {
                 continue;
             };
+            let id = leaf.strip_suffix("-text").unwrap_or(leaf);
+            if !media::valid_id(id) {
+                continue;
+            }
             if files.binary_search(&(format!("{id}.json"), false)).is_ok() {
                 continue;
             }
             let at = format!("message-media/{folder}/{id}");
             // An upload may have begun after the listing; a record that cannot be read keeps its bytes.
             let record = store.read_json::<serde_json::Value>(&format!("{at}.json"));
-            if matches!(record, Ok(None)) && matches!(store.remove(&format!("{at}.bin")), Ok(true))
-            {
+            let lost = format!("message-media/{folder}/{name}");
+            if matches!(record, Ok(None)) && matches!(store.remove(&lost), Ok(true)) {
                 removed += 1;
             }
         }

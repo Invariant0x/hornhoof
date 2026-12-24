@@ -5,6 +5,12 @@ use std::time::Duration;
 const EVERY: Duration = Duration::from_secs(5 * 60);
 
 pub(super) fn start(_worker: app_platform::work::Dispatch) {
+    match app_platform::storage::Store::try_configured()
+        .map(|s| s.for_slice("shared/message-media"))
+    {
+        Ok(Ok(slice)) => super::api::speech::start(slice),
+        _ => eprintln!("[message-media] voice messages will not be recognized"),
+    }
     tokio::spawn(async {
         let mut ticker = tokio::time::interval(EVERY);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);

@@ -110,7 +110,7 @@ async fn setup_join_reissue_and_revoke() {
     let guest = access(None, true);
     assert_eq!(
         call(&app, &guest, "/", None).await.1,
-        json!({"setup":true,"members":[],"user":null,"external":true,"mailReady":false})
+        json!({"setup":true,"members":[],"user":null,"external":true,"mailReady":false,"closed":false})
     );
     assert_eq!(call(&app, &guest, "/setup", Some(owner())).await.0, 403);
     let (code, first, headers) = call(&app, &local, "/setup", Some(owner())).await;

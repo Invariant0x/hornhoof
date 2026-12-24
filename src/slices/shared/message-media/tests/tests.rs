@@ -820,3 +820,39 @@ async fn the_sweep_walks_only_real_folders_of_the_slice() {
     assert!(outside.join(format!("{draft}.bin")).exists());
     assert!(outside.join(format!("{draft}.json")).exists());
 }
+
+#[tokio::test]
+async fn the_words_of_a_voice_message_are_read_beside_it_and_go_when_it_goes() {
+    let rig = rig();
+    let res = call(
+        &rig,
+        post("direct:mira", b"OggS voice", "voice.ogg", "audio/ogg"),
+        Some(access(true, false)),
+    )
+    .await;
+    let r = json_of(res).await;
+    let id = r["id"].as_str().unwrap().to_owned();
+    let uri = format!("/direct:mira/media/{id}/words");
+    let ask = || Request::get(&uri).body(Body::empty()).unwrap();
+    // Nothing is heard in a test: no words and none to come.
+    let res = call(&rig, ask(), Some(access(true, false))).await;
+    assert_eq!(
+        json_of(res).await,
+        serde_json::json!({ "text": null, "hearing": false })
+    );
+
+    let thread = Thread::parse("direct:mira").unwrap();
+    let blob = paths(&thread, &id).0;
+    rig.store
+        .write_blob(&speech::beside(&blob), b"Send the report.")
+        .unwrap();
+    let res = call(&rig, ask(), Some(access(true, false))).await;
+    assert_eq!(json_of(res).await["text"], "Send the report.");
+
+    // The record keeps them through a sweep; with the file gone they are swept too.
+    store::sweep_now(&rig.store, 1_000_000);
+    assert!(speech::words(&rig.store, &blob).is_some());
+    store::sweep_now(&rig.store, 1_000_000 + store::DRAFT_TTL_MS);
+    store::sweep_now(&rig.store, 1_000_000 + store::DRAFT_TTL_MS);
+    assert!(speech::words(&rig.store, &blob).is_none());
+}

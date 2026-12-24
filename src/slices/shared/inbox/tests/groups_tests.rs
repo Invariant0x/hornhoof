@@ -1264,3 +1264,34 @@ async fn a_turn_of_the_first_officer_is_one_persons_word_and_its_answer_names_th
     let askers: Vec<&str> = owed.iter().filter_map(|o| o["asker"].as_str()).collect();
     assert_eq!(askers, ["anna", "boris"]);
 }
+
+static HEARING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+async fn claim_of_mira(h: &Harness) -> Value {
+    let body = json!({ "binding": binding() });
+    h.call(
+        Method::POST,
+        "/mira/claim",
+        who("captain", true),
+        Some(body),
+    )
+    .await
+    .1
+}
+
+#[tokio::test]
+async fn a_letter_with_a_voice_message_waits_until_it_was_heard() {
+    let h = Harness::custom("voice", |mut state| {
+        state.media = |_, _, _| Ok(json!({ "hearing": HEARING.load(Ordering::SeqCst) }));
+        state
+    });
+    // The line of a file names its type; this text stands for it.
+    h.say("anna", "listen :audio/ogg", "c-1").await;
+    h.say("anna", "and then this", "c-2").await;
+    let held = claim_of_mira(&h).await;
+    assert_eq!(held["batch"], Value::Null, "{held}");
+    HEARING.store(false, Ordering::SeqCst);
+    let given = claim_of_mira(&h).await;
+    let letters = given["batch"]["letters"].as_array().map(Vec::len);
+    assert_eq!(letters, Some(2), "{given}");
+}

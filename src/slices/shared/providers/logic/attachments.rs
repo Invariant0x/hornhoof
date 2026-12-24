@@ -262,6 +262,10 @@ impl File<'_> {
             return (note, Some(Outcome::Received));
         }
         if meta.mime.starts_with("audio/") {
+            if let Some(words) = &meta.text {
+                let note = format!("[attachment: {shown} ({facts}); {}]", heard(words));
+                return (note, Some(Outcome::Received));
+            }
             let note = format!(
                 "[attachment: {shown} ({facts}); a voice message as a file, no transcript]"
             );
@@ -278,6 +282,11 @@ impl File<'_> {
 /// a note with the relative path.
 pub(super) fn materialize(call: Call, work: &Dir, agent: &str, text: &str) -> String {
     deliver(call, work, agent, text, Takes::Files).text
+}
+
+/// What a voice message says, as the agent reads it beside the file.
+fn heard(words: &str) -> String {
+    format!("a voice message, heard as: \"{words}\"")
 }
 
 /// A name as a file line carries it, for a note: the host's lines encode it (`%XX`), inbox's do
@@ -504,6 +513,9 @@ fn taken_with(call: Call, agent: &str, text: &str) -> Result<Option<String>, &'s
         message = format!(
             "{message}{gap}Attached file \"{name}\" ({mime}, {size} bytes). Take it into your work folder: `{take}`"
         );
+        if let Some(words) = &meta.text {
+            message = format!("{message} It is {}.", heard(words));
+        }
     }
     Ok(Some(message))
 }
@@ -518,6 +530,8 @@ struct Piece {
     size: u64,
     offset: u64,
     data: Vec<u8>,
+    /// The words of a voice message, once they were recognized.
+    text: Option<String>,
 }
 
 /// One piece of a file sent to this agent, from `offset` on (`len` 0: only what the file is).
@@ -544,6 +558,7 @@ fn export(
         size: out["size"].as_u64()?,
         offset: out["offset"].as_u64()?,
         data,
+        text: out["text"].as_str().map(str::to_owned),
     })
 }
 
@@ -854,6 +869,7 @@ pub(super) mod tests {
                 size,
                 offset,
                 data: whole[offset as usize..end as usize].to_vec(),
+                text: None,
             })
         };
         download(&mut fetch, &w, A, "big.bin", size).unwrap();
@@ -869,6 +885,7 @@ pub(super) mod tests {
                     size,
                     offset: if broken == 1 { offset + 1 } else { offset },
                     data: vec![0; PIECE as usize],
+                    text: None,
                 })
             };
             assert!(download(&mut fetch, &w, B, "b.bin", size).is_err());
@@ -979,5 +996,23 @@ pub(super) mod tests {
                 "{text}"
             );
         }
+    }
+
+    /// message-media with one voice message that was heard.
+    fn heard_media(_: &Principal, _: &str, _: Value) -> Result<Value, OperationError> {
+        Ok(json!({
+            "outcome": "exported", "name": "voice.ogg", "type": "audio/ogg", "size": 4,
+            "offset": 0, "data": "", "text": "Send the report.",
+        }))
+    }
+
+    #[test]
+    fn a_letter_to_another_computer_carries_the_words_of_a_voice_message() {
+        let text = format!("[[hh-file:{}:4:audio%2Fogg:voice.ogg]]", "a".repeat(32));
+        let put = taken_with(heard_media, "mira", &text).unwrap().unwrap();
+        assert!(
+            put.ends_with("It is a voice message, heard as: \"Send the report.\"."),
+            "{put}"
+        );
     }
 }

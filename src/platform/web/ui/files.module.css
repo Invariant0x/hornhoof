@@ -139,6 +139,13 @@ button.shown {
   max-width: 340px;
   padding: var(--ui-space-4) 0;
 }
+.files .words {
+  max-width: 340px;
+  margin: calc(-1 * var(--ui-space-4)) 0 0;
+  color: var(--ui-muted);
+  font-size: var(--ui-size-note);
+  overflow-wrap: anywhere;
+}
 .sound > audio {
   display: none;
 }

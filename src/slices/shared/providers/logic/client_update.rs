@@ -2,19 +2,17 @@
 //! value, only the known member is unpacked, and the program says its version and passes a trial without an
 //! account before it is put in use. Anything that fails leaves the version in use.
 use super::clients::{Client, ClientPin, Kept, Record, Shelf, digest, triple};
+use app_platform::download;
 use base64::Engine;
 use serde_json::Value;
-use sha2::{Digest, Sha256, Sha512, digest::DynDigest};
 use std::{
     future::Future,
-    io::Write,
     path::{Path, PathBuf},
     pin::Pin,
     process::Stdio,
     sync::Arc,
     time::Duration,
 };
-use tokio::runtime::Handle;
 
 pub(super) const DOWNLOAD: &str = "client_update_download";
 pub(super) const INTEGRITY: &str = "client_update_integrity";
@@ -493,36 +491,14 @@ impl Updater {
 
     /// The archive, put in place only when its sum is the expected one (sha512 of a registry, sha256 of a pin).
     async fn download(&self, url: &str, expected: Vec<u8>, to: &Path) -> Result<(), &'static str> {
-        let request = self.http().ok_or(DOWNLOAD)?.get(url);
-        let answer = request.send().await.map_err(|_| DOWNLOAD)?;
-        let mut answer = answer.error_for_status().map_err(|_| DOWNLOAD)?;
-        let shelf = self.shelf.clone();
-        let to = to.to_owned();
-        let runtime = Handle::current();
-        tokio::task::spawn_blocking(move || {
-            let mut wrong = false;
-            let written = shelf.dir.write_with(&to, 0o600, |file| {
-                let mut hash: Box<dyn DynDigest> = match expected.len() {
-                    32 => Box::new(Sha256::new()),
-                    _ => Box::new(Sha512::new()),
-                };
-                while let Some(chunk) = runtime
-                    .block_on(answer.chunk())
-                    .map_err(std::io::Error::other)?
-                {
-                    hash.update(&chunk);
-                    file.write_all(&chunk)?;
-                }
-                wrong = *hash.finalize() != *expected;
-                match wrong {
-                    true => Err(std::io::Error::other("integrity")),
-                    false => Ok(()),
-                }
-            });
-            written.map_err(|_| if wrong { INTEGRITY } else { DOWNLOAD })
-        })
-        .await
-        .map_err(|_| DOWNLOAD)?
+        let http = self.http().ok_or(DOWNLOAD)?;
+        let dir = self.shelf.dir.try_clone().map_err(|_| DOWNLOAD)?;
+        download::download(&http, url, expected, dir, to.to_owned())
+            .await
+            .map_err(|failed| match failed {
+                download::Failed::Integrity => INTEGRITY,
+                download::Failed::Download => DOWNLOAD,
+            })
     }
 
     /// The one member, as the client's file; its digest and length are what is checked from now on.

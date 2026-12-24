@@ -42,6 +42,16 @@
       }
     }
   },
+  "shared/message-media": {
+    "dirs": {
+      "speech": {
+        "root": "private",
+        "sub": "speech",
+        "write": true,
+        "fallback": "data"
+      }
+    }
+  },
   "shared/public-link": {
     "env": [
       "HORNHOOF_FRPC_PATH",

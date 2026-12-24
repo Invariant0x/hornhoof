@@ -91,6 +91,7 @@
     },
     "output": {
       "outcome": "exported | refused",
+      "text": "with exported: the words of a voice message once recognized, else null",
       "name": "when exported",
       "type": "when exported",
       "size": "when exported: the whole file's size",
@@ -99,6 +100,17 @@
       "offset": "when exported: where this piece starts"
     },
     "rule": "read only; only the agent of a direct conversation (principal crew:<agentId>, never the owner) receives its files, and only files that were sent (attached and confirmed), never drafts and never another conversation's. The inbox confirms each active recipient of a crew or custom group at the time of posting. Only such a recipient may export that file, and exclusion revokes this access. A file of a department or a meeting goes to an agent whose letter for it was confirmed and who is in that group (departments `roster`) or meeting (team-log `meeting_line` for the agent's own reply, which must answer the line the file was sent with) now; otherwise not_yours. A thread of a group or a meeting itself is invalid_thread"
+  },
+  "hearing": {
+    "callers": [
+      "shared/inbox"
+    ],
+    "caller": "shared/inbox, before it gives a letter with a voice message to its agent",
+    "input": {},
+    "output": {
+      "hearing": "true while a voice message is being recognized; false while only the model is downloaded"
+    },
+    "rule": "read only"
   },
   "delivered": {
     "callers": [

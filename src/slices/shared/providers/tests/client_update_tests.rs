@@ -1,6 +1,7 @@
 //! F94: taking a newer client, against a registry and archives of the test's own.
 use super::*;
 use axum::{Router, extract::State, http::Uri};
+use sha2::{Digest, Sha512};
 use std::{fs, sync::Mutex, time::Duration};
 
 type Published = Arc<Mutex<(String, Vec<u8>, String)>>;

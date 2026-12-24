@@ -21,6 +21,8 @@
 mod library;
 #[path = "media.rs"]
 pub(super) mod media;
+#[path = "speech.rs"]
+pub(super) mod speech;
 #[path = "store.rs"]
 pub(super) mod store;
 
@@ -291,6 +293,7 @@ fn routes(state: MediaState) -> Router {
         .route("/{thread}/media/take", post(library::take))
         .route("/{thread}/media/{id}", get(read).delete(remove))
         .route("/{thread}/media/{id}/delivery", get(delivery))
+        .route("/{thread}/media/{id}/words", get(words))
         // The handler reads the body itself and answers an oversized one with its own code.
         .layer(DefaultBodyLimit::disable())
         .layer(middleware::map_response(safe_headers))
@@ -636,6 +639,18 @@ async fn remove(
     }
 }
 
+/// Whether this viewer is shown the file: the one rule of its bytes and of its words.
+fn shown(who: &Viewer, attachment: &Attachment) -> bool {
+    match who {
+        Viewer::Captain => true,
+        // A draft is still the owner's own: the task does not have it yet.
+        Viewer::Task => attachment.is_sent(),
+        Viewer::Talk(person) => {
+            attachment.by.as_ref() == Some(person) || attachment.is_sent() && made(attachment)
+        }
+    }
+}
+
 async fn read(
     State(state): State<MediaState>,
     access: Option<Extension<Access>>,
@@ -659,15 +674,7 @@ async fn read(
         Ok(None) => return not_found(),
         Err(r) => return r,
     };
-    let shown = match &who {
-        Viewer::Captain => true,
-        // A draft is still the owner's own: the task does not have it yet.
-        Viewer::Task => attachment.is_sent(),
-        Viewer::Talk(person) => {
-            attachment.by.as_ref() == Some(person) || attachment.is_sent() && made(&attachment)
-        }
-    };
-    if !shown {
+    if !shown(&who, &attachment) {
         return not_found();
     }
     if attachment.attached_to.is_none() {
@@ -799,6 +806,35 @@ async fn delivery(
     match load(&state, &thread, &id) {
         Ok(Some(a)) if !matches!(&who, Viewer::Talk(person) if a.by.as_ref() != Some(person)) => {
             Json(json!({ "delivery": a.delivery })).into_response()
+        }
+        Ok(_) => not_found(),
+        Err(r) => r,
+    }
+}
+
+/// What is said in a voice message, under its player: `{text, hearing}`; `hearing` while words may still come.
+async fn words(
+    State(state): State<MediaState>,
+    access: Option<Extension<Access>>,
+    Path((raw, id)): Path<(String, String)>,
+) -> Response {
+    let thread = match thread_of(&state, &raw, false) {
+        Ok(t) => t,
+        Err(r) => return r,
+    };
+    let who = match viewer(&state, access, &thread) {
+        Ok(who) => who,
+        Err(r) => return r,
+    };
+    let id = match id_of(&id) {
+        Ok(id) => id.to_owned(),
+        Err(r) => return r,
+    };
+    match load(&state, &thread, &id) {
+        Ok(Some(a)) if shown(&who, &a) => {
+            let text = blob_of(&a, &thread).and_then(|blob| speech::words(&state.store, &blob));
+            let hearing = text.is_none() && speech::busy();
+            Json(json!({ "text": text, "hearing": hearing })).into_response()
         }
         Ok(_) => not_found(),
         Err(r) => r,

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode, type SyntheticEvent } from "react";
+import { Fragment, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode, type SyntheticEvent } from "react";
 import { Download, File, FileArchive, FileAudio, FileCode, FileImage, FileSpreadsheet, FileText, FileVideo, Pause, Play, X } from "lucide-react";
 import { useCopy } from "#locale";
 import { CutFrame } from "./controls";
@@ -64,6 +64,28 @@ async function shapeOf(href: string): Promise<Shape> {
 
 export const clock = (seconds: number) =>
   Math.floor(seconds / 60) + ":" + String(Math.floor(seconds % 60)).padStart(2, "0");
+
+/** What is said in a recording, as `src` answers: asked once, and again only while the server is still hearing it. */
+function Words({ src }: { src: string }) {
+  const [text, show] = useState("");
+  useEffect(() => {
+    const gone = new AbortController();
+    let again: ReturnType<typeof setTimeout> | undefined;
+    const ask = async () => {
+      const res = await fetch(src, { signal: gone.signal });
+      const got = (res.ok ? await res.json() : undefined) as { text?: string | null; hearing?: boolean } | undefined;
+      if (got?.text) show(got.text);
+      else if (got?.hearing) again = setTimeout(() => void ask().catch(() => undefined), 3000);
+    };
+    // Without words the recording stands as it is.
+    ask().catch(() => undefined);
+    return () => {
+      gone.abort();
+      clearTimeout(again);
+    };
+  }, [src]);
+  return text ? <p className={s.words}>{text}</p> : null;
+}
 
 function Sound({ file, href }: { file: ShownFile; href: string }) {
   const t = useCopy(copy);
@@ -250,11 +272,13 @@ type Props = {
   url: (id: string) => string | undefined;
   /** Pictures, video and sound get a download row of their own under them. */
   downloadable?: boolean;
+  /** The address that tells the words of a voice message, shown under it. */
+  words?: (id: string) => string | undefined;
   children?: ReactNode;
 };
 
 /** Files: pictures, video and sound play in place, the rest is a download. */
-export function Files({ files, url, downloadable, children }: Props) {
+export function Files({ files, url, downloadable, words, children }: Props) {
   const t = useCopy(copy);
   const row = (f: ShownFile, href: string | undefined) => {
     const Icon = ICONS.find(([type]) => type.test(f.type))?.[1] ?? File;
@@ -273,7 +297,13 @@ export function Files({ files, url, downloadable, children }: Props) {
     const kind = href ? kindOf(f.type) : "file";
     if (!href || kind === "file") return row(f, href);
     const Shown = { image: Picture, video: Video, audio: Sound }[kind];
-    const shown = <Shown key={f.id} file={f} href={href} />;
+    const said = kind === "audio" ? words?.(f.id) : undefined;
+    const shown = (
+      <Fragment key={f.id}>
+        <Shown file={f} href={href} />
+        {said && <Words src={said} />}
+      </Fragment>
+    );
     return downloadable ? (
       <div key={f.id} className={s.kept}>
         {shown}
