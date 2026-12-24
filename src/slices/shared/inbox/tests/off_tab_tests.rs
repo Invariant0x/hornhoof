@@ -1327,6 +1327,37 @@ async fn say(fx: &TestFixture, runner: &Arc<MockRunner>, id: &str, word: &str) {
     fx.advance(1_000);
 }
 
+/// A messenger has no card: the plan comes under the officer's words, in the card's order.
+#[tokio::test]
+async fn a_messenger_gets_the_plan_under_the_words() {
+    let (mut fx, runner, _) = planning("plan-in-messenger");
+    fx.state.hiring = Arc::new(|input| {
+        if input["do"] != "said" || input["text"] != "A" {
+            return json!({});
+        }
+        let plan = json!({
+            "title": "Page", "result": "A page with reviews",
+            "branches": [{ "title": "Reviews", "reason": "Anna asks", "tasks": [
+                { "title": "Collect", "detail": "Ask five people", "role": "editor", "criteria": "Five texts" },
+                { "title": "Publish", "detail": "Put them up", "role": "developer" },
+            ] }],
+            "departments": [{ "name": "Words", "purpose": "Texts" }],
+        });
+        json!({ "text": "Here is the plan", "plan": plan.to_string() })
+    });
+    say(&fx, &runner, "r1", "A").await;
+    let whole = "Here is the plan\n\nPage\nA page with reviews\n\n01 Reviews\nAnna asks\n\
+        • Collect · editor\nAsk five people\nReadiness criteria: Five texts\n\
+        • Publish · developer\nPut them up\n\nDepartment: Words · Texts";
+    for uri in ["/mira/letters/r1", "/mira/recent"] {
+        let (_, mut answer) = fx.call(Method::GET, uri, Some(owner_access()), None).await;
+        if uri.ends_with("recent") {
+            answer = json!({ "responseText": answer[1]["text"] });
+        }
+        assert_eq!(answer["responseText"], whole, "{uri}");
+    }
+}
+
 /// A second yes starts nothing and the officer is told not to show the plan again.
 #[tokio::test]
 async fn a_second_yes_is_told_the_plan_is_started_already() {
