@@ -896,18 +896,16 @@ impl Server {
         target: &Target,
         prefs: &Prefs,
         lane_life: &watch::Receiver<bool>,
-        task: Option<&TaskLine>,
-        gate: Option<&Gate>,
+        of: LineOf<'_>,
         vault: Option<super::vault_line::VaultLine>,
         standing: &[String],
-        tag: &str,
     ) -> Result<Self, String> {
         let bin = session::codex_bin_path()?;
-        if task.is_none() && gate.is_none() {
+        if of.task.is_none() && of.gate.is_none() {
             session::private_dir(&target.home)?;
         }
-        let server = Self::connect(bin, target, prefs, lane_life, task, gate, vault, tag).await?;
-        server.open_thread(prefs, task, standing).await
+        let server = Self::connect(bin, target, prefs, lane_life, of, vault).await?;
+        server.open_thread(prefs, of.task, standing).await
     }
 
     /// The app-server of the file `bin`, started and past `initialize`; no thread and no turn yet.
@@ -916,10 +914,8 @@ impl Server {
         target: &Target,
         prefs: &Prefs,
         lane_life: &watch::Receiver<bool>,
-        task: Option<&TaskLine>,
-        gate: Option<&Gate>,
+        LineOf { task, gate, tag }: LineOf<'_>,
         vault: Option<super::vault_line::VaultLine>,
-        tag: &str,
     ) -> Result<Self, String> {
         if *lane_life.borrow() {
             return Err(MSG_CANCELLED.to_string());
@@ -1509,6 +1505,15 @@ struct Live {
     place: Option<super::capacity::Place>,
 }
 
+/// What a line gives to its server. The default: a server of no line.
+#[derive(Clone, Copy, Default)]
+struct LineOf<'a> {
+    task: Option<&'a TaskLine>,
+    gate: Option<&'a Gate>,
+    /// See `Lane::tag`.
+    tag: &'a str,
+}
+
 struct Lane {
     agent: String,
     /// The mark of what the line's servers start; empty for a line of no manager.
@@ -1619,9 +1624,12 @@ impl Lane {
         let lane_life = self.life.subscribe();
         let task = self.copy.as_ref().map(|line| line.task.as_str());
         let vault = super::vault_line::VaultLine::open(&self.agent, task);
-        let (copy, gate) = (self.copy.as_ref(), self.gate.as_ref());
-        let tag = &self.tag;
-        let server = Server::launch(target, &prefs, &lane_life, copy, gate, vault, standing, tag)
+        let of = LineOf {
+            task: self.copy.as_ref(),
+            gate: self.gate.as_ref(),
+            tag: &self.tag,
+        };
+        let server = Server::launch(target, &prefs, &lane_life, of, vault, standing)
             .await
             .map_err(|e| {
                 if e == COPY_MOVED {
@@ -1817,10 +1825,8 @@ pub(super) async fn turn(
             &target,
             &prefs,
             &lane_life,
+            LineOf::default(),
             None,
-            None,
-            None,
-            "",
         )
         .await?;
         server.open_thread(&prefs, None, &[]).await
