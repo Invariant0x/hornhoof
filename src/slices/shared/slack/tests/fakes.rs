@@ -165,6 +165,7 @@ pub struct Memory {
     pub hold: AtomicBool,
     pub saves: AtomicUsize,
     pub fail_save: AtomicBool,
+    pub fail_token: AtomicBool,
 }
 
 impl Memory {
@@ -175,6 +176,7 @@ impl Memory {
             hold: AtomicBool::new(hold),
             saves: AtomicUsize::new(0),
             fail_save: AtomicBool::new(false),
+            fail_token: AtomicBool::new(false),
         })
     }
 
@@ -207,7 +209,7 @@ impl Keep for Memory {
     }
 
     fn set_token(&self, token: Option<&str>) -> Result<(), ()> {
-        if !self.can_hold_secret() {
+        if !self.can_hold_secret() || self.fail_token.load(Ordering::Relaxed) {
             return Err(());
         }
         *lock(&self.secret) = token.map(str::to_owned);
@@ -377,6 +379,9 @@ pub fn attachments(brought: &Brought) -> app_platform::ports::incoming::Receive 
 pub fn carried() -> app_platform::ports::incoming::Carry {
     Arc::new(|input: Value| {
         let id = input["id"].as_str().unwrap_or_default();
+        if input["thread"] == "" {
+            return Err(app_platform::operations::OperationError::Invalid("thread"));
+        }
         Ok(match id.trim_start_matches('0') {
             "1" => json!({ "outcome": "carried", "name": "report.pdf", "data": "YWJj" }),
             "2" => json!({ "outcome": "carried", "name": "film.mp4", "data": null }),

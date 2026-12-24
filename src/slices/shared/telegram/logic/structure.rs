@@ -3,7 +3,7 @@
 //! here by itself, and what appears later is added by the worker.
 
 use super::bot::{BotApi, BotError};
-use super::engine::{Engine, INBOX, in_chat, signed};
+use super::engine::{Engine, INBOX, in_chat, items};
 use super::model::{Link, Outgoing};
 use app_core::relay;
 use app_platform::ports::company::principal;
@@ -51,7 +51,12 @@ async fn supergroup(
                 .await
                 .map_err(|_| "telegram_unreachable")
         };
-        let info = ask("getChat", json!({ "chat_id": chat_id })).await?;
+        let info = match api.call("getChat", json!({ "chat_id": chat_id })).await {
+            Ok(info) => info,
+            // A group the bot was taken out of while it was away does not stand in the way of the others.
+            Err(e) if matches!(e.code, Some(400 | 403)) => continue,
+            Err(_) => return Err("telegram_unreachable"),
+        };
         if info["type"] != "supergroup" || info["is_forum"].as_bool() != Some(true) {
             reason = "not_forum";
             continue;
@@ -110,17 +115,12 @@ async fn private_topics(
         return Ok(());
     };
     for agent in reachable {
-        let now = engine.now();
         // A topic whose creation got no answer may exist already: it is made again (K9).
         let missing = engine
-            .change(|s| match s.links.get_mut(member) {
-                Some(l)
-                    if l.telegram_id == link.telegram_id && !l.topics.contains_key(&agent.id) =>
-                {
-                    l.pending_topics.insert(agent.id.clone(), now);
-                    true
-                }
-                _ => false,
+            .read(|s| {
+                s.links.get(member).is_some_and(|l| {
+                    l.telegram_id == link.telegram_id && !l.topics.contains_key(&agent.id)
+                })
             })
             .map_err(|_| "storage_unavailable")?;
         if !missing {
@@ -136,18 +136,15 @@ async fn private_topics(
         // A person who blocked the bot does not hold up the others.
         let refused = created.as_ref().is_err_and(|e| e.code.is_some());
         let thread = created.ok().and_then(|r| r["message_thread_id"].as_i64());
-        engine
-            .change(|s| {
-                if let Some(l) = s.links.get_mut(member) {
-                    if thread.is_some() || refused {
-                        l.pending_topics.remove(&agent.id);
-                    }
-                    if let Some(thread) = thread {
+        if let Some(thread) = thread {
+            engine
+                .change(|s| {
+                    if let Some(l) = s.links.get_mut(member) {
                         l.topics.insert(agent.id.clone(), thread);
                     }
-                }
-            })
-            .map_err(|_| "storage_unavailable")?;
+                })
+                .map_err(|_| "storage_unavailable")?;
+        }
         if thread.is_none() && !refused {
             return Err("telegram_unreachable");
         }
@@ -276,6 +273,12 @@ async fn common_chat(
     // A conversation has one place: a supergroup used before gets nothing more.
     engine
         .change(|s| {
+            // Who was taken out was taken out of the former group: a group that has no topics yet is another one.
+            if s.groups.get(&chat).is_some_and(|g| g.topics.is_empty()) {
+                for link in s.links.values_mut() {
+                    link.out = false;
+                }
+            }
             let earlier: Vec<String> = s
                 .groups
                 .iter()
@@ -314,18 +317,13 @@ async fn common_chat(
         })
         .map_err(|_| "storage_unavailable")?;
     for (conversation, name) in listed {
-        let now = engine.now();
         let missing = engine
             .change(|s| {
                 let Some(g) = s.groups.get_mut(&chat) else {
                     return false;
                 };
                 let topic = g.topics.entry(conversation.clone()).or_default();
-                if topic.thread_id.is_some() {
-                    return false;
-                }
-                topic.pending_since = Some(now);
-                true
+                topic.thread_id.is_none()
             })
             .map_err(|_| "storage_unavailable")?;
         if !missing {
@@ -350,7 +348,6 @@ async fn common_chat(
                 };
                 if let Some(t) = g.topics.get_mut(&conversation) {
                     t.thread_id = Some(thread);
-                    t.pending_since = None;
                     // A topic just made gets the last lines of its group, once.
                     t.after = None;
                     t.feed_started = true;
@@ -426,20 +423,16 @@ impl Engine {
                         } else {
                             ""
                         };
-                        let head = format!("{}: ", line.who);
-                        let words = line.text.strip_prefix(&head).unwrap_or(&line.text);
-                        let (text, bold) = signed(&line.who, role, words);
-                        s.outgoing.push(Outgoing {
+                        let item = Outgoing {
                             id: format!("own-{member}-{}", line.name),
                             member_id: Some(member.clone()),
                             agent_id: Some(agent.id.clone()),
                             conversation: format!("direct:{}", agent.id),
                             chat_id: link.telegram_id,
                             thread_id: Some(thread),
-                            text,
-                            bold,
                             ..Default::default()
-                        });
+                        };
+                        s.outgoing.extend(items(item, &line.who, role, &line.text));
                     }
                 });
             }

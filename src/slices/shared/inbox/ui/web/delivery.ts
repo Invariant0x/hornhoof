@@ -1033,18 +1033,17 @@ export function createInbox(options: InboxOptions): InboxController {
         retryAtLimit(recipientId, batch.binding);
         return "stop";
       }
-      // 503 from the chat is the company pause: the work did not start, or its answer is
-      // kept under the same request id and a repeat is free. The letter goes back to the
-      // queue by itself; the owner confirms nothing.
       // The line is still busy with another turn: nothing was sent.
       if (err instanceof ApiError && err.status === 409 && err.code === "busy") {
         await reportFail(recipientId, batch.claimId, err.message, false);
         retryAtLimit(recipientId, batch.binding);
         return "stop";
       }
+      // 503 from the chat: the letter goes back to the queue. The company pause does not say whether the turn had
+      // begun, so the server asks that before it gives the letter again; any other 503 refused before the call.
       if (err instanceof ApiError && err.status === 503) {
         const reason = "Work is paused. The message stays in the queue.";
-        await reportFail(recipientId, batch.claimId, reason, false, "paused");
+        await reportFail(recipientId, batch.claimId, reason, err.code === "paused", "paused");
         settleWaiters(recipientId, letterIds, { ok: false, error: new Error(told(reason)) });
         await rejectRemaining(recipientId, new Error(told(reason)));
         return "stop";

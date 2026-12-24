@@ -47,6 +47,23 @@ impl<S: Clone + PartialEq> Journal<S> {
     }
 }
 
+// ---------- the token of a service ----------
+
+/// The token and the state that goes with it change together: when the state cannot be saved, the former token
+/// comes back. `refused` answers a token that cannot be kept, and then nothing changes.
+pub fn with_token<T, E>(
+    former: Option<String>,
+    token: Option<&str>,
+    set: impl Fn(Option<&str>) -> Result<(), ()>,
+    refused: E,
+    change: impl FnOnce() -> Result<T, E>,
+) -> Result<T, E> {
+    set(token).map_err(|()| refused)?;
+    change().inspect_err(|_| {
+        let _ = set(former.as_deref());
+    })
+}
+
 // ---------- retry ----------
 
 const RETRY_MAX_MS: u64 = 60_000;
@@ -221,13 +238,12 @@ pub enum Reply {
     Done,
 }
 
-/// What to do with a letter in the state the inbox reports, for a person who is served. Out of a thread the
-/// answer starts with the name of the agent, so that it is clear who speaks.
-pub fn letter_reply(state: &str, text: Option<&str>, agent_name: &str, threaded: bool) -> Reply {
+/// What to do with a letter in the state the inbox reports, for a person who is served. The answer is bare:
+/// the slice names who speaks.
+pub fn letter_reply(state: &str, text: Option<&str>) -> Reply {
     let text = text.filter(|t| !t.trim().is_empty());
     match (state, text) {
-        ("completed", Some(text)) if threaded => Reply::Send(text.to_owned()),
-        ("completed", Some(text)) => Reply::Send(format!("{agent_name}: {text}")),
+        ("completed", Some(text)) => Reply::Send(text.to_owned()),
         ("completed" | "abandoned", _) => Reply::Done,
         _ => Reply::Wait,
     }
@@ -273,8 +289,6 @@ pub trait Answers {
         item: &Self::Item,
         served: &Self::Served,
     ) -> impl Future<Output = Option<Letter>> + Send;
-    fn agent_name(&self, item: &Self::Item) -> String;
-    fn threaded(&self, item: &Self::Item) -> bool;
     /// Puts the result in the slice's state: the entry off the list and, for `Send`, the line to send.
     fn settle(&self, item: &Self::Item, reply: Reply);
 }
@@ -294,12 +308,7 @@ pub async fn answers_once(a: &impl Answers) {
         let Some(letter) = a.letter(&item, &served).await else {
             continue;
         };
-        let said = letter_reply(
-            &letter.state,
-            letter.text.as_deref(),
-            &a.agent_name(&item),
-            a.threaded(&item),
-        );
+        let said = letter_reply(&letter.state, letter.text.as_deref());
         a.settle(&item, said);
     }
 }

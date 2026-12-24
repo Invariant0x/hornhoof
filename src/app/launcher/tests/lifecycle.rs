@@ -582,6 +582,8 @@ case "$1" in
       exit 0
     fi
     if [ "$entrypoint" = "/bin/sh" ]; then
+      # "$3" is the script after the image and -c: the check before a restore leaves the volume alone.
+      case "$3" in *"tar -xf"*) ;; *) exit 0 ;; esac
       vol="${vol_mount%%:*}"
       if [ "${STUB_FAIL_PRIVATE_RESTORE:-0}" = "1" ] && [ "${vol%-data-private}" != "$vol" ]; then
         echo "simulated ENOSPC on private restore" >&2

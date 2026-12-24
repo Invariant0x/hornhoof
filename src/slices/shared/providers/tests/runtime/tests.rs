@@ -3053,6 +3053,68 @@ async fn oc1b_a_session_whose_opencode_exited_calls_nothing() {
     fs::write(root.join("passed"), []).unwrap();
 }
 
+/// A dropped turn ends its server inside the drop: a kill left to a later task could reach the server a
+/// new turn has started meanwhile. Nothing is awaited after the drop, so no task runs before the check.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_dropped_turn_has_killed_its_server_before_anything_else_runs() {
+    let Some(root) = in_own_process("HORNHOOF_TURN_DROP_SUBPROC") else {
+        return;
+    };
+    let base = resources().temp("turn-drop").unwrap();
+    Roots::under(&base).unwrap();
+    let private = base.path().join("private");
+    let rt = Runtime::with_test_roots(&base, Some(mock_ok("Ответ")));
+    let target = target_for(&private, "local_model", "p0c3");
+    let cfg = json!({
+        "protocol": "openai",
+        "model": "drop-model",
+        "baseUrl": "http://127.0.0.1:11434/v1",
+        "key": TEST_KEY,
+    });
+    rt.call(&target, "setup", "configure", cfg).await.unwrap();
+    let since = app_platform::processes::now();
+    rt.call(&target, "mira", "chat", json!({ "prompt": "Первый" }))
+        .await
+        .unwrap();
+    let session = rt
+        .session_for_test(&target.id, "mira")
+        .await
+        .expect("a live session");
+    let pid = fs::read_to_string(Path::new(&session.folder).join("serve.pid"))
+        .unwrap()
+        .trim()
+        .to_string();
+    let entry = rt
+        .profiles
+        .lock()
+        .unwrap()
+        .get(&target.id)
+        .cloned()
+        .unwrap();
+    let room = entry.rooms.lock().await.get("mira").cloned().unwrap();
+    let gateway = room.live.lock().await.gateway.clone().unwrap();
+    drop(TurnGuard {
+        cancel: watch::channel(false).0,
+        life: watch::channel(false).0,
+        gateway,
+        session,
+        since,
+        active: true,
+    });
+    // A killed child nobody has waited for yet is a zombie.
+    let running = || {
+        fs::read_to_string(format!("/proc/{pid}/stat"))
+            .is_ok_and(|s| !s.rsplit_once(')').is_some_and(|s| s.1.starts_with(" Z")))
+    };
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while running() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!running(), "the server outlived the drop");
+    fs::write(root.join("passed"), []).unwrap();
+}
+
 /// Codex seam (Liza 2, 3): a `codex_api` profile's endpoint is kept by the rules of `api` (the fixed OpenAI
 /// address and protocol, a key of its own, no address of the owner's) at a place of its own kind, never
 /// an `api` profile's; OpenCode never runs it.

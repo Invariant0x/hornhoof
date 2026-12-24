@@ -208,7 +208,8 @@ describe("a move to a computer that has the subscription already", () => {
   const both = (provider: string, agents: string[]) => {
     const data = record(provider, agents);
     data.subscriptions[0]!.group = "s1";
-    data.subscriptions.push({ ...data.subscriptions[0]!, id: "s2", machineId: "tablet", profileId: "p2" });
+    const there = { ...data.subscriptions[0]!, id: "s2", machineId: "tablet", profileId: "p2", limits: { week: 1 } };
+    data.subscriptions.push(there);
     return data;
   };
 
@@ -251,8 +252,12 @@ describe("a move to a computer that has the subscription already", () => {
       },
       (data) => data.subscriptions.push({ ...spare, reserveId: "s1" } as never),
       (data) => (data.subscriptions[0]!.ownerId = "guest"),
-      // The sign-in over there ran out: the good one here is the only one that works.
+      // The sign-in over there ran out, or is not known to work: the good one here stays.
       (data) => (data.subscriptions[1]!.limitsState = "signed-out"),
+      (data) => (data.subscriptions[1]!.limitsState = "loading"),
+      (data) => (data.subscriptions[1]!.limitsState = "error"),
+      // Neither a state nor figures: nothing has been read there.
+      (data) => delete data.subscriptions[1]!.limits,
     ];
     for (const reason of reasons) {
       api.mockClear();

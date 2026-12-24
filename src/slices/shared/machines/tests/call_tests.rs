@@ -1116,6 +1116,90 @@ async fn a_second_move_takes_along_where_an_earlier_copy_counts() {
     assert_eq!(heir.unwrap(), Some(("local".into(), "main".into())));
 }
 
+/// F98: a sign-in put back while the sums of the left copy travel is not taken off by the round under way.
+#[tokio::test]
+async fn a_round_does_not_take_off_what_was_put_back_while_its_sums_travelled() {
+    let w = work(lane_of(Ok(Some(lane())))).await;
+    let other = w.other.identity.id.clone();
+    let crew = app_platform::documents::CrewSnapshot {
+        members: Vec::new(),
+        subscriptions: vec![json!({"id":"sub","profileId":"p1","machineId":other})],
+        locale: None,
+    };
+    w.server
+        .set_crew(CrewSource(Arc::new(move || Some(crew.clone()))));
+    w.server
+        .update(|book| {
+            book.leftovers = vec![(w.id.clone(), "p1".to_owned())];
+            Ok(())
+        })
+        .unwrap();
+    let computers = async {
+        let spent = json!({"spent": {"a1": {"hours": {}, "old": {"input": 5}}}});
+        answers(&w, json!({"status": 200, "body": spent})).await;
+        let order = next_order(&w.server, &w.other).await;
+        // As `copy` does before it puts a sign-in there.
+        w.server
+            .update(|book| {
+                book.leftovers.clear();
+                Ok(())
+            })
+            .unwrap();
+        let id = order["order"].as_str().unwrap();
+        let done = json!({"status": 200, "body": {}});
+        reply_to(&w.server, &w.other, id, "ok", done).await;
+    };
+    let round = async { tokio::join!(sign_in::release_kept(&w.server), computers) };
+    tokio::time::timeout(std::time::Duration::from_secs(3), round)
+        .await
+        .expect("nothing more is asked of the computer");
+    assert_eq!(held(&w.server), (0, 0, 0));
+}
+
+/// F98: a sign-in that could not be put leaves what was still to be taken off there, and where its sums go.
+#[tokio::test]
+async fn a_sign_in_that_was_not_put_keeps_the_copy_that_was_to_be_taken_off() {
+    let w = work(lane_of(Ok(Some(lane())))).await;
+    let other = w.other.identity.id.clone();
+    let left = (other.clone(), "p1".to_owned());
+    let heir = ("local".to_owned(), "main".to_owned());
+    w.server
+        .update(|book| {
+            book.leftovers = vec![left.clone()];
+            book.heirs.insert(format!("{other}/p1"), heir.clone());
+            Ok(())
+        })
+        .unwrap();
+    let wanted = json!({"from": w.id, "to": other, "profileId": "p1"});
+    let carried = sign_in::copy(
+        axum::extract::State(Some(w.server.clone())),
+        Extension(access(true, false)),
+        None,
+        axum::Json(serde_json::from_value(wanted).unwrap()),
+    );
+    let answer = async |machine: &Shared, reply: Value| {
+        let order = next_order(&w.server, machine).await;
+        let id = order["order"].as_str().unwrap();
+        reply_to(&w.server, machine, id, "ok", reply).await;
+    };
+    let (told, ()) = tokio::join!(carried, async {
+        answer(&w.other, json!({"status": 200, "body": {}})).await;
+        answer(
+            &w.machine,
+            json!({"status": 200, "body": {"kind": "claude"}}),
+        )
+        .await;
+        let refused = json!({"status": 409, "body": {"code": "key-refused"}});
+        answer(&w.other, refused).await;
+    });
+    assert_eq!(told.unwrap().0, StatusCode::CONFLICT);
+    let kept = w.server.read(|book| {
+        let goes = book.heirs.get(&format!("{other}/p1")).cloned();
+        (book.leftovers.clone(), goes)
+    });
+    assert_eq!(kept.unwrap(), (vec![left], Some(heir)));
+}
+
 /// F98: a sign-in put where a later pair of the same round points is not taken off.
 #[tokio::test]
 async fn a_round_does_not_take_off_what_was_put_back_while_it_waited() {

@@ -850,12 +850,12 @@ describe("inbox storage retry", () => {
 });
 
 describe("inbox pause", () => {
-  test("a 503 paused from the chat sends the letter back to the queue, not to the owner's confirmation", async () => {
+  test("a 503 paused from the chat sends the letter back to the queue, to be asked about before a repeat", async () => {
     const server = createFakeServer();
     let calls = 0;
     const ask = vi.fn(async () => {
       calls += 1;
-      if (calls === 1) throw new ApiError(503, "Work is paused");
+      if (calls === 1) throw new ApiError(503, "Work is paused", "paused");
       return "Answer after the pause";
     });
     const inbox = createInbox({ directory: () => makeDirectory(), ask });
@@ -866,7 +866,7 @@ describe("inbox pause", () => {
       .filter(([u]) => String(u).endsWith("/fail"))
       .map(([, init]) => JSON.parse(String(init?.body)));
     expect(fails).toHaveLength(1);
-    expect(fails[0].ambiguous).toBe(false);
+    expect(fails[0].ambiguous).toBe(true);
     // After the resume the same letter is delivered again without anyone confirming anything.
     const reply = await inbox.deliver({
       hasOverride: true,

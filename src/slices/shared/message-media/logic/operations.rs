@@ -190,7 +190,8 @@ pub(super) fn pin(
             .attached_to
             .as_deref()
             .is_some_and(|mark| mark == PASSED || mark.starts_with(lines::MADE));
-        if of != talk || agents || !file.is_sent() {
+        // Nor is a member's: the files of a task are seen by everyone.
+        if of != talk || agents || file.by.is_some() || !file.is_sent() {
             continue;
         }
         let original = file.original(talk);

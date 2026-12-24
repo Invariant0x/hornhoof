@@ -6,7 +6,10 @@ use super::model::{Inflight, Outgoing, State};
 use super::structure::admit;
 use super::web::{WebApi, WebError};
 use app_core::relay;
-use app_platform::ports::{incoming, incoming::MOST_FILE, linking};
+use app_platform::{
+    operations::OperationError,
+    ports::{incoming, incoming::MOST_FILE, linking},
+};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 
@@ -104,10 +107,17 @@ impl Engine {
         .await;
     }
 
-    /// Whether this item may still go out, asked right before each send: the person is still linked and
-    /// membership still lets them in, the channel still bound. `None` is no answer from membership: the item
-    /// waits, it is neither sent nor dropped.
+    /// Whether this item may still go out, asked right before each send: it is still in the queue, the person is
+    /// still linked and membership still lets them in, the channel still bound. `None` is no answer from
+    /// membership: the item waits, it is neither sent nor dropped.
     fn still_wanted(&self, item: &Outgoing) -> Option<bool> {
+        // A disconnect empties the queue while an item is being sent.
+        if !self
+            .read(|s| s.outgoing.iter().any(|o| o.id == item.id))
+            .unwrap_or(false)
+        {
+            return Some(false);
+        }
         match (&item.member_id, item.kind.as_str()) {
             (Some(member), _) => {
                 if !self.read(|s| s.links.contains_key(member)).unwrap_or(false) {
@@ -263,13 +273,18 @@ impl Engine {
             item.conversation.clone()
         };
         let got = (self.carry)(json!({ "thread": conversation, "id": file, "most": MOST_FILE }));
-        let Ok(got) = got else {
-            let _ = self.change(|s| {
-                if let Some(o) = s.outgoing.iter_mut().find(|o| o.id == item.id) {
-                    relay::postpone(&mut o.attempts, &mut o.next_at, now, None);
-                }
-            });
-            return Filed::Stop;
+        let got = match got {
+            Ok(got) => got,
+            Err(OperationError::Internal) => {
+                let _ = self.change(|s| {
+                    if let Some(o) = s.outgoing.iter_mut().find(|o| o.id == item.id) {
+                        relay::postpone(&mut o.attempts, &mut o.next_at, now, None);
+                    }
+                });
+                return Filed::Stop;
+            }
+            // Any other refusal the same question will always get.
+            Err(_) => return Filed::Named,
         };
         let bytes = got["data"].as_str().and_then(|d| STANDARD.decode(d).ok());
         let Some(bytes) = bytes else {

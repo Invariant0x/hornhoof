@@ -310,7 +310,8 @@ export function fakeInbox(worker?: (text: string) => string) {
       const lease = box.lease;
       box.lease = null;
       // As the server does: the letters go back to the queue and are tried later.
-      if (body.ambiguous !== false) for (const lid of lease.letterIds) box.waiting.add(lid);
+      // A turn the pause refused is found not sent once asked about, and goes again at once.
+      if (body.ambiguous !== false && body.reasonCode !== "paused") for (const lid of lease.letterIds) box.waiting.add(lid);
       box.waitingReasonCode =
         typeof body.reasonCode === "string" && body.reasonCode.startsWith("owner_action_")
           ? body.reasonCode

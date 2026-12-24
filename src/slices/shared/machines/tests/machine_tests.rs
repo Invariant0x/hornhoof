@@ -126,7 +126,7 @@ async fn raw_to_relay(runtime: &Value, token: &str, head: &str, body: &[u8]) -> 
         .to_owned();
     let mut stream = tokio::net::TcpStream::connect(&address).await.unwrap();
     let request = format!(
-        "POST /v1/chat/completions HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer {token}\r\n\
+        "POST /chat/completions HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer {token}\r\n\
          Content-Type: application/json\r\nConnection: close\r\n{head}\r\n"
     );
     stream.write_all(request.as_bytes()).await.unwrap();
@@ -620,7 +620,7 @@ async fn the_relay_takes_the_token_as_a_bearer_or_as_x_api_key_on_both_paths_and
         // The openai line posts /chat/completions with a bearer; the anthropic one posts /v1/messages with x-api-key.
         /// The path, the headers and the status they get.
         type Case<'a> = (&'a str, Vec<(&'a str, &'a str)>, u16);
-        let cases: [Case; 10] = [
+        let cases: [Case; 13] = [
             ("/chat/completions", vec![("authorization", &bearer)], 200),
             ("/v1/messages", vec![("x-api-key", &token)], 200),
             (
@@ -647,6 +647,14 @@ async fn the_relay_takes_the_token_as_a_bearer_or_as_x_api_key_on_both_paths_and
                 401,
             ),
             ("/v1/messages", vec![], 401),
+            // Not a request of the model: the server would count it as one.
+            ("/api/show", vec![("authorization", &bearer)], 404),
+            (
+                "/v1/chat/completions",
+                vec![("authorization", &bearer)],
+                404,
+            ),
+            ("/messages", vec![("x-api-key", &token)], 404),
         ];
         for (path, headers, expected) in cases {
             let mut request = reqwest::Client::new()
@@ -659,6 +667,7 @@ async fn the_relay_takes_the_token_as_a_bearer_or_as_x_api_key_on_both_paths_and
             assert_eq!(answer.status().as_u16(), expected, "{path} {headers:?}");
         }
         assert_eq!(asked.lock().unwrap().len(), 3);
+        assert_eq!(sent_with(&af, "model").len(), 3);
         release.notify_one();
     };
     let ((status, told), ()) = tokio::join!(call, line);

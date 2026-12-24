@@ -13,8 +13,9 @@ export const sameSubscription = (a: Connection, b: Connection) =>
 export const groupOf = (s: Connection) => s.group ?? s.id;
 
 /** `list` with the subscriptions of one owner, provider and account (`accountOf` a record) as one, under the group of
- * the earliest, with the smallest threshold and on when any of them is; nothing when none stands apart. Two that have
- * reserves of different subscriptions stay as they are: the captain chose each. */
+ * the earliest, with the smallest threshold and on when any of them is; nothing when none stands apart. They stay as
+ * they are when a group holds a sign-in of another account, or when they have reserves of different subscriptions: the
+ * captain chose each. A reserve among themselves is none. */
 export function joinedByAccount(list: Connection[], accountOf: (s: Connection) => string | undefined) {
   let next = list;
   for (let i = 0; i < list.length; i++) {
@@ -25,9 +26,10 @@ export function joinedByAccount(list: Connection[], accountOf: (s: Connection) =
       : undefined;
     if (!first || groupOf(first) === groupOf(s)) continue;
     const rows = next.filter((t) => sameSubscription(t, s) || sameSubscription(t, first));
-    const reserves = next.filter((r) => rows.some((t) => t.reserveId === r.id));
+    if (new Set(rows.map(accountOf).filter(Boolean)).size > 1) continue;
+    const reserves = next.filter((r) => !rows.includes(r) && rows.some((t) => t.reserveId === r.id));
     if (reserves.some((r) => !sameSubscription(r, reserves[0]!))) continue;
-    const shared = { group: groupOf(first), cap: Math.min(...rows.map(capOf)), enabled: rows.some((t) => t.enabled) };
+    const shared = { group: groupOf(first), cap: Math.min(...rows.map(capOf)), enabled: rows.some((t) => t.enabled), reserveId: reserves[0]?.id };
     next = next.map((t) => (rows.includes(t) ? { ...t, ...shared } : t));
   }
   return next === list ? undefined : next;

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Session } from "@contract";
+import { ApiError } from "#api";
 import Membership, { LeaveWindow, currentSession, inviteToken, loginTicket, mayLeave, ownerFor, redeemLogin, registerOwner, signOut, updateProfile } from "../../slices/shared/membership/ui/web";
 import { Intro, type Profile } from "../../slices/shared/welcome/ui/web";
 import {
@@ -76,9 +77,17 @@ export function Access({ children }: { children: (project?: Project, logout?: ()
       history.replaceState(history.state, "", location.pathname + location.search);
       ticket.current = undefined;
     }
+    let badLink = false;
+    // A ticket the server did not judge (a lost line, a 5xx, too many attempts) goes again with "Try again".
+    const redeem = (ticketCode: string) =>
+      redeemLogin(ticketCode, signal).catch((refusal: unknown) => {
+        const status = refusal instanceof ApiError ? refusal.status : undefined;
+        badLink = status === 403;
+        if (!disposed && (status === undefined || status >= 500 || status === 429)) ticket.current = ticketCode;
+        throw refusal;
+      });
     const start = async () => {
-      const value =
-        session ?? (code ? await redeemLogin(code, signal) : await currentSession(signal, !!token));
+      const value = session ?? (code ? await redeem(code) : await currentSession(signal, !!token));
       if (disposed) return;
       if (!value.user || token) {
         if (!session) update(value);
@@ -89,7 +98,7 @@ export function Access({ children }: { children: (project?: Project, logout?: ()
       if (!disposed) setProject(connected);
     };
     start().catch(() => {
-      if (!disposed) fail(code && !signal.aborted ? "invalid" : "failed");
+      if (!disposed) fail(badLink ? "invalid" : "failed");
     }).finally(() => clearTimeout(timer));
     return () => {
       disposed = true;

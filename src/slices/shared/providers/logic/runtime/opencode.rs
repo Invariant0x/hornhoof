@@ -555,6 +555,18 @@ impl Session {
         end_marked(since, None, |mark| mark == self.tag);
     }
 
+    /// Signals `opencode serve` without waiting: it must start nothing more. [`Session::stop`] reaps it.
+    pub(super) fn kill_serve(&self) {
+        if let Some(c) = self
+            .child
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_mut()
+        {
+            let _ = c.start_kill();
+        }
+    }
+
     pub(super) async fn stop(&self) {
         if self.has_tmux() {
             terminal::kill_server(self).await;

@@ -123,6 +123,19 @@ pub(super) fn files(reply: &str, stamp: u64) -> Vec<(String, Vec<String>)> {
         .collect()
 }
 
+/// In a list of what a task follows, the number of a task added by this answer becomes its id.
+fn numbered(after: &mut Value, stamp: u64, added: usize) {
+    for word in after.as_array_mut().into_iter().flatten() {
+        let named = word
+            .as_str()
+            .map_or_else(|| word.to_string(), str::to_owned);
+        *word = json!(match named.parse() {
+            Ok(n @ 1..) if n <= added => row_id(stamp, n - 1),
+            _ => named,
+        });
+    }
+}
+
 /// The board as the reply asks, `None` when nothing of it changes it; and why the rest was not taken.
 pub(super) fn apply(
     reply: &str,
@@ -130,11 +143,17 @@ pub(super) fn apply(
     team: &[&Value],
     stamp: u64,
 ) -> (Option<Value>, Vec<String>) {
-    let Some(answer) = answered(reply) else {
+    let Some(mut answer) = answered(reply) else {
         return (None, vec!["the act could not be read".to_owned()]);
     };
     let mut next = board.clone();
     let mut refused = Vec::new();
+    let added = answer.add.len();
+    for row in &mut answer.change {
+        if let Some(after) = row.get_mut("after") {
+            numbered(after, stamp, added);
+        }
+    }
     let goals = answer.goals.iter().map(|row| ("subgoals", row));
     let changes = answer.change.iter().map(|row| ("items", row));
     for (key, row) in goals.chain(changes) {
@@ -142,8 +161,7 @@ pub(super) fn apply(
             refused.push(format!("{}: {why}", text(row, "id")));
         }
     }
-    let added = answer.add.len();
-    for (number, add) in answer.add.into_iter().enumerate() {
+    for (number, mut add) in answer.add.into_iter().enumerate() {
         let mut owners = add.owner_ids;
         owners.retain(|id| team.iter().any(|m| m["id"] == *id));
         if owners.is_empty() {
@@ -162,22 +180,9 @@ pub(super) fn apply(
         if !add.acceptance_criteria.is_empty() {
             row["acceptanceCriteria"] = json!(add.acceptance_criteria);
         }
-        let after: Vec<String> = add
-            .after
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|word| {
-                word.as_str()
-                    .map_or_else(|| word.to_string(), str::to_owned)
-            })
-            .map(|word| match word.parse() {
-                Ok(n @ 1..) if n <= added => row_id(stamp, n - 1),
-                _ => word,
-            })
-            .collect();
-        if !after.is_empty() {
-            row["after"] = json!(after);
+        numbered(&mut add.after, stamp, added);
+        if add.after.as_array().is_some_and(|after| !after.is_empty()) {
+            row["after"] = add.after;
         }
         let mut with = next.clone();
         if let Some(items) = with["items"].as_array_mut() {

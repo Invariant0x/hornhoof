@@ -251,17 +251,23 @@ async fn connect(
     api.call("deleteWebhook", json!({ "drop_pending_updates": false }))
         .await
         .map_err(|_| unreachable())?;
-    engine
-        .keep()
-        .set_token(Some(&token))
-        .map_err(|_| coded(StatusCode::SERVICE_UNAVAILABLE, "no_private_storage"))?;
-    let replaced = engine
-        .change(|s| s.set_bot(id, username))
-        .map_err(|_| storage())?;
+    let refused = coded(StatusCode::SERVICE_UNAVAILABLE, "no_private_storage");
+    token_with_state(&engine, Some(&token), refused, |s| s.set_bot(id, username))?;
     engine.set_status("idle");
-    Ok(Json(
-        json!({ "bot": { "username": username }, "replaced": replaced }),
-    ))
+    Ok(Json(json!({ "bot": { "username": username } })))
+}
+
+/// [`relay::with_token`] on this slice's keeper and state.
+fn token_with_state(
+    engine: &Engine,
+    token: Option<&str>,
+    refused: Failure,
+    f: impl FnOnce(&mut model::State),
+) -> Result<(), Failure> {
+    let keep = engine.keep();
+    let set = |token: Option<&str>| keep.set_token(token);
+    let change = || engine.change(f).map_err(|_| storage());
+    relay::with_token(keep.token(), token, set, refused, change)
 }
 
 async fn disconnect(
@@ -269,21 +275,23 @@ async fn disconnect(
     access: Option<Extension<Access>>,
 ) -> Answer {
     captain(access)?;
-    let _ = engine.keep().set_token(None);
-    engine
-        .change(|s| {
-            s.bot = None;
-            for link in s.links.values_mut() {
-                link.topics.clear();
-                link.heard.clear();
+    // The bot, its groups and the topics stay: Telegram does not say them again when the same bot comes back.
+    token_with_state(&engine, None, storage(), |s| {
+        // What is said while the bot is away stays where it was said: each group begins at its end again,
+        // and a person's topic gets the last lines of their dialogue at most.
+        for group in s.groups.values_mut() {
+            for topic in group.topics.values_mut() {
+                relay::feed_restart(&mut topic.after, &mut topic.feed_started);
             }
-            s.groups.clear();
-            s.incoming.clear();
-            s.awaiting.clear();
-            s.outgoing.clear();
-            s.replies.clear();
-        })
-        .map_err(|_| storage())?;
+        }
+        for link in s.links.values_mut() {
+            link.heard.clear();
+        }
+        s.incoming.clear();
+        s.awaiting.clear();
+        s.outgoing.clear();
+        s.replies.clear();
+    })?;
     Ok(Json(json!({ "bot": null })))
 }
 

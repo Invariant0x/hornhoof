@@ -173,6 +173,31 @@ async fn a_new_binding_or_the_end_of_a_pause_clears_the_time() {
 }
 
 #[tokio::test]
+async fn a_letter_the_pause_refused_before_its_turn_goes_at_once_after_it() {
+    let mut fx = TestFixture::new("wait-pause-refused");
+    stub(&mut fx, vec![said("not_sent")]);
+    let a = fx.send_plain("mira", "a", "One", binding_a()).await;
+    let batch = take(&fx, binding_a()).await;
+    fx.set_pause(1);
+    let body = json!({ "claimId": batch["claimId"], "ambiguous": true, "reason": "paused",
+        "reasonCode": "paused" });
+    assert_eq!(post(&fx, "/mira/fail", body).await.0, StatusCode::OK);
+    fx.set_pause(2);
+
+    let batch = take(&fx, binding_a()).await;
+    assert_eq!(batch["letters"][0]["id"], json!(a), "{batch}");
+    assert_eq!(batch["requestId"], "a");
+    assert_eq!(batch["crewContext"], Value::Null);
+    let file: Value = fx
+        .state
+        .store
+        .read_json("inbox/mira.json")
+        .unwrap()
+        .unwrap();
+    assert_eq!(file["meta"][&a]["retry"]["failures"], 0);
+}
+
+#[tokio::test]
 async fn an_old_file_with_a_block_waits_like_any_other_letter() {
     let mut fx = TestFixture::new("wait-old");
     let asked = stub(&mut fx, vec![said("unknown"), said("unknown")]);

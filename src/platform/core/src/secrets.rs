@@ -58,12 +58,13 @@ fn secret_at(text: &str, lower: &str, at: usize) -> Option<(usize, usize)> {
         let value = rest
             .strip_prefix(label)
             .map(|_| &text[at + label.len()..])?;
-        let value = &value[..span(value, token)];
-        // "Bearer authentication" and "Authorization: required" are words; a long run of letters is not.
+        // A full stop or a colon after a value or a key is the sentence's.
+        let value = value[..span(value, token)].trim_end_matches(['.', ':']);
+        // "Bearer token-based" and "Authorization: required" are words; a long run of letters is not.
         let words = !label.ends_with('=')
             && !label.starts_with("api")
             && value.len() < WORD
-            && value.bytes().all(|b| b.is_ascii_alphabetic());
+            && value.bytes().all(|b| b.is_ascii_alphabetic() || b == b'-');
         (value.len() >= VALUE && !words).then_some((label.len(), value.len()))
     });
     if labelled.is_some() {
@@ -74,7 +75,6 @@ fn secret_at(text: &str, lower: &str, at: usize) -> Option<(usize, usize)> {
         let key = KEYS.iter().find_map(|form| {
             rest.strip_prefix(form)?;
             let tail = &text[at + form.len()..];
-            // A full stop or a colon after a key is the sentence's.
             let tail = tail[..span(tail, token)].trim_end_matches(['.', ':']);
             (tail.len() >= KEY_TAIL).then_some((0, form.len() + tail.len()))
         });
@@ -123,6 +123,7 @@ mod tests {
             assert_eq!(hide(&format!("{label}tok-12345"), "*"), format!("{label}*"));
         }
         assert_eq!(hide("BEARER abc.def1 ü", "*"), "BEARER * ü");
+        assert_eq!(hide("Bearer abc.def1.", "*"), "Bearer *.");
         assert_eq!(
             hide("Authorization: Bearer AbCdEfGhIjKlMnOpQrSt", "*"),
             "Authorization: Bearer *"
@@ -135,6 +136,9 @@ mod tests {
         for text in [
             "Check the task-description-long and the risk-assessment",
             "Add bearer authentication; Authorization: required",
+            "Add bearer authentication.",
+            "Use Bearer token-based auth",
+            "Authorization: required.",
             &format!("commit {hash}"),
             &format!("at 12345678:{hash}"),
             "мост sk-1 открыт в 12:30",

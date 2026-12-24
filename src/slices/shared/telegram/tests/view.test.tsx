@@ -7,7 +7,21 @@ import { parseOverview } from "../ui/web/client";
 import { words } from "../ui/web/copy";
 import View, { TelegramNick } from "../ui/web/view";
 
-afterEach(() => vi.unstubAllGlobals());
+// The screen with its answer already there: it is drawn without a DOM.
+const loaded = vi.hoisted(() => ({ data: undefined as unknown }));
+vi.mock("#api", async (original) => {
+  const actual = await original<typeof import("#api")>();
+  return {
+    ...actual,
+    useResource: (...args: Parameters<typeof actual.useResource>) =>
+      loaded.data ? { data: loaded.data, error: null, busy: false, run: async () => null } : actual.useResource(...args),
+  };
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  loaded.data = undefined;
+});
 
 const owner = {
   me: "captain",
@@ -62,4 +76,29 @@ test("the panel and the field render before the answer comes", () => {
     </LocaleProvider>,
   );
   expect(own).toContain("Loading");
+});
+
+test("a revoked token offers the token form in place of disconnecting", () => {
+  loaded.data = parseOverview({ ...owner, status: "token_revoked" });
+  const html = renderToStaticMarkup(
+    <LocaleProvider initial="ru">
+      <View endpoint="/api/shared/telegram" />
+    </LocaleProvider>,
+  );
+  expect(html).toContain(words.ru.errors.token_revoked);
+  expect(html).toContain(words.ru.token);
+  expect(html).not.toContain(words.ru.disconnect);
+});
+
+test("what stops a group is said only with a bot connected", () => {
+  const panel = (data: unknown) => {
+    loaded.data = parseOverview(data);
+    return renderToStaticMarkup(
+      <LocaleProvider initial="ru">
+        <View endpoint="/api/shared/telegram" />
+      </LocaleProvider>,
+    );
+  };
+  expect(panel(owner)).toContain(words.ru.errors.topic_gone);
+  expect(panel({ ...owner, status: "idle", bot: null })).not.toContain(words.ru.errors.topic_gone);
 });

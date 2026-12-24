@@ -195,6 +195,32 @@ fn a_record_that_cannot_be_read_is_not_an_empty_one() {
     assert_eq!(fs::read_to_string(record).unwrap(), "{half");
 }
 
+/// The checkbox is pressed while a download ends: each writer has a `Folder` of its own, as in the server.
+#[test]
+fn writers_of_the_record_at_once_lose_nothing() {
+    let temp = Temp::new("atonce");
+    let folder = Folder::new(temp.0.join("private"), temp.0.join("data"));
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                let own = Folder::new(temp.0.join("private"), temp.0.join("data"));
+                for _ in 0..25 {
+                    own.set_auto(true).unwrap();
+                }
+            });
+            scope.spawn(|| {
+                let own = Folder::new(temp.0.join("private"), temp.0.join("data"));
+                for _ in 0..25 {
+                    own.change(|r| r.unfit.get_or_insert_default().push('x'))
+                        .unwrap();
+                }
+            });
+        }
+    });
+    let record = folder.record().unwrap();
+    assert_eq!((record.unfit.unwrap().len(), record.auto), (100, true));
+}
+
 #[test]
 fn the_copy_leaves_out_the_homes_of_the_programs_and_checkouts() {
     let temp = Temp::new("homes");
@@ -259,11 +285,18 @@ async fn a_copy_that_fails_keeps_the_former_download_and_the_version_is_not_take
     let board = temp.0.join("data/state/board.json");
     use std::os::unix::fs::PermissionsExt;
     fs::set_permissions(&board, fs::Permissions::from_mode(0o000)).unwrap();
+    // The record cannot be saved either: it goes on naming 2.2.0, so its files stay.
+    let new = temp.0.join("private/update/record.new");
+    fs::create_dir(&new).unwrap();
+    assert!(folder.start("2.0.0").is_err());
+    assert!(folder.version("2.2.0").join("app-server").is_file());
+    fs::remove_dir(&new).unwrap();
     assert_eq!(
         folder.start("2.0.0").unwrap(),
         Some(folder.version("2.1.0"))
     );
     assert_eq!(folder.record().unwrap().unfit.as_deref(), Some("2.2.0"));
+    assert!(!folder.version("2.2.0").exists());
     assert!(!temp.0.join("private/update/state").exists());
 }
 

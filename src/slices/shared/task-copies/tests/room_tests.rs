@@ -294,6 +294,11 @@ async fn a_new_copy_waits_over_the_limit_only_while_a_turn_runs_in_another() {
     mark(true);
     assert_eq!(ask(), Err(OperationError::Invalid("busy")));
     assert!(room.here("t1") && !room.here("t2"));
+    // One that waits for room does not ask the repository: with it gone, the answer is still `busy`.
+    let away = room.rig.world.remote.with_extension("away");
+    std::fs::rename(&room.rig.world.remote, &away).unwrap();
+    assert_eq!(ask(), Err(OperationError::Invalid("busy")));
+    std::fs::rename(&away, &room.rig.world.remote).unwrap();
     let told = Store::new(room.rig.world.dir.join("data"), 16).storage_shortfall();
     assert_eq!(
         told.and_then(|(_, _, waits)| waits).as_deref(),

@@ -521,12 +521,12 @@ impl Drop for TurnGuard {
             self.cancel.send_replace(true);
             let _ = self.gateway.end();
             self.life.send_replace(true);
-            let (session, since) = (self.session.clone(), self.since);
+            // Here and not in the task: by then a later turn may run its own server under the same mark.
+            self.session.kill_serve();
+            self.session.end_started(self.since);
+            let session = self.session.clone();
             if let Ok(handle) = tokio::runtime::Handle::try_current() {
-                handle.spawn(async move {
-                    session.stop().await;
-                    session.end_started(since);
-                });
+                handle.spawn(async move { session.stop().await });
             }
         }
     }

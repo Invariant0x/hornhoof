@@ -175,6 +175,11 @@ async fn relay(State(state): State<Arc<Relay>>, request: Request) -> Response {
     if given.is_empty() || !given.iter().all(holds) {
         return said(StatusCode::UNAUTHORIZED, "token");
     }
+    // The server counts every request it is sent as one of the model, so the line's other questions stop here (OpenCode's gateway
+    // also asks `/api/show` of its endpoint). These two are the gateway's requests of the model, for Anthropic and OpenAI lines.
+    if !["/v1/messages", "/chat/completions"].contains(&parts.uri.path()) {
+        return said(StatusCode::NOT_FOUND, "path");
+    }
     if parts.method != Method::POST {
         return said(StatusCode::METHOD_NOT_ALLOWED, "method");
     }

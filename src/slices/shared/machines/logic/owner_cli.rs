@@ -167,12 +167,12 @@ fn join(
         let _ = writeln!(stderr, "machines join: the line cannot be kept");
         return STORAGE;
     };
-    // The reason of an earlier try is not this line's.
-    let _ = dir.own.remove_file(JOIN_WHY);
     if dir.own.write(JOIN_FILE, &kept, 0o600).is_err() {
         let _ = writeln!(stderr, "machines join: the line cannot be kept");
         return STORAGE;
     }
+    // The reason of an earlier try is not this line's. Removed after the line is kept: an earlier line still being tried sees the new one.
+    let _ = dir.own.remove_file(JOIN_WHY);
     let _ = writeln!(stdout, "{}", json!({"join": "kept"}));
     DONE
 }

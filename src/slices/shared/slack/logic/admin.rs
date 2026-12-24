@@ -6,8 +6,8 @@ use super::model;
 use super::outflow::UNKNOWN;
 use super::structure::admit_all;
 use super::web::token_shape;
-use super::{Answer, slack_failure, storage};
-use app_core::access::Access;
+use super::{Answer, Failure, slack_failure, storage};
+use app_core::{access::Access, relay::with_token};
 use app_platform::ports::incoming;
 use app_platform::{
     access::captain,
@@ -117,24 +117,32 @@ pub(super) async fn connect(
         .identify(&token)
         .await
         .map_err(|e| slack_failure(&e))?;
-    let before = engine.keep().token();
-    engine.keep().set_token(Some(&token)).map_err(|_| {
-        coded(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "slack_private_storage_missing",
-        )
-    })?;
     let shown = json!({ "team": app.team, "botName": app.bot_name });
     let now = engine.now();
-    let replaced = match engine.change(|s| s.set_app(app, now)) {
-        Ok(replaced) => replaced,
-        Err(()) => {
-            let _ = engine.keep().set_token(before.as_deref());
-            return Err(storage());
-        }
-    };
+    let refused = coded(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "slack_private_storage_missing",
+    );
+    let replaced = token_with_state(&engine, Some(&token), refused, |s| s.set_app(app, now))?;
     engine.set_status("idle");
     Ok(Json(json!({ "app": shown, "replaced": replaced })))
+}
+
+/// [`with_token`] on this slice's keeper and state.
+/// Without a private place there is no token to keep, so its refusal stops nothing.
+fn token_with_state<T>(
+    engine: &Engine,
+    token: Option<&str>,
+    refused: Failure,
+    f: impl FnOnce(&mut model::State) -> T,
+) -> Result<T, Failure> {
+    let keep = engine.keep();
+    let set = |token: Option<&str>| match keep.set_token(token) {
+        Err(()) if keep.can_hold_secret() => Err(()),
+        _ => Ok(()),
+    };
+    let change = || engine.change(f).map_err(|_| storage());
+    with_token(keep.token(), token, set, refused, change)
 }
 
 pub(super) async fn disconnect(
@@ -142,13 +150,10 @@ pub(super) async fn disconnect(
     access: Option<Extension<Access>>,
 ) -> Answer {
     captain(access)?;
-    let _ = engine.keep().set_token(None);
-    engine
-        .change(|s| {
-            s.app = None;
-            s.forget_workspace();
-        })
-        .map_err(|_| storage())?;
+    token_with_state(&engine, None, storage(), |s| {
+        s.app = None;
+        s.forget_workspace();
+    })?;
     Ok(Json(json!({ "app": null })))
 }
 

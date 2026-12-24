@@ -190,28 +190,20 @@ fn no_answer_of_the_company_is_a_wait_and_an_inactive_person_is_revoked() {
 }
 
 #[test]
-fn a_completed_letter_is_sent_with_the_name_of_the_agent_outside_a_thread() {
-    let said = |threaded| letter_reply("completed", Some("Done."), "Mira", threaded);
-    assert_eq!(said(false), Reply::Send("Mira: Done.".into()));
-    assert_eq!(said(true), Reply::Send("Done.".into()));
+fn a_completed_letter_is_sent_bare() {
+    assert_eq!(
+        letter_reply("completed", Some("Done.")),
+        Reply::Send("Done.".into())
+    );
 }
 
 #[test]
 fn a_letter_without_text_is_done_and_an_unfinished_one_waits() {
-    assert_eq!(letter_reply("completed", None, "Mira", false), Reply::Done);
-    assert_eq!(
-        letter_reply("completed", Some("  "), "Mira", false),
-        Reply::Done
-    );
-    assert_eq!(
-        letter_reply("abandoned", Some("x"), "Mira", false),
-        Reply::Done
-    );
-    assert_eq!(
-        letter_reply("queued", Some("x"), "Mira", false),
-        Reply::Wait
-    );
-    assert_eq!(letter_reply("", None, "Mira", false), Reply::Wait);
+    assert_eq!(letter_reply("completed", None), Reply::Done);
+    assert_eq!(letter_reply("completed", Some("  ")), Reply::Done);
+    assert_eq!(letter_reply("abandoned", Some("x")), Reply::Done);
+    assert_eq!(letter_reply("queued", Some("x")), Reply::Wait);
+    assert_eq!(letter_reply("", None), Reply::Wait);
 }
 
 // ----- the feed -----
@@ -370,4 +362,28 @@ fn a_paused_company_keeps_a_carried_message_and_a_lasting_refusal_closes_it() {
     assert_eq!(of(404, false), Taken::Refused);
     assert_eq!(of(404, true), Taken::Later);
     assert_eq!(taken::<(), ()>(&Err(()), false), Taken::Later);
+}
+
+#[test]
+fn the_former_token_comes_back_when_the_state_is_not_saved() {
+    let kept = RefCell::new(Some("old".to_owned()));
+    let set = |t: Option<&str>| {
+        *kept.borrow_mut() = t.map(str::to_owned);
+        Ok(())
+    };
+    let lost = super::with_token(Some("old".to_owned()), Some("new"), set, "no", || {
+        Err::<(), _>("storage")
+    });
+    assert_eq!(
+        (lost, kept.borrow().as_deref()),
+        (Err("storage"), Some("old"))
+    );
+    let refused = super::with_token(
+        None,
+        Some("new"),
+        |_| Err(()),
+        "no",
+        || -> Result<(), _> { unreachable!("nothing changes without the token") },
+    );
+    assert_eq!(refused, Err("no"));
 }

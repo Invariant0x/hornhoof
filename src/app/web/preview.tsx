@@ -156,10 +156,17 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
   const panels: Panel[] = world === false && stack.length === 0 ? ["tasks"] : stack;
   const panel = panels.at(-1);
   const listingMachines = panel === "crew" || panel === "add";
-  // F100: records already there that turn out to be of one account become one row; a refused write waits for the next reading.
+  // F100: records already there that turn out to be of one account become one row. Nobody asked for this write, so it
+  // is made of the stored crew and shown at once: what is changed meanwhile builds on it. During another write, and
+  // after a refusal, the next reading tries again.
   const rosterDirectory = useSignIns(useUsage(directory, canLink && panel === "crew", backend), canLink && panel === "crew", backend, (accountOf) => {
-    const subscriptions = joinedByAccount(hiringTeam.current.subscriptions, accountOf);
-    if (subscriptions) void commitDirectory({ ...hiringTeam.current, subscriptions }, true);
+    const crew = server?.crew();
+    if (!crew || paused || !canLink || server!.busy) return;
+    const subscriptions = joinedByAccount(crew.subscriptions, accountOf);
+    if (!subscriptions) return;
+    const data = { ...crew, subscriptions };
+    team(namedCrew(data, server!.session, reload.current.language));
+    void saveTeam(server, data, true);
   });
   // A local viewer's previous trip must never seed a new hosted ship.
   const inFlight = artOnly || (started && confirmed && !!purpose.title.trim());
@@ -507,10 +514,10 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
   }
   /** The crew to show once it is written: as the server stored it, which may differ from what was sent. */
   const stored = (sent: Directory) => (server ? namedCrew(server.crew(), server.session, language) : sent);
-  async function commitDirectory(next: Directory, quiet = false) {
+  async function commitDirectory(next: Directory) {
     if (paused || !canLink) return false;
     const data = keepHidden(server?.crew(), withNoTelemetry(next));
-    const kept = await saveTeam(server, data, quiet);
+    const kept = await saveTeam(server, data);
     if (kept) team(stored(data));
     return kept;
   }
@@ -1194,7 +1201,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     const attempt = { kind: "chat" as const, recipient: id, scope: directScope(server?.session.user?.id) };
     const key = attemptTurnKey({ read, save }, { ...attempt, text }, nextTurnKey);
     return writeToOwnAgent(directory, id, text, stableRequestId("chat", id, key, text), (receipt) => {
-      if (receipt === "delivered") attemptAnswered({ read, save }, attempt);
+      if (receipt === "deferred") attemptAnswered({ read, save }, attempt);
       told?.(receipt);
     });
   };

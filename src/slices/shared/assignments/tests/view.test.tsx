@@ -623,16 +623,14 @@ test("a file put on a task is uploaded to its conversation and then kept", async
   expect(calls).toEqual(["POST " + at, `POST ${at}/${id}/keep`]);
 });
 
-const graph = (subgoals: string[], items: WorkItem[]) =>
-  renderToStaticMarkup(
-    <Graph
-      goal="Магазин"
-      subgoals={subgoals.map((id) => ({ id, title: "Ветка " + id, reason: "r" }))}
-      rows={visibleRows(items, directoryIndex(team, items), clean)}
-      open={() => {}}
-      toGoals={() => {}}
-    />,
-  );
+const graphProps = (subgoals: string[], items: WorkItem[]) => ({
+  goal: "Магазин",
+  subgoals: subgoals.map((id) => ({ id, title: "Ветка " + id, reason: "r" })),
+  rows: visibleRows(items, directoryIndex(team, items), clean),
+  open: () => {},
+  toGoals: () => {},
+});
+const graph = (subgoals: string[], items: WorkItem[]) => renderToStaticMarkup(<Graph {...graphProps(subgoals, items)} />);
 const node = (id: string, more: Partial<WorkItem> = {}): WorkItem => ({ ...task, id, title: "Дело " + id, goalId: "g1", status: "pending", ...more });
 
 test("the graph opens with the goal and its sub-goals; a task with no sub-goal hangs under the goal", () => {
@@ -650,6 +648,29 @@ test("an only sub-goal is open, and a link is drawn when both of its tasks are o
   expect(graph(["g1"], [node("1"), node("2", { after: ["1", "gone"] })]).match(/<polygon/g)).toHaveLength(1);
   // The sub-goal of the other task is closed: no line out of nowhere.
   expect(graph(["g1", "g2"], [node("1"), node("2", { goalId: undefined, after: ["1"] })])).not.toContain("<polygon");
+});
+
+test("a task named twice is linked once, and a task is not linked to itself", () => {
+  const html = graph(["g1"], [node("1"), node("2", { after: ["1"] }), node("3", { after: ["1", "1", "2", "3"] })]);
+  expect(html.match(/<polygon/g)).toHaveLength(3);
+});
+
+test("after a drag with the mouse its click is taken, a click from the keyboard is not", () => {
+  let canvas!: ReturnType<typeof Graph>;
+  const Probe = () => (canvas = Graph(graphProps(["g1"], [node("1")])));
+  renderToStaticMarkup(<Probe />);
+  canvas.props.onPointerDown!({} as never);
+  canvas.props.onPointerMove!({
+    pointerType: "mouse", buttons: 1, movementX: 20, movementY: 0, pointerId: 1,
+    currentTarget: { setPointerCapture: () => {}, scrollBy: () => {} },
+  } as never);
+  const click = (detail: number) => {
+    const stopPropagation = vi.fn();
+    canvas.props.onClickCapture!({ detail, stopPropagation } as never);
+    return stopPropagation.mock.calls.length;
+  };
+  expect(click(1)).toBe(1);
+  expect(click(0)).toBe(0);
 });
 
 test("tasks that follow each other round are all still shown", () => {

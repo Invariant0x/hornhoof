@@ -208,6 +208,20 @@ async fn disconnecting_forgets_the_token_and_what_belongs_to_the_workspace() {
     );
 }
 
+#[tokio::test]
+async fn a_disconnect_that_cannot_be_written_leaves_the_app_and_the_token() {
+    let stand = Stand::new();
+    stand.connect_app();
+    for broken in [&stand.memory.fail_token, &stand.memory.fail_save] {
+        broken.store(true, std::sync::atomic::Ordering::Relaxed);
+        let (code, _) = call(&stand, "DELETE", "/app", Value::Null, captain()).await;
+        assert_eq!(code, 503);
+        assert!(stand.memory.token().is_some());
+        assert!(stand.engine.app().is_some());
+        broken.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 /// The linking records as the file of today's code holds them: read, and written back byte for byte.
 #[test]
 fn the_kept_file_is_read_and_written_byte_for_byte() {

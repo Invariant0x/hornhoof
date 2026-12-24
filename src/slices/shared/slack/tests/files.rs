@@ -1,6 +1,7 @@
 //! A file of an answer goes to Slack as a file; one that cannot go is said by its name.
 
-use super::super::web::WebError;
+use super::super::{model::Awaiting, web::WebError};
+use super::helpers::{inbox_says, queue_answer};
 use super::stand::*;
 use serde_json::json;
 
@@ -123,4 +124,59 @@ async fn a_file_whose_outcome_is_open_is_looked_for_before_it_goes_again() {
             .read(|s| s.outgoing.is_empty())
             .unwrap_or(false)
     );
+}
+
+#[tokio::test]
+async fn a_file_without_words_goes_as_a_file_under_the_name_outside_a_thread_and_from_the_app() {
+    let stand = stand();
+    let _ = stand.engine.change(|s| {
+        s.awaiting.push(Awaiting {
+            request_id: "L1".into(),
+            agent_id: "mira".into(),
+            member_id: "anna".into(),
+            channel: "D1".into(),
+            thread_ts: None,
+        });
+    });
+    let answered = json!({ "deliveryState": "completed", "responseText": line(1, "report.pdf") });
+    inbox_says(&stand, 200, answered);
+    stand.engine.work_once().await;
+    let said_in_app =
+        json!([{ "letterId": "L2", "role": "assistant", "text": line(1, "report.pdf") }]);
+    inbox_says(&stand, 200, said_in_app);
+    stand.advance(10_000);
+    stand.engine.work_once().await;
+    assert_eq!(said(&stand), ["Mira:", "Mira:"]);
+    assert_eq!(stand.fake.count("files.completeUploadExternal"), 2);
+}
+
+#[tokio::test]
+async fn nothing_more_of_an_answer_goes_after_the_app_is_disconnected() {
+    let stand = stand();
+    let engine = stand.engine.clone();
+    stand.fake.on_call(move |method| {
+        if method == "files.getUploadURLExternal" {
+            let _ = engine.change(|s| {
+                s.app = None;
+                s.forget_workspace();
+            });
+        }
+    });
+    let text = format!("{}\n{}", line(1, "one.pdf"), line(1, "two.pdf"));
+    queue_answer(&stand, "a-x", &text);
+    stand.engine.work_once().await;
+    assert_eq!(stand.fake.count("files.completeUploadExternal"), 0);
+    assert_eq!(stand.fake.count("files.getUploadURLExternal"), 1);
+    assert!(said(&stand).is_empty());
+}
+
+#[tokio::test]
+async fn a_file_that_cannot_be_asked_for_is_said_by_its_name_and_holds_nothing() {
+    let stand = stand();
+    queue_answer(&stand, "a-x", &line(1, "report.pdf"));
+    // Kept by an older version: where its files stand is not said.
+    let _ = stand.engine.change(|s| s.outgoing[0].conversation.clear());
+    stand.engine.work_once().await;
+    assert_eq!(said(&stand), ["report.pdf"]);
+    assert!(stand.engine.read(|s| s.outgoing.is_empty()).unwrap_or(false));
 }

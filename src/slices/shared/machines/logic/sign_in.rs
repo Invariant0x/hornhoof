@@ -113,10 +113,24 @@ pub(super) async fn copy(
     }
     let id = copy_id(&wanted.from, &wanted.profile_id);
     // A copy put where one is still to be taken off stays.
-    forget(&dir, &wanted.to, &id)?;
+    let (left, heir) = forget(&dir, &wanted.to, &id)?;
     sign_in["action"] = json!("put");
     sign_in["id"] = json!(id);
-    let (status, told) = on(&dir, &wanted.to, sign_in).await?;
+    let put = on(&dir, &wanted.to, sign_in).await;
+    if !matches!(&put, Ok((status, _)) if status.is_success()) {
+        // Nothing was put there: what was to be taken off still is.
+        dir.update(|book| {
+            let there = (wanted.to.clone(), id.clone());
+            if left && !book.leftovers.contains(&there) {
+                book.leftovers.push(there);
+            }
+            if let Some(heir) = heir {
+                book.heirs.insert(heir_of(&wanted.to, &id), heir);
+            }
+            Ok(())
+        })?;
+    }
+    let (status, told) = put?;
     if !status.is_success() {
         return Ok((status, told));
     }
@@ -159,12 +173,22 @@ fn heir_of(machine: &str, profile: &str) -> String {
     format!("{machine}/{profile}")
 }
 
-fn forget(dir: &Shared, machine: &str, profile: &str) -> Result<()> {
+/// The copy is no longer to be taken off. Given back: whether it was, and where its sums were to go.
+fn forget(dir: &Shared, machine: &str, profile: &str) -> Result<(bool, Option<(String, String)>)> {
     dir.update(|book| {
-        book.heirs.remove(&heir_of(machine, profile));
+        let before = book.leftovers.len();
         book.leftovers
             .retain(|kept| kept.0 != machine || kept.1 != profile);
-        Ok(())
+        let heir = book.heirs.remove(&heir_of(machine, profile));
+        Ok((book.leftovers.len() < before, heir))
+    })
+}
+
+fn still_left(dir: &Shared, machine: &str, profile: &str) -> Result<bool> {
+    dir.read(|book| {
+        book.leftovers
+            .iter()
+            .any(|k| k.0 == machine && k.1 == profile)
     })
 }
 
@@ -180,17 +204,14 @@ fn works_there(dir: &Shared, machine: &str, profile: &str) -> Option<bool> {
 /// Takes one kept copy off, unless the crew works on it again. It stays kept until the computer answers with success.
 async fn take_off(dir: &Shared, machine: &str, profile: &str) -> Result<()> {
     // The list of a round is old by now: a copy put here since is no longer in the book.
-    if !dir.read(|book| {
-        book.leftovers
-            .iter()
-            .any(|k| k.0 == machine && k.1 == profile)
-    })? {
+    if !still_left(dir, machine, profile)? {
         return Ok(());
     }
     match works_there(dir, machine, profile) {
         None => return Ok(()),
         Some(false) => {
-            if !carry_spent(dir, machine, profile).await {
+            // Asked again after the sums have travelled: a sign-in put back meanwhile stays.
+            if !carry_spent(dir, machine, profile).await || !still_left(dir, machine, profile)? {
                 return Ok(());
             }
             let done = on(dir, machine, json!({"action": "drop", "id": profile})).await;
@@ -200,7 +221,8 @@ async fn take_off(dir: &Shared, machine: &str, profile: &str) -> Result<()> {
         }
         Some(true) => {}
     }
-    forget(dir, machine, profile)
+    forget(dir, machine, profile)?;
+    Ok(())
 }
 
 /// F97: what the left copy spent goes to where the subscription lives now, before the copy's folder goes.

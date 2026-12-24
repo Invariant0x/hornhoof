@@ -64,6 +64,24 @@ fn a_reply_says_what_a_task_follows() {
 }
 
 #[test]
+fn a_change_names_an_added_task_by_its_number() {
+    super::super::super::ensure_catalog();
+    let mut board = board();
+    board["items"][0] = json!({"id": "a", "goalId": "data", "title": "Table", "detail": "",
+        "ownerIds": ["dev"], "status": "active",
+        "output": {"agentId": "dev", "text": "Done", "at": 5}});
+    for after in ["[1]", r#"["1"]"#] {
+        let reply = format!(
+            r#"{{"action":"tasks","add":[{{"goalId":"data","title":"Count","ownerIds":["dev"]}}],
+            "change":[{{"id":"a","status":"done","after":{after}}}]}}"#
+        );
+        let next = apply(&reply, &board, &[&dev()], 7).0.unwrap();
+        assert_eq!(next["items"][0]["after"], json!(["officer-7-0"]), "{after}");
+        assert_eq!(next["items"][0]["status"], "done", "{after}");
+    }
+}
+
+#[test]
 fn a_reply_without_an_allowed_task_changes_nothing() {
     super::super::super::ensure_catalog();
     for reply in [

@@ -13,7 +13,7 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::{Mutex, OnceLock},
+    sync::{Mutex, OnceLock, PoisonError},
     time::Duration,
 };
 
@@ -111,6 +111,17 @@ impl Folder {
         fs::File::open(&self.root)?.sync_all()
     }
 
+    /// Reads, changes and saves the record as one step, for the writers that run while the server serves: the
+    /// checkbox and the end of a download. One lock for the process: every call has a `Folder` of its own.
+    fn change(&self, with: impl FnOnce(&mut Record)) -> io::Result<()> {
+        static WRITING: Mutex<()> = Mutex::new(());
+        // The lock guards no data: after a panic the record on the disk is still whole.
+        let _held = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut record = self.record()?;
+        with(&mut record);
+        self.save(&record)
+    }
+
     fn version(&self, version: &str) -> PathBuf {
         self.root.join("versions").join(version)
     }
@@ -166,22 +177,24 @@ impl Folder {
                 trial.begun = true;
                 self.save(&record)?;
             } else {
+                // Half a copy must not stay: the disk may be what was short.
+                let _ = fs::remove_dir_all(self.root.join("state"));
                 // Not taken again by itself, or it would be downloaded and fail to be copied without end.
                 record.unfit = self.drop_trial(&mut record);
                 self.save(&record)?;
-                // Half a copy must not stay: the disk may be what was short.
-                let _ = fs::remove_dir_all(self.root.join("state"));
+                // Only now: the record on the disk never names a version that is gone.
+                self.keep_only(record.used.as_deref().as_slice());
                 return Ok(record.used.as_ref().and_then(|used| self.newer(used, own)));
             }
         }
         Ok(Some(folder))
     }
 
-    /// The version on trial is no longer the one in use, and its files go. The record is not saved here.
+    /// The version on trial is no longer the one in use. Neither the record is saved nor a file removed here.
     fn drop_trial(&self, record: &mut Record) -> Option<String> {
         let version = record.trial.take()?.version;
-        record.used = record.former.take();
-        let _ = fs::remove_dir_all(self.version(&version));
+        // A version taken anew over itself is no way back.
+        record.used = record.former.take().filter(|former| *former != version);
         Some(version)
     }
 
@@ -222,10 +235,7 @@ impl Folder {
     }
 
     pub fn set_auto(&self, auto: bool) -> io::Result<()> {
-        self.save(&Record {
-            auto,
-            ..self.record()?
-        })
+        self.change(|record| record.auto = auto)
     }
 
     /// The JSON state, sign-ins included: of the project's data and of the private folder, without repositories
@@ -238,7 +248,8 @@ impl Folder {
                 put(&from.join(rel), &kept.join(name).join(rel))
             })?;
         }
-        Ok(())
+        // Not `kept`: with nothing to copy it is not there.
+        flush(&self.root)
     }
 
     /// The copy goes back over what the failed version wrote. Files it added stay: the old one does not look.
@@ -249,6 +260,10 @@ impl Folder {
             walk(&from, Path::new(""), &mut |rel| {
                 put(&from.join(rel), &to.join(rel))
             })?;
+            // The data and the private folder may be file systems of their own.
+            if from.exists() {
+                flush(to)?;
+            }
         }
         Ok(())
     }
@@ -293,21 +308,36 @@ impl Folder {
         let _ = fs::remove_dir_all(&part);
         fs::create_dir_all(&part).map_err(|_| "update_no_space")?;
         let taken = self.fetch(releases, release, &part).await;
-        let placed = taken.and_then(|()| {
-            let _ = fs::remove_dir_all(&folder);
-            fs::rename(&part, &folder).map_err(|_| "update_no_space")
-        });
+        let placed = match taken {
+            Ok(()) => {
+                let _ = fs::remove_dir_all(&folder);
+                let (from, to) = (part.clone(), folder);
+                // On the disk before the record names it.
+                tokio::task::spawn_blocking(move || {
+                    fs::rename(from, &to)?;
+                    flush(&to).inspect_err(|_| {
+                        let _ = fs::remove_dir_all(&to);
+                    })
+                })
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .ok_or("update_no_space")
+            }
+            failed => failed,
+        };
         if placed.is_err() {
             let _ = fs::remove_dir_all(&part);
             return placed;
         }
-        let mut record = self.record().map_err(|_| "update_no_space")?;
-        record.former = record.used.replace(release.version.clone());
-        record.trial = Some(Trial {
-            version: release.version.clone(),
-            begun: false,
-        });
-        self.save(&record).map_err(|_| "update_no_space")
+        self.change(|record| {
+            record.former = record.used.replace(release.version.clone());
+            record.trial = Some(Trial {
+                version: release.version.clone(),
+                begun: false,
+            });
+        })
+        .map_err(|_| "update_no_space")
     }
 
     async fn fetch(
@@ -369,14 +399,25 @@ fn unpack(into: &Path, archive: &Path) -> Result<(), &'static str> {
         .ok_or(UNFIT)
 }
 
-/// A whole file in place of `to`, on the disk before it returns.
+/// Puts on the disk all that was written to the file system of `folder`.
+fn flush(folder: &Path) -> io::Result<()> {
+    let done = Command::new("sync")
+        .arg("-f")
+        .arg(folder)
+        .stdin(Stdio::null())
+        .status()?;
+    done.success()
+        .then_some(())
+        .ok_or_else(|| io::Error::other("sync failed"))
+}
+
+/// A whole file in place of `to`. It is on the disk after `flush`.
 fn put(from: &Path, to: &Path) -> io::Result<()> {
     if let Some(folder) = to.parent() {
         fs::create_dir_all(folder)?;
     }
     let new = to.with_extension("new-copy");
     fs::copy(from, &new)?;
-    fs::File::open(&new)?.sync_all()?;
     fs::rename(new, to)
 }
 

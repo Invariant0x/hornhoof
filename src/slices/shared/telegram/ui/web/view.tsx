@@ -69,7 +69,7 @@ function OwnerPanel({ endpoint, paused }: { endpoint: string; paused: boolean })
       heading={t.bot}
       off={off}
       connected={
-        bot && admin.tokenStored
+        bot && admin.tokenStored && data.status !== "token_revoked"
           ? { line: `@${bot.username}`, disconnect: t.disconnect, onDisconnect: () => void run((a) => a.disconnect()) }
           : null
       }
@@ -107,13 +107,14 @@ function OwnerPanel({ endpoint, paused }: { endpoint: string; paused: boolean })
           {t.stillInGroup.replace("{name}", name)}
         </p>
       ))}
-      {admin.groups
-        .filter((g) => g.blocked)
-        .map((g) => (
-          <p key={g.chatId} className={messengerStyles.warn}>
-            {g.title}: {messengerError(t.errors, g.blocked)}
-          </p>
-        ))}
+      {bot &&
+        admin.groups
+          .filter((g) => g.blocked)
+          .map((g) => (
+            <p key={g.chatId} className={messengerStyles.warn}>
+              {g.title}: {messengerError(t.errors, g.blocked)}
+            </p>
+          ))}
     </MessengerCard>
   );
 }

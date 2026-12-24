@@ -108,9 +108,9 @@ export default function Graph({ goal, subgoals, rows, open: show, toGoals }: {
     }] : []),
     // Any other link: between branches, or a second task waited for. Drawn when both are on the screen, through
     // the gap between rows, so that it passes behind no node, and in from the left like the rest.
-    ...nodes.flatMap((b) => (b.row?.item.after ?? []).flatMap((id) => {
+    ...nodes.flatMap((b) => [...new Set(b.row?.item.after)].flatMap((id) => {
       const a = seen.get(id);
-      if (!a || (b.follows && b.from!.id === id)) return [];
+      if (!a || id === b.id || (b.follows && b.from!.id === id)) return [];
       return [{
         key: id + " " + b.id,
         d: `M${x(a) + width} ${port(a) + 9}H${x(a) + width + 9.5}V${b.y - GAP / 2}H${x(b) - 11.5}V${port(b) + 9}H${x(b)}`,
@@ -195,6 +195,7 @@ function useDrag() {
       e.currentTarget.setPointerCapture(e.pointerId);
       e.currentTarget.scrollBy(-e.movementX, -e.movementY);
     },
-    onClickCapture: (e: { stopPropagation(): void }) => { if (moved.current > 6) e.stopPropagation(); },
+    // A click from the keyboard has no detail: an earlier drag does not take it.
+    onClickCapture: (e: { detail: number; stopPropagation(): void }) => { if (e.detail && moved.current > 6) e.stopPropagation(); },
   };
 }
