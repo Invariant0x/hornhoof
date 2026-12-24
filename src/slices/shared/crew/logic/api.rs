@@ -470,7 +470,10 @@ mod tests {
     async fn the_first_officer_goes_only_with_the_next_one_appointed() {
         let h = harness();
         h.record.lock().unwrap()["members"][3]["managerId"] = json!("lead");
-        h.record.lock().unwrap()["members"][3]["skills"] = json!([]);
+        h.record.lock().unwrap()["members"][3]
+            .as_object_mut()
+            .unwrap()
+            .remove("skills");
         let send = |successor: Option<&str>| {
             let mut body = json!({"memberId": "lead", "requestId": "r1"});
             if let Some(id) = successor {

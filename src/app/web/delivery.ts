@@ -129,5 +129,5 @@ export function useCommsHost(p: {
     onServiceBack: () => p.connect.open(undefined),
   };
   const bridge = { inboxSummary: summary, onReadConversation: read };
-  return { key: userId ?? "local", unread: summary?.unread, plan: summary?.plan, reply, officerReply, bridge, workChat };
+  return { key: userId ?? "local", unread: summary?.unread, plan: summary?.plan, why: summary?.why, reply, officerReply, bridge, workChat };
 }

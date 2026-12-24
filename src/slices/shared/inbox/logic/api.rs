@@ -710,8 +710,10 @@ impl Retry {
 
 /// A refusal before anything was sent: the agent is busy elsewhere, not the letter bad.
 const AGENT_PAUSE_MS: u64 = 60_000;
-/// Before a lost turn is sent again: this long, doubled each time, up to a day; not for the first turn cut by a
-/// restart of the ship, and a letter that has met one counts its pauses from the next loss. Asking how it ended does not wait.
+/// Before a lost turn is sent again. One proven never given to a client costs nothing to repeat: this long every
+/// time, so that what is back is not left waiting. One that may have been sent may be paid for again: doubled each
+/// time, up to a day. Not for the first turn cut by a restart of the ship, which goes at once, and a letter that has
+/// met one counts its pauses from the next loss. Asking how it ended does not wait.
 const RETRY_MS: u64 = 300_000;
 const RETRY_MAX_MS: u64 = 86_400_000;
 /// Lost turns after which a letter of a task is given up.
@@ -2172,7 +2174,11 @@ async fn claim_inner(
                             let cut = m.cut_by_restart(state.started_ms);
                             let waits = m.retry.failures.checked_sub(1 + u32::from(cut));
                             m.retry.at_ms = waits.filter(|_| stays).map(|n| {
-                                now.saturating_add((RETRY_MS << n.min(9)).min(RETRY_MAX_MS))
+                                let doubled = (RETRY_MS << n.min(9)).min(RETRY_MAX_MS);
+                                now.saturating_add(match turn {
+                                    recover::Turn::NotSent => RETRY_MS,
+                                    _ => doubled,
+                                })
                             });
                             m.retry.epoch = pause_epoch;
                             if matches!(turn, recover::Turn::Unknown) {
@@ -2498,6 +2504,7 @@ async fn settle_complete(
             Some(Some((id, plan))) => {
                 start = Some(json!({
                     "do": "approve", "requestId": format!("approve-{id}"), "id": id, "plan": plan,
+                    "since": now,
                 }));
             }
             // A second yes: the officer's words stay, they are true.
@@ -2716,6 +2723,12 @@ pub(super) async fn fail_inner(
             if let Some(m) = doc.meta.get_mut(id) {
                 m.retry.lost = true;
             }
+        }
+    }
+    // Why it waits, told beside the waiting letter until it is taken again.
+    for id in &lease.letter_ids {
+        if let Some(m) = doc.meta.get_mut(id) {
+            m.error_code.clone_from(&reason_code);
         }
     }
     doc.waiting_owner_action = reason_code.filter(|c| c.starts_with("owner_action_"));

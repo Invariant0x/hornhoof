@@ -30,6 +30,13 @@ describe("READ: one summary for every screen", () => {
     expect(seen.mock.lastCall?.[0]).toEqual({ unread: 1, latest: { ...latest, body: "kai:Done." } });
   });
 
+  it("why a letter waits reaches the screen with the summary", async () => {
+    const seen = vi.fn();
+    const why = { kai: "no_answer" };
+    await summarySource({ get: async () => ({ unread: 0, why }), post: async () => ({}) }, () => "", seen).refresh();
+    expect(seen).toHaveBeenLastCalledWith({ unread: 0, why });
+  });
+
   it("two summaries in flight: the older answer never overwrites the newer one", async () => {
     const answers: ((value: { unread: number }) => void)[] = [];
     const answer = (i: number, unread: number) => {

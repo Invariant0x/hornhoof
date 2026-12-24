@@ -1297,7 +1297,9 @@ fn planning(name: &'static str) -> (TestFixture, Arc<MockRunner>, Arc<Mutex<Vec<
         Some("approve") => {
             sink.lock().unwrap().push(input["plan"].clone());
             // The first plan cannot pass as things stand.
-            if input["plan"] == "{}" && name == "approve-replaced" {
+            if name == "approve-silent" {
+                Value::Null
+            } else if input["plan"] == "{}" && name == "approve-replaced" {
                 json!({ "refused": "the crew is full" })
             } else {
                 json!({})
@@ -1397,4 +1399,57 @@ async fn a_plan_of_an_older_mailbox_is_not_offered_again() {
     assert!(body["plan"].is_null(), "{body}");
     say(&fx, &runner, "r2", "GO").await;
     assert!(asked.lock().unwrap().is_empty());
+}
+
+/// A turn proven never given to a client is tried again five minutes later every time; one that may have been
+/// sent, and may be paid for again, waits twice as long each time.
+#[tokio::test]
+async fn only_a_turn_that_may_have_been_sent_waits_longer_each_time() {
+    for (tag, outcome, turns) in [("lost-unsent", "not_sent", 6), ("lost-sent", "unknown", 3)] {
+        let mut fx = TestFixture::new(tag);
+        fx.set_crew(
+            vec![json!({ "id": "mira", "subscriptionId": "sub-1", "machineId": "local" })],
+            vec![json!({ "id": "sub-1", "profileId": "prof-1" })],
+        );
+        fx.state.outcomes = Arc::new(move |_, _| Some(json!({ "outcome": outcome })));
+        let runner = MockRunner::new(&[("mira", binding_a())], |_, _| {
+            Box::pin(async { Err(DeliveryError::Status(StatusCode::BAD_GATEWAY)) })
+        });
+        fx.send_plain("mira", "a", "One", binding_a()).await;
+        for _ in 0..6 {
+            // The turn, then the question how it ended.
+            run_tick(&fx, runner.clone()).await;
+            run_tick(&fx, runner.clone()).await;
+            fx.advance(300_000);
+        }
+        // Sent: at 0, 5 and 15 minutes; the next after 35.
+        assert_eq!(runner.count(), turns, "{outcome}");
+        let access = Some(super::tests::owner_access());
+        let (_, body) = fx.call(Method::GET, "/summary", access, None).await;
+        assert_eq!(body["why"]["mira"], "no_answer", "{body}");
+    }
+}
+
+/// A start that keeps failing with no reason is told to the officer once, after ten minutes.
+#[tokio::test]
+async fn a_start_failing_without_a_reason_is_told_after_ten_minutes() {
+    let (mut fx, runner, _) = planning("approve-silent");
+    say(&fx, &runner, "r1", "A").await;
+    say(&fx, &runner, "r2", "GO").await;
+    let told = |runner: &Arc<MockRunner>| {
+        let contexts = runner.contexts.lock().unwrap();
+        contexts
+            .iter()
+            .filter(|c| c.contains("without a reason"))
+            .count()
+    };
+    run_tick(&fx, runner.clone()).await;
+    assert_eq!(told(&runner), 0);
+    fx.advance(600_000);
+    for _ in 0..2 {
+        fx.restart();
+        off_tab_worker::hire_round(fx.state.clone()).await;
+        run_tick(&fx, runner.clone()).await;
+    }
+    assert_eq!(told(&runner), 1);
 }
