@@ -77,7 +77,7 @@ export const mediaCopy: Copy<Words> = {
       ({
         received: name + " received",
         voice_file: "voice " + name + " sent as a file, no speech recognition",
-      }[outcome] ?? name + " not delivered: this file type is not accepted"),
+      }[outcome] ?? name + " not delivered"),
   },
   ru: {
     attach: "Прикрепить фото, видео или файл",
@@ -117,7 +117,7 @@ export const mediaCopy: Copy<Words> = {
       ({
         received: name + " получен",
         voice_file: "голос " + name + " передан файлом, распознавания нет",
-      }[outcome] ?? name + " не передан: такие файлы не принимаются"),
+      }[outcome] ?? name + " не передан"),
   },
   "pt-BR": {
     attach: "Anexar foto, vídeo ou arquivo",
@@ -157,6 +157,6 @@ export const mediaCopy: Copy<Words> = {
       ({
         received: name + " recebido",
         voice_file: "voz " + name + " enviada como arquivo, sem reconhecimento de fala",
-      }[outcome] ?? name + " não entregue: tipo de arquivo não aceito"),
+      }[outcome] ?? name + " não entregue"),
   },
 };

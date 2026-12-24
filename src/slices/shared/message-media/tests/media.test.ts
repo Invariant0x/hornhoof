@@ -50,7 +50,6 @@ describe("message-media client", () => {
   test("uploadMedia never reports success on a refusal and keeps the server's code", async () => {
     for (const [status, code] of [
       [413, "media_too_large"],
-      [415, "media_type_unsupported"],
       [507, "quota_exceeded"],
       [503, "paused"],
       [403, "media_denied"],

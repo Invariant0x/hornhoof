@@ -332,7 +332,7 @@ async fn a_bad_conversation_or_id_never_reaches_the_disk() {
 #[tokio::test]
 async fn the_type_comes_from_the_bytes_and_markup_is_never_shown_inline() {
     let rig = rig();
-    // An executable posing as a picture.
+    // An executable posing as a picture is taken as a file to download.
     let res = call(
         &rig,
         post(
@@ -344,8 +344,8 @@ async fn the_type_comes_from_the_bytes_and_markup_is_never_shown_inline() {
         Some(access(true, false)),
     )
     .await;
-    assert_eq!(res.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
-    assert_eq!(json_of(res).await["code"], "media_type_unsupported");
+    assert_eq!(res.status(), StatusCode::CREATED);
+    assert_eq!(json_of(res).await["mime"], "application/octet-stream");
     // HTML and SVG declared as such are text, downloaded, never rendered.
     for (body, name, mime) in [
         (
@@ -482,34 +482,32 @@ fn types_are_recognised_by_their_signatures() {
         (b"%PDF-1.7", "", "application/pdf"),
     ];
     for (bytes, declared, want) in cases {
-        assert_eq!(media::sniff(bytes, declared, "x"), Some(*want), "{want}");
+        assert_eq!(media::sniff(bytes, declared, "x"), *want, "{want}");
     }
-    assert_eq!(media::sniff(b"a,b\n1,2", "", "t.csv"), Some("text/csv"));
-    assert_eq!(
-        media::sniff(b"fn main() {}", "", "main.rs"),
-        Some("text/plain")
-    );
-    assert_eq!(media::sniff(b"\0\x01\x02bin", "", "x"), None);
-    // Pictures in the MP4 container, 3GPP and a lone MPEG sync are not in the list.
+    assert_eq!(media::sniff(b"a,b\n1,2", "", "t.csv"), "text/csv");
+    assert_eq!(media::sniff(b"fn main() {}", "", "main.rs"), "text/plain");
+    let other = "application/octet-stream";
+    assert_eq!(media::sniff(b"\0\x01\x02bin", "", "x.bundle"), other);
+    // Pictures in the MP4 container, 3GPP and a lone MPEG sync are just files.
     for brand in [&b"heic"[..], b"mif1", b"avif", b"3gp4"] {
         let mut b = b"\0\0\0\x18ftyp".to_vec();
         b.extend_from_slice(brand);
         b.extend_from_slice(b"\0\0\0\0");
-        assert_eq!(media::sniff(&b, "image/heic", "x"), None);
+        assert_eq!(media::sniff(&b, "image/heic", "x"), other);
     }
     assert_eq!(
         media::sniff(b"\0\0\0\x08moov\0\0", "", "old.mov"),
-        Some("video/quicktime")
+        "video/quicktime"
     );
     assert_eq!(
         media::sniff(b"\xFF\xFB\x90\x00garbage", "", "x"),
-        None,
+        other,
         "one header is not an MP3"
     );
     let mut mp3 = vec![0xFF, 0xFB, 0x90, 0x00];
     mp3.resize(417, 0);
     mp3.extend_from_slice(&[0xFF, 0xFB, 0x90, 0x00]);
-    assert_eq!(media::sniff(&mp3, "", "x"), Some("audio/mpeg"));
+    assert_eq!(media::sniff(&mp3, "", "x"), "audio/mpeg");
     assert_eq!(media::clean_name("../../etc/passwd"), "passwd");
     assert_eq!(media::clean_name("C:\\Users\\x\\a.png"), "a.png");
     assert_eq!(media::clean_name("\u{0}..."), "file");

@@ -221,7 +221,6 @@ export const fileRefused = {
   en: (code: string) =>
     ({
       media_too_large: "The file is larger than 50 MB.",
-      media_type_unsupported: "This type of file is not accepted.",
       quota_exceeded: "The project has no space left for files.",
       paused: "Work is paused: files are not uploaded.",
       media_denied: "You may not attach files here.",
@@ -230,7 +229,6 @@ export const fileRefused = {
   ru: (code: string) =>
     ({
       media_too_large: "Файл больше 50 МБ.",
-      media_type_unsupported: "Такой тип файла не принимается.",
       quota_exceeded: "В проекте не осталось места для файлов.",
       paused: "Работа на паузе: файлы не загружаются.",
       media_denied: "Здесь нельзя прикреплять файлы.",
@@ -239,7 +237,6 @@ export const fileRefused = {
   "pt-BR": (code: string) =>
     ({
       media_too_large: "O arquivo tem mais de 50 MB.",
-      media_type_unsupported: "Este tipo de arquivo não é aceito.",
       quota_exceeded: "O projeto não tem mais espaço para arquivos.",
       paused: "O trabalho está pausado: arquivos não são enviados.",
       media_denied: "Você não pode anexar arquivos aqui.",
