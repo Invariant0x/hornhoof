@@ -4,7 +4,6 @@ import { useTaskExecution } from "../../slices/shared/assignments/ui/web";
 import { runTask } from "../../slices/shared/task-turns/ui/web";
 import { chatTurnAt } from "../../slices/shared/providers/ui/web";
 import { backend } from "./route";
-import { fetchAgentSkillInstructions } from "../../slices/shared/skills/ui/web";
 import type { Purpose } from "../../slices/shared/goals/ui/web";
 import type { Project } from "./project";
 import { words } from "./words";
@@ -28,7 +27,6 @@ export function useExecution(context: Context) {
     activeAccount,
     agentContext,
     officer: officerOf,
-    skillInstructions: fetchAgentSkillInstructions,
     skillLibrary: context.skillLibrary,
     messages: { paused: t.paused, cancelled: t.cancelled, failed: t.failed, unavailable: t.unavailable },
   });

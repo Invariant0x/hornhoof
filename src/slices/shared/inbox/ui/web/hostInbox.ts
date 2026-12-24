@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { cleanText, standing } from "#api";
-import type { Language } from "#locale";
 import type { Connection, Directory, Member } from "@contract";
 import { createInbox, type HistoryEntry, type InboxController } from "./delivery";
 import { joinPrompts } from "./prompts";
@@ -26,7 +25,6 @@ type DirectedReply = string | { text: string; recipientId?: string };
 export type HostInboxPorts = {
   activeAccount: (directory: Directory, member?: Member) => Connection | undefined;
   agentContext: (member: Member) => string;
-  skillInstructions: (agentId: string, language: Language, signal?: AbortSignal) => Promise<string>;
   meetingToolPrompt: (directory: Directory, senderId?: string) => string;
   parseMeetingTurnReply: (
     raw: string,
@@ -337,11 +335,8 @@ export function useInboxDelivery({
       if (!actor || !activeAccount(current.directory, actor)) {
         throw Error(current.t.unavailable);
       }
-      const skillBlocks = current.enabled
-        ? await ports.skillInstructions(actor.id, "en", message.signal)
-        : "";
       const prompt = [
-        standing([agentContext(actor), skillBlocks].filter(Boolean).join("\n\n")),
+        standing(agentContext(actor)),
         message.entry,
         message.mode === "chat"
           ? meetingToolPrompt(current.directory, message.recipientId)

@@ -1,11 +1,6 @@
 import { describe, expect, it, test } from "vitest";
 import type { QueueLetter } from "../../inbox/ui/web";
-import { mayShowConversation, officerInstructions, queueOf } from "../ui/web/officerRules";
-
-test("the instructions join the role and the skills, skipping blanks", () => {
-  expect(officerInstructions("role", "skills")).toBe("role\n\nskills");
-  expect(officerInstructions("role", "")).toBe("role");
-});
+import { mayShowConversation, queueOf } from "../ui/web/officerRules";
 
 test("only the officer's conversation depends on the thread", () => {
   expect(mayShowConversation(false, { kind: "branch" }, true)).toBe(true);

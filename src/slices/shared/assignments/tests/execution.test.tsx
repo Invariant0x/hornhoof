@@ -22,7 +22,6 @@ function captureHook(tasks: WorkItem[], skillLibrary?: () => readonly { label: s
     activeAccount: (d, m) => d.subscriptions.find((s) => s.id === m?.subscriptionId),
     agentContext: (m) => `Agent: ${m.name}`,
     officer: (d) => d.members.find((m) => m.id === "mira"),
-    skillInstructions: async () => "",
     skillLibrary,
     messages: { paused: "paused", cancelled: "cancelled", failed: "failed", unavailable: "unavailable" },
   };
@@ -118,7 +117,6 @@ test("a reply is taken when the list of machines could not be read once while it
       d.subscriptions.find((s) => s.id === m?.subscriptionId && d.machines.some((h) => h.online && h.id === s.machineId)),
     agentContext: (m) => m.name,
     officer: (d) => d.members.find((m) => m.id === "mira"),
-    skillInstructions: async () => "",
     messages: { paused: "paused", cancelled: "cancelled", failed: "failed", unavailable: "unavailable" },
   };
   let api!: ReturnType<typeof useTaskExecution>;
