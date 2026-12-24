@@ -79,6 +79,12 @@ pub(crate) fn succeed(
             *held = Value::Array(ids);
         }
     }
+    // Who reported to the old one reports to the new one.
+    for member in after["members"].as_array_mut().into_iter().flatten() {
+        if member["managerId"] == gone {
+            member["managerId"] = json!(successor);
+        }
+    }
     // Another agent with such a role would come before the chosen one.
     match first_officer(after) {
         next if next == successor => Ok(()),
