@@ -2,7 +2,7 @@
   "name": "app-starter",
   "private": true,
   "type": "module",
-  "sideEffects": ["**/*.css", "./src/app/web/said.ts"],
+  "sideEffects": ["**/*.css"],
   "engines": {
     "node": ">=22.18"
   },

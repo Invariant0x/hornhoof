@@ -27,8 +27,24 @@ const precompress = {
   },
 };
 
+// Tests run unbundled, so only the build sees the server's sentences fall out of the page: one of the
+// platform's must be in it in each language.
+const sentences = {
+  name: "sentences",
+  apply: "build",
+  generateBundle(_, bundle) {
+    // The reference configurations have an entry of their own, without the dictionary.
+    if (![...this.getModuleIds()].some((id) => id.endsWith("/src/app/web/said.ts"))) return;
+    const said = JSON.parse(readFileSync(`${repo}src/platform/core/said.json`, "utf8"));
+    const code = Object.values(bundle).map((file) => file.code ?? "").join();
+    const entry = said["No agent takes this message. Write in the thread of an agent."];
+    for (const language of ["ru", "pt-BR"])
+      if (!code.includes(entry[language])) this.error(`The build holds no ${language} sentences of the server.`);
+  },
+};
+
 export default defineConfig({
-  plugins: [precompress],
+  plugins: [sentences, precompress],
   root: `${repo}src/app/web`,
   publicDir: `${repo}src/platform/web/public`,
   build: {

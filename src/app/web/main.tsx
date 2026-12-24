@@ -7,8 +7,9 @@ import ui from "./access.module.css";
 import { allowStorageWrites } from "#api";
 import { storageWrites } from "./project";
 import "../../platform/web/fonts.css";
-import "./said";
+import { learnSaid } from "./said";
 
+learnSaid();
 allowStorageWrites(storageWrites);
 markShellBooted();
 const cleanedUrl = cleanReloadParam(location.href);
