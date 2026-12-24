@@ -446,13 +446,13 @@ fn a_broken_block_refuses_only_itself() {
 }
 
 #[test]
-fn several_blocks_keep_the_boards_own_words() {
+fn the_words_around_the_blocks_are_what_people_read() {
     let board = |text: &str| format!(r#"{{"action":"tasks","change":[],"text":"{text}"}}"#);
     let added = board("The task is added.");
     let shown = said(&format!("I hire.\n{ORDER}\n{added}"), false, "en");
-    assert_eq!(shown["text"], "I hire.\nThe task is added.");
-    let repeated = said(&format!("The task is added. {ORDER}\n{added}"), false, "en");
-    assert_eq!(repeated["text"], "The task is added.");
+    assert_eq!(shown["text"], "I hire.");
+    let one = said(&format!("Igor is aboard already. {added}"), false, "en");
+    assert_eq!(one["text"], "Igor is aboard already.");
     let two = said(&format!("{added}\n{}", board("I wait.")), false, "en");
     assert_eq!(two["text"], "The task is added.\nI wait.");
 }
