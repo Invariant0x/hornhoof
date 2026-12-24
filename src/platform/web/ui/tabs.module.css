@@ -1,5 +1,8 @@
+/* A screen's divider under the row is `--tab-rule`: drawn inside it, so that the underline of the open view
+ * lies on the line instead of beside it. */
 .tabs {
   display: flex;
+  box-shadow: inset 0 -1px var(--tab-rule, transparent);
 }
 /* Doubled class: a screen's own reset of every button inside it must not undo the row. A screen changes
  * the sizes through the properties, set on the row. */

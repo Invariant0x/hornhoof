@@ -1,6 +1,7 @@
 .window {
   --bar: var(--ui-accent);
-  --path: polygon(0 21px, 21px 0, 100% 0, 100% calc(100% - 21px), calc(100% - 21px) 100%, 0 100%);
+  --cut: 21px;
+  --path: polygon(0 var(--cut), var(--cut) 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%);
   margin: auto;
   padding: var(--ui-border);
   border: none;
@@ -30,7 +31,9 @@
 }
 .frame {
   position: relative;
-  clip-path: var(--path);
+  /* Smaller cuts by 2 - sqrt(2) of the rim, so that the rim is as thin on the slant as along the sides. */
+  --inner: calc(var(--cut) - 0.585786 * var(--ui-border));
+  clip-path: polygon(0 var(--inner), var(--inner) 0, 100% 0, 100% calc(100% - var(--inner)), calc(100% - var(--inner)) 100%, 0 100%);
   background: var(--panel-grid), var(--ui-ground-window);
   display: flex;
   flex-direction: column;
@@ -142,7 +145,7 @@
     width: calc(100vw - 14px);
     height: calc(100dvh - 16px);
     max-height: calc(100dvh - 16px);
-    --path: polygon(0 13px, 13px 0, 100% 0, 100% calc(100% - 13px), calc(100% - 13px) 100%, 0 100%);
+    --cut: 13px;
   }
   .head {
     gap: var(--ui-space-6);
