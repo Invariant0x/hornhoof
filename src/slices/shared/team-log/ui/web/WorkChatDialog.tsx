@@ -262,18 +262,19 @@ type BubbleProps = {
 /** A longer line is folded until the person asks for all of it. */
 const SHOWN_CHARS = 4000;
 
-/** A line with its author's portrait. Only your own letters carry files: inbox checked their markers. */
+/** A line with its author's portrait. What an agent's CLI made of a file is told under your own letters only. */
 function Bubble({ line, whose, contacts, thread, media, notes, hasAnswer }: BubbleProps) {
   const t = useCopy(workChatCopy);
   const by = author(line, whose, contacts);
   const via = "via" in line ? line.via : undefined;
-  const { text, files } = line.who === "me" ? split(line.body) : { text: line.body, files: [] };
+  const { text, files } = split(line.body);
+  const asked = line.who === "me" ? notes : undefined;
   const ids = files.map((f) => f.id).join(" ");
   const [whole, setWhole] = useState(false);
   const folded = !whole && text.length > SHOWN_CHARS;
   useEffect(() => {
-    if (hasAnswer && ids) notes?.answered(thread, ids.split(" "));
-  }, [hasAnswer, ids, notes, thread]);
+    if (hasAnswer && ids) asked?.answered(thread, ids.split(" "));
+  }, [hasAnswer, ids, asked, thread]);
   return (
     <div className={s.row} data-who={line.who}>
       {by.kind !== "me" && <Portrait line={line} whose={whose} contacts={contacts} outsider={by.kind === "outsider"} />}
@@ -290,7 +291,7 @@ function Bubble({ line, whose, contacts, thread, media, notes, hasAnswer }: Bubb
             {t.showAll}
           </button>
         )}
-        {files.length > 0 && <Files files={files} thread={thread} media={media} notes={notes} />}
+        {files.length > 0 && <Files files={files} thread={thread} media={media} notes={asked} />}
         {line.who === "me" && "receipt" in line && line.receipt && <ReceiptMark receipt={line.receipt} />}
       </CutFrame>
     </div>

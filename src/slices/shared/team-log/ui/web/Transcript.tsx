@@ -1,13 +1,12 @@
 import { useCopy, useLocale } from "#locale";
-import { Button, Markdown, Select, Typing } from "#controls";
+import { Button, Select, Typing } from "#controls";
 import { CornerDownRight, RotateCcw } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { copy } from "./copy";
 import { lineState } from "./lineState";
 import { Avatar } from "./People";
-import { split, type MediaPorts } from "./attachments";
 import { meetingKey } from "./meetingFiles";
-import { Files } from "./WorkChatMedia";
+import { FileBody } from "./VoiceReply";
 import { ReceiptMark } from "./ReceiptMark";
 import type { Line, Runtime, Change } from "./meeting";
 import type { Snapshot } from "./engine";
@@ -20,17 +19,6 @@ type Props = {
   send: (event: Command) => void;
   address: (id: string) => void;
 };
-
-/** What a line says; the captain's own lines carry files, a marker in an agent's reply stays text. */
-function Words({ line, scope, media }: { line: Line; scope: string; media?: MediaPorts }) {
-  const { text, files } = line.status === "captain" ? split(line.text) : { text: line.text, files: [] };
-  return (
-    <>
-      {text && <Markdown text={text} />}
-      {files.length > 0 && <Files files={files} thread={meetingKey(scope)} media={media} />}
-    </>
-  );
-}
 
 function Bubble({ line, runtime, snapshot, locked, send, address }: { line: Line } & Props) {
   const t = useCopy(copy);
@@ -96,7 +84,7 @@ function Bubble({ line, runtime, snapshot, locked, send, address }: { line: Line
           </small>
         )}
         {line.mode === "summary" && responded && <span className={s.label}>{t.summaryTitle}</span>}
-        <Words line={line} scope={meeting.scope} media={runtime.media} />
+        <FileBody body={line.text} thread={meetingKey(meeting.scope)} media={runtime.media} />
         {line.truncated && <small>{t.truncated}</small>}
         {caption && <span className={s.caption}>{caption}</span>}
         {pending && <Typing />}
