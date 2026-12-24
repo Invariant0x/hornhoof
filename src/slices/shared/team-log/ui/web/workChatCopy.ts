@@ -25,6 +25,8 @@ type Words = {
   input: string;
   send: string;
   paused: string;
+  /** Why a letter to an agent with no subscription did not go. */
+  noSubscription: string;
   you: string;
   groups: string;
   newGroup: string;
@@ -68,6 +70,7 @@ export const workChatCopy: Copy<Words> = {
     input: "Message",
     send: "Send",
     paused: "Work is paused: messages cannot be sent.",
+    noSubscription: "Connect a subscription in Team.",
     you: "You",
     groups: "Groups",
     newGroup: "New group",
@@ -107,6 +110,7 @@ export const workChatCopy: Copy<Words> = {
     input: "Сообщение",
     send: "Отправить",
     paused: "Работа на паузе: сообщения не отправляются.",
+    noSubscription: "Подключите подписку в разделе «Команда».",
     you: "Вы",
     groups: "Группы",
     newGroup: "Новая группа",
@@ -149,6 +153,7 @@ export const workChatCopy: Copy<Words> = {
     input: "Mensagem",
     send: "Enviar",
     paused: "O trabalho está pausado: não é possível enviar mensagens.",
+    noSubscription: "Conecte uma assinatura em Equipe.",
     you: "Você",
     groups: "Grupos",
     newGroup: "Novo grupo",

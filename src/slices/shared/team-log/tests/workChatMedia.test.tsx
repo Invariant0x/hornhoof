@@ -243,3 +243,19 @@ test("under each sent file a plain line names the CLI and what it made of the fi
   const quiet = await render(p, { kind: "direct", id: "mira" }, "en");
   expect(quiet).not.toContain('role="status" data-outcome');
 });
+
+test("a letter to an agent without a subscription says why and keeps the text", async () => {
+  const p = host({ onSend: vi.fn(async () => Promise.reject(Object.assign(Error(), { code: "noSubscription" }))) });
+  const store = new ChatStore(hostPorts(() => p));
+  store.open("direct:ada");
+  await flush();
+  store.draft("direct:ada", "Ship it");
+  await store.send("direct:ada");
+  const html = renderToStaticMarkup(
+    <LocaleProvider initial="ru">
+      <Dialog {...p} store={store} open={{ kind: "direct", id: "ada" }} onBack={vi.fn()} />
+    </LocaleProvider>,
+  );
+  expect(html).toContain('role="alert">Подключите подписку в разделе «Команда».</p>');
+  expect(html).toContain(">Ship it</textarea>");
+});

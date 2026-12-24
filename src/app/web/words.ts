@@ -1,4 +1,5 @@
 import type { Copy } from "#locale";
+import { workChatCopy } from "../../slices/shared/team-log/ui/web";
 const en = {
   cancelled: "Request cancelled.",
   unnamed: "Unnamed ship",
@@ -22,7 +23,7 @@ const en = {
   chat: "Communications",
   add: "Subscriptions",
   paused: "Everything is paused, Captain.",
-  offline: "Connect a subscription in Team.",
+  noSubscription: workChatCopy.en.noSubscription,
   unavailable: "The machine or subscription is offline.",
   empty: "Connect a subscription",
   board: "On board",
@@ -64,7 +65,7 @@ export const words: Copy<typeof en> = {
     chat: "Центр связи",
     add: "Подписки",
     paused: "Процессы остановлены, капитан.",
-    offline: "Подключите подписку в разделе «Команда».",
+    noSubscription: workChatCopy.ru.noSubscription,
     unavailable: "Машина или подписка сейчас недоступна.",
     empty: "Подключить подписку",
     board: "На борту",
@@ -104,7 +105,7 @@ export const words: Copy<typeof en> = {
     chat: "Comunicações",
     add: "Assinaturas",
     paused: "Tudo em pausa, capitão.",
-    offline: "Conecte uma assinatura em Equipe.",
+    noSubscription: workChatCopy["pt-BR"].noSubscription,
     unavailable: "A máquina ou a assinatura está indisponível.",
     empty: "Conectar assinatura",
     board: "A bordo",

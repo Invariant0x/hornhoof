@@ -299,7 +299,8 @@ function LineFace({ line, whose, contacts, outsider }: { line: Line; whose: Whos
   return <Face contact={contact ?? { name, role: "", online: false, subscription: "" }} />;
 }
 
-/** Only a refusal of the file itself has words: the failure of a send gives back what was written, in silence. */
+/** Of a failed send only a refusal of the file itself, or a missing subscription, has words: any other gives back what
+    was written, in silence. */
 function fileRefusal(code: string | undefined, m: { sendRefused: (c: string) => string; refused: (c: string) => string }) {
   if (!code) return undefined;
   if (LETTER_CODES.has(code)) return m.sendRefused(code);
@@ -318,7 +319,7 @@ function Composer({ input, id, store, paused, actions, hidden }: ComposerProps) 
   const [held, setHeld] = useState(false);
   const can = store.canAttach(id);
   const mic = micInstead({ held, draft: thread.draft, files: thread.files.length, can: can && !thread.sending });
-  const refused = thread.error === "send" ? fileRefusal(thread.code, m) : undefined;
+  const refused = thread.error !== "send" ? undefined : thread.code === "noSubscription" ? t.noSubscription : fileRefusal(thread.code, m);
   const send = () => void store.send(id);
   return (
     <footer className={s.composer}>

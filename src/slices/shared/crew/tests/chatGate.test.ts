@@ -21,5 +21,6 @@ test("a connected agent can be chatted with", () => {
 test("pause and access come first, then the agent's connection", () => {
   expect(chatGate(directory, "a", { paused: true, canLink: false })).toEqual({ ok: false, reason: "paused" });
   expect(chatGate(directory, "a", { paused: false, canLink: false })).toEqual({ ok: false, reason: "noAccess" });
-  for (const id of ["b", "h", "nobody"]) expect(chatGate(directory, id, free)).toEqual({ ok: false, reason: "unavailable" });
+  expect(chatGate(directory, "b", free)).toEqual({ ok: false, reason: "noSubscription" });
+  for (const id of ["h", "nobody"]) expect(chatGate(directory, id, free)).toEqual({ ok: false, reason: "unavailable" });
 });
