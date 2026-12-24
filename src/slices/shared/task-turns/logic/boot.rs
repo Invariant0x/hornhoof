@@ -173,6 +173,7 @@ pub(super) fn run_now(calls: &dyn Calls, paused: bool, asked: Value) -> Result<(
     if paused {
         return Err("Компания на паузе");
     }
+    let remarked = asked["remark"].is_string();
     let due = calls
         .call("shared/assignments", "due", asked)
         .ok_or("Задачи сейчас недоступны")?;
@@ -182,8 +183,8 @@ pub(super) fn run_now(calls: &dyn Calls, paused: bool, asked: Value) -> Result<(
     let (held, told) = found(calls, std::slice::from_ref(letter)).remove(0);
     match told["state"].as_str() {
         Some("absent") => {}
-        // The letter is already there: the tick was first.
-        Some("waiting") if held["agent"] == letter["agent"] => return Ok(()),
+        // The letter is already there: the tick was first. It carries no remark written now, so that one is not told as taken.
+        Some("waiting") if held["agent"] == letter["agent"] && !remarked => return Ok(()),
         Some(_) => return Err("Агент уже выполняет эту задачу"),
         None => return Err("Ящик агента недоступен"),
     }

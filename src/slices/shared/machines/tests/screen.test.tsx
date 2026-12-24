@@ -294,3 +294,32 @@ test("F69: only a fresh check of the issued command can close the panel", async 
   expect(closed).not.toContain("install.sh");
   expect(closed).toContain('aria-expanded="false"');
 });
+
+test("F69: the panel opened again keeps a command nobody used and makes a new one after it was used", async () => {
+  const issue = vi.fn(codeFor("https://studio.example"));
+  let used = false;
+  await loaded({ issue });
+  const answer = globalThis.fetch;
+  let expiresAt: number | null = null;
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+    if (path.endsWith("/fleet/code") && init?.method !== "POST") return Response.json({ expiresAt: used ? null : expiresAt });
+    const response = await answer(path, init);
+    if (path.endsWith("/fleet/code")) expiresAt = (await response.clone().json()).expiresAt;
+    return response;
+  });
+  const again = async () => {
+    control(addButton).onClick?.();
+    draw();
+    control(addButton).onClick?.();
+    draw();
+    return settled();
+  };
+  control(addButton).onClick?.();
+  draw();
+  expect(await settled()).toContain("install.sh");
+  expect(await again()).toContain("install.sh");
+  expect(issue).toHaveBeenCalledTimes(1);
+  used = true;
+  expect(await again()).toContain("install.sh");
+  expect(issue).toHaveBeenCalledTimes(2);
+});

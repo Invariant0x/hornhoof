@@ -337,15 +337,22 @@ pub(super) fn due(
     letters
 }
 
-/// The letters of the tasks held by hand or cancelled: what of them still waits in a box is taken off.
+/// The letters of the tasks held by hand, cancelled or closed before their turn: what of them still waits in a box is
+/// taken off, a closed task is not worked on.
 pub(super) fn held(board: &Value, crew: &Value, excluded: &BTreeSet<String>) -> Vec<Value> {
     rows(board, "items")
-        .filter(|task| matches!(task["status"].as_str(), Some("blocked" | "cancelled")))
+        .filter(|task| {
+            matches!(
+                task["status"].as_str(),
+                Some("blocked" | "cancelled" | "done")
+            )
+        })
         .flat_map(|task| {
             rows(task, "ownerIds")
                 .filter_map(Value::as_str)
                 .filter(|id| worker_is(task, id, crew, excluded))
                 .map(|agent| work_letter(board, task, agent, None))
+                .filter(|letter| task["status"] != "done" || letter["send"] == "free")
         })
         .map(|letter| json!({ "agent": letter["agent"], "id": letter["id"] }))
         .collect()

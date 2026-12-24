@@ -64,16 +64,7 @@ impl Default for Tasks {
                     super::super::resources(),
                 );
             },
-            captain: || {
-                app_platform::operations::call(
-                    "shared/membership",
-                    &service_account(),
-                    "person",
-                    json!({ "id": "captain" }),
-                    super::super::resources(),
-                )
-                .map_or(true, |person| person["active"] != false)
-            },
+            captain: || belongs("captain"),
             clear: || {
                 // Both are asked, whatever the first answers.
                 let providers = app_platform::operations::call(
@@ -94,6 +85,18 @@ impl Default for Tasks {
             },
         }
     }
+}
+
+/// Only membership's own no is a no: a question it did not answer takes nothing from anybody.
+pub(super) fn belongs(person: &str) -> bool {
+    app_platform::operations::call(
+        "shared/membership",
+        &service_account(),
+        "person",
+        json!({ "id": person }),
+        super::super::resources(),
+    )
+    .map_or(true, |person| person["active"] != false)
 }
 
 /// The session and the token of an order that carries a task's package.

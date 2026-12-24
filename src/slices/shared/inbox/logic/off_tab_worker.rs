@@ -349,7 +349,6 @@ async fn process_agent(state: InboxState, runner: Arc<dyn OffTabRunner>, agent_i
     };
     let ctx = BatchCtx {
         state: &state,
-        runner: runner.as_ref(),
         agent_id: &agent_id,
         batch: &batch,
     };
@@ -402,7 +401,6 @@ async fn process_agent(state: InboxState, runner: Arc<dyn OffTabRunner>, agent_i
 
 struct BatchCtx<'a> {
     state: &'a InboxState,
-    runner: &'a dyn OffTabRunner,
     agent_id: &'a str,
     batch: &'a ClaimedBatch,
 }
@@ -500,21 +498,6 @@ impl BatchCtx<'_> {
     }
 
     async fn settle_reply(&self, reply: TaskReply) {
-        let binding_ok = !self.state.is_excluded(self.agent_id)
-            && self
-                .runner
-                .current_binding(self.agent_id)
-                .await
-                .is_some_and(|b| bindings_match(&b, &self.batch.binding));
-        if !binding_ok {
-            self.fail(
-                "Привязка агента изменилась во время обработки",
-                Some("binding_changed_during"),
-                true,
-            )
-            .await;
-            return;
-        }
         let trimmed = reply.text.trim();
         if trimmed.is_empty() {
             self.fail("Агент вернул пустой ответ", Some("empty_reply"), true)

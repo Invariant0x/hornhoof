@@ -1,18 +1,12 @@
-import { afterEach, expect, test, vi } from "vitest";
+import { expect, test } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { parseOverview } from "../ui/web/client";
-import { connectorFor, readOverview } from "../ui/web/connector";
+import { connectorFor } from "../ui/web/connector";
 import { words } from "../ui/web/copy";
-
-afterEach(() => vi.unstubAllGlobals());
 
 const open = () => {};
 const working = parseOverview({ ready: true, status: "running", bot: { username: "hornbot" } });
 const linked = parseOverview({ ready: true, status: "running", bot: { username: "hornbot" }, linked: true });
-
-function answer(status: number, body: unknown) {
-  vi.stubGlobal("fetch", async () => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } }));
-}
 
 test("there is no connector until the integration works", () => {
   expect(connectorFor(undefined, open)).toBeUndefined();
@@ -22,14 +16,7 @@ test("there is no connector until the integration works", () => {
   expect(connectorFor({ ...working, status: "token_revoked" }, open)).toBeUndefined();
 });
 
-test("a viewer without rights gets no connector", async () => {
-  answer(403, { code: "forbidden" });
-  await expect(readOverview("/api/shared/telegram")).resolves.toBeUndefined();
-  answer(401, { code: "unauthorized" });
-  await expect(readOverview("/api/shared/telegram")).resolves.toBeUndefined();
-});
-
-test("the connector follows the viewer's link and the bot's faults, and the logo is decorative", async () => {
+test("the connector follows the viewer's link and the bot's faults, and the logo is decorative", () => {
   const ready = connectorFor(working, open);
   expect(ready?.id).toBe("telegram");
   expect(ready?.state).toBe("ready");
@@ -40,8 +27,6 @@ test("the connector follows the viewer's link and the bot's faults, and the logo
   for (const copy of Object.values(words)) expect(copy.title).toBe("Telegram");
   const Mark = ready?.Logo;
   expect(Mark && renderToStaticMarkup(<Mark />)).toContain('aria-hidden="true"');
-  answer(200, { ready: true, status: "running", bot: { username: "hornbot" } });
-  expect(connectorFor(await readOverview("/api/shared/telegram"), open)).toMatchObject({ id: "telegram", state: "ready" });
 });
 
 const admin = {

@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import type { Connector } from "../ui/web";
+import type { Connector } from "#controls";
 import { workChatHtml as html, workChatProps as props } from "./workChatRender";
 
 const Logo = () => <svg data-logo="tg" />;

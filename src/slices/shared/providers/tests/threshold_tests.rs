@@ -3,46 +3,8 @@
 use super::*;
 use serde_json::{Value, json};
 
-const NOW: i64 = 1_000_000;
-
 fn window(percent: f64, reset: Value) -> Value {
     json!({"minutes": 300, "percent": percent, "reset": reset})
-}
-
-#[test]
-fn the_fullest_window_counts_one_past_its_reset_does_not_and_one_without_a_reset_does() {
-    let figures = json!({"windows": [
-        window(40.0, json!(NOW + 10)),
-        window(70.0, json!(NOW + 10)),
-        window(99.0, json!(NOW - 1)),
-    ]});
-    assert_eq!(used(&figures, false, NOW), Some(70.0));
-    let idle = json!({"windows": [window(0.0, Value::Null)]});
-    assert_eq!(used(&idle, false, NOW), Some(0.0));
-    let unread = json!({"windows": [window(60.0, Value::Null), window(10.0, json!(NOW + 10))]});
-    assert_eq!(used(&unread, false, NOW), Some(60.0));
-    let over = json!({"windows": [window(99.0, json!(NOW))]});
-    assert_eq!(used(&over, false, NOW), None);
-    assert_eq!(used(&json!({"available": false}), false, NOW), None);
-}
-
-#[test]
-fn only_the_primary_group_counts() {
-    let group = |name: &str, percent: f64| json!({"name": name, "windows": [window(percent, json!(NOW + 10))]});
-    let figures = json!({
-        "windows": [window(100.0, json!(NOW + 10))],
-        "groups": [group("Claude and GPT", 90.0), group("GEMINI models", 20.0)],
-    });
-    assert_eq!(used(&figures, true, NOW), Some(20.0));
-    assert_eq!(used(&figures, false, NOW), Some(90.0));
-    let other = json!({"groups": [group("Geminids", 90.0)]});
-    assert_eq!(used(&other, true, NOW), None);
-    // The first group that has a figure still running.
-    let later = json!({"groups": [
-        {"name": "Spent", "windows": [window(99.0, json!(NOW - 1))]},
-        group("Running", 30.0),
-    ]});
-    assert_eq!(used(&later, false, NOW), Some(30.0));
 }
 
 fn target(id: &str) -> Target {
@@ -117,6 +79,7 @@ async fn a_profile_the_limit_refused_is_held_until_its_reset() {
     limits.used_up(&target.id, now() + 60);
     assert!(holds(None, &limits, &target));
     assert_eq!(entry(&limits, &target)["percent"], 100.0);
+    assert_eq!(told(&limits, "spent", json!({}))["spent"], true);
     limits.used_up(&target.id, now() - 1);
     assert!(!holds(None, &limits, &target));
     limits.used_up(&target.id, now() + 60);

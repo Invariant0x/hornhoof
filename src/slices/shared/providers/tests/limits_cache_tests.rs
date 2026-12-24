@@ -225,6 +225,8 @@ async fn the_last_figures_are_answered_at_once_after_a_restart_and_outlive_a_fai
     let ended = json!({"available": false, "status": "signed_out", "windows": []});
     let said = second.read("p1", || async { ended.clone() }).await;
     assert_eq!(said, ended);
+    hand.advance(TTL);
+    assert!(second.stored("p1").is_none());
     // Another account: nothing of the old one is left, here or after a restart.
     second.forget("p1");
     assert!(second.stored("p1").is_none());

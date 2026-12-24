@@ -16,10 +16,14 @@ pub(crate) mod model;
 #[path = "structure.rs"]
 mod structure;
 
-use app_core::access::{Access, Principal};
+use app_core::access::Access;
 use app_core::clock::now_ms;
 use app_core::relay;
-use app_platform::{documents::CREW_PREFIX, ports::Port};
+use app_platform::{
+    access::{local_owner, person},
+    errors::{Refusal, body, coded},
+    ports::{Port, company::Records},
+};
 use axum::{
     Extension, Json, Router,
     extract::{DefaultBodyLimit, Path, State, rejection::JsonRejection},
@@ -34,23 +38,15 @@ use std::{
     time::Duration,
 };
 
-type Failure = (StatusCode, Json<Value>);
-type Answer = Result<(StatusCode, Json<Value>), Failure>;
-
-fn fail(status: StatusCode, code: &str) -> Failure {
-    (status, Json(json!({ "error": code })))
-}
-
-fn ok(value: Value) -> Answer {
-    Ok((StatusCode::OK, Json(value)))
-}
+type Failure = Refusal;
+type Answer = Result<Json<Value>, Failure>;
 
 fn storage() -> Failure {
-    fail(StatusCode::SERVICE_UNAVAILABLE, "storage_unavailable")
+    coded(StatusCode::SERVICE_UNAVAILABLE, "storage_unavailable")
 }
 
 fn unreachable() -> Failure {
-    fail(StatusCode::SERVICE_UNAVAILABLE, "telegram_unreachable")
+    coded(StatusCode::SERVICE_UNAVAILABLE, "telegram_unreachable")
 }
 
 fn shared() -> Option<Arc<Engine>> {
@@ -61,7 +57,10 @@ fn shared() -> Option<Arc<Engine>> {
             Engine::new(Parts {
                 keep: Arc::new(files),
                 bots: bot::live(),
-                directory: Arc::new(live::Records),
+                directory: Arc::new(Records {
+                    membership: live::MEMBERSHIP,
+                    resources: super::resources(),
+                }),
                 receive: app_platform::ports::incoming::receiver(
                     "shared/message-media",
                     super::resources(),
@@ -133,35 +132,6 @@ pub(crate) fn routes(engine: Arc<Engine>) -> Router {
         .with_state(engine)
 }
 
-/// The signed-in person and whether they came through a public link (`access.external`).
-fn person(access: Option<Extension<Access>>) -> Result<(Principal, bool), Failure> {
-    let Some(Extension(access)) = access else {
-        return Err(fail(StatusCode::UNAUTHORIZED, "unauthorized"));
-    };
-    let user = access
-        .user
-        .ok_or_else(|| fail(StatusCode::UNAUTHORIZED, "unauthorized"))?;
-    if user.id.starts_with(CREW_PREFIX) || user.id.trim().is_empty() {
-        return Err(fail(StatusCode::FORBIDDEN, "forbidden"));
-    }
-    Ok((user, access.external))
-}
-
-/// The owner, on the local address only: the bot.
-fn owner(access: Option<Extension<Access>>) -> Result<Principal, Failure> {
-    let (user, external) = person(access)?;
-    if external || !user.owner {
-        return Err(fail(StatusCode::FORBIDDEN, "forbidden"));
-    }
-    Ok(user)
-}
-
-fn body<T>(input: Result<Json<T>, JsonRejection>) -> Result<T, Failure> {
-    input
-        .map(|Json(v)| v)
-        .map_err(|_| fail(StatusCode::BAD_REQUEST, "bad_request"))
-}
-
 async fn overview(State(engine): State<Arc<Engine>>, access: Option<Extension<Access>>) -> Answer {
     let (me, external) = person(access)?;
     let token = engine.keep().token().is_some();
@@ -199,7 +169,7 @@ async fn overview(State(engine): State<Arc<Engine>>, access: Option<Extension<Ac
             out
         })
         .map_err(|_| storage())?;
-    ok(out)
+    Ok(Json(out))
 }
 
 #[derive(Deserialize)]
@@ -218,14 +188,14 @@ async fn nick(
 ) -> Answer {
     let (me, external) = person(access)?;
     if (me.owner && external) || (!me.owner && member != me.id) {
-        return Err(fail(StatusCode::FORBIDDEN, "forbidden"));
+        return Err(coded(StatusCode::FORBIDDEN, "forbidden"));
     }
     let nick = model::nick_of(&body(input)?.nick)
-        .ok_or_else(|| fail(StatusCode::BAD_REQUEST, "nick_invalid"))?;
+        .ok_or_else(|| coded(StatusCode::BAD_REQUEST, "nick_invalid"))?;
     let (name, owner) = engine
         .account(&member)
-        .ok_or_else(|| fail(StatusCode::SERVICE_UNAVAILABLE, "membership_unavailable"))?
-        .ok_or_else(|| fail(StatusCode::NOT_FOUND, "not_found"))?;
+        .ok_or_else(|| coded(StatusCode::SERVICE_UNAVAILABLE, "membership_unavailable"))?
+        .ok_or_else(|| coded(StatusCode::NOT_FOUND, "not_found"))?;
     // A nick belongs to one person; one who has left the project holds none.
     let holder = engine
         .read(|s| {
@@ -238,7 +208,7 @@ async fn nick(
     if let Some(holder) = &holder
         && !matches!(engine.account(holder), Some(None))
     {
-        return Err(fail(StatusCode::CONFLICT, "telegram_taken"));
+        return Err(coded(StatusCode::CONFLICT, "telegram_taken"));
     }
     engine
         .change(|s| {
@@ -250,7 +220,7 @@ async fn nick(
         })
         .map_err(|_| storage())?;
     engine.brought.store(0, Ordering::Relaxed);
-    ok(json!({}))
+    Ok(Json(json!({})))
 }
 
 #[derive(Deserialize)]
@@ -264,16 +234,16 @@ async fn connect(
     access: Option<Extension<Access>>,
     input: Result<Json<Connect>, JsonRejection>,
 ) -> Answer {
-    owner(access)?;
+    local_owner(access)?;
     let token = body(input)?.token.trim().to_owned();
     if !bot::token_shape(&token) {
-        return Err(fail(StatusCode::BAD_REQUEST, "token_invalid"));
+        return Err(coded(StatusCode::BAD_REQUEST, "token_invalid"));
     }
     let api = engine.api_for(&token);
     let me = match api.call("getMe", json!({})).await {
         Ok(me) => me,
         Err(e) if matches!(e.code, Some(401 | 404)) => {
-            return Err(fail(StatusCode::BAD_REQUEST, "token_invalid"));
+            return Err(coded(StatusCode::BAD_REQUEST, "token_invalid"));
         }
         Err(_) => return Err(unreachable()),
     };
@@ -282,7 +252,7 @@ async fn connect(
         me["username"].as_str(),
         me["is_bot"].as_bool() == Some(true),
     ) else {
-        return Err(fail(StatusCode::BAD_REQUEST, "token_invalid"));
+        return Err(coded(StatusCode::BAD_REQUEST, "token_invalid"));
     };
     api.call("deleteWebhook", json!({ "drop_pending_updates": false }))
         .await
@@ -290,19 +260,21 @@ async fn connect(
     engine
         .keep()
         .set_token(Some(&token))
-        .map_err(|_| fail(StatusCode::SERVICE_UNAVAILABLE, "no_private_storage"))?;
+        .map_err(|_| coded(StatusCode::SERVICE_UNAVAILABLE, "no_private_storage"))?;
     let replaced = engine
         .change(|s| s.set_bot(id, username))
         .map_err(|_| storage())?;
     engine.set_status("idle");
-    ok(json!({ "bot": { "username": username }, "replaced": replaced }))
+    Ok(Json(
+        json!({ "bot": { "username": username }, "replaced": replaced }),
+    ))
 }
 
 async fn disconnect(
     State(engine): State<Arc<Engine>>,
     access: Option<Extension<Access>>,
 ) -> Answer {
-    owner(access)?;
+    local_owner(access)?;
     let _ = engine.keep().set_token(None);
     engine
         .change(|s| {
@@ -318,7 +290,7 @@ async fn disconnect(
             s.replies.clear();
         })
         .map_err(|_| storage())?;
-    ok(json!({ "bot": null }))
+    Ok(Json(json!({ "bot": null })))
 }
 
 #[cfg(test)]

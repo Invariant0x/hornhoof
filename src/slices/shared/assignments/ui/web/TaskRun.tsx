@@ -83,7 +83,7 @@ export default function TaskRun({
   const running = runningTask === item.id;
   const disabled = !!runningTask || paused;
   const date = output && new Date(output.at);
-  const ready = run && !item.action && (item.status === "active" || item.status === "pending");
+  const ready = run && (item.status === "active" || item.status === "pending");
   const hasAgent = item.ownerIds.some((id) => index.people.get(id)?.kind === "agent");
   const hasText = !!output && output.text.trim().length > 0;
   const html = output ? wholeHtmlDocument(output.text) : null;

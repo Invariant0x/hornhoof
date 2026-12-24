@@ -103,7 +103,6 @@ describe("F91: the hand-in of the executor's turn", () => {
         assignOnly={false}
         canWrite
         owner
-        guided={false}
         close={() => undefined}
         save={() => undefined}
         accept={() => undefined}
@@ -123,7 +122,6 @@ describe("F91: the hand-in of the executor's turn", () => {
         assignOnly={false}
         canWrite
         owner
-        guided={false}
         close={() => undefined}
         save={() => undefined}
         accept={() => undefined}

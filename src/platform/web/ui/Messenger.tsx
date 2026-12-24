@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useState, type ComponentType, type ReactNode, type SVGProps } from "react";
 import { useCopy, type Copy } from "#locale";
 import { Button, ButtonLink, CutFrame } from "./controls";
 import s from "./messenger.module.css";
@@ -66,6 +66,44 @@ export function messengerWords(service: string) {
       errors: { storage_unavailable: "Armazenamento indisponível.", failed: "Algo deu errado." },
     },
   };
+}
+
+/** The words of a failure by its code. */
+export function messengerError(errors: Record<string, string>, code: string | null): string | null {
+  if (!code) return null;
+  return errors[code] ?? errors.failed ?? code;
+}
+
+/** What the Centre of communication draws for a messenger: a button with the mark, the name and a state. */
+export type Connector = Readonly<{
+  id: "telegram" | "slack";
+  label: string;
+  Logo: ComponentType<SVGProps<SVGSVGElement>>;
+  /** `setup`: it does not work yet and only the local owner sees it, to open the setup. */
+  state: "setup" | "ready" | "linked" | "error";
+  open: () => void;
+}>;
+
+/** The overview of a messenger for its connector, read again every half a minute; a refusal is nothing to show.
+    `load` is one and the same function on every render. */
+export function useMessengerOverview<T>(load: () => Promise<T>, paused: boolean): T | undefined {
+  const [overview, setOverview] = useState<T>();
+  useEffect(() => {
+    let alive = true;
+    const read = () => {
+      const show = (next: T | undefined) => {
+        if (alive) setOverview(next);
+      };
+      void load().then(show, () => show(undefined));
+    };
+    read();
+    const timer = setInterval(read, 30_000);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [load, paused]);
+  return overview;
 }
 
 export type MessengerCardProps = {

@@ -5,9 +5,13 @@ use super::engine::{Engine, INBOX, Refusal};
 use super::model::Link;
 use super::outflow::escaped;
 use super::web::{WebApi, WebError};
-use super::{Answer, body, fail, ok, owner, storage};
+use super::{Answer, storage};
 use app_core::access::Access;
-use app_platform::ports::company::principal;
+use app_platform::{
+    access::local_owner,
+    errors::{body, coded},
+    ports::company::principal,
+};
 use axum::{
     Extension, Json,
     extract::{State, rejection::JsonRejection},
@@ -136,9 +140,7 @@ pub(super) async fn seen(engine: &Engine) -> Result<Seen, WebError> {
     let company = engine.company().ok_or_else(WebError::unreachable)?;
     let mut people = Vec::new();
     for (member, link) in links {
-        let person = engine
-            .person(&member, &link)
-            .ok_or_else(WebError::unreachable)?;
+        let person = engine.person(&member).ok_or_else(WebError::unreachable)?;
         let mut groups = Vec::new();
         if person.active {
             let principal = principal(&member, &link.name, person.owner);
@@ -246,7 +248,7 @@ async fn threads(
     member: &str,
     link: &Link,
 ) -> Result<(), WebError> {
-    let active = engine.person(member, link).is_some_and(|p| p.active);
+    let active = engine.person(member).is_some_and(|p| p.active);
     let Some(reach) = engine.directory.reachable(member).filter(|_| active) else {
         return Ok(());
     };
@@ -440,14 +442,14 @@ pub(super) async fn repeat(
     access: Option<Extension<Access>>,
     input: Result<Json<Press>, JsonRejection>,
 ) -> Answer {
-    owner(access)?;
+    local_owner(access)?;
     if (engine.paused)() {
-        return Err(fail(StatusCode::LOCKED, "paused"));
+        return Err(coded(StatusCode::LOCKED, "paused"));
     }
     let press = body(input)?;
     let api = engine
         .api()
-        .ok_or_else(|| fail(StatusCode::CONFLICT, "no_app"))?;
+        .ok_or_else(|| coded(StatusCode::CONFLICT, "no_app"))?;
     engine
         .change(|s| {
             s.consent.send = true;
@@ -456,5 +458,7 @@ pub(super) async fn repeat(
             }
         })
         .map_err(|_| storage())?;
-    ok(json!({ "created": bring(&engine, api.as_ref()).await }))
+    Ok(Json(
+        json!({ "created": bring(&engine, api.as_ref()).await }),
+    ))
 }

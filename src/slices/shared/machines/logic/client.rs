@@ -102,7 +102,7 @@ pub struct Client {
     pub machine_id: String,
     pub name: String,
     pub share: Share,
-    /// What this computer said of itself in the Join; Hello says it again.
+    /// What this computer said of itself in the Join; Hello says it when the host tells nothing newer.
     pub host: Host,
 }
 
@@ -122,6 +122,23 @@ pub struct JoinSource {
 }
 /// What the launcher sets for this computer: its name in the fleet, its cores and its memory (bytes), and the shares it gives.
 pub const ENV_NAME: &str = "HORNHOOF_MACHINE_NAME";
+fn number(env: &HostEnv, variable: &str) -> Option<u64> {
+    let number = env(variable)?.parse().ok()?;
+    (number > 0).then_some(number)
+}
+fn host_of(env: &HostEnv) -> Option<Host> {
+    Some(Host {
+        cpus: u32::try_from(number(env, ENV_CPUS)?).ok()?,
+        mem_bytes: number(env, ENV_MEMORY)?,
+    })
+}
+fn share_of(env: &HostEnv) -> Option<Share> {
+    let percent = |variable| u8::try_from(number(env, variable)?).ok();
+    Some(Share {
+        cpu_percent: percent(ENV_CPU_PERCENT)?,
+        ram_percent: percent(ENV_RAM_PERCENT)?,
+    })
+}
 pub fn hardware(env: &HostEnv) -> Option<super::protocol::Hardware> {
     serde_json::from_str::<super::protocol::Hardware>(&env("HORNHOOF_HOST_HARDWARE")?)
         .ok()
@@ -175,17 +192,8 @@ impl JoinSource {
             }),
             machine: Arc::new(move || {
                 let name = described(ENV_NAME).filter(|name| !name.is_empty())?;
-                let number = |variable: &str| {
-                    described(variable)
-                        .and_then(|text| text.parse::<u64>().ok())
-                        .filter(|number| *number > 0)
-                };
-                let cpus = u32::try_from(number(ENV_CPUS)?).ok()?;
-                let mem_bytes = number(ENV_MEMORY)?;
-                Some(Described {
-                    name,
-                    host: Host { cpus, mem_bytes },
-                })
+                let host = host_of(&described)?;
+                Some(Described { name, host })
             }),
             used: Arc::new(move || {
                 let _ = forgotten.remove_file(JOIN_FILE);
@@ -414,14 +422,16 @@ impl Directory {
         // Taken before the exchange: a ship put back to an earlier version refuses the hello that names one,
         // and the next round must not name it.
         let named = self.ship_named.swap(false, Relaxed);
+        // The launcher makes the container anew with other shares; the join is not repeated for that.
+        let env = self.host_env();
         let hello = self
             .exchange(
                 &client.server,
                 &server,
                 Command::Hello {
-                    hardware: hardware(&self.host_env()),
-                    share: client.share,
-                    host: client.host,
+                    hardware: hardware(&env),
+                    share: share_of(&env).unwrap_or(client.share),
+                    host: host_of(&env).unwrap_or(client.host),
                     // Only to a ship that knows the word: an earlier one refuses a hello that has it.
                     version: named.then(|| env!("CARGO_PKG_VERSION").to_owned()),
                 },

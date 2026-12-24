@@ -234,12 +234,8 @@ async fn a_machine_that_refused_or_answered_what_is_no_reply_is_told_without_one
     let ((got, _), ()) = tokio::join!(chat_with(&w, numbered("l-own")), async {
         let order = next_order(&w.server, &w.machine).await;
         let id = order["order"].as_str().unwrap();
-        let crew = w.server.crew().unwrap().read().unwrap();
         w.server
-            .update(|book| {
-                book.fleet
-                    .refuse_call(&crew, &w.id, id, 413, "reply-too-large")
-            })
+            .update(|book| book.fleet.refuse_call(&w.id, id, 413, "reply-too-large"))
             .unwrap();
     });
     assert_eq!(got.as_u16(), 413);

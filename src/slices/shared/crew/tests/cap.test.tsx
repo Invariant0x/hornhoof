@@ -230,6 +230,9 @@ test("F45: a reserve with unknown usage is promised nothing until agents already
   // The server moved them while the figure was known and does not bring them back over an unknown one.
   const away = { ...agent, subscriptionId: "b", homeSubscriptionId: "a" };
   expect(detail(team({ cap: 40, reserveId: "b" }, [unknown], [away]))).toContain(onSpare);
+  // Who was excluded is moved by nobody, and holds nobody back.
+  const gone = { ...agent, id: "gone", excluded: { by: "owner", at: 1 } };
+  expect(detail(team({ cap: 40, reserveId: "b" }, [unknown], [away, gone]))).toContain(onSpare);
   // A key tells no usage, so the server moves to it at once.
   expect(detail(team({ cap: 40, reserveId: "b" }, [{ ...unknown, provider: "API" }]))).toContain(onSpare);
 });

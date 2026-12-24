@@ -79,7 +79,7 @@ async fn groups(
 ) -> Result<Vec<(String, String)>, &'static str> {
     const UNKNOWN: &str = "membership_unavailable";
     let company = engine.company().ok_or(UNKNOWN)?;
-    let person = engine.person(member, link).ok_or(UNKNOWN)?;
+    let person = engine.person(member).ok_or(UNKNOWN)?;
     let principal = principal(member, &link.name, person.owner);
     let answer = company
         .ask(principal, INBOX, Method::GET, "groups".into(), None)
@@ -105,8 +105,8 @@ async fn private_topics(
     member: &str,
     link: &Link,
 ) -> Result<(), &'static str> {
-    let active = engine.person(member, link).is_some_and(|p| p.active);
-    let Some(reachable) = engine.reachable(member, link).filter(|_| active) else {
+    let active = engine.person(member).is_some_and(|p| p.active);
+    let Some(reachable) = engine.reachable(member).filter(|_| active) else {
         return Ok(());
     };
     for agent in reachable {
@@ -325,7 +325,7 @@ impl Engine {
             return;
         };
         for (member, link) in links {
-            let Some(person) = self.person(&member, &link).filter(|p| p.active) else {
+            let Some(person) = self.person(&member).filter(|p| p.active) else {
                 continue;
             };
             for agent in &agents {

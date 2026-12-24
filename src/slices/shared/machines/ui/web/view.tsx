@@ -317,13 +317,13 @@ export default function View({ detailId, onChange, onResources, installerOrigin,
     setWarning(undefined);
     setNotice(undefined);
     if (adding) return;
-    if (issued && issued.expiresAt * 1000 > Date.now() &&
-        lineFor(issued, cpu, ram, windows)) return;
-    prepareCommand();
+    prepareCommand(issued);
   }
-  function prepareCommand() {
+  function prepareCommand(shown?: Issued) {
     setIssued(undefined);
     void run(async () => {
+      // A command that was already copied stays good; one that a computer has used while the panel was closed does not come back.
+      if (shown && lineFor(shown, cpu, ram, windows) && (await fleetCode()).expiresAt === shown.expiresAt) return setIssued(shown);
       await ensureAddress?.();
       const current = await issueCode();
       setIssued(installerOrigin ? { ...current, installer: installerOrigin } : current);
@@ -381,7 +381,7 @@ export default function View({ detailId, onChange, onResources, installerOrigin,
           setCpu={(value) => { setCpu(value); setNotice(undefined); }}
           setRam={(value) => { setRam(value); setNotice(undefined); }}
           issued={issued}
-          retry={prepareCommand}
+          retry={() => prepareCommand()}
           warning={warning}
           busy={busy}
           copied={notice === "copied"}

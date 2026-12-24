@@ -52,10 +52,8 @@ test("combines assignment, participant subscription, status and multiword search
   expect(view.map((r) => r.item.id)).toEqual(["work"]);
   expect(directoryIndex(team, items).current.get("b")).toHaveLength(2);
 });
-test("an external action or guided step can only be reassigned", () => {
+test("assigning changes only the executors and adds no task", () => {
   const draft = { ...task, title: "Changed", status: "done" as const, ownerIds: ["b", "b"] };
-  const external = { ...task, action: { id: "open", label: "Перейти" } };
-  expect(replaceItem([external], draft, false)).toEqual([{ ...external, ownerIds: ["b"] }]);
   expect(replaceItem([task], draft, true)).toEqual([{ ...task, ownerIds: ["b"] }]);
   expect(() => replaceItem([], draft, true)).toThrow();
 });
@@ -90,7 +88,6 @@ test("a new workspace starts with one creation action even without a goal", () =
   expect(first).toContain("Goals");
   expect(first).toContain("New task");
   expect(first).not.toMatch(/aria-haspopup="listbox"|type="search"/i);
-  expect(renderToStaticMarkup(<View guided onChange={() => {}} />)).not.toContain("New task");
   const [created] = replaceItem([], { ...task, ownerIds: [] }, false);
   expect(created?.title).toBe(task.title);
 });
@@ -144,7 +141,6 @@ test("execution requires an assigned agent with a connected profile on an online
   ).toEqual([]);
   expect(eligible(linked, { ...task, status: "done" })).toEqual([]);
   expect(eligible(linked, { ...task, status: "blocked" })).toEqual([]);
-  expect(eligible(linked, { ...task, action: { id: "next", label: "Open" } })).toEqual([]);
 });
 
 test("results stay attached on completion; the editor cannot create or overwrite one", () => {
@@ -266,21 +262,18 @@ test("staff without a subscription remain assignable and filterable without unlo
 });
 
 test("board uses shared CutFrame/Button without adding navigation tabs", () => {
-  const withAction: WorkItem = { ...task, action: { id: "open", label: "Continue" } };
   const html = renderToStaticMarkup(
     <View
       directory={linked}
-      items={[withAction]}
+      items={[task]}
       onChange={() => {}}
-      onAction={() => {}}
       onMeeting={() => {}}
       onSendToPhone={() => {}}
     />,
   );
   expect(html.match(/aria-pressed="/g)).toHaveLength(4);
-  expect(html).toContain("Continue");
   expect(html).toMatch(/<article class="[^"]*frame[^"]*card/);
-  expect(html).toMatch(/data-tone="secondary"[^>]*>Continue/);
+  expect(html).toMatch(/data-tone="primary"/);
 });
 
 test("isDueOn validates canonical real YYYY-MM-DD dates from 0001 to 9999 only", () => {

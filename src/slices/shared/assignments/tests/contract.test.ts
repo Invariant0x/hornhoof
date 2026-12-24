@@ -3,7 +3,7 @@ import { expect, test } from "vitest";
 
 // Parity with the server rule (`document.rs` test `contract_task_with_every_stored_field_is_accepted`):
 // the same stored fields, typed here by the contract and accepted there by the serde record.
-// A field added to one side only fails that side's test. `action` is client-only and never stored.
+// A field added to one side only fails that side's test.
 const stored = {
   id: "t1",
   goalId: "g1",

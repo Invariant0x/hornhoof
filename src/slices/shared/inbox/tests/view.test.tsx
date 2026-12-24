@@ -9,7 +9,6 @@ import InboxView, {
   createInbox,
   resolveBinding,
   resolveRecipient,
-  validateHierarchy,
   waitingWords,
 } from "../ui/web/view";
 import { fakeInbox, makeDirectory } from "./fakeServer";
@@ -143,7 +142,6 @@ describe("hierarchy routing", () => {
         { id: "b", name: "B", role: "Lead", kind: "agent", managerId: "a" },
       ],
     });
-    expect(validateHierarchy(dir)).toMatchObject({ ok: false });
     expect(resolveRecipient(dir, "a", decision, crew)).toMatchObject({
       ok: false,
       reason: "cycle",

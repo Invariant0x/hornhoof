@@ -2,8 +2,8 @@
 //! a company with the people the test names, and the inbox as a recorder. Nothing here reaches the network.
 
 use super::super::{
-    engine::{Agent, Company, Directory, Fut, Keep, Reach, Verdict},
-    model::{Link, Person, State},
+    engine::{Agent, Company, Directory, Fut, Keep, Reach},
+    model::{Person, State},
     web::{Bytes, Clients, Reply, WebApi, WebError, refused_file},
 };
 use app_core::access::Principal;
@@ -202,13 +202,13 @@ impl Keep for Memory {
     }
 }
 
-/// The company as the test says it is. A question nobody answered is `Unavailable`, as in the server before
+/// The company as the test says it is. A question nobody answered is `None`, as in the server before
 /// membership declares the operation.
 #[derive(Default)]
 pub struct People {
     pub persons: Mutex<BTreeMap<String, Person>>,
-    pub reach: Mutex<BTreeMap<(String, String), Verdict>>,
-    pub join: Mutex<BTreeMap<(String, String), Verdict>>,
+    pub reach: Mutex<BTreeMap<(String, String), Option<bool>>>,
+    pub join: Mutex<BTreeMap<(String, String), Option<bool>>>,
     pub reachable: Mutex<BTreeMap<String, Reach>>,
     pub agents: Mutex<Vec<Agent>>,
     /// The records of the crew cannot be read right now.
@@ -228,7 +228,7 @@ impl People {
         for ((who, key), verdict) in lock(&self.join).iter() {
             match verdict {
                 _ if who != member => {}
-                Verdict::Allowed => {
+                Some(true) => {
                     let id = key.trim_start_matches("group:");
                     let name = names
                         .iter()
@@ -236,8 +236,8 @@ impl People {
                         .map(|(_, n)| n.as_str());
                     groups.push(json!({ "id": id, "name": name.unwrap_or(id) }));
                 }
-                Verdict::Denied(_) => {}
-                Verdict::Unavailable => return Err(()),
+                Some(false) => {}
+                None => return Err(()),
             }
         }
         Ok((200, json!({ "groups": groups })))
@@ -247,15 +247,16 @@ impl People {
         lock(&self.agents).push(Agent {
             id: id.to_owned(),
             name: name.to_owned(),
+            role: String::new(),
             binding: json!({ "profileId": format!("p-{id}") }),
         });
     }
 
-    pub fn may_reach(&self, member: &str, agent: &str, verdict: Verdict) {
+    pub fn may_reach(&self, member: &str, agent: &str, verdict: Option<bool>) {
         lock(&self.reach).insert((member.to_owned(), agent.to_owned()), verdict);
     }
 
-    pub fn may_join(&self, member: &str, conversation: &str, verdict: Verdict) {
+    pub fn may_join(&self, member: &str, conversation: &str, verdict: Option<bool>) {
         lock(&self.join).insert((member.to_owned(), conversation.to_owned()), verdict);
     }
 
@@ -265,26 +266,21 @@ impl People {
 }
 
 impl Directory for People {
-    fn person(&self, member: &str, _: &Link) -> Option<Person> {
-        lock(&self.persons).get(member).cloned()
+    fn agents(&self) -> Option<Vec<Agent>> {
+        (!self.unread.load(Ordering::Relaxed)).then(|| lock(&self.agents).clone())
     }
 
-    fn may_reach(&self, member: &str, agent: &str) -> Verdict {
-        lock(&self.reach)
-            .get(&(member.to_owned(), agent.to_owned()))
-            .cloned()
-            .unwrap_or(Verdict::Unavailable)
+    fn account(&self, member: &str) -> Option<Option<(String, bool)>> {
+        let person = lock(&self.persons).get(member).copied()?;
+        Some(person.active.then(|| (member.to_owned(), person.owner)))
+    }
+
+    fn may_reach(&self, member: &str, agent: &str) -> Option<bool> {
+        *lock(&self.reach).get(&(member.to_owned(), agent.to_owned()))?
     }
 
     fn reachable(&self, member: &str) -> Option<Reach> {
         lock(&self.reachable).get(member).cloned()
-    }
-
-    fn agent(&self, id: &str) -> Result<Option<Agent>, ()> {
-        if self.unread.load(Ordering::Relaxed) {
-            return Err(());
-        }
-        Ok(lock(&self.agents).iter().find(|a| a.id == id).cloned())
     }
 }
 

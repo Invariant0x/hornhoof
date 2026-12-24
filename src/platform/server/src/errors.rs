@@ -7,6 +7,7 @@
 use crate::storage::StoreError;
 use axum::{
     Json,
+    extract::rejection::JsonRejection,
     http::StatusCode,
     response::{IntoResponse, Response},
 };
@@ -22,6 +23,18 @@ pub(crate) fn refusal(status: StatusCode, code: &str, message: &str) -> Refusal 
         "refusal code must be snake_case: {code:?}"
     );
     (status, Json(json!({ "error": message, "code": code })))
+}
+
+/// A refusal of a route whose client has the words: the code stands for the text too.
+pub fn coded(status: StatusCode, code: &str) -> Refusal {
+    refusal(status, code, code)
+}
+
+/// The JSON body of a request, or `bad_request`.
+pub fn body<T>(input: Result<Json<T>, JsonRejection>) -> Result<T, Refusal> {
+    input
+        .map(|Json(value)| value)
+        .map_err(|_| coded(StatusCode::BAD_REQUEST, "bad_request"))
 }
 
 /// A refusal of a slice's route: its status, the stable `code` and the slice's own words.

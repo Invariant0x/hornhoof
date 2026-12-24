@@ -190,18 +190,6 @@
   width: 21px;
   height: 21px;
 }
-.badge[data-provider="ChatGPT"] {
-  background: #173c42;
-  color: #8dead4;
-}
-.badge[data-provider="Claude"] {
-  background: #443135;
-  color: #ffbc97;
-}
-.badge[data-provider="Hornhoof"] {
-  background: #363459;
-  color: #c8b4ff;
-}
 .state {
   display: flex;
   align-items: center;

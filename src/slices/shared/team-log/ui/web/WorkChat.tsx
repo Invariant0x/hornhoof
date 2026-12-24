@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { Button } from "#controls";
+import { Button, type Connector } from "#controls";
 import { useCopy } from "#locale";
 import type { GroupMessages, Receipt } from "@contract";
 import {
@@ -16,7 +16,6 @@ import {
   type PaneState,
   type ThreadKey,
 } from "./workChatState";
-import type { Connector } from "./Connectors";
 import type { MediaPorts } from "./attachments";
 import { ReadMarks } from "./readMarks";
 import { DeliveryNotes } from "./deliveryNotes";

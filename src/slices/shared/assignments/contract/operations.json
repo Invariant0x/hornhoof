@@ -32,7 +32,7 @@
       "remark": "optional with taskId: the owner's remark on the result"
     },
     "output": {
-      "letters": "[{ agent, id, text, send: free | now | never, turn?: work, taskId?, taken?, also? }] in board order; free is sent only to an agent with no waiting letter","held": "without taskId: [{ agent, id }] of the letters of tasks that are blocked or cancelled, to be taken back"
+      "letters": "[{ agent, id, text, send: free | now | never, turn?: work, taskId?, taken?, also? }] in board order; free is sent only to an agent with no waiting letter","held": "without taskId: [{ agent, id }] of the letters of tasks that are blocked, cancelled or closed before their turn, to be taken back"
     },
     "rule": "read only; this slice decides what is due and to whom, the caller only carries it. also: the other assignees of a work letter; a letter found in one of their boxes is theirs. A task handed over from an excluded agent gives one letter to the one it went to"
   },

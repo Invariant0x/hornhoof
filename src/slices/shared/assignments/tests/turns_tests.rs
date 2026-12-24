@@ -69,13 +69,17 @@ fn a_task_held_by_hand_names_its_letter_to_be_taken_off() {
     let open = board(vec![task("a", "dev", "pending")]);
     let letter = json!({"agent": "dev", "id": first_id(&open)});
     assert!(held(&open, &crew(), &BTreeSet::new()).is_empty());
-    for status in ["blocked", "cancelled"] {
+    for status in ["blocked", "cancelled", "done"] {
         let stopped = board(vec![task("a", "dev", status)]);
         assert_eq!(
             held(&stopped, &crew(), &BTreeSet::new()),
             std::slice::from_ref(&letter)
         );
     }
+    // Closed with its result: its letter was answered, there is nothing to take off.
+    let mut accepted = task("a", "dev", "done");
+    accepted["output"] = json!({"agentId": "dev", "text": "Report", "at": 77});
+    assert!(held(&board(vec![accepted]), &crew(), &BTreeSet::new()).is_empty());
 }
 
 #[test]

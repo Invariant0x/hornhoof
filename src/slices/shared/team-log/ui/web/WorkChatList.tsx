@@ -1,9 +1,9 @@
 import { Fragment, useState } from "react";
 import { Search, Users, Plus, MessagesSquare } from "lucide-react";
-import { Button, Field, Checkbox } from "#controls";
+import { Button, Field, Checkbox, type Connector } from "#controls";
 import { useCopy } from "#locale";
 import { initials, localImage, matching, matchingGroups, toggled, type Contact, type Group, type ThreadKey } from "./workChatState";
-import { Connectors, type Connector } from "./Connectors";
+import { Connectors } from "./Connectors";
 import { workChatCopy } from "./workChatCopy";
 import s from "./workChat.module.css";
 

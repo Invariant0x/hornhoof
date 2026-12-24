@@ -4,9 +4,7 @@
 
 use super::bot::{BotApi, BotError, Bots, updates_params};
 use super::content;
-use super::model::{
-    Agent, Awaiting, Directory, Incoming, Kept, KeptWhat, Link, Outgoing, Person, State, request_id,
-};
+use super::model::{Awaiting, Incoming, Kept, KeptWhat, Link, Outgoing, Person, State, request_id};
 use app_core::access::Principal;
 use app_core::relay;
 use app_platform::operations::OperationError;
@@ -25,9 +23,9 @@ use std::{
     },
 };
 
-pub(crate) use app_platform::ports::company::Company;
+pub(crate) use app_platform::ports::company::{Agent, Company, Directory};
 #[cfg(test)]
-pub(crate) use app_platform::ports::company::Fut;
+pub(crate) use app_platform::ports::company::{Fut, Reach};
 
 /// Where the state and the token are kept. The token is never in the state.
 pub(crate) trait Keep: Send + Sync {
@@ -174,8 +172,8 @@ impl Engine {
     }
 
     /// The person behind a link, by the server's records right now (M1).
-    pub fn person(&self, member: &str, link: &Link) -> Option<Person> {
-        self.directory.person(member, link)
+    pub fn person(&self, member: &str) -> Option<Person> {
+        self.directory.person(member)
     }
 
     // ----- polling -----
@@ -484,7 +482,7 @@ impl Engine {
         }) else {
             return Step::Stranger;
         };
-        let Some(person) = self.person(&member, &link) else {
+        let Some(person) = self.person(&member) else {
             return Step::Wait;
         };
         if !person.active {
@@ -510,27 +508,11 @@ impl Engine {
                         .flatten()
                 })
             });
-        let wanted = match chosen {
-            Some(id) => id,
-            None => match self.directory.reachable(&member, &link) {
-                None => return Step::Wait,
-                Some(reach) => match reach.orchestrator {
-                    Some(id) => id,
-                    None => return Step::Refuse("no_agent"),
-                },
-            },
+        let agent = match self.directory.addressee(&member, chosen) {
+            Ok(agent) => agent,
+            Err(None) => return Step::Wait,
+            Err(Some(code)) => return Step::Refuse(code),
         };
-        let Some(agents) = self.directory.agents() else {
-            return Step::Wait;
-        };
-        let Some(agent) = agents.into_iter().find(|a| a.id == wanted) else {
-            return Step::Refuse("no_agent");
-        };
-        match self.directory.may_reach(&member, &link, &agent.id) {
-            None => return Step::Wait,
-            Some(false) => return Step::Refuse("not_allowed"),
-            Some(true) => {}
-        }
         Step::Letter {
             principal: principal(&member, &link.name, person.owner),
             agent,
@@ -593,7 +575,7 @@ impl Engine {
             };
             // The owner sees every conversation that has a topic.
             let Some((member, link, person)) = links.into_iter().find_map(|(m, l)| {
-                let p = self.person(&m, &l).filter(|p| p.active && p.owner)?;
+                let p = self.person(&m).filter(|p| p.active && p.owner)?;
                 Some((m, l, p))
             }) else {
                 continue;
@@ -774,21 +756,22 @@ impl Engine {
                 }
             }
         }
-        // One part a call: the pace of the chat holds between the parts of a long text too.
-        let pieces = match &item.file {
-            Some(file) if item.sent_parts == 0 => {
-                return self.send_file(api, &item, thread, file).await;
-            }
-            Some(_) => Vec::new(),
+        // One part a call: the pace of the chat holds between the parts of a long text too. A file is one part.
+        let pieces = match item.file {
+            Some(_) => vec![item.text.trim_end().to_owned()],
             None => item.pieces(),
         };
         if let Some((at, piece)) = pieces.iter().enumerate().nth(item.sent_parts) {
-            let mut params = json!({"chat_id": item.chat_id, "text": piece});
+            let file = match &item.file {
+                Some(file) => match self.file(&item, file) {
+                    Some(file) => Some(file),
+                    None => return,
+                },
+                None => None,
+            };
+            let mut params = json!({"chat_id": item.chat_id});
             if let Some(t) = thread {
                 params["message_thread_id"] = json!(t);
-            }
-            if item.bold > 0 {
-                params["entities"] = json!([{"type": "bold", "offset": 0, "length": item.bold}]);
             }
             // The part is marked in flight before it goes; a mark that cannot be kept sends nothing.
             let marked = self.change(|s| {
@@ -800,7 +783,7 @@ impl Engine {
             if let Ok(mut paced) = self.paced.lock() {
                 paced.entry(item.chat_id).or_default().push_back(self.now());
             }
-            match api.call("sendMessage", params).await {
+            match post(api, params, piece, item.bold, file).await {
                 Ok(sent) => {
                     let message_id = sent["message_id"].as_i64();
                     // The success is kept in one change with the mark taken off; if it cannot be kept, the
@@ -835,85 +818,23 @@ impl Engine {
         });
     }
 
-    /// A file of a line, as a photo or a document; over Telegram's size, its name.
-    async fn send_file(&self, api: &dyn BotApi, item: &Outgoing, thread: Option<i64>, file: &str) {
-        let id = item.id.clone();
-        let Ok(got) =
-            (self.carry)(json!({"thread": item.conversation, "id": file, "most": MOST_FILE}))
-        else {
-            let now = self.now();
-            let _ = self.change(|s| {
-                if let Some(o) = s.outgoing.iter_mut().find(|o| o.id == id) {
-                    relay::postpone(&mut o.attempts, &mut o.next_at, now, None);
-                }
-            });
-            return;
-        };
-        if got["outcome"] != "carried" {
-            let _ = self.change(|s| s.outgoing.retain(|o| o.id != id));
-            return;
+    /// The file of an item. Without it the item waits, or is closed when the file is refused.
+    fn file(&self, item: &Outgoing, id: &str) -> Option<Value> {
+        let got = (self.carry)(json!({"thread": item.conversation, "id": id, "most": MOST_FILE}));
+        if let Ok(file) = &got
+            && file["outcome"] == "carried"
+        {
+            return got.ok();
         }
-        let name = got["name"].as_str().unwrap_or("file");
-        let mime = got["type"].as_str().unwrap_or_default();
-        let bytes = got["data"].as_str().and_then(|d| STANDARD.decode(d).ok());
-        let caption = item.text.trim_end();
-        let mut params = json!({"chat_id": item.chat_id});
-        if let Some(t) = thread {
-            params["message_thread_id"] = json!(t);
-        }
-        let bold = json!([{"type": "bold", "offset": 0, "length": item.bold}]);
-        let marked = self.change(|s| {
-            s.inflight.insert(id.clone(), (item.chat_id, 0));
+        let now = self.now();
+        let _ = self.change(|s| {
+            if got.is_ok() {
+                s.outgoing.retain(|o| o.id != item.id);
+            } else if let Some(o) = s.outgoing.iter_mut().find(|o| o.id == item.id) {
+                relay::postpone(&mut o.attempts, &mut o.next_at, now, None);
+            }
         });
-        if marked.is_err() {
-            return;
-        }
-        if let Ok(mut paced) = self.paced.lock() {
-            paced.entry(item.chat_id).or_default().push_back(self.now());
-        }
-        let sent = if let Some(bytes) = bytes {
-            params["caption"] = json!(caption);
-            if item.bold > 0 {
-                params["caption_entities"] = bold;
-            }
-            let photo = matches!(mime, "image/jpeg" | "image/png" | "image/webp")
-                && bytes.len() <= MOST_PHOTO;
-            let (method, field) = if photo {
-                ("sendPhoto", "photo")
-            } else {
-                ("sendDocument", "document")
-            };
-            match api
-                .upload(method, field, params.clone(), name, &bytes)
-                .await
-            {
-                // Refused for certain as a photo: it goes once as a document.
-                Err(e) if photo && e.code == Some(400) && !e.chat_gone() && !e.topic_gone() => {
-                    api.upload("sendDocument", "document", params, name, &bytes)
-                        .await
-                }
-                sent => sent,
-            }
-        } else {
-            params["text"] = json!(format!("{caption}\n{name}"));
-            if item.bold > 0 {
-                params["entities"] = bold;
-            }
-            api.call("sendMessage", params).await
-        };
-        match sent {
-            Ok(sent) => {
-                let _ = self.change(|s| {
-                    s.inflight.remove(&id);
-                    s.outgoing.retain(|o| o.id != id);
-                    if let Some(m) = sent["message_id"].as_i64() {
-                        let agent = item.agent_id.as_deref().unwrap_or_default();
-                        s.remember(item.chat_id, m, agent, thread, caption);
-                    }
-                });
-            }
-            Err(error) => self.send_failed(item, thread, error),
-        }
+        None
     }
 
     fn send_failed(&self, item: &Outgoing, thread: Option<i64>, error: BotError) {
@@ -975,14 +896,14 @@ impl Engine {
         if link.telegram_id != item.chat_id {
             return Some(false);
         }
-        let person = self.person(member, &link)?;
+        let person = self.person(member)?;
         if !person.active {
             return Some(false);
         }
         let Some(agent) = &item.agent_id else {
             return Some(true);
         };
-        self.directory.may_reach(member, &link, agent)
+        self.directory.may_reach(member, agent)
     }
 
     /// The topic of the conversation in the group. `Err(None)` drops the item, `Err(Some)` holds it. Everybody
@@ -1006,11 +927,54 @@ impl Engine {
 
     /// Everyone the person may write to by membership `reachable`, in crew order, for topics of the private
     /// chat. `None` when membership gives no answer.
-    pub fn reachable(&self, member: &str, link: &Link) -> Option<Vec<Agent>> {
-        let reach = self.directory.reachable(member, link)?;
+    pub fn reachable(&self, member: &str) -> Option<Vec<Agent>> {
+        let reach = self.directory.reachable(member)?;
         let agents = self.directory.agents()?.into_iter();
-        Some(agents.filter(|a| reach.agents.contains(&a.id)).collect())
+        Some(
+            agents
+                .filter(|a| reach.agents.iter().any(|(id, _)| *id == a.id))
+                .collect(),
+        )
     }
+}
+
+/// One message to Telegram: a text, or a file as a photo or a document with the text under it; a file over
+/// Telegram's size goes as its name.
+async fn post(
+    api: &dyn BotApi,
+    mut params: Value,
+    text: &str,
+    bold: usize,
+    file: Option<Value>,
+) -> Result<Value, BotError> {
+    let bold = (bold > 0).then(|| json!([{"type": "bold", "offset": 0, "length": bold}]));
+    let file = file.unwrap_or_default();
+    let name = file["name"].as_str();
+    let bytes = file["data"].as_str().and_then(|d| STANDARD.decode(d).ok());
+    let Some(bytes) = bytes else {
+        params["text"] = json!(name.map_or_else(|| text.to_owned(), |n| format!("{text}\n{n}")));
+        if let Some(bold) = bold {
+            params["entities"] = bold;
+        }
+        return api.call("sendMessage", params).await;
+    };
+    params["caption"] = json!(text);
+    if let Some(bold) = bold {
+        params["caption_entities"] = bold;
+    }
+    let name = name.unwrap_or("file");
+    let mime = file["type"].as_str().unwrap_or_default();
+    if matches!(mime, "image/jpeg" | "image/png" | "image/webp") && bytes.len() <= MOST_PHOTO {
+        let sent = api
+            .upload("sendPhoto", "photo", params.clone(), name, &bytes)
+            .await;
+        // Refused for certain as a photo: it goes once as a document.
+        if !matches!(&sent, Err(e) if e.code == Some(400) && !e.chat_gone() && !e.topic_gone()) {
+            return sent;
+        }
+    }
+    api.upload("sendDocument", "document", params, name, &bytes)
+        .await
 }
 
 /// A message as it goes out: who writes, their role in brackets, and from the next line the words. The second
@@ -1074,7 +1038,7 @@ impl relay::Answers for Waiting<'_> {
             .filter(|l| l.telegram_id == item.chat_id);
         let person = link
             .as_ref()
-            .and_then(|l| self.engine.person(&item.member_id, l));
+            .and_then(|_| self.engine.person(&item.member_id));
         match (relay::gate(link.is_some(), person), link) {
             (relay::Gate::Pass(person), Some(link)) => {
                 Ok(principal(&item.member_id, &link.name, person.owner))

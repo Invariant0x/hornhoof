@@ -1,18 +1,7 @@
-import type { ComponentType, SVGProps } from "react";
+import type { Connector } from "#controls";
 import { useCopy } from "#locale";
-import { workChatCopy, type ServiceState } from "./workChatCopy";
+import { workChatCopy } from "./workChatCopy";
 import s from "./connectors.module.css";
-
-/** A messaging service for this viewer (handoff COMMUNICATIONS §1). Its slice gives the mark, the localized
-    label and the state, and opens its own panel; `setup` (not connected yet) comes only to the local owner,
-    anyone else gets no connector until the service works. */
-export type Connector = Readonly<{
-  id: "telegram" | "slack";
-  label: string;
-  Logo: ComponentType<SVGProps<SVGSVGElement>>;
-  state: ServiceState;
-  open: () => void;
-}>;
 
 /** The short visible name: the id with a capital first letter. */
 const shortName = (id: string) => id.charAt(0).toUpperCase() + id.slice(1);

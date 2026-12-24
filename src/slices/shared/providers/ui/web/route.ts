@@ -38,8 +38,8 @@ export async function readTokens(base: string, account: { profileId?: string }, 
   const headers = { "X-Hornhoof-Profile": account.profileId, "X-Hornhoof-Since": String(midnight) };
   for (let wait = 250; !signal.aborted; wait *= 2) {
     try {
-      const answer = await api<TokenPeriods>(base + "/tokens", { headers, signal });
-      if (!answer.available || !answer.counting) return answer;
+      const answer = await api<TokenPeriods & { counting?: boolean }>(base + "/tokens", { headers, signal });
+      if (!answer.counting) return answer;
     } catch (error) {
       if (apiCode(error) !== "busy" || wait > 4000) throw error;
     }

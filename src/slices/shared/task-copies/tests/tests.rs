@@ -194,8 +194,6 @@ fn each_task_works_in_its_own_copy_on_its_own_branch_from_the_base() {
     );
     assert!(!two.join("draft.txt").exists());
     let status = w.place.status(&w.target("t1")).unwrap();
-    assert!(status.present);
-    assert_eq!(status.ahead, 0);
     // Decision B: the server never looks into the agent's clone; its work counts once handed in.
     assert!(status.uncommitted.is_empty(), "{:?}", status.uncommitted);
 }
@@ -676,9 +674,6 @@ fn only_a_turn_on_the_task_gets_the_folder_of_its_prepared_copy() {
             )
         );
         assert_eq!(ready["branch"], "task-t1");
-        assert_eq!(ready["base"], "main");
-        assert_eq!(ready["repositoryId"], "repo-1");
-        assert_eq!(ready["departmentId"], "dept-1");
     }
     // Somebody the task is not assigned to, or a plain account, gets no folder.
     for who in [&stranger, &account] {
@@ -1039,7 +1034,6 @@ fn a_copy_made_before_is_used_only_with_the_git_line_the_server_wrote() {
     let mut data = Copies::default();
     data.copies.insert("t2".into(), entry(&t2));
     let mira = app_platform::documents::crew_principal("mira", "Mira");
-    assert!(w.place.status(&t2).unwrap().present);
     assert_eq!(
         lend_answer(&w.place, &data, "t2", &mira, &ready_turn()).err(),
         Some(OperationError::Invalid("unsafe_path"))
@@ -1941,6 +1935,38 @@ fn an_address_named_later_gets_the_base_and_every_task_branch() {
     assert!(!w.place.pending(&named));
 }
 
+/// A push of the base that broke on the way says nothing of the base: it is tried again under its own name, and
+/// no `hornhoof-main` is made of it. A base the repository refuses goes aside.
+#[test]
+fn only_a_base_the_repository_refuses_goes_aside() {
+    use std::os::unix::fs::PermissionsExt;
+    let w = World::new("named-broken");
+    let own = Target {
+        url: String::new(),
+        folder: "own".into(),
+        ..w.target("one")
+    };
+    let named = Target {
+        folder: "r1".into(),
+        ..w.target("one")
+    };
+    w.place.prepare(&own).unwrap();
+    w.place.adopt(&own, &named).unwrap();
+    let hook = |text: &str| {
+        let path = w.remote.join("hooks/pre-receive");
+        write(&path, text);
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    let aside = || sh(&w.remote, &["for-each-ref", "refs/heads/hornhoof-main"]);
+    hook("#!/bin/sh\nrm -f \"$0\"\nkill -9 $PPID\n");
+    assert!(w.place.publish(&named).is_err());
+    assert!(w.place.pending(&named));
+    assert_eq!(aside(), "");
+    hook("#!/bin/sh\n! grep -q refs/heads/main$\n");
+    assert!(w.place.publish(&named).unwrap());
+    assert_ne!(aside(), "");
+}
+
 /// The address has a mirror already (a task was prepared for it before the own one was taken up, or it was
 /// named once before): the own branches go into it, and nothing of either side is lost.
 #[test]
@@ -1960,7 +1986,10 @@ fn an_address_that_has_a_mirror_gets_the_own_branches_into_it() {
     assert!(w.place.keep_results(&own, &files).unwrap());
     w.place.prepare(&named("two")).unwrap();
 
+    let work = w.place.status(&own).unwrap().head;
     w.place.adopt(&own, &named("one")).unwrap();
+    // The commit of the results is still told from the work the clone knows.
+    assert_eq!(w.place.status(&named("one")).unwrap().head, work);
     assert!(!w.place.root().join("mirrors/dept-1/own.git").exists());
     w.place.publish(&named("one")).unwrap();
     assert_eq!(
@@ -2016,6 +2045,32 @@ fn a_file_handed_in_reaches_the_base_when_another_task_merges_the_branch() {
 
     assert_eq!(sh(&mirror, &["show", "main:runs/a/plan.txt"]), "the plan");
     assert!(w.place.merged(&target("a")));
+}
+
+/// A finished task whose branch the base holds goes by itself, but not while a bundle of it is kept: that work is
+/// in no branch yet.
+#[test]
+fn a_finished_task_with_a_kept_bundle_is_not_swept() {
+    let d = desk("sweep-kept");
+    let own = |task: &str| Target {
+        url: String::new(),
+        folder: "own".into(),
+        ..d.w.target(task)
+    };
+    d.w.place.prepare(&own("a")).unwrap();
+    d.w.place.prepare(&own("b")).unwrap();
+    let mut data = Copies::default();
+    data.copies.insert("a".into(), entry(&own("a")));
+    assert!(save(&d.store, &data).is_ok());
+    let board = json!({ "items": [{ "id": "a", "status": "done" }] });
+    let copy = d.w.place.root().join("copies/a");
+    let kept = d.w.place.root().join("kept/a").join(hex32(1));
+    write(&kept.join("task-a.bundle"), "work");
+    sweep(&d.store, &d.w.place, &board, &own("b"), 9).unwrap();
+    assert!(copy.exists());
+    std::fs::remove_dir_all(&kept).unwrap();
+    sweep(&d.store, &d.w.place, &board, &own("b"), 9).unwrap();
+    assert!(!copy.exists());
 }
 
 /// Two agents fold into the base at once: the second push is told, nothing of it is lost, and it takes after a
@@ -2356,7 +2411,7 @@ fn desk(name: &str) -> Desk {
         .unwrap();
     let mut data = Copies::default();
     data.copies.insert("t1".into(), entry(&t));
-    assert!(save(&store, &mut data).is_ok());
+    assert!(save(&store, &data).is_ok());
     Desk { w, store, t }
 }
 
@@ -2385,7 +2440,7 @@ impl Desk {
         let mut data = load(&self.store).ok().unwrap();
         let removed = remove_entry(&self.w.place, &mut data, "t1", now).map_err(|e| e.code)?;
         assert!(removed.skipped.is_empty());
-        assert!(save(&self.store, &mut data).is_ok());
+        assert!(save(&self.store, &data).is_ok());
         Ok(())
     }
 
@@ -2425,7 +2480,7 @@ fn what_a_turn_pushed_into_the_ships_own_base_reaches_the_mirror() {
         .unwrap();
     let mut data = Copies::default();
     data.copies.insert("t1".into(), entry(&t));
-    assert!(save(&store, &mut data).is_ok());
+    assert!(save(&store, &data).is_ok());
     let d = Desk { w, store, t };
     let mira = app_platform::documents::crew_principal("mira", "Mira");
     let (a, b) = ("a".repeat(32), "b".repeat(32));
@@ -2644,7 +2699,7 @@ fn a_running_turn_keeps_the_copy_and_ends_with_the_lane() {
         boot: "an-earlier-boot".into(),
         token: a.clone(),
     }];
-    assert!(save(&d.store, &mut data).is_ok());
+    assert!(save(&d.store, &data).is_ok());
     assert_eq!(d.remove(9), Ok(()));
     assert!(!d.w.place.root().join("copies/t1").exists());
     assert_eq!(d.recorded().removed_at, Some(9));
@@ -2715,7 +2770,7 @@ fn a_copy_takes_no_more_marks_than_it_may_hold() {
         boot: "an-earlier-boot".into(),
         token: "f".repeat(32),
     }];
-    assert!(save(&d.store, &mut data).is_ok());
+    assert!(save(&d.store, &data).is_ok());
     for n in 0..MAX_TURNS {
         drop(
             open_turn_in(
@@ -3433,7 +3488,7 @@ impl Shared {
             place.prepare(&t).unwrap();
             let mut data = Copies::default();
             data.copies.insert("t1".into(), entry(&t));
-            assert!(save(&store, &mut data).is_ok());
+            assert!(save(&store, &data).is_ok());
         }
         Self {
             scene: scene.to_path_buf(),
@@ -4190,7 +4245,8 @@ fn a_bundle_from_the_mirrors_head_on_is_taken() {
         );
         assert!(d.accept(&mira, work_turn(&head)).is_ok());
     }
-    assert_eq!(d.w.place.status(&d.t).unwrap().ahead, 2);
+    let ahead = d.w.mirror_ref("refs/heads/task-t1~2");
+    assert_eq!(ahead, d.w.mirror_ref("refs/heads/main"));
 }
 
 // ── KB1 (F65): keep checks a session's bundle as accept does ───────────────────────────────────────
@@ -4396,7 +4452,7 @@ fn a_copy_is_made_at_first_use_and_one_removed_without_a_reason_is_not() {
     let mira = app_platform::documents::crew_principal("mira", "Mira");
     let mut data = load(&d.store).ok().unwrap();
     data.copies.clear();
-    assert!(save(&d.store, &mut data).is_ok());
+    assert!(save(&d.store, &data).is_ok());
     let copy = d.w.place.root().join("copies/t1");
     std::fs::remove_dir_all(&copy).unwrap();
     let made = |who: &Principal| {

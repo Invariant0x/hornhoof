@@ -342,7 +342,7 @@ export type TokenSum = { input: number | null; output: number | null; cacheRead:
 /** `available: false`: nothing counts them. `week` is 7 days and `month` 30, both with today. */
 export type TokenPeriods =
   | { available: false }
-  | { available: true; today: TokenSum; week: TokenSum; month: TokenSum; all: TokenSum; counting?: boolean };
+  | { available: true; today: TokenSum; week: TokenSum; month: TokenSum; all: TokenSum };
 export type CrewPanelProps = Partial<Feature> & {
   /** @deprecated Ignored by the roster. */
   onMeeting?: (ids?: readonly string[]) => void;
@@ -470,7 +470,6 @@ export type WorkItem = {
   /** A task with code: it gets its own copy of the ship's repository. */
   code?: boolean;
   reason?: string;
-  action?: { id: string; label: string };
 };
 export type Subgoal = { id: string; title: string; reason: string };
 export type AssignmentsProps = Partial<Feature> & {
@@ -487,7 +486,6 @@ export type AssignmentsProps = Partial<Feature> & {
   directory?: Directory;
   items?: readonly WorkItem[];
   goal?: string;
-  guided?: boolean;
   paused?: boolean;
   /** Whether the active principal owns the project; acceptance controls fail closed unless explicitly true. */
   owner?: boolean;
@@ -496,7 +494,6 @@ export type AssignmentsProps = Partial<Feature> & {
   onChange?: (items: WorkItem[]) => void;
   /** A project may acknowledge saves. On refusal the task form retains its draft. */
   onSave?: (items: WorkItem[]) => Promise<boolean>;
-  onAction?: (action: string, item: WorkItem) => void;
 };
 
 export type Identity = { id: string; name: string; email: string; owner: boolean; excluded?: { at: number; by: string } }; // excluded: removed from the team by the owner (membership)

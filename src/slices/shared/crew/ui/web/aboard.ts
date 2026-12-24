@@ -106,24 +106,9 @@ export function connectedAgent(directory: Directory, id: string): Member | undef
   return actor && activeAccount(directory, actor) ? actor : undefined;
 }
 
-/** Whether the member is still on the same account (same subscription, profile and machine) as before. */
-export function onAccount(
-  directory: Directory,
-  memberId: string,
-  account: { id: string; profileId?: string; machineId?: string },
-): boolean {
-  const assigned = activeAccount(directory, directory.members.find((m) => m.id === memberId));
-  return !!assigned && assigned.id === account.id && assigned.profileId === account.profileId && assigned.machineId === account.machineId;
-}
-
 /** The crew with the captain's name changed. */
 export function renameCaptain(directory: Directory, name: string): Directory {
   return { ...directory, members: directory.members.map((m) => (m.id === "captain" ? { ...m, name } : m)) };
-}
-
-/** Whether this member is an agent with a connected account (its tools and mailbox are available). */
-export function isConnectedMember(directory: Directory, member: Member): boolean {
-  return member.kind === "agent" && !!activeAccount(directory, member);
 }
 
 /** The crew shown first: the project's when hosted, the gallery's cast on the art pages, else what this browser saved. */

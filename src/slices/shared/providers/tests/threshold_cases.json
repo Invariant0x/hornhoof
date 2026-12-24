@@ -1,5 +1,6 @@
 { "now": 1000, "cases": [
   {"name": "no figures at all", "antigravity": false, "figures": {}, "used": null},
+  {"name": "a refusal by limit is the whole of it", "antigravity": false, "figures": {"spent": true, "windows": [{"percent": 80, "minutes": 300, "reset": 2000}]}, "used": 100},
   {"name": "no windows", "antigravity": false, "figures": {"windows": []}, "used": null},
   {"name": "the fullest running window", "antigravity": false, "figures": {"windows": [{"percent": 20, "minutes": 300, "reset": 2000}, {"percent": 61, "minutes": 10080, "reset": 2000}]}, "used": 61},
   {"name": "a window of an unknown length counts", "antigravity": false, "figures": {"windows": [{"percent": 10, "minutes": 300, "reset": 2000}, {"percent": 90, "minutes": 60, "reset": 2000}]}, "used": 90},

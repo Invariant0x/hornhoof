@@ -1,7 +1,7 @@
 //! S5 and S7: a message from Slack becomes one letter or group line exactly once, and only when the
 //! company allows it; a question the company cannot answer keeps the message waiting.
 
-use super::super::{engine::Verdict, queue::request_id};
+use super::super::queue::request_id;
 use super::stand::*;
 use serde_json::{Value, json};
 use std::sync::atomic::Ordering;
@@ -125,9 +125,7 @@ async fn nobody_reaches_an_agent_or_a_department_the_company_does_not_allow() {
     let stand = Stand::new();
     stand.anna_with_mira();
     stand.consent(true);
-    stand
-        .people
-        .may_reach("anna", "mira", Verdict::Denied("no_department".into()));
+    stand.people.may_reach("anna", "mira", Some(false));
     stand.in_thread(&[("1700000001.000100", "hello Mira")]);
     stand.fake.set(
         "chat.postMessage",
@@ -143,7 +141,7 @@ async fn nobody_reaches_an_agent_or_a_department_the_company_does_not_allow() {
             .is_some_and(|t| t == "You may not write to this agent.")
     );
     // The inbox's own refusal is told to the person too.
-    stand.people.may_reach("anna", "mira", Verdict::Allowed);
+    stand.people.may_reach("anna", "mira", Some(true));
     stand.in_thread(&[("1700000005.000100", "again")]);
     stand
         .inbox
@@ -169,7 +167,7 @@ async fn when_the_company_cannot_answer_a_message_waits_and_is_neither_lost_nor_
     stand.anna_with_mira();
     stand.in_thread(&[("1700000001.000100", "hello Mira")]);
     // Membership does not know the question yet: not a yes, not a no.
-    stand.people.may_reach("anna", "mira", Verdict::Unavailable);
+    stand.people.may_reach("anna", "mira", None);
     round(&stand).await;
     assert_eq!(stand.inbox.sends(), 0);
     assert_eq!(
@@ -177,7 +175,7 @@ async fn when_the_company_cannot_answer_a_message_waits_and_is_neither_lost_nor_
         1,
         "still waiting"
     );
-    stand.people.may_reach("anna", "mira", Verdict::Allowed);
+    stand.people.may_reach("anna", "mira", Some(true));
     stand.advance(120_000);
     stand.engine.work_once().await;
     assert_eq!(stand.inbox.sends(), 1);

@@ -23,8 +23,11 @@ fn tells_usage(kind: &str) -> bool {
 
 /// The fullest of the windows that count at `now`. Of a grouped answer only the primary group counts, the
 /// one the crew screen shows (`cap.ts`): Gemini's for Antigravity, else the first that has a figure.
-/// `None`: nothing is known.
+/// A refusal by limit is the whole of it, whatever the figures say. `None`: nothing is known.
 pub(super) fn used(figures: &Value, antigravity: bool, now: i64) -> Option<f64> {
+    if figures["spent"] == true {
+        return Some(100.0);
+    }
     match figures["groups"].as_array().filter(|g| !g.is_empty()) {
         Some(groups) if antigravity => fullest(
             &groups.iter().find(|g| is_gemini(&g["name"]))?["windows"],
@@ -136,6 +139,14 @@ pub(super) fn judged(figures: &Value, provider: &str) -> Value {
         "error": REACHED,
         "code": REACHED_CODE,
     })
+}
+
+/// The figures as the list and other computers are told them: with `spent` while a refusal by limit holds.
+pub(super) fn told(limits: &LimitsCache, id: &str, mut figures: Value) -> Value {
+    if limits.is_used_up(id, now()) {
+        figures["spent"] = json!(true);
+    }
+    figures
 }
 
 /// The entry of one confirmed profile.

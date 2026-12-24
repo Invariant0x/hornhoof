@@ -65,26 +65,6 @@ fn the_contract_lets_machines_call_the_four_operations_as_its_service_account_an
 }
 
 #[test]
-fn the_gate_lets_the_owner_and_machines_through_and_nobody_else() {
-    assert_eq!(owner_or_machines(&owner()), Ok(()));
-    assert_eq!(owner_or_machines(&machines()), Ok(()));
-    for other in [
-        person("anna"),
-        person("crew:telegram"),
-        person("crew:slack"),
-        person("crew:mira"),
-        person("machines"),
-    ] {
-        assert_eq!(
-            owner_or_machines(&other),
-            Err(OperationError::Forbidden),
-            "{}",
-            other.id
-        );
-    }
-}
-
-#[test]
 fn the_four_operations_go_on_for_machines_as_they_do_for_the_owner() {
     let d = desk("d-machines-gate");
     let agent_input = json!({ "taskId": "t1", "agentId": "mira" });
@@ -113,7 +93,12 @@ fn the_four_operations_go_on_for_machines_as_they_do_for_the_owner() {
     assert_eq!(keep(&machines()), keep(&owner()));
     assert_ne!(accept(&machines()), Err(OperationError::Forbidden));
     assert_eq!(accept(&machines()), accept(&owner()));
-    for who in [person("anna"), person("crew:telegram")] {
+    for who in [
+        person("anna"),
+        person("crew:telegram"),
+        person("crew:mira"),
+        person("machines"),
+    ] {
         assert_eq!(
             open_slot(&who),
             Some(OperationError::Forbidden),

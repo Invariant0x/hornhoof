@@ -1,5 +1,5 @@
 import { ConnectPanel as SlackPanel, SlackLink, useConnector as useSlack } from "../../slices/shared/slack/ui/web";
-import type { Connector } from "../../slices/shared/team-log/ui/web";
+import type { Connector } from "#controls";
 import { ConnectPanel as TelegramPanel, TelegramNick, useConnector as useTelegram } from "../../slices/shared/telegram/ui/web";
 import type { Service } from "./address";
 

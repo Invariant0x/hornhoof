@@ -7,14 +7,14 @@ type Limits = NonNullable<Connection["limits"]>;
 // No `reset`: the CLI tells none for a window nobody has used since its last reset. The server counts it too.
 type Point = { percent: number; reset?: number; minutes: number };
 export type Meters = { window?: Point; week?: Point };
-/** The windows and groups as the server answered them: the threshold counts these, not the meters drawn. */
-type Figures = { windows?: unknown; groups?: unknown };
+/** The windows and groups as the server answered them, `spent` while the provider refuses by limit: the threshold counts these, not the meters drawn. */
+type Figures = { windows?: unknown; groups?: unknown; spent?: boolean };
 type Data = { meters: Meters; groups: { name: string; meters: Meters }[]; raw: Figures };
 type Reading = Data & { key: string; failed: boolean; signedOut: boolean; noUsage: boolean; blank: boolean; freshUntil: number };
 // `status`: "refreshing" (the last figures, a new read is running), "kept" (the last figures, the read failed),
 // "signed_out" (the service no longer accepts this sign-in), "no_usage" (the sign-in is fine, but its token cannot
 // read the usage page; the figures come with an agent's first answer).
-type Rates = { available?: boolean; status?: string; windows?: unknown; groups?: unknown };
+type Rates = Figures & { available?: boolean; status?: string };
 /** How soon the server is asked again for the figures it is reading now. */
 const REFRESHING = 1500;
 /** How long one read is waited for. */
@@ -143,9 +143,10 @@ function fullest(windows: unknown, now: number): number | undefined {
 /**
  * Pure: the percent the project's threshold is held against, as the server counts it (`threshold.rs`, the cases are
  * in `tests/threshold_cases.json`). Of a grouped answer only the primary group counts: Gemini's for Antigravity,
- * else the first that has a figure. `undefined`: nothing is known.
+ * else the first that has a figure. A refusal by limit is the whole of it. `undefined`: nothing is known.
  */
-export function countedPercent({ windows, groups }: Figures, antigravity: boolean, now: number): number | undefined {
+export function countedPercent({ windows, groups, spent }: Figures, antigravity: boolean, now: number): number | undefined {
+  if (spent) return 100;
   if (!Array.isArray(groups) || !groups.length) return fullest(windows, now);
   if (antigravity) {
     const gemini = groups.find((g) => typeof g?.name === "string" && /\bgemini\b/i.test(g.name));
@@ -249,11 +250,11 @@ export function useUsage(team: Directory, enabled: boolean, backend: (machineId?
           ? {
               meters: readMeters(answer.windows, now),
               groups: readGroups(answer.groups, now),
-              raw: { windows: answer.windows, groups: answer.groups },
+              raw: { windows: answer.windows, groups: answer.groups, spent: answer.spent },
             }
           : signedOut || !last
-            ? { meters: {}, groups: [], raw: {} }
-            : { meters: last.meters, groups: last.groups, raw: last.raw };
+            ? { meters: {}, groups: [], raw: { spent: answer?.spent } }
+            : { meters: last.meters, groups: last.groups, raw: { ...last.raw, spent: answer?.spent } };
         // Retry after a minute, or at a still-future reset. Never re-arm a past reset after a failure.
         const shownNow = points(data).filter((p) => current(p, now));
         const expires = shownNow.flatMap((p) => (p.reset === undefined ? [] : p.reset * 1000));

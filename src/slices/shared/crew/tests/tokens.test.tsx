@@ -25,14 +25,12 @@ test("a part that is zero has no piece of the bar, and a part nobody tells is no
   expect(html.match(/flex-grow/g)).toHaveLength(4);
 });
 
-test("with no tokens there is one quiet line, and nothing while a long history is still being read", () => {
+test("with no tokens there is one quiet line", () => {
   const empty: TokenPeriods = { available: true, today: none, week: none, month: none, all: none };
   for (const tokens of [empty, { available: false } as const]) {
     expect(render(tokens)).toContain("No usage seen yet");
     expect(render(tokens)).not.toContain("<dl");
   }
-  expect(render({ available: false, counting: true } as TokenPeriods)).toBe("");
-  expect(render({ ...empty, counting: true } as TokenPeriods)).toBe("");
 });
 
 // Two siblings under one key: React keeps a stale copy on the card, and its limits and reserve show twice.

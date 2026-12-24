@@ -1,9 +1,5 @@
 import type { Directory, Member } from "@contract";
 
-export type HierarchyCheck =
-  | { ok: true }
-  | { ok: false; cycle: readonly string[]; error: string };
-
 export type RouteResult =
   | {
       ok: true;
@@ -80,21 +76,6 @@ function detectChainCycle(
     current = member.managerId;
   }
   return null;
-}
-
-export function validateHierarchy(directory: Directory): HierarchyCheck {
-  const byId = indexMembers(directory);
-  for (const member of directory.members) {
-    const cycle = detectChainCycle(member.id, byId);
-    if (cycle) {
-      return {
-        ok: false,
-        cycle,
-        error: `Обнаружен цикл в иерархии руководства: ${cycle.join(" → ")}`,
-      };
-    }
-  }
-  return { ok: true };
 }
 
 /**

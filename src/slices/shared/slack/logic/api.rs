@@ -35,7 +35,11 @@ use app_core::{
     access::{Access, Principal},
     relay,
 };
-use app_platform::{documents::CREW_PREFIX, ports::Port};
+use app_platform::{
+    access::person,
+    errors::{Refusal, body, coded},
+    ports::{Port, company::Records},
+};
 use axum::{
     Extension, Json, Router,
     extract::{DefaultBodyLimit, State, rejection::JsonRejection},
@@ -50,31 +54,23 @@ use std::{
     time::Duration,
 };
 
-pub(super) type Failure = (StatusCode, Json<Value>);
-pub(super) type Answer = Result<(StatusCode, Json<Value>), Failure>;
-
-pub(super) fn fail(status: StatusCode, code: &str) -> Failure {
-    (status, Json(json!({ "error": code, "code": code })))
-}
-
-pub(super) fn ok(value: Value) -> Answer {
-    Ok((StatusCode::OK, Json(value)))
-}
+pub(super) type Failure = Refusal;
+pub(super) type Answer = Result<Json<Value>, Failure>;
 
 pub(super) fn storage() -> Failure {
-    fail(StatusCode::SERVICE_UNAVAILABLE, "storage_unavailable")
+    coded(StatusCode::SERVICE_UNAVAILABLE, "storage_unavailable")
 }
 
 /// What an error of Slack means to the one who asked: a refused app, a limit, or no answer.
 pub(super) fn slack_failure(error: &web::WebError) -> Failure {
     if error.app_refused() {
-        fail(StatusCode::BAD_REQUEST, "app_refused")
+        coded(StatusCode::BAD_REQUEST, "app_refused")
     } else if error.rate_limited() {
-        fail(StatusCode::TOO_MANY_REQUESTS, "rate_limited")
+        coded(StatusCode::TOO_MANY_REQUESTS, "rate_limited")
     } else if error.permanent() {
-        fail(StatusCode::BAD_GATEWAY, "service_refused")
+        coded(StatusCode::BAD_GATEWAY, "service_refused")
     } else {
-        fail(StatusCode::SERVICE_UNAVAILABLE, "service_unavailable")
+        coded(StatusCode::SERVICE_UNAVAILABLE, "service_unavailable")
     }
 }
 
@@ -95,7 +91,10 @@ fn shared() -> Option<Arc<Engine>> {
             Engine::new(Parts {
                 keep: Arc::new(files),
                 clients: web::live(),
-                directory: Arc::new(live::Records),
+                directory: Arc::new(Records {
+                    membership: live::MEMBERSHIP,
+                    resources: super::resources(),
+                }),
                 clock: Arc::new(now_ms),
                 random: Arc::new(random16),
                 paused: Arc::new(app_core::pause::is_paused),
@@ -160,43 +159,14 @@ pub(crate) fn routes(engine: Arc<Engine>) -> Router {
         .with_state(engine)
 }
 
-/// The signed-in person and whether they came through a public link (`access.external`).
-fn person(access: Option<Extension<Access>>) -> Result<(Principal, bool), Failure> {
-    let access = access
-        .map(|Extension(a)| a)
-        .ok_or_else(|| fail(StatusCode::UNAUTHORIZED, "unauthorized"))?;
-    let user = access
-        .user
-        .ok_or_else(|| fail(StatusCode::UNAUTHORIZED, "unauthorized"))?;
-    if user.id.starts_with(CREW_PREFIX) || user.id.trim().is_empty() {
-        return Err(fail(StatusCode::FORBIDDEN, "forbidden"));
-    }
-    Ok((user, access.external))
-}
-
-/// The owner, on the local address only: the app, links of others, channels and decisions.
-pub(super) fn owner(access: Option<Extension<Access>>) -> Result<Principal, Failure> {
-    let (user, external) = person(access)?;
-    if external || !user.owner {
-        return Err(fail(StatusCode::FORBIDDEN, "forbidden"));
-    }
-    Ok(user)
-}
-
 /// Who may take a new link: not the owner's profile through a public link. The owner's link gives the owner's
 /// rights in the messenger, and the owner's control is local only. Seeing and dropping a link adds no right.
 fn linker(access: Option<Extension<Access>>) -> Result<Principal, Failure> {
     let (user, external) = person(access)?;
     if external && user.owner {
-        return Err(fail(StatusCode::FORBIDDEN, "forbidden"));
+        return Err(coded(StatusCode::FORBIDDEN, "forbidden"));
     }
     Ok(user)
-}
-
-pub(super) fn body<T>(input: Result<Json<T>, JsonRejection>) -> Result<T, Failure> {
-    input
-        .map(|Json(v)| v)
-        .map_err(|_| fail(StatusCode::BAD_REQUEST, "bad_request"))
 }
 
 async fn overview(State(engine): State<Arc<Engine>>, access: Option<Extension<Access>>) -> Answer {
@@ -226,7 +196,7 @@ async fn overview(State(engine): State<Arc<Engine>>, access: Option<Extension<Ac
     if me.owner && !external {
         out["admin"] = admin::panel(&engine, token).map_err(|_| storage())?;
     }
-    ok(out)
+    Ok(Json(out))
 }
 
 async fn issue(State(engine): State<Arc<Engine>>, access: Option<Extension<Access>>) -> Answer {
@@ -234,13 +204,15 @@ async fn issue(State(engine): State<Arc<Engine>>, access: Option<Extension<Acces
     let ready =
         engine.read(|s| s.app.is_some()).map_err(|_| storage())? && engine.keep().token().is_some();
     if !ready {
-        return Err(fail(StatusCode::CONFLICT, "no_app"));
+        return Err(coded(StatusCode::CONFLICT, "no_app"));
     }
     let (now, random) = (engine.now(), engine.random());
     let (code, expires_at) = engine
         .change(|s| s.issue_code(&me.id, &me.name, me.owner, now, random))
         .map_err(|_| storage())?;
-    ok(json!({ "code": code, "expiresAt": expires_at, "instruction": format!("link {code}") }))
+    Ok(Json(
+        json!({ "code": code, "expiresAt": expires_at, "instruction": format!("link {code}") }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -260,8 +232,10 @@ async fn confirm(
     engine
         .change(|s| s.confirm_link(&me.id, &input.slack_id, now))
         .map_err(|_| storage())?
-        .map_err(|code| fail(StatusCode::CONFLICT, code))?;
-    ok(json!({ "state": "linked", "slackId": input.slack_id }))
+        .map_err(|code| coded(StatusCode::CONFLICT, code))?;
+    Ok(Json(
+        json!({ "state": "linked", "slackId": input.slack_id }),
+    ))
 }
 
 async fn unlink_self(
@@ -271,7 +245,7 @@ async fn unlink_self(
     let (me, _) = person(access)?;
     engine.change(|s| s.unlink(&me.id)).map_err(|_| storage())?;
     structure::admit_all(&engine).await;
-    ok(json!({ "state": "none" }))
+    Ok(Json(json!({ "state": "none" })))
 }
 
 #[cfg(test)]

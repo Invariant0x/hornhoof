@@ -167,9 +167,6 @@ fn lent(from: &str, grant: &str, path: &str, body: Value) -> Result<(Value, Stri
         private["taskTurn"] = json!("work");
         private["received"] = json!(true);
     }
-    if private.to_string().len() > 65536 {
-        return Err(Error::provider(413));
-    }
     Ok((body, alias, private))
 }
 
@@ -185,7 +182,7 @@ async fn profile_request(
             permitted(&["expectedProfile"], &body)?;
             field(&body, "expectedProfile")?;
             let data = invoke(port, path, Some(body)).await?;
-            let mut result = fields(&data, &["available", "status"]);
+            let mut result = fields(&data, &["available", "status", "spent"]);
             if let Some(groups) = rate_groups(&data) {
                 result["groups"] = groups;
             }

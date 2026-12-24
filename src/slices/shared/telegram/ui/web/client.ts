@@ -1,4 +1,4 @@
-import { api } from "#api";
+import { api, isRecord, listOf } from "#api";
 
 /** What a card shows of one person's field. */
 export type Person = { nick: string; linked: boolean };
@@ -27,30 +27,21 @@ export type Overview = {
   admin?: Admin;
 };
 
-const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const text = (v: unknown): v is string => typeof v === "string";
 const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 
 function person(v: unknown): Person {
-  return { nick: record(v) && text(v.nick) ? v.nick : "", linked: record(v) && v.linked === true };
-}
-
-function list<T>(v: unknown, item: (x: Record<string, unknown>) => T | null): T[] {
-  if (!Array.isArray(v)) throw new Error("bad_response");
-  return v.flatMap((x) => {
-    const out = record(x) ? item(x) : null;
-    return out === null ? [] : [out];
-  });
+  return { nick: isRecord(v) && text(v.nick) ? v.nick : "", linked: isRecord(v) && v.linked === true };
 }
 
 function admin(v: unknown): Admin | undefined {
   if (v === undefined) return undefined;
-  if (!record(v) || !record(v.stuck)) throw new Error("bad_response");
+  if (!isRecord(v) || !isRecord(v.stuck)) throw new Error("bad_response");
   const w = v.stuck;
   return {
     tokenStored: v.tokenStored === true,
-    people: Object.fromEntries(Object.entries(record(v.people) ? v.people : {}).map(([id, x]) => [id, person(x)])),
-    groups: list(v.groups, (x) =>
+    people: Object.fromEntries(Object.entries(isRecord(v.people) ? v.people : {}).map(([id, x]) => [id, person(x)])),
+    groups: listOf(v.groups, (x) =>
       text(x.chatId)
         ? {
             chatId: x.chatId,
@@ -70,8 +61,8 @@ function admin(v: unknown): Admin | undefined {
 
 /** Checks the answer of `GET /` before anything is shown. */
 export function parseOverview(v: unknown): Overview {
-  if (!record(v) || typeof v.ready !== "boolean" || !text(v.status)) throw new Error("bad_response");
-  const bot = record(v.bot) && text(v.bot.username) ? { username: v.bot.username } : null;
+  if (!isRecord(v) || typeof v.ready !== "boolean" || !text(v.status)) throw new Error("bad_response");
+  const bot = isRecord(v.bot) && text(v.bot.username) ? { username: v.bot.username } : null;
   return {
     me: text(v.me) ? v.me : "",
     writes: v.writes === true,

@@ -1,5 +1,5 @@
 //! What the task-copies slice offers to other slices (see `contract/operations.json`): the folder of a
-//! task's prepared copy, for the one turn of an agent that works on that task (providers, terminals),
+//! task's prepared copy, for the one turn of an agent that works on that task (providers, machines),
 //! and the head commit of its branch (`head`, so that only what the mirror lacks is handed in).
 //! A conversation, a meeting or a private chat never asks for it.
 //!

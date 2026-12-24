@@ -5,7 +5,7 @@
 //! read from the department's roster on every call, so a person taken off a department loses the history at
 //! once. A person's message becomes one ordinary letter per addressee (scope `group:<id>`); the agent's
 //! answer is appended when the letter is completed. F93: a colleague named in an agent's line gets it as a
-//! letter too, the colleague's answer goes back to the asker, and the chain stops at the fifth step.
+//! letter too, and the colleague's answer goes back to the asker.
 //!
 //! The history is append-only, so a reader that remembers the id of the last line it saw (`after`) never misses
 //! an answer that arrives later.
@@ -566,7 +566,8 @@ async fn ask(state: &InboxState, dept: &str, file: &mut GroupFile, id: &str, hea
     };
     let members = agents(&d, &crew);
     let text = attachments::caption(&body).unwrap_or_default();
-    let named = roster::named(text, &members, &crew, true).unwrap_or_default();
+    // F93: an answer to a colleague calls nobody by «@все».
+    let named = roster::named(text, &members, &crew, askers.is_empty()).unwrap_or_default();
     let to = askers
         .iter()
         .map(|agent| (agent.clone(), false))

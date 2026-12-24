@@ -441,7 +441,6 @@ function startOf(plan: Brief, task: WorkItem, team: Directory): FirstTask {
     !id ||
     id === "captain" ||
     task.ownerIds.length !== 1 ||
-    task.action ||
     task.output ||
     task.status !== "pending"
   )

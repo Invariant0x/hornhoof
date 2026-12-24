@@ -338,6 +338,15 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** The entries of a list in an answer that `item` can read; anything but a list is a bad answer. */
+export function listOf<T>(value: unknown, item: (entry: Record<string, unknown>) => T | null): T[] {
+  if (!Array.isArray(value)) throw new Error("bad_response");
+  return value.flatMap((entry) => {
+    const out = isRecord(entry) ? item(entry) : null;
+    return out === null ? [] : [out];
+  });
+}
+
 /** A text without control characters (a tab and a line's end stay) and without blank edges. */
 export const cleanText = (text: string) =>
   text

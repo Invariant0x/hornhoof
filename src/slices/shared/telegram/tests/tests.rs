@@ -2,14 +2,10 @@
 //! Nothing here reaches the network, Telegram or a real token.
 
 use super::bot::{BotApi, BotError, Reply, redact, token_shape};
-use super::engine::{Company, Engine, Fut, Keep, Parts, parse_update};
-use super::live::{agents_from, allowed_from, person_from, reach_from};
-use super::model::{
-    Agent, Directory, Link, Nick, Person, Reach, State, nick_of, request_id, split,
-};
+use super::engine::{Agent, Company, Directory, Engine, Fut, Keep, Parts, Reach, parse_update};
+use super::model::{Nick, Person, State, nick_of, request_id, split};
 use super::routes;
 use app_core::access::{Access, Principal};
-use app_platform::operations::OperationError;
 use axum::{
     body::{Body, to_bytes},
     http::{Method, Request},
@@ -195,7 +191,7 @@ struct FakeDir {
     orchestrator: Mutex<Option<String>>,
     departments: Mutex<Vec<Team>>,
     people: Mutex<BTreeMap<String, Person>>,
-    /// Membership of this build offers no `person`: the answer is read as production reads it.
+    /// Membership of this build offers no `person`: that is no answer.
     no_person: AtomicBool,
     /// What membership itself refuses, (person, agent), whatever the departments say.
     refused: Mutex<BTreeSet<(String, String)>>,
@@ -207,22 +203,19 @@ impl Directory for FakeDir {
     fn agents(&self) -> Option<Vec<Agent>> {
         (!self.unread.load(Ordering::SeqCst)).then(|| self.agents.lock().unwrap().clone())
     }
-    fn person(&self, member_id: &str, _link: &Link) -> Option<Person> {
-        if self.no_person.load(Ordering::SeqCst) {
-            return person_from(Err(OperationError::UnknownOperation));
-        }
-        self.people.lock().unwrap().get(member_id).cloned()
-    }
     fn account(&self, member_id: &str) -> Option<Option<(String, bool)>> {
+        if self.no_person.load(Ordering::SeqCst) {
+            return None;
+        }
         let people = self.people.lock().unwrap();
         let found = people.get(member_id).filter(|p| p.active);
         Some(found.map(|p| (member_id.to_owned(), p.owner)))
     }
-    fn may_reach(&self, member_id: &str, link: &Link, agent_id: &str) -> Option<bool> {
+    fn may_reach(&self, member_id: &str, agent_id: &str) -> Option<bool> {
         if self.silent.load(Ordering::SeqCst) {
             return None;
         }
-        let person = self.person(member_id, link)?;
+        let person = self.person(member_id)?;
         let known = self.agents.lock().unwrap().iter().any(|a| a.id == agent_id);
         Some(
             person.active
@@ -235,15 +228,15 @@ impl Directory for FakeDir {
                     })),
         )
     }
-    fn reachable(&self, member_id: &str, link: &Link) -> Option<Reach> {
+    fn reachable(&self, member_id: &str) -> Option<Reach> {
         if self.silent.load(Ordering::SeqCst) {
             return None;
         }
         let mut agents = Vec::new();
         let crew = self.agents.lock().unwrap().clone();
         for agent in crew {
-            if self.may_reach(member_id, link, &agent.id)? {
-                agents.push(agent.id);
+            if self.may_reach(member_id, &agent.id)? {
+                agents.push((agent.id, agent.name));
             }
         }
         let orchestrator = self.orchestrator.lock().unwrap().clone();
@@ -733,11 +726,17 @@ async fn each_person_writes_their_own_nick_and_the_owner_anyones() {
     assert_eq!(put("/nick/oz", "oz_a", "cap", true).await.0, 200);
     assert_eq!(
         put("/nick/oz", "eve_a", "oz", false).await,
-        (409, json!({"error": "telegram_taken"}))
+        (
+            409,
+            json!({"error": "telegram_taken", "code": "telegram_taken"})
+        )
     );
     assert_eq!(
         put("/nick/oz", "not a nick", "oz", false).await,
-        (400, json!({"error": "nick_invalid"}))
+        (
+            400,
+            json!({"error": "nick_invalid", "code": "nick_invalid"})
+        )
     );
     assert_eq!(put("/nick/nobody", "x_nick", "cap", true).await.0, 404);
     assert_eq!(w.state().nicks["eve"].nick, "eve_a");
@@ -1043,14 +1042,6 @@ async fn without_membership_person_the_owner_link_gives_no_rights_and_no_letter(
     w.link("cap", 500);
     let link = w.state().links["cap"].clone();
     assert!(link.owner);
-    for missing in [
-        OperationError::UnknownOperation,
-        OperationError::UnknownOwner,
-    ] {
-        let person = person_from(Err(missing));
-        assert!(!person.as_ref().is_some_and(|p| p.active));
-        assert!(!person.as_ref().is_some_and(|p| p.owner));
-    }
     w.dir.no_person.store(true, Ordering::SeqCst);
     w.feed(vec![private(1, 500, "status?")]).await;
     w.run().await;
@@ -1089,42 +1080,6 @@ async fn membership_decides_who_may_write_to_an_agent_and_to_a_group() {
     assert!(!refusals.is_empty());
 }
 
-/// The answers of membership as production reads them: no answer waits, a refused question is a no.
-#[test]
-fn the_answers_of_membership_are_read_as_yes_no_or_wait() {
-    assert_eq!(allowed_from(Ok(json!({"allowed": true}))), Some(true));
-    let no = json!({"allowed": false, "reason": "no_department"});
-    assert_eq!(allowed_from(Ok(no)), Some(false));
-    assert_eq!(allowed_from(Ok(json!({}))), Some(false));
-    assert_eq!(
-        allowed_from(Err(OperationError::Invalid("agent"))),
-        Some(false)
-    );
-    assert_eq!(allowed_from(Err(OperationError::Forbidden)), Some(false));
-    for silent in [
-        OperationError::UnknownOwner,
-        OperationError::UnknownOperation,
-        OperationError::Internal,
-    ] {
-        assert_eq!(allowed_from(Err(silent)), None);
-    }
-    let reach = json!({
-        "agents": [{"id": "mira", "name": "Mira"}, {"id": "ada", "name": "Ada"}],
-        "groups": [{"conversation": "group:eng", "name": "Eng"}],
-        "orchestrator": "mira",
-    });
-    assert_eq!(
-        reach_from(Ok(reach)),
-        Some(Reach {
-            agents: vec!["mira".to_owned(), "ada".to_owned()],
-            orchestrator: Some("mira".to_owned()),
-        })
-    );
-    let nobody = Some(Reach::default());
-    assert_eq!(reach_from(Err(OperationError::Invalid("person"))), nobody);
-    assert_eq!(reach_from(Err(OperationError::Internal)), None);
-}
-
 /// No answer from membership is no right: the letter waits for one, it neither goes nor is refused.
 #[tokio::test]
 async fn a_letter_waits_while_membership_cannot_say_who_may_be_reached() {
@@ -1151,16 +1106,6 @@ async fn a_letter_waits_while_the_crew_cannot_be_read() {
     w.engine.work_once().await;
     assert!(w.state().incoming.is_empty());
     assert_eq!(w.company.calls_to("mira/send").len(), 1);
-}
-
-#[test]
-fn an_agent_whose_subscription_is_off_still_takes_letters() {
-    let members =
-        [json!({"id": "ada", "kind": "agent", "name": "Ada", "subscriptionId": "sub-ada"})];
-    let off = [json!({"id": "sub-ada", "enabled": false, "profileId": "p", "machineId": "m"})];
-    let agents = agents_from(&members, &off);
-    assert_eq!(agents.len(), 1);
-    assert_eq!(agents[0].binding["subscriptionId"], "sub-ada");
 }
 
 #[tokio::test]
@@ -1683,6 +1628,23 @@ fn group_line(w: &World) {
 }
 
 #[tokio::test]
+async fn a_file_that_reached_the_group_takes_its_complaint_off_as_a_text_does() {
+    let w = world();
+    w.group(-100, "group:eng", &[]);
+    group_line(&w);
+    w.engine
+        .change(|s| {
+            s.outgoing[0].file = Some("1".repeat(32));
+            s.groups.get_mut("-100").unwrap().blocked = Some("chat_gone".into());
+        })
+        .unwrap();
+    w.engine.send_ready().await;
+    assert_eq!(files_sent(&w)[0].0, "sendPhoto");
+    assert!(w.state().outgoing.is_empty());
+    assert_eq!(w.state().groups["-100"].blocked, None);
+}
+
+#[tokio::test]
 async fn everybody_in_the_common_chat_reads_it_and_nothing_is_asked_about_them() {
     let w = world();
     w.link("eve", 501);
@@ -2065,11 +2027,14 @@ async fn the_owner_connects_a_bot_and_the_token_is_kept_apart_and_never_shown() 
     };
     assert_eq!(
         put("eve", false, TOKEN).await,
-        (403, json!({"error": "forbidden"}))
+        (403, json!({"error": "forbidden", "code": "forbidden"}))
     );
     assert_eq!(
         put("cap", true, "not a token").await,
-        (400, json!({"error": "token_invalid"}))
+        (
+            400,
+            json!({"error": "token_invalid", "code": "token_invalid"})
+        )
     );
     assert!(
         w.tokens.lock().unwrap().is_empty(),
@@ -2323,13 +2288,14 @@ async fn an_answer_nobody_may_receive_is_not_waited_for() {
         1,
         "the one without a link is gone"
     );
-    w.dir.people.lock().unwrap().remove("eve");
+    w.dir.no_person.store(true, Ordering::SeqCst);
     w.engine.work_once().await;
     assert_eq!(
         w.state().awaiting.len(),
         1,
         "no answer from the people directory only waits"
     );
+    w.dir.no_person.store(false, Ordering::SeqCst);
     w.dir
         .people
         .lock()

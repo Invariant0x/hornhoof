@@ -62,7 +62,7 @@ test("only string ids are kept from the stored dismissals", () => {
 });
 
 test("captain, local machine, names and connected agent are found in the directory", async () => {
-  const { captainOf, connectedAgent, localMachine, namesById, onAccount } = await import("../ui/web/aboard");
+  const { captainOf, connectedAgent, localMachine, namesById } = await import("../ui/web/aboard");
   expect(captainOf(directory)?.id).toBe("captain");
   expect(localMachine(directory)?.id).toBe("local");
   expect(namesById(directory)).toEqual({ captain: "captain", mira: "mira", b: "b" });
@@ -73,17 +73,13 @@ test("captain, local machine, names and connected agent are found in the directo
   } as unknown as Directory;
   expect(connectedAgent(connected, "mira")?.id).toBe("mira");
   expect(connectedAgent(connected, "captain")).toBeUndefined();
-  expect(onAccount(connected, "mira", { id: "s1", profileId: "p", machineId: "local" })).toBe(true);
-  expect(onAccount(connected, "mira", { id: "s1", profileId: "q", machineId: "local" })).toBe(false);
-  expect(onAccount(connected, "nobody", { id: "s1" })).toBe(false);
 });
 
-test("renaming the captain changes only the captain, and a connected member is an agent with an account", async () => {
-  const { isConnectedMember, renameCaptain } = await import("../ui/web/aboard");
+test("renaming the captain changes only the captain", async () => {
+  const { renameCaptain } = await import("../ui/web/aboard");
   const renamed = renameCaptain(directory, "Ann");
   expect(renamed.members.map((m) => m.name)).toEqual(["Ann", "mira", "b"]);
   expect(directory.members[0]!.name).toBe("captain");
-  expect(isConnectedMember(directory, directory.members[0]!)).toBe(false);
 });
 
 test("the starting crew is the project's when hosted, the gallery's on art pages, else the saved one", async () => {
