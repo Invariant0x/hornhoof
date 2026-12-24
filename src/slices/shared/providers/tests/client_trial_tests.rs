@@ -35,12 +35,23 @@ fn line(text: &str) -> String {
     )
 }
 
+/// A shelf where the server has it (`clients::SHELF`), in a folder of the test's own.
+fn shelf_of(name: &str) -> Shelf {
+    let clients = resources().dir("clients").unwrap();
+    let _ = clients.remove_dir_all(name);
+    Shelf::new(clients.sub_create(name, 0o700).unwrap())
+}
+
+/// The trial's lane starts only with a home in a granted folder.
+#[test]
+fn the_trial_home_of_a_shelf_as_the_server_makes_it_is_granted() {
+    let home = shelf_of("granted").scratch("claude").unwrap().join("home");
+    assert!(super::super::staging::granted(&home).is_some());
+}
+
 #[tokio::test]
 async fn a_trial_tells_a_fit_client_a_wrong_one_and_a_silent_one() {
-    // As in the server: the shelf lies where a lane may have its home.
-    let rigs = resources().scratch(super::super::session::RIGS).unwrap();
-    let _ = rigs.remove_dir_all("fit");
-    let shelf = Shelf::new(rigs.sub_create("fit", 0o700).unwrap());
+    let shelf = shelf_of("fit");
     let known = "Not logged in · run /login";
     let tried = async |client, script: String, seconds| {
         let file = program(&shelf, &script);
@@ -135,10 +146,8 @@ async fn f94_the_real_clients_pass_the_trial() {
     let source = std::env::var("HORNHOOF_F94_SOURCE").expect("HORNHOOF_F94_SOURCE");
     assert!(["pinned", "newest"].contains(&source.as_str()), "{source}");
     let node = std::env::var("HORNHOOF_F94_NODE").unwrap_or_else(|_| "/usr/local/bin/node".into());
-    let rigs = resources().scratch(super::super::session::RIGS).unwrap();
-    let _ = rigs.remove_dir_all("stand");
     let updater = Updater {
-        shelf: std::sync::Arc::new(Shelf::new(rigs.sub_create("stand", 0o700).unwrap())),
+        shelf: std::sync::Arc::new(shelf_of("stand")),
         registry: REGISTRY.into(),
         room: |_| true,
         // The trial is run below, on this shelf.
