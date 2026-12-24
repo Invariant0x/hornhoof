@@ -31,33 +31,45 @@ async fn history(
     access: Option<Extension<Access>>,
     Path(recipient): Path<String>,
 ) -> Result<Json<Vec<ConversationTurn>>, Failure> {
+    Ok(Json(dialogue(&state, access, &recipient).await?.1))
+}
+
+/// The person's own talk with the agent, and the box it was read from.
+async fn dialogue(
+    state: &InboxState,
+    access: Option<Extension<Access>>,
+    recipient: &str,
+) -> Result<(MailboxFile, Vec<ConversationTurn>), Failure> {
     let user = signed_in(access)?;
-    if !valid_agent_id(&recipient) || (state.excluded)(&user.id) || (state.excluded)(&recipient) {
+    if !valid_agent_id(recipient) || (state.excluded)(&user.id) || (state.excluded)(recipient) {
         return Err(not_member());
     }
     let scope = format!("direct:{}", user.id);
-    let _guard = state.locks.lock(&recipient).await?;
-    let doc = state.load_doc(&recipient).await?;
+    let _guard = state.locks.lock(recipient).await?;
+    let doc = state.load_doc(recipient).await?;
     let mailbox = doc.load_mailbox()?;
-    Ok(Json(doc.public_direct_conversation(
-        &mailbox,
-        Some(&user.id),
-        Some(&scope),
-    )))
+    let turns = doc.public_direct_conversation(&mailbox, Some(&user.id), Some(&scope));
+    Ok((doc, turns))
 }
 
 /// The newest turns of the same dialogue, for a messenger: what fits into one answer of its port, so a long
 /// talk never turns into a refusal.
 async fn recent(
-    state: State<InboxState>,
+    State(state): State<InboxState>,
     access: Option<Extension<Access>>,
-    recipient: Path<String>,
+    Path(recipient): Path<String>,
 ) -> Result<Json<Vec<ConversationTurn>>, Failure> {
     const TURNS: usize = 40;
     const BYTES: usize = 256 * 1024;
-    let Json(mut turns) = history(state, access, recipient).await?;
+    let (doc, mut turns) = dialogue(&state, access, &recipient).await?;
+    let locale = (state.seats)().and_then(|crew| crew.locale);
     for turn in &mut turns {
         turn.text = shortened(&turn.text).to_owned();
+        if turn.role == "assistant" {
+            let meta = doc.meta.get(&turn.letter_id);
+            let plan = meta.and_then(LetterMeta::shown_plan);
+            turn.text = with_plan(&turn.text, plan, locale.as_deref());
+        }
     }
     let mut size = 0;
     let newest = turns.iter().rev().take(TURNS);
@@ -69,6 +81,42 @@ async fn recent(
         .count();
     turns.drain(..turns.len() - kept);
     Ok(Json(turns))
+}
+
+/// An answer as a messenger gets it: the plan the page draws as a card stands under the words, in the
+/// card's order and words, so nobody says yes to what they have not seen.
+pub(super) fn with_plan(text: &str, plan: Option<&String>, locale: Option<&str>) -> String {
+    let Some(plan) = plan.and_then(|block| serde_json::from_str::<Value>(block).ok()) else {
+        return text.to_owned();
+    };
+    let (criteria, department) = match locale {
+        Some("ru") => ("Критерий готовности", "Отдел"),
+        Some("pt-BR") => ("Critério de prontidão", "Departamento"),
+        _ => ("Readiness criteria", "Department"),
+    };
+    let of = |v: &Value, key: &str| v[key].as_str().unwrap_or_default().trim().to_owned();
+    let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
+    let title = format!("\n{}", of(&plan, "title"));
+    let mut parts = vec![text.to_owned(), title, of(&plan, "result")];
+    for (at, branch) in list(&plan["branches"]).iter().enumerate() {
+        parts.push(format!("\n{:02} {}", at + 1, of(branch, "title")));
+        parts.push(of(branch, "reason"));
+        for task in list(&branch["tasks"]) {
+            parts.push(format!("• {} · {}", of(&task, "title"), of(&task, "role")));
+            parts.push(of(&task, "detail"));
+            let done = of(&task, "criteria");
+            if !done.is_empty() {
+                parts.push(format!("{criteria}: {done}"));
+            }
+        }
+    }
+    for (at, unit) in list(&plan["departments"]).iter().enumerate() {
+        let gap = if at == 0 { "\n" } else { "" };
+        let (name, purpose) = (of(unit, "name"), of(unit, "purpose"));
+        parts.push(format!("{gap}{department}: {name} · {purpose}"));
+    }
+    parts.retain(|part| !part.is_empty());
+    parts.join("\n")
 }
 
 #[derive(Default, Serialize, Deserialize)]
