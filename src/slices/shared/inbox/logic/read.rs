@@ -11,6 +11,7 @@
 //! - Groups are not here yet: they come with the groups of the departments.
 use super::*;
 use app_core::access::Principal;
+use app_platform::documents::{CrewSnapshot, agent_owner};
 use axum::extract::rejection::JsonRejection;
 
 const INDEX: &str = "inbox/index.json";
@@ -20,18 +21,7 @@ pub(super) fn routes() -> Router<InboxState> {
     Router::new()
         .route("/read-through", post(read_through))
         .route("/summary", get(summary))
-        .route("/{recipient}/history", get(history))
         .route("/{recipient}/recent", get(recent))
-}
-
-/// A signed-in browser can read its own conversation without access to the agent's mailbox.
-/// Neither the person nor the scope can be supplied by the caller.
-async fn history(
-    State(state): State<InboxState>,
-    access: Option<Extension<Access>>,
-    Path(recipient): Path<String>,
-) -> Result<Json<Vec<ConversationTurn>>, Failure> {
-    Ok(Json(dialogue(&state, access, &recipient).await?.1))
 }
 
 /// The person's own talk with the agent, and the box it was read from.
@@ -52,7 +42,7 @@ async fn dialogue(
     Ok((doc, turns))
 }
 
-/// The newest turns of the same dialogue, for a messenger: what fits into one answer of its port, so a long
+/// The newest turns of that talk, for a messenger: what fits into one answer of its port, so a long
 /// talk never turns into a refusal.
 async fn recent(
     State(state): State<InboxState>,
@@ -478,14 +468,13 @@ async fn summary(
     Ok(Json(out))
 }
 
-/// The signed-in person, or `None` when they are excluded or are an outsider at the published address.
+/// The signed-in person, or `None` when they are excluded. A sign-in gives the same rights from any address.
 fn reader(
     state: &InboxState,
     access: Option<Extension<Access>>,
 ) -> Result<Option<Principal>, Failure> {
-    let outside = access.as_ref().is_some_and(|a| a.outsider());
     let user = signed_in(access)?;
-    Ok((!outside && !(state.excluded)(&user.id)).then_some(user))
+    Ok((!(state.excluded)(&user.id)).then_some(user))
 }
 
 fn signed_in(access: Option<Extension<Access>>) -> Result<Principal, Failure> {
@@ -499,10 +488,22 @@ fn signed_in(access: Option<Extension<Access>>) -> Result<Principal, Failure> {
     Ok(user)
 }
 
-/// Who may read a direct conversation with an agent: today's rule of the inbox, its owner (the inbox is
-/// owner-only). With membership's `may_reach` (m-reach) a member reaches the agents of their departments.
-fn may_reach(state: &InboxState, person: &Principal, agent: &str) -> bool {
-    person.owner && valid_agent_id(agent) && !(state.excluded)(agent)
+/// Refuses a member who asks for an agent that is not theirs, or who left the crew.
+pub(super) fn own_talk(state: &InboxState, person: &Principal, agent: &str) -> Result<(), Failure> {
+    if (state.excluded)(&person.id) || !may_reach(state, person, agent) {
+        return Err(not_member());
+    }
+    Ok(())
+}
+
+/// Who may talk with an agent directly: the captain with every agent, a person with their own.
+pub(super) fn may_reach(state: &InboxState, person: &Principal, agent: &str) -> bool {
+    let own = |crew: CrewSnapshot| {
+        agent_owner(&crew.members, &crew.subscriptions, agent) == Some(person.id.as_str())
+    };
+    valid_agent_id(agent)
+        && !(state.excluded)(agent)
+        && (person.owner || (state.seats)().is_some_and(own))
 }
 
 /// The durable mailbox index is shared by unread summaries and the worker's startup scan.

@@ -407,29 +407,31 @@ describe("a return in the same browser before the goal is approved", () => {
   });
 });
 
-describe("signed-in direct history without a local mailbox", () => {
-  it("shows the captain's opening and replies on both surfaces without starting another turn", async () => {
+describe("a member reads the same box as the captain", () => {
+  it("shows their replies and their waiting letter on both surfaces without starting a turn", async () => {
     const line = { senderId: "u", scope: "direct:u", role: "assistant" as const };
-    const readHistory = vi.fn(async () => [
+    const conversation = [
       { ...line, text: "Welcome" },
       { ...line, text: "Other", senderId: "another" },
       { ...line, text: "Private", scope: "direct:another" },
       { ...line, role: "user" as const, text: "Ready?", letterId: "t" },
       { ...line, text: "Yes", letterId: "t" },
-    ]);
+    ];
+    const waiting = { id: "w", requestId: "r", text: "Still there?", scope: "direct:u", deliveryState: "pending", deliveryKind: "plain", sender: { kind: "person", id: "u" } };
+    const page = vi.fn(async () => ({ conversation, pendingCount: 1, letters: [waiting] }));
     const open = vi.fn(async () => "duplicate");
-    const { now } = host({ canLink: false, inbox: undefined, readHistory, open });
+    const { now } = host({ canLink: false, inbox: { page } as never, open });
     for (const screen of ["bridge", "centre"]) {
       const lines = await loadChatOf("mira", () => now);
-      expect(lines.map(l => l.body), screen).toEqual(["Welcome", "Ready?", "Yes"]);
+      expect(lines.map(l => l.body), screen).toEqual(["Welcome", "Ready?", "Yes", "Still there?"]);
       expect(lines[1]?.receipt).toBe("read");
     }
     expect(now.mission.restore).not.toHaveBeenCalled();
     expect(open).not.toHaveBeenCalled();
   });
   it("drops a late response after the account changes", async () => {
-    const readHistory = async () => [{ senderId: "u", scope: "direct:u", role: "assistant" as const, text: "Private" }];
-    const { now } = host({ canLink: false, inbox: undefined, readHistory });
+    const page = async () => ({ conversation: [{ senderId: "u", scope: "direct:u", role: "assistant" as const, text: "Private" }] });
+    const { now } = host({ canLink: false, inbox: { page } });
     const pending = loadChatOf("mira", () => now);
     now.server = { session: { user: { id: "another" } } };
     expect(await pending).toEqual([]);

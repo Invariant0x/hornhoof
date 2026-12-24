@@ -232,11 +232,12 @@ async fn a_person_sees_only_their_departments_and_the_owner_sees_all() {
         .call(Method::GET, "/groups", who("captain", true), None)
         .await;
     assert_eq!(all["groups"].as_array().unwrap().len(), 3);
-    // The rest of the mailbox stays the owner's.
-    let (status, _) = h
+    // The rest of the mailbox stays the owner's: a member's page holds their own letters alone.
+    let (status, page) = h
         .call(Method::GET, "/mira/page", who("anna", false), None)
         .await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(page["letters"], json!([]), "{page}");
     let (status, _) = h
         .call(Method::GET, "/mira/page", who("captain", true), None)
         .await;

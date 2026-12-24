@@ -284,11 +284,33 @@ function isValidAgentId(id: string): boolean {
   return AGENT_ID_RE.test(id);
 }
 
-/** The server derives the reader and the direct scope from the current session. */
-export async function readDirectHistory(recipientId: string) {
-  if (!isValidAgentId(recipientId)) throw new Error("Invalid recipient");
-  return api<ConversationTurn[]>(DEFAULT_ENDPOINT + "/" + recipientId + "/history");
+async function boxPage(
+  endpoint: string,
+  recipientId: string,
+  opts: { before?: string; limit?: number; scope?: string; queue?: boolean } = {},
+): Promise<InboxPage> {
+  if (!isValidAgentId(recipientId)) {
+    throw new Error("Некорректный идентификатор получателя");
+  }
+  const params = new URLSearchParams();
+  if (opts.before) params.set("before", opts.before);
+  if (opts.queue) params.set("queue", "true");
+  if (opts.limit !== undefined) params.set("limit", String(opts.limit));
+  if (opts.scope) params.set("scope", opts.scope);
+  const qs = params.toString();
+  const res = await api<InboxPage>(`${endpoint}/${encodeURIComponent(recipientId)}/page${qs ? `?${qs}` : ""}`);
+  return {
+    ...res,
+    abandonedCount: res.abandonedCount ?? 0,
+    conversation: Array.isArray(res.conversation) ? res.conversation : [],
+  };
 }
+
+/** The box as a member reads it: the server gives them their own letters only, the waiting ones too. */
+export const ownBox = {
+  page: (recipientId: string, opts?: { limit?: number; scope?: string; queue?: boolean }) =>
+    boxPage(DEFAULT_ENDPOINT, recipientId, opts),
+};
 
 function hasDisallowedControl(text: string): boolean {
   for (let i = 0; i < text.length; i += 1) {
@@ -735,28 +757,7 @@ export function createInbox(options: InboxOptions): InboxController {
     return `${endpoint}/${encodeURIComponent(recipientId)}${suffix}`;
   }
 
-  async function page(
-    recipientId: string,
-    opts?: { before?: string; limit?: number; scope?: string; queue?: boolean },
-  ): Promise<InboxPage> {
-    if (!isValidAgentId(recipientId)) {
-      throw new Error("Некорректный идентификатор получателя");
-    }
-    const params = new URLSearchParams();
-    if (opts?.before) params.set("before", opts.before);
-    if (opts?.queue) params.set("queue", "true");
-    if (opts?.limit !== undefined) params.set("limit", String(opts.limit));
-    if (opts?.scope) params.set("scope", opts.scope);
-    const qs = params.toString();
-    const res = await api<InboxPage>(
-      recipientPath(recipientId, `/page${qs ? `?${qs}` : ""}`),
-    );
-    return {
-      ...res,
-      abandonedCount: res.abandonedCount ?? 0,
-      conversation: Array.isArray(res.conversation) ? res.conversation : [],
-    };
-  }
+  const page = (recipientId: string, opts?: Parameters<typeof boxPage>[2]) => boxPage(endpoint, recipientId, opts);
 
   async function markRead(
     recipientId: string,

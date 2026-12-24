@@ -225,7 +225,7 @@ fn the_ports_are_declared_send_by_post_and_the_answer_by_get_with_its_request_id
 }
 
 async fn history(h: &Harness, access: Access) -> Value {
-    h.call(Method::GET, "/nav/history", Some(access), None)
+    h.call(Method::GET, "/nav/recent", Some(access), None)
         .await
         .1
 }

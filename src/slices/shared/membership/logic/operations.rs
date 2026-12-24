@@ -55,9 +55,9 @@ fn account<'a>(value: &'a Value, name: &'static str) -> Result<&'a str, Operatio
 /// `Internal`: the caller waits and asks again, it does not take it for a no.
 fn records(who: &Principal, id: &str) -> Result<(Option<Principal>, Company), OperationError> {
     let user = stored_member(id).map_err(|_| OperationError::Internal)?;
-    let members = crew_snapshot(&Store::configured())
+    let (members, subscriptions) = crew_snapshot(&Store::configured())
         .map_err(|_| OperationError::Internal)?
-        .map(|crew| crew.members)
+        .map(|crew| (crew.members, crew.subscriptions))
         .unwrap_or_default();
     let roster = call(DEPARTMENTS, who, "roster", json!({}), super::resources())
         .map_err(|_| OperationError::Internal)?;
@@ -66,7 +66,8 @@ fn records(who: &Principal, id: &str) -> Result<(Option<Principal>, Company), Op
         .values
         .get("shared/crew")
         .and_then(app_platform::documents::officer_of);
-    Ok((user, Company::from_records(&members, &roster, officer)))
+    let company = Company::from_records(&members, &subscriptions, &roster, officer);
+    Ok((user, company))
 }
 
 /// `{active: true, owner, name}` for an account of the project, `{active: false}` otherwise.

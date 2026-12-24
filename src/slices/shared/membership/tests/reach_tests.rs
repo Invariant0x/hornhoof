@@ -29,21 +29,28 @@ fn team_without_bo() -> Membership {
     .unwrap()
 }
 
-/// Crew: crew names kai the first officer, gone is excluded.
+/// Crew: kai is the first officer, gone is excluded; kai and dev work on Bo's subscriptions (kai on a reserve of
+/// the captain's now), ops on Cy's, mira on the captain's.
 fn company() -> Company {
     let members = json!([
-        {"id": "mira", "name": "Мира", "role": "Navigator", "kind": "agent"},
-        {"id": "kai", "name": "Кай", "role": " Orchestrator ", "kind": "agent"},
-        {"id": "dev", "name": "Дев", "role": "Engineer", "kind": "agent"},
-        {"id": "ops", "name": "Опс", "role": "SRE", "kind": "agent"},
-        {"id": "gone", "name": "Ушёл", "role": "Engineer", "kind": "agent", "excluded": {"at": 1}},
+        {"id": "mira", "name": "Мира", "kind": "agent", "subscriptionId": "ana"},
+        {"id": "kai", "name": "Кай", "kind": "agent", "subscriptionId": "ana", "boundSubscriptionId": "bo"},
+        {"id": "dev", "name": "Дев", "kind": "agent", "subscriptionId": "bo"},
+        {"id": "ops", "name": "Опс", "kind": "agent", "subscriptionId": "cy"},
+        {"id": "gone", "name": "Ушёл", "kind": "agent", "subscriptionId": "bo", "excluded": {"at": 1}},
         {"id": "member-1", "name": "Bo", "kind": "human"}
     ]);
+    let subscriptions = json!([
+        {"id": "ana", "ownerId": "captain"},
+        {"id": "bo", "ownerId": "member-1"},
+        {"id": "cy", "ownerId": "member-2"}
+    ]);
     let roster = json!([
-        {"id": "eng", "name": "Инженерия", "agentIds": ["dev", "gone"], "personIds": ["member-1"]},
+        {"id": "eng", "name": "Инженерия", "agentIds": ["ops"], "personIds": ["member-1"]},
         {"id": "ops", "name": "Эксплуатация", "agentIds": ["ops"], "personIds": ["member-2"]}
     ]);
-    Company::from_records(members.as_array().unwrap(), &roster, Some("kai"))
+    let rows = |v: &Value| v.as_array().unwrap().clone();
+    Company::from_records(&rows(&members), &rows(&subscriptions), &roster, Some("kai"))
 }
 
 fn yes() -> Value {
@@ -55,25 +62,26 @@ fn no(reason: &str) -> Value {
 }
 
 #[test]
-fn the_owner_the_orchestrator_and_an_agent_of_ones_own_department_may_be_reached() {
+fn the_owner_reaches_every_agent_and_a_person_their_own() {
     let (doc, c) = (team(), company());
     let captain = member(Some(&doc), "captain");
     let bo = member(Some(&doc), "member-1");
     // The owner reaches every active agent, in a department or not.
     assert_eq!(may_reach(captain.as_ref(), "ops", &c), yes());
     assert_eq!(may_reach(captain.as_ref(), "mira", &c), yes());
-    // Anyone active reaches the orchestrator and the agents of their own departments.
+    // A person reaches their own, one on a reserve included.
     assert_eq!(may_reach(bo.as_ref(), "kai", &c), yes());
     assert_eq!(may_reach(bo.as_ref(), "dev", &c), yes());
 }
 
 #[test]
-fn inactive_another_department_and_an_unknown_agent_are_refused_with_a_reason() {
+fn inactive_another_persons_and_an_unknown_agent_are_refused_with_a_reason() {
     let (doc, c) = (team(), company());
     let bo = member(Some(&doc), "member-1");
-    assert_eq!(may_reach(bo.as_ref(), "ops", &c), no("no_department"));
-    assert_eq!(may_reach(bo.as_ref(), "mira", &c), no("no_department"));
-    // An excluded agent is unknown even in the person's own department; so is a made-up id.
+    // A department shared with an agent gives no talk of one's own with it.
+    assert_eq!(may_reach(bo.as_ref(), "ops", &c), no("not_yours"));
+    assert_eq!(may_reach(bo.as_ref(), "mira", &c), no("not_yours"));
+    // An excluded agent is unknown even to its person; so is a made-up id.
     assert_eq!(may_reach(bo.as_ref(), "gone", &c), no("unknown_agent"));
     assert_eq!(may_reach(bo.as_ref(), "nobody", &c), no("unknown_agent"));
     // An account the records do not have is inactive, before anything else is looked at.
@@ -102,7 +110,7 @@ fn a_removed_member_is_inactive_at_once_for_every_question() {
 }
 
 #[test]
-fn reachable_names_what_the_rule_allows_and_the_orchestrator() {
+fn reachable_names_what_the_rule_allows() {
     let (doc, c) = (team(), company());
     let bo = member(Some(&doc), "member-1");
     assert_eq!(
@@ -113,6 +121,9 @@ fn reachable_names_what_the_rule_allows_and_the_orchestrator() {
             "orchestrator": "kai"
         })
     );
+    // The orchestrator is offered only to one who may write to it.
+    let cy = member(Some(&doc), "member-2");
+    assert_eq!(reachable(cy.as_ref(), &c)["orchestrator"], Value::Null);
     let captain = member(Some(&doc), "captain");
     assert_eq!(
         reachable(captain.as_ref(), &c),

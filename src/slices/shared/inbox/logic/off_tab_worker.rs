@@ -406,7 +406,8 @@ async fn process_agent(
         .first()
         .and_then(|l| instructions(l.delivery_kind, l.instruction.as_ref()?));
     let context = super::groups::turn::context(&state, &agent_id, &batch).await;
-    let context = [private, batch.note, context.as_deref()]
+    let writer = batch.member_writing();
+    let context = [private, batch.note, writer.as_deref(), context.as_deref()]
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()

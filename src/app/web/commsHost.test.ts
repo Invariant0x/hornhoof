@@ -145,13 +145,16 @@ describe("useCommsHost: the messenger's host", () => {
     expect(ports?.take).toBeTypeOf("function");
     expect(ports?.link?.("/api/shared/message-media/direct%3Akai/media/" + "a".repeat(32))?.thread).toBe("direct:kai");
     expect(hostOf(setup("kai", false).deps).workChat.media).toBeUndefined();
-    expect(hostOf({ ...deps, canLink: false }).workChat.media).toBeDefined();
+    // A member attaches files of their own; the files of the project stay the captain's.
+    const members = hostOf({ ...deps, canLink: false }).workChat.media;
+    expect(members?.upload).toBeDefined();
+    expect([members?.files, members?.take]).toEqual([undefined, undefined]);
   });
 
   it("Preview takes the summary, the reply and WorkChat's props from useCommsHost only", () => {
     expect(previewSrc).not.toContain("useInboxSummary(");
     expect(previewSrc.match(/useCommsHost\(/g)).toHaveLength(1);
-    expect(deliverySrc).toMatch(/useInboxSummary\(p\.canLink && !!p\.server\?\.session\.user, userId,/);
+    expect(deliverySrc).toMatch(/useInboxSummary\(!!p\.server\?\.session\.user, userId,/);
     expect(deliverySrc).toContain("fresh: freshFor(summary, workContact),");
     const bridge = previewSrc.slice(previewSrc.indexOf("<Bridge"), previewSrc.indexOf("onCrewHold="));
     expect(bridge).toContain("agentReply={comms.reply}");
@@ -213,7 +216,12 @@ describe("useCommsHost: the groups of the Communications centre", () => {
     expect(member.groupPaused).toBe(false);
     expect(member.paused).toBe(true);
     // The bridge and the centre close the message field by one rule.
-    expect([member.closed, hostOf({ ...deps, canLink: false }).bridge.closed, hostOf(deps).bridge.closed]).toEqual([true, true, false]);
+    const bridgeClosed = (host: typeof deps) => hostOf(host).bridge.closedTo("kai");
+    expect([member.closed, bridgeClosed({ ...deps, canLink: false }), bridgeClosed(deps)]).toEqual([true, true, false]);
+    // Their own agent: the field is open, and only a pause of work closes it.
+    const theirs = { ...deps, canLink: false, bridgeContacts: { kai: { person: { id: "u1" } } } };
+    const mine = hostOf(theirs).workChat;
+    expect([mine.closed, mine.paused, hostOf(theirs).bridge.closedTo("kai")]).toEqual([false, false, false]);
     const owner = hostOf(deps).workChat;
     expect([owner.paused, owner.groupPaused]).toEqual([false, false]);
     const pausedHost = hostOf({ ...deps, paused: true, canLink: false }).workChat;

@@ -1153,8 +1153,8 @@ async fn the_longest_answer_goes_whole_from_the_turn_to_the_page() {
         json!(answer)
     );
     let access = Some(super::tests::owner_access());
-    let (_, page) = fx.call(Method::GET, "/mira/history", access, None).await;
-    let page = page.to_string();
+    let (_, page) = fx.call(Method::GET, "/mira/page", access, None).await;
+    let page = page["conversation"].to_string();
     assert!(page.contains(&json!(answer).to_string()), "{}", page.len());
     fx.send_plain("mira", "b", "Two", binding_a()).await;
     run_tick(&fx, runner.clone()).await;

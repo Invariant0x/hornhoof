@@ -14,8 +14,8 @@ use serde_json::json;
 
 use super::media::Thread;
 use super::{
-    Attachment, MediaRef, MediaState, Source, admit, blob_of, broken, fail, id_of, not_found,
-    owner, paused, refer, storage_failed, store,
+    Attachment, MediaRef, MediaState, Source, Viewer, admit, blob_of, broken, denied, fail, id_of,
+    not_found, owner, paused, refer, storage_failed, store,
 };
 
 /// A request to take a file is a thread and an id, nothing more.
@@ -68,8 +68,10 @@ pub(super) async fn take(
     headers: HeaderMap,
     body: Body,
 ) -> Response {
+    // The files of the project stay the captain's.
     let thread = match admit(&state, access, &raw, &headers) {
-        Ok(t) => t,
+        Ok((thread, Viewer::Captain)) => thread,
+        Ok(_) => return denied(),
         Err(r) => return r,
     };
     let (from, id) = match asked(body).await {

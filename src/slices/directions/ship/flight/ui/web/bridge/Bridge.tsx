@@ -127,8 +127,8 @@ type Props = TeamSource & {
   /** The signed-in reader's own inbox. Showing a preview does not acknowledge it. */
   inboxSummary?: InboxSummary;
   onReadConversation?: (agentId: string, throughId: string) => void;
-  /** This person does not write to agents: the private chat has no message field. */
-  closed?: boolean;
+  /** This person does not write to that agent: the private chat has no message field. */
+  closedTo?: (agentId: string) => boolean;
   firstOfficer?: { id?: string; action?: ReactNode; reply?: (text: string, told?: Told) => Promise<string>; serial: number; revision?: string };
   /** Voice replies in the small chat: the host's components and the way to send a recording to one agent. */
   voice?: BridgeVoice;
@@ -180,7 +180,7 @@ export default function Bridge({
   name,
   account,
   agentReply,
-  closed,
+  closedTo,
   firstOfficer,
   voice,
   sendVoice,
@@ -744,7 +744,7 @@ export default function Bridge({
             }}
             notice={initial}
             waitNote={waitNote?.(activeId)}
-            closed={closed}
+            closed={closedTo?.(activeId)}
             reply={send}
             voice={
               voice && sendVoice

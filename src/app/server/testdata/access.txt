@@ -417,7 +417,7 @@ local running member GET /api/shared/project-toolsx -> 200
 local running member GET /api/shared/message-media -> 403
 local running member GET /api/shared/message-media/ -> 403
 local running member GET /api/shared/message-media/direct:mira/media -> 403
-local running member GET /api/shared/message-media/direct:mira/media/0123456789abcdef0123456789abcdef -> 403
+local running member GET /api/shared/message-media/direct:mira/media/0123456789abcdef0123456789abcdef -> 200
 local running member GET /api/shared/message-mediax -> 403
 local running member POST / -> 200
 local running member POST /index.html -> 200
@@ -471,7 +471,7 @@ local running member POST /api/shared/phonesx -> 200
 local running member POST /api/shared/team-log -> 403
 local running member POST /api/shared/team-log/x -> 403
 local running member POST /api/shared/inbox -> 403
-local running member POST /api/shared/inbox/agent-1/send -> 403
+local running member POST /api/shared/inbox/agent-1/send -> 200
 local running member POST /api/shared/inboxx -> 403
 local running member POST /api/shared/operations -> 403
 local running member POST /api/shared/operationsx -> 403
@@ -521,7 +521,7 @@ local running member POST /api/shared/project-tools/1/compare -> 403
 local running member POST /api/shared/project-toolsx -> 200
 local running member POST /api/shared/message-media -> 403
 local running member POST /api/shared/message-media/ -> 403
-local running member POST /api/shared/message-media/direct:mira/media -> 403
+local running member POST /api/shared/message-media/direct:mira/media -> 200
 local running member POST /api/shared/message-media/direct:mira/media/0123456789abcdef0123456789abcdef -> 403
 local running member POST /api/shared/message-mediax -> 403
 local running member DELETE / -> 200
@@ -627,7 +627,7 @@ local running member DELETE /api/shared/project-toolsx -> 200
 local running member DELETE /api/shared/message-media -> 403
 local running member DELETE /api/shared/message-media/ -> 403
 local running member DELETE /api/shared/message-media/direct:mira/media -> 403
-local running member DELETE /api/shared/message-media/direct:mira/media/0123456789abcdef0123456789abcdef -> 403
+local running member DELETE /api/shared/message-media/direct:mira/media/0123456789abcdef0123456789abcdef -> 200
 local running member DELETE /api/shared/message-mediax -> 403
 local running owner GET / -> 200
 local running owner GET /index.html -> 200
@@ -1677,7 +1677,7 @@ local paused member GET /api/shared/project-toolsx -> 200
 local paused member GET /api/shared/message-media -> 403
 local paused member GET /api/shared/message-media/ -> 403
 local paused member GET /api/shared/message-media/direct:mira/media -> 403
-local paused member GET /api/shared/message-media/direct:mira/media/0123456789abcdef0123456789abcdef -> 403
+local paused member GET /api/shared/message-media/direct:mira/media/0123456789abcdef0123456789abcdef -> 200
 local paused member GET /api/shared/message-mediax -> 403
 local paused member POST / -> 200
 local paused member POST /index.html -> 200
@@ -1731,7 +1731,7 @@ local paused member POST /api/shared/phonesx -> 200
 local paused member POST /api/shared/team-log -> 403
 local paused member POST /api/shared/team-log/x -> 403
 local paused member POST /api/shared/inbox -> 403
-local paused member POST /api/shared/inbox/agent-1/send -> 403
+local paused member POST /api/shared/inbox/agent-1/send -> 200
 local paused member POST /api/shared/inboxx -> 403
 local paused member POST /api/shared/operations -> 403
 local paused member POST /api/shared/operationsx -> 403
@@ -1781,7 +1781,7 @@ local paused member POST /api/shared/project-tools/1/compare -> 403
 local paused member POST /api/shared/project-toolsx -> 200
 local paused member POST /api/shared/message-media -> 403
 local paused member POST /api/shared/message-media/ -> 403
-local paused member POST /api/shared/message-media/direct:mira/media -> 403
+local paused member POST /api/shared/message-media/direct:mira/media -> 503
 local paused member POST /api/shared/message-media/direct:mira/media/0123456789abcdef0123456789abcdef -> 403
 local paused member POST /api/shared/message-mediax -> 403
 local paused member DELETE / -> 200
@@ -1887,7 +1887,7 @@ local paused member DELETE /api/shared/project-toolsx -> 200
 local paused member DELETE /api/shared/message-media -> 403
 local paused member DELETE /api/shared/message-media/ -> 403
 local paused member DELETE /api/shared/message-media/direct:mira/media -> 403
-local paused member DELETE /api/shared/message-media/direct:mira/media/0123456789abcdef0123456789abcdef -> 403
+local paused member DELETE /api/shared/message-media/direct:mira/media/0123456789abcdef0123456789abcdef -> 200
 local paused member DELETE /api/shared/message-mediax -> 403
 local paused owner GET / -> 200
 local paused owner GET /index.html -> 200
@@ -2622,7 +2622,7 @@ remote running anonymous GET /api/shared/project-toolsx -> 401
 remote running anonymous GET /api/shared/message-media -> 403
 remote running anonymous GET /api/shared/message-media/ -> 403
 remote running anonymous GET /api/shared/message-media/direct:mira/media -> 403
-remote running anonymous GET /api/shared/message-media/direct:mira/media/0123456789abcdef0123456789abcdef -> 403
+remote running anonymous GET /api/shared/message-media/direct:mira/media/0123456789abcdef0123456789abcdef -> 401
 remote running anonymous GET /api/shared/message-mediax -> 403
 remote running anonymous POST / -> 200
 remote running anonymous POST /index.html -> 200
@@ -2676,7 +2676,7 @@ remote running anonymous POST /api/shared/phonesx -> 401
 remote running anonymous POST /api/shared/team-log -> 403
 remote running anonymous POST /api/shared/team-log/x -> 403
 remote running anonymous POST /api/shared/inbox -> 403
-remote running anonymous POST /api/shared/inbox/agent-1/send -> 403
+remote running anonymous POST /api/shared/inbox/agent-1/send -> 401
 remote running anonymous POST /api/shared/inboxx -> 403
 remote running anonymous POST /api/shared/operations -> 403
 remote running anonymous POST /api/shared/operationsx -> 403
@@ -2726,7 +2726,7 @@ remote running anonymous POST /api/shared/project-tools/1/compare -> 403
 remote running anonymous POST /api/shared/project-toolsx -> 401
 remote running anonymous POST /api/shared/message-media -> 403
 remote running anonymous POST /api/shared/message-media/ -> 403
-remote running anonymous POST /api/shared/message-media/direct:mira/media -> 403
+remote running anonymous POST /api/shared/message-media/direct:mira/media -> 401
 remote running anonymous POST /api/shared/message-media/direct:mira/media/0123456789abcdef0123456789abcdef -> 403
 remote running anonymous POST /api/shared/message-mediax -> 403
 remote running anonymous DELETE / -> 200
@@ -2832,7 +2832,7 @@ remote running anonymous DELETE /api/shared/project-toolsx -> 401
 remote running anonymous DELETE /api/shared/message-media -> 403
 remote running anonymous DELETE /api/shared/message-media/ -> 403
 remote running anonymous DELETE /api/shared/message-media/direct:mira/media -> 403
-remote running anonymous DELETE /api/shared/message-media/direct:mira/media/0123456789abcdef0123456789abcdef -> 403
+remote running anonymous DELETE /api/shared/message-media/direct:mira/media/0123456789abcdef0123456789abcdef -> 401
 remote running anonymous DELETE /api/shared/message-mediax -> 403
 remote running member GET / -> 200
 remote running member GET /index.html -> 200
@@ -2937,7 +2937,7 @@ remote running member GET /api/shared/project-toolsx -> 200
 remote running member GET /api/shared/message-media -> 403
 remote running member GET /api/shared/message-media/ -> 403
 remote running member GET /api/shared/message-media/direct:mira/media -> 403
-remote running member GET /api/shared/message-media/direct:mira/media/0123456789abcdef0123456789abcdef -> 403
+remote running member GET /api/shared/message-media/direct:mira/media/0123456789abcdef0123456789abcdef -> 200
 remote running member GET /api/shared/message-mediax -> 403
 remote running member POST / -> 200
 remote running member POST /index.html -> 200
@@ -2991,7 +2991,7 @@ remote running member POST /api/shared/phonesx -> 200
 remote running member POST /api/shared/team-log -> 403
 remote running member POST /api/shared/team-log/x -> 403
 remote running member POST /api/shared/inbox -> 403
-remote running member POST /api/shared/inbox/agent-1/send -> 403
+remote running member POST /api/shared/inbox/agent-1/send -> 200
 remote running member POST /api/shared/inboxx -> 403
 remote running member POST /api/shared/operations -> 403
 remote running member POST /api/shared/operationsx -> 403
@@ -3041,7 +3041,7 @@ remote running member POST /api/shared/project-tools/1/compare -> 403
 remote running member POST /api/shared/project-toolsx -> 200
 remote running member POST /api/shared/message-media -> 403
 remote running member POST /api/shared/message-media/ -> 403
-remote running member POST /api/shared/message-media/direct:mira/media -> 403
+remote running member POST /api/shared/message-media/direct:mira/media -> 200
 remote running member POST /api/shared/message-media/direct:mira/media/0123456789abcdef0123456789abcdef -> 403
 remote running member POST /api/shared/message-mediax -> 403
 remote running member DELETE / -> 200
@@ -3147,7 +3147,7 @@ remote running member DELETE /api/shared/project-toolsx -> 200
 remote running member DELETE /api/shared/message-media -> 403
 remote running member DELETE /api/shared/message-media/ -> 403
 remote running member DELETE /api/shared/message-media/direct:mira/media -> 403
-remote running member DELETE /api/shared/message-media/direct:mira/media/0123456789abcdef0123456789abcdef -> 403
+remote running member DELETE /api/shared/message-media/direct:mira/media/0123456789abcdef0123456789abcdef -> 200
 remote running member DELETE /api/shared/message-mediax -> 403
 remote running owner GET / -> 200
 remote running owner GET /index.html -> 200
@@ -3567,7 +3567,7 @@ remote running machine GET /api/shared/project-toolsx -> 401
 remote running machine GET /api/shared/message-media -> 403
 remote running machine GET /api/shared/message-media/ -> 403
 remote running machine GET /api/shared/message-media/direct:mira/media -> 403
-remote running machine GET /api/shared/message-media/direct:mira/media/0123456789abcdef0123456789abcdef -> 403
+remote running machine GET /api/shared/message-media/direct:mira/media/0123456789abcdef0123456789abcdef -> 401
 remote running machine GET /api/shared/message-mediax -> 403
 remote running machine POST / -> 200
 remote running machine POST /index.html -> 200
@@ -3882,7 +3882,7 @@ remote paused anonymous GET /api/shared/project-toolsx -> 401
 remote paused anonymous GET /api/shared/message-media -> 403
 remote paused anonymous GET /api/shared/message-media/ -> 403
 remote paused anonymous GET /api/shared/message-media/direct:mira/media -> 403
-remote paused anonymous GET /api/shared/message-media/direct:mira/media/0123456789abcdef0123456789abcdef -> 403
+remote paused anonymous GET /api/shared/message-media/direct:mira/media/0123456789abcdef0123456789abcdef -> 401
 remote paused anonymous GET /api/shared/message-mediax -> 403
 remote paused anonymous POST / -> 200
 remote paused anonymous POST /index.html -> 200
@@ -3936,7 +3936,7 @@ remote paused anonymous POST /api/shared/phonesx -> 401
 remote paused anonymous POST /api/shared/team-log -> 403
 remote paused anonymous POST /api/shared/team-log/x -> 403
 remote paused anonymous POST /api/shared/inbox -> 403
-remote paused anonymous POST /api/shared/inbox/agent-1/send -> 403
+remote paused anonymous POST /api/shared/inbox/agent-1/send -> 401
 remote paused anonymous POST /api/shared/inboxx -> 403
 remote paused anonymous POST /api/shared/operations -> 403
 remote paused anonymous POST /api/shared/operationsx -> 403
@@ -3986,7 +3986,7 @@ remote paused anonymous POST /api/shared/project-tools/1/compare -> 403
 remote paused anonymous POST /api/shared/project-toolsx -> 401
 remote paused anonymous POST /api/shared/message-media -> 403
 remote paused anonymous POST /api/shared/message-media/ -> 403
-remote paused anonymous POST /api/shared/message-media/direct:mira/media -> 403
+remote paused anonymous POST /api/shared/message-media/direct:mira/media -> 401
 remote paused anonymous POST /api/shared/message-media/direct:mira/media/0123456789abcdef0123456789abcdef -> 403
 remote paused anonymous POST /api/shared/message-mediax -> 403
 remote paused anonymous DELETE / -> 200
@@ -4092,7 +4092,7 @@ remote paused anonymous DELETE /api/shared/project-toolsx -> 401
 remote paused anonymous DELETE /api/shared/message-media -> 403
 remote paused anonymous DELETE /api/shared/message-media/ -> 403
 remote paused anonymous DELETE /api/shared/message-media/direct:mira/media -> 403
-remote paused anonymous DELETE /api/shared/message-media/direct:mira/media/0123456789abcdef0123456789abcdef -> 403
+remote paused anonymous DELETE /api/shared/message-media/direct:mira/media/0123456789abcdef0123456789abcdef -> 401
 remote paused anonymous DELETE /api/shared/message-mediax -> 403
 remote paused member GET / -> 200
 remote paused member GET /index.html -> 200
@@ -4197,7 +4197,7 @@ remote paused member GET /api/shared/project-toolsx -> 200
 remote paused member GET /api/shared/message-media -> 403
 remote paused member GET /api/shared/message-media/ -> 403
 remote paused member GET /api/shared/message-media/direct:mira/media -> 403
-remote paused member GET /api/shared/message-media/direct:mira/media/0123456789abcdef0123456789abcdef -> 403
+remote paused member GET /api/shared/message-media/direct:mira/media/0123456789abcdef0123456789abcdef -> 200
 remote paused member GET /api/shared/message-mediax -> 403
 remote paused member POST / -> 200
 remote paused member POST /index.html -> 200
@@ -4251,7 +4251,7 @@ remote paused member POST /api/shared/phonesx -> 200
 remote paused member POST /api/shared/team-log -> 403
 remote paused member POST /api/shared/team-log/x -> 403
 remote paused member POST /api/shared/inbox -> 403
-remote paused member POST /api/shared/inbox/agent-1/send -> 403
+remote paused member POST /api/shared/inbox/agent-1/send -> 200
 remote paused member POST /api/shared/inboxx -> 403
 remote paused member POST /api/shared/operations -> 403
 remote paused member POST /api/shared/operationsx -> 403
@@ -4301,7 +4301,7 @@ remote paused member POST /api/shared/project-tools/1/compare -> 403
 remote paused member POST /api/shared/project-toolsx -> 200
 remote paused member POST /api/shared/message-media -> 403
 remote paused member POST /api/shared/message-media/ -> 403
-remote paused member POST /api/shared/message-media/direct:mira/media -> 403
+remote paused member POST /api/shared/message-media/direct:mira/media -> 503
 remote paused member POST /api/shared/message-media/direct:mira/media/0123456789abcdef0123456789abcdef -> 403
 remote paused member POST /api/shared/message-mediax -> 403
 remote paused member DELETE / -> 200
@@ -4407,7 +4407,7 @@ remote paused member DELETE /api/shared/project-toolsx -> 200
 remote paused member DELETE /api/shared/message-media -> 403
 remote paused member DELETE /api/shared/message-media/ -> 403
 remote paused member DELETE /api/shared/message-media/direct:mira/media -> 403
-remote paused member DELETE /api/shared/message-media/direct:mira/media/0123456789abcdef0123456789abcdef -> 403
+remote paused member DELETE /api/shared/message-media/direct:mira/media/0123456789abcdef0123456789abcdef -> 200
 remote paused member DELETE /api/shared/message-mediax -> 403
 remote paused owner GET / -> 200
 remote paused owner GET /index.html -> 200
@@ -4827,7 +4827,7 @@ remote paused machine GET /api/shared/project-toolsx -> 401
 remote paused machine GET /api/shared/message-media -> 403
 remote paused machine GET /api/shared/message-media/ -> 403
 remote paused machine GET /api/shared/message-media/direct:mira/media -> 403
-remote paused machine GET /api/shared/message-media/direct:mira/media/0123456789abcdef0123456789abcdef -> 403
+remote paused machine GET /api/shared/message-media/direct:mira/media/0123456789abcdef0123456789abcdef -> 401
 remote paused machine GET /api/shared/message-mediax -> 403
 remote paused machine POST / -> 200
 remote paused machine POST /index.html -> 200

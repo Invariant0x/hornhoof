@@ -6,7 +6,6 @@ export type { ChatLine };
 
 /** What the host knows when it loads a chat: read again after every wait, since it may have moved on. */
 export type ChatNow = {
-  readHistory?: (recipient: string) => Promise<readonly ChatRow[]>;
   inbox?: {
     page(
       recipientId: string,
@@ -46,7 +45,7 @@ function visibleLines(history: readonly ChatRow[], user: string, scope: string, 
 const mayShow = (now: ChatNow, id: string) => mayShowConversation(id === now.officerId, now.mission.thread, now.confirmed);
 
 function stillCurrent(first: ChatNow, now: ChatNow, id: string, userId: string, serial: number): boolean {
-  return now.inbox === first.inbox && now.readHistory === first.readHistory && now.canLink === first.canLink
+  return now.inbox === first.inbox && now.canLink === first.canLink
     && now.server?.session.user?.id === userId && now.mission.serial === serial && mayShow(now, id)
     && !(id === now.officerId && now.officerGone)
     && now.directory.members.some((m) => m.id === id && m.kind === "agent" && !m.excluded);
@@ -67,27 +66,21 @@ export async function loadChatOf(id: string, current: () => ChatNow): Promise<Ch
   if (!user || !member) return quiet();
   const serial = first.mission.serial;
   const scope = directScope(user.id);
-  if (!first.canLink || !first.inbox) {
-    if (!first.readHistory) return quiet();
-    const history = await first.readHistory(id);
-    const now = current();
-    if (!stillCurrent(first, now, id, user.id, serial)) return loadChatOf(id, current);
-    const lines = visibleLines(history, user.id, scope, officer, now);
-    return conversationBubbles(lines, new Map());
-  }
+  if (!first.inbox) return quiet();
   const page = await first.inbox.page(id, { limit: 50, scope });
   const waits = (page.pendingCount ?? 0) > 0;
   const listed = waits ? await first.inbox.page(id, { queue: true, limit: 20 }) : undefined;
-  const queue: QueueState = officer && waits && listed ? queueOf(listed, user.id, scope) : { waiting: [], due: [] };
+  const queue: QueueState = officer && first.canLink && waits && listed ? queueOf(listed, user.id, scope) : { waiting: [], due: [] };
   const now = current();
   if (!stillCurrent(first, now, id, user.id, serial)) return loadChatOf(id, current);
-  if (officer) now.queue?.(queue);
+  if (officer && now.canLink) now.queue?.(queue);
   const byId = new Map<string, StoredLetter>();
   for (const letter of [...(page.letters ?? []), ...(listed?.letters ?? [])]) byId.set(letter.id, letter);
   const lines = visibleLines(page.conversation, user.id, scope, officer, now);
   const extras = savedDirectLines(byId, lines, user.id, scope);
   const merged = mergeLines(lines, conversationBubbles(lines, byId), extras);
-  if (!officer) return merged;
+  // The officer's own turns are the captain's: a member only reads.
+  if (!officer || !now.canLink) return merged;
   if (mayRestoreThread(!!now.mission.thread, now.owner, lines.length)) now.mission.restore(lines.map(({ role, text }) => ({ role, text })), serial);
   if (!lines.length && !extras.length && now.open) {
     // The officer speaks in their own time: the chat is read at once and again when the line is there.
