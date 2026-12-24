@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { SettingSwitch } from "../ui/web/SettingSwitch";
-import { UpdateLines, UpdateOffer, type Update } from "../ui/web/update";
+import { CheckResult, UpdateLines, UpdateOffer, type Update } from "../ui/web/update";
 
 const base: Update = {
   current: "0.3.3",
@@ -49,4 +49,17 @@ test("while a version is downloading or waits there is nothing to press", () => 
     expect(html).toContain('role="status"');
     expect(html).not.toContain("<button");
   }
+});
+
+test("a press says the version is the latest, offers the newer one, or that it could not check", () => {
+  const shown = (outcome: "asking" | "asked" | "failed", available: string | null = null) =>
+    renderToStaticMarkup(
+      <CheckResult update={{ ...base, available }} outcome={outcome} check={() => {}} install={() => {}} />,
+    );
+  expect(shown("asking", "2.0.0")).toBe("");
+  expect(shown("asked")).toContain("You have the latest version");
+  expect(shown("asked", "2.0.0")).toContain("2.0.0");
+  expect(shown("asked", "2.0.0")).toContain("Update now");
+  expect(shown("failed")).toContain("Could not check");
+  expect(shown("failed")).not.toContain("latest");
 });

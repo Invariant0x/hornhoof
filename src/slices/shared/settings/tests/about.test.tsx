@@ -34,6 +34,17 @@ describe("the page of the version", () => {
     }
   });
 
+  it("has the button for updates only for whoever may read their state", () => {
+    const update = { current: "0.3.3", available: null, fullInstall: false, auto: false, installing: false, waiting: false, error: null };
+    for (const language of languages) {
+      const version = { kind: "version", text: "0.3.3" } as const;
+      expect(page(language, <AboutSheet state={version} onRetry={() => {}} check={null} />), language).not.toContain("<button");
+      const check = { update, outcome: undefined, check: () => {}, install: () => {} };
+      expect(page(language, <AboutSheet state={version} onRetry={() => {}} check={check} />), language)
+        .toContain(copy[language].checkUpdates);
+    }
+  });
+
   it("links to the project in a new tab without handing over the opener", () => {
     for (const language of languages) {
       const html = page(language, <AboutSheet state={{ kind: "loading" }} onRetry={() => {}} />);

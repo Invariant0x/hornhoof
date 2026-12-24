@@ -74,6 +74,17 @@ async fn releases(temp: &Temp, version: &str, script: &str, bad: bool) -> String
 }
 
 #[tokio::test]
+async fn a_press_asks_the_releases_now_and_a_list_that_cannot_be_had_is_told() {
+    let temp = Temp::new("check");
+    let folder = installation(&temp);
+    let at = releases(&temp, "2.999.0", "#!/bin/sh\n", false).await;
+    assert!(ask(&folder, &at).await);
+    let found = live(|l| l.found.as_ref().map(|r| r.version.clone())).flatten();
+    assert_eq!(found.as_deref(), Some("2.999.0"));
+    assert!(!ask(&folder, "http://127.0.0.1:1/").await);
+}
+
+#[tokio::test]
 async fn a_good_version_is_taken_tried_and_kept() {
     let temp = Temp::new("good");
     let folder = installation(&temp);

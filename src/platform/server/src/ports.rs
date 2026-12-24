@@ -10,7 +10,7 @@ pub mod door;
 pub mod incoming;
 /// F96: what a slice may ask of the installation's updates.
 pub mod update {
-    pub use crate::update::{after_ready, follow, install_now, leave, set_auto, status};
+    pub use crate::update::{after_ready, check, follow, install_now, leave, set_auto, status};
 }
 pub mod linking;
 /// F64: the vault of the ship, for an installation that joined one: shared/machines gives the way, shared/vault asks.
