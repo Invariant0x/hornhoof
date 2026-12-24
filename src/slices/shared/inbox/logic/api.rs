@@ -312,15 +312,17 @@ pub(super) fn router() -> Router {
 fn router_with_state(state: InboxState) -> Router {
     Router::new()
         .route("/", get(ready))
-        .route("/{recipient}/page", get(page))
         .route("/{recipient}/letter/{letter_id}", get(letter_status))
-        .route("/{recipient}/letters/{request_id}", get(letter_by_request))
-        .route("/{recipient}/send", post(send))
         .route("/{recipient}/claim", post(claim))
         .route("/{recipient}/complete", post(complete))
         .route("/{recipient}/fail", post(fail_claim))
         .route("/{recipient}/read", post(mark_read))
         .route_layer(middleware::from_fn(owner_guard))
+        // A person writes to their own agents, reads what became of the letter and their own letters of the
+        // box: the handlers check it.
+        .route("/{recipient}/page", get(page))
+        .route("/{recipient}/letters/{request_id}", get(letter_by_request))
+        .route("/{recipient}/send", post(send))
         // READ: a signed-in person's own read marks; they check the person and the conversation.
         .merge(read::routes())
         // F08 groups: any signed-in person, each group by its roster; not behind the owner's guard.
@@ -1225,11 +1227,16 @@ impl MailboxFile {
         ]
     }
 
-    fn counts_at(&self, total: usize, now: u64) -> (usize, usize, usize) {
+    /// Whether a letter is of the conversation `only`; every letter is, without one.
+    fn within(&self, letter_id: &str, only: Option<&str>) -> bool {
+        only.is_none_or(|scope| self.meta.get(letter_id).is_some_and(|m| m.scope == scope))
+    }
+
+    fn counts_at(&self, total: usize, now: u64, only: Option<&str>) -> (usize, usize, usize) {
         let mut unread = 0usize;
         let mut pending = 0usize;
         let mut abandoned = 0usize;
-        for (lid, m) in &self.meta {
+        for (lid, m) in self.meta.iter().filter(|(id, _)| self.within(id, only)) {
             if !m.human_read {
                 unread += 1;
             }
@@ -1239,7 +1246,7 @@ impl MailboxFile {
                 _ => {}
             }
         }
-        if self.meta.is_empty() && total > 0 {
+        if only.is_none() && self.meta.is_empty() && total > 0 {
             return (total, total, 0);
         }
         (unread, pending, abandoned)
@@ -1556,7 +1563,7 @@ async fn send(
     State(state): State<InboxState>,
     Extension(access): Extension<Access>,
     Path(recipient): Path<String>,
-    Json(body): Json<SendBody>,
+    Json(mut body): Json<SendBody>,
 ) -> Result<(StatusCode, Json<Value>), Failure> {
     if !valid_agent_id(&recipient) {
         return Err(fail(StatusCode::BAD_REQUEST, "Некорректный получатель"));
@@ -1570,6 +1577,13 @@ async fn send(
     let owner = access
         .user
         .ok_or_else(|| fail(StatusCode::UNAUTHORIZED, "Войдите в проект"))?;
+    if !owner.owner {
+        read::own_talk(&state, &owner, &recipient)?;
+        // A member's letter is their own word in their own conversation: nothing else of it is the caller's.
+        (body.sender, body.scope, body.instruction) = (None, None, None);
+        (body.source, body.delivery_kind) = (Some("direct".into()), None);
+        body.has_override = false;
+    }
     let binding = body.binding.normalized()?;
     let (sender, default_source) = match body.sender {
         Some(s) => {
@@ -1856,6 +1870,17 @@ impl ClaimedBatch {
             .join("\n\n")
     }
 
+    /// Said beside the letters a member wrote: otherwise the agent takes every word for the captain's.
+    pub(super) fn member_writing(&self) -> Option<String> {
+        let from = &self.letters.first()?.sender;
+        members_talk(&self.scope, from).then(|| {
+            format!(
+                "This letter is from a member of the crew, {}, not from the captain.",
+                from.name
+            )
+        })
+    }
+
     /// The person who wrote every letter of the batch, if one did: only then is their history and memory theirs.
     pub(super) fn one_person(&self) -> Option<&str> {
         let first = &self.letters.first()?.sender;
@@ -1864,6 +1889,11 @@ impl ClaimedBatch {
             .all(|l| l.sender.kind == "person" && l.sender.id == first.id)
             .then_some(first.id.as_str())
     }
+}
+
+/// A person of the crew who is not the captain, writing in their own talk.
+fn members_talk(scope: &str, from: &mailbox::Party) -> bool {
+    scope.starts_with("direct:") && from.kind == "person" && from.id != "captain"
 }
 
 pub(super) struct ClaimedBatch {
@@ -1915,6 +1945,7 @@ async fn claim(
             });
             result["requestId"] = json!(batch.request_id);
             let crew = groups::turn::context(&state, &recipient, &batch).await;
+            let writer = batch.member_writing();
             let member = (state.seats)().and_then(|c| {
                 c.members
                     .into_iter()
@@ -1929,6 +1960,7 @@ async fn claim(
             let context: Vec<&str> = batch
                 .note
                 .into_iter()
+                .chain(writer.as_deref())
                 .chain(crew.as_deref())
                 .chain(own.iter().map(String::as_str))
                 .collect();
@@ -2525,8 +2557,16 @@ async fn settle_complete(
 ) -> Result<Value, Failure> {
     let held = doc.held(claim_id);
     let leased = held.map_or(&[][..], |l| &l.letter_ids);
+    let scope = held.map_or("", |l| l.scope.as_str()).to_owned();
+    // A member's word orders no hire and changes no board: only an answer to the captain does.
+    let member = doc
+        .load_mailbox()?
+        .chronological_letters()
+        .into_iter()
+        .any(|l| leased.contains(&l.id) && members_talk(&scope, &l.sender));
+    let officer = state.officer().as_deref() == Some(recipient);
     // Kept with the answer itself, whichever way it came: the round of hiring tells the crew, outside this lock.
-    let owed = (state.officer().as_deref() == Some(recipient)).then(|| {
+    let owed = (officer && !member).then(|| {
         let requests: Vec<&str> = leased
             .iter()
             .filter_map(|id| doc.meta.get(id))
@@ -2541,9 +2581,8 @@ async fn settle_complete(
     });
     // The officer's acts are cut out of any answer of theirs in one place: the chat, the history and a
     // messenger keep the words.
-    let scope = held.map_or("", |l| l.scope.as_str()).to_owned();
     let mut said = Value::Null;
-    if owed.is_some() {
+    if officer {
         // Every letter of the batch: one that is not the owner's word takes the mark from the whole answer.
         let owners = leased
             .iter()
@@ -2556,7 +2595,7 @@ async fn settle_complete(
         said = Value::Null;
     }
     let mut text = said["text"].as_str().unwrap_or(text);
-    let mut unread = said["refused"].as_str();
+    let mut unread = said["refused"].as_str().filter(|_| !member);
     // A yes counts for the plan that is shown; "we start" never stands in the chat with nothing to start.
     let mut start = None;
     // What the officer is told when their yes started nothing.
@@ -2587,7 +2626,10 @@ async fn settle_complete(
     }
     let mut refused = String::new();
     if let Some(act) = said["tasks"].as_str() {
-        let (written, why) = change_board(recipient, act).await;
+        let (written, why) = match member {
+            true => (false, String::new()),
+            false => change_board(recipient, act).await,
+        };
         // An act without words still answers: an empty answer would hide the letter it answers.
         if text.is_empty() {
             let word = if written && why.is_empty() {
@@ -2891,7 +2933,7 @@ async fn mark_read(
                     }
                 }
             }
-            let (unread_count, _, _) = doc.counts_at(0, state.now());
+            let (unread_count, _, _) = doc.counts_at(0, state.now(), None);
             if mailbox_changed || meta_changed {
                 state.save_doc(&recipient, doc).await?;
             }
@@ -2920,16 +2962,20 @@ fn load_page_selection(
     before: &str,
     limit: usize,
     now: u64,
+    only: Option<&str>,
 ) -> Result<mailbox::Page, u16> {
     if queue {
         mailbox.page_where(before, limit, |id| {
-            doc.meta.get(id).is_none_or(|m| {
-                matches!(
-                    doc.shown_state(id, m, now),
-                    DeliveryState::Pending | DeliveryState::Claimed
-                )
-            })
+            doc.within(id, only)
+                && doc.meta.get(id).is_none_or(|m| {
+                    matches!(
+                        doc.shown_state(id, m, now),
+                        DeliveryState::Pending | DeliveryState::Claimed
+                    )
+                })
         })
+    } else if only.is_some() {
+        mailbox.page_where(before, limit, |id| doc.within(id, only))
     } else {
         mailbox.page(before, limit)
     }
@@ -2944,33 +2990,43 @@ async fn page(
     if !valid_agent_id(&recipient) {
         return Err(fail(StatusCode::BAD_REQUEST, "Некорректный получатель"));
     }
-    // owner_guard has authenticated this exact principal before the handler.
-    let owner_id = access.user.map(|user| user.id);
+    let person = access
+        .user
+        .ok_or_else(|| fail(StatusCode::UNAUTHORIZED, "Войдите в проект"))?;
+    if (state.excluded)(&person.id) {
+        return Err(fail(StatusCode::FORBIDDEN, "Нет доступа"));
+    }
+    // A member sees their own letters of the box and nothing of its work for others.
+    let only = (!person.owner).then(|| format!("direct:{}", person.id));
     let limit = query
         .limit
         .unwrap_or(DEFAULT_PAGE_LIMIT)
         .clamp(1, MAX_PAGE_LIMIT);
     let before = query.before.as_deref().unwrap_or("");
-    let scope_filter = sanitize_opt(query.scope, MAX_SCOPE_LEN);
+    let scope_filter = only
+        .clone()
+        .or_else(|| sanitize_opt(query.scope, MAX_SCOPE_LEN));
+    let only = only.as_deref();
 
     let _guard = state.locks.lock(&recipient).await?;
     let doc = state.load_doc(&recipient).await?;
     let mailbox = doc.load_mailbox()?;
     let now = state.now();
-    let mailbox_page = load_page_selection(&doc, &mailbox, query.queue, before, limit, now)
+    let mailbox_page = load_page_selection(&doc, &mailbox, query.queue, before, limit, now, only)
         .map_err(|code| {
-            let (st, msg) = if code == 400 {
-                (StatusCode::BAD_REQUEST, "Некорректный курсор или лимит")
-            } else {
-                (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "Не удалось загрузить страницу ящика",
-                )
-            };
-            fail(st, msg)
-        })?;
+        let (st, msg) = if code == 400 {
+            (StatusCode::BAD_REQUEST, "Некорректный курсор или лимит")
+        } else {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Не удалось загрузить страницу ящика",
+            )
+        };
+        fail(st, msg)
+    })?;
     let (status, active_lease) = doc.effective_status(now);
-    let (unread_count, pending_count, abandoned_count) = doc.counts_at(mailbox_page.total, now);
+    let (unread_count, pending_count, abandoned_count) =
+        doc.counts_at(mailbox_page.total, now, only);
     let letters: Vec<EnrichedLetter> = mailbox_page
         .letters
         .into_iter()
@@ -2979,7 +3035,7 @@ async fn page(
     let conversation = if query.queue {
         Vec::new()
     } else {
-        doc.public_direct_conversation(&mailbox, owner_id.as_deref(), scope_filter.as_deref())
+        doc.public_direct_conversation(&mailbox, Some(&person.id), scope_filter.as_deref())
     };
     let head_pending = if status == "open" {
         head_pending_entry(&doc, &mailbox, now)
@@ -2999,7 +3055,12 @@ async fn page(
         "headPending": head_pending,
         "conversation": conversation,
     });
-    if let Some(waiting) = &doc.waiting_owner_action {
+    if only.is_some() {
+        // The size of the whole box would count the letters of others.
+        payload.as_object_mut().map(|p| p.remove("total"));
+        payload["activeLease"] = Value::Null;
+        payload["headPending"] = Value::Null;
+    } else if let Some(waiting) = &doc.waiting_owner_action {
         payload["waitingReasonCode"] = json!(waiting);
     }
     Ok(Json(payload))
@@ -3098,6 +3159,7 @@ async fn letter_status(
 /// Telegram handler takes the answer back to the chat it came from).
 async fn letter_by_request(
     State(state): State<InboxState>,
+    Extension(access): Extension<Access>,
     Path((recipient, request)): Path<(String, String)>,
 ) -> Result<Json<Value>, Failure> {
     if !valid_agent_id(&recipient) || !valid_request_token(&request) {
@@ -3108,10 +3170,20 @@ async fn letter_by_request(
             Value::Null,
         ));
     }
+    let person = access
+        .user
+        .ok_or_else(|| fail(StatusCode::UNAUTHORIZED, "Войдите в проект"))?;
+    if !person.owner {
+        read::own_talk(&state, &person, &recipient)?;
+    }
+    let own = format!("direct:{}", person.id);
     let _guard = state.locks.lock(&recipient).await?;
     let doc = state.load_doc(&recipient).await?;
     let now = state.now();
-    let mut found = doc.meta.iter().filter(|(_, m)| m.request_id == request);
+    let mut found = doc
+        .meta
+        .iter()
+        .filter(|(_, m)| m.request_id == request && (person.owner || m.scope == own));
     let Some((letter_id, meta)) = found.next() else {
         return Err(fail_code(
             StatusCode::NOT_FOUND,

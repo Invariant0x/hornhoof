@@ -30,7 +30,7 @@ fn rig_with_quota(quota: u64) -> Rig {
     std::fs::create_dir_all(&dir).unwrap();
     let paused = Arc::new(AtomicBool::new(false));
     let p = paused.clone();
-    let state = MediaState::new(
+    let mut state = MediaState::new(
         Store::new(dir.join("data"), quota),
         Arc::new(|t: &Thread| {
             matches!(t, Thread::Direct(a) if a == "mira" || a == "lev")
@@ -39,6 +39,8 @@ fn rig_with_quota(quota: u64) -> Rig {
         Arc::new(move || p.load(Ordering::SeqCst)),
         Arc::new(|| 1_000_000),
     );
+    // "lev" is the guest's own agent, "mira" the captain's.
+    state.mine = Arc::new(|person, agent| person == "guest" && agent == "lev");
     let store = state.store.clone();
     Rig {
         tmp: Tmp(dir),
@@ -185,6 +187,38 @@ async fn only_the_owner_reaches_attachments() {
         let res = call(&rig, post("direct:mira", PNG, "a.png", "image/png"), who).await;
         assert_eq!(res.status(), status);
     }
+}
+
+#[tokio::test]
+async fn a_member_brings_files_to_their_own_agent_and_sees_no_other() {
+    let rig = rig();
+    let guest = || Some(access(false, true));
+    let captains = json_of(
+        call(
+            &rig,
+            post("direct:lev", PNG, "a.png", "image/png"),
+            Some(access(true, false)),
+        )
+        .await,
+    )
+    .await;
+    let captains = captains["id"].as_str().unwrap().to_owned();
+    let res = call(&rig, post("direct:lev", PNG, "b.png", "image/png"), guest()).await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    let own = json_of(res).await["id"].as_str().unwrap().to_owned();
+    let at = |id: &str| format!("/direct:lev/media/{id}");
+    let get = |path: String| Request::get(path).body(Body::empty()).unwrap();
+    let res = call(&rig, get(at(&own)), guest()).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let res = call(&rig, get(at(&captains)), guest()).await;
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    let res = call(&rig, get("/direct:lev/media".to_owned()), guest()).await;
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    let del = |id: &str| Request::delete(at(id)).body(Body::empty()).unwrap();
+    let res = call(&rig, del(&captains), guest()).await;
+    assert_eq!(res.status(), StatusCode::CONFLICT);
+    let res = call(&rig, del(&own), guest()).await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
 }
 
 #[tokio::test]

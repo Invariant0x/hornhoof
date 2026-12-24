@@ -31,15 +31,13 @@ pub(super) const FACTS: Facts = Facts {
     private: true,
     access: &[
         // READ (F08/F54): a signed-in person's own read marks and summary; the handler checks the
-        // person and the conversation (today: the owner; with m-reach: membership's `may_reach`).
-        Route::new(Sub::Pattern("/*/history"), Methods::Only(&[Method::GET])).who(Who::Member),
+        // person and the conversation (`read::may_reach`: the owner, or a person with their own agent).
         Route::new(Sub::Pattern("/*/recent"), Methods::Only(&[Method::GET])).who(Who::Member),
-        Route::new(Sub::Exact("/read-through"), Methods::Only(&[Method::POST]))
-            .who(Who::Member)
-            .closed(),
-        Route::new(Sub::Exact("/summary"), Methods::Only(&[Method::GET]))
-            .who(Who::Member)
-            .closed(),
+        Route::new(Sub::Pattern("/*/page"), Methods::Only(&[Method::GET])).who(Who::Member),
+        Route::new(Sub::Pattern("/*/send"), Methods::Only(&[Method::POST])).who(Who::Member),
+        Route::new(Sub::Pattern("/*/letters/*"), Methods::Only(&[Method::GET])).who(Who::Member),
+        Route::new(Sub::Exact("/read-through"), Methods::Only(&[Method::POST])).who(Who::Member),
+        Route::new(Sub::Exact("/summary"), Methods::Only(&[Method::GET])).who(Who::Member),
         Route::new(Sub::Exact("/groups"), Methods::Any).who(Who::Member),
         Route::new(Sub::Prefix("/groups/"), Methods::Any).who(Who::Member),
         Route::new(Sub::Prefix(""), Methods::Any)

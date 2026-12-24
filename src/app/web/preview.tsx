@@ -30,7 +30,7 @@ import Repository, { readRepository } from "../../slices/shared/repository/ui/we
 import { PlanCard, useMission, goalContinuationRule, mayOpenOfficer, officerReadiness, officerSeat, officerWords, withOfficer, officerInstructions, conversationOf, withoutOpeningLabel, type QueueState, attemptAnswered, attemptTurnKey, forgetAttempt, heldChances, openingRequestId, redeliver, releasedOpening, heldDelivery, heldKey, holdMore, nextLetter, opensOfficerChat, releaseHeld, resumesOfficerThread, withFiles } from "../../slices/shared/first-officer/ui/web";
 import { useCompanyClock } from "../../slices/shared/control/ui/web";
 import { proposeScheduleIntent } from "../../slices/shared/schedules/ui/web";
-import { directScope, historyFromLog, joinPrompts, readDirectHistory, createTurnKeyGenerator, stableRequestId, deliverLetter, savedError, wasSavedError } from "../../slices/shared/inbox/ui/web";
+import { directScope, historyFromLog, joinPrompts, ownBox, writeToOwnAgent, createTurnKeyGenerator, stableRequestId, deliverLetter, savedError, wasSavedError } from "../../slices/shared/inbox/ui/web";
 import TeamLog, { WorkChat, keepParticipants, consentWords, type MeetingSession, meetingSession, refusalText, meetingToolPrompt, chatAnswer } from "../../slices/shared/team-log/ui/web";
 import type {
   Connection,
@@ -1047,8 +1047,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     void handOverDue(userId);
   }, [due, readiness.ready, officerBusy, confirmed, !!mission.thread]);
   const restoreState = {
-    inbox,
-    readHistory: !canLink && server?.session.user ? readDirectHistory : undefined,
+    inbox: canLink ? inbox : server?.session.user ? ownBox : undefined,
     mission,
     directory,
     confirmed,
@@ -1218,8 +1217,16 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     });
   }
 
-  const sendDirectChat = (id: string, text: string, log: Array<{ who: "me" | "mira"; body: string }>, told?: (receipt: Receipt) => void) =>
-    sendChat(id, text, log, undefined, told);
+  const sendDirectChat = (id: string, text: string, log: Array<{ who: "me" | "mira"; body: string }>, told?: (receipt: Receipt) => void) => {
+    if (canLink) return sendChat(id, text, log, undefined, told);
+    // The same words after a broken send are the same letter; once it is taken, they are a new one.
+    const attempt = { kind: "chat" as const, recipient: id, scope: directScope(server?.session.user?.id) };
+    const key = attemptTurnKey({ read, save }, { ...attempt, text }, nextTurnKey);
+    return writeToOwnAgent(directory, id, text, stableRequestId("chat", id, key, text), (receipt) => {
+      if (receipt === "delivered") attemptAnswered({ read, save }, attempt);
+      told?.(receipt);
+    });
+  };
   const officerRevision = `${mission.serial}:${chatVersion}`;
   const comms = useCommsHost({ canLink, server, mira, workId, bridgeContacts, groups, selectWorkId, closeMeeting, sendChat: sendDirectChat, officerReply: missionReply, actions,
     officerText: readReply, paused, connect: address.connect, officerRevision, inbox });

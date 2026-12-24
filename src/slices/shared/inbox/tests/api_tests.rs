@@ -2204,22 +2204,20 @@ async fn dialogue_pairs_restore_separately_and_filter_suggestions_and_other_send
     assert_eq!(os, StatusCode::OK);
     assert_eq!(other_page["conversation"], json!([]));
 
-    // A non-owner stays forbidden; the captain from outside is the captain.
+    // A member sees nothing of another's talk; the captain from outside is the captain.
     let non_owner = make_access(
         Some(Principal {
-            id: "captain".into(),
+            id: "member-x".into(),
             name: "Crew".into(),
             email: "crew@example.test".into(),
             owner: false,
         }),
         false,
     );
-    assert_eq!(
-        call(&app2, Method::GET, "/nav/page", Some(non_owner), None)
-            .await
-            .0,
-        StatusCode::FORBIDDEN
-    );
+    let (status, seen) = call(&app2, Method::GET, "/nav/page", Some(non_owner), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(seen["letters"], json!([]), "{seen}");
+    assert_eq!(seen["conversation"], json!([]), "{seen}");
     assert_eq!(
         call(
             &app2,

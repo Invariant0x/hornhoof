@@ -3,9 +3,10 @@
 //! message or a service says: the answer comes from the records read at the moment of the call (the person
 //! from membership, the agents from crew, the departments from departments `roster`).
 //!
-//! - reach: `active && (owner || agent == orchestrator || ∃ department: person ∈ people && agent ∈ agents)`;
+//! - reach: `active && (owner || the agent is the person's: agent -> subscription -> ownerId)`;
 //! - groups: `active && ∃ department: person ∈ people` (the owner has no exception).
 use app_core::access::Principal;
+use app_platform::documents::agent_owner;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
@@ -14,6 +15,8 @@ use std::collections::BTreeSet;
 pub(crate) struct Agent {
     pub id: String,
     pub name: String,
+    /// Whose it is ([`agent_owner`]).
+    pub owner: Option<String>,
 }
 
 /// A department and who is in it, as `roster` answers it.
@@ -21,7 +24,6 @@ pub(crate) struct Agent {
 pub(crate) struct Department {
     pub id: String,
     pub name: String,
-    pub agents: BTreeSet<String>,
     pub people: BTreeSet<String>,
 }
 
@@ -36,7 +38,12 @@ pub(crate) struct Company {
 
 impl Company {
     /// From the crew members (only agents that are not excluded count) and the answer of departments `roster`.
-    pub(crate) fn from_records(members: &[Value], roster: &Value, officer: Option<&str>) -> Self {
+    pub(crate) fn from_records(
+        members: &[Value],
+        subscriptions: &[Value],
+        roster: &Value,
+        officer: Option<&str>,
+    ) -> Self {
         let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
         let agents = members
             .iter()
@@ -46,6 +53,7 @@ impl Company {
                 Some(Agent {
                     id: id.to_owned(),
                     name: m["name"].as_str().unwrap_or(id).to_owned(),
+                    owner: agent_owner(members, subscriptions, id).map(str::to_owned),
                 })
             })
             .collect();
@@ -64,7 +72,6 @@ impl Company {
                 Some(Department {
                     id: d["id"].as_str().filter(|id| !id.is_empty())?.to_owned(),
                     name: text(&d["name"]),
-                    agents: ids(&d["agentIds"]),
                     people: ids(&d["personIds"]),
                 })
             })
@@ -78,12 +85,6 @@ impl Company {
 
     fn agent(&self, id: &str) -> Option<&Agent> {
         self.agents.iter().find(|a| a.id == id)
-    }
-
-    fn shares_a_department(&self, person: &str, agent: &str) -> bool {
-        self.departments
-            .iter()
-            .any(|d| d.people.contains(person) && d.agents.contains(agent))
     }
 }
 
@@ -100,21 +101,18 @@ pub(crate) fn may_reach(person: Option<&Principal>, agent: &str, company: &Compa
     let Some(person) = person else {
         return refused("inactive");
     };
-    if company.agent(agent).is_none() {
+    let Some(agent) = company.agent(agent) else {
         return refused("unknown_agent");
-    }
-    if person.owner
-        || company.officer.as_deref() == Some(agent)
-        || company.shares_a_department(&person.id, agent)
-    {
+    };
+    if person.owner || agent.owner.as_deref() == Some(person.id.as_str()) {
         allowed()
     } else {
-        refused("no_department")
+        refused("not_yours")
     }
 }
 
 /// Everything this person may write to, with names: the agents [`may_reach`] allows, in crew order, and
-/// the group conversations of the person's departments (the owner has no exception), in board order; `orchestrator` when the crew has one. An
+/// the group conversations of the person's departments (the owner has no exception), in board order; `orchestrator` when the person may write to it. An
 /// unknown or removed person reaches nothing.
 pub(crate) fn reachable(person: Option<&Principal>, company: &Company) -> Value {
     let Some(person) = person else {
@@ -133,7 +131,8 @@ pub(crate) fn reachable(person: Option<&Principal>, company: &Company) -> Value 
         .map(|d| json!({ "conversation": format!("group:{}", d.id), "name": d.name }))
         .collect();
     let mut answer = json!({ "agents": agents, "groups": groups });
-    if let Some(id) = &company.officer {
+    let officer = company.officer.as_deref();
+    if let Some(id) = officer.filter(|id| may_reach(Some(person), id, company)["allowed"] == true) {
         answer["orchestrator"] = json!(id);
     }
     answer

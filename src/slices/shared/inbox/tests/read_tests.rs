@@ -162,7 +162,7 @@ async fn a_member_without_access_to_the_agent_is_refused_and_not_counted() {
     assert_eq!(status, StatusCode::CREATED, "{sent}");
     let id = sent["letter"]["id"].as_str().unwrap().to_owned();
     answer(&h, "nav", "Hi Liza.").await;
-    // Today's rule: a member reaches no agent through the inbox (after m-reach: `may_reach`).
+    // Nav is not Liza's: the letter the captain put there in their name gives them no talk with it.
     let (status, body) = read_through(&h, member("liza"), "direct:nav", &id).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert_eq!(body["code"], "not_member");
@@ -392,7 +392,7 @@ async fn the_captain_outside_reads_as_at_home_and_a_colleague_sees_none_of_it() 
         .1;
     captain.external = true;
     let (status, history) = h
-        .call(Method::GET, "/nav/history", Some(captain.clone()), None)
+        .call(Method::GET, "/nav/recent", Some(captain.clone()), None)
         .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(history, local["conversation"]);
@@ -411,7 +411,7 @@ async fn the_captain_outside_reads_as_at_home_and_a_colleague_sees_none_of_it() 
     let (status, other) = h
         .call(
             Method::GET,
-            "/nav/history?scope=direct:captain",
+            "/nav/recent?scope=direct:captain",
             Some(colleague),
             None,
         )
@@ -419,7 +419,7 @@ async fn the_captain_outside_reads_as_at_home_and_a_colleague_sees_none_of_it() 
     assert_eq!(status, StatusCode::OK);
     assert_eq!(other, json!([]));
     assert_eq!(
-        h.call(Method::GET, "/nav/history", None, None).await.0,
+        h.call(Method::GET, "/nav/recent", None, None).await.0,
         StatusCode::UNAUTHORIZED
     );
 }
@@ -429,7 +429,7 @@ async fn history_rejects_excluded_people_and_agents() {
     let h = harness_without("excluded-history", &["gone"]);
     for (id, user) in [("gone", owner_access()), ("nav", member("gone"))] {
         let (status, _) = h
-            .call(Method::GET, &format!("/{id}/history"), Some(user), None)
+            .call(Method::GET, &format!("/{id}/recent"), Some(user), None)
             .await;
         assert_eq!(status, StatusCode::FORBIDDEN);
     }
@@ -473,4 +473,73 @@ async fn an_agent_is_shown_writing_from_the_claim_to_the_answer() {
     let done = json!({ "claimId": claim_id, "responseText": "045.", "binding": binding_a() });
     post(&h, owner_access(), "/nav/complete", done).await;
     assert_eq!(summary(&h, owner_access()).await.1["writing"], json!([]));
+}
+
+#[tokio::test]
+async fn a_person_writes_to_their_own_agent_and_to_no_other() {
+    let tmp = TempDir::new("read-own");
+    let mut state = InboxState::new(
+        Store::new(tmp.0.clone(), 64 * 1024 * 1024),
+        Arc::new(|| 1_000_000),
+    );
+    // "nav" works on lena's subscription (now on a reserve of the captain's), "eng" on the captain's.
+    state.seats = Arc::new(|| {
+        Some(app_platform::documents::CrewSnapshot {
+            members: vec![
+                json!({"id": "nav", "subscriptionId": "spare", "boundSubscriptionId": "lenas"}),
+                json!({"id": "eng", "subscriptionId": "spare"}),
+            ],
+            subscriptions: vec![
+                json!({"id": "lenas", "ownerId": "lena"}),
+                json!({"id": "spare", "ownerId": "captain"}),
+            ],
+            locale: None,
+        })
+    });
+    // "nav" is the first officer too: whatever its answer asks of the crew.
+    state.officer = Arc::new(|| Some("nav".into()));
+    state.hiring = Arc::new(|_| json!({ "tasks": "{}", "text": "", "kept": "Noted." }));
+    let kept = state.clone();
+    let h = Harness {
+        tmp,
+        app: router_with_state(state),
+        now: Arc::new(AtomicU64::new(1_000_000)),
+    };
+    let letter = json!({
+        "id": "m1", "text": "Heading?", "binding": binding_a(),
+        "sender": {"kind": "person", "id": "captain", "name": "Captain"}, "scope": "direct:captain",
+    });
+
+    let (status, body) = post(&h, member("lena"), "/eng/send", letter.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, sent) = post(&h, member("lena"), "/nav/send", letter).await;
+    assert_eq!(status, StatusCode::CREATED, "{sent}");
+    // Who wrote and in which conversation is the session's word, not the letter's.
+    assert_eq!(sent["letter"]["sender"]["id"], "lena", "{sent}");
+    assert_eq!(sent["letter"]["scope"], "direct:lena", "{sent}");
+
+    let get = |who: &str, uri: &'static str| h.call(Method::GET, uri, Some(member(who)), None);
+    assert_eq!(get("lena", "/nav/letters/m1").await.0, StatusCode::OK);
+    assert_eq!(get("kai", "/nav/letters/m1").await.0, StatusCode::FORBIDDEN);
+    // Of the box a member sees their own letters and no other: the captain's stays unseen.
+    let captains = json!({ "id": "c1", "text": "Secret", "binding": binding_a() });
+    post(&h, owner_access(), "/nav/send", captains).await;
+    let (status, seen) = get("lena", "/nav/page?scope=direct:captain").await;
+    assert_eq!(status, StatusCode::OK, "{seen}");
+    assert_eq!(seen["pendingCount"], 1, "{seen}");
+    assert_eq!(seen.get("total"), None, "{seen}");
+    assert!(!seen.to_string().contains("Secret"), "{seen}");
+
+    // The agent is told who writes, and a member's word orders no hire and changes no board.
+    let claim = json!({ "binding": binding_a() });
+    let (_, claimed) = post(&h, owner_access(), "/nav/claim", claim).await;
+    let told = claimed["batch"]["crewContext"].as_str().unwrap_or_default();
+    assert!(told.contains("a member of the crew"), "{claimed}");
+    let done = json!({
+        "claimId": claimed["batch"]["claimId"], "responseText": "Hiring.", "binding": binding_a(),
+    });
+    let (status, body) = post(&h, owner_access(), "/nav/complete", done).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let doc = kept.load_doc("nav").await.unwrap();
+    assert!(doc.answers_owed.is_empty(), "{:?}", doc.answers_owed);
 }

@@ -33,15 +33,9 @@ export function namedCrew(saved: Directory | undefined, session: Session, langua
   return localizeTeam(mergePeople(saved ?? initialTeam(), session), language);
 }
 
-/** The person an agent belongs to: the first one up its managers, else the owner of its own subscription. */
+/** The person an agent belongs to: the owner of its subscription, as the server has it. */
 function ownerOf(directory: Directory, member: Member, people: readonly Member[]) {
   if (member.kind !== "agent") return undefined;
-  const seen = new Set<string>();
-  for (let id = member.managerId; id && !seen.has(id); id = directory.members.find((m) => m.id === id)?.managerId) {
-    seen.add(id);
-    const person = people.find((p) => p.id === id);
-    if (person) return person;
-  }
   // A reserve belongs to whoever lent it, so the agent is judged by the subscription it goes back to.
   const own = directory.subscriptions.find((s) => s.id === (member.homeSubscriptionId ?? member.subscriptionId));
   return people.find((p) => p.id === own?.ownerId);

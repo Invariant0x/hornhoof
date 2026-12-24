@@ -276,7 +276,7 @@ mod tests {
     #[test]
     fn a_right_is_a_yes_a_no_or_a_wait_as_membership_answers() {
         assert_eq!(allowed_of(Ok(json!({ "allowed": true }))), Some(true));
-        let no = json!({ "allowed": false, "reason": "no_department" });
+        let no = json!({ "allowed": false, "reason": "not_yours" });
         assert_eq!(allowed_of(Ok(no)), Some(false));
         assert_eq!(allowed_of(Ok(json!({}))), Some(false));
         for refused in REFUSED {

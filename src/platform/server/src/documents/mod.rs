@@ -327,6 +327,20 @@ pub struct CrewSnapshot {
     pub locale: Option<String>,
 }
 
+/// Whose agent it is: the owner of the subscription it works on, of its own one while it is on a reserve. The crew
+/// record, which only the captain changes.
+pub fn agent_owner<'a>(
+    members: &'a [Value],
+    subscriptions: &'a [Value],
+    agent: &str,
+) -> Option<&'a str> {
+    let member = members.iter().find(|m| m["id"] == agent)?;
+    let bound = member.get("boundSubscriptionId");
+    let bound = bound.unwrap_or(&member["subscriptionId"]).as_str()?;
+    let own = subscriptions.iter().find(|s| s["id"] == bound)?;
+    own["ownerId"].as_str()
+}
+
 pub fn ship_modules(store: &Store) -> BTreeSet<u8> {
     cache::load(store)
         .ok()

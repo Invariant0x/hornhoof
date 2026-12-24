@@ -29,6 +29,7 @@ use std::sync::Arc;
 
 use super::operations::lines;
 use app_core::access::Access;
+use app_platform::documents::{CrewSnapshot, agent_owner, crew_snapshot};
 use app_platform::storage::{SliceStore, Store, StoreError};
 use axum::{
     Extension, Json, Router,
@@ -49,6 +50,7 @@ const SLICE_ID: &str = "shared/message-media";
 type Known = Arc<dyn Fn(&Thread) -> bool + Send + Sync>;
 type Flag = Arc<dyn Fn() -> bool + Send + Sync>;
 type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
+type Mine = Arc<dyn Fn(&str, &str) -> bool + Send + Sync>;
 
 #[derive(Clone)]
 struct MediaState {
@@ -58,16 +60,30 @@ struct MediaState {
     known: Known,
     paused: Flag,
     now: Clock,
+    /// Whether this agent is this person's own.
+    mine: Mine,
 }
 
 impl MediaState {
     fn configured() -> Self {
-        Self::new(
+        let mut state = Self::new(
             Store::configured(),
             Arc::new(known_in_project),
             Arc::new(app_core::pause::is_paused),
             Arc::new(now_ms),
-        )
+        );
+        state.mine = Arc::new(|person, agent| {
+            let own = |crew: CrewSnapshot| {
+                agent_owner(&crew.members, &crew.subscriptions, agent) == Some(person)
+            };
+            !app_core::exclusion::is_excluded(person)
+                && !app_core::exclusion::is_excluded(agent)
+                && crew_snapshot(&Store::configured())
+                    .ok()
+                    .flatten()
+                    .is_some_and(own)
+        });
+        state
     }
 
     fn new(store: Store, known: Known, paused: Flag, now: Clock) -> Self {
@@ -76,6 +92,7 @@ impl MediaState {
             known,
             paused,
             now,
+            mine: Arc::new(|_, _| false),
         }
     }
 }
@@ -362,14 +379,30 @@ fn of_task(thread: &Thread) -> bool {
     matches!(thread, Thread::Meeting(scope) if scope.starts_with("task/"))
 }
 
-/// Who may look at a conversation's files: the owner as everywhere, and a task's files whoever sees the
-/// task (any signed-in member, from outside too). Says whether it is the owner.
-fn reader(access: Option<Extension<Access>>, thread: &Thread) -> Result<bool, Response> {
-    let member = access.as_ref().is_some_and(|Extension(a)| a.user.is_some());
-    match owner(access) {
-        Ok(()) => Ok(true),
-        Err(_) if member && of_task(thread) => Ok(false),
-        Err(r) => Err(r),
+/// Who is at a conversation's files.
+#[derive(PartialEq)]
+enum Viewer {
+    Captain,
+    /// Whoever sees the task reads its files (any signed-in member).
+    Task,
+    /// A person in the talk with their own agent: their own files, and what the agent made.
+    Talk(String),
+}
+
+fn viewer(
+    state: &MediaState,
+    access: Option<Extension<Access>>,
+    thread: &Thread,
+) -> Result<Viewer, Response> {
+    let user = access.as_ref().and_then(|Extension(a)| a.user.as_ref());
+    let member = user.map(|u| u.id.clone());
+    match (owner(access), member, thread) {
+        (Ok(()), ..) => Ok(Viewer::Captain),
+        (Err(_), Some(_), task) if of_task(task) => Ok(Viewer::Task),
+        (Err(_), Some(id), Thread::Direct(agent)) if (state.mine)(&id, agent) => {
+            Ok(Viewer::Talk(id))
+        }
+        (Err(r), ..) => Err(r),
     }
 }
 
@@ -426,9 +459,12 @@ fn admit(
     access: Option<Extension<Access>>,
     raw: &str,
     headers: &HeaderMap,
-) -> Result<Thread, Response> {
-    owner(access)?;
+) -> Result<(Thread, Viewer), Response> {
     let thread = thread_of(state, raw, true)?;
+    let who = viewer(state, access, &thread)?;
+    if who == Viewer::Task {
+        return Err(denied());
+    }
     if (state.paused)() {
         return Err(paused());
     }
@@ -439,7 +475,7 @@ fn admit(
     if declared_len.is_some_and(|n| n > MAX_BYTES as u64) {
         return Err(too_large());
     }
-    Ok(thread)
+    Ok((thread, who))
 }
 
 async fn upload(
@@ -449,8 +485,8 @@ async fn upload(
     headers: HeaderMap,
     body: Body,
 ) -> Response {
-    let thread = match admit(&state, access, &raw, &headers) {
-        Ok(t) => t,
+    let (thread, who) = match admit(&state, access, &raw, &headers) {
+        Ok(admitted) => admitted,
         Err(r) => return r,
     };
     let bytes = match axum::body::to_bytes(body, MAX_BYTES).await {
@@ -483,7 +519,7 @@ async fn upload(
         .unwrap_or("");
     let mime = media::sniff(&bytes, declared, &name);
     let now = (state.now)();
-    let attachment = Attachment::draft(
+    let mut attachment = Attachment::draft(
         &thread,
         name,
         mime.to_owned(),
@@ -491,6 +527,10 @@ async fn upload(
         now,
         None,
     );
+    // A person's file is theirs alone to send, as one brought through a messenger.
+    if let Viewer::Talk(person) = who {
+        attachment.by = Some(person);
+    }
     save(&state, thread, attachment, bytes).await
 }
 
@@ -546,11 +586,13 @@ async fn remove(
     access: Option<Extension<Access>>,
     Path((raw, id)): Path<(String, String)>,
 ) -> Response {
-    if let Err(r) = owner(access) {
-        return r;
-    }
     let thread = match thread_of(&state, &raw, false) {
         Ok(t) => t,
+        Err(r) => return r,
+    };
+    let who = match viewer(&state, access, &thread) {
+        Ok(Viewer::Task) => return denied(),
+        Ok(who) => who,
         Err(r) => return r,
     };
     let id = match id_of(&id) {
@@ -563,10 +605,15 @@ async fn remove(
     let done = tokio::task::spawn_blocking(move || -> Result<bool, StoreError> {
         let _one = store::RECORDS.lock().unwrap_or_else(|e| e.into_inner());
         // A record that cannot be read may be of a sent file: nothing is removed.
-        if let Some(a) = store::record(&slice, &thread, &id)?
-            && a.attached_to.is_some()
-        {
-            return Ok(false);
+        if let Some(a) = store::record(&slice, &thread, &id)? {
+            if a.attached_to.is_some() {
+                return Ok(false);
+            }
+            if let Viewer::Talk(person) = &who
+                && a.by.as_ref() != Some(person)
+            {
+                return Ok(false);
+            }
         }
         slice.remove(&blob)?;
         slice.remove(&record)?;
@@ -595,8 +642,8 @@ async fn read(
         Ok(t) => t,
         Err(r) => return r,
     };
-    let owned = match reader(access, &thread) {
-        Ok(owned) => owned,
+    let who = match viewer(&state, access, &thread) {
+        Ok(who) => who,
         Err(r) => return r,
     };
     let id = match id_of(&id) {
@@ -608,8 +655,15 @@ async fn read(
         Ok(None) => return not_found(),
         Err(r) => return r,
     };
-    // A draft is still the owner's own: the task does not have it yet.
-    if !owned && !attachment.is_sent() {
+    let shown = match &who {
+        Viewer::Captain => true,
+        // A draft is still the owner's own: the task does not have it yet.
+        Viewer::Task => attachment.is_sent(),
+        Viewer::Talk(person) => {
+            attachment.by.as_ref() == Some(person) || attachment.is_sent() && made(&attachment)
+        }
+    };
+    if !shown {
         return not_found();
     }
     if attachment.attached_to.is_none() {
@@ -651,8 +705,10 @@ async fn of_thread(
         Ok(t) => t,
         Err(r) => return r,
     };
-    if let Err(r) = reader(access, &thread) {
-        return r;
+    match viewer(&state, access, &thread) {
+        Ok(Viewer::Talk(_)) => return denied(),
+        Ok(_) => {}
+        Err(r) => return r,
     }
     let slice = state.store.clone();
     let found = tokio::task::spawn_blocking(move || store::records(&slice)).await;
@@ -664,15 +720,18 @@ async fn of_thread(
     let files: Vec<_> = found
         .iter()
         .map(|(_, a)| {
-            let made = a
-                .attached_to
-                .as_deref()
-                .is_some_and(|m| m.starts_with(lines::MADE));
-            let from = if made { "made" } else { "used" };
+            let from = if made(a) { "made" } else { "used" };
             json!({ "id": a.id, "name": a.name, "type": a.mime, "size": a.size, "from": from })
         })
         .collect();
     Json(json!({ "files": files })).into_response()
+}
+
+/// Made by an agent, not brought by a person.
+fn made(a: &Attachment) -> bool {
+    a.attached_to
+        .as_deref()
+        .is_some_and(|m| m.starts_with(lines::MADE))
 }
 
 /// `POST /{thread}/media/{id}/keep`: a draft the owner put on a task stays with it.
@@ -720,11 +779,13 @@ async fn delivery(
     access: Option<Extension<Access>>,
     Path((raw, id)): Path<(String, String)>,
 ) -> Response {
-    if let Err(r) = owner(access) {
-        return r;
-    }
     let thread = match thread_of(&state, &raw, false) {
         Ok(t) => t,
+        Err(r) => return r,
+    };
+    let who = match viewer(&state, access, &thread) {
+        Ok(Viewer::Task) => return denied(),
+        Ok(who) => who,
         Err(r) => return r,
     };
     let id = match id_of(&id) {
@@ -732,8 +793,10 @@ async fn delivery(
         Err(r) => return r,
     };
     match load(&state, &thread, &id) {
-        Ok(Some(a)) => Json(json!({ "delivery": a.delivery })).into_response(),
-        Ok(None) => not_found(),
+        Ok(Some(a)) if !matches!(&who, Viewer::Talk(person) if a.by.as_ref() != Some(person)) => {
+            Json(json!({ "delivery": a.delivery })).into_response()
+        }
+        Ok(_) => not_found(),
         Err(r) => r,
     }
 }
