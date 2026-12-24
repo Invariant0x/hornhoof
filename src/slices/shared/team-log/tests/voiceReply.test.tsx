@@ -119,6 +119,7 @@ test("a line that holds a recording plays it and never shows the marker", () => 
   expect(out).not.toContain("hh-file");
 });
 
-test("a plain line comes out exactly as it is, spaces and all", () => {
-  expect(show("hello  \n")).toBe("<div>hello  \n</div>");
+test("a plain line is set as in the Communications centre, with no files", () => {
+  expect(show("**hello**")).toContain("<strong>hello</strong>");
+  expect(show("**hello**")).not.toContain("<audio");
 });

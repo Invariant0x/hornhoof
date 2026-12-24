@@ -53,11 +53,12 @@ export function compose(text: string, files: readonly MediaFile[]) {
   return [text.trim(), ...files.map(marker)].filter(Boolean).join("\n");
 }
 
-/** Text and files of a letter. Only the trailing marker lines count, as inbox reads them. */
+/** Text and files of a letter. Only the trailing marker lines count, as inbox reads them; all of them are shown,
+    also those of a held answer that goes as several letters. */
 export function split(body: string): { text: string; files: MediaFile[] } {
   const lines = body.split("\n");
   const files: MediaFile[] = [];
-  while (files.length < MAX_FILES) {
+  for (;;) {
     const last = lines.at(-1);
     const file = last === undefined ? undefined : parse(last);
     if (!file) break;

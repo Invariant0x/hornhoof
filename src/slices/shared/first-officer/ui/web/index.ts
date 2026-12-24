@@ -4,7 +4,7 @@ export { bubbles, conversationOf, isDialogue, mayOpenOfficer, mayRestoreThread, 
 export { attemptAnswered, attemptSignature, attemptTurnKey, forgetAttempt, settled, type Attempt } from "./attempt";
 export type { PlanBrief, PlanDepartment } from "./plan";
 export { officerWords } from "./words";
-export { heldChances, heldDelivery, heldKey, heldRequestId, holdMore, releaseHeld, withHeld } from "./held";
+export { heldChances, heldDelivery, heldKey, heldRequestId, holdMore, nextLetter, releaseHeld, withHeld } from "./held";
 export { openingRequestId, opensOfficerChat, releasedOpening, resumesOfficerThread } from "./opening";
 export { redeliver, type DueLetter } from "./handover";
 export { withFiles } from "./files";

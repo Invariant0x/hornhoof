@@ -71,7 +71,7 @@ test("a folded or hidden chat does not hold the recorder, so the microphone goes
   expect(showsMicrophone(voice(), false, "")).toBe(false);
 });
 
-test("your own lines go through the host's body, so a recording plays; the replies and the preview stay plain", () => {
+test("your own lines go through the host's body, so a recording plays; a reply's markers stay text", () => {
   const out = show({
     voice: voice(),
     messages: [
@@ -82,9 +82,10 @@ test("your own lines go through the host's body, so a recording plays; the repli
   });
   expect(out.match(/data-slot="body"/g)).toHaveLength(2);
   expect(out).toContain('data-agent="mira"');
-  expect(out).toContain('<div data-who="mira">' + MARK + "</div>");
-  const plain = show({ messages: [{ who: "me", body: "hello  " }] });
-  expect(plain).toContain('<div data-who="me">hello  </div>');
+  expect(out.split('data-who="mira"')[1]).toContain(MARK);
+  const set = show({ messages: [{ who: "mira", body: "**done**" }, { who: "me", body: "`go`" }] });
+  expect(set).toContain("<strong>done</strong>");
+  expect(set).toContain("<code");
 });
 
 function sink(over: Partial<Parameters<typeof sendVoiceReply>[2]> = {}) {

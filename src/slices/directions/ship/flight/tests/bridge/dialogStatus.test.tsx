@@ -26,8 +26,8 @@ const show = (notice: string) =>
     }),
   );
 
-/** The log's own markup: its lines are divs without divs inside, so the first closing tag after them ends it. */
-const logOf = (html: string) => /role="log"[^>]*>((?:<div[^>]*>[^<]*<\/div>)*)<\/div>/.exec(html)?.[1];
+/** The log's own markup: it ends where the status region begins. */
+const logOf = (html: string) => /role="log"[^>]*>(.*?)<\/div><div[^>]*role="status"/.exec(html)?.[1];
 const statusOf = (html: string) => /<div[^>]*role="status"[^>]*aria-live="polite"[^>]*>(.*?)<\/div>/.exec(html);
 
 test("the notice of the connection is in a status region and not in the log, which holds only lines of people", () => {
@@ -36,7 +36,7 @@ test("the notice of the connection is in a status region and not in the log, whi
   expect(log).toContain("A question of the captain.");
   expect(log).toContain("An answer of the agent.");
   expect(log).not.toContain(NOTICE);
-  expect(log?.match(/<div/g)).toHaveLength(log?.match(/data-who=/g)?.length ?? 0);
+  expect(log?.match(/data-who=/g)).toHaveLength(2);
   expect(statusOf(html)?.[1]).toBe(`<p>${NOTICE}</p>`);
   expect(statusOf(html)?.[0]).not.toContain("data-who");
   expect(html.split(NOTICE)).toHaveLength(2);

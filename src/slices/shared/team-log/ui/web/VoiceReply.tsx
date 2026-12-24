@@ -15,7 +15,7 @@ import {
   type RefObject,
 } from "react";
 import { ChevronLeft, Mic, SendHorizontal, Trash2 } from "lucide-react";
-import { Button, CutFrame, clock } from "#controls";
+import { Button, CutFrame, Markdown, clock } from "#controls";
 import { useCopy } from "#locale";
 import { split, type MediaPorts } from "./attachments";
 import { mediaCopy } from "./mediaCopy";
@@ -276,15 +276,13 @@ export function VoiceReply({ onSend, disabled, onHold, onLost }: VoiceReplyProps
   return <VoiceControls {...{ state, seconds, view, press, disabled }} stream={voice.live()} />;
 }
 
-/** One of your own lines: its text as it is, and the files its letter carries (a voice reply plays in place). */
+/** One of your own lines: its text, set as in the Communications centre, and the files its letter carries (a voice reply plays in place). */
 export function FileBody({ body, thread, media }: { body: string; thread: string; media?: MediaPorts }) {
   const { text, files } = split(body);
-  if (!files.length) return body;
   return (
     <>
-      {/* Marked as the text of the letter: the files set themselves apart from it. */}
-      {text && <div data-text>{text}</div>}
-      <Files files={files} thread={thread} media={media} />
+      {text && <Markdown text={text} />}
+      {files.length > 0 && <Files files={files} thread={thread} media={media} />}
     </>
   );
 }

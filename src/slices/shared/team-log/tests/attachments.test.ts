@@ -6,11 +6,6 @@ const photo: MediaFile = { id: "a".repeat(32), name: "кот: рыжий].jpg", 
 const voice: MediaFile = { id: "b".repeat(32), name: "voice.webm", type: "audio/webm", size: 512 };
 
 /** The value, or a failed test when it is missing. */
-function present<T>(value: T | undefined): T {
-  if (value === undefined) throw new Error("expected a value, got undefined");
-  return value;
-}
-
 test("a marker carries id, exact size, and the type and name URL-encoded, so a colon or a bracket cannot break it", () => {
   const line = marker(photo);
   expect(line).toBe("[[hh-file:" + photo.id + ":2048:image%2Fjpeg:%D0%BA%D0%BE%D1%82%3A%20%D1%80%D1%8B%D0%B6%D0%B8%D0%B9%5D.jpg]]");
@@ -30,12 +25,12 @@ test("only the trailing marker lines are files: one in the middle of the text st
   expect(split(body)).toEqual({ text: body, files: [] });
 });
 
-test("at most four trailing markers are files; a fifth from the end stays in the text", () => {
+test("every trailing marker is a file, more than one letter takes too", () => {
   const five = [0, 1, 2, 3, 4].map((n) => ({ ...voice, id: String(n).repeat(32) }));
   const body = five.map(marker).join("\n");
   const out = split(body);
-  expect(out.files).toEqual(five.slice(1));
-  expect(out.text).toBe(marker(present(five[0])));
+  expect(out.files).toEqual(five);
+  expect(out.text).toBe("");
 });
 
 test("a malformed marker (short id, bad size, broken encoding) is never shown as a file", () => {

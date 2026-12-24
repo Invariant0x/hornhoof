@@ -1,7 +1,7 @@
 import { tr } from "./labels";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ArrowUpRight } from "lucide-react";
-import { Notice, Typing } from "#controls";
+import { Markdown, Notice, Typing } from "#controls";
 import type { BridgeVoice, Receipt } from "@contract";
 import panel from "../assets/bridge/panel.svg";
 import type { Contact, Transcript } from "./communications";
@@ -260,13 +260,13 @@ export function Dialog({
         <div ref={log} className={styles.log} role="log" aria-label={tr("История чата")}>
           {expanded && history.map(({ who, body, receipt }, i) => (
             <div key={i} data-who={who}>
-              {voice && who === "me" ? <voice.Body body={body} agentId={voice.agentId} /> : body}
+              {voice && who === "me" ? <voice.Body body={body} agentId={voice.agentId} /> : <Markdown text={body} />}
               {who === "me" && <ReceiptMark receipt={receipt} />}
             </div>
           ))}
           {sending === "text" && (
             <div data-who="me">
-              {draft.trim()}
+              <Markdown text={draft.trim()} />
               <ReceiptMark receipt={going} />
             </div>
           )}

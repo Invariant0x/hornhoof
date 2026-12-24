@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { marker, split } from "../../team-log/ui/web";
-import { heldChances, heldDelivery, heldKey, heldRequestId, holdMore, releaseHeld } from "../ui/web/held";
+import { heldChances, heldDelivery, heldKey, heldRequestId, holdMore, nextLetter, releaseHeld } from "../ui/web/held";
 
 describe("an answer written while no model is ready", () => {
   it("goes once, under one request id, and is cleared after it went", async () => {
@@ -37,6 +37,20 @@ describe("two held letters with a file each", () => {
     holdMore(io, "held", "the plan\n" + marker(file("a")));
     const both = split(holdMore(io, "held", "and the budget\n" + marker(file("b"))));
     expect(both).toEqual({ text: "the plan\n\nand the budget", files: [file("a"), file("b")] });
+  });
+});
+
+describe("a held answer with more files than a letter takes", () => {
+  it("goes four files at a time, none lost or shown as text", () => {
+    let waiting: unknown = null;
+    const io = { read: () => waiting, save: (_: string, v: unknown) => void (waiting = v) };
+    const files = [..."abcde"].map((id) => ({ id: id.repeat(32), size: 1, type: "text/plain", name: id + ".txt" }));
+    const held = holdMore(io, "held", ["the plan", ...files.map(marker)].join("\n"));
+    const first = nextLetter(held);
+    expect(split(first)).toEqual({ text: "the plan", files: files.slice(0, 4) });
+    const rest = releaseHeld(io, "held", first)!;
+    expect(split(nextLetter(rest))).toEqual({ text: "", files: files.slice(4) });
+    expect(releaseHeld(io, "held", nextLetter(rest))).toBeUndefined();
   });
 });
 

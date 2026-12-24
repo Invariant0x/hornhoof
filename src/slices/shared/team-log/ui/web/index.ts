@@ -23,5 +23,5 @@ export { consentWords } from "./words";
 export { WorkChat, type WorkChatProps } from "./WorkChat";
 export { type Connector } from "./Connectors";
 export { type Messages } from "./workChatState";
-export { compose, marker, split, type MediaFile } from "./attachments";
+export { MAX_FILES, compose, marker, split, type MediaFile } from "./attachments";
 export { FileBody, VoiceReply, type VoiceReplyProps } from "./VoiceReply";
