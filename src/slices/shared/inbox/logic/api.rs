@@ -354,7 +354,7 @@ pub(super) fn fail(status: StatusCode, message: &str) -> Failure {
 }
 
 fn require_lease(doc: &MailboxFile, claim_id: &str) -> Result<ActiveLease, Failure> {
-    if let Some(lease) = doc.leases().find(|lease| lease.claim_id == claim_id) {
+    if let Some(lease) = doc.held(claim_id) {
         return Ok(lease.clone());
     }
     let (code, message) = match doc.leases().next() {
@@ -1007,6 +1007,10 @@ impl MailboxFile {
         }
     }
 
+    fn held(&self, claim_id: &str) -> Option<&ActiveLease> {
+        self.leases().find(|lease| lease.claim_id == claim_id)
+    }
+
     fn held_mut(&mut self, claim_id: &str) -> Option<&mut ActiveLease> {
         let mut leases = [&mut self.lease, &mut self.work].into_iter().flatten();
         leases.find(|lease| lease.claim_id == claim_id)
@@ -1135,7 +1139,7 @@ impl MailboxFile {
         text: &str,
         now: u64,
     ) -> Result<(Mailbox, ActiveLease), Failure> {
-        let Some(lease) = self.leases().find(|l| l.claim_id == claim_id).cloned() else {
+        let Some(lease) = self.held(claim_id).cloned() else {
             return Err(fail(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Нет захвата для подтверждения",
@@ -2522,7 +2526,7 @@ async fn settle_complete(
     text: &str,
     now: u64,
 ) -> Result<Value, Failure> {
-    let held = doc.leases().find(|lease| lease.claim_id == claim_id);
+    let held = doc.held(claim_id);
     let leased = held.map_or(&[][..], |l| &l.letter_ids);
     // Kept with the answer itself, whichever way it came: the round of hiring tells the crew, outside this lock.
     let owed = (state.officer().as_deref() == Some(recipient)).then(|| {

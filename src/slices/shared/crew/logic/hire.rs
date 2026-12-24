@@ -406,7 +406,8 @@ fn said(answer: &str, owners: bool, locale: &str) -> Value {
     };
     // People read what stands around the blocks; a board's own "text" only when nothing does.
     let changes = blocks.iter().flatten().filter(|b| b["action"] == "tasks");
-    let inside: Vec<&str> = changes.filter_map(|b| b["text"].as_str()).collect();
+    let inside = changes.filter_map(|b| b["text"].as_str());
+    let inside: Vec<&str> = inside.filter(|text| !text.is_empty()).collect();
     let spoken = match words.is_empty() {
         true => inside.join("\n"),
         false => words,
