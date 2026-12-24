@@ -921,6 +921,39 @@ async fn an_agent_writes_to_several_and_the_one_asked_asks_further() {
 }
 
 #[tokio::test]
+async fn several_names_in_one_string_are_several_letters_with_the_file() {
+    let h = Harness::custom("by-commas", |s| {
+        let mut three = crew();
+        let kai = json!({ "id": "kai", "kind": "agent", "name": "Kai", "subscriptionId": "sub-1" });
+        three["members"].as_array_mut().unwrap().push(kai);
+        let mut dept = ops();
+        dept.agent_ids.push("kai".into());
+        s.with_groups(Sources::fixed(vec![dept], three))
+            .with_media(|_, _, _| {
+                let id = "0123456789abcdef0123456789abcdef";
+                Ok(json!({ "id": id, "size": 5, "type": "image/png", "name": "a.png" }))
+            })
+    });
+    let send = json!({"id":"t-1","text":"Узнай у всех","binding":binding()});
+    h.call(Method::POST, "/mira/send", who("captain", true), Some(send))
+        .await;
+    h.answer(
+        "mira",
+        r#"{"action":"direct","to":"Zed, Kai","text":"Как дела?","files":["a.png"]}"#,
+    )
+    .await;
+    for agent in ["zed", "kai"] {
+        assert_eq!(h.mail(agent, "direct:mira", 1).await, 1, "{agent}");
+        let body = Some(json!({ "binding": binding() }));
+        let path = format!("/{agent}/claim");
+        let (_, claimed) = h
+            .call(Method::POST, &path, who("captain", true), body)
+            .await;
+        assert!(claimed.to_string().contains("[[hh-file:"), "{claimed}");
+    }
+}
+
+#[tokio::test]
 async fn a_letter_too_long_to_go_says_to_send_a_file() {
     let h = Harness::custom("long-letter", |s| {
         s.with_groups(Sources::fixed(vec![ops()], crew()))

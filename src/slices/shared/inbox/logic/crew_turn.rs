@@ -386,10 +386,10 @@ fn files(value: &Value) -> Vec<String> {
         .collect()
 }
 
-/// The colleagues an act names: one name, several in a list, or "@all".
+/// The colleagues an act names: one name, several (in a list or in one string, by commas), or "@all".
 fn addressed(to: &Value) -> Option<String> {
     let names: Vec<&str> = match to {
-        Value::String(one) => vec![one.as_str()],
+        Value::String(one) => one.split(',').collect(),
         Value::Array(several) => several.iter().filter_map(Value::as_str).collect(),
         _ => Vec::new(),
     };
