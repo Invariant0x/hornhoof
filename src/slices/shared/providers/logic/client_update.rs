@@ -525,12 +525,26 @@ impl Updater {
                 let manifest = folder.join("package.json");
                 extract(&shelf, &archive, "package/package.json", &manifest, 0o600)?;
             }
-            let written = shelf.dir.open_read(&file).map_err(|_| DOWNLOAD)?;
-            let (sha256, bytes) = digest(written).map_err(|_| DOWNLOAD)?;
+            let sum = |file: &Path| {
+                let written = shelf.dir.open_read(file).map_err(|_| DOWNLOAD)?;
+                digest(written).map_err(|_| DOWNLOAD)
+            };
+            let helper = match client.helper() {
+                Some(name) => {
+                    // It lies beside the client in the publisher's archive too.
+                    let from = Path::new(&member).with_file_name(name);
+                    let to = folder.join(name);
+                    extract(&shelf, &archive, from.to_str().ok_or(DOWNLOAD)?, &to, 0o700)?;
+                    Some(sum(&to)?)
+                }
+                None => None,
+            };
+            let (sha256, bytes) = sum(&file)?;
             Ok(Kept {
                 version: String::new(),
                 sha256,
                 bytes,
+                helper,
             })
         })
         .await

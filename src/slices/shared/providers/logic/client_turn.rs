@@ -47,11 +47,13 @@ fn led_to(client: Client, url: &str) -> Vec<(String, String)> {
     env.into_iter().map(|(k, v)| (k.to_owned(), v)).collect()
 }
 
-/// Codex's own model provider, in the config of the trial's home.
+/// Codex's own model provider, in the config of the trial's home, and its command tool as the models it works
+/// with have it: run by the host program beside it.
 fn codex_config(url: &str) -> String {
     format!(
         "model_provider = \"hhtrial\"\nmodel = \"stub\"\n[model_providers.hhtrial]\nname = \"Trial\"\n\
-         base_url = \"{url}/v1\"\nwire_api = \"responses\"\nrequires_openai_auth = false\n"
+         base_url = \"{url}/v1\"\nwire_api = \"responses\"\nrequires_openai_auth = false\n\
+         [features]\ncode_mode_only = true\n"
     )
 }
 
@@ -100,9 +102,11 @@ pub(super) async fn run(
         }
         Client::Antigravity => None,
     };
+    // A client that runs no command is not put in use, whatever it says.
+    let worked = !matches!(client, Client::Claude | Client::Codex) || stub.ran();
     // No reply in time, or none at all: an attempt, final after three.
     match reply {
-        Some(read) if read == TEXT => Verdict::Fit,
+        Some(read) if read == TEXT && worked => Verdict::Fit,
         Some(_) => Verdict::Unfit,
         None => Verdict::Silent,
     }

@@ -64,6 +64,12 @@ impl Client {
         }
     }
 
+    /// A program the client starts from its own file's folder, of the same release: no version of the client
+    /// is used without it (Codex runs no command then).
+    pub(super) fn helper(self) -> Option<&'static str> {
+        (self == Client::Codex).then_some("codex-code-mode-host")
+    }
+
     /// Where the image holds it, unless the host names another place.
     pub(super) fn image(self) -> PathBuf {
         let (key, default) = match self {
@@ -140,6 +146,9 @@ pub(super) struct Kept {
     pub version: String,
     pub sha256: [u8; 32],
     pub bytes: u64,
+    /// The digest and length of [`Client::helper`]; a record of a download made without it has none.
+    #[serde(default)]
+    pub helper: Option<([u8; 32], u64)>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -236,13 +245,14 @@ impl Shelf {
         Path::new(client.name()).join(version).join(client.file())
     }
 
-    /// Whether the file of this version is still the one that was checked when it was taken.
+    /// Whether the files of this version are still the ones that were checked when it was taken.
     pub(super) fn intact(&self, client: Client, kept: &Kept) -> bool {
-        self.dir
-            .open_read(Self::rel(client, &kept.version))
-            .ok()
-            .and_then(|file| digest(file).ok())
-            == Some((kept.sha256, kept.bytes))
+        let file = Self::rel(client, &kept.version);
+        let now = |path: &Path| digest(self.dir.open_read(path).ok()?).ok();
+        now(&file) == Some((kept.sha256, kept.bytes))
+            && client.helper().is_none_or(|helper| {
+                kept.helper.is_some() && now(&file.with_file_name(helper)) == kept.helper
+            })
     }
 
     pub(super) fn place(&self, client: Client, kept: Option<Kept>) {
