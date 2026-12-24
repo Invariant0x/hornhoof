@@ -13,7 +13,7 @@ type Told = (receipt: Receipt) => void;
 import type { Instruction } from "./targeting";
 import Dock from "./Dock";
 import frame from "../assets/bridge/frame.svg";
-import { Mark, Clock, CompactFrame, useFlightSeconds } from "./Console";
+import { Mark, Clock, CompactFrame } from "./Console";
 import { useConversation } from "./useConversation";
 import { availablePreview, unreadCount, type InboxSummary } from "./radioPreview";
 import { TeamMap } from "./TeamMap";
@@ -161,7 +161,8 @@ type Props = TeamSource & {
   duty: Duty;
   paused: boolean;
   setPaused: (paused: boolean) => void;
-  elapsedSeconds?: number;
+  /** The company's seconds, read by the clock alone so that a tick draws nothing else; absent, the bridge counts its own. */
+  useElapsedSeconds?: () => number;
   flightStarted?: boolean;
   canPause?: boolean;
   meetingIds?: readonly string[];
@@ -219,7 +220,7 @@ export default function Bridge({
   duty,
   paused,
   setPaused,
-  elapsedSeconds,
+  useElapsedSeconds,
   flightStarted = true,
   canPause,
   meetingIds,
@@ -413,8 +414,6 @@ export default function Bridge({
   state.paused = paused;
   state.life = life;
   setFlightStatus(state, flightStarted);
-  const activeFlightSeconds = useFlightSeconds(paused, elapsedSeconds, flightStarted);
-  state.flightSeconds = activeFlightSeconds;
   const holdRef = useRef(onCrewHold);
   holdRef.current = onCrewHold;
   state.pinRoof = pinRoof;
@@ -839,7 +838,7 @@ export default function Bridge({
         <img className={styles.lower} alt="" src={frame} />
         <CompactFrame />
         <div className={styles.radio}>{radio(paused)}</div>
-        <Clock state={state} paused={paused} elapsedSeconds={elapsedSeconds} seconds={activeFlightSeconds} canPause={canPause} toggle={() => setPaused(!paused)} />
+        <Clock state={state} paused={paused} useElapsedSeconds={useElapsedSeconds} canPause={canPause} toggle={() => setPaused(!paused)} />
         <div className={styles.summary}>{summary(paused)}</div>
         <BridgeControls
           mapOpen={mapVisible}

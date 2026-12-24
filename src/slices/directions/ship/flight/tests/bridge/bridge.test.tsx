@@ -69,12 +69,13 @@ describe("flight clock and pause contract", () => {
     expect(readFlightSeconds()).toBe(3665.4);
   });
 
-  test("Clock displays controlled elapsedSeconds and disables pause button when canPause is false", () => {
+  test("Clock displays the host's seconds and disables pause button when canPause is false", () => {
+    const state = startingCamera();
     const html = renderToStaticMarkup(
       createElement(Clock, {
-        state: startingCamera(),
+        state,
         paused: true,
-        elapsedSeconds: 3661,
+        useElapsedSeconds: () => 3661,
         canPause: false,
         toggle: () => {},
       }),
@@ -84,6 +85,8 @@ describe("flight clock and pause contract", () => {
     expect(html).toContain("disabled");
     expect(html).toContain(formatFlightTime(3661));
     expect(html).toContain(formatFlightDistance(3661, currentLanguage()));
+    // The scene and the route arc take the seconds from the clock, which alone is drawn by a tick.
+    expect(state.flightSeconds).toBe(3661);
   });
 });
 
@@ -464,7 +467,7 @@ describe("contacts, portraits, no-Mira assumptions and real-model chat routing",
         duty: "idle",
         paused: false,
         setPaused: () => {},
-        elapsedSeconds: 120,
+        useElapsedSeconds: () => 120,
         canPause: true,
         radio: () => null,
         summary: () => null,
@@ -501,7 +504,7 @@ describe("contacts, portraits, no-Mira assumptions and real-model chat routing",
         duty: "work",
         paused: false,
         setPaused: () => {},
-        elapsedSeconds: 45,
+        useElapsedSeconds: () => 45,
         canPause: true,
         meetingIds: ["mira"],
         radio: () => null,
@@ -543,7 +546,7 @@ describe("contacts, portraits, no-Mira assumptions and real-model chat routing",
       duty: "idle" as const,
       paused: false,
       setPaused: () => {},
-      elapsedSeconds: 207,
+      useElapsedSeconds: () => 207,
       canPause: true,
       radio: () => null,
       summary: () => null,
@@ -598,7 +601,7 @@ describe("contacts, portraits, no-Mira assumptions and real-model chat routing",
         duty: "idle",
         paused: false,
         setPaused: () => {},
-        elapsedSeconds: 60,
+        useElapsedSeconds: () => 60,
         canPause: false,
         radio: () => null,
         summary: () => null,
@@ -632,7 +635,7 @@ describe("contacts, portraits, no-Mira assumptions and real-model chat routing",
         duty: "work",
         paused: false,
         setPaused: () => {},
-        elapsedSeconds: 60,
+        useElapsedSeconds: () => 60,
         canPause: true,
         radio: () => null,
         summary: () => null,

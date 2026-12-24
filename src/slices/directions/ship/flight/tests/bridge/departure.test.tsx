@@ -33,7 +33,7 @@ test("only active agents get a deck profile and their provider mark is preserved
 
 test("waiting keeps the flight at zero and the independent crew clock running", () => {
   const state = { ...startingCamera(), flightStarted: false, flightSeconds: 80 };
-  const html = renderToStaticMarkup(<Clock state={state} paused={false} seconds={80} toggle={vi.fn()} />);
+  const html = renderToStaticMarkup(<Clock state={state} paused={false} useElapsedSeconds={() => 80} toggle={vi.fn()} />);
   expect(html).toContain("00:00:00");
   expect(html).toContain("0" + tr(" км"));
   const crew = { time: 3, skySeconds: 0, prev: 1000, wasPaused: false };
