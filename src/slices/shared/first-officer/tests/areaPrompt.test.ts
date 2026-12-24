@@ -45,5 +45,4 @@ test("the shorter task detail (87, Liza 21.12) is what the subgoal prompt promis
     for (const [, example] of prompt.matchAll(/"detail":"([^"]*)"/g)) expect([...(example ?? "")].length).toBeLessThanOrEqual(LIMITS.detail);
   }
   expect(LIMITS.detail).toBe(87);
-  expect(LIMITS.area).toBe(16);
 });

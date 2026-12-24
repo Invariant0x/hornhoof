@@ -5,14 +5,7 @@ const CANONICAL_DIFFICULTY_RE = /^(?:[1-9]|10)$/;
 
 /** Accepts integer 1..=10 or canonical decimal string "1".."10" (for local-model grammars). */
 export function parseDifficulty(value: unknown): number | undefined {
-  if (
-    typeof value === "number" &&
-    Number.isInteger(value) &&
-    value >= MIN_DIFFICULTY &&
-    value <= MAX_DIFFICULTY
-  ) {
-    return value;
-  }
+  if (validDifficulty(value)) return value;
   if (typeof value === "string" && CANONICAL_DIFFICULTY_RE.test(value)) {
     return Number(value);
   }

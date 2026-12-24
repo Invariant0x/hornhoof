@@ -28,6 +28,8 @@ export type MeetingProps = Partial<Feature> & {
   paused?: boolean;
   /** The host's file ports for the meeting's conversation; without them the meeting offers no files. */
   media?: MediaPorts;
+  /** The host's hidden meeting keeps no recorder: the microphone is released. */
+  visible?: boolean;
   ask?: (id: string, entry: string, history: readonly Turn[], signal?: AbortSignal) => Promise<string>;
   deliver?: (message: Delivery) => Promise<DirectedReply>;
   profiles?: Record<string, { image?: string; position?: string; status?: string }>;

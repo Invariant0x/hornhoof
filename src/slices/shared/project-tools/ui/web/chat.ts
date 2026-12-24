@@ -16,7 +16,6 @@ import {
   type TrialReport,
 } from "./client";
 import { copy, type ProjectToolsWords } from "./copy";
-import { formatSources } from "./labels";
 import { formatModuleOutput } from "./result";
 
 const MAX_SOURCE_BYTES = 64 * 1024;
@@ -72,7 +71,8 @@ export type PendingProjectToolProposal = {
   version: number;
   initiator: Initiator;
   answer: string;
-  trialError?: string;
+  /** Why the trial, the activation or the rejection did not happen. */
+  error?: string;
 };
 
 const ACTION_RE = /"action"\s*:\s*"project_tool"/;
@@ -335,13 +335,6 @@ function targetRefusalText(
   return fillTemplate(templates[reason], { name });
 }
 
-/** Replace raw or broken `project_tool` service JSON with safe human-readable chat text. */
-export function displayProjectToolMessage(raw: string, invalidFallback: string): string {
-  const parsed = parseProjectToolAction(raw);
-  if (!parsed.matched) return raw;
-  return parsed.ok ? parsed.proposal.answer : invalidFallback;
-}
-
 export type ProjectToolOutcomeKind = "activated" | "awaiting_confirmation" | "failed" | "paused";
 
 export type ProjectToolOutcomeInput = {
@@ -376,13 +369,8 @@ export function formatProjectToolOutcome(
   const values = { name: input.name, v: String(input.version) };
   if (kind === "paused") return fillTemplate(t.chatSavedPaused, values);
   if (kind === "failed") {
-    const blocked = trial?.blockedSources ?? [];
-    const hint = t.trialFixInChatHint;
-    if (blocked.length > 0) {
-      return fillTemplate(t.chatTrialBlocked, { ...values, sources: formatSources(blocked, t), hint });
-    }
     const reason = (input.trialError?.trim() || trial?.summary.trim() || t.trialCodeError).replace(/[.。]+$/u, "");
-    return fillTemplate(t.chatTrialFailed, { ...values, reason, hint });
+    return fillTemplate(t.chatTrialFailed, { ...values, reason, hint: t.trialFixInChatHint });
   }
   const activated = kind === "activated";
   if (trial && (trial.summary.trim() || trial.rows.length > 0 || trial.rawOutput !== undefined)) {
@@ -407,6 +395,19 @@ function outcomeFromStoredVersion(
         ? "activated"
         : "awaiting_confirmation";
   return formatProjectToolOutcome({ kind, name: tool.name, version: ver.version, trial }, t);
+}
+
+/** The message about the version this very reply already made, if the server holds one. */
+function storedOutcome(
+  tools: readonly ProjectTool[],
+  requestId: string,
+  t: ProjectToolsWords,
+): string | undefined {
+  for (const tool of tools) {
+    const ver = tool.versions.find((item) => item.requestId === requestId);
+    if (ver) return outcomeFromStoredVersion(tool, ver, t);
+  }
+  return undefined;
 }
 
 const CAPTAIN_VERB =
@@ -555,7 +556,6 @@ export function useProjectToolChat({
   const [tools, setTools] = useState<ProjectTool[]>([]);
   const [pending, setPending] = useState<PendingProjectToolProposal | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
   const seenRequests = useRef(new Map<string, string>());
   const revisionRef = useRef(0);
   const toolsRef = useRef<ProjectTool[]>([]);
@@ -604,11 +604,10 @@ export function useProjectToolChat({
       const parsed = parseProjectToolAction(raw);
       if (!parsed.matched) return raw;
       if (!parsed.ok) return t.invalidProposal;
-      for (const tool of toolsRef.current) {
-        const ver = tool.versions.find((item) => item.requestId === parsed.requestId);
-        if (ver) return outcomeFromStoredVersion(tool, ver, t);
-      }
-      return fillTemplate(t.proposalSavedChat, { name: parsed.proposal.name });
+      return (
+        storedOutcome(toolsRef.current, parsed.requestId, t) ??
+        fillTemplate(t.proposalChat, { name: parsed.proposal.name })
+      );
     },
     [t],
   );
@@ -617,19 +616,20 @@ export function useProjectToolChat({
     async (raw: string, userMessage: string): Promise<{ handled: boolean; text: string }> => {
       const parsed = parseProjectToolAction(raw);
       if (!parsed.matched) return { handled: false, text: raw };
-      if (!parsed.ok) {
-        setError(t.invalidProposal);
-        return { handled: true, text: t.invalidProposal };
-      }
-      const savedText = fillTemplate(t.proposalSavedChat, { name: parsed.proposal.name });
-      if (!owner) return { handled: true, text: savedText };
+      if (!parsed.ok) return { handled: true, text: t.invalidProposal };
+      const preparedText = fillTemplate(t.proposalChat, { name: parsed.proposal.name });
+      if (!owner) return { handled: true, text: preparedText };
       const cached = seenRequests.current.get(parsed.requestId);
       if (cached !== undefined) return { handled: true, text: cached };
-      seenRequests.current.set(parsed.requestId, savedText);
+      seenRequests.current.set(parsed.requestId, preparedText);
       setBusy(true);
-      setError("");
       try {
         const synced = await syncLatest();
+        const stored = storedOutcome(synced.tools, parsed.requestId, t);
+        if (stored !== undefined) {
+          seenRequests.current.set(parsed.requestId, stored);
+          return { handled: true, text: stored };
+        }
         const initiator: Initiator = isDirectCaptainModuleRequest(userMessage, synced.tools)
           ? "captain"
           : "officer";
@@ -638,7 +638,6 @@ export function useProjectToolChat({
         if (!target.ok) {
           const refusalText = targetRefusalText(target.reason, p.name, t);
           seenRequests.current.set(parsed.requestId, refusalText);
-          setError(refusalText);
           return { handled: true, text: refusalText };
         }
         const draft = await draftAndTry(
@@ -651,8 +650,12 @@ export function useProjectToolChat({
         let { tool, revision } = draft;
         const tried = tool.versions.find((item) => item.version === version);
         const activate = shouldAutoActivateProposal(initiator, paused, trialError, tried);
-        if (activate) ({ tool, revision } = await activateToolVersion(tool.id, version, revision, false));
+        // The draft exists on the server even if its activation is then refused.
         applyTool(revision, tool);
+        if (activate) {
+          ({ tool, revision } = await activateToolVersion(tool.id, version, revision, false));
+          applyTool(revision, tool);
+        }
         const kind: ProjectToolOutcomeKind = activate
           ? "activated"
           : paused && !tried?.lastTrial
@@ -663,13 +666,11 @@ export function useProjectToolChat({
         const trial = tool.versions.find((item) => item.version === version)?.lastTrial ?? tried?.lastTrial;
         const text = formatProjectToolOutcome({ kind, name: tool.name, version, trial, trialError }, t);
         seenRequests.current.set(parsed.requestId, text);
-        setPending(activate ? null : { tool, version, initiator, answer: text, trialError });
+        setPending(activate ? null : { tool, version, initiator, answer: text, error: trialError });
         return { handled: true, text };
       } catch (err) {
         seenRequests.current.delete(parsed.requestId);
-        const msg = messageOf(err, t.failed);
-        setError(msg);
-        return { handled: true, text: msg };
+        return { handled: true, text: messageOf(err, t.failed) };
       } finally {
         setBusy(false);
       }
@@ -677,47 +678,49 @@ export function useProjectToolChat({
     [applyTool, owner, paused, snapshot, syncLatest, t],
   );
 
-  /** One action of the proposal dialog, on the revision the server has now. */
+  /**
+   * One action of the proposal dialog, on the revision the server has now. Its answer or refusal belongs to the
+   * proposal it was asked for: a closed window stays closed and a newer proposal stays as it is.
+   */
   const onPending = useCallback(
-    async (action: (revision: number) => Promise<void>, report: (message: string) => void) => {
+    async (
+      action: (proposal: PendingProjectToolProposal, revision: number) => Promise<PendingProjectToolProposal | null>,
+    ) => {
+      if (!pending) return;
+      const settle = (next: PendingProjectToolProposal | null) =>
+        setPending((current) => (current === pending ? next : current));
       setBusy(true);
-      setError("");
       try {
-        await action((await syncLatest()).revision);
+        settle(await action(pending, (await syncLatest()).revision));
       } catch (err) {
-        report(messageOf(err, t.failed));
+        settle({ ...pending, error: messageOf(err, t.failed) });
       } finally {
         setBusy(false);
       }
     },
-    [syncLatest, t.failed],
+    [pending, syncLatest, t.failed],
   );
 
   const retryTrial = useCallback(async () => {
-    if (!pending || paused) return;
-    await onPending(
-      async (revision) => {
-        const trialed = await runToolTrial(pending.tool.id, pending.version, revision, snapshot);
-        applyTool(trialed.revision, trialed.tool);
-        setPending({ ...pending, tool: trialed.tool, trialError: undefined });
-      },
-      (trialError) => setPending({ ...pending, trialError }),
-    );
-  }, [applyTool, onPending, paused, pending, snapshot]);
+    if (paused) return;
+    await onPending(async (p, revision) => {
+      const trialed = await runToolTrial(p.tool.id, p.version, revision, snapshot);
+      applyTool(trialed.revision, trialed.tool);
+      return { ...p, tool: trialed.tool, error: undefined };
+    });
+  }, [applyTool, onPending, paused, snapshot]);
 
   /** Activating and rejecting both end the proposal. */
   const closePending = useCallback(
-    async (
+    (
       call: (proposal: PendingProjectToolProposal, revision: number) => Promise<{ revision: number; tool: ProjectTool }>,
-    ) => {
-      if (!pending) return;
-      await onPending(async (revision) => {
-        const res = await call(pending, revision);
+    ) =>
+      onPending(async (p, revision) => {
+        const res = await call(p, revision);
         applyTool(res.revision, res.tool);
-        setPending(null);
-      }, setError);
-    },
-    [applyTool, onPending, pending],
+        return null;
+      }),
+    [applyTool, onPending],
   );
 
   const activatePending = useCallback(
@@ -737,7 +740,6 @@ export function useProjectToolChat({
   return {
     pending,
     busy,
-    error,
     promptBlock,
     initiativePromptBlock,
     isModuleRequest,

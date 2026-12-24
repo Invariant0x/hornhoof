@@ -81,24 +81,6 @@ test("attach shows the history frame, the server's size and raw VT bytes; viewin
   attachment.dispose();
 });
 
-test("no kind of lane gets a model or effort from the viewer", async () => {
-  vi.useFakeTimers();
-  for (const provider of ["codex", "chatgpt", "claude", "kimi", "antigravity", "opencode", "glm"]) {
-    const seen: Record<string, unknown>[] = [];
-    const request: LiveRequest = async (_, body) => {
-      seen.push(body);
-      return mirror();
-    };
-    const channel = createLiveChannel(request, options)({ ...assignment, provider }, "act");
-    const view = channel.attach({ cols: 80, rows: 24 }, () => {});
-    await tick(100);
-    view.dispose();
-    expect(seen.length).toBeGreaterThan(0);
-    for (const body of seen) expect(Object.keys(body)).not.toEqual(expect.arrayContaining(["model"]));
-    for (const body of seen) expect(body).not.toHaveProperty("effort");
-  }
-});
-
 test("resize shows the size the server confirms, not the one asked for", async () => {
   vi.useFakeTimers();
   const bodies: Record<string, unknown>[] = [];

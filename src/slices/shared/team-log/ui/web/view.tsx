@@ -19,7 +19,6 @@ import { VoiceReply } from "./VoiceReply";
 import { micInstead } from "./voicePress";
 import s from "./meeting.module.css";
 
-export type { Delivery, DirectedReply, MeetingAction, MeetingProps } from "./meeting";
 export default function TeamLog(props: MeetingProps) {
   return <Room key={scopeOf(props.task)} {...props} />;
 }
@@ -171,11 +170,12 @@ function Room(props: MeetingProps) {
   }
   function post() {
     if (summary !== undefined) return;
-    const text = meetingLetter(draft, files.ready(thread));
+    const sent = files.ready(thread);
+    const text = meetingLetter(draft, sent);
     if (!text || files.busy(thread) || !addressed.length || blocked) return;
     void send({ type: "send", mode: "chat", text, to: addressed }).then((ok) => {
       if (ok) {
-        files.settle(thread);
+        files.settle(thread, sent);
         write("");
         field.current?.focus();
       }
@@ -385,7 +385,7 @@ function Room(props: MeetingProps) {
                         }
                       }}
                     />
-                    {mic ? (
+                    {mic && props.visible !== false ? (
                       <VoiceReply
                         disabled={blocked || !addressed.length}
                         onHold={setHeld}

@@ -1,12 +1,13 @@
 import type { Brief, Directory, Subgoal, WorkItem } from "@contract";
-import { ARCHITECT_SKILL, DUTIES, SOFTWARE_AREA, WATCH_SKILL, dutyOf, openDuties, softwareTeam } from "../../../crew/ui/web";
+import { DUTIES, SOFTWARE_AREA, WATCH_SKILL, dutyOf, openDuties, softwareTeam } from "../../../crew/ui/web";
 import {
   fold,
   type Edit,
   type Plan,
 } from "./decode";
 import { validDifficulty } from "./difficulty";
-import { classifyRole, isReservedSkillId, normalizeRoleKey } from "./roles";
+import type { Language } from "#locale";
+import { RESERVED_SKILL_IDS, classifyRole, cleanRoleLabel, isReservedSkillId, normalizeRoleKey } from "./roles";
 
 export type SkillBlockOption = {
   id: string;
@@ -18,8 +19,7 @@ export type AreaOption = { id: string; label: string };
 
 /** F54→F55: a department of the plan. Local until the shared `Brief` carries the same field; the host reads it from `onAccept`. */
 export type PlanDepartment = { name: string; purpose: string; leadId?: string; taskIds: string[] };
-/** `now` holds ids of tasks that may start together with the first one. It never leaves the slice. */
-export type PlanBrief = Brief & { departments?: PlanDepartment[]; now?: string[] };
+export type PlanBrief = Brief & { departments?: PlanDepartment[] };
 
 export type Line = { role: "user" | "assistant"; text: string };
 export type Discussion = {
@@ -30,8 +30,6 @@ export type Discussion = {
   draft?: Plan | Edit;
   history?: readonly Line[];
 };
-export type Locale = "en" | "ru" | "pt-BR";
-
 const key = () => crypto.randomUUID();
 // "mira" is a reserved service label and service id. It is never matched
 // against a member's real name, so renaming the first officer changes nothing.
@@ -76,17 +74,7 @@ export function collectSkillLibrary(
     const label = rawLabel.normalize("NFC").replace(/\s+/gu, " ").trim();
     if (!label || [...label].length > 48 || isReservedSkillId(label)) return;
     const idKey = fold(id).replace(/\s+/g, "");
-    if (
-      idKey === WATCH ||
-      idKey === ARCHITECT_SKILL ||
-      idKey === "ops-schedule" ||
-      idKey === "ops-meeting" ||
-      idKey.startsWith("mission-") ||
-      idKey.startsWith("mission_") ||
-      idKey === "goal-discovery"
-    ) {
-      return;
-    }
+    if (RESERVED_SKILL_IDS.has(idKey) || idKey.startsWith("mission-") || idKey.startsWith("mission_")) return;
     const key = fold(label);
     if (seen.has(key)) return;
     seen.add(key);
@@ -145,7 +133,7 @@ function addArea(roleProfiles: Record<string, string[]>, roleId: string, area: s
 export function proposal(
   plan: Plan,
   team: Directory,
-  locale: Locale = "en",
+  locale: Language = "en",
   library?: readonly SkillBlockOption[],
   // The answer the plan came in: the same answer gives the same ids, so a hire asked twice is one hire.
   seed?: string,
@@ -166,20 +154,16 @@ export function proposal(
     subgoals.push(sub);
     for (const task of branch.tasks) {
       // A role the words do not place is a role of its own, under its own name.
-      const match = classifyRole(task.role);
-      const classified = match.kind === "invalid" ? { kind: "specialist" as const, label: task.role, key: normalizeRoleKey(task.role) } : match;
-      let id =
-        classified.kind === "captain"
-          ? "captain"
-          : classified.kind === "officer"
-            ? service
-            : findActive(classified.key, task.area);
+      const actor = classifyRole(task.role);
+      const label = cleanRoleLabel(task.role) || task.role;
+      const roleKey = normalizeRoleKey(label);
+      let id = actor === "captain" ? "captain" : actor === "officer" ? service : findActive(roleKey, task.area);
       // The duty's own title is no newcomer: the duty is recommended below, its task stays with the officer.
-      if (!id && classified.kind === "specialist" && isDutyRoleTitle(classified.key)) id = service;
-      if (!id && classified.kind === "specialist") {
-        let entry = roles.find((r) => normalizeRoleKey(r.role) === classified.key);
+      if (!id && isDutyRoleTitle(roleKey)) id = service;
+      if (!id) {
+        let entry = roles.find((r) => normalizeRoleKey(r.role) === roleKey);
         if (!entry) {
-          entry = { id: named(`r${tasks.length + 1}`), role: classified.label, skills: [], subscriptionId };
+          entry = { id: named(`r${tasks.length + 1}`), role: label, skills: [], subscriptionId };
           roles.push(entry);
         }
         addArea(roleProfiles, entry.id, task.area);
@@ -190,7 +174,7 @@ export function proposal(
         }
         id = entry.id;
       }
-      tasks.push({ ...buildPlanTask(task, sub.id, id!), id: named(`t${tasks.length + 1}`) });
+      tasks.push({ ...buildPlanTask(task, sub.id, id), id: named(`t${tasks.length + 1}`) });
     }
   }
   // Recommendations only: roles without any task, selected by default and freely deselectable.
@@ -201,7 +185,6 @@ export function proposal(
     roles.push({ id: named(duty.skill), role: duty.title[locale], skills: [duty.skill], subscriptionId });
   }
   const departments = planDepartments(plan, tasks);
-  const now = plan.now?.map((n) => tasks[n - 1]!.id);
   return {
     title: plan.title,
     result: plan.result,
@@ -210,7 +193,6 @@ export function proposal(
     subgoals,
     ...(Object.keys(roleProfiles).length ? { roleProfiles } : {}),
     ...(departments ? { departments } : {}),
-    ...(now ? { now } : {}),
   };
 }
 
@@ -409,8 +391,7 @@ export function selectedPlan(
     .filter((r) => !agents.has(r.id) && !plan.tasks.some((t) => t.ownerIds.includes(r.id)))
     .flatMap((r) => dutyOf(r.skills)?.skill ?? []);
   // The areas travel only with the roles that are hired.
-  const { roleProfiles: named, departments: proposed, now: marked, ...rest } = plan;
-  const now = marked?.filter((id) => tasks.some((t) => t.id === id)) ?? [];
+  const { roleProfiles: named, departments: proposed, ...rest } = plan;
   const roleProfiles = Object.fromEntries(Object.entries(named ?? {}).filter(([id]) => roles.some((r) => r.id === id)));
   const departments = keptDepartments(proposed, tasks, roles, (id) => assignments.has(id), isExcludedAgent);
   return {
@@ -420,7 +401,6 @@ export function selectedPlan(
     subgoals,
     ...(Object.keys(roleProfiles).length ? { roleProfiles } : {}),
     ...(departments.length ? { departments } : {}),
-    ...(now.length ? { now } : {}),
     ...(declinedDuties.length ? { declinedDuties } : {}),
   };
 }
@@ -476,35 +456,12 @@ function startOf(plan: Brief, task: WorkItem, team: Directory): FirstTask {
   return { launch: { taskId: task.id, agentId: id }, accountId: account.id };
 }
 
-// F54 S1-A: the first task and the ones marked to start at once, in plan order, one per agent. Each is checked like the
-// first; the rest stay on the board. With nothing to start, the reason is the first task's own, then "busy".
-export type Ready = { launch: Launch; accountId: string };
-export function launches(
-  plan: PlanBrief,
-  team: Directory,
-  busyAgentIds: readonly string[],
-  canRun: boolean,
-): { runs: Ready[]; hold?: Hold | "busy" } {
-  const taken = new Set(busyAgentIds);
-  const runs: Ready[] = [];
-  plan.tasks.forEach((task, index) => {
-    if (!canRun || (index && !plan.now?.includes(task.id))) return;
-    const start = startOf(plan, task, team);
-    if ("hold" in start || taken.has(start.launch.agentId)) return;
-    taken.add(start.launch.agentId);
-    runs.push(start);
-  });
-  const first = firstTask(plan, team);
-  if (runs.length || !first) return { runs };
-  return { runs, hold: "hold" in first ? first.hold : "busy" };
-}
-
 // One approval at a time: a second press while the first is in flight sends nothing.
-export async function submitOnce<Run>(
+export async function submitOnce(
   busy: { current: boolean },
-  onAccept: (brief: PlanBrief, run?: Run) => Promise<void>,
+  onAccept: (brief: PlanBrief, run?: Launch) => Promise<void>,
   brief: PlanBrief,
-  run?: Run,
+  run?: Launch,
 ): Promise<boolean> {
   if (busy.current) return false;
   busy.current = true;
@@ -514,24 +471,4 @@ export async function submitOnce<Run>(
   } finally {
     busy.current = false;
   }
-}
-
-/** A host that can start several tasks says which agents are occupied and takes the whole list. */
-export type AtOnce = {
-  busyAgentIds: readonly string[];
-  onAccept: (brief: PlanBrief, runs: readonly Launch[]) => Promise<void>;
-};
-
-// The marks stay here: the host gets the plan and, separately, what to start.
-export function submitApproval(
-  busy: { current: boolean },
-  brief: PlanBrief,
-  to:
-    | { onAccept: (brief: PlanBrief, run?: Launch) => Promise<void>; run?: Launch }
-    | { atOnce: AtOnce; runs: readonly Launch[] },
-): Promise<boolean> {
-  const { now: _marks, ...handed } = brief;
-  return "atOnce" in to
-    ? submitOnce(busy, (plan, runs?: readonly Launch[]) => to.atOnce.onAccept(plan, runs ?? []), handed, to.runs)
-    : submitOnce(busy, to.onAccept, handed, to.run);
 }

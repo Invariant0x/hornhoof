@@ -5,7 +5,7 @@ import type { PendingProjectToolProposal } from "./chat";
 import { copy } from "./copy";
 import {
   formatSources,
-  isCodeOrBlockedError,
+  isCodeError,
   versionPermissionsText,
 } from "./labels";
 import { useVersionSource } from "./source";
@@ -38,7 +38,7 @@ export function ProjectToolProposalDialog({
 
   const ver = proposal.tool.versions.find((v) => v.version === proposal.version);
   if (!ver) return null;
-  const hideRetry = Boolean(ver.lastTrial && isCodeOrBlockedError(ver.lastTrial));
+  const hideRetry = Boolean(ver.lastTrial && isCodeError(ver.lastTrial));
   const needsConsent = ver.consentRequired;
 
   return (
@@ -77,7 +77,7 @@ export function ProjectToolProposalDialog({
         </div>
       )}
 
-      {proposal.trialError && <Notice error>{proposal.trialError}</Notice>}
+      {proposal.error && <Notice error>{proposal.error}</Notice>}
       {ver.lastTrial && <TrialSummary trial={ver.lastTrial} t={t} />}
 
       {needsConsent ? (

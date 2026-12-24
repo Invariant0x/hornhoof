@@ -275,7 +275,7 @@ impl SandboxDir {
             OsRng
                 .try_fill_bytes(&mut nonce)
                 .map_err(|_| "Не удалось сгенерировать имя временного каталога".to_owned())?;
-            let name = format!("hornhoof-mr-{}", hex_bytes(&nonce));
+            let name = format!("hornhoof-mr-{}", crate::ports::linking::hex(&nonce));
             let path = base.join(name);
             let mut builder = fs::DirBuilder::new();
             #[cfg(unix)]
@@ -301,14 +301,4 @@ impl Drop for SandboxDir {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.path);
     }
-}
-
-fn hex_bytes(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for &b in bytes {
-        out.push(HEX[(b >> 4) as usize] as char);
-        out.push(HEX[(b & 0x0f) as usize] as char);
-    }
-    out
 }

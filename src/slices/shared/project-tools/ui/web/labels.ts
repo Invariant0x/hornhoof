@@ -3,13 +3,8 @@ import type { ProjectToolsWords } from "./copy";
 
 const CODE_ERROR_RE = /SyntaxError|ReferenceError|TypeError|RangeError|EvalError|URIError/i;
 
-export function isCodeOrBlockedError(report: {
-  passed: boolean;
-  summary: string;
-  blockedSources: readonly string[];
-}): boolean {
-  if (report.passed) return false;
-  return report.blockedSources.length > 0 || CODE_ERROR_RE.test(report.summary);
+export function isCodeError(report: { passed: boolean; summary: string }): boolean {
+  return !report.passed && CODE_ERROR_RE.test(report.summary);
 }
 
 export function kindLabel(kind: ToolKind, t: ProjectToolsWords): string {

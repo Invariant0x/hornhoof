@@ -2,7 +2,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
 import { LocaleProvider } from "#locale";
 import type { Directory } from "@contract";
-import { discuss, instructions } from "../ui/web/mission";
+import { discuss } from "../ui/web/mission";
+import { dialoguePrompt } from "../ui/web/protocol";
 import { mission } from "../ui/web/missionCopy";
 import { firstTask, initialChoices, proposal, selectedPlan, submitOnce, type Discussion } from "../ui/web/plan";
 import { Review } from "../ui/web/Review";
@@ -168,7 +169,7 @@ test("a task that needs a person or carries a prepared action is never launched 
 test("the conversation imposes no preset topic, and a question starts nothing", async () => {
   const thread: Discussion = { kind: "main" };
   for (const language of ["en", "ru", "pt-BR"] as const) {
-    const prompt = instructions(thread, language, "I want something better", "")!;
+    const prompt = dialoguePrompt(thread, "I want something better", "", language);
     expect(prompt).not.toMatch(/hornhoof|terminal|trading|latency/i);
   }
   const send = vi.fn(async () => "What would count as success for you?");

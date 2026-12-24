@@ -12,6 +12,8 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) const MAX_TOOLS: usize = 32;
 pub(super) const MAX_VERSIONS: usize = 32;
 pub(super) const MAX_HISTORY: usize = 120;
+/// Rows a built-in preview shows.
+const MAX_ROWS: usize = 20;
 
 const ALLOWED_SOURCES: &[&str] = &["goals", "subgoals", "tasks", "results", "web"];
 const ALLOWED_PERMISSIONS: &[&str] = &[
@@ -73,10 +75,6 @@ pub(super) enum SandboxMetric {
 #[serde(rename_all = "camelCase")]
 pub(super) struct ToolSpec {
     pub metric: SandboxMetric,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub filter_status: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub limit: Option<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -94,9 +92,6 @@ pub(super) struct TrialReport {
     pub summary: String,
     pub rows: Vec<TrialRow>,
     pub used_sources: Vec<String>,
-    pub blocked_sources: Vec<String>,
-    #[serde(default)]
-    pub total_tasks: usize,
     #[serde(default)]
     pub truncated: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -126,7 +121,6 @@ pub(super) struct ToolVersion {
     pub request_id: Option<String>,
     pub status: VersionStatus,
     pub consent_required: bool,
-    pub added_permissions: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub consented_at: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -184,17 +178,8 @@ pub(super) struct ProjectToolsStore {
 pub(super) struct CreateToolInput {
     pub name: String,
     pub kind: ToolKind,
-    pub initiator: Initiator,
-    pub purpose: String,
-    pub inputs: Vec<String>,
-    pub permissions: Vec<String>,
-    pub verification_hint: String,
-    #[serde(default)]
-    pub spec: Option<ToolSpec>,
-    #[serde(default)]
-    pub source: Option<String>,
-    #[serde(default)]
-    pub request_id: Option<String>,
+    #[serde(flatten)]
+    pub version: ProposeVersionInput,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -235,8 +220,6 @@ pub(super) struct SandboxSnapshotInput {
     pub subgoals: Vec<String>,
     #[serde(default)]
     pub tasks: Vec<SandboxTaskInput>,
-    #[serde(default)]
-    pub requested_extra_sources: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -244,20 +227,12 @@ pub(super) struct SandboxSnapshotInput {
 pub(super) struct VersionDiff {
     pub from_version: u32,
     pub to_version: u32,
-    pub purpose_changed: bool,
-    pub from_purpose: String,
-    pub to_purpose: String,
-    pub added_inputs: Vec<String>,
-    pub removed_inputs: Vec<String>,
     pub added_permissions: Vec<String>,
     pub removed_permissions: Vec<String>,
-    pub spec_changed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_metric: Option<SandboxMetric>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to_metric: Option<SandboxMetric>,
-    pub from_status: VersionStatus,
-    pub to_status: VersionStatus,
     pub source_changed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_source_bytes: Option<usize>,
@@ -267,10 +242,6 @@ pub(super) struct VersionDiff {
     pub from_source_sha256: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to_source_sha256: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub from_source: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub to_source: Option<String>,
 }
 
 fn clean_line(raw: &str, max: usize, err: &'static str) -> Result<String, ModelError> {
@@ -320,35 +291,6 @@ fn validate_allowlist(
         ));
     }
     Ok(unique.into_iter().collect())
-}
-
-fn validate_spec(spec: &ToolSpec) -> Result<ToolSpec, ModelError> {
-    if let Some(status) = &spec.filter_status {
-        let s = status.trim();
-        if !s.is_empty()
-            && !matches!(
-                s,
-                "pending" | "active" | "done" | "blocked" | "cancelled" | "handed-off"
-            )
-        {
-            return Err(ModelError::Invalid("Некорректный фильтр статуса задач"));
-        }
-    }
-    if let Some(limit) = spec.limit
-        && (limit == 0 || limit > 50)
-    {
-        return Err(ModelError::Invalid("Лимит выборки должен быть от 1 до 50"));
-    }
-    Ok(ToolSpec {
-        metric: spec.metric,
-        filter_status: spec
-            .filter_status
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned),
-        limit: spec.limit,
-    })
 }
 
 /// A tool's id: up to 28 characters of its name, `tool` when the name has none to give.
@@ -475,9 +417,8 @@ fn validate_spec_and_source(
     };
     let spec = match (raw_spec, source.is_some()) {
         (Some(s), _) => {
-            let validated = validate_spec(s)?;
-            validate_metric_access(validated.metric, inputs, permissions)?;
-            Some(validated)
+            validate_metric_access(s.metric, inputs, permissions)?;
+            Some(s.clone())
         }
         (None, true) => None,
         (None, false) => {
@@ -495,13 +436,79 @@ pub(super) struct PlannedWrite {
     pub artifact: Option<(String, u32, PreparedSource)>,
 }
 
+/// The next draft of `tool`, checked: what a new tool and a new version share. `errors` name the purpose and the
+/// way to verify in the words of the caller.
+fn draft_version(
+    tool: &ProjectTool,
+    input: ProposeVersionInput,
+    errors: [&'static str; 2],
+    actor: &str,
+    now: u64,
+) -> Result<(ToolVersion, Option<PreparedSource>), ModelError> {
+    let purpose = clean_text(&input.purpose, 400, errors[0])?;
+    let verification_hint = clean_text(&input.verification_hint, 300, errors[1])?;
+    let has_source = input.source.is_some();
+    let inputs = validate_allowlist(
+        &input.inputs,
+        ALLOWED_SOURCES,
+        "источника данных",
+        has_source,
+    )?;
+    let mut permissions =
+        validate_allowlist(&input.permissions, ALLOWED_PERMISSIONS, "разрешения", false)?;
+    let (spec, source) = validate_spec_and_source(
+        input.spec.as_ref(),
+        input.source.as_deref(),
+        &inputs,
+        &permissions,
+    )?;
+    let is_js = source.is_some();
+    if is_js && !permissions.iter().any(|p| p == "web:read") {
+        permissions.push("web:read".to_owned());
+        permissions.sort();
+    }
+    let consent_required = compute_consent_required(
+        input.initiator,
+        is_js,
+        &tool.granted_permissions,
+        &permissions,
+        tool.disabled_at.is_some(),
+    );
+    let number = tool.versions.iter().map(|v| v.version).max().unwrap_or(0) + 1;
+    let version = ToolVersion {
+        version: number,
+        created_at: now,
+        created_by: actor.to_owned(),
+        initiator: input.initiator,
+        purpose,
+        inputs,
+        permissions,
+        verification_hint,
+        spec,
+        source_file: source
+            .as_ref()
+            .map(|_| super::module::module_rel_path(&tool.id, number)),
+        source_bytes: source.as_ref().map(|s| s.bytes),
+        source_sha256: source.as_ref().map(|s| s.sha256.clone()),
+        request_id: input.request_id,
+        status: VersionStatus::Draft,
+        consent_required,
+        consented_at: None,
+        consented_by: None,
+        activated_at: None,
+        reject_reason: None,
+        last_trial: None,
+    };
+    Ok((version, source))
+}
+
 pub(super) fn create_tool_plan(
     store: &mut ProjectToolsStore,
     input: CreateToolInput,
     actor: &str,
     now: u64,
 ) -> Result<PlannedWrite, ModelError> {
-    let request_id = validate_request_id(input.request_id.as_deref())?;
+    let request_id = validate_request_id(input.version.request_id.as_deref())?;
     if let Some(ref rid) = request_id
         && let Some(existing) = find_by_request_id(store, rid)
     {
@@ -522,73 +529,14 @@ pub(super) fn create_tool_plan(
         80,
         "Укажите название инструмента (до 80 символов)",
     )?;
-    let purpose = clean_text(&input.purpose, 400, "Опишите назначение инструмента")?;
-    let verification_hint = clean_text(
-        &input.verification_hint,
-        300,
-        "Опишите способ проверить пользу инструмента",
-    )?;
-    let has_source = input.source.is_some();
-    let inputs = validate_allowlist(
-        &input.inputs,
-        ALLOWED_SOURCES,
-        "источника данных",
-        has_source,
-    )?;
-    let mut permissions =
-        validate_allowlist(&input.permissions, ALLOWED_PERMISSIONS, "разрешения", false)?;
-    let (spec, prepared_source) = validate_spec_and_source(
-        input.spec.as_ref(),
-        input.source.as_deref(),
-        &inputs,
-        &permissions,
-    )?;
-    let is_js = prepared_source.is_some();
-    if is_js && !permissions.iter().any(|p| p == "web:read") {
-        permissions.push("web:read".to_owned());
-        permissions.sort();
-    }
-    let added_permissions = permissions.clone();
-    let consent_required =
-        compute_consent_required(input.initiator, is_js, &[], &permissions, false);
-
     let id = slug_id(&name, &store.tools);
-    let source_file = prepared_source
-        .as_ref()
-        .map(|_| super::module::module_rel_path(&id, 1));
-    let source_bytes = prepared_source.as_ref().map(|s| s.bytes);
-    let source_sha256 = prepared_source.as_ref().map(|s| s.sha256.clone());
-
-    let v1 = ToolVersion {
-        version: 1,
-        created_at: now,
-        created_by: actor.to_owned(),
-        initiator: input.initiator,
-        purpose,
-        inputs,
-        permissions,
-        verification_hint,
-        spec,
-        source_file,
-        source_bytes,
-        source_sha256,
-        request_id,
-        status: VersionStatus::Draft,
-        consent_required,
-        added_permissions,
-        consented_at: None,
-        consented_by: None,
-        activated_at: None,
-        reject_reason: None,
-        last_trial: None,
-    };
     let mut tool = ProjectTool {
         id: id.clone(),
         name: name.clone(),
         kind: input.kind,
         active_version: None,
         granted_permissions: Vec::new(),
-        versions: vec![v1],
+        versions: Vec::new(),
         history: Vec::new(),
         disabled_at: None,
         last_good_result: None,
@@ -596,6 +544,20 @@ pub(super) fn create_tool_plan(
         created_at: now,
         updated_at: now,
     };
+    let (v1, prepared_source) = draft_version(
+        &tool,
+        ProposeVersionInput {
+            request_id,
+            ..input.version
+        },
+        [
+            "Опишите назначение инструмента",
+            "Опишите способ проверить пользу инструмента",
+        ],
+        actor,
+        now,
+    )?;
+    tool.versions.push(v1);
     push_event(
         &mut store.next_seq,
         &mut tool,
@@ -640,71 +602,21 @@ pub(super) fn propose_version_plan(
             "Достигнут предел версий инструмента".into(),
         ));
     }
-    let purpose = clean_text(&input.purpose, 400, "Опишите назначение версии")?;
-    let verification_hint = clean_text(
-        &input.verification_hint,
-        300,
-        "Опишите способ проверить пользу версии",
+    let (version, prepared_source) = draft_version(
+        tool,
+        ProposeVersionInput {
+            request_id,
+            ..input
+        },
+        [
+            "Опишите назначение версии",
+            "Опишите способ проверить пользу версии",
+        ],
+        actor,
+        now,
     )?;
-    let has_source = input.source.is_some();
-    let inputs = validate_allowlist(
-        &input.inputs,
-        ALLOWED_SOURCES,
-        "источника данных",
-        has_source,
-    )?;
-    let mut permissions =
-        validate_allowlist(&input.permissions, ALLOWED_PERMISSIONS, "разрешения", false)?;
-    let (spec, prepared_source) = validate_spec_and_source(
-        input.spec.as_ref(),
-        input.source.as_deref(),
-        &inputs,
-        &permissions,
-    )?;
-    let is_js = prepared_source.is_some();
-    if is_js && !permissions.iter().any(|p| p == "web:read") {
-        permissions.push("web:read".to_owned());
-        permissions.sort();
-    }
-    let added_permissions = compute_added_permissions(&tool.granted_permissions, &permissions);
-    let consent_required = compute_consent_required(
-        input.initiator,
-        is_js,
-        &tool.granted_permissions,
-        &permissions,
-        tool.disabled_at.is_some(),
-    );
-
-    let next_ver = tool.versions.iter().map(|v| v.version).max().unwrap_or(0) + 1;
-    let source_file = prepared_source
-        .as_ref()
-        .map(|_| super::module::module_rel_path(tool_id, next_ver));
-    let source_bytes = prepared_source.as_ref().map(|s| s.bytes);
-    let source_sha256 = prepared_source.as_ref().map(|s| s.sha256.clone());
-
-    tool.versions.push(ToolVersion {
-        version: next_ver,
-        created_at: now,
-        created_by: actor.to_owned(),
-        initiator: input.initiator,
-        purpose,
-        inputs,
-        permissions,
-        verification_hint,
-        spec,
-        source_file,
-        source_bytes,
-        source_sha256,
-        request_id,
-        status: VersionStatus::Draft,
-        consent_required,
-        added_permissions,
-        consented_at: None,
-        consented_by: None,
-        activated_at: None,
-        reject_reason: None,
-        last_trial: None,
-    });
+    let next_ver = version.version;
+    tool.versions.push(version);
     tool.updated_at = now;
     let mut seq = store.next_seq;
     push_event(
@@ -725,54 +637,6 @@ pub(super) fn propose_version_plan(
     })
 }
 
-fn collect_sandbox_inputs<'a>(
-    ver: &ToolVersion,
-    snapshot: &'a SandboxSnapshotInput,
-    can_tasks: bool,
-    can_results: bool,
-) -> (Vec<&'a SandboxTaskInput>, Vec<&'a SandboxTaskInput>, usize) {
-    let filter_status = ver.spec.as_ref().and_then(|s| s.filter_status.as_deref());
-    let metric = ver.spec.as_ref().map(|s| s.metric);
-    let tasks: Vec<&SandboxTaskInput> = if can_tasks {
-        snapshot
-            .tasks
-            .iter()
-            .filter(|t| filter_status.is_none_or(|f| t.status == f))
-            .collect()
-    } else {
-        Vec::new()
-    };
-    let result_items: Vec<&SandboxTaskInput> = if can_results {
-        if can_tasks {
-            tasks.clone()
-        } else {
-            snapshot.tasks.iter().collect()
-        }
-    } else {
-        Vec::new()
-    };
-    let total_tasks = if can_tasks {
-        if metric == Some(SandboxMetric::CompletionRate) {
-            tasks.iter().filter(|t| t.status != "cancelled").count()
-        } else {
-            tasks.len()
-        }
-    } else if can_results {
-        result_items
-            .iter()
-            .filter(|t| {
-                t.result_text
-                    .as_deref()
-                    .map(str::trim)
-                    .is_some_and(|s| !s.is_empty())
-            })
-            .count()
-    } else {
-        0
-    };
-    (tasks, result_items, total_tasks)
-}
-
 pub(super) fn evaluate_sandbox(
     ver: &ToolVersion,
     snapshot: &SandboxSnapshotInput,
@@ -785,14 +649,6 @@ pub(super) fn evaluate_sandbox(
     let allowed_inputs: BTreeSet<&str> = ver.inputs.iter().map(String::as_str).collect();
     let allowed_perms: BTreeSet<&str> = ver.permissions.iter().map(String::as_str).collect();
     let has = |src: &str, perm: &str| allowed_inputs.contains(src) && allowed_perms.contains(perm);
-
-    let mut blocked_sources = Vec::new();
-    for extra in &snapshot.requested_extra_sources {
-        let lower = extra.trim().to_ascii_lowercase();
-        if !lower.is_empty() && !allowed_inputs.contains(lower.as_str()) {
-            blocked_sources.push(lower);
-        }
-    }
 
     let (can_goals, can_subgoals, can_tasks, can_results) = (
         has("goals", "read:goals"),
@@ -811,31 +667,27 @@ pub(super) fn evaluate_sandbox(
     .map(|(_, name)| name.to_owned())
     .collect();
 
-    let (tasks, result_items, total_tasks) =
-        collect_sandbox_inputs(ver, snapshot, can_tasks, can_results);
+    let all: Vec<&SandboxTaskInput> = snapshot.tasks.iter().collect();
+    let tasks: &[&SandboxTaskInput] = if can_tasks { &all } else { &[] };
+    let result_items: &[&SandboxTaskInput] = if can_results { &all } else { &[] };
     let (summary, mut rows) = compute_metric(
         spec.metric,
         snapshot,
-        &tasks,
-        &result_items,
+        tasks,
+        result_items,
         can_goals,
         can_subgoals,
         can_tasks,
         can_results,
     );
-    let row_limit = spec.limit.unwrap_or(20);
-    let truncated = rows.len() > row_limit;
-    if truncated {
-        rows.truncate(row_limit);
-    }
+    let truncated = rows.len() > MAX_ROWS;
+    rows.truncate(MAX_ROWS);
     Ok(TrialReport {
-        passed: blocked_sources.is_empty(),
+        passed: true,
         checked_at: now,
         summary,
         rows,
         used_sources,
-        blocked_sources,
-        total_tasks,
         truncated,
         raw_output: None,
     })
@@ -1003,7 +855,6 @@ fn reconcile_version_consent(tool: &mut ProjectTool) {
     let granted = tool.granted_permissions.clone();
     let disabled = tool.disabled_at.is_some();
     for v in &mut tool.versions {
-        let added = compute_added_permissions(&granted, &v.permissions);
         v.consent_required = compute_consent_required(
             v.initiator,
             v.source_file.is_some(),
@@ -1011,7 +862,21 @@ fn reconcile_version_consent(tool: &mut ProjectTool) {
             &v.permissions,
             disabled,
         );
-        v.added_permissions = added;
+    }
+}
+
+/// Only a version that was never activated or rejected is tried.
+pub(super) fn check_trialable(ver: &ToolVersion) -> Result<(), ModelError> {
+    match ver.status {
+        VersionStatus::Draft | VersionStatus::Tested => Ok(()),
+        VersionStatus::Rejected => Err(ModelError::Conflict(
+            "version_rejected",
+            "Отклонённую версию нельзя проверять в песочнице — создайте новую".into(),
+        )),
+        _ => Err(ModelError::Conflict(
+            "version_immutable",
+            "Нельзя перезапускать пробу для уже активированной, отключённой или откаченной версии — создайте новую".into(),
+        )),
     }
 }
 
@@ -1025,21 +890,7 @@ pub(super) fn apply_trial_report(
 ) -> Result<ProjectTool, ModelError> {
     let tool = find_tool_mut(&mut store.tools, tool_id)?;
     let idx = find_version_idx(tool, version_num)?;
-    if tool.versions[idx].status == VersionStatus::Rejected {
-        return Err(ModelError::Conflict(
-            "version_rejected",
-            "Отклонённую версию нельзя проверять в песочнице — создайте новую".into(),
-        ));
-    }
-    if !matches!(
-        tool.versions[idx].status,
-        VersionStatus::Draft | VersionStatus::Tested
-    ) {
-        return Err(ModelError::Conflict(
-            "version_immutable",
-            "Нельзя перезапускать пробу для уже активированной, отключённой или откаченной версии — создайте новую".into(),
-        ));
-    }
+    check_trialable(&tool.versions[idx])?;
     let summary = report.summary.clone();
     tool.versions[idx].last_trial = Some(report);
     if tool.versions[idx].status == VersionStatus::Draft {
@@ -1372,8 +1223,6 @@ pub(super) fn compare_versions(
     let a = &tool.versions[find_version_idx(tool, from_v)?];
     let b = &tool.versions[find_version_idx(tool, to_v)?];
 
-    let a_in: BTreeSet<&str> = a.inputs.iter().map(String::as_str).collect();
-    let b_in: BTreeSet<&str> = b.inputs.iter().map(String::as_str).collect();
     let a_perm: BTreeSet<&str> = a.permissions.iter().map(String::as_str).collect();
     let b_perm: BTreeSet<&str> = b.permissions.iter().map(String::as_str).collect();
 
@@ -1381,11 +1230,6 @@ pub(super) fn compare_versions(
     Ok(VersionDiff {
         from_version: from_v,
         to_version: to_v,
-        purpose_changed: a.purpose != b.purpose,
-        from_purpose: a.purpose.clone(),
-        to_purpose: b.purpose.clone(),
-        added_inputs: b_in.difference(&a_in).map(|s| (*s).to_owned()).collect(),
-        removed_inputs: a_in.difference(&b_in).map(|s| (*s).to_owned()).collect(),
         added_permissions: b_perm
             .difference(&a_perm)
             .map(|s| (*s).to_owned())
@@ -1394,17 +1238,12 @@ pub(super) fn compare_versions(
             .difference(&b_perm)
             .map(|s| (*s).to_owned())
             .collect(),
-        spec_changed: a.spec != b.spec,
         from_metric: a.spec.as_ref().map(|s| s.metric),
         to_metric: b.spec.as_ref().map(|s| s.metric),
-        from_status: a.status,
-        to_status: b.status,
         source_changed,
         from_source_bytes: a.source_bytes,
         to_source_bytes: b.source_bytes,
         from_source_sha256: a.source_sha256.clone(),
         to_source_sha256: b.source_sha256.clone(),
-        from_source: None,
-        to_source: None,
     })
 }

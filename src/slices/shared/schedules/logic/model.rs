@@ -8,7 +8,7 @@ use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::slots::{next_slot_from, patched_schedule};
+use super::slots::next_slot_from;
 
 pub const MIN_INTERVAL_MINUTES: u32 = 1;
 pub const MAX_INTERVAL_MINUTES: u32 = 43_200;
@@ -20,13 +20,7 @@ pub const MAX_DEDUPE_ENTRIES: usize = 256;
 /// Grace window for normal tick jitter; older missed slots are skipped without catchup.
 pub const LATE_GRACE_MS: i64 = 120_000;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct WorkerInfo {
-    pub id: String,
-    pub name: String,
-    pub role: String,
-    pub binding: String,
-}
+pub use app_platform::work::Worker as WorkerInfo;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "mode", rename_all = "snake_case")]
@@ -117,8 +111,6 @@ pub struct PlanView {
     pub enabled: bool,
     pub worker_connected: bool,
     pub profile_changed: bool,
-    pub created_at_ms: i64,
-    pub updated_at_ms: i64,
     pub next_due_at_ms: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_run_at_ms: Option<i64>,
@@ -127,16 +119,6 @@ pub struct PlanView {
     pub last_letter: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hold_reason: Option<HoldReason>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub created_by_actor: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct StaffSummary {
-    pub id: String,
-    pub name: String,
-    pub role: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -172,13 +154,11 @@ pub struct IntentInput {
     pub time_zone: Option<String>,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UpdatePlanInput {
     pub enabled: Option<bool>,
-    pub order: Option<String>,
-    pub minutes: Option<u32>,
-    pub at: Option<String>,
-    pub time_zone: Option<String>,
+    #[serde(default)]
     pub rebind: bool,
 }
 
@@ -595,18 +575,6 @@ pub fn update_plan(
 
     let agent_id = store.plans[idx].agent_id.clone();
 
-    if let Some(new_schedule) = patched_schedule(&store.plans[idx].schedule, &patch)? {
-        let next_due = next_due_after(&new_schedule, now_ms)?;
-        let plan = &mut store.plans[idx];
-        plan.schedule = new_schedule;
-        plan.next_due_at_ms = next_due;
-    }
-
-    if let Some(order_raw) = patch.order {
-        let validated = validate_order(&order_raw)?;
-        store.plans[idx].order = validated;
-    }
-
     if patch.rebind {
         let worker = staff
             .iter()
@@ -667,12 +635,9 @@ pub fn plan_to_view(plan: &Plan, staff: &[WorkerInfo], letter: Option<String>) -
         enabled: plan.enabled,
         worker_connected,
         profile_changed,
-        created_at_ms: plan.created_at_ms,
-        updated_at_ms: plan.updated_at_ms,
         next_due_at_ms: plan.next_due_at_ms,
         last_run_at_ms: plan.last_run_at_ms,
         last_letter: letter,
         hold_reason: plan.hold_reason,
-        created_by_actor: plan.created_by_actor.clone(),
     }
 }

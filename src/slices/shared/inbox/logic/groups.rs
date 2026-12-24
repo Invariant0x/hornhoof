@@ -17,6 +17,7 @@ use super::{
 use app_core::access::{Access, Principal};
 use app_core::relay::LineAuthor;
 use app_platform::documents::{crew_actor, crew_principal};
+use app_platform::work::written_machine;
 #[path = "group_roster.rs"]
 mod roster;
 #[path = "crew_turn.rs"]
@@ -238,7 +239,7 @@ fn binding_of(crew: &Value, agent: &str) -> Binding {
         .cloned()
         .unwrap_or_default();
     Binding {
-        machine_id: text(&member["machineId"]).or_else(|| text(&link["machineId"])),
+        machine_id: written_machine(&link, &member),
         profile_id: text(&link["profileId"]),
         subscription_id: subscription,
     }

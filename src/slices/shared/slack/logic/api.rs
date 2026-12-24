@@ -39,9 +39,7 @@ use app_platform::{documents::CREW_PREFIX, ports::Port};
 use axum::{
     Extension, Json, Router,
     extract::{DefaultBodyLimit, State, rejection::JsonRejection},
-    http::{HeaderValue, StatusCode, header},
-    middleware,
-    response::Response,
+    http::StatusCode,
     routing::{delete, get, post, put},
 };
 use engine::{Engine, Parts};
@@ -159,15 +157,7 @@ pub(crate) fn routes(engine: Arc<Engine>) -> Router {
         .route("/links/{member}", delete(admin::revoke))
         .route("/repeat", post(structure::repeat))
         .layer(DefaultBodyLimit::max(4096))
-        .layer(middleware::map_response(no_store))
         .with_state(engine)
-}
-
-async fn no_store(mut response: Response) -> Response {
-    response
-        .headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    response
 }
 
 /// The signed-in person and whether they came through a public link (`access.external`).

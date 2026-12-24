@@ -122,8 +122,6 @@ async fn an_owner_uploads_reads_and_removes_a_photo_and_the_space_is_freed() {
     assert_eq!(res.status(), StatusCode::OK);
     let h = res.headers().clone();
     assert_eq!(h[header::CONTENT_TYPE], "image/png");
-    assert_eq!(h[header::CACHE_CONTROL], "private, no-cache");
-    assert_eq!(h[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
     assert!(
         h[header::CONTENT_SECURITY_POLICY]
             .to_str()

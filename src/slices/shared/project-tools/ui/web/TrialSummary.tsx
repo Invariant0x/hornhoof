@@ -4,7 +4,7 @@ import { formatSources } from "./labels";
 import { formatModuleOutput } from "./result";
 import s from "./projectTools.module.css";
 
-/** What one sandbox trial or run of a module gave; `withSources` adds the line of data it used and was refused. */
+/** What one sandbox trial or run of a module gave; `withSources` adds the line of data it used. */
 export function TrialSummary({
   trial,
   t,
@@ -15,17 +15,11 @@ export function TrialSummary({
   withSources?: boolean;
 }) {
   const formatted = formatModuleOutput(trial);
-  const hasBlocked = formatted.blockedSources.length > 0;
-  const heading =
-    formatted.summary ||
-    (formatted.passed ? t.jsonResultSummary : hasBlocked ? t.trialBlocked : t.trialCodeError);
+  const heading = formatted.summary || (formatted.passed ? t.jsonResultSummary : t.trialCodeError);
   return (
     <div className={s.trial}>
       <strong>{heading}</strong>
-      {!formatted.passed && hasBlocked && formatted.summary && (
-        <p className={s.sub}>{t.trialBlocked}</p>
-      )}
-      {!formatted.passed && !hasBlocked && (
+      {!formatted.passed && (
         <p className={s.sub}>
           {t.trialCodeError}. {t.trialFixInChatHint}
         </p>
@@ -33,7 +27,6 @@ export function TrialSummary({
       {withSources && (
         <p className={s.sub}>
           {t.usedSources}: {formatSources(formatted.usedSources, t)}
-          {hasBlocked && ` · ${t.blockedSources}: ${formatSources(formatted.blockedSources, t)}`}
         </p>
       )}
       {formatted.rows.length > 0 && (

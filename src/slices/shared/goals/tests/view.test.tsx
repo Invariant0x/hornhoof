@@ -9,6 +9,7 @@ import {
   type Board,
   type Block,
 } from "../ui/web/display";
+import { boardReply } from "../ui/web/proposal";
 import { summary, reading, hasActivity, type Goal } from "../ui/web/model";
 import Goals from "../ui/web/view";
 import Overview from "../ui/web/Overview";
@@ -76,7 +77,7 @@ test("a handed-off task is unfinished, shown under its own label and is not evid
     status: "handed-off" as const,
     handoff: { from: "b", to: "a", at: 1, letter: "handoff:b:h" },
   };
-  const onlyHanded = { ...project, started: undefined, facts: undefined, tasks: [handed] };
+  const onlyHanded = { ...project, facts: undefined, tasks: [handed] };
   expect(summary(onlyHanded).groups["handed-off"]).toHaveLength(1);
   expect(hasActivity(onlyHanded)).toBe(false);
   const data = summary({ ...project, tasks: [...project.tasks, handed] });
@@ -112,7 +113,6 @@ test("cancelled work neither opens the overview nor skews active and done work",
   };
   const lone: Goal = { title: "Выпустить сайт", tasks: [cancelled] };
   expect(hasActivity(lone)).toBe(false);
-  expect(hasActivity({ ...lone, started: true })).toBe(false);
   expect(renderToStaticMarkup(<Overview goal={lone} board={board} />)).toBe("");
   const mixed: Goal = { ...project, tasks: [project.tasks[0]!, project.tasks[1]!, cancelled] };
   const data = summary(mixed);
@@ -172,6 +172,12 @@ test("a proposed board has no arbitrary data, markup, or ambiguous primary", () 
     expect(() => decode(invalid)).toThrow();
   }
   expect(() => decodeBoard("Change something")).toThrow();
+});
+
+test("a saved reply with a board shows its words, not its JSON", () => {
+  expect(boardReply(JSON.stringify({ answer: "Смотрите сводку.", board }), "bad")).toEqual({ text: "Смотрите сводку.", board });
+  expect(boardReply('{"answer":"x","board":{"v":3}}', "bad")).toEqual({ text: "bad" });
+  expect(boardReply("Обычный ответ", "bad")).toEqual({ text: "Обычный ответ" });
 });
 
 test("a model proposal may leave optional text empty and name its primary block by kind", () => {

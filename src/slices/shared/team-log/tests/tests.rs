@@ -183,10 +183,6 @@ async fn local_owner_only_uses_private_files_and_rejects_stale_or_extra_data() {
         .body(Body::empty())
         .unwrap();
     let response = service.oneshot(request).await.unwrap();
-    assert_eq!(
-        response.headers()[header::CACHE_CONTROL],
-        "private, no-store"
-    );
     let bytes = to_bytes(response.into_body(), 16384).await.unwrap();
     assert_eq!(
         serde_json::from_slice::<Journal>(&bytes)

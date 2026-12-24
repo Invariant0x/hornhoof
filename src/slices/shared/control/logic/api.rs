@@ -18,8 +18,7 @@ use app_core::access::Access;
 use axum::{
     Extension, Json, Router,
     extract::{DefaultBodyLimit, State, rejection::JsonRejection},
-    http::{HeaderMap, HeaderValue, StatusCode, header, uri::Authority},
-    middleware,
+    http::{HeaderMap, StatusCode, header, uri::Authority},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
@@ -443,18 +442,7 @@ fn build_router(service: Service) -> Router {
         .route("/pause", post(post_pause))
         .route("/resume", post(post_resume))
         .layer(DefaultBodyLimit::max(MAX_BODY))
-        .layer(middleware::map_response(no_store))
         .with_state(state)
-}
-
-async fn no_store(mut res: Response) -> Response {
-    let headers = res.headers_mut();
-    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    headers.insert(
-        header::X_CONTENT_TYPE_OPTIONS,
-        HeaderValue::from_static("nosniff"),
-    );
-    res
 }
 
 fn error_json(status: StatusCode, message: &str) -> Failure {
@@ -1029,7 +1017,7 @@ mod tests {
         assert_eq!(status, StatusCode::UNAUTHORIZED);
 
         // Local member may GET (canControl=false), cannot POST pause/resume/import
-        let (status, headers, body) = read_json_response(
+        let (status, _, body) = read_json_response(
             app.clone()
                 .oneshot(get_request(Some(access(false, false)), "127.0.0.1:3000"))
                 .await
@@ -1037,8 +1025,6 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(headers[header::CACHE_CONTROL], "no-store");
-        assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
         assert_eq!(body["canControl"], false);
 
         for path in ["/pause", "/resume"] {

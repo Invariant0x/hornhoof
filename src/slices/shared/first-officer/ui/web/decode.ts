@@ -2,7 +2,7 @@ import { balancedObjects } from "#api";
 import { parseDifficulty } from "./difficulty";
 import { cleanRoleLabel, fold, isReservedSkillId } from "./roles";
 
-export { fold, parseDifficulty };
+export { fold };
 
 export type Edit = { title: string; reason: string; message?: string };
 /** F54→F55: a department proposed with the plan. `tasks` and `lead` are 1-based numbers of the plan's tasks in the order
@@ -13,8 +13,6 @@ export type Plan = {
   result: string;
   message?: string;
   departments?: PlanDepartmentDraft[];
-  /** F54 S1-A: numbers of tasks that need no other task's result and can start at once, counted as for departments. */
-  now?: number[];
   branches: {
     title: string;
     reason: string;
@@ -32,32 +30,13 @@ export type Plan = {
   }[];
 };
 
-export type ProposalIssue =
-  | "format"
-  | "structure"
-  | "branch-count"
-  | "unsafe";
-
-export class ProposalError extends Error {
-  readonly issue: ProposalIssue;
-  constructor(issue: ProposalIssue) {
-    super("Invalid proposal");
-    this.name = "ProposalError";
-    this.issue = issue;
-  }
-}
-
-export function issueOf(error: unknown): ProposalIssue | undefined {
-  return error instanceof ProposalError ? error.issue : undefined;
-}
-
 // Nothing the captain writes is checked. Of the officer's text on the card only a real key is masked, by its
 // known form, and the signs that would turn a line around or hide in it are dropped.
 const key = /(?<![\w-])(?:sk-|ghp_|github_pat_|xox[baprs]-)[\w-]{10,}/g;
 const hidden = /[^\P{Cc}\t\n]|[\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff\p{Cs}]/gu;
 
-function bad(issue: ProposalIssue = "format"): never {
-  throw new ProposalError(issue);
+function bad(): never {
+  throw new Error("Invalid proposal");
 }
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
@@ -67,24 +46,24 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
 // Accept display text only. No action, identity, status or URL supplied by
 // the model can be attached to a task or role.
 function obj(v: unknown, keys: string[]): Record<string, unknown> {
-  if (!isPlainObject(v)) bad("structure");
+  if (!isPlainObject(v)) bad();
   // Other keys are never read: nothing but display text reaches a task or a role.
-  if (keys.some((k) => !Object.hasOwn(v, k))) bad("structure");
+  if (keys.some((k) => !Object.hasOwn(v, k))) bad();
   return v;
 }
 
 // Whatever can be kept is taken: a key is masked, markup and signs out of place are dropped, a long text is cut.
 function text(v: unknown, max: number, multiline = false) {
-  if (typeof v !== "string") bad("structure");
+  if (typeof v !== "string") bad();
   let s = v.normalize("NFC").replace(key, "…").replace(/[<>\x60]/g, "").replace(hidden, "");
   if (!multiline) s = s.replace(/[\n\t]+/g, " ");
   s = s.trim();
-  if (!s) bad("structure");
+  if (!s) bad();
   return [...s].slice(0, max).join("").trim();
 }
 
 function arr(v: unknown, min = 0): unknown[] {
-  if (!Array.isArray(v) || v.length < min) bad("structure");
+  if (!Array.isArray(v) || v.length < min) bad();
   return v;
 }
 
@@ -127,18 +106,18 @@ function repairJsonSyntax(input: string): string {
 }
 
 function parse(raw: string) {
-  if (typeof raw !== "string") bad("format");
+  if (typeof raw !== "string") bad();
   const source = raw.trim();
   const fence = /^\x60{3}(?:json)?[ \t]*(?:\r?\n|\s)([\s\S]*?)\r?\n?[ \t]*\x60{3}$/i.exec(source);
   const body = (fence ? fence[1]! : source).trim();
-  if (!body) bad("format");
+  if (!body) bad();
   try {
     return JSON.parse(body) as unknown;
   } catch {
     try {
       return JSON.parse(repairJsonSyntax(body)) as unknown;
     } catch {
-      bad("format");
+      bad();
     }
   }
 }
@@ -151,9 +130,9 @@ function unwrap(data: unknown, wrappers: string[]): unknown {
   const allowed = keys.length === 1 || (keys.length === 2 && Object.hasOwn(data, "message"));
   if (!allowed) return data;
   const inner = data[wrapper];
-  if (!isPlainObject(inner)) bad("structure");
+  if (!isPlainObject(inner)) bad();
   if (Object.hasOwn(data, "message")) {
-    if (Object.hasOwn(inner, "message")) bad("structure");
+    if (Object.hasOwn(inner, "message")) bad();
     return { ...inner, message: data.message };
   }
   return inner;
@@ -243,13 +222,11 @@ export function decodePlan(raw: string): Plan {
   });
   const tasks = branches.flatMap((branch) => branch.tasks);
   const departments = decodeDepartments(plan.departments, tasks.length);
-  const now = plan.now === undefined ? [] : taskNumbers(plan.now, tasks.length);
   return {
     title: text(plan.title, 140),
     result: text(plan.result, 700, true),
     branches,
     ...(departments ? { departments } : {}),
-    ...(now.length ? { now } : {}),
     ...speech(plan),
   };
 }
@@ -291,15 +268,15 @@ function extractMessage(answer: string, strictKeys: boolean): string | undefined
 // returning a JSON wrapper, only its own safe message field is used — never
 // analysis tokens, schema fields or unvalidated proposals.
 export function decodeChat(raw: string): string {
-  if (typeof raw !== "string") bad("format");
+  if (typeof raw !== "string") bad();
   const answer = raw.replace(/\r\n?/g, "\n").trim();
-  if (!answer) bad("format");
+  if (!answer) bad();
   if (!jsonLike.test(answer)) {
-    if (analysis.test(answer)) bad("unsafe");
+    if (analysis.test(answer)) bad();
     return answer;
   }
   const message = extractMessage(answer, false);
-  if (!message) bad("format");
+  if (!message) bad();
   return message;
 }
 
@@ -341,7 +318,7 @@ function extractSingleRootObject(answer: string): string | undefined {
 function extractSingleFencedJson(answer: string): string | undefined {
   if (!answer.includes("\x60\x60\x60")) return;
   const matches = [...answer.matchAll(/\x60{3}([^\r\n\x60]*)[ \t]*(?:\r?\n|\s)([\s\S]*?)\x60{3}/g)];
-  if (matches.length !== 1) bad("format");
+  if (matches.length !== 1) bad();
   const match = matches[0]!;
   const tag = match[1]!.trim().toLowerCase();
   const inner = match[2]!.trim();
@@ -349,7 +326,7 @@ function extractSingleFencedJson(answer: string): string | undefined {
   if (!isJsonFence) return;
   const outside = (answer.slice(0, match.index) + answer.slice(match.index! + match[0].length)).trim();
   if (outside && (/[{}\x60]/.test(outside) || analysis.test(outside))) {
-    bad("format");
+    bad();
   }
   return inner;
 }
@@ -360,22 +337,19 @@ function decodeStructured(source: string, kind: "main" | "child" | "edit") {
     return { kind: "edit", message: edit.message ?? edit.title, edit } as const;
   }
   const plan = decodePlan(source);
-  if (kind === "child" && plan.branches.length !== 1) bad("branch-count");
-  // A subgoal has no departments and no marks of its own.
-  if (kind === "child") {
-    delete plan.departments;
-    delete plan.now;
-  }
+  if (kind === "child" && plan.branches.length !== 1) bad();
+  // A subgoal has no departments of its own.
+  if (kind === "child") delete plan.departments;
   return { kind: "plan", message: plan.message ?? plan.title, plan } as const;
 }
 
 // Only a complete response in the proposal format may open Review.
 // Never scan ordinary prose for fragments that happen to resemble tasks.
 export function decodeReply(raw: string, kind: "main" | "child" | "edit") {
-  if (typeof raw !== "string") bad("format");
+  if (typeof raw !== "string") bad();
   const answer = raw.replace(/\r\n?/g, "\n").trim();
-  if (!answer) bad("format");
-  if (analysis.test(answer)) bad("unsafe");
+  if (!answer) bad();
+  if (analysis.test(answer)) bad();
   const fenced = extractSingleFencedJson(answer);
   if (fenced !== undefined) {
     return decodeStructured(fenced, kind);

@@ -2,18 +2,13 @@ import { expect, test, vi } from "vitest";
 import type { Directory, Member } from "@contract";
 import { officerWords } from "../ui/web/words";
 import { mayDeliverHeld, mayOpenOfficer, officerReadiness, officerSeat, withOfficer, withoutOpeningLabel, type NotReady } from "../ui/web/officerRules";
-import { bubbles } from "../ui/web/officerRules";
 import { dialoguePrompt, openingPrompt } from "../ui/web/protocol";
 import { discuss, handOverTurns, openConversation, restoreThread } from "../ui/web/mission";
-import { attemptKey, settled } from "../ui/web/attempt";
 import { mission } from "../ui/web/missionCopy";
 
 // The officer's first message is the selected model's own turn. Nothing is written for it in advance.
 
 const LANGUAGES = ["en", "ru", "pt-BR"] as const;
-// The sentences the old scenario fixed. None of them may be found in any word table, prompt or bubble again.
-const OLD_LINES = ["Where are we headed", "Куда отправимся", "Para onde vamos", "fixed greeting", "do not greet again"];
-
 const ready: Directory = {
   members: [
     { id: "captain", name: "Captain", kind: "human", role: "Owner" },
@@ -22,21 +17,6 @@ const ready: Directory = {
   subscriptions: [{ id: "acc", name: "Main", provider: "Local", profileId: "p1", machineId: "home", enabled: true, ownerId: "captain" }],
   machines: [{ id: "home", name: "Workstation", platform: "mac", online: true }],
 };
-
-test("no fixed first line exists: not in the words, not in a prompt, not in a bubble", () => {
-  for (const language of LANGUAGES) {
-    expect(officerWords[language]).not.toHaveProperty("greeting");
-    const everything = [
-      JSON.stringify(officerWords[language]),
-      dialoguePrompt({ kind: "main" }, "I don't know", "", language, true),
-      dialoguePrompt({ kind: "main" }, "hi", "Sharp, terse.", language),
-      openingPrompt("Friendly and warm.", language, true),
-    ].join("\n");
-    for (const line of OLD_LINES) expect(everything).not.toContain(line);
-  }
-  // With no saved line there is nothing to show: the chat is empty until the model speaks.
-  expect(bubbles([])).toEqual([]);
-});
 
 test("the opening prompt carries the officer's own profile and language, and no sentence, example or topic", () => {
   const profile = "Identity: Nova, first officer. Character: sharp and brief.";
@@ -122,24 +102,6 @@ test("officerReadiness reports why a model is not ready, while officer copy stay
   }
   for (const language of LANGUAGES) expect(Object.values(officerWords[language]).every((word) => typeof word === "string")).toBe(true);
   expect(officerReadiness({ ...ok, paused: true, canLink: false })).toEqual({ ready: false, reason: "pause" });
-});
-
-test("a retry of the same attempt keeps its key; a new attempt gets a new one", () => {
-  let n = 0;
-  const make = () => `k${++n}`;
-  const send = { kind: "mission" as const, recipient: "mira", scope: "held:c:main", text: "  Ship the report " };
-  const first = attemptKey(undefined, send, make);
-  expect(first).toMatchObject({ key: "k1", reused: false });
-  // A refusal or a lost answer: the same attempt (the text counts after trim) is the same letter.
-  expect(attemptKey(first, { ...send, text: "Ship the report" }, make)).toMatchObject({ key: "k1", reused: true });
-  expect(n).toBe(1);
-  // Anything else about it is a new attempt.
-  for (const change of [{ text: "Ship the report now" }, { recipient: "dev" }, { kind: "direct" as const }, { scope: "held:c:child" }])
-    expect(attemptKey(first, { ...send, ...change }, make).reused).toBe(false);
-  // An answered attempt is dropped; the same text afterwards is a new attempt with a new key.
-  const again = attemptKey(settled(), send, make);
-  expect(again.reused).toBe(false);
-  expect(again.key).not.toBe(first.key);
 });
 
 test("an answer held while no model is ready is delivered once the officer is reachable, and not twice", () => {

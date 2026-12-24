@@ -19,8 +19,7 @@ use app_platform::access::OwnerOnly;
 use axum::{
     Extension, Json, Router,
     extract::{DefaultBodyLimit, Path, Query, State},
-    http::{HeaderValue, StatusCode, header},
-    middleware,
+    http::StatusCode,
     response::{IntoResponse, Response},
     routing::{get, patch, post},
 };
@@ -29,14 +28,12 @@ use serde_json::json;
 
 pub(super) use model::WorkerInfo;
 use model::{
-    ModelError, Plan, PlanView, SchedulesStore, StaffSummary, UpdatePlanInput,
-    apply_schedule_intent, create_task_plan, delete_plan, update_plan, validate_id,
+    ModelError, Plan, PlanView, SchedulesStore, UpdatePlanInput, apply_schedule_intent,
+    create_task_plan, delete_plan, update_plan, validate_id,
 };
 pub(super) use runner::{Mailbox, WorkerDispatch};
 use runner::{Runtime, StoreAccessError};
 
-#[cfg(test)]
-const SLICE_ID: &str = "shared/schedules";
 const MAX_BODY: usize = 16 * 1024;
 type Failure = (StatusCode, &'static str);
 
@@ -59,18 +56,7 @@ fn routes(runtime: Arc<Runtime>) -> Router {
         .route("/intent", post(propose_intent))
         .route("/{id}", patch(patch_schedule).delete(remove_schedule))
         .layer(DefaultBodyLimit::max(MAX_BODY))
-        .layer(middleware::map_response(no_store))
         .with_state(runtime)
-}
-
-async fn no_store(mut res: Response) -> Response {
-    let headers = res.headers_mut();
-    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    headers.insert(
-        header::X_CONTENT_TYPE_OPTIONS,
-        HeaderValue::from_static("nosniff"),
-    );
-    res
 }
 
 fn fail((status, message): Failure) -> Response {
@@ -125,7 +111,7 @@ fn placed_plan<I>(runtime: &Runtime, request: Result<I, Failure>, place: Place<I
             } else {
                 StatusCode::CREATED
             };
-            (status, Json(MutationResponse { plan, deduplicated })).into_response()
+            (status, Json(plan)).into_response()
         }
         Err(err) => fail(map_store_error(err)),
     }
@@ -176,34 +162,12 @@ struct ListQuery {
     member_id: Option<String>,
 }
 
-#[derive(Default, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct UpdateRequest {
-    enabled: Option<bool>,
-    order: Option<String>,
-    minutes: Option<u32>,
-    at: Option<String>,
-    time_zone: Option<String>,
-    #[serde(default)]
-    rebind: bool,
-}
-
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct SnapshotResponse {
     paused: bool,
     worker_connected: bool,
-    server_now_ms: i64,
-    staff: Vec<StaffSummary>,
     plans: Vec<PlanView>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct MutationResponse {
-    #[serde(flatten)]
-    plan: PlanView,
-    deduplicated: bool,
 }
 
 async fn list_schedules(
@@ -227,7 +191,6 @@ async fn list_schedules(
         Ok(list) => (list, true),
         Err(_) => (Vec::new(), false),
     };
-    let now_ms = runtime.now_ms();
 
     let result = runtime.with_store(|data| {
         let plans: Vec<Plan> = data
@@ -246,20 +209,9 @@ async fn list_schedules(
     // The mailbox is asked after the store is let go.
     let plans = plans.iter().map(|p| runtime.view(p, &staff)).collect();
 
-    let staff_summary = staff
-        .iter()
-        .map(|w| StaffSummary {
-            id: w.id.clone(),
-            name: w.name.clone(),
-            role: w.role.clone(),
-        })
-        .collect();
-
     Json(SnapshotResponse {
         paused: runtime.is_paused(),
         worker_connected,
-        server_now_ms: now_ms,
-        staff: staff_summary,
         plans,
     })
     .into_response()
@@ -289,7 +241,7 @@ async fn patch_schedule(
     Path(id): Path<String>,
     body: axum::body::Bytes,
 ) -> Response {
-    let req: UpdateRequest = match owner_request(
+    let input: UpdatePlanInput = match owner_request(
         access,
         &body,
         "Некорректные параметры обновления расписания",
@@ -301,20 +253,7 @@ async fn patch_schedule(
     let now_ms = runtime.now_ms();
 
     let result = runtime.with_store(|data| {
-        let updated = update_plan(
-            data,
-            &staff,
-            &id,
-            UpdatePlanInput {
-                enabled: req.enabled,
-                order: req.order,
-                minutes: req.minutes,
-                at: req.at,
-                time_zone: req.time_zone,
-                rebind: req.rebind,
-            },
-            now_ms,
-        )?;
+        let updated = update_plan(data, &staff, &id, input, now_ms)?;
         Ok::<_, ModelError>((updated, true))
     });
 
@@ -357,14 +296,14 @@ mod tests {
     use app_core::access::Principal;
     use axum::{
         body::{Body, to_bytes},
-        http::Request,
+        http::{Request, header},
     };
     use serde_json::Value;
     use tower::ServiceExt;
 
     use app_platform::storage::Store;
     use model::{HoldReason, ScheduleSpec, next_due_after};
-    use runner::{PauseGate, STORE_PATH};
+    use runner::{PauseGate, SLICE_ID, STORE_PATH};
 
     // Spliced in: an inline module has no directory of its own for `#[path]`.
     mod loop_tests {
@@ -657,13 +596,8 @@ mod tests {
             vec![worker("dev-1", "developer", "sha256-secret-bind-1")],
         );
 
-        let (status, headers, _) = send(h.router(), "GET", "/", None, None).await;
+        let (status, _, _) = send(h.router(), "GET", "/", None, None).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
-        assert_eq!(headers.get(header::CACHE_CONTROL).unwrap(), "no-store");
-        assert_eq!(
-            headers.get(header::X_CONTENT_TYPE_OPTIONS).unwrap(),
-            "nosniff"
-        );
 
         let (status, _, _) =
             send(h.router(), "GET", "/", Some(owner_access(true, true)), None).await;
@@ -693,7 +627,6 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::CREATED);
-        assert_eq!(created["deduplicated"], false);
         assert!(!created.to_string().contains("sha256-secret-bind-1"));
     }
 
@@ -738,7 +671,6 @@ mod tests {
         .await;
         assert_eq!(s_dup, StatusCode::OK);
         assert_eq!(p_dup["id"], p1["id"]);
-        assert_eq!(p_dup["deduplicated"], true);
 
         // Same requestId + different payload -> 409 CONFLICT
         let (s_conflict, _, _) = send(
@@ -889,7 +821,7 @@ mod tests {
         .await;
         assert_eq!(s, StatusCode::CREATED);
         assert_eq!(body["agentId"], "dev-1");
-        assert_eq!(body["createdByActor"], "dev-1");
+        assert_eq!(h.plan(0).created_by_actor.as_deref(), Some("dev-1"));
 
         // A developer schedules for QA, as a person in the crew would
         let (s, _, _) = send(
@@ -927,6 +859,6 @@ mod tests {
         .await;
         assert_eq!(s, StatusCode::CREATED);
         assert_eq!(body["agentId"], "qa-1");
-        assert_eq!(body["createdByActor"], "cap-1");
+        assert_eq!(h.plan(2).created_by_actor.as_deref(), Some("cap-1"));
     }
 }

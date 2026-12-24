@@ -2,7 +2,7 @@ use super::*;
 use app_core::access::Principal;
 use app_platform::storage::DEFAULT_QUOTA_BYTES;
 use axum::body::{Body, to_bytes};
-use axum::http::{Method, Request};
+use axum::http::{Method, Request, header};
 use std::sync::atomic::{AtomicU64, Ordering};
 use tower::ServiceExt;
 
@@ -243,6 +243,26 @@ async fn a_department_keeps_its_agents_and_people_and_the_roster_shows_only_them
         json!(["a1", "a2"]),
         "without crew the lead is not guessed an agent"
     );
+}
+
+/// Moving an agent on the crew screen writes its department into the crew record alone: the group follows it.
+#[tokio::test]
+async fn the_roster_follows_the_department_an_agent_was_moved_to() {
+    let rig = Rig::new("roster-moved");
+    let draft = json!({ "name": "Разработка", "leadId": "lead", "agentIds": ["old", "stays"] });
+    let (_, created) = create(&rig, 0, draft).await;
+    let rev = created["revision"].as_u64().unwrap();
+    create(&rig, rev, json!({ "name": "Учёт" })).await;
+    let crew = json!({ "members": [
+        { "id": "lead", "kind": "agent", "department": "" },
+        { "id": "stays", "kind": "agent" },
+        { "id": "old", "kind": "agent", "department": "Учет" },
+        { "id": "new", "kind": "agent", "department": " разработка " },
+        { "id": "ann", "kind": "human", "department": "Разработка" }
+    ] });
+    let roster = read_roster(&rig, &crew);
+    assert_eq!(roster[0]["agentIds"], json!(["stays", "lead", "new"]));
+    assert_eq!(roster[1]["agentIds"], json!(["old"]));
 }
 
 #[tokio::test]

@@ -18,8 +18,6 @@ export type SandboxMetric =
 
 export type ToolSpec = {
   metric: SandboxMetric;
-  filterStatus?: string;
-  limit?: number;
 };
 
 export type TrialRow = { label: string; value: string };
@@ -30,8 +28,6 @@ export type TrialReport = {
   summary: string;
   rows: TrialRow[];
   usedSources: string[];
-  blockedSources: string[];
-  totalTasks?: number;
   truncated?: boolean;
   rawOutput?: unknown;
 };
@@ -52,7 +48,6 @@ export type ToolVersion = {
   requestId?: string;
   status: VersionStatus;
   consentRequired: boolean;
-  addedPermissions: string[];
   consentedAt?: number;
   consentedBy?: string;
   activatedAt?: number;
@@ -99,40 +94,23 @@ export type SandboxSnapshot = {
     subgoal?: string;
     resultText?: string;
   }>;
-  requestedExtraSources?: string[];
 };
 
 export type VersionDiff = {
   fromVersion: number;
   toVersion: number;
-  purposeChanged: boolean;
-  fromPurpose: string;
-  toPurpose: string;
-  addedInputs: string[];
-  removedInputs: string[];
   addedPermissions: string[];
   removedPermissions: string[];
-  specChanged: boolean;
   fromMetric?: SandboxMetric;
   toMetric?: SandboxMetric;
-  fromStatus: VersionStatus;
-  toStatus: VersionStatus;
   sourceChanged?: boolean;
   fromSourceBytes?: number;
   toSourceBytes?: number;
   fromSourceSha256?: string;
   toSourceSha256?: string;
-  fromSource?: string;
-  toSource?: string;
 };
 
-export type VersionSource = {
-  toolId: string;
-  version: number;
-  source: string;
-  bytes: number;
-  sha256: string;
-};
+export type VersionSource = { source: string };
 
 export type ProposeVersionPayload = {
   initiator: Initiator;

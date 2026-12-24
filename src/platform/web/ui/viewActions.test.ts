@@ -1,6 +1,18 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { ViewCalls } from "../api";
-import { viewActions, type ActionState } from "./viewActions";
+import { useViewActions, viewActions, type ActionState } from "./viewActions";
+
+// No DOM here: the hook is called as a function; its state is kept between calls and its effect is run by hand.
+const hooks = vi.hoisted(() => ({ cells: [] as unknown[], at: 0, effect: (() => undefined) as () => void | (() => void) }));
+vi.mock("react", () => ({
+  useState: (initial: unknown) => {
+    const at = hooks.at++;
+    if (!(at in hooks.cells)) hooks.cells[at] = typeof initial === "function" ? initial() : initial;
+    return [hooks.cells[at], (next: unknown) => (hooks.cells[at] = next)];
+  },
+  useMemo: (make: () => unknown) => make(),
+  useEffect: (effect: () => void | (() => void)) => (hooks.effect = effect),
+}));
 
 type Answer = { revision: number; paused?: boolean; items: string[] };
 
@@ -68,4 +80,19 @@ it("a replaced action and anything after the view goes report nothing", async ()
   await pending;
   await v.load();
   expect(v.seen).toEqual(["busy:true", "error:"]);
+});
+
+it("a new refresh key during an action does not leave the view busy", () => {
+  const read = { fetch: async () => ({ revision: 1 }), show: () => undefined };
+  const view = () => {
+    hooks.at = 0;
+    return useViewActions(read, "Failed");
+  };
+  view();
+  const close = hooks.effect() as () => void;
+  void view().runAction(() => new Promise<void>(() => undefined));
+  expect(view().busy).toBe(true);
+  close();
+  hooks.effect();
+  expect(view().busy).toBe(false);
 });

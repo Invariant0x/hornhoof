@@ -88,7 +88,7 @@ function largest(branches: number) {
 }
 
 test("a reply at every told ceiling passes strict decode, and the subgoal and edit prompts tell those ceilings", () => {
-  expect(decodeReply(JSON.stringify(largest(LIMITS.branches)), "main").kind).toBe("plan");
+  expect(decodeReply(JSON.stringify(largest(3)), "main").kind).toBe("plan");
   expect(decodeReply(JSON.stringify(largest(1)), "child").kind).toBe("plan");
   expect(decodeReply(JSON.stringify({ title: fill(LIMITS.title, 1), reason: fill(LIMITS.reason, 2) }), "edit").kind).toBe("edit");
   for (const kind of ["child", "edit"] as const) {
@@ -226,7 +226,7 @@ test("small-model format quirks recover cleanly without leaking raw JSON, losing
   const brokenFence = await discuss(child, "Да", async () => broken, "", team, "ru");
   expect(brokenFence.next).toBeUndefined();
   expect(brokenFence.message).toBe(mission.ru.invalid);
-  expect(() => decodeReply(broken, "child")).toThrow(expect.objectContaining({ issue: "structure" }));
+  expect(() => decodeReply(broken, "child")).toThrow("Invalid proposal");
 
   // Single-key conversational JSON wrappers preserve genuine model replies on the goal thread and a subgoal.
   const chatWrap = await discuss(thread, "С чего начать?", async () => '{"reply":"С определения целевой аудитории."}', "", team, "ru");

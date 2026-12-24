@@ -74,18 +74,6 @@ function effectiveProfile(team: Directory, profile: string) {
   return base.trim() ? base + "\n" + extras.join("\n") : extras.join("\n");
 }
 
-export function instructions(
-  thread: Discussion,
-  language: Language,
-  input: string,
-  profile: string,
-  discovery = /goal[\s_-]?discovery/iu.test(profile),
-  areas?: readonly AreaOption[],
-): string {
-  // Never serialise a Directory, a Brief, the selection ID or a login.
-  return dialoguePrompt(thread, input, profile, language, discovery, areas);
-}
-
 /**
  * One ordinary turn for each waiting letter, all asked before any is answered: `send` is called for every letter in
  * this same pass, so each has its sender before the inbox reaches it. A later letter's history holds the earlier ones.
@@ -192,7 +180,7 @@ export async function discuss(
   const input = raw.trim().replace(/\r\n?/g, "\n");
   if (!input && !files.length) return { message: "" };
   const style = effectiveProfile(team, profile);
-  const prompt = instructions(thread, language, input, style, goalDiscovery(team, style), areas);
+  const prompt = dialoguePrompt(thread, input, style, language, goalDiscovery(team, style), areas);
   if (size(prompt) > 1 << 20) return { message: t.longPrompt };
   let answer: string;
   try {
@@ -334,7 +322,6 @@ export function useMission(
   const serialRef = useRef(serial);
   const threadRef = useRef<Discussion | undefined>(thread);
   const choicesRef = useRef<Choices | undefined>(choices);
-  const visibleRef = useRef(visible);
   // The plan already drawn: read again, it would undo the captain's choices or bring back a cancelled one.
   const taken = useRef<string | undefined>(undefined);
   // A yes the captain said in words: the card presses its own button once.
@@ -354,7 +341,6 @@ export function useMission(
   }, []);
   function review(open: boolean) {
     if (!mounted.current || active.current || choicesRef.current?.pending) return;
-    visibleRef.current = open;
     setVisible(open);
   }
   function stop() {
@@ -363,7 +349,6 @@ export function useMission(
     touched.current = false;
     threadRef.current = undefined;
     choicesRef.current = undefined;
-    visibleRef.current = false;
     if (!mounted.current) return;
     update(undefined);
     setGo(false);
@@ -412,9 +397,7 @@ export function useMission(
       choicesRef.current = nextChoices;
       setChoices(nextChoices);
     }
-    const nextVisible = !!result.show;
-    visibleRef.current = nextVisible;
-    setVisible(nextVisible);
+    setVisible(!!result.show);
   }
   // Entry guard shared by reply and prepare: a busy, closed or re-bound session rejects.
   function ready(): Discussion {
@@ -528,7 +511,6 @@ export function useMission(
     restore,
     visible,
     review,
-    notice: "",
     reply,
     handOver,
     open,

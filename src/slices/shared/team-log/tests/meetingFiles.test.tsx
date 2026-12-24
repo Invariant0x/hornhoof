@@ -84,7 +84,12 @@ test("once the line is sent its files leave the composer and stay on the server;
   await r.store.attach(project, file());
   await flush();
   expect(r.store.ready(project)).toHaveLength(2);
-  r.store.settle(project);
+  const sent = r.store.ready(project);
+  // Attached while the line was on its way: it did not go with it.
+  await r.store.attach(project, file());
+  r.store.settle(project, sent);
+  expect(r.store.ready(project)).toEqual([ref(3)]);
+  r.store.settle(project, [ref(3)]);
   expect(r.store.thread(project).files).toEqual([]);
   expect(r.store.ready(project)).toEqual([]);
   expect(r.media.remove).not.toHaveBeenCalled();

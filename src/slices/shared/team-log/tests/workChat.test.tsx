@@ -18,7 +18,6 @@ function props(over: Partial<WorkChatProps> = {}): WorkChatProps {
     paused: false,
     onTerminal: vi.fn(),
     onProfile: vi.fn(),
-    onMeeting: vi.fn(),
     onConnect: vi.fn(),
     loadConversation: vi.fn(async () => []),
     onSend: vi.fn(async () => ""),
@@ -111,7 +110,7 @@ test("why a waiting letter gets no answer stands under it, and only while one wa
     const thread = { messages: [{ who: "me" as const, body: "Hello", receipt }], draft: "", files: [], loading: false, sending: false };
     return renderToStaticMarkup(
       <ChatDialog open={{ kind: "direct", id: "mira" }} contacts={props().contacts} store={new Proxy({ thread: () => thread }, { get: (own, key) => (key === "thread" ? own.thread : () => false) }) as never}
-        paused={false} waitNote={waitNote} onBack={() => undefined} onTerminal={() => undefined} onProfile={() => undefined} onMeeting={() => undefined} />,
+        paused={false} waitNote={waitNote} onBack={() => undefined} onTerminal={() => undefined} onProfile={() => undefined} />,
     );
   };
   const why = (id: string) => id + " is at the cap";
@@ -125,7 +124,7 @@ test("an agent at an answer shows running dots, several of a group under all the
     return renderToStaticMarkup(
       <ChatDialog open={{ kind, id }} contacts={{ ...props().contacts, lara: { name: "Lara", role: "", online: true, subscription: "" } }}
         groups={{ crew: { name: "Crew", members: ["mira", "lara"] } }} store={new Proxy({ thread: () => thread }, { get: (own, key) => (key === "thread" ? own.thread : () => false) }) as never}
-        paused={false} writing={writing} onBack={() => undefined} onTerminal={() => undefined} onProfile={() => undefined} onMeeting={() => undefined} />,
+        paused={false} writing={writing} onBack={() => undefined} onTerminal={() => undefined} onProfile={() => undefined} />,
     );
   };
   expect(feed("mira", "direct", ["mira"])).toContain("Writing");

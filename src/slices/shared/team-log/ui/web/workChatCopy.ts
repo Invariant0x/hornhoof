@@ -11,8 +11,6 @@ type Words = {
   noAgents: string;
   noMatch: string;
   connect: string;
-  pick: (name: string) => string;
-  meeting: (count: number) => string;
   choose: string;
   online: string;
   offline: string;
@@ -46,7 +44,6 @@ type Words = {
   toChats: string;
   /** The label of a group line from a linked messenger. */
   via: Readonly<Record<Via, string>>;
-  groupMeeting: string;
   services: string;
   serviceState: (state: Exclude<ServiceState, "setup">) => string;
   unread: (count: number) => string;
@@ -60,8 +57,6 @@ export const workChatCopy: Copy<Words> = {
     noAgents: "No agents yet.",
     noMatch: "No agent matches.",
     connect: "Connect an agent",
-    pick: (name) => "Add " + name + " to a meeting",
-    meeting: (count) => (count ? "Meeting (" + count + ")" : "Meeting"),
     choose: "Choose an agent.",
     online: "Online",
     offline: "Offline",
@@ -93,7 +88,6 @@ export const workChatCopy: Copy<Words> = {
     showAll: "Show in full",
     toChats: "Back to chats",
     via: { telegram: "via Telegram", slack: "via Slack" },
-    groupMeeting: "Meeting with the department",
     services: "Messaging services",
     serviceState: (state) => ({ ready: "connect", linked: "connected", error: "error" })[state],
     unread: (count) => (count === 1 ? "1 unread message" : count + " unread messages"),
@@ -105,8 +99,6 @@ export const workChatCopy: Copy<Words> = {
     noAgents: "Агентов пока нет.",
     noMatch: "Никто не найден.",
     connect: "Подключить агента",
-    pick: (name) => "Позвать " + name + " на совещание",
-    meeting: (count) => (count ? "Совещание (" + count + ")" : "Совещание"),
     choose: "Выберите агента.",
     online: "В сети",
     offline: "Не в сети",
@@ -141,7 +133,6 @@ export const workChatCopy: Copy<Words> = {
     showAll: "Показать полностью",
     toChats: "К диалогам",
     via: { telegram: "из Telegram", slack: "из Slack" },
-    groupMeeting: "Совещание отдела",
     services: "Сервисы связи",
     serviceState: (state) => ({ ready: "подключить", linked: "подключён", error: "ошибка" })[state],
     unread: (count) => count + (new Intl.PluralRules("ru").select(count) === "one" ? " непрочитанное" : " непрочитанных"),
@@ -153,8 +144,6 @@ export const workChatCopy: Copy<Words> = {
     noAgents: "Ainda não há agentes.",
     noMatch: "Nenhum agente encontrado.",
     connect: "Conectar um agente",
-    pick: (name) => "Chamar " + name + " para uma reunião",
-    meeting: (count) => (count ? "Reunião (" + count + ")" : "Reunião"),
     choose: "Escolha um agente.",
     online: "Online",
     offline: "Offline",
@@ -186,7 +175,6 @@ export const workChatCopy: Copy<Words> = {
     showAll: "Mostrar tudo",
     toChats: "Voltar às conversas",
     via: { telegram: "via Telegram", slack: "via Slack" },
-    groupMeeting: "Reunião do departamento",
     services: "Serviços de mensagens",
     serviceState: (state) => ({ ready: "conectar", linked: "conectado", error: "erro" })[state],
     unread: (count) => (count === 1 ? "1 mensagem não lida" : count + " mensagens não lidas"),

@@ -21,7 +21,7 @@ use super::model::{
 };
 use super::slots::{next_slot_after, next_slot_from};
 
-const SLICE_ID: &str = "shared/schedules";
+pub const SLICE_ID: &str = "shared/schedules";
 pub const STORE_PATH: &str = "state/schedules.json";
 const TICK_INTERVAL_SECS: u64 = 15;
 

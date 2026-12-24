@@ -26,7 +26,6 @@ function host(over: Partial<WorkChatProps> = {}): WorkChatProps {
     paused: false,
     onTerminal: vi.fn(),
     onProfile: vi.fn(),
-    onMeeting: vi.fn(),
     onConnect: vi.fn(),
     loadConversation: vi.fn(async () => []),
     onSend: vi.fn(async () => "direct answer"),

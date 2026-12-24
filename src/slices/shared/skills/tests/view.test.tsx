@@ -256,7 +256,7 @@ describe("listProjectSkillBlocks", () => {
     const blocks = await listProjectSkillBlocks();
     expect(blocks).toEqual([
       {
-        id: "project-glossary",
+        id: "custom-project-glossary",
         label: "Glossary",
         source: "project",
         instruction: "Rule\nCheck glossary.\n\nKeep terms consistent.",

@@ -53,7 +53,7 @@ test("after the panel the same conversation is open with the same draft", async 
   const right = (servicePanel?: typeof panel) =>
     renderToStaticMarkup(
       <LocaleProvider initial="en">
-        <Right p={{ ...p, servicePanel }} open={{ kind: "direct", id: "mira" }} store={store} onBack={vi.fn()} onMeeting={vi.fn()} onServiceBack={vi.fn()} />
+        <Right p={{ ...p, servicePanel }} open={{ kind: "direct", id: "mira" }} store={store} onBack={vi.fn()} onServiceBack={vi.fn()} />
       </LocaleProvider>,
     );
   expect(right(panel)).not.toContain("Half a sentence");

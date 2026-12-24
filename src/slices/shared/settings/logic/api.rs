@@ -1,7 +1,7 @@
 use app_core::access::Access;
 use axum::{
     Extension, Json, Router,
-    http::{StatusCode, header},
+    http::StatusCode,
     response::{IntoResponse, Response},
     routing::get,
 };
@@ -71,11 +71,7 @@ fn local_owner(access: Access) -> Result<(), StatusCode> {
 /// F96: the version that is offered and the owner's checkbox; `null` where the image takes no versions.
 async fn update(Extension(access): Extension<Access>) -> Result<Response, StatusCode> {
     local_owner(access)?;
-    Ok((
-        [(header::CACHE_CONTROL, "private, no-store")],
-        Json(app_platform::ports::update::status()),
-    )
-        .into_response())
+    Ok(Json(app_platform::ports::update::status()).into_response())
 }
 
 #[derive(Deserialize)]
@@ -104,18 +100,14 @@ async fn limits(Extension(access): Extension<Access>) -> Result<Response, Status
     local_owner(access)?;
     // Only what resources.json grants this slice; a value that is unset or not text reads as `None`.
     let data = installation(|key| super::resources().env(key).ok().flatten());
-    Ok(([(header::CACHE_CONTROL, "private, no-store")], Json(data)).into_response())
+    Ok(Json(data).into_response())
 }
 
 // Members need the server version for support, but never the identity or
 // resources of the host. Keep this response independent of the environment.
 async fn version(Extension(access): Extension<Access>) -> Result<Response, StatusCode> {
     access.user.ok_or(StatusCode::UNAUTHORIZED)?;
-    Ok((
-        [(header::CACHE_CONTROL, "private, no-store")],
-        Json(json!({"version":VERSION})),
-    )
-        .into_response())
+    Ok(Json(json!({"version":VERSION})).into_response())
 }
 
 pub(super) fn router() -> Router {
@@ -131,7 +123,7 @@ mod tests {
     use app_core::access::Principal;
     use axum::{
         body::{Body, to_bytes},
-        http::Request,
+        http::{Request, header},
     };
     use std::sync::Arc;
     use tower::ServiceExt;
@@ -265,10 +257,6 @@ mod tests {
         // The installation is read without touching the data directory, so the local owner is asked over HTTP.
         let response = get_as("/", Some(true), false).await;
         assert_eq!(response.status(), StatusCode::OK);
-        assert_eq!(
-            response.headers()[header::CACHE_CONTROL],
-            "private, no-store"
-        );
     }
 
     #[tokio::test]

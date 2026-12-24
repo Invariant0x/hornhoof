@@ -145,10 +145,6 @@ pub(super) fn request(method: Method, path: &str, data: Value) -> Request {
         .unwrap()
 }
 pub(super) async fn json_body(response: Response) -> Value {
-    assert_eq!(
-        response.headers()[header::CACHE_CONTROL],
-        "private, no-store"
-    );
     serde_json::from_slice(&to_bytes(response.into_body(), 65536).await.unwrap()).unwrap()
 }
 
@@ -217,14 +213,12 @@ async fn listing_open_and_stop_are_separate_from_frames_and_mutations() {
         .await
         .unwrap();
     assert_eq!(frame.headers()[header::CONTENT_TYPE], "image/png");
-    assert_eq!(frame.headers()[header::CACHE_CONTROL], "private, no-store");
     let video = app
         .clone()
         .oneshot(request(Method::POST, "/video", token.clone()))
         .await
         .unwrap();
     assert_eq!(video.headers()["x-phone-size"], "1080x2401");
-    assert_eq!(video.headers()[header::CACHE_CONTROL], "private, no-store");
     assert_eq!(to_bytes(video.into_body(), 1024).await.unwrap(), VIDEO);
     let action = json!({"session":bound["session"],"operation":{"kind":"tap","x":0,"y":0}});
     let asked = fake.calls.lock().unwrap().len();

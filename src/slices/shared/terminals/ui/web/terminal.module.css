@@ -43,10 +43,7 @@
   background: var(--panel);
 }
 .bar,
-.title,
-.controls,
-.keys,
-.entry {
+.title {
   display: flex;
   align-items: center;
   min-width: 0;
@@ -73,8 +70,7 @@
     550 16px/1.3 Tektur,
     sans-serif;
 }
-.title svg,
-.entry > svg {
+.title svg {
   width: 20px;
   height: 20px;
   flex: none;
@@ -131,14 +127,8 @@
 .badge:is([data-state="revoked"], [data-state="unavailable"]) {
   color: #ffb9a4;
 }
-.badge[data-state="busy"] {
-  color: var(--ice);
-}
 .badge:is([data-state="failed"], [data-state="denied"]) {
   color: #ffb9a4;
-}
-.badge:is([data-state="conflict"], [data-state="timeout"]) {
-  color: #ffd399;
 }
 .screen {
   display: flex;
@@ -247,62 +237,6 @@
     sans-serif;
   color: #abc7da;
 }
-.controls {
-  gap: 10px 20px;
-  flex-wrap: wrap;
-}
-.keys {
-  gap: 7px;
-}
-.keys button {
-  font:
-    13px/1.3 Menlo,
-    Monaco,
-    monospace;
-  min-height: 38px;
-  padding: 6px 13px;
-  --face: #102638;
-  --edge: #2e5168;
-  color: #badff4;
-}
-.entry {
-  background: #07121e;
-  border: 1px solid #395469;
-  padding-left: 11px;
-  gap: 8px;
-}
-.entry:focus-within {
-  border-color: #74bed9;
-}
-.entry input {
-  width: 0;
-  min-width: 0;
-  flex: 1;
-  height: 48px;
-  appearance: none;
-  border: 0;
-  padding: 0;
-  outline: none;
-  color: #e3f6ff;
-  caret-color: var(--ice);
-  background: transparent;
-  font:
-    16px/1.3 Menlo,
-    Monaco,
-    monospace;
-}
-.entry input::placeholder {
-  color: #86a5bc;
-  font:
-    500 14px/1.4 Onest,
-    sans-serif;
-  text-overflow: ellipsis;
-}
-.entry button {
-  min-height: 44px;
-  width: 56px;
-  margin: 3px;
-}
 .empty {
   display: flex;
   flex-direction: column;
@@ -374,23 +308,6 @@
   .footer small {
     font-size: 12px;
   }
-  .controls {
-    display: grid;
-    gap: 7px;
-  }
-  .keys button {
-    flex: 1;
-    min-width: 0;
-    min-height: 44px;
-    padding: 5px 2px;
-  }
-  .entry {
-    padding-left: 6px;
-    gap: 5px;
-  }
-  .entry button {
-    width: 46px;
-  }
 }
 @media (max-width: 720px) {
   .bar .update {
@@ -407,14 +324,8 @@
   .title svg {
     display: none;
   }
-  .keys {
-    gap: 4px;
-  }
 }
 @media (max-height: 480px) {
-  .keys {
-    display: none;
-  }
   .bar {
     padding-block: 3px;
   }

@@ -3,7 +3,6 @@ import type { Feature } from "@contract";
 import { Badge, Button, CutFrame, Field, Notice, Select, useInitialLoad, Loading } from "#controls";
 import { useCopy, useLocale, type Copy, type Language } from "#locale";
 import {
-  DEFAULT_ENDPOINT,
   deleteSchedule,
   getSchedules,
   scheduleTask,
@@ -19,7 +18,6 @@ import styles from "./schedules.module.css";
 export type SchedulesProps = Partial<Feature> & {
   memberId?: string;
   paused?: boolean;
-  onTalk?: (id: string) => void;
   initialData?: SchedulesSnapshot;
 };
 
@@ -31,8 +29,6 @@ type Dict = {
   empty: string;
   pausedBanner: string;
   offlineWorker: string;
-  talkAction: string;
-  employeeLabel: string;
   modeLabel: string;
   modeInterval: string;
   modeDaily: string;
@@ -64,8 +60,6 @@ const COPY: Copy<Dict> = {
     empty: "No timers.",
     pausedBanner: "Company work is paused: timers stop and missed runs are not made up.",
     offlineWorker: "Worker dispatch is not connected yet.",
-    talkAction: "Open chat",
-    employeeLabel: "Employee",
     modeLabel: "Schedule type",
     modeInterval: "Every N minutes",
     modeDaily: "Daily at local time",
@@ -104,8 +98,6 @@ const COPY: Copy<Dict> = {
     empty: "Таймеров нет.",
     pausedBanner: "Работа компании на паузе: таймеры стоят, пропуски не догоняются.",
     offlineWorker: "Служба сотрудников пока не подключена.",
-    talkAction: "Открыть чат",
-    employeeLabel: "Сотрудник",
     modeLabel: "Режим",
     modeInterval: "Каждые N минут",
     modeDaily: "Ежедневно по местному времени",
@@ -144,8 +136,6 @@ const COPY: Copy<Dict> = {
     empty: "Sem timers.",
     pausedBanner: "Trabalho em pausa: os timers param e as execuções perdidas não são recuperadas.",
     offlineWorker: "O despachante de colaboradores ainda não está conectado.",
-    talkAction: "Abrir conversa",
-    employeeLabel: "Colaborador",
     modeLabel: "Tipo",
     modeInterval: "A cada N minutos",
     modeDaily: "Diário no horário local",
@@ -220,10 +210,8 @@ export function keepFresh(reload: () => void): () => void {
 }
 
 export default function View({
-  endpoint = DEFAULT_ENDPOINT,
-  memberId,
+  memberId = "",
   paused,
-  onTalk,
   initialData,
 }: SchedulesProps) {
   const t = useCopy(COPY);
@@ -231,37 +219,40 @@ export default function View({
   const baseId = useId();
 
   const [data, setData] = useState<SchedulesSnapshot | null>(initialData ?? null);
-  const [error, setError] = useState<string | null>(null);
+  /* `fromRead`: the next read that succeeds takes it away; the refusal of a change stays until the next change. */
+  const [error, setError] = useState<{ text: string; fromRead?: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const [selectedAgent, setSelectedAgent] = useState("");
   const [mode, setMode] = useState<ScheduleMode>("interval");
   const [minutes, setMinutes] = useState("15");
   const [dailyAt, setDailyAt] = useState("09:00");
   const [timeZone, setTimeZone] = useState(browserZone);
   const [order, setOrder] = useState("");
   const heldRequest = useRef<{ key: string; id: string } | null>(null);
+  const lastRead = useRef(0);
 
   const reload = useCallback(
     async (signal?: AbortSignal) => {
+      // Only the latest read counts: one started before a change would undo it on the screen.
+      const read = ++lastRead.current;
       try {
-        const snapshot = await getSchedules(signal, { endpoint, memberId });
+        const snapshot = await getSchedules(memberId, signal);
+        if (read !== lastRead.current) return;
         setData(snapshot);
-        setError(null);
-        if (!memberId) setSelectedAgent((prev) => prev || (snapshot.staff[0]?.id ?? ""));
+        setError((shown) => (shown?.fromRead ? null : shown));
       } catch (err) {
-        if (signal?.aborted) return;
-        setError(err instanceof Error ? err.message : t.loadFailed);
+        if (signal?.aborted || read !== lastRead.current) return;
+        const text = err instanceof Error ? err.message : t.loadFailed;
+        setError((shown) => (shown && !shown.fromRead ? shown : { text, fromRead: true }));
       }
     },
-    [endpoint, memberId, t.loadFailed],
+    [memberId, t.loadFailed],
   );
 
   useInitialLoad(Boolean(initialData), reload);
   useEffect(() => keepFresh(() => void reload()), [reload]);
 
   const effectivePaused = Boolean(paused ?? data?.paused);
-  const targetAgentId = memberId ?? selectedAgent;
 
   /** A change of the schedules: the screen is busy, the list is read again, a refusal is shown. */
   async function run(change: () => Promise<void>) {
@@ -271,7 +262,7 @@ export default function View({
       await change();
       await reload();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t.saveFailed);
+      setError({ text: err instanceof Error ? err.message : t.saveFailed });
     } finally {
       setBusy(false);
     }
@@ -279,15 +270,15 @@ export default function View({
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
-    if (!targetAgentId || !order.trim() || busy) return;
+    if (!order.trim() || busy) return;
     const when =
       mode === "interval"
         ? { minutes: Number.parseInt(minutes, 10) }
         : { at: dailyAt.trim(), timeZone: timeZone.trim() };
-    const form = { agentId: targetAgentId, order: order.trim(), ...when };
+    const form = { agentId: memberId, order: order.trim(), ...when };
     await run(async () => {
       heldRequest.current = requestForForm(heldRequest.current, JSON.stringify(form));
-      await scheduleTask({ ...form, requestId: heldRequest.current.id }, { endpoint });
+      await scheduleTask({ ...form, requestId: heldRequest.current.id });
       heldRequest.current = null;
       setOrder("");
     });
@@ -295,7 +286,7 @@ export default function View({
 
   const onPatch = (id: string, patch: Parameters<typeof updateSchedule>[1]) =>
     run(async () => {
-      const updated = await updateSchedule(id, patch, { endpoint });
+      const updated = await updateSchedule(id, patch);
       setData((prev) =>
         prev
           ? {
@@ -306,7 +297,7 @@ export default function View({
       );
     });
 
-  const onDelete = (id: string) => run(() => deleteSchedule(id, { endpoint }));
+  const onDelete = (id: string) => run(() => deleteSchedule(id));
 
   return (
     <CutFrame as="section" className={styles.panel} aria-labelledby={`${baseId}-title`}>
@@ -317,16 +308,11 @@ export default function View({
           </h3>
           {data && <Badge>{data.plans.length}</Badge>}
         </div>
-        {onTalk && targetAgentId && (
-          <Button variant="ghost" onClick={() => onTalk(targetAgentId)}>
-            {t.talkAction}
-          </Button>
-        )}
       </header>
 
       {effectivePaused && <Notice>{t.pausedBanner}</Notice>}
       {data && !data.workerConnected && <Notice>{t.offlineWorker}</Notice>}
-      {error && <Notice error>{error}</Notice>}
+      {error && <Notice error>{error.text}</Notice>}
 
       {!data ? (
         <Loading text={t.loading} />
@@ -396,20 +382,6 @@ export default function View({
       {data && (
         <form className={styles.form} onSubmit={(e) => void onSubmit(e)}>
           <div className={styles.row}>
-            {!memberId && data.staff.length > 0 && (
-              <label className={styles.selectField} htmlFor={`${baseId}-agent`}>
-                {t.employeeLabel}
-                <Select
-                  id={`${baseId}-agent`}
-                  aria-label={t.employeeLabel}
-                  value={selectedAgent}
-                  disabled={busy}
-                  onChange={setSelectedAgent}
-                  options={data.staff.map((w) => ({ value: w.id, label: w.name }))}
-                />
-              </label>
-            )}
-
             <label className={styles.selectField} htmlFor={`${baseId}-mode`}>
               {t.modeLabel}
               <Select
@@ -468,7 +440,7 @@ export default function View({
             <Button
               type="submit"
               variant="primary"
-              disabled={busy || !targetAgentId || !order.trim() || !data.workerConnected}
+              disabled={busy || !order.trim() || !data.workerConnected}
             >
               {busy ? t.saving : t.addButton}
             </Button>

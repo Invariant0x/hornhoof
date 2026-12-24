@@ -6,7 +6,10 @@
 mod agents;
 use agents::{Enrolled, Enrollment};
 use app_core::access::Principal;
-use app_platform::{documents, operations::OperationError};
+use app_platform::{
+    documents,
+    operations::{OperationError, text},
+};
 use serde_json::{Value, json};
 use std::cell::RefCell;
 
@@ -47,13 +50,6 @@ pub(super) fn handle(who: &Principal, op: &str, input: Value) -> Result<Value, O
 
 fn refused(status: u16, message: &str) -> Value {
     json!({ "outcome": "refused", "status": status, "message": message })
-}
-
-fn text<'a>(value: &'a Value, field: &'static str) -> Result<&'a str, OperationError> {
-    value
-        .as_str()
-        .filter(|s| !s.is_empty())
-        .ok_or(OperationError::Invalid(field))
 }
 
 fn parse_enroll(input: &Value) -> Result<Enrollment<'_>, OperationError> {

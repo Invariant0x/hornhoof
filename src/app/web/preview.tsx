@@ -27,7 +27,7 @@ import Membership, { AccountEmail, updateProfile, removePerson } from "../../sli
 import Machines, { allOffline, keepMachines, listingInterval, listMachines, revokeMachine } from "../../slices/shared/machines/ui/web";
 import PublicLink, { ensureAddress } from "../../slices/shared/public-link/ui/web/view";
 import Repository, { readRepository } from "../../slices/shared/repository/ui/web/view";
-import { Review, useMission, goalContinuationRule, isDialogue, mayOpenOfficer, officerReadiness, officerSeat, officerWords, withOfficer, officerInstructions, conversationOf, withoutOpeningLabel, type QueueState, attemptAnswered, attemptTurnKey, forgetAttempt, heldChances, openingRequestId, redeliver, releasedOpening, heldDelivery, heldKey, holdMore, nextLetter, heldRequestId, opensOfficerChat, releaseHeld, resumesOfficerThread, withFiles } from "../../slices/shared/first-officer/ui/web";
+import { Review, useMission, goalContinuationRule, isDialogue, mayOpenOfficer, officerReadiness, officerSeat, officerWords, withOfficer, officerInstructions, conversationOf, withoutOpeningLabel, type QueueState, attemptAnswered, attemptTurnKey, forgetAttempt, heldChances, openingRequestId, redeliver, releasedOpening, heldDelivery, heldKey, holdMore, nextLetter, opensOfficerChat, releaseHeld, resumesOfficerThread, withFiles } from "../../slices/shared/first-officer/ui/web";
 import { useCompanyClock } from "../../slices/shared/control/ui/web";
 import { proposeScheduleIntent } from "../../slices/shared/schedules/ui/web";
 import { awaitDecision, directScope, historyFromLog, joinPrompts, readDirectHistory, closePlan, createTurnKeyGenerator, stableRequestId, deliverLetter, savedError, wasSavedError } from "../../slices/shared/inbox/ui/web";
@@ -61,7 +61,7 @@ import { Bridge, Sound, Life, Hulls, Ark, Awakening, HullIntegrityBanner, HullPi
 import styles from "./preview.module.css";
 
 import { boardProposalKey, boardShown, confirmedTitle, hasStarted, isConfirmed, startTitle, overviewShown, boardWords, goalOf, goalRecord as buildGoalRecord, lastTitle, remember, savePurpose, type Purpose } from "../../slices/shared/goals/ui/web";
-import Goals, { Overview, hasActivity, type Goal, useBoardProposal } from "../../slices/shared/goals/ui/web";
+import Goals, { Overview, boardReply, hasActivity, type Goal, useBoardProposal } from "../../slices/shared/goals/ui/web";
 import { sendLive } from "./liveTerminal";
 import Terminal, { useLiveTerminal } from "../../slices/shared/terminals/ui/web";
 import { useWorkshop } from "./Workshop";
@@ -470,6 +470,8 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     enabled: Boolean(server && canLink && confirmed),
     onChanged: () => setToolsRefreshKey((k) => k + 1),
   });
+  /** The history keeps the officer's replies as they came: the blocks for the app are taken out where they are shown. */
+  const readReply = (raw: string) => projectToolChat.sanitizeAssistantMessage(boardReply(raw, t.invalidBoard).text);
   const showOverview = overviewShown(activeBoard, hasActivity(project));
   const board = useBoardProposal(
     project,
@@ -830,17 +832,17 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
       ? async (input: string, told?: (receipt: Receipt) => void) => {
           if (paused) throw Error(t.paused);
           if (officerBusyRef.current && !confirmed) chances.renew();
+          // A held answer goes only before the goal is approved, so after that it is refused, not held.
+          if (confirmed && (!canLink || !subscription)) throw Error(t.unavailable);
           if (!canLink || !subscription || (officerBusyRef.current && !confirmed)) return hold(input);
           const attempt = { kind: "mission" as const, recipient: mira.id, scope: heldAtRef.current };
           const turnKey = attemptTurnKey({ read, save }, { ...attempt, text: input }, nextTurnKey);
-          const answer = await askOfficer(
+          return askOfficer(
             input,
             (visible) => stableRequestId("mission", mira.id, turnKey, visible),
             told,
             () => attemptAnswered({ read, save }, attempt),
           );
-          attemptAnswered({ read, save }, attempt);
-          return answer;
         }
       : undefined;
   function applyQueue(state: QueueState) {
@@ -953,6 +955,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
           }).then(
             (raw) => {
               saved = true;
+              onSaved?.();
               return raw;
             },
             (error) => {
@@ -1005,7 +1008,18 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
   const [chances] = useState(heldChances);
   const [sendHeld] = useState(() =>
     heldDelivery(
-      (text) => askRef.current(text, () => heldRequestId(officerId, text)),
+      (text) => {
+        // The key waits with the held answer, so a lost response or a reload keeps one letter; once it went, it goes.
+        const attempt = { kind: "mission" as const, recipient: officerId, scope: "held:" + sendingAt.current };
+        const turnKey = attemptTurnKey({ read, save }, { ...attempt, text }, nextTurnKey);
+        const id = stableRequestId("mission", officerId, turnKey, text);
+        return askRef
+          .current(text, () => id, undefined, () => attemptAnswered({ read, save }, attempt))
+          .catch((error) => {
+            // Already in the inbox: it went, so it is not held for another send.
+            if (!wasSavedError(error)) throw error;
+          });
+      },
       (text) => {
         const rest = releaseHeld({ read, save }, sendingAt.current, text);
         // What did not fit that letter goes right after it.
@@ -1017,6 +1031,9 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
   const modelAvailable = canLink && connected && !paused && !confirmed;
   useEffect(() => chances.observe(modelAvailable), [modelAvailable]);
   useEffect(() => {
+    // Another window may have sent it meanwhile: only what is still stored goes.
+    const stored = read(heldAt);
+    if (held && stored !== held) return setHeld(typeof stored === "string" && stored ? stored : undefined);
     if (!held || !chances.take({ held: true, canLink, connected, paused, confirmed, busy: officerBusyRef.current })) return;
     sendingAt.current = heldAt;
     void sendHeld(nextLetter(held)).then((sent) => sent && refreshChat());
@@ -1090,7 +1107,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     server,
     officerId: mira?.id,
     officerGone: seat === "gone",
-    sanitizeProjectToolReply: projectToolChat.sanitizeAssistantMessage,
+    sanitizeProjectToolReply: readReply,
     open: openOfficerTurn,
     queue: applyQueue,
     held,
@@ -1283,7 +1300,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     sendChat(id, text, log, undefined, told);
   const officerRevision = `${mission.serial}:${chatVersion}`;
   const comms = useCommsHost({ canLink, server, mira, workId, bridgeContacts, groups, selectWorkId, closeMeeting, sendChat: sendDirectChat, officerReply: missionReply, actions,
-    projectToolChat, paused, connect: address.connect, officerRevision, inbox });
+    officerText: readReply, paused, connect: address.connect, officerRevision, inbox });
   // The plan the officer showed in the talk, wherever it was asked from, becomes the card to look at and approve.
   useEffect(() => {
     if (comms.plan && !confirmed) mission.take(comms.plan);
@@ -1477,7 +1494,6 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
               onTerminal={(id) => openAgentTerminal(id, "messenger")}
               onProfile={(id) => { openProfile(id); go("crew"); }}
               onExclude={owner && server ? exclusion.request : undefined}
-              onMeeting={openMeeting}
               onConnect={() => go("add")}
               loadConversation={loadConversation}
               {...comms.workChat}
@@ -1489,6 +1505,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
                   goal={confirmedTitle(purpose, confirmed)}
                   paused={paused}
                   media={comms.workChat.media}
+                  visible={panel === "chat"}
                   deliver={canLink ? deliverMeeting : undefined}
                   profiles={contacts}
                   leaderIds={leaderIds}
@@ -1539,6 +1556,8 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
           size="medium"
         >
           <ProjectToolProposalDialog
+            // A newer proposal starts without the consent and the code of the one before it.
+            key={`${projectToolChat.pending.tool.id}:${projectToolChat.pending.version}`}
             proposal={projectToolChat.pending}
             paused={paused}
             busy={projectToolChat.busy}
@@ -1806,7 +1825,6 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
             onState={setup.onState}
             memberId={terminalId}
             directory={directory}
-            tasks={items}
             paused={paused}
             returnTo={terminalFrom === "profile" ? "profile" : "chat"}
             onBack={() => terminalFrom === "chat" ? talk({ view: "talk", id: terminalId }) : back()}

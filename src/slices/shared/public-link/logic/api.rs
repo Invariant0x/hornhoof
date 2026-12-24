@@ -2,7 +2,7 @@ use app_core::access::{Access, Publication};
 use axum::{
     Extension, Json, Router,
     extract::{DefaultBodyLimit, State, rejection::JsonRejection},
-    http::{HeaderValue, StatusCode, header},
+    http::StatusCode,
     response::{IntoResponse, Response},
     routing::post,
 };
@@ -10,7 +10,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::sync::{Arc, OnceLock};
 use tokio::sync::Mutex;
-use tower_http::set_header::SetResponseHeaderLayer;
 
 use app_platform::storage::Store;
 
@@ -316,10 +315,6 @@ fn serve<G: Gateway>(state: Shared<G>) -> Router {
             post(|s, a, p| run::<G>(s, a, p, Action::Restore)),
         )
         .layer(DefaultBodyLimit::max(1024))
-        .layer(SetResponseHeaderLayer::overriding(
-            header::CACHE_CONTROL,
-            HeaderValue::from_static("no-store"),
-        ))
         .with_state(state)
 }
 

@@ -223,7 +223,7 @@ export function VoiceControls({ state, seconds, view, press, stream, disabled }:
   );
 }
 
-export type VoiceReplyProps = {
+type VoiceReplyProps = {
   onSend: (file: File) => Promise<void>;
   disabled?: boolean;
   /** Told true while `holds`, and false when that ends or this goes away. */

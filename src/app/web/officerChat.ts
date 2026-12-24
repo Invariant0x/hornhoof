@@ -88,7 +88,7 @@ export async function loadChatOf(id: string, current: () => ChatNow): Promise<Ch
   const extras = savedDirectLines(byId, lines, user.id, scope);
   const merged = mergeLines(lines, conversationBubbles(lines, byId), extras);
   if (!officer) return merged;
-  if (mayRestoreThread(true, !!now.mission.thread, now.owner, lines.length)) now.mission.restore(lines.map(({ role, text }) => ({ role, text })), serial);
+  if (mayRestoreThread(!!now.mission.thread, now.owner, lines.length)) now.mission.restore(lines.map(({ role, text }) => ({ role, text })), serial);
   if (!lines.length && !extras.length && now.open) {
     // The officer speaks in their own time: the chat is read at once and again when the line is there.
     void now.open().catch(() => "");

@@ -80,6 +80,8 @@ export class ChatStore {
   private readonly threads = new Map<string, Thread>();
   private readonly loads = new Map<string, number>();
   private readonly uploads = new Map<string, AbortController>();
+  /** Per thread, the letter whose send failed: the same words again are the same letter to the server. */
+  private readonly unanswered = new Map<string, Readonly<{ body: string; clientId: string }>>();
   /** A recording that went up, so another try of its letter uploads nothing and is the same request. */
   private readonly recordings = new WeakMap<File, Readonly<{ done: MediaFile; clientId: string }>>();
   /** READ: per thread, the newest line id the host knows of, and the one id a reload was made for. */
@@ -258,9 +260,10 @@ export class ChatStore {
     return this.thread(id).files.some((f) => f.state !== "ready");
   }
 
-  /** The letter that took the files was sent: they leave the composer and the server keeps them. */
-  settle(id: string) {
-    this.putFiles(id, []);
+  /** A letter was sent: the files that went with it leave the composer and the server keeps them. */
+  settle(id: string, sent: readonly MediaFile[]) {
+    const went = new Set(sent.map((f) => f.id));
+    this.putFiles(id, this.thread(id).files.filter((f) => !f.file || !went.has(f.file.id)));
   }
 
   /** Takes a file out of the composer: an upload is cancelled, an uploaded draft is removed. */
@@ -301,8 +304,13 @@ export class ChatStore {
   private post(id: string, body: string, history: Line[], clientId: string, own: ReturnType<ChatStore["follow"]>) {
     return new Promise<void>((taken, refused) => {
       let freed = false;
+      const again = this.unanswered.get(id);
+      const letter = again?.body === body ? again.clientId : clientId;
       const free = () => {
-        if (!freed) this.put(id, { sending: false });
+        if (!freed) {
+          this.unanswered.delete(id);
+          this.put(id, { sending: false });
+        }
         freed = true;
         taken();
       };
@@ -310,7 +318,7 @@ export class ChatStore {
         own.told(receipt);
         free();
       };
-      this.ports.send(id, body, history, clientId, told).then(
+      this.ports.send(id, body, history, letter, told).then(
         (replies) => {
           this.answered(id, replies, own.line(), freed);
           free();
@@ -318,7 +326,12 @@ export class ChatStore {
         },
         (e) => {
           // A letter already in the box is never given back to the field: it would be sent twice.
-          if (!freed && !wasSaved(e)) return refused(e);
+          if (!freed && !wasSaved(e)) {
+            // An id the server has under other content would be refused for ever.
+            if (mediaCode(e) === "client_id_reused") this.unanswered.delete(id);
+            else this.unanswered.set(id, { body, clientId: letter });
+            return refused(e);
+          }
           free();
           this.check(id);
         },
@@ -437,7 +450,7 @@ export function matching(contacts: Readonly<Record<string, Contact>>, query: str
   });
 }
 
-/** Ticks for a meeting: toggling keeps the host's order and drops ids that are no longer contacts. */
+/** Ticks of a new group: toggling keeps the host's order and drops ids that are no longer contacts. */
 export function toggled(ids: readonly string[], id: string, contacts: Readonly<Record<string, Contact>>) {
   const next = ids.includes(id) ? ids.filter((v) => v !== id) : [...ids, id];
   return Object.keys(contacts).filter((v) => next.includes(v));
@@ -462,7 +475,7 @@ export function localImage(image?: string) {
 }
 
 export type Pane = "list" | "dialog";
-export type PaneEvent = "select" | "meeting" | "back";
+export type PaneEvent = "select" | "back";
 
 /** Which screen a narrow window shows. A wide one shows both, so a turn of the phone keeps the
     screen the person was on: the pane is not derived from the width. */
@@ -474,7 +487,7 @@ export function nextPane(_pane: Pane, event: PaneEvent): Pane {
 export type PaneState = Readonly<{ pane: Pane; routed: string }>;
 
 /** A new address shows its screen: the conversation it names, or the list. The same address keeps
-    what the person did since (back, a pick, a meeting). The host's own pick of a first agent for the
+    what the person did since (back, a pick). The host's own pick of a first agent for the
     wide list is no address and never comes here. */
 export function routedPane(state: PaneState | undefined, routed: string): PaneState {
   if (state && state.routed === routed) return state;

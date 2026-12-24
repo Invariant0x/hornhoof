@@ -3,16 +3,9 @@ export const fold = (s: string) => s.normalize("NFKC").trim().toLowerCase().repl
 
 // Canonical role and skill hygiene for first-officer proposals.
 // Keeps Captain / First Officer mapping reliable across EN / RU / PT-BR and
-// prevents small models from hiring generic placeholders, mixed roles or
-// internal identifiers.
+// keeps internal identifiers and privileged names out of skill labels.
 
-export type RoleMatch =
-  | { kind: "captain" }
-  | { kind: "officer" }
-  | { kind: "specialist"; label: string; key: string }
-  | { kind: "invalid" };
-
-const RESERVED_SKILL_IDS = new Set([
+export const RESERVED_SKILL_IDS = new Set([
   ...duties.map((duty) => duty.skill),
   "ops-schedule",
   "ops-meeting",
@@ -196,110 +189,6 @@ const OFFICER_ALIASES = new Set([
   "coordenadora do projeto",
 ]);
 
-const GENERIC_PLACEHOLDERS = new Set([
-  "agent",
-  "ai",
-  "ai agent",
-  "ai assistant",
-  "assistant",
-  "bot",
-  "llm",
-  "model",
-  "helper",
-  "worker",
-  "employee",
-  "staff",
-  "member",
-  "team",
-  "team member",
-  "specialist",
-  "expert",
-  "role",
-  "assignee",
-  "executor",
-  "person",
-  "someone",
-  "anyone",
-  "any",
-  "other",
-  "default",
-  "general",
-  "generalist",
-  "unassigned",
-  "unknown",
-  "none",
-  "n a",
-  "na",
-  "tbd",
-  "todo",
-  "null",
-  "undefined",
-  "placeholder",
-  "new role",
-  "new agent",
-  "new hire",
-  "агент",
-  "ии",
-  "ии агент",
-  "ии помощник",
-  "помощник",
-  "бот",
-  "модель",
-  "нейросеть",
-  "сотрудник",
-  "работник",
-  "участник",
-  "участник команды",
-  "член команды",
-  "команда",
-  "исполнитель",
-  "специалист",
-  "эксперт",
-  "роль",
-  "новая роль",
-  "новый агент",
-  "новый сотрудник",
-  "кто угодно",
-  "любой",
-  "другое",
-  "разное",
-  "неизвестно",
-  "не назначено",
-  "нет",
-  "пусто",
-  "заглушка",
-  "agente",
-  "ia",
-  "agente de ia",
-  "assistente",
-  "assistente de ia",
-  "colaborador",
-  "colaboradora",
-  "funcionario",
-  "funcionaria",
-  "membro",
-  "membro da equipe",
-  "equipe",
-  "time",
-  "especialista",
-  "papel",
-  "funcao",
-  "cargo",
-  "novo papel",
-  "novo agente",
-  "nova funcao",
-  "qualquer",
-  "qualquer um",
-  "outro",
-  "outra",
-  "desconhecido",
-  "indefinido",
-  "nao definido",
-  "nenhum",
-  "nenhuma",
-  "vazio",
-]);
-
 function actorOf(key: string): "captain" | "officer" | undefined {
   if (CAPTAIN_ALIASES.has(key)) return "captain";
   if (OFFICER_ALIASES.has(key)) return "officer";
@@ -308,70 +197,26 @@ function actorOf(key: string): "captain" | "officer" | undefined {
 
 const COMPOUND_SPLIT = /\s*(?:\/|&|\+|,|;)\s*|\s+(?:and|or|и|или|e|ou)\s+/iu;
 
-export function classifyRole(raw: string): RoleMatch {
+/** Whose role the words name; a confusion of the two, or neither, is an ordinary specialist. */
+export function classifyRole(raw: string): "captain" | "officer" | undefined {
   const label = cleanRoleLabel(raw);
-  if (!label || NON_WORD_ONLY.test(label)) return { kind: "invalid" };
-
-  // Strip a trailing parenthetical clarification like "Captain (you)" or "First Officer (Nova)".
+  // A trailing clarification like "Captain (you)" or "First Officer (Nova)".
   const paren = /^([^(]+?)\s*\(([^()]+)\)$/u.exec(label);
-  const head = paren ? paren[1]!.trim() : label;
-  const note = paren ? paren[2]!.trim() : "";
+  const head = paren ? paren[1]! : label;
 
-  const headKey = normalizeRoleKey(head);
-  const fullKey = normalizeRoleKey(label);
-  if (!headKey) return { kind: "invalid" };
-
-  // Reserved internal identifiers (except exact "mira", which maps to the first officer).
-  const rawCompact = fold(raw).replace(/\s+/g, "");
-  if (rawCompact !== "mira" && (RESERVED_SKILL_IDS.has(rawCompact) || INTERNAL_ID.test(rawCompact))) {
-    return { kind: "invalid" };
+  const full = actorOf(normalizeRoleKey(label));
+  if (full) return full;
+  const named = actorOf(normalizeRoleKey(head));
+  if (named) {
+    // "Captain (First Officer)" is a role confusion.
+    const noted = paren ? actorOf(normalizeRoleKey(paren[2]!)) : undefined;
+    return noted && noted !== named ? undefined : named;
   }
-
-  // Direct match on full string or head before parenthetical.
-  const directFull = actorOf(fullKey);
-  if (directFull) return { kind: directFull };
-
-  const directHead = actorOf(headKey);
-  if (directHead) {
-    if (note) {
-      const noteKey = normalizeRoleKey(note);
-      const noteActor = actorOf(noteKey);
-      // E.g. "Captain (First Officer)" is a role confusion.
-      if (noteActor && noteActor !== directHead) return { kind: "invalid" };
-    }
-    return { kind: directHead };
-  }
-
-  // Handle compound roles like "Captain / Owner" (same actor) vs "Captain / Analyst" or
-  // "Captain & First Officer" (confused dual-role). Specialist slashes like "UI/UX Designer"
-  // do not mention Captain or First Officer and stay valid specialist roles.
-  const parts = head
+  // "Captain / Owner" is one actor; "Captain / Analyst" and "Captain & First Officer" are not.
+  const actors = head
     .split(COMPOUND_SPLIT)
     .map((part) => normalizeRoleKey(part))
-    .filter(Boolean);
-  if (parts.length > 1) {
-    const actors = parts.map((part) => actorOf(part));
-    if (actors.some(Boolean)) {
-      const uniqueActors = new Set(actors);
-      if (uniqueActors.size === 1 && actors[0]) return { kind: actors[0] };
-      return { kind: "invalid" };
-    }
-  }
-
-  // Parenthetical actor suffix on a non-actor head (e.g. "Analyst (Captain)" or "Designer (First Officer)")
-  // indicates role confusion rather than a clean assignment.
-  if (note && actorOf(normalizeRoleKey(note))) {
-    return { kind: "invalid" };
-  }
-
-  if (GENERIC_PLACEHOLDERS.has(fullKey) || GENERIC_PLACEHOLDERS.has(headKey)) {
-    return { kind: "invalid" };
-  }
-
-  // Reject numbered placeholder roles like "Role 1", "Agent 2", "Специалист 1".
-  if (/^(?:role|agent|specialist|worker|member|assistant|роль|агент|специалист|сотрудник|исполнитель|agente|especialista|funcao)\s*#?\d+$/u.test(headKey)) {
-    return { kind: "invalid" };
-  }
-
-  return { kind: "specialist", label, key: fullKey };
+    .filter(Boolean)
+    .map(actorOf);
+  return actors.length > 1 && new Set(actors).size === 1 ? actors[0] : undefined;
 }

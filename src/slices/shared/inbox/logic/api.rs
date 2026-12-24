@@ -25,11 +25,12 @@ mod read;
 mod recover;
 
 use app_core::access::Access;
+use app_core::clock::now_ms;
 use app_platform::storage::{SliceStore, Store, StoreError};
 use axum::{
     Extension, Json, Router,
     extract::{DefaultBodyLimit, Path, Query, Request, State},
-    http::{HeaderValue, StatusCode, header},
+    http::StatusCode,
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -42,7 +43,6 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     sync::Arc,
-    time::{SystemTime, UNIX_EPOCH},
 };
 use tokio::sync::OwnedMutexGuard;
 
@@ -336,18 +336,7 @@ fn router_with_state(state: InboxState) -> Router {
         // F08 groups: any signed-in person, each group by its roster; not behind the owner's guard.
         .merge(groups::routes())
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
-        .layer(middleware::map_response(no_store))
         .with_state(state)
-}
-
-async fn no_store(mut res: Response) -> Response {
-    let headers = res.headers_mut();
-    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    headers.insert(
-        header::X_CONTENT_TYPE_OPTIONS,
-        HeaderValue::from_static("nosniff"),
-    );
-    res
 }
 
 async fn owner_guard(req: Request, next: Next) -> Response {
@@ -364,13 +353,6 @@ async fn owner_guard(req: Request, next: Next) -> Response {
         return fail(StatusCode::FORBIDDEN, "Только для локального владельца").into_response();
     }
     next.run(req).await
-}
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
 }
 
 fn storage_path(recipient: &str) -> String {

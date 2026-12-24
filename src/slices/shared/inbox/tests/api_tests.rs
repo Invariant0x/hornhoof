@@ -4,7 +4,7 @@ use super::*;
 use app_core::access::Principal;
 use axum::{
     body::{Body, to_bytes},
-    http::Method,
+    http::{Method, header},
 };
 use std::{
     path::PathBuf,

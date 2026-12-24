@@ -9,7 +9,10 @@ mod tasks;
 #[path = "turns.rs"]
 mod turns;
 use app_core::access::Principal;
-use app_platform::{documents, operations::OperationError};
+use app_platform::{
+    documents,
+    operations::{OperationError, text},
+};
 use serde_json::{Value, json};
 use tasks::Held;
 
@@ -231,13 +234,6 @@ fn write(who: &Principal, edit: impl Fn(&Value) -> Option<Value>) -> Value {
             json!({ "outcome": "refused", "status": status.as_u16(), "message": message })
         }
     }
-}
-
-fn text<'a>(value: &'a Value, field: &'static str) -> Result<&'a str, OperationError> {
-    value
-        .as_str()
-        .filter(|s| !s.is_empty())
-        .ok_or(OperationError::Invalid(field))
 }
 
 fn ids(value: &Value) -> Result<Vec<&str>, OperationError> {

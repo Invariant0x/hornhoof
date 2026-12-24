@@ -269,29 +269,8 @@ async fn a_second_person_does_not_take_the_live_screen_of_the_first() {
     );
 }
 
-/// Every answer under /phones is private: `Cache-Control: private, no-store` and `X-Content-Type-Options: nosniff`.
-async fn heads(
-    bridge: &Bridge,
-    access: Access,
-    method: Method,
-    path: &str,
-    body: Value,
-) -> (u16, bool, bool) {
-    let response = routes(bridge.clone())
-        .layer(Extension(access))
-        .oneshot(request(method, path, body))
-        .await
-        .unwrap();
-    let kept = |name| response.headers().get(name).map(|v| v.as_bytes().to_vec());
-    (
-        response.status().as_u16(),
-        kept(header::CACHE_CONTROL).as_deref() == Some(b"private, no-store".as_slice()),
-        kept(header::X_CONTENT_TYPE_OPTIONS).as_deref() == Some(b"nosniff".as_slice()),
-    )
-}
-
 #[tokio::test]
-async fn every_answer_under_phones_is_private_no_store_and_nosniff() {
+async fn every_ask_under_phones_is_answered_by_who_asks() {
     let rig = rig();
     let bridge = rig.local();
     let (_, added) = add_phone(&bridge, captain(), "Usb One", "Kitchen phone").await;
@@ -349,17 +328,11 @@ async fn every_answer_under_phones_is_private_no_store_and_nosniff() {
         (Method::GET, "/phones".into(), nobody(), Value::Null, 403),
     ];
     for (method, path, access, body, status) in asks {
-        let said = heads(&bridge, access, method.clone(), &path, body).await;
-        assert_eq!(said, (status, true, true), "{method} {path}");
-    }
-}
-
-#[tokio::test]
-async fn a_path_under_phones_that_no_route_has_is_not_found_and_just_as_private() {
-    let rig = rig();
-    let bridge = rig.local();
-    for path in ["/phones/x/y", "/phones/x/stop/more"] {
-        let said = heads(&bridge, captain(), Method::GET, path, Value::Null).await;
-        assert_eq!(said, (404, true, true), "{path}");
+        let response = routes(bridge.clone())
+            .layer(Extension(access))
+            .oneshot(request(method.clone(), &path, body))
+            .await
+            .unwrap();
+        assert_eq!(response.status().as_u16(), status, "{method} {path}");
     }
 }

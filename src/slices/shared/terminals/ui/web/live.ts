@@ -1,12 +1,13 @@
 import type { TerminalLaneKind, TerminalLaneState } from "@contract";
-import type {
-  Assignment,
-  AttachOptions,
-  Screen,
-  Size,
-  TerminalChannel,
-  TerminalFrame,
-  TerminalInput,
+import {
+  lanes,
+  type Assignment,
+  type AttachOptions,
+  type Screen,
+  type Size,
+  type TerminalChannel,
+  type TerminalFrame,
+  type TerminalInput,
 } from "./session";
 import { attachAsking } from "./attach";
 import { createInput, errorStatus } from "./input";
@@ -64,17 +65,6 @@ export type LiveOptions = Readonly<{
 
 export type LiveChannelFactory = (assignment: Assignment, activation?: string) => TerminalChannel;
 
-const states: ReadonlySet<string> = new Set<TerminalLaneState>([
-  "starting",
-  "owner-action",
-  "live",
-  "no-lane",
-  "busy-elsewhere",
-  "paused",
-  "revoked",
-  "stopped",
-  "unavailable",
-]);
 const kinds: ReadonlySet<string> = new Set<TerminalLaneKind>([
   "plan",
   "claude",
@@ -130,7 +120,7 @@ function parse(raw: unknown, profile: string, agentId: string, kind: string | un
     return { ok: false, kind: "refused" };
   if (typeof r.kind !== "string" || !kinds.has(r.kind)) return { ok: false, kind: "retry" };
   if (kind !== undefined && r.kind !== kind) return { ok: false, kind: "refused" };
-  if (typeof r.state !== "string" || !states.has(r.state)) return { ok: false, kind: "retry" };
+  if (typeof r.state !== "string" || !lanes.has(r.state)) return { ok: false, kind: "retry" };
   if (!integer(r.cols, 1, maxCols) || !integer(r.rows, 1, maxRows) || typeof r.busy !== "boolean")
     return { ok: false, kind: "retry" };
   if (r.historyLines !== undefined && !integer(r.historyLines, 0, 100_000)) return { ok: false, kind: "retry" };
@@ -204,7 +194,6 @@ export function createLiveChannel(request: LiveRequest, options?: LiveOptions): 
         let wrote = false;
         let lastKey = "";
         let lastScreen: Screen | undefined;
-        let lifecycleBound = false;
         // Typing: sent in order, once, only into the connection that was open when it was typed.
         let state: TerminalLaneState | undefined;
         let typingOff = false;
@@ -323,7 +312,6 @@ export function createLiveChannel(request: LiveRequest, options?: LiveOptions): 
         function finish() {
           alive = false;
           if (attaching) releases.add(consoleKey, attaching);
-          input.stop();
           unbind();
           controller.abort();
           wake?.();
@@ -334,16 +322,12 @@ export function createLiveChannel(request: LiveRequest, options?: LiveOptions): 
           if (alive) finish();
         }
         function bind() {
-          if (lifecycleBound) return;
-          lifecycleBound = true;
           if (typeof window !== "undefined" && typeof window.addEventListener === "function")
             window.addEventListener("pagehide", onPageLeave);
           if (typeof document !== "undefined" && typeof document.addEventListener === "function")
             document.addEventListener("freeze", onPageLeave);
         }
         function unbind() {
-          if (!lifecycleBound) return;
-          lifecycleBound = false;
           if (typeof window !== "undefined" && typeof window.removeEventListener === "function")
             window.removeEventListener("pagehide", onPageLeave);
           if (typeof document !== "undefined" && typeof document.removeEventListener === "function")

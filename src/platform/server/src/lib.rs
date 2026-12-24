@@ -12,7 +12,7 @@ pub mod access;
 pub mod activity;
 pub mod catalog;
 pub mod documents;
-mod errors;
+pub mod errors;
 pub mod facts;
 mod machine_door;
 pub mod memory;

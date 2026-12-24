@@ -3,7 +3,6 @@
 // run does not load CSS (an import of the module gives an empty object), so these checks read the markup.
 import { expect, test } from "vitest";
 import { focusOrder } from "../ui/web/paneFocus";
-import { nextPane } from "../ui/web/workChatState";
 import { workChatHtml, workChatProps } from "./workChatRender";
 
 const props = () =>
@@ -34,13 +33,10 @@ test("the actions are Hornhoof's own buttons: connect, terminal and profile, sen
   expect(out.match(/<button[^>]*data-tone="secondary"/g)?.length).toBe(1);
 });
 
-test("a narrow screen shows one pane: the list first, a pick opens the conversation, Back returns", () => {
+test("a narrow screen shows one pane: the list first, with a way back in the conversation", () => {
   const out = html(props());
   expect(out).toMatch(/<section [^>]*data-pane="list"/);
   expect(out).toMatch(/<header[^>]*><button[^>]*aria-label="Back"/);
-  expect(nextPane("list", "select")).toBe("dialog");
-  expect(nextPane("list", "meeting")).toBe("dialog");
-  expect(nextPane("dialog", "back")).toBe("list");
 });
 
 test("focus follows the pane: the message field (or the header), and back on the list the dialog that was open", () => {

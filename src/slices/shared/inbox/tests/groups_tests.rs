@@ -66,6 +66,17 @@ fn binding() -> Value {
     json!({ "subscriptionId": "sub-1", "profileId": "prof-1" })
 }
 
+/// A computer the agent still names beside a subscription of this installation is not where it works.
+#[test]
+fn a_group_letter_is_bound_to_the_computer_the_rule_names() {
+    let crew = json!({
+        "members": [{ "id": "mira", "subscriptionId": "sub-1", "machineId": "a".repeat(64) }],
+        "subscriptions": [{ "id": "sub-1", "profileId": "prof-1", "machineId": "local" }]
+    });
+    let machine = super::binding_of(&crew, "mira").machine_id;
+    assert_eq!(machine.as_deref(), Some("local"));
+}
+
 pub(super) struct Harness {
     _dir: TempDir,
     app: Router,

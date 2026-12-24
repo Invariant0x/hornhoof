@@ -40,7 +40,6 @@ export type WorkChatProps = {
   onProfile: (id: string) => void;
   /** F76: remove the agent of the open chat from the crew, as its card does. */
   onExclude?: (id: string) => void;
-  onMeeting: (ids: string[]) => void;
   onConnect: () => void;
   loadConversation: (id: string) => Promise<Messages>;
   /** `told` takes what becomes of this letter; without a call the line has no mark. */
@@ -149,13 +148,12 @@ type RightProps = {
   marks?: ReadMarks;
   notes?: DeliveryNotes;
   onBack: () => void;
-  onMeeting: (ids: string[]) => void;
   onServiceBack: () => void;
 };
 
 /** The right side of the chat: a service's panel, the host's meeting, or the conversation. The store
     keeps every thread and draft, so whichever is shown, the conversation is the same when it returns. */
-export function Right({ p, open, store, marks, notes, onBack, onMeeting, onServiceBack }: RightProps) {
+export function Right({ p, open, store, marks, notes, onBack, onServiceBack }: RightProps) {
   const t = useCopy(workChatCopy);
   if (p.servicePanel) return <ServicePanel label={t.toChats} panel={p.servicePanel} onBack={onServiceBack} />;
   if (p.meeting)
@@ -164,7 +162,7 @@ export function Right({ p, open, store, marks, notes, onBack, onMeeting, onServi
         {p.meeting}
       </div>
     );
-  return <Dialog {...p} open={open} store={store} marks={marks} notes={notes} onBack={onBack} onMeeting={onMeeting} />;
+  return <Dialog {...p} open={open} store={store} marks={marks} notes={notes} onBack={onBack} />;
 }
 
 /** The work chat as a messenger: groups and agents on the left, the thread (or the host's meeting) on the right. */
@@ -179,7 +177,6 @@ export function WorkChat(p: WorkChatProps) {
   if (state.routed !== routed) setState(routedPane(state, routed));
   const service = Boolean(p.servicePanel);
   const pane = shownPane(state.pane, service);
-  const [ticks, setTicks] = useState<string[]>([]);
   const root = useRef<HTMLElement>(null);
   const swapped = useRef(false);
   const previousService = useRef(service);
@@ -199,10 +196,6 @@ export function WorkChat(p: WorkChatProps) {
     move("select");
     p.onDialog?.(key);
   };
-  const meet = (ids: string[]) => {
-    p.onMeeting(ids);
-    move("meeting");
-  };
   const back = () => {
     move("back");
     p.onDialog?.(undefined);
@@ -218,17 +211,14 @@ export function WorkChat(p: WorkChatProps) {
           contacts={p.contacts}
           groups={p.onSelectThread ? p.groups : undefined}
           open={open}
-          ticks={ticks}
-          onTicks={setTicks}
           onCreateGroup={p.onCreateGroup}
           onPick={pick}
-          onMeeting={meet}
           onConnect={p.onConnect}
           connectors={p.connectors}
           unread={p.unread}
         />
         <div className={s.right}>
-          <Right p={p} open={open} store={store} marks={marks} notes={notes} onBack={back} onMeeting={meet} onServiceBack={serviceBack} />
+          <Right p={p} open={open} store={store} marks={marks} notes={notes} onBack={back} onServiceBack={serviceBack} />
         </div>
       </section>
     </div>

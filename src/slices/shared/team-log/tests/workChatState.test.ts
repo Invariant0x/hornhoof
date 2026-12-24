@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import { ChatStore, matching, nextPane, toggled, type ChatPorts, type Line, type Messages } from "../ui/web/workChatState";
+import { ChatStore, matching, toggled, type ChatPorts, type Line, type Messages } from "../ui/web/workChatState";
 
 function deferred<T>() {
   let resolve!: (v: T) => void;
@@ -149,7 +149,7 @@ test("nothing is sent while paused, before the conversation loaded, or with an e
   expect(ports.send).not.toHaveBeenCalled();
 });
 
-test("search matches name, role and task; meeting ticks keep the host's order", () => {
+test("search matches name, role and task; ticks keep the host's order", () => {
   const contacts = {
     mira: { name: "Mira", role: "First officer", online: true, subscription: "Codex" },
     ada: { name: "Ada", role: "Engineer", online: false, subscription: "Claude", task: "Release notes" },
@@ -199,13 +199,6 @@ test("switching contacts (also while the host shows a meeting) never sends again
   expect(ports.send).toHaveBeenCalledTimes(1);
   // a, b, then a again (READ: no stale tail); b and a are still loading on the next switches, so nothing more.
   expect(ports.load).toHaveBeenCalledTimes(3);
-});
-
-test("narrow screen: list > dialog on a pick or a meeting, Back returns to the list; a turn keeps the screen", () => {
-  expect(nextPane("list", "select")).toBe("dialog");
-  expect(nextPane("list", "meeting")).toBe("dialog");
-  expect(nextPane("dialog", "back")).toBe("list");
-  expect(nextPane("dialog", "select")).toBe("dialog");
 });
 
 const crew = "group:crew";
@@ -411,4 +404,79 @@ test("a refused letter comes back before what was typed; a taken one is never gi
   await flush();
   expect(d.store.thread(dm).draft).toBe("");
   expect(d.shown()).toEqual(["two"]);
+});
+
+test("a line sent again after a lost answer carries the same client id, until the thread takes a letter", async () => {
+  const ids: string[] = [];
+  let lost = true;
+  const store = new ChatStore({
+    load: async () => [],
+    send: async (_key, _text, _history, clientId) => {
+      ids.push(clientId);
+      if (lost) throw new Error("the answer was lost");
+      return [];
+    },
+    paused: () => false,
+  });
+  const key = "group:crew";
+  store.open(key);
+  await new Promise((r) => setTimeout(r, 0));
+  const send = async (text: string) => {
+    store.draft(key, text);
+    await store.send(key);
+    return ids.at(-1);
+  };
+  const first = await send("ok");
+  expect(await send("ok")).toBe(first);
+  expect(await send("other")).not.toBe(first);
+  const again = await send("ok");
+  lost = false;
+  expect(await send("ok")).toBe(again);
+  // Taken: the same words later are a new line.
+  expect(await send("ok")).not.toBe(again);
+});
+
+test("a client id the server says was used for another letter is not offered again", async () => {
+  const ids: string[] = [];
+  const store = new ChatStore({
+    load: async () => [],
+    send: async (_key, _text, _history, clientId) => {
+      ids.push(clientId);
+      throw Object.assign(new Error("reused"), { code: "client_id_reused" });
+    },
+    paused: () => false,
+  });
+  store.open("group:crew");
+  await new Promise((r) => setTimeout(r, 0));
+  store.draft("group:crew", "ok");
+  await store.send("group:crew");
+  await store.send("group:crew");
+  expect(ids[1]).not.toBe(ids[0]);
+});
+
+test("a refused recording kept as a chip goes again as the same letter", async () => {
+  const ids: string[] = [];
+  const store = new ChatStore({
+    load: async () => [],
+    send: async (_key, _text, _history, clientId) => {
+      ids.push(clientId);
+      throw new Error("the answer was lost");
+    },
+    paused: () => false,
+    media: () => ({
+      upload: async () => ({ id: "a".repeat(32), name: "v.webm", type: "audio/webm", size: 1 }),
+      remove: async () => undefined,
+      url: () => "",
+      maxBytes: 10,
+    }),
+  });
+  const key = "group:crew";
+  store.open(key);
+  await new Promise((r) => setTimeout(r, 0));
+  const file = new File(["x"], "v.webm");
+  await expect(store.sendVoice(key, file)).rejects.toThrow();
+  store.keepRecording(key, file);
+  await store.send(key);
+  expect(ids).toHaveLength(2);
+  expect(ids[1]).toBe(ids[0]);
 });

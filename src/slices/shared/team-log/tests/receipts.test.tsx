@@ -92,7 +92,6 @@ const html = (store: ChatStore, language: Language) =>
         onBack={vi.fn()}
         onTerminal={vi.fn()}
         onProfile={vi.fn()}
-        onMeeting={vi.fn()}
       />
     </LocaleProvider>,
   );

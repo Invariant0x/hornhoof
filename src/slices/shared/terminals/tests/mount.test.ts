@@ -70,9 +70,6 @@ vi.mock("@xterm/xterm", () => ({
       this.rows = rows;
       sizes.push([cols, rows]);
     }
-    hasSelection() {
-      return false;
-    }
     dispose() {}
   },
 }));

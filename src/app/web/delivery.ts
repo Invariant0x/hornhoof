@@ -67,7 +67,8 @@ export function useCommsHost(p: {
   officerReply?: (text: string, told?: (receipt: Receipt) => void) => Promise<string>;
   officerRevision?: string;
   actions?: ReactNode;
-  projectToolChat: { sanitizeAssistantMessage: (text: string) => string };
+  /** The words of an officer's reply, without the blocks meant for the app. */
+  officerText: (text: string) => string;
   /** Tells of every letter taken or answered: the summary, with who is writing, is asked again then. */
   inbox?: { subscribe: (listener: () => void) => () => void } | null;
 }) {
@@ -82,7 +83,7 @@ export function useCommsHost(p: {
   // Never the auto-picked contact: a narrow screen opens a conversation only when the address names it.
   const selected: Thread | undefined = open ? { kind: "group", id: open } : p.workId ? { kind: "direct", id: p.workId } : undefined;
   const { summary, refresh, read } = useInboxSummary(p.canLink && !!p.server?.session.user, userId, (agentId, body) =>
-    publicLine(body, agentId === officerId, p.projectToolChat.sanitizeAssistantMessage),
+    publicLine(body, agentId === officerId, p.officerText),
   );
   useEffect(() => p.inbox?.subscribe(refresh), [p.inbox, refresh]);
   const withRefresh = (run: Promise<string>) => {

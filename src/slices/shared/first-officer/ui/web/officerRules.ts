@@ -56,11 +56,6 @@ export function conversationOf<T extends { senderId?: string; scope?: string; te
   return conversation.filter((r) => r.senderId === userId && r.scope === scope && typeof r.text === "string");
 }
 
-/** The chat bubbles of public history lines: the captain's as `me`, the others' as the officer's. */
-export function bubbles(lines: readonly { role: string; text: string }[]): { who: "mira" | "me"; body: string }[] {
-  return lines.map((l) => ({ who: l.role === "user" ? ("me" as const) : ("mira" as const), body: l.text }));
-}
-
 export type OfficerBubble = { who: "mira" | "me"; body: string; receipt?: Receipt };
 
 /** Why the officer's model cannot speak yet. */
@@ -137,8 +132,8 @@ export function mayDeliverHeld(state: {
 }
 
 /** Whether the saved lines replace the open mission thread: the officer's own, an owner, a thread, and lines. */
-export function mayRestoreThread(isOfficer: boolean, hasThread: boolean, owner: boolean, lines: number): boolean {
-  return isOfficer && hasThread && owner && lines > 0;
+export function mayRestoreThread(hasThread: boolean, owner: boolean, lines: number): boolean {
+  return hasThread && owner && lines > 0;
 }
 
 /** Whether a reply is part of the opening dialogue: an unconfirmed main thread, before and after a plan is proposed. */

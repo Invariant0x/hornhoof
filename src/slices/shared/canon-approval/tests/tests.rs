@@ -1,7 +1,7 @@
 use super::*;
 use axum::{
     body::{Body, to_bytes},
-    http::Request,
+    http::{Request, header},
 };
 use std::{
     fs,
@@ -154,7 +154,6 @@ impl Fixture {
         }
         let res = app.oneshot(req).await.unwrap();
         let (parts, body) = res.into_parts();
-        assert_eq!(parts.headers[header::CACHE_CONTROL], "no-store");
         let bytes = to_bytes(body, 1 << 20).await.unwrap();
         (
             parts.status,

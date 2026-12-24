@@ -13,7 +13,10 @@ use app_core::{
     access::{Access, Principal},
     activity::{Signal, Source, State},
 };
-use app_platform::ports::{Caller, Port};
+use app_platform::{
+    ports::{Caller, Port},
+    work::written_machine,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -140,14 +143,10 @@ fn line_of(crew: &Value, agent: &Value) -> Option<Value> {
     }))
 }
 
-/// The joined computer the agent works on; `None` for this server. As the mailbox binds a turn: the
-/// subscription names it, and only one that names none leaves it to the agent.
-fn machine_of<'a>(crew: &'a Value, agent: &'a Value) -> Option<&'a str> {
-    list(crew, "subscriptions")
-        .find(|s| s["id"] == agent["subscriptionId"])
-        .and_then(|s| s["machineId"].as_str())
-        .or_else(|| agent["machineId"].as_str())
-        .and_then(joined)
+/// The joined computer the agent works on; `None` for this server.
+fn machine_of(crew: &Value, agent: &Value) -> Option<String> {
+    let subscription = list(crew, "subscriptions").find(|s| s["id"] == agent["subscriptionId"]);
+    written_machine(subscription.unwrap_or(&Value::Null), agent).filter(|m| joined(m).is_some())
 }
 
 /// `None` for the ways this server is written: nothing, or "local".
@@ -276,7 +275,7 @@ fn troubles(seen: &Seen, ask: &Ask) -> Option<Vec<(String, String)>> {
     let machines = ask("fleet_machines", json!({}))?;
     for machine in machines.as_array().into_iter().flatten() {
         let on: Vec<String> = agents(seen.crew)
-            .filter(|a| machine_of(seen.crew, a) == machine["id"].as_str())
+            .filter(|a| machine_of(seen.crew, a).as_deref() == machine["id"].as_str())
             .map(|a| name(seen.crew, str_of(a, "id")))
             .collect();
         if machine["revoked"] == true && !on.is_empty() {

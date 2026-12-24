@@ -409,3 +409,35 @@ test("an answer that arrives during a pause is kept and written after the resume
   expect(runtime.deliver).toHaveBeenCalledTimes(1);
   engine.dispose();
 });
+
+test("a pause while a reply is under way writes one stop, though every render observes the engine", async () => {
+  const runtime = fixture();
+  const events: Change[] = [];
+  let finish!: (text: string) => void;
+  runtime.deliver = vi.fn(() => new Promise<string>((resolve) => (finish = resolve)));
+  let renders = 0;
+  // As the room does: each render observes. The limit keeps a looping engine from hanging the test.
+  const engine: MeetingEngine = new MeetingEngine("task/t", () => runtime, () => void (++renders < 50 && engine.observe()), memory(events));
+  await engine.load();
+  await engine.send({ type: "retry", id: "a" });
+  const stops = () => events.filter((e) => e.type === "stop").length;
+  const pause = async (paused: boolean) => {
+    renders = 0;
+    runtime.paused = paused;
+    engine.observe();
+    await new Promise((r) => setTimeout(r, 20));
+  };
+  await pause(true);
+  expect(stops()).toBe(1);
+  // Resumed and asked again while the first call still runs: the next pause stops that line again.
+  await pause(false);
+  await engine.send({ type: "retry", id: "a" });
+  await pause(true);
+  expect(stops()).toBe(2);
+  finish("Paid answer");
+  await new Promise((r) => setTimeout(r, 20));
+  await pause(false);
+  await vi.waitFor(() => expect(events.at(-1)?.type).toBe("answer"));
+  expect(runtime.deliver).toHaveBeenCalledTimes(1);
+  engine.dispose();
+});

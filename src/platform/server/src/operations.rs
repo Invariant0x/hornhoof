@@ -30,6 +30,14 @@ pub enum OperationError {
     Internal,
 }
 
+/// A field of an operation's input that must be a text with something in it.
+pub fn text<'a>(value: &'a Value, field: &'static str) -> Result<&'a str, OperationError> {
+    value
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .ok_or(OperationError::Invalid(field))
+}
+
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 enum Output {
