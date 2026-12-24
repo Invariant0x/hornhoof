@@ -84,7 +84,7 @@ test("an equal module count cannot mask changed joins or moved and hidden furnit
   const chair: FurnitureMove = { code: 2, room: 1, x: 4, y: -2.5, turn: 1, source };
   const single = bridge({ ...resolvePlan(1), furniture: [chair] });
   const moved = selectAssembly(single, false);
-  expect(moved.starter).toBe(false);
+  expect(moved.starter, "a table the crew has moved keeps the new cabin").toBe(true);
   single.yard.plan.furniture = [{ ...chair, hidden: true }];
   const hidden = selectAssembly(single, false, moved);
   expect(assemblyChanges(hidden, moved)).toEqual({ rooms: false, crew: true, frame: false, geometry: true });
