@@ -84,11 +84,7 @@ impl Directory {
                 return Err(Error::INVALID);
             }
         };
-        let mut input = json!({"agent": agent, "request": request});
-        // The files put into the letter of the call go with every request of its model, until the work slice says they were received.
-        if let Some(files) = self.read(|book| book.fleet.call_files.get(asked.session).cloned())? {
-            input["files"] = json!(files);
-        }
+        let input = json!({"agent": agent, "request": request});
         let who = Principal {
             id: owner,
             name: String::new(),
@@ -139,10 +135,6 @@ impl Directory {
         };
         drop(room);
         let answer = answer.map_err(|()| Error::RUNTIME_NOT_READY)?;
-        // The word is for this server alone: the machine is told the answer as before.
-        if answer["received"] == true {
-            self.forget(|book| book.fleet.call_files.remove(asked.session));
-        }
         let (status, kind, body) = model_answer(&answer)?;
         let mut told = piece(body.as_bytes(), 0);
         told["status"] = json!(status);

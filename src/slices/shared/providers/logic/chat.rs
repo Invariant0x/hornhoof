@@ -19,28 +19,6 @@ pub(super) const REPLY_TOO_LARGE: &str = "Ответ модели слишком
 
 const SYSTEM: &str = "Match the language of the user's own message first, unless they explicitly ask for another language.";
 
-/// What a prompt may put around a message at most: the header (RULES, SYSTEM and the sentence of its fallback
-/// language), `User: `, `\nAssistant:`, and a note of what was attached.
-const AROUND_MESSAGE: usize = RULES.len() + SYSTEM.len() + 1024;
-
-/// F91 R2: whether a message reaches the model whole as it is: within [`parse`]'s limit in characters,
-/// within the CLI's prompt in bytes with what a prompt puts around it, and with no control character a
-/// prompt refuses (`non_text`); else `too_large`.
-pub(super) fn reaches_whole(message: &str) -> Result<(), &'static str> {
-    if message
-        .chars()
-        .any(|c| c.is_control() && !matches!(c, '\n' | '\t' | '\r'))
-    {
-        return Err("non_text");
-    }
-    if message.chars().count() > MAX_MESSAGE
-        || message.len().saturating_add(AROUND_MESSAGE) > runtime::filters::PROMPT_BYTES
-    {
-        return Err("too_large");
-    }
-    Ok(())
-}
-
 #[derive(Debug, PartialEq)]
 enum Role {
     User,
@@ -861,7 +839,6 @@ mod tests {
     fn a_large_message_is_in_the_prompt_whole_beside_a_full_history() {
         let message = "Экипаж и навыки. ".repeat(6_000);
         let history = vec![(Role::Assistant, "x".repeat(MAX_HISTORY_TOTAL))];
-        assert!(reaches_whole(&message).is_ok());
         let prompt = build_prompt(&history, &message, Some("Письмо"), "ru");
         assert!(prompt.contains(&message), "{}", prompt.len());
         assert!(prompt.contains(&history[0].1));

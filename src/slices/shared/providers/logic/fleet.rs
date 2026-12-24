@@ -72,8 +72,8 @@ impl Asked<'_> {
 /// `{lane: {kind, protocol, model}}`: no address, no key, no revision. A lane given is one turn of the profile,
 /// counted against its limit as a chat's turn is (the machine asks once before each of its turns); past the limit
 /// it is `{refused: {code: "limit"}}`. No lane counts nothing. `message` is the letter of the turn asked for, when
-/// the caller says it: one that names files is answered with `message`, the letter with the text of those that fit
-/// and the command that takes each of the others, and `files`, the ids of the former (`attachments::inlined`); a file
+/// the caller says it: one that names files is answered with `message`, the letter with the command that takes
+/// each of them (`attachments::taken`); a file
 /// the agent may not have is `{refused: {code: "attachments_unsupported", error}}` before the turn is counted.
 ///
 /// With `asked`, what is kept of that letter answers first, before anything of a lane: `{reply}`, or
@@ -110,7 +110,7 @@ pub(super) fn lane(
         activity::report(Source::Subscription, &target.id, State::Limit);
         return refused("limit");
     }
-    let letter = match message.map_or(Ok(None), |message| attachments::inlined(agent, message)) {
+    let letter = match message.map_or(Ok(None), |message| attachments::taken(agent, message)) {
         Ok(letter) => letter,
         Err(error) => {
             return json!({ "refused": { "code": "attachments_unsupported", "error": error } });
@@ -132,8 +132,7 @@ pub(super) fn lane(
     let mut given =
         json!({ "lane": { "kind": target.kind, "protocol": protocol, "model": model } });
     if let Some(letter) = letter {
-        given["message"] = json!(letter.message);
-        given["files"] = json!(letter.files);
+        given["message"] = json!(letter);
     }
     given
 }
@@ -171,17 +170,9 @@ pub(super) fn done(
 
 /// One model request of an agent's line on a fleet machine, relayed to the sealed point of the agent's profile
 /// and answered whole: `{status, contentType, body}`, or `{refused: {code}}` (`sign-in-profile`: this agent's
-/// line is not one a fleet machine may have; `limit`: the profile's; `invalid`, `too-large`, `unavailable`). `files` are those `lane` put
-/// into the letter: what this request came to is told of each it holds, and an answer with a `status` says
-/// `received: true` once all of them are received.
-pub(super) async fn relay(
-    crew: &Value,
-    agent: &str,
-    request: &Value,
-    files: &[String],
-    runtime: &Runtime,
-) -> Value {
-    let mut answer = match reachable(crew, agent) {
+/// line is not one a fleet machine may have; `limit`: the profile's; `invalid`, `too-large`, `unavailable`).
+pub(super) async fn relay(crew: &Value, agent: &str, request: &Value, runtime: &Runtime) -> Value {
+    match reachable(crew, agent) {
         None => refused("sign-in-profile"),
         Some(target) => {
             // Past the captain's limit nothing is sent.
@@ -201,18 +192,7 @@ pub(super) async fn relay(
                 }
             }
         }
-    };
-    if files.is_empty() {
-        return answer;
     }
-    let answered = answer["status"]
-        .as_u64()
-        .is_some_and(|status| (200..300).contains(&status));
-    let all = attachments::relayed(agent, files.to_vec(), request.to_string(), answered).await;
-    if all && answer.get("status").is_some() {
-        answer["received"] = json!(true);
-    }
-    answer
 }
 
 pub(super) fn refused(code: &str) -> Value {

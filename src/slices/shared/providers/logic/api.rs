@@ -267,8 +267,7 @@ fn assigned_profiles(crew: &Value) -> Vec<(String, Option<String>)> {
 /// A request carries the letter, what the screen shows of it and the latest turns, all of it escaped.
 const MAX_BODY: usize = 4 * runtime::filters::PROMPT_BYTES;
 /// F69: the most a fleet machine's request for a turn may be, on its port (facts.rs) and its route. It is the
-/// screen's request, at most MAX_BODY, with a file's text (as much again, twice that escaped) and the machine's
-/// point put into it. What goes to the model is still bounded by PROMPT_BYTES.
+/// screen's request, at most MAX_BODY, with the machine's point put into it. What goes to the model is still bounded by PROMPT_BYTES.
 pub(super) const FLEET_BODY: usize = 2 * MAX_BODY;
 const MAX_MESSAGE: usize = runtime::filters::PROMPT_BYTES;
 const MAX_HISTORY: usize = 20;
@@ -1634,7 +1633,7 @@ pub(super) fn fleet_done(
 /// F69: one model request of a fleet machine's line, answered whole. The operation is synchronous: the request
 /// runs on the runtime of the process, which the caller is in (a blocking thread of it), and is waited for here;
 /// without a runtime nothing is relayed (`unavailable`), never a panic.
-pub(super) fn relay_model(agent: &str, request: Value, files: Vec<String>) -> Value {
+pub(super) fn relay_model(agent: &str, request: Value) -> Value {
     let Ok(handle) = tokio::runtime::Handle::try_current() else {
         return fleet::refused("unavailable");
     };
@@ -1642,14 +1641,7 @@ pub(super) fn relay_model(agent: &str, request: Value, files: Vec<String>) -> Va
     let agent = agent.to_owned();
     let (done, answer) = std::sync::mpsc::channel();
     handle.spawn(async move {
-        let sent = fleet::relay(
-            &crew,
-            &agent,
-            &request,
-            &files,
-            &runtime::Runtime::default(),
-        )
-        .await;
+        let sent = fleet::relay(&crew, &agent, &request, &runtime::Runtime::default()).await;
         let _ = done.send(sent);
     });
     answer

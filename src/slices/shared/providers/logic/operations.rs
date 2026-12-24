@@ -110,33 +110,10 @@ pub(super) fn handle(_: &Principal, op: &str, input: Value) -> Result<Value, Ope
                 .filter(|request| request.is_object())
                 .cloned()
                 .ok_or(OperationError::Invalid("request"))?;
-            let files = files_of(&input)?;
-            Ok(super::api::relay_model(&agent_of(&input)?, request, files))
+            Ok(super::api::relay_model(&agent_of(&input)?, request))
         }
         _ => Err(OperationError::UnknownOperation),
     }
-}
-
-/// The files `fleet_lane` put into the letter of a turn, when the caller says them: 1..4 ids.
-fn files_of(input: &Value) -> Result<Vec<String>, OperationError> {
-    let Some(files) = input.get("files") else {
-        return Ok(Vec::new());
-    };
-    let invalid = || OperationError::Invalid("files");
-    let is_id =
-        |id: &&str| id.len() == 32 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
-    files
-        .as_array()
-        .filter(|files| (1..=4).contains(&files.len()))
-        .ok_or_else(invalid)?
-        .iter()
-        .map(|id| {
-            id.as_str()
-                .filter(is_id)
-                .map(str::to_owned)
-                .ok_or_else(invalid)
-        })
-        .collect()
 }
 
 /// The request id of the letter of a turn, when the caller says it: `request: {id, task?}`, each by the rule a
