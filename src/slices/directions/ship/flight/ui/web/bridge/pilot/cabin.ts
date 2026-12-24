@@ -13,11 +13,13 @@ import { batchSurfaces } from "./coatings";
 import { installSection, reveal } from "./section";
 import { pilotLamps } from "./lamps";
 
-// Older persisted joints and custom furniture belong to the first-generation
-// room frames. Never reinterpret their coordinates or write a new ship plan.
+// Older persisted joints belong to the first-generation room frames. Never
+// reinterpret their coordinates or write a new ship plan. The furniture of this
+// cabin is part of its model: a table the crew has moved does not bring the
+// first-generation ship back.
 export function usesPilot01(plan:Plan,yard?:Yard) {
-  return plan.ids.length===1 && plan.ids[0]===1 && !plan.furniture?.length &&
-    !plan.links.length && !yard?.placement && !yard?.selection && !yard?.site && !yard?.busy;
+  return plan.ids.length===1 && plan.ids[0]===1 && !plan.links.length &&
+    !yard?.placement && !yard?.selection && !yard?.site && !yard?.busy;
 }
 
 export function pilotFrame(frame:Equipment):Equipment {
