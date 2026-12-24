@@ -10,8 +10,9 @@ use std::{
 const DIRECTORY: &str = "Provider storage unavailable";
 /// A folder outside the provider grants is refused, never replaced by another place.
 pub(super) const NOT_GRANTED: &str = "Provider storage not granted";
-/// The provider grants a profile home or a staging folder lives in (`resources.json`).
-const GRANTS: [&str; 2] = ["data", "private"];
+/// The provider grants a profile home or a staging folder lives in (`resources.json`); `clients`: the shelf,
+/// where the trial of a downloaded client has its home.
+const GRANTS: [&str; 3] = ["data", "private", "clients"];
 
 fn random() -> Result<String, String> {
     let mut bytes = [0u8; 16];
