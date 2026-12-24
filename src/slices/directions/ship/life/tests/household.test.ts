@@ -579,3 +579,32 @@ test("a sleeper the server keeps in bed past their waking time does not hold the
   for (let time = 0; time <= 2 * 14_400; time += 600) watch.advance(time, "idle", undefined, roster, life);
   expect(sleeping(pose(watch, "ana").site)).toBe(true);
 });
+
+test("a slow frame still walks; after a gap nobody watched everyone is already there", () => {
+  const rest = snapshot([person("ana", { activity: "rest", step: step({ kind: "use", seat: "break" }) })]);
+  const wash = snapshot([person("ana", { activity: "wash", step: step({ kind: "wash", surface: "01-sink" }) })]);
+  const watch = new Watch(ids, plain);
+  watch.advance(0, "idle", undefined, roster, rest);
+  watch.advance(0.1, "idle", undefined, roster, wash);
+  watch.advance(2.1, "idle", undefined, roster, wash);
+  expect(pose(watch, "ana").walk).toBeGreaterThan(0);
+  watch.advance(70, "idle", undefined, roster, rest);
+  expect(pose(watch, "ana")).toMatchObject({ site: "break", walk: 0, settled: 1 });
+});
+
+// Somebody waiting at a blocked aisle is retried eight times a second: replayed over hours, the page stood still.
+test("a return after hours does not replay them, even with somebody stuck in the aisle", () => {
+  const cabin: Layout = { starter01: true, rooms: [{ id: 1, x: 4.2045, y: -2.37, w: 12, d: 4.8 }], links: [] };
+  const crew = new Set(["mira", "a", "b", "c", "d", "e", "captain"]);
+  const watch = new Watch(new Set([1]), cabin);
+  watch.advance(0, "idle", undefined, crew);
+  watch.command("captain", { type: "move", x: 1.7, z: 1.3 });
+  watch.advance(2, "idle", undefined, crew);
+  watch.command("c", { type: "sit", seat: "helm" });
+  for (let t = 4; t <= 44; t += 5) watch.advance(t, "idle", undefined, crew);
+  expect(watch.report("ru").map((p) => p.action)).toContain("Ждёт у прохода");
+  const began = performance.now();
+  watch.advance(44 + 5 * 3600, "idle", undefined, crew);
+  // Placing anew takes milliseconds, the replay took ten seconds: the bound leaves a busy runner room.
+  expect(performance.now() - began).toBeLessThan(1000);
+});

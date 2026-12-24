@@ -76,12 +76,17 @@ test("a named task wakes only its owner, interrupts sleep, then gives the missed
   const watch = new Watch(new Set([1, 10]), plan);
   const members = new Set<string>();
   watch.advance(0, "work", members);
+  // Watched time: a frame at least every minute, so nothing is skipped as a gap.
+  let at = 0;
+  const until = (time: number, duty: "work" | "offline") => {
+    while (at < time) watch.advance((at = Math.min(time, at + 60)), duty, members);
+  };
   const actions = () => watch.report("ru").map((p) => p.action);
   expect(actions()[1]).toBe("Спит на койке");
   members.add("tech");
   watch.advance(0, "work", members);
   expect(actions()[1]).toBe("Встаёт");
-  watch.advance(420, "work", members);
+  until(420, "work");
   expect(
     watch
       .report()
@@ -90,12 +95,12 @@ test("a named task wakes only its owner, interrupts sleep, then gives the missed
   ).toEqual(["tech"]);
   members.clear();
   watch.advance(420, "work", members);
-  watch.advance(1250, "work", members); // Nominal 08:45 wake time has passed.
+  until(1250, "work"); // Nominal 08:45 wake time has passed.
   expect(actions()[1]).toBe("Спит на койке");
-  watch.advance(1510, "offline", members);
+  until(1510, "offline");
   expect(actions()[1]).not.toBe("Спит на койке");
   members.add("tech");
-  watch.advance(14401, "work", members);
+  until(14401, "work");
   expect(watch.report("ru").find((p) => p.working)?.id).toBe("tech");
 });
 
