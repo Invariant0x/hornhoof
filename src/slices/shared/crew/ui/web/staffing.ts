@@ -211,7 +211,11 @@ export function confirmSubscription(
   const assigned = members.map((m) =>
     (active.enabled && m.id === target) || (bind && m.id === officerId) ? bindMember(m, active) : m,
   );
-  return { directory: { ...data, members: assigned, subscriptions }, bind };
+  // A hire waits for its subscription's sign-in: it goes to the one that the record holds now.
+  const hiring = data.hiring?.map((hire) =>
+    hire.person.subscriptionId === active.id ? { ...hire, profileId } : hire,
+  );
+  return { directory: { ...data, members: assigned, subscriptions, ...(hiring && { hiring }) }, bind };
 }
 export function activeAccount(team: Directory, member?: Member) {
   const account = team.subscriptions.find((s) => !!member?.subscriptionId && s.id === member.subscriptionId);

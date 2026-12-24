@@ -188,11 +188,11 @@ async fn door_afleet(port: Option<Port>) -> DoorFleet {
         handed,
     }
 }
-/// The term of a command, as `exchange` has always given it.
+/// The term of a command, as `exchange` gives it.
 fn term_of(op: &str) -> u64 {
     match op {
         "poll" => directory::POLL_HOLD.as_secs() + 10,
-        "model" => app_core::deadlines::PEER_SECS,
+        "model" | "answer" | "vault" | "fetch" | "package" => app_core::deadlines::PEER_SECS,
         _ => 8,
     }
 }

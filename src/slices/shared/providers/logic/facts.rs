@@ -6,11 +6,21 @@ use app_platform::facts::{
 use axum::http::{Method, StatusCode};
 use serde_json::Value;
 
-/// A machine may only select, add, delete or move a profile: its sign-in and what it spent.
+/// A machine may only select, add, sign out, delete or move a profile: its sign-in and what it spent.
 fn profile_action(body: &Value) -> bool {
     matches!(
         body["action"].as_str(),
-        Some("select" | "add" | "delete" | "take" | "put" | "drop" | "spent" | "add-spent")
+        Some(
+            "select"
+                | "add"
+                | "delete"
+                | "sign-out"
+                | "take"
+                | "put"
+                | "drop"
+                | "spent"
+                | "add-spent"
+        )
     )
 }
 
@@ -153,6 +163,7 @@ mod tests {
         assert!(profile_action(&json!({ "action": "select" })));
         assert!(profile_action(&json!({ "action": "add" })));
         assert!(profile_action(&json!({ "action": "delete" })));
+        assert!(profile_action(&json!({ "action": "sign-out" })));
         assert!(profile_action(&json!({ "action": "take" })));
         assert!(profile_action(&json!({ "action": "put" })));
         assert!(profile_action(&json!({ "action": "drop" })));

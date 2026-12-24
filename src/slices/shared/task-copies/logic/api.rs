@@ -624,6 +624,11 @@ fn prepare_for(
     let Some(target) = wanted(&data) else {
         return Ok(());
     };
+    let standing = |data: &Copies| -> Vec<String> {
+        let here = data.copies.iter().filter(|(_, e)| e.removed_at.is_none());
+        here.map(|(task, _)| task.clone()).collect()
+    };
+    let measured_with = standing(&data);
     // Before the step: no other task waits for this repository to answer.
     place.fetch(&target).map_err(|r| {
         let why = copies::COPY_WHY
@@ -644,7 +649,8 @@ fn prepare_for(
         if wanted(data).as_ref() != Some(&target) {
             return Ok(((), false));
         }
-        // Measured again in the step: of those who ask at once, each sees the copies made before it. It waits
+        // Measured again only when a copy came or went since: of those who ask at once, each sees the copies
+        // made before it, and one that keeps waiting does not walk the disk while the record is held. It waits
         // only for work that is going on: a copy nobody works in may never go.
         let held: Vec<&str> = data
             .copies
@@ -652,7 +658,13 @@ fn prepare_for(
             .filter(|(_, e)| e.removed_at.is_none() && turn_running(e))
             .map(|(task, _)| task.as_str())
             .collect();
-        let left = if held.is_empty() { 0 } else { over()?.bytes };
+        let left = if held.is_empty() {
+            0
+        } else if standing(data) == measured_with {
+            short.bytes
+        } else {
+            over()?.bytes
+        };
         if left > 0 {
             // The new copy waits: the first officer hears of it, as of a refused file, and which hold the room.
             let waits = format!(

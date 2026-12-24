@@ -116,6 +116,7 @@ fn providers() -> (Port, Arc<Mutex<Calls>>) {
                                 profiles.push(entry);
                                 active = id;
                             }
+                            "sign-out" => {}
                             "delete" => {
                                 let id = input["id"].as_str().unwrap().to_owned();
                                 profiles.retain(|p| p["id"] != id.as_str());

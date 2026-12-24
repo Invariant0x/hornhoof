@@ -22,7 +22,8 @@ fn outside() -> bool {
     true
 }
 
-fn account(user: &Principal) -> Token {
+/// The account with its rights and address; its name may change.
+pub(super) fn account(user: &Principal) -> Token {
     Sha256::new()
         .chain_update(user.id.as_bytes())
         .chain_update([0, u8::from(user.owner)])

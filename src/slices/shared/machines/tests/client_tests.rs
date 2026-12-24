@@ -726,6 +726,10 @@ async fn a_joined_machine_serves_its_server_the_subscriptions_window_and_keeps_i
     }
     let (status, told) = request("cancel", "", Some(attempt)).await;
     assert_eq!((status, told), (200, json!({"status":"offline"})));
+    // A former sign-in is signed out over there, and its profile stays.
+    let former = json!({"action":"sign-out","id":"p03"});
+    let (status, list) = request("profiles", "", Some(former)).await;
+    assert_eq!((status, ids(&list).len()), (200, 3));
     let delete = json!({"action":"delete","id":"p03"});
     let (status, list) = request("profiles", "", Some(delete)).await;
     assert_eq!(

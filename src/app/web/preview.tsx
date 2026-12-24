@@ -660,9 +660,14 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
       if (!sameKind(hiringTeam.current, pending.account).length) return connect(pending, profileId);
       void twinOf(hiringTeam.current, pending.account, profileId, backend).then((twin) => {
         if (!twin) return connect(pending, profileId);
-        // Signed in there already: that record takes the fresh sign-in and nothing else. The old one stays on the
-        // computer: removing it would take its conversations' history with it.
-        if (twin.machineId === pending.account.machineId) return connect({ ...pending, account: twin }, profileId);
+        // Signed in there already: that record takes the fresh sign-in and nothing else. The old one is signed out, so
+        // it takes no place; deleting it would take its conversations' history with it.
+        if (twin.machineId === pending.account.machineId) {
+          connect({ ...pending, account: twin }, profileId);
+          const former = { action: "sign-out", id: twin.profileId };
+          void request(backend(twin.machineId) + "/profiles", former).catch(() => {});
+          return;
+        }
         const { name, cap, enabled } = twin;
         const account = { ...pending.account, name, cap, enabled, group: twin.group ?? twin.id };
         connect({ ...pending, account }, profileId);

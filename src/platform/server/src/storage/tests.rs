@@ -1956,7 +1956,10 @@ fn room_asked_for_and_not_had_is_reported_until_it_is_there() {
     // folder is not there, as here; a server holds its folder from the start.
     let _held = crate::storage::coord::coordinator_for(store.data_dir());
     assert!(store.storage_shortfall().is_none());
+    // Told from the last measure: whoever holds a record meanwhile does not wait for a walk of the disk.
+    super::retention::TEST_ON_WALK.set(Some(Box::new(|| ())));
     store.short_of_room(100, Some("Task t2 waits".into()));
+    assert!(super::retention::TEST_ON_WALK.take().is_some(), "no walk");
     let (needed, room, waits) = store.storage_shortfall().expect("reported");
     assert_eq!(needed, room.available_bytes + 100);
     assert_eq!(waits.as_deref(), Some("Task t2 waits"));

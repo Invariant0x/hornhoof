@@ -88,6 +88,21 @@ impl RootCoordinator {
         })
     }
 
+    /// What the last finished walks counted, with no walk now.
+    pub(super) fn last(&self, private_dir: Option<&Path>) -> MeasuredTotals {
+        let key = private_dir.map(normalize_root_key);
+        let state = self.lock();
+        let private = state
+            .private
+            .as_ref()
+            .filter(|(of, _)| Some(of) == key.as_ref());
+        MeasuredTotals {
+            data_bytes: state.data.unwrap_or(0),
+            private_bytes: private.map_or(0, |(_, bytes)| *bytes),
+            incomplete: state.data.is_none(),
+        }
+    }
+
     /// The private folder's bytes, and whether that count is partial.
     fn measure_private(
         &self,

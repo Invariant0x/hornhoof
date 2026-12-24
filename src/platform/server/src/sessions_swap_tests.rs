@@ -359,6 +359,22 @@ async fn rights_taken_by_another_sign_in_close_the_new_session_too() {
     );
 }
 
+#[test]
+fn a_new_name_reaches_the_other_devices_and_a_new_address_signs_them_out() {
+    let sessions = Sessions::default();
+    let computer = sign_in(&sessions, false, None, before());
+    let phone = sign_in(&sessions, true, None, before());
+    let mut h = HeaderMap::new();
+    h.insert(header::HOST, "app.example.test".parse().unwrap());
+    h.insert(header::COOKIE, phone.parse().unwrap());
+    let on_phone = || sessions.context(&h, true).user;
+    let computer = sign_in(&sessions, false, Some(&computer), renamed());
+    assert_eq!(on_phone(), Some(renamed()));
+    let moved = captain("Mira", "mira@example.test");
+    sign_in(&sessions, false, Some(&computer), moved);
+    assert_eq!(on_phone(), None);
+}
+
 #[tokio::test]
 async fn the_replacement_session_survives_reconnection_to_the_same_site() {
     let _guard = crate::work::pause_test_guard().await;

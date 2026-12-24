@@ -425,8 +425,13 @@ impl Directory {
         let timeout = match &cmd {
             // The server holds a poll with nothing for it for POLL_HOLD before it answers: the wait is that and some room, not 8 s.
             Command::Poll { .. } => POLL_HOLD.as_secs() + 10,
-            // The server waits on the gateway of the model for as long as a model takes.
-            Command::Model { .. } => app_core::deadlines::PEER_SECS,
+            // The server waits on a model, a phone or a repository for as long as they take: let go of sooner, what
+            // they have done is lost.
+            Command::Model { .. }
+            | Command::Answer { .. }
+            | Command::Vault { .. }
+            | Command::Fetch { .. }
+            | Command::Package { .. } => app_core::deadlines::PEER_SECS,
             _ => 8,
         };
         let nonce = nonce()?;
