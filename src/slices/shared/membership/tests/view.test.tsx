@@ -39,10 +39,10 @@ test("signed out at the ship's computer, it asks for the mail instead of opening
 });
 test("signing out is asked first, with the address the link goes to and «Cancel» before the action", () => {
   const nothing = () => {};
-  for (const [language, cancel, leave, computer] of [
-    ["en", "Cancel", "Sign out", "computer"],
-    ["ru", "Отмена", "Выйти", "компьютере"],
-    ["pt-BR", "Cancelar", "Sair", "computador"],
+  for (const [language, cancel, leave, opened] of [
+    ["en", "Cancel", "Sign out", "opened on this device"],
+    ["ru", "Отмена", "Выйти", "открытой на этом устройстве"],
+    ["pt-BR", "Cancelar", "Sair", "aberto neste dispositivo"],
   ] as const) {
     const asked = (here: boolean) =>
       renderToStaticMarkup(
@@ -56,8 +56,8 @@ test("signing out is asked first, with the address the link goes to and «Cancel
       .map((button) => button.replace(/<[^>]*>/g, ""));
     expect(buttons).toEqual([cancel, leave]);
     expect(asked(false)).toContain("mira@example.test");
-    expect(asked(false)).not.toContain(computer);
-    expect(asked(true)).toContain(computer);
+    expect(asked(false)).not.toContain(opened);
+    expect(asked(true)).toContain(opened);
   }
 });
 test("leaving is offered to nobody on a ship that cannot send the way back", () => {

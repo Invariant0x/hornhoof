@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { say } from "#api";
+import pkg from "../../../package.json";
 import platform from "../../platform/core/said.json";
 import type { Said } from "../../platform/web/said";
 import "./said";
@@ -61,4 +62,9 @@ test("every sentence of the server can be said in the person's language", () => 
     }
   }
   expect([...new Set(missing)].sort()).toEqual([]);
+});
+
+// Tests run unbundled: only this keeps the build from dropping the import of the dictionaries.
+test("the build is told that handing the sentences over has an effect", () => {
+  expect(pkg.sideEffects).toContain("./src/app/web/said.ts");
 });

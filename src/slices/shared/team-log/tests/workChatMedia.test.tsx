@@ -259,3 +259,7 @@ test("a letter to an agent without a subscription says why and keeps the text", 
   expect(html).toContain('role="alert">Подключите подписку в разделе «Команда».</p>');
   expect(html).toContain(">Ship it</textarea>");
 });
+
+test("a group counts what it names: the agents", async () => {
+  expect(await render(host(), { kind: "group", id: "ops" }, "ru")).toContain("<small>2 агента: Mira Vale, Ada</small>");
+});

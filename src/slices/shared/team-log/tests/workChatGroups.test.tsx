@@ -147,7 +147,7 @@ test("groups appear only with onSelectThread; a selected group shows its members
   expect(out).toContain("Groups");
   expect(out).toContain("New group");
   expect(out).toContain("Engineering");
-  expect(out).toContain("2 members: Mira, Ada");
+  expect(out).toContain("2 agents: Mira, Ada");
   expect(out).not.toContain('aria-label="Meeting with the department"');
   expect(out).not.toContain('aria-label="Terminal"');
 });
