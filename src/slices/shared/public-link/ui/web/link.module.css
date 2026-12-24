@@ -1,0 +1,62 @@
+.link {
+  color-scheme: dark;
+}
+.link .buttons {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.link p {
+  margin: 0;
+  color: #9db6ca;
+  overflow-wrap: anywhere;
+}
+.link b {
+  font-weight: 550;
+  color: #d2e8fa;
+}
+.link .warning {
+  color: #f9c094;
+}
+.form {
+  display: grid;
+  gap: 13px;
+  min-width: 0;
+}
+.form button {
+  justify-self: start;
+}
+.domain {
+  position: relative;
+}
+.domain input {
+  padding-right: 132px;
+}
+.domain span {
+  position: absolute;
+  right: 12px;
+  bottom: 10px;
+  color: #86cbe6;
+  font-size: 15px;
+  pointer-events: none;
+}
+.address input {
+  font:
+    13px/1.4 Menlo,
+    monospace;
+  color: var(--ui-accent);
+}
+@container (width < 350px) {
+  .link .buttons button,
+  .form button {
+    flex: 1 1 auto;
+    justify-self: stretch;
+  }
+  .domain input {
+    padding-right: 114px;
+  }
+  .domain span {
+    font-size: 13px;
+  }
+}

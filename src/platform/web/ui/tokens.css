@@ -1,0 +1,25 @@
+/* Shared design tokens. Slices read these (`var(--ui-*)`) or alias them to a local name; they never
+   declare their own copy of the same value. Loaded with `#controls`. */
+:root {
+  --ui-accent: #9ae7ff;
+  --ui-success: #77e0bf;
+  --ui-attention: #f2ba7f;
+  --ui-error: #ffa2a3;
+  --ui-text: #e5f0fa;
+  --ui-muted: #a3bdcf;
+  --ui-line: #294356;
+  /* The light of what is chosen or running. */
+  --ui-glow: drop-shadow(0 0 5px #9ae7ff99);
+  --ui-surface: #142c40;
+  --ui-elevated: #102133;
+  --ui-font: Onest, sans-serif;
+  --ui-display: Tektur, sans-serif;
+  /* A button, a field, a list: one height, so that a row of them is level. */
+  --ui-control-height: 43px;
+  /* A framed surface with cut corners (CutFrame). */
+  --ui-frame-cut: 9px;
+  --ui-frame-edge: #42617a;
+  --ui-frame-face: #132b40;
+  --ui-frame-focus: #9ce5ff;
+  --ui-cut: polygon(0 10px, 10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%);
+}

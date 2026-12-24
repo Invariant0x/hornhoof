@@ -1,0 +1,46 @@
+.root {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  box-sizing: border-box;
+  padding: 16px;
+  overflow: auto;
+  pointer-events: auto;
+  user-select: text;
+  color: var(--text, #e8f2fa);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.root :is(h2, h3, p) {
+  margin: 0;
+}
+.form,
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.entry {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 0;
+  border-bottom: 1px solid rgb(255 255 255 / 0.14);
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.form textarea {
+  resize: vertical;
+  max-height: 40vh;
+  font-family: ui-monospace, monospace;
+}

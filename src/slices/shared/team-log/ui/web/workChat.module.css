@@ -1,0 +1,530 @@
+/* Communications, the work chat (F08), laid out like Team and Tasks: no box or backing of its own (the host gives
+   the full-height area on the app's background and grid), dialogs on the left, the conversation on the right, one
+   divider between them. Buttons and frames are Hornhoof's own (`#controls`); the chat scrolls inside its columns. */
+.frame {
+  --pad: 16px;
+  /* How far an agent stands to the right of its person: in the list and in a group's letters. */
+  --owned: 14px;
+  --line: var(--ui-line, #294356);
+  --ink: var(--ui-text, #e5f0fa);
+  --soft: var(--ui-muted, #a3bdcf);
+  --ice: var(--ui-accent, #9ae7ff);
+  --deep: var(--ui-elevated, #102133);
+  --panel: var(--ui-surface, #142c40);
+  --good: var(--ui-success, #77e0bf);
+  --warn: var(--ui-attention, #f2ba7f);
+  --bad: var(--ui-error, #ffa2a3);
+  container: workchat / inline-size;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  color: var(--ink);
+  font: 470 14px/1.42 var(--ui-font, Onest, sans-serif);
+  color-scheme: dark;
+}
+.frame * {
+  box-sizing: border-box;
+  min-width: 0;
+}
+.frame p,
+.frame strong {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.frame small {
+  font: 450 12px/1.38 var(--ui-font, Onest, sans-serif);
+  color: var(--soft);
+}
+/* The chat's own plain buttons (a row, a link); Hornhoof's buttons from #controls carry `data-tone` and keep their look. */
+.frame button:where(:not([data-tone])) {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.frame button:where(:not([data-tone])):disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+.frame button:where(:not([data-tone])):focus-visible,
+.frame input:focus-visible,
+.frame textarea:focus-visible {
+  outline: 2px solid var(--ice);
+  outline-offset: 1px;
+}
+.frame svg {
+  width: 17px;
+  height: 17px;
+  flex: none;
+}
+.chat {
+  display: grid;
+  grid-template-columns: minmax(240px, 300px) minmax(0, 1fr);
+  align-items: stretch;
+  height: 100%;
+  min-height: 0;
+}
+
+/* Left: search, agents, meeting and connect. The one divider of the chat is this column's right edge. */
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  padding: 0 var(--pad) var(--pad) 0;
+  border-right: 1px solid var(--line);
+}
+.search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  min-height: var(--ui-control-height);
+  border: 1px solid #395469;
+  background: #081623;
+  color: var(--soft);
+}
+.search:focus-within {
+  outline: 2px solid var(--ice);
+  outline-offset: -2px;
+}
+/* The row draws the one frame: the field's own focus ring would be a second inside it. */
+.search input:focus-visible {
+  outline: none;
+}
+.search input {
+  flex: 1;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  outline: none;
+}
+.people {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.person {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-right: 8px;
+  border-left: 2px solid transparent;
+}
+.person[data-current] {
+  border-left-color: var(--ice);
+  background: color-mix(in srgb, var(--ice) 10%, transparent);
+}
+.person:hover {
+  background: color-mix(in srgb, var(--ice) 6%, transparent);
+}
+.person[data-owned],
+.row[data-owned] {
+  margin-left: var(--owned);
+}
+.owner {
+  padding: 10px 8px 2px;
+  color: var(--soft);
+  font-size: 12px;
+}
+.pick {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  min-height: 56px;
+  padding: 8px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+.who {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  overflow: hidden;
+}
+.who strong,
+.who small {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 6px 8px;
+  cursor: pointer;
+}
+.choice:hover, .choice:has(:checked) { background: var(--panel); }
+.hint {
+  padding: 8px 14px;
+  color: var(--soft);
+}
+.listFoot {
+  display: grid;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+/* Faces: a picture of the product, or initials; a dot says online. The cut belongs to the ground and
+ * the picture, not to the box that carries the dot. */
+.face {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  flex: none;
+  isolation: isolate;
+  color: #b7eeff;
+  font: 600 14px/1 var(--ui-display, Tektur, sans-serif);
+}
+.face::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(135deg, #265362, #122e40);
+  clip-path: var(--ui-cut);
+}
+.face[data-online]::after {
+  content: "";
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--good);
+  box-shadow: 0 0 0 2px var(--deep);
+}
+.photo {
+  position: absolute;
+  inset: 0;
+  background-repeat: no-repeat;
+  clip-path: var(--ui-cut);
+}
+
+/* Right: the dialog or the host's meeting. */
+.right,
+.dialog,
+.meeting {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+}
+.meeting {
+  overflow: auto;
+}
+.right {
+  padding-left: var(--pad);
+}
+/* The way back from a service's panel: plain, on top, before the panel. */
+.toChats {
+  align-self: flex-start;
+  margin-bottom: 8px;
+  /* The words stand on the line of the panel's heading, not a button's padding further in. */
+  margin-inline-start: -15px;
+}
+.head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 0 12px;
+  border-bottom: 1px solid var(--line);
+}
+.who .mentions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+}
+.mentions button {
+  flex: none;
+  border: 0;
+  background: none;
+  padding: 4px 2px;
+}
+.frame .mentions button {
+  color: var(--ice);
+}
+.mentions button:hover {
+  text-decoration: underline;
+}
+.head:focus-visible {
+  outline: 2px solid var(--ice);
+  outline-offset: 2px;
+}
+.state {
+  color: var(--soft);
+}
+.state[data-online] {
+  color: var(--good);
+}
+.tools {
+  display: flex;
+  gap: 6px;
+}
+.frame .icon {
+  width: 43px;
+  padding: 0;
+}
+/* An arrow with no word: the name beside the portrait gets the width. The target is a finger's size, and
+ * its empty sides reach into the page's edge and the gap, so the arrow stands by the portrait. */
+.frame .back {
+  display: none;
+  align-self: center;
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  margin-inline: -11px -10px;
+  padding: 0;
+}
+.frame .back svg {
+  width: 22px;
+  height: 22px;
+}
+.feed {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  padding: var(--pad) 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.placeholder {
+  margin: auto;
+  padding: 16px;
+  color: var(--soft);
+  text-align: center;
+}
+.waiting {
+  align-self: flex-end;
+  max-width: 80%;
+  margin: 0;
+  color: var(--soft);
+  font-size: 13px;
+  text-align: right;
+}
+.welcome {
+  container-type: size;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  text-align: center;
+}
+.welcome img {
+  width: min(640px, 100%, 120cqh);
+  min-height: 0;
+  aspect-ratio: 600 / 288;
+  object-fit: contain;
+  pointer-events: none;
+}
+.welcome figcaption {
+  margin-top: min(4cqh, 22px);
+  font: 510 clamp(17px, 3.5cqi, 26px)/1.25 var(--ui-display, Tektur, Onest, sans-serif);
+  letter-spacing: 0.01em;
+  text-wrap: balance;
+}
+.row .bubble {
+  --frame-cut: 8px;
+  --cut-tl: 0;
+  --edge: var(--line);
+  --face: var(--panel);
+  /* A wide table or code scrolls inside the bubble, not the page. */
+  min-width: 0;
+  max-width: 100%;
+  padding: 10px 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.row .bubble[data-who="me"] {
+  --edge: color-mix(in srgb, var(--ice) 45%, var(--line));
+  --face: color-mix(in srgb, var(--ice) 16%, var(--deep));
+  --cut-br: 0;
+  --cut-bl: 1;
+}
+.link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  background: transparent;
+  color: var(--ice);
+  text-decoration: underline;
+}
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+.dialog[data-dragging] {
+  outline: 2px dashed var(--ice);
+  outline-offset: -4px;
+  background: #84dbff12;
+}
+.composer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 0 var(--pad);
+  border-top: 1px solid var(--line);
+}
+.notice {
+  color: var(--warn);
+}
+.notice[role="alert"] {
+  color: var(--bad);
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.entry {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 6px;
+  border: 1px solid #395469;
+  background: #081623;
+}
+.entry:focus-within {
+  border-color: var(--ice);
+}
+.entry textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: 42px;
+  max-height: 160px;
+  resize: none;
+  field-sizing: content;
+  padding: 11px 2px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  outline: none;
+}
+.entry textarea:focus-visible {
+  outline: none;
+}
+.entry textarea::placeholder {
+  color: var(--soft);
+}
+.frame .send {
+  width: 43px;
+  padding: 0;
+}
+
+/* Narrow screens (and a phone turned upright): list, then dialog, Back returns to the list. */
+@container workchat (max-width: 640px) {
+  .chat {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .list {
+    padding-right: 0;
+    border-right: 0;
+  }
+  .right {
+    padding-left: 0;
+  }
+  .chat[data-pane="list"] .right {
+    display: none;
+  }
+  .chat[data-pane="dialog"] .list {
+    display: none;
+  }
+  .frame .back {
+    display: inline-flex;
+  }
+}
+
+/* Delivery 2: sections of departments and agents, authors in a group. */
+.rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.section {
+  margin: 10px 0 4px;
+  color: var(--soft);
+  font: 600 11px/1.2 var(--ui-display, Tektur, sans-serif);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.by,
+.via {
+  display: block;
+  margin-bottom: 2px;
+}
+.by {
+  color: var(--ice);
+}
+.frame .more {
+  display: block;
+  margin-top: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-decoration: underline;
+}
+.bubble[data-outsider] .by {
+  color: var(--soft);
+  font-style: italic;
+}
+
+/* Messenger rows: everyone but you has a portrait beside the bubble. */
+.row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  max-width: min(84%, 700px);
+  align-self: flex-start;
+}
+.row[data-who="me"] {
+  align-self: flex-end;
+}
+/* Several write at once: no one's portrait, the bubble stays in the messages' column. */
+.row > .bubble:first-child:not([data-who="me"]) {
+  margin-left: 40px;
+}
+.row .face {
+  width: 32px;
+  height: 32px;
+  font-size: 12px;
+}
+@container workchat (max-width: 640px) {
+  .row {
+    max-width: 94%;
+  }
+}
+
+/* READ: one count of unread letters for the whole of Communications, from the host's summary. */
+.unread {
+  margin: 0;
+  color: var(--ice);
+  font-weight: 600;
+}

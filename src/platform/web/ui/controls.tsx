@@ -1,0 +1,176 @@
+export { default as dialogStyles } from "./dialog.module.css";
+export { Window } from "./Window";
+export { Typing } from "./Typing";
+export { useInitialLoad, useViewState } from "./viewState";
+export { useViewActions, viewActions, type ActionState, type Revisioned, type ViewRead } from "./viewActions";
+import { Children, createElement, isValidElement, useState, type ComponentPropsWithRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type TextareaHTMLAttributes } from "react";
+import { ChevronDown, ChevronRight } from "lucide-react";
+import styles from "./controls.module.css";
+import { useCopy } from "#locale";
+import { submitSecret } from "./secret";
+import "./tokens.css";
+
+export { Card, FieldRow } from "./Card";
+export { DayLabel, MessageFoot, ReceiptMark, clockTime, dayStarts } from "./ChatTime";
+
+type FrameTag = "button" | "span" | "div" | "label" | "article" | "section" | "a" | "dialog";
+export function CutFrame<Tag extends FrameTag = "span">({
+  as, className = "", ...props
+}: { as?: Tag } & ComponentPropsWithRef<Tag>) {
+  return createElement(as ?? "span", { ...props, className: styles.frame + " " + className });
+}
+
+type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
+  variant?: "primary" | "secondary" | "ghost" | "danger";
+};
+export function Button({ variant = "secondary", type = "button", className = "", ...props }: ButtonProps) {
+  // CSS cannot see text: a button with words beside an icon is marked, so that the icon's empty margin is taken back.
+  const parts = Children.toArray(props.children);
+  const worded = parts.some((part) => typeof part === "string") && parts.some(isValidElement);
+  return <CutFrame as="button" type={type} className={styles.button + " " + className} data-tone={variant} data-worded={worded || undefined} {...props} />;
+}
+type FieldProps = { label: string; hint?: ReactNode; className?: string } & (
+  | ({ multiline?: false } & Omit<InputHTMLAttributes<HTMLInputElement>, "className">)
+  | ({ multiline: true } & Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "className">)
+);
+/** A link that leads on as the main action: the primary button's look on an address. */
+export function ButtonLink({ className = "", ...props }: ComponentPropsWithRef<"a">) {
+  return <CutFrame as="a" className={styles.button + " " + className} data-tone="primary" target="_blank" rel="noopener noreferrer" {...props} />;
+}
+/** A labelled line or, with `multiline`, a text of several lines. `className` is the label's: its place in a layout. */
+export function Field({ label, hint, className, multiline, ...props }: FieldProps) {
+  return (
+    <label className={className ? `${styles.field} ${className}` : styles.field}>
+      {label}
+      {multiline
+        ? <textarea {...(props as TextareaHTMLAttributes<HTMLTextAreaElement>)} />
+        : <input {...(props as InputHTMLAttributes<HTMLInputElement>)} />}
+      {hint && <small>{hint}</small>}
+    </label>
+  );
+}
+/** The field of a secret (a token, a key): a password field, emptied before the value is handed over. */
+export function SecretForm({
+  label,
+  hint,
+  submit,
+  disabled = false,
+  onSubmit,
+}: {
+  label: string;
+  hint?: ReactNode;
+  submit: string;
+  disabled?: boolean;
+  onSubmit: (value: string) => void;
+}) {
+  const [value, setValue] = useState("");
+  return (
+    <form
+      className={styles.secretForm}
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!disabled) submitSecret(value, () => setValue(""), onSubmit);
+      }}
+    >
+      <Field label={label} hint={hint} type="password" autoComplete="off" value={value} onChange={(e) => setValue(e.target.value)} />
+      <Button type="submit" variant="primary" disabled={disabled || !value.trim()}>
+        {submit}
+      </Button>
+    </form>
+  );
+}
+export function Badge({ children }: { children: ReactNode }) {
+  return <span className={styles.badge}>{children}</span>;
+}
+export function Notice({ children, error = false }: { children: ReactNode; error?: boolean }) {
+  if (!children) return null;
+  return (
+    <div className={styles.notice} role={error ? "alert" : "status"}>
+      {children}
+    </div>
+  );
+}
+
+const retryWords = { en: { retry: "Try again" }, ru: { retry: "Повторить" }, "pt-BR": { retry: "Tentar de novo" } };
+
+/** What a screen shows until its data came: a quiet line, or what went wrong and, where it can, the way to try again. */
+export function Loading({ text, error, onRetry }: { text: string; error?: ReactNode; onRetry?: () => void }) {
+  const t = useCopy(retryWords);
+  if (!error) return <p className={styles.waiting} role="status">{text}</p>;
+  return (
+    <div className={styles.failed}>
+      <Notice error>{error}</Notice>
+      {onRetry && <Button onClick={onRetry}>{t.retry}</Button>}
+    </div>
+  );
+}
+
+/** Shared entry to the member settings in both channels. */
+export function MemberSettingsIcon(props: ComponentPropsWithRef<"svg">) {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      strokeWidth="1.65" strokeLinecap="square" strokeLinejoin="miter" {...props}>
+      <path d="M3 7H7M11 7H21M7 5H11V9H7ZM3 17H13M17 17H21M13 15H17V19H13Z" />
+    </svg>
+  );
+}
+
+export function BrandMark() {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 46 40"
+      fill="none"
+      stroke="currentColor"
+      strokeLinecap="square"
+      strokeWidth="1.85"
+    >
+      <path d="M2 5l5 6 5 1 11-7 11 7 5-1 5-6M10 11v15l13 9 13-9V11M17 14v11m12-11v11M17 19h12" />
+    </svg>
+  );
+}
+
+export { LanguageMenu } from "./LanguageMenu";
+export { Select, type SelectOption, type SelectProps } from "./Select";
+export { Checkbox } from "./Checkbox";
+export { Tabs } from "./Tabs";
+export { Markdown } from "./Markdown";
+export { Files, byteSize, clock, fileRefused, kindOf, type ShownFile } from "./Files";
+export { Modal } from "./Modal";
+export { MessengerCard, messengerError, messengerWords, useMessengerOverview, type Connector, type MessengerCardProps } from "./Messenger";
+
+/**
+ * One row of an agent's card (Расписание, Входящие, Рабочие инструкции): a framed section whose header button
+ * opens and closes it; icon and title on the left, an optional badge and the arrow on the right.
+ */
+export function ToolRow({
+  title,
+  icon,
+  badge,
+  open,
+  onToggle,
+  children,
+}: {
+  title: string;
+  icon: ReactNode;
+  badge?: string;
+  open: boolean;
+  onToggle: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <CutFrame as="section" className={styles.toolRow}>
+      <Button type="button" variant="ghost" className={styles.toolToggle} aria-expanded={open} onClick={onToggle}>
+        <span className={styles.toolHeading}>
+          {icon}
+          <span>{title}</span>
+        </span>
+        <span className={styles.toolMeta}>
+          {badge && <Badge>{badge}</Badge>}
+          {open ? <ChevronDown size={15} aria-hidden /> : <ChevronRight size={15} aria-hidden />}
+        </span>
+      </Button>
+      {open && <div className={styles.toolBody}>{children}</div>}
+    </CutFrame>
+  );
+}
