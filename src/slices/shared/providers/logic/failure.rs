@@ -73,7 +73,11 @@ pub(super) fn left(
 /// task's turn (`task`) may have worked unseen, so only a limit known to have come first counts for it.
 /// A busy line was never asked at all.
 pub(super) fn nothing_done(error: &str, task: bool) -> bool {
-    error == super::lane::BUSY || waiting(error).is_some() || !task && of(error).is_some()
+    // A line that waits for its owner was given nothing.
+    error == super::lane::BUSY
+        || super::consent::refused(error).is_some()
+        || waiting(error).is_some()
+        || !task && of(error).is_some()
 }
 
 /// The reason's code and the words of a marked failure; `None` for any other error.

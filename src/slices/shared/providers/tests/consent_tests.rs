@@ -40,6 +40,8 @@ while True:
     if not data:
         break
     buf += data
+    if b"\x1b[201~" in buf:
+        os.write(1, b"\r\n[Pasted %s]" % os.urandom(3).hex().encode())
     while b"\x1b[200~" in buf and b"\x1b[201~" in buf and b"\r" in buf.split(b"\x1b[201~", 1)[1]:
         _, rest = buf.split(b"\x1b[200~", 1)
         body, tail = rest.split(b"\x1b[201~", 1)
