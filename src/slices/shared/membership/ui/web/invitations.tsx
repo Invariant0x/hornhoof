@@ -87,6 +87,12 @@ export function Invitations({ session, onBack, externalLink, publicUrl }: Member
   const local = typeof window === "undefined" ? "" : window.location.origin;
   const address = origin(local, publicUrl ?? (session?.external ? local : undefined));
 
+  // An issued link that no longer waits is used or revoked: it is shown no more.
+  const take = (result: Pending[]) => {
+    show(result);
+    issue((last) => (result.some((item) => item.id === last?.invitation.id) ? last : undefined));
+  };
+
   useEffect(() => {
     if (!owner) return;
     const abort = new AbortController();
@@ -94,9 +100,7 @@ export function Invitations({ session, onBack, externalLink, publicUrl }: Member
     fail(undefined);
     api<Pending[]>(endpoint + "/invitations", { signal: abort.signal })
       .then((result) => {
-        if (abort.signal.aborted) return;
-        show(result);
-        issue((last) => (result.some((item) => item.id === last?.invitation.id) ? last : undefined));
+        if (!abort.signal.aborted) take(result);
       })
       .catch((e) => {
         if (!abort.signal.aborted) fail(problem(e, "invite"));
@@ -106,6 +110,18 @@ export function Invitations({ session, onBack, externalLink, publicUrl }: Member
       });
     return () => abort.abort();
   }, [owner, revision, address.value]);
+  const waiting = list.length > 0;
+  useEffect(() => {
+    // A link is used on another device: the list is asked again while any link waits.
+    if (!waiting) return;
+    const timer = window.setInterval(() => {
+      if (document.hidden) return;
+      void api<Pending[]>(endpoint + "/invitations").then((result) => {
+        if (!active.current) take(result);
+      }).catch(() => {});
+    }, 10_000);
+    return () => window.clearInterval(timer);
+  }, [waiting]);
   useEffect(() => {
     if (!list.length) return;
     const first = Math.min(...list.map((item) => item.expiresAt)) * 1000;

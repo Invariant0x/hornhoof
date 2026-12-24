@@ -11,6 +11,7 @@ use super::filters::{ARCHIVE, Secret, reply_within_bounds, wipe};
 use super::gateway::{ClientModel, Gateway, Upstream};
 use super::store::Checkpoints;
 use super::terminal;
+use app_platform::processes::{MARK, end_marked};
 use rand_core::{OsRng, RngCore};
 use reqwest::{Client, Method, redirect::Policy};
 use serde_json::{Map, Value, json};
@@ -109,6 +110,8 @@ pub(super) struct Session {
     /// The config `serve` and `import` get in `OPENCODE_CONFIG_CONTENT`: it wins over the workspace's own.
     config: Secret,
     child: Mutex<Option<Child>>,
+    /// The line's mark, which the server and the TUI are started with; empty for a trial or a probe.
+    tag: String,
     tmux_started: AtomicBool,
     /// Opened with no checkpoint to restore: it knows nothing of the earlier turns, until its first prompt.
     unprimed: AtomicBool,
@@ -163,6 +166,10 @@ impl terminal::PaneTarget for Session {
         Session::mark_tmux_started(self);
     }
 
+    fn tag(&self) -> Option<&str> {
+        (!self.tag.is_empty()).then_some(&self.tag)
+    }
+
     // The TUI comes up with the lane; viewing never starts it.
     fn viewer_starts(&self) -> bool {
         false
@@ -187,7 +194,7 @@ pub(in super::super) async fn turn(
         agent: "trial".into(),
         limits: Default::default(),
     };
-    let launched = Session::launch(bin, model, None, work, None);
+    let launched = Session::launch(bin, model, None, work, None, "");
     let session = tokio::time::timeout(patience, launched).await.ok()?.ok()?;
     let turned = async {
         session.prompt("msg_trial", text, None).await?;
@@ -233,6 +240,9 @@ impl Session {
             self.config.as_str().to_owned(),
         ));
         v.extend(self.vault.iter().flat_map(VaultLine::env));
+        if !self.tag.is_empty() {
+            v.push((MARK.into(), self.tag.clone()));
+        }
         v
     }
 
@@ -289,6 +299,7 @@ impl Session {
         previous: Option<Vec<u8>>,
         work: &Dir,
         vault: Option<VaultLine>,
+        tag: &str,
     ) -> Result<Self> {
         let http = Client::builder()
             .no_proxy()
@@ -322,6 +333,7 @@ impl Session {
             http,
             config: Secret::new(config(&m).to_string()),
             child: Mutex::new(None),
+            tag: tag.to_owned(),
             tmux_started: AtomicBool::new(false),
             unprimed: AtomicBool::new(false),
         };
@@ -427,6 +439,7 @@ impl Session {
         a: &Checkpoints,
         work: &Dir,
         life: &watch::Receiver<bool>,
+        tag: &str,
     ) -> Result<Self> {
         let previous = match a.read() {
             Ok(d) => Some(d),
@@ -435,7 +448,7 @@ impl Session {
         };
         let is_new = previous.is_none();
         let vault = VaultLine::open(&m.agent, None);
-        let session = Self::launch(bin, m, previous, work, vault).await?;
+        let session = Self::launch(bin, m, previous, work, vault, tag).await?;
         session.unprimed.store(is_new, Ordering::SeqCst);
         if is_new {
             let mut snapshot = session.export().await?;
@@ -541,6 +554,11 @@ impl Session {
     /// socket folder of its own goes when the session is dropped.
     fn remove_folder(&self) {
         let _ = self.work.remove_dir_all(&self.name);
+    }
+
+    /// The turn that began at `since` was stopped: what it started goes with its server.
+    pub(super) fn end_started(&self, since: u64) {
+        end_marked(since, None, |mark| mark == self.tag);
     }
 
     pub(super) async fn stop(&self) {
@@ -679,7 +697,7 @@ pub(super) async fn probe(
     };
     let (cancel, rx) = watch::channel(false);
     let run = async {
-        let s = Session::launch(bin, gw.model_for("probe"), None, work, None)
+        let s = Session::launch(bin, gw.model_for("probe"), None, work, None, "")
             .await
             .ok()?;
         gw.begin(rx, None);

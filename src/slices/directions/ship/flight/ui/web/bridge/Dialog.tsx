@@ -97,6 +97,7 @@ export function Dialog({
   person,
   floating,
   readOnly = false,
+  closed = false,
   greeting,
   tools,
   actionBar,
@@ -116,6 +117,8 @@ export function Dialog({
   person: Contact;
   floating: boolean;
   readOnly?: boolean;
+  /** The history is read, nothing is written here. */
+  closed?: boolean;
   greeting: boolean;
   tools?: ReactNode;
   actionBar?: ReactNode;
@@ -154,7 +157,7 @@ export function Dialog({
   const expanded = mode === "chat";
   const face = resolvePortrait(person, portrait, greeting);
   const note = preview ?? latestReply(history);
-  const action = note ? tr("Ответить") : tr("Открыть чат");
+  const action = note && !closed ? tr("Ответить") : tr("Открыть чат");
   useReadThrough(log, expanded ? readThrough(history) : undefined, onRead);
   useLayoutEffect(() => {
     if (!expanded) return;
@@ -289,41 +292,43 @@ export function Dialog({
         </div>
         <Notice error>{failure}</Notice>
         {actionBar}
-        <form onSubmit={submit}>
-          <input
-            ref={input}
-            readOnly={!!sending}
-            aria-busy={!!sending}
-            data-held={held || undefined}
-            value={draft}
-            maxLength={4000}
-            placeholder={tr("Сообщение · ") + person.name + "…"}
-            aria-label={tr("Сообщение · ") + person.name}
-            onChange={(e) => setDraft(e.target.value)}
-          />
-          {voice && showsMicrophone(voice, expanded, draft, held) ? (
-            <span className={styles.voice}>
-              <voice.Record onSend={(file) => sendVoice(voice, file)} onHold={setHeld} disabled={!!sending} />
-            </span>
-          ) : (
-            <button
-              disabled={!draft.trim() || !!sending}
-              aria-label={tr("Отправить")}
-              onPointerDown={(event) => event.preventDefault()}
-            >
-              <svg viewBox="0 0 32 24" fill="none" aria-hidden="true">
-                <path
-                  d="M4 3.5 28 12 4 20.5 9 12Z"
-                  stroke="currentColor"
-                  strokeWidth="1.7"
-                  fill="currentColor"
-                  fillOpacity=".1"
-                />
-                <path d="M9 12H20" stroke="currentColor" strokeWidth="1.7" />
-              </svg>
-            </button>
-          )}
-        </form>
+        {!closed && (
+          <form onSubmit={submit}>
+            <input
+              ref={input}
+              readOnly={!!sending}
+              aria-busy={!!sending}
+              data-held={held || undefined}
+              value={draft}
+              maxLength={4000}
+              placeholder={tr("Сообщение · ") + person.name + "…"}
+              aria-label={tr("Сообщение · ") + person.name}
+              onChange={(e) => setDraft(e.target.value)}
+            />
+            {voice && showsMicrophone(voice, expanded, draft, held) ? (
+              <span className={styles.voice}>
+                <voice.Record onSend={(file) => sendVoice(voice, file)} onHold={setHeld} disabled={!!sending} />
+              </span>
+            ) : (
+              <button
+                disabled={!draft.trim() || !!sending}
+                aria-label={tr("Отправить")}
+                onPointerDown={(event) => event.preventDefault()}
+              >
+                <svg viewBox="0 0 32 24" fill="none" aria-hidden="true">
+                  <path
+                    d="M4 3.5 28 12 4 20.5 9 12Z"
+                    stroke="currentColor"
+                    strokeWidth="1.7"
+                    fill="currentColor"
+                    fillOpacity=".1"
+                  />
+                  <path d="M9 12H20" stroke="currentColor" strokeWidth="1.7" />
+                </svg>
+              </button>
+            )}
+          </form>
+        )}
       </div>
     </aside>
   );

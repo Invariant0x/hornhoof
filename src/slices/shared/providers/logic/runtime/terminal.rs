@@ -39,6 +39,10 @@ pub(in super::super) trait PaneTarget: Send + Sync {
     fn env(&self) -> Vec<(String, String)>;
     fn command(&self) -> (PathBuf, Vec<String>);
     fn mark_tmux_started(&self);
+    /// The mark of the line (`app_platform::processes`) that the pane's program is started with.
+    fn tag(&self) -> Option<&str> {
+        None
+    }
     /// TERM inside the pane.
     fn term(&self) -> &str {
         "tmux-256color"
@@ -487,9 +491,12 @@ pub(in super::super) async fn start(t: &dyn PaneTarget, cols: u16, rows: u16) ->
     ]);
     // tmux hands a single word to `default-shell`, which runs nothing here: `env` makes it two. It also
     // puts that shell in the pane's SHELL, and a client runs its own commands with SHELL.
-    c.args(["/usr/bin/env", "SHELL=/bin/bash"])
-        .arg(program)
-        .args(args);
+    c.args(["/usr/bin/env", "SHELL=/bin/bash"]);
+    // In the pane's program and what it starts, not in tmux or in a viewer of it.
+    if let Some(tag) = t.tag() {
+        c.arg(format!("{}={tag}", app_platform::processes::MARK));
+    }
+    c.arg(program).args(args);
     if ok(&mut c).await {
         Ok(())
     } else {

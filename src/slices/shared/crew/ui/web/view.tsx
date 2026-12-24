@@ -575,6 +575,12 @@ export default function View({
     navigate(tab, current?.id, screen === "edit" ? "detail" : "list");
     search(query);
   }
+  // F101: a card that was shown and whose record is gone (a person taken out) gives way to the list.
+  const shown = useRef<string>(undefined);
+  useEffect(() => {
+    if (screen === "detail" && !current && shown.current === selected) navigate(tab);
+    shown.current = current?.id;
+  });
   useFollowAddress(startAdding ? openCard : initialMemberId, openCard, directory, (id) =>
     navigate("members", id, id ? "detail" : "list"),
   );

@@ -414,6 +414,11 @@ impl Directory {
     pub fn forget<T>(&self, op: impl FnOnce(&mut Book) -> T) -> Option<T> {
         self.book.lock().ok().map(|mut book| op(&mut book))
     }
+    /// The joined client as the file says now: another process of this installation reads what the server has written since it opened.
+    pub(super) fn kept_client(&self) -> Result<Option<super::client::Client>> {
+        let book: Option<Book> = self.store.read_json(PATH).map_err(|_| Error::STORAGE)?;
+        Ok(book.and_then(|book| book.client))
+    }
     pub fn update<T>(&self, op: impl FnOnce(&mut Book) -> Result<T>) -> Result<T> {
         let mut current = self.book.lock().map_err(|_| Error::STORAGE)?;
         let mut next = current.clone();

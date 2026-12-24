@@ -4,6 +4,7 @@
 //! CLI's own session journal, never asked from the model again. Viewing (see
 //! `runtime/terminal.rs`) only attaches read-only to the same tmux session.
 use super::super::{Dir, Kind, Lent};
+use super::tags::Tags;
 use super::{
     capacity, failure,
     profiles::Target,
@@ -26,7 +27,7 @@ use std::{
     pin::Pin,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -588,6 +589,10 @@ pub(super) struct NativeLane {
     redactor: Redactor,
     started: AtomicBool,
     revoked: AtomicBool,
+    /// The line's mark, which its CLI is started with.
+    tag: String,
+    /// When the latest turn began: a stop ends what was started since, and nothing before the first turn.
+    turned_at: AtomicU64,
     /// This lane serves no further turn: it holds a sign-in since renewed (F45).
     spent: AtomicBool,
     /// F94: a trial's variables ([`Lanes::trial`]).
@@ -741,6 +746,9 @@ fn short_hex(bytes: &[u8]) -> String {
 }
 
 impl PaneTarget for NativeLane {
+    fn tag(&self) -> Option<&str> {
+        Some(&self.tag)
+    }
     fn dir(&self) -> &Dir {
         &self.sockets
     }
@@ -1240,7 +1248,16 @@ impl NativeLane {
             .as_ref()
             .map(|g| g.model().to_owned())
             .or(spec.model);
+        let task_id = task_copies.as_ref().map(|t| t.task.as_str());
+        let tag = lanes.tags.line((
+            target.id.clone(),
+            agent.to_owned(),
+            spec.cli,
+            task_id.map(str::to_owned),
+        ));
         let mut lane = NativeLane {
+            tag,
+            turned_at: AtomicU64::new(u64::MAX),
             cli: spec.cli,
             gateway,
             opencode_session: Mutex::new(None),
@@ -1342,7 +1359,22 @@ impl NativeLane {
         Ready::No
     }
 
-    #[cfg(test)]
+    /// A turn begins: what is started from here on is its own.
+    fn mark_turn(&self) {
+        self.turned_at
+            .store(app_platform::processes::now(), Ordering::SeqCst);
+    }
+
+    /// The turn was stopped: what it started goes; the CLI, its own session and what earlier turns left
+    /// running stay.
+    async fn end_started(&self) {
+        // Without the pane's process there is no telling which one the client is.
+        if let Some(client) = self.pid().await.and_then(|pid| pid.try_into().ok()) {
+            let since = self.turned_at.load(Ordering::SeqCst);
+            app_platform::processes::end_marked(since, Some(client), |mark| mark == self.tag);
+        }
+    }
+
     /// Process id of the CLI in the lane's pane (what a viewer sees, and what does the work).
     pub(super) async fn pid(&self) -> Option<u32> {
         let out = terminal::run(
@@ -1741,6 +1773,8 @@ impl NativeLane {
         let Ok(_turn) = self.turn.try_lock() else {
             return Err(BUSY.into());
         };
+        // Before anything is awaited: an order cut off from here on ends only what this turn started.
+        self.mark_turn();
         self.note(None);
         self.left();
         if self.revoked() || !terminal::session_alive(self).await {
@@ -1893,6 +1927,7 @@ impl NativeLane {
             if pause::is_paused() {
                 turn.cancel.send_replace(true);
                 let _ = terminal::keys(self, b"\x1b").await;
+                self.end_started().await;
                 return Err(PAUSED.into());
             }
             if self.revoked() || !terminal::session_alive(self).await {
@@ -2105,7 +2140,10 @@ impl NativeLane {
                         abandon.armed = false;
                         Ok(reply)
                     }
-                    None => Err(PAUSED.into()),
+                    None => {
+                        self.end_started().await;
+                        Err(PAUSED.into())
+                    }
                 };
             }
             if self.revoked() || !terminal::session_alive(self).await {
@@ -2237,6 +2275,7 @@ impl Drop for Cut {
         {
             runtime.spawn(async move {
                 let _ = terminal::keys(&*lane, b"\x1b").await;
+                lane.end_started().await;
             });
         }
     }
@@ -2289,6 +2328,8 @@ type Turn = Arc<tokio::sync::Mutex<()>>;
 /// Lanes of this server, by (profile, employee, CLI, and the task when the lane works in its copy).
 #[derive(Default, Clone)]
 pub(super) struct Lanes {
+    /// What these lanes' CLIs start is marked with.
+    tags: Tags<Key>,
     map: Arc<tokio::sync::Mutex<HashMap<Key, Arc<NativeLane>>>>,
     /// Held over the start of a key's line, so the map is only held to look and to put.
     starting: Arc<Mutex<HashMap<Key, Turn>>>,
@@ -2835,6 +2876,11 @@ impl Lanes {
         running
     }
 
+    /// The sign-in is taken away: what the lines of the profile left running goes too.
+    pub(super) fn end_left(&self, profile: &str) {
+        self.tags.end(|(p, _, _, _)| p == profile);
+    }
+
     /// Every lane of a profile ends (profile changed, removed, signed in again, forgotten).
     pub(super) async fn revoke_profile(&self, profile: &str) {
         self.revoke(|(p, _, _, _)| p == profile).await;
@@ -2853,6 +2899,7 @@ impl Lanes {
         let out = app_core::exclusion::excluded();
         if !out.is_empty() {
             self.revoke(|(_, a, _, _)| out.contains(a)).await;
+            self.tags.end(|(_, a, _, _)| out.contains(a));
         }
     }
 
@@ -2915,6 +2962,8 @@ impl Lanes {
                 m.remove(&(profile, agent, cli, task));
             }
         }
+        self.tags
+            .end(|(_, a, _, t)| a == agent && t.as_deref() == Some(task));
     }
 
     /// The live lane of a task, for tests.
@@ -2951,6 +3000,12 @@ impl Lanes {
             !local_assignment(crew, profile, agent) && gone()
         })
         .await;
+        // Only an agent the crew no longer has: a move keeps what was left running.
+        let members = crew.and_then(|crew| crew["members"].as_array());
+        self.tags.end(|(profile, agent, _, _)| {
+            !local_assignment(crew, profile, agent)
+                && members.is_some_and(|all| !all.iter().any(|m| m["id"] == agent.as_str()))
+        });
     }
 
     async fn revoke(&self, pick: impl Fn(&Key) -> bool) {

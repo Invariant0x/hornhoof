@@ -23,6 +23,7 @@ pub mod origin;
 pub mod owner_command;
 pub mod owner_link;
 pub mod ports;
+pub mod processes;
 pub mod resources;
 pub mod sessions;
 pub mod storage;
