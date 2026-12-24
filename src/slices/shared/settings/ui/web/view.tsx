@@ -1,11 +1,10 @@
 import { api } from "#api";
-import { BrandMark, Button, Field, LanguageMenu, Notice, Loading } from "#controls";
+import { BrandMark, Button, CopyButton, Field, LanguageMenu, Notice, Loading } from "#controls";
 import { useCopy, useLocale } from "#locale";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Feature } from "@contract";
 import {
   ArrowUpRight,
-  Copy,
   Cpu,
   HardDrive,
   Layers,
@@ -117,15 +116,6 @@ export function LimitsEditor({ data }: { data: Installation }) {
   const [draft, edit] = useState(current);
   const [notice, notify] = useState<{ value: string; ok: boolean }>();
   const command = installCommand(data.instance, draft);
-  async function copyCommand() {
-    if (!command) return;
-    try {
-      await navigator.clipboard.writeText(command);
-      notify({ value: command, ok: true });
-    } catch {
-      notify({ value: command, ok: false });
-    }
-  }
   const rows = [
     ["cpu", Cpu, "%", 10, 100],
     ["memory", MemoryStick, "%", 10, 100],
@@ -205,10 +195,8 @@ export function LimitsEditor({ data }: { data: Installation }) {
         >
           {t.reset}
         </Button>
-        <Button variant="primary" disabled={!command} onClick={copyCommand}>
-          <Copy aria-hidden />
-          {t.copy}
-        </Button>
+        <CopyButton variant="primary" disabled={!command} value={command ?? ""} text={t.copy} done={t.copy}
+          onResult={(ok) => notify({ value: command ?? "", ok })} />
       </div>
     </>
   );

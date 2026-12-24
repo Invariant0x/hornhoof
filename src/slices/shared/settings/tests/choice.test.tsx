@@ -14,7 +14,7 @@ vi.mock("react", async (original) => {
     useState: (initial: unknown) => {
       if (!hooks.on) return actual.useState(initial);
       const own = cell(initial);
-      return [own.value, (next: unknown) => (own.value = next)];
+      return [own.value, (next: unknown) => (own.value = typeof next === "function" ? next(own.value) : next)];
     },
     useRef: (initial: unknown) => (hooks.on ? cell({ current: initial }).value : actual.useRef(initial)),
     useCallback: (run: () => void, deps: unknown[]) => (hooks.on ? run : actual.useCallback(run, deps)),
@@ -33,7 +33,7 @@ vi.mock("#locale", async (original) => {
   return { ...actual, useCopy: (words: typeof copy) => (hooks.on ? words.en : actual.useCopy(words)) };
 });
 const api = vi.hoisted(() => vi.fn<(path: string, init?: RequestInit) => Promise<unknown>>());
-vi.mock("#api", () => ({ api }));
+vi.mock("#api", async (original) => ({ ...(await original<object>()), api }));
 
 const base: Update = {
   current: "0.3.3", available: "2.0.0", fullInstall: false, auto: false, installing: false, waiting: false, error: null,

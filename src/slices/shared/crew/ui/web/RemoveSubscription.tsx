@@ -1,4 +1,4 @@
-import { Button, dialogStyles, Notice, Window } from "#controls";
+import { Button, ConfirmWindow, dialogStyles, Notice } from "#controls";
 import { useRef, useState } from "react";
 import { Trash2 } from "lucide-react";
 import type { Connection, CrewPanelProps, Directory } from "@contract";
@@ -59,20 +59,16 @@ export function RemoveSubscription({ data, item, change, locked, remove, done }:
         {words.removeSub}
       </Button>
       {asked && (
-        <Window size="note" title={words.removeTitle.replace("{name}", itemName(item))} onClose={busy ? () => {} : () => ask(false)}>
-          <div className={dialogStyles.consent}>
-            {left > 0 && <p className={dialogStyles.consentText}>{words.removeLeaves.replace("{n}", String(left))}</p>}
-            {error && <Notice error>{error}</Notice>}
-            <div className={dialogStyles.consentActions}>
-              <Button variant="ghost" disabled={busy} onClick={() => ask(false)}>
-                {words.cancel}
-              </Button>
-              <Button variant="danger" disabled={busy} onClick={() => void confirm()}>
-                {words.removeSub}
-              </Button>
-            </div>
-          </div>
-        </Window>
+        <ConfirmWindow
+          title={words.removeTitle.replace("{name}", itemName(item))}
+          confirm={words.removeSub}
+          busy={busy}
+          onCancel={() => ask(false)}
+          onConfirm={() => void confirm()}
+        >
+          {left > 0 && <p className={dialogStyles.consentText}>{words.removeLeaves.replace("{n}", String(left))}</p>}
+          {error && <Notice error>{error}</Notice>}
+        </ConfirmWindow>
       )}
     </>
   );

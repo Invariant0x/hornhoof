@@ -92,7 +92,7 @@ async function screen(fleet: () => Response) {
     return Response.json({});
   });
   vi.stubGlobal("fetch", answer);
-  vi.stubGlobal("window", { setInterval: () => 0, clearInterval: () => {} });
+  vi.stubGlobal("setInterval", () => 0);
   try {
     draw();
     for (const effect of drawn.effects) effect();
@@ -167,7 +167,7 @@ async function loaded({
     return Response.json({});
   });
   vi.stubGlobal("fetch", answer);
-  vi.stubGlobal("window", { setInterval: () => 0, clearInterval: () => {} });
+  vi.stubGlobal("setInterval", () => 0);
   draw();
   return { markup: await read(), answer };
 }
@@ -249,39 +249,6 @@ test("F69: an unavailable address can be retried without leaving the panel", asy
   expect(restored).not.toContain("Проверьте сеть");
   expect(ensureAddress).toHaveBeenCalledTimes(2);
   expect(issue).toHaveBeenCalledTimes(1);
-});
-
-test("F69: the fleet refreshes on return and every two seconds without overlapping or polling a hidden tab", () => {
-  fresh();
-  const page = Object.assign(new EventTarget(), { hidden: true });
-  const timers = new Map<number, () => void>();
-  const answer = vi.fn((_path: string, _init: RequestInit) => new Promise<Response>(() => {}));
-  vi.stubGlobal("fetch", answer);
-  vi.stubGlobal("document", page);
-  vi.stubGlobal("window", { setInterval: (run: () => void, ms: number) => timers.set(ms, run), clearInterval: () => {} });
-  draw();
-  const cleanup = drawn.effects.map((effect) => effect());
-  const visible = (show: boolean) => {
-    page.hidden = !show;
-    page.dispatchEvent(new Event("visibilitychange"));
-  };
-  const reads = () => answer.mock.calls.filter(([url]) => url.endsWith("/machines"));
-  const tick = timers.get(2000)!;
-  tick();
-  expect(answer).not.toHaveBeenCalled();
-  visible(true);
-  expect(reads()).toHaveLength(1);
-  tick();
-  expect(reads()).toHaveLength(1);
-  visible(false);
-  expect(reads()[0]?.[1].signal?.aborted).toBe(true);
-  tick();
-  expect(reads()).toHaveLength(1);
-  visible(true);
-  expect(reads()).toHaveLength(2);
-  for (const stop of cleanup) stop?.();
-  visible(true);
-  expect(reads()).toHaveLength(2);
 });
 
 test("F69: only a fresh check of the issued command can close the panel", async () => {

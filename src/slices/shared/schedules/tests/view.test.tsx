@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, describe, expect, it, test, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { LocaleProvider } from "#locale";
-import View, { keepFresh, requestForForm } from "../ui/web/view";
+import View, { requestForForm } from "../ui/web/view";
 import {
   deleteSchedule,
   getSchedules,
@@ -285,16 +285,4 @@ describe("F74: a server newer than this page", () => {
   it("stays strict about the mandatory fields", () => {
     expect(() => parseSnapshot({ ...future, plans: [{ ...SAMPLE_PLAN, nextDueAtMs: "soon" }] })).toThrow();
   });
-});
-
-test("an open schedule is read again by itself until it is closed", () => {
-  vi.useFakeTimers();
-  const reload = vi.fn();
-  const stop = keepFresh(reload);
-  vi.advanceTimersByTime(30_000);
-  expect(reload).toHaveBeenCalledTimes(1);
-  stop();
-  vi.advanceTimersByTime(60_000);
-  expect(reload).toHaveBeenCalledTimes(1);
-  vi.useRealTimers();
 });

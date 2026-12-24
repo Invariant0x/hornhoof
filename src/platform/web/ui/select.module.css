@@ -45,10 +45,6 @@ button.trigger[aria-haspopup="listbox"]:focus:not(:focus-visible) {
   outline: none;
 }
 
-button.trigger[aria-haspopup="listbox"][aria-invalid="true"] {
-  border-color: color-mix(in srgb, var(--ui-error) 70%, #081623);
-}
-
 button.trigger[aria-haspopup="listbox"]:disabled {
   opacity: 0.5;
   cursor: default;

@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, Copy, LoaderCircle, Plus, Unlink } from "lucide-react";
 import type { MachinesProps } from "@contract";
-import { Button, Field, Notice, Select } from "#controls";
+import { Button, ConfirmInline, Field, Notice, Select } from "#controls";
 import { useCopy, useLocale } from "#locale";
-import { ApiError } from "#api";
+import { ApiError, keepSame, pollVisible } from "#api";
 import {
   fleet,
   fleetCode,
@@ -195,34 +195,6 @@ function AddPanel(props: AddProps) {
   );
 }
 
-/** Each endpoint has one request at a time. Returning to the tab refreshes immediately. */
-function pollVisible(interval: number, read: (signal: AbortSignal) => Promise<void>) {
-  let active: AbortController | undefined;
-  function stop() {
-    active?.abort();
-    active = undefined;
-  }
-  async function update() {
-    if (globalThis.document?.hidden) return stop();
-    if (active) return;
-    const request = new AbortController();
-    active = request;
-    try {
-      await read(request.signal);
-    } finally {
-      if (active === request) active = undefined;
-    }
-  }
-  void update();
-  const timer = window.setInterval(update, interval);
-  globalThis.document?.addEventListener("visibilitychange", update);
-  return () => {
-    stop();
-    window.clearInterval(timer);
-    globalThis.document?.removeEventListener("visibilitychange", update);
-  };
-}
-
 function useFleet() {
   const [data, setData] = useState<Fleet>();
   const [error, setError] = useState<Message>();
@@ -231,7 +203,7 @@ function useFleet() {
     try {
       const next = await fleet(signal);
       if (signal.aborted) return;
-      setData((prior) => JSON.stringify(prior) === JSON.stringify(next) ? prior : next);
+      setData(keepSame<Fleet | undefined>(next));
       setError(undefined);
     } catch {
       if (!signal.aborted) setError("unavailable");
@@ -247,32 +219,21 @@ function MachineCard(props: {
 }) {
   const { machine, busy, act } = props;
   const t = useCopy(copy);
-  const [confirming, setConfirming] = useState(false);
   return (
     <div className={css.footer}>
       <span>{usedLine(t.taken, machine.used)}</span>
-      {canRevoke(machine) &&
-        (confirming ? (
-          <div className={css.row}>
-            <Button
-              variant="danger"
-              disabled={busy}
-              onClick={() => act(() => revokeMachine(machine.id), "machineRevoked")}
-            >
-              {t.confirm}
-            </Button>
-            <Button variant="ghost" disabled={busy} onClick={() => setConfirming(false)}>
-              {t.back}
-            </Button>
-          </div>
-        ) : (
-          <div className={css.row}>
-            <Button disabled={busy} onClick={() => setConfirming(true)}>
-              <Unlink />
-              {t.revokeMachine}
-            </Button>
-          </div>
-        ))}
+      {canRevoke(machine) && (
+        <div className={css.row}>
+          <ConfirmInline confirm={t.confirm} busy={busy} onConfirm={() => act(() => revokeMachine(machine.id), "machineRevoked")}>
+            {(ask) => (
+              <Button disabled={busy} onClick={ask}>
+                <Unlink />
+                {t.revokeMachine}
+              </Button>
+            )}
+          </ConfirmInline>
+        </div>
+      )}
     </div>
   );
 }

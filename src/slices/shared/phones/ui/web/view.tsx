@@ -7,6 +7,7 @@ import {
 import { ArrowLeft, Plus, X } from "lucide-react";
 import { Button, Notice } from "#controls";
 import { useCopy } from "#locale";
+import { pollVisible } from "#api";
 import type { Feature } from "@contract";
 import { registered, open, stop, problem, type Opened, type Problem, type Registered } from "./client";
 import { AddPhone } from "./AddPhone";
@@ -21,28 +22,14 @@ export function useOnlinePhones(active: boolean) {
   const [count, setCount] = useState(0);
   useEffect(() => {
     if (!active) return;
-    const controller = new AbortController();
-    let reading = false;
-    const update = async () => {
-      if (document.hidden || reading) return;
-      reading = true;
+    return pollVisible(5000, async (signal) => {
       try {
-        const { phones } = await registered(controller.signal);
-        if (!controller.signal.aborted) setCount(phones.filter((phone) => phone.online).length);
+        const { phones } = await registered(signal);
+        if (!signal.aborted) setCount(phones.filter((phone) => phone.online).length);
       } catch {
         // Keep the previous successful count across transient failures.
-      } finally {
-        reading = false;
       }
-    };
-    void update();
-    const timer = window.setInterval(update, 5000);
-    document.addEventListener("visibilitychange", update);
-    return () => {
-      controller.abort();
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", update);
-    };
+    });
   }, [active]);
   return count;
 }

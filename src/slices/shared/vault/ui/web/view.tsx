@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, errorText, ifStill } from "#api";
-import { Button, Notice, Loading } from "#controls";
+import { Button, ConfirmInline, Notice, Loading } from "#controls";
 import { useCopy, useLocale } from "#locale";
 import { words } from "./copy";
 import { EntryForm, path, type Entry } from "./entries";
@@ -17,7 +17,6 @@ type Panel =
   | { mode: "list" }
   | { mode: "add" }
   | { mode: "edit"; entry: Entry }
-  | { mode: "remove"; entry: Entry }
   | { mode: "log"; entry: Entry; lines: Line[] | null };
 
 export function Log({ name, lines }: { name: string; lines: Line[] }) {
@@ -119,27 +118,23 @@ export default function View() {
                     {entry.site}
                     {entry.login && `, ${entry.login}`}
                   </small>
-                  {panel.mode === "remove" && panel.entry.id === entry.id ? (
-                    <div className={s.actions}>
-                      <span>{t.removeAsk}</span>
-                      <Button variant="danger" disabled={busy} onClick={() => void send("DELETE", `/${entry.id}`)}>
-                        {t.remove}
-                      </Button>
-                      <Button onClick={() => show({ mode: "list" })}>{t.cancel}</Button>
-                    </div>
-                  ) : (
-                    <div className={s.actions}>
-                      <Button variant="ghost" onClick={() => openLog(entry)}>
-                        {t.log}
-                      </Button>
-                      <Button variant="ghost" onClick={() => show({ mode: "edit", entry })}>
-                        {t.change}
-                      </Button>
-                      <Button variant="ghost" onClick={() => show({ mode: "remove", entry })}>
-                        {t.remove}
-                      </Button>
-                    </div>
-                  )}
+                  <div className={s.actions}>
+                    <ConfirmInline question={t.removeAsk} confirm={t.remove} busy={busy} onConfirm={() => void send("DELETE", `/${entry.id}`)}>
+                      {(ask) => (
+                        <>
+                          <Button variant="ghost" onClick={() => openLog(entry)}>
+                            {t.log}
+                          </Button>
+                          <Button variant="ghost" onClick={() => show({ mode: "edit", entry })}>
+                            {t.change}
+                          </Button>
+                          <Button variant="ghost" onClick={ask}>
+                            {t.remove}
+                          </Button>
+                        </>
+                      )}
+                    </ConfirmInline>
+                  </div>
                 </li>
               ))}
             </ul>

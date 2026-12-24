@@ -1,4 +1,4 @@
-import { api } from "#api";
+import { api, keepSame, pollVisible } from "#api";
 import { Button, Notice, Window, dialogStyles } from "#controls";
 import { useCopy } from "#locale";
 import { RefreshCw } from "lucide-react";
@@ -20,7 +20,7 @@ export type Update = {
 type Choice = { auto?: boolean; install?: boolean };
 const address = "/api/shared/settings/update";
 
-/** Asked again every half minute: a restart into another version shows here, and the page loads that version's own. */
+/** Asked again every half minute while the page is seen: a restart into another version shows here, and the page loads that version's own. */
 function useUpdate() {
   const [update, set] = useState<Update | null>(null);
   const [refused, refuse] = useState<Choice>();
@@ -36,16 +36,12 @@ function useUpdate() {
         first.current ??= next.current;
         if (first.current !== next.current) location.reload();
       }
-      set(next);
+      set(keepSame<Update | null>(next));
     } catch {
       // The server is away for a restart, or this person may not ask: what was known stays.
     }
   }, []);
-  useEffect(() => {
-    void ask();
-    const timer = setInterval(() => void ask(), 30_000);
-    return () => clearInterval(timer);
-  }, [ask]);
+  useEffect(() => pollVisible(30_000, ask), [ask]);
   const choose = async (choice: Choice) => {
     try {
       await api(address, { method: "POST", body: JSON.stringify(choice) });

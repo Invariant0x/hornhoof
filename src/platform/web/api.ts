@@ -485,3 +485,37 @@ export function useResource<O, A>(api: A, load: (api: A, signal?: AbortSignal) =
   const state = record?.key === key ? record : undefined;
   return { data: state?.data ?? null, error: state?.error ?? null, busy, run };
 }
+
+/** Reads now and every `interval` while the page is seen: a hidden page asks nothing and drops the read under way,
+ * returning to it asks at once. One read at a time. Returns the way to stop. */
+export function pollVisible(interval: number, read: (signal: AbortSignal) => unknown) {
+  let active: AbortController | undefined;
+  function stop() {
+    active?.abort();
+    active = undefined;
+  }
+  async function update() {
+    if (globalThis.document?.hidden) return stop();
+    if (active) return;
+    const request = new AbortController();
+    active = request;
+    try {
+      await read(request.signal);
+    } finally {
+      if (active === request) active = undefined;
+    }
+  }
+  void update();
+  const timer = setInterval(() => void update(), interval);
+  globalThis.document?.addEventListener("visibilitychange", update);
+  return () => {
+    stop();
+    clearInterval(timer);
+    globalThis.document?.removeEventListener("visibilitychange", update);
+  };
+}
+
+/** A state update for a polled answer: one that says the same keeps the old object, and nothing is drawn again. */
+export function keepSame<T>(next: T): (now: T) => T {
+  return (now) => (JSON.stringify(now) === JSON.stringify(next) ? now : next);
+}

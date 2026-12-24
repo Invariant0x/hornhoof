@@ -1,0 +1,32 @@
+.search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  min-height: var(--ui-control-height);
+  border: 1px solid #395469;
+  background: #081623;
+  color: var(--ui-muted, #a3bdcf);
+}
+.search:focus-within {
+  outline: 2px solid var(--ui-accent, #9ae7ff);
+  outline-offset: -2px;
+}
+.search svg {
+  width: 17px;
+  height: 17px;
+  flex: none;
+}
+.search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ui-text, #e5f0fa);
+  font: inherit;
+  outline: none;
+}
+/* The row draws the one frame: the field's own focus ring would be a second inside it. */
+.search input:focus-visible {
+  outline: none;
+}

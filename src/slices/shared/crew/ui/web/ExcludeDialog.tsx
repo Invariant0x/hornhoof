@@ -1,4 +1,4 @@
-import { Button, Notice, Select, Window, dialogStyles } from "#controls";
+import { ConfirmWindow, Notice, Select, dialogStyles } from "#controls";
 import { useCopy, type Copy } from "#locale";
 import { useState } from "react";
 
@@ -8,7 +8,6 @@ type ExcludeCopy = {
   body: (name: string) => string;
   kept: string;
   confirm: string;
-  cancel: string;
   applying: string;
   successor: string;
   choose: string;
@@ -27,7 +26,6 @@ const copy: Copy<ExcludeCopy> = {
     body: (name) => `${name} loses access on every device.`,
     kept: "History stays. Unfinished tasks go to the first officer with the work done.",
     confirm: "Remove from crew",
-    cancel: "Cancel",
     applying: "Removing…",
     successor: "New first officer",
     choose: "Choose an agent",
@@ -46,7 +44,6 @@ const copy: Copy<ExcludeCopy> = {
     body: (name) => `${name} потеряет доступ на всех устройствах.`,
     kept: "История останется. Незавершённые задачи вместе со сделанной работой перейдут старпому.",
     confirm: "Исключить из команды",
-    cancel: "Отмена",
     applying: "Исключение…",
     successor: "Новый старпом",
     choose: "Выберите агента",
@@ -69,7 +66,6 @@ const copy: Copy<ExcludeCopy> = {
     body: (name) => `${name} perde o acesso em todos os dispositivos.`,
     kept: "O histórico fica. Tarefas inacabadas passam ao imediato com o que já foi feito.",
     confirm: "Remover da equipe",
-    cancel: "Cancelar",
     applying: "Removendo…",
     successor: "Novo imediato",
     choose: "Escolha um agente",
@@ -108,33 +104,30 @@ export function ExcludeDialog({
   const [successor, choose] = useState("");
   const second = person ? t.leaves(person.computers, person.subscriptions) : t.kept;
   return (
-    <Window size="note" title={t.title} onClose={busy ? () => {} : onCancel}>
-      <div className={dialogStyles.consent}>
-        <p className={dialogStyles.consentMeta}>{t.body(name)}</p>
-        {second && <p className={dialogStyles.consentMeta}>{second}</p>}
-        {!!person?.working && <p className={dialogStyles.consentMeta}>{t.working(person.working)}</p>}
-        {successors && (
-          <Select
-            aria-label={t.successor}
-            value={successor}
-            disabled={busy}
-            options={[
-              { value: "", label: `${t.successor}: ${t.choose}` },
-              ...successors.map((m) => ({ value: m.id, label: `${t.successor}: ${m.name}` })),
-            ]}
-            onChange={choose}
-          />
-        )}
-        {error && <Notice error>{error}</Notice>}
-        <div className={dialogStyles.consentActions}>
-          <Button variant="ghost" disabled={busy} onClick={onCancel}>
-            {t.cancel}
-          </Button>
-          <Button variant="danger" disabled={busy || (!!successors && !successor)} onClick={() => onConfirm(successor || undefined)}>
-            {busy ? t.applying : person ? t.person : t.confirm}
-          </Button>
-        </div>
-      </div>
-    </Window>
+    <ConfirmWindow
+      title={t.title}
+      confirm={busy ? t.applying : person ? t.person : t.confirm}
+      busy={busy}
+      blocked={!!successors && !successor}
+      onCancel={onCancel}
+      onConfirm={() => onConfirm(successor || undefined)}
+    >
+      <p className={dialogStyles.consentMeta}>{t.body(name)}</p>
+      {second && <p className={dialogStyles.consentMeta}>{second}</p>}
+      {!!person?.working && <p className={dialogStyles.consentMeta}>{t.working(person.working)}</p>}
+      {successors && (
+        <Select
+          aria-label={t.successor}
+          value={successor}
+          disabled={busy}
+          options={[
+            { value: "", label: `${t.successor}: ${t.choose}` },
+            ...successors.map((m) => ({ value: m.id, label: `${t.successor}: ${m.name}` })),
+          ]}
+          onChange={choose}
+        />
+      )}
+      {error && <Notice error>{error}</Notice>}
+    </ConfirmWindow>
   );
 }

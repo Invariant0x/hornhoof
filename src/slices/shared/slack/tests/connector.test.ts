@@ -15,7 +15,7 @@ vi.mock("react", async (original) => ({
   useState: () => [
     hooks.held,
     (value: unknown) => {
-      hooks.held = value;
+      hooks.held = typeof value === "function" ? value(hooks.held) : value;
     },
   ],
   useEffect: (effect: () => undefined | (() => void)) => {

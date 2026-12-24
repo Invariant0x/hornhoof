@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { ArrowRight, Check, Copy, ExternalLink, KeyRound, Monitor } from "lucide-react";
+import { ArrowRight, ExternalLink, KeyRound, Monitor } from "lucide-react";
 import type { ProviderLinkProps } from "@contract";
-import { Button, CutFrame, Field, Notice, Select, Loading } from "#controls";
+import { Button, CopyButton, CutFrame, Field, Notice, Select, Loading } from "#controls";
 import { ApiError } from "#api";
 import { useCopy } from "#locale";
 import {
@@ -107,7 +107,6 @@ export function LinkForm({
   const [picked, select] = useState(() => initialProfile(initialCatalog, kind, name, profileId).choice);
   const [pending, show] = useState<Pending>();
   const [error, report] = useState("");
-  const [copied, mark] = useState(false);
   const [deleting, confirmDelete] = useState(false);
   const [busy, wait] = useState(false);
   const [fetching, setFetching] = useState<Fetching>();
@@ -318,7 +317,6 @@ export function LinkForm({
         if (login.status === "waiting") {
           if (!validPage(login, kind)) throw Error(t.failed);
           show({ page: login, ticket: session, name: active.name });
-          mark(false);
           return;
         }
         if (login.status !== "connected") throw Error(t.failed);
@@ -349,16 +347,6 @@ export function LinkForm({
       confirmDelete(false);
     });
   }
-  async function copy() {
-    if (!page || !("code" in page)) return;
-    try {
-      await navigator.clipboard.writeText(page.code);
-      mark(true);
-    } catch {
-      report(t.manual);
-    }
-  }
-
   return (
     <form
       id={modelForm?"model-setup":undefined}
@@ -387,10 +375,8 @@ export function LinkForm({
           {"code" in page && (
             <div className={s.code}>
               <code id="device-code" dir="ltr">{page.code}</code>
-              <Button id="copy-code" onClick={copy} disabled={busy}>
-                {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
-                {copied ? t.copied : t.copy}
-              </Button>
+              <CopyButton id="copy-code" value={page.code} text={t.copy} done={t.copied} disabled={busy}
+                onResult={(ok) => { if (!ok) report(t.manual); }} />
             </div>
           )}
           {(!manual || !page.submitted) && (

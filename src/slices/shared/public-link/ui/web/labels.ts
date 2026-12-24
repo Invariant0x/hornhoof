@@ -5,7 +5,6 @@ export const tr = labels({
   "Сохранить": ["Save", "Salvar"],
   "Сохраняем…": ["Saving…", "Salvando…"],
   "Отмена": ["Cancel", "Cancelar"],
-  "Повторить": ["Retry", "Tentar novamente"],
   "Не удалось подключиться к адресу проекта. Повторяем подключение.": [
     "Could not connect to the project address. Reconnecting.",
     "Falha na conexão ao endereço do projeto. Reconectando.",

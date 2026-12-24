@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Button, CutFrame, Notice, Loading, messengerError } from "#controls";
+import { Button, CutFrame, MessengerPanel, Notice, Loading, messengerError, messengerStyles } from "#controls";
 import type { Code } from "./client";
 import { ENDPOINT } from "./connector";
 import { useSlackText } from "./copy";
@@ -14,10 +14,10 @@ export function SlackLink({ endpoint = ENDPOINT, paused = false }: SlackProps) {
   const [code, setCode] = useState<Code | null>(null);
   const off = busy || paused;
   if (!data) return <Loading text={t.loading} error={error && messengerError(t.errors, error)} />;
-  if (!data.app) return <p className={s.muted}>{t.noApp}</p>;
+  if (!data.app) return <p className={messengerStyles.muted}>{t.noApp}</p>;
   const link = data.link;
   return (
-    <CutFrame as="section" className={s.card} aria-label={t.title}>
+    <CutFrame as="section" className={messengerStyles.card} aria-label={t.title}>
       {link.state === "none" && (
         <>
           <Button variant="primary" disabled={off} onClick={() => void run((a) => a.issue()).then(setCode)}>
@@ -26,7 +26,7 @@ export function SlackLink({ endpoint = ENDPOINT, paused = false }: SlackProps) {
           {code && (
             <div className={s.code}>
               <p>{t.linkHint(code.instruction)}</p>
-              <p className={s.muted}>{t.expires}</p>
+              <p className={messengerStyles.muted}>{t.expires}</p>
             </div>
           )}
         </>
@@ -36,7 +36,7 @@ export function SlackLink({ endpoint = ENDPOINT, paused = false }: SlackProps) {
           <Button variant="primary" disabled={off} onClick={() => void run((a) => a.confirm(link.slackId))}>
             {t.confirm(link.slackId)}
           </Button>
-          <p className={s.muted}>{t.confirmHint}</p>
+          <p className={messengerStyles.muted}>{t.confirmHint}</p>
           <Button disabled={off} onClick={() => void run((a) => a.unlink())}>
             {t.unlink}
           </Button>
@@ -59,10 +59,9 @@ export function SlackLink({ endpoint = ENDPOINT, paused = false }: SlackProps) {
 export function ConnectPanel({ endpoint = ENDPOINT, paused = false }: SlackProps) {
   const t = useSlackText();
   return (
-    <div className={s.panel}>
-      <h2>{t.title}</h2>
+    <MessengerPanel title={t.title}>
       <OwnerPanel endpoint={endpoint} paused={paused} />
-    </div>
+    </MessengerPanel>
   );
 }
 

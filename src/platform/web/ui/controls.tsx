@@ -137,7 +137,12 @@ export { Tabs } from "./Tabs";
 export { Markdown } from "./Markdown";
 export { Files, byteSize, clock, fileRefused, kindOf, type ShownFile } from "./Files";
 export { Modal } from "./Modal";
-export { MessengerCard, messengerError, messengerWords, useMessengerOverview, type Connector, type MessengerCardProps } from "./Messenger";
+export { default as messengerStyles } from "./messenger.module.css";
+export { ConfirmInline, ConfirmWindow } from "./Confirm";
+export { CopyButton } from "./CopyButton";
+export { Portrait, initials } from "./Portrait";
+export { SearchField } from "./SearchField";
+export { MessengerCard, MessengerPanel, messengerError, messengerWords, useMessengerOverview, type Connector, type MessengerCardProps } from "./Messenger";
 
 /**
  * One row of an agent's card (Расписание, Входящие, Рабочие инструкции): a framed section whose header button

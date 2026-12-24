@@ -1,8 +1,8 @@
 import { tr } from "./labels";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { Globe, Copy, Check, Pencil, RefreshCw } from "lucide-react";
+import { Globe, Pencil } from "lucide-react";
 import type { Feature } from "@contract";
-import { Button, Card, Field, FieldRow, Notice } from "#controls";
+import { Button, Card, CopyButton, Field, FieldRow, Loading, Notice } from "#controls";
 import { api, ApiError } from "#api";
 import styles from "./link.module.css";
 
@@ -23,31 +23,20 @@ function errorMessage(e: unknown) {
 }
 
 function Address({ url }: { url: string }) {
-  const [copied, setCopied] = useState(false);
-  const [manual, show] = useState(false);
-  async function copy(button: HTMLButtonElement) {
-    try {
-      await navigator.clipboard.writeText(url);
-      show(false);
-      setCopied(true);
-    } catch {
-      const field = button.parentElement?.querySelector("input");
-      field?.focus();
-      field?.select();
-      show(true);
-    }
-  }
+  const [copied, set] = useState<boolean>();
   return (
     <>
       <FieldRow className={styles.address}>
         <Field label={tr("Адрес входа")} readOnly value={url} onFocus={(e) => e.currentTarget.select()} />
-        <Button onClick={(e) => void copy(e.currentTarget)} title={tr("Скопировать адрес")} aria-label={tr("Скопировать адрес")}>
-          {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
-        </Button>
+        <CopyButton value={url} title={tr("Скопировать адрес")} aria-label={tr("Скопировать адрес")}
+          onResult={(ok, button) => {
+            set(ok);
+            const field = ok ? undefined : button.parentElement?.querySelector("input");
+            field?.focus();
+            field?.select();
+          }} />
       </FieldRow>
-      <Notice>
-        {manual ? tr("Скопируйте выделенный адрес вручную.") : copied ? tr("Адрес скопирован") : ""}
-      </Notice>
+      <Notice>{copied === false ? tr("Скопируйте выделенный адрес вручную.") : copied ? tr("Адрес скопирован") : ""}</Notice>
     </>
   );
 }
@@ -97,9 +86,8 @@ export function Panel({ link, busy, issue, submit, refresh }: {
         </form>
       ) : link ? (
         <Address key={link.url} url={link.url} />
-      ) : !issue && <p role="status">{tr("Проверяем адрес…")}</p>}
-      {issue && <Notice error>{tr(issue)}</Notice>}
-      {issue && !link && <Button disabled={busy} onClick={refresh}><RefreshCw/>{tr("Повторить")}</Button>}
+      ) : <Loading text={tr("Проверяем адрес…")} error={issue && tr(issue)} onRetry={refresh} />}
+      {link && issue && <Notice error>{tr(issue)}</Notice>}
     </Card>
   );
 }
