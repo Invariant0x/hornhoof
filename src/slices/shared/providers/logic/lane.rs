@@ -619,12 +619,11 @@ pub(super) struct NativeLane {
 /// system place of its client, so it does not pile up in the conversation.
 pub(super) const STANDING: &str = "standing.md";
 
-/// Keeps `text` for the next start of the line of `agent`; a line that is up is left as it is. A write that
-/// fails costs nothing but the room: the letter carries what the line was not started with.
-pub(super) fn stand(profile: &str, agent: &str, cli: Cli, task: Option<&str>, text: &str) {
-    if let Ok(own) = temp_dir(&lane_dir(profile, agent, cli, task)) {
-        let _ = own.write(STANDING, text.as_bytes(), 0o600);
-    }
+/// Keeps `text` for the next start of the line of `agent`; an OpenCode line that is up with such a file reads
+/// it anew for every request. `false`: not written, and the letter carries what the line does not have.
+pub(super) fn stand(profile: &str, agent: &str, cli: Cli, task: Option<&str>, text: &str) -> bool {
+    temp_dir(&lane_dir(profile, agent, cli, task))
+        .is_ok_and(|own| own.write(STANDING, text.as_bytes(), 0o600).is_ok())
 }
 
 fn owned(args: &[&str]) -> impl Iterator<Item = String> {
@@ -1026,6 +1025,10 @@ impl NativeLane {
     /// the start has it, and the next start is right.
     pub(super) fn knows(&self, part: &str) -> bool {
         self.standing.contains(part)
+    }
+    /// The line was started with a [`STANDING`] file.
+    pub(super) fn stood(&self) -> bool {
+        !self.standing.is_empty()
     }
     pub(super) fn cli(&self) -> Cli {
         self.cli
