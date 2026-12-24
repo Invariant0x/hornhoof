@@ -819,8 +819,10 @@ span.photo {
   color: var(--ui-muted);
 }
 .branch {
+  /* The line to a row is as long as the row stands off: it ends on the row. */
+  --reach: var(--ui-space-24);
   position: relative;
-  padding: var(--ui-space-6) 0 0 var(--ui-space-24);
+  padding: var(--ui-space-6) 0 0 var(--reach);
   margin-left: var(--ui-space-16);
 }
 .branch::before,
@@ -828,7 +830,7 @@ span.photo {
   position: absolute;
   left: 0;
   top: 0;
-  width: 16px;
+  width: var(--reach);
   height: 24px;
   border-color: var(--ui-line-strong);
   border-style: solid;
@@ -941,11 +943,8 @@ span.photo {
 }
 @container crew (max-width:645px) {
   .branch {
-    padding-left: var(--ui-space-12);
+    --reach: var(--ui-space-12);
     margin-left: var(--ui-space-8);
-  }
-  .branch::before {
-    width: 9px;
   }
   .roster .node,
   .roster .ownerNode {

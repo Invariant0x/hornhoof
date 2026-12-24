@@ -34,6 +34,7 @@ type Words = {
   groupName: string;
   createFailed: string;
   departments: string;
+  /** A group's count: the server names its agents, never the people in it. */
   members: (count: number) => string;
   outsider: string;
   showAll: string;
@@ -78,7 +79,7 @@ export const workChatCopy: Copy<Words> = {
     groupName: "Group name",
     createFailed: "Could not create the group.",
     departments: "Departments",
-    members: (count) => (count === 1 ? "1 member" : count + " members"),
+    members: (count) => (count === 1 ? "1 agent" : count + " agents"),
     outsider: "Not in this group",
     showAll: "Show in full",
     toChats: "Back to chats",
@@ -120,7 +121,7 @@ export const workChatCopy: Copy<Words> = {
     departments: "Отделы",
     members: (count) => {
       const rule = new Intl.PluralRules("ru").select(count);
-      return count + (rule === "one" ? " участник" : rule === "few" ? " участника" : " участников");
+      return count + (rule === "one" ? " агент" : rule === "few" ? " агента" : " агентов");
     },
     outsider: "Не из этой группы",
     showAll: "Показать полностью",
@@ -161,7 +162,7 @@ export const workChatCopy: Copy<Words> = {
     groupName: "Nome do grupo",
     createFailed: "Não foi possível criar o grupo.",
     departments: "Departamentos",
-    members: (count) => (count === 1 ? "1 participante" : count + " participantes"),
+    members: (count) => (count === 1 ? "1 agente" : count + " agentes"),
     outsider: "Fora deste grupo",
     showAll: "Mostrar tudo",
     toChats: "Voltar às conversas",
