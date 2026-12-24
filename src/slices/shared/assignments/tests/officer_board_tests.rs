@@ -50,6 +50,19 @@ fn a_reply_adds_what_is_allowed_and_leaves_out_the_rest() {
     assert_eq!(next["items"][1]["acceptanceCriteria"], "Totals match");
 }
 
+/// A task added by the answer is named by its number, one on the board by its id; a change may set the list.
+#[test]
+fn a_reply_says_what_a_task_follows() {
+    super::super::super::ensure_catalog();
+    let reply = r#"{"action":"tasks","add":[{"goalId":"data","title":"Count","ownerIds":["dev"],"after":["a"]},
+        {"goalId":"data","title":"Check","ownerIds":["dev"],"after":[1]}],
+        "change":[{"id":"a","after":["x"]}]}"#;
+    let next = apply(reply, &board(), &[&dev()], 7).0.unwrap();
+    assert_eq!(next["items"][0]["after"], json!(["x"]));
+    assert_eq!(next["items"][1]["after"], json!(["a"]));
+    assert_eq!(next["items"][2]["after"], json!(["officer-7-0"]));
+}
+
 #[test]
 fn a_reply_without_an_allowed_task_changes_nothing() {
     super::super::super::ensure_catalog();

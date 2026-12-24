@@ -470,6 +470,8 @@ export type WorkItem = {
   /** A task with code: it gets its own copy of the ship's repository. */
   code?: boolean;
   reason?: string;
+  /** The tasks this one follows: the graph draws them, nothing waits for them. */
+  after?: string[];
 };
 export type Subgoal = { id: string; title: string; reason: string };
 export type AssignmentsProps = Partial<Feature> & {

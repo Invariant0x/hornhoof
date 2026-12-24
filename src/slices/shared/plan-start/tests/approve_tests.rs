@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 const PLAN: &str = r#"{"title":"Shop","result":"It sells","branches":[{"title":"Site","reason":"to sell","tasks":[
 {"title":"Pages","detail":"d","criteria":"c","difficulty":"3","role":"Developer","skills":["web"],"area":"software"},
 {"title":"Words","detail":"d","role":"анна","skills":[],"area":""},
-{"title":"Money","detail":"d","role":"Captain"},
+{"title":"Money","detail":"d","role":"Captain","after":["1",2,"0","x"]},
 {"title":"Tests","detail":"d","role":"developer","skills":["web","tests"]}]}],
 "departments":[{"name":"Build","purpose":"p","lead":"1","tasks":["1"]}]}"#;
 
@@ -39,6 +39,8 @@ fn people_aboard_are_used_and_a_new_role_is_one_newcomer() {
         [json!({ "id": "x-r1", "role": "Developer", "skills": ["web", "tests"] })]
     );
     assert_eq!(planned.departments[0]["leadId"], "x-r1");
+    assert_eq!(planned.tasks[2]["after"], json!(["x-t1", "x-t2"]));
+    assert!(planned.tasks[0].get("after").is_none());
     assert_eq!(planned.tasks[0]["difficulty"], 3);
     assert!(planned.software);
 }

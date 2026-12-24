@@ -8,6 +8,8 @@
   --ui-text: #e5f0fa;
   --ui-muted: #a3bdcf;
   --ui-line: #294356;
+  /* The light of what is chosen or running. */
+  --ui-glow: drop-shadow(0 0 5px #9ae7ff99);
   --ui-surface: #142c40;
   --ui-elevated: #102133;
   --ui-font: Onest, sans-serif;

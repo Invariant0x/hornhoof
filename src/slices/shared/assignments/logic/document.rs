@@ -26,6 +26,8 @@ struct Task {
     #[serde(default, deserialize_with = "object_only")]
     acceptance: Option<acceptance::Acceptance>,
     reason: Option<String>,
+    /// The tasks this one follows. The graph draws them; no rule here stands on them.
+    after: Option<Vec<String>>,
     #[serde(default, deserialize_with = "object_only")]
     handoff: Option<Mark>,
     /// Written by earlier versions ("with code"): kept as it is; every task now works in a copy.
@@ -433,6 +435,10 @@ pub(super) fn save(
             || task.detail.chars().count() > 8000
             || task.owner_ids.len() > 100
             || task.reason.as_ref().is_some_and(|s| s.len() > 8000)
+            || task
+                .after
+                .as_ref()
+                .is_some_and(|ids| ids.len() > 100 || ids.iter().any(|id| id.len() > 100))
             || task.due_on.as_deref().is_some_and(|s| !valid_day(s))
             || task.priority.is_some_and(|s| s != "high" && s != "normal")
             || !matches!(
@@ -601,6 +607,21 @@ mod tests {
     }
     fn work(id: &str, status: &str, owners: &[&str]) -> Value {
         json!({"id":id,"title":"Report","detail":"d","ownerIds":owners,"status":status})
+    }
+
+    #[test]
+    fn a_task_names_what_it_follows_as_a_list_of_ids() {
+        let mut after = task();
+        after["after"] = json!(["gone"]);
+        assert!(save(&user(true), &board(json!([])), board(json!([after]))).is_ok());
+        for wrong in [json!("first"), json!([1]), json!(["x".repeat(101)])] {
+            let mut bad = task();
+            bad["after"] = wrong.clone();
+            assert!(
+                save(&user(true), &board(json!([])), board(json!([bad]))).is_err(),
+                "{wrong}"
+            );
+        }
     }
 
     #[test]
