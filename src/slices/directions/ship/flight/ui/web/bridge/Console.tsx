@@ -159,23 +159,25 @@ export function useFlightSeconds(paused: boolean, elapsedSeconds?: number, fligh
   return flightStarted ? Math.max(0, hosted ? elapsedSeconds : standalone) : 0;
 }
 
+/** No host clock: the count is the clock's own. */
+const ownCount = () => undefined;
+
 export function Clock({
   state,
   paused,
   toggle,
-  elapsedSeconds,
-  seconds,
+  useElapsedSeconds = ownCount,
   canPause = true,
 }: {
   state: Pilot;
   paused: boolean;
   toggle: () => void;
-  elapsedSeconds?: number;
-  seconds?: number;
+  useElapsedSeconds?: () => number | undefined;
   canPause?: boolean;
 }) {
-  const controlled = seconds ?? elapsedSeconds;
-  const active = useFlightSeconds(paused, controlled, state.flightStarted);
+  const active = useFlightSeconds(paused, useElapsedSeconds(), state.flightStarted);
+  // The 3D scene and the route arc read it each frame.
+  state.flightSeconds = active;
   return (
     <div className={styles.clock} data-frozen={paused}>
       <button

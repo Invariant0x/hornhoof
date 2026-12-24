@@ -1,6 +1,6 @@
 import Phones, { useOnlinePhones } from "../../slices/shared/phones/ui/web/view";
 import { flushSync } from "react-dom";
-import { useState, useEffect, useMemo, useRef, useCallback, type ComponentProps } from "react";
+import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { useCopy, useLocale } from "#locale";
 import { Button, Notice, Window } from "#controls";
 import { listModels, periodLabel, readTokens, retryHandIn, runtimeFacts, useClientUpdates, useUsage, useSignIns, sameKind, twinOf, withNoTelemetry, ProviderLink, request } from "../../slices/shared/providers/ui/web";
@@ -98,12 +98,6 @@ const pictures: Record<string, string> = {
   cook: "50% 50%",
   botanist: "100% 50%",
 };
-
-/** The Bridge shows the company's time, so the tick draws it and not the whole host. */
-function TimedBridge({ useSeconds, ...bridge }: ComponentProps<typeof Bridge> & { useSeconds: () => number }) {
-  const seconds = useSeconds();
-  return <Bridge {...bridge} elapsedSeconds={bridge.flightStarted ? seconds : 0} />;
-}
 
 export default function Preview({ server, logout }: { server?: Project; logout?: () => void }) {
   const { language } = useLocale();
@@ -1296,7 +1290,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
           unread={comms.unread}
         />
       ) : world === undefined ? null : (
-      <TimedBridge
+      <Bridge
         connectSubscription={!connected && canLink ? () => go("add") : undefined}
         account={
           server?.session.user ? { name: server.session.user.name, owner, logout } : undefined
@@ -1317,7 +1311,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
         paused={clock.paused}
         setPaused={clock.request}
         flightStarted={inFlight}
-        useSeconds={clock.useSeconds}
+        useElapsedSeconds={clock.useSeconds}
         canPause={inFlight && clock.canControl}
         meetingIds={meetingIds}
         voice={canLink && server?.session.user ? bridgeVoice : undefined}
