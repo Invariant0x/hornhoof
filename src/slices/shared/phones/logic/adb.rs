@@ -407,11 +407,18 @@ impl Adb {
         let said = self.server("host:mdns:services", LIST_TIMEOUT).await?;
         Ok(services(&said.unwrap_or_default()))
     }
-    /// Pairs with the phone showing a code at `address`. `None`: the phone did not take it.
+    /// Pairs with the phone showing a code at `address`. `None`: the phone did not take it. `NotSeen`: no phone
+    /// answers there, as the server says itself or as its silence tells (it waits longer than we do).
     pub async fn pair(&self, address: std::net::SocketAddr, code: &str) -> Result<Option<String>> {
         let service = format!("host:pair:{code}:{address}");
-        let said = self.server(&service, CMD_TIMEOUT).await?;
-        Ok(said.as_deref().and_then(paired_as))
+        let said = match self.server(&service, CMD_TIMEOUT).await {
+            Err(Error::Timeout) => return Err(Error::NotSeen),
+            said => said?,
+        };
+        match said {
+            Some(said) if said.contains("Unable to start pairing client") => Err(Error::NotSeen),
+            said => Ok(said.as_deref().and_then(paired_as)),
+        }
     }
     /// Asks the ADB server to connect there; whether it did, the list of devices tells.
     pub async fn connect(&self, address: std::net::SocketAddr) -> Result<()> {

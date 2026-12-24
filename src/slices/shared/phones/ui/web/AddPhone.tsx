@@ -1,6 +1,6 @@
 // The window of connecting a phone: a QR the phone scans and, beside it, the six digits it shows instead. Whichever
 // the phone gets first, it is paired, added and the window closes.
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { renderSVG } from "uqr";
 import { ApiError } from "#api";
 import { Button, Field, Notice } from "#controls";
@@ -11,6 +11,8 @@ import s from "./addPhone.module.css";
 
 /** How often the computer is asked whether the phone that scanned the QR is there. */
 const LOOK_MS = 2000;
+/** How long the QR is given to be scanned before the person is told that no phone answers. */
+const QR_WAIT_MS = 30_000;
 
 function random() {
   const bytes = crypto.getRandomValues(new Uint8Array(8));
@@ -18,7 +20,7 @@ function random() {
 }
 
 /** The QR of Android's "Pair device with QR code": the phone announces itself under this name, with this password. */
-function useQr(onDone: () => void, failed: (why: Problem) => void) {
+function useQr(onDone: () => void, failed: (why: Problem) => void, say: (why: Problem) => void) {
   const [secret] = useState(() => ({ service: "hornhoof-" + random(), code: random() }));
   const [off, setOff] = useState(false);
   const image = useMemo(() => {
@@ -28,6 +30,8 @@ function useQr(onDone: () => void, failed: (why: Problem) => void) {
   useEffect(() => {
     let timer = 0;
     let gone = false;
+    let said = false;
+    const since = Date.now();
     const look = async () => {
       try {
         if (!document.hidden) {
@@ -41,9 +45,13 @@ function useQr(onDone: () => void, failed: (why: Problem) => void) {
           if (!gone) setOff(true);
           return;
         }
-        // Not scanned yet is not seen; anything else the person is told.
+        // Not scanned yet is not seen: that is told only after the wait, anything else at once.
         const why = problem(error);
         if (!gone && why !== "not_seen") failed(why);
+        else if (!gone && !said && Date.now() - since >= QR_WAIT_MS) {
+          said = true;
+          say(why);
+        }
       }
       if (!gone) timer = window.setTimeout(look, LOOK_MS);
     };
@@ -53,7 +61,7 @@ function useQr(onDone: () => void, failed: (why: Problem) => void) {
       gone = true;
       window.clearTimeout(timer);
     };
-  }, [secret, onDone, failed]);
+  }, [secret, onDone, failed, say]);
   return off ? undefined : image;
 }
 
@@ -65,14 +73,21 @@ function useCode(onDone: () => void) {
   // What the person is asked for beside the code: the address under it, or, once paired, the address of the page.
   const [ask, setAsk] = useState<"pairing" | "connect">();
   const failed = useCallback((why: Problem) => {
-    if (why === "not_seen") setAsk("pairing");
-    else if (why === "paired_unseen") {
+    if (why === "paired_unseen") {
+      setIssue(undefined);
       setAsk("connect");
       setAddress("");
     } else {
+      if (why === "not_seen") setAsk((step) => step ?? "pairing");
       setIssue(why);
       if (why === "code") setCode("");
     }
+  }, []);
+  // What the QR says after its wait covers no reason already shown, and nothing once the phone is paired.
+  const step = useRef(ask);
+  step.current = ask;
+  const say = useCallback((why: Problem) => {
+    if (step.current !== "connect") setIssue((old) => old ?? why);
   }, []);
   async function send(body: Pairing) {
     setWaiting(true);
@@ -96,13 +111,13 @@ function useCode(onDone: () => void) {
     if (ask === "connect") void send({ address: address.trim() });
     else if (code.length === 6) void send({ code, address: address.trim() });
   }
-  return { code, address, setAddress, waiting, issue, ask, typed, submit, failed };
+  return { code, address, setAddress, waiting, issue, say, ask, typed, submit, failed };
 }
 
 export function AddPhone({ onDone }: { onDone: () => void }) {
   const t = useCopy(copy);
   const by = useCode(onDone);
-  const qr = useQr(onDone, by.failed);
+  const qr = useQr(onDone, by.failed, by.say);
   return (
     <section className={s.addPanel} aria-label={t.addPhoneTitle} data-no-qr={!qr || undefined}>
       <h4>{t.addPhoneTitle}</h4>

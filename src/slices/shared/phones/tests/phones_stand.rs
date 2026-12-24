@@ -35,6 +35,8 @@ struct Network {
     announced: String,
     /// The code a phone takes, and the list of devices once it has paired.
     takes: (String, String),
+    /// An address where no phone answers a pairing, and what adb says of it; nothing: it never answers.
+    deaf: (String, String),
     /// Addresses adb was asked to connect to.
     connected: Vec<String>,
 }
@@ -50,11 +52,20 @@ impl Network {
             return okay(&self.announced);
         }
         if let Some(to) = word.strip_prefix("host:connect:") {
+            if to == self.deaf.0 {
+                return Err(Error::Timeout);
+            }
             self.connected.push(to.to_owned());
             return okay(&format!("connected to {to}"));
         }
         let asked = word.strip_prefix("host:pair:").ok_or(Error::Unavailable)?;
         let (code, to) = asked.split_once(':').ok_or(Error::Unavailable)?;
+        if to == self.deaf.0 {
+            return match self.deaf.1.as_str() {
+                "" => Err(Error::Timeout),
+                said => okay(said),
+            };
+        }
         if code != self.takes.0 {
             return Ok(b"OKAYFAIL0016Failed: Wrong password".to_vec());
         }
@@ -95,6 +106,10 @@ impl Stand {
     /// A phone that pairs by this code, and what adb lists after it.
     pub(super) fn takes(&self, code: &str, list: &str) {
         self.network.lock().unwrap().takes = (code.to_owned(), list.to_owned());
+    }
+    /// No phone answers a pairing at this address; `said` is what adb says of it, empty when it says nothing.
+    pub(super) fn deaf(&self, address: &str, said: &str) {
+        self.network.lock().unwrap().deaf = (address.to_owned(), said.to_owned());
     }
     pub(super) fn connected(&self) -> Vec<String> {
         self.network.lock().unwrap().connected.clone()
