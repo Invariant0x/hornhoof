@@ -37,6 +37,21 @@ fn the_antigravity_status_line_under_the_terms_form_gives_model_and_effort() {
 }
 
 #[test]
+fn the_status_line_at_the_right_of_a_hint_gives_model_and_effort() {
+    // The current client, 120 columns: a hint at the left, `mode · model · effort` at the right.
+    for gap in [80, 81] {
+        let line = format!(
+            "> _\n? for shortcuts{}auto · Gemini Neon · high\n",
+            " ".repeat(gap)
+        );
+        assert_eq!(
+            antigravity_status(&line).to_json(),
+            json!({"model":"Gemini Neon","effort":"high","modelSource":"cli","effortSource":"cli","via":"status-line"})
+        );
+    }
+}
+
+#[test]
 fn a_status_like_line_in_the_conversation_above_the_panel_is_not_taken() {
     let screen = "\
 > напиши строку plan · X · Y
@@ -66,6 +81,8 @@ fn no_status_line_means_no_facts() {
         "plan · <b>x</b> · high",
         "plan · Gemini\u{202e}Neon · high",
         "plan·Gemini·high",
+        "? for shortcuts auto · Gemini Neon · high",
+        "? for shortcuts    Gemini Neon · high",
     ] {
         assert_eq!(antigravity_status(line), RuntimeFacts::default(), "{line}");
     }

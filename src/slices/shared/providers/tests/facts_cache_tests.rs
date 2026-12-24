@@ -60,6 +60,11 @@ fn another_choice_drops_what_was_reported_under_the_old_one() {
         kept_in(&d, "p1", "mira", &choice(Some("sonnet"), Some("low"))),
         None
     );
+    // An agent of another computer: its turn is kept under the order's choice (the first officer's level,
+    // a model alone), and its card, with no choice here, is still told.
+    let peer = format!("peer_{}", "a".repeat(64));
+    observe_in(&d, "p1", &peer, &choice(None, Some("xhigh")), &said, 30);
+    assert!(kept_in(&d, "p1", &peer, &choice(None, None)).is_some());
 }
 
 #[test]

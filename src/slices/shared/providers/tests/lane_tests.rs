@@ -1380,6 +1380,23 @@ async fn antigravity_status_line_the_mirror_sees_is_kept_without_a_card_and_told
             "via": "status-line"
         })
     );
+    // The ship's card asks by the machine's road, under the alias, also with no live line here.
+    let peer = alias(1);
+    let said = RuntimeFacts::reported(
+        Some("Gemini Neon".into()),
+        Some("high".into()),
+        runtime_facts::Via::StatusLine,
+    );
+    facts_cache::observe(&rig.target.id, &peer, &auto, &said);
+    let facts = json!({"agentId":peer,"action":"facts"});
+    let told = view_as(&restarted, &rig, facts, true).await.unwrap();
+    assert_eq!(told["model"], "Gemini Neon", "{told}");
+    assert_eq!(told["modelSource"], "cli-cached", "{told}");
+    let member = json!({"agentId":"mira","action":"facts"});
+    assert_eq!(
+        view_as(&restarted, &rig, member, true).await.unwrap_err(),
+        StatusCode::FORBIDDEN
+    );
     app.lanes.revoke_profile(&rig.target.id).await;
 }
 

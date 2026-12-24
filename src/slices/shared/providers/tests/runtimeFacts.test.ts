@@ -19,6 +19,13 @@ test("F46: the facts of a work are asked from /session without attach or a conne
   expect(JSON.parse(String(init.body))).toEqual({ expectedProfile: "p1a", agentId: "mira", action: "facts" });
 });
 
+test("an agent on another computer is asked about by that computer's base", async () => {
+  const fetchMock = answer({});
+  const base = "/api/shared/machines/" + "a".repeat(64) + "/providers";
+  await runtimeFacts("main", "mira", undefined, base);
+  expect((fetchMock.mock.calls[0] as unknown as [string])[0]).toBe(base + "/session");
+});
+
 test("each value keeps its own source: a kept model and the assigned effort", async () => {
   const told = { model: "claude-opus-5-5", effort: "high", modelSource: "cli-cached", effortSource: "setting", via: "journal", confirmedAt: 5 };
   answer(told);

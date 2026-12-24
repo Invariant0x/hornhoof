@@ -37,20 +37,22 @@ export function TerminalPage({ title, children }: { title: string; children: Rea
   );
 }
 
-/**
- * "Sign in again" on the agent's console: for the owner of this computer (`canLink`) and only for a subscription
- * that lives on it.
- */
+/** "Sign in again" on the agent's console: for the owner (`canLink`), on whichever computer the subscription lives. */
 export function signInFor(directory: Directory, memberId: string, canLink: boolean, signIn: (account: Connection) => void) {
-  const account = ownAccount(directory, memberId, canLink);
+  const account = accountOf(directory, memberId, canLink);
   return account && (() => signIn(account));
 }
 
-/** The agent's subscription, when the viewer owns the computer it lives on (`canLink`). */
+/** The agent's subscription, when it lives on this computer: the versions of its client are told here only. */
 export function ownAccount(directory: Directory, memberId: string, canLink: boolean) {
+  const account = accountOf(directory, memberId, canLink);
+  return account?.machineId === "local" ? account : undefined;
+}
+
+function accountOf(directory: Directory, memberId: string, canLink: boolean) {
   const id = directory.members.find((m) => m.id === memberId)?.subscriptionId;
   const account = directory.subscriptions.find((s) => s.id === id);
-  return canLink && account?.profileId && account.machineId === "local" ? account : undefined;
+  return canLink && account?.profileId ? account : undefined;
 }
 
 type SetupState = {

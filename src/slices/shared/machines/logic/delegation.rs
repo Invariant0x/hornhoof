@@ -333,8 +333,9 @@ pub(super) fn validate_for(path: &str, body: &Value, on_machine: bool) -> Result
                     "paste",
                     "atThreshold",
                 ],
-                // F73: the ship's duty engineer, on its own machine of the fleet only.
-                "screen" if on_machine => &["action", "expectedProfile", "agentId"],
+                // F73: the ship's duty engineer, on its own machine of the fleet only. F46: the card reads
+                // what its agent there runs with.
+                "screen" | "facts" if on_machine => &["action", "expectedProfile", "agentId"],
                 "press" if on_machine => &[
                     "action",
                     "expectedProfile",

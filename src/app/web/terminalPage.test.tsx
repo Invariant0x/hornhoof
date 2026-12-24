@@ -139,10 +139,15 @@ describe("F45: signing in again from the console", () => {
     expect(previewSrc).toMatch(/onSignIn=\{signInFor\(directory, terminalId, canLink, signInAgain\)\}/);
   });
 
-  it("is not offered to a non-owner, for another computer, without a profile or a subscription", () => {
+  it("is offered for a subscription on another computer too", () => {
+    const signIn = vi.fn();
+    signInFor(team({ machineId: "far" }), "kai", true, signIn)?.();
+    expect(signIn).toHaveBeenCalledWith({ ...account, machineId: "far" });
+  });
+
+  it("is not offered to a non-owner, without a profile or a subscription", () => {
     const signIn = vi.fn();
     expect(signInFor(team(), "kai", false, signIn)).toBeUndefined();
-    expect(signInFor(team({ machineId: "far" }), "kai", true, signIn)).toBeUndefined();
     expect(signInFor(team({ profileId: undefined }), "kai", true, signIn)).toBeUndefined();
     expect(signInFor(team(), "nobody", true, signIn)).toBeUndefined();
   });

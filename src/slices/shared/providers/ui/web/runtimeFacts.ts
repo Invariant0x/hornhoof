@@ -14,10 +14,11 @@ const reported = (s?: FactSource) => s === "cli" || s === "cli-cached";
  * F46 v2: the model and effort of this work, for a card with or without a terminal. Each value has its source:
  * `cli` (the live line's CLI said it), `cli-cached` (it said so before; `confirmedAt` is when) or `setting` (the
  * assignment the CLI is given). Only reads: no attach, no connection. A value nobody knows is left out.
+ * `base` is the provider API of the installation the profile is on (see `providerBackend`).
  */
-export async function runtimeFacts(profile: string, agentId: string, signal?: AbortSignal): Promise<RuntimeFacts> {
+export async function runtimeFacts(profile: string, agentId: string, signal?: AbortSignal, base = endpoint): Promise<RuntimeFacts> {
   const reply = await request<Record<string, unknown> | null>(
-    endpoint + "/session",
+    base + "/session",
     { expectedProfile: profile, agentId, action: "facts" },
     signal,
   );
