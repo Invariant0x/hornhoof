@@ -13,7 +13,7 @@ use std::{
     net::{IpAddr, Ipv4Addr},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU16, Ordering::SeqCst},
+        atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering::SeqCst},
     },
     time::Duration,
 };
@@ -169,6 +169,7 @@ struct Turn {
     first: AtomicBool,
     cancel: watch::Receiver<bool>,
     status: AtomicU16,
+    asked: AtomicU32,
     schema: Option<Arc<Value>>,
     /// The signal's sender of a turn nobody here began ([`Turn::typed`]).
     _own: Option<watch::Sender<bool>>,
@@ -199,6 +200,7 @@ impl Turn {
             first: AtomicBool::new(false),
             cancel,
             status: AtomicU16::new(0),
+            asked: AtomicU32::new(0),
             schema: None,
             _own: Some(own),
         }
@@ -364,6 +366,7 @@ impl Gateway {
             first: AtomicBool::new(true),
             cancel,
             status: AtomicU16::new(0),
+            asked: AtomicU32::new(0),
             schema,
             _own: None,
         };
@@ -378,6 +381,19 @@ impl Gateway {
             .unwrap_or_else(|e| e.into_inner())
             .take()
             .map_or(0, |t| t.status.load(SeqCst))
+    }
+
+    /// The requests the turn has had so far, and whether one is still being answered (`serve` holds the turn
+    /// while it does).
+    pub(super) fn requests(&self) -> (u32, bool) {
+        self.inner
+            .slot
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .map_or((0, false), |t| {
+                (t.asked.load(SeqCst), Arc::strong_count(t) > 1)
+            })
     }
 
     pub(super) fn stop(&self) {
@@ -603,7 +619,9 @@ async fn serve(g: Arc<Inner>, mut s: TcpStream) {
     }
     let turn = {
         let mut slot = g.slot.lock().unwrap_or_else(|e| e.into_inner());
-        slot.get_or_insert_with(|| Arc::new(Turn::typed())).clone()
+        let turn = slot.get_or_insert_with(|| Arc::new(Turn::typed()));
+        turn.asked.fetch_add(1, SeqCst);
+        turn.clone()
     };
     // In a pause nothing goes, whoever asks.
     let Some(turn) = Some(turn).filter(|t| !pause::is_paused() && !*t.cancel.borrow()) else {

@@ -1108,6 +1108,10 @@ while True:
                 # A new session's first message: OpenCode asks the model for its title too.
                 ask("Title for: " + prompt)
             text = ask(prompt)
+            if "TOOL" in prompt:
+                # A long tool run between two requests of one answer.
+                time.sleep(12)
+                text = ask(prompt)
             if "TWICE" in prompt:
                 ask(prompt)
             s["messages"][-1]["parts"] = [{"type": "text", "text": text}]
@@ -1220,6 +1224,31 @@ async fn an_opencode_turn_goes_through_the_lanes_gateway_and_its_answer_comes_fr
     lane.gateway.as_ref().expect("the lane's gateway").stop();
     assert!(lane.ask("Четвёртый вопрос").await.is_err());
     assert_eq!(hits.load(SeqCst), 5);
+    lanes.revoke_profile(&target.id).await;
+}
+
+/// A read of the session is a run of OpenCode: a turn with a tool running for twelve seconds is read a few
+/// times, at growing distances, not twice a second.
+#[tokio::test]
+async fn a_long_tool_step_costs_few_reads_of_the_session() {
+    let (rig, target) = opencode_turn_rig("oc-rare");
+    let (scene, _copy) = lent_scene("oc-rare-copy");
+    let lanes = gateway_lanes();
+    let (lane, _) = lanes
+        .ensure_in(
+            &target,
+            "mira",
+            opencode_spec(&rig),
+            Some(work(&scene, "t-rare")),
+        )
+        .await
+        .expect("an OpenCode lane in a lent copy starts");
+    assert_eq!(lane.ask("TOOL: собери").await, Ok("OK".to_owned()));
+    let exports = turn_calls(&lane)
+        .iter()
+        .filter(|c| c["kind"] == "export")
+        .count();
+    assert!((1..=9).contains(&exports), "{exports} reads");
     lanes.revoke_profile(&target.id).await;
 }
 

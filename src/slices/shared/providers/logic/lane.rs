@@ -100,6 +100,8 @@ const STILL: Duration = Duration::from_millis(700);
 const POLL: Duration = Duration::from_millis(150);
 /// How often an OpenCode lane's session is read while its turn runs (each read is a run of `export`).
 const OPENCODE_POLL: Duration = Duration::from_millis(500);
+/// The longest wait between two reads of a session while the model is not asked.
+const OPENCODE_SLOWEST: Duration = Duration::from_secs(30);
 /// How long one run of `session list` or `export` may take.
 const OPENCODE_RUN: Duration = Duration::from_secs(20);
 const SETTLE: Duration = Duration::from_millis(300);
@@ -1893,6 +1895,11 @@ impl NativeLane {
             open: true,
         };
         self.paste(text).await?;
+        // A read of the session is a run of OpenCode, seconds of a processor: one as a request to the model
+        // ends, then ever rarer until another does. While one is being answered hardly any: OpenCode may have
+        // given it up without the gateway knowing.
+        let (mut seen, mut gap) = (0, OPENCODE_POLL);
+        let mut next = Instant::now() + gap;
         loop {
             if pause::is_paused() {
                 turn.cancel.send_replace(true);
@@ -1902,23 +1909,37 @@ impl NativeLane {
             if self.revoked() || !terminal::session_alive(self).await {
                 return Err(self.failed("the lane ended or its tmux session is gone"));
             }
-            // The status the gateway saw names the reason of a failure, whatever OpenCode wrote of it.
-            match self.opencode_reply(copy, before.as_deref()).await {
-                Ok(None) => {}
-                Err(error) => {
-                    self.note(failure::Reason::of(turn.end()));
-                    return Err(error);
-                }
-                Ok(Some(reply)) => {
-                    let status = turn.end();
-                    if !(200..300).contains(&status) {
-                        self.note(failure::Reason::of(status));
-                        return Err(self
-                            .failed("the model's answer did not come through the lane's gateway"));
+            let (asked, answering) = gateway.requests();
+            if !answering && asked != seen {
+                (seen, gap, next) = (asked, OPENCODE_POLL, Instant::now());
+            }
+            let late = if answering {
+                OPENCODE_SLOWEST
+            } else {
+                Duration::ZERO
+            };
+            if Instant::now() >= next + late {
+                // The status the gateway saw names the reason of a failure, whatever OpenCode wrote of it.
+                match self.opencode_reply(copy, before.as_deref()).await {
+                    Ok(None) => {}
+                    Err(error) => {
+                        self.note(failure::Reason::of(turn.end()));
+                        return Err(error);
                     }
-                    self.touch();
-                    return Ok(reply);
+                    Ok(Some(reply)) => {
+                        let status = turn.end();
+                        if !(200..300).contains(&status) {
+                            self.note(failure::Reason::of(status));
+                            return Err(self.failed(
+                                "the model's answer did not come through the lane's gateway",
+                            ));
+                        }
+                        self.touch();
+                        return Ok(reply);
+                    }
                 }
+                next = Instant::now() + gap;
+                gap = (gap * 2).min(OPENCODE_SLOWEST);
             }
             tokio::time::sleep(OPENCODE_POLL).await;
         }
