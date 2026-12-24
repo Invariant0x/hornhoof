@@ -2,7 +2,7 @@ import { isValidElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
 import type { Directory, TokenPeriods } from "@contract";
-import { TokenReport } from "../ui/web/Tokens";
+import { together, TokenReport, Tokens } from "../ui/web/Tokens";
 import { Detail } from "../ui/web/view";
 
 const none = { input: 0, output: 0, cacheRead: 0, cacheWrite: null };
@@ -33,21 +33,38 @@ test("with no tokens there is one quiet line", () => {
   }
 });
 
-// Two siblings under one key: React keeps a stale copy on the card, and its limits and reserve show twice.
-test("the blocks of a subscription's card have keys of their own", () => {
-  const data: Directory = {
-    members: [],
-    machines: [],
-    subscriptions: [{ id: "a", provider: "Claude", name: "Claude", ownerId: "0", enabled: true, profileId: "p", machineId: "local" }],
-  };
+test("a subscription on two computers shows what it spent on both", () => {
+  const here = { input: 5, output: 1, cacheRead: null, cacheWrite: null };
+  const there = { input: 7, output: 2, cacheRead: 30, cacheWrite: null };
+  const report = (all: typeof here | typeof there): TokenPeriods => ({ available: true, today: none, week: all, month: all, all });
+  const both = { input: 12, output: 3, cacheRead: 30, cacheWrite: null };
+  expect(together([report(here), { available: false }, report(there)])).toEqual({ available: true, today: none, week: both, month: both, all: both });
+  expect(together([{ available: false }])).toEqual({ available: false });
+});
+
+/** The card of the first subscription, as elements. */
+function cardOf(subscriptions: Directory["subscriptions"]) {
+  const data: Directory = { members: [], machines: [], subscriptions };
   const noop = () => undefined;
   let card: ReactElement<{ children: unknown[] }> | undefined;
   function Probe() {
-    card = Detail({ data, item: data.subscriptions[0]!, go: noop, edit: noop, change: noop, locked: false, loadTokens: async () => ({ available: false }) }) as typeof card;
+    card = Detail({ data, item: subscriptions[0]!, go: noop, edit: noop, change: noop, locked: false, loadTokens: async () => ({ available: false }) }) as typeof card;
     return null;
   }
   renderToStaticMarkup(<Probe />);
-  const keys = card!.props.children.flatMap((child) => (isValidElement(child) && child.key !== null ? [child.key] : []));
+  return card!.props.children.filter((child) => isValidElement(child));
+}
+const claude = { id: "a", provider: "Claude", name: "Claude", ownerId: "0", enabled: true, profileId: "p", machineId: "local" };
+
+test("the card asks every computer of its subscription for the tokens, and no other subscription", () => {
+  const list = [{ ...claude, group: "a" }, { ...claude, id: "b", machineId: "far", group: "a" }, { ...claude, id: "c" }];
+  const block = cardOf(list).find((child) => child.type === Tokens) as ReactElement<{ accounts: typeof list }>;
+  expect(block.props.accounts.map((s) => s.id).sort()).toEqual(["a", "b"]);
+});
+
+// Two siblings under one key: React keeps a stale copy on the card, and its limits and reserve show twice.
+test("the blocks of a subscription's card have keys of their own", () => {
+  const keys = cardOf([claude]).flatMap((child) => (child.key !== null ? [child.key] : []));
   expect(keys).toHaveLength(2);
   expect(new Set(keys).size).toBe(2);
 });

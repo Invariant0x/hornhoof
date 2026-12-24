@@ -64,7 +64,7 @@ enum Verified {
 struct Pending {
     url: String,
     step: Step,
-    ticket: Option<Ticket>,
+    ticket: Ticket,
     task: JoinHandle<Result<Verified, String>>,
     until: Instant,
 }
@@ -141,8 +141,7 @@ impl Login {
     pub fn matches(&self, ticket: Option<&Ticket>) -> bool {
         self.pending
             .as_ref()
-            // An attempt that holds no ticket belongs to nobody: no call may check, confirm or end it.
-            .is_none_or(|p| p.ticket.is_some() && p.ticket.as_ref() == ticket)
+            .is_none_or(|p| Some(&p.ticket) == ticket)
     }
 
     fn waiting(&self) -> Value {
@@ -163,10 +162,8 @@ impl Login {
         ticket: Option<Ticket>,
     ) -> Result<Value, String> {
         self.cancel().await;
+        let ticket = ticket.ok_or("Откройте форму подключения")?;
         let pending = if target.kind == "claude" {
-            if ticket.is_none() {
-                return Err("Откройте форму подключения Claude".into());
-            }
             let (url, login) = claude::Client::installed().login(&target.home).await?;
             let (tx, rx) = mpsc::channel(1);
             let task = tokio::spawn(async move {
@@ -183,9 +180,6 @@ impl Login {
                 until: Instant::now() + EXPIRY,
             }
         } else if native::handles(&target.kind) {
-            if ticket.is_none() {
-                return Err("Open the account connection form".into());
-            }
             let (url, code, login) = native::login(target).await?;
             let (step, channel) = if let Some(code) = code {
                 (Step::Device(code), None)
@@ -207,9 +201,6 @@ impl Login {
                 until: Instant::now() + EXPIRY,
             }
         } else if target.kind == "plan" {
-            if ticket.is_none() {
-                return Err("Откройте форму подключения Codex".into());
-            }
             device(target, ticket).await?
         } else {
             return Err("Выберите новый профиль API".into());
@@ -262,7 +253,8 @@ impl Login {
                     home.publish()?;
                     return Ok(json!({"status":"connected"}));
                 }
-                Ok(Ok(Verified::Codex)) => (),
+                // The client itself said so.
+                Ok(Ok(Verified::Codex)) => return Ok(json!({"status":"connected"})),
                 _ => return Ok(json!({"status":"failed"})),
             }
         }
@@ -282,7 +274,7 @@ impl Login {
     }
 }
 
-async fn device(target: &Target, ticket: Option<Ticket>) -> Result<Pending, String> {
+async fn device(target: &Target, ticket: Ticket) -> Result<Pending, String> {
     let mut cmd = session::cli(target)?;
     cmd.args(session::APP_SERVER)
         .stdin(Stdio::piped())
@@ -341,7 +333,7 @@ mod tests {
             pending: Some(Pending {
                 url: String::new(),
                 step: Step::Browser("claude", Some(tx)),
-                ticket: scope.clone(),
+                ticket: scope.clone().unwrap(),
                 task: tokio::spawn(std::future::pending()),
                 until: Instant::now() + EXPIRY,
             }),
@@ -355,27 +347,6 @@ mod tests {
         state.cancel().await;
         assert!(!state.pending());
         assert!(state.confirm("too-late".into()).is_err());
-    }
-
-    #[tokio::test]
-    async fn an_attempt_that_holds_no_ticket_belongs_to_nobody() {
-        let some =
-            Ticket::parse(json!({"expectedProfile":"p11","attempt":"abcde01234567890"})).unwrap();
-        let mut state = Login {
-            pending: Some(Pending {
-                url: String::new(),
-                step: Step::Device("ABCD-1234".into()),
-                ticket: None,
-                task: tokio::spawn(std::future::pending()),
-                until: Instant::now() + EXPIRY,
-            }),
-        };
-        // No call without a ticket may check, confirm or cancel it, and no call with one: it is nobody's.
-        assert!(!state.matches(None));
-        assert!(!state.matches(some.as_ref()));
-        state.cancel().await;
-        // With nothing pending every call matches (there is nothing to end).
-        assert!(state.matches(None));
     }
 }
 

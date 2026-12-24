@@ -63,17 +63,35 @@ export function TokenReport({ tokens }: { tokens: TokenPeriods }) {
   );
 }
 
-/** Read once when the card opens; while there is no answer there is no block. */
-export function Tokens({ account, load }: { account: Connection; load: NonNullable<CrewPanelProps["loadTokens"]> }) {
+/** What one subscription spent on all its computers together (F100). */
+export function together(reports: TokenPeriods[]): TokenPeriods {
+  const add = (a: TokenSum, b: TokenSum): TokenSum => ({
+    input: sum(a.input, b.input),
+    output: sum(a.output, b.output),
+    cacheRead: sum(a.cacheRead, b.cacheRead),
+    cacheWrite: sum(a.cacheWrite, b.cacheWrite),
+  });
+  return reports.reduce(
+    (a, b) =>
+      !a.available ? b
+      : !b.available ? a
+      : { available: true, today: add(a.today, b.today), week: add(a.week, b.week), month: add(a.month, b.month), all: add(a.all, b.all) },
+    { available: false },
+  );
+}
+
+/** Read once when the card opens, from every computer of the subscription. There is no block until all have answered:
+ * a sum without one of them would pass for the whole. */
+export function Tokens({ accounts, load }: { accounts: Connection[]; load: NonNullable<CrewPanelProps["loadTokens"]> }) {
   const [tokens, set] = useState<TokenPeriods>();
   useEffect(() => {
     const controller = new AbortController();
     set(undefined);
-    load(account, controller.signal).then(
-      (answer) => !controller.signal.aborted && set(answer),
+    Promise.all(accounts.map((account) => load(account, controller.signal))).then(
+      (reports) => !controller.signal.aborted && reports.every((r) => !!r) && set(together(reports)),
       () => {},
     );
     return () => controller.abort();
-  }, [account.id, account.profileId, account.machineId, load]);
+  }, [accounts.map((a) => [a.id, a.profileId, a.machineId].join(" ")).join("\n"), load]);
   return tokens ? <TokenReport tokens={tokens} /> : null;
 }

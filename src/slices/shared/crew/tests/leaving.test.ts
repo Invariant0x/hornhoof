@@ -30,22 +30,28 @@ test("a person goes with their computers and subscriptions; the agents stay with
   const next = withoutPerson(data, "leo");
   expect(next.machines.map((m) => m.id)).toEqual(["local", other]);
   expect(next.subscriptions.map((s) => s.id)).toEqual(["kept"]);
+  expect(next.members.map((m) => m.id)).toEqual(["captain", "mira", "lev", "ada"]);
   const agents = next.members.filter((m) => m.kind === "agent");
   expect(agents.map((m) => [m.subscriptionId, m.machineId])).toEqual([
     [undefined, undefined], [undefined, undefined], ["kept", undefined],
   ]);
 });
 
-const ports = (refused: string[] = []) => {
+const ports = (refused: string[] = [], stored = data) => {
   const done: string[] = [];
+  const written: Directory[] = [];
   return {
     done,
+    written,
     signOut: vi.fn(async (account: Connection) => {
       if (refused.includes(account.id)) throw new Error("busy");
       done.push("out " + account.id);
     }),
     disconnect: async (id: string) => void done.push("off " + id.slice(0, 1)),
-    save: async () => void done.push("save"),
+    save: async (change: (crew: Directory) => Directory) => {
+      done.push("save");
+      written.push(change(stored));
+    },
     remove: async (id: string) => void done.push("remove " + id),
   };
 };
@@ -56,10 +62,21 @@ test("the account first, then the sign-ins; a computer that goes is not waited f
   expect(p.done).toEqual(["remove leo", "out own", "off a", "save"]);
 });
 
-test("a sign-in that stays on the ship stops the removal, to be pressed again", async () => {
+test("a sign-in that stays on the ship is to be pressed again, and their computers go all the same", async () => {
   const p = ports(["own"]);
   await expect(removePerson(data, "leo", p, "not saved")).rejects.toThrow("busy");
-  expect(p.done).toEqual(["remove leo"]);
+  expect(p.done).toEqual(["remove leo", "out guest", "off a"]);
+});
+
+test("the crew stored by then loses the person: a newer agent stays, and a computer goes though the record names no owner", async () => {
+  const newer = agent("new", "guest", laptop);
+  const machines = data.machines.map((m) => (m.id === laptop ? { ...m, ownerId: undefined } : m));
+  const p = ports([], { ...data, machines, members: [...data.members, newer] });
+  await removePerson(data, "leo", p, "not saved");
+  const [crew] = p.written;
+  expect(crew!.machines.map((m) => m.id)).toEqual(["local", other]);
+  expect(crew!.subscriptions.map((s) => s.id)).toEqual(["kept"]);
+  expect(crew!.members.find((m) => m.id === "new")).toMatchObject({ subscriptionId: undefined, machineId: undefined });
 });
 
 test("the button is on a person's card, not on the captain's", () => {

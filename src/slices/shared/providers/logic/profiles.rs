@@ -163,21 +163,22 @@ fn save(m: &Meta) -> Result<(), String> {
         .map_err(|_| "Не удалось сохранить файл профилей".into())
 }
 
-/// The program of the kind is not on this computer yet: nobody can be asked whether its sign-in holds.
-fn awaited(kind: &str) -> bool {
-    super::client_api::missing(Client::of_profile(kind))
+/// The profile has a home, and its program is not on this computer yet: nobody can be asked whether its sign-in holds.
+fn awaited(p: &Profile) -> bool {
+    target_for(p).is_ok_and(|t| present(&t.home) == Ok(true))
+        && super::client_api::missing(Client::of_profile(&p.kind))
 }
 
 fn view(m: &Meta, pending: Option<&Profile>) -> Value {
     view_with(m, pending, awaited)
 }
 
-fn view_with(m: &Meta, pending: Option<&Profile>, awaited: impl Fn(&str) -> bool) -> Value {
+fn view_with(m: &Meta, pending: Option<&Profile>, awaited: impl Fn(&Profile) -> bool) -> Value {
     // A subscription not probed yet (after a restore) does not vanish while its program is being fetched.
     let listed = m
         .profiles
         .iter()
-        .filter(|p| p.confirmed == Some(true) || (p.confirmed.is_none() && awaited(&p.kind)))
+        .filter(|p| p.confirmed == Some(true) || (p.confirmed.is_none() && awaited(p)))
         .collect::<Vec<_>>()
         .into_iter();
     let active = pending
@@ -200,7 +201,7 @@ fn view_with(m: &Meta, pending: Option<&Profile>, awaited: impl Fn(&str) -> bool
     json!({ "active": active, "profiles": rows })
 }
 
-fn name_of(body: &Value) -> Result<String, String> {
+pub(super) fn name_of(body: &Value) -> Result<String, &'static str> {
     let n = body
         .get("name")
         .and_then(Value::as_str)
@@ -208,7 +209,7 @@ fn name_of(body: &Value) -> Result<String, String> {
         .trim()
         .to_string();
     if n.is_empty() || n.chars().count() > 40 || n.chars().any(char::is_control) {
-        return Err("Имя профиля: от 1 до 40 символов".into());
+        return Err("Имя профиля: от 1 до 40 символов");
     }
     Ok(n)
 }
@@ -219,6 +220,15 @@ fn find<'a>(m: &'a mut Meta, body: &Value) -> Result<&'a mut Profile, String> {
         .iter_mut()
         .find(|p| p.id == id)
         .ok_or_else(|| "Профиль не найден".to_string())
+}
+
+/// One more subscription fits: a profile that is signed out takes no place.
+fn room(m: &Meta) -> Result<(), String> {
+    let kept = m.profiles.iter().filter(|p| p.confirmed != Some(false));
+    match kept.count() < MAX_PROFILES {
+        true => Ok(()),
+        false => Err("Можно создать не более 10 профилей".into()),
+    }
 }
 
 fn new_id(m: &Meta) -> String {
@@ -446,12 +456,7 @@ pub(super) struct Draft {
 }
 impl Draft {
     pub(super) fn matches(&self, id: Option<&str>) -> bool {
-        match id {
-            Some(id) => self.profile.id == id,
-            // A standalone POST /login {} always uses the saved profile.
-            // An unrelated in-progress wizard must not intercept it.
-            None => false,
-        }
+        id == Some(self.profile.id.as_str())
     }
     pub(super) fn target(&mut self) -> Result<Target, String> {
         let t = target_for(&self.profile)?;
@@ -525,10 +530,12 @@ async fn remove_home(m: &mut Meta, body: &Value, runtime: &Runtime) -> Result<St
     if !m.profiles.iter().any(|p| p.id == asked) {
         return Ok(asked.to_owned());
     }
-    let t = target_for(find(m, body)?)?;
-    if t.id == "main" {
-        return Err("Основной профиль удалить нельзя".into());
+    // The main one stays in the list, signed out, for another sign-in.
+    if asked == "main" {
+        transfer::sign_out_main()?;
+        return Ok(asked.to_owned());
     }
+    let t = target_for(find(m, body)?)?;
     if runtime::keeps(&t.kind) {
         runtime
             .call(&t, "setup", "forget", json!({}))
@@ -572,14 +579,7 @@ pub(super) async fn change(
                 .filter(|k| supported(k))
                 .ok_or("Unknown provider")?;
             let name = name_of(body)?;
-            if m.profiles
-                .iter()
-                .filter(|p| p.confirmed != Some(false))
-                .count()
-                >= MAX_PROFILES
-            {
-                return Err("Можно создать не более 10 профилей".into());
-            }
+            room(&m)?;
             let id = new_id(&m);
             let profile = Profile {
                 id: id.clone(),
@@ -620,7 +620,7 @@ pub(super) async fn change(
         }
         "delete" => {
             let id = removed.expect("the removed profile of a delete");
-            m.profiles.retain(|p| p.id != id);
+            m.profiles.retain(|p| p.id != id || id == "main");
             if m.active == id {
                 m.active = "main".into();
             }

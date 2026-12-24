@@ -658,7 +658,7 @@ async fn revoke(
 }
 
 /// F101: the captain takes a person out of the project. Theirs elsewhere (computers, subscriptions) the
-/// page takes off first, by the same routes as one by one.
+/// page takes off after this, by the same routes as one by one.
 async fn remove(
     State(service): State<Shared>,
     Extension(access): Extension<Access>,

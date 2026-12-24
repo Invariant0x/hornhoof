@@ -13,19 +13,19 @@ vi.mock("react", async (original) => {
 
 const data: Directory = {
   members: [{ id: "0", name: "Ivo", role: "Captain", kind: "human" }, { id: "kai", name: "Kai", role: "Engineer", kind: "agent", subscriptionId: "s1" }],
-  subscriptions: ["s1", "s2", "s3"].map((id) => ({ id, name: "Claude", provider: "Claude", ownerId: "0", enabled: true, group: "g", machineId: "m", profileId: "p-" + id })),
+  subscriptions: ["s1", "s2", "s3", "s4"].map((id) => ({ id, name: "Claude", provider: "Claude", ownerId: "0", enabled: true, group: "g", machineId: "m", profileId: "p-" + id })),
   machines: [{ id: "m", name: "Pro", platform: "macOS", online: true }],
 };
 
 /** A drop as the page gives it: to the line first, then to the row around it, unless the line keeps it. */
-function drop(moves: Transfers, line: string, row: string) {
+function drop(moves: Transfers, line: string | undefined, row: string) {
   let kept = false;
   const event = { preventDefault: () => undefined, stopPropagation: () => (kept = true), dataTransfer: {} } as never;
-  moves.target(line).onDrop(event);
-  if (!kept) moves.target(row).onDrop(event);
+  if (line) moves.target(line).onDrop(event);
+  if (!kept) moves.target(row, row === "s4" ? undefined : ["s1", "s2", "s3"]).onDrop(event);
 }
 
-test.each([["s2", "s3", ["s2"]], ["s1", "s2", []]] as const)(
+test.each([["s2", "s3", ["s2"]], ["s1", "s2", []], [undefined, "s2", []], [undefined, "s4", ["s4"]]] as const)(
   "F100: a drop on the line of %s is that record's alone, whatever the row around it stands for",
   (line, row, moved) => {
     const change = vi.fn<(next: Directory) => void>();

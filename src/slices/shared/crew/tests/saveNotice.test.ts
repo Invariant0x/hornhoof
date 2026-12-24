@@ -86,3 +86,13 @@ test("F98: «not saved» is told as a refusal, a confirmed save is not", async (
   await notice.report(Promise.resolve(true), texts);
   expect(said.at(-1)).toEqual(["Saved", false]);
 });
+
+test("F98: a move learns that its write was kept after another screen was opened", async () => {
+  const left = screen();
+  const kept = write();
+  const done = left.notice.follow(kept.promise, texts);
+  left.notice.clear();
+  kept.answer(true);
+  expect([await done, left.last()]).toEqual([true, ""]);
+  expect(await left.notice.follow(undefined, texts)).toBe(false);
+});

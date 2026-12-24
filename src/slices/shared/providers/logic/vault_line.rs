@@ -106,32 +106,19 @@ impl VaultLine {
 
 impl Drop for VaultLine {
     fn drop(&mut self) {
-        let resources = super::super::resources;
         // A line that is not told of its end changes nothing here.
-        let _ = app_platform::operations::call(
-            VAULT,
-            &itself(),
-            "line_end",
-            json!({ "token": self.token }),
-            resources(),
-        );
+        let resources = super::super::resources;
+        let end = |token: &str| json!({ "token": token });
+        let told = end(&self.token);
+        let _ = app_platform::operations::call(VAULT, &itself(), "line_end", told, resources());
         if let Some((_, token)) = &self.phones {
-            let _ = app_platform::operations::call(
-                PHONES,
-                &itself(),
-                "line_end",
-                json!({ "token": token }),
-                resources(),
-            );
+            let told = end(token);
+            let _ =
+                app_platform::operations::call(PHONES, &itself(), "line_end", told, resources());
         }
         if let Some((_, token)) = &self.files {
-            let _ = app_platform::operations::call(
-                FILES,
-                &itself(),
-                "line_end",
-                json!({ "token": token }),
-                resources(),
-            );
+            let told = end(token);
+            let _ = app_platform::operations::call(FILES, &itself(), "line_end", told, resources());
         }
     }
 }

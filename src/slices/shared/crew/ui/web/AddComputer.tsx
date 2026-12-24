@@ -12,7 +12,7 @@ import css from "./flow.module.css";
 
 export type AddTo = (record: Connection, computer: string) => void;
 
-/** F100: the «+» of a subscription's row: the owner's computers it is not on yet. */
+/** F100: the «+» of a subscription's row: the computers of the project it is not on yet. */
 export function AddComputer({ data, entry, item, add }: {
   data: Directory;
   entry: Entry;

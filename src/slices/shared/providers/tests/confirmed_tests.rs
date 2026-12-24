@@ -127,6 +127,7 @@ fn run_in_child(name: &str, fixture: fn(&Path)) {
     let root = staging::Scratch::temporary().unwrap();
     let temp = &root.0;
     write_codex(temp);
+    fs::write(temp.join("codex-code-mode-host"), []).unwrap();
     fixture(temp);
     let output = Command::new(env::current_exe().unwrap())
         .args(["--exact", name])
@@ -240,10 +241,10 @@ async fn only_a_confirmed_profile_is_chatted_with_or_read_for_limits() {
     fs::write(root.join("tested"), []).unwrap();
 }
 
-/// GET /rates of the same profile at the same moment, and twice more in a row, starts the client once; a disconnect and a new sign-in make the
+/// GET /rates of the same profile at the same moment, and twice more in a row, starts the client once; a sign-out and a new sign-in make the
 /// next read start it again (the stored answer of the old account is not served to the new one).
 #[tokio::test]
-async fn the_limits_of_a_profile_are_read_once_a_minute_and_again_after_a_disconnect() {
+async fn the_limits_of_a_profile_are_read_once_a_minute_and_again_after_a_sign_out() {
     let Some(root) = env::var_os(CHILD).map(std::path::PathBuf::from) else {
         run_in_child(std::thread::current().name().unwrap(), write_profiles);
         return;
@@ -264,9 +265,9 @@ async fn the_limits_of_a_profile_are_read_once_a_minute_and_again_after_a_discon
     }
     assert_eq!(calls(&root, "app-server"), 1, "the answer was kept");
     assert_eq!(calls(&root, "login"), 1);
-    // The owner disconnects the active profile: it is not confirmed any more, and nothing is read for it.
-    let (status, _) = read_of(disconnect(State(state.clone()), Body::from("{}")).await).await;
-    assert_eq!(status, StatusCode::OK);
+    // The profile is signed out: it is not confirmed any more, and nothing is read for it.
+    state.clear(SIGNED);
+    profiles::set_connected(SIGNED, false).unwrap();
     assert_eq!(rates(&state, SIGNED).await["available"], false);
     assert_eq!(calls(&root, "app-server"), 1);
     // A new sign-in confirms it again: the next read starts the client (not the old account's stored answer).

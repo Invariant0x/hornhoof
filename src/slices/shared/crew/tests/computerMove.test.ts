@@ -132,6 +132,37 @@ describe("a move to another computer", () => {
     }
   });
 
+  it("keeps what was changed in the record while the computer was waited for, and makes none of a deleted one", async () => {
+    for (const plus of [false, true]) {
+      for (const gone of [false, true]) {
+        const data = record("Claude", ["mira"]);
+        api.mockImplementationOnce(async () => {
+          const [first] = data.subscriptions;
+          data.subscriptions = gone ? [] : [{ ...first!, name: "Renamed" }];
+          return { profileId: "p1" };
+        });
+        const { change } = await move(data, true, plus);
+        if (gone) expect(change).not.toHaveBeenCalled();
+        else expect(change.mock.calls[0]![0].subscriptions.at(-1)).toMatchObject({ name: "Renamed", machineId: "tablet" });
+      }
+    }
+  });
+
+  it("binds to a copy that was switched off there as the subscription itself is", async () => {
+    const data = record("Claude", ["mira"]);
+    data.subscriptions.push({ ...data.subscriptions[0]!, id: "s2", machineId: "tablet", enabled: false });
+    const { change } = await move(data);
+    expect(change.mock.calls[0]![0].subscriptions).toEqual([expect.objectContaining({ id: "s2", enabled: true })]);
+  });
+
+  it("names the old computer when it is the one offline", async () => {
+    api.mockRejectedValue({ code: "machine-offline" });
+    const data = record("Claude", ["mira"]);
+    data.machines[0]!.online = false;
+    const { say } = await move(data);
+    expect(say).toHaveBeenCalledWith(expect.stringContaining("Ship"));
+  });
+
   it("says that the sign-in stayed when the old computer does not answer", async () => {
     api.mockResolvedValueOnce({ profileId: "p1" }).mockRejectedValueOnce({ code: "machine-offline" });
     const { say } = await move(record("Claude", ["mira"]));

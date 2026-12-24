@@ -67,6 +67,8 @@ test.each(languages)("F94 %s: each failure has its own sentence and says the age
       ["client_update_integrity", words.updateIntegrity, "2.1.360"],
       ["client_update_no_space", words.updateNoSpace, "2.1.360"],
       ["client_update_unfit", words.updateUnfit, undefined],
+      // The same words, and the button stays: the trial is made again.
+      ["client_update_silent", words.updateUnfit, "2.1.360"],
     ] as const
   ).map(([error, sentence, offer]) => {
     const shown = cliVersion("claude", updates({ state: "failed", error }), words);
@@ -96,7 +98,7 @@ test.each(languages)("F94 %s: the update button is named in full, the reload is 
 });
 
 test("F94: the header names the version of the running line, the offer is judged by the one in use", () => {
-  const running = (version: string, client: "claude" | "codex" = "claude") => ({ client, version, busy: true });
+  const running = (version: string, client: "claude" | "codex" = "claude") => ({ client, version });
   const old = { ...updates({ inUse: "2.1.360", state: "current" }), line: running("2.1.355") };
   expect(cliVersion("claude", old, copy.en)).toMatchObject({ version: "2.1.355", offer: undefined });
   expect(cliVersion("claude", { ...updates(), line: running("2.1.300") }, copy.en)).toMatchObject({

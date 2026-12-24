@@ -12,14 +12,11 @@ use super::{
     profiles::Target,
     runtime::{
         filters::Redactor,
-        terminal::{self, PaneTarget, Viewer},
+        terminal::{self, PaneTarget},
     },
     session,
 };
-use app_core::{
-    activity::{self, Source, State as ActivityState},
-    pause,
-};
+use app_core::pause;
 use axum::http::StatusCode;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
@@ -46,8 +43,6 @@ use tokio_tungstenite::{
     tungstenite::{Message, protocol::WebSocketConfig},
 };
 
-/// Expired lanes and the stale viewer panes the reaper collects together.
-type Reapable = (Vec<Arc<Lane>>, Vec<(String, Arc<Viewer>)>);
 /// The chosen lane, the lane it replaced, and whether it was newly inserted.
 type Selected = (Arc<Lane>, Option<Arc<Lane>>, bool);
 
@@ -1459,7 +1454,6 @@ fn runtime_facts(
 
 struct Live {
     server: Option<Arc<Server>>,
-    pane: Option<Arc<Viewer>>,
     place: Option<super::capacity::Place>,
 }
 
@@ -1493,7 +1487,6 @@ impl Lane {
             busy: Mutex::new(()),
             live: Mutex::new(Live {
                 server: None,
-                pane: None,
                 place: None,
             }),
             last: StdMutex::new(Instant::now()),
@@ -1555,9 +1548,6 @@ impl Lane {
         {
             return Ok(server.clone());
         }
-        if let Some(old_pane) = live.pane.take() {
-            old_pane.close().await;
-        }
         if let Some(old_server) = live.server.take() {
             old_server.stop().await;
         }
@@ -1602,9 +1592,6 @@ impl Lane {
         self.life.send_replace(true);
         let _busy = self.busy.lock().await;
         let mut live = self.live.lock().await;
-        if let Some(pane) = live.pane.take() {
-            pane.close().await;
-        }
         if let Some(server) = live.server.take() {
             server.stop().await;
         }
@@ -1617,7 +1604,6 @@ impl Lane {
     fn stop_sync(&self) {
         self.life.send_replace(true);
         if let Ok(mut live) = self.live.try_lock() {
-            live.pane = None;
             if let Some(server) = live.server.take() {
                 server.stop_sync();
             }
@@ -1698,7 +1684,6 @@ impl Drop for Lane {
     fn drop(&mut self) {
         self.life.send_replace(true);
         let live = self.live.get_mut();
-        live.pane = None;
         if let Some(server) = live.server.take() {
             server.stop_sync();
         }
@@ -1884,19 +1869,23 @@ impl Manager {
             })
     }
 
-    fn collect_reapable(&self, now: Instant) -> Reapable {
+    /// The lines to end: those nobody has used or watched for long, and at once those on another file than
+    /// `current`, the one a new line would start (F94). Never one at a turn, starting or ending.
+    fn collect_reapable(&self, now: Instant, current: &Path) -> Vec<Arc<Lane>> {
         let mut map = self.lanes.lock().unwrap_or_else(|e| e.into_inner());
         let expired_keys: Vec<Key> = map
             .iter()
             .filter_map(|(key, lane)| {
-                if now.saturating_duration_since(lane.last_used()) < IDLE_TTL {
-                    return None;
-                }
                 if lane.is_busy() {
                     return None;
                 }
                 let live = lane.live.try_lock().ok()?;
-                if live.pane.as_ref().is_some_and(|p| !p.stale(now)) {
+                let server = live.server.as_ref();
+                let kept = now.saturating_duration_since(lane.last_used()) < IDLE_TTL
+                    || server.is_some_and(|s| terminal::watched(s.as_ref()));
+                // A turn that took the line and is not at it yet holds it.
+                let taken = Arc::strong_count(lane) > 1;
+                if kept && (taken || server.is_none_or(|s| s.bin == current)) {
                     return None;
                 }
                 Some(key.clone())
@@ -1908,16 +1897,7 @@ impl Manager {
                 expired_lanes.push(lane);
             }
         }
-        let mut stale_panes = Vec::new();
-        for lane in map.values() {
-            if let Ok(mut live) = lane.live.try_lock()
-                && live.pane.as_ref().is_some_and(|p| p.stale(now))
-                && let Some(pane) = live.pane.take()
-            {
-                stale_panes.push((lane.agent.clone(), pane));
-            }
-        }
-        (expired_lanes, stale_panes)
+        expired_lanes
     }
 
     /// Takes the lines `pick` names out of the map.
@@ -2231,12 +2211,9 @@ impl Manager {
         self.lane_of(profile, agent, task)?.actual()
     }
 
-    /// What the mirror shows for this work: the lane's own TUI, with the model and effort the
-    /// lane really runs with. Looking never starts, restarts or changes anything. Only the line without a
-    /// task: a task's line is shown only with its task named (K4).
     /// F94: the file the agent's running line was started with, a line on another file than `current`
-    /// before the others, and whether a turn is in progress on it.
-    pub(super) fn line(&self, agent: &str, current: &Path) -> Option<(PathBuf, bool)> {
+    /// before the others.
+    pub(super) fn line(&self, agent: &str, current: &Path) -> Option<PathBuf> {
         let lanes = self.lanes.lock().unwrap_or_else(|e| e.into_inner());
         let mut running = None;
         for lane in lanes.values().filter(|lane| lane.agent == agent) {
@@ -2250,12 +2227,15 @@ impl Manager {
                 continue;
             };
             if !server.exited() && (running.is_none() || server.bin != current) {
-                running = Some((server.bin.clone(), lane.is_busy()));
+                running = Some(server.bin.clone());
             }
         }
         running
     }
 
+    /// What the mirror shows for this work: the lane's own TUI, with the model and effort the
+    /// lane really runs with. Looking never starts, restarts or changes anything. Only the line without a
+    /// task: a task's line is shown only with its task named (K4).
     pub(super) fn pane(&self, profile: &str, agent: &str) -> Option<super::mirror::Pane> {
         self.pane_in(profile, agent, None)
     }
@@ -2305,12 +2285,8 @@ impl Manager {
         while ending.join_next().await.is_some() {}
     }
 
-    pub(super) async fn reap(&self, now: Instant) {
-        let (expired_lanes, stale_panes) = self.collect_reapable(now);
-        for (agent, pane) in stale_panes {
-            pane.close().await;
-            activity::report(Source::Terminal, &agent, ActivityState::Offline);
-        }
+    pub(super) async fn reap(&self, now: Instant, current: &Path) {
+        let expired_lanes = self.collect_reapable(now, current);
         for lane in expired_lanes {
             lane.stop().await;
         }
@@ -2332,6 +2308,9 @@ impl Manager {
         };
         *lane.last.lock().unwrap_or_else(|e| e.into_inner()) =
             Instant::now().checked_sub(age).unwrap_or_else(Instant::now);
+        if let Some(server) = &lane.live.lock().await.server {
+            terminal::look_away_for_test(server.as_ref());
+        }
         true
     }
 
@@ -2923,7 +2902,7 @@ mod tests {
                 .age_lane_for_test("main", "mira", IDLE_TTL + Duration::from_secs(5))
                 .await
         );
-        app.codex.reap(Instant::now()).await;
+        app.codex.reap(Instant::now(), &session::codex_bin()).await;
         assert_eq!(app.codex.lane_count(), 0);
         let count = |prefixes: &[&str]| {
             fs::read_dir(log_dir)
@@ -3364,16 +3343,24 @@ esac
         assert_eq!(app.codex.actual("main", "stranger"), None);
         // F94: the running line tells the file it was started with.
         let started = app.codex.line("mira", Path::new("/newer")).unwrap();
-        assert!(started.0.is_file() && !started.1);
-        assert_eq!(app.codex.line("stranger", &started.0), None);
+        assert!(started.is_file());
+        assert_eq!(app.codex.line("stranger", &started), None);
 
-        // 4. Idle eviction stops the lane; the viewer is then told there is no lane.
-        assert!(
-            app.codex
-                .age_lane_for_test("main", "mira", IDLE_TTL + Duration::from_secs(5))
-                .await
-        );
-        app.codex.reap(Instant::now()).await;
+        // 4. F94: a lane on another file than a new one would start ends at once, its console open; the
+        // viewer is then told there is no lane.
+        let open = ask(json!({"expectedProfile":"main","agentId":"mira","action":"attach"}))
+            .await
+            .unwrap();
+        ask(json!({"expectedProfile":"main","agentId":"mira","action":"read","connection":open["connection"],"cursor":0}))
+            .await
+            .unwrap();
+        app.codex.reap(Instant::now(), &session::codex_bin()).await;
+        assert_eq!(app.codex.lane_count(), 1);
+        let taken = app.codex.lane_of("main", "mira", None).unwrap();
+        app.codex.reap(Instant::now(), Path::new("/newer")).await;
+        assert_eq!(app.codex.lane_count(), 1, "a turn has just taken it");
+        drop(taken);
+        app.codex.reap(Instant::now(), Path::new("/newer")).await;
         assert_eq!(app.codex.lane_count(), 0);
         assert!(log_dir.join("tmux.killed").exists());
         assert_eq!(

@@ -12,7 +12,7 @@ use std::{
     pin::Pin,
     process::Stdio,
     sync::Arc,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 use tokio::runtime::Handle;
 
@@ -20,6 +20,8 @@ pub(super) const DOWNLOAD: &str = "client_update_download";
 pub(super) const INTEGRITY: &str = "client_update_integrity";
 pub(super) const NO_SPACE: &str = "client_update_no_space";
 pub(super) const UNFIT: &str = "client_update_unfit";
+/// A trial that gave no answer and will be made again.
+pub(super) const SILENT: &str = "client_update_silent";
 /// A version that did not answer this many times is as unfit as one that answered wrongly.
 const ATTEMPTS: u8 = 3;
 const REQUEST: Duration = Duration::from_secs(600);
@@ -109,10 +111,11 @@ fn note(record: &mut Record, version: &str, failure: Failure) -> &'static str {
     let times = before.map_or(0, |(_, times)| times) + 1;
     if verdict == Verdict::Unfit || times >= ATTEMPTS {
         record.unfit = Some(version.to_owned());
+        UNFIT
     } else {
         record.unanswered = Some((version.to_owned(), times));
+        SILENT
     }
-    UNFIT
 }
 
 /// One member of the archive as a file of the shelf.
@@ -142,12 +145,6 @@ fn extract(
         .map_err(|_| DOWNLOAD)
 }
 
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
-}
-
 impl Updater {
     fn http(&self) -> Option<reqwest::Client> {
         reqwest::Client::builder()
@@ -171,14 +168,11 @@ impl Updater {
         let Some(mut record) = self.shelf.read(client) else {
             return release;
         };
-        record.checked = Some(now());
         match &release {
             Some(found) => {
                 record.available = Some(found.version.clone());
-                // A later failure of the same version is told again by `take`.
-                if record.unfit.as_ref() != Some(&found.version) {
-                    record.error = None;
-                }
+                let unfit = record.unfit.as_ref() == Some(&found.version);
+                record.error = unfit.then(|| UNFIT.into());
             }
             None => record.error = Some(DOWNLOAD.into()),
         }
@@ -320,73 +314,90 @@ impl Updater {
         }
     }
 
-    async fn fetch_pinned(&self, client: Client, pin: ClientPin) -> Result<(), &'static str> {
-        let _turn = self.shelf.fetching[client as usize].lock().await;
-        // Fetched by the one waited for, or by an earlier run of the server.
-        let (shelf, pinned) = (self.shelf.clone(), pin.version.clone());
+    /// What was downloaded before is checked and put in use ([`Shelf::load`]), and where the image has none,
+    /// nothing older than `pinned`. Under the client's turn, which is handed back: a download that runs keeps
+    /// its folder.
+    pub(super) async fn load(
+        &self,
+        client: Client,
+        image: Option<String>,
+        pinned: Option<String>,
+    ) -> tokio::sync::MutexGuard<'_, ()> {
+        let turn = self.shelf.fetching[client as usize].lock().await;
+        let shelf = self.shelf.clone();
         let _ = tokio::task::spawn_blocking(move || {
-            shelf.load(client, None);
-            shelf.drop_older(client, &pinned);
+            shelf.load(client, image.as_deref());
+            if let Some(pinned) = pinned {
+                shelf.drop_older(client, &pinned);
+            }
         })
         .await;
+        turn
+    }
+
+    async fn fetch_pinned(&self, client: Client, pin: ClientPin) -> Result<(), &'static str> {
+        // Fetched by the one waited for, or by an earlier run of the server.
+        let _turn = self.load(client, None, Some(pin.version.clone())).await;
         if self.present(client) {
             return Ok(());
         }
         let _shown = self.shelf.start(client);
         // What a server stopped in the middle of this download left.
         let folder = Path::new(client.name()).join(&pin.version);
-        let _ = self.shelf.dir.remove_dir_all(&folder);
+        let _ = self.shelf.dir.remove_dir_all(folder);
         let taken = self.fetch_file(client, &pin).await;
-        let mut record = self.shelf.read(client).ok_or(DOWNLOAD)?;
-        let former = record.current.clone();
-        record.available = Some(pin.version.clone());
-        match taken {
-            Ok(kept) => {
-                record.current = Some(kept.clone());
-                record.error = None;
-                self.shelf.save(client, &record).ok_or(DOWNLOAD)?;
-                self.shelf.place(client, Some(kept));
-                self.sweep(client, former);
-                Ok(())
-            }
-            Err(code) => {
-                record.error = Some(code.into());
-                self.shelf.save(client, &record);
-                let _ = self.shelf.dir.remove_dir_all(folder);
-                Err(code)
-            }
-        }
+        self.conclude(client, |record| {
+            record.available = Some(pin.version.clone());
+            taken
+        })
     }
 
     /// The archive and then the file are exactly those of the release, so nothing more is tried.
     async fn fetch_file(&self, client: Client, pin: &ClientPin) -> Result<Kept, &'static str> {
-        if !(self.room)(pin.bytes.saturating_mul(2)) {
+        let kept = self
+            .obtain(
+                client,
+                &pin.version,
+                &pin.url,
+                pin.archive_sha256.clone(),
+                pin.member.clone(),
+                pin.bytes,
+            )
+            .await?;
+        if (kept.sha256, kept.bytes) != (pin.sha256, pin.bytes) {
+            return Err(INTEGRITY);
+        }
+        Ok(kept)
+    }
+
+    /// The archive of a version, checked against `sum` and unpacked into the version's folder; it does not stay.
+    async fn obtain(
+        &self,
+        client: Client,
+        version: &str,
+        url: &str,
+        sum: Vec<u8>,
+        member: String,
+        size: u64,
+    ) -> Result<Kept, &'static str> {
+        // The archive is smaller than what it unpacks to, and both lie there for a moment.
+        if !(self.room)(size.saturating_mul(2)) {
             return Err(NO_SPACE);
         }
-        let folder = Path::new(client.name()).join(&pin.version);
+        let folder = Path::new(client.name()).join(version);
         self.shelf
             .dir
             .create_dir_all(&folder, 0o700)
             .map_err(|_| DOWNLOAD)?;
         let archive = folder.join("package.tgz");
-        let downloaded = self
-            .download(&pin.url, pin.archive_sha256.clone(), &archive)
-            .await;
-        let unpacked = match downloaded {
-            Ok(()) => {
-                self.unpack(client, pin.member.clone(), &folder, &archive)
-                    .await
-            }
+        let unpacked = match self.download(url, sum, &archive).await {
+            Ok(()) => self.unpack(client, member, &folder, &archive).await,
             Err(code) => Err(code),
         };
         let _ = self.shelf.dir.remove_file(&archive);
-        let kept = unpacked?;
-        if (kept.sha256, kept.bytes) != (pin.sha256, pin.bytes) {
-            return Err(INTEGRITY);
-        }
         Ok(Kept {
-            version: pin.version.clone(),
-            ..kept
+            version: version.to_owned(),
+            ..unpacked?
         })
     }
 
@@ -405,25 +416,37 @@ impl Updater {
             return Err(UNFIT);
         }
         let taken = self.fetch(client, &release).await;
+        self.conclude(client, |record| {
+            taken.map_err(|failure| note(record, &release.version, failure))
+        })
+        .map(|()| true)
+    }
+
+    /// Writes down how a download ended and puts a new version in use. Whether that could be written or not,
+    /// only the version in use and the one before it stay on the disk.
+    fn conclude(
+        &self,
+        client: Client,
+        ended: impl FnOnce(&mut Record) -> Result<Kept, &'static str>,
+    ) -> Result<(), &'static str> {
         let mut record = self.shelf.read(client).ok_or(DOWNLOAD)?;
         let former = record.current.clone();
-        let switched = match taken {
+        let ended = ended(&mut record);
+        match &ended {
             Ok(kept) => {
                 record.current = Some(kept.clone());
                 record.error = None;
-                self.shelf.save(client, &record).ok_or(DOWNLOAD)?;
-                self.shelf.place(client, Some(kept));
-                Ok(true)
             }
-            Err(failure) => {
-                let code = note(&mut record, &release.version, failure);
-                record.error = Some(code.into());
-                self.shelf.save(client, &record);
-                Err(code)
-            }
-        };
+            Err(code) => record.error = Some((*code).into()),
+        }
+        let saved = self.shelf.save(client, &record);
+        let ended = ended.and_then(|kept| {
+            saved.ok_or(DOWNLOAD)?;
+            self.shelf.place(client, Some(kept));
+            Ok(())
+        });
         self.sweep(client, former);
-        switched
+        ended
     }
 
     /// The version in use stays, and the one that was in use until now: a turn that runs may work from its
@@ -441,28 +464,17 @@ impl Updater {
     }
 
     async fn fetch(&self, client: Client, release: &Release) -> Result<Kept, Failure> {
-        // The archive is smaller than what it unpacks to, and both lie there for a moment.
-        if !(self.room)(release.unpacked.saturating_mul(2)) {
-            return Err(NO_SPACE.into());
-        }
-        let folder = Path::new(client.name()).join(&release.version);
-        self.shelf
-            .dir
-            .create_dir_all(&folder, 0o700)
-            .map_err(|_| DOWNLOAD)?;
-        let archive = folder.join("package.tgz");
-        let downloaded = self
-            .download(&release.url, release.integrity.clone(), &archive)
-            .await;
-        let unpacked = match downloaded {
-            Ok(()) => {
-                let (_, member) = package(client).ok_or(DOWNLOAD)?;
-                self.unpack(client, member, &folder, &archive).await
-            }
-            Err(code) => Err(code),
-        };
-        let _ = self.shelf.dir.remove_file(&archive);
-        let kept = unpacked?;
+        let (_, member) = package(client).ok_or(DOWNLOAD)?;
+        let kept = self
+            .obtain(
+                client,
+                &release.version,
+                &release.url,
+                release.integrity.clone(),
+                member,
+                release.unpacked,
+            )
+            .await?;
         let file = self
             .shelf
             .dir
@@ -476,10 +488,7 @@ impl Updater {
         if verdict != Verdict::Fit {
             return Err(Failure::Trial(verdict));
         }
-        Ok(Kept {
-            version: release.version.clone(),
-            ..kept
-        })
+        Ok(kept)
     }
 
     /// The archive, put in place only when its sum is the expected one (sha512 of a registry, sha256 of a pin).

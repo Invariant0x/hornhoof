@@ -90,7 +90,6 @@ async fn a_lane_found_costs_one_turn_and_no_lane_or_a_refusal_costs_none() {
         profiles_change(
             State(app.clone()),
             None,
-            None,
             Body::from(json!({"action": "limit", "id": sealed, "limit": 1}).to_string()),
         )
         .await,
@@ -255,7 +254,6 @@ async fn sealed_profile(app: &Shared, limit: u32) -> String {
     decoded(
         profiles_change(
             State(app.clone()),
-            None,
             None,
             Body::from(json!({"action": "limit", "id": sealed, "limit": limit}).to_string()),
         )

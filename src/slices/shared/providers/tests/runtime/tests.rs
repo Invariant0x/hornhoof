@@ -1350,61 +1350,25 @@ async fn f45_04_runtime_isolated_lifecycle_checkpoints_terminal_cancel_pause_and
         "the turn went to the client before"
     );
 
-    // 4. Read-only terminal attach/read/resize/detach + redaction + input forbidden.
-    let att = rt
-        .call(
-            &target,
-            "mira",
-            "attach",
-            json!({ "cols": 100, "rows": 30 }),
-        )
+    // 4. The view of the room's own pane: redaction + input forbidden + resize.
+    let pane = rt.pane(&target.id, "mira").await.unwrap();
+    let viewer = terminal::Viewer::attach(pane.target, 100, 30, pane.redactor, pane.life)
         .await
         .unwrap();
-    let conn_id = att["connectionId"].as_str().unwrap().to_string();
-    assert_eq!(att["write"], false);
-    assert_eq!(
-        rt.call(&target, "mira", "attach", json!({}))
-            .await
-            .unwrap_err(),
-        StatusCode::CONFLICT
-    );
-    let pkt1 = rt
-        .call(
-            &target,
-            "mira",
-            "read",
-            json!({ "connectionId": conn_id, "cursor": 0 }),
-        )
-        .await
-        .unwrap();
-    let text1 = pkt1["data"].as_str().unwrap();
-    assert!(text1.contains("Мостик"), "missing first frame: {text1:?}");
+    let pkt1 = viewer.read(0).await.unwrap();
+    assert!(!pkt1.write);
     assert!(
-        text1.contains("secret=[private]"),
-        "password not scrubbed in capture: {text1:?}"
+        pkt1.data.contains("Мостик"),
+        "missing first frame: {:?}",
+        pkt1.data
     );
-    assert!(!text1.contains(TEST_KEY), "upstream key leaked in capture");
-    // Cursor replay returns identical packet
-    let replay = rt
-        .call(
-            &target,
-            "mira",
-            "read",
-            json!({ "connectionId": conn_id, "cursor": 0 }),
-        )
-        .await
-        .unwrap();
-    assert_eq!(replay["data"], pkt1["data"]);
-    let pkt2 = rt
-        .call(
-            &target,
-            "mira",
-            "read",
-            json!({ "connectionId": conn_id, "cursor": pkt1["cursor"] }),
-        )
-        .await
-        .unwrap();
-    let combined = format!("{text1}{}", pkt2["data"].as_str().unwrap_or(""));
+    assert!(
+        pkt1.data.contains("secret=[private]"),
+        "password not scrubbed in the picture: {:?}",
+        pkt1.data
+    );
+    let pkt2 = viewer.read(pkt1.cursor).await.unwrap();
+    let combined = format!("{}{}", pkt1.data, pkt2.data);
     assert!(
         combined.contains("from pty"),
         "missing pty stream: {combined:?}"
@@ -1414,52 +1378,15 @@ async fn f45_04_runtime_isolated_lifecycle_checkpoints_terminal_cancel_pause_and
         "password not scrubbed in pty stream: {combined:?}"
     );
     assert!(!combined.contains(TEST_KEY), "upstream key leaked in pty");
-    // Invalid cursor -> 409
-    assert_eq!(
-        rt.call(
-            &target,
-            "mira",
-            "read",
-            json!({ "connectionId": conn_id, "cursor": 99 })
-        )
-        .await
-        .unwrap_err(),
-        StatusCode::CONFLICT
-    );
     // Input is strictly forbidden (403)
     assert_eq!(
-        rt.call(
-            &target,
-            "mira",
-            "input",
-            json!({ "connectionId": conn_id, "data": "ls\n" })
-        )
-        .await
-        .unwrap_err(),
+        rt.call(&target, "mira", "input", json!({ "data": "ls\n" }))
+            .await
+            .unwrap_err(),
         StatusCode::FORBIDDEN
     );
-    // Resize succeeds
-    let resized = rt
-        .call(
-            &target,
-            "mira",
-            "resize",
-            json!({ "connectionId": conn_id, "cols": 120, "rows": 40 }),
-        )
-        .await
-        .unwrap();
-    assert_eq!(resized["cols"], 120);
-    // Detach closes viewer without killing the OpenCode session
-    let detached = rt
-        .call(
-            &target,
-            "mira",
-            "detach",
-            json!({ "connectionId": conn_id }),
-        )
-        .await
-        .unwrap();
-    assert_eq!(detached["closed"], true);
+    assert_eq!(viewer.resize(120, 40).await.unwrap(), (120, 40));
+    viewer.close().await;
 
     // 5. Dropping an in-flight chat future cancels upstream turn cleanly and does NOT overwrite checkpoint.
     let archive_before = fs::read(archive.path()).unwrap();
@@ -1555,17 +1482,12 @@ async fn f45_04_runtime_isolated_lifecycle_checkpoints_terminal_cancel_pause_and
     );
     pause::set(false);
 
-    // 7. Activity signals were recorded for Agent, Terminal, and Subscription with safe subjects.
+    // 7. Activity signals were recorded for Agent and Subscription with safe subjects.
     let signals = activity::snapshot();
     assert!(
         signals
             .iter()
             .any(|s| s.source == Source::Agent && s.subject == "mira")
-    );
-    assert!(
-        signals
-            .iter()
-            .any(|s| s.source == Source::Terminal && s.subject == "mira")
     );
     assert!(
         signals
@@ -1671,7 +1593,7 @@ async fn f45_05_gateway_http_streaming_and_setup_ssrf_unification() {
 }
 
 #[tokio::test]
-async fn f45_07_terminal_slow_first_frame_stale_cleanup_takeover_and_split_utf8() {
+async fn f45_07_terminal_slow_first_frame_split_utf8_and_a_watched_room_stays() {
     const MARKER: &str = "HORNHOOF_F45_TERM_SUBPROC";
     let Some(root) = env::var_os(MARKER).map(PathBuf::from) else {
         let dir = super::super::staging::Scratch::temporary().unwrap();
@@ -1711,7 +1633,7 @@ case "${1-}" in
     fi
     n=$((n + 1))
     printf '%s\n' "$n" > "$HOME/captures"
-    if [ "$n" -le 2 ]; then
+    if [ "$n" -le 1 ]; then
       printf '\n\n\n'
       exit 0
     fi
@@ -1778,10 +1700,7 @@ esac
     Roots::under(&base).unwrap();
     let private = base.path().join("private");
 
-    let rt = Arc::new(Runtime::with_test_roots(
-        &base,
-        Some(mock_ok("Ответ от модели")),
-    ));
+    let rt = Runtime::with_test_roots(&base, Some(mock_ok("Ответ от модели")));
     let target = target_for(&private, "local_model", "p013");
     rt.call(
         &target,
@@ -1797,52 +1716,21 @@ esac
     .await
     .unwrap();
 
-    // Two chats before first terminal open.
-    rt.call(
-        &target,
-        "mira",
-        "chat",
-        json!({ "prompt": "Первый вопрос" }),
-    )
-    .await
-    .unwrap();
-    rt.call(
-        &target,
-        "mira",
-        "chat",
-        json!({ "prompt": "Второй вопрос" }),
-    )
-    .await
-    .unwrap();
-
-    // 1. Slow tmux startup: first two capture-pane calls are blank, third paints ANSI + Cyrillic.
-    // Attach polls briefly and delivers real ANSI + split UTF-8 Cyrillic on initial reads.
-    let att1 = rt
-        .call(
-            &target,
-            "mira",
-            "attach",
-            json!({ "cols": 100, "rows": 30 }),
-        )
+    // Slow tmux startup: the picture in the stream and the first capture-pane are blank, the second paints
+    // ANSI + Cyrillic; the attach waits for it.
+    rt.open_lane(&target, "mira", None).await.unwrap();
+    rt.open_lane(&target, "navigator", None).await.unwrap();
+    let pane = rt.pane(&target.id, "mira").await.unwrap();
+    let viewer = terminal::Viewer::attach(pane.target, 100, 30, pane.redactor, pane.life)
         .await
         .unwrap();
-    let conn1 = att1["connectionId"].as_str().unwrap().to_string();
-    assert_eq!(att1["write"], false);
 
     let mut cursor = 0i64;
     let mut all = String::new();
     for _ in 0..4 {
-        let pkt = rt
-            .call(
-                &target,
-                "mira",
-                "read",
-                json!({ "connectionId": conn1, "cursor": cursor }),
-            )
-            .await
-            .unwrap();
-        cursor = pkt["cursor"].as_i64().unwrap();
-        all.push_str(pkt["data"].as_str().unwrap_or(""));
+        let pkt = viewer.read(cursor).await.unwrap();
+        cursor = pkt.cursor;
+        all.push_str(&pkt.data);
         if all.contains("Привет, капитан!") && all.contains("Мостик") {
             break;
         }
@@ -1858,189 +1746,13 @@ esac
     assert!(all.contains("secret=[private]") && all.contains("pass=[private]"));
     assert!(!all.contains(TEST_KEY), "secret leaked to terminal output");
 
-    // 2. Healthy reader (even after empty read poll) rejects non-takeover attach with 409
-    // without disrupting the healthy reader, while another agentId attaches independently.
-    let empty_poll = rt
-        .call(
-            &target,
-            "mira",
-            "read",
-            json!({ "connectionId": conn1, "cursor": cursor }),
-        )
-        .await
-        .unwrap();
-    assert_eq!(empty_poll["closed"], false);
-    assert_eq!(
-        rt.call(&target, "mira", "attach", json!({ "takeover": false }))
-            .await
-            .unwrap_err(),
-        StatusCode::CONFLICT
-    );
-    // Healthy reader still works after rejected attach.
-    let still_ok = rt
-        .call(
-            &target,
-            "mira",
-            "read",
-            json!({ "connectionId": conn1, "cursor": cursor }),
-        )
-        .await
-        .unwrap();
-    assert_eq!(still_ok["closed"], false);
-
-    // Separate agentId on the same profile does not conflict with mira's viewer.
-    let other_att = rt
-        .call(
-            &target,
-            "navigator",
-            "attach",
-            json!({ "cols": 80, "rows": 24 }),
-        )
-        .await
-        .unwrap();
-    let other_conn = other_att["connectionId"].as_str().unwrap().to_string();
-    rt.call(
-        &target,
-        "navigator",
-        "detach",
-        json!({ "connectionId": other_conn }),
-    )
-    .await
-    .unwrap();
-
-    // 3. Explicit takeover replaces viewer 1 cleanly and invalidates viewer 1.
-    let att2 = rt
-        .call(
-            &target,
-            "mira",
-            "attach",
-            json!({ "cols": 100, "rows": 30, "takeover": true }),
-        )
-        .await
-        .unwrap();
-    let conn2 = att2["connectionId"].as_str().unwrap().to_string();
-    assert_ne!(conn2, conn1);
-    assert_eq!(
-        rt.call(
-            &target,
-            "mira",
-            "read",
-            json!({ "connectionId": conn1, "cursor": cursor }),
-        )
-        .await
-        .unwrap_err(),
-        StatusCode::NOT_FOUND
-    );
-    let pkt_takeover = rt
-        .call(
-            &target,
-            "mira",
-            "read",
-            json!({ "connectionId": conn2, "cursor": 0 }),
-        )
-        .await
-        .unwrap();
-    assert!(
-        pkt_takeover["data"]
-            .as_str()
-            .unwrap_or("")
-            .contains("Привет, капитан!")
-    );
-
-    // 4. Stale viewer cleanup on inactivity (browser closed without detach):
-    // aging viewer 2 past VIEWER_IDLE_TTL allows normal attach without takeover.
-    assert!(
-        rt.age_viewer_for_test(
-            &target,
-            "mira",
-            terminal::VIEWER_IDLE_TTL + Duration::from_secs(1)
-        )
-        .await
-    );
-    let att3 = rt
-        .call(
-            &target,
-            "mira",
-            "attach",
-            json!({ "cols": 100, "rows": 30, "takeover": false }),
-        )
-        .await
-        .unwrap();
-    let conn3 = att3["connectionId"].as_str().unwrap().to_string();
-    assert_ne!(conn3, conn2);
-
-    // 5. Periodic reap cleans stale viewer while keeping the room alive for fast resume.
-    rt.reap(Instant::now() + terminal::VIEWER_IDLE_TTL + Duration::from_secs(2))
+    // Idle past the term: the room whose terminal is open stays, the one nobody looks at goes.
+    rt.reap(Instant::now() + IDLE_TTL + Duration::from_secs(1))
         .await;
-    assert_eq!(
-        rt.call(
-            &target,
-            "mira",
-            "read",
-            json!({ "connectionId": conn3, "cursor": 0 }),
-        )
-        .await
-        .unwrap_err(),
-        StatusCode::NOT_FOUND
-    );
-    let att4 = rt
-        .call(
-            &target,
-            "mira",
-            "attach",
-            json!({ "cols": 100, "rows": 30 }),
-        )
-        .await
-        .unwrap();
-    let conn4 = att4["connectionId"].as_str().unwrap().to_string();
-    let fast_resume = rt
-        .call(
-            &target,
-            "mira",
-            "read",
-            json!({ "connectionId": conn4, "cursor": 0 }),
-        )
-        .await
-        .unwrap();
-    assert!(
-        fast_resume["data"]
-            .as_str()
-            .unwrap_or("")
-            .contains("Привет, капитан!")
-    );
+    assert!(rt.room_for_test(&target, "mira").await.is_some());
+    assert!(rt.room_for_test(&target, "navigator").await.is_none());
+    viewer.close().await;
 
-    // 6. Dropping an in-flight read future is cancel-safe and does not lock or break subsequent reads.
-    let rt_cancel = rt.clone();
-    let t_cancel = target.clone();
-    let c_cancel = conn4.clone();
-    let next_cursor = fast_resume["cursor"].as_i64().unwrap();
-    let h = tokio::spawn(async move {
-        rt_cancel
-            .call(
-                &t_cancel,
-                "mira",
-                "read",
-                json!({ "connectionId": c_cancel, "cursor": next_cursor }),
-            )
-            .await
-    });
-    tokio::time::sleep(Duration::from_millis(40)).await;
-    h.abort();
-    let _ = h.await;
-    let after_abort = rt
-        .call(
-            &target,
-            "mira",
-            "read",
-            json!({ "connectionId": conn4, "cursor": next_cursor }),
-        )
-        .await
-        .unwrap();
-    assert_eq!(after_abort["closed"], false);
-
-    rt.call(&target, "mira", "detach", json!({ "connectionId": conn4 }))
-        .await
-        .unwrap();
     rt.shutdown().await;
     fs::write(root.join("f45-term-ok"), []).unwrap();
 }
@@ -2173,14 +1885,6 @@ case "${{1-}}" in
     printf '\033[36mМостик · live\033[0m\n'
     exit 0
     ;;
-  -C)
-    IFS= read -r first || exit 0
-    IFS= read -r _asked || exit 0
-    printf '%%begin 1 2 1\nhh-cursor 0 0 1\n%%end 1 2 1\n%%begin 1 3 1\n\033[36mМостик · live\033[0m\n%%end 1 3 1\n'
-    printf '%%output %%0 \\033[36mlive\\033[0m\n'
-    while IFS= read -r _line; do :; done
-    exit 0
-    ;;
   kill-server)
     test -n "$sock"
     printf '%s\n' "$sock" >> "{kill_log}"
@@ -2276,7 +1980,7 @@ esac
         "key": TEST_KEY,
     });
 
-    // 1. Active viewer when Runtime drops (simulating normal app-server SIGTERM exit).
+    // 1. A live lane when Runtime drops (simulating normal app-server SIGTERM exit).
     let (dir1, sock1, tmux_pid1, serve_pid1) = {
         let rt = Runtime::with_test_roots(&base, Some(mock_ok("Ответ 1")));
         rt.call(&target, "setup", "configure", cfg.clone())
@@ -2285,26 +1989,6 @@ esac
         rt.call(&target, "mira", "chat", json!({ "prompt": "Первый" }))
             .await
             .unwrap();
-        let att = rt
-            .call(
-                &target,
-                "mira",
-                "attach",
-                json!({ "cols": 100, "rows": 30 }),
-            )
-            .await
-            .unwrap();
-        let conn = att["connectionId"].as_str().unwrap().to_string();
-        let pkt = rt
-            .call(
-                &target,
-                "mira",
-                "read",
-                json!({ "connectionId": conn, "cursor": 0 }),
-            )
-            .await
-            .unwrap();
-        assert!(pkt["data"].as_str().unwrap_or("").contains("Мостик"));
         let sdir = find_session_dir();
         // OpenCode is not left to fetch its plugin from npm on a new session.
         assert!(sdir.join("opencode/package-lock.json").is_file());
@@ -2320,7 +2004,7 @@ esac
             .to_string();
         assert!(pid_alive(&tpid), "tmux stub must be alive before drop");
         assert!(pid_alive(&spid), "serve stub must be alive before drop");
-        // Drop rt directly without calling detach, close, or shutdown().
+        // Drop rt directly without calling close or shutdown().
         drop(rt);
         (sdir, sock, tpid, spid)
     };
@@ -2369,23 +2053,10 @@ esac
         );
     }
 
-    // 2. Restore after drop + browser detach (tmux stays alive for resume) + Runtime::drop kills it.
+    // 2. Restore after drop + Runtime::drop kills the new tmux.
     let (dir2, sock2, tmux_pid2) = {
         let rt = Runtime::with_test_roots(&base, Some(mock_ok("Ответ 2")));
         rt.call(&target, "mira", "chat", json!({ "prompt": "Второй" }))
-            .await
-            .unwrap();
-        let att = rt
-            .call(
-                &target,
-                "mira",
-                "attach",
-                json!({ "cols": 100, "rows": 30 }),
-            )
-            .await
-            .unwrap();
-        let conn = att["connectionId"].as_str().unwrap().to_string();
-        rt.call(&target, "mira", "detach", json!({ "connectionId": conn }))
             .await
             .unwrap();
         let sdir = find_session_dir();
@@ -2394,14 +2065,13 @@ esac
             .unwrap()
             .trim()
             .to_string();
-        // Browser detach alone must keep tmux alive for fast resume.
-        assert!(pid_alive(&tpid), "detach should keep tmux alive for resume");
+        assert!(pid_alive(&tpid), "tmux stub must be alive before drop");
         drop(rt);
         (sdir, sock, tpid)
     };
     assert!(
         wait_pid_dead(&tmux_pid2, Duration::from_secs(3)),
-        "detached tmux server stayed alive after Runtime::drop"
+        "restored tmux server stayed alive after Runtime::drop"
     );
     assert!(!dir2.exists());
     assert!(!sock2.parent().unwrap().exists());

@@ -238,7 +238,7 @@ fn a_subscription_not_probed_yet_stays_listed_while_its_program_is_awaited() {
             },
         ],
     };
-    let view = view_with(&meta, None, |kind| kind == "claude");
+    let view = view_with(&meta, None, |p| p.kind == "claude");
     assert_eq!(view["active"], "waits");
     let ids: Vec<_> = view["profiles"]
         .as_array()

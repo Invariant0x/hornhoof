@@ -1,4 +1,5 @@
 import { hasName } from "./catalog";
+import { sameSubscription } from "./entries";
 import { useCopy } from "#locale";
 import { connectionCopy } from "./connectCopy";
 import { useCrewCopy } from "./crewCopy";
@@ -31,7 +32,9 @@ export default function Editor({ data, current, locked, cancel, save }: EditorPr
     const label = name.trim();
     if (!label) return setError(words.enterName);
     if ("provider" in current) {
-      if (hasName(data, label, current.id)) return setError(copy.duplicateName);
+      // F100: the records of one subscription share its name.
+      const subscriptions = data.subscriptions.filter((s) => !sameSubscription(s, current));
+      if (hasName({ subscriptions }, label)) return setError(copy.duplicateName);
       const record = { ...current, name: label };
       save({ ...data, subscriptions: put(data.subscriptions, record) }, record);
     } else {

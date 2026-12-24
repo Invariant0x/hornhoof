@@ -36,16 +36,18 @@ export const sameKind = (team: Directory, item: Connection) =>
     (s) => s.ownerId === item.ownerId && s.provider === item.provider && reachable(team, s),
   );
 
-/** The record whose sign-in is of the account `profileId`, just connected for `item`, is of. */
+/** The record whose sign-in is of the account `profileId`, just connected for `item`, is of: the one on the same
+ * computer before the others, so that a computer never has two of one account. */
 export async function twinOf(team: Directory, item: Connection, profileId: string, backend: Backend) {
   const others = sameKind(team, item);
   const known = await ask([item.machineId!, ...others.map((s) => s.machineId!)], backend);
   const account = known.get(`${item.machineId}/${profileId}`)?.account;
   if (!account) return;
   // Every computer has a profile named "main": only the new sign-in itself is left out.
-  return others.find(
+  const twins = others.filter(
     (s) => !(s.machineId === item.machineId && s.profileId === profileId) && known.get(at(s))?.account === account,
   );
+  return twins.find((s) => s.machineId === item.machineId) ?? twins[0];
 }
 
 /** The subscriptions with the mail and the plan of each, for showing: `withNoTelemetry` keeps them out of the crew. */

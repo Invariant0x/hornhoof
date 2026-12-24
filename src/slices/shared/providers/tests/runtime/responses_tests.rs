@@ -6,8 +6,8 @@ use app_platform::storage::Store;
 use std::{path::Path, sync::atomic::AtomicUsize};
 use tokio::{io::AsyncWriteExt, net::TcpStream, sync::mpsc};
 
-/// The gateway's refusal codes (READY, «Контракт имён и типов», the v2 additions and `model_mismatch`).
-const CODES: [&str; 11] = [
+/// The gateway's refusal codes (READY, «Контракт имён и типов» and the v2 additions).
+const CODES: [&str; 10] = [
     "lane_token",
     "lane_revoked",
     "endpoint_changed",
@@ -18,7 +18,6 @@ const CODES: [&str; 11] = [
     "encoding_refused",
     "limit",
     "upstream_rejected",
-    "model_mismatch",
 ];
 /// Whether `code` is one of the gateway's refusal codes.
 fn valid_refusal_code(code: &str) -> bool {
@@ -865,154 +864,6 @@ async fn an_unparsable_head_gets_no_answer() {
         assert!(read_all(&mut s).await.is_empty());
     }
     assert_eq!(st.seen(), 0);
-}
-
-/// The captain's rule of `test` for `codex_api`: the provider's model is the profile's, or its dated
-/// snapshot `<model>-YYYY-MM-DD` with the name exact up to the date; prefixes, case and other suffixes are
-/// not.
-#[test]
-fn the_model_matches_only_itself_or_its_dated_snapshot() {
-    for actual in ["gpt-5.5", "gpt-5.5-2026-03-01", "gpt-5.5-2025-12-31"] {
-        assert!(model_matches("gpt-5.5", actual), "{actual}");
-    }
-    for actual in [
-        "",
-        "gpt-5",
-        "GPT-5.5",
-        "gpt-5.5-mini",
-        "gpt-5.5-pro-2026-03-01",
-        "gpt-5.5-2026-3-01",
-        "gpt-5.5-2026-13-01",
-        "gpt-5.5-2026-03-32",
-        "gpt-5.5-2026-03-01-x",
-        "gpt-5.5-20260301",
-        "gpt-5.5 ",
-        "xgpt-5.5",
-    ] {
-        assert!(!model_matches("gpt-5.5", actual), "{actual}");
-    }
-    assert!(!model_matches("", ""));
-}
-
-/// What of the provider's name is shown: up to 64 of `[A-Za-z0-9._:-]`, else `unrecognized`.
-#[test]
-fn the_shown_model_is_a_plain_name_or_unrecognized() {
-    assert_eq!(shown_model("gpt-5.5-2026-03-01"), "gpt-5.5-2026-03-01");
-    assert_eq!(shown_model("ft:gpt-5.5:org_1"), "ft:gpt-5.5:org_1");
-    let long = "a".repeat(64);
-    assert_eq!(shown_model(&long), long);
-    for odd in [
-        "a".repeat(65),
-        "gpt 5".into(),
-        "gpt/5".into(),
-        "<b>".into(),
-        "gpt\u{202e}5".into(),
-        String::new(),
-    ] {
-        assert_eq!(shown_model(&odd), "unrecognized", "{odd:?}");
-    }
-}
-
-/// One stand-in provider for `probe`: what it was asked, and its one answer.
-fn probe_upstream(res: MockRes) -> (Upstream, Arc<Mutex<Vec<MockReq>>>) {
-    let seen = Arc::new(Mutex::new(Vec::new()));
-    let seen_c = seen.clone();
-    let res = Arc::new(Mutex::new(Some(res)));
-    let mock: MockHandler = Arc::new(move |req| {
-        seen_c.lock().unwrap().push(req);
-        let next = res.lock().unwrap().take();
-        Box::pin(async move { next })
-    });
-    (Upstream::Mock(mock), seen)
-}
-
-/// The owner's `test` of a `codex_api` profile: one request with the gateway's own headers; the profile's
-/// model or its dated snapshot confirms it and the actual name is what is kept (the profile is not
-/// changed); another name, or none, is `model_mismatch` (409) with the expected and the shown actual name,
-/// never the provider's words.
-#[tokio::test]
-async fn the_owners_test_confirms_only_the_profiles_model() {
-    let ep = endpoint();
-    let (up, seen) = probe_upstream(reply(200, vec![completed("gpt-5.5-2026-03-01")]));
-    assert_eq!(probe(&up, &ep).await, Ok("gpt-5.5-2026-03-01".to_owned()));
-    assert_eq!(ep.model, MODEL);
-    {
-        let seen = seen.lock().unwrap();
-        assert_eq!(seen.len(), 1);
-        assert_eq!(seen[0].url, "https://api.openai.com/v1/responses");
-        let mut names: Vec<&str> = seen[0].headers.iter().map(|(k, _)| k.as_str()).collect();
-        names.sort_unstable();
-        assert_eq!(
-            names,
-            ["accept", "authorization", "content-type", "user-agent"]
-        );
-        let body: Value = serde_json::from_slice(&seen[0].body).unwrap();
-        assert_eq!(
-            (body["model"].as_str(), &body["store"], &body["stream"]),
-            (Some(MODEL), &json!(false), &json!(true))
-        );
-        assert!(body.get("client_metadata").is_none() && body.get("prompt_cache_key").is_none());
-    }
-
-    let (up, _) = probe_upstream(reply(200, vec![completed("gpt-5.5-mini")]));
-    let mismatch = probe(&up, &ep).await.unwrap_err();
-    assert_eq!(
-        mismatch,
-        Probe::Mismatch {
-            expected: MODEL.into(),
-            actual: Some("gpt-5.5-mini".into())
-        }
-    );
-    assert_eq!(mismatch.status(), 409);
-    assert_eq!(
-        mismatch.body(),
-        json!({
-            "error": "Поставщик ответил моделью «gpt-5.5-mini», а в профиле «gpt-5.5». Подключение не подтверждено",
-            "code": "model_mismatch",
-            "expected": MODEL,
-            "actual": "gpt-5.5-mini",
-        })
-    );
-    assert!(valid_refusal_code("model_mismatch"));
-
-    let (up, _) = probe_upstream(reply(200, vec![completed("<script>")]));
-    assert_eq!(
-        probe(&up, &ep).await.unwrap_err().body()["actual"],
-        "unrecognized"
-    );
-
-    for chunks in [
-        vec![event(
-            &json!({"type": "response.created", "response": {"id": "r"}}),
-        )],
-        vec![completed("")],
-        vec![event(
-            &json!({"type": "response.failed", "response": {"model": MODEL, "error": {"message": "no"}}}),
-        )],
-    ] {
-        let (up, _) = probe_upstream(reply(200, chunks));
-        let unknown = probe(&up, &ep).await.unwrap_err();
-        assert_eq!(
-            unknown.body(),
-            json!({
-                "error": "Поставщик не назвал модель — подключение не подтверждено",
-                "code": "model_mismatch",
-                "expected": MODEL,
-                "actual": null,
-            })
-        );
-    }
-
-    let (up, _) = probe_upstream(reply(
-        401,
-        vec![format!("{{\"error\":\"bad {KEY}\"}}").into_bytes()],
-    ));
-    let rejected = probe(&up, &ep).await.unwrap_err();
-    assert_eq!(
-        (rejected.status(), rejected.body()["code"].as_str()),
-        (400, Some("upstream_rejected"))
-    );
-    assert!(!rejected.body().to_string().contains(KEY));
 }
 
 /// No request reaches the provider without the owner's action: a line's gateway started, a turn begun and

@@ -119,16 +119,7 @@ async fn a_request_goes_to_the_sealed_point_with_its_model_and_a_profile_that_si
     assert_eq!(charged_to(&app, &sealed).await, 2);
     // At the captain's limit nothing is sent.
     let limit = json!({"action": "limit", "id": sealed, "limit": 2});
-    decoded(
-        profiles_change(
-            State(app.clone()),
-            None,
-            None,
-            Body::from(limit.to_string()),
-        )
-        .await,
-    )
-    .await;
+    decoded(profiles_change(State(app.clone()), None, Body::from(limit.to_string())).await).await;
     assert_eq!(
         relay("mira", request.clone()).await,
         json!({ "refused": { "code": "limit" } })
