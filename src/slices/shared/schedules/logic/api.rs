@@ -65,9 +65,9 @@ fn fail((status, message): Failure) -> Response {
 
 /// Schedules are the owner's only; what anyone else is told.
 const OWNER_ONLY: OwnerOnly<'static> = OwnerOnly {
-    sign_in: "Требуется локальный вход",
-    no_user: "Войдите в проект",
-    owner_only: "Управлять расписаниями может только капитан (владелец)",
+    sign_in: "A local sign-in is required",
+    no_user: "Sign in to the project",
+    owner_only: "Only the captain (owner) can manage schedules",
 };
 
 /// The owner's request body; anyone else is refused first, a body that does not parse is
@@ -129,11 +129,11 @@ fn map_store_error(err: StoreAccessError<ModelError>) -> Failure {
         StoreAccessError::Domain(e) => map_model_error(e),
         StoreAccessError::Quota => (
             StatusCode::INSUFFICIENT_STORAGE,
-            "Недостаточно места для сохранения расписаний",
+            "Not enough space to save the schedules",
         ),
         StoreAccessError::Io => (
             StatusCode::INTERNAL_SERVER_ERROR,
-            "Не удалось обновить хранилище расписаний",
+            "Could not update the schedule storage",
         ),
     }
 }
@@ -141,16 +141,16 @@ fn map_store_error(err: StoreAccessError<ModelError>) -> Failure {
 fn load_staff(runtime: &Runtime) -> Result<Vec<WorkerInfo>, Failure> {
     let dispatcher = runtime.dispatcher().ok_or((
         StatusCode::SERVICE_UNAVAILABLE,
-        "Исполнитель сотрудников ещё не подключён",
+        "The staff runner is not connected yet",
     ))?;
     dispatcher.staff().map_err(|status| match status {
         StatusCode::SERVICE_UNAVAILABLE => (
             StatusCode::SERVICE_UNAVAILABLE,
-            "Служба сотрудников временно недоступна",
+            "The staff service is temporarily unavailable",
         ),
         _ => (
             StatusCode::BAD_GATEWAY,
-            "Не удалось получить список активных сотрудников",
+            "Could not get the list of active members",
         ),
     })
 }
@@ -178,8 +178,7 @@ async fn list_schedules(
         return fail(err);
     }
     let member_id = match query.member_id.as_deref() {
-        Some(raw) => match validate_id(raw, "Некорректный идентификатор сотрудника")
-        {
+        Some(raw) => match validate_id(raw, "Invalid member id") {
             Ok(id) => Some(id.to_owned()),
             Err(err) => return fail(map_model_error(err)),
         },
@@ -221,7 +220,7 @@ async fn create_schedule(
     access: Option<Extension<Access>>,
     body: axum::body::Bytes,
 ) -> Response {
-    let request = owner_request(access, &body, "Некорректные параметры расписания");
+    let request = owner_request(access, &body, "Invalid schedule parameters");
     placed_plan(&runtime, request, create_task_plan)
 }
 
@@ -230,7 +229,7 @@ async fn propose_intent(
     access: Option<Extension<Access>>,
     body: axum::body::Bytes,
 ) -> Response {
-    let request = owner_request(access, &body, "Некорректная структура намерения расписания");
+    let request = owner_request(access, &body, "Invalid schedule intent");
     placed_plan(&runtime, request, apply_schedule_intent)
 }
 
@@ -240,14 +239,11 @@ async fn patch_schedule(
     Path(id): Path<String>,
     body: axum::body::Bytes,
 ) -> Response {
-    let input: UpdatePlanInput = match owner_request(
-        access,
-        &body,
-        "Некорректные параметры обновления расписания",
-    ) {
-        Ok(parsed) => parsed,
-        Err(err) => return fail(err),
-    };
+    let input: UpdatePlanInput =
+        match owner_request(access, &body, "Invalid schedule update parameters") {
+            Ok(parsed) => parsed,
+            Err(err) => return fail(err),
+        };
     let staff = load_staff(&runtime).unwrap_or_default();
     let now_ms = runtime.now_ms();
 

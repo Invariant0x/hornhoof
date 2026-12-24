@@ -165,8 +165,8 @@ describe("what the screen sends", () => {
   });
 
   test("a refusal reaches the screen as an error with the status and the server's words", async () => {
-    stub(403, { error: "Это может только владелец системы", code: "not_system_owner" });
-    await expect(fetchOverview()).rejects.toMatchObject({ status: 403, message: "Это может только владелец системы" });
+    stub(403, { error: "Only the owner of the system can do this", code: "not_system_owner" });
+    await expect(fetchOverview()).rejects.toMatchObject({ status: 403, message: "Only the owner of the system can do this" });
   });
 });
 

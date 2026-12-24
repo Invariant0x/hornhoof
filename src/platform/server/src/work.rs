@@ -494,7 +494,7 @@ impl Dispatch {
                     // computer that never took the order.
                     if status == StatusCode::SERVICE_UNAVAILABLE
                         && !serde_json::from_slice::<Value>(&bytes).is_ok_and(|v| {
-                            v["error"] == pause::REFUSED_MESSAGE || v["code"] == "machine-offline"
+                            v["code"] == pause::REFUSED_CODE || v["code"] == "machine-offline"
                         })
                     {
                         return Err(DeliveryError::Interrupted);
@@ -2376,7 +2376,8 @@ mod tests {
         let binding = d.bound_agent(agent).unwrap().unwrap().binding;
         let call = |id| d.deliver_with_context(agent, &binding, "Visible", &[], id, "Private");
         assert_eq!(call("cut").await.unwrap_err(), DeliveryError::Interrupted);
-        status.lock().unwrap().1 = json!({"error":pause::REFUSED_MESSAGE});
+        // An older computer says it in its own language: the code is what counts.
+        status.lock().unwrap().1 = json!({"error":"Работа на паузе","code":pause::REFUSED_CODE});
         assert_eq!(
             call("refused").await.unwrap_err(),
             DeliveryError::Status(StatusCode::SERVICE_UNAVAILABLE)

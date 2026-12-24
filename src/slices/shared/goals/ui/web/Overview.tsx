@@ -1,5 +1,6 @@
 import { useCopy, useLocale } from "#locale";
 import { Button } from "#controls";
+import { say } from "#api";
 import {
   Activity,
   Bot,
@@ -58,7 +59,7 @@ function Tasks({
         const names = [...new Set(output ? [output.agentId] : task.ownerIds)].map(
           (id) => data.members.get(id)?.name || t.unknown,
         );
-        const text = output?.text || (task.status === "blocked" ? task.reason : task.detail);
+        const text = output?.text || (task.status === "blocked" ? task.reason && say(task.reason, language) : task.detail);
         const date = output && new Date(output.at);
         return (
           <li key={task.id}>

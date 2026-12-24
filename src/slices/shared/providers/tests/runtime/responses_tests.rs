@@ -1050,11 +1050,11 @@ async fn a_providers_refusal_has_the_gateways_words() {
         v["error"]["message"].as_str().map(str::to_owned)
     };
     for (status, words) in [
-        (429, "Поставщик ограничил запросы"),
-        (400, "Поставщик отклонил запрос"),
-        (401, "Поставщик отклонил запрос"),
-        (500, "Поставщик отклонил запрос"),
-        (503, "Поставщик отклонил запрос"),
+        (429, "The provider limited the requests"),
+        (400, "The provider refused the request"),
+        (401, "The provider refused the request"),
+        (500, "The provider refused the request"),
+        (503, "The provider refused the request"),
     ] {
         st.queue(reply(
             status,

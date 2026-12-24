@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { fillTemplate, useCopy } from "#locale";
-import { balancedObjects, commandOf } from "#api";
+import { fillTemplate, useCopy, useLocale, type Language } from "#locale";
+import { balancedObjects, commandOf, say } from "#api";
 import { withTool } from "./actions";
 import {
   createProjectTool,
@@ -318,13 +318,13 @@ export type ProjectToolOutcomeInput = {
   trialError?: string;
 };
 
-function summarizeTrialResult(trial: TrialReport, t: ProjectToolsWords): string {
+function summarizeTrialResult(trial: TrialReport, t: ProjectToolsWords, language: Language): string {
   const formatted = formatModuleOutput(trial);
   const rows = formatted.rows
     .slice(0, 6)
-    .map((r) => `${r.label}: ${r.value}`)
+    .map((r) => `${say(r.label, language)}: ${say(r.value, language)}`)
     .join(", ");
-  const parts = [formatted.summary.trim(), rows].filter(Boolean);
+  const parts = [say(formatted.summary.trim(), language), rows].filter(Boolean);
   if (parts.length > 0) return parts.join(" — ");
   if (formatted.rawJson) {
     const compact = formatted.rawJson.replace(/\s+/g, " ").trim();
@@ -337,18 +337,20 @@ function summarizeTrialResult(trial: TrialReport, t: ProjectToolsWords): string 
 export function formatProjectToolOutcome(
   input: ProjectToolOutcomeInput,
   t: ProjectToolsWords,
+  language: Language = "en",
 ): string {
   const { kind, trial } = input;
   const values = { name: input.name, v: String(input.version) };
   if (kind === "paused") return fillTemplate(t.chatSavedPaused, values);
   if (kind === "failed") {
-    const reason = (input.trialError?.trim() || trial?.summary.trim() || t.trialCodeError).replace(/[.。]+$/u, "");
+    const stored = input.trialError?.trim() || trial?.summary.trim();
+    const reason = (stored ? say(stored, language) : t.trialCodeError).replace(/[.。]+$/u, "");
     return fillTemplate(t.chatTrialFailed, { ...values, reason, hint: t.trialFixInChatHint });
   }
   const activated = kind === "activated";
   if (trial && (trial.summary.trim() || trial.rows.length > 0 || trial.rawOutput !== undefined)) {
     const template = activated ? t.chatActivated : t.chatAwaitingConfirm;
-    return fillTemplate(template, { ...values, result: summarizeTrialResult(trial, t) });
+    return fillTemplate(template, { ...values, result: summarizeTrialResult(trial, t, language) });
   }
   return fillTemplate(activated ? t.chatActivatedNoResult : t.chatAwaitingConfirmNoResult, values);
 }
@@ -358,6 +360,7 @@ function outcomeFromStoredVersion(
   tool: ProjectTool,
   ver: ProjectTool["versions"][number],
   t: ProjectToolsWords,
+  language: Language,
 ): string {
   const trial = ver.lastTrial;
   const kind: ProjectToolOutcomeKind = !trial
@@ -367,7 +370,7 @@ function outcomeFromStoredVersion(
       : ver.status === "active"
         ? "activated"
         : "awaiting_confirmation";
-  return formatProjectToolOutcome({ kind, name: tool.name, version: ver.version, trial }, t);
+  return formatProjectToolOutcome({ kind, name: tool.name, version: ver.version, trial }, t, language);
 }
 
 /** The message about the version this very reply already made, if the server holds one. */
@@ -375,10 +378,11 @@ function storedOutcome(
   tools: readonly ProjectTool[],
   requestId: string,
   t: ProjectToolsWords,
+  language: Language,
 ): string | undefined {
   for (const tool of tools) {
     const ver = tool.versions.find((item) => item.requestId === requestId);
-    if (ver) return outcomeFromStoredVersion(tool, ver, t);
+    if (ver) return outcomeFromStoredVersion(tool, ver, t, language);
   }
   return undefined;
 }
@@ -525,6 +529,7 @@ export function useProjectToolChat({
   onChanged,
 }: UseProjectToolChatOptions) {
   const t = useCopy(copy);
+  const { language } = useLocale();
   const [tools, setTools] = useState<ProjectTool[]>([]);
   const [pending, setPending] = useState<PendingProjectToolProposal | null>(null);
   const [busy, setBusy] = useState(false);
@@ -578,11 +583,11 @@ export function useProjectToolChat({
       if (!parsed.ok) return besideWords(raw, t.invalidProposal);
       return besideWords(
         raw,
-        storedOutcome(toolsRef.current, parsed.requestId, t) ??
+        storedOutcome(toolsRef.current, parsed.requestId, t, language) ??
           fillTemplate(t.proposalChat, { name: parsed.proposal.name }),
       );
     },
-    [t],
+    [t, language],
   );
 
   const takeReply = useCallback(
@@ -598,7 +603,7 @@ export function useProjectToolChat({
       setBusy(true);
       try {
         const synced = await syncLatest();
-        const stored = storedOutcome(synced.tools, parsed.requestId, t);
+        const stored = storedOutcome(synced.tools, parsed.requestId, t, language);
         if (stored !== undefined) {
           seenRequests.current.set(parsed.requestId, stored);
           return { handled: true, text: stored };
@@ -637,7 +642,7 @@ export function useProjectToolChat({
               ? "failed"
               : "awaiting_confirmation";
         const trial = tool.versions.find((item) => item.version === version)?.lastTrial ?? tried?.lastTrial;
-        const text = formatProjectToolOutcome({ kind, name: tool.name, version, trial, trialError }, t);
+        const text = formatProjectToolOutcome({ kind, name: tool.name, version, trial, trialError }, t, language);
         seenRequests.current.set(parsed.requestId, text);
         setPending(activate ? null : { tool, version, initiator, answer: text, error: trialError });
         return { handled: true, text };
@@ -648,7 +653,7 @@ export function useProjectToolChat({
         setBusy(false);
       }
     },
-    [applyTool, owner, paused, snapshot, syncLatest, t],
+    [applyTool, owner, paused, snapshot, syncLatest, t, language],
   );
 
   const handleAssistantReply = useCallback(

@@ -29,6 +29,7 @@ pub mod sessions;
 pub mod storage;
 pub mod system;
 pub mod update;
+pub mod words;
 pub mod work;
 
 /// Fails when this test binary was built from another tree than the one under check (`app_core::tree`).

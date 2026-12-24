@@ -15,12 +15,13 @@ use serde_json::{Map, Value, json};
 const MOST: u64 = 32 * 1024;
 /// Where Antigravity keeps its sign-in without a keyring, as V1 found it: the files whose names say so.
 const AGY_DIRS: [&str; 2] = [".gemini/antigravity-cli", ".config/antigravity"];
-const FAILED: &str = "Не удалось перенести вход";
-pub(in super::super) const NOT_CONNECTED: &str = "Подключение на этом компьютере не ответило";
-pub(in super::super) const KEY_REFUSED: &str = "Провайдер не принял ключ с этого компьютера";
+const FAILED: &str = "Could not move the sign-in";
+pub(in super::super) const NOT_CONNECTED: &str = "The connection on this computer did not answer";
+pub(in super::super) const KEY_REFUSED: &str =
+    "The provider did not accept the key from this computer";
 /// An address of the computer itself means another program, or nothing, on the next one.
 pub(in super::super) const LOCAL_ADDRESS: &str =
-    "Адрес модели указывает на этот компьютер: на другом он не заработает";
+    "The model's address points to this computer: it will not work on another one";
 
 /// Whether `name` (from the profile's home) is a file of the sign-in of this kind, and nothing else is.
 fn login_file(kind: &str, name: &str) -> bool {
@@ -73,7 +74,7 @@ pub(in super::super) async fn take(id: &str, runtime: &Runtime) -> Result<Value,
         .profiles
         .iter()
         .find(|p| p.id == id && p.confirmed == Some(true))
-        .ok_or("Профиль не найден")?;
+        .ok_or("Profile not found")?;
     let t = target_for(profile)?;
     let mut out = json!({"kind": profile.kind, "name": profile.name, "limit": profile.limit});
     if runtime::keeps(&t.kind) {
@@ -88,7 +89,7 @@ pub(in super::super) async fn take(id: &str, runtime: &Runtime) -> Result<Value,
     } else {
         let files = read_files(&t)?;
         if files.is_empty() {
-            return Err("Файлы входа не найдены: этот вид входа пока не переносится".into());
+            return Err("No sign-in files found: this kind of sign-in cannot be moved yet".into());
         }
         out["files"] = Value::Object(files);
     }
@@ -188,7 +189,7 @@ pub(in super::super) async fn drop_sign_in(id: &str, runtime: &Runtime) -> Resul
 pub(super) fn sign_out(id: &str) -> Result<(), String> {
     let m = load()?;
     let profile = m.profiles.iter().find(|p| p.id == id);
-    let t = target_for(profile.ok_or("Профиль не найден")?)?;
+    let t = target_for(profile.ok_or("Profile not found")?)?;
     let (dir, rel) = granted(&t.home).ok_or(FAILED)?;
     for name in read_files(&t)?.keys() {
         dir.remove_file(rel.join(name)).map_err(|_| FAILED)?;

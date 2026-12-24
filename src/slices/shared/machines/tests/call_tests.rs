@@ -405,7 +405,7 @@ async fn a_machine_that_needs_a_sign_in_is_told_as_that_and_not_as_a_bad_reply()
         (status, told),
         (
             StatusCode::BAD_GATEWAY,
-            json!({"error": "Требуется вход", "reason": "sign_in"})
+            json!({"error": "Sign-in required", "reason": "sign_in"})
         )
     );
 }

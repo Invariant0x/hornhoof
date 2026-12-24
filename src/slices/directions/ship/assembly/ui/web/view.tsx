@@ -7,14 +7,14 @@ type Props = Partial<Feature> & { progress?: number | null; paused?: boolean };
 export default function View({ progress, paused }: Props) {
   const t = progress == null || !Number.isFinite(progress) ? null : clamp(progress);
   return (
-    <section className={styles.strip} aria-label="Сборка на орбите">
+    <section className={styles.strip} aria-label="Orbital assembly">
       <span role="status">
-        {t === null ? "Место стыковки" : (paused && t < 1 ? "Пауза · " : "") + stage(t)}
+        {t === null ? "Docking point" : (paused && t < 1 ? "Paused · " : "") + stage(t)}
       </span>
       {t !== null && (
         <>
           <span className={styles.value}>{Math.floor(t * 100)}%</span>
-          <progress aria-label="Готовность отсека" max={1} value={t} />
+          <progress aria-label="Compartment readiness" max={1} value={t} />
         </>
       )}
     </section>

@@ -11,9 +11,9 @@ use serde::Deserialize;
 use serde_json::json;
 
 const OWNER_ONLY: OwnerOnly<'static> = OwnerOnly {
-    sign_in: "Требуется локальный вход",
-    no_user: "Войдите в проект",
-    owner_only: "Запускать задачи может только капитан (владелец)",
+    sign_in: "A local sign-in is required",
+    no_user: "Sign in to the project",
+    owner_only: "Only the captain (owner) can start tasks",
 };
 
 #[derive(Deserialize)]

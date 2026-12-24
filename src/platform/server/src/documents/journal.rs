@@ -47,8 +47,8 @@ impl StoredSchema {
             Self::Present(raw) => SCHEMA_POLICY
                 .parse_and_check(raw)
                 .map(|_| ())
-                .map_err(|_| "Несовместимая версия схемы проекта"),
-            Self::Malformed => Err("Некорректная версия схемы проекта"),
+                .map_err(|_| "The project schema version is not compatible"),
+            Self::Malformed => Err("The project schema version is not valid"),
         }
     }
 }
@@ -64,7 +64,7 @@ pub(super) fn validate_raw(raw: &Value) -> Result<(), &'static str> {
     };
     match value {
         Value::String(version) => StoredSchema::Present(version.clone()).validate(),
-        _ => Err("Некорректная версия схемы проекта"),
+        _ => Err("The project schema version is not valid"),
     }
 }
 
@@ -128,19 +128,19 @@ pub(super) fn parse_idempotency_key(
     if values.next().is_some() {
         return Err((
             StatusCode::BAD_REQUEST,
-            axum::Json(json!({ "error": "Заголовок Idempotency-Key передан более одного раза" })),
+            axum::Json(json!({ "error": "The Idempotency-Key header was sent more than once" })),
         ));
     }
     let raw = first.to_str().map_err(|_| {
         (
             StatusCode::BAD_REQUEST,
-            axum::Json(json!({ "error": "Некорректный заголовок Idempotency-Key" })),
+            axum::Json(json!({ "error": "Invalid Idempotency-Key header" })),
         )
     })?;
     let id = CommandId::parse(raw.trim()).ok_or_else(|| {
         (
             StatusCode::BAD_REQUEST,
-            axum::Json(json!({ "error": "Некорректный заголовок Idempotency-Key" })),
+            axum::Json(json!({ "error": "Invalid Idempotency-Key header" })),
         )
     })?;
     Ok(Some(id))
@@ -243,7 +243,7 @@ pub(super) fn lookup(
     if entry.request_hash == req.request_hash {
         Ok(Some(entry.receipt.clone()))
     } else {
-        Err("Ключ идемпотентности уже использован с другими данными")
+        Err("The idempotency key is already used with other data")
     }
 }
 

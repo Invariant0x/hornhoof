@@ -112,7 +112,7 @@ pub(super) fn not_fetched(code: &str) -> Response {
     refused(
         StatusCode::BAD_GATEWAY,
         code,
-        "Не удалось скачать программу провайдера. Повторите.",
+        "Could not download the provider's program. Try again.",
     )
 }
 
@@ -204,7 +204,7 @@ fn captain(
         true => Ok(()),
         false => Err(fail(
             StatusCode::FORBIDDEN,
-            "Версии клиентов доступны только владельцу",
+            "Client versions are available only to the owner",
         )),
     }
 }
@@ -216,7 +216,7 @@ fn refused(status: StatusCode, code: &str, error: &str) -> Response {
 fn unavailable() -> Response {
     fail(
         StatusCode::SERVICE_UNAVAILABLE,
-        "Обновление клиентов недоступно",
+        "Client updates are unavailable",
     )
 }
 
@@ -289,7 +289,7 @@ pub(super) async fn update(
         return refused(
             StatusCode::NOT_FOUND,
             "agent_without_client",
-            "У сотрудника нет подписки с клиентом",
+            "The member has no subscription with a client",
         );
     };
     match updater() {
@@ -313,7 +313,7 @@ async fn answer(state: Shared, updater: Updater, client: Client) -> Response {
             return refused(
                 StatusCode::CONFLICT,
                 "client_update_busy",
-                "Этот клиент уже скачивается",
+                "This client is already downloading",
             );
         };
         tokio::spawn(async move { take_newest(&state, &updater, client, downloading).await });

@@ -35,15 +35,15 @@ pub(crate) struct ValidatedTarget {
 /// hostname, and RFC 6890 public IP rules.
 pub(crate) fn validate_url(raw: &str) -> Result<ValidatedTarget, String> {
     if raw.is_empty() || raw.len() > MAX_WEB_URL_BYTES {
-        return Err("URL пуст или превышает допустимый размер (2048 байт)".into());
+        return Err("The URL is empty or too long (2048 bytes)".into());
     }
     if raw.bytes().any(|b| b.is_ascii_control()) {
-        return Err("URL содержит недопустимые управляющие символы".into());
+        return Err("The URL contains forbidden control characters".into());
     }
     if has_trailing_dot_ip(raw) {
-        return Err("Некорректный формат IP-адреса в URL".into());
+        return Err("Invalid IP address format in the URL".into());
     }
-    let url = Url::parse(raw).map_err(|_| "Некорректный URL".to_owned())?;
+    let url = Url::parse(raw).map_err(|_| "Invalid URL".to_owned())?;
     validate_parsed_url(url)
 }
 
@@ -68,19 +68,19 @@ fn has_trailing_dot_ip(raw: &str) -> bool {
 
 pub(crate) fn validate_parsed_url(url: Url) -> Result<ValidatedTarget, String> {
     if !matches!(url.scheme(), "http" | "https") {
-        return Err("Разрешены только HTTP и HTTPS URL".into());
+        return Err("Only HTTP and HTTPS URLs are allowed".into());
     }
     if !url.username().is_empty() || url.password().is_some() {
-        return Err("URL с учётными данными запрещён".into());
+        return Err("A URL with credentials is forbidden".into());
     }
     let port = url
         .port_or_known_default()
         .filter(|&p| p != 0)
-        .ok_or_else(|| "URL должен указывать корректный ненулевой порт".to_owned())?;
+        .ok_or_else(|| "The URL must have a valid non-zero port".to_owned())?;
 
     let raw_host = url
         .host_str()
-        .ok_or_else(|| "URL должен содержать имя хоста".to_owned())?;
+        .ok_or_else(|| "The URL must contain a host name".to_owned())?;
     let host = classify_host(raw_host)?;
 
     Ok(ValidatedTarget { url, host, port })
@@ -90,22 +90,22 @@ fn classify_host(raw_host: &str) -> Result<TargetHost, String> {
     if let Some(v6_text) = raw_host.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
         let ip = v6_text
             .parse::<Ipv6Addr>()
-            .map_err(|_| "Некорректный IPv6-адрес в URL".to_owned())?;
+            .map_err(|_| "Invalid IPv6 address in the URL".to_owned())?;
         if !is_public_ipv6(ip) {
-            return Err("Доступ к локальному или служебному IPv6-адресу запрещён".into());
+            return Err("Access to a local or reserved IPv6 address is forbidden".into());
         }
         return Ok(TargetHost::Ip(IpAddr::V6(ip)));
     }
     if let Ok(ip) = raw_host.parse::<Ipv4Addr>() {
         if !is_public_ipv4(ip) {
-            return Err("Доступ к локальному или служебному IPv4-адресу запрещён".into());
+            return Err("Access to a local or reserved IPv4 address is forbidden".into());
         }
         return Ok(TargetHost::Ip(IpAddr::V4(ip)));
     }
     let normalized = normalize_domain(raw_host);
     validate_domain(&normalized)?;
     if normalized.parse::<IpAddr>().is_ok() {
-        return Err("Некорректный формат IP-адреса в URL".into());
+        return Err("Invalid IP address format in the URL".into());
     }
     Ok(TargetHost::Domain(normalized))
 }
@@ -116,12 +116,12 @@ pub(crate) fn normalize_domain(domain: &str) -> String {
 
 fn validate_domain(host: &str) -> Result<(), String> {
     if host.is_empty() {
-        return Err("URL должен содержать непустое имя хоста".into());
+        return Err("The URL must contain a non-empty host name".into());
     }
     if BLOCKED_EXACT_HOSTS.contains(&host)
         || BLOCKED_HOST_SUFFIXES.iter().any(|s| host.ends_with(s))
     {
-        return Err("Доступ к локальному или внутреннему хосту запрещён".into());
+        return Err("Access to a local or internal host is forbidden".into());
     }
     Ok(())
 }

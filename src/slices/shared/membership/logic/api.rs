@@ -69,13 +69,13 @@ struct Failure(StatusCode, &'static str);
 impl Failure {
     const INTERNAL: Self = Self(
         StatusCode::SERVICE_UNAVAILABLE,
-        "Не удалось получить доступ к данным команды.",
+        "Could not access the team data.",
     );
-    const FORM: Self = Self(
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "Проверьте заполнение формы.",
+    const FORM: Self = Self(StatusCode::UNPROCESSABLE_ENTITY, "Check the form fields.");
+    const OPEN: Self = Self(
+        StatusCode::CONFLICT,
+        "Sign out of the current profile first.",
     );
-    const OPEN: Self = Self(StatusCode::CONFLICT, "Сначала выйдите из текущего профиля.");
 }
 impl IntoResponse for Failure {
     fn into_response(self) -> Response {
@@ -108,7 +108,7 @@ impl Records {
         self.store.write_json(DOCUMENT, doc).map_err(|e| match e {
             StoreError::Quota => Failure(
                 StatusCode::INSUFFICIENT_STORAGE,
-                "Недостаточно места для сохранения.",
+                "Not enough space to save.",
             ),
             _ => Failure::INTERNAL,
         })?;

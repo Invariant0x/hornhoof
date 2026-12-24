@@ -196,14 +196,14 @@ pub fn start_pressure_monitor() -> tokio::task::JoinHandle<()> {
             if last_state != Some(state) {
                 match outcome {
                     Ok(Ok((p, _))) => eprintln!(
-                        "Хранилище: уровень давления «{}», занято {} из {} байт, доступно {}",
+                        "Storage: pressure level '{}', {} of {} bytes used, {} available",
                         p.level, p.used_bytes, p.quota_bytes, p.available_bytes
                     ),
                     Ok(Err(e)) => eprintln!(
-                        "Хранилище: не удалось проверить давление (тип ошибки: {:?})",
+                        "Storage: could not check the pressure (error kind: {:?})",
                         e.kind()
                     ),
-                    Err(_) => eprintln!("Хранилище: задача проверки давления прервана"),
+                    Err(_) => eprintln!("Storage: the pressure check was interrupted"),
                 }
                 last_state = Some(state);
                 delay = MONITOR_PERIOD;

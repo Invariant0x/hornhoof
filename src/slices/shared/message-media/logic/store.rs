@@ -85,7 +85,7 @@ pub(crate) fn stream<R: Read + Send + 'static>(file: R, count: u64) -> Body {
             Ok(0) => Some((
                 Err(io::Error::new(
                     io::ErrorKind::UnexpectedEof,
-                    "файл стал короче",
+                    "the file became shorter",
                 )),
                 (None, 0),
             )),

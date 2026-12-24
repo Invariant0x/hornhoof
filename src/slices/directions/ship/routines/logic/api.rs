@@ -117,14 +117,14 @@ pub(super) fn live_decor() -> Decor {
         app_platform::operations::call(DECOR, who, op, input, super::resources()).map_err(|e| {
             let (status, text) = match e {
                 app_platform::operations::OperationError::Forbidden => {
-                    (StatusCode::FORBIDDEN, "Нет права менять расстановку")
+                    (StatusCode::FORBIDDEN, "No right to change the arrangement")
                 }
                 app_platform::operations::OperationError::Invalid(_) => {
-                    (StatusCode::BAD_REQUEST, "Некорректная перестановка")
+                    (StatusCode::BAD_REQUEST, "Invalid rearrangement")
                 }
                 _ => (
                     StatusCode::SERVICE_UNAVAILABLE,
-                    "Расстановка мебели недоступна",
+                    "The furniture arrangement is unavailable",
                 ),
             };
             failure(status, text)
@@ -145,9 +145,9 @@ pub(super) fn crew_move(
         Some("written") => Ok(()),
         Some("refused") => Err(answer["message"]
             .as_str()
-            .unwrap_or("Перестановка отклонена")
+            .unwrap_or("The rearrangement is refused")
             .to_owned()),
-        _ => Err("Перестановка ничего не изменила".to_owned()),
+        _ => Err("The rearrangement changed nothing".to_owned()),
     }
 }
 
@@ -453,7 +453,9 @@ async fn no_store(mut res: Response) -> Response {
 }
 
 fn fail((status, message): Failure) -> Response {
-    let code = message.starts_with("Игра на паузе").then_some("paused");
+    let code = message
+        .starts_with("The game is paused")
+        .then_some("paused");
     (status, Json(json!({ "error": message, "code": code }))).into_response()
 }
 fn failure(status: StatusCode, message: &str) -> Failure {
@@ -467,15 +469,15 @@ fn authorize(
 ) -> Result<Principal, Failure> {
     let user = access.and_then(|Extension(a)| a.user);
     let Some(user) = user else {
-        return Err(failure(StatusCode::UNAUTHORIZED, "Войдите в проект"));
+        return Err(failure(StatusCode::UNAUTHORIZED, "Sign in to the project"));
     };
     if origin::cross_site(headers) {
-        return Err(failure(StatusCode::FORBIDDEN, "Доступ закрыт"));
+        return Err(failure(StatusCode::FORBIDDEN, "Access denied"));
     }
     if mutate && !user.owner {
         return Err(failure(
             StatusCode::FORBIDDEN,
-            "Распоряжаться бытом экипажа может только владелец",
+            "Only the owner may run the crew's daily life",
         ));
     }
     Ok(user)
@@ -485,7 +487,7 @@ fn lock(shared: &Shared) -> Result<std::sync::MutexGuard<'_, Service>, Failure> 
     shared.lock().map_err(|_| {
         failure(
             StatusCode::INTERNAL_SERVER_ERROR,
-            "Состояние быта недоступно",
+            "The crew life state is unavailable",
         )
     })
 }
@@ -556,7 +558,7 @@ async fn get_character(
         if !user.owner && user.id != id {
             return Err(failure(
                 StatusCode::FORBIDDEN,
-                "Характер виден владельцу и самому участнику",
+                "The character is visible to the owner and the member themselves",
             ));
         }
         let guard = lock(&shared)?;
@@ -594,12 +596,12 @@ async fn post_muster(
 ) -> Response {
     let run = || -> Result<Value, Failure> {
         let owner = authorize(&headers, access, true)?;
-        let req = body(raw, "Ожидается JSON вида {rooms, safe?}")?;
+        let req = body(raw, "Expected JSON like {rooms, safe?}")?;
         let mut guard = lock(&shared)?;
         if guard.paused || app_core::pause::is_paused() {
             return Err(failure(
                 StatusCode::CONFLICT,
-                "Игра на паузе: общий сбор объявить нельзя",
+                "The game is paused: a general muster cannot be called",
             ));
         }
         let rooms: BTreeSet<u8> = req.rooms.iter().copied().collect();
@@ -610,7 +612,7 @@ async fn post_muster(
         {
             return Err(failure(
                 StatusCode::UNPROCESSABLE_ENTITY,
-                "Укажите существующие помещения; безопасное не может быть в списке эвакуации",
+                "Give existing rooms; the safe one cannot be on the evacuation list",
             ));
         }
         // Somebody has to be able to go somewhere: a built room that is not being evacuated (the safe one, if named).
@@ -620,14 +622,14 @@ async fn post_muster(
         if !somewhere {
             return Err(failure(
                 StatusCode::UNPROCESSABLE_ENTITY,
-                "Собраться некуда: нет другого помещения",
+                "Nowhere to gather: there is no other room",
             ));
         }
         let by = owner.name.clone();
         let Some(id) = app_core::alarm::raise(rooms.clone(), req.safe, "muster", &by) else {
             return Err(failure(
                 StatusCode::UNPROCESSABLE_ENTITY,
-                "Общий сбор не принят",
+                "The general muster is not accepted",
             ));
         };
         guard.state.revision += 1;
@@ -656,11 +658,11 @@ async fn post_muster_clear(
         if guard.paused || app_core::pause::is_paused() {
             return Err(failure(
                 StatusCode::CONFLICT,
-                "Игра на паузе: отбой дать нельзя",
+                "The game is paused: the all-clear cannot be given",
             ));
         }
         let Some(current) = app_core::alarm::current() else {
-            return Err(failure(StatusCode::CONFLICT, "Тревоги нет"));
+            return Err(failure(StatusCode::CONFLICT, "There is no alarm"));
         };
         app_core::alarm::clear(current.id);
         guard.state.revision += 1;
@@ -682,7 +684,7 @@ async fn post_initiative(
 ) -> Response {
     let run = || -> Result<Value, Failure> {
         authorize(&headers, access, true)?;
-        let req = body(raw, "Ожидается JSON вида {enabled}")?;
+        let req = body(raw, "Expected JSON like {enabled}")?;
         let mut guard = lock(&shared)?;
         model::set_initiative(&mut guard.state, req.enabled);
         guard.save();
@@ -699,10 +701,13 @@ async fn post_hold(
 ) -> Response {
     let run = || -> Result<Value, Failure> {
         authorize(&headers, access, true)?;
-        let req = body(raw, "Ожидается JSON вида {id, hold}")?;
+        let req = body(raw, "Expected JSON like {id, hold}")?;
         let mut guard = lock(&shared)?;
         if !model::set_hold(&mut guard.state, &req.id, req.hold) {
-            return Err(failure(StatusCode::NOT_FOUND, "Такого члена экипажа нет"));
+            return Err(failure(
+                StatusCode::NOT_FOUND,
+                "There is no such crew member",
+            ));
         }
         guard.save();
         Ok(guard.snapshot())
@@ -718,7 +723,7 @@ async fn post_revert(
 ) -> Response {
     let run = || -> Result<Value, Failure> {
         let owner = authorize(&headers, access, true)?;
-        let req = body(raw, "Ожидается JSON вида {id}")?;
+        let req = body(raw, "Expected JSON like {id}")?;
         let (code, from, to, decor) = {
             let guard = lock(&shared)?;
             let (code, from, to) =
@@ -741,7 +746,7 @@ async fn post_revert(
             Some("mismatch") => {
                 return Err(failure(
                     StatusCode::CONFLICT,
-                    "Мебель уже сдвинули после перестановки экипажа",
+                    "The furniture was moved again after the crew rearranged it",
                 ));
             }
             _ => {
@@ -754,7 +759,7 @@ async fn post_revert(
                         .unwrap_or(StatusCode::CONFLICT),
                     answer["message"]
                         .as_str()
-                        .unwrap_or("Перестановка отклонена"),
+                        .unwrap_or("The rearrangement is refused"),
                 ));
             }
         }

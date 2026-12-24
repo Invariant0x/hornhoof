@@ -120,11 +120,11 @@ fn ship_name(v: &Value) -> bool {
 
 pub(super) fn save(user: &Principal, old: &Value, value: Value) -> Result<Change, &'static str> {
     if !user.owner {
-        return Err("Изменить цель может владелец");
+        return Err("Only the owner can change the goal");
     }
     // Only a new or changed name is checked, so a goal saved under an older rule stays editable.
     if value["name"] != old["name"] && !ship_name(&value["name"]) {
-        return Err("Проверьте имя и цель");
+        return Err("Check the name and the goal");
     }
     for (key, limit) in [("title", 140), ("name", 32)] {
         if value[key].as_str().is_none_or(|s| {
@@ -132,12 +132,12 @@ pub(super) fn save(user: &Principal, old: &Value, value: Value) -> Result<Change
                 && (key != "title" || !s.is_empty() || !value["onboarded"].is_boolean()))
                 || s.chars().count() > limit
         }) {
-            return Err("Проверьте имя и цель");
+            return Err("Check the name and the goal");
         }
     }
     let has_goal = value["title"] != "" && value["confirmed"] != false;
     if value.to_string().len() > 16_000 || !board(&value["board"], has_goal) {
-        return Err("Проверьте настройки сводки");
+        return Err("Check the summary settings");
     }
     Ok(Change::set(value))
 }

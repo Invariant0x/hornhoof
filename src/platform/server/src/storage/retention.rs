@@ -302,12 +302,12 @@ pub(super) fn measure_dir_usage(root: &Path) -> io::Result<UsageSnapshot> {
         Ok(m) if m.file_type().is_symlink() => {
             return Err(io::Error::new(
                 ErrorKind::PermissionDenied,
-                "Каталог хранилища игры недоступен: символические ссылки запрещены",
+                "The storage folder is unavailable: symbolic links are not allowed",
             ));
         }
         Ok(m) if !m.is_dir() => {
             return Err(io::Error::other(
-                "Каталог хранилища игры недоступен: путь не является каталогом",
+                "The storage folder is unavailable: the path is not a folder",
             ));
         }
         Ok(_) => {}
@@ -752,13 +752,13 @@ pub(super) fn run_bounded_cleanup(
         Ok(m) if m.file_type().is_symlink() => {
             return Err(io::Error::new(
                 ErrorKind::PermissionDenied,
-                "Каталог хранилища игры недоступен: символические ссылки запрещены",
+                "The storage folder is unavailable: symbolic links are not allowed",
             ));
         }
         Ok(m) if m.is_dir() => m,
         Ok(_) => {
             return Err(io::Error::other(
-                "Каталог хранилища игры недоступен: путь не является каталогом",
+                "The storage folder is unavailable: the path is not a folder",
             ));
         }
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(CleanupReport::default()),

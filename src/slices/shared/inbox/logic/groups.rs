@@ -143,12 +143,18 @@ pub(super) fn routes() -> Router<InboxState> {
 /// Visibility is decided by membership, whether the signed-in person uses the public or local address.
 async fn person_guard(req: Request, next: Next) -> Response {
     match req.extensions().get::<Access>() {
-        None => {
-            failure(StatusCode::UNAUTHORIZED, "unauthorized", "Войдите в проект").into_response()
-        }
-        Some(access) if access.user.as_ref().is_none_or(|u| u.id.is_empty()) => {
-            failure(StatusCode::UNAUTHORIZED, "unauthorized", "Войдите в проект").into_response()
-        }
+        None => failure(
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+            "Sign in to the project",
+        )
+        .into_response(),
+        Some(access) if access.user.as_ref().is_none_or(|u| u.id.is_empty()) => failure(
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+            "Sign in to the project",
+        )
+        .into_response(),
         Some(_) => next.run(req).await,
     }
 }
@@ -158,10 +164,13 @@ fn failure(status: StatusCode, code: &str, message: &str) -> Failure {
 }
 
 fn person(access: &Access) -> Result<Principal, Failure> {
-    access
-        .user
-        .clone()
-        .ok_or_else(|| failure(StatusCode::UNAUTHORIZED, "unauthorized", "Войдите в проект"))
+    access.user.clone().ok_or_else(|| {
+        failure(
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+            "Sign in to the project",
+        )
+    })
 }
 
 async fn departments(state: &InboxState, user: &Principal) -> Result<Vec<Department>, Failure> {
@@ -172,14 +181,14 @@ async fn departments(state: &InboxState, user: &Principal) -> Result<Vec<Departm
             failure(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "roster",
-                "Состав отделов недоступен",
+                "The department rosters are unavailable",
             )
         })?
         .map_err(|_| {
             failure(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "roster",
-                "Состав отделов недоступен",
+                "The department rosters are unavailable",
             )
         })
 }
@@ -200,7 +209,7 @@ fn service(user: &Principal, via: Option<&str>) -> Result<Option<String>, Failur
             _ => Err(failure(
                 StatusCode::FORBIDDEN,
                 "not_member",
-                "Неверный отправитель",
+                "Invalid sender",
             )),
         };
     }
@@ -210,7 +219,7 @@ fn service(user: &Principal, via: Option<&str>) -> Result<Option<String>, Failur
         Some(_) => Err(failure(
             StatusCode::UNPROCESSABLE_ENTITY,
             "invalid",
-            "Неизвестный источник",
+            "Unknown source",
         )),
     }
 }
@@ -379,7 +388,7 @@ fn storage() -> Failure {
     failure(
         StatusCode::SERVICE_UNAVAILABLE,
         "storage",
-        "Хранилище недоступно",
+        "Storage is unavailable",
     )
 }
 
@@ -403,7 +412,7 @@ async fn save(state: &InboxState, dept: &str, file: GroupFile) -> Result<(), Fai
             app_platform::storage::StoreError::Quota => failure(
                 StatusCode::INSUFFICIENT_STORAGE,
                 "limit",
-                "История группы не помещается в хранилище",
+                "The group's history does not fit in storage",
             ),
             _ => storage(),
         })
@@ -721,7 +730,7 @@ fn page<'a>(
             failure(
                 StatusCode::GONE,
                 "cursor_gone",
-                "Курсор вытеснен из истории",
+                "The cursor is no longer in the history",
             )
         })
     };
@@ -990,11 +999,11 @@ async fn post_as(
         return Err(failure(
             StatusCode::UNPROCESSABLE_ENTITY,
             "invalid",
-            "Пустое или слишком длинное сообщение",
+            "The message is empty or too long",
         ));
     }
     if state.is_paused() {
-        return Err(failure(StatusCode::LOCKED, "paused", "Работа на паузе"));
+        return Err(failure(StatusCode::LOCKED, "paused", "Work is paused"));
     }
     let members = agents(&dept, &crew);
     let to = match &body.to {
@@ -1014,7 +1023,7 @@ async fn post_as(
             return Err(failure(
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "invalid",
-                "Адресат не состоит в группе",
+                "The addressee is not in the group",
             ));
         }
     };
@@ -1041,7 +1050,7 @@ async fn post_as(
                 return Err(failure(
                     StatusCode::CONFLICT,
                     "client_id_reused",
-                    "Этот clientId уже отправил другое сообщение",
+                    "This clientId has already sent another message",
                 ));
             }
             let line = file.lines.iter().find(|l| l.id == seen.line).cloned();

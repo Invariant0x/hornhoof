@@ -51,7 +51,7 @@ test("an empty answer is reported with its code next to its text", async () => {
   const inbox = createInbox({ directory: () => directory(), ask: async () => "  " });
   await inbox.deliver({ hasOverride: true, id: "r-1", recipientId: "nav", entry: "Hello", history: [] }).catch(() => undefined);
   expect(fails).toHaveLength(1);
-  expect(fails[0]).toMatchObject({ reason: "Агент вернул пустой ответ", reasonCode: "empty_reply", ambiguous: true });
+  expect(fails[0]).toMatchObject({ reason: "The agent returned an empty answer", reasonCode: "empty_reply", ambiguous: true });
   inbox.dispose();
 });
 
@@ -70,6 +70,6 @@ test("a binding that is unavailable before sending is reported with the code of 
     return res;
   });
   await inbox.deliver({ hasOverride: true, id: "r-1", recipientId: "nav", entry: "Hello", history: [] }).catch(() => undefined);
-  expect(fails[0]).toMatchObject({ reason: "Машина агента не в сети", reasonCode: "machine_offline", ambiguous: false });
+  expect(fails[0]).toMatchObject({ reason: "The agent's machine is offline", reasonCode: "machine_offline", ambiguous: false });
   inbox.dispose();
 });

@@ -99,7 +99,7 @@ async fn a_line_takes_a_secret_by_name_with_a_reason_and_only_while_it_lives() {
     let log = vault.book().ok().unwrap().log;
     assert_eq!(
         log.last().unwrap().reason.as_deref(),
-        Some("причина не названа")
+        Some("no reason given")
     );
 
     // Git's credential helper reads lines, and may name the entry by its id.
@@ -340,7 +340,7 @@ fn an_agent_on_another_computer_takes_from_the_ship_and_the_log_says_who_and_for
             .iter()
             .all(|line| line.agent.as_deref() == Some("ada"))
     );
-    assert_eq!(taken[0].reason.as_deref(), Some("причина не названа"));
+    assert_eq!(taken[0].reason.as_deref(), Some("no reason given"));
     assert_eq!(taken[1].task.as_deref(), Some("T7"));
     assert_eq!(taken[1].reason.as_deref(), Some("push"));
 }

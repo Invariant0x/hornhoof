@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react";
+import { say } from "#api";
 import { Button, Notice, useViewActions } from "#controls";
-import { useCopy } from "#locale";
+import { useCopy, useLocale } from "#locale";
 import type { Feature } from "@contract";
 import { press, withTool } from "./actions";
 import {
@@ -31,6 +32,7 @@ export default function ProjectToolsView({
   onMutated,
 }: ProjectToolsProps) {
   const t = useCopy(copy);
+  const { language } = useLocale();
   const [tools, setTools] = useState<ProjectTool[]>([]);
 
   const showTools = useCallback((state: ProjectToolsState) => setTools(state.tools), []);
@@ -99,7 +101,7 @@ export default function ProjectToolsView({
                 </div>
                 {tool.lastRunError && (
                   <Notice error>
-                    {t.runErrorLabel}: {tool.lastRunError}
+                    {t.runErrorLabel}: {say(tool.lastRunError, language)}
                   </Notice>
                 )}
                 {shownResult ? (

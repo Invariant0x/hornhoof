@@ -47,7 +47,7 @@ fn routes(store: SliceStore) -> Router {
 fn internal() -> Failure {
     (
         StatusCode::INTERNAL_SERVER_ERROR,
-        "Бортовое хранилище недоступно".to_string(),
+        "Storage is unavailable".to_string(),
     )
 }
 
@@ -95,7 +95,7 @@ async fn create_ship(
     let Ok(Json(body)) = body else {
         return fail((
             StatusCode::UNPROCESSABLE_ENTITY,
-            "Ожидается JSON вида {name}".to_string(),
+            "Expected JSON like {name}".to_string(),
         ));
     };
     match save_ship(&store, &body) {
@@ -108,24 +108,24 @@ fn validate(body: &Value) -> Result<String, Failure> {
     let bad = |m: &str| (StatusCode::UNPROCESSABLE_ENTITY, m.to_string());
     let obj = body
         .as_object()
-        .ok_or_else(|| bad("Ожидается JSON вида {name}"))?;
+        .ok_or_else(|| bad("Expected JSON like {name}"))?;
     if obj.keys().any(|k| k != "name") {
-        return Err(bad("Допустимо только поле name — название корабля"));
+        return Err(bad("Only the name field is allowed: the ship's name"));
     }
     let name = obj
         .get("name")
         .and_then(Value::as_str)
         .map(str::trim)
-        .ok_or_else(|| bad("Укажите название корабля"))?;
+        .ok_or_else(|| bad("Give the ship's name"))?;
     if !(2..=32).contains(&name.chars().count()) {
-        return Err(bad("Название корабля: от 2 до 32 символов"));
+        return Err(bad("Ship name: 2 to 32 characters"));
     }
     let allowed = name
         .chars()
         .all(|c| c.is_alphanumeric() || c == ' ' || c == '-');
     if !allowed || !name.chars().any(char::is_alphanumeric) {
         return Err(bad(
-            "Название: буквы, цифры, пробел и дефис, хотя бы одна буква или цифра",
+            "Name: letters, digits, spaces and hyphens, at least one letter or digit",
         ));
     }
     Ok(name.to_string())
@@ -142,7 +142,7 @@ fn save_ship(store: &Mutex<SliceStore>, body: &Value) -> Result<Ship, Failure> {
     {
         return Err((
             StatusCode::CONFLICT,
-            "Корабль уже зарегистрирован".to_string(),
+            "The ship is already registered".to_string(),
         ));
     }
     let ship = Ship { name };
@@ -150,7 +150,7 @@ fn save_ship(store: &Mutex<SliceStore>, body: &Value) -> Result<Ship, Failure> {
         Ok(()) => Ok(ship),
         Err(StoreError::Quota) => Err((
             StatusCode::INSUFFICIENT_STORAGE,
-            "Трюм данных переполнен: квота исчерпана".to_string(),
+            "Not enough storage space".to_string(),
         )),
         Err(_) => Err(internal()),
     }

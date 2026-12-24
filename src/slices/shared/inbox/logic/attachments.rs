@@ -92,14 +92,14 @@ pub(super) fn caption(text: &str) -> Result<&str, Failure> {
 
 fn refusal(status: StatusCode, code: &str, id: Option<&str>) -> Failure {
     let message = match code {
-        "media_not_found" => "Вложение не найдено в этом разговоре",
-        "size_mismatch" => "Размер вложения не совпадает",
-        "already_attached" => "Вложение уже отправлено с другим письмом",
-        "too_many_attachments" | "too_many" => "К письму можно приложить не больше 4 файлов",
-        "attachments_not_allowed" => "В этом разговоре нельзя приложить файл",
-        "attachments_unsupported" => "Вложения недоступны в этой сборке",
-        "attachments_failed" => "Не удалось приложить файлы",
-        _ => "Вложение указано неверно",
+        "media_not_found" => "The attachment is not in this conversation",
+        "size_mismatch" => "The attachment size does not match",
+        "already_attached" => "The attachment is already sent with another letter",
+        "too_many_attachments" | "too_many" => "A letter can have no more than 4 files",
+        "attachments_not_allowed" => "Files cannot be attached in this conversation",
+        "attachments_unsupported" => "Attachments are unavailable in this build",
+        "attachments_failed" => "Could not attach the files",
+        _ => "The attachment is named wrongly",
     };
     let extra = id.map_or(Value::Null, |id| json!({ "attachment": id }));
     fail_code(status, code, message, extra)

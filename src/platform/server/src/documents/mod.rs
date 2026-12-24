@@ -146,7 +146,7 @@ fn fail(status: StatusCode, message: &str) -> Failure {
 fn unavailable() -> Failure {
     fail(
         StatusCode::INTERNAL_SERVER_ERROR,
-        "Не удалось прочитать состояние проекта",
+        "Could not read the project state",
     )
 }
 
@@ -269,7 +269,7 @@ fn commit_as_in(
 ) -> Result<Option<u64>, (StatusCode, String)> {
     let (key, rule) = crate::catalog::get()
         .document_rule(key)
-        .ok_or_else(|| (StatusCode::BAD_REQUEST, "Неизвестный документ".to_owned()))?;
+        .ok_or_else(|| (StatusCode::BAD_REQUEST, "Unknown document".to_owned()))?;
     commit_with(store, Record { key, rule }, user, edit)
 }
 
@@ -314,7 +314,7 @@ fn commit_with(
     }
     Err((
         StatusCode::CONFLICT,
-        "Данные обновлены другим участником.".to_owned(),
+        "Someone else has updated the data.".to_owned(),
     ))
 }
 
@@ -431,7 +431,7 @@ async fn change_in(
     let user = access
         .user
         .filter(|user| crew_actor(user).is_none())
-        .ok_or_else(|| fail(StatusCode::UNAUTHORIZED, "Войдите в проект"))?;
+        .ok_or_else(|| fail(StatusCode::UNAUTHORIZED, "Sign in to the project"))?;
     let command_id = journal::parse_idempotency_key(&headers)?;
     let idem = command_id.as_ref().map(|id| {
         let op_scope = format!("put:{}", record.key);
@@ -489,14 +489,14 @@ async fn transaction_in(
     let owner = access
         .user
         .filter(|user| user.owner && crew_actor(user).is_none())
-        .ok_or_else(|| fail(StatusCode::FORBIDDEN, "Только для владельца"))?;
+        .ok_or_else(|| fail(StatusCode::FORBIDDEN, "Only for the owner"))?;
     if updates.is_empty() {
-        return Err(fail(StatusCode::BAD_REQUEST, "Нет данных для сохранения"));
+        return Err(fail(StatusCode::BAD_REQUEST, "Nothing to save"));
     }
     let mut batch = Vec::new();
     for (id, update) in updates {
-        let (key, rule) = resolve_rule(&id)
-            .ok_or_else(|| fail(StatusCode::BAD_REQUEST, "Неизвестный документ"))?;
+        let (key, rule) =
+            resolve_rule(&id).ok_or_else(|| fail(StatusCode::BAD_REQUEST, "Unknown document"))?;
         batch.push((Record { key, rule }, update));
     }
     let command_id = journal::parse_idempotency_key(&headers)?;
@@ -575,7 +575,7 @@ fn apply_checked(
             return Err(ApplyError::RevisionConflict(crate::errors::refusal(
                 StatusCode::CONFLICT,
                 "revision_conflict",
-                "Данные обновлены другим участником. Проверьте изменения.",
+                "Someone else has updated the data. Check the changes.",
             )));
         }
         sent.push((record.key, update.value.clone()));
@@ -612,7 +612,7 @@ fn apply_checked(
     let credits = project.balance().ok_or_else(|| {
         ApplyError::Other(fail(
             StatusCode::UNPROCESSABLE_ENTITY,
-            "Недостаточно материалов",
+            "Not enough materials",
         ))
     })?;
     project.revision += 1;
@@ -647,13 +647,13 @@ fn not_saved(error: StoreError) -> Failure {
     if let StoreError::Quota = error {
         return fail(
             StatusCode::INSUFFICIENT_STORAGE,
-            "Не удалось сохранить проект. Проверьте свободное место.",
+            "Could not save the project. Check the free space.",
         );
     }
     eprintln!("project not saved: {error}");
     fail(
         StatusCode::INTERNAL_SERVER_ERROR,
-        "Не удалось сохранить проект.",
+        "Could not save the project.",
     )
 }
 

@@ -91,12 +91,12 @@ fn successful(response: Response) -> Result<Response> {
         s if s.is_success() => Ok(response),
         StatusCode::CONFLICT => Err(Failure(
             StatusCode::CONFLICT,
-            "Адрес занят. Выберите другое имя.",
+            "The address is taken. Choose another name.",
         )),
         StatusCode::BAD_REQUEST => Err(Failure::NAME),
         StatusCode::TOO_MANY_REQUESTS => Err(Failure(
             StatusCode::TOO_MANY_REQUESTS,
-            "Сервис временно ограничил запросы. Повторите позже.",
+            "The service has temporarily limited requests. Try again later.",
         )),
         _ => Err(Failure::REMOTE),
     }

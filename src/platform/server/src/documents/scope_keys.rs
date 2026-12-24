@@ -42,7 +42,7 @@ fn upgrade(map: &mut BTreeMap<String, impl Sized>) -> Result<(), Failure> {
             if FeatureId::parse(&current).is_none() || map.contains_key(&current) {
                 return Err(fail(
                     StatusCode::CONFLICT,
-                    "Конфликт идентификаторов в сохранённом проекте",
+                    "Conflicting ids in the saved project",
                 ));
             }
             if let Some(value) = map.remove(&old) {

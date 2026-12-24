@@ -25,7 +25,12 @@ fn active(crew: &Value) -> impl Iterator<Item = &str> {
 pub(super) fn lounge(crew: &Value) -> Department {
     Department {
         id: CREW_ID.into(),
-        name: "Курилка".into(),
+        // Said in the ship's language: the page and the messengers show a group's name as it is.
+        name: app_platform::words::said(
+            "Crew lounge",
+            crew["locale"].as_str().unwrap_or_default(),
+            &[],
+        ),
         agent_ids: active(crew).map(str::to_owned).collect(),
         ..Department::default()
     }
@@ -124,7 +129,7 @@ fn not_member() -> Failure {
     failure(
         StatusCode::FORBIDDEN,
         "not_member",
-        "Вы не состоите в этой группе",
+        "You are not in this group",
     )
 }
 
@@ -170,7 +175,7 @@ pub(super) async fn group(
     id: &str,
     who: &Principal,
 ) -> Result<(Department, Value), Failure> {
-    let missing = || failure(StatusCode::NOT_FOUND, "not_found", "Нет такой группы");
+    let missing = || failure(StatusCode::NOT_FOUND, "not_found", "There is no such group");
     if !valid_agent_id(id) {
         return Err(missing());
     }
@@ -231,7 +236,7 @@ fn invalid() -> Failure {
     failure(
         StatusCode::UNPROCESSABLE_ENTITY,
         "invalid",
-        "Укажите название и участников группы",
+        "Give the group a name and members",
     )
 }
 
@@ -242,7 +247,7 @@ pub(super) async fn create(
 ) -> Result<(StatusCode, Json<Value>), Failure> {
     let user = person(&access)?;
     if state.is_paused() {
-        return Err(failure(StatusCode::LOCKED, "paused", "Работа на паузе"));
+        return Err(failure(StatusCode::LOCKED, "paused", "Work is paused"));
     }
     let name = body.name.trim();
     if name.is_empty() || name.chars().count() > 80 || has_disallowed_control(name) {

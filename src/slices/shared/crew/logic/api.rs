@@ -116,14 +116,14 @@ fn plan(old: &Value, member: &str, owner: &Principal) -> Result<Plan, Failure> {
     let row = old["members"]
         .as_array()
         .and_then(|rows| rows.iter().find(|m| m["id"] == member))
-        .ok_or_else(|| fail(StatusCode::NOT_FOUND, "Участник не найден"))?;
+        .ok_or_else(|| fail(StatusCode::NOT_FOUND, "Member not found"))?;
     if let Some(done) = row.get("excluded").filter(|e| e.is_object()) {
         return Ok(Plan::Already(done.clone()));
     }
     if row["kind"] != "agent" || member == owner.id {
         return Err(fail(
             StatusCode::BAD_REQUEST,
-            "Исключить из команды можно только агента",
+            "Only an agent can be removed from the crew",
         ));
     }
     Ok(Plan::Set)
@@ -162,24 +162,20 @@ async fn exclude(
     let Ok(user) = &app_platform::access::captain(Some(Extension(access.clone()))) else {
         return Err(fail(
             StatusCode::FORBIDDEN,
-            "Исключить из команды может только владелец",
+            "Only the owner can remove from the crew",
         ));
     };
-    let Json(body) = body.map_err(|_| fail(StatusCode::BAD_REQUEST, "Неверный запрос"))?;
+    let Json(body) = body.map_err(|_| fail(StatusCode::BAD_REQUEST, "Invalid request."))?;
     if !sound(&body.member_id)
         || !sound(&body.request_id)
         || body.successor.as_deref().is_some_and(|id| !sound(id))
     {
-        return Err(fail(StatusCode::BAD_REQUEST, "Неверный запрос"));
+        return Err(fail(StatusCode::BAD_REQUEST, "Invalid request."));
     }
     // The exclusion is not work that starts: it is allowed during a company pause.
     let read = || {
-        (ports.read)().ok_or_else(|| {
-            fail(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "Не удалось прочитать экипаж",
-            )
-        })
+        (ports.read)()
+            .ok_or_else(|| fail(StatusCode::SERVICE_UNAVAILABLE, "Could not read the crew"))
     };
     let before = read()?;
     let (done, already) = match plan(&before, &body.member_id, user)? {
@@ -200,7 +196,7 @@ async fn exclude(
                 .map_err(|(status, text)| fail(status, &text))?;
             match plan(&read()?, &body.member_id, user)? {
                 Plan::Already(done) => (done, false),
-                Plan::Set => return Err(fail(StatusCode::CONFLICT, "Исключение не записано")),
+                Plan::Set => return Err(fail(StatusCode::CONFLICT, "The exclusion was not saved")),
             }
         }
     };

@@ -68,9 +68,9 @@ pub(crate) async fn execute_with_timeout(
         input: input.clone(),
         timeout_ms: effective_timeout.as_millis().min(u64::MAX as u128) as u64,
     })
-    .map_err(|_| "Не удалось подготовить запрос для рабочего процесса".to_owned())?;
+    .map_err(|_| "Could not prepare the worker request".to_owned())?;
     if request_bytes.len() > MAX_WORKER_STDIN_BYTES {
-        return Err("Размер запроса превышает допустимый предел".into());
+        return Err("The request is larger than allowed".into());
     }
 
     let _permit = acquire_slot(generation).await?;
@@ -103,8 +103,8 @@ pub fn run_worker() -> io::Result<()> {
 
 fn execute_worker_request() -> Result<Value, String> {
     let raw = read_bounded_sync(io::stdin().lock(), MAX_WORKER_STDIN_BYTES)?;
-    let request: WorkerRequest = serde_json::from_slice(&raw)
-        .map_err(|_| "Некорректный формат запроса рабочего процесса".to_owned())?;
+    let request: WorkerRequest =
+        serde_json::from_slice(&raw).map_err(|_| "Invalid worker request format".to_owned())?;
     let timeout = clamp_timeout(Duration::from_millis(request.timeout_ms));
     let value = js::run_script(&request.source, &request.input, timeout)?;
     validate_output_value(&value)?;
@@ -117,9 +117,9 @@ async fn acquire_slot(generation: u64) -> Result<SemaphorePermit<'static>, Strin
     tokio::select! {
         biased;
         _ = super::wait_paused_since(generation) => Err(PAUSED_MESSAGE.into()),
-        _ = &mut wait => Err("Сервер перегружен выполнением скриптов, повторите позже".into()),
+        _ = &mut wait => Err("The server is busy running scripts, try again later".into()),
         permit = concurrency_semaphore().acquire() => {
-            permit.map_err(|_| "Очередь выполнения скриптов недоступна".to_owned())
+            permit.map_err(|_| "The script queue is unavailable".to_owned())
         }
     }
 }
@@ -134,7 +134,7 @@ fn spawn_worker(exe_path: &Path, sandbox_dir: &Path) -> Result<Child, String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|_| "Не удалось запустить рабочий процесс скрипта".to_owned())
+        .map_err(|_| "Could not start the script worker".to_owned())
 }
 
 async fn run_child(
@@ -146,15 +146,15 @@ async fn run_child(
     let mut stdin = child
         .stdin
         .take()
-        .ok_or_else(|| "Отсутствует stdin рабочего процесса".to_owned())?;
+        .ok_or_else(|| "The worker has no stdin".to_owned())?;
     let stdout = child
         .stdout
         .take()
-        .ok_or_else(|| "Отсутствует stdout рабочего процесса".to_owned())?;
+        .ok_or_else(|| "The worker has no stdout".to_owned())?;
     let stderr = child
         .stderr
         .take()
-        .ok_or_else(|| "Отсутствует stderr рабочего процесса".to_owned())?;
+        .ok_or_else(|| "The worker has no stderr".to_owned())?;
 
     let write_fut = async move {
         let _ = stdin.write_all(&request_bytes).await;
@@ -175,7 +175,7 @@ async fn run_child(
                 tokio::join!(write_fut, stdout_fut, stderr_fut, child.wait());
             let stdout_bytes = stdout_res?;
             let status = status_res
-                .map_err(|_| "Не удалось дождаться завершения рабочего процесса".to_owned())?;
+                .map_err(|_| "Could not wait for the worker to finish".to_owned())?;
             Ok::<(Vec<u8>, std::process::ExitStatus), String>((stdout_bytes, status))
         } => res,
     };
@@ -200,23 +200,20 @@ fn parse_worker_outcome(
 ) -> Result<Value, String> {
     if stdout_bytes.is_empty() {
         return if status.success() {
-            Err("Рабочий процесс завершился без ответа".into())
+            Err("The worker exited without a response".into())
         } else {
-            Err("Рабочий процесс завершился с ошибкой".into())
+            Err("The worker exited with an error".into())
         };
     }
     let response: WorkerResponse = serde_json::from_slice(stdout_bytes)
-        .map_err(|_| "Рабочий процесс вернул некорректный ответ".to_owned())?;
+        .map_err(|_| "The worker returned an invalid response".to_owned())?;
     if !response.ok {
         return Err(sanitize_error(
-            response
-                .error
-                .as_deref()
-                .unwrap_or("Ошибка выполнения скрипта"),
+            response.error.as_deref().unwrap_or("The script failed"),
         ));
     }
     if !status.success() {
-        return Err("Рабочий процесс завершился с ошибкой".into());
+        return Err("The worker exited with an error".into());
     }
     validate_output_value(&response.value)?;
     Ok(response.value)
@@ -225,19 +222,19 @@ fn parse_worker_outcome(
 #[cfg(not(any(test, feature = "test-support")))]
 fn resolve_worker_exe() -> Result<PathBuf, String> {
     let exe = std::env::current_exe()
-        .map_err(|_| "Не удалось определить путь к исполняемому файлу сервера".to_owned())?;
-    let canonical = fs::canonicalize(&exe)
-        .map_err(|_| "Не удалось проверить исполняемый файл сервера".to_owned())?;
+        .map_err(|_| "Could not find the server executable path".to_owned())?;
+    let canonical =
+        fs::canonicalize(&exe).map_err(|_| "Could not check the server executable".to_owned())?;
     if !canonical.is_file() {
-        return Err("Исполняемый файл сервера недоступен".into());
+        return Err("The server executable is unavailable".into());
     }
     Ok(canonical)
 }
 
 #[cfg(any(test, feature = "test-support"))]
 fn resolve_worker_exe() -> Result<PathBuf, String> {
-    let exe = std::env::current_exe()
-        .map_err(|_| "Не удалось определить путь к текущему бинарному файлу".to_owned())?;
+    let exe =
+        std::env::current_exe().map_err(|_| "Could not find the current binary path".to_owned())?;
     let bin_name = if cfg!(windows) {
         "app-server.exe"
     } else {
@@ -249,16 +246,16 @@ fn resolve_worker_exe() -> Result<PathBuf, String> {
         exe.parent()
             .and_then(|p| p.parent())
             .map(|p| p.join(bin_name))
-            .ok_or_else(|| "Не удалось найти каталог профиля сборки для app-server".to_owned())?
+            .ok_or_else(|| "Could not find the build profile directory for app-server".to_owned())?
     } else {
         exe
     };
     let canonical = fs::canonicalize(&candidate).map_err(|_| {
-        "Соберите app-server перед запуском тестов module_runner (cargo build --offline -p app-server)"
+        "Build app-server before running module_runner tests (cargo build --offline -p app-server)"
             .to_owned()
     })?;
     if !canonical.is_file() {
-        return Err("Найденный app-server не является обычным файлом".into());
+        return Err("The app-server found is not a regular file".into());
     }
     Ok(canonical)
 }
@@ -274,7 +271,7 @@ impl SandboxDir {
             let mut nonce = [0u8; 16];
             OsRng
                 .try_fill_bytes(&mut nonce)
-                .map_err(|_| "Не удалось сгенерировать имя временного каталога".to_owned())?;
+                .map_err(|_| "Could not generate a temporary directory name".to_owned())?;
             let name = format!("hornhoof-mr-{}", crate::ports::linking::hex(&nonce));
             let path = base.join(name);
             let mut builder = fs::DirBuilder::new();
@@ -286,10 +283,10 @@ impl SandboxDir {
             match builder.create(&path) {
                 Ok(()) => return Ok(Self { path }),
                 Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
-                Err(_) => return Err("Не удалось создать временный каталог песочницы".into()),
+                Err(_) => return Err("Could not create the sandbox temporary directory".into()),
             }
         }
-        Err("Не удалось создать уникальный временный каталог песочницы".into())
+        Err("Could not create a unique sandbox temporary directory".into())
     }
 
     fn path(&self) -> &Path {

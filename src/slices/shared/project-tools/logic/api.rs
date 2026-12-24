@@ -119,7 +119,7 @@ fn revision_conflict(expected: u64, actual: u64) -> ApiErr {
         status: StatusCode::CONFLICT,
         code: "revision_conflict",
         message: format!(
-            "Состояние инструментов изменилось (ожидалась ревизия {expected}, текущая {actual})"
+            "The state of the tools changed (expected revision {expected}, current {actual})"
         ),
     }
 }
@@ -130,7 +130,7 @@ fn require_member(access: Option<Extension<Access>>) -> Result<String, ApiErr> {
         .ok_or_else(|| ApiErr {
             status: StatusCode::FORBIDDEN,
             code: "forbidden",
-            message: "Доступ только для вошедшего локального участника".into(),
+            message: "Only a signed-in local member has access".into(),
         })?;
     Ok(user.id)
 }
@@ -141,7 +141,7 @@ fn require_owner(access: Option<Extension<Access>>) -> Result<String, ApiErr> {
         .map_err(|_| ApiErr {
             status: StatusCode::FORBIDDEN,
             code: "forbidden",
-            message: "Управление инструментами проекта доступно только капитану".into(),
+            message: "Only the captain can manage the project tools".into(),
         })
 }
 
@@ -150,7 +150,7 @@ fn check_paused(deps: &Deps) -> Result<(), ApiErr> {
         return Err(ApiErr {
             status: StatusCode::SERVICE_UNAVAILABLE,
             code: "paused",
-            message: "Работа на паузе".into(),
+            message: "Work is paused".into(),
         });
     }
     Ok(())
@@ -386,7 +386,7 @@ fn prepare_execution(
             .ok_or_else(|| ApiErr {
                 status: StatusCode::NOT_FOUND,
                 code: "source_missing",
-                message: "Файл исходного кода модуля не найден".into(),
+                message: "The module source file is not found".into(),
             })?;
         Ok(ExecutionPlan::JsModule {
             source: artifact.source,
@@ -504,7 +504,7 @@ async fn post_run(
         }
         let tool = find_tool(&data, &id)?;
         let active_ver = tool.active_version.ok_or_else(|| {
-            ModelError::Conflict("not_active", "У инструмента нет активной версии".into())
+            ModelError::Conflict("not_active", "The tool has no active version".into())
         })?;
         let idx = find_version_idx(tool, active_ver)?;
         let ver = &tool.versions[idx];
@@ -644,14 +644,14 @@ async fn get_version_source(
     let rel = ver.source_file.as_deref().ok_or_else(|| ApiErr {
         status: StatusCode::NOT_FOUND,
         code: "no_source",
-        message: "У этой версии нет исходного JS-кода".into(),
+        message: "This version has no JS source code".into(),
     })?;
     let artifact = load_module_artifact(&storage, rel)
         .map_err(|e| ApiErr::from(StoreError::Io(e)))?
         .ok_or_else(|| ApiErr {
             status: StatusCode::NOT_FOUND,
             code: "source_missing",
-            message: "Файл исходного кода модуля не найден".into(),
+            message: "The module source file is not found".into(),
         })?;
     Ok(Json(json!({ "source": artifact.source })))
 }

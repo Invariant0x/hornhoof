@@ -318,7 +318,7 @@ fn denied() -> Response {
     fail(
         StatusCode::FORBIDDEN,
         "media_denied",
-        "Вложения доступны только капитану",
+        "Only the captain has access to attachments",
     )
 }
 
@@ -326,7 +326,7 @@ fn not_found() -> Response {
     fail(
         StatusCode::NOT_FOUND,
         "media_not_found",
-        "Вложение не найдено",
+        "Attachment not found",
     )
 }
 
@@ -338,7 +338,7 @@ fn too_large() -> Response {
     fail(
         StatusCode::PAYLOAD_TOO_LARGE,
         "media_too_large",
-        "Файл больше 50 МБ",
+        "The file is larger than 50 MB",
     )
 }
 
@@ -347,11 +347,11 @@ fn storage_failed(err: &StoreError) -> Response {
         return fail(
             StatusCode::INSUFFICIENT_STORAGE,
             "quota_exceeded",
-            "Недостаточно места в проекте для вложения",
+            "Not enough space in the project for the attachment",
         );
     }
     eprintln!("[message-media] storage: {:?}", err.code());
-    broken("Не удалось сохранить вложение")
+    broken("Could not save the attachment")
 }
 
 /// The owner only (the gateway already checks it; the handler does not rely on that).
@@ -360,7 +360,7 @@ fn owner(access: Option<Extension<Access>>) -> Result<(), Response> {
         return Err(fail(
             StatusCode::UNAUTHORIZED,
             "media_denied",
-            "Войдите в проект",
+            "Sign in to the project",
         ));
     };
     match &access.user {
@@ -369,7 +369,7 @@ fn owner(access: Option<Extension<Access>>) -> Result<(), Response> {
         None => Err(fail(
             StatusCode::UNAUTHORIZED,
             "media_denied",
-            "Войдите в проект",
+            "Sign in to the project",
         )),
     }
 }
@@ -412,7 +412,7 @@ fn thread_of(state: &MediaState, raw: &str, new_file: bool) -> Result<Thread, Re
         return Err(fail(
             StatusCode::BAD_REQUEST,
             "invalid_thread",
-            "Разговор указан неверно",
+            "The conversation is not valid",
         ));
     };
     if new_file && !(state.known)(&thread) {
@@ -428,7 +428,7 @@ fn id_of(raw: &str) -> Result<&str, Response> {
         Err(fail(
             StatusCode::BAD_REQUEST,
             "invalid_media_id",
-            "Неверный идентификатор вложения",
+            "The attachment id is not valid",
         ))
     }
 }
@@ -441,7 +441,7 @@ pub(super) fn paths(thread: &Thread, id: &str) -> (String, String) {
 fn load(state: &MediaState, thread: &Thread, id: &str) -> Result<Option<Attachment>, Response> {
     store::record(&state.store, thread, id).map_err(|e| {
         eprintln!("[message-media] read record: {:?}", e.kind());
-        broken("Не удалось прочитать вложение")
+        broken("Could not read the attachment")
     })
 }
 
@@ -491,7 +491,11 @@ async fn upload(
     };
     let bytes = match axum::body::to_bytes(body, MAX_BYTES).await {
         Ok(b) if b.is_empty() => {
-            return fail(StatusCode::BAD_REQUEST, "invalid_media", "Пустой файл");
+            return fail(
+                StatusCode::BAD_REQUEST,
+                "invalid_media",
+                "The file is empty",
+            );
         }
         Ok(b) => b,
         Err(e) if is_length_limit(&e) => return too_large(),
@@ -499,7 +503,7 @@ async fn upload(
             return fail(
                 StatusCode::BAD_REQUEST,
                 "invalid_media",
-                "Файл не получен целиком",
+                "The file was not received in full",
             );
         }
     };
@@ -577,7 +581,7 @@ async fn save(
                 .into_response()
         }
         Ok(Err(e)) => storage_failed(&e),
-        Err(_) => broken("Не удалось сохранить вложение"),
+        Err(_) => broken("Could not save the attachment"),
     }
 }
 
@@ -625,10 +629,10 @@ async fn remove(
         Ok(Ok(false)) => fail(
             StatusCode::CONFLICT,
             "media_attached",
-            "Вложение уже отправлено и стало частью переписки",
+            "The attachment is already sent and is part of the conversation",
         ),
         Ok(Err(e)) => storage_failed(&e),
-        Err(_) => broken("Не удалось удалить вложение"),
+        Err(_) => broken("Could not delete the attachment"),
     }
 }
 
@@ -688,7 +692,7 @@ async fn read(
         Ok(None) => return not_found(),
         Err(e) => {
             eprintln!("[message-media] read: {:?}", e.kind());
-            return broken("Не удалось прочитать вложение");
+            return broken("Could not read the attachment");
         }
     };
     respond(&attachment, opened)
@@ -713,7 +717,7 @@ async fn of_thread(
     let slice = state.store.clone();
     let found = tokio::task::spawn_blocking(move || store::records(&slice)).await;
     let Ok(mut found) = found else {
-        return broken("Не удалось прочитать файлы");
+        return broken("Could not read the files");
     };
     found.retain(|(of, a)| *of == thread && a.is_sent());
     found.sort_by_key(|(_, a)| std::cmp::Reverse(a.created_at_ms));
@@ -769,7 +773,7 @@ async fn keep(
         Ok(Ok(true)) => StatusCode::NO_CONTENT.into_response(),
         Ok(Ok(false)) => not_found(),
         Ok(Err(e)) => storage_failed(&e),
-        Err(_) => broken("Не удалось сохранить вложение"),
+        Err(_) => broken("Could not save the attachment"),
     }
 }
 
@@ -829,7 +833,7 @@ fn respond(attachment: &Attachment, (body, len, part): (Body, u64, Part)) -> Res
             .header(header::CONTENT_LENGTH, len)
             .body(body),
     };
-    built.unwrap_or_else(|_| broken("Не удалось прочитать вложение"))
+    built.unwrap_or_else(|_| broken("Could not read the attachment"))
 }
 
 /// The other side of a conversation in the project: an agent of the crew who was not excluded; a group or a

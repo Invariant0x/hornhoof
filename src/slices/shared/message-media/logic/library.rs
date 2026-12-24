@@ -35,7 +35,7 @@ pub(super) async fn list(
     let slice = state.store.clone();
     let found = tokio::task::spawn_blocking(move || sent_originals(&slice)).await;
     let Ok(found) = found else {
-        return broken("Не удалось прочитать файлы проекта");
+        return broken("Could not read the project files");
     };
     let files: Vec<_> = found
         .iter()
@@ -97,7 +97,7 @@ pub(super) async fn take(
             .into_response(),
         Ok(Ok(None)) => not_found(),
         Ok(Err(e)) => storage_failed(&e),
-        Err(_) => broken("Не удалось сохранить вложение"),
+        Err(_) => broken("Could not save the attachment"),
     }
 }
 
@@ -107,7 +107,7 @@ async fn asked(body: Body) -> Result<(Thread, String), Response> {
         fail(
             StatusCode::BAD_REQUEST,
             "invalid_thread",
-            "Разговор указан неверно",
+            "The conversation is not valid",
         )
     };
     let bytes = axum::body::to_bytes(body, MAX_ASK_BYTES)

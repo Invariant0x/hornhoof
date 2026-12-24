@@ -107,35 +107,35 @@ pub fn read(canon: &Dir) -> Result<Chain, Broken> {
                 text: String::new(),
             });
         }
-        Err(e) => return Err(broken(0, format!("история не читается: {e}"))),
+        Err(e) => return Err(broken(0, format!("the history cannot be read: {e}"))),
     };
     if !text.is_empty() && !text.ends_with('\n') {
         return Err(broken(
             text.lines().count(),
-            "последняя строка не закончена",
+            "the last line is not finished",
         ));
     }
     let rows: Vec<&str> = text.split('\n').filter(|row| !row.is_empty()).collect();
     let mut lines = Vec::with_capacity(rows.len());
     for (index, row) in rows.iter().enumerate() {
         let number = index + 1;
-        let line: Line =
-            serde_json::from_str(row).map_err(|_| broken(number, "строка не JSON нужной формы"))?;
+        let line: Line = serde_json::from_str(row)
+            .map_err(|_| broken(number, "the line is not JSON of the needed shape"))?;
         if line.seq != number as u64 {
             return Err(broken(
                 number,
-                format!("seq {}, ожидалось {number}: разрыв цепочки", line.seq),
+                format!("seq {}, expected {number}: the chain has a gap", line.seq),
             ));
         }
         let expected = (index > 0).then(|| digest(rows[index - 1]));
         if line.prev != expected {
             return Err(broken(
                 number,
-                "prev не совпадает с хешем предыдущей строки: строка вне цепочки",
+                "prev does not match the hash of the line before: the line is outside the chain",
             ));
         }
         if !KINDS.contains(&line.kind.as_str()) {
-            return Err(broken(number, format!("неизвестный kind «{}»", line.kind)));
+            return Err(broken(number, format!("unknown kind '{}'", line.kind)));
         }
         lines.push(line);
     }
@@ -167,7 +167,7 @@ pub fn append(canon: &Dir, at: u64, entry: Entry) -> Result<(Line, Anchor), Brok
     let text = format!("{}{raw}\n", chain.text);
     canon
         .write(HISTORY, text.as_bytes(), 0o644)
-        .map_err(|e| broken(0, format!("история не пишется: {e}")))?;
+        .map_err(|e| broken(0, format!("the history cannot be written: {e}")))?;
     let anchor = Anchor {
         seq: line.seq,
         line_sha256: digest(&raw),
@@ -191,7 +191,7 @@ pub fn verified(canon: &Dir) -> Result<Chain, Broken> {
         let entries = match canon.list(dir) {
             Ok(entries) => entries,
             Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(broken(0, format!("папка {dir} не читается: {e}"))),
+            Err(e) => return Err(broken(0, format!("folder {dir} cannot be read: {e}"))),
         };
         let mut files: Vec<String> = entries
             .into_iter()
@@ -211,16 +211,19 @@ pub fn verified(canon: &Dir) -> Result<Chain, Broken> {
             Err(e) => {
                 return Err(broken(
                     0,
-                    format!("запись {} не читается: {e}", name(&file)),
+                    format!("record {} cannot be read: {e}", name(&file)),
                 ));
             }
         };
         let value: serde_json::Value = serde_json::from_slice(&bytes)
-            .map_err(|_| broken(0, format!("запись {} не читается", name(&file))))?;
+            .map_err(|_| broken(0, format!("record {} cannot be read", name(&file))))?;
         let Some(anchor) = anchor_of(&value) else {
             return Err(Broken {
                 line: 0,
-                reason: format!("в записи {} нет ссылки на строку истории", name(&file)),
+                reason: format!(
+                    "record {} has no link to a line of the history",
+                    name(&file)
+                ),
                 code: "history_truncated",
             });
         };
@@ -228,7 +231,7 @@ pub fn verified(canon: &Dir) -> Result<Chain, Broken> {
             return Err(Broken {
                 line: anchor.seq as usize,
                 reason: format!(
-                    "строки {} из записи {} нет в истории: хвост истории отрезан или строка заменена",
+                    "line {} of record {} is not in the history: the tail of the history is cut off or the line is replaced",
                     anchor.seq,
                     name(&file)
                 ),

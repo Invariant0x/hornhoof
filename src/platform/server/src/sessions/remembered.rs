@@ -44,7 +44,9 @@ impl Sessions {
         match users {
             Ok(users) => Self::restore(store, users),
             Err(error) => {
-                eprintln!("Учётные записи не читаются, сохранённые входы не тронуты: {error}");
+                eprintln!(
+                    "The accounts cannot be read, saved sign-ins are left as they are: {error}"
+                );
                 Self::default()
             }
         }

@@ -1198,8 +1198,8 @@ fn muster_with_nowhere_to_go_is_refused_and_a_200_always_carries_the_alarm() {
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
         let text = body.to_string();
         assert!(
-            text.contains("Собраться некуда") && !text.contains(" / "),
-            "one Russian phrase, the panel translates: {text}"
+            text.contains("Nowhere to gather") && !text.contains(" / "),
+            "one phrase, the panel translates: {text}"
         );
         assert!(app_core::alarm::current().is_none(), "no alarm was raised");
         // The same with a named safe room that is not there.

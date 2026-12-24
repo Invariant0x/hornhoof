@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { api, errorText, ifStill } from "#api";
+import { api, errorText, ifStill, say } from "#api";
 import { Button, Field, Notice, Select } from "#controls";
-import { useCopy, type Copy } from "#locale";
+import { useCopy, useLocale, type Copy } from "#locale";
 import { AddEntry, listEntries, type Entry } from "../../../vault/ui/web";
 import s from "./repository.module.css";
 
@@ -63,6 +63,7 @@ const blank: Record = { url: "", branch: "main", entry: "" };
 
 export default function Repository() {
   const t = useCopy(words);
+  const { language } = useLocale();
   const [record, setRecord] = useState(blank);
   const [entries, setEntries] = useState<Entry[]>([]);
   const [adding, setAdding] = useState(false);
@@ -127,7 +128,7 @@ export default function Repository() {
           )}
           {record.refused && (
             <Notice error>
-              {t.refused} {record.refused}
+              {t.refused} {say(record.refused, language)}
             </Notice>
           )}
           {said && <Notice error={said.error}>{said.text}</Notice>}

@@ -26,35 +26,36 @@ pub fn run(
     let invalid = |message: &str| io::Error::new(io::ErrorKind::InvalidInput, message.to_owned());
     if args.first().map(String::as_str) != Some("bind") {
         return Err(invalid(
-            "Использование: app-server system-owner bind --principal <id> [--replace]",
+            "Usage: app-server system-owner bind --principal <id> [--replace]",
         ));
     }
     let principal =
-        flag(args, "--principal").ok_or_else(|| invalid("Не указан --principal <id>"))?;
-    let system =
-        system.ok_or_else(|| invalid("APP_SYSTEM_DIR не задан: у системы нет своего хранилища"))?;
+        flag(args, "--principal").ok_or_else(|| invalid("--principal <id> is missing"))?;
+    let system = system.ok_or_else(|| {
+        invalid("APP_SYSTEM_DIR is not set: the system has no storage of its own")
+    })?;
     let Some(Principal { name, .. }) = accounts.iter().find(|a| a.id == principal) else {
         return Err(invalid(
-            "Такого участника нет в проекте: сначала он должен войти в систему",
+            "The project has no such member: they must sign in first",
         ));
     };
-    writeln!(out, "Владелец системы будет: {name} ({principal})")?;
+    writeln!(out, "The owner of the system will be: {name} ({principal})")?;
     if principal == PROJECT_OWNER {
         writeln!(
             out,
-            "Внимание: этот принципал также владелец проекта; полномочия утверждения даёт только эта привязка."
+            "Note: this principal is also the owner of the project; only this binding gives the right to approve."
         )?;
     }
-    writeln!(out, "Для подтверждения введите идентификатор принципала:")?;
+    writeln!(out, "To confirm, type the principal id:")?;
     let mut typed = String::new();
     input.read_line(&mut typed)?;
     if typed.trim() != principal {
-        return Err(invalid("Идентификатор введён неверно: привязка отменена"));
+        return Err(invalid("The id does not match: nothing was bound"));
     }
     let owner = system.bind_owner(principal, now, args.iter().any(|a| a == "--replace"))?;
     writeln!(
         out,
-        "Владелец системы привязан: {} с {}",
+        "The owner of the system is bound: {} since {}",
         owner.principal_id, owner.bound_at
     )
 }
@@ -68,38 +69,35 @@ pub fn run_source(
     out: &mut dyn Write,
 ) -> io::Result<()> {
     let invalid = |message: &str| io::Error::new(io::ErrorKind::InvalidInput, message.to_owned());
-    let usage = "Использование: app-server canon-source add|remove <project_id>";
+    let usage = "Usage: app-server canon-source add|remove <project_id>";
     let add = match args.first().map(String::as_str) {
         Some("add") => true,
         Some("remove") => false,
         _ => return Err(invalid(usage)),
     };
     let project = args.get(1).ok_or_else(|| invalid(usage))?;
-    let system =
-        system.ok_or_else(|| invalid("APP_SYSTEM_DIR не задан: у системы нет своего хранилища"))?;
+    let system = system.ok_or_else(|| {
+        invalid("APP_SYSTEM_DIR is not set: the system has no storage of its own")
+    })?;
     writeln!(
         out,
-        "{} источник канона: проект {project}",
-        if add {
-            "Разрешить"
-        } else {
-            "Лишить роли"
-        }
+        "{} canon source: project {project}",
+        if add { "Allow as a" } else { "Remove as a" }
     )?;
-    writeln!(out, "Для подтверждения введите идентификатор проекта:")?;
+    writeln!(out, "To confirm, type the project id:")?;
     let mut typed = String::new();
     input.read_line(&mut typed)?;
     if typed.trim() != project {
-        return Err(invalid("Идентификатор введён неверно: изменение отменено"));
+        return Err(invalid("The id does not match: nothing was changed"));
     }
     let changed = system.change_source(project, add)?;
     writeln!(
         out,
         "{}",
         if changed {
-            "Список источников обновлён."
+            "The list of sources is updated."
         } else {
-            "Список источников уже такой: ничего не записано."
+            "The list of sources is already so: nothing was written."
         }
     )
 }
@@ -194,14 +192,14 @@ mod tests {
     fn the_captain_may_be_bound_with_a_warning_and_the_binding_is_what_counts() {
         let folder = dir("captain");
         let shown = bind(&folder.0, &["bind", "--principal", "captain"], "captain\n").unwrap();
-        assert!(shown.contains("также владелец проекта"), "{shown}");
+        assert!(shown.contains("also the owner of the project"), "{shown}");
         assert_eq!(folder.0.owner().unwrap().unwrap().principal_id, "captain");
         // Another principal shows no such warning.
         let other = dir("captain-other");
         assert!(
             !bind(&other.0, &["bind", "--principal", "ann"], "ann\n")
                 .unwrap()
-                .contains("также владелец проекта")
+                .contains("also the owner of the project")
         );
     }
 
@@ -235,13 +233,13 @@ mod tests {
         source(system, &["add", "proj-a"], "proj-a\n").unwrap();
         assert_eq!(system.sources().unwrap(), vec!["proj-a"]);
         let shown = source(system, &["add", "proj-a"], "proj-a\n").unwrap();
-        assert!(shown.contains("ничего не записано"), "{shown}");
+        assert!(shown.contains("nothing was written"), "{shown}");
         source(system, &["add", "proj-b"], "proj-b\n").unwrap();
         source(system, &["remove", "proj-a"], "proj-a\n").unwrap();
         assert!(
             source(system, &["remove", "proj-a"], "proj-a\n")
                 .unwrap()
-                .contains("ничего не записано")
+                .contains("nothing was written")
         );
         assert_eq!(system.sources().unwrap(), vec!["proj-b"]);
     }

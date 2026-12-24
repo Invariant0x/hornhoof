@@ -87,7 +87,7 @@ fn told((status, body): (u16, Value)) -> Result<Value, Failure> {
 fn reasoned(reason: &str) -> String {
     let line = reason.split_whitespace().collect::<Vec<_>>().join(" ");
     match line.chars().take(MAX_REASON).collect::<String>() {
-        reason if reason.is_empty() => "причина не названа".to_owned(),
+        reason if reason.is_empty() => "no reason given".to_owned(),
         reason => reason,
     }
 }

@@ -48,7 +48,7 @@ fn js_web_api_handles_sync_and_async_await_without_double_execution() {
         r#"
         const response = await web.json('https://www.rfc-editor.org/rfc/rfc8259.json');
         const pages = response.page_count || 0;
-        return { summary: 'ok', rows: [{ label: 'Время чтения', value: pages * 5 }] };
+        return { summary: 'ok', rows: [{ label: 'Reading time', value: pages * 5 }] };
         "#,
         &json!({}),
         Duration::from_secs(2),
@@ -79,7 +79,7 @@ fn js_web_api_handles_json_text_freeze_and_distinguishes_timeouts() {
         ("https://a.example/data.json", Ok(r#"{"price":12.5}"#)),
         ("https://a.example/note.txt", Ok("hello")),
         ("https://a.example/bad.json", Ok("{broken")),
-        ("https://a.example/fail", Err("HTTP-ошибка 500")),
+        ("https://a.example/fail", Err("HTTP error 500")),
         ("https://a.example/slow", Err(WEB_TIMEOUT_MESSAGE)),
     ]);
     let out = run_script_with_web(

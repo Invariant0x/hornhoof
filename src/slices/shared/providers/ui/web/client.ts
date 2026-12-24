@@ -90,7 +90,7 @@ export function problem(error: unknown, words: Wording = wording()) {
         return words.limit;
       case 503:
         // The server's one answer to work asked for during a company pause.
-        return error.code === "paused" || error.message === "Работа на паузе" ? words.paused : words.unavailable;
+        return error.code === "paused" || ["Work is paused", "Работа на паузе"].includes(error.message) ? words.paused : words.unavailable;
       default:
         return words.unavailable;
     }

@@ -33,7 +33,7 @@ const MAX_KEPT: usize = 256;
 const MAX_KEPT_BYTES: u64 = 8 << 20;
 const MAX_REPLY_BYTES: usize = app_platform::TEXT_BYTES;
 const LIFETIME_MS: u64 = 24 * 60 * 60 * 1000;
-const NOT_MARKED: &str = "Не удалось записать отметку о ходе, ход не начат";
+const NOT_MARKED: &str = "Could not record the turn's mark, the turn was not started";
 const FOLDER: &str = "replies";
 /// Beside the records: the time since which this installation marks every turn, written once.
 const SINCE: &str = "replies/marking-since";
@@ -43,11 +43,11 @@ const SWEPT: &str = "replies/swept";
 /// Why a repeat of a request id gets no reply, `(code, words)`: the same for a chat and for a fleet machine.
 pub(super) const MISMATCH: (&str, &str) = (
     "request_mismatch",
-    "Этот requestId уже дан другому письму (другая задача или ход)",
+    "This requestId is already given to another letter (another task or turn)",
 );
 pub(super) const UNKNOWN: (&str, &str) = (
     "outcome_unknown",
-    "Прошлый запрос мог быть выполнен и оплачен. Чтобы получить ответ, снимите письмо из очереди и отправьте заново — это может стоить ещё раз.",
+    "The previous request may have run and been paid for. To get an answer, take the letter off the queue and send it again: it may cost once more.",
 );
 
 #[derive(Serialize, Deserialize)]

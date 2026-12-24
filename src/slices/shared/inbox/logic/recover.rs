@@ -181,7 +181,10 @@ pub(super) async fn answer(
     reply: &str,
 ) -> Result<(), Failure> {
     let Some(meta) = letter_ids.first().and_then(|id| doc.meta.get(id)) else {
-        return Err(fail(StatusCode::INTERNAL_SERVER_ERROR, "Нет писем пакета"));
+        return Err(fail(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "The batch has no letters",
+        ));
     };
     let (binding, scope) = (meta.binding.clone(), meta.scope.clone());
     let now = state.now();

@@ -49,13 +49,13 @@ pub(super) fn module_rel_path(tool_id: &str, version: u32) -> String {
 pub(super) fn validate_source(raw: &str) -> Result<(String, usize, String), ModelError> {
     if raw.trim().is_empty() {
         return Err(ModelError::Invalid(
-            "Исходный код модуля не может быть пустым",
+            "The module source code cannot be empty",
         ));
     }
     let bytes = raw.len();
     if bytes > MAX_SOURCE_BYTES {
         return Err(ModelError::Invalid(
-            "Размер исходного кода модуля превышает 64 КиБ",
+            "The module source code is larger than 64 KiB",
         ));
     }
     let sha256 = format!("{:x}", Sha256::digest(raw.as_bytes()));
@@ -71,7 +71,7 @@ pub(super) fn validate_request_id(raw: Option<&str>) -> Result<Option<String>, M
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b':' | b'-'))
     {
-        return Err(ModelError::Invalid("Некорректный идентификатор запроса"));
+        return Err(ModelError::Invalid("The request id is not valid"));
     }
     Ok(Some(value.to_owned()))
 }
@@ -235,11 +235,11 @@ pub(super) fn build_filtered_input(
 
     let input = Value::Object(map);
     let encoded_len = serde_json::to_vec(&input)
-        .map_err(|_| ModelError::Invalid("Не удалось сериализовать входные данные"))?
+        .map_err(|_| ModelError::Invalid("Could not serialize the input"))?
         .len();
     if encoded_len > MAX_INPUT_BYTES {
         return Err(ModelError::Invalid(
-            "Размер отфильтрованных входных данных превышает 512 КиБ",
+            "The filtered input data is larger than 512 KiB",
         ));
     }
     Ok((input, used_sources))
@@ -264,7 +264,7 @@ pub(super) fn output_to_trial_report(
     if serialized.len() > MAX_OUTPUT_BYTES {
         return Err(io::Error::new(
             ErrorKind::InvalidData,
-            "Превышен лимит вывода модуля (128 КиБ)",
+            "Module output limit exceeded (128 KiB)",
         ));
     }
 

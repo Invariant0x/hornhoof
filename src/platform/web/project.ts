@@ -1,13 +1,14 @@
-import { api, apiWrite, ApiError, pollVisible } from "./api";
-import { refusalText } from "./refusals";
+import { api, apiWrite, ApiError, pollVisible, apiCode } from "./api";
 import { currentLanguage, type Copy } from "./ui/locale";
 import type { Session } from "@contract";
 
-const said: Copy<{ lost: string; unsaved: string; plan: string; syncing: string; stale: string }> = {
-  en: { lost: "The connection to the server is lost", unsaved: "The changes are not saved", plan: "The plan was not saved", syncing: "Wait for the sync to finish", stale: "Outdated changes were skipped. Check the state of the project." },
-  ru: { lost: "Связь с сервером прервана", unsaved: "Изменения не сохранены", plan: "Не удалось сохранить план", syncing: "Подождите завершения синхронизации", stale: "Пропущены устаревшие изменения. Проверьте состояние проекта." },
-  "pt-BR": { lost: "A conexão com o servidor foi perdida", unsaved: "As alterações não foram salvas", plan: "O plano não foi salvo", syncing: "Aguarde o fim da sincronização", stale: "Alterações desatualizadas foram ignoradas. Verifique o estado do projeto." },
+const said: Copy<{ lost: string; unsaved: string; plan: string; syncing: string; stale: string; conflict: string }> = {
+  en: { lost: "The connection to the server is lost", unsaved: "The changes are not saved", plan: "The plan was not saved", syncing: "Wait for the sync to finish", stale: "Outdated changes were skipped. Check the state of the project.", conflict: "Someone else has updated this. Check the changes." },
+  ru: { lost: "Связь с сервером прервана", unsaved: "Изменения не сохранены", plan: "Не удалось сохранить план", syncing: "Подождите завершения синхронизации", stale: "Пропущены устаревшие изменения. Проверьте состояние проекта.", conflict: "Данные обновлены другим участником. Проверьте изменения." },
+  "pt-BR": { lost: "A conexão com o servidor foi perdida", unsaved: "As alterações não foram salvas", plan: "O plano não foi salvo", syncing: "Aguarde o fim da sincronização", stale: "Alterações desatualizadas foram ignoradas. Verifique o estado do projeto.", conflict: "Outra pessoa atualizou estes dados. Confira as alterações." },
 };
+
+const refused = (error: ApiError) => (apiCode(error) === "revision_conflict" ? said[currentLanguage()].conflict : error.message);
 
 /** The keys of a project's documents (the records map is the host's composition table). */
 type Key<R> = keyof R & string;
@@ -105,7 +106,7 @@ export class ProjectClient<R extends Record<string, unknown>> {
       this.stopped = true;
       this.expired();
     } else
-      this.subscriber?.(new Set(), error instanceof ApiError ? refusalText(error, error.message) : said[currentLanguage()].lost);
+      this.subscriber?.(new Set(), error instanceof ApiError ? refused(error) : said[currentLanguage()].lost);
   }
   /** Read the server now (after a server-side change such as an exclusion), not at the next poll. */
   async refresh() {
@@ -270,7 +271,7 @@ export class ProjectClient<R extends Record<string, unknown>> {
             for (const id of Object.keys(this.data.records) as Key<R>[]) {
               if (this.data.records[id]?.revision !== previous.records[id]?.revision) changed.add(id);
             }
-            const told = error instanceof ApiError ? refusalText(error, error.message) : said[currentLanguage()].unsaved;
+            const told = error instanceof ApiError ? refused(error) : said[currentLanguage()].unsaved;
             this.subscriber?.(changed, quiet ? undefined : told);
           } catch (e) {
             // The screen goes back to what the server last said; the failure has been told already.

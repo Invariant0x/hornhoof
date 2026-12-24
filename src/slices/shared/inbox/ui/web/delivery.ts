@@ -1,4 +1,4 @@
-import { api, apiWrite, ApiError } from "#api";
+import { api, apiWrite, ApiError, told } from "#api";
 import type { Connection, Directory, Member } from "@contract";
 
 export {
@@ -290,7 +290,7 @@ async function boxPage(
   opts: { before?: string; limit?: number; scope?: string; queue?: boolean } = {},
 ): Promise<InboxPage> {
   if (!isValidAgentId(recipientId)) {
-    throw new Error("Некорректный идентификатор получателя");
+    throw new Error(told("Invalid recipient id"));
   }
   const params = new URLSearchParams();
   if (opts.before) params.set("before", opts.before);
@@ -327,25 +327,25 @@ function hasDisallowedControl(text: string): boolean {
 
 function validateHistory(history: readonly HistoryEntry[]): HistoryEntry[] {
   if (!Array.isArray(history)) {
-    throw new Error("История диалога должна быть списком сообщений");
+    throw new Error(told("The conversation history must be a list of messages"));
   }
   if (history.length > MAX_HISTORY_ENTRIES) {
-    throw new Error("История диалога превышает допустимую длину");
+    throw new Error(told("The conversation history is over the allowed length"));
   }
   const normalized: HistoryEntry[] = [];
   for (const item of history) {
     if (!item || typeof item !== "object") {
-      throw new Error("Некорректная запись в истории диалога");
+      throw new Error(told("Invalid entry in the conversation history"));
     }
     if (item.role !== "user" && item.role !== "assistant") {
-      throw new Error("В истории допускаются только публичные реплики user и assistant");
+      throw new Error(told("The history takes only public user and assistant lines"));
     }
     if (typeof item.text !== "string") {
-      throw new Error("Текст реплики в истории должен быть строкой");
+      throw new Error(told("A history line's text must be a string"));
     }
     const text = item.text.trim();
     if (!text || text.length > MAX_ENTRY_CHARS || hasDisallowedControl(text)) {
-      throw new Error("Некорректный текст в истории диалога");
+      throw new Error(told("Invalid text in the conversation history"));
     }
     normalized.push({ role: item.role, text });
   }
@@ -360,7 +360,7 @@ export function resolveBinding(
   if (!member) {
     return {
       available: false,
-      reason: "Получатель не найден в составе команды",
+      reason: "The recipient is not in the team",
       code: "recipient_missing",
       binding: { subscriptionId: "" },
     };
@@ -368,7 +368,7 @@ export function resolveBinding(
   if (member.kind !== "agent") {
     return {
       available: false,
-      reason: "Получатель не является агентом",
+      reason: "The recipient is not an agent",
       code: "not_agent",
       binding: { subscriptionId: "" },
       member,
@@ -378,7 +378,7 @@ export function resolveBinding(
   if (!subscriptionId) {
     return {
       available: false,
-      reason: "Агенту не назначена подписка",
+      reason: "No subscription is assigned to the agent",
       code: "no_subscription",
       binding: { subscriptionId: "" },
       member,
@@ -402,7 +402,7 @@ export function resolveBinding(
   if (!sub) {
     return {
       available: false,
-      reason: "Назначенная подписка агента недоступна",
+      reason: "The agent's assigned subscription is unavailable",
       code: "subscription_missing",
       binding,
       member,
@@ -411,7 +411,7 @@ export function resolveBinding(
   if (!sub.enabled) {
     return {
       available: false,
-      reason: "Подписка агента отключена",
+      reason: "The agent's subscription is turned off",
       code: "subscription_disabled",
       binding,
       member,
@@ -420,7 +420,7 @@ export function resolveBinding(
   if (memberMachine && subMachine && memberMachine !== subMachine) {
     return {
       available: false,
-      reason: "Машина агента не совпадает с машиной подписки",
+      reason: "The agent's machine does not match the subscription's machine",
       code: "machine_mismatch",
       binding,
       member,
@@ -431,7 +431,7 @@ export function resolveBinding(
     if (!machine || !machine.online) {
       return {
         available: false,
-        reason: "Машина агента не в сети",
+        reason: "The agent's machine is offline",
         code: "machine_offline",
         binding,
         member,
@@ -463,8 +463,8 @@ function makeQueuedError(
   });
 }
 
-function makeAbortError(message = "Доставка отменена"): Error {
-  const err = new Error(message);
+function makeAbortError(message = "Delivery cancelled"): Error {
+  const err = new Error(told(message));
   err.name = "AbortError";
   return err;
 }
@@ -483,7 +483,7 @@ function senderFromDirectory(
   const trimmed = senderId?.trim();
   if (trimmed) {
     if (!isValidAgentId(trimmed)) {
-      throw new Error("Некорректный идентификатор отправителя");
+      throw new Error(told("Invalid sender id"));
     }
     const member = directory.members.find((m) => m.id === trimmed);
     if (member) {
@@ -590,7 +590,7 @@ export function createInbox(options: InboxOptions): InboxController {
         method: "POST",
         keepalive: true,
         // Nobody else has the instruction of a greeting; the other commands a new page hands over itself.
-        body: JSON.stringify({ claimId, reason: "Вкладка закрыта", ambiguous: true, ...(opening ? { reasonCode: "instructions_lost" } : {}) }),
+        body: JSON.stringify({ claimId, reason: "The tab was closed", ambiguous: true, ...(opening ? { reasonCode: "instructions_lost" } : {}) }),
       }).catch(() => undefined);
     }
     holding.clear();
@@ -764,7 +764,7 @@ export function createInbox(options: InboxOptions): InboxController {
     opts: { all?: boolean; ids?: string[] },
   ): Promise<{ unreadCount: number }> {
     if (!isValidAgentId(recipientId)) {
-      throw new Error("Некорректный идентификатор получателя");
+      throw new Error(told("Invalid recipient id"));
     }
     const res = await api<{ unreadCount: number }>(
       recipientPath(recipientId, "/read"),
@@ -808,7 +808,7 @@ export function createInbox(options: InboxOptions): InboxController {
           settleWaiters(recipientId, [lid], {
             ok: false,
             error: new Error(
-              st.error ?? "Письмо снято с обработки без повтора.",
+              told(st.error ?? "The letter was taken off processing without a retry."),
             ),
           });
         } else {
@@ -927,9 +927,9 @@ export function createInbox(options: InboxOptions): InboxController {
 
   /** Claims the next batch: the server's answer, or how the loop goes on after a refusal. */
   async function claimNext(recipientId: string, s: DrainState): Promise<ClaimResponse | Step> {
-    if (options.paused?.()) return stopWaiters(recipientId, new Error("Работа на паузе. Сообщение остаётся в очереди."));
+    if (options.paused?.()) return stopWaiters(recipientId, new Error(told("Work is paused. The message stays in the queue.")));
     const resolved = resolveBinding(options.directory(), recipientId);
-    if (!resolved.available) return stopWaiters(recipientId, new Error(`${resolved.reason}. Сообщение остаётся в очереди.`));
+    if (!resolved.available) return stopWaiters(recipientId, new Error(`${told(resolved.reason)}. ${told("The message stays in the queue.")}`));
     // An ordinary letter is the server's: the tab only waits for its receipt.
     if (hasWaiters(recipientId) && !hasOwnWaiters(recipientId)) {
       s.external = true;
@@ -953,7 +953,7 @@ export function createInbox(options: InboxOptions): InboxController {
       if (err instanceof ApiError && err.status === 409) return onClaimConflict(recipientId, err, s);
       // A cut request (the tab's network, the tunnel) says nothing of the letter either.
       if (!(err instanceof ApiError) || err.status === 502 || err.status === 504) return waitWhileBusy(recipientId, null, s);
-      return stopWaiters(recipientId, err instanceof Error ? err : new Error("Сбой захвата очереди"));
+      return stopWaiters(recipientId, err instanceof Error ? err : new Error(told("Could not claim the queue")));
     }
   }
 
@@ -963,15 +963,15 @@ export function createInbox(options: InboxOptions): InboxController {
     if (!disposed && !options.paused?.() && !aborted && preCheck.available && sameBinding(preCheck.binding, batch.binding)) return false;
     abort.release();
     const [reason, code]: [string, InboxReason] = options.paused?.()
-      ? ["Работа на паузе", "paused"]
+      ? ["Work is paused", "paused"]
       : aborted
-        ? ["Доставка отменена до отправки", "cancelled_before_send"]
+        ? ["Delivery cancelled before sending", "cancelled_before_send"]
         : !preCheck.available
           ? [preCheck.reason, preCheck.code]
-          : ["Профиль или машина агента изменились до отправки", "binding_changed_before_send"];
+          : ["The agent's profile or machine changed before sending", "binding_changed_before_send"];
     await reportFail(recipientId, batch.claimId, reason, false, code);
-    settleWaiters(recipientId, letterIds, { ok: false, error: aborted ? makeAbortError(reason) : new Error(reason) });
-    await rejectRemaining(recipientId, new Error(reason));
+    settleWaiters(recipientId, letterIds, { ok: false, error: aborted ? makeAbortError(reason) : new Error(told(reason)) });
+    await rejectRemaining(recipientId, new Error(told(reason)));
     return true;
   }
 
@@ -1029,7 +1029,7 @@ export function createInbox(options: InboxOptions): InboxController {
       // F45: at the threshold the letter goes back to the queue unconfirmed and its sender keeps waiting. The
       // server refuses before any model is asked, so a repeat is not a second paid turn.
       if (err instanceof ApiError && err.status === 429 && err.code === "subscription_cap") {
-        await reportFail(recipientId, batch.claimId, "Порог подписки для проекта достигнут", false, "limit");
+        await reportFail(recipientId, batch.claimId, "The project's subscription threshold is reached", false, "limit");
         retryAtLimit(recipientId, batch.binding);
         return "stop";
       }
@@ -1043,15 +1043,15 @@ export function createInbox(options: InboxOptions): InboxController {
         return "stop";
       }
       if (err instanceof ApiError && err.status === 503) {
-        const reason = "Работа на паузе. Сообщение остаётся в очереди.";
+        const reason = "Work is paused. The message stays in the queue.";
         await reportFail(recipientId, batch.claimId, reason, false, "paused");
-        settleWaiters(recipientId, letterIds, { ok: false, error: new Error(reason) });
-        await rejectRemaining(recipientId, new Error(reason));
+        settleWaiters(recipientId, letterIds, { ok: false, error: new Error(told(reason)) });
+        await rejectRemaining(recipientId, new Error(told(reason)));
         return "stop";
       }
-      const reason = errorMessage(err, "Неопределённый сбой ответа агента");
+      const reason = errorMessage(err, "The agent's answer failed for an unknown reason");
       await reportFail(recipientId, batch.claimId, reason, true, serverCode(err));
-      settleWaiters(recipientId, letterIds, { ok: false, error: err instanceof Error ? err : new Error(reason) });
+      settleWaiters(recipientId, letterIds, { ok: false, error: err instanceof Error ? err : new Error(told(reason)) });
       return "next";
     }
     abort.release();
@@ -1063,10 +1063,10 @@ export function createInbox(options: InboxOptions): InboxController {
     // `complete`, and on a pause the server keeps it until the work is resumed.
     if (!disposed && !signal.aborted && reply) return false;
     const [reason, code]: [string, InboxReason] = !reply
-      ? ["Агент вернул пустой ответ", "empty_reply"]
-      : ["Обработка прервана до подтверждения", "interrupted"];
+      ? ["The agent returned an empty answer", "empty_reply"]
+      : ["Processing was interrupted before confirmation", "interrupted"];
     await reportFail(recipientId, batch.claimId, reason, true, code);
-    settleWaiters(recipientId, letterIds, { ok: false, error: new Error(reason) });
+    settleWaiters(recipientId, letterIds, { ok: false, error: new Error(told(reason)) });
     return true;
   }
 
@@ -1081,17 +1081,17 @@ export function createInbox(options: InboxOptions): InboxController {
       notify(recipientId);
       return "next";
     } catch (err) {
-      const reason = errorMessage(err, "Не удалось сохранить ответ агента в почтовый ящик");
+      const reason = errorMessage(err, "Could not save the agent's answer to the mailbox");
       // 503 from `complete` means "paused": the server has parked the answer and confirms it
       // on the next claim after the resume. Failing the claim here would throw it away.
       if (err instanceof ApiError && err.status === 503) {
-        const kept = new Error("Работа на паузе; ответ сохранён и будет подтверждён после возобновления");
+        const kept = new Error(told("Work is paused; the answer is saved and will be confirmed after work resumes"));
         settleWaiters(recipientId, letterIds, { ok: false, error: kept });
         await rejectRemaining(recipientId, kept);
         return "stop";
       }
       await reportFail(recipientId, batch.claimId, reason, true, serverCode(err));
-      settleWaiters(recipientId, letterIds, { ok: false, error: err instanceof Error ? err : new Error(reason) });
+      settleWaiters(recipientId, letterIds, { ok: false, error: err instanceof Error ? err : new Error(told(reason)) });
       return "next";
     }
   }
@@ -1108,9 +1108,9 @@ export function createInbox(options: InboxOptions): InboxController {
       batch.letters.some((l) => isSpecializedLetter(l) && l.instruction === undefined) &&
       active.length === 0
     ) {
-      const reason = "Исходные инструкции спецкоманды недоступны после перезагрузки.";
+      const reason = "The special command's original instructions are unavailable after a reload.";
       await reportFail(recipientId, batch.claimId, reason, true, "instructions_lost");
-      settleWaiters(recipientId, letterIds, { ok: false, error: new Error(reason) });
+      settleWaiters(recipientId, letterIds, { ok: false, error: new Error(told(reason)) });
       return "next";
     }
     const history: readonly HistoryEntry[] = active.length > 0 ? (active[active.length - 1]?.history ?? []) : [];
@@ -1164,17 +1164,17 @@ export function createInbox(options: InboxOptions): InboxController {
 
   async function deliver(request: DeliverRequest): Promise<string> {
     if (disposed) {
-      throw new Error("Почтовый клиент остановлен");
+      throw new Error(told("The mail client is stopped"));
     }
     if (request.signal?.aborted) {
       throw makeAbortError();
     }
     if (!isValidAgentId(request.recipientId)) {
-      throw new Error("Некорректный идентификатор получателя");
+      throw new Error(told("Invalid recipient id"));
     }
     const entry = typeof request.entry === "string" ? request.entry.trim() : "";
     if (!entry || entry.length > MAX_ENTRY_CHARS || hasDisallowedControl(entry)) {
-      throw new Error("Текст письма должен быть непустым публичным сообщением");
+      throw new Error(told("The letter's text must be a non-empty public message"));
     }
     const safeHistory = validateHistory(request.history);
 
@@ -1183,8 +1183,8 @@ export function createInbox(options: InboxOptions): InboxController {
     if (!resolved.member || resolved.member.kind !== "agent") {
       throw new Error(
         resolved.available
-          ? "Получатель недоступен"
-          : resolved.reason,
+          ? told("The recipient is unavailable")
+          : told(resolved.reason),
       );
     }
 
@@ -1224,8 +1224,7 @@ export function createInbox(options: InboxOptions): InboxController {
 
     if (sent.letter.deliveryState === "abandoned") {
       throw new Error(
-        sent.letter.error ??
-          "Письмо снято с обработки без повтора и не было обработано.",
+        told(sent.letter.error ?? "The letter was taken off processing without a retry and was not processed."),
       );
     }
 
@@ -1233,7 +1232,7 @@ export function createInbox(options: InboxOptions): InboxController {
 
     if (options.paused?.()) {
       throw makeQueuedError(
-        "Работа на паузе. Сообщение поставлено в очередь.",
+        told("Work is paused. The message is queued."),
         "paused",
         sent.letter,
       );
@@ -1241,7 +1240,7 @@ export function createInbox(options: InboxOptions): InboxController {
 
     if (!resolved.available) {
       throw makeQueuedError(
-        `${resolved.reason}. Сообщение поставлено в очередь.`,
+        `${told(resolved.reason)}. ${told("The message is queued.")}`,
         "unavailable",
         sent.letter,
       );
@@ -1309,7 +1308,7 @@ export function createInbox(options: InboxOptions): InboxController {
     }
     activeTimers.clear();
     for (const recipientId of Array.from(waitersByRecipient.keys())) {
-      rejectAllWaiters(recipientId, makeAbortError("Почтовый клиент остановлен"));
+      rejectAllWaiters(recipientId, makeAbortError("The mail client is stopped"));
     }
     listeners.clear();
   }

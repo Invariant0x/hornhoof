@@ -280,15 +280,13 @@ fn validate_allowlist(
         }
         if !allowed.contains(&item.as_str()) {
             return Err(ModelError::SandboxViolation(format!(
-                "Недопустимое значение {label}: «{item}»"
+                "Disallowed {label}: “{item}”"
             )));
         }
         unique.insert(item);
     }
     if unique.is_empty() && !allow_empty {
-        return Err(ModelError::Invalid(
-            "Нужно указать хотя бы одно разрешённое значение",
-        ));
+        return Err(ModelError::Invalid("Give at least one allowed value"));
     }
     Ok(unique.into_iter().collect())
 }
@@ -322,7 +320,7 @@ fn validate_metric_access(
     };
     if !has(req_src, req_perm) {
         return Err(ModelError::SandboxViolation(format!(
-            "Выбранный режим песочницы требует источник «{req_src}» и разрешение «{req_perm}»"
+            "The chosen sandbox mode needs the source “{req_src}” and the permission “{req_perm}”"
         )));
     }
     Ok(())
@@ -423,7 +421,7 @@ fn validate_spec_and_source(
         (None, true) => None,
         (None, false) => {
             return Err(ModelError::Invalid(
-                "Укажите режим песочницы или исходный код модуля",
+                "Give a sandbox mode or the module source code",
             ));
         }
     };
@@ -448,14 +446,9 @@ fn draft_version(
     let purpose = clean_text(&input.purpose, 400, errors[0])?;
     let verification_hint = clean_text(&input.verification_hint, 300, errors[1])?;
     let has_source = input.source.is_some();
-    let inputs = validate_allowlist(
-        &input.inputs,
-        ALLOWED_SOURCES,
-        "источника данных",
-        has_source,
-    )?;
+    let inputs = validate_allowlist(&input.inputs, ALLOWED_SOURCES, "data source", has_source)?;
     let mut permissions =
-        validate_allowlist(&input.permissions, ALLOWED_PERMISSIONS, "разрешения", false)?;
+        validate_allowlist(&input.permissions, ALLOWED_PERMISSIONS, "permission", false)?;
     let (spec, source) = validate_spec_and_source(
         input.spec.as_ref(),
         input.source.as_deref(),
@@ -521,13 +514,13 @@ pub(super) fn create_tool_plan(
     if store.tools.len() >= MAX_TOOLS {
         return Err(ModelError::Conflict(
             "too_many_tools",
-            "Достигнут предел инструментов в этом проекте".into(),
+            "This project has reached the limit of tools".into(),
         ));
     }
     let name = clean_line(
         &input.name,
         80,
-        "Укажите название инструмента (до 80 символов)",
+        "Give the tool a name (up to 80 characters)",
     )?;
     let id = slug_id(&name, &store.tools);
     let mut tool = ProjectTool {
@@ -551,8 +544,8 @@ pub(super) fn create_tool_plan(
             ..input.version
         },
         [
-            "Опишите назначение инструмента",
-            "Опишите способ проверить пользу инструмента",
+            "Describe what the tool is for",
+            "Describe how to check that the tool is useful",
         ],
         actor,
         now,
@@ -564,7 +557,7 @@ pub(super) fn create_tool_plan(
         now,
         actor,
         "created",
-        format!("Подготовлен черновик v1 «{name}» в песочнице проекта"),
+        format!("Draft v1 “{name}” is ready in the project sandbox"),
     );
     store.revision += 1;
     store.tools.push(tool.clone());
@@ -599,7 +592,7 @@ pub(super) fn propose_version_plan(
     if tool.versions.len() >= MAX_VERSIONS {
         return Err(ModelError::Conflict(
             "too_many_versions",
-            "Достигнут предел версий инструмента".into(),
+            "The tool has reached the limit of versions".into(),
         ));
     }
     let (version, prepared_source) = draft_version(
@@ -609,8 +602,8 @@ pub(super) fn propose_version_plan(
             ..input
         },
         [
-            "Опишите назначение версии",
-            "Опишите способ проверить пользу версии",
+            "Describe what the version is for",
+            "Describe how to check that the version is useful",
         ],
         actor,
         now,
@@ -625,7 +618,7 @@ pub(super) fn propose_version_plan(
         now,
         actor,
         "version_proposed",
-        format!("Подготовлена версия v{next_ver} в песочнице"),
+        format!("Version v{next_ver} is ready in the sandbox"),
     );
     let out = tool.clone();
     store.next_seq = seq;
@@ -645,7 +638,7 @@ pub(super) fn evaluate_sandbox(
     let spec = ver
         .spec
         .as_ref()
-        .ok_or(ModelError::Invalid("У версии нет режима песочницы"))?;
+        .ok_or(ModelError::Invalid("The version has no sandbox mode"))?;
     let allowed_inputs: BTreeSet<&str> = ver.inputs.iter().map(String::as_str).collect();
     let allowed_perms: BTreeSet<&str> = ver.permissions.iter().map(String::as_str).collect();
     let has = |src: &str, perm: &str| allowed_inputs.contains(src) && allowed_perms.contains(perm);
@@ -701,7 +694,7 @@ pub(super) fn find_tool<'a>(
         .tools
         .iter()
         .find(|t| t.id == id)
-        .ok_or(ModelError::NotFound("Инструмент не найден"))
+        .ok_or(ModelError::NotFound("Tool not found"))
 }
 
 fn find_tool_mut<'a>(
@@ -711,14 +704,14 @@ fn find_tool_mut<'a>(
     tools
         .iter_mut()
         .find(|t| t.id == id)
-        .ok_or(ModelError::NotFound("Инструмент не найден"))
+        .ok_or(ModelError::NotFound("Tool not found"))
 }
 
 pub(super) fn find_version_idx(tool: &ProjectTool, version_num: u32) -> Result<usize, ModelError> {
     tool.versions
         .iter()
         .position(|v| v.version == version_num)
-        .ok_or(ModelError::NotFound("Версия не найдена"))
+        .ok_or(ModelError::NotFound("Version not found"))
 }
 
 fn push_counts(rows: &mut Vec<TrialRow>, counts: BTreeMap<&str, usize>) {
@@ -743,7 +736,7 @@ fn metric_owner_workload(tasks: &[&SandboxTaskInput], rows: &mut Vec<TrialRow>) 
     }
     let count = by_owner.len();
     push_counts(rows, by_owner);
-    format!("Нагрузка участников: {count} записей")
+    format!("Member workload: {count} entries")
 }
 
 fn metric_result_digest(
@@ -765,7 +758,7 @@ fn metric_result_digest(
                 let label = if can_tasks {
                     t.title.clone()
                 } else {
-                    format!("Результат #{count}")
+                    format!("Result #{count}")
                 };
                 rows.push(TrialRow {
                     label,
@@ -774,7 +767,7 @@ fn metric_result_digest(
             }
         }
     }
-    format!("Сводка результатов: {count} шт.")
+    format!("Result digest: {count} in total")
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -791,7 +784,7 @@ fn compute_metric(
     let mut rows = Vec::new();
     if can_goals && !snapshot.goal_title.trim().is_empty() {
         rows.push(TrialRow {
-            label: "Цель проекта".into(),
+            label: "Project goal".into(),
             value: snapshot.goal_title.trim().to_owned(),
         });
     }
@@ -802,10 +795,10 @@ fn compute_metric(
             let done = active.iter().filter(|t| t.status == "done").count();
             let pct = (done * 100).checked_div(total).unwrap_or(0);
             rows.push(TrialRow {
-                label: "Выполнено".into(),
+                label: "Completed".into(),
                 value: format!("{done} / {total} ({pct}%)"),
             });
-            format!("Готовность по разрешённым задачам: {pct}% ({done}/{total})")
+            format!("Progress on the permitted tasks: {pct}% ({done}/{total})")
         }
         SandboxMetric::StatusCounts => {
             let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
@@ -813,7 +806,7 @@ fn compute_metric(
                 *counts.entry(t.status.as_str()).or_insert(0) += 1;
             }
             push_counts(&mut rows, counts);
-            format!("Разбор по статусам: {} задач", tasks.len())
+            format!("Breakdown by status: {} task(s)", tasks.len())
         }
         SandboxMetric::OwnerWorkload => metric_owner_workload(tasks, &mut rows),
         SandboxMetric::ResultDigest => {
@@ -827,7 +820,7 @@ fn compute_metric(
                     value: "blocked".into(),
                 });
             }
-            format!("Заблокированных задач: {}", blocked.len())
+            format!("Blocked tasks: {}", blocked.len())
         }
         SandboxMetric::SubgoalProgress => {
             let list = if can_subgoals {
@@ -842,10 +835,10 @@ fn compute_metric(
                     .count();
                 rows.push(TrialRow {
                     label: sg.clone(),
-                    value: format!("{matched} задач"),
+                    value: format!("{matched} task(s)"),
                 });
             }
-            format!("Подцелей в обзоре: {}", list.len())
+            format!("Subgoals in the overview: {}", list.len())
         }
     };
     (summary, rows)
@@ -871,11 +864,12 @@ pub(super) fn check_trialable(ver: &ToolVersion) -> Result<(), ModelError> {
         VersionStatus::Draft | VersionStatus::Tested => Ok(()),
         VersionStatus::Rejected => Err(ModelError::Conflict(
             "version_rejected",
-            "Отклонённую версию нельзя проверять в песочнице — создайте новую".into(),
+            "A rejected version cannot be tried in the sandbox; create a new one".into(),
         )),
         _ => Err(ModelError::Conflict(
             "version_immutable",
-            "Нельзя перезапускать пробу для уже активированной, отключённой или откаченной версии — создайте новую".into(),
+            "An activated, disabled or rolled back version cannot be tried again; create a new one"
+                .into(),
         )),
     }
 }
@@ -903,7 +897,7 @@ pub(super) fn apply_trial_report(
         now,
         actor,
         "trial_run",
-        format!("Пробный запуск v{version_num} в песочнице: {summary}"),
+        format!("Trial run of v{version_num} in the sandbox: {summary}"),
     );
     let out = tool.clone();
     store.revision += 1;
@@ -922,7 +916,7 @@ pub(super) fn apply_active_run_result(
     if tool.active_version != Some(active_ver) {
         return Err(ModelError::Conflict(
             "revision_conflict",
-            "Активная версия инструмента изменилась во время запуска".into(),
+            "The active version of the tool changed during the run".into(),
         ));
     }
     let summary = report.summary.clone();
@@ -941,9 +935,9 @@ pub(super) fn apply_active_run_result(
         actor,
         if passed { "run_ok" } else { "run_failed" },
         if passed {
-            format!("Обновление v{active_ver}: {summary}")
+            format!("Update of v{active_ver}: {summary}")
         } else {
-            format!("Сбой обновления v{active_ver}: {summary}")
+            format!("Update of v{active_ver} failed: {summary}")
         },
     );
     let out = tool.clone();
@@ -963,7 +957,7 @@ pub(super) fn apply_active_run_error(
     if tool.active_version != Some(active_ver) {
         return Err(ModelError::Conflict(
             "revision_conflict",
-            "Активная версия инструмента изменилась во время запуска".into(),
+            "The active version of the tool changed during the run".into(),
         ));
     }
     let clean_msg: String = message.chars().take(400).collect();
@@ -975,7 +969,7 @@ pub(super) fn apply_active_run_error(
         now,
         actor,
         "run_failed",
-        format!("Ошибка запуска v{active_ver}: {clean_msg}"),
+        format!("Run error in v{active_ver}: {clean_msg}"),
     );
     let out = tool.clone();
     store.revision += 1;
@@ -995,25 +989,25 @@ pub(super) fn activate_version(
     if tool.versions[idx].status == VersionStatus::Rejected {
         return Err(ModelError::Conflict(
             "version_rejected",
-            "Отклонённую версию нельзя активировать — создайте новую".into(),
+            "A rejected version cannot be activated; create a new one".into(),
         ));
     }
     if tool.versions[idx].status == VersionStatus::Active {
         return Err(ModelError::Conflict(
             "already_active",
-            "Эта версия инструмента уже активна".into(),
+            "This version of the tool is already active".into(),
         ));
     }
     let Some(trial) = tool.versions[idx].last_trial.as_ref() else {
         return Err(ModelError::Conflict(
             "trial_required",
-            "Сначала проверьте версию в песочнице на разрешённых данных".into(),
+            "First try the version in the sandbox on the permitted data".into(),
         ));
     };
     if !trial.passed {
         return Err(ModelError::Conflict(
             "trial_failed",
-            "Нельзя активировать версию, не прошедшую проверку песочницы".into(),
+            "A version that failed the sandbox check cannot be activated".into(),
         ));
     }
     let added =
@@ -1026,21 +1020,19 @@ pub(super) fn activate_version(
         tool.disabled_at.is_some(),
     );
     if needs_consent && !consent_granted {
-        return Err(ModelError::Conflict(
-            "consent_required",
+        let message = if !added.is_empty() {
             format!(
-                "Требуется явное согласие владельца перед подключением (новые права: {})",
-                if added.is_empty() {
-                    if tool.versions[idx].initiator == Initiator::Officer {
-                        "инициатива старпома".to_owned()
-                    } else {
-                        "повторное включение".to_owned()
-                    }
-                } else {
-                    added.join(", ")
-                }
-            ),
-        ));
+                "The owner's explicit consent is needed before connecting (new permissions: {})",
+                added.join(", ")
+            )
+        } else if tool.versions[idx].initiator == Initiator::Officer {
+            "The owner's explicit consent is needed before connecting (the first officer's initiative)"
+                .to_owned()
+        } else {
+            "The owner's explicit consent is needed before connecting (turning it on again)"
+                .to_owned()
+        };
+        return Err(ModelError::Conflict("consent_required", message));
     }
     for v in &mut tool.versions {
         if v.status == VersionStatus::Active {
@@ -1068,7 +1060,7 @@ pub(super) fn activate_version(
         now,
         actor,
         "activated",
-        format!("Подключена версия v{version_num}"),
+        format!("Version v{version_num} is connected"),
     );
     let out = tool.clone();
     store.revision += 1;
@@ -1088,7 +1080,7 @@ pub(super) fn reject_version(
     if tool.versions[idx].status == VersionStatus::Active {
         return Err(ModelError::Conflict(
             "cannot_reject_active",
-            "Активную версию нужно отключить или откатить, а не отклонить как черновик".into(),
+            "Disable or roll back the active version instead of rejecting it as a draft".into(),
         ));
     }
     let reject_reason = match reason.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
@@ -1097,7 +1089,7 @@ pub(super) fn reject_version(
                 .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t')) =>
         {
             return Err(ModelError::Invalid(
-                "Причина отклонения содержит недопустимые символы",
+                "The rejection reason has characters that are not allowed",
             ));
         }
         Some(s) => Some(s.chars().take(240).collect()),
@@ -1112,7 +1104,7 @@ pub(super) fn reject_version(
         now,
         actor,
         "rejected",
-        format!("Отклонена версия v{version_num} без изменения рабочей версии"),
+        format!("Version v{version_num} is rejected; the working version is unchanged"),
     );
     let out = tool.clone();
     store.revision += 1;
@@ -1144,8 +1136,10 @@ pub(super) fn disable_tool(
         actor,
         "disabled",
         match prev {
-            Some(v) => format!("Инструмент отключён и права отозваны (ранее активна v{v})"),
-            None => "Инструмент остаётся отключённым".into(),
+            Some(v) => {
+                format!("The tool is disabled and its permissions revoked (v{v} was active)")
+            }
+            None => "The tool stays disabled".into(),
         },
     );
     let out = tool.clone();
@@ -1178,7 +1172,8 @@ pub(super) fn rollback_tool(
     {
         return Err(ModelError::Conflict(
             "invalid_rollback_target",
-            "Откатить можно только на ранее активированную и согласованную версию с успешной проверкой".into(),
+            "Roll back only to a previously activated and approved version that passed its check"
+                .into(),
         ));
     }
     let prev = tool.active_version;
@@ -1203,10 +1198,12 @@ pub(super) fn rollback_tool(
         now,
         actor,
         "rolled_back",
-        format!(
-            "Откат с {} на проверенную версию v{target_version}",
-            prev.map_or_else(|| "отключённого состояния".to_owned(), |v| format!("v{v}"))
-        ),
+        match prev {
+            Some(v) => format!("Rolled back from v{v} to the checked version v{target_version}"),
+            None => format!(
+                "Rolled back from the disabled state to the checked version v{target_version}"
+            ),
+        },
     );
     let out = tool.clone();
     store.revision += 1;

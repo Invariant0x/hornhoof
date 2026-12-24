@@ -15,7 +15,7 @@ use super::attachments::{self, Place};
 use super::{MAX_HISTORY_TOTAL, MAX_MESSAGE, MAX_TEXT};
 const MAX_HISTORY_IN: usize = 100;
 const KEEP_EVENTS: usize = 12;
-pub(super) const REPLY_TOO_LARGE: &str = "Ответ модели слишком большой";
+pub(super) const REPLY_TOO_LARGE: &str = "The model's answer is too large";
 
 #[derive(Debug, PartialEq)]
 enum Role {
@@ -34,18 +34,18 @@ fn clean(s: &str) -> String {
 fn parse(body: &Value) -> Result<(Vec<(Role, String)>, String), String> {
     let obj = body
         .as_object()
-        .ok_or_else(|| "Некорректный запрос.".to_string())?;
+        .ok_or_else(|| "Invalid request.".to_string())?;
 
     let message = obj
         .get("message")
         .and_then(Value::as_str)
         .map(str::to_owned)
-        .ok_or_else(|| "Сообщение должно быть строкой.".to_string())?;
+        .ok_or_else(|| "The message must be a string.".to_string())?;
     if message.trim().is_empty() {
-        return Err("Сообщение не должно быть пустым.".to_string());
+        return Err("The message must not be empty.".to_string());
     }
     if message.chars().count() > MAX_MESSAGE {
-        return Err("Сообщение слишком длинное.".to_string());
+        return Err("The message is too long".to_string());
     }
 
     let mut history = Vec::new();
@@ -53,29 +53,29 @@ fn parse(body: &Value) -> Result<(Vec<(Role, String)>, String), String> {
         None | Some(Value::Null) => {}
         Some(Value::Array(items)) => {
             if items.len() > MAX_HISTORY_IN {
-                return Err("История слишком длинная.".to_string());
+                return Err("The history is too long".to_string());
             }
             let start = items.len().saturating_sub(KEEP_EVENTS);
             for item in &items[start..] {
                 let role = match item.get("role").and_then(Value::as_str) {
                     Some("user") => Role::User,
                     Some("assistant") => Role::Assistant,
-                    _ => return Err("Некорректная роль в истории.".to_string()),
+                    _ => return Err("Invalid role in the history".to_string()),
                 };
                 let text = item
                     .get("text")
                     .and_then(Value::as_str)
                     .map(clean)
-                    .ok_or_else(|| "Некорректный текст в истории.".to_string())?;
+                    .ok_or_else(|| "Invalid text in the history.".to_string())?;
                 if text.chars().count() > MAX_TEXT {
-                    return Err("Сообщение в истории слишком длинное.".to_string());
+                    return Err("A message in the history is too long".to_string());
                 }
                 if !text.is_empty() {
                     history.push((role, text));
                 }
             }
         }
-        Some(_) => return Err("История должна быть массивом.".to_string()),
+        Some(_) => return Err("The history must be an array.".to_string()),
     }
     Ok((history, message))
 }
@@ -285,10 +285,10 @@ pub(super) fn opencode_call(kind: &str, body: &Value, prompt: &str) -> Value {
 /// F65 H3: a letter with files to a lane whose CLI receives none (OpenCode in a task's copy) is refused
 /// before the turn, never sent on without them.
 pub(super) const ATTACHMENTS_UNSUPPORTED: &str =
-    "Этот CLI не получает файлы: письмо с файлами не отправлено";
+    "This CLI takes no files: the letter with files was not sent";
 
 /// A way of calling a model that this profile's kind does not have (409 `profile_not_supported`).
-pub(super) const PROFILE_NOT_SUPPORTED: &str = "Профиль не для этой работы";
+pub(super) const PROFILE_NOT_SUPPORTED: &str = "The profile is not for this work";
 
 /// F45: after a refusal by limit the profile is used up until the reset. The caller is told what the turn left.
 fn failed(

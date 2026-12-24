@@ -55,7 +55,7 @@ fn ship_asking(name: &str, accounts: fn(&reqwest::Url) -> Option<String>) -> Rou
         store: Arc::new(store),
         accounts,
         keys: |entry, reason| {
-            assert_eq!(reason, "проверка репозитория 127.0.0.1");
+            assert_eq!(reason, "checking repository 127.0.0.1");
             (entry != "none").then(|| {
                 let key = if entry == "wrong" { "bad" } else { "good" };
                 ("ship".to_owned(), key.to_owned())
@@ -86,25 +86,28 @@ async fn saving_asks_the_repository_and_says_what_is_wrong() {
     for (sent, why) in [
         (
             record("ssh://x/y", "main", "a"),
-            "Нужна ссылка вида https://…",
+            "A link like https://… is needed",
         ),
         (
             record("https://u:p@host/y", "main", "a"),
-            "Нужна ссылка вида https://…",
+            "A link like https://… is needed",
         ),
-        (record(&good, "", "a"), "Укажите ветку"),
+        (record(&good, "", "a"), "Give the branch"),
         (
             record(&good, "main", "none"),
-            "Выберите запись хранилища с ключом",
+            "Choose a vault entry with the key",
         ),
         (
             record(&good, "main", "wrong"),
-            "Ключ не подходит к этому репозиторию",
+            "The key does not fit the repository",
         ),
-        (record(&good, "dev", "a"), "Такой ветки в репозитории нет"),
+        (
+            record(&good, "dev", "a"),
+            "The repository has no such branch",
+        ),
         (
             record(&format!("{url}/other"), "main", "a"),
-            "Репозиторий не найден: проверьте ссылку и права ключа",
+            "Repository not found: check the link and the key's permissions",
         ),
     ] {
         let (status, said) = ask(&app, "PUT", sent).await;
@@ -126,7 +129,7 @@ async fn an_unreadable_record_is_an_error_and_not_no_repository() {
     let (status, said) = ask(&app, "GET", json!(null)).await;
     assert_eq!(
         (status, said["error"].as_str()),
-        (500, Some("Не удалось прочитать репозиторий"))
+        (500, Some("Could not read the repository"))
     );
 }
 

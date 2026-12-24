@@ -2,6 +2,7 @@
 
 use super::*;
 use app_core::access::Principal;
+use app_platform::words::said_from;
 use app_platform::{documents::crew_actor, operations::OperationError, work::written_machine};
 use std::collections::HashSet;
 
@@ -113,7 +114,7 @@ pub(super) async fn run(
             })?;
             let locale = (state.seats)().and_then(|crew| crew.locale);
             let name = name_of(sender, locale.as_deref());
-            groups::note(state, sender, name, id, text.trim())
+            groups::note(state, sender, &name, id, text.trim())
                 .await
                 .map_err(failed)?;
             Ok(json!({}))
@@ -295,19 +296,16 @@ impl InboxState {
     }
 }
 
+pub(super) const SAID: &str = include_str!("../contract/said.json");
+
 /// The sender's name in the owner's language.
-fn name_of(sender: &str, locale: Option<&str>) -> &'static str {
-    match (sender, locale) {
-        ("schedules", Some("ru")) => "Расписание",
-        ("schedules", Some("pt-BR")) => "Agenda",
-        ("schedules", _) => "Schedule",
-        ("task-turns", Some("ru")) => "Задача",
-        ("task-turns", Some("pt-BR")) => "Tarefa",
-        ("task-turns", _) => "Task",
-        (_, Some("ru")) => "Дежурный инженер",
-        (_, Some("pt-BR")) => "Engenheiro de plantão",
+fn name_of(sender: &str, locale: Option<&str>) -> String {
+    let name = match sender {
+        "schedules" => "Schedule",
+        "task-turns" => "Task",
         _ => "Duty engineer",
-    }
+    };
+    said_from(SAID, name, locale.unwrap_or_default(), &[])
 }
 
 /// What became of the sender's own letters, from one reading of the box.

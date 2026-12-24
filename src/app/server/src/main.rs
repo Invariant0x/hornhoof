@@ -56,9 +56,9 @@ const fn same_folder(left: &str, right: &str) -> bool {
 const _: () = assert!(
     same_folder(generated_for!(), env!("CARGO_MANIFEST_DIR")),
     concat!(
-        "routes.rs сгенерирован для другого дерева: ",
+        "routes.rs was generated for another tree: ",
         generated_for!(),
-        "; пересоберите build.rs (задайте HORNHOOF_TREE=<корень дерева> или touch src/app/server/build.rs)"
+        "; rebuild build.rs (set HORNHOOF_TREE=<tree root> or touch src/app/server/build.rs)"
     )
 );
 
@@ -148,7 +148,7 @@ fn build(dist: Option<PathBuf>) -> Router {
     let mut entries = Vec::new();
     for (id, title, router) in registry() {
         let endpoint = FeatureId::parse(id)
-            .unwrap_or_else(|| panic!("Некорректный идентификатор модуля: {id}"))
+            .unwrap_or_else(|| panic!("Invalid module id: {id}"))
             .endpoint();
         routes = routes.nest(&endpoint, router);
         entries.push(Entry { id, title });
@@ -200,7 +200,7 @@ fn env_value(name: &str) -> io::Result<Option<String>> {
         Some(raw) => raw
             .into_string()
             .map(|v| Some(v.trim().to_owned()).filter(|v| !v.is_empty()))
-            .map_err(|_: OsString| invalid(format!("{name}: значение должно быть в UTF-8"))),
+            .map_err(|_: OsString| invalid(format!("{name}: the value must be UTF-8"))),
     }
 }
 
@@ -209,13 +209,13 @@ fn listen_addr() -> io::Result<SocketAddr> {
         None => IpAddr::V4(Ipv4Addr::LOCALHOST),
         Some(v) => v
             .parse()
-            .map_err(|_| invalid(format!("APP_BIND: некорректный IP-адрес «{v}»")))?,
+            .map_err(|_| invalid(format!("APP_BIND: invalid IP address '{v}'")))?,
     };
     let port = match env_value("APP_PORT")? {
         None => DEFAULT_PORT,
         Some(v) => v
             .parse()
-            .map_err(|_| invalid(format!("APP_PORT: некорректный порт «{v}» (1–65535)")))?,
+            .map_err(|_| invalid(format!("APP_PORT: invalid port '{v}' (1–65535)")))?,
     };
     Ok(SocketAddr::new(ip, port))
 }
@@ -223,7 +223,7 @@ fn listen_addr() -> io::Result<SocketAddr> {
 async fn shutdown_signal() {
     let interrupt = async {
         if let Err(e) = tokio::signal::ctrl_c().await {
-            eprintln!("Не удалось подписаться на SIGINT: {e}");
+            eprintln!("Could not listen for SIGINT: {e}");
             std::future::pending::<()>().await;
         }
     };
@@ -236,7 +236,7 @@ async fn shutdown_signal() {
                 stream.recv().await;
             }
             Err(e) => {
-                eprintln!("Не удалось подписаться на SIGTERM: {e}");
+                eprintln!("Could not listen for SIGTERM: {e}");
                 std::future::pending::<()>().await;
             }
         }
@@ -248,7 +248,7 @@ async fn shutdown_signal() {
         _ = interrupt => {},
         _ = terminate => {},
     }
-    println!("Получен сигнал остановки, завершаем работу…");
+    println!("Stop signal received, shutting down…");
 }
 
 fn main() -> io::Result<()> {
@@ -292,7 +292,7 @@ fn newer_version() -> io::Result<()> {
             program.env("APP_DIST", dist);
         }
         let refused = program.args(env::args_os().skip(1)).exec();
-        eprintln!("app-server: новая версия не запустилась: {refused}");
+        eprintln!("app-server: the new version did not start: {refused}");
     }
     Ok(())
 }
@@ -316,7 +316,10 @@ fn lay_out_canon() {
             .status()
             .is_ok_and(|s| s.success());
     if !laid {
-        eprintln!("app-server: канон проектов не развёрнут в {}", to.display());
+        eprintln!(
+            "app-server: the project canon was not laid out in {}",
+            to.display()
+        );
     }
 }
 
@@ -388,7 +391,7 @@ async fn run_server() -> io::Result<()> {
     let addr = listen_addr()?;
     let listener = tokio::net::TcpListener::bind(addr)
         .await
-        .map_err(|e| io::Error::new(e.kind(), format!("Не удалось занять адрес {addr}: {e}")))?;
+        .map_err(|e| io::Error::new(e.kind(), format!("Could not bind {addr}: {e}")))?;
     println!("Hornhoof · http://{}", listener.local_addr()?);
     // The optional relay never reaches the local administrative listener.
     let pub_port = env_value("APP_PUBLIC_PORT")?
@@ -410,7 +413,7 @@ async fn run_server() -> io::Result<()> {
                 || url.path() != "/"
             {
                 return Err(invalid(
-                    "APP_PUBLIC_URL должен содержать только HTTPS-адрес сервера".into(),
+                    "APP_PUBLIC_URL must hold only the HTTPS address of the server".into(),
                 ));
             }
             Ok(url.origin().ascii_serialization())
@@ -441,7 +444,7 @@ async fn run_server() -> io::Result<()> {
     if update::on_trial() {
         let files = env::var_os("APP_DIST").map(ServeDir::new);
         if !frontend::readiness(files).await.status().is_success() {
-            return Err(io::Error::other("новая версия не готова"));
+            return Err(io::Error::other("the new version is not ready"));
         }
     }
     update::open()?;
@@ -487,7 +490,7 @@ async fn run_server() -> io::Result<()> {
         }
     }
     maintenance.abort();
-    println!("Сервер остановлен.");
+    println!("Server stopped.");
     Ok(())
 }
 

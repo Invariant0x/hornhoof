@@ -82,7 +82,7 @@ pub(super) fn round(port: &Port, full: bool) {
     }
     let who = Principal {
         id: "duty".into(),
-        name: "Дежурный инженер".into(),
+        name: "Duty engineer".into(),
         email: String::new(),
         owner: true,
     };
@@ -188,15 +188,6 @@ fn key_of(name: &str) -> String {
             char::from(letter.to_ascii_lowercase() - b'a' + 1).to_string()
         }
         _ => named.to_owned(),
-    }
-}
-
-/// A line of the ship's own words, in the language of the crew.
-fn worded(crew: &Value, ru: String, pt: String, en: String) -> String {
-    match str_of(crew, "locale") {
-        l if l.starts_with("ru") => ru,
-        l if l.starts_with("pt") => pt,
-        _ => en,
     }
 }
 
@@ -363,11 +354,10 @@ fn patrol(seen: &Seen, ask: &Ask, duty: &mut Duty) {
     .filter(|id| stuck.iter().any(|l| l.0 == *id))
     .map(|id| {
         let who = name(seen.crew, id);
-        let text = worded(
-            seen.crew,
-            format!("{who}: письмо ждёт ответа больше 30 минут."),
-            format!("{who}: uma carta espera resposta há mais de 30 minutos."),
-            format!("{who}: a letter has been waiting for more than 30 minutes."),
+        let text = app_platform::words::said(
+            "{}: a letter has been waiting for more than 30 minutes.",
+            str_of(seen.crew, "locale"),
+            &[&who],
         );
         (id.to_owned(), text)
     })
@@ -376,11 +366,10 @@ fn patrol(seen: &Seen, ask: &Ask, duty: &mut Duty) {
         if view["question"] == "login" {
             let id = str_of(agent, "id");
             let who = name(seen.crew, id);
-            let text = worded(
-                seen.crew,
-                format!("{who}: нужен вход."),
-                format!("{who}: é preciso entrar."),
-                format!("{who}: sign-in needed."),
+            let text = app_platform::words::said(
+                "{}: sign-in needed.",
+                str_of(seen.crew, "locale"),
+                &[&who],
             );
             tell.push((format!("login:{id}"), text));
         }
@@ -532,11 +521,10 @@ fn obey(seen: &Seen, ask: &Ask, engineer: &str, open: &Open, answer: &str) {
             press["data"] = json!(key_of(key));
             if same && ask("press", press).is_some() {
                 let (by, who) = (name(seen.crew, engineer), name(seen.crew, id));
-                let text = worded(
-                    seen.crew,
-                    format!("{by}: на экране {who} нажата клавиша {key}."),
-                    format!("{by}: tecla {key} pressionada na tela de {who}."),
-                    format!("{by}: pressed {key} on the screen of {who}."),
+                let text = app_platform::words::said(
+                    "{}: pressed {} on the screen of {}.",
+                    str_of(seen.crew, "locale"),
+                    &[&by, key, &who],
                 );
                 ask(
                     "note",

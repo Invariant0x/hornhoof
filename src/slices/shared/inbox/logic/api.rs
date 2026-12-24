@@ -131,7 +131,7 @@ impl AgentLocks {
             let mut guard = self
                 .map
                 .lock()
-                .map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "Ошибка блокировки ящика"))?;
+                .map_err(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "Mailbox lock failed"))?;
             if guard.len() > 256 {
                 guard.retain(|_, v| Arc::strong_count(v) > 1);
             }
@@ -212,7 +212,7 @@ impl InboxState {
             return Err(fail_code(
                 StatusCode::FORBIDDEN,
                 "excluded",
-                "Сотрудник исключён из состава; письма не принимаются и не выдаются",
+                "The member was removed from the team; letters are neither taken nor given out",
                 Value::Null,
             ));
         }
@@ -255,7 +255,7 @@ impl InboxState {
             .map_err(|_| {
                 fail(
                     StatusCode::INTERNAL_SERVER_ERROR,
-                    "Не удалось прочитать ящик",
+                    "Could not read the mailbox",
                 )
             })?
             .map(|opt| {
@@ -267,7 +267,7 @@ impl InboxState {
             .map_err(|_| {
                 fail(
                     StatusCode::INTERNAL_SERVER_ERROR,
-                    "Не удалось прочитать ящик",
+                    "Could not read the mailbox",
                 )
             })
     }
@@ -292,11 +292,11 @@ fn map_store_error(err: StoreError) -> Failure {
     match err {
         StoreError::Quota => fail(
             StatusCode::INSUFFICIENT_STORAGE,
-            "Недостаточно места для сохранения почтового ящика",
+            "Not enough space to save the mailbox",
         ),
         StoreError::OwnershipDenied(_) | StoreError::Io(_) => fail(
             StatusCode::INTERNAL_SERVER_ERROR,
-            "Не удалось сохранить ящик",
+            "Could not save the mailbox",
         ),
     }
 }
@@ -334,13 +334,13 @@ fn router_with_state(state: InboxState) -> Router {
 
 async fn owner_guard(req: Request, next: Next) -> Response {
     let Some(access) = req.extensions().get::<Access>() else {
-        return fail(StatusCode::UNAUTHORIZED, "Войдите в проект").into_response();
+        return fail(StatusCode::UNAUTHORIZED, "Sign in to the project").into_response();
     };
     let Some(user) = &access.user else {
-        return fail(StatusCode::UNAUTHORIZED, "Войдите в проект").into_response();
+        return fail(StatusCode::UNAUTHORIZED, "Sign in to the project").into_response();
     };
     if !user.owner {
-        return fail(StatusCode::FORBIDDEN, "Только для владельца").into_response();
+        return fail(StatusCode::FORBIDDEN, "Only for the owner").into_response();
     }
     next.run(req).await
 }
@@ -358,11 +358,8 @@ fn require_lease(doc: &MailboxFile, claim_id: &str) -> Result<ActiveLease, Failu
         return Ok(lease.clone());
     }
     let (code, message) = match doc.leases().next() {
-        None => ("no_lease", "Активный захват пакета отсутствует"),
-        Some(_) => (
-            "invalid_claim",
-            "Захват пакета принадлежит другому обработчику",
-        ),
+        None => ("no_lease", "No batch is claimed now"),
+        Some(_) => ("invalid_claim", "The batch is claimed by another handler"),
     };
     Err(fail_code(StatusCode::CONFLICT, code, message, Value::Null))
 }
@@ -416,7 +413,7 @@ fn refuse_foreign_conversation(letter: &Delivery) -> Result<(), Failure> {
     Err(fail_code(
         StatusCode::BAD_REQUEST,
         "conversation_not_allowed",
-        "Письмо из внешнего сервиса может идти только в беседу его автора",
+        "A letter from an outside service can only go to its author's conversation",
         Value::Null,
     ))
 }
@@ -468,7 +465,7 @@ fn new_claim_id() -> Result<String, Failure> {
     OsRng.try_fill_bytes(&mut bytes).map_err(|_| {
         fail(
             StatusCode::INTERNAL_SERVER_ERROR,
-            "Не удалось выдать захват",
+            "Could not claim the batch",
         )
     })?;
     Ok(URL_SAFE_NO_PAD.encode(bytes))
@@ -496,7 +493,7 @@ impl Binding {
         {
             return Err(fail(
                 StatusCode::BAD_REQUEST,
-                "Некорректная привязка подписки",
+                "Invalid subscription binding",
             ));
         }
         Ok(Self {
@@ -968,7 +965,7 @@ impl MailboxFile {
         Mailbox::load(state).map_err(|_| {
             fail(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                "Состояние ящика повреждено",
+                "The mailbox state is damaged",
             )
         })
     }
@@ -1142,7 +1139,7 @@ impl MailboxFile {
         let Some(lease) = self.held(claim_id).cloned() else {
             return Err(fail(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                "Нет захвата для подтверждения",
+                "No claim to confirm",
             ));
         };
         let mut mailbox = self.load_mailbox()?;
@@ -1151,7 +1148,7 @@ impl MailboxFile {
             .map_err(|_| {
                 fail(
                     StatusCode::INTERNAL_SERVER_ERROR,
-                    "Не удалось подтвердить обработку писем в хранилище",
+                    "Could not confirm the letters as processed in storage",
                 )
             })?;
         if changed {
@@ -1567,17 +1564,14 @@ async fn send(
     Json(mut body): Json<SendBody>,
 ) -> Result<(StatusCode, Json<Value>), Failure> {
     if !valid_agent_id(&recipient) {
-        return Err(fail(StatusCode::BAD_REQUEST, "Некорректный получатель"));
+        return Err(fail(StatusCode::BAD_REQUEST, "Invalid recipient"));
     }
     if body.id.chars().any(char::is_control) || has_disallowed_control(&body.text) {
-        return Err(fail(
-            StatusCode::BAD_REQUEST,
-            "Некорректный идентификатор или текст письма",
-        ));
+        return Err(fail(StatusCode::BAD_REQUEST, "Invalid letter id or text"));
     }
     let owner = access
         .user
-        .ok_or_else(|| fail(StatusCode::UNAUTHORIZED, "Войдите в проект"))?;
+        .ok_or_else(|| fail(StatusCode::UNAUTHORIZED, "Sign in to the project"))?;
     if !owner.owner {
         read::own_talk(&state, &owner, &recipient)?;
         // A member's letter is their own word in their own conversation: nothing else of it is the caller's.
@@ -1592,16 +1586,13 @@ async fn send(
     let (sender, default_source) = match body.sender {
         Some(s) => {
             if !valid_agent_id(&s.id) {
-                return Err(fail(StatusCode::BAD_REQUEST, "Некорректный отправитель"));
+                return Err(fail(StatusCode::BAD_REQUEST, "Invalid sender"));
             }
             let kind = match s.kind.trim() {
                 "" | "person" => "person".to_owned(),
                 "agent" => "agent".to_owned(),
                 _ => {
-                    return Err(fail(
-                        StatusCode::BAD_REQUEST,
-                        "Некорректный тип отправителя",
-                    ));
+                    return Err(fail(StatusCode::BAD_REQUEST, "Invalid sender type"));
                 }
             };
             let fallback_src = if kind == "agent" {
@@ -1722,7 +1713,7 @@ fn kept_instruction(
     {
         return Err(fail(
             StatusCode::BAD_REQUEST,
-            "Инструкция письма слишком велика",
+            "The letter's instruction is too large",
         ));
     }
     Ok(kept)
@@ -1731,23 +1722,20 @@ fn kept_instruction(
 /// What the mailbox refused to write, as the answer to the sender.
 fn refused_write(code: u16) -> Failure {
     match code {
-        400 => fail(
-            StatusCode::BAD_REQUEST,
-            "Некорректный идентификатор или текст письма",
-        ),
+        400 => fail(StatusCode::BAD_REQUEST, "Invalid letter id or text"),
         409 => fail_code(
             StatusCode::CONFLICT,
             "idempotency_conflict",
-            "Идентификатор доставки уже использован с другим текстом",
+            "The delivery id is already used with another text",
             Value::Null,
         ),
         507 => fail(
             StatusCode::INSUFFICIENT_STORAGE,
-            "Превышен предел размера почтового ящика",
+            "The mailbox size limit is exceeded",
         ),
         _ => fail(
             StatusCode::INTERNAL_SERVER_ERROR,
-            "Не удалось записать письмо в ящик",
+            "Could not write the letter to the mailbox",
         ),
     }
 }
@@ -2032,7 +2020,7 @@ fn select_claim_batch(
         return Err(fail_code(
             StatusCode::CONFLICT,
             "binding_mismatch",
-            "Профиль или машина агента изменились. Автоперенос запрещён.",
+            "The agent's profile or machine has changed. Automatic transfer is not allowed.",
             json!({ "expected": head_binding, "actual": binding }),
         ));
     }
@@ -2105,14 +2093,14 @@ async fn claim_inner(
     mode: ClaimMode,
 ) -> Result<Option<ClaimedBatch>, Failure> {
     if !valid_agent_id(recipient) {
-        return Err(fail(StatusCode::BAD_REQUEST, "Некорректный получатель"));
+        return Err(fail(StatusCode::BAD_REQUEST, "Invalid recipient"));
     }
     let binding = binding.normalized()?;
     if binding.subscription_id.is_empty() {
         return Err(fail_code(
             StatusCode::CONFLICT,
             "unbound",
-            "Агенту не назначена подписка",
+            "No subscription is assigned to the agent",
             Value::Null,
         ));
     }
@@ -2179,7 +2167,7 @@ async fn claim_inner(
         let mut pending_letters = mailbox.pull_where(|id| !doc.waits(id, now)).map_err(|_| {
             fail(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                "Не удалось получить очередь писем",
+                "Could not get the letter queue",
             )
         })?;
         // A letter only a tab can deliver keeps its place and stands in nobody's way.
@@ -2229,7 +2217,7 @@ async fn claim_inner(
                 return Err(fail_code(
                     StatusCode::CONFLICT,
                     "busy",
-                    "Агент уже обрабатывает пакет",
+                    "The agent is already processing a batch",
                     json!({ "expiresAtMs": lease.expires_at_ms }),
                 ));
             }
@@ -2458,13 +2446,13 @@ pub(super) async fn complete_inner(
     binding: Binding,
 ) -> Result<Value, Failure> {
     if !valid_agent_id(recipient) {
-        return Err(fail(StatusCode::BAD_REQUEST, "Некорректный получатель"));
+        return Err(fail(StatusCode::BAD_REQUEST, "Invalid recipient"));
     }
     let binding = binding.normalized()?;
     let Some(response_text) = usable_reply(raw_response_text) else {
         return Err(fail(
             StatusCode::BAD_REQUEST,
-            "Ответ агента не может быть пустым или слишком длинным",
+            "The agent's answer cannot be empty or too long",
         ));
     };
 
@@ -2480,7 +2468,7 @@ pub(super) async fn complete_inner(
         return Err(fail_code(
             StatusCode::CONFLICT,
             "lease_expired",
-            "Срок захвата истёк до подтверждения",
+            "The claim expired before confirmation",
             Value::Null,
         ));
     }
@@ -2489,7 +2477,7 @@ pub(super) async fn complete_inner(
             return Err(fail_code(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "paused",
-                "Работа на паузе; ответ сохранён и будет подтверждён после возобновления",
+                "Work is paused; the answer is saved and will be confirmed after work resumes",
                 json!({ "parked": true }),
             ));
         }
@@ -2502,7 +2490,7 @@ pub(super) async fn complete_inner(
         return Err(fail_code(
             StatusCode::CONFLICT,
             "binding_mismatch",
-            "Профиль или машина изменились; письмо не подтверждено",
+            "The profile or machine has changed; the letter is not confirmed",
             json!({ "expected": lease.binding, "actual": binding }),
         ));
     }
@@ -2577,7 +2565,7 @@ async fn park_on_pause(
     Err(fail_code(
         StatusCode::SERVICE_UNAVAILABLE,
         "paused",
-        "Работа на паузе; письмо не подтверждено",
+        "Work is paused; the letter is not confirmed",
         json!({ "parked": parked }),
     ))
 }
@@ -2824,12 +2812,12 @@ pub(super) async fn fail_inner(
     ambiguous: bool,
 ) -> Result<Value, Failure> {
     if !valid_agent_id(recipient) {
-        return Err(fail(StatusCode::BAD_REQUEST, "Некорректный получатель"));
+        return Err(fail(StatusCode::BAD_REQUEST, "Invalid recipient"));
     }
     let reason = sanitize_label(
-        raw_reason.unwrap_or("Неопределённый сбой доставки"),
+        raw_reason.unwrap_or("The delivery failed for an unknown reason"),
         MAX_REASON_LEN,
-        "Неопределённый сбой доставки",
+        "The delivery failed for an unknown reason",
     );
     let reason_code = raw_reason_code
         .filter(|code| app_core::protocol::valid_refusal_code(code))
@@ -2928,7 +2916,7 @@ fn close(
     let changed = mailbox.abandon(ids).map_err(|_| {
         fail(
             StatusCode::INTERNAL_SERVER_ERROR,
-            "Не удалось снять письма с обработки в хранилище",
+            "Could not take the letters off processing in storage",
         )
     })?;
     if changed {
@@ -2950,7 +2938,7 @@ async fn mark_read(
     Json(body): Json<ReadBody>,
 ) -> Result<Json<Value>, Failure> {
     if !valid_agent_id(&recipient) {
-        return Err(fail(StatusCode::BAD_REQUEST, "Некорректный получатель"));
+        return Err(fail(StatusCode::BAD_REQUEST, "Invalid recipient"));
     }
     let _guard = state.locks.lock(&recipient).await?;
     let mut doc = state.load_doc(&recipient).await?;
@@ -2987,16 +2975,16 @@ async fn mark_read(
         }
         Err(400) => Err(fail(
             StatusCode::BAD_REQUEST,
-            "Укажите либо all, либо список писем",
+            "Give either all or a list of letters",
         )),
-        Err(404) => Err(fail(StatusCode::NOT_FOUND, "Письмо не найдено")),
+        Err(404) => Err(fail(StatusCode::NOT_FOUND, "Letter not found")),
         Err(507) => Err(fail(
             StatusCode::INSUFFICIENT_STORAGE,
-            "Недостаточно места для сохранения",
+            "Not enough storage space",
         )),
         Err(_) => Err(fail(
             StatusCode::INTERNAL_SERVER_ERROR,
-            "Не удалось отметить прочтение",
+            "Could not mark as read",
         )),
     }
 }
@@ -3034,13 +3022,13 @@ async fn page(
     Query(query): Query<PageQuery>,
 ) -> Result<Json<Value>, Failure> {
     if !valid_agent_id(&recipient) {
-        return Err(fail(StatusCode::BAD_REQUEST, "Некорректный получатель"));
+        return Err(fail(StatusCode::BAD_REQUEST, "Invalid recipient"));
     }
     let person = access
         .user
-        .ok_or_else(|| fail(StatusCode::UNAUTHORIZED, "Войдите в проект"))?;
+        .ok_or_else(|| fail(StatusCode::UNAUTHORIZED, "Sign in to the project"))?;
     if (state.excluded)(&person.id) {
-        return Err(fail(StatusCode::FORBIDDEN, "Нет доступа"));
+        return Err(fail(StatusCode::FORBIDDEN, "No access"));
     }
     // A member sees their own letters of the box and nothing of its work for others.
     let only = (!person.owner).then(|| format!("direct:{}", person.id));
@@ -3061,11 +3049,11 @@ async fn page(
     let mailbox_page = load_page_selection(&doc, &mailbox, query.queue, before, limit, now, only)
         .map_err(|code| {
         let (st, msg) = if code == 400 {
-            (StatusCode::BAD_REQUEST, "Некорректный курсор или лимит")
+            (StatusCode::BAD_REQUEST, "Invalid cursor or limit")
         } else {
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
-                "Не удалось загрузить страницу ящика",
+                "Could not load the mailbox page",
             )
         };
         fail(st, msg)
@@ -3168,14 +3156,14 @@ async fn letter_status(
     Path((recipient, letter_id)): Path<(String, String)>,
 ) -> Result<Json<Value>, Failure> {
     if !valid_agent_id(&recipient) || letter_id.is_empty() || letter_id.len() > 128 {
-        return Err(fail(StatusCode::BAD_REQUEST, "Некорректный запрос"));
+        return Err(fail(StatusCode::BAD_REQUEST, "Invalid request."));
     }
     let _guard = state.locks.lock(&recipient).await?;
     let doc = state.load_doc(&recipient).await?;
     let now = state.now();
 
     let Some(meta) = doc.meta.get(&letter_id) else {
-        return Err(fail(StatusCode::NOT_FOUND, "Письмо не найдено"));
+        return Err(fail(StatusCode::NOT_FOUND, "Letter not found"));
     };
     let (mailbox_status, _) = doc.effective_status(now);
     let delivery_state = doc.shown_state(&letter_id, meta, now);
@@ -3212,13 +3200,13 @@ async fn letter_by_request(
         return Err(fail_code(
             StatusCode::BAD_REQUEST,
             "bad_request",
-            "Некорректный запрос",
+            "Invalid request.",
             Value::Null,
         ));
     }
     let person = access
         .user
-        .ok_or_else(|| fail(StatusCode::UNAUTHORIZED, "Войдите в проект"))?;
+        .ok_or_else(|| fail(StatusCode::UNAUTHORIZED, "Sign in to the project"))?;
     if !person.owner {
         read::own_talk(&state, &person, &recipient)?;
     }
@@ -3234,7 +3222,7 @@ async fn letter_by_request(
         return Err(fail_code(
             StatusCode::NOT_FOUND,
             "not_found",
-            "Письмо не найдено",
+            "Letter not found",
             Value::Null,
         ));
     };
@@ -3242,7 +3230,7 @@ async fn letter_by_request(
         return Err(fail_code(
             StatusCode::CONFLICT,
             "ambiguous_request",
-            "Несколько писем с этим идентификатором",
+            "Several letters have this id",
             Value::Null,
         ));
     }

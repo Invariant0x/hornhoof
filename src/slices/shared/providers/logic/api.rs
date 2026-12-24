@@ -402,32 +402,32 @@ async fn guard(req: Request, next: Next) -> Response {
 fn check(headers: &HeaderMap, published: bool) -> Result<(), &'static str> {
     let marker = headers.get("x-hornhoof").and_then(|v| v.to_str().ok());
     if marker != Some("bridge") {
-        return Err("Запрос отклонён: нет заголовка X-Hornhoof");
+        return Err("Request refused: no X-Hornhoof header");
     }
     if headers.get_all(header::HOST).iter().count() != 1 {
-        return Err("Запрос отклонён: требуется один заголовок Host");
+        return Err("Request refused: exactly one Host header is required");
     }
     let host = headers
         .get(header::HOST)
         .and_then(|v| v.to_str().ok())
-        .ok_or("Запрос отклонён: некорректный Host")?;
+        .ok_or("Request refused: invalid Host")?;
     if !published && !local_authority(host) {
-        return Err("Запрос отклонён: допустим только локальный адрес");
+        return Err("Request refused: only a local address is allowed");
     }
     let origins = headers.get_all(header::ORIGIN).iter().count();
     if origins > 1 {
-        return Err("Запрос отклонён: несколько заголовков Origin");
+        return Err("Request refused: several Origin headers");
     }
     if let Some(origin) = headers.get(header::ORIGIN) {
         let origin = origin
             .to_str()
-            .map_err(|_| "Запрос отклонён: некорректный Origin")?;
+            .map_err(|_| "Request refused: invalid Origin")?;
         let authority = origin
             .strip_prefix("http://")
             .or_else(|| origin.strip_prefix("https://"))
-            .ok_or("Запрос отклонён: некорректный Origin")?;
+            .ok_or("Request refused: invalid Origin")?;
         if !authority.eq_ignore_ascii_case(host) {
-            return Err("Запрос отклонён: Origin не совпадает с Host");
+            return Err("Request refused: Origin does not match Host");
         }
     }
     Ok(())
@@ -492,7 +492,7 @@ fn change_state(state: &Bridge) -> Option<RwLockWriteGuard<'_, Provider>> {
 fn busy() -> Response {
     (
         StatusCode::CONFLICT,
-        Json(json!({ "error": "Операция уже выполняется, повторите позже", "code": BUSY_CODE })),
+        Json(json!({ "error": "An operation is already running, try again later", "code": BUSY_CODE })),
     )
         .into_response()
 }
@@ -504,7 +504,7 @@ fn clip(text: &str, limit: usize) -> String {
 fn upstream(error: String) -> Response {
     let message = clip(error.trim(), MAX_ERROR);
     if message.is_empty() {
-        fail(StatusCode::BAD_GATEWAY, "Ошибка провайдера")
+        fail(StatusCode::BAD_GATEWAY, "Provider error")
     } else {
         fail(StatusCode::BAD_GATEWAY, message)
     }
@@ -528,11 +528,11 @@ async fn read_object(body: Body) -> Result<Value, Response> {
 async fn read_object_within(body: Body, most: usize) -> Result<Value, Response> {
     let bytes = axum::body::to_bytes(body, most)
         .await
-        .map_err(|_| fail(StatusCode::PAYLOAD_TOO_LARGE, "Слишком большой запрос"))?;
+        .map_err(|_| fail(StatusCode::PAYLOAD_TOO_LARGE, "The request is too large"))?;
     let value: Value = serde_json::from_slice(&bytes)
-        .map_err(|_| fail(StatusCode::BAD_REQUEST, "Некорректный JSON"))?;
+        .map_err(|_| fail(StatusCode::BAD_REQUEST, "Invalid JSON"))?;
     if !value.is_object() {
-        return Err(fail(StatusCode::BAD_REQUEST, "Ожидается JSON-объект"));
+        return Err(fail(StatusCode::BAD_REQUEST, "A JSON object is expected"));
     }
     Ok(value)
 }
@@ -565,7 +565,7 @@ async fn operate(state: Shared, mut value: Value, mut task: Operation, named: bo
     if let Operation::Confirm(ref mut code) = task {
         let Some(Value::String(input)) = value.as_object_mut().and_then(|o| o.remove("code"))
         else {
-            return fail(StatusCode::BAD_REQUEST, "Укажите код подтверждения");
+            return fail(StatusCode::BAD_REQUEST, "Enter the confirmation code");
         };
         *code = input;
     }
@@ -611,7 +611,7 @@ async fn operate(state: Shared, mut value: Value, mut task: Operation, named: bo
     };
     let Ok(target) = selected else {
         provider.discard(expected);
-        return upstream("Профиль недоступен".into());
+        return upstream("The profile is unavailable".into());
     };
     if scope
         .as_ref()
@@ -619,7 +619,7 @@ async fn operate(state: Shared, mut value: Value, mut task: Operation, named: bo
     {
         return (
             StatusCode::CONFLICT,
-            Json(json!({ "error": "Активный профиль изменился", "code": "profile_changed" })),
+            Json(json!({ "error": "The active profile has changed", "code": "profile_changed" })),
         )
             .into_response();
     }
@@ -633,13 +633,13 @@ async fn operate(state: Shared, mut value: Value, mut task: Operation, named: bo
             || !matches!(target.kind.as_str(), "claude" | "antigravity")
             || !provider.login.pending()
         {
-            return fail(StatusCode::CONFLICT, "Вход уже завершён");
+            return fail(StatusCode::CONFLICT, "The sign-in is already finished");
         }
         // The account of the profile is about to change: what was read for the old one is not kept.
         state.limits.forget(&target.id);
         return match provider.login.confirm(code) {
             Ok(_) => Json(json!({"status":"submitted"})).into_response(),
-            Err(_) => fail(StatusCode::BAD_REQUEST, "Проверьте код входа"),
+            Err(_) => fail(StatusCode::BAD_REQUEST, "Check the sign-in code"),
         };
     }
     if provider.login.pending() || matches!(task, Operation::Check) {
@@ -926,7 +926,7 @@ async fn profiles_change(
             return fail(StatusCode::INTERNAL_SERVER_ERROR, "Missing profile");
         };
         let Ok(target) = candidate.target() else {
-            return fail(StatusCode::INTERNAL_SERVER_ERROR, "Storage unavailable");
+            return fail(StatusCode::INTERNAL_SERVER_ERROR, "Storage is unavailable");
         };
         let configured = state
             .runtime
@@ -1062,11 +1062,11 @@ async fn session_info(
 }
 
 fn validate_profile(value: &Value) -> Result<(), &'static str> {
-    let object = value.as_object().ok_or("Ожидается JSON-объект")?;
+    let object = value.as_object().ok_or("A JSON object is expected")?;
     let action = object
         .get("action")
         .and_then(Value::as_str)
-        .ok_or("Поле action должно быть строкой")?;
+        .ok_or("The action field must be a string")?;
     let allowed: &[&str] = match action {
         "add" => &[
             "action", "kind", "name", "key", "protocol", "baseUrl", "model",
@@ -1074,18 +1074,18 @@ fn validate_profile(value: &Value) -> Result<(), &'static str> {
         "select" | "delete" | "sign-out" => &["action", "id"],
         "rename" => &["action", "id", "name"],
         "limit" => &["action", "id", "limit"],
-        _ => return Err("Неизвестное действие"),
+        _ => return Err("Unknown action"),
     };
     if object.keys().any(|k| !allowed.contains(&k.as_str())) {
-        return Err("Лишние поля в запросе");
+        return Err("Extra fields in the request");
     }
     if action != "add" {
         let id = object
             .get("id")
             .and_then(Value::as_str)
-            .ok_or("Поле id должно быть строкой")?;
+            .ok_or("The id field must be a string")?;
         if id.is_empty() || id.chars().count() > 64 {
-            return Err("Некорректный id профиля");
+            return Err("Invalid profile id");
         }
     }
     if action == "add" || action == "rename" {
@@ -1097,9 +1097,9 @@ fn validate_profile(value: &Value) -> Result<(), &'static str> {
             let limit = object
                 .get("limit")
                 .and_then(Value::as_u64)
-                .ok_or("Поле limit должно быть неотрицательным целым")?;
+                .ok_or("The limit field must be a non-negative whole number")?;
             if limit > 1_000_000 {
-                return Err("Лимит слишком большой");
+                return Err("The limit is too large");
             }
         }
         _ => {}
@@ -1122,7 +1122,10 @@ async fn accept_chat(value: Value) -> Result<(String, Value), Response> {
         .as_str()
         .is_some_and(app_core::exclusion::is_excluded)
     {
-        return Err(fail(StatusCode::FORBIDDEN, "Сотрудник исключён из экипажа"));
+        return Err(fail(
+            StatusCode::FORBIDDEN,
+            "The member is excluded from the crew",
+        ));
     }
     Ok((expected, request))
 }
@@ -1202,9 +1205,9 @@ async fn chat_allowed(
             if let Err(e) = profiles::set_connected(&target.id, false) {
                 return Err(upstream(e));
             }
-            return Err(fail(StatusCode::UNAUTHORIZED, "Требуется вход"));
+            return Err(fail(StatusCode::UNAUTHORIZED, "Sign-in required"));
         }
-        Err(_) => return Err(fail(StatusCode::BAD_GATEWAY, "Ошибка провайдера")),
+        Err(_) => return Err(fail(StatusCode::BAD_GATEWAY, "Provider error")),
     }
     if pause::paused_since(pause_gen) {
         activity::report(agent, ActivityState::Cancelled);
@@ -1217,14 +1220,14 @@ async fn chat_allowed(
                 activity::report(agent, ActivityState::Limit);
                 return Err(fail(
                     StatusCode::INSUFFICIENT_STORAGE,
-                    "Недостаточно места в хранилище",
+                    "Not enough storage space",
                 ));
             }
             Err(_) => {
                 activity::report(agent, ActivityState::Failure);
                 return Err(fail(
                     StatusCode::INTERNAL_SERVER_ERROR,
-                    "Хранилище недоступно",
+                    "Storage is unavailable",
                 ));
             }
         }
@@ -1281,7 +1284,7 @@ fn counted(target: &profiles::Target) -> Result<(), Response> {
     if profiles::charge(&target.id).is_err() {
         return Err(fail(
             StatusCode::TOO_MANY_REQUESTS,
-            "Лимит запросов исчерпан",
+            "The request limit is used up",
         ));
     }
     Ok(())
@@ -1432,10 +1435,10 @@ fn copy_unsupported(kind: &str) -> bool {
 
 /// Seam 1: what a task's turn on a Codex profile answers when its line cannot be had.
 const CODEX_TASK_UNAVAILABLE: &str =
-    "Codex сейчас не может начать ход: у профиля Codex API нет шлюза";
+    "Codex cannot start a turn now: the Codex API profile has no gateway";
 
 fn task_refused(reason: &'static str) -> Response {
-    let error = "Задача работает в своей копии репозитория, а копия недоступна";
+    let error = "The task works in its own copy of the repository, and the copy is unavailable";
     // What passes by itself is answered as a busy line is, with no `reason`: waited for, never counted.
     if reason == "busy" {
         let body = json!({ "error": error, "code": BUSY_CODE });
@@ -1492,18 +1495,19 @@ async fn chat_reply_to(state: &Shared, value: Value) -> Response {
     // F54: the turn is the server's own task, not the request's: whoever asked may go away and the turn goes
     // on to its end. Only a pause, a person or the client itself ends it.
     let turn = tokio::spawn(async move { turn_with_opening(&state, value).await });
-    turn.await
-        .unwrap_or_else(|_| fail(StatusCode::INTERNAL_SERVER_ERROR, "Ход прерван"))
+    turn.await.unwrap_or_else(|_| {
+        fail(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "The turn was interrupted",
+        )
+    })
 }
 /// Liza B (captain, 3): a turn that opened the task's copy marked it; answered, refused, failed or cut
 /// with no lane holding the task, the mark ends with it. A live lane keeps it until it stops.
 async fn turn_with_opening(state: &Shared, value: Value) -> Response {
     // F96: held while the turn runs, its preparation and hand-in included; a server that is leaving takes none.
     let Some(_turn) = app_platform::activity::turn() else {
-        return fail(
-            StatusCode::CONFLICT,
-            "Hornhoof перезапускается для обновления",
-        );
+        return fail(StatusCode::CONFLICT, "Hornhoof is restarting for an update");
     };
     let mut opening = opening_of(state);
     let response = chat_turn(state, value, &mut opening).await;
@@ -1627,20 +1631,20 @@ async fn fleet_chat(state: &Shared, delegated: bool, request: Value) -> Response
     if !delegated {
         return fail(
             StatusCode::FORBIDDEN,
-            "Только для установки, исполняющей приказ машины парка",
+            "Only for an installation carrying out a fleet machine's order",
         );
     }
     let Ok(point) = runtime::fleet_chat::point(&request["runtime"]) else {
         return fail(
             StatusCode::BAD_REQUEST,
-            "Некорректная точка модели машины парка",
+            "Invalid model endpoint of a fleet machine",
         );
     };
     let Some(agent) = request["agentId"]
         .as_str()
         .filter(|id| console::agent_id(id))
     else {
-        return fail(StatusCode::BAD_REQUEST, "Нужен agentId");
+        return fail(StatusCode::BAD_REQUEST, "agentId is required");
     };
     let asked = match validate_chat(&request) {
         Ok(asked) => asked,
@@ -1654,7 +1658,7 @@ async fn fleet_chat(state: &Shared, delegated: bool, request: Value) -> Response
     // A session is a task's, and nothing opens one on a fleet machine yet (F69 135): no copy, so no line.
     if point.session.is_some() {
         return refused_as(
-            "Копия задачи на машине парка недоступна, линия не запущена",
+            "The task's copy on the fleet machine is unavailable, the line was not started",
             "no_copy",
         );
     }
@@ -1669,7 +1673,7 @@ async fn fleet_chat(state: &Shared, delegated: bool, request: Value) -> Response
     {
         Ok(answer) => answer,
         Err(StatusCode::PAYLOAD_TOO_LARGE) => return upstream(chat::REPLY_TOO_LARGE.into()),
-        Err(status) => return fail(status, "Линия машины парка недоступна"),
+        Err(status) => return fail(status, "The fleet machine's line is unavailable"),
     };
     match chat::finalize_reply(answer["reply"].as_str().unwrap_or_default()) {
         Ok(reply) => Json(json!({ "reply": reply })).into_response(),
@@ -1901,7 +1905,7 @@ async fn hand_in_again(
             .map(str::to_owned)
     };
     let (Some(task), Some(agent)) = (id("taskId"), id("agentId")) else {
-        return fail(StatusCode::BAD_REQUEST, "Нужны taskId и agentId");
+        return fail(StatusCode::BAD_REQUEST, "taskId and agentId are required");
     };
     let caller = access.and_then(|axum::Extension(a)| (!a.outsider()).then_some(a.user).flatten());
     let allowed = caller.is_some_and(|p| {
@@ -1910,7 +1914,7 @@ async fn hand_in_again(
     if !allowed {
         return fail(
             StatusCode::FORBIDDEN,
-            "Сдать работу может исполнитель или владелец",
+            "Only the assignee or the owner may hand in the work",
         );
     }
     let done = match codex_hand_in(&state, &agent, &task).await {
@@ -1923,7 +1927,7 @@ async fn hand_in_again(
 fn expected_profile(value: &Value) -> Result<&str, &'static str> {
     match value.get("expectedProfile").and_then(Value::as_str) {
         Some(id) if !id.is_empty() && id.chars().count() <= 64 => Ok(id),
-        _ => Err("Поле expectedProfile должно быть строкой"),
+        _ => Err("The expectedProfile field must be a string"),
     }
 }
 
@@ -1946,30 +1950,30 @@ pub(super) fn valid_model_name(name: &str) -> bool {
 }
 
 fn validate_chat(value: &Value) -> Result<Value, &'static str> {
-    let object = value.as_object().ok_or("Ожидается JSON-объект")?;
+    let object = value.as_object().ok_or("A JSON object is expected")?;
     let message = object
         .get("message")
         .and_then(Value::as_str)
-        .ok_or("Поле message должно быть строкой")?;
+        .ok_or("The message field must be a string")?;
     if message.trim().is_empty() {
-        return Err("Сообщение пустое");
+        return Err("The message is empty");
     }
     if message
         .chars()
         .any(|c| c.is_control() && !matches!(c, '\n' | '\t' | '\r'))
     {
-        return Err("Недопустимые символы в сообщении");
+        return Err("The message has characters that are not allowed");
     }
     if message.chars().count() > MAX_MESSAGE {
-        return Err("Сообщение слишком длинное");
+        return Err("The message is too long");
     }
     let entries: &[Value] = match object.get("history") {
         None | Some(Value::Null) => &[],
         Some(Value::Array(items)) => items,
-        Some(_) => return Err("Поле history должно быть массивом"),
+        Some(_) => return Err("The history field must be an array"),
     };
     if entries.len() > MAX_HISTORY {
-        return Err("История слишком длинная");
+        return Err("The history is too long");
     }
     let mut total = 0usize;
     let mut history = Vec::with_capacity(entries.len());
@@ -1977,21 +1981,21 @@ fn validate_chat(value: &Value) -> Result<Value, &'static str> {
         let role = entry
             .get("role")
             .and_then(Value::as_str)
-            .ok_or("Некорректная запись истории")?;
+            .ok_or("Invalid history entry")?;
         if role != "user" && role != "assistant" {
-            return Err("Некорректная роль в истории");
+            return Err("Invalid role in the history");
         }
         let text = entry
             .get("text")
             .and_then(Value::as_str)
-            .ok_or("Некорректная запись истории")?;
+            .ok_or("Invalid history entry")?;
         let length = text.chars().count();
         if length > MAX_TEXT {
-            return Err("Запись истории слишком длинная");
+            return Err("A history entry is too long");
         }
         total += length;
         if total > MAX_HISTORY_TOTAL {
-            return Err("История слишком длинная");
+            return Err("The history is too long");
         }
         history.push(json!({ "role": role, "text": text }));
     }
@@ -2060,7 +2064,7 @@ fn validate_chat(value: &Value) -> Result<Value, &'static str> {
         match effort.as_str() {
             Some("auto") => (),
             Some("low" | "medium" | "high" | "xhigh") => input["effort"] = effort.clone(),
-            _ => return Err("Проверьте уровень рассуждения"),
+            _ => return Err("Check the reasoning effort"),
         }
     }
     if let Some(locale) = object.get("language") {
@@ -2068,13 +2072,13 @@ fn validate_chat(value: &Value) -> Result<Value, &'static str> {
             .as_str()
             .is_some_and(app_core::crew_words::is_language)
         {
-            return Err("Неизвестный язык");
+            return Err("Unknown language");
         }
         input["language"] = locale.clone()
     }
     if let Some(schema) = object.get("responseSchema") {
         if !reply_schema::valid_schema(schema) {
-            return Err("Некорректная схема ответа");
+            return Err("Invalid response schema");
         }
         input["responseSchema"] = schema.clone();
     }

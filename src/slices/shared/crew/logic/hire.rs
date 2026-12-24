@@ -391,13 +391,10 @@ fn said(answer: &str, owners: bool, locale: &str) -> Value {
     }
     // Only an answer to the captain's own word takes their yes, and not to a plan shown in this same answer.
     let go = yes && owners && plan.is_none();
-    let start = match (go, locale) {
-        (true, "ru") => "Стартуем.",
-        (true, "pt-BR") => "Vamos começar.",
-        (true, _) => "Here we go.",
-        (false, "ru") => "Жду «да» капитана.",
-        (false, "pt-BR") => "Aguardo o sim do capitão.",
-        (false, _) => "Waiting for the captain's yes.",
+    let start = if go {
+        "Here we go."
+    } else {
+        "Waiting for the captain's yes."
     };
     // People read what stands around the blocks; a board's own "text" only when nothing does.
     let changes = blocks.iter().flatten().filter(|b| b["action"] == "tasks");
@@ -413,12 +410,12 @@ fn said(answer: &str, owners: bool, locale: &str) -> Value {
     } else if !hires.is_empty() {
         hires.join("\n")
     } else if yes && plan.is_none() {
-        start.to_owned()
+        word(start, locale, &[])
     } else if board.is_some() {
         // The board's own word tells it, once it is known whether it was written.
         String::new()
     } else {
-        first.to_owned()
+        first.clone()
     };
     let mut out = json!({ "text": text });
     if !refused.is_empty() {
@@ -428,11 +425,8 @@ fn said(answer: &str, owners: bool, locale: &str) -> Value {
         }
     }
     if let Some(board) = board {
-        let (done, kept) = match locale {
-            "ru" => ("Доска изменена.", "Доска не изменена."),
-            "pt-BR" => ("O quadro foi alterado.", "O quadro não foi alterado."),
-            _ => ("The board is changed.", "The board is not changed."),
-        };
+        let done = word("The board is changed.", locale, &[]);
+        let kept = word("The board is not changed.", locale, &[]);
         out["tasks"] = json!(board.to_string());
         out["done"] = json!(done);
         out["kept"] = json!(kept);
@@ -479,13 +473,15 @@ fn unread(plan: &Value) -> Option<&'static str> {
     (!whole).then_some("every branch needs a title, a reason and tasks with title, detail and role")
 }
 
+/// What the server says itself in the chat, in the crew's language.
+fn word(english: &str, locale: &str, values: &[&str]) -> String {
+    let table = include_str!("../contract/said.json");
+    app_platform::words::said_from(table, english, locale, values)
+}
+
 /// What stands in the chat for an answer that brought no card and no words of its own.
-fn first_the_plan(locale: &str) -> &'static str {
-    match locale {
-        "ru" => "Сейчас покажу план.",
-        "pt-BR" => "Já mostro o plano.",
-        _ => "Let me show you the plan.",
-    }
+fn first_the_plan(locale: &str) -> String {
+    word("Let me show you the plan.", locale, &[])
 }
 
 /// The one JSON object of an answer, fenced or not; talk is no choice of a model.
@@ -823,19 +819,12 @@ fn locale(crew: &Value) -> &str {
 /// What the officer says in place of her order, with the role as the hired one will carry it.
 fn hire_words(order: &Value, locale: &str) -> String {
     let role = order["role"].as_str().unwrap_or_default().trim();
-    match locale {
-        "ru" => format!("Беру в команду: {role}. Сейчас подберу модель."),
-        "pt-BR" => format!("Vou trazer para a equipe: {role}. Agora escolho o modelo."),
-        _ => format!("Taking on a new colleague: {role}. I will pick the model now."),
-    }
+    let line = "Taking on a new colleague: {}. I will pick the model now.";
+    word(line, locale, &[role])
 }
 
-fn choosing_words(locale: &str) -> &'static str {
-    match locale {
-        "ru" => "Подбираем модель",
-        "pt-BR" => "Escolhendo o modelo",
-        _ => "Choosing a model",
-    }
+fn choosing_words(locale: &str) -> String {
+    word("Choosing a model", locale, &[])
 }
 
 /// The subscription a member can work on (`activeAccount` of the page), without the page's `online`: what the

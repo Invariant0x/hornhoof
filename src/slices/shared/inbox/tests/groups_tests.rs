@@ -224,7 +224,7 @@ async fn a_person_sees_only_their_departments_and_the_owner_sees_all() {
     assert_eq!(
         list,
         json!({ "groups": [
-            { "id": "crew", "name": "Курилка", "members": ["mira", "zed"] },
+            { "id": "crew", "name": "Crew lounge", "members": ["mira", "zed"] },
             { "id": "dept-1", "name": "Ops", "leadId": "mira", "members": ["mira", "zed"] }
         ] })
     );
@@ -588,7 +588,7 @@ async fn the_lounge_follows_the_active_crew_and_a_post_starts_no_turns() {
         .await;
     assert_eq!(
         list["groups"],
-        json!([{"id":"crew","name":"Курилка","members":["zed"]}])
+        json!([{"id":"crew","name":"Crew lounge","members":["zed"]}])
     );
     assert_eq!(
         h.call(Method::POST, path, as_agent("mira"), Some(post))
@@ -663,7 +663,12 @@ async fn a_direct_turn_can_share_one_separate_public_result_without_another_mode
         .call(Method::POST, "/mira/claim", owner(), Some(claim()))
         .await;
     let turn = &first["batch"];
-    assert!(turn["crewContext"].as_str().unwrap().contains("Курилка"));
+    assert!(
+        turn["crewContext"]
+            .as_str()
+            .unwrap()
+            .contains("Crew lounge")
+    );
     assert_eq!(turn["letters"][0]["text"], "Private question");
 
     let answer = json!({"action":"crew","reply":"Only for captain","text":"Build ready · abc123"});

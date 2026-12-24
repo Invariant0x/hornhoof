@@ -16,17 +16,17 @@ const GATE_MESS_HALL: u16 = 140;
 const ROOM_GALLEY: u8 = 11;
 const ROOM_MESS_HALL: u8 = 12;
 
-const ERR_OWNER: &str = "Менять расстановку может только владелец проекта.";
-const ERR_FORMAT: &str = "Некорректный формат расстановки.";
-const ERR_ROOM: &str = "Указан неизвестный или непостроенный отсек.";
-const ERR_ITEM: &str = "Указан неизвестный, дублирующийся или недоступный предмет.";
-const ERR_GATED: &str = "Этот предмет заменён установленным отсеком.";
-const ERR_BOUNDS: &str = "Предмет выходит за пределы отсека или стоит на препятствии.";
-const ERR_DOOR: &str = "Предмет перекрывает проход у двери.";
-const ERR_CREW_CAPTAIN: &str = "Экипаж не может менять мебель, расставленную капитаном.";
-const ERR_CREW_BY: &str = "Запись экипажа должна быть подписана самим исполнителем.";
-const ERR_CREW_HIDE: &str = "Экипаж не может убирать мебель из отсека.";
-const ERR_COLLISION: &str = "Предметы пересекаются между собой.";
+const ERR_OWNER: &str = "Only the project owner can change the arrangement.";
+const ERR_FORMAT: &str = "The arrangement is written wrongly.";
+const ERR_ROOM: &str = "The compartment is unknown or not built.";
+const ERR_ITEM: &str = "The item is unknown, repeated or unavailable.";
+const ERR_GATED: &str = "This item is replaced by an installed compartment.";
+const ERR_BOUNDS: &str = "The item goes beyond the compartment or stands on an obstacle.";
+const ERR_DOOR: &str = "The item blocks the way at a door.";
+const ERR_CREW_CAPTAIN: &str = "The crew cannot change furniture the captain placed.";
+const ERR_CREW_BY: &str = "A crew record must be signed by the one who did it.";
+const ERR_CREW_HIDE: &str = "The crew cannot remove furniture from a compartment.";
+const ERR_COLLISION: &str = "The items overlap each other.";
 
 #[derive(Deserialize)]
 struct FurnitureCatalog {

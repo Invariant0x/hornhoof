@@ -1,5 +1,7 @@
 import { useState } from "react";
+import { say } from "#api";
 import { Button } from "#controls";
+import { useLocale } from "#locale";
 import { press, type ToolActions } from "./actions";
 import {
   compareToolVersions,
@@ -36,6 +38,21 @@ async function nextVersion(
   const metric = latest.spec?.metric ?? "completion_rate";
   const other: SandboxMetric = metric === "completion_rate" ? "status_counts" : "completion_rate";
   return { ...same, spec: { metric: canTasks ? other : metric } };
+}
+
+/** The last events of a tool; the server's sentences are said in the screen's language. */
+function History({ tool, t }: Pick<ToolActions, "tool" | "t">) {
+  const { language } = useLocale();
+  return (
+    <div>
+      <strong>{t.history}</strong>
+      <ul className={s.history}>
+        {tool.history.slice(-6).map((ev) => (
+          <li key={ev.id}>{say(ev.detail, language)}</li>
+        ))}
+      </ul>
+    </div>
+  );
 }
 
 export function ToolCard(actions: ToolActions) {
@@ -134,16 +151,7 @@ export function ToolCard(actions: ToolActions) {
         <VersionRow key={ver.version} {...actions} ver={ver} applyAndClearDiff={applyAndClearDiff} />
       ))}
 
-      {tool.history.length > 0 && (
-        <div>
-          <strong>{t.history}</strong>
-          <ul className={s.history}>
-            {tool.history.slice(-6).map((ev) => (
-              <li key={ev.id}>{ev.detail}</li>
-            ))}
-          </ul>
-        </div>
-      )}
+      {tool.history.length > 0 && <History tool={tool} t={t} />}
     </article>
   );
 }

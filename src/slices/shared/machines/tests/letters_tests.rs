@@ -1,6 +1,6 @@
 // ---- F69: a repeat of a numbered letter to an agent of a machine of the fleet is not charged twice ----
 
-const BUSY_TEXT: &str = "Операция уже выполняется, повторите позже";
+const BUSY_TEXT: &str = "An operation is already running, try again later";
 
 /// A letter of `a1` with a number.
 fn numbered(id: &str) -> Value {

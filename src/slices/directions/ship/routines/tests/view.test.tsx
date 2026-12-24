@@ -325,13 +325,13 @@ describe("action errors", () => {
     ["ru", { muster: "Некуда эвакуироваться: нет другого отсека", paused: "Корабль на паузе", none: "Тревоги нет", captain: "Только капитан", other: "Распоряжение не принято" }],
     ["pt-BR", { muster: "Não há para onde evacuar", paused: "A nave está em pausa", none: "Não há alarme", captain: "Só o capitão", other: "A ordem não foi aceita" }],
   ] as const)("%s: the status and the action choose the text, one language only", (language, want) => {
-    const server = "Собраться некуда: нет другого помещения";
+    const server = "Nowhere to gather: there is no other room";
     const texts = [
       [actionErrorText(new ApiError(422, server), "/muster", language), want.muster],
       [actionErrorText(new ApiError(409, "x", "paused"), "/muster", language), want.paused],
       [actionErrorText(new ApiError(409, "x", "paused"), "/muster/clear", language), want.paused],
-      [actionErrorText(new ApiError(409, "Тревоги нет"), "/muster/clear", language), want.none],
-      [actionErrorText(new ApiError(403, "Доступ закрыт"), "/hold", language), want.captain],
+      [actionErrorText(new ApiError(409, "There is no alarm"), "/muster/clear", language), want.none],
+      [actionErrorText(new ApiError(403, "Access denied"), "/hold", language), want.captain],
       [actionErrorText(new ApiError(500, "x"), "/hold", language), want.other],
       [actionErrorText(new Error("network"), "/muster", language), want.other],
     ] as const;

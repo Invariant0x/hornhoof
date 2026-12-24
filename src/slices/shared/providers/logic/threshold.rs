@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use super::{limits_cache::LimitsCache, profiles, profiles::Target, runtime::Runtime};
 
 /// The words of a turn refused at the threshold.
-pub(super) const REACHED: &str = "Порог подписки для проекта достигнут";
+pub(super) const REACHED: &str = "The project's subscription threshold is reached";
 /// The code beside them: the web replaces the text of every 429, so only this tells the threshold apart.
 pub(super) const REACHED_CODE: &str = "subscription_cap";
 

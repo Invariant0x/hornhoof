@@ -36,7 +36,7 @@ impl Ticket {
             return Ok(None);
         }
         let ticket: Self =
-            serde_json::from_value(body).map_err(|_| "Некорректное подтверждение входа")?;
+            serde_json::from_value(body).map_err(|_| "Invalid sign-in confirmation")?;
         if ticket.expected_profile.is_empty()
             || ticket.expected_profile.len() > 64
             || !(16..=64).contains(&ticket.attempt.len())
@@ -45,7 +45,7 @@ impl Ticket {
                 .bytes()
                 .all(|c| c.is_ascii_alphanumeric() || c == b'-')
         {
-            return Err("Неверный идентификатор входа");
+            return Err("Wrong sign-in id");
         }
         Ok(Some(ticket))
     }
@@ -93,7 +93,7 @@ async fn line(r: &mut BufReader<ChildStdout>) -> Option<Value> {
 async fn send(w: &mut ChildStdin, msg: &str) -> Result<(), String> {
     w.write_all(format!("{msg}\n").as_bytes())
         .await
-        .map_err(|_| "Codex не принимает команды".to_string())
+        .map_err(|_| "Codex is not accepting commands".to_string())
 }
 
 pub(super) fn code_ok(code: &str) -> bool {
@@ -106,9 +106,9 @@ async fn handshake(
 ) -> Result<(String, String, String), String> {
     send(w, INIT).await?;
     loop {
-        let m = line(r).await.ok_or("Codex завершился до выдачи кода")?;
+        let m = line(r).await.ok_or("Codex exited before giving a code")?;
         if m.get("error").is_some_and(|e| !e.is_null()) {
-            return Err("Codex отклонил вход".to_string());
+            return Err("Codex refused the sign-in".to_string());
         }
         match m["id"].as_i64() {
             Some(1) => {
@@ -120,7 +120,7 @@ async fn handshake(
                 let get = |k: &str| res[k].as_str().unwrap_or("").to_string();
                 let (id, url, code) = (get("loginId"), get("verificationUrl"), get("userCode"));
                 if id.is_empty() || url != DEVICE_URL || !code_ok(&code) {
-                    return Err("Codex выдал неожиданный код входа".to_string());
+                    return Err("Codex gave an unexpected sign-in code".to_string());
                 }
                 return Ok((id, url, code));
             }
@@ -168,14 +168,14 @@ impl Login {
         ticket: Option<Ticket>,
     ) -> Result<Value, String> {
         self.cancel().await;
-        let ticket = ticket.ok_or("Откройте форму подключения")?;
+        let ticket = ticket.ok_or("Open the connection form")?;
         let pending = if target.kind == "claude" {
             let (url, login) = claude::Client::installed().login(&target.home).await?;
             let (tx, rx) = mpsc::channel(1);
             let task = tokio::spawn(async move {
                 timeout(EXPIRY, login.finish(rx))
                     .await
-                    .map_err(|_| "Время входа истекло")?
+                    .map_err(|_| "Sign-in expired")?
                     .map(Verified::Profile)
             });
             Pending {
@@ -209,7 +209,7 @@ impl Login {
         } else if target.kind == "plan" {
             device(target, ticket).await?
         } else {
-            return Err("Выберите новый профиль API".into());
+            return Err("Choose a new API profile".into());
         };
         self.pending = Some(pending);
         Ok(self.waiting())
@@ -217,10 +217,10 @@ impl Login {
 
     pub fn confirm(&mut self, code: String) -> Result<Value, String> {
         let Some(p) = &mut self.pending else {
-            return Err("Вход завершён".into());
+            return Err("The sign-in is already finished".into());
         };
         let Step::Browser(method, tx) = &mut p.step else {
-            return Err("Код не ожидается".into());
+            return Err("No code is expected".into());
         };
         let valid = if *method == "antigravity" {
             (4..=2048).contains(&code.len())
@@ -231,12 +231,12 @@ impl Login {
             claude::confirmation(&code)
         };
         if Instant::now() >= p.until || !valid {
-            return Err("Проверьте одноразовый код".into());
+            return Err("Check the sign-in code".into());
         }
         tx.take()
-            .ok_or("Код уже отправлен")?
+            .ok_or("The code is already sent")?
             .try_send(code)
-            .map_err(|_| "Вход завершён")?;
+            .map_err(|_| "The sign-in is already finished")?;
         Ok(self.waiting())
     }
 
@@ -285,14 +285,14 @@ async fn device(target: &Target, ticket: Ticket) -> Result<Pending, String> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    let mut child = cmd.spawn().map_err(|_| "Не удалось запустить Codex")?;
+    let mut child = cmd.spawn().map_err(|_| "Could not start Codex CLI")?;
     let (mut w, mut r) = match (child.stdin.take(), child.stdout.take()) {
         (Some(w), Some(r)) => (w, BufReader::new(r)),
-        _ => return Err("Codex недоступен".into()),
+        _ => return Err("Codex CLI is unavailable".into()),
     };
     let (id, url, code) = timeout(START_WAIT, handshake(&mut w, &mut r))
         .await
-        .map_err(|_| "Codex не выдал код за 30 секунд")??;
+        .map_err(|_| "Codex gave no code in 30 seconds")??;
     let task = tokio::spawn(async move {
         timeout(EXPIRY, async move {
             let mut ok = false;
@@ -308,11 +308,11 @@ async fn device(target: &Target, ticket: Ticket) -> Result<Pending, String> {
             if ok {
                 Ok(Verified::Codex)
             } else {
-                Err("Вход не завершён".into())
+                Err("The sign-in was not completed".into())
             }
         })
         .await
-        .map_err(|_| "Время входа истекло")?
+        .map_err(|_| "Sign-in expired")?
     });
     Ok(Pending {
         url,

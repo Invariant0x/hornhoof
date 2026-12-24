@@ -145,7 +145,7 @@ fn gate(deps: &Deps, access: Option<Access>, delegated: bool) -> Result<Verified
                 refusal: refusal(
                     StatusCode::SERVICE_UNAVAILABLE,
                     "system_unavailable",
-                    "Хранилище системы не настроено",
+                    "The system storage is not set up",
                 ),
             });
         }
@@ -167,7 +167,7 @@ fn gate(deps: &Deps, access: Option<Access>, delegated: bool) -> Result<Verified
         return Err(deny(refusal(
             StatusCode::FORBIDDEN,
             "not_interactive",
-            "Нужен вход владельца системы в интерфейсе",
+            "The owner of the system must sign in on the screen",
         )));
     };
     match system.owner() {
@@ -175,7 +175,7 @@ fn gate(deps: &Deps, access: Option<Access>, delegated: bool) -> Result<Verified
         _ => Err(deny(refusal(
             StatusCode::FORBIDDEN,
             "not_system_owner",
-            "Это может только владелец системы",
+            "Only the owner of the system can do this",
         ))),
     }
 }
@@ -284,7 +284,7 @@ fn lock(deps: &Deps) -> std::sync::MutexGuard<'_, ()> {
 fn broken_reply(b: &chain::Broken) -> Response {
     (
         StatusCode::CONFLICT,
-        Json(json!({ "error": "История подтверждений нарушена: решения не принимаются", "code": b.code, "line": b.line, "reason": b.reason })),
+        Json(json!({ "error": "The history of confirmations is broken: no decisions are taken", "code": b.code, "line": b.line, "reason": b.reason })),
     )
         .into_response()
 }
@@ -294,7 +294,7 @@ fn read_active(canon: &super::Dir) -> Result<Option<Value>, Refusal> {
         refusal(
             StatusCode::CONFLICT,
             "active_unreadable",
-            "Действующая редакция не читается",
+            "The active edition cannot be read",
         )
     };
     match canon.read("active.json") {
@@ -358,7 +358,7 @@ fn approved(done: io::Result<Value>) -> Response {
         Err(_) => refusal(
             StatusCode::INTERNAL_SERVER_ERROR,
             "write_failed",
-            "Не удалось записать подтверждение",
+            "Could not save the approval",
         )
         .reply(),
     }
@@ -368,7 +368,7 @@ fn hash_mismatch() -> Refusal {
     refusal(
         StatusCode::CONFLICT,
         "hash_mismatch",
-        "Хеш редакции не совпал: она подменена",
+        "The hash of the edition does not match: it was replaced",
     )
 }
 
@@ -376,7 +376,7 @@ fn stale_active() -> Refusal {
     refusal(
         StatusCode::CONFLICT,
         "stale_active",
-        "Действующая редакция уже сменилась: откройте экран заново",
+        "The active edition has changed: open the screen again",
     )
 }
 
@@ -385,12 +385,12 @@ fn fault(f: Fault) -> Refusal {
         Fault::Unknown => refusal(
             StatusCode::NOT_FOUND,
             "unknown_release",
-            "Такого выпуска нет в системе",
+            "The system has no such release",
         ),
         Fault::Tampered => refusal(
             StatusCode::CONFLICT,
             "release_tampered",
-            "Файлы выпуска изменены: он не совпадает со своим хешем",
+            "The release files were changed: it does not match its hash",
         ),
     }
 }
@@ -467,7 +467,7 @@ async fn diff(
                 refusal(
                     StatusCode::CONFLICT,
                     "release_tampered",
-                    "Правила действующей редакции не сходятся с её манифестом",
+                    "The rules of the active edition do not match its manifest",
                 )
             })
         }) {
@@ -530,12 +530,7 @@ async fn approve(
         Err(d) => return denied(&deps, d),
     };
     let Ok(body) = serde_json::from_slice::<ApproveBody>(&body) else {
-        return refusal(
-            StatusCode::BAD_REQUEST,
-            "bad_request",
-            "Запрос составлен неверно",
-        )
-        .reply();
+        return refusal(StatusCode::BAD_REQUEST, "bad_request", "Invalid request.").reply();
     };
     let at = (deps.clock)();
     let canon = &who.canon;
@@ -556,7 +551,7 @@ async fn approve(
         return fail(refusal(
             StatusCode::UNPROCESSABLE_ENTITY,
             "confirm_mismatch",
-            "Идентификатор введён неверно",
+            "The identifier does not match",
         ));
     }
     if body.sha256 != hash {
@@ -568,7 +563,7 @@ async fn approve(
             return fail(refusal(
                 StatusCode::CONFLICT,
                 "approval_unreadable",
-                "Запись подтверждения не читается",
+                "The approval record cannot be read",
             ));
         };
         if record["sha256"] != json!(hash) {
@@ -652,12 +647,7 @@ async fn decline(
         Err(d) => return denied(&deps, d),
     };
     let Ok(body) = serde_json::from_slice::<DeclineBody>(&body) else {
-        return refusal(
-            StatusCode::BAD_REQUEST,
-            "bad_request",
-            "Запрос составлен неверно",
-        )
-        .reply();
+        return refusal(StatusCode::BAD_REQUEST, "bad_request", "Invalid request.").reply();
     };
     let at = (deps.clock)();
     let canon = &who.canon;
@@ -688,7 +678,7 @@ async fn decline(
         return fail(refusal(
             StatusCode::CONFLICT,
             "already_approved",
-            "Выпуск уже утверждён",
+            "The release is already approved",
         ));
     }
     let declined_file = format!("declines/{id}.json");
@@ -731,7 +721,7 @@ async fn decline(
                 return refusal(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "write_failed",
-                    "Не удалось записать отклонение",
+                    "Could not save the decline",
                 )
                 .reply();
             }

@@ -26,7 +26,7 @@ async fn line(r: &mut BufReader<ChildStdout>) -> Option<Value> {
 async fn send(w: &mut ChildStdin, msg: &str) -> Result<(), String> {
     w.write_all(format!("{msg}\n").as_bytes())
         .await
-        .map_err(|_| "Codex не принимает команды".to_string())
+        .map_err(|_| "Codex is not accepting commands".to_string())
 }
 
 fn window(v: &Value) -> Option<Value> {
@@ -49,10 +49,10 @@ fn spawn(
         .kill_on_drop(true);
     let mut child = cmd
         .spawn()
-        .map_err(|_| "Не удалось запустить Codex".to_string())?;
+        .map_err(|_| "Could not start Codex CLI".to_string())?;
     match (child.stdin.take(), child.stdout.take()) {
         (Some(w), Some(r)) => Ok((child, w, BufReader::new(r))),
-        _ => Err("Codex недоступен".to_string()),
+        _ => Err("Codex CLI is unavailable".to_string()),
     }
 }
 
@@ -62,9 +62,9 @@ async fn query(target: &super::profiles::Target) -> Result<Value, String> {
     loop {
         let m = line(&mut r)
             .await
-            .ok_or("Codex завершился, не вернув лимиты")?;
+            .ok_or("Codex exited without returning the limits")?;
         if m.get("error").is_some_and(|e| !e.is_null()) {
-            return Err("Codex отказал в чтении лимитов. Выполните вход заново".to_string());
+            return Err("Codex refused to read the limits. Sign in again".to_string());
         }
         match m["id"].as_i64() {
             Some(1) => {
@@ -78,7 +78,7 @@ async fn query(target: &super::profiles::Target) -> Result<Value, String> {
                     .filter_map(|k| window(&limits[*k]))
                     .collect();
                 if windows.is_empty() {
-                    return Err("Лимиты сейчас недоступны".to_string());
+                    return Err("The limits are unavailable now".to_string());
                 }
                 return Ok(json!({"available":true,"windows": windows}));
             }
@@ -90,7 +90,7 @@ async fn query(target: &super::profiles::Target) -> Result<Value, String> {
 pub(super) async fn read(target: &super::profiles::Target) -> Result<Value, String> {
     timeout(WAIT, query(target))
         .await
-        .map_err(|_| "Codex не вернул лимиты за 12 секунд".to_string())?
+        .map_err(|_| "Codex did not return the limits in 12 seconds".to_string())?
 }
 
 const MAX_PAGES: i64 = 10;
@@ -114,9 +114,9 @@ async fn list_models(target: &super::profiles::Target) -> Result<Value, String> 
     loop {
         let m = line(&mut r)
             .await
-            .ok_or("Codex завершился, не вернув модели")?;
+            .ok_or("Codex exited without returning the models")?;
         if m.get("error").is_some_and(|e| !e.is_null()) {
-            return Err("Codex отказал в выдаче моделей. Выполните вход заново".to_string());
+            return Err("Codex refused to list the models. Sign in again".to_string());
         }
         let Some(id) = m["id"].as_i64() else {
             continue;
@@ -154,7 +154,7 @@ async fn list_models(target: &super::profiles::Target) -> Result<Value, String> 
         }
     }
     if out.is_empty() {
-        return Err("Codex не вернул доступных моделей".to_string());
+        return Err("Codex returned no available models".to_string());
     }
     Ok(json!({"models": out}))
 }
@@ -162,5 +162,5 @@ async fn list_models(target: &super::profiles::Target) -> Result<Value, String> 
 pub(super) async fn models(target: &super::profiles::Target) -> Result<Value, String> {
     timeout(WAIT, list_models(target))
         .await
-        .map_err(|_| "Codex не вернул модели за 12 секунд".to_string())?
+        .map_err(|_| "Codex did not return the models in 12 seconds".to_string())?
 }

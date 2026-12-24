@@ -1,0 +1,8 @@
+{
+  "Expected JSON like {name}": { "ru": "Ожидается JSON вида {name}", "pt-BR": "Esperado JSON no formato {name}" },
+  "Only the name field is allowed: the ship's name": { "ru": "Допустимо только поле name — название корабля", "pt-BR": "Só o campo name é permitido: o nome da nave" },
+  "Give the ship's name": { "ru": "Укажите название корабля", "pt-BR": "Informe o nome da nave" },
+  "Ship name: 2 to 32 characters": { "ru": "Название корабля: от 2 до 32 символов", "pt-BR": "Nome da nave: de 2 a 32 caracteres" },
+  "Name: letters, digits, spaces and hyphens, at least one letter or digit": { "ru": "Название: буквы, цифры, пробел и дефис, хотя бы одна буква или цифра", "pt-BR": "Nome: letras, números, espaço e hífen, com pelo menos uma letra ou número" },
+  "The ship is already registered": { "ru": "Корабль уже зарегистрирован", "pt-BR": "A nave já está registrada" }
+}

@@ -81,7 +81,7 @@ pub const MAX_QUOTA_BYTES: u64 = 4096 * 1024 * 1024 * 1024;
 
 /// Explicit boundary statement exposed in maintenance diagnostics.
 #[allow(dead_code)]
-pub const LOGICAL_QUOTA_LIMITATION: &str = "Приложение обеспечивает логическую квоту управляемых записей Store и учёт занятого места, но не заменяет жёсткую квоту тома ОС и не ограничивает произвольные файлы на хосте Docker.";
+pub const LOGICAL_QUOTA_LIMITATION: &str = "The application keeps a logical quota of the records Store manages and counts the space they take, but it does not replace a hard quota of the OS volume and does not limit other files on the Docker host.";
 
 /// Stable machine-readable error classification for storage failures.
 #[allow(dead_code)]
@@ -122,8 +122,7 @@ impl StoreError {
                 ErrorKind::IsADirectory | ErrorKind::NotADirectory => StoreErrorCode::NotAFile,
                 _ => {
                     let msg = e.to_string();
-                    if msg.contains("не является файлом") || msg.contains("не является каталогом")
-                    {
+                    if msg.contains("is not a data file") || msg.contains("is not a folder") {
                         StoreErrorCode::NotAFile
                     } else {
                         StoreErrorCode::Io
@@ -137,14 +136,11 @@ impl StoreError {
 impl fmt::Display for StoreError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            StoreError::Quota => write!(
-                f,
-                "Превышена квота хранилища игры: недостаточно места для сохранения"
-            ),
+            StoreError::Quota => write!(f, "Not enough storage space"),
             StoreError::OwnershipDenied(reason) => {
-                write!(f, "Отказ владения данными хранилища: {reason}")
+                write!(f, "Storage access refused: {reason}")
             }
-            StoreError::Io(e) => write!(f, "Ошибка хранилища игры: {e}"),
+            StoreError::Io(e) => write!(f, "Storage error: {e}"),
         }
     }
 }
@@ -311,7 +307,7 @@ impl Store {
             {
                 return Err(io::Error::new(
                     ErrorKind::PermissionDenied,
-                    "Каталог хранилища игры недоступен: символические ссылки запрещены",
+                    "The storage folder is unavailable: symbolic links are not allowed",
                 ));
             }
         }
@@ -319,7 +315,7 @@ impl Store {
             Ok(()) => Ok(file),
             Err(fs::TryLockError::WouldBlock) => Err(io::Error::new(
                 ErrorKind::WouldBlock,
-                "Каталог проекта уже занят другим сервером: остановите его или выберите другой APP_DATA_DIR",
+                "The project folder is taken by another server: stop it or choose another APP_DATA_DIR",
             )),
             Err(fs::TryLockError::Error(e)) => Err(e),
         }
@@ -458,7 +454,7 @@ impl Store {
         serde_json::from_slice(&data).map(Some).map_err(|e| {
             io::Error::new(
                 ErrorKind::InvalidData,
-                format!("Повреждённый файл данных «{rel}»: {e}"),
+                format!("Damaged data file '{rel}': {e}"),
             )
         })
     }
@@ -473,7 +469,7 @@ impl Store {
             let data_key = coord::normalize_root_key(&data_root);
             if self_key != data_key && self_key.starts_with(&data_key) {
                 return Err(StoreError::OwnershipDenied(
-                    "нельзя привязать хранилище среза к подкаталогу APP_DATA_DIR".into(),
+                    "a slice store cannot be bound to a subfolder of APP_DATA_DIR".into(),
                 ));
             }
         }
@@ -495,13 +491,13 @@ impl Store {
         let owner_id = parse_owner(owner)?;
         if private_root.as_os_str().is_empty() {
             return Err(StoreError::OwnershipDenied(
-                "не задан приватный каталог среза".into(),
+                "the private folder of the slice is not set".into(),
             ));
         }
         let prefix = slice_storage_prefix(&owner_id);
         if RESERVED_TOP_DIRS.contains(&prefix.as_str()) {
             return Err(StoreError::OwnershipDenied(format!(
-                "зарезервированный префикс хранилища «{prefix}»"
+                "reserved storage prefix '{prefix}'"
             )));
         }
         let target = private_root.join(&prefix);
@@ -568,7 +564,7 @@ impl Store {
         let data = serde_json::to_vec_pretty(value).map_err(|e| {
             StoreError::Io(io::Error::new(
                 ErrorKind::InvalidData,
-                format!("Не удалось подготовить данные для «{rel}»: {e}"),
+                format!("Could not prepare the data for '{rel}': {e}"),
             ))
         })?;
         self.write_bytes_with_writer(rel, &data, writer)
@@ -672,9 +668,7 @@ impl Store {
                         return Err(symlink_error(rel));
                     }
                     if !m.is_file() {
-                        return Err(io::Error::other(format!(
-                            "Путь «{rel}» не является файлом данных"
-                        )));
+                        return Err(io::Error::other(format!("Path '{rel}' is not a data file")));
                     }
                     m
                 }
@@ -690,9 +684,7 @@ impl Store {
 
             let opened = file.metadata()?;
             if !opened.is_file() {
-                return Err(io::Error::other(format!(
-                    "Путь «{rel}» не является файлом данных"
-                )));
+                return Err(io::Error::other(format!("Path '{rel}' is not a data file")));
             }
 
             #[cfg(unix)]
@@ -718,7 +710,7 @@ impl Store {
 
         Err(io::Error::new(
             ErrorKind::Interrupted,
-            format!("Файл данных «{rel}» обновился во время чтения, повторите попытку"),
+            format!("Data file '{rel}' changed while being read, try again"),
         ))
     }
 
@@ -726,10 +718,10 @@ impl Store {
         match fs::symlink_metadata(&self.dir) {
             Ok(m) if m.file_type().is_symlink() => Err(io::Error::new(
                 ErrorKind::PermissionDenied,
-                "Каталог хранилища игры недоступен: символические ссылки запрещены",
+                "The storage folder is unavailable: symbolic links are not allowed",
             )),
             Ok(m) if !m.is_dir() => Err(io::Error::other(
-                "Каталог хранилища игры недоступен: путь не является каталогом",
+                "The storage folder is unavailable: the path is not a folder",
             )),
             Ok(_) => Ok(()),
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
@@ -744,12 +736,12 @@ impl Store {
         if m.file_type().is_symlink() {
             return Err(io::Error::new(
                 ErrorKind::PermissionDenied,
-                "Каталог хранилища игры недоступен: символические ссылки запрещены",
+                "The storage folder is unavailable: symbolic links are not allowed",
             ));
         }
         if !m.is_dir() {
             return Err(io::Error::other(
-                "Каталог хранилища игры недоступен: путь не является каталогом",
+                "The storage folder is unavailable: the path is not a folder",
             ));
         }
         Ok(())
@@ -761,7 +753,7 @@ impl Store {
             Ok(m) if m.is_dir() => {}
             Ok(_) => {
                 return Err(io::Error::other(
-                    "Каталог хранилища игры недоступен: путь не является каталогом",
+                    "The storage folder is unavailable: the path is not a folder",
                 ));
             }
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
@@ -930,9 +922,8 @@ impl SliceStore {
 }
 
 fn parse_owner(owner: &str) -> Result<FeatureId, StoreError> {
-    FeatureId::parse(owner).ok_or_else(|| {
-        StoreError::OwnershipDenied(format!("недопустимый идентификатор среза «{owner}»"))
-    })
+    FeatureId::parse(owner)
+        .ok_or_else(|| StoreError::OwnershipDenied(format!("slice id '{owner}' is not allowed")))
 }
 
 pub(crate) fn slice_storage_prefix(id: &FeatureId) -> String {
@@ -986,13 +977,13 @@ fn is_json_leaf(name: &str) -> bool {
 fn validate_slice_path(owner: &FeatureId, rel: &str, private: bool) -> Result<(), StoreError> {
     let parts = validate_rel(rel).map_err(|e| {
         StoreError::OwnershipDenied(format!(
-            "срез «{}» не имеет доступа к «{rel}»: {e}",
+            "slice '{}' has no access to '{rel}': {e}",
             owner.as_str()
         ))
     })?;
     if is_platform_service_path(&parts) {
         return Err(StoreError::OwnershipDenied(format!(
-            "срез «{}» не имеет доступа к служебному пути платформы «{rel}»",
+            "slice '{}' has no access to the platform's own path '{rel}'",
             owner.as_str()
         )));
     }
@@ -1001,7 +992,7 @@ fn validate_slice_path(owner: &FeatureId, rel: &str, private: bool) -> Result<()
             return Ok(());
         }
         return Err(StoreError::OwnershipDenied(format!(
-            "приватное хранилище среза «{}» допускает только плоские .json файлы, получено «{rel}»",
+            "the private store of slice '{}' takes only flat .json files, got '{rel}'",
             owner.as_str()
         )));
     }
@@ -1017,7 +1008,7 @@ fn validate_slice_path(owner: &FeatureId, rel: &str, private: bool) -> Result<()
         return Ok(());
     }
     Err(StoreError::OwnershipDenied(format!(
-        "срез «{}» не владеет путём «{rel}»",
+        "slice '{}' does not own path '{rel}'",
         owner.as_str()
     )))
 }
@@ -1045,7 +1036,7 @@ fn check_private_paths_disjoint_from_data_roots(
     for data_root in known_data_roots() {
         if roots_overlap(private_root, &data_root) || roots_overlap(target, &data_root) {
             return Err(StoreError::OwnershipDenied(
-                "приватный каталог среза не может пересекаться с APP_DATA_DIR".into(),
+                "the private folder of a slice cannot overlap APP_DATA_DIR".into(),
             ));
         }
     }
@@ -1102,7 +1093,7 @@ fn parse_quota(raw: Option<&str>) -> io::Result<u64> {
         _ => Err(io::Error::new(
             ErrorKind::InvalidInput,
             format!(
-                "Недопустимое значение APP_DATA_QUOTA_BYTES: ожидается целое число байт от 1 до {MAX_QUOTA_BYTES}"
+                "Invalid APP_DATA_QUOTA_BYTES: expected a whole number of bytes from 1 to {MAX_QUOTA_BYTES}"
             ),
         )),
     }
@@ -1127,44 +1118,44 @@ fn validate_rel(rel: &str) -> io::Result<Vec<String>> {
     let invalid = |why: &str| -> io::Error {
         io::Error::new(
             ErrorKind::InvalidInput,
-            format!("Недопустимый путь «{rel}»: {why}"),
+            format!("Invalid path '{rel}': {why}"),
         )
     };
     if rel.is_empty() {
-        return Err(invalid("пустой путь"));
+        return Err(invalid("empty path"));
     }
     if rel.contains('\\') {
-        return Err(invalid("обратная косая черта запрещена"));
+        return Err(invalid("backslashes are not allowed"));
     }
     if rel.starts_with('/') {
-        return Err(invalid("абсолютные пути запрещены"));
+        return Err(invalid("absolute paths are not allowed"));
     }
     let mut parts = Vec::new();
     for seg in rel.split('/') {
         if seg.is_empty() {
-            return Err(invalid("пустой элемент пути"));
+            return Err(invalid("empty path element"));
         }
         if seg == "." || seg == ".." {
-            return Err(invalid("выход за пределы хранилища запрещён"));
+            return Err(invalid("leaving the store is not allowed"));
         }
         if seg.starts_with('.') {
-            return Err(invalid("скрытые и служебные имена запрещены"));
+            return Err(invalid("hidden and service names are not allowed"));
         }
         if seg.len() > MAX_COMPONENT_LEN {
-            return Err(invalid("слишком длинное имя"));
+            return Err(invalid("the name is too long"));
         }
         if seg.chars().any(|c| c.is_control()) {
-            return Err(invalid("управляющие символы запрещены"));
+            return Err(invalid("control characters are not allowed"));
         }
         let mut comps = Path::new(seg).components();
         match (comps.next(), comps.next()) {
             (Some(Component::Normal(_)), None) => {}
-            _ => return Err(invalid("некорректный элемент пути")),
+            _ => return Err(invalid("invalid path element")),
         }
         parts.push(seg.to_string());
     }
     if parts.len() > MAX_DEPTH {
-        return Err(invalid("слишком глубокая вложенность"));
+        return Err(invalid("nested too deep"));
     }
     Ok(parts)
 }
@@ -1172,13 +1163,13 @@ fn validate_rel(rel: &str) -> io::Result<Vec<String>> {
 fn symlink_error(rel: &str) -> io::Error {
     io::Error::new(
         ErrorKind::PermissionDenied,
-        format!("Недопустимый путь «{rel}»: символические ссылки запрещены"),
+        format!("Invalid path '{rel}': symbolic links are not allowed"),
     )
 }
 
 fn not_dir_error(rel: &str) -> io::Error {
     io::Error::other(format!(
-        "Недопустимый путь «{rel}»: промежуточный элемент не является каталогом"
+        "Invalid path '{rel}': an element on the way is not a folder"
     ))
 }
 
@@ -1187,7 +1178,7 @@ fn inspect_target(rel: &str, target: &Path) -> Result<(), StoreError> {
     match fs::symlink_metadata(target) {
         Ok(m) if m.file_type().is_symlink() => Err(StoreError::Io(symlink_error(rel))),
         Ok(m) if !m.is_file() => Err(StoreError::Io(io::Error::other(format!(
-            "Путь «{rel}» занят и не является файлом данных"
+            "Path '{rel}' is taken and is not a data file"
         )))),
         Ok(_) => Ok(()),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),

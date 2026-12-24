@@ -89,12 +89,12 @@ fn refused(why: &str) -> Failure {
 fn unavailable() -> Failure {
     fail(
         StatusCode::INTERNAL_SERVER_ERROR,
-        "Хранилище недоступно: записи не прочитаны или не сохранены",
+        "The vault is unavailable: entries were not read or saved",
     )
 }
 
 fn missing() -> Failure {
-    fail(StatusCode::NOT_FOUND, "Такой записи нет")
+    fail(StatusCode::NOT_FOUND, "There is no such entry")
 }
 
 pub(super) struct Vault {
@@ -172,7 +172,7 @@ impl Vault {
         let id: String = id.iter().map(|b| format!("{b:02x}")).collect();
         let written = checked(written)?;
         if written.secret.is_empty() {
-            return Err(refused("Введите пароль или ключ"));
+            return Err(refused("Enter a password or key"));
         }
         let secret = self.sealed(&id, &written.secret).ok_or_else(unavailable)?;
         self.change(|book| {
@@ -240,14 +240,16 @@ fn checked(mut written: Written) -> Result<Written, Failure> {
     written.login = written.login.trim().to_owned();
     let fits = |text: &str, max: usize| text.chars().count() <= max;
     if written.name.is_empty() || written.site.is_empty() {
-        return Err(refused("Укажите название и сайт или службу"));
+        return Err(refused("Give the name and the site or service"));
     }
     if !fits(&written.name, 80) || !fits(&written.site, 2048) || !fits(&written.login, 320) {
-        return Err(refused("Слишком длинное значение"));
+        return Err(refused("The value is too long"));
     }
     // Whole key files: .p8, .pem, SSH, Google's JSON.
     if !fits(&written.secret, MAX_SECRET) {
-        return Err(refused("Пароль или ключ длиннее 32768 знаков"));
+        return Err(refused(
+            "The password or key is longer than 32768 characters",
+        ));
     }
     Ok(written)
 }
@@ -260,7 +262,7 @@ fn free(book: &Book, name: &str, but: &str) -> Result<(), Failure> {
         .iter()
         .any(|e| e.id != but && e.name.to_lowercase() == name);
     if taken {
-        return Err(refused("Запись с таким названием уже есть"));
+        return Err(refused("An entry with this name already exists"));
     }
     Ok(())
 }

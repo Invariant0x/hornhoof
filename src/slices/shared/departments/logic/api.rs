@@ -82,13 +82,13 @@ fn forbidden(message: &str) -> ApiErr {
 fn require_member(access: Option<Extension<Access>>) -> Result<(), ApiErr> {
     local_user(access)
         .map(drop)
-        .ok_or_else(|| forbidden("Доступ только для вошедшего локального участника"))
+        .ok_or_else(|| forbidden("Only a signed-in local member has access"))
 }
 
 fn require_owner(access: Option<Extension<Access>>) -> Result<(), ApiErr> {
     app_platform::access::captain(access)
         .map(drop)
-        .map_err(|_| forbidden("Управление отделами доступно только капитану"))
+        .map_err(|_| forbidden("Only the captain can manage the departments"))
 }
 
 fn load_store(store: &SliceStore) -> Result<DepartmentsStore, ApiErr> {
@@ -111,7 +111,7 @@ where
             status: StatusCode::CONFLICT,
             code: "revision_conflict",
             message: format!(
-                "Состояние отделов изменилось (ожидалась ревизия {expected_revision}, текущая {})",
+                "The state of the departments changed (expected revision {expected_revision}, current {})",
                 data.revision
             ),
         });

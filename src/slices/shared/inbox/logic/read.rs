@@ -79,11 +79,11 @@ pub(super) fn with_plan(text: &str, plan: Option<&String>, locale: Option<&str>)
     let Some(plan) = plan.and_then(|block| serde_json::from_str::<Value>(block).ok()) else {
         return text.to_owned();
     };
-    let (criteria, department) = match locale {
-        Some("ru") => ("Критерий готовности", "Отдел"),
-        Some("pt-BR") => ("Critério de prontidão", "Departamento"),
-        _ => ("Readiness criteria", "Department"),
+    let word = |english: &str| {
+        let locale = locale.unwrap_or_default();
+        app_platform::words::said_from(super::port::SAID, english, locale, &[])
     };
+    let (criteria, department) = (word("Readiness criteria"), word("Department"));
     let of = |v: &Value, key: &str| v[key].as_str().unwrap_or_default().trim().to_owned();
     let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
     let title = format!("\n{}", of(&plan, "title"));
@@ -264,13 +264,8 @@ async fn read_through(
     body: Result<Json<ReadThroughBody>, JsonRejection>,
 ) -> Result<Json<Value>, Failure> {
     let person = reader(&state, access)?.ok_or_else(not_member)?;
-    let Json(body) = body.map_err(|_| {
-        refusal(
-            StatusCode::BAD_REQUEST,
-            "bad_request",
-            "Некорректный запрос",
-        )
-    })?;
+    let Json(body) =
+        body.map_err(|_| refusal(StatusCode::BAD_REQUEST, "bad_request", "Invalid request."))?;
     let agent = body
         .conversation
         .strip_prefix("direct:")
@@ -294,7 +289,7 @@ async fn read_through(
             refusal(
                 StatusCode::BAD_REQUEST,
                 "bad_through",
-                "Такой реплики в этой беседе не показывали",
+                "No such line was shown in this conversation",
             )
         })?;
 
@@ -482,7 +477,7 @@ fn signed_in(access: Option<Extension<Access>>) -> Result<Principal, Failure> {
         return Err(refusal(
             StatusCode::UNAUTHORIZED,
             "sign_in",
-            "Войдите в проект",
+            "Sign in to the project",
         ));
     };
     Ok(user)
@@ -566,7 +561,7 @@ async fn read_json<T: serde::de::DeserializeOwned + Send + 'static>(
         .ok_or_else(|| {
             fail(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                "Не удалось прочитать отметки прочтения",
+                "Could not read the read marks",
             )
         })
 }
@@ -575,7 +570,7 @@ async fn write_json(state: &InboxState, rel: &str, value: &impl Serialize) -> Re
     let value = serde_json::to_value(value).map_err(|_| {
         fail(
             StatusCode::INTERNAL_SERVER_ERROR,
-            "Не удалось сохранить отметки прочтения",
+            "Could not save the read marks",
         )
     })?;
     let store = state.store.clone();
@@ -601,7 +596,7 @@ fn not_member() -> Failure {
     refusal(
         StatusCode::FORBIDDEN,
         "not_member",
-        "Нет доступа к этой беседе",
+        "You have no access to this conversation.",
     )
 }
 
@@ -609,7 +604,7 @@ fn unknown_conversation() -> Failure {
     refusal(
         StatusCode::NOT_FOUND,
         "unknown_conversation",
-        "Такой беседы нет",
+        "There is no such conversation",
     )
 }
 

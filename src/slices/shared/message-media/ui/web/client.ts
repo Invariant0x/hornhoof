@@ -1,5 +1,6 @@
 // MEDIA (F08): the client of the attachments API. The UI of the chat calls only these functions.
 // Upload succeeds only when the server has stored the file; every refusal rejects with MediaError.
+import { told } from "#api";
 
 export const ENDPOINT = "/api/shared/message-media";
 
@@ -24,12 +25,12 @@ const THREAD = /^(?:(?:direct|group):[A-Za-z0-9_-]{1,64}|meeting:(?:project|task
 const ID = /^[0-9a-f]{32}$/;
 
 function threadOf(thread: string): string {
-  if (!THREAD.test(thread)) throw new MediaError(400, "invalid_thread", "Разговор указан неверно");
+  if (!THREAD.test(thread)) throw new MediaError(400, "invalid_thread", told("The conversation is not valid"));
   return encodeURIComponent(thread);
 }
 
 function idOf(id: string): string {
-  if (!ID.test(id)) throw new MediaError(400, "invalid_media_id", "Неверный идентификатор вложения");
+  if (!ID.test(id)) throw new MediaError(400, "invalid_media_id", told("The attachment id is not valid"));
   return id;
 }
 
@@ -41,7 +42,7 @@ export function mediaUrl(thread: string, id: string): string {
 async function refusal(res: Response): Promise<MediaError> {
   const value = await res.json().catch(() => null);
   const code = typeof value?.code === "string" ? value.code : res.status === 413 ? "media_too_large" : "media_failed";
-  const message = typeof value?.error === "string" ? value.error : "Вложение не принято";
+  const message = typeof value?.error === "string" ? told(value.error) : told("The attachment was not accepted");
   return new MediaError(res.status, code, message);
 }
 
@@ -70,7 +71,7 @@ const request = (init: RequestInit): RequestInit => ({
 /** Uploads one file into the conversation; resolves only after the server stored it. */
 export async function uploadMedia(thread: string, file: File, signal?: AbortSignal): Promise<MediaRef> {
   const path = `${ENDPOINT}/${threadOf(thread)}/media`;
-  if (file.size > MAX_MEDIA_BYTES) throw new MediaError(413, "media_too_large", "Файл больше 50 МБ");
+  if (file.size > MAX_MEDIA_BYTES) throw new MediaError(413, "media_too_large", told("The file is larger than 50 MB"));
   const headers = new Headers({
     Accept: "application/json",
     "X-Hornhoof": "bridge",
@@ -80,7 +81,7 @@ export async function uploadMedia(thread: string, file: File, signal?: AbortSign
   const res = await fetch(path, request({ method: "POST", body: file, headers, signal }));
   if (res.status !== 201) throw await refusal(res);
   const value = await res.json().catch(() => null);
-  if (!isMediaRef(value)) throw new MediaError(res.status, "media_failed", "Некорректный ответ сервера");
+  if (!isMediaRef(value)) throw new MediaError(res.status, "media_failed", told("Invalid answer from the server"));
   return value;
 }
 
@@ -116,12 +117,12 @@ export async function mediaDelivery(thread: string, id: string, signal?: AbortSi
   const res = await fetch(path, request({ method: "GET", headers, signal }));
   if (res.status !== 200) throw await refusal(res);
   const value: unknown = await res.json().catch(() => null);
-  if (!isObject(value)) throw new MediaError(res.status, "media_failed", "Некорректный ответ сервера");
+  if (!isObject(value)) throw new MediaError(res.status, "media_failed", told("Invalid answer from the server"));
   if (value.delivery === null) return null;
   const d = value.delivery;
   const cli = isObject(d) ? cliOf(d.cli) : undefined;
   const outcome = isObject(d) ? outcomeOf(d.outcome) : undefined;
-  if (!cli || !outcome) throw new MediaError(res.status, "media_failed", "Некорректный ответ сервера");
+  if (!cli || !outcome) throw new MediaError(res.status, "media_failed", told("Invalid answer from the server"));
   return { cli, outcome };
 }
 
@@ -142,7 +143,7 @@ export async function listFiles(signal?: AbortSignal): Promise<ProjectFile[]> {
   const value: unknown = await res.json().catch(() => null);
   const files = isObject(value) ? value.files : undefined;
   if (!Array.isArray(files) || !files.every(isProjectFile)) {
-    throw new MediaError(res.status, "media_failed", "Некорректный ответ сервера");
+    throw new MediaError(res.status, "media_failed", told("Invalid answer from the server"));
   }
   return files;
 }
@@ -160,7 +161,7 @@ export async function takeFile(
   const res = await fetch(path, request({ method: "POST", body, headers, signal }));
   if (res.status !== 201) throw await refusal(res);
   const value = await res.json().catch(() => null);
-  if (!isMediaRef(value)) throw new MediaError(res.status, "media_failed", "Некорректный ответ сервера");
+  if (!isMediaRef(value)) throw new MediaError(res.status, "media_failed", told("Invalid answer from the server"));
   return value;
 }
 
@@ -202,7 +203,7 @@ export async function threadFiles(thread: string, signal?: AbortSignal): Promise
   const value: unknown = await res.json().catch(() => null);
   const files = isObject(value) ? value.files : undefined;
   if (!Array.isArray(files) || !files.every(isThreadFile)) {
-    throw new MediaError(res.status, "media_failed", "Некорректный ответ сервера");
+    throw new MediaError(res.status, "media_failed", told("Invalid answer from the server"));
   }
   return files;
 }

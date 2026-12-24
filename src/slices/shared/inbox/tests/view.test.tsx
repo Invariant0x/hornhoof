@@ -194,7 +194,7 @@ describe("inbox delivery controller", () => {
         entry: "Check boilers",
         history: [],
       }),
-    ).rejects.toThrow(/очеред/i);
+    ).rejects.toThrow(/queue/i);
 
     expect(ask).not.toHaveBeenCalled();
     const box = server.boxes.get("eng");
@@ -389,7 +389,7 @@ describe("inbox delivery controller", () => {
         entry: "Hello",
         history: [],
       }),
-    ).rejects.toThrow(/получател/i);
+    ).rejects.toThrow(/recipient/i);
 
     await expect(
       inbox.deliver({
@@ -400,7 +400,7 @@ describe("inbox delivery controller", () => {
         entry: "Hello",
         history: [],
       }),
-    ).rejects.toThrow(/отправител/i);
+    ).rejects.toThrow(/sender/i);
 
     await expect(
       inbox.deliver({
@@ -415,7 +415,7 @@ describe("inbox delivery controller", () => {
           },
         ],
       }),
-    ).rejects.toThrow(/публичные/i);
+    ).rejects.toThrow(/public/i);
 
     expect(ask).not.toHaveBeenCalled();
     inbox.dispose();
@@ -447,7 +447,7 @@ describe("inbox delivery controller", () => {
     await vi.waitFor(() => expect(ask).toHaveBeenCalledTimes(1));
     ctrl.abort();
 
-    await expect(p).rejects.toThrow(/отменен|Aborted/i);
+    await expect(p).rejects.toThrow(/cancelled|Aborted/i);
     await vi.waitFor(() =>
       expect(server.boxes.get("nav")?.letters[0]?.deliveryState).toBe("pending"),
     );
@@ -619,7 +619,7 @@ describe("inbox delivery controller", () => {
         entry: "While paused",
         history: [],
       }),
-    ).rejects.toThrow(/паузе/i);
+    ).rejects.toThrow(/paused/i);
     const p = await inbox.page("nav");
     expect(p.conversation.map((t) => ({ role: t.role, text: t.text }))).toEqual([
       { role: "user", text: "Course check" },
@@ -778,8 +778,8 @@ describe("inbox delivery controller", () => {
     await new Promise((r) => setTimeout(r, 20));
     abortLast.abort();
     abortSolo.abort();
-    await expect(p3).rejects.toThrow(/отменен/i);
-    await expect(pSolo).rejects.toThrow(/отменен/i);
+    await expect(p3).rejects.toThrow(/cancelled/i);
+    await expect(pSolo).rejects.toThrow(/cancelled/i);
 
     releaseFirst("Done 1");
     expect(await p1).toBe("Done 1");
@@ -855,13 +855,13 @@ describe("inbox pause", () => {
     let calls = 0;
     const ask = vi.fn(async () => {
       calls += 1;
-      if (calls === 1) throw new ApiError(503, "Работа на паузе");
+      if (calls === 1) throw new ApiError(503, "Work is paused");
       return "Answer after the pause";
     });
     const inbox = createInbox({ directory: () => makeDirectory(), ask });
     await expect(
       inbox.deliver({ hasOverride: true, id: "p503", recipientId: "nav", entry: "Course check", history: [] }),
-    ).rejects.toThrow(/пауз/);
+    ).rejects.toThrow(/paused/);
     const fails = server.fetchMock.mock.calls
       .filter(([u]) => String(u).endsWith("/fail"))
       .map(([, init]) => JSON.parse(String(init?.body)));
@@ -887,7 +887,7 @@ describe("inbox pause", () => {
     server.fetchMock.mockImplementation(async (input, init) => {
       if (paused && String(input).endsWith("/complete")) {
         // The server parks the answer and refuses to confirm it until the work is resumed.
-        return new Response(JSON.stringify({ error: "Работа на паузе", code: "paused", parked: true }), {
+        return new Response(JSON.stringify({ error: "Work is paused", code: "paused", parked: true }), {
           status: 503,
           headers: { "Content-Type": "application/json" },
         });
@@ -901,7 +901,7 @@ describe("inbox pause", () => {
     const inbox = createInbox({ directory: () => makeDirectory(), ask, paused: () => paused });
     await expect(
       inbox.deliver({ hasOverride: true, id: "pause-1", recipientId: "nav", entry: "Course check", history: [] }),
-    ).rejects.toThrow(/ответ сохранён/);
+    ).rejects.toThrow(/answer is saved/);
     const urls = server.fetchMock.mock.calls.map(([u]) => String(u));
     const completes = server.fetchMock.mock.calls
       .filter(([u]) => String(u).endsWith("/complete"))

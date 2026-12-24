@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, errorText, ifStill } from "#api";
+import { api, errorText, ifStill, say } from "#api";
 import { Button, ConfirmInline, Notice, Loading } from "#controls";
 import { useCopy, useLocale } from "#locale";
 import { words } from "./copy";
@@ -27,7 +27,7 @@ export function Log({ name, lines }: { name: string; lines: Line[] }) {
       {lines.map((line, i) => (
         <li key={i} className={s.entry}>
           <span>
-            {line.agent ?? t.owner} · «{name}» · {line.reason ?? t[line.kind]}
+            {line.agent ?? t.owner} · «{name}» · {line.reason ? say(line.reason, language) : t[line.kind]}
             {line.task && ` · ${t.task} ${line.task}`}
           </span>
           <small>{new Date(line.at * 1000).toLocaleString(language)}</small>

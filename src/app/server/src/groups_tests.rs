@@ -157,7 +157,7 @@ async fn story() {
     );
 
     // The crew lounge exists before any department.
-    let lounge = json!({"id": "crew", "name": "Курилка", "members": ["a-1"]});
+    let lounge = json!({"id": "crew", "name": "Crew lounge", "members": ["a-1"]});
     let (status, body) = call(&app, owner(), "GET", &format!("{inbox}/groups"), None).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["groups"], json!([lounge]), "{body}");

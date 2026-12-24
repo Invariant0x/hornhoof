@@ -69,9 +69,7 @@ impl System {
         };
         let dir = PathBuf::from(raw);
         if !dir.is_absolute() {
-            return Err(io::Error::other(
-                "APP_SYSTEM_DIR должен быть абсолютным путём",
-            ));
+            return Err(io::Error::other("APP_SYSTEM_DIR must be an absolute path"));
         }
         let data = data
             .filter(|v| !v.is_empty())
@@ -88,7 +86,7 @@ impl System {
         let canon_data = canonicalize_existing_prefix(&data);
         if paths_overlap(&lex_dir, &lex_data) || paths_overlap(&canon_dir, &canon_data) {
             return Err(io::Error::other(
-                "APP_SYSTEM_DIR не должен пересекаться с APP_DATA_DIR",
+                "APP_SYSTEM_DIR must not overlap APP_DATA_DIR",
             ));
         }
         Ok(Some(Self { dir }))
@@ -123,7 +121,7 @@ impl System {
         if !valid {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "Недопустимый идентификатор принципала",
+                "The principal id is not allowed",
             ));
         }
         if let Some(current) = self.owner()? {
@@ -134,7 +132,7 @@ impl System {
                 return Err(io::Error::new(
                     io::ErrorKind::AlreadyExists,
                     format!(
-                        "Владелец системы уже привязан ({}): для замены нужен --replace",
+                        "The owner of the system is already bound ({}): --replace is needed to change it",
                         current.principal_id
                     ),
                 ));
@@ -165,7 +163,7 @@ impl System {
                             .filter_map(|id| id.as_str().map(str::to_owned))
                             .collect()
                     })
-                    .ok_or_else(|| io::Error::other("sources.json: нет списка project_ids"))
+                    .ok_or_else(|| io::Error::other("sources.json: no project_ids list"))
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
             Err(e) => Err(e),
@@ -182,7 +180,7 @@ impl System {
         if !valid {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "Недопустимый идентификатор проекта",
+                "The project id is not allowed",
             ));
         }
         let mut ids = self.sources()?;
@@ -278,7 +276,7 @@ fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy())
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "некорректный путь файла"))?;
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid file path"))?;
     let pid = std::process::id();
     let mut opened = None;
     for _ in 0..MAX_TMP_ATTEMPTS {
@@ -304,7 +302,7 @@ fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let (sibling, mut file) = opened.ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::AlreadyExists,
-            "не удалось создать временный файл",
+            "could not create a temporary file",
         )
     })?;
     let result = (|| {

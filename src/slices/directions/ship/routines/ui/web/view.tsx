@@ -183,7 +183,7 @@ function canLeave(life: LifeSnapshot, room: number): boolean {
   return [...built].some((r) => r !== room && !life.alarm?.rooms.includes(r));
 }
 
-/** The server answers one Russian phrase; the panel says it in the reader's language, by action and status. */
+/** The server answers one English phrase; the panel says it in the reader's language, by action and status. */
 export function actionErrorText(error: unknown, path: string, language: Language): string {
   const status = error instanceof ApiError ? error.status : 0;
   if (status === 403) return say(language, "captainOnly");

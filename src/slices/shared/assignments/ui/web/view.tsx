@@ -68,6 +68,7 @@ import TaskFiles from "./TaskFiles";
 import { boardSave, taskSubmitter, whenSaved, type SaveFailure } from "./save";
 import { HandInStatus, withHandIn, type HandInRetry } from "./handIn";
 import { useCopy, useLocale } from "#locale";
+import { say } from "#api";
 import { copy } from "./copy";
 import orbit from "./assets/orbit.svg?inline";
 import s from "./tracker.module.css";
@@ -92,6 +93,7 @@ function useLocalToday() {
 }
 function TaskTitle({ row, today, index }: { row: Row; today: string; index?: Index }) {
   const t = useCopy(copy);
+  const { language } = useLocale();
   const from = row.item.handoff && row.item.status === "handed-off" ? row.item.handoff.from : undefined;
   const { item, no } = row;
   return (
@@ -100,7 +102,7 @@ function TaskTitle({ row, today, index }: { row: Row; today: string; index?: Ind
       {item.status === "blocked" && item.reason ? (
         <span className={s.issue}>
           <AlertTriangle />
-          {item.reason}
+          {say(item.reason, language)}
         </span>
       ) : (
         item.detail && <span className={s.note}>{item.detail}</span>
@@ -272,6 +274,7 @@ function Person({ person, index }: { person?: Member; index: Index }) {
 type Actions = { open: Open; assign?: Open };
 function WorkCell({ rows, label, open, assign }: { rows: Row[]; label: string } & Actions) {
   const t = useCopy(copy);
+  const { language } = useLocale();
   function task({ item }: Row) {
     return (
       <div className={s.work} key={item.id}>
@@ -279,7 +282,7 @@ function WorkCell({ rows, label, open, assign }: { rows: Row[]; label: string } 
           type="button"
           className={s.workTitle}
           onClick={() => open(item)}
-          title={item.reason || item.title}
+          title={item.reason ? say(item.reason, language) : item.title}
         >
           <span>{item.title}</span>
           {item.status === "blocked" && <AlertTriangle aria-label={t.states.blocked} />}
@@ -472,6 +475,7 @@ export function Panel({
   handIn,
 }: PanelProps) {
   const t = useCopy(copy);
+  const { language } = useLocale();
   const dueId = useId();
   const [editing, edit] = useState(draft || assignOnly);
   const [wide, widen] = useState(false);
@@ -748,7 +752,7 @@ export function Panel({
                     <AlertTriangle />
                     {t.reason}
                   </b>
-                  {item.reason}
+                  {say(item.reason, language)}
                 </div>
               )}
               <h4>{t.assignees}</h4>

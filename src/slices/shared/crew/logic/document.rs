@@ -52,7 +52,7 @@ fn validate_instructions(member: &Value) -> Result<(), &'static str> {
         .get("prompt")
         .is_some_and(|v| text(v, 8000).is_none())
     {
-        return Err("Общая инструкция должна быть текстом до 8000 символов");
+        return Err("The shared instruction must be text of up to 8000 characters");
     }
     let mut ids = HashSet::new();
     let mut labels = HashSet::new();
@@ -60,20 +60,20 @@ fn validate_instructions(member: &Value) -> Result<(), &'static str> {
         let entries = custom
             .as_array()
             .filter(|v| v.len() <= MAX_CUSTOM)
-            .ok_or("Допустимо до 24 своих навыков на агента")?;
+            .ok_or("Up to 24 custom skills per agent")?;
         for entry in entries {
             let id = identifier(&entry["id"])
                 .filter(|s| s.starts_with("custom-") && s.len() > 7)
-                .ok_or("Неверный идентификатор своего навыка")?;
+                .ok_or("Invalid custom skill id")?;
             let label = text(&entry["label"], 80)
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .ok_or("Укажите название навыка до 80 символов")?;
+                .ok_or("Give the skill a name of up to 80 characters")?;
             if !ids.insert(id.to_lowercase()) || !labels.insert(label.to_lowercase()) {
-                return Err("Названия и идентификаторы своих навыков должны быть уникальны");
+                return Err("Custom skill names and ids must be unique");
             }
             if text(&entry["instruction"], 2400).is_none_or(|s| s.trim().is_empty()) {
-                return Err("Укажите инструкцию навыка до 2400 символов");
+                return Err("Give the skill an instruction of up to 2400 characters");
             }
         }
     }
@@ -81,7 +81,7 @@ fn validate_instructions(member: &Value) -> Result<(), &'static str> {
         let rows = selected
             .as_array()
             .filter(|v| v.len() <= 128)
-            .ok_or("Допустимо до 128 навыков")?;
+            .ok_or("Up to 128 skills are allowed")?;
         let mut active = HashSet::new();
         let mut length = member["prompt"]
             .as_str()
@@ -94,15 +94,15 @@ fn validate_instructions(member: &Value) -> Result<(), &'static str> {
             let name = text(skill, 160)
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .ok_or("Укажите идентификатор навыка")?;
+                .ok_or("The skill id is required")?;
             if !active.insert(name.to_lowercase()) {
-                return Err("Навык выбран несколько раз");
+                return Err("A skill is selected more than once");
             }
             if name.starts_with("custom-") {
                 let item = member["customSkills"]
                     .as_array()
                     .and_then(|list| list.iter().find(|v| v["id"] == name))
-                    .ok_or("Определение своего навыка не найдено")?;
+                    .ok_or("The custom skill definition is not found")?;
                 if length > 0 {
                     length += 2;
                 }
@@ -123,7 +123,7 @@ fn validate_instructions(member: &Value) -> Result<(), &'static str> {
         // Catalog instructions depend on the chosen UI language. The editor
         // checks the complete localized text, here we bound user-supplied text.
         if length > 12000 {
-            return Err("Сократите инструкции агента до 12000 символов");
+            return Err("Shorten the agent's instructions to 12000 characters");
         }
     }
     Ok(())
@@ -137,13 +137,13 @@ fn check_member(member: &Value, before: Option<&Value>, officer: bool) -> Result
         || text(&member["role"], 160).is_none()
         || (member["kind"] == "agent" && blank(member) && !before.is_some_and(blank))
     {
-        return Err("Укажите роль сотрудника");
+        return Err("Give the member a role");
     }
     if member
         .get("avatar")
         .is_some_and(|v| v.as_u64().is_none_or(|n| n >= 100))
     {
-        return Err("Номер портрета должен быть от 0 до 99");
+        return Err("The portrait number must be from 0 to 99");
     }
     if let Some(image) = member.get("photo") {
         let ok = image.as_str().is_some_and(|s| {
@@ -157,7 +157,7 @@ fn check_member(member: &Value, before: Option<&Value>, officer: bool) -> Result
                 .any(|prefix| s.starts_with(prefix))
         });
         if !ok {
-            return Err("Неверное изображение профиля");
+            return Err("Invalid profile picture");
         }
     }
     // One who held the coordination keeps it in the record: it must not block every later write.
@@ -177,7 +177,7 @@ fn check_limits(limits: &Value) -> Result<(), &'static str> {
         })
         || limits.get("reset").is_some_and(|v| text(v, 160).is_none())
     {
-        return Err("Неверные данные о расходе подписки");
+        return Err("Invalid subscription usage data");
     }
     Ok(())
 }
@@ -238,7 +238,7 @@ fn keep_exclusions(user: &Principal, old: &Value, value: &mut Value) -> Result<(
                 seen.insert(id);
             }
             (Some(_), Some(_)) => {
-                return Err("Исключение нельзя снять или изменить обычной записью");
+                return Err("An ordinary save cannot lift or change an exclusion");
             }
             (None, None) => {}
             (None, Some(now)) => {
@@ -247,13 +247,13 @@ fn keep_exclusions(user: &Principal, old: &Value, value: &mut Value) -> Result<(
                     && now["at"].as_u64().is_some_and(|n| n > 0)
                     && identifier(&now["by"]).is_some();
                 if !allowed || !shape || member["kind"] != "agent" || id == user.id {
-                    return Err("Исключить из команды можно только отдельной командой владельца");
+                    return Err("Removing from the crew takes a separate command of the owner");
                 }
             }
         }
     }
     if before.keys().any(|id| !seen.contains(*id)) {
-        return Err("Исключённого участника нельзя удалить из записи");
+        return Err("An excluded member cannot be deleted from the record");
     }
     Ok(())
 }
@@ -320,7 +320,7 @@ pub(super) fn save(
     let deciding = EXCLUDING.get();
     let serving = deciding || HIRING.get();
     if !(user.owner || serving && app_platform::documents::crew_actor(user).is_some()) {
-        return Err("Изменить экипаж может владелец");
+        return Err("Only the owner can change the crew");
     }
     // Read with the record and derived anew at every read: what a screen sends back is not kept.
     if let Some(record) = value.as_object_mut() {
@@ -355,11 +355,11 @@ pub(super) fn save(
         if previous.is_some_and(|m| {
             matches!(m["kind"].as_str(), Some("human" | "agent")) && m["kind"] != member["kind"]
         }) {
-            return Err("Нельзя менять тип участника");
+            return Err("A member's kind cannot be changed");
         }
         if member["id"] == user.id {
             if member["kind"] != "human" {
-                return Err("Владелец должен быть человеком");
+                return Err("The owner must be a person");
             }
             if !user.name.trim().is_empty() {
                 member["name"] = Value::String(user.name.clone());
@@ -367,7 +367,7 @@ pub(super) fn save(
         }
         if member["kind"] == "human" && member.get("subscriptionId").is_some() {
             if !previous.is_some_and(|m| m.get("subscriptionId") == member.get("subscriptionId")) {
-                return Err("Подписку можно назначить только агенту");
+                return Err("Only an agent can be given a subscription");
             }
             if let Some(row) = member.as_object_mut() {
                 row.remove("subscriptionId");
@@ -391,21 +391,21 @@ pub(super) fn save(
     let mut subscriptions = HashMap::new();
     let mut profiles = HashSet::new();
     for list in ["members", "machines", "subscriptions"] {
-        let rows = value[list].as_array().ok_or("Неизвестный формат экипажа")?;
+        let rows = value[list].as_array().ok_or("Unknown crew format")?;
         if rows.len() > 150 {
-            return Err("Превышен размер команды");
+            return Err("The team is too large");
         }
         let mut keys = HashSet::new();
         for row in rows {
-            let id = identifier(&row["id"]).ok_or("Нужен идентификатор")?;
+            let id = identifier(&row["id"]).ok_or("An id is required")?;
             if !keys.insert(id) || text(&row["name"], 160).is_none_or(|v| v.trim().is_empty()) {
-                return Err("У каждого участника должно быть имя и уникальный номер");
+                return Err("Every member needs a name and a unique id");
             }
             if ["key", "password", "token"]
                 .iter()
                 .any(|k| row.get(k).is_some())
             {
-                return Err("Секреты не входят в состав команды");
+                return Err("Secrets are not part of the team record");
             }
             if list == "members" {
                 let before = prior.and_then(|rows| rows.iter().find(|m| m["id"] == row["id"]));
@@ -418,7 +418,7 @@ pub(super) fn save(
                     Some(v) => Some(
                         identifier(v)
                             .filter(|s| owners.contains(s))
-                            .ok_or("Неизвестный владелец машины")?,
+                            .ok_or("Unknown machine owner")?,
                     ),
                     None => None, // Older installations may not yet specify an owner.
                 };
@@ -427,28 +427,28 @@ pub(super) fn save(
                 if !row["provider"].as_str().is_some_and(|name| {
                     PROVIDERS.contains(&name) || LEGACY_PROVIDERS.contains(&name)
                 }) {
-                    return Err("Провайдер недоступен в этой установке");
+                    return Err("The provider is unavailable in this installation");
                 }
                 let owner = identifier(&row["ownerId"])
                     .filter(|s| owners.contains(s))
-                    .ok_or("Владельцем подписки должен быть человек из состава экипажа")?;
+                    .ok_or("The owner of a subscription must be a person of the crew")?;
                 let machine = identifier(&row["machineId"])
                     .filter(|s| machines.contains_key(s))
-                    .ok_or("Машина подписки отсутствует в этой установке")?;
+                    .ok_or("The subscription's computer is not in this installation")?;
                 // The captain's own subscription may stand on anybody's computer; another person's only on their own.
                 if owner != "captain" && machines[machine].is_some_and(|id| id != owner) {
-                    return Err("Машина и подписка принадлежат разным людям");
+                    return Err("The computer and the subscription belong to different people");
                 }
                 let profile = identifier(&row["profileId"])
-                    .ok_or("Для подписки нужен идентификатор подтверждённого профиля")?;
+                    .ok_or("A subscription needs the id of a confirmed profile")?;
                 if !profiles.insert((machine, profile)) {
-                    return Err("Профиль уже подключён на этой машине");
+                    return Err("The profile is already connected on this computer");
                 }
                 if let Some(limits) = row.get("limits") {
                     check_limits(limits)?;
                 }
                 if row.get("group").is_some_and(|v| identifier(v).is_none()) {
-                    return Err("Неверная связка подписок");
+                    return Err("Invalid subscription link");
                 }
                 subscriptions.insert(id, machine);
             }
@@ -474,7 +474,7 @@ pub(super) fn save(
                 .iter()
                 .any(|(other_id, other_name)| *other_id != id && *other_name == folded)
             {
-                return Err("Имя агента уже используется");
+                return Err("The agent name is already in use");
             }
         }
     }
@@ -534,7 +534,7 @@ pub(super) fn save(
             continue;
         };
         if !enabled {
-            return Err("Подписка отключена: назначьте включённую подписку");
+            return Err("The subscription is off: assign one that is on");
         }
         let was = before.and_then(|id| old_subs.get(id)).map(|(p, _)| p);
         // A return from a reserve restores the owner's own choice, which may read the same as the reserve's.
@@ -546,7 +546,7 @@ pub(super) fn save(
             };
             if was != provider && (carried("model", None) || carried("effort", Some("auto"))) {
                 return Err(
-                    "У другого провайдера свои модели: выберите модель и уровень заново или оставьте автоматический выбор",
+                    "Another provider has its own models: choose the model and level again or leave the automatic choice",
                 );
             }
         }
@@ -563,21 +563,21 @@ pub(super) fn save(
                 identifier(v)
                     .and_then(|id| subscriptions.get(id))
                     .copied()
-                    .ok_or("Подписка агента не найдена")?,
+                    .ok_or("The agent's subscription is not found")?,
             ),
             None => None,
         };
         if let Some(v) = member.get("machineId") {
             let machine = identifier(v)
                 .filter(|s| machines.contains_key(s))
-                .ok_or("Машина участника не найдена")?;
+                .ok_or("The member's computer is not found")?;
             if assigned.is_some_and(|target| target != machine) {
-                return Err("У агента и подписки разные машины");
+                return Err("The agent and the subscription are on different computers");
             }
             if member["kind"] == "human"
                 && machines[machine].is_some_and(|owner| member["id"] != owner)
             {
-                return Err("Участнику назначена чужая машина");
+                return Err("The member is assigned someone else's computer");
             }
         }
     }
@@ -921,7 +921,7 @@ mod tests {
         let base = moving();
         assert_eq!(
             save(&owner(), &base, assigned(&base, "off", json!({}))).err(),
-            Some("Подписка отключена: назначьте включённую подписку")
+            Some("The subscription is off: assign one that is on")
         );
         assert!(save(&owner(), &base, assigned(&base, "claude2", json!({}))).is_ok());
         // A subscription switched off later does not make the saved crew unsavable.

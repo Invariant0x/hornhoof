@@ -118,7 +118,7 @@ pub(super) async fn learn_account() {
     if account_of(&ship.store).is_some() || (ship.accounts)(&url).is_none() {
         return;
     }
-    let reason = format!("автор коммитов {}", url.host_str().unwrap_or_default());
+    let reason = format!("commit author {}", url.host_str().unwrap_or_default());
     if let Some((_, key)) = (ship.keys)(&record.entry, &reason) {
         ask_account(&ship, &url, &record.url, &key).await;
     }
@@ -179,7 +179,7 @@ fn routes(ship: Ship) -> Router {
                 kept(&ship.store).map(Json).ok_or_else(|| {
                     fail(
                         StatusCode::INTERNAL_SERVER_ERROR,
-                        "Не удалось прочитать репозиторий",
+                        "Could not read the repository",
                     )
                 })
             })
@@ -228,7 +228,7 @@ fn client() -> Option<reqwest::Client> {
 
 /// Asks the repository for its refs with the key.
 async fn asked(url: &str, branch: &str, login: &str, key: &str) -> Result<(), &'static str> {
-    let unreachable = "Репозиторий не отвечает: проверьте ссылку и сеть";
+    let unreachable = "The repository does not answer: check the link and the network";
     let login = if login.is_empty() {
         "x-access-token"
     } else {
@@ -243,9 +243,9 @@ async fn asked(url: &str, branch: &str, login: &str, key: &str) -> Result<(), &'
         .map_err(|_| unreachable)?;
     match answer.status().as_u16() {
         200 => {}
-        401 | 403 => return Err("Ключ не подходит к этому репозиторию"),
-        404 => return Err("Репозиторий не найден: проверьте ссылку и права ключа"),
-        300..=399 => return Err("Репозиторий переехал: укажите новую ссылку"),
+        401 | 403 => return Err("The key does not fit the repository"),
+        404 => return Err("Repository not found: check the link and the key's permissions"),
+        300..=399 => return Err("The repository has moved: give the new link"),
         _ => return Err(unreachable),
     }
     let advertised = answer
@@ -253,12 +253,12 @@ async fn asked(url: &str, branch: &str, login: &str, key: &str) -> Result<(), &'
         .get("content-type")
         .is_some_and(|t| t == "application/x-git-upload-pack-advertisement");
     if !advertised {
-        return Err("По этой ссылке нет git-репозитория");
+        return Err("There is no git repository at this link");
     }
     let mut refs = Vec::new();
     while let Some(part) = answer.chunk().await.map_err(|_| unreachable)? {
         if refs.len() + part.len() > MAX_REFS {
-            return Err("В репозитории слишком много веток");
+            return Err("The repository has too many branches");
         }
         refs.extend_from_slice(&part);
     }
@@ -272,12 +272,12 @@ async fn asked(url: &str, branch: &str, login: &str, key: &str) -> Result<(), &'
     if empty || there {
         Ok(())
     } else {
-        Err("Такой ветки в репозитории нет")
+        Err("The repository has no such branch")
     }
 }
 
 async fn save(ship: &Ship, record: Record) -> Result<Json<Value>, Failure> {
-    let parsed = link(&record.url).ok_or_else(|| refused("Нужна ссылка вида https://…"))?;
+    let parsed = link(&record.url).ok_or_else(|| refused("A link like https://… is needed"))?;
     let record = Record {
         url: record.url.trim().trim_end_matches('/').to_owned(),
         branch: record.branch.trim().to_owned(),
@@ -288,21 +288,21 @@ async fn save(ship: &Ship, record: Record) -> Result<Json<Value>, Failure> {
     let branch = &record.branch;
     if branch.is_empty() || branch.len() > 200 || branch.chars().any(|c| c.is_control() || c == ' ')
     {
-        return Err(refused("Укажите ветку"));
+        return Err(refused("Give the branch"));
     }
     let reason = format!(
-        "проверка репозитория {}",
+        "checking repository {}",
         parsed.host_str().unwrap_or_default()
     );
     let (login, key) = (ship.keys)(&record.entry, &reason)
-        .ok_or_else(|| refused("Выберите запись хранилища с ключом"))?;
+        .ok_or_else(|| refused("Choose a vault entry with the key"))?;
     asked(&record.url, branch, &login, &key)
         .await
         .map_err(refused)?;
     ship.store.write_json(RECORD, &record).map_err(|_| {
         fail(
             StatusCode::INTERNAL_SERVER_ERROR,
-            "Не удалось сохранить репозиторий",
+            "Could not save the repository",
         )
     })?;
     // The account of a key that was here before signs nothing more.

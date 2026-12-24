@@ -70,7 +70,7 @@ fn files(dir: &Dir, prefix: &str, out: &mut Vec<String>) -> io::Result<()> {
         }
         if kind == Kind::Symlink {
             return Err(io::Error::other(format!(
-                "{rel}: ссылка внутри выпуска не допускается"
+                "{rel}: a link inside a release is not allowed"
             )));
         }
         if kind == Kind::Dir {
@@ -136,11 +136,12 @@ pub fn rules(canon: &Dir, manifest: &Manifest) -> Result<Value, String> {
     let file = format!("{}/standard/canon/rules.json", rel_of(&manifest.release_id));
     let bytes = canon
         .read(&file)
-        .map_err(|_| "в выпуске нет standard/canon/rules.json".to_owned())?;
+        .map_err(|_| "the release has no standard/canon/rules.json".to_owned())?;
     if sha256_hex(&bytes) != manifest.canon_rules_hash {
-        return Err("rules.json выпуска не совпадает с canon_rules_hash".into());
+        return Err("rules.json of the release does not match canon_rules_hash".into());
     }
-    serde_json::from_slice(&bytes).map_err(|_| "rules.json выпуска не читается".to_owned())
+    serde_json::from_slice(&bytes)
+        .map_err(|_| "rules.json of the release cannot be read".to_owned())
 }
 
 fn flatten(prefix: &str, value: &Value, out: &mut BTreeMap<String, Value>) {
