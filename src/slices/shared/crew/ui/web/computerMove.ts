@@ -47,20 +47,26 @@ export type Move = {
   open: () => boolean;
 };
 
-/** The copy of the sign-in on the other computer. A turn in progress is waited for. */
-async function copy(move: Move, sub: Connection, to: string, person?: Member) {
-  const body = JSON.stringify({ from: sub.machineId, to, profileId: sub.profileId });
+/** Asks again while the computer is busy with something else; nothing comes back once the screen is closed. */
+async function whenFree<T>(move: Move, path: string, body: string, waiting?: () => void) {
   for (;;) {
     try {
-      const answer = await api<{ profileId: string }>("/api/shared/machines/sign-in", { method: "POST", body });
-      return answer.profileId;
+      return await api<T>(path, { method: "POST", body });
     } catch (error) {
       if (apiCode(error) !== "busy") throw error;
     }
-    move.mark(person?.id ?? sub.id, { to, waiting: true });
+    waiting?.();
     await new Promise((done) => setTimeout(done, RETRY));
     if (!move.open()) return;
   }
+}
+
+/** The copy of the sign-in on the other computer. A turn in progress is waited for. */
+async function copy(move: Move, sub: Connection, to: string, person?: Member) {
+  const body = JSON.stringify({ from: sub.machineId, to, profileId: sub.profileId });
+  const waiting = () => move.mark(person?.id ?? sub.id, { to, waiting: true });
+  const answer = await whenFree<{ profileId: string }>(move, "/api/shared/machines/sign-in", body, waiting);
+  return answer?.profileId;
 }
 
 /** F100: `sub` as part of `group`, so that the record written beside it is the same subscription. */
@@ -117,7 +123,7 @@ async function settle(move: Move, memberId: string, sub: Connection, to: string,
   if (!alone) return;
   try {
     const body = JSON.stringify({ machine: sub.machineId, profileId: sub.profileId });
-    await api("/api/shared/machines/sign-in/release", { method: "POST", body });
+    await whenFree(move, "/api/shared/machines/sign-in/release", body);
   } catch {
     const before = data.machines.find((m) => m.id === sub.machineId)?.name ?? sub.machineId!;
     say(fill(move.words.moveStayed, before));

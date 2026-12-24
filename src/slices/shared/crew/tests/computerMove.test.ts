@@ -131,6 +131,18 @@ describe("a move to another computer", () => {
     expect(say).toHaveBeenCalledWith(expect.stringContaining("Ship"));
   });
 
+  it("waits for a busy computer to take the old copy off and says nothing of it", async () => {
+    vi.useFakeTimers();
+    api.mockResolvedValueOnce({ profileId: "p1" }).mockRejectedValueOnce({ code: "busy" });
+    const moved = move(record("Claude", ["mira"]));
+    await vi.advanceTimersByTimeAsync(5000);
+    const { say } = await moved;
+    vi.useRealTimers();
+    const release = "/api/shared/machines/sign-in/release";
+    expect(asked()).toEqual(["/api/shared/machines/sign-in", release, release]);
+    expect(say).not.toHaveBeenCalled();
+  });
+
   it("changes nothing when the ship refuses", async () => {
     api.mockRejectedValue({ code: "machine-offline" });
     const { change, say } = await move(record("Claude", ["mira"]));
