@@ -1,5 +1,5 @@
 import { Button, CutFrame } from "#controls";
-import { connectionStatus, displayName, displayProvider, signsIn } from "./catalog";
+import { rowStatus, displayName, displayProvider, signsIn } from "./catalog";
 import { avatarFor } from "./avatars";
 import { useCrewCopy, type CrewWords } from "./crewCopy";
 import { dropHire } from "./hiring";
@@ -35,7 +35,7 @@ import {
 } from "./directory";
 import css from "./roster.module.css";
 import { ordered, press, type Order } from "./subscriptionOrder";
-import { entries, freshest, weekOnly, type Entry } from "./entries";
+import { freshest, shownRows, standsFor, weekOnly, type Entry } from "./entries";
 import { Flow, type Line } from "./Flow";
 import { localPhoto } from "./profile";
 import { ProviderMark } from "./ProviderMark";
@@ -445,9 +445,8 @@ export function ConnectionRow({
 }) {
   const words = useCrewCopy();
   const { records } = entry;
-  // The record that needs its owner, else the one with the freshest figures, stands for the row.
-  const item = records.find((s) => s.limitsState === "signed-out") ?? freshest(entry);
-  const status = records.map((s) => connectionStatus(s, words)).find((s) => !s.ok) ?? connectionStatus(item, words);
+  const item = standsFor(entry);
+  const status = rowStatus(records, words);
   const again = onSignIn && !locked && signsIn(item);
   const lines = records.map((record) => {
     const pc = machinesFor(data, record)[0];
@@ -663,9 +662,8 @@ export default function Roster({
     }
     return "";
   }
-  // F100: one row for the records of one subscription; a search that finds one of them shows the whole.
-  const rows = tab !== "subscriptions" ? [] : entries(data, data.subscriptions)
-    .filter((row) => row.records.some((s) => items.includes(s)));
+  // F100: one row for the records of one subscription.
+  const rows = tab !== "subscriptions" ? [] : shownRows(data, items);
   const listed = tab === "subscriptions" ? rows.map(({ records }) => records[0]) : items;
   for (const item of listed) {
     const title = group(item);

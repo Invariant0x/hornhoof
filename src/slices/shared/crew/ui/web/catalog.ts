@@ -70,3 +70,9 @@ export function connectionStatus({ enabled, limitsState }: Connection, words: Cr
   if (enabled && limitsState === "signed-out") return { text: words.loginNeeded, ok: false, warn: true };
   return { text: enabled ? words.enabled : words.disabled, ok: enabled, warn: undefined };
 }
+
+/** F100: the row of a subscription says what is wrong on any of its computers. */
+export function rowStatus(records: readonly Connection[], words: CrewWords) {
+  const each = records.map((s) => connectionStatus(s, words));
+  return each.find((s) => !s.ok) ?? each[0]!;
+}

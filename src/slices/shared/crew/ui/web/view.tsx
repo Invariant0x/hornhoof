@@ -38,15 +38,16 @@ import {
   machineFor,
   subscriptionsFor,
   matches,
+  machinesFor,
   ownerName,
   providerSubtitle,
   put,
   type Item,
   type Tab,
 } from "./directory";
-import { entries, withItsOthers } from "./entries";
+import { entries, shownRows, standsFor, withItsOthers } from "./entries";
 import { PHONES } from "./aboard";
-import { connectionStatus, signsIn } from "./catalog";
+import { connectionStatus, rowStatus, signsIn } from "./catalog";
 import Editor from "./Editor";
 import { cardOf, useFollowAddress, useListReturn } from "./openCard";
 import Profile from "./MemberProfile";
@@ -111,15 +112,18 @@ function ItemRow({
   selected,
   context,
   go,
+  records,
 }: {
   item: Item;
+  /** F100: the records of the one subscription this row stands for. */
+  records?: Connection[];
   data: Directory;
   selected?: boolean;
   context?: Tab;
   go: (item: Item) => void;
 }) {
   const words = useCrewCopy();
-  const status = labelFor(data, item, words);
+  const status = records ? rowStatus(records, words) : labelFor(data, item, words);
   const profiles = useContext(Profiles);
   const primary =
     "kind" in item
@@ -133,8 +137,12 @@ function ItemRow({
     "kind" in item
       ? machineFor(data, item)
       : "provider" in item
-        ? data.machines.find((m) => m.id === item.machineId)
+        ? undefined
         : item;
+  const computers =
+    "provider" in item
+      ? (records ?? [item]).flatMap((s) => machinesFor(data, s).map((m) => m.name)).join(", ")
+      : machine?.name;
   return (
     <CutFrame as="div" className={styles.item} aria-current={selected ? "true" : undefined}>
       {"kind" in item ? <Portrait member={item} /> : <Emblem item={item} />}
@@ -171,7 +179,7 @@ function ItemRow({
             ) : (
               <>
                 <Monitor />
-                {machine?.name ?? words.noMachine}
+                {computers || words.noMachine}
               </>
             )}
           </span>
@@ -271,6 +279,11 @@ export function Detail({ data, item, go, edit, change, locked, machineResources,
       ? assignedTo(data, item.id)
       : agentsOnMachine(data, item.id);
   const owned = "online" in item ? subscriptionsFor(data, item) : [];
+  // The computer of this record stands in its tile; these are the same subscription on the other ones.
+  const others =
+    "provider" in item
+      ? entries(data, withItsOthers(data.subscriptions, item))[0]!.records.filter((s) => s.id !== item.id)
+      : [];
   const pc = "provider" in item ? data.machines.find((m) => m.id === item.machineId) : undefined;
   const deviceOwner =
     "online" in item ? data.members.find((m) => m.id === item.ownerId && m.kind === "human") : undefined;
@@ -331,6 +344,16 @@ export function Detail({ data, item, go, edit, change, locked, machineResources,
             go={go}
           />
         </div>
+      )}
+      {others.length > 0 && (
+        <Section title={words.otherMachines} count={others.length}>
+          {others.map((record) => (
+            <Button key={record.id} className={styles.button} onClick={() => go(record)}>
+              <Monitor />
+              {machinesFor(data, record)[0]?.name ?? words.noMachine}
+            </Button>
+          ))}
+        </Section>
       )}
       {"provider" in item && <Usage key={item.id} {...{ data, item, change, locked, onSignIn }} />}
       {"provider" in item && loadTokens && <Tokens key={"tokens " + item.id} accounts={withItsOthers(data.subscriptions, item)} machines={data.machines} load={loadTokens} />}
@@ -728,6 +751,22 @@ export default function View({
                     items={filtered}
                     selected={openCard}
                   />
+                ) : tab === "subscriptions" ? (
+                  // F100: one row for the records of one subscription, as in the wide list.
+                  shownRows(data, filtered).map((row) => {
+                    const item = standsFor(row);
+                    const open = row.records.find((s) => s.id === current?.id);
+                    return (
+                      <ItemRow
+                        key={row.id}
+                        data={data}
+                        item={item}
+                        records={row.records}
+                        go={() => go(open ?? item)}
+                        selected={!!open && screen !== "add"}
+                      />
+                    );
+                  })
                 ) : (
                   filtered.map((item) => (
                     <ItemRow

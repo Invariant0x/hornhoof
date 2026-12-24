@@ -5,11 +5,12 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
 import { useCrewCopy } from "../ui/web/crewCopy";
 import { AddComputer } from "../ui/web/AddComputer";
-import { withItsOthers, entries, freshest } from "../ui/web/entries";
+import { withItsOthers, entries, freshest, shownRows, standsFor } from "../ui/web/entries";
 import { withoutSubscriptions } from "../ui/web/directory";
 import { takeOff } from "../ui/web/RemoveSubscription";
 import { confirmSubscription } from "../ui/web/staffing";
 import Roster, { ConnectionRow, MachineRow } from "../ui/web/Roster";
+import View from "../ui/web/view";
 import { useTransfers } from "../ui/web/Transfers";
 
 const record = (id: string, machineId: string, more: Partial<Connection> = {}): Connection => ({
@@ -177,4 +178,34 @@ test("F100: the open record of a subscription is taken off last, so that a refus
   expect(order.map((s) => s.id)).toEqual(["s2", "s1"]);
   const remove = vi.fn().mockRejectedValue(new Error("offline"));
   expect((await takeOff(data, order, remove)).gone).toEqual([]);
+});
+
+test("F100: a sign-in lost on the second computer: both lists say so and open that computer's record", () => {
+  const data = team([record("s1", "a"), record("s2", "b", { limitsState: "signed-out" })]);
+  const row = entries(data, data.subscriptions)[0]!;
+  expect(standsFor(row).id).toBe("s2");
+  expect(list(data)).toContain("Нужен вход");
+  // Beside the card of another subscription the press on this row leads there too.
+  data.subscriptions.push(record("s3", "a", { group: undefined, provider: "Codex", name: "Codex" }));
+  const narrow = render(<View directory={data} tab="subscriptions" initialCardId="s3" />);
+  expect(narrow.slice(0, narrow.indexOf("<h3"))).toContain("Нужен вход");
+  expect(shownRows(data, [data.subscriptions[0]!]).map((r) => r.records.length)).toEqual([2]);
+});
+
+test("F100: beside an open card a subscription is one row, and the card leads to its other computers", () => {
+  const data = team([record("s1", "a"), record("s2", "b")], [agent("Kai", "s1"), agent("Lara", "s2")]);
+  const html = render(<View directory={data} tab="subscriptions" initialCardId="s2" />);
+  const narrow = html.slice(0, html.indexOf("<h3"));
+  // One row, selected by its second record, with both computers in its line.
+  expect(narrow.match(/aria-current="true"/g)).toHaveLength(1);
+  expect(narrow.match(/<strong>Claude<\/strong>/g)).toHaveLength(1);
+  expect(text(narrow)).toContain("Pro, Tablet");
+  // The card: its own computer stands in the tile, the block names only the other one.
+  const card = html.slice(html.indexOf("<h3"));
+  const others = card.slice(card.indexOf("Другие компьютеры"), card.indexOf("</section>"));
+  expect(text(others)).toContain("Pro");
+  expect(others).not.toContain("Tablet");
+  expect(text(card.slice(0, card.indexOf("Сотрудники"))).match(/Tablet/g)).toHaveLength(1);
+  const alone = render(<View directory={team([record("s1", "a")])} tab="subscriptions" initialCardId="s1" />);
+  expect(alone).not.toContain("Другие компьютеры");
 });
