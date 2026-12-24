@@ -20,13 +20,9 @@ use std::{collections::HashMap, path::PathBuf, time::Duration};
 pub(super) const REGISTRY: &str = "https://registry.npmjs.org";
 const AGAIN: Duration = Duration::from_secs(24 * 60 * 60);
 
-// Off until the whole-turn trial (client_turn.rs) has passed on the real clients:
-// `f94_the_real_clients_pass_the_trial` in client_trial_tests.rs.
-const UPDATES: bool = false;
-
 /// Whether a newer version of the client can be taken here; Antigravity publishes no checksums.
 fn updatable(client: Client) -> bool {
-    UPDATES && client != Client::Antigravity
+    client != Client::Antigravity
 }
 
 fn node() -> PathBuf {
@@ -189,20 +185,17 @@ pub(super) fn keep_current(state: &Shared) {
 
 async fn row(updater: &Updater, client: Client) -> Value {
     let record = updater.shelf.record(client);
-    let in_use = updater.in_use(client).await;
-    let source = match updater.shelf.placed(client) {
-        Some(_) => "downloaded",
-        None => "image",
+    // One look at the shelf: a download put in use meanwhile must not give the source without its version.
+    let (in_use, source) = match updater.shelf.placed(client) {
+        Some(kept) => (Some(kept.version), "downloaded"),
+        None => (updater.image_version(client).await, "image"),
     };
     let newer = record.available.as_deref().and_then(triple) > in_use.as_deref().and_then(triple);
-    // A client that is not there yet is shown as its download stands, updates or no updates.
-    let missing = missing(client);
     let state = match () {
-        _ if missing && updater.shelf.busy(client) => "downloading",
-        _ if missing && record.error.is_some() => "failed",
-        _ if !updatable(client) => "unsupported",
+        // Also the first download of a client the image does not hold, which is no update.
         _ if updater.shelf.busy(client) => "downloading",
         _ if record.error.is_some() => "failed",
+        _ if !updatable(client) => "unsupported",
         _ if newer => "available",
         _ => "current",
     };
