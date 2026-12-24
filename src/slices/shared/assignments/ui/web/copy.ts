@@ -122,7 +122,7 @@ const en = {
   invalidCriteria: "Keep readiness criteria under 2000 characters.",
   invalidShares: "Shares must be whole numbers ≥ 1% summing to 100%.",
   invalidStatus:
-    "Only saved queued or blocked tasks without a result can be cancelled. Reopen cancelled tasks to queued first.",
+    "A new task cannot be cancelled. Return a cancelled task to the queue first.",
   locked: "You can’t add tasks here.",
 };
 export const copy: Copy<typeof en> = {
@@ -249,7 +249,7 @@ export const copy: Copy<typeof en> = {
     invalidCriteria: "Критерий готовности не должен превышать 2000 символов.",
     invalidShares: "Доли должны быть целыми ≥ 1% и давать в сумме 100%.",
     invalidStatus:
-      "Отменить можно только сохранённую задачу в очереди или ожидании без результата. Отменённую задачу сначала верните в очередь.",
+      "Новую задачу отменить нельзя. Отменённую задачу сначала верните в очередь.",
     locked: "Добавление задач недоступно.",
   },
   "pt-BR": {
@@ -374,7 +374,7 @@ export const copy: Copy<typeof en> = {
     invalidCriteria: "Mantenha o critério com até 2000 caracteres.",
     invalidShares: "As cotas devem ser inteiros ≥ 1% somando 100%.",
     invalidStatus:
-      "Só é possível cancelar tarefas salvas na fila ou bloqueadas sem resultado. Reabra tarefas canceladas para a fila primeiro.",
+      "Uma tarefa nova não pode ser cancelada. Devolva primeiro a tarefa cancelada para a fila.",
     locked: "Não é possível criar tarefas aqui.",
   },
 };

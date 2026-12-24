@@ -155,15 +155,20 @@ pub(in super::super) async fn context(
     if agent == OFFICER {
         context.push_str(BOARD_OF_THE_OFFICER);
     }
-    if private
-        && agent == OFFICER
-        && let Ok(Some((needed, room))) = tokio::task::spawn_blocking(|| {
+    if agent == OFFICER
+        && let Ok(Some((needed, room, waits))) = tokio::task::spawn_blocking(|| {
             app_platform::storage::Store::configured().storage_shortfall()
         })
         .await
     {
-        let amounts = json!({"quota":room.quota_bytes,"project":room.data_used_bytes,"private":room.private_used_bytes,"available":room.available_bytes,"requested":needed});
-        context.push_str(&format!("\nAn operation could not fit after automatic storage cleanup. Measured bytes: {amounts}. Tell the captain in readable units what did not fit, discuss safe cleanup or a larger quota. Deleting data or changing the quota is the captain's decision. Sizes of single Docker packages are not measured."));
+        // In every turn of his, results too; the figures are for the talk with the captain.
+        if let Some(waits) = waits {
+            context.push_str(&format!("\n{waits}"));
+        }
+        if private {
+            let amounts = json!({"quota":room.quota_bytes,"project":room.data_used_bytes,"private":room.private_used_bytes,"available":room.available_bytes,"requested":needed});
+            context.push_str(&format!("\nAn operation could not fit after automatic storage cleanup. Measured bytes: {amounts}. Tell the captain in readable units what did not fit, discuss safe cleanup or a larger quota. Deleting data or changing the quota is the captain's decision. Sizes of single Docker packages are not measured."));
+        }
     }
     if let Some(id) = batch.scope.strip_prefix("group:")
         && let Ok((room, crew)) = group(state, id, &who).await

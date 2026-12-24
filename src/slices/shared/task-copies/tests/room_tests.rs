@@ -272,6 +272,11 @@ async fn a_new_copy_waits_over_the_limit_only_while_a_turn_runs_in_another() {
     mark(true);
     assert_eq!(ask(), Err(OperationError::Invalid("busy")));
     assert!(room.here("t1") && !room.here("t2"));
+    let told = Store::new(room.rig.world.dir.join("data"), 16).storage_shortfall();
+    assert_eq!(
+        told.and_then(|(_, _, waits)| waits).as_deref(),
+        Some("Task t2 waits for disk space: the copies of the tasks in work (t1) hold it.")
+    );
     // Nobody works in the stuck copy: the new one is made, over the limit or not.
     mark(false);
     assert_eq!(ask(), Ok(()));

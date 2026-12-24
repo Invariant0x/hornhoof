@@ -2011,9 +2011,10 @@ fn room_asked_for_and_not_had_is_reported_until_it_is_there() {
     let tmp = TempDir::new("short-of-room");
     let store = Store::new(tmp.path().join("data"), 1 << 20);
     assert!(store.storage_shortfall().is_none());
-    store.short_of_room(100);
-    let (needed, room) = store.storage_shortfall().expect("reported");
+    store.short_of_room(100, Some("Task t2 waits".into()));
+    let (needed, room, waits) = store.storage_shortfall().expect("reported");
     assert_eq!(needed, room.available_bytes + 100);
+    assert_eq!(waits.as_deref(), Some("Task t2 waits"));
 }
 
 #[test]
@@ -2023,7 +2024,7 @@ fn what_is_kept_past_the_quota_is_reported_until_it_is_back_under() {
     store
         .write_json("state/doc.json", &string_of_json_len(150))
         .unwrap();
-    let (needed, _) = store.storage_shortfall().expect("reported");
+    let (needed, _, _) = store.storage_shortfall().expect("reported");
     assert_eq!(needed, 50);
     assert!(store.remove_file("state/doc.json").unwrap());
     assert!(store.storage_shortfall().is_none());

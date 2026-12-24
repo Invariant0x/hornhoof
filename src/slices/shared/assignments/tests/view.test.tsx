@@ -10,7 +10,6 @@ import { expect, test, vi } from "vitest";
 import {
   allowedStatuses,
   availableAgents,
-  canCancelTask,
   clean,
   directoryIndex,
   dueState,
@@ -372,7 +371,7 @@ test("replaceItem preserves legacy tasks without dueOn, sets, clears and validat
   ).toThrow(TaskError);
 });
 
-test("cancellation is allowed only for saved pending/blocked tasks without result or live run, and reopens only to pending", () => {
+test("the captain cancels any saved task, with a result too, and it reopens only to the queue", () => {
   const pending: WorkItem = { ...task, id: "p", status: "pending", dueOn: "2026-12-20" };
   const blocked: WorkItem = { ...task, id: "bl", status: "blocked", reason: "API" };
   const withOutput: WorkItem = {
@@ -384,13 +383,11 @@ test("cancellation is allowed only for saved pending/blocked tasks without resul
 
   expect(allowedStatuses(undefined)).not.toContain("cancelled");
   expect(() => replaceItem([], { ...pending, status: "cancelled" }, false)).toThrow(TaskError);
-
-  expect(canCancelTask(pending)).toBe(true);
-  expect(canCancelTask(blocked)).toBe(true);
-  expect(canCancelTask(pending, true)).toBe(false);
-  expect(canCancelTask(withOutput)).toBe(false);
-  expect(canCancelTask(task)).toBe(false);
-  expect(canCancelTask(done)).toBe(false);
+  for (const saved of [pending, blocked, withOutput, task, done]) {
+    const [gone] = replaceItem([saved], { ...saved, status: "cancelled" }, false);
+    expect(gone?.status).toBe("cancelled");
+    expect(gone?.output).toEqual(saved.output);
+  }
 
   const [cancelledPending] = replaceItem([pending], { ...pending, status: "cancelled" }, false);
   expect(cancelledPending?.status).toBe("cancelled");
@@ -400,16 +397,11 @@ test("cancellation is allowed only for saved pending/blocked tasks without resul
   expect(cancelledBlocked?.status).toBe("cancelled");
   expect(cancelledBlocked?.reason).toBeUndefined();
 
-  expect(() => replaceItem([pending], { ...pending, status: "cancelled" }, false, "p")).toThrow(
-    TaskError,
-  );
-  expect(() => replaceItem([withOutput], { ...withOutput, status: "cancelled" }, false)).toThrow(
-    TaskError,
-  );
-  expect(() => replaceItem([task], { ...task, status: "cancelled" }, false)).toThrow(TaskError);
-  expect(() => replaceItem([done], { ...done, status: "cancelled" }, false)).toThrow(TaskError);
-
   expect(allowedStatuses(cancelledPending)).toEqual(["cancelled", "pending"]);
+  // A member is offered only what the server takes.
+  expect(allowedStatuses(pending, false)).toContain("cancelled");
+  for (const saved of [withOutput, task, done]) expect(allowedStatuses(saved, false)).not.toContain("cancelled");
+  expect(allowedStatuses({ ...withOutput, status: "cancelled" }, false)).toEqual(["cancelled"]);
   const [editedCancelled] = replaceItem(
     [cancelledPending!],
     { ...cancelledPending!, title: "Archived note" },
@@ -570,8 +562,7 @@ test("a task handed off after an exclusion shows its own status and who left, in
   );
   expect(plain).toContain('data-wide="false"');
   expect(plain).not.toContain('data-status="handed-off"');
-  expect(allowedStatuses(handed)).toEqual(["handed-off", "pending", "active", "blocked", "done"]);
-  expect(canCancelTask(handed)).toBe(false);
+  expect(allowedStatuses(handed)).toEqual(["handed-off", "pending", "active", "blocked", "done", "cancelled"]);
   expect(
     visibleRows([handed], directoryIndex(team, [handed]), { ...clean, status: "handed-off" }),
   ).toHaveLength(1);
