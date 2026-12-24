@@ -333,7 +333,7 @@ export function Detail({ data, item, go, edit, change, locked, machineResources,
         </div>
       )}
       {"provider" in item && <Usage key={item.id} {...{ data, item, change, locked, onSignIn }} />}
-      {"provider" in item && loadTokens && <Tokens key={"tokens " + item.id} accounts={withItsOthers(data.subscriptions, item)} load={loadTokens} />}
+      {"provider" in item && loadTokens && <Tokens key={"tokens " + item.id} accounts={withItsOthers(data.subscriptions, item)} machines={data.machines} load={loadTokens} />}
       {resources && <MachineCapacity resources={resources} detail />}
       {"online" in item ? (
         <Section title={words.deviceSubscriptions} count={owned.length}>
