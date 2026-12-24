@@ -337,7 +337,9 @@ fn reject(code: StatusCode, reason: &str) -> Response {
 }
 
 fn paused_rejection() -> Response {
-    reject(StatusCode::SERVICE_UNAVAILABLE, "Работа на паузе")
+    let body =
+        json!({"error": app_core::pause::REFUSED_MESSAGE, "code": app_core::pause::REFUSED_CODE});
+    (StatusCode::SERVICE_UNAVAILABLE, Json(body)).into_response()
 }
 
 fn unauthorized() -> Response {

@@ -696,9 +696,9 @@ const RETRY_MAX_MS: u64 = 86_400_000;
 const TASK_TRIES: u32 = 3;
 /// Between two questions about a turn that still runs.
 const CHECK_MS: u64 = 5_000;
-const REPEAT_NOTE: &str = "Это письмо уже могло доходить до тебя: сначала посмотри, что уже сделано, и не делай этого дважды.";
+const REPEAT_NOTE: &str = "This letter may have reached you before: first look at what is already done, and do not do it twice.";
 /// In place of it when the lost turn is one a restart of the ship broke off.
-const CUT_NOTE: &str = "Прошлый ход по этому письму оборвал перезапуск: сначала посмотри, что уже сделано, и не повторяй этого.";
+const CUT_NOTE: &str = "A restart cut the previous turn on this letter off: first look at what is already done, and do not repeat it.";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

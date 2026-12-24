@@ -189,7 +189,7 @@ export function actionErrorText(error: unknown, path: string, language: Language
   if (status === 403) return say(language, "captainOnly");
   if (status === 422 && path === "/muster") return say(language, "musterNowhere");
   // The server's 409 is either "the game is paused" or, for the all-clear, "there is no alarm".
-  if (status === 409 && error instanceof Error && error.message.includes("пауз")) return say(language, "shipPaused");
+  if (status === 409 && error instanceof ApiError && error.code === "paused") return say(language, "shipPaused");
   if (status === 409 && path === "/muster/clear") return say(language, "noAlarm");
   return say(language, "actionFailed");
 }

@@ -28,7 +28,7 @@ test("409 owner_action_required is passed on untranslated; a profile 409 is stil
     const chat = await rejection(() => chatAt(endpoint, "p1", "привет"));
     expect([chat.status, chat.message]).toEqual([409, "owner_action_required"]);
 
-    vi.stubGlobal("fetch", answer(409, { error: "Профиль изменён" }));
+    vi.stubGlobal("fetch", answer(409, { error: "Профиль изменён", code: "profile_changed" }));
     const changed = await rejection(() => request(endpoint + "/chat", { message: "hi" }));
     expect([changed.status, changed.message]).toEqual([409, wording().changed]);
 

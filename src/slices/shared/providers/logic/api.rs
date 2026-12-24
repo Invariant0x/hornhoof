@@ -603,7 +603,11 @@ async fn operate(state: Shared, mut value: Value, mut task: Operation, named: bo
         .as_ref()
         .is_some_and(|s| s.expected_profile != target.id)
     {
-        return fail(StatusCode::CONFLICT, "Активный профиль изменился");
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({ "error": "Активный профиль изменился", "code": "profile_changed" })),
+        )
+            .into_response();
     }
     // A sign-in does not wait for a client the image does not hold: it says the client is coming and is asked again.
     let client = clients::Client::of_profile(&target.kind);

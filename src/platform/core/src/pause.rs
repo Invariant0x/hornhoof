@@ -78,8 +78,7 @@ static GLOBAL: Switch = Switch::new(false);
 pub const REFUSED_MESSAGE: &str = "Работа на паузе";
 pub const REFUSED_CODE: &str = "paused";
 /// The same refusal for a call that had already begun when the pause came: its result is unknown
-/// or paid for, so the caller must not send it again by itself. Clients that cannot read the
-/// body (an `ApiError` carries only the text) tell the two apart by this text.
+/// or paid for.
 pub const REFUSED_STARTED_MESSAGE: &str = "Работа на паузе. Ход прерван";
 
 /// Returns `true` when company work is currently paused.

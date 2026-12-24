@@ -328,8 +328,8 @@ describe("action errors", () => {
     const server = "Собраться некуда: нет другого помещения";
     const texts = [
       [actionErrorText(new ApiError(422, server), "/muster", language), want.muster],
-      [actionErrorText(new ApiError(409, "Игра на паузе: общий сбор объявить нельзя"), "/muster", language), want.paused],
-      [actionErrorText(new ApiError(409, "Игра на паузе: отбой дать нельзя"), "/muster/clear", language), want.paused],
+      [actionErrorText(new ApiError(409, "x", "paused"), "/muster", language), want.paused],
+      [actionErrorText(new ApiError(409, "x", "paused"), "/muster/clear", language), want.paused],
       [actionErrorText(new ApiError(409, "Тревоги нет"), "/muster/clear", language), want.none],
       [actionErrorText(new ApiError(403, "Доступ закрыт"), "/hold", language), want.captain],
       [actionErrorText(new ApiError(500, "x"), "/hold", language), want.other],

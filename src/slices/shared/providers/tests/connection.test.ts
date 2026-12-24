@@ -1,7 +1,6 @@
 import {
   pollDevice,
   problem,
-  PAUSED,
   endpoint,
   chatAt,
   isProviderEndpoint,
@@ -173,12 +172,12 @@ test("UI errors never expose secrets, keys, or verification URLs", async () => {
 });
 
 test("a company pause is shown as a pause, and the sign-in check goes on after it instead of ending", async () => {
-  expect(problem(new ApiError(503, PAUSED))).toMatch(/pause/i);
+  expect(problem(new ApiError(503, "x", "paused"))).toMatch(/pause/i);
   expect(problem(new ApiError(503, "Other"))).not.toMatch(/pause/i);
   vi.useFakeTimers();
   vi.stubGlobal("window", { setTimeout, clearTimeout });
   const answers = [
-    () => new Response(JSON.stringify({ error: PAUSED, code: "paused" }), { status: 503 }),
+    () => new Response(JSON.stringify({ error: "x", code: "paused" }), { status: 503 }),
     () => new Response(JSON.stringify({ status: "connected" })),
   ];
   const send = vi.fn(async () => answers.shift()!());

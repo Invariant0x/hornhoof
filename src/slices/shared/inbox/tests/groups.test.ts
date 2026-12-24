@@ -116,7 +116,7 @@ test("the lounge is a regular conversation and a selection creates a group witho
     [200, { messages: [line("g-1", { who: "agent", agentId: "ada" })] }],
     [201, group],
   ]);
-  expect((await listGroups())[CREW_GROUP_ID]?.name).toBe("Курилка");
+  expect((await listGroups())[CREW_GROUP_ID]?.name).toBe("Lounge");
   expect(await loadGroup(CREW_GROUP_ID)).toEqual([{ who: "agent", agentId: "ada", body: "text g-1", id: "g-1", at: 1 }]);
   expect(await createGroup(draft)).toEqual(group);
   expect(seen[1]?.url).toBe("/api/shared/inbox/groups/crew/messages");

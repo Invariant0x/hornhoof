@@ -99,15 +99,15 @@ fn what_stands_goes_to_the_engineer_in_one_letter_and_only_once() {
     assert_eq!(acts[0].1["agent"], "eng");
     let text = acts[0].1["text"].as_str().unwrap();
     for part in [
-        "письмо 1: для Лев от Капитан",
-        "Лев: ход кончился ошибкой",
-        "подписка «Claude»",
+        "letter 1: for Лев from Капитан",
+        "Лев: the turn ended with an error",
+        "subscription \"Claude\"",
         "Mac mini",
     ] {
         assert!(text.contains(part), "{part} in {text}");
     }
     assert!(
-        !text.contains("письмо 2"),
+        !text.contains("letter 2"),
         "a fresh letter is no trouble: {text}"
     );
     assert!(
@@ -296,10 +296,15 @@ fn a_line_at_a_question_is_shown_to_the_engineer_and_the_named_key_is_pressed_on
     let mut duty = Duty::default();
     let acts = ship.round(&crew(), NOW, &mut duty);
     let text = acts[0].1["text"].as_str().unwrap();
-    for part in ["Экран Мира", "Trust this folder?", "нажать"] {
+    for part in [
+        "Screen of Мира",
+        "Trust this folder?",
+        "press <who>",
+        "Answer in Russian",
+    ] {
         assert!(text.contains(part), "{part} in {text}");
     }
-    ship.answer = json!({ "state": "completed", "text": "Доверяю.\nнажать Мира: Down\nнажать Мира: Enter.\nнажать Мира: rm -rf /\nнажать Лев: Enter" });
+    ship.answer = json!({ "state": "completed", "text": "Доверяю.\npress Мира: Down\nнажать Мира: Enter.\nнажать Мира: rm -rf /\nнажать Лев: Enter" });
     let acts = ship.round(&crew(), NOW + 1, &mut duty);
     let pressed: Vec<_> = acts.iter().filter(|a| a.0 == "press").collect();
     assert_eq!(
@@ -339,7 +344,7 @@ fn a_screen_that_changed_since_the_letter_is_not_pressed() {
     let mut duty = Duty::default();
     ship.round(&crew(), NOW, &mut duty);
     ship.screens["mira"]["screen"] = json!("Delete everything?\n> Yes");
-    ship.answer = json!({ "state": "completed", "text": "нажать Мира: Enter" });
+    ship.answer = json!({ "state": "completed", "text": "press Мира: Enter" });
     let acts = ship.round(&crew(), NOW + 1, &mut duty);
     assert!(acts.iter().all(|a| a.0 != "press"), "{acts:?}");
     let new = acts.iter().find(|a| a.0 == "send").expect("the new screen");

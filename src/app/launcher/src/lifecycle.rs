@@ -1088,7 +1088,7 @@ pub fn take_back_cut_off(d: &dyn Docker) -> crate::Result<()> {
         return Ok(());
     }
     if let Some(name) = set_aside(d, container)?.iter().max() {
-        println!("Обновление было прервано: возвращаем прежний контейнер {name}.");
+        println!("The update was cut short: bringing back the previous container {name}.");
         docker::exec(d, &["rename", name, container])?;
     }
     Ok(())

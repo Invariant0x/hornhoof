@@ -239,8 +239,6 @@ type Waiter = {
   cleanup?: () => void;
 };
 
-/** Text of the 503 the server gives a model call that the pause cut after it began (core `REFUSED_STARTED_MESSAGE`). */
-const CUT_IN_FLIGHT = "Ход прерван";
 /** The chat's 409 while the agent's line waits for its owner (a consent screen): nothing was asked. */
 const OWNER_ACTION_REQUIRED = "owner_action_required";
 
@@ -1037,16 +1035,13 @@ export function createInbox(options: InboxOptions): InboxController {
       // 503 from the chat is the company pause: the work did not start, or its answer is
       // kept under the same request id and a repeat is free. The letter goes back to the
       // queue by itself; the owner confirms nothing.
-      // A call the pause cut in flight (its text says so) is paid for and its result is
-      // unknown: it falls through to the ambiguous failure below, and only the owner's
-      // "continue" sends it again.
       // The line is still busy with another turn: nothing was sent.
       if (err instanceof ApiError && err.status === 409 && err.code === "busy") {
         await reportFail(recipientId, batch.claimId, err.message, false);
         retryAtLimit(recipientId, batch.binding);
         return "stop";
       }
-      if (err instanceof ApiError && err.status === 503 && !err.message.includes(CUT_IN_FLIGHT)) {
+      if (err instanceof ApiError && err.status === 503) {
         const reason = "Работа на паузе. Сообщение остаётся в очереди.";
         await reportFail(recipientId, batch.claimId, reason, false, "paused");
         settleWaiters(recipientId, letterIds, { ok: false, error: new Error(reason) });

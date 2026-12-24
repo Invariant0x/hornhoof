@@ -2,6 +2,7 @@
 //! what the board stores, so the same question after a restart names the same letter, and a report
 //! about an older letter changes nothing. Who carries the letters (`shared/task-turns`) decides nothing.
 
+use app_core::crew_words::language_name;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
@@ -39,6 +40,40 @@ const NO_COPY: [(&str, &str); 5] = [
 ];
 /// Any other reason a task's turn did not start.
 const UNREADY: &str = "Рабочая копия задачи недоступна";
+/// The reasons above in Portuguese and English. The turn writes them in Russian, `in_language` says them in the
+/// crew's language, and `due` knows a stopped task by any of the three.
+#[rustfmt::skip]
+const SAID: [(&str, &str, &str); 9] = [
+    (GONE, "O turno da tarefa falhou: a carta foi retirada após três falhas ou removida da caixa de entrada", "The turn on the task failed: the letter was taken off after three failures or removed from the inbox"),
+    (REFUSED, "A resposta do agente não foi aceita", "The agent's answer was not accepted"),
+    (UNKEPT, "O resultado não foi gravado no repositório", "The result was not written to the repository"),
+    (NO_COPY[0].1, "A chave não abre o repositório", "The key does not fit the repository"),
+    (NO_COPY[1].1, "Repositório não encontrado", "Repository not found"),
+    (NO_COPY[2].1, "Esse ramo não existe", "There is no such branch"),
+    (NO_COPY[3].1, "O repositório não responde", "The repository does not answer"),
+    (NO_COPY[4].1, "O repositório da nave passa de 256 MB", "The ship's repository is over 256 MB"),
+    (UNREADY, "A cópia de trabalho da tarefa não está disponível", "The task's working copy is unavailable"),
+];
+
+/// The board with the reason of `task` in the language of `locale`; what follows the reason stays as it is.
+pub(super) fn in_language(mut board: Value, task: &str, locale: &str) -> Value {
+    let rows = board["items"].as_array_mut().into_iter().flatten();
+    if let Some(row) = rows.into_iter().find(|row| row["id"] == task)
+        && !locale.starts_with("ru")
+        && let Some(reason) = row["reason"].as_str()
+        && let Some((words, rest)) = SAID
+            .iter()
+            .find_map(|words| Some((words, reason.strip_prefix(words.0)?)))
+    {
+        let said = if locale.starts_with("pt") {
+            words.1
+        } else {
+            words.2
+        };
+        row["reason"] = json!(format!("{said}{rest}"));
+    }
+    board
+}
 
 fn open(task: &Value) -> bool {
     matches!(task["status"].as_str(), Some("active" | "pending"))
@@ -304,10 +339,8 @@ pub(super) fn due(
         };
         letters.extend(handoff_letter(task, crew));
         let stop = task["reason"].as_str().filter(|why| {
-            [GONE, UNREADY].contains(why)
-                || why.starts_with(REFUSED)
-                || why.starts_with(UNKEPT)
-                || NO_COPY.iter().any(|(_, words)| words == why)
+            SAID.iter()
+                .any(|(ru, pt, en)| [ru, pt, en].iter().any(|said| why.starts_with(*said)))
         });
         if open(task) {
             if let Some(agent) = worker(task, crew, excluded) {
@@ -321,7 +354,11 @@ pub(super) fn due(
             letters.push(json!({
                 "agent": officer,
                 "id": format!("{}-stop", letter_id(id, "stop", over(task), count)),
-                "text": format!("Задача «{}» ({id}) ждёт. {why}.", task["title"].as_str().unwrap_or_default()),
+                "text": format!(
+                    "The task \"{}\" ({id}) is waiting. {why}. Answer in {}.",
+                    task["title"].as_str().unwrap_or_default(),
+                    language_name(crew["locale"].as_str().unwrap_or_default()),
+                ),
                 "send": "now",
             }));
         }
