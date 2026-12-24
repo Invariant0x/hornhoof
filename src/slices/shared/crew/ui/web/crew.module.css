@@ -96,9 +96,6 @@
   white-space: nowrap;
   padding-right: 35px;
 }
-.panel :where(input:not([data-embedded] *))::placeholder {
-  color: var(--ui-muted);
-}
 .panel :where(:is(button:not([data-tone]), input, select):not([data-embedded] *):focus-visible) {
   outline: var(--ui-border-bold) solid var(--ice);
   outline-offset: -2px;

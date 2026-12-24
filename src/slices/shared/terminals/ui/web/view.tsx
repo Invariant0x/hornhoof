@@ -424,7 +424,7 @@ export default function View(props: TerminalProps) {
   if ("reason" in access || !props.channel) {
     const blocked = "reason" in access;
     return (
-      <Frame name={line(blocked ? access.name : access.member.name)} state="failed" stateName={words.failed} onBack={onBack} returnTo={props.returnTo} placement={props.placement}>
+      <Frame name={line(blocked ? access.name : access.member.name)} state="unavailable" stateName={words.failed} onBack={onBack} returnTo={props.returnTo} placement={props.placement}>
         <Unavailable reason={blocked ? words[access.reason] : words.noService} onConnect={props.onConnect} />
       </Frame>
     );

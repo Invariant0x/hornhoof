@@ -3,7 +3,7 @@
   --soft: var(--ui-muted);
   --line: var(--ui-line);
   --ink: var(--ui-text);
-  --warn: var(--ui-error);
+  --warn: var(--ui-attention);
   --live: var(--ui-success);
   position: relative;
   width: 100%;
@@ -541,7 +541,7 @@
 .panel .cause {
   padding: var(--ui-space-12) var(--ui-space-12);
   margin: var(--ui-space-12) 0;
-  background: color-mix(in srgb, color-mix(in srgb, var(--ui-error) 60%, var(--ui-bg)) 10%, transparent);
+  background: color-mix(in srgb, var(--ui-attention) 10%, transparent);
   line-height: var(--ui-leading-text);
   overflow-wrap: anywhere;
   border-left: var(--ui-border-bold) solid var(--warn);
@@ -1322,7 +1322,7 @@
   overflow-wrap: anywhere;
 }
 .main > .runError {
-  color: var(--warn);
+  color: var(--ui-error);
   padding-top: 0;
 }
 .serial .due {

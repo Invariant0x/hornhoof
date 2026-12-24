@@ -36,7 +36,7 @@
 .ring i { color: var(--ui-muted); font-size: var(--ui-size-small); font-style: normal; }
 .frame { display: flex; }
 .canvas .node[data-kind="task"] .main { padding: var(--ui-space-8) var(--ui-space-10); }
-.node[data-kind="task"] strong { font: var(--ui-medium) var(--ui-size-note)/var(--ui-leading-row) var(--ui-font); }
+.node[data-kind="task"] strong { font: var(--ui-regular) var(--ui-size-note)/var(--ui-leading-row) var(--ui-font); }
 .face { display: block; flex: none; width: 32px; height: 32px; --portrait: 32px; }
 .word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 /* The state is seen by the frame and its light. */

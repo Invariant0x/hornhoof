@@ -7,6 +7,8 @@
   --ui-error: #ffa2a3;
   --ui-text: #e5f0fa;
   --ui-muted: #a3bdcf;
+  /* The hint of an empty field: fainter than what is typed. */
+  --ui-hint: #829db2;
   --ui-line: #294356;
   /* The light of what is chosen or running. */
   --ui-glow: drop-shadow(0 0 5px #9ae7ff99);
@@ -69,4 +71,9 @@
   --ui-ground-shade: #000812a4;
   --ui-grid-dot: #a4e1ff20;
   --ui-grid-line: #8acdfa0a;
+}
+/* One hint for every field: no stylesheet names its own. */
+::placeholder {
+  color: var(--ui-hint);
+  opacity: 1;
 }

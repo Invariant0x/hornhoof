@@ -56,8 +56,8 @@
 }
 
 .planHeld {
-  border-color: color-mix(in srgb, var(--ui-error) 60%, var(--ui-bg));
-  background: color-mix(in srgb, var(--ui-error) 20%, var(--ui-bg));
+  border-color: color-mix(in srgb, var(--ui-attention) 60%, var(--ui-bg));
+  background: color-mix(in srgb, var(--ui-attention) 20%, var(--ui-bg));
 }
 
 .planTop {
@@ -99,7 +99,7 @@
 .warning {
   margin: 0;
   font-size: var(--ui-size-small);
-  color: var(--ui-error);
+  color: var(--ui-attention);
 }
 
 .empty {

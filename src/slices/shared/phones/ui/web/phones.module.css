@@ -180,7 +180,7 @@
   overflow-wrap: anywhere;
 }
 .typing [data-limit="true"] {
-  color: var(--ui-error);
+  color: var(--ui-attention);
 }
 .phones input[hidden] {
   display: none;

@@ -357,9 +357,6 @@
 .entry textarea:focus-visible {
   outline: none;
 }
-.entry textarea::placeholder {
-  color: var(--soft);
-}
 .frame .send {
   width: 43px;
   padding: 0;

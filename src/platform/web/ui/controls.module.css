@@ -122,9 +122,6 @@ label.field > textarea {
   line-height: var(--ui-leading-text);
   resize: vertical;
 }
-.field > :is(input, textarea)::placeholder {
-  color: var(--ui-muted);
-}
 .field small {
   font-size: var(--ui-size-note);
   color: var(--ui-muted);
