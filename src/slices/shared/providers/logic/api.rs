@@ -903,7 +903,7 @@ async fn profiles_change(
     if left.is_some_and(|id| state.hub.busy(id)) {
         return busy();
     }
-    let catalog = match profiles::change(
+    let mut catalog = match profiles::change(
         &value,
         &mut provider.draft,
         &state.runtime,
@@ -933,7 +933,11 @@ async fn profiles_change(
             .call(&target, "setup", "configure", setup::settings(&value))
             .await;
         match configured {
-            Ok(data) if data["connected"] == true => {}
+            Ok(data) if data["connected"] == true => {
+                if let Some(window) = data["window"].as_u64() {
+                    catalog["window"] = json!(window);
+                }
+            }
             Ok(_) => return fail(StatusCode::BAD_GATEWAY, "Connection unverified"),
             Err(status) => return fail(status, "Model configuration failed"),
         }

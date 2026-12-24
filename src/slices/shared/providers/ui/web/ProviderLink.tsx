@@ -186,7 +186,7 @@ export function LinkForm({
     };
   }, [endpoint]);
 
-  async function complete(id: string, signal: AbortSignal) {
+  async function complete(id: string, signal: AbortSignal, window?: number) {
     const next = await request<Catalog>(profiles, undefined, signal);
     if (signal.aborted || delivered.current) return;
     setCatalog(next);
@@ -196,7 +196,7 @@ export function LinkForm({
     show(undefined);
     delivered.current = true;
     try {
-      await callback.current(id);
+      await callback.current(id, window ? extra.window.replace("{n}", String(window)) : undefined);
     } catch {
       delivered.current = false;
       throw Error(t.linkFailed);
@@ -307,7 +307,7 @@ export function LinkForm({
         select(active.id);
       }
       if (modelForm) {
-        await complete(active.id, signal);
+        await complete(active.id, signal, next.window);
         return;
       }
       const session = { expectedProfile: active.id, attempt: crypto.randomUUID() };

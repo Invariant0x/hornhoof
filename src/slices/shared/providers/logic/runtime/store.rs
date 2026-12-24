@@ -359,6 +359,7 @@ impl Store {
             base_url: String::new(),
             key: Secret::new(key),
             revision,
+            served: String::new(),
         })
     }
 

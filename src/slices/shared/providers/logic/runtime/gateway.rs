@@ -113,6 +113,70 @@ pub(super) fn shown_context(shown: &Value) -> Option<u64> {
         .filter(|n| *n > 0)
 }
 
+/// The window our name for an Ollama model is given, unless the model itself takes less.
+const WINDOW: u64 = 32_768;
+/// What Ollama runs a model in when nobody set a window, on a computer without a large graphics card.
+const OLLAMA_WINDOW: u64 = 4096;
+
+/// Ollama's own API stands beside the compatible one, without `/v1`.
+fn beside(e: &Endpoint, path: &str) -> String {
+    let root = e.base_url.strip_suffix("/v1").unwrap_or(&e.base_url);
+    format!("{root}/api/{path}")
+}
+
+/// `/api/show` of the endpoint's model.
+async fn shown(client: &Client, e: &Endpoint) -> Value {
+    let show = client
+        .post(beside(e, "show"))
+        .body(json!({"model": e.called()}).to_string());
+    asked(e, show).await
+}
+
+/// The window Ollama runs the model in now; `None` while it is not loaded.
+pub(super) async fn loaded(client: &Client, e: &Endpoint) -> Option<u64> {
+    let running = asked(e, client.get(beside(e, "ps"))).await;
+    let latest = format!("{}:latest", e.called());
+    running["models"]
+        .as_array()?
+        .iter()
+        .find(|m| m["name"] == e.called() || m["name"] == latest.as_str())?["context_length"]
+        .as_u64()
+}
+
+/// The window the model's own parameters set, as `/api/show` lists them.
+fn set_window(shown: &Value) -> Option<u64> {
+    shown["parameters"]
+        .as_str()?
+        .lines()
+        .find_map(|line| line.strip_prefix("num_ctx")?.trim().parse().ok())
+}
+
+/// Ollama cuts the start of a prompt longer than its window without a word, and the window is small unless the
+/// model says otherwise. So the chosen model gets a second name of ours for the same files, with a real window,
+/// and Ollama is called by it. The name is one for all who connect the model and stays: it is only a manifest.
+/// A window as large that the person set on the model is left as it is. `true`: an Ollama that would not make
+/// the name.
+pub(super) async fn widen(client: &Client, e: &mut Endpoint) -> bool {
+    let shown = shown(client, e).await;
+    let Some(most) = shown_context(&shown) else {
+        return false;
+    };
+    let window = WINDOW.min(most);
+    if set_window(&shown).is_some_and(|set| set >= window) {
+        return false;
+    }
+    let tagged = e.model.rsplit('/').next().is_some_and(|m| m.contains(':'));
+    let name = format!("{}{}hornhoof", e.model, if tagged { "-" } else { ":" });
+    let body = json!({"model": name, "from": e.model, "stream": false,
+        "parameters": {"num_ctx": window}});
+    let create = client.post(beside(e, "create")).body(body.to_string());
+    if asked(e, create).await["status"] != "success" {
+        return true;
+    }
+    e.served = name;
+    false
+}
+
 /// The sizes of `model` in a provider's list of models, under the names OpenRouter, Anthropic, vLLM,
 /// LM Studio and llama.cpp give them.
 pub(super) fn limits_of(list: &Value, model: &str) -> Limits {
@@ -342,17 +406,17 @@ impl Gateway {
                     return listed;
                 }
                 // Ollama's list tells no sizes, and it silently cuts the start of a longer prompt.
-                let root = m.base_url.strip_suffix("/v1").unwrap_or(&m.base_url);
-                let show = client
-                    .post(format!("{root}/api/show"))
-                    .body(json!({"model": m.model}).to_string());
-                match shown_context(&asked(m, show).await) {
-                    Some(context) => {
-                        let entry = json!({"id": m.model, "context_length": context});
-                        limits_of(&json!({"data": [entry]}), &m.model)
-                    }
-                    None => listed,
-                }
+                let shown = shown(client, m).await;
+                let Some(most) = shown_context(&shown) else {
+                    return listed;
+                };
+                // Not the model's own maximum, but the window Ollama runs it in.
+                let window = match set_window(&shown) {
+                    Some(window) => window,
+                    None => loaded(client, m).await.unwrap_or(OLLAMA_WINDOW),
+                };
+                let entry = json!({"id": m.model, "context_length": window.min(most)});
+                limits_of(&json!({"data": [entry]}), &m.model)
             }
             #[cfg(test)]
             Upstream::Mock(_) => Limits::default(),
@@ -607,7 +671,7 @@ async fn serve(g: Arc<Inner>, mut s: TcpStream) {
             return reply(&mut s, 403, "").await;
         }
     }
-    let Some(fields) = bounded_fields(&r.body) else {
+    let Some(mut fields) = bounded_fields(&r.body) else {
         return reply(&mut s, 400, "").await;
     };
     let model_ok = fields.get("model").and_then(|m| m.as_str()) == Some(g.model.model.as_str())
@@ -627,6 +691,11 @@ async fn serve(g: Arc<Inner>, mut s: TcpStream) {
     let Some(turn) = Some(turn).filter(|t| !pause::is_paused() && !*t.cancel.borrow()) else {
         return reply(&mut s, 403, "").await;
     };
+    // The one place the person's model becomes the name the provider is called by.
+    let renamed = !g.model.served.is_empty();
+    if renamed {
+        fields.insert("model".into(), Value::String(g.model.served.clone()));
+    }
     let body = match (&turn.schema, g.model.protocol) {
         (Some(schema), Protocol::OpenAi) => {
             let Some(rewritten) = structured_body(fields, schema) else {
@@ -634,6 +703,7 @@ async fn serve(g: Arc<Inner>, mut s: TcpStream) {
             };
             rewritten
         }
+        _ if renamed => Value::Object(fields).to_string().into_bytes(),
         _ => r.body,
     };
     if let Some(charge) = g.charge.get()

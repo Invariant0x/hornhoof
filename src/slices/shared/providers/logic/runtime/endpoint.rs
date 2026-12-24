@@ -82,6 +82,20 @@ pub(in super::super) struct Endpoint {
     pub(in super::super) key: Secret,
     #[serde(skip)]
     pub(in super::super) revision: String,
+    /// The name the provider is called by where it is not the person's `model`: an Ollama model in our window.
+    /// Everywhere a person looks it is `model`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(in super::super) served: String,
+}
+
+impl Endpoint {
+    pub(super) fn called(&self) -> &str {
+        if self.served.is_empty() {
+            &self.model
+        } else {
+            &self.served
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

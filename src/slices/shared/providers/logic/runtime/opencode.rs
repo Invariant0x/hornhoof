@@ -84,7 +84,9 @@ pub(super) fn config(m: &ClientModel) -> Value {
         "share": "disabled", "autoupdate": false,
         "permission": {"*": "allow"},
         "provider": {"project": {"npm": sdk, "name": "Project",
-            "options": {"baseURL": m.url, "apiKey": m.key}, "models": models}},
+            // An agent has no time limit for thinking: OpenCode's 5 minutes for the headers and between chunks go.
+            "options": {"baseURL": m.url, "apiKey": m.key,
+                "headerTimeout": false, "chunkTimeout": false}, "models": models}},
         "agent": {"orchestrator": {"mode": "primary", "prompt": AGENT_PROMPT, "tools": {"*": true},
             "permission": {"*": "allow"}}}
     })

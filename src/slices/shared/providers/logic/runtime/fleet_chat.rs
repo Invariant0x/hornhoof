@@ -119,6 +119,7 @@ pub(in super::super) fn point(runtime: &Value) -> Result<Point, StatusCode> {
         base_url,
         key: Secret::new(token.to_owned()),
         revision: String::new(),
+        served: String::new(),
     };
     normalize_for(Kind::LocalModel, &mut endpoint, HostMode::Native)
         .map_err(|_| StatusCode::BAD_REQUEST)?;
