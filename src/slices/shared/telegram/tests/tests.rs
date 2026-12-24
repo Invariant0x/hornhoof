@@ -121,7 +121,9 @@ impl FakeBot {
                 "has_topics_enabled": !self.of("setMySettings").is_empty()}),
             "deleteWebhook" => json!(true),
             "getUpdates" => json!(std::mem::take(&mut *self.updates.lock().unwrap())),
-            "sendMessage" => json!({"message_id": next}),
+            "sendMessage" | "sendPhoto" | "sendDocument" => {
+                json!({"message_id": next})
+            }
             "getChat" => json!({"id": params["chat_id"], "type": "supergroup", "is_forum": true}),
             "getChatMember" => {
                 let user = params["user_id"].as_i64().unwrap_or_default();
@@ -149,6 +151,17 @@ impl FakeBot {
 
 struct BotRef(Arc<FakeBot>);
 impl BotApi for BotRef {
+    fn upload<'a>(
+        &'a self,
+        method: &'static str,
+        field: &'static str,
+        mut params: Value,
+        name: &'a str,
+        _bytes: &'a [u8],
+    ) -> Reply<'a> {
+        params[field] = json!(name);
+        self.call(method, params)
+    }
     fn download<'a>(&'a self, _path: &'a str) -> super::bot::Bytes<'a> {
         Box::pin(async { Ok(self.0.file.lock().unwrap().clone()) })
     }
@@ -346,6 +359,131 @@ fn attachments(brought: &Brought) -> app_platform::ports::incoming::Receive {
     })
 }
 
+/// message-media as it answers `carry`: the id's first character says what the file is.
+fn files() -> super::engine::Carry {
+    Arc::new(|input: Value| {
+        let (name, mime, data) = match &input["id"].as_str().unwrap_or_default()[..1] {
+            "1" => ("cat.png", "image/png", Some("AQID")),
+            "2" => ("plan.md", "text/markdown", Some("AQID")),
+            "4" => return Ok(json!({"outcome": "refused", "reason": "media_not_found"})),
+            _ => ("film.mp4", "video/mp4", None),
+        };
+        Ok(json!({"outcome": "carried", "name": name, "type": mime, "size": 3, "data": data}))
+    })
+}
+
+fn file_line(n: u8) -> String {
+    format!("[[hh-file:{}:3:x:y]]", n.to_string().repeat(32))
+}
+
+/// An answer of mira with these words and files waits to go to the captain's chat.
+fn answer_with_files(w: &World, words: &str, files: &[u8]) {
+    let lines: Vec<String> = files.iter().map(|n| file_line(*n)).collect();
+    let said = format!("{words}\n{}", lines.join("\n"));
+    let responded = json!({"deliveryState": "completed", "responseText": said});
+    w.company.respond(move |m, sub, body| {
+        if sub.contains("/letters/") {
+            return Ok((200, responded.clone()));
+        }
+        default_company(m, sub, body)
+    });
+}
+
+fn files_sent(w: &World) -> Vec<(String, Value)> {
+    let calls = w.bot.calls.lock().unwrap();
+    let sends = calls.iter().filter(|(m, _)| m.starts_with("send"));
+    sends.cloned().collect()
+}
+
+#[tokio::test]
+async fn a_line_with_files_goes_as_its_words_and_then_the_files() {
+    let w = world();
+    w.link("cap", 500);
+    answer_with_files(&w, "Look", &[1, 2]);
+    w.feed(vec![private(1, 500, "show")]).await;
+    w.run().await;
+    let sent = files_sent(&w);
+    assert_eq!(sent.len(), 3, "{sent:?}");
+    assert_eq!(sent[0].1["text"], "Agent mira\nLook");
+    assert_eq!(sent[1].0, "sendPhoto");
+    assert_eq!(sent[1].1["photo"], "cat.png");
+    assert_eq!(sent[1].1["caption"], "Agent mira");
+    assert_eq!(sent[2].0, "sendDocument");
+    assert_eq!(sent[2].1["document"], "plan.md");
+    assert!(w.state().outgoing.is_empty());
+}
+
+#[tokio::test]
+async fn a_file_too_large_goes_by_its_name_and_a_refused_one_leaves_the_words() {
+    let w = world();
+    w.link("cap", 500);
+    answer_with_files(&w, "", &[3]);
+    w.feed(vec![private(1, 500, "show")]).await;
+    w.run().await;
+    let sent = files_sent(&w);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0].1["text"], "Agent mira\nfilm.mp4");
+    answer_with_files(&w, "Look", &[4]);
+    w.feed(vec![private(2, 500, "again")]).await;
+    w.run().await;
+    let sent = files_sent(&w);
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert_eq!(sent[1].1["text"], "Agent mira\nLook");
+    assert!(w.state().outgoing.is_empty());
+}
+
+#[tokio::test]
+async fn a_restart_between_two_files_sends_the_second_only() {
+    let w = world();
+    w.link("cap", 500);
+    answer_with_files(&w, "", &[1, 2]);
+    w.feed(vec![private(1, 500, "show")]).await;
+    w.engine.work_once().await;
+    assert_eq!(files_sent(&w).len(), 1);
+    w.advance(1_000);
+    let again = w.restarted();
+    again.work_once().await;
+    again.work_once().await;
+    let sent = files_sent(&w);
+    let methods: Vec<&str> = sent.iter().map(|(m, _)| m.as_str()).collect();
+    assert_eq!(methods, ["sendPhoto", "sendDocument"]);
+}
+
+#[tokio::test]
+async fn a_file_whose_answer_was_lost_is_not_sent_again_and_a_refused_photo_goes_as_a_document() {
+    let w = world();
+    w.link("cap", 500);
+    answer_with_files(&w, "", &[1]);
+    w.bot.fail("sendPhoto", None, "connection reset", None);
+    w.feed(vec![private(1, 500, "show")]).await;
+    w.run().await;
+    w.advance(100_000);
+    w.run().await;
+    assert_eq!(files_sent(&w).len(), 1);
+    assert!(w.state().outgoing.is_empty());
+    w.bot
+        .fail("sendPhoto", Some(400), "PHOTO_INVALID_DIMENSIONS", None);
+    w.feed(vec![private(2, 500, "again")]).await;
+    w.company.respond(|m, sub, body| {
+        if sub.contains("/letters/") {
+            let said = file_line(1);
+            return Ok((
+                200,
+                json!({"deliveryState": "completed", "responseText": said}),
+            ));
+        }
+        default_company(m, sub, body)
+    });
+    w.run().await;
+    let sent = files_sent(&w);
+    let methods: Vec<&str> = sent.iter().map(|(m, _)| m.as_str()).collect();
+    assert_eq!(
+        methods,
+        ["sendPhoto", "sendPhoto", "sendDocument"],
+        "{sent:?}"
+    );
+}
+
 struct World {
     brought: Brought,
     engine: Arc<Engine>,
@@ -411,6 +549,7 @@ fn world() -> World {
         }),
         directory: dir.clone(),
         receive: attachments(&brought),
+        carry: files(),
         clock: Arc::new(move || c.load(Ordering::SeqCst)),
         paused: Arc::new(move || p.load(Ordering::SeqCst)),
     })
@@ -444,6 +583,7 @@ impl World {
             bots,
             directory: self.dir.clone(),
             receive: attachments(&self.brought),
+            carry: files(),
             clock: Arc::new(move || clock.load(Ordering::SeqCst)),
             paused: Arc::new(move || paused.load(Ordering::SeqCst)),
         })
@@ -637,6 +777,7 @@ async fn strangers_and_hints_are_bounded() {
                     thread_id: None,
                     text: "t".into(),
                     bold: 0,
+                    file: None,
                     sent_parts: 0,
                     attempts: 0,
                     next_at: 0,
@@ -860,6 +1001,7 @@ async fn without_the_port_the_worker_waits_and_keeps_everything() {
         bots: Arc::new(move |_: &str| Arc::new(BotRef(Arc::clone(&b))) as Arc<dyn BotApi>),
         directory: Arc::new(FakeDir::default()),
         receive: attachments(&Brought::default()),
+        carry: files(),
         clock: Arc::new(|| 1),
         paused: Arc::new(|| false),
     })
@@ -1083,6 +1225,7 @@ fn answer_for(w: &World, member: &str, agent: &str, chat: i64, text: &str) {
                 thread_id: None,
                 text: text.into(),
                 bold: 0,
+                file: None,
                 sent_parts: 0,
                 attempts: 0,
                 next_at: 0,
@@ -1218,6 +1361,7 @@ async fn unlinking_stops_everything_that_waits_for_the_person() {
                 thread_id: None,
                 text: "t".into(),
                 bold: 0,
+                file: None,
                 sent_parts: 0,
                 attempts: 0,
                 next_at: 0,
@@ -1248,6 +1392,7 @@ async fn a_blocked_chat_closes_the_item_and_retry_after_is_kept() {
                     thread_id: None,
                     text: id.into(),
                     bold: 0,
+                    file: None,
                     sent_parts: 0,
                     attempts: 0,
                     next_at: 0,
@@ -1528,6 +1673,7 @@ fn group_line(w: &World) {
                 thread_id: None,
                 text: "Ada: plan".into(),
                 bold: 3,
+                file: None,
                 sent_parts: 0,
                 attempts: 0,
                 next_at: 0,
@@ -2257,6 +2403,7 @@ async fn review_held_group_lines_do_not_crowd_out_a_personal_answer() {
                     thread_id: None,
                     text: "line".into(),
                     bold: 0,
+                    file: None,
                     sent_parts: 0,
                     attempts: 0,
                     next_at: later,

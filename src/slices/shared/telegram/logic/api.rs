@@ -66,6 +66,16 @@ fn shared() -> Option<Arc<Engine>> {
                     "shared/message-media",
                     super::resources(),
                 ),
+                carry: Arc::new(|input| {
+                    let service = app_platform::documents::crew_principal("telegram", "Service");
+                    app_platform::operations::call(
+                        "shared/message-media",
+                        &service,
+                        "carry",
+                        input,
+                        super::resources(),
+                    )
+                }),
                 clock: Arc::new(now_ms),
                 paused: Arc::new(app_core::pause::is_paused),
             })

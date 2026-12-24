@@ -6,7 +6,7 @@ use super::model::{Inflight, Outgoing, State};
 use super::structure::admit;
 use super::web::{WebApi, WebError};
 use app_core::relay;
-use app_platform::ports::linking;
+use app_platform::ports::{incoming, linking};
 use serde_json::{Value, json};
 
 /// Slack shows about 4000 characters of a message well: the text goes in pieces of at most this many.
@@ -139,7 +139,8 @@ impl Engine {
                 return;
             }
         }
-        let parts = relay::split(&item.text, MAX_TEXT, |_| 1);
+        // A file does not go to Slack yet: its line becomes its name.
+        let parts = relay::split(&incoming::named(&item.text), MAX_TEXT, |_| 1);
         for (n, part) in parts.iter().enumerate().skip(item.sent_parts) {
             // The right is asked again before every part: a person turned away between two parts gets no more.
             match self.still_wanted(&item) {

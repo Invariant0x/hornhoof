@@ -9,10 +9,12 @@ use super::model::{
 };
 use app_core::access::Principal;
 use app_core::relay;
+use app_platform::operations::OperationError;
 use app_platform::ports::company::{letter, principal};
-use app_platform::ports::incoming::{Brought, File, Message, Miss, Receive};
+use app_platform::ports::incoming::{self, Brought, File, Message, Miss, Receive};
 use app_platform::ports::linking;
 use axum::http::Method;
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -41,6 +43,7 @@ pub(crate) struct Engine {
     bots: Bots,
     directory: Arc<dyn Directory>,
     receive: Receive,
+    carry: Carry,
     company: RwLock<Option<Arc<dyn Company>>>,
     clock: Arc<dyn Fn() -> u64 + Send + Sync>,
     paused: Arc<dyn Fn() -> bool + Send + Sync>,
@@ -66,11 +69,18 @@ pub(crate) struct Parts {
     pub bots: Bots,
     pub directory: Arc<dyn Directory>,
     pub receive: Receive,
+    pub carry: Carry,
     pub clock: Arc<dyn Fn() -> u64 + Send + Sync>,
     pub paused: Arc<dyn Fn() -> bool + Send + Sync>,
 }
 
 pub(super) const INBOX: &str = "shared/inbox";
+
+/// Operation `carry` of shared/message-media: the bytes of a file that was sent in a conversation.
+pub(crate) type Carry = Arc<dyn Fn(Value) -> Result<Value, OperationError> + Send + Sync>;
+/// What the Bot API takes of a photo and of any other file, in bytes.
+const MOST_PHOTO: usize = 10_000_000;
+const MOST_FILE: u64 = 50_000_000;
 const GROUP_RECHECK_MS: u64 = 30_000;
 const PER_CHAT_MS: u64 = 1_000;
 const GROUP_PER_MINUTE: usize = 20;
@@ -85,6 +95,7 @@ impl Engine {
             bots: parts.bots,
             directory: parts.directory,
             receive: parts.receive,
+            carry: parts.carry,
             company: RwLock::new(None),
             clock: parts.clock,
             paused: parts.paused,
@@ -651,15 +662,13 @@ impl Engine {
                         .or_else(|| agent.map(|a| a.name.as_str()))
                         .unwrap_or("");
                     let role = agent.map_or("", |a| a.role.as_str());
-                    let (text, bold) = signed(name, role, text);
-                    s.outgoing.push(Outgoing {
+                    let item = Outgoing {
                         id,
                         conversation: conversation.clone(),
                         chat_id,
-                        text,
-                        bold,
                         ..Default::default()
-                    });
+                    };
+                    s.outgoing.extend(items(item, name, role, text));
                 }
             });
         }
@@ -766,7 +775,13 @@ impl Engine {
             }
         }
         // One part a call: the pace of the chat holds between the parts of a long text too.
-        let pieces = item.pieces();
+        let pieces = match &item.file {
+            Some(file) if item.sent_parts == 0 => {
+                return self.send_file(api, &item, thread, file).await;
+            }
+            Some(_) => Vec::new(),
+            None => item.pieces(),
+        };
         if let Some((at, piece)) = pieces.iter().enumerate().nth(item.sent_parts) {
             let mut params = json!({"chat_id": item.chat_id, "text": piece});
             if let Some(t) = thread {
@@ -818,6 +833,87 @@ impl Engine {
                 g.blocked = None;
             }
         });
+    }
+
+    /// A file of a line, as a photo or a document; over Telegram's size, its name.
+    async fn send_file(&self, api: &dyn BotApi, item: &Outgoing, thread: Option<i64>, file: &str) {
+        let id = item.id.clone();
+        let Ok(got) =
+            (self.carry)(json!({"thread": item.conversation, "id": file, "most": MOST_FILE}))
+        else {
+            let now = self.now();
+            let _ = self.change(|s| {
+                if let Some(o) = s.outgoing.iter_mut().find(|o| o.id == id) {
+                    relay::postpone(&mut o.attempts, &mut o.next_at, now, None);
+                }
+            });
+            return;
+        };
+        if got["outcome"] != "carried" {
+            let _ = self.change(|s| s.outgoing.retain(|o| o.id != id));
+            return;
+        }
+        let name = got["name"].as_str().unwrap_or("file");
+        let mime = got["type"].as_str().unwrap_or_default();
+        let bytes = got["data"].as_str().and_then(|d| STANDARD.decode(d).ok());
+        let caption = item.text.trim_end();
+        let mut params = json!({"chat_id": item.chat_id});
+        if let Some(t) = thread {
+            params["message_thread_id"] = json!(t);
+        }
+        let bold = json!([{"type": "bold", "offset": 0, "length": item.bold}]);
+        let marked = self.change(|s| {
+            s.inflight.insert(id.clone(), (item.chat_id, 0));
+        });
+        if marked.is_err() {
+            return;
+        }
+        if let Ok(mut paced) = self.paced.lock() {
+            paced.entry(item.chat_id).or_default().push_back(self.now());
+        }
+        let sent = if let Some(bytes) = bytes {
+            params["caption"] = json!(caption);
+            if item.bold > 0 {
+                params["caption_entities"] = bold;
+            }
+            let photo = matches!(mime, "image/jpeg" | "image/png" | "image/webp")
+                && bytes.len() <= MOST_PHOTO;
+            let (method, field) = if photo {
+                ("sendPhoto", "photo")
+            } else {
+                ("sendDocument", "document")
+            };
+            match api
+                .upload(method, field, params.clone(), name, &bytes)
+                .await
+            {
+                // Refused for certain as a photo: it goes once as a document.
+                Err(e) if photo && e.code == Some(400) && !e.chat_gone() && !e.topic_gone() => {
+                    api.upload("sendDocument", "document", params, name, &bytes)
+                        .await
+                }
+                sent => sent,
+            }
+        } else {
+            params["text"] = json!(format!("{caption}\n{name}"));
+            if item.bold > 0 {
+                params["entities"] = bold;
+            }
+            api.call("sendMessage", params).await
+        };
+        match sent {
+            Ok(sent) => {
+                let _ = self.change(|s| {
+                    s.inflight.remove(&id);
+                    s.outgoing.retain(|o| o.id != id);
+                    if let Some(m) = sent["message_id"].as_i64() {
+                        let agent = item.agent_id.as_deref().unwrap_or_default();
+                        s.remember(item.chat_id, m, agent, thread, caption);
+                    }
+                });
+            }
+            Err(error) => self.send_failed(item, thread, error),
+        }
     }
 
     fn send_failed(&self, item: &Outgoing, thread: Option<i64>, error: BotError) {
@@ -929,6 +1025,32 @@ pub(super) fn signed(name: &str, role: &str, words: &str) -> (String, usize) {
     (text, bold)
 }
 
+/// The queue items of one line: its words, then each file named at its end, under the author's line. The words
+/// are never a file's caption: a file that cannot go does not take them with it.
+fn items(base: Outgoing, name: &str, role: &str, said: &str) -> Vec<Outgoing> {
+    let (words, lines) = incoming::trailing(said);
+    let mut all = Vec::new();
+    if !words.is_empty() || lines.is_empty() {
+        let (text, bold) = signed(name, role, words);
+        all.push(Outgoing {
+            text,
+            bold,
+            ..base.clone()
+        });
+    }
+    for (n, (file, ..)) in lines.into_iter().filter_map(incoming::file_of).enumerate() {
+        let (text, bold) = signed(name, role, "");
+        all.push(Outgoing {
+            id: format!("{}-f{n}", base.id),
+            file: Some(file.to_owned()),
+            text,
+            bold,
+            ..base.clone()
+        });
+    }
+    all
+}
+
 /// The letters waited for, as `relay::answers_once` walks them: the entries, the people and the inbox are ours.
 struct Waiting<'a> {
     engine: &'a Engine,
@@ -990,18 +1112,17 @@ impl relay::Answers for Waiting<'_> {
         let _ = self.engine.change(|s| {
             let gone = relay::settle(&mut s.awaiting, |a| a.request_id == item.request_id, reply);
             if let Some((entry, text)) = gone {
-                let (text, bold) = signed(&name, role.as_deref().unwrap_or(""), &text);
-                s.outgoing.push(Outgoing {
+                let item = Outgoing {
                     id: format!("a-{}", entry.request_id),
                     member_id: Some(entry.member_id),
                     agent_id: Some(entry.agent_id),
                     conversation: entry.conversation,
                     chat_id: entry.chat_id,
                     thread_id: entry.thread_id,
-                    text,
-                    bold,
                     ..Default::default()
-                });
+                };
+                let role = role.as_deref().unwrap_or("");
+                s.outgoing.extend(items(item, &name, role, &text));
             }
         });
     }

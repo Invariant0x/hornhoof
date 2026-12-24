@@ -7,7 +7,8 @@ use serde_json::{Value, json};
 use std::sync::atomic::{AtomicU64, Ordering};
 use tower::ServiceExt;
 
-use super::super::operations::{attach, confirm, delivered, export, release};
+use super::super::operations::{attach, carry, confirm, delivered, export, release};
+use base64::{Engine, engine::general_purpose::STANDARD};
 
 static N: AtomicU64 = AtomicU64::new(0);
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR a picture";
@@ -504,5 +505,39 @@ async fn only_the_agent_of_the_conversation_says_what_its_cli_made_of_a_sent_fil
     assert_eq!(
         delivery_of(&rig, "direct:lev", id, owner_access()).await.0,
         StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn only_a_sent_file_of_the_conversation_is_carried_outside_and_telegram_may_ask() {
+    let rig = rig();
+    let id = draft(&rig).await;
+    let id = id.as_str();
+    let ask = |thread: &str, most: usize| {
+        let input = json!({ "thread": thread, "id": id, "most": most });
+        carry(&rig.store, &input).unwrap()
+    };
+    assert_eq!(ask("direct:mira", PNG.len())["reason"], "media_not_found");
+    take(
+        &rig,
+        &person("captain", true),
+        "direct:mira",
+        "l1",
+        &[(id, PNG.len())],
+    );
+    sent(&rig, "l1", &[id]);
+    let whole = ask("direct:mira", PNG.len());
+    assert_eq!(whole["outcome"], "carried");
+    assert_eq!(whole["data"], STANDARD.encode(PNG));
+    assert_eq!(ask("direct:lev", PNG.len())["reason"], "media_not_found");
+    let large = ask("direct:mira", PNG.len() - 1);
+    assert_eq!(large["outcome"], "carried");
+    assert_eq!(large["data"], Value::Null);
+    let contract: Value =
+        serde_json::from_str(include_str!("../contract/operations.json")).unwrap();
+    assert_eq!(contract["carry"]["callers"], json!(["shared/telegram"]));
+    assert_eq!(
+        contract["carry"]["serviceActors"]["shared/telegram"],
+        "telegram"
     );
 }

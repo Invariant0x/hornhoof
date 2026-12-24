@@ -4,6 +4,7 @@
 use app_platform::ports::incoming;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 
 pub(crate) type Reply<'a> = Pin<Box<dyn Future<Output = Result<Value, BotError>> + Send + 'a>>;
@@ -59,6 +60,15 @@ const DOWNLOAD: Duration = Duration::from_secs(120);
 pub(crate) trait BotApi: Send + Sync {
     /// One call of the Bot API: `method` with JSON `params`, the `result` on success.
     fn call<'a>(&'a self, method: &'static str, params: Value) -> Reply<'a>;
+    /// `method` with the file `name` as its `field`, beside `params`.
+    fn upload<'a>(
+        &'a self,
+        method: &'static str,
+        field: &'static str,
+        params: Value,
+        name: &'a str,
+        bytes: &'a [u8],
+    ) -> Reply<'a>;
     /// The file `getFile` named by `file_path`.
     fn download<'a>(&'a self, path: &'a str) -> Bytes<'a>;
 }
@@ -90,6 +100,17 @@ struct Unreachable;
 
 impl BotApi for Unreachable {
     fn call<'a>(&'a self, _method: &'static str, _params: Value) -> Reply<'a> {
+        Box::pin(async { Err(BotError::unreachable()) })
+    }
+
+    fn upload<'a>(
+        &'a self,
+        _method: &'static str,
+        _field: &'static str,
+        _params: Value,
+        _name: &'a str,
+        _bytes: &'a [u8],
+    ) -> Reply<'a> {
         Box::pin(async { Err(BotError::unreachable()) })
     }
 
@@ -164,7 +185,44 @@ struct Envelope {
     parameters: Option<Value>,
 }
 
+/// A `multipart/form-data` body: each of `params` as a field, then the file.
+fn form(boundary: &str, params: &Value, field: &str, name: &str, bytes: &[u8]) -> Vec<u8> {
+    let mut body = Vec::new();
+    for (key, value) in params.as_object().into_iter().flatten() {
+        let value = value
+            .as_str()
+            .map_or_else(|| value.to_string(), str::to_owned);
+        let part = format!(
+            "--{boundary}\r\ncontent-disposition: form-data; name=\"{key}\"\r\n\r\n{value}\r\n"
+        );
+        body.extend(part.into_bytes());
+    }
+    let name = name.replace(['"', '\r', '\n'], "_");
+    let head = format!(
+        "--{boundary}\r\ncontent-disposition: form-data; name=\"{field}\"; filename=\"{name}\"\r\n\r\n"
+    );
+    body.extend(head.into_bytes());
+    body.extend_from_slice(bytes);
+    body.extend(format!("\r\n--{boundary}--\r\n").into_bytes());
+    body
+}
+
 impl Live {
+    async fn answer(&self, request: reqwest::RequestBuilder) -> Result<Value, BotError> {
+        let fail = |e| self.failed(e);
+        let response = request.send().await.map_err(fail)?;
+        let envelope: Envelope = response.json().await.map_err(fail)?;
+        if envelope.ok {
+            return Ok(envelope.result);
+        }
+        Err(BotError {
+            unsent: false,
+            code: envelope.error_code,
+            description: redact(&envelope.description.unwrap_or_default(), &self.token),
+            retry_after: envelope.parameters.and_then(|p| p["retry_after"].as_u64()),
+        })
+    }
+
     /// A transport error, its text cut of the token (the address holds it).
     fn failed(&self, e: reqwest::Error) -> BotError {
         BotError {
@@ -190,24 +248,32 @@ impl BotApi for Live {
     fn call<'a>(&'a self, method: &'static str, params: Value) -> Reply<'a> {
         Box::pin(async move {
             let url = format!("{}/bot{}/{method}", self.base, self.token);
-            let fail = |e| self.failed(e);
-            let response = self
+            self.answer(self.client.post(url).json(&params)).await
+        })
+    }
+
+    fn upload<'a>(
+        &'a self,
+        method: &'static str,
+        field: &'static str,
+        params: Value,
+        name: &'a str,
+        bytes: &'a [u8],
+    ) -> Reply<'a> {
+        Box::pin(async move {
+            let url = format!("{}/bot{}/{method}", self.base, self.token);
+            // A file cannot hold its own hash: the boundary never stands inside it.
+            let boundary = format!("hh-{:x}", Sha256::digest(bytes));
+            let request = self
                 .client
                 .post(url)
-                .json(&params)
-                .send()
-                .await
-                .map_err(fail)?;
-            let envelope: Envelope = response.json().await.map_err(fail)?;
-            if envelope.ok {
-                return Ok(envelope.result);
-            }
-            Err(BotError {
-                unsent: false,
-                code: envelope.error_code,
-                description: redact(&envelope.description.unwrap_or_default(), &self.token),
-                retry_after: envelope.parameters.and_then(|p| p["retry_after"].as_u64()),
-            })
+                .timeout(DOWNLOAD)
+                .header(
+                    "content-type",
+                    format!("multipart/form-data; boundary={boundary}"),
+                )
+                .body(form(&boundary, &params, field, name, bytes));
+            self.answer(request).await
         })
     }
 

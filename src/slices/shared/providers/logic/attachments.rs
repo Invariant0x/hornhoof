@@ -19,11 +19,11 @@ use super::super::Dir;
 
 use app_core::access::Principal;
 use app_platform::operations::OperationError;
+use app_platform::ports::incoming::{file_of as parse, trailing};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 
 const MEDIA: &str = "shared/message-media";
-const PREFIX: &str = "[[hh-file:";
 
 /// How an operation of message-media is called: [`media_op`] in the server, a stand-in in tests.
 pub(super) type Call = fn(&Principal, &str, Value) -> Result<Value, OperationError>;
@@ -40,38 +40,6 @@ fn media_call() -> Call {
 /// An operation of shared/message-media, called for real.
 pub(super) fn media_op(who: &Principal, op: &str, input: Value) -> Result<Value, OperationError> {
     app_platform::operations::call(MEDIA, who, op, input, super::super::resources())
-}
-
-/// A file line: id, size, type and name as the line names them.
-fn parse(line: &str) -> Option<(&str, u64, &str, &str)> {
-    let inner = line.strip_prefix(PREFIX)?.strip_suffix("]]")?;
-    let mut parts = inner.splitn(4, ':');
-    let (id, size, mime, name) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
-    let hex = id.len() == 32 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
-    if !hex {
-        return None;
-    }
-    Some((id, size.parse().ok()?, mime, name))
-}
-
-/// The file lines at the end of a message (at most four, as inbox allows) and the text before them.
-/// Only lines that parse count; the first line that does not ends the block.
-fn trailing(text: &str) -> (&str, Vec<&str>) {
-    let mut lines = Vec::new();
-    let mut rest = text.trim_end();
-    while lines.len() < 4 {
-        let (before, last) = rest.rsplit_once('\n').unwrap_or(("", rest));
-        if parse(last.trim()).is_none() {
-            break;
-        }
-        lines.push(last.trim());
-        rest = before.trim_end();
-        if before.is_empty() {
-            break;
-        }
-    }
-    lines.reverse();
-    (rest, lines)
 }
 
 /// The message with its trailing file lines replaced by `note(line)`; the rest untouched.
