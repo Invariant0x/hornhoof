@@ -920,8 +920,9 @@ fn talk(
     let Some(first) = batch.letters.first() else {
         return String::new();
     };
+    // Every turn of every kind gets this: an agent does not know by itself when its turn is over.
     let mut ask =
-        "\nTo say something to the captain from any turn: {\"action\":\"captain\",\"text\":\"…\"}."
+        "\nYour answer ends the turn: nothing you write after it reaches anyone, not even when a command you left running ends.\nTo say something to the captain from any turn: {\"action\":\"captain\",\"text\":\"…\"}."
             .to_owned();
     if !others.is_empty() {
         ask.push_str(&format!(

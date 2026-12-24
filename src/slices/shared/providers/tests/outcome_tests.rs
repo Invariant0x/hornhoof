@@ -250,6 +250,43 @@ async fn a_marked_letter_is_settled_by_the_journal_after_its_mark() {
     assert_eq!(case.ask(None), Outcome::Answered("готово".into()));
 }
 
+/// The same lines after a restart: a letter that is not found would be sent and paid for again.
+#[tokio::test]
+async fn a_letter_beside_a_turn_of_the_clis_own_is_found_by_its_mark() {
+    let note = line(
+        json!({"type":"user","origin":{"kind":"task-notification"},"message":{"role":"user",
+            "content":"<task-notification>made up</task-notification>"}}),
+    );
+    let queued = line(json!({"type":"attachment","cwd":"/any",
+        "attachment":{"type":"queued_command","commandMode":"prompt","prompt":format!("User: {LETTER}")}}));
+    let own = said("text", "свои слова", Some("end_turn"));
+    let answer = said("text", "готово", Some("end_turn"));
+    let asked = user("/any", LETTER);
+    let before = vec![
+        note.clone(),
+        own.clone(),
+        ended(),
+        asked,
+        answer.clone(),
+        ended(),
+    ];
+    let inside = vec![note, own, queued, answer.clone(), ended()];
+    // A line the owner typed into the viewer in the middle of the letter's turn does not cut it.
+    let typed = line(json!({"type":"attachment",
+        "attachment":{"type":"queued_command","commandMode":"prompt","prompt":"другое"}}));
+    let beside = vec![user("/any", LETTER), typed, answer, ended()];
+    for (name, lines) in [
+        ("outcome-own-before", before),
+        ("outcome-own-inside", inside),
+        ("outcome-own-beside", beside),
+    ] {
+        let case = Case::new(name);
+        case.mark("s");
+        case.journal("s", &lines, 60);
+        assert_eq!(case.ask(None), Outcome::Answered("готово".into()), "{name}");
+    }
+}
+
 #[tokio::test]
 async fn a_turn_that_runs_is_running_whatever_profile_is_asked() {
     let case = Case::new("outcome-running");

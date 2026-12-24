@@ -9,7 +9,8 @@ use super::{
         replay::{self, Record as Kept, Replays, Trace},
         session::grant_of,
     },
-    Cli, NativeLane, Progress, Record, Tail, claude_record, fold, lane_dir, lanes_root, ripe,
+    Cli, NativeLane, Progress, Record, Tail, claude_record, claude_said, fold, lane_dir,
+    lanes_root, ripe,
 };
 use serde_json::Value;
 use std::{
@@ -210,7 +211,7 @@ fn message(line: &str) -> Option<(String, String, u64)> {
         return None;
     }
     let v: Value = serde_json::from_str(line).ok()?;
-    let content = &v["message"]["content"];
+    let content = claude_said(&v)?;
     let words = match content.as_str() {
         Some(words) => words.to_owned(),
         None => content
@@ -227,13 +228,18 @@ fn message(line: &str) -> Option<(String, String, u64)> {
     Some((words, v["cwd"].as_str().unwrap_or_default().to_owned(), at))
 }
 
-/// The turn that starts at `lines[0]`: up to the next message of a person.
+/// The turn that starts at `lines[0]`: up to the next message that opens one. A queued message is taken into the
+/// turn that runs and does not cut it.
 fn turn(lines: &[&str]) -> Vec<Record> {
-    let mut records = lines.iter().filter_map(|line| claude_record(line));
-    let first = records.next();
-    first
-        .into_iter()
-        .chain(records.take_while(|record| *record != Record::User))
+    let opens = |line: &&str| {
+        claude_record(line) == Some(Record::User)
+            && serde_json::from_str::<Value>(line).is_ok_and(|v| v["type"] == "user")
+    };
+    let after = lines.iter().skip(1).position(opens);
+    let end = after.map_or(lines.len(), |at| at + 1);
+    lines[..end]
+        .iter()
+        .filter_map(|line| claude_record(line))
         .collect()
 }
 
