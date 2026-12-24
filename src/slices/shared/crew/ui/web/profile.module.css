@@ -2,6 +2,7 @@
   max-width: 875px;
   min-width: 0;
   container: profile / inline-size;
+  margin-bottom: 14px; /* what stands under the form keeps the step of the card's blocks */
 }
 .profile > fieldset {
   display: grid;
