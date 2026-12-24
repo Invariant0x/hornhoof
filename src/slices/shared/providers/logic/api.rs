@@ -79,10 +79,9 @@ mod vault_line;
 mod consent;
 
 use app_core::{
-    activity::{self, Source, State as ActivityState},
+    activity::{self, State as ActivityState},
     pause,
 };
-use app_platform::activity::with_beat;
 use axum::{
     Json, Router,
     body::Body,
@@ -122,15 +121,12 @@ impl Provider {
         match status {
             Some("connected") => {
                 if let Err(e) = profiles::confirm(&target.id, &mut self.draft) {
-                    activity::report(Source::Subscription, &target.id, ActivityState::Failure);
                     return (upstream(e), false);
                 }
-                activity::report(Source::Subscription, &target.id, ActivityState::Finished);
             }
             Some("waiting") => {}
             _ => {
                 self.discard(Some(&target.id));
-                activity::report(Source::Subscription, &target.id, ActivityState::Failure);
             }
         }
         (outcome(result), connected)
@@ -443,11 +439,6 @@ fn fail(status: StatusCode, message: impl Into<String>) -> Response {
     (status, Json(json!({ "error": message.into() }))).into_response()
 }
 
-/// A call that is still running tells the operations watch once a minute, so that a long honest
-/// call is not taken for silence. The beat stops after an hour: a call hung for longer goes quiet
-/// and the duty officer sees it. Only the agent id is reported.
-const BEAT: std::time::Duration = std::time::Duration::from_secs(60);
-
 /// The one answer of every slice to work asked for or cut short by a company pause.
 fn paused_response() -> Response {
     (
@@ -587,7 +578,6 @@ async fn operate(state: Shared, mut value: Value, mut task: Operation, named: bo
         provider.discard(expected);
         if let Some(id) = expected {
             state.limits.forget(id);
-            activity::report(Source::Subscription, id, ActivityState::Cancelled);
         }
         return offline();
     }
@@ -666,7 +656,6 @@ async fn operate(state: Shared, mut value: Value, mut task: Operation, named: bo
         },
         Ok(false) => {
             if pause::is_paused() {
-                activity::report(Source::Subscription, &target.id, ActivityState::Cancelled);
                 return paused_response();
             }
             if !staged {
@@ -680,7 +669,6 @@ async fn operate(state: Shared, mut value: Value, mut task: Operation, named: bo
                 }
             }
             state.clear(&target.id);
-            activity::report(Source::Subscription, &target.id, ActivityState::Waiting);
             let response = provider.login.start(&target, scope).await;
             if let Some(deadline) = provider.login.deadline() {
                 // Also release an already-verified but abandoned staging
@@ -1186,7 +1174,6 @@ async fn chat_allowed(
         Ok(true) => {}
         Ok(false) => {
             state.clear(&target.id);
-            activity::report(Source::Subscription, &target.id, ActivityState::SignIn);
             if let Err(e) = profiles::set_connected(&target.id, false) {
                 return Err(upstream(e));
             }
@@ -1195,21 +1182,21 @@ async fn chat_allowed(
         Err(_) => return Err(fail(StatusCode::BAD_GATEWAY, "Ошибка провайдера")),
     }
     if pause::paused_since(pause_gen) {
-        activity::report(Source::Agent, agent, ActivityState::Cancelled);
+        activity::report(agent, ActivityState::Cancelled);
         return Err(paused_response());
     }
     if !runtime::handles(&target.kind) {
         match room_to_launch().await {
             Ok(()) => {}
             Err(StatusCode::INSUFFICIENT_STORAGE) => {
-                activity::report(Source::Agent, agent, ActivityState::Limit);
+                activity::report(agent, ActivityState::Limit);
                 return Err(fail(
                     StatusCode::INSUFFICIENT_STORAGE,
                     "Недостаточно места в хранилище",
                 ));
             }
             Err(_) => {
-                activity::report(Source::Agent, agent, ActivityState::Failure);
+                activity::report(agent, ActivityState::Failure);
                 return Err(fail(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "Хранилище недоступно",
@@ -1259,7 +1246,6 @@ fn waiting_response(until: i64, said: &str) -> Response {
 /// The turn counted against the profile's limit; past it or at the project's threshold, 429.
 async fn charged(state: &Shared, target: &profiles::Target) -> Result<(), Response> {
     if at_threshold(state, target).await {
-        activity::report(Source::Subscription, &target.id, ActivityState::Limit);
         return Err(threshold_response());
     }
     counted(target)
@@ -1268,7 +1254,6 @@ async fn charged(state: &Shared, target: &profiles::Target) -> Result<(), Respon
 /// The turn counted against the profile's limit of turns; past it, 429.
 fn counted(target: &profiles::Target) -> Result<(), Response> {
     if profiles::charge(&target.id).is_err() {
-        activity::report(Source::Subscription, &target.id, ActivityState::Limit);
         return Err(fail(
             StatusCode::TOO_MANY_REQUESTS,
             "Лимит запросов исчерпан",
@@ -1285,7 +1270,7 @@ struct CancelGuard {
 impl Drop for CancelGuard {
     fn drop(&mut self) {
         if self.active {
-            activity::report(Source::Agent, &self.agent, ActivityState::Cancelled);
+            activity::report(&self.agent, ActivityState::Cancelled);
         }
     }
 }
@@ -1300,7 +1285,7 @@ fn chat_answer(
 ) -> Response {
     let report = |state| {
         if !managed {
-            activity::report(Source::Agent, agent, state);
+            activity::report(agent, state);
         }
     };
     match result {
@@ -1778,7 +1763,7 @@ async fn chat_turn(state: &Shared, value: Value, opening: &mut lane::Opening) ->
         return task_refused(reason);
     }
     if pause::is_paused() {
-        activity::report(Source::Agent, &agent, ActivityState::Cancelled);
+        activity::report(&agent, ActivityState::Cancelled);
         return paused_response();
     }
     let pause_gen = pause::epoch();
@@ -1799,25 +1784,20 @@ async fn chat_turn(state: &Shared, value: Value, opening: &mut lane::Opening) ->
         active: !managed,
     };
     if !managed {
-        activity::report(Source::Agent, &agent, ActivityState::Working);
+        activity::report(&agent, ActivityState::Working);
     }
     let due = lane::hand_in::due(&request) && !received;
     // F72: the letter is marked just before its client is asked.
     let mut sent = |trace| replay.as_mut().map_or(Ok(()), |guard| guard.sent(trace));
     let works = task.is_some();
-    // Every way of calling a model (OpenCode, Codex, Claude, the others) beats while it runs.
-    let result = with_beat(
-        Some(&agent),
-        BEAT,
-        chat::reply(
-            &target,
-            request,
-            &state.runtime,
-            &state.codex,
-            &state.lanes,
-            &turn,
-            (task, &mut sent),
-        ),
+    let result = chat::reply(
+        &target,
+        request,
+        &state.runtime,
+        &state.codex,
+        &state.lanes,
+        &turn,
+        (task, &mut sent),
     )
     .await;
     cancel_guard.active = false;
@@ -1865,7 +1845,7 @@ async fn chat_turn(state: &Shared, value: Value, opening: &mut lane::Opening) ->
     }
     if pause::paused_since(pause_gen) {
         if !managed {
-            activity::report(Source::Agent, &agent, ActivityState::Cancelled);
+            activity::report(&agent, ActivityState::Cancelled);
         }
         return paused_started_response();
     }

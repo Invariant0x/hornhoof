@@ -16,10 +16,7 @@ use super::{
     session::{grant_of, private_in},
     task_copy,
 };
-use app_core::{
-    activity::{self, Source, State},
-    pause,
-};
+use app_core::pause;
 use serde_json::Value;
 use std::{
     collections::HashMap,
@@ -1737,15 +1734,7 @@ impl NativeLane {
         if let Some(kind) = super::consent::seen(self, self.cli.name(), true).await {
             return Err(super::consent::refusal(kind));
         }
-        let result = self.turn_of(text, sent).await;
-        // The operations watch hears of a turn that failed, and of one that worked again. A busy
-        // lane and a pause are neither.
-        match &result {
-            Ok(_) => activity::report(Source::Terminal, &self.agent, State::Recovered),
-            Err(e) if e == BUSY || e == PAUSED || super::consent::refused(e).is_some() => {}
-            Err(_) => activity::report(Source::Terminal, &self.agent, State::Failure),
-        }
-        result
+        self.turn_of(text, sent).await
     }
 
     async fn turn_of(&self, text: &str, sent: &mut Sent<'_>) -> Result<String, String> {
@@ -2639,7 +2628,6 @@ impl Lanes {
             if fit {
                 // It ended by itself (the CLI exited or its session is gone): not an idle end. Its mark
                 // goes with it (H2b: its own token, never this turn's).
-                activity::report(Source::Terminal, agent, State::Offline);
                 existing.end_mark().await;
             } else {
                 existing.stop().await;
@@ -2670,13 +2658,11 @@ impl Lanes {
                     m.remove(&key);
                 }
                 self.map.lock().await.insert(key, lane.clone());
-                activity::report(Source::Terminal, agent, State::Recovered);
                 let fresh = lane.cli != Cli::Antigravity || lane.agy_conversation().is_none();
                 Ok((lane, fresh))
             }
             Err(e) => {
                 self.mark(key, End::Unavailable);
-                activity::report(Source::Terminal, agent, State::Failure);
                 Err(e)
             }
         }
@@ -2709,7 +2695,6 @@ impl Lanes {
             if map.get(&key).is_some_and(|l| Arc::ptr_eq(l, &lane)) {
                 map.remove(&key);
                 self.mark(key.clone(), End::Stopped);
-                activity::report(Source::Terminal, agent, State::Offline);
             }
         }
         match self.ended.lock().ok().and_then(|m| m.get(&key).copied()) {

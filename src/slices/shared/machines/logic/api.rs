@@ -50,10 +50,9 @@ mod transport;
 
 use app_core::{
     access::{Access, Principal, Publication},
-    activity::{self, Source},
-    pause,
+    activity, pause,
 };
-use app_platform::activity::{Turn, with_beat};
+use app_platform::activity::Turn;
 use app_platform::operations::OperationError;
 use app_platform::ports::Port;
 use app_platform::work::{Liveness, MachineOfMember, Refusal, run_allowed};
@@ -1063,29 +1062,24 @@ fn named(effort: &Value) -> bool {
         .as_str()
         .is_some_and(|v| !v.is_empty() && v != "auto")
 }
-/// A call that is still running tells the operations watch once a minute, so that a long honest
-/// call is not taken for silence. The beat stops after an hour: a call hung for longer goes quiet
-/// and the duty officer sees it. Only the agent id is reported.
-const BEAT: std::time::Duration = std::time::Duration::from_secs(60);
-
 struct AgentActivity(Option<String>);
 impl AgentActivity {
     fn start(agent: Option<String>) -> Self {
         if let Some(id) = agent.as_deref() {
-            activity::report(Source::Agent, id, activity::State::Working);
+            activity::report(id, activity::State::Working);
         }
         Self(agent)
     }
     fn finish(mut self, state: activity::State) {
         if let Some(id) = self.0.take() {
-            activity::report(Source::Agent, &id, state);
+            activity::report(&id, state);
         }
     }
 }
 impl Drop for AgentActivity {
     fn drop(&mut self) {
         if let Some(id) = self.0.take() {
-            activity::report(Source::Agent, &id, activity::State::Cancelled);
+            activity::report(&id, activity::State::Cancelled);
         }
     }
 }
@@ -1569,7 +1563,7 @@ async fn proxy(
         && let Some(refusal) = caps::held(&dir, &crew, &id, request, (judge, user)).await
     {
         if let Some(agent) = chat_agent.as_deref() {
-            activity::report(Source::Agent, agent, activity::State::Limit);
+            activity::report(agent, activity::State::Limit);
         }
         return Ok((StatusCode::TOO_MANY_REQUESTS, Json(refusal)));
     }
@@ -1578,7 +1572,6 @@ async fn proxy(
         return Err(Error::PAUSED);
     }
     let guard = AgentActivity::start(chat_agent.clone());
-    let beat_for = guard.0.clone();
     let through = FleetThrough {
         id: &id,
         live,
@@ -1588,8 +1581,8 @@ async fn proxy(
         crew,
         call,
     };
-    let _turn = counted(beat_for.as_deref())?;
-    let mut result = with_beat(beat_for.as_deref(), BEAT, through_the_fleet(&dir, through)).await;
+    let _turn = counted(chat_agent.as_deref())?;
+    let mut result = through_the_fleet(&dir, through).await;
     // Nothing is typed while the ship is paused, so its view says so.
     if session
         && pause::is_paused()

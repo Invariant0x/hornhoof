@@ -21,7 +21,7 @@ const START_WAIT: Duration = Duration::from_secs(30);
 const EXPIRY: Duration = Duration::from_secs(600);
 // Short in tests so the real expiry path (the timer that releases a staged login) can run.
 #[cfg(test)]
-const EXPIRY: Duration = Duration::from_secs(3);
+pub(super) const EXPIRY: Duration = Duration::from_secs(3);
 
 #[derive(Clone, PartialEq, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

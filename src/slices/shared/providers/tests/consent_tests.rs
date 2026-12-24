@@ -9,7 +9,7 @@ use super::super::{
     runtime::terminal,
 };
 use super::*;
-use app_core::activity::{self, Source, State};
+use app_core::activity::{self, State};
 use axum::{body::to_bytes, http::StatusCode};
 use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf, sync::Arc};
 
@@ -104,10 +104,10 @@ async fn attach(app: &Shared, rig: &Rig) -> Value {
     mirror::handle_for(app, &rig.target, v).await.unwrap()
 }
 
-fn signal(source: Source, agent: &str) -> Option<State> {
+fn signal(agent: &str) -> Option<State> {
     activity::snapshot()
         .into_iter()
-        .find(|s| s.source == source && s.subject == agent)
+        .find(|s| s.agent == agent)
         .map(|s| s.state)
 }
 
@@ -142,8 +142,6 @@ async fn the_consent_screen_waits_for_the_owner_and_the_line_comes_back_live_wit
         "the server answered the owner's screen"
     );
     assert_eq!(rig.file("requests"), None);
-    // Not a failure of the line for the operations watch.
-    assert_ne!(signal(Source::Terminal, "mira"), Some(State::Failure));
 
     // The mirror tells the owner's action and keeps profile, agent and model.
     let a = attach(&app, &rig).await;
@@ -168,7 +166,7 @@ async fn the_consent_screen_waits_for_the_owner_and_the_line_comes_back_live_wit
         serde_json::from_slice::<Value>(&body).unwrap(),
         json!({"error":"owner_action_required","kind":"terms"})
     );
-    assert_eq!(signal(Source::Agent, "consent-agent"), Some(State::Waiting));
+    assert_eq!(signal("consent-agent"), Some(State::Waiting));
 
     // The owner answers in the terminal; the screen goes and the line is live again.
     press_enter_as_the_owner(&lane).await;

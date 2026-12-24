@@ -16,7 +16,7 @@ use std::{
 };
 
 use app_core::access::{Access, Delegated, Principal};
-use app_platform::system::{self, System};
+use app_platform::system::System;
 use axum::{
     Extension, Json, Router,
     body::Bytes,
@@ -306,7 +306,7 @@ fn read_active(canon: &super::Dir) -> Result<Option<Value>, Refusal> {
     }
 }
 
-/// Mode of a decision record: as the system helpers left it under the usual umask (readable by the check).
+/// Mode of a decision record and of the active edition: readable by the check.
 const RECORD_MODE: u32 = 0o644;
 
 fn approval_of(id: &str) -> String {
@@ -340,9 +340,10 @@ fn activate(canon: &super::Dir, record: &Value) -> io::Result<()> {
         "release_id": record["release_id"], "since": record["approved_at"],
         "approved_by": record["approved_by"], "history_line": record["history_line"],
     });
-    system::replace_file(
-        &canon.join("active.json")?,
+    canon.write(
+        "active.json",
         &serde_json::to_vec_pretty(&active).map_err(io::Error::other)?,
+        RECORD_MODE,
     )
 }
 

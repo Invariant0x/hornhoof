@@ -57,7 +57,8 @@ pub struct Chain {
     pub lines: Vec<Line>,
     /// The hash of every line as written, in order: `hashes[seq - 1]`.
     hashes: Vec<String>,
-    tail: Option<String>,
+    /// The file as read: the next link is written after it.
+    text: String,
 }
 
 impl Chain {
@@ -103,7 +104,7 @@ pub fn read(canon: &Dir) -> Result<Chain, Broken> {
             return Ok(Chain {
                 lines: vec![],
                 hashes: vec![],
-                tail: None,
+                text: String::new(),
             });
         }
         Err(e) => return Err(broken(0, format!("история не читается: {e}"))),
@@ -139,11 +140,10 @@ pub fn read(canon: &Dir) -> Result<Chain, Broken> {
         lines.push(line);
     }
     let hashes = rows.iter().map(|row| digest(row)).collect();
-    let tail = rows.last().map(|row| (*row).to_owned());
     Ok(Chain {
         lines,
         hashes,
-        tail,
+        text,
     })
 }
 
@@ -160,12 +160,13 @@ pub fn append(canon: &Dir, at: u64, entry: Entry) -> Result<(Line, Anchor), Brok
         expected_active: entry.expected_active,
         code: entry.code,
         count: entry.count,
-        prev: chain.tail.as_deref().map(digest),
+        prev: chain.hashes.last().cloned(),
     };
     let raw = serde_json::to_string(&line).map_err(|e| broken(0, e.to_string()))?;
+    // Written whole: half a line left by a full disk would close the history to every later decision.
+    let text = format!("{}{raw}\n", chain.text);
     canon
-        .join(HISTORY)
-        .and_then(|path| app_platform::system::append_line(&path, &raw))
+        .write(HISTORY, text.as_bytes(), 0o644)
         .map_err(|e| broken(0, format!("история не пишется: {e}")))?;
     let anchor = Anchor {
         seq: line.seq,

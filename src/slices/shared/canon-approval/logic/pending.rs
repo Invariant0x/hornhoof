@@ -1,7 +1,6 @@
 //! `canon/pending.json`: refusals over the hourly limit that are not yet in the chain, by principal. They are kept on
 //! disk, so a restart or a kill loses none of them; the next window of the principal, or the next start of the server,
 //! writes them as one `suppressed` link.
-use app_platform::system;
 use std::{collections::BTreeMap, io};
 
 use super::super::Dir;
@@ -24,8 +23,9 @@ pub fn store(canon: &Dir, counts: &BTreeMap<String, u64>) -> io::Result<()> {
             _ => Ok(()),
         };
     }
-    system::replace_file(
-        &canon.join(FILE)?,
+    canon.write(
+        FILE,
         &serde_json::to_vec(counts).map_err(io::Error::other)?,
+        0o644,
     )
 }

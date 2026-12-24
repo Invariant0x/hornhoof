@@ -9,19 +9,10 @@ use super::{
     presence,
     registry::Registry,
 };
-use app_core::{
-    activity::{self, Source, State as ActivityState},
-    pause,
-};
+use app_core::pause;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use rand_core::{OsRng, RngCore};
-use std::{
-    collections::HashMap,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
-    },
-};
+use std::sync::{Arc, Mutex};
 use tokio::{
     io::AsyncReadExt,
     sync::{Mutex as AsyncMutex, mpsc, watch},
@@ -39,8 +30,6 @@ const IDLE: Duration = Duration::from_secs(2);
 const WAKE: &str = "dumpsys power 2>/dev/null | grep -q mWakefulness=Awake || { input keyevent KEYCODE_WAKEUP; sleep 1; }";
 /// An access unit delimiter: ends the picture before it, so the browser need not wait for the next one.
 const WHOLE: &[u8] = &[0, 0, 0, 1, 9, 0x10];
-const ADB_SUBJECT: &str = "adb";
-const MAX_FAULTED: usize = 64;
 
 /// Production delegates to `app_core::pause`; unit tests inject an isolated counter so parallel tests never interfere.
 #[derive(Clone, Default)]
@@ -127,8 +116,6 @@ pub(super) struct Bridge {
     pub(super) linked: Option<super::machines::Linked>,
     /// The lines of agents that ask this computer for the phones.
     pub(super) lines: super::lines::Lines,
-    faulted: Arc<Mutex<HashMap<String, (u64, ActivityState)>>>,
-    faulted_seq: Arc<AtomicU64>,
 }
 pub(super) struct Lease {
     owner: String,
@@ -264,8 +251,6 @@ impl Bridge {
             fleet: Arc::new(Silent),
             linked: None,
             lines: Default::default(),
-            faulted: Arc::default(),
-            faulted_seq: Arc::default(),
         };
         bridge.connect();
         bridge
@@ -292,112 +277,8 @@ impl Bridge {
         }
     }
 
-    fn report_fault(&self, subject: &str, state: ActivityState) {
-        activity::report(Source::Phone, subject, state);
-        if let Ok(mut faulted) = self.faulted.lock() {
-            if !faulted.contains_key(subject)
-                && faulted.len() >= MAX_FAULTED
-                && let Some(evict) = faulted
-                    .iter()
-                    .filter(|(k, _)| k.as_str() != ADB_SUBJECT)
-                    .min_by_key(|(_, (seq, _))| *seq)
-                    .map(|(k, _)| k.clone())
-            {
-                faulted.remove(&evict);
-            }
-            let seq = self.faulted_seq.fetch_add(1, Ordering::Relaxed);
-            faulted.insert(subject.to_owned(), (seq, state));
-        }
-    }
-
-    fn recover_subject(&self, subject: &str) {
-        let existed = self
-            .faulted
-            .lock()
-            .ok()
-            .and_then(|mut faulted| faulted.remove(subject))
-            .is_some();
-        if existed {
-            activity::report(Source::Phone, subject, ActivityState::Recovered);
-        }
-    }
-
-    fn recover_discovery(&self, devices: &[Device]) {
-        let paused = self.pause.is_paused();
-        let recovered: Vec<String> = {
-            let Ok(mut faulted) = self.faulted.lock() else {
-                return;
-            };
-            let to_recover: Vec<String> = faulted
-                .iter()
-                .filter(|(subject, (_, state))| {
-                    subject.as_str() == ADB_SUBJECT
-                        || (!paused && *state == ActivityState::Cancelled)
-                        || !devices.iter().any(|d| d.id == subject.as_str())
-                })
-                .map(|(subject, _)| subject.clone())
-                .collect();
-            for subject in &to_recover {
-                faulted.remove(subject);
-            }
-            to_recover
-        };
-        for subject in recovered {
-            activity::report(Source::Phone, &subject, ActivityState::Recovered);
-        }
-    }
-
-    fn report_discovery_error(&self, err: Error) {
-        let state = match err {
-            Error::Timeout => ActivityState::Timeout,
-            Error::Unavailable => ActivityState::Offline,
-            _ => ActivityState::Failure,
-        };
-        self.report_fault(ADB_SUBJECT, state);
-    }
-
-    fn report_device_error(&self, device_id: &str, lease: &Lease, err: Error) {
-        if self.pause.paused_since(lease.pause_epoch) {
-            self.report_fault(device_id, ActivityState::Cancelled);
-            return;
-        }
-        let state = match err {
-            Error::Timeout => ActivityState::Timeout,
-            Error::Unavailable | Error::Changed => ActivityState::Offline,
-            Error::Unverified | Error::Screen | Error::Photo | Error::Share => {
-                ActivityState::Failure
-            }
-            Error::Denied
-            | Error::Invalid
-            | Error::Gone
-            | Error::Busy
-            | Error::NotAllowed
-            | Error::Unknown
-            | Error::PhoneBusy
-            | Error::SessionGone
-            | Error::Stopped
-            | Error::NotThere(_)
-            | Error::NoKey
-            | Error::Code
-            | Error::NotSeen
-            | Error::PairedUnseen
-            | Error::NoQr => return,
-            Error::Text | Error::Delivered => return,
-        };
-        self.report_fault(device_id, state);
-    }
-
     pub async fn list(&self) -> Result<Vec<Device>> {
-        match self.adb.list(&self.salt).await {
-            Ok(devices) => {
-                self.recover_discovery(&devices);
-                Ok(devices)
-            }
-            Err(err) => {
-                self.report_discovery_error(err);
-                Err(err)
-            }
-        }
+        self.adb.list(&self.salt).await
     }
 
     /// An id that is not of the allowed list, whatever its form, is not a phone here (Changed, never Invalid).
@@ -409,7 +290,6 @@ impl Bridge {
             if let Some(old) = self.current.lock().map_err(|_| Error::Gone)?.take() {
                 old.revoke();
             }
-            self.report_fault(device, ActivityState::Cancelled);
             return Err(Error::Gone);
         }
         let lease = Arc::new(Lease::new(owner, draft, self.pause.epoch()));
@@ -430,17 +310,9 @@ impl Bridge {
             .run(state.expires, &self.pause, self.adb.list(&self.salt))
             .await
         {
-            Ok(devices) => {
-                self.recover_discovery(&devices);
-                devices
-            }
+            Ok(devices) => devices,
             Err(err) => {
                 self.clear_lease(&lease.id);
-                if self.pause.paused_since(lease.pause_epoch) {
-                    self.report_fault(device, ActivityState::Cancelled);
-                } else if err != Error::Gone {
-                    self.report_discovery_error(err);
-                }
                 return Err(err);
             }
         };
@@ -456,13 +328,9 @@ impl Bridge {
             .run(state.expires, &self.pause, self.adb.bind_device(current))
             .await
         {
-            Ok(binding) => {
-                self.recover_subject(device);
-                binding
-            }
+            Ok(binding) => binding,
             Err(err) => {
                 self.clear_lease(&lease.id);
-                self.report_device_error(device, &lease, err);
                 return Err(err);
             }
         };
@@ -508,26 +376,21 @@ impl Bridge {
         drop(state);
         if lease.is_revoked(&self.pause) {
             self.clear_lease(&lease.id);
-            if self.pause.paused_since(lease.pause_epoch) {
-                self.report_fault(&binding.device.id, ActivityState::Cancelled);
-            }
             return Err(Error::Gone);
         }
         Ok((lease, binding, draft, expires))
     }
 
-    fn failed(&self, lease: &Lease, device_id: &str, err: Error) -> Error {
+    fn failed(&self, lease: &Lease, err: Error) -> Error {
         if lease.is_revoked(&self.pause) {
             self.clear_lease(&lease.id);
         }
-        self.report_device_error(device_id, lease, err);
         err
     }
 
     /// One picture, for a browser or a phone that cannot do video.
     pub async fn frame(&self, owner: &str, id: &str) -> Result<Vec<u8>> {
         let (lease, binding, _, expires) = self.screen(owner, id).await?;
-        let device_id = binding.device.id.clone();
         let png = lease
             .run(expires, &self.pause, async {
                 let png = self.adb.image(binding.device.transport).await?;
@@ -535,8 +398,7 @@ impl Bridge {
                 Ok(png)
             })
             .await
-            .map_err(|err| self.failed(&lease, &device_id, err))?;
-        self.recover_subject(&device_id);
+            .map_err(|err| self.failed(&lease, err))?;
         lease.state.lock().await.expires = Instant::now() + TTL;
         Ok(png)
     }
@@ -572,12 +434,11 @@ impl Bridge {
         id: &str,
     ) -> Result<((u32, u32), mpsc::Receiver<Vec<u8>>)> {
         let (lease, binding, ..) = self.screen(owner, id).await?;
-        let device_id = binding.device.id.clone();
         let binding = self.rebind(&lease, binding).await.map_err(|err| {
             // Another phone, or none, is behind the transport now: nothing more goes to it.
             if err == Error::Changed {
                 lease.revoke();
-                return self.failed(&lease, &device_id, err);
+                return self.failed(&lease, err);
             }
             err
         })?;
@@ -629,12 +490,8 @@ impl Bridge {
         // Held while the command goes: the lock is fair, so presses reach the phone in order.
         let mut state = lease.state.lock().await;
         let binding = state.bound.clone().ok_or(Error::Gone)?;
-        let device_id = binding.device.id.clone();
         if lease.is_revoked(&self.pause) {
             self.clear_lease(&lease.id);
-            if self.pause.paused_since(lease.pause_epoch) {
-                self.report_fault(&device_id, ActivityState::Cancelled);
-            }
             return Err(Error::Gone);
         }
         if matches!(op, Operation::Draft { .. }) && !state.draft {
@@ -644,24 +501,13 @@ impl Bridge {
         lease
             .run(state.expires, &self.pause, work)
             .await
-            .map_err(|err| self.failed(&lease, &device_id, err))?;
-        self.recover_subject(&device_id);
+            .map_err(|err| self.failed(&lease, err))?;
         state.expires = Instant::now() + TTL;
         Ok(())
     }
 
     #[cfg(test)]
-    pub(super) fn debug_state_counts(&self) -> (bool, usize) {
-        let has_lease = self.current.lock().map(|g| g.is_some()).unwrap_or(false);
-        let faulted = self.faulted.lock().map(|g| g.len()).unwrap_or(0);
-        (has_lease, faulted)
-    }
-
-    #[cfg(test)]
-    pub(super) fn debug_faulted_contains(&self, subject: &str) -> bool {
-        self.faulted
-            .lock()
-            .map(|g| g.contains_key(subject))
-            .unwrap_or(false)
+    pub(super) fn debug_holds_lease(&self) -> bool {
+        self.current.lock().map(|g| g.is_some()).unwrap_or(false)
     }
 }

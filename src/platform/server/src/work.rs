@@ -7,7 +7,7 @@ pub mod stopping;
 use crate::{documents, facts::Seat, storage::Store};
 use app_core::{
     access::{Access, Principal, Publication},
-    activity::{self, Source, State},
+    activity::{self, State},
     pause,
 };
 use axum::{
@@ -33,7 +33,7 @@ const MAX_ID_LEN: usize = 128;
 const MAX_PROFILE_LEN: usize = 64;
 const MAX_CHAT_HISTORY: usize = 200;
 const MAX_REQUEST_ID_LEN: usize = 80;
-const PAUSE_POLL_INTERVAL: Duration = Duration::from_millis(25);
+const PAUSE_POLL_INTERVAL: Duration = Duration::from_millis(250);
 
 /// Pure per-slice instruction compiler registered via the optional
 /// `instructions.rs` feature build convention.
@@ -171,7 +171,7 @@ impl InFlightGuard {
             return None;
         }
         drop(active);
-        activity::report(Source::Agent, subject, State::Working);
+        activity::report(subject, State::Working);
         Some(Self {
             in_flight: in_flight.clone(),
             subject: subject.to_owned(),
@@ -181,14 +181,14 @@ impl InFlightGuard {
 
     fn finish(mut self, state: State) {
         self.finished = true;
-        activity::report(Source::Agent, &self.subject, state);
+        activity::report(&self.subject, state);
     }
 }
 
 impl Drop for InFlightGuard {
     fn drop(&mut self) {
         if !self.finished {
-            activity::report(Source::Agent, &self.subject, State::Cancelled);
+            activity::report(&self.subject, State::Cancelled);
         }
         let mut active = self
             .in_flight
@@ -442,7 +442,7 @@ impl Dispatch {
 
         let guard = InFlightGuard::try_start(&self.in_flight, &bound.worker.id)
             .ok_or(DeliveryError::Status(StatusCode::LOCKED))?;
-        let outcome = self.send_internal(&uri, body, generation, None).await;
+        let outcome = self.send_internal(&uri, body, generation).await;
 
         match outcome {
             Ok((status, bytes)) => {
@@ -505,11 +505,10 @@ impl Dispatch {
                 guard.finish(State::Cancelled);
                 Err(DeliveryError::Interrupted)
             }
-            Err(err) => Err(DeliveryError::Status(finish_dispatch_error(
-                guard,
-                err,
-                remote_machine,
-            ))),
+            Err(DispatchError::Transport(status)) => {
+                guard.finish(state_for_error(status, remote_machine));
+                Err(DeliveryError::Status(status))
+            }
         }
     }
 
@@ -607,7 +606,6 @@ impl Dispatch {
         uri: &str,
         body: String,
         generation: u64,
-        limit: Option<Duration>,
     ) -> Result<(StatusCode, Vec<u8>), DispatchError> {
         let mut request = Request::builder()
             .method(Method::POST)
@@ -622,20 +620,10 @@ impl Dispatch {
         request.extensions_mut().insert(local_owner_access());
         request.extensions_mut().insert(self.publication.clone());
 
-        // A turn has no term (`None`); only a look at a binding does.
-        let deadline = async {
-            match limit {
-                Some(limit) => tokio::time::sleep(limit).await,
-                None => std::future::pending().await,
-            }
-        };
-        tokio::pin!(deadline);
-
         let router = self.router.clone();
         let response = tokio::select! {
             biased;
             _ = wait_paused_since(generation) => return Err(DispatchError::Paused),
-            _ = &mut deadline => return Err(DispatchError::Timeout),
             res = router.oneshot(request) => {
                 res.map_err(|_| DispatchError::Transport(StatusCode::BAD_GATEWAY))?
             }
@@ -645,7 +633,6 @@ impl Dispatch {
         let bytes = tokio::select! {
             biased;
             _ = wait_paused_since(generation) => return Err(DispatchError::Paused),
-            _ = &mut deadline => return Err(DispatchError::Timeout),
             res = to_bytes(response.into_body(), crate::BODY_BYTES) => {
                 res.map_err(|_| DispatchError::Transport(StatusCode::BAD_GATEWAY))?
             }
@@ -657,29 +644,7 @@ impl Dispatch {
 
 enum DispatchError {
     Paused,
-    Timeout,
     Transport(StatusCode),
-}
-
-fn finish_dispatch_error(
-    guard: InFlightGuard,
-    err: DispatchError,
-    remote_machine: bool,
-) -> StatusCode {
-    match err {
-        DispatchError::Paused => {
-            guard.finish(State::Cancelled);
-            StatusCode::SERVICE_UNAVAILABLE
-        }
-        DispatchError::Timeout => {
-            guard.finish(State::Timeout);
-            StatusCode::GATEWAY_TIMEOUT
-        }
-        DispatchError::Transport(status) => {
-            guard.finish(state_for_error(status, remote_machine));
-            status
-        }
-    }
 }
 
 fn local_owner_access() -> Access {
@@ -1523,7 +1488,7 @@ mod tests {
     fn agent_state(agent_id: &str) -> Option<State> {
         activity::snapshot()
             .into_iter()
-            .find(|s| s.source == Source::Agent && s.subject == agent_id)
+            .find(|s| s.agent == agent_id)
             .map(|s| s.state)
     }
 

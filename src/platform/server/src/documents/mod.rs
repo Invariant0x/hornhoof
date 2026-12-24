@@ -165,22 +165,6 @@ fn read(store: &Store) -> Result<Arc<Project>, Failure> {
     cache::load(store).map(Option::unwrap_or_default)
 }
 
-/// Operational view of the current project. Excludes prompts, transcripts,
-/// connection details, account records, attachments and private documents.
-#[allow(dead_code)]
-pub fn working_set() -> Option<Value> {
-    working_set_from(&Store::configured())
-}
-
-#[allow(dead_code)]
-fn working_set_from(store: &Store) -> Option<Value> {
-    let project = read(store).ok()?;
-    let view = project.view();
-    let mut set = crate::catalog::get().working_set(&view)?;
-    set["revision"] = json!(project.revision);
-    Some(set)
-}
-
 /// Principals whose id starts with this prefix act for a crew member inside a
 /// server worker. HTTP sessions never carry it: `change` and `transaction`
 /// reject such ids, so only in-process callers of [`commit_as`] can use it.

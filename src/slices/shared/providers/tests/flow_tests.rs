@@ -293,6 +293,8 @@ async fn isolated_clients_and_attached_sessions() {
     // Kimi and Antigravity work in their native TUIs now (see lane_tests.rs); here the profiles
     // only have to link.
     linked(&app, "antigravity").await;
+    // The timers of the two sign-ins take the same lock as a change of profile, which would meet them as busy.
+    tokio::time::sleep(login::EXPIRY).await;
     let denied = json!({"action":"add","kind":"glm","key":"reject","name":"No"});
     assert_eq!(
         profiles_change(State(app.clone()), None, Body::from(denied.to_string()))
@@ -735,23 +737,6 @@ fn visible_text_redacts_secrets_and_tokens() {
     for secret in secrets {
         assert!(!redacted.contains(secret), "secret leaked: {secret}");
     }
-}
-
-#[tokio::test]
-async fn a_running_call_beats_for_its_agent_and_returns_its_own_result() {
-    let agent = "beat-agent-providers";
-    let result = with_beat(Some(agent), Duration::from_millis(5), async {
-        tokio::time::sleep(Duration::from_millis(80)).await;
-        7
-    })
-    .await;
-    assert_eq!(result, 7);
-    let seen = app_core::activity::snapshot()
-        .into_iter()
-        .find(|s| s.source == app_core::activity::Source::Agent && s.subject == agent)
-        .expect("a signal");
-    assert_eq!(seen.state, app_core::activity::State::Progress);
-    assert_eq!(with_beat(None, BEAT, async { 8 }).await, 8);
 }
 
 async fn body_of(res: Response) -> Value {

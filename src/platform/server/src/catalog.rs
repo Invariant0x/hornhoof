@@ -100,18 +100,6 @@ impl Catalog {
             .map(|(_, address)| (*address).to_owned())
     }
 
-    pub fn working_set(&self, view: &View) -> Option<Value> {
-        let mut merged = serde_json::Map::new();
-        for (_, facts) in &self.facts {
-            if let Some(contribute) = facts.working_set
-                && let Value::Object(part) = contribute(view)?
-            {
-                merged.extend(part);
-            }
-        }
-        Some(Value::Object(merged))
-    }
-
     pub fn session_users(
         &self,
         store: &crate::storage::Store,
@@ -412,22 +400,6 @@ pub(crate) mod test_facts {
         ..Facts::NONE
     };
 
-    fn rows(rows: &Value, keys: &[&str]) -> Vec<Value> {
-        rows.as_array()
-            .into_iter()
-            .flatten()
-            .map(|row| {
-                let mut result = serde_json::json!({});
-                for key in keys {
-                    if let Some(v) = row.get(*key) {
-                        result[*key] = v.clone();
-                    }
-                }
-                result
-            })
-            .collect()
-    }
-
     fn locale(value: &Value) -> Option<String> {
         value
             .get("locale")
@@ -477,13 +449,6 @@ pub(crate) mod test_facts {
         })
     }
 
-    fn working_set(view: &View) -> Option<Value> {
-        let crew = view.get("shared/crew")?;
-        Some(serde_json::json!({
-            "members": rows(&crew["members"], &["id", "kind"]),
-        }))
-    }
-
     /// Ready answers about the members the platform's tests name. Whom crew binds, and where, is its own rule
     /// and is tested there.
     fn seat(crew: &CrewSnapshot, member: &Value) -> Option<Seat> {
@@ -513,7 +478,6 @@ pub(crate) mod test_facts {
     const CREW: Facts = Facts {
         seat: Some(seat),
         crew_view: Some(crew_view),
-        working_set: Some(working_set),
         ..Facts::NONE
     };
 

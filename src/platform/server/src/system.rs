@@ -98,10 +98,6 @@ impl System {
         &self.dir
     }
 
-    pub fn canon(&self) -> PathBuf {
-        self.dir.join("canon")
-    }
-
     pub fn owner(&self) -> io::Result<Option<Owner>> {
         match fs::read(self.dir.join(OWNER)) {
             Ok(bytes) => serde_json::from_slice(&bytes)
@@ -270,22 +266,8 @@ fn sync_dir(path: &Path) -> io::Result<()> {
     }
 }
 
-/// Creates the file only if it does not exist (`AlreadyExists` otherwise): a record is never overwritten.
-pub fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    sync_dir(path)
-}
-
 /// Replaces the file whole through a sibling and a rename: a reader sees the old file or the new one, never half.
-pub fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     const MAX_TMP_ATTEMPTS: usize = 64;
     static SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -336,19 +318,6 @@ pub fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
         let _ = fs::remove_file(&sibling);
     }
     result
-}
-
-/// Appends one line (the caller gives it without the newline) and syncs.
-pub fn append_line(path: &Path, line: &str) -> io::Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let mut file = fs::OpenOptions::new()
-        .append(true)
-        .create(true)
-        .open(path)?;
-    file.write_all(format!("{line}\n").as_bytes())?;
-    file.sync_all()
 }
 
 #[cfg(test)]
@@ -569,24 +538,5 @@ mod tests {
             );
         }
         assert_eq!(system.sources().unwrap(), vec!["proj-b"]);
-    }
-
-    #[test]
-    fn a_record_is_never_overwritten_and_a_line_is_never_lost() {
-        let temp = temp("files");
-        let dir = temp.0.clone();
-        let file = dir.join("a/record.json");
-        write_new(&file, b"one").unwrap();
-        assert_eq!(
-            write_new(&file, b"two").unwrap_err().kind(),
-            io::ErrorKind::AlreadyExists
-        );
-        assert_eq!(fs::read(&file).unwrap(), b"one");
-        replace_file(&file, b"three").unwrap();
-        assert_eq!(fs::read(&file).unwrap(), b"three");
-        let log = dir.join("log.jsonl");
-        append_line(&log, "x").unwrap();
-        append_line(&log, "y").unwrap();
-        assert_eq!(fs::read_to_string(&log).unwrap(), "x\ny\n");
     }
 }

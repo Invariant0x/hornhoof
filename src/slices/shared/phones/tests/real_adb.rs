@@ -90,11 +90,7 @@ async fn a_real_usb_phone_is_found_bound_and_released_over_loopback() {
         stopped.status().is_success(),
         "the session was not released"
     );
-    assert!(!bridge.debug_state_counts().0, "a lease is left after stop");
-    assert!(
-        !bridge.debug_faulted_contains(&id),
-        "the phone is marked faulted after stop"
-    );
+    assert!(!bridge.debug_holds_lease(), "a lease is left after stop");
     // The old token is refused before any call to the phone is made.
     let frame = request(Method::POST, "/frame", json!({"session": session}));
     let refused = app.oneshot(frame).await.unwrap();

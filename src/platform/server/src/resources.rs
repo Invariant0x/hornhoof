@@ -259,15 +259,11 @@ impl Resources {
 
     // -- folders -------------------------------------------------------------------------------------------------
 
-    fn absolute(&self, path: PathBuf) -> io::Result<PathBuf> {
-        std::path::absolute(path)
-    }
-
     fn data_root(&self) -> io::Result<PathBuf> {
         let base = (self.lookup)("APP_DATA_DIR")
             .filter(|v| !v.is_empty())
             .map_or_else(|| PathBuf::from("target/local-data"), PathBuf::from);
-        self.absolute(base)
+        std::path::absolute(base)
     }
 
     /// The folder name the storage gives a slice's records: the storage's own rule, not a copy of it.
