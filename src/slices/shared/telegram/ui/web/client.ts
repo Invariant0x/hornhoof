@@ -75,7 +75,7 @@ export function client(endpoint: string) {
   const call = (path: string, method = "GET", body?: unknown) =>
     api<unknown>(endpoint + path, { method, body: body === undefined ? undefined : JSON.stringify(body) });
   return {
-    overview: async () => parseOverview(await call("")),
+    overview: async (signal?: AbortSignal) => parseOverview(await api<unknown>(endpoint, { signal })),
     connect: (token: string) => call("/bot", "PUT", { token }),
     disconnect: () => call("/bot", "DELETE"),
     nick: (member: string, nick: string) => call(`/nick/${encodeURIComponent(member)}`, "PUT", { nick }),
