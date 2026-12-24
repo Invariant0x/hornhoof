@@ -34,9 +34,7 @@ fn node() -> PathBuf {
 }
 
 fn room(bytes: u64) -> bool {
-    app_platform::storage::Store::configured()
-        .ensure_headroom(bytes)
-        .is_ok()
+    app_platform::storage::Store::configured().disk_has(bytes)
 }
 
 fn trial() -> Trial {

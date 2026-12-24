@@ -1,4 +1,4 @@
-//! Per-root write serialization and cached quota accounting shared across
+//! Per-root write serialization and the last finished usage measurement, shared across
 //! independent [`Store`](super::Store) handles within the same process.
 
 use std::collections::{HashMap, HashSet};
@@ -6,20 +6,12 @@ use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::SystemTime;
 
 use super::retention::{
     CleanupReport, InodeId, MAX_WALK_ENTRIES, RetentionPolicy, measure_dir_usage,
     measure_private_usage, run_bounded_cleanup,
 };
-
-/// Re-scan large trees at most once per interval on hot-path writes unless
-/// pressure, mtime change, or explicit refresh forces an earlier scan.
-pub(super) const HOT_PATH_RESCAN_INTERVAL: Duration = Duration::from_secs(5);
-
-/// Trees up to this many entries are cheap enough to re-measure directly so
-/// small/test directories immediately see external file additions.
-pub(super) const SMALL_TREE_ENTRY_THRESHOLD: usize = 64;
 
 /// Default minimum reserve kept for one atomic replacement write in headroom
 /// calculations (4 MiB on production quotas, scaled down for tiny quotas).
@@ -27,8 +19,9 @@ pub(super) const DEFAULT_MIN_ATOMIC_RESERVE_BYTES: u64 = 4 * 1024 * 1024;
 
 #[derive(Debug, Default)]
 pub(super) struct AccountingState {
-    data: Option<CachedDirUsage>,
-    private: Option<CachedPrivateUsage>,
+    // The bytes of the last finished walks, the private one with the folder it was of.
+    data: Option<u64>,
+    private: Option<(PathBuf, u64)>,
     pub(super) last_cleanup: Option<CleanupReport>,
     // Set only when an actual operation could not fit. Shared by stores of this root.
     pub(super) pending_bytes: u64,
@@ -36,30 +29,12 @@ pub(super) struct AccountingState {
     pub(super) waits: Option<String>,
 }
 
-#[derive(Debug, Clone)]
-struct CachedDirUsage {
-    bytes: u64,
-    entries: usize,
-    root_mtime: Option<SystemTime>,
-    measured_at: Instant,
-    seen_inodes: HashSet<InodeId>,
-}
-
-#[derive(Debug, Clone)]
-struct CachedPrivateUsage {
-    path: PathBuf,
-    bytes: u64,
-    entries: usize,
-    unreadable: bool,
-    root_mtime: Option<SystemTime>,
-    measured_at: Instant,
-}
-
 #[derive(Debug, Clone, Copy)]
 pub(super) struct MeasuredTotals {
     pub(super) data_bytes: u64,
     pub(super) private_bytes: u64,
-    pub(super) private_unreadable: bool,
+    /// The count is partial: the private folder cannot be read, or no walk has finished yet.
+    pub(super) incomplete: bool,
 }
 
 impl MeasuredTotals {
@@ -84,83 +59,41 @@ impl RootCoordinator {
     }
 
     pub(super) fn lock(&self) -> std::sync::MutexGuard<'_, AccountingState> {
-        self.state.lock().unwrap_or_else(|poisoned| {
-            let mut guard = poisoned.into_inner();
-            guard.invalidate();
-            guard
-        })
-    }
-}
-
-impl AccountingState {
-    pub(super) fn invalidate(&mut self) {
-        self.data = None;
-        self.private = None;
+        self.state.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    /// Returns current accounted bytes, using O(1) cached values on large trees
-    /// during hot-path writes when `force_rescan` is false.
+    /// Walks with no lock held, so that no write waits for it. The lock is taken only to keep a finished walk,
+    /// or to read the last one, which answers for a walk that ran out of time.
     pub(super) fn measure(
-        &mut self,
+        &self,
         data_dir: &Path,
         private_dir: Option<&Path>,
-        force_rescan: bool,
     ) -> io::Result<MeasuredTotals> {
-        let now = Instant::now();
-        let data_mtime = dir_mtime(data_dir);
-        let need_data_scan = force_rescan
-            || match &self.data {
-                None => true,
-                Some(cached) => {
-                    cached.entries <= SMALL_TREE_ENTRY_THRESHOLD
-                        || cached.root_mtime != data_mtime
-                        || now.saturating_duration_since(cached.measured_at)
-                            >= HOT_PATH_RESCAN_INTERVAL
-                }
-            };
-
-        if need_data_scan {
-            let snap = measure_dir_usage(data_dir)?;
-            let measured_at = Instant::now();
-            match &mut self.data {
-                // An unfinished walk is not an answer: the last finished one stands.
-                Some(last) if snap.unfinished => {
-                    (last.measured_at, last.root_mtime) = (measured_at, dir_mtime(data_dir));
-                }
-                _ => {
-                    self.data = Some(CachedDirUsage {
-                        bytes: snap.bytes,
-                        entries: snap.entries,
-                        root_mtime: dir_mtime(data_dir),
-                        measured_at,
-                        seen_inodes: snap.seen_inodes,
-                    });
-                }
+        let walked = measure_dir_usage(data_dir)?;
+        let data = {
+            let mut state = self.lock();
+            if !walked.unfinished {
+                state.data = Some(walked.bytes);
             }
-        }
-
-        let data_bytes = {
-            let d = self.data.as_ref().expect("data usage initialized");
-            d.bytes
+            state.data
         };
-        let (private_bytes, private_unreadable) = match private_dir {
+        let (private_bytes, private_partial) = match private_dir {
             None => (0, false),
-            Some(priv_path) => self.measure_private(data_dir, priv_path, force_rescan, now),
+            Some(path) => self.measure_private(data_dir, path, &walked.seen_inodes),
         };
-
         Ok(MeasuredTotals {
-            data_bytes,
+            data_bytes: data.unwrap_or(0),
             private_bytes,
-            private_unreadable,
+            incomplete: data.is_none() || private_partial,
         })
     }
 
+    /// The private folder's bytes, and whether that count is partial.
     fn measure_private(
-        &mut self,
+        &self,
         data_dir: &Path,
         priv_path: &Path,
-        force_rescan: bool,
-        now: Instant,
+        seen_inodes: &HashSet<InodeId>,
     ) -> (u64, bool) {
         if fs::symlink_metadata(priv_path).is_ok_and(|m| m.file_type().is_symlink()) {
             return (0, true);
@@ -168,68 +101,24 @@ impl AccountingState {
         if paths_overlap_within(data_dir, priv_path) {
             return (0, false);
         }
-        let priv_key = normalize_root_key(priv_path);
-        let priv_mtime = dir_mtime(priv_path);
-        let need_priv_scan = force_rescan
-            || match &self.private {
-                None => true,
-                Some(cached) => {
-                    cached.path != priv_key
-                        || cached.entries <= SMALL_TREE_ENTRY_THRESHOLD
-                        || cached.root_mtime != priv_mtime
-                        || now.saturating_duration_since(cached.measured_at)
-                            >= HOT_PATH_RESCAN_INTERVAL
-                }
-            };
-        if need_priv_scan {
-            let seen_inodes = &self
-                .data
-                .as_ref()
-                .expect("data usage initialized")
-                .seen_inodes;
-            let p = measure_private_usage(priv_path, Some(seen_inodes), Some(data_dir));
-            let measured_at = Instant::now();
-            match &mut self.private {
-                Some(last) if p.unfinished && !p.unreadable && last.path == priv_key => {
-                    (last.measured_at, last.root_mtime) = (measured_at, dir_mtime(priv_path));
-                }
-                _ => {
-                    self.private = Some(CachedPrivateUsage {
-                        path: priv_key,
-                        bytes: p.bytes,
-                        entries: p.entries,
-                        unreadable: p.unreadable,
-                        root_mtime: dir_mtime(priv_path),
-                        measured_at,
-                    });
-                }
-            }
+        let walked = measure_private_usage(priv_path, Some(seen_inodes), Some(data_dir));
+        if walked.unreadable {
+            return (walked.bytes, true);
         }
-        let pc = self.private.as_ref().expect("private usage initialized");
-        (pc.bytes, pc.unreadable)
-    }
-
-    /// Updates cached accounting in O(1) after an atomic replacement write
-    /// without re-enumerating the directory tree.
-    pub(super) fn record_write(
-        &mut self,
-        data_dir: &Path,
-        old_file_bytes: u64,
-        old_existed: bool,
-        new_file_bytes: u64,
-    ) {
-        if let Some(cached) = self.data.as_mut() {
-            cached.bytes = cached
-                .bytes
-                .saturating_sub(old_file_bytes)
-                .saturating_add(new_file_bytes);
-            if !old_existed {
-                cached.entries = cached.entries.saturating_add(1);
-            }
-            cached.root_mtime = dir_mtime(data_dir);
+        let key = normalize_root_key(priv_path);
+        let mut state = self.lock();
+        if !walked.unfinished {
+            state.private = Some((key, walked.bytes));
+            return (walked.bytes, false);
+        }
+        match &state.private {
+            Some((of, bytes)) if *of == key => (*bytes, false),
+            _ => (0, true),
         }
     }
+}
 
+impl AccountingState {
     pub(super) fn cleanup(
         &mut self,
         data_dir: &Path,
@@ -241,9 +130,6 @@ impl AccountingState {
         let report =
             run_bounded_cleanup(data_dir, private_dir, policy, now, MAX_WALK_ENTRIES, need)?;
         self.last_cleanup = Some(report.clone());
-        if report.removed_any() {
-            self.data = None;
-        }
         Ok(report)
     }
 }
@@ -397,13 +283,6 @@ fn lexical_clean(path: &Path) -> PathBuf {
         }
     }
     out
-}
-
-fn dir_mtime(path: &Path) -> Option<SystemTime> {
-    match fs::symlink_metadata(path) {
-        Ok(m) if m.is_dir() => m.modified().ok(),
-        _ => None,
-    }
 }
 
 /// Returns true if `candidate` is the same directory as `root` or strictly

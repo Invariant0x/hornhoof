@@ -96,31 +96,6 @@ let storageWrites: RegExp | undefined;
 export function allowStorageWrites(routes: RegExp) {
   storageWrites = routes;
 }
-let storageWaiters = 0;
-const storageListeners = new Set<(waiting: boolean) => void>();
-
-function storageWaiting(delta: number) {
-  const before = storageWaiters > 0;
-  storageWaiters += delta;
-  const now = storageWaiters > 0;
-  if (before === now) return;
-  for (const cb of storageListeners) {
-    try {
-      cb(now);
-    } catch {
-      // A broken subscriber must not block the write.
-    }
-  }
-}
-
-export function subscribeStorageWait(cb: (waiting: boolean) => void): () => void {
-  storageListeners.add(cb);
-  cb(storageWaiters > 0);
-  return () => {
-    storageListeners.delete(cb);
-  };
-}
-
 function pause(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     const abort = () => {
@@ -179,23 +154,14 @@ export async function apiWrite<T>(path: string, init: RequestInit): Promise<T> {
   const retry =
     typeof init.body === "string" && (method === "POST" || method === "PUT") && !!storageWrites?.test(path);
   let delay = 1000;
-  let waiting = false;
-  try {
-    for (;;) {
-      try {
-        return await api<T>(path, requestInit);
-      } catch (error) {
-        if (!retry || !(error instanceof ApiError) || error.status !== 507) throw error;
-      }
-      if (!waiting) {
-        waiting = true;
-        storageWaiting(1);
-      }
-      await pause(delay, init.signal ?? undefined);
-      delay = Math.min(delay * 2, 30000);
+  for (;;) {
+    try {
+      return await api<T>(path, requestInit);
+    } catch (error) {
+      if (!retry || !(error instanceof ApiError) || error.status !== 507) throw error;
     }
-  } finally {
-    if (waiting) storageWaiting(-1);
+    await pause(delay, init.signal ?? undefined);
+    delay = Math.min(delay * 2, 30000);
   }
 }
 

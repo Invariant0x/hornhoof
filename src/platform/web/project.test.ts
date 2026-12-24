@@ -69,6 +69,33 @@ it("§29: a write refused for a revision conflict is told in the interface langu
   expect(told.some((m) => m?.includes("Данные обновлены"))).toBe(false);
 });
 
+it("a write that failed with the server gone gives the screen its records back, with one message", async () => {
+  const owner = new ProjectClient<R>(session(true), () => undefined, wiring);
+  const told: [string[], string | undefined][] = [];
+  vi.stubGlobal("window", { setInterval: () => 0 });
+  vi.stubGlobal("document", { hidden: true, addEventListener: () => {}, removeEventListener: () => {} });
+  owner.listen((keys, message) => told.push([[...keys], message]));
+  vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("offline"))));
+  expect(await owner.put("b", 2)).toBe(false);
+  vi.unstubAllGlobals();
+  expect(told).toEqual([
+    [[], "Связь с сервером прервана"],
+    [["b"], undefined],
+  ]);
+});
+
+it("people are not asked for while a write is under way", async () => {
+  const log = held();
+  const { project } = client();
+  const write = project.put("b", 2);
+  await settle();
+  void project.refreshPeople();
+  await settle();
+  expect(log.map((call) => call.url)).toEqual(["/api/s/b"]);
+  log[0]!.answer(saved);
+  expect(await write).toBe(true);
+});
+
 // A new name replaces the session and its cookie. A request that left with the old cookie must not sign anyone out.
 
 /** A server that answers when the test says so; `log` keeps what was asked, in order. */

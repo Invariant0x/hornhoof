@@ -640,38 +640,30 @@ fn prepare_for(
     };
     let paused: room::Paused = Arc::new(app_core::pause::is_paused);
     room::free(store, place, &asked, short.bytes, short.complete, &paused);
-    // Still over with all that may go gone: the first officer hears of it, as of a refused file.
-    let left = over()?.bytes;
-    if left > 0 {
-        // Only copies in work make the new one wait: the officer is told which hold the room.
-        let held: Vec<&str> = data
-            .copies
-            .iter()
-            .filter(|(_, e)| e.removed_at.is_none() && turn_running(e))
-            .map(|(task, _)| task.as_str())
-            .collect();
-        let waits = (!held.is_empty()).then(|| {
-            format!(
-                "Task {task} waits for disk space: the copies of the tasks in work ({}) hold it.",
-                held.join(", ")
-            )
-        });
-        store.short_of_room(left, waits);
-    }
     record_step(store, place, |data| {
         if wanted(data).as_ref() != Some(&target) {
             return Ok(((), false));
         }
         // Measured again in the step: of those who ask at once, each sees the copies made before it. It waits
         // only for work that is going on: a copy nobody works in may never go.
-        let working = data
+        let held: Vec<&str> = data
             .copies
-            .values()
-            .any(|e| e.removed_at.is_none() && turn_running(e));
-        if working && over()?.bytes > 0 {
+            .iter()
+            .filter(|(_, e)| e.removed_at.is_none() && turn_running(e))
+            .map(|(task, _)| task.as_str())
+            .collect();
+        let left = if held.is_empty() { 0 } else { over()?.bytes };
+        if left > 0 {
+            // The new copy waits: the first officer hears of it, as of a refused file, and which hold the room.
+            let waits = format!(
+                "Task {task} waits for disk space: the copies of the tasks in work ({}) hold it.",
+                held.join(", ")
+            );
+            store.short_of_room(left, Some(waits));
             return Err(OperationError::Invalid("busy"));
         }
         place.place_copy(&target).map_err(refused)?;
+        store.wait_is_over();
         match data.copies.get_mut(task) {
             Some(entry) => {
                 entry.removed_at = None;

@@ -11,6 +11,7 @@ echo "$*" >> "$STUB_LOG"
 case "$1 $2" in
   "context "*|"version"*) echo default; exit 0 ;;
   "info "*) echo "8 8000000000 linux @ARCH@"; exit 0 ;;
+  "ps "*) exit 0 ;;
   "image inspect") echo "Error: No such image: x" >&2; exit 1 ;;
   "inspect --type") echo "$STUB_RUNNING"; exit 0 ;;
   "port "*) echo "127.0.0.1:49153"; exit 0 ;;
@@ -909,6 +910,12 @@ fn i6_list_backup_restore_and_remove_preserve_or_confirm_data() {
         "private-key-material-v1"
     );
 
+    // Each volume is written where the image has a folder of the server's user.
+    for volume in ["hornhoof-keel-data", "hornhoof-keel-data-private"] {
+        let mounted = format!("-v {volume}:/data --entrypoint /bin/sh");
+        assert!(h.calls().contains(&mounted), "{}", h.calls());
+    }
+
     // Cross-instance restore is rejected before touching Docker.
     let before_calls = h.calls().len();
     let out = h.run(
@@ -1357,6 +1364,65 @@ fn i6_2_pre_restore_bounds_peak_and_rejects_app_data_symlink() {
     ] {
         assert!(ext_backups.join(name).is_dir());
     }
+}
+
+#[test]
+fn a_restore_from_the_oldest_safety_snapshot_keeps_it() {
+    let h = Harness::new();
+    h.seed_instance("keel", false);
+    let data = h.vol_dir("hornhoof-keel-data").join("project.json");
+    std::fs::write(&data, "chosen").unwrap();
+    let backups = app_data_under(&h.root).join("backups/hornhoof-keel");
+    let oldest = backups.join("pre-restore-100-0");
+    // The person names it as it stands from the folder they are in.
+    let named = oldest.strip_prefix(&h.root).unwrap().to_str().unwrap();
+    let out = h.run(&["backup", named], "keel", false, None);
+    assert!(out.status.success(), "{}", text(&out));
+    for name in ["pre-restore-200-0", "pre-restore-300-0"] {
+        std::fs::create_dir_all(backups.join(name)).unwrap();
+    }
+    std::fs::write(&data, "later").unwrap();
+
+    let out = h.run(&["restore", named], "keel", false, None);
+    assert!(out.status.success(), "{}", text(&out));
+    assert_eq!(std::fs::read_to_string(&data).unwrap(), "chosen");
+    assert!(oldest.join("backup.json").is_file());
+}
+
+#[test]
+fn a_ship_that_does_not_start_again_is_said_to_be_stopped() {
+    let h = Harness::new();
+    h.seed_instance("keel", true);
+    let refused = [("STUB_FAIL_START", "1")];
+    let said = |out: &Output| {
+        assert!(!out.status.success(), "{}", text(out));
+        for part in ["Hornhoof is stopped", "simulated start failure"] {
+            assert!(text(out).contains(part), "{}", text(out));
+        }
+    };
+
+    // The copy is made and stays; the command still fails.
+    let copy = h.root.join("copy");
+    let args = ["backup", copy.to_str().unwrap()];
+    let out = h.run_with_env(&args, "keel", false, None, &refused);
+    said(&out);
+    assert!(text(&out).contains("Backup created at"), "{}", text(&out));
+    assert!(copy.join("backup.json").is_file());
+
+    // A restore that put the data back and could not start.
+    h.seed_instance("keel", true);
+    let args = ["restore", copy.to_str().unwrap()];
+    said(&h.run_with_env(&args, "keel", false, None, &refused));
+
+    // An update given up before the replacement: the copy before it cannot be made.
+    h.seed_instance("keel", true);
+    let backups = app_data_under(&h.root).join("backups");
+    std::fs::remove_dir_all(&backups).unwrap();
+    std::fs::write(&backups, "in the way").unwrap();
+    let args = ["resources", "50", "50", "30"];
+    let out = h.run_with_env(&args, "keel", false, None, &refused);
+    said(&out);
+    assert!(text(&out).contains("update aborted"), "{}", text(&out));
 }
 
 #[test]
@@ -1866,6 +1932,64 @@ fn a_replacement_cut_off_in_the_middle_is_gone_on_with_by_the_same_line() {
         join(&h, &port, "50");
         replaced_as_it_was(&h, &port);
     }
+}
+
+#[test]
+fn install_start_and_open_take_back_a_replacement_cut_off_after_the_rename() {
+    for line in [&["install", "50", "50", "40"][..], &["start"], &["open"]] {
+        let h = Harness::new();
+        let port = a_node_of_another_kit(&h, None);
+        let meta = h.state.join("containers/hornhoof-keel.meta");
+        let stopped = std::fs::read_to_string(&meta)
+            .unwrap()
+            .replacen("true", "false", 1);
+        let aside = h.state.join("containers/hornhoof-keel-backup-100-0.meta");
+        std::fs::write(&aside, stopped).unwrap();
+        std::fs::remove_file(&meta).unwrap();
+
+        let env = [("STUB_HEALTH_PORT", port.as_str())];
+        let out = h.run_with_env(line, "keel", false, None, &env);
+        assert!(out.status.success(), "{line:?}: {}", text(&out));
+        if line[0] == "install" {
+            replaced_as_it_was(&h, &port);
+        } else {
+            assert!(meta.is_file() && !aside.exists(), "{line:?}");
+        }
+    }
+}
+
+#[test]
+fn remove_takes_the_containers_set_aside_and_those_of_no_other_installation() {
+    let h = Harness::new();
+    h.seed_instance("keel", false);
+    // Another installation whose name begins as a container set aside does, with one of its own.
+    h.seed_instance("keel-backup-old", false);
+    let meta = |name: &str| h.state.join(format!("containers/{name}.meta"));
+    let other = meta("hornhoof-keel-backup-old");
+    let others_aside = meta("hornhoof-keel-backup-old-backup-100-0");
+    std::fs::copy(&other, &others_aside).unwrap();
+    let aside = meta("hornhoof-keel-backup-100-0");
+    std::fs::copy(meta("hornhoof-keel"), &aside).unwrap();
+
+    let out = h.run(&["remove"], "keel", false, None);
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(!aside.exists(), "{}", h.calls());
+    assert!(other.is_file() && others_aside.is_file(), "{}", h.calls());
+
+    let out = h.run(&["start"], "keel", false, None);
+    assert!(!out.status.success());
+    assert!(text(&out).contains("not installed"), "{}", text(&out));
+
+    // Only the one set aside is left beside the volumes: it goes before them.
+    std::fs::copy(&other, &aside).unwrap();
+    let line = ["remove", "--delete-data", "--confirm", "keel"];
+    let out = h.run(&line, "keel", false, None);
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(!aside.exists() && !h.vol_dir("hornhoof-keel-data").exists());
+    let calls = h.calls();
+    let gone = calls.rfind("rm -f hornhoof-keel-backup-100-0").unwrap();
+    assert!(gone < calls.find("volume rm").unwrap(), "{calls}");
+    assert!(other.is_file() && others_aside.is_file(), "{calls}");
 }
 
 #[test]

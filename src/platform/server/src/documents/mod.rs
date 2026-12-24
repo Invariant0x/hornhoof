@@ -9,7 +9,7 @@ mod scope_keys;
 #[cfg(test)]
 mod tests;
 
-use crate::storage::Store;
+use crate::storage::{Store, StoreError};
 use app_core::access::{Access, Principal};
 use axum::{
     Extension, Json, Router,
@@ -627,13 +627,23 @@ fn apply_checked(
             note_stored(&mut receipt, key, &doc.value, &value);
         }
     }
-    cache::save(store, project).map_err(|_| {
-        ApplyError::Other(fail(
+    cache::save(store, project).map_err(|error| ApplyError::Other(not_saved(error)))?;
+    Ok(receipt)
+}
+
+/// Only a full disk answers 507: a client waits it out. Anything else would be waited for without end.
+fn not_saved(error: StoreError) -> Failure {
+    if let StoreError::Quota = error {
+        return fail(
             StatusCode::INSUFFICIENT_STORAGE,
             "Не удалось сохранить проект. Проверьте свободное место.",
-        ))
-    })?;
-    Ok(receipt)
+        );
+    }
+    eprintln!("project not saved: {error}");
+    fail(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "Не удалось сохранить проект.",
+    )
 }
 
 /// A writer is told what a record holds when its rule stored something else than was sent; a private record is not

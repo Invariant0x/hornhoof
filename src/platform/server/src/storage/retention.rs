@@ -34,6 +34,9 @@ thread_local! {
     /// Stands for a disk too slow for the budget, on the test's own thread.
     pub(super) static TEST_BUDGET: std::cell::Cell<Option<Duration>> =
         const { std::cell::Cell::new(None) };
+    /// Run once inside the next walk of the data folder on the test's own thread.
+    pub(super) static TEST_ON_WALK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 fn measure_deadline() -> Instant {
@@ -270,7 +273,6 @@ pub(super) type InodeId = ();
 
 pub(super) struct UsageSnapshot {
     pub(super) bytes: u64,
-    pub(super) entries: usize,
     /// The walk ran out of time: it counts nothing and is no answer.
     pub(super) unfinished: bool,
     pub(super) seen_inodes: HashSet<InodeId>,
@@ -278,7 +280,6 @@ pub(super) struct UsageSnapshot {
 
 pub(super) struct PrivateUsageSnapshot {
     pub(super) bytes: u64,
-    pub(super) entries: usize,
     pub(super) unfinished: bool,
     pub(super) unreadable: bool,
 }
@@ -292,6 +293,10 @@ pub(super) fn measure_dir_usage(root: &Path) -> io::Result<UsageSnapshot> {
     let mut unfinished = false;
     let mut seen_inodes: HashSet<InodeId> = HashSet::new();
     let deadline = measure_deadline();
+    #[cfg(test)]
+    if let Some(hook) = TEST_ON_WALK.take() {
+        hook();
+    }
 
     match fs::symlink_metadata(root) {
         Ok(m) if m.file_type().is_symlink() => {
@@ -309,7 +314,6 @@ pub(super) fn measure_dir_usage(root: &Path) -> io::Result<UsageSnapshot> {
         Err(e) if e.kind() == ErrorKind::NotFound => {
             return Ok(UsageSnapshot {
                 bytes: 0,
-                entries: 0,
                 unfinished: false,
                 seen_inodes,
             });
@@ -360,7 +364,6 @@ pub(super) fn measure_dir_usage(root: &Path) -> io::Result<UsageSnapshot> {
 
     Ok(UsageSnapshot {
         bytes: total,
-        entries,
         unfinished,
         seen_inodes,
     })
@@ -387,7 +390,6 @@ pub(super) fn measure_private_usage(
             // Never follow a symlinked private directory.
             return PrivateUsageSnapshot {
                 bytes: 0,
-                entries: 0,
                 unfinished: false,
                 unreadable: true,
             };
@@ -398,7 +400,6 @@ pub(super) fn measure_private_usage(
             let seen_before = already_counted.is_some_and(|s| s.contains(&id));
             return PrivateUsageSnapshot {
                 bytes: if seen_before { 0 } else { m.len() },
-                entries: 1,
                 unfinished: false,
                 unreadable: false,
             };
@@ -407,7 +408,6 @@ pub(super) fn measure_private_usage(
         Ok(_) => {
             return PrivateUsageSnapshot {
                 bytes: 0,
-                entries: 0,
                 unfinished: false,
                 unreadable: true,
             };
@@ -415,7 +415,6 @@ pub(super) fn measure_private_usage(
         Err(e) if e.kind() == ErrorKind::NotFound => {
             return PrivateUsageSnapshot {
                 bytes: 0,
-                entries: 0,
                 unfinished: false,
                 unreadable: false,
             };
@@ -423,7 +422,6 @@ pub(super) fn measure_private_usage(
         Err(_) => {
             return PrivateUsageSnapshot {
                 bytes: 0,
-                entries: 0,
                 unfinished: false,
                 unreadable: true,
             };
@@ -483,7 +481,6 @@ pub(super) fn measure_private_usage(
 
     PrivateUsageSnapshot {
         bytes: total,
-        entries,
         unfinished,
         unreadable,
     }
@@ -1065,7 +1062,6 @@ mod uncapped_measure_tests {
 
         let snap = measure_dir_usage(&root).unwrap();
         assert_eq!(snap.bytes, files as u64);
-        assert!(snap.entries > MAX_WALK_ENTRIES);
 
         let report =
             run_controlled_cleanup(&root, None, &RetentionPolicy::default(), SystemTime::now())

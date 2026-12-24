@@ -80,7 +80,7 @@ fn limit_of(info: &MaintenanceInfo) -> u64 {
 fn over_of(info: &MaintenanceInfo) -> OverLimit {
     OverLimit {
         bytes: bytes_over_ok(limit_of(info), info.total_used_bytes),
-        complete: !info.private_dir_unreadable,
+        complete: !info.incomplete,
     }
 }
 
@@ -89,9 +89,9 @@ pub(super) fn classify(
     quota_bytes: u64,
     used_bytes: u64,
     available_headroom_bytes: u64,
-    private_dir_unreadable: bool,
+    incomplete: bool,
 ) -> &'static str {
-    if private_dir_unreadable || available_headroom_bytes == 0 {
+    if incomplete || available_headroom_bytes == 0 {
         LEVEL_CRITICAL
     } else {
         classify_usage(quota_bytes, used_bytes)
@@ -108,15 +108,15 @@ fn pressure_from_info(info: &MaintenanceInfo, freed_bytes: u64) -> Pressure {
             limit_of(info),
             info.total_used_bytes,
             info.available_headroom_bytes,
-            info.private_dir_unreadable,
+            info.incomplete,
         ),
     }
 }
 
 /// The bytes a cleanup has to free for the level to be `ok` again; `None` when that cannot be told: a partial
-/// measure or an unreadable private folder.
+/// measure.
 fn needed_for_ok(info: &MaintenanceInfo) -> Option<u64> {
-    if info.private_dir_unreadable {
+    if info.incomplete {
         return None;
     }
     let limit = limit_of(info);
@@ -285,7 +285,7 @@ mod pressure_tests {
             data_used_bytes: used,
             private_used_bytes: 0,
             private_dir_configured: false,
-            private_dir_unreadable: unreadable,
+            incomplete: unreadable,
             total_used_bytes: used,
             atomic_write_reserve_bytes: 0,
             available_headroom_bytes: 0,

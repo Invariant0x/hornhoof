@@ -279,20 +279,29 @@ fn export_volume(
     integrity::hash_regular_file(dest, &dest.display().to_string())
 }
 
+// A stage left by a run that was cut off is not data: it goes, also when an archive took it along. All
+// that could refuse to be removed or moved is made writable before the first removal; links are not followed.
 const RESTORE_SCRIPT: &str = r#"set -eu
-stage="/volume/.hh-restore-stage.$$"
+stage="/data/.hh-restore-stage.$$"
+drop_stages() {
+    find "$1" -mindepth 1 -maxdepth 1 -name '.hh-restore-stage.*' -exec sh -c 'chmod -R u+w -- "$@"; rm -rf -- "$@"' sh {} +
+}
 trap 'chmod -R u+w -- "$stage" 2>/dev/null || true; rm -rf -- "$stage"' EXIT
-rm -rf -- "$stage"
+drop_stages /data
 mkdir -p -- "$stage"
 tar -xf - -C "$stage"
-find /volume -mindepth 1 -maxdepth 1 ! -name ".hh-restore-stage.$$" -exec rm -rf -- {} +
-find "$stage" -mindepth 1 -maxdepth 1 -exec mv -f -- {} /volume/ \;
-rmdir -- "$stage" 2>/dev/null || true"#;
+drop_stages "$stage"
+find "$stage" -mindepth 1 -maxdepth 1 -type d -exec chmod u+w -- {} +
+find /data -mindepth 1 -maxdepth 1 ! -name ".hh-restore-stage.$$" ! -type l -exec chmod -R u+rwX -- {} +
+find /data -mindepth 1 -maxdepth 1 ! -name ".hh-restore-stage.$$" -exec rm -rf -- {} +
+find "$stage" -mindepth 1 -maxdepth 1 -exec sh -c 'mv -f -- "$@" /data/' sh {} +
+rmdir -- "$stage""#;
 
 fn import_volume(d: &dyn Docker, image_id: &str, volume: &str, src: &Path) -> crate::Result<()> {
     let file = File::open(src).map_err(|e| format!("Cannot open {}: {e}", src.display()))?;
-    let mount = format!("{volume}:/volume");
-    // Stage extraction into a temporary directory inside /volume so existing data
+    // /data: the image's folder there is the server user's, so Docker gives that owner to a volume still empty.
+    let mount = format!("{volume}:/data");
+    // Stage extraction into a temporary directory inside the volume so existing data
     // is never deleted if tar extraction fails (e.g. ENOSPC or truncated stream).
     let args = [
         "run",
@@ -606,8 +615,9 @@ fn parse_auto_backup_key(name: &str, prefix: &str) -> Option<(u64, u32, String)>
 }
 
 /// Keep only the newest automatic snapshots matching `<prefix><unix>-<seq>` inside `root`.
-/// Manual backups (even if starting with the same prefix) and symlinks are never removed.
-pub fn prune_auto_backups(root: &Path, prefix: &str, keep: usize) {
+/// Manual backups (even if starting with the same prefix), symlinks and `spare` (what is being restored
+/// from, however its path is written) are never removed.
+pub fn prune_auto_backups(root: &Path, prefix: &str, keep: usize, spare: Option<&Path>) {
     let Ok(entries) = fs::read_dir(root) else {
         return;
     };
@@ -628,20 +638,24 @@ pub fn prune_auto_backups(root: &Path, prefix: &str, keep: usize) {
     // Sort numerically descending by (unix_ts, seq) so multi-digit sequences
     // (e.g. -10 vs -9) always preserve the newest snapshots.
     dirs.sort_by(|a, b| b.0.cmp(&a.0));
+    let spare = spare.and_then(|p| fs::canonicalize(p).ok());
     for (_, path) in dirs.into_iter().skip(keep) {
+        if spare.is_some() && fs::canonicalize(&path).ok() == spare {
+            continue;
+        }
         let _ = fs::remove_dir_all(path);
     }
 }
 
-fn prune_pre_restore_backups_in(base: &Path, instance: &str) {
+fn prune_pre_restore_backups_in(base: &Path, instance: &str, source: &Path) {
     if let Ok(Some(root)) = existing_backup_root_in(base, instance) {
-        prune_auto_backups(&root, "pre-restore-", KEEP_AUTO_BACKUPS);
+        prune_auto_backups(&root, "pre-restore-", KEEP_AUTO_BACKUPS, Some(source));
     }
 }
 
-pub fn prune_pre_restore_backups(instance: &str) {
+pub fn prune_pre_restore_backups(instance: &str, source: &Path) {
     if let Ok(base) = crate::host_os::app_data_dir() {
-        prune_pre_restore_backups_in(&base, instance);
+        prune_pre_restore_backups_in(&base, instance, source);
     }
 }
 
@@ -649,6 +663,7 @@ fn create_auto_snapshot_in<F>(
     base: &Path,
     instance: &str,
     prefix: &str,
+    spare: Option<&Path>,
     write_snapshot: F,
 ) -> crate::Result<PathBuf>
 where
@@ -659,13 +674,14 @@ where
     let match_prefix = format!("{prefix}-");
     // Prune excess old automatic snapshots BEFORE allocating a new archive so peak disk
     // usage stays bounded at KEEP_AUTO_BACKUPS instead of spiking to KEEP_AUTO_BACKUPS + 1.
-    prune_auto_backups(&root, &match_prefix, KEEP_AUTO_BACKUPS.saturating_sub(1));
+    let before = KEEP_AUTO_BACKUPS.saturating_sub(1);
+    prune_auto_backups(&root, &match_prefix, before, spare);
     let dir = allocate_in_root(&root, prefix)?;
     if let Err(e) = write_snapshot(&dir) {
         let _ = fs::remove_dir_all(&dir);
         return Err(e);
     }
-    prune_auto_backups(&root, &match_prefix, KEEP_AUTO_BACKUPS);
+    prune_auto_backups(&root, &match_prefix, KEEP_AUTO_BACKUPS, spare);
     Ok(dir)
 }
 
@@ -675,7 +691,7 @@ pub fn create_auto_pre_update(
     instance: &str,
 ) -> crate::Result<PathBuf> {
     let base = crate::host_os::app_data_dir()?;
-    create_auto_snapshot_in(&base, instance, "pre-update", |dir| {
+    create_auto_snapshot_in(&base, instance, "pre-update", None, |dir| {
         create_in_dir(d, image_id, instance, dir).map(|_| ())
     })
 }
@@ -684,9 +700,10 @@ pub fn create_auto_pre_restore(
     d: &dyn Docker,
     image_id: &str,
     instance: &str,
+    source: &Path,
 ) -> crate::Result<PathBuf> {
     let base = crate::host_os::app_data_dir()?;
-    create_auto_snapshot_in(&base, instance, "pre-restore", |dir| {
+    create_auto_snapshot_in(&base, instance, "pre-restore", Some(source), |dir| {
         create_in_dir(d, image_id, instance, dir).map(|_| ())
     })
 }
@@ -695,9 +712,10 @@ pub fn create_auto_pre_restore_private(
     d: &dyn Docker,
     image_id: &str,
     instance: &str,
+    source: &Path,
 ) -> crate::Result<PathBuf> {
     let base = crate::host_os::app_data_dir()?;
-    create_auto_snapshot_in(&base, instance, "pre-restore", |dir| {
+    create_auto_snapshot_in(&base, instance, "pre-restore", Some(source), |dir| {
         create_private_safety_in_dir(d, image_id, instance, dir)
     })
 }
@@ -823,7 +841,7 @@ mod tests {
             fs::create_dir_all(&target).unwrap();
             std::os::unix::fs::symlink(&target, t.0.join("pre-restore-1-0")).unwrap();
         }
-        prune_auto_backups(&t.0, "pre-update-", 2);
+        prune_auto_backups(&t.0, "pre-update-", 2, None);
         assert!(!t.0.join("pre-update-100-0").exists());
         assert!(!t.0.join("pre-update-200-0").exists());
         assert!(t.0.join("pre-update-300-0").exists());
@@ -831,7 +849,7 @@ mod tests {
         assert!(t.0.join("pre-update-before-migration").exists());
         assert!(t.0.join("manual-keep").exists());
 
-        prune_auto_backups(&t.0, "pre-restore-", 2);
+        prune_auto_backups(&t.0, "pre-restore-", 2, None);
         assert!(!t.0.join("pre-restore-1000-2").exists());
         assert!(!t.0.join("pre-restore-1000-9").exists());
         assert!(t.0.join("pre-restore-1000-10").exists());
@@ -850,7 +868,7 @@ mod tests {
         fs::create_dir_all(&vol).unwrap();
         fs::write(vol.join("existing.txt"), "keep-me").unwrap();
 
-        let script = RESTORE_SCRIPT.replace("/volume", vol.to_str().unwrap());
+        let script = RESTORE_SCRIPT.replace("/data", vol.to_str().unwrap());
 
         // Negative: corrupt tar stream fails and leaves existing data intact with no leftover stage.
         let mut bad = Command::new("/bin/sh")
@@ -912,36 +930,6 @@ mod tests {
                 .to_string_lossy()
                 .starts_with(".hh-restore-stage.")
         }));
-
-        // Negative (PROBE_B_RO_DIR): if removing an entry in /volume fails (0555 dir with child),
-        // EXIT trap must still clean up .hh-restore-stage.<pid> so no staging archive leaks.
-        use std::os::unix::fs::PermissionsExt;
-        let ro_dir = vol.join("ro-dir");
-        fs::create_dir_all(&ro_dir).unwrap();
-        fs::write(ro_dir.join("locked.txt"), "x").unwrap();
-        fs::set_permissions(&ro_dir, fs::Permissions::from_mode(0o555)).unwrap();
-        let mut fail_ro = Command::new("/bin/sh")
-            .args(["-c", &script])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
-        fail_ro
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(&tar_out.stdout)
-            .unwrap();
-        let ro_status = fail_ro.wait().unwrap();
-        // Restore writable perms before assertions/cleanup.
-        let _ = fs::set_permissions(&ro_dir, fs::Permissions::from_mode(0o755));
-        assert!(!ro_status.success());
-        assert!(fs::read_dir(&vol).unwrap().filter_map(Result::ok).all(|e| {
-            !e.file_name()
-                .to_string_lossy()
-                .starts_with(".hh-restore-stage.")
-        }));
     }
 
     #[cfg(unix)]
@@ -973,60 +961,131 @@ mod tests {
         );
     }
 
+    /// An archive of `src` as the export makes it.
     #[cfg(unix)]
-    #[test]
-    fn restore_script_cleans_stage_containing_read_only_dir_on_failure() {
-        use std::os::unix::fs::PermissionsExt;
-        use std::process::{Command, Stdio};
-        let t = TempDir::new();
-        let vol = t.0.join("vol");
-        fs::create_dir_all(&vol).unwrap();
-        // Make an existing 0555 directory in /volume so deletion fails AFTER tar extracts into stage.
-        let vol_ro = vol.join("locked-vol-dir");
-        fs::create_dir_all(&vol_ro).unwrap();
-        fs::write(vol_ro.join("keep.txt"), "keep").unwrap();
-        fs::set_permissions(&vol_ro, fs::Permissions::from_mode(0o555)).unwrap();
-
-        // Build a tar archive that contains a 0555 directory with a child file.
-        let src = t.0.join("src");
-        let src_ro = src.join("ro-inside-tar");
-        fs::create_dir_all(&src_ro).unwrap();
-        fs::write(src_ro.join("secret.txt"), "staging-secret").unwrap();
-        fs::set_permissions(&src_ro, fs::Permissions::from_mode(0o555)).unwrap();
-        let tar_out = Command::new("/usr/bin/tar")
+    fn tar_of(src: &Path) -> Vec<u8> {
+        let out = std::process::Command::new("/usr/bin/tar")
             .args(["-cf", "-", "-C", src.to_str().unwrap(), "."])
             .output()
             .unwrap();
-        let _ = fs::set_permissions(&src_ro, fs::Permissions::from_mode(0o755));
-        assert!(tar_out.status.success());
+        assert!(out.status.success());
+        out.stdout
+    }
 
-        let script = RESTORE_SCRIPT.replace("/volume", vol.to_str().unwrap());
-        let mut child = Command::new("/bin/sh")
+    /// The restore script over the folder `vol`, with `path` before the usual `PATH`.
+    #[cfg(unix)]
+    fn restore_over(vol: &Path, archive: &[u8], path: Option<&Path>) -> bool {
+        use std::process::{Command, Stdio};
+        let script = RESTORE_SCRIPT.replace("/data", vol.to_str().unwrap());
+        let mut command = Command::new("/bin/sh");
+        command
             .args(["-c", &script])
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(&tar_out.stdout)
-            .unwrap();
-        let status = child.wait().unwrap();
-        let _ = fs::set_permissions(&vol_ro, fs::Permissions::from_mode(0o755));
-        assert!(!status.success());
-        assert!(
-            fs::read_dir(&vol)
-                .unwrap()
-                .filter_map(Result::ok)
-                .all(|e| !e
-                    .file_name()
-                    .to_string_lossy()
-                    .starts_with(".hh-restore-stage.")),
-            "staging directory with 0555 subdir leaked"
+            .stderr(Stdio::null());
+        if let Some(path) = path {
+            command.env("PATH", format!("{}:/usr/bin:/bin", path.display()));
+        }
+        let mut child = command.spawn().unwrap();
+        // A script that stops early closes its input.
+        let _ = child.stdin.take().unwrap().write_all(archive);
+        child.wait().unwrap().success()
+    }
+
+    #[cfg(unix)]
+    fn set_mode(path: &Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    #[cfg(unix)]
+    fn mode_of(path: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    /// A folder with a file in it that nobody may write into, as a Go module cache is.
+    #[cfg(unix)]
+    fn locked_dir(path: &Path) {
+        fs::create_dir_all(path).unwrap();
+        fs::write(path.join("kept.txt"), "kept").unwrap();
+        set_mode(path, 0o555);
+    }
+
+    // Not to be run as root, which no mode stops.
+    #[cfg(unix)]
+    #[test]
+    fn restore_script_replaces_old_content_that_is_read_only_and_touches_nothing_outside() {
+        let t = TempDir::new();
+        let (vol, src, outside) = (t.0.join("vol"), t.0.join("src"), t.0.join("outside"));
+        locked_dir(&vol.join("cache/mod"));
+        locked_dir(&outside);
+        std::os::unix::fs::symlink(&outside, vol.join("link")).unwrap();
+        fs::create_dir_all(&src).unwrap();
+        fs::write(src.join("fresh.txt"), "restored").unwrap();
+
+        assert!(restore_over(&vol, &tar_of(&src), None));
+        assert!(!vol.join("cache").exists());
+        assert!(fs::symlink_metadata(vol.join("link")).is_err());
+        assert_eq!(
+            fs::read_to_string(vol.join("fresh.txt")).unwrap(),
+            "restored"
         );
+        assert_eq!(mode_of(&outside), 0o555);
+        set_mode(&outside, 0o755);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn restore_script_moves_a_read_only_top_folder_of_the_archive() {
+        let t = TempDir::new();
+        let (vol, src) = (t.0.join("vol"), t.0.join("src"));
+        fs::create_dir_all(&vol).unwrap();
+        locked_dir(&src.join("locked"));
+
+        let archive = tar_of(&src);
+        set_mode(&src.join("locked"), 0o755);
+        assert!(restore_over(&vol, &archive, None));
+        assert_eq!(
+            fs::read_to_string(vol.join("locked/kept.txt")).unwrap(),
+            "kept"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn restore_script_fails_when_the_move_fails_and_leaves_no_stage() {
+        let t = TempDir::new();
+        let (vol, src, bin) = (t.0.join("vol"), t.0.join("src"), t.0.join("bin"));
+        fs::create_dir_all(&vol).unwrap();
+        locked_dir(&src.join("outer/locked"));
+        fs::create_dir_all(&bin).unwrap();
+        fs::write(bin.join("mv"), "#!/bin/sh\nexit 1\n").unwrap();
+        set_mode(&bin.join("mv"), 0o755);
+
+        let archive = tar_of(&src);
+        set_mode(&src.join("outer/locked"), 0o755);
+        assert!(!restore_over(&vol, &archive, Some(&bin)));
+        assert_eq!(fs::read_dir(&vol).unwrap().count(), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn restore_script_takes_no_stage_of_a_cut_off_run_for_data() {
+        let t = TempDir::new();
+        let (vol, src) = (t.0.join("vol"), t.0.join("src"));
+        locked_dir(&vol.join(".hh-restore-stage.999999/half"));
+        locked_dir(&src.join(".hh-restore-stage.1/half"));
+        fs::write(src.join("fresh.txt"), "restored").unwrap();
+
+        let archive = tar_of(&src);
+        set_mode(&src.join(".hh-restore-stage.1/half"), 0o755);
+        assert!(restore_over(&vol, &archive, None));
+        let left: Vec<_> = fs::read_dir(&vol)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(left, [std::ffi::OsString::from("fresh.txt")]);
     }
 
     #[cfg(unix)]
@@ -1050,7 +1109,7 @@ mod tests {
         std::os::unix::fs::symlink(&ext, &base_link).unwrap();
         assert!(ensure_backup_root_in(&base_link, "hornhoof-keel").is_err());
         assert!(existing_backup_root_in(&base_link, "hornhoof-keel").is_err());
-        prune_pre_restore_backups_in(&base_link, "hornhoof-keel");
+        prune_pre_restore_backups_in(&base_link, "hornhoof-keel", &t.0);
         assert!(ext_inst.join("pre-restore-100-0").is_dir());
 
         // Case 2: base is real, backups/ is a symlink.
@@ -1059,7 +1118,7 @@ mod tests {
         std::os::unix::fs::symlink(ext.join("backups"), base2.join("backups")).unwrap();
         assert!(ensure_backup_root_in(&base2, "hornhoof-keel").is_err());
         assert!(existing_backup_root_in(&base2, "hornhoof-keel").is_err());
-        prune_pre_restore_backups_in(&base2, "hornhoof-keel");
+        prune_pre_restore_backups_in(&base2, "hornhoof-keel", &t.0);
         assert!(ext_inst.join("pre-restore-100-0").is_dir());
 
         // Case 3: base and backups/ are real, backups/<instance> is a symlink.
@@ -1068,12 +1127,12 @@ mod tests {
         std::os::unix::fs::symlink(&ext_inst, base3.join("backups/hornhoof-keel")).unwrap();
         assert!(ensure_backup_root_in(&base3, "hornhoof-keel").is_err());
         assert!(existing_backup_root_in(&base3, "hornhoof-keel").is_err());
-        prune_pre_restore_backups_in(&base3, "hornhoof-keel");
+        prune_pre_restore_backups_in(&base3, "hornhoof-keel", &t.0);
         assert!(ext_inst.join("pre-restore-100-0").is_dir());
 
         // Case 4: prune on a missing base does NOT create directories.
         let missing = t.0.join("missing-app-data");
-        prune_pre_restore_backups_in(&missing, "hornhoof-keel");
+        prune_pre_restore_backups_in(&missing, "hornhoof-keel", &t.0);
         assert!(!missing.exists());
     }
 
@@ -1089,7 +1148,7 @@ mod tests {
             fs::create_dir_all(root.join(name)).unwrap();
         }
         let mut observed_during_write = 0usize;
-        let created = create_auto_snapshot_in(&t.0, "hornhoof-keel", "pre-restore", |dir| {
+        let created = create_auto_snapshot_in(&t.0, "hornhoof-keel", "pre-restore", None, |dir| {
             observed_during_write = fs::read_dir(&root)
                 .unwrap()
                 .filter_map(Result::ok)

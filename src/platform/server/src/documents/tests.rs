@@ -1635,7 +1635,8 @@ fn a_refused_write_leaves_memory_as_the_file_is() {
         |_| Some(json!({"n": 100, "text": "x".repeat(10_000)})),
     );
     fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
-    assert!(refused.is_err());
+    // Not a full disk: a client would wait out a 507 without end.
+    assert_eq!(refused.unwrap_err().0, StatusCode::INTERNAL_SERVER_ERROR);
     assert!(Arc::ptr_eq(&before, &loaded(&store)));
     same_as_file(&store);
 }
