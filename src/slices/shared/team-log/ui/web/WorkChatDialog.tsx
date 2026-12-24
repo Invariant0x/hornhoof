@@ -2,13 +2,12 @@ import { Fragment, useEffect, useRef, useState, type DragEvent, type KeyboardEve
 import { mayMark, type ReadMarks } from "./readMarks";
 import { answered, type DeliveryNotes } from "./deliveryNotes";
 import { MessagesSquare, RotateCw, SendHorizontal, SquareTerminal, UserMinus } from "lucide-react";
-import { Button, CutFrame, DayLabel, MemberSettingsIcon, MessageFoot, Typing, Markdown, dayStarts } from "#controls";
+import { Button, CutFrame, DayLabel, MemberSettingsIcon, MessageFoot, ReceiptMark, Typing, Markdown, dayStarts } from "#controls";
 import { useCopy } from "#locale";
 import { LETTER_CODES, split, type MediaPorts } from "./attachments";
 import { author, keyOf, type ChatStore, type Contact, type Group, type Line, type ThreadKey } from "./workChatState";
 import { BackButton, Face } from "./WorkChatList";
 import { Files, Tray, pasteLink } from "./WorkChatMedia";
-import { ReceiptMark } from "./ReceiptMark";
 import { VoiceReply } from "./VoiceReply";
 import { micInstead } from "./voicePress";
 import { useAtEnd } from "./atEnd";

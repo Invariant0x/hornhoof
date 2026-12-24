@@ -379,6 +379,17 @@ pub(super) fn save(
             }
         }
     }
+    // The first officer reports to nobody: dropped, not refused, so no stored crew becomes unsaveable.
+    if let Some(id) = officer::first_officer(&value).map(str::to_owned) {
+        let members = value.get_mut("members").and_then(Value::as_array_mut);
+        for member in members.into_iter().flatten() {
+            if member["id"] == id.as_str()
+                && let Some(row) = member.as_object_mut()
+            {
+                row.remove("managerId");
+            }
+        }
+    }
     let mut owners = HashSet::new();
     let mut machines = HashMap::new();
     let mut subscriptions = HashMap::new();
@@ -482,7 +493,7 @@ pub(super) fn save(
         if member.get("managerId").is_none() {
             continue;
         }
-        if member["kind"] != "agent" || member["id"] == "mira" {
+        if member["kind"] != "agent" {
             return Err("Invalid reporting line");
         }
         let mut seen = HashSet::new();
@@ -662,6 +673,18 @@ mod tests {
     }
 
     #[test]
+    fn the_manager_of_the_first_officer_by_role_is_dropped_and_mira_may_report_to_them() {
+        let mut crew = directory();
+        crew["members"][1]["managerId"] = json!("lead");
+        crew["members"].as_array_mut().unwrap().push(
+            json!({"id":"lead","kind":"agent","role":"Orchestrator","name":"Sol","managerId":"mira"}),
+        );
+        let saved = save(&owner(), &Value::Null, crew).unwrap().value;
+        assert_eq!(saved["members"][1]["managerId"], "lead");
+        assert!(saved["members"][2].get("managerId").is_none(), "{saved}");
+    }
+
+    #[test]
     fn reporting_lines_must_end_at_an_existing_supervisor() {
         let mut crew = directory();
         let rows = crew["members"].as_array_mut().unwrap();
@@ -673,7 +696,6 @@ mod tests {
         );
         assert!(save(&owner(), &Value::Null, crew.clone()).is_ok());
         for (index, target) in [
-            (1, "specialist"),
             (2, "specialist"),
             (3, "specialist"),
             (2, "captain"),

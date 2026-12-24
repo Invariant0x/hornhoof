@@ -348,20 +348,6 @@
   --cut-br: 0;
   --cut-bl: 1;
 }
-.receipt {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 2px;
-  color: var(--soft);
-}
-.receipt[data-receipt="deferred"] { color: #f1c58a; }
-.receipt[data-receipt="read"] {
-  color: var(--ice);
-}
-.receipt svg {
-  width: 16px;
-  height: 16px;
-}
 .link {
   display: inline-flex;
   align-items: center;

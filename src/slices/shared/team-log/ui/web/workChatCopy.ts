@@ -24,9 +24,6 @@ type Words = {
   empty: string;
   input: string;
   send: string;
-  deferred: string;
-  delivered: string;
-  read: string;
   paused: string;
   you: string;
   groups: string;
@@ -70,9 +67,6 @@ export const workChatCopy: Copy<Words> = {
     empty: "Write the first message.",
     input: "Message",
     send: "Send",
-    deferred: "In the queue",
-    delivered: "Delivered",
-    read: "Read",
     paused: "Work is paused: messages cannot be sent.",
     you: "You",
     groups: "Groups",
@@ -112,9 +106,6 @@ export const workChatCopy: Copy<Words> = {
     empty: "Напишите первое сообщение.",
     input: "Сообщение",
     send: "Отправить",
-    deferred: "В очереди",
-    delivered: "Доставлено",
-    read: "Прочитано",
     paused: "Работа на паузе: сообщения не отправляются.",
     you: "Вы",
     groups: "Группы",
@@ -157,9 +148,6 @@ export const workChatCopy: Copy<Words> = {
     empty: "Escreva a primeira mensagem.",
     input: "Mensagem",
     send: "Enviar",
-    deferred: "Na fila",
-    delivered: "Entregue",
-    read: "Lida",
     paused: "O trabalho está pausado: não é possível enviar mensagens.",
     you: "Você",
     groups: "Grupos",

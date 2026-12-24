@@ -29,3 +29,28 @@
   font-size: 12px;
   line-height: 18px;
 }
+
+.receipt {
+  display: flex;
+}
+
+.receipt[data-receipt="deferred"] {
+  color: #f1c58a;
+}
+
+.receipt[data-receipt="read"] {
+  color: var(--ui-accent);
+}
+
+.receipt svg {
+  width: 16px;
+  height: 16px;
+}
+
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}

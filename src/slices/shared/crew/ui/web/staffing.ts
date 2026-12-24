@@ -73,7 +73,12 @@ function legacyPortrait(taken: ReadonlySet<number | undefined>) {
 }
 export function localizeTeam(data: Directory, language: Language): Directory {
   const taken = new Set(data.members.map((x) => x.avatar));
-  const members = data.members.map((m) => {
+  const first = officerOf(data)?.id;
+  const members = data.members.map((member) => {
+    const m =
+      member.id === first && defaultOfficer(member)
+        ? { ...member, skills: officerSkills(), skillsetVersion: 2 }
+        : member;
     if (m.kind === "human") {
       if (!["Captain", "Капитан", "Capitão", "Member", "Участник", "Membro"].includes(m.role)) return m;
       const role =
@@ -89,7 +94,6 @@ export function localizeTeam(data: Directory, language: Language): Directory {
     const fixedName = m.avatar !== undefined || !!m.photo;
     return {
       ...m,
-      ...(m.id === "mira" && defaultOfficer(m) ? { skills: officerSkills(), skillsetVersion: 2 } : {}),
       ...(m.id === "mira" && !fixedName ? { avatar: legacyPortrait(taken) } : {}),
       name:
         !fixedName && Object.values(standard).some((rows) => rows[idx]?.[0] === m.name) ? value[0]! : m.name,
@@ -228,8 +232,9 @@ export function agentContext(member: Member) {
     .join("\n");
 }
 
-export function canReportTo(members: readonly Member[], person: string, manager: string) {
-  if (person === "mira" || person === manager) return false;
+export function canReportTo(directory: Directory, person: string, manager: string) {
+  const { members } = directory;
+  if (person === officerOf(directory)?.id || person === manager) return false;
   const visited = new Set([person]);
   const people = new Map(members.map((member) => [member.id, member]));
   let current: string | undefined = manager;
@@ -241,7 +246,9 @@ export function canReportTo(members: readonly Member[], person: string, manager:
   }
   return true;
 }
-export function leaders(members: readonly Member[]) {
+export function leaders(directory: Directory) {
+  const { members } = directory;
+  const first = officerOf(directory)?.id;
   const managers = new Set(members.map((member) => member.managerId).filter(Boolean));
-  return members.filter((member) => member.kind === "agent" && (member.id === "mira" || managers.has(member.id))).map((member) => member.id);
+  return members.filter((member) => member.kind === "agent" && (member.id === first || managers.has(member.id))).map((member) => member.id);
 }

@@ -142,7 +142,7 @@ export default function Profile(props: Props) {
   const roles = [
     ...new Set([...text.roles, member?.role, readyRole?.title[language]].filter((v): v is string => !!v)),
   ];
-  const managers = data.members.filter((someone) => canReportTo(data.members, newId, someone.id));
+  const managers = data.members.filter((someone) => canReportTo(data, newId, someone.id));
   const activeAgent = !!member && agent && usable && profile?.status !== "Покинул экипаж";
   const tools = agent && member && !excluded ? memberTools?.(member) : null;
   const own = !agent && member && !excluded ? personTools?.(member) : null;
@@ -214,7 +214,7 @@ export default function Profile(props: Props) {
       name: draft.name.trim(),
       role: draft.role.trim() || (agent ? text.agent : text.person),
       managerId:
-        agent && draft.managerId && canReportTo(data.members, member?.id ?? newId, draft.managerId)
+        agent && draft.managerId && canReportTo(data, member?.id ?? newId, draft.managerId)
           ? draft.managerId
           : undefined,
     };
@@ -616,7 +616,7 @@ export default function Profile(props: Props) {
       {(!!tools || instructions) && (
         <section className={s.memberTools} data-embedded="true" aria-label={text.tools}>
           {tools}
-          {instructions && <Persona member={draft} patch={patch} readOnly={excluded} locked={locked} />}
+          {instructions && <Persona member={draft} patch={patch} readOnly={excluded} locked={locked} officerId={officerOf(data)?.id ?? ""} />}
         </section>
       )}
       {canExclude && (

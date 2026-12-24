@@ -34,10 +34,10 @@ function profile(id: string): Profile {
 const name = (id: string, language: Language = "en") => profile(id)[language][0] ?? id;
 const coordination = profile("coordination");
 
-const open = (member: Member, { language = "en" as Language, readOnly = false, locked = false } = {}) =>
+const open = (member: Member, { language = "en" as Language, readOnly = false, locked = false, officerId = "mira" } = {}) =>
   renderToStaticMarkup(
     <LocaleProvider initial={language}>
-      <Persona member={member} patch={vi.fn()} readOnly={readOnly} locked={locked} initiallyOpen rulesOpen />
+      <Persona member={member} patch={vi.fn()} readOnly={readOnly} locked={locked} officerId={officerId} initiallyOpen rulesOpen />
     </LocaleProvider>,
   );
 /** The checkbox in front of a name: its attributes, or undefined when the name has no checkbox. */
@@ -126,9 +126,9 @@ test("the first officer's coordination is the officer's alone: never offered, fo
   expect(setProfile(lara, coordination, true)).toEqual({ profiles: undefined });
 });
 
-test("F76: the successor's card shows the coordination it holds", () => {
-  const html = open({ ...lara, profiles: ["coordination"] });
-  expect(box(html, coordination.en[0] ?? "")).toContain('checked=""');
+test("the coordination follows the place: the successor's card shows it, Mira's no longer does", () => {
+  expect(box(open(lara, { officerId: lara.id }), coordination.en[0] ?? "")).toContain('checked=""');
+  expect(open(mira, { officerId: lara.id })).not.toContain(coordination.en[0]);
 });
 
 test("the officer sees one fixed «Team coordination», not its eight internal roles, and keeps them when the card is edited", () => {

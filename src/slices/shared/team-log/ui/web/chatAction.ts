@@ -21,7 +21,7 @@ export type ResolveRecipient = (
 
 /** What the chat rules need from other slices; the host supplies it (crew, inbox, schedules). */
 export type ChatPorts = {
-  leaders: (members: Directory["members"]) => readonly string[];
+  leaders: (directory: Directory) => readonly string[];
   isConnectedAgent: (directory: Directory, id: string) => boolean;
   resolveRecipient: ResolveRecipient;
   parseSchedule: (raw: string) =>
@@ -119,7 +119,7 @@ function readChatAction(
     };
   }
 
-  const command = parseMeetingCommand(raw, directory, actorId, ports.leaders(directory.members));
+  const command = parseMeetingCommand(raw, directory, actorId, ports.leaders(directory));
   if (!command.ok) return { kind: "invalid" };
 
   switch (command.command.kind) {
@@ -173,7 +173,7 @@ export function parseMeetingTurnReply(
   ports: ChatPorts,
 ): MeetingReplyResult {
   const said = split(raw);
-  const command = parseMeetingCommand(said.command, directory, actorId, ports.leaders(directory.members));
+  const command = parseMeetingCommand(said.command, directory, actorId, ports.leaders(directory));
   if (!command.ok) return { ok: false };
   const whole = (text: string) => [said.words, text].filter(Boolean).join("\n\n");
   const read = (text: string) => ({ ok: true as const, reply: whole(text) });

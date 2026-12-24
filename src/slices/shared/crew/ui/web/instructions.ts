@@ -11,14 +11,14 @@ import { isPrivilegedSkillId, listSkills, matchesSkill, skillIds, type Skill } f
  * the officer's alone: one fixed profile on the officer's card, its eight internal skills never listed, and nothing of
  * it offered, found or granted to anyone else.
  */
-// A successor of the first officer holds the coordination in its record.
-export const isOfficer = (member: Member) => member.id === OFFICER_ID || !!member.profiles?.includes("coordination");
+// `officerId` is the first officer by role (`officerOf`); one who held the place before is not.
+export const isOfficer = (member: Member, officerId: string = OFFICER_ID) => member.id === officerId;
 export const fixedProfile = (profile: Profile) => !!profile.officerOnly;
 
 /** The profiles the agent holds: its own choice, once each, and for the officer its coordination. */
-export function chosenProfiles(member: Member): string[] {
+export function chosenProfiles(member: Member, officerId?: string): string[] {
   const own = [...new Set(member.profiles ?? [])].filter((id) => catalog.some((p) => p.id === id && !p.officerOnly));
-  return isOfficer(member) ? ["coordination", ...own] : own;
+  return isOfficer(member, officerId) ? ["coordination", ...own] : own;
 }
 
 /** The skills the card lists: the internal roles of the first officer are never among them, for anyone. */
@@ -29,8 +29,13 @@ export const listedSkills = (member: Member, language: Language): Skill[] =>
  * The profiles and skills the base shows for a query. An empty query shows them all; a query finds a profile by its
  * name and aliases only, and a skill by its names and instruction.
  */
-export function choiceOf(member: Member, language: Language, query: string): { profiles: Profile[]; skills: Skill[] } {
-  const officer = isOfficer(member);
+export function choiceOf(
+  member: Member,
+  language: Language,
+  query: string,
+  officerId?: string,
+): { profiles: Profile[]; skills: Skill[] } {
+  const officer = isOfficer(member, officerId);
   const profiles = query.trim() ? findProfiles(query, language, { officer }) : catalog.filter((p) => officer || !p.officerOnly);
   return { profiles, skills: listedSkills(member, language).filter((skill) => matchesSkill(skill, query)) };
 }

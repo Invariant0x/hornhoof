@@ -247,7 +247,7 @@ export function LinkForm({
     try {
       await operation(ac.signal);
     } catch (error) {
-      if (!ac.signal.aborted) report(modelForm&&error instanceof ApiError?setupError(error,extra):problem(error,t));
+      if (!ac.signal.aborted) report(modelForm&&error instanceof ApiError?setupError(error,extra,(formRef.current?.elements.namedItem("baseUrl") as HTMLInputElement|null)?.value):problem(error,t));
     } finally {
       if (!ac.signal.aborted) wait(false);
       action.current = null;
