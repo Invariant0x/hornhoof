@@ -3,6 +3,7 @@
 
 use std::{
     env,
+    ffi::{c_int, c_void},
     fs::File,
     io,
     path::Path,
@@ -18,7 +19,10 @@ use symphonia::core::{
     io::MediaSourceStream,
     meta::MetadataOptions,
 };
-use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
+use whisper_rs::{
+    FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters,
+    whisper_rs_sys::{whisper_context, whisper_state},
+};
 
 /// The first argument of the child.
 pub const WORKER_ARG: &str = "recognize";
@@ -30,6 +34,12 @@ const MEMORY: &str = "--data=1073741824";
 /// few seconds for each of the recording on a slow machine.
 const BOUND: u64 = 300;
 const FOR_A_SECOND: u64 = 30;
+
+/// The model hears through a window of 1500 steps of 20 ms, and a second of speech cost as much as half a minute. A
+/// recording gets a window of its own length and 5 s to spare, never under 15 s: below that words begin to change.
+const WINDOW: usize = 1500;
+const LEAST: usize = 768;
+const SPARE: usize = 256;
 
 /// The words of `audio`, on one line; empty where nothing was said.
 pub fn recognize(model: &Path, audio: File) -> io::Result<String> {
@@ -144,15 +154,13 @@ fn resample(samples: &[f32], rate: usize) -> Vec<f32> {
 fn hear(model: &Path, samples: &[f32]) -> Result<String, whisper_rs::WhisperError> {
     let context = WhisperContext::new_with_params(model, WhisperContextParameters::default())?;
     let mut state = context.create_state()?;
-    let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
-    params.set_language(Some("auto"));
-    let cores = thread::available_parallelism().map_or(1, |n| n.get());
-    params.set_n_threads(cores.min(4) as i32);
-    params.set_print_progress(false);
-    params.set_print_realtime(false);
-    params.set_print_special(false);
-    params.set_print_timestamps(false);
-    state.full(params, samples)?;
+    // The language is looked for through the window of the call before, so one call that hears nothing sets it: else
+    // that look takes the whole window and half of the time.
+    let mut first = params("en", window(samples.len()));
+    // SAFETY: the callback touches nothing it is given.
+    unsafe { first.set_start_encoder_callback(Some(stop_before_hearing)) };
+    state.full(first, samples)?;
+    state.full(params("auto", window(samples.len())), samples)?;
     let mut text = String::new();
     for segment in state.as_iter() {
         text.push_str(spoken(&segment.to_str_lossy()?));
@@ -167,6 +175,32 @@ fn spoken(segment: &str) -> &str {
         .iter()
         .any(|&(open, close)| said.starts_with(open) && said.ends_with(close));
     if noted { "" } else { segment }
+}
+
+fn window(samples: usize) -> c_int {
+    (samples / 320 + SPARE).clamp(LEAST, WINDOW) as c_int
+}
+
+unsafe extern "C" fn stop_before_hearing(
+    _: *mut whisper_context,
+    _: *mut whisper_state,
+    _: *mut c_void,
+) -> bool {
+    false
+}
+
+fn params(language: &'static str, window: c_int) -> FullParams<'static, 'static> {
+    let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
+    params.set_language(Some(language));
+    params.set_audio_ctx(window);
+    // A ship of a core and a half is told of one, and two threads are a third faster there.
+    let cores = thread::available_parallelism().map_or(1, |n| n.get());
+    params.set_n_threads(cores.clamp(2, 4) as i32);
+    params.set_print_progress(false);
+    params.set_print_realtime(false);
+    params.set_print_special(false);
+    params.set_print_timestamps(false);
+    params
 }
 
 #[cfg(test)]
@@ -188,5 +222,12 @@ mod tests {
         let heard = super::resample(&second, 48_000);
         assert_eq!((heard.len(), heard[0]), (16_000, 0.5));
         assert_eq!(super::resample(&[0.1, 0.2], 16_000), [0.1, 0.2]);
+    }
+
+    #[test]
+    fn a_short_recording_is_heard_through_a_short_window() {
+        let seconds = |n: usize| super::window(n * 16_000);
+        assert_eq!((seconds(1), seconds(10), seconds(16)), (768, 768, 1056));
+        assert_eq!((seconds(25), seconds(600)), (1500, 1500));
     }
 }
