@@ -1,5 +1,5 @@
 import { stableRequestId } from "../../../inbox/ui/web";
-import { compose, split } from "../../../team-log/ui/web";
+import { MAX_FILES, compose, split } from "../../../team-log/ui/web";
 import { mayDeliverHeld, type OfficerBubble } from "./officerRules";
 
 // The captain's answer written while no model is ready: how it waits and how it goes.
@@ -29,6 +29,12 @@ export function holdMore(io: { read(key: string): unknown; save(key: string, val
   );
   io.save(key, waiting);
   return waiting;
+}
+
+/** What of the held answer goes as one letter: a letter takes four files, the rest wait for the next one. */
+export function nextLetter(held: string) {
+  const { text, files } = split(held);
+  return compose(text, files.slice(0, MAX_FILES));
 }
 
 /**

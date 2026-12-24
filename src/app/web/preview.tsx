@@ -27,7 +27,7 @@ import Membership, { AccountEmail, updateProfile, removePerson } from "../../sli
 import Machines, { allOffline, keepMachines, listingInterval, listMachines, revokeMachine } from "../../slices/shared/machines/ui/web";
 import PublicLink, { ensureAddress } from "../../slices/shared/public-link/ui/web/view";
 import Repository, { readRepository } from "../../slices/shared/repository/ui/web/view";
-import { Review, useMission, goalContinuationRule, isDialogue, mayOpenOfficer, officerReadiness, officerSeat, officerWords, withOfficer, officerInstructions, conversationOf, withoutOpeningLabel, type QueueState, attemptAnswered, attemptTurnKey, forgetAttempt, heldChances, openingRequestId, redeliver, releasedOpening, heldDelivery, heldKey, holdMore, heldRequestId, opensOfficerChat, releaseHeld, resumesOfficerThread, withFiles } from "../../slices/shared/first-officer/ui/web";
+import { Review, useMission, goalContinuationRule, isDialogue, mayOpenOfficer, officerReadiness, officerSeat, officerWords, withOfficer, officerInstructions, conversationOf, withoutOpeningLabel, type QueueState, attemptAnswered, attemptTurnKey, forgetAttempt, heldChances, openingRequestId, redeliver, releasedOpening, heldDelivery, heldKey, holdMore, nextLetter, heldRequestId, opensOfficerChat, releaseHeld, resumesOfficerThread, withFiles } from "../../slices/shared/first-officer/ui/web";
 import { useCompanyClock } from "../../slices/shared/control/ui/web";
 import { proposeScheduleIntent } from "../../slices/shared/schedules/ui/web";
 import { awaitDecision, directScope, historyFromLog, joinPrompts, readDirectHistory, closePlan, createTurnKeyGenerator, stableRequestId, deliverLetter, savedError, wasSavedError } from "../../slices/shared/inbox/ui/web";
@@ -1002,22 +1002,24 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
   const askRef = useRef(askOfficer);
   askRef.current = askOfficer;
   const sendingAt = useRef(heldAt);
+  const [chances] = useState(heldChances);
   const [sendHeld] = useState(() =>
     heldDelivery(
       (text) => askRef.current(text, () => heldRequestId(officerId, text)),
       (text) => {
         const rest = releaseHeld({ read, save }, sendingAt.current, text);
+        // What did not fit that letter goes right after it.
+        if (rest) chances.renew();
         if (heldAtRef.current === sendingAt.current) setHeld(rest);
       },
     ),
   );
-  const [chances] = useState(heldChances);
   const modelAvailable = canLink && connected && !paused && !confirmed;
   useEffect(() => chances.observe(modelAvailable), [modelAvailable]);
   useEffect(() => {
     if (!held || !chances.take({ held: true, canLink, connected, paused, confirmed, busy: officerBusyRef.current })) return;
     sendingAt.current = heldAt;
-    void sendHeld(held).then((sent) => sent && refreshChat());
+    void sendHeld(nextLetter(held)).then((sent) => sent && refreshChat());
   }, [held, modelAvailable, officerBusy]);
   // The officer's own first turn: one, on the empty first thread, when the model is ready. The same request id on
   // every return, window or retry, so the inbox holds one opening and the model is asked once.
