@@ -283,6 +283,7 @@ fn export_volume(
 
 // A stage left by a run that was cut off is not data: it goes, also when an archive took it along. All
 // that could refuse to be removed or moved is made writable before the first removal; links are not followed.
+// A file of another user cannot be made writable and need not be: whether it goes is for `rm` to say.
 const RESTORE_SCRIPT: &str = r#"set -eu
 stage="/data/.hh-restore-stage.$$"
 drop_stages() {
@@ -294,7 +295,7 @@ mkdir -p -- "$stage"
 tar -xf - -C "$stage"
 drop_stages "$stage"
 find "$stage" -mindepth 1 -maxdepth 1 -type d -exec chmod u+w -- {} +
-find /data -mindepth 1 -maxdepth 1 ! -name ".hh-restore-stage.$$" ! -type l -exec chmod -R u+rwX -- {} +
+find /data -mindepth 1 -maxdepth 1 ! -name ".hh-restore-stage.$$" ! -type l -exec chmod -R u+rwX -- {} + || true
 find /data -mindepth 1 -maxdepth 1 ! -name ".hh-restore-stage.$$" -exec rm -rf -- {} +
 find "$stage" -mindepth 1 -maxdepth 1 -exec sh -c 'mv -f -- "$@" /data/' sh {} +
 rmdir -- "$stage""#;
@@ -1096,6 +1097,29 @@ mod tests {
         set_mode(&src.join("outer/locked"), 0o755);
         assert!(!restore_over(&vol, &archive, Some(&bin)));
         assert_eq!(fs::read_dir(&vol).unwrap().count(), 0);
+    }
+
+    // A test cannot own a file as another user: `chmod` refuses it the way it would.
+    #[cfg(unix)]
+    #[test]
+    fn restore_script_replaces_a_file_that_chmod_refuses() {
+        let t = TempDir::new();
+        let (vol, src, bin) = (t.0.join("vol"), t.0.join("src"), t.0.join("bin"));
+        fs::create_dir_all(&vol).unwrap();
+        fs::write(vol.join("foreign"), "old").unwrap();
+        fs::create_dir_all(&src).unwrap();
+        fs::write(src.join("fresh.txt"), "restored").unwrap();
+        fs::create_dir_all(&bin).unwrap();
+        let chmod = "#!/bin/sh\nfor a; do case $a in */foreign) exit 1;; esac; done\nexec /bin/chmod \"$@\"\n";
+        fs::write(bin.join("chmod"), chmod).unwrap();
+        set_mode(&bin.join("chmod"), 0o755);
+
+        assert!(restore_over(&vol, &tar_of(&src), Some(&bin)));
+        assert!(!vol.join("foreign").exists());
+        assert_eq!(
+            fs::read_to_string(vol.join("fresh.txt")).unwrap(),
+            "restored"
+        );
     }
 
     #[cfg(unix)]
