@@ -624,6 +624,7 @@ fn f45_01_endpoint_policy_normalization_and_ssrf_blocks() {
                 base_url: bad_url.into(),
                 key: Secret::new(TEST_KEY.into()),
                 revision: String::new(),
+                served: String::new(),
             };
             assert!(
                 endpoint::normalize_for(Kind::CustomApi, &mut ep, mode).is_err(),
@@ -649,6 +650,7 @@ fn f45_01_endpoint_policy_normalization_and_ssrf_blocks() {
                 base_url: bad_local.into(),
                 key: Secret::new(String::new()),
                 revision: String::new(),
+                served: String::new(),
             };
             assert!(
                 endpoint::normalize_for(Kind::LocalModel, &mut ep, mode).is_err(),
@@ -682,6 +684,7 @@ fn f45_01_endpoint_policy_normalization_and_ssrf_blocks() {
             base_url: input.into(),
             key: Secret::new(String::new()),
             revision: String::new(),
+            served: String::new(),
         };
         endpoint::normalize_for(Kind::LocalModel, &mut ep, endpoint::HostMode::Container).unwrap();
         assert_eq!(ep.base_url, expected, "container {input}");
@@ -704,6 +707,7 @@ fn f45_01_endpoint_policy_normalization_and_ssrf_blocks() {
             base_url: input.into(),
             key: Secret::new(String::new()),
             revision: String::new(),
+            served: String::new(),
         };
         endpoint::normalize_for(Kind::LocalModel, &mut ep, endpoint::HostMode::Native).unwrap();
         assert_eq!(ep.base_url, expected, "native {input}");
@@ -773,6 +777,7 @@ fn f45_01_endpoint_policy_normalization_and_ssrf_blocks() {
         base_url: String::new(),
         key: Secret::new(TEST_KEY.into()),
         revision: String::new(),
+        served: String::new(),
     };
     endpoint::normalize(Kind::Glm, &mut glm).unwrap();
     assert_eq!(glm.base_url, endpoint::GLM_BASE);
@@ -792,6 +797,7 @@ async fn f45_06_endpoint_client_native_and_container_policy() {
         base_url: url.into(),
         key: Secret::new(String::new()),
         revision: String::new(),
+        served: String::new(),
     };
 
     // Native + local_model: accepts literal localhost / 127.0.0.1 / [::1] and private LAN.
@@ -893,6 +899,7 @@ fn f45_02_store_sealing_legacy_migration_revocation_and_symlinks() {
         base_url: "http://127.0.0.1:11434/v1".into(),
         key: Secret::new(TEST_KEY.into()),
         revision: String::new(),
+        served: String::new(),
     };
     endpoint::normalize(Kind::LocalModel, &mut ep).unwrap();
     st.save(&loc, &ep).unwrap();
@@ -1021,6 +1028,7 @@ async fn f45_03_gateway_requires_an_open_turn_and_scrubs_errors() {
         base_url: String::new(),
         key: Secret::new(TEST_KEY.into()),
         revision: String::new(),
+        served: String::new(),
     };
     endpoint::normalize(Kind::Glm, &mut ep).unwrap();
     let gw = Gateway::start(Upstream::Mock(mock), ep.clone(), "site")
@@ -1546,6 +1554,7 @@ async fn f45_05_gateway_http_streaming_and_setup_ssrf_unification() {
         base_url: format!("http://localhost:{}/v1", up_addr.port()),
         key: Secret::new(TEST_KEY.into()),
         revision: String::new(),
+        served: String::new(),
     };
     endpoint::normalize_for(Kind::LocalModel, &mut ep, endpoint::HostMode::Native).unwrap();
     assert_eq!(
@@ -1767,6 +1776,9 @@ fn f45_08_opencode_config_limits_and_archive_reply_bounds() {
         assert_eq!(cfg["agent"]["orchestrator"]["tools"]["*"], true);
         assert_eq!(cfg["agent"]["orchestrator"]["permission"]["*"], "allow");
         assert_eq!(opencode::session_rules()[0]["action"], "allow");
+        let options = &cfg["provider"]["project"]["options"];
+        assert_eq!(options["headerTimeout"], false);
+        assert_eq!(options["chunkTimeout"], false);
         let limit = &cfg["provider"]["project"]["models"]["qwen3-local"]["limit"];
         let context = limit["context"].as_u64().unwrap();
         let output = limit["output"].as_u64().unwrap();
@@ -2178,6 +2190,7 @@ async fn f54_gateway_structured_schema_is_one_shot_openai_only_on_http_and_mock(
         base_url: "http://127.0.0.1:11434/v1".into(),
         key: Secret::new(TEST_KEY.into()),
         revision: String::new(),
+        served: String::new(),
     };
     let gw = Gateway::start(Upstream::Mock(mock), ep_openai.clone(), "f54m")
         .await
@@ -2272,6 +2285,7 @@ async fn f54_gateway_structured_schema_is_one_shot_openai_only_on_http_and_mock(
         base_url: format!("http://localhost:{}/v1", up_addr.port()),
         key: Secret::new(String::new()),
         revision: String::new(),
+        served: String::new(),
     };
     endpoint::normalize_for(Kind::LocalModel, &mut ep_http, endpoint::HostMode::Native).unwrap();
     let client = endpoint::client_for(&ep_http, true, endpoint::HostMode::Native)
@@ -2333,6 +2347,7 @@ async fn f54_gateway_structured_schema_is_one_shot_openai_only_on_http_and_mock(
         base_url: "http://127.0.0.1:11434".into(),
         key: Secret::new(String::new()),
         revision: String::new(),
+        served: String::new(),
     };
     let gw_anth = Gateway::start(Upstream::Mock(anth_mock), ep_anth.clone(), "f54a")
         .await
@@ -3357,6 +3372,7 @@ async fn a_pause_refuses_typed_requests_after_one_has_passed() {
         base_url: String::new(),
         key: Secret::new(TEST_KEY.into()),
         revision: String::new(),
+        served: String::new(),
     };
     endpoint::normalize(Kind::Glm, &mut ep).unwrap();
     let gw = Gateway::start(Upstream::Mock(mock_ok("OK")), ep.clone(), "site")
@@ -3377,4 +3393,121 @@ async fn a_pause_refuses_typed_requests_after_one_has_passed() {
     app_core::pause::set(true);
     assert_eq!(send().await.unwrap().status(), 403);
     fs::write(root.join("passed"), []).unwrap();
+}
+
+type Heard = Arc<StdMutex<Vec<(String, Value)>>>;
+
+/// An Ollama as 0.40 answers: its list tells no sizes, a model is loaded in a window of 4096 unless its own
+/// parameters set one. `names`: whether it takes a new name.
+fn fake_ollama(names: bool) -> (String, Heard) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    let heard = Heard::default();
+    let log = heard.clone();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let Some(req) = read_http_req(&mut stream) else {
+                continue;
+            };
+            let body: Value = serde_json::from_slice(&req.body).unwrap_or_default();
+            let ours = body["model"]
+                .as_str()
+                .is_some_and(|m| m.ends_with("hornhoof"));
+            let (status, answer) = match req.path.as_str() {
+                "/v1/models" => (200, json!({"data": [{"id": "qwen3:4b"}]})),
+                "/api/show" => (
+                    200,
+                    json!({"model_info": {"qwen3.context_length": 262_144},
+                        "parameters": if ours { "stop \"x\"\nnum_ctx                        32768" } else { "" }}),
+                ),
+                "/api/create" if names => (200, json!({"status": "success"})),
+                "/api/ps" => (
+                    200,
+                    json!({"models": [{"name": "qwen3:4b", "context_length": 4096}]}),
+                ),
+                "/v1/chat/completions" => (200, json!({"choices": []})),
+                _ => (403, json!({"error": "no"})),
+            };
+            log.lock()
+                .unwrap()
+                .push((format!("{} {}", req.method, req.path), body));
+            write_http_json(&mut stream, status, &answer);
+        }
+    });
+    (url, heard)
+}
+
+fn ollama_endpoint(url: &str) -> Endpoint {
+    Endpoint {
+        model: "qwen3:4b".into(),
+        protocol: Protocol::OpenAi,
+        base_url: url.into(),
+        key: filters::Secret::new(String::new()),
+        revision: String::new(),
+        served: String::new(),
+    }
+}
+
+fn said(heard: &Heard, what: &str) -> Vec<Value> {
+    let all = heard.lock().unwrap();
+    all.iter()
+        .filter(|(line, _)| line == what)
+        .map(|(_, body)| body.clone())
+        .collect()
+}
+
+#[tokio::test]
+async fn f45_an_ollama_model_is_called_by_our_name_with_a_real_window() {
+    let (url, heard) = fake_ollama(true);
+    let mut ep = ollama_endpoint(&url);
+    let client = endpoint::client_for(&ep, true, endpoint::HostMode::Native)
+        .await
+        .unwrap();
+    assert!(!gateway::widen(&client, &mut ep).await);
+    // The record keeps the person's own name; ours is for the call to Ollama.
+    assert_eq!(
+        (ep.model.as_str(), ep.served.as_str()),
+        ("qwen3:4b", "qwen3:4b-hornhoof")
+    );
+    assert_eq!(
+        said(&heard, "POST /api/create"),
+        [
+            json!({"model": "qwen3:4b-hornhoof", "from": "qwen3:4b", "stream": false,
+            "parameters": {"num_ctx": 32_768}})
+        ]
+    );
+    let gateway = gateway::Gateway::start(client.clone(), ep.clone(), "lane-window")
+        .await
+        .unwrap();
+    assert_eq!(gateway.limits().await.context, 32_768);
+    // OpenCode is told the person's name and asks by it; Ollama hears ours.
+    let seen = gateway.model_for("mira");
+    assert_eq!(seen.id, "qwen3:4b");
+    assert_eq!(lane_post(&seen.url, &seen.key, &seen.id).await, Some(200));
+    assert_eq!(
+        said(&heard, "POST /v1/chat/completions")[0]["model"],
+        "qwen3:4b-hornhoof"
+    );
+    // A model that has as large a window of its own is taken as it is.
+    let mut own = ollama_endpoint(&url);
+    own.model = "qwen3:4b-hornhoof".into();
+    assert!(!gateway::widen(&client, &mut own).await);
+    assert_eq!(own.served, "");
+    assert_eq!(said(&heard, "POST /api/create").len(), 1);
+}
+
+#[tokio::test]
+async fn f45_an_ollama_that_takes_no_name_keeps_its_window_and_that_window_is_the_limit() {
+    let (url, _) = fake_ollama(false);
+    let mut ep = ollama_endpoint(&url);
+    let client = endpoint::client_for(&ep, true, endpoint::HostMode::Native)
+        .await
+        .unwrap();
+    assert!(gateway::widen(&client, &mut ep).await);
+    assert_eq!(ep.model, "qwen3:4b");
+    assert_eq!(gateway::loaded(&client, &ep).await, Some(4096));
+    let gateway = gateway::Gateway::start(client, ep, "lane-narrow")
+        .await
+        .unwrap();
+    assert_eq!(gateway.limits().await.context, 4096);
 }

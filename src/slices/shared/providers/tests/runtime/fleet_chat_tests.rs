@@ -131,6 +131,7 @@ async fn in_a_container_the_fleet_point_stays_on_loopback() {
         base_url: "http://127.0.0.1:4711".into(),
         key: Secret::new(TOKEN.into()),
         revision: String::new(),
+        served: String::new(),
     };
     let id = "p0123456789abcdef0123";
     let target = Target {

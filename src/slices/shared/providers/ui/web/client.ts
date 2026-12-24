@@ -29,6 +29,8 @@ export type Profile = {
 export type Catalog = {
   active: string;
   profiles: Profile[];
+  /** The window an Ollama runs the model just connected in, when it would not take a larger one. */
+  window?: number;
   /** Only delegated catalogs advertise permissions. Local access is checked on the host. */
   allowNew?: boolean;
 };

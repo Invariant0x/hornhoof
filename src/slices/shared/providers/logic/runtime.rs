@@ -877,6 +877,7 @@ impl LaneGateway {
             base_url: "http://127.0.0.1:11434/v1".into(),
             key: Secret::new("fixture-only-upstream-key".into()),
             revision: String::new(),
+            served: String::new(),
         };
         Self::start(Upstream::Mock(upstream), endpoint, Arc::new(|| true))
             .await
@@ -941,6 +942,7 @@ fn endpoint_from_request(kind: Kind, data: &Value) -> Result<Endpoint, StatusCod
         base_url: data["baseUrl"].as_str().unwrap_or_default().to_string(),
         key: Secret::new(data["key"].as_str().unwrap_or_default().to_string()),
         revision: String::new(),
+        served: String::new(),
     };
     endpoint::normalize(kind, &mut ep).map_err(|_| StatusCode::BAD_REQUEST)?;
     Ok(ep)
@@ -1235,7 +1237,7 @@ impl Runtime {
                     return Err(StatusCode::CONFLICT);
                 }
                 let pause_gen = pause::epoch();
-                let ep = endpoint_from_request(ctx.loc.kind, ctx.data)?;
+                let mut ep = endpoint_from_request(ctx.loc.kind, ctx.data)?;
                 ctx.store
                     .ensure_profile_dir(ctx.loc)
                     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -1247,12 +1249,26 @@ impl Runtime {
                     None
                 };
                 super::room_to_launch().await?;
+                // The window of an Ollama that would not take ours, to be said.
+                let mut narrow = None;
                 if let Some(bin) = bin {
                     let local = ctx.loc.kind == Kind::LocalModel;
+                    let ollama = match self.upstream(&ep, local).await? {
+                        Upstream::Http(client) if local => Some(client),
+                        _ => None,
+                    };
+                    let mut refused = false;
+                    if let Some(client) = &ollama {
+                        refused = gateway::widen(client, &mut ep).await;
+                    }
                     let upstream = self.upstream(&ep, local).await?;
                     let status = opencode::probe(&bin, &ep, upstream, ctx.work).await;
                     if status != 200 {
                         return Err(endpoint::provider_error(status));
+                    }
+                    // The turn above has loaded the model: its window can be asked.
+                    if refused && let Some(client) = &ollama {
+                        narrow = gateway::loaded(client, &ep).await;
                     }
                 }
                 if pause::paused_since(pause_gen) {
@@ -1267,7 +1283,11 @@ impl Runtime {
                 if ctx.store.save(ctx.loc, &ep).is_err() {
                     return Err(StatusCode::INTERNAL_SERVER_ERROR);
                 }
-                Ok(json!({ "connected": true }))
+                let mut told = json!({ "connected": true });
+                if let Some(window) = narrow {
+                    told["window"] = json!(window);
+                }
+                Ok(told)
             }
             _ => Err(StatusCode::BAD_REQUEST),
         }

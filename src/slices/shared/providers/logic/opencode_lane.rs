@@ -154,7 +154,9 @@ pub(super) fn config(gateway: &Gateway) -> Value {
         "share": "disabled", "autoupdate": false, "snapshot": false,
         "permission": {"*": "allow", "external_directory": "allow"},
         "provider": {"project": {"npm": sdk, "name": "Project",
-            "options": {"baseURL": gateway.url, "apiKey": gateway.token},
+            // An agent has no time limit for thinking: OpenCode's 5 minutes for the headers and between chunks go.
+            "options": {"baseURL": gateway.url, "apiKey": gateway.token,
+                "headerTimeout": false, "chunkTimeout": false},
             "models": models}},
         "agent": {"task": {"mode": "primary", "prompt": AGENT_PROMPT, "tools": {"*": true},
             "permission": {"*": "allow", "external_directory": "allow"}}}

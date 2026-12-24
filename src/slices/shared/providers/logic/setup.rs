@@ -52,6 +52,7 @@ pub(super) fn validate(body: &Value) -> Result<(), &'static str> {
         base_url,
         key: Secret::new(key.to_string()),
         revision: String::new(),
+        served: String::new(),
     };
     endpoint::normalize(kind, &mut ep).map_err(|err| match err {
         Invalid::Key => KEY,

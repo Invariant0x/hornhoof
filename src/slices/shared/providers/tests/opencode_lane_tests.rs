@@ -396,6 +396,9 @@ fn the_config_allows_everything_and_knows_no_server_or_snapshot() {
     let p = &c["provider"]["project"];
     assert_eq!(p["options"]["baseURL"], gateway.url);
     assert_eq!(p["options"]["apiKey"], gateway.token);
+    // OpenCode's own 5 minutes are off: a slow model is waited for.
+    assert_eq!(p["options"]["headerTimeout"], false);
+    assert_eq!(p["options"]["chunkTimeout"], false);
     assert_eq!(p["npm"], "@ai-sdk/openai-compatible");
     let anthropic = config(&Gateway {
         anthropic: true,

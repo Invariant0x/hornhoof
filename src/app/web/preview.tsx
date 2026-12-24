@@ -699,7 +699,10 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
       provider={PROVIDER_NAMES[providerId(pending.account.provider)!]}
       name={pending.account.name}
       profileId={renewedProfile(pending)}
-      onConnected={linked}
+      onConnected={(id, note) => {
+        linked(id);
+        if (note) announce(note);
+      }}
       onLocalModel={() => setPending({ ...pending, account: { ...pending.account, provider: "Local model" } })}
       onCancel={() => {
         setPending(undefined);

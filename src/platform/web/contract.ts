@@ -521,7 +521,8 @@ export type ProviderLinkProps = {
   name: string;
   /** F45: sign in again into exactly this profile: no other profile can be chosen, created or removed. */
   profileId?: string;
-  onConnected: (profileId: string) => void;
+  /** `note`: what is to be said after it, when there is something. */
+  onConnected: (profileId: string, note?: string) => void;
   onCancel: () => void;
   /** One's own API was given an http address: the parent goes on with "Local model" as the provider. */
   onLocalModel: () => void;

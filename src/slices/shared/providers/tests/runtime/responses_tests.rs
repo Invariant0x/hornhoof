@@ -36,6 +36,7 @@ fn endpoint() -> Endpoint {
         base_url: "https://api.openai.com/v1".into(),
         key: Secret::new(KEY.into()),
         revision: String::new(),
+        served: String::new(),
     }
 }
 

@@ -55,7 +55,7 @@ fn body_of(endpoint: &Endpoint, request: &Value) -> Result<Vec<u8>, Refused> {
     {
         return Err(Refused::Invalid);
     }
-    fields.insert("model".into(), Value::String(endpoint.model.clone()));
+    fields.insert("model".into(), Value::String(endpoint.called().to_owned()));
     let out = serde_json::to_vec(&Value::Object(fields)).map_err(|_| Refused::Invalid)?;
     if out.len() > BODY {
         return Err(Refused::TooLarge);
