@@ -26,7 +26,7 @@ export function connectorFor(
   return { ...base, state: overview.link.state === "linked" ? "linked" : "ready" };
 }
 
-const readOverview = () => client(ENDPOINT).overview();
+const readOverview = (signal: AbortSignal) => client(ENDPOINT).overview(signal);
 
 /** For the host: reads `GET /` itself and gives the connector, or nothing while the integration does not work. */
 export function useConnector({ paused = false, open }: { paused?: boolean; open: () => void }): Connector | undefined {

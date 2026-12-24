@@ -87,12 +87,12 @@ export type Connector = Readonly<{
 
 /** The overview of a messenger for its connector, read again every half a minute while the page is seen; a refusal is nothing to show.
     `load` is one and the same function on every render. */
-export function useMessengerOverview<T>(load: () => Promise<T>, paused: boolean): T | undefined {
+export function useMessengerOverview<T>(load: (signal: AbortSignal) => Promise<T>, paused: boolean): T | undefined {
   const [overview, setOverview] = useState<T>();
   useEffect(
     () =>
       pollVisible(30_000, async (signal) => {
-        const next = await load().catch(() => undefined);
+        const next = await load(signal).catch(() => undefined);
         if (!left(signal)) setOverview(keepSame<T | undefined>(next));
       }),
     [load, paused],

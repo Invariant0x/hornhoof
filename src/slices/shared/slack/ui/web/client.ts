@@ -80,7 +80,7 @@ export function client(endpoint: string) {
   const call = (path: string, method = "GET", body?: unknown) =>
     api<unknown>(endpoint + path, { method, body: body === undefined ? undefined : JSON.stringify(body) });
   return {
-    overview: async () => parseOverview(await call("")),
+    overview: async (signal?: AbortSignal) => parseOverview(await api<unknown>(endpoint, { signal })),
     issue: async () => parseCode(await call("/link", "POST")),
     confirm: (slackId: string) => call("/link/confirm", "POST", { slackId }),
     unlink: () => call("/link", "DELETE"),
