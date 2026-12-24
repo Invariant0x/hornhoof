@@ -1807,13 +1807,17 @@ impl Lane {
     }
 }
 
+/// [`super::capacity::idlest`] of the lines in `map`; with `task`, of those that hold a task's copy.
+fn idlest_of(map: &HashMap<Key, Arc<Lane>>, task: bool) -> (bool, Option<(Duration, Key)>) {
+    let asked = map.iter().filter(|(key, _)| !task || key.2.is_some());
+    super::capacity::idlest(asked.map(|(key, lane)| (lane.open_idle(), key.clone())))
+}
+
 impl super::capacity::Lines for StdMutex<HashMap<Key, Arc<Lane>>> {
     fn look(&self, task: bool) -> super::capacity::Step<'_, (bool, Option<Duration>)> {
         Box::pin(async move {
             let map = self.lock().unwrap_or_else(|e| e.into_inner());
-            let lines = map.iter().map(|(key, lane)| (lane.open_idle(), key));
-            let lines = lines.filter(|(_, key)| !task || key.2.is_some());
-            let (runs, idlest) = super::capacity::idlest(lines);
+            let (runs, idlest) = idlest_of(&map, task);
             (runs, idlest.map(|(idle, _)| idle))
         })
     }
@@ -1822,11 +1826,7 @@ impl super::capacity::Lines for StdMutex<HashMap<Key, Arc<Lane>>> {
         Box::pin(async move {
             let found = {
                 let mut map = self.lock().unwrap_or_else(|e| e.into_inner());
-                let lines = map
-                    .iter()
-                    .map(|(key, lane)| (lane.open_idle(), key.clone()))
-                    .filter(|(_, key)| !task || key.2.is_some());
-                let (_, idlest) = super::capacity::idlest(lines);
+                let (_, idlest) = idlest_of(&map, task);
                 idlest.and_then(|(_, key)| map.remove(&key))
             };
             let Some(lane) = found else {
@@ -1976,13 +1976,13 @@ impl Manager {
         Some(hand_in::answer(done.await))
     }
 
-    /// F91: the lines of `agent` on `task` end, with their servers, folders and homes, before this returns:
-    /// task-copies said the agent has no copy of the task any more.
     /// The lines of this manager, for [`super::capacity`].
     pub(super) fn lines(&self) -> Arc<dyn super::capacity::Lines> {
         self.lanes.clone()
     }
 
+    /// F91: the lines of `agent` on `task` end, with their servers, folders and homes, before this returns:
+    /// task-copies said the agent has no copy of the task any more.
     pub(super) async fn close_task(&self, agent: &str, task: &str) {
         let gone = self.take(|(_, a, t)| a == agent && t.as_deref() == Some(task));
         for (_, lane) in gone {

@@ -38,6 +38,9 @@ type Props = Partial<Feature> & {
   messengers?: ReactNode;
   /** What the ship works on, from the slice that keeps it. */
   repository?: ReactNode;
+  /** The Docker page is open; the host keeps it in the address. */
+  docker?: boolean;
+  onDocker?: (docker: boolean) => void;
   about?: boolean;
   characterDecisions?: boolean;
   onCharacterDecisions?: (enabled:boolean)=>Promise<boolean>;
@@ -223,11 +226,12 @@ export default function Settings({
   accountEmail,
   messengers,
   repository,
+  docker = false,
+  onDocker,
 }: Props) {
   const t = useCopy(copy);
   const [draft, edit] = useState(value);
   const [savingChoice, setSavingChoice] = useState(false);
-  const [docker, showDocker] = useState(false);
   const [error, notify] = useState<SettingsError>();
   const host = useRef({ participant, onSave });
   host.current = { participant, onSave };
@@ -249,11 +253,11 @@ export default function Settings({
     <section className={s.sheet}>
       {mayRead && (
         <div className={s.tabs}>
-          <Button variant="ghost" aria-pressed={!docker} onClick={() => showDocker(false)}>
+          <Button variant="ghost" aria-pressed={!docker} onClick={() => onDocker?.(false)}>
             <Settings2 aria-hidden />
             {t.general}
           </Button>
-          <Button variant="ghost" aria-pressed={docker} onClick={() => showDocker(true)}>
+          <Button variant="ghost" aria-pressed={docker} onClick={() => onDocker?.(true)}>
             <Layers aria-hidden />
             Docker
           </Button>

@@ -380,6 +380,8 @@ export default function View({
   loadTokens,
   terminalOpen,
   onOpenMember,
+  initialCardId,
+  onOpenCard,
   tab: hostTab,
   onTab,
   onLive,
@@ -407,8 +409,8 @@ export default function View({
   // U1-2: adding opens Subscriptions, a member's address opens Team, otherwise the host's subtab.
   const [tab, choose] = useState<Tab>(startAdding ? "subscriptions" : direct ? "members" : (hostTab ?? "members"));
   const [phones, showPhones] = useState(false);
-  const [screen, setScreen] = useState<Screen>(startAdding ? "add" : direct ? "detail" : "list");
-  const [selected, select] = useState(direct?.id ?? "");
+  const [screen, setScreen] = useState<Screen>(startAdding ? "add" : direct || initialCardId ? "detail" : "list");
+  const [selected, select] = useState(direct?.id ?? initialCardId ?? "");
   const [query, search] = useState("");
   const [groups, group] = useState({ members: "owner", subscriptions: "all", machines: "all" });
   // A refusal takes the warning look of the line, a result stays green.
@@ -492,6 +494,7 @@ export default function View({
   }
   const computers = useComputerMove({ data, change, say: refuse, stay: (text) => lastAction(text, false, true), onLive, canLink });
   const openCard = cardOf(tab, screen, selected);
+  const otherCard = tab !== "members" && (screen === "detail" || screen === "edit") ? selected : undefined;
   const tree = screen === "list" || tab === "members"; // the members' tree stays beside an open card
   function navigate(target: Tab, id = "", mode: Screen = "list", fromHost = false) {
     if (target !== tab && !fromHost) onTab?.(target);
@@ -505,6 +508,8 @@ export default function View({
     saves.clear();
     if (panel.current) panel.current.scrollTop = 0;
     if (cardOf(target, mode, id) !== openCard) onOpenMember?.(cardOf(target, mode, id));
+    const other = target !== "members" && (mode === "detail" || mode === "edit") ? id : undefined;
+    if (!fromHost && other !== otherCard) onOpenCard?.(other);
   }
   function go(item: Item) {
     const keep = idOf(item) === tab;
@@ -555,6 +560,11 @@ export default function View({
     if (!hostTab || startAdding || hostTab === tab || (hostTab !== "members" && !!initialMemberId)) return;
     navigate(hostTab, "", "list", true);
   }, [hostTab]);
+  // The same for the card of a subscription or computer; after the effect above, which shows the list.
+  useEffect(() => {
+    if (!hostTab || hostTab === "members" || startAdding || initialCardId === otherCard) return;
+    navigate(hostTab, initialCardId, initialCardId ? "detail" : "list", true);
+  }, [hostTab, initialCardId]);
 
   return (
     <Profiles.Provider value={visibleProfiles}>

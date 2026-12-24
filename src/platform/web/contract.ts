@@ -377,6 +377,9 @@ export type CrewPanelProps = Partial<Feature> & {
   initialMemberId?: string;
   /** P3: the panel opened a member's card (`id`) or closed it (`undefined`), so the host can keep the address. */
   onOpenMember?: (id: string | undefined) => void;
+  /** The same for the card of a subscription or computer. */
+  initialCardId?: string;
+  onOpenCard?: (id: string | undefined) => void;
   /** U1-2: the subtab the host opens the panel on and the panel follows (#/crew, #/crew/subscriptions, #/crew/devices);
    * `startAdding` opens Subscriptions and `initialMemberId` opens Team whatever it says. */
   tab?: "members" | "subscriptions" | "machines";

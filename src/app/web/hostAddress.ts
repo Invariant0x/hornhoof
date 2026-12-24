@@ -26,6 +26,10 @@ export type HostPlaceState = {
   connect?: Service;
   /** The crew's subtab; Team when not given. */
   crewTab?: CrewTab;
+  /** The subscription or computer whose card is open. */
+  cardId?: string;
+  /** The Docker page of the settings. */
+  docker?: boolean;
 };
 
 /** The screen an address opens: the host's state for it, and the corrected address of an outdated one. */
@@ -40,18 +44,26 @@ export type HostOpen = {
   groupId?: string;
   connect?: Service;
   crewTab?: CrewTab;
+  cardId?: string;
+  docker?: boolean;
   corrected?: Place;
 };
 
 /** `groupIds` is undefined until the groups are read: an address of a group then opens and waits for them. */
-export type Known = { memberIds: ReadonlySet<string>; taskIds: ReadonlySet<string>; groupIds?: ReadonlySet<string> };
+export type Known = {
+  memberIds: ReadonlySet<string>;
+  taskIds: ReadonlySet<string>;
+  groupIds?: ReadonlySet<string>;
+  /** Subscriptions and computers. */
+  cardIds?: ReadonlySet<string>;
+};
 
 /**
  * What an address is checked against: the crew of the host's directory without those who are gone (excluded or
  * sent away), its tasks and the groups it shows, when they are known.
  */
 export const knownOf = (
-  crew: { members: readonly { id: string }[] },
+  crew: { members: readonly { id: string }[]; subscriptions?: readonly { id: string }[]; machines?: readonly { id: string }[] },
   tasks: readonly { id: string }[],
   gone: readonly string[] = [],
   groups?: readonly string[],
@@ -59,6 +71,7 @@ export const knownOf = (
   memberIds: new Set(crew.members.map((m) => m.id).filter((id) => !gone.includes(id))),
   taskIds: new Set(tasks.map((t) => t.id)),
   groupIds: groups && new Set(groups),
+  cardIds: new Set([...(crew.subscriptions ?? []), ...(crew.machines ?? [])].map((card) => card.id)),
 });
 
 const isTab = (panel: Panel | undefined): panel is Tab => !!panel && (TABS as readonly string[]).includes(panel);
@@ -77,7 +90,8 @@ export function placeOfHost(s: HostPlaceState): Place {
   const panel = s.panels.at(-1);
   if (panel === "terminal" && s.terminalId) return { screen: "terminal", id: s.terminalId, from: TERMINAL_PLACE[s.terminalFrom] };
   if (panel === "crew" && s.profileId) return { screen: "member", id: s.profileId };
-  if (panel === "crew" && s.crewTab && s.crewTab !== "members") return { screen: "crewTab", tab: s.crewTab };
+  if (panel === "crew" && s.crewTab && s.crewTab !== "members") return { screen: "crewTab", tab: s.crewTab, id: s.cardId };
+  if (panel === "settings" && s.docker) return { screen: "docker" };
   if (panel === "chat") return centrePlace(s);
   if (panel === "tasks" && s.taskId) return { screen: "task", id: s.taskId };
   if (isTab(panel)) return { screen: "tab", tab: panel };
@@ -123,7 +137,12 @@ export function hostOfPlace(place: Place, known: Known): HostOpen {
     case "tab":
       return place.tab === "crew" ? { panels: ["crew"], crewTab: "members" } : { panels: [place.tab] };
     case "crewTab":
-      return { panels: ["crew"], crewTab: place.tab };
+      if (!place.id) return { panels: ["crew"], crewTab: place.tab };
+      return known.cardIds?.has(place.id)
+        ? { panels: ["crew"], crewTab: place.tab, cardId: place.id }
+        : { panels: ["crew"], crewTab: place.tab, corrected: { screen: "crewTab", tab: place.tab } };
+    case "docker":
+      return { panels: ["settings"], docker: true };
     case "member":
       return known.memberIds.has(place.id) ? { panels: ["crew"], profileId: place.id } : crew;
     case "chat":
@@ -166,6 +185,9 @@ export type HostActions = {
   /** Opens a conversation in the Communications centre. */
   selectWorkId: (id: string | undefined) => void;
   setCrewTab: (tab: CrewTab) => void;
+  /** Opens the card of a subscription or computer, or closes it. */
+  setCardId: (id: string | undefined) => void;
+  setDocker: (docker: boolean) => void;
   /** Opens the panel of a messaging service in the Communications centre, or closes it. */
   setConnect: (service: Service | undefined) => void;
   /** Opens a group in the Communications centre, or closes it. */
@@ -193,7 +215,11 @@ export function openScreen(open: HostOpen, act: HostActions) {
     }
     act.setConnect(open.connect);
   }
-  if (open.panels.includes("crew")) act.setCrewTab(open.crewTab ?? "members");
+  if (open.panels.includes("crew")) {
+    act.setCrewTab(open.crewTab ?? "members");
+    act.setCardId(open.cardId);
+  }
+  if (open.panels.includes("settings")) act.setDocker(!!open.docker);
   if (open.chatId && !open.terminalId) act.dispatch({ view: "talk", id: open.chatId });
 }
 
@@ -291,6 +317,8 @@ export type AddressedState = {
   groupId?: string;
   connect?: Service;
   crewTab?: CrewTab;
+  cardId?: string;
+  docker?: boolean;
 };
 
 const isTerminalFrom = (from: string): from is TerminalFrom => from === "chat" || from === "profile" || from === "messenger";
@@ -313,19 +341,27 @@ export function addressState(s: AddressedState): Omit<HostPlaceState, "chatId" |
  */
 export function useAddressHost(
   start: HostOpen | undefined,
-  s: Omit<AddressedState, "crewTab" | "connect" | "groupId">,
+  s: Omit<AddressedState, "crewTab" | "cardId" | "docker" | "connect" | "groupId">,
   known: Known,
-  act: Omit<HostActions, "setCrewTab" | "setConnect" | "selectGroup">,
+  act: Omit<HostActions, "setCrewTab" | "setCardId" | "setDocker" | "setConnect" | "selectGroup">,
   groups: { ids?: readonly string[]; id?: string; open: (id: string | undefined) => void },
 ) {
   const [crewTab, setCrewTab] = useState<CrewTab>(start?.crewTab ?? "members");
   const [connect, setConnect] = useState(start?.connect);
-  const state = addressState({ ...s, crewTab, connect, groupId: groups.id });
+  const [cardId, setCardId] = useState(start?.cardId);
+  const [docker, setDocker] = useState(!!start?.docker);
+  const state = addressState({ ...s, crewTab, cardId, docker, connect, groupId: groups.id });
   const withGroups = { ...known, groupIds: groups.ids && new Set(groups.ids) };
-  const address = useHostAddress(start, state, withGroups, { ...act, setCrewTab, setConnect, selectGroup: groups.open });
+  const address = useHostAddress(start, state, withGroups, { ...act, setCrewTab, setCardId, setDocker, setConnect, selectGroup: groups.open });
+  // As the panels themselves, a card and the Docker page are left behind with their screen.
+  const panel = s.stack.at(-1);
+  useEffect(() => {
+    if (panel !== "crew") setCardId(undefined);
+    if (panel !== "settings") setDocker(false);
+  }, [panel]);
   // The crew panel opens on the card and the subtab of the address and tells the host the ones the user opens.
   // F46: the panel stays mounted under a terminal; `terminalOpen` false tells the card the terminal over it closed.
   const terminalOpen = s.stack.at(-1) === "terminal";
-  const crew = { tab: crewTab, onTab: setCrewTab, initialMemberId: s.profileId, onOpenMember: act.openProfile, terminalOpen };
-  return { ...address, crew, connect: { service: connect, open: setConnect } };
+  const crew = { tab: crewTab, onTab: setCrewTab, initialMemberId: s.profileId, onOpenMember: act.openProfile, initialCardId: cardId, onOpenCard: setCardId, terminalOpen };
+  return { ...address, crew, settings: { docker, onDocker: setDocker }, connect: { service: connect, open: setConnect } };
 }

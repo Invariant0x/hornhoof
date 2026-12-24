@@ -242,6 +242,9 @@ describe("U1-2: the addresses of the Communications centre, the Bridge's chat an
       [{ screen: "tab", tab: "crew" }, "/crew"],
       [{ screen: "crewTab", tab: "subscriptions" }, "/crew/subscriptions"],
       [{ screen: "crewTab", tab: "machines" }, "/crew/devices"],
+      [{ screen: "crewTab", tab: "subscriptions", id: "sub-1" }, "/crew/subscriptions/sub-1"],
+      [{ screen: "crewTab", tab: "machines", id: "local" }, "/crew/devices/local"],
+      [{ screen: "docker" }, "/settings/docker"],
     ];
     for (const [place, hash] of places) {
       expect(placePath(place)).toBe(hash);

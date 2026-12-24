@@ -1652,6 +1652,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
               ))}
             {(shownPanel === "settings" || shownPanel === "about") && (
               <Settings
+                {...address.settings}
                 externalLink={publicLink}
                 hosted={canLink}
                 participant={!owner}
