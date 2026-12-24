@@ -16,8 +16,8 @@ use std::{
     time::{Duration, Instant as StdInstant},
 };
 use tokio::{
-    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
-    process::{Child, ChildStdin, ChildStdout, Command},
+    io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader},
+    process::{Child, ChildStdin, Command},
     sync::{Mutex, mpsc, watch},
     task::JoinHandle,
     time::{Instant, sleep, sleep_until, timeout},
@@ -300,6 +300,29 @@ fn frames(mut d: &str) -> Vec<String> {
     v
 }
 
+/// How a redraw of the whole console begins: home, clear, forget the history.
+const REDRAW: &str = "\x1b[H\x1b[2J\x1b[3J";
+/// The word of the answer that says where the cursor stands, before the screen itself.
+const CURSOR: &str = "hh-cursor";
+
+/// Asked of the view's own control client, so that tmux answers in the stream itself: what was printed before
+/// the answer is in the picture, what comes after is not. A picture taken beside the stream is older or newer
+/// than it, and output drawn twice moves the lines under every later redraw.
+pub(in super::super) fn redraw_command() -> String {
+    format!(
+        "display-message -p -t {NAME} '{CURSOR} #{{cursor_y}} #{{cursor_x}} #{{cursor_flag}}' ; capture-pane -p -e -J -S -{HISTORY_LIMIT} -t {NAME}\n"
+    )
+}
+
+/// The escape that puts the cursor where the control client said it stands.
+fn cursor_at(said: &str) -> Option<String> {
+    let mut n = said.strip_prefix(CURSOR)?.split_whitespace();
+    let mut next = || n.next()?.parse::<u32>().ok();
+    let (y, x, shown) = (next()?, next()?, next()?);
+    let shown = if shown == 1 { 'h' } else { 'l' };
+    Some(format!("\x1b[{};{}H\x1b[?25{shown}", y + 1, x + 1))
+}
+
 /// Returns true if the ANSI-encoded terminal text contains any visible
 /// non-whitespace character outside CSI/OSC/DCS/ESC control sequences.
 pub(super) fn has_visible_text(raw: &str) -> bool {
@@ -356,8 +379,8 @@ pub(super) fn has_visible_text(raw: &str) -> bool {
     false
 }
 
-async fn pump(
-    out: ChildStdout,
+async fn pump<O: AsyncRead + Unpin>(
+    out: O,
     tx: mpsc::Sender<String>,
     r: Redactor,
     mut life: watch::Receiver<bool>,
@@ -366,6 +389,9 @@ async fn pump(
 ) {
     let mut rd = BufReader::with_capacity(65536, out);
     let (mut line, mut pend) = (Vec::new(), Vec::new());
+    // The answer of a command being read: the words of its `%begin` and its lines.
+    let mut block: Option<(Vec<u8>, Vec<u8>)> = None;
+    let mut cursor = None;
     'run: loop {
         line.clear();
         let n = tokio::select! {
@@ -381,18 +407,41 @@ async fn pump(
             .unwrap_or(&line)
             .strip_suffix(b"\r")
             .unwrap_or_else(|| line.strip_suffix(b"\n").unwrap_or(&line));
-        let Some(rest) = body.strip_prefix(b"%output ") else {
+        let text = if let Some((words, lines)) = &mut block {
+            let ended = body.strip_prefix(b"%end ") == Some(words.as_slice());
+            if !ended && body.strip_prefix(b"%error ") != Some(words.as_slice()) {
+                if lines.len() + body.len() <= HISTORY_CAPTURE_MAX {
+                    lines.extend_from_slice(body);
+                    lines.extend_from_slice(b"\r\n");
+                }
+                continue;
+            }
+            let said = String::from_utf8_lossy(lines).into_owned();
+            block = None;
+            match cursor.take() {
+                Some(at) if ended => {
+                    let screen = said.strip_suffix("\r\n").unwrap_or(&said);
+                    format!("{REDRAW}{}{at}", r.scrub_screen(screen))
+                }
+                _ => {
+                    cursor = cursor_at(&said);
+                    continue;
+                }
+            }
+        } else if let Some(words) = body.strip_prefix(b"%begin ") {
+            block = Some((words.to_vec(), Vec::new()));
             continue;
+        } else {
+            let Some(rest) = body.strip_prefix(b"%output ") else {
+                continue;
+            };
+            let Some(sp) = rest.iter().position(|&b| b == b' ') else {
+                continue;
+            };
+            unescape(&rest[sp + 1..], &mut pend);
+            r.scrub_screen(&take_text(&mut pend))
         };
-        let Some(sp) = rest.iter().position(|&b| b == b' ') else {
-            continue;
-        };
-        unescape(&rest[sp + 1..], &mut pend);
-        let text = take_text(&mut pend);
-        if text.is_empty() {
-            continue;
-        }
-        for f in frames(&r.scrub_screen(&text)) {
+        for f in frames(&text) {
             let sent = tokio::select! {
                 _ = fired(&mut life) => break 'run,
                 _ = fired(&mut closed) => break 'run,
@@ -441,34 +490,34 @@ pub(in super::super) async fn start(t: &dyn PaneTarget, cols: u16, rows: u16) ->
     }
 }
 
+/// The screen alone, for a console that has shown nothing yet.
 async fn capture_pane(t: &dyn PaneTarget, r: &Redactor) -> Option<String> {
-    capture(t, r, false).await
-}
-
-/// The pane as a stream of bytes that rebuilds it: with `history`, the console's scrollback comes
-/// first (so a terminal that reads it keeps those lines in its own scrollback), then the screen.
-async fn capture(t: &dyn PaneTarget, r: &Redactor, history: bool) -> Option<String> {
     let mut c = tmux(t).ok()?;
-    let start = format!("-{HISTORY_LIMIT}");
-    c.args(["capture-pane", "-p", "-e", "-t", NAME]);
-    if history {
-        c.args(["-J", "-S", start.as_str()]);
-    }
-    c.stdout(Stdio::piped());
+    c.args(["capture-pane", "-p", "-e", "-t", NAME])
+        .stdout(Stdio::piped());
     let o = timeout(Duration::from_secs(5), c.output())
         .await
         .ok()?
         .ok()?;
-    let max = if history {
-        HISTORY_CAPTURE_MAX
-    } else {
-        CAPTURE_MAX
-    };
-    if !o.status.success() || o.stdout.len() > max {
+    if !o.status.success() || o.stdout.len() > CAPTURE_MAX {
         return None;
     }
     let text = String::from_utf8_lossy(&o.stdout).replace('\n', "\r\n");
     Some(r.scrub_screen(&text))
+}
+
+/// The redraw asked for, when it comes: what the stream held before it is already in it.
+async fn redrawn(rx: &mut mpsc::Receiver<String>) -> Option<String> {
+    timeout(Duration::from_secs(5), async {
+        loop {
+            let chunk = rx.recv().await?;
+            if chunk.starts_with(REDRAW) {
+                return Some(chunk);
+            }
+        }
+    })
+    .await
+    .ok()?
 }
 
 const HISTORY_CAPTURE_MAX: usize = 8 << 20;
@@ -584,26 +633,14 @@ impl Viewer {
         let mut seen_visible = false;
         let mut capture_ok = false;
 
-        if let Some(text) = capture(t.as_ref(), &r, true).await {
+        // The whole console, history first, as the stream itself tells it.
+        let asked = stdin.write_all(redraw_command().as_bytes()).await.is_ok()
+            && stdin.flush().await.is_ok();
+        if asked && let Some(screen) = redrawn(&mut rx).await {
             capture_ok = true;
-            if has_visible_text(&text) {
-                let at = facts(t.as_ref()).await.map(|f| {
-                    format!(
-                        "\x1b[{};{}H{}",
-                        f.cursor.1 + 1,
-                        f.cursor.0 + 1,
-                        if f.cursor_visible {
-                            "\x1b[?25h"
-                        } else {
-                            "\x1b[?25l"
-                        }
-                    )
-                });
-                initial.extend(frames(&format!(
-                    "\x1b[H\x1b[2J\x1b[3J{}{}",
-                    text.strip_suffix("\r\n").unwrap_or(&text),
-                    at.unwrap_or_default()
-                )));
+            // A blank one is left out: it would wipe the screen a later look finds.
+            if has_visible_text(&screen) {
+                initial.push_back(screen);
                 seen_visible = true;
             }
         }
@@ -803,7 +840,8 @@ impl Viewer {
                 .as_mut()
                 .reset(Instant::now() + Duration::from_millis(16));
         }
-        while st.staged.len() < FRAME {
+        // What waits in `more` is older than what comes next: it goes first.
+        while st.staged.len() < FRAME && st.more.is_empty() {
             tokio::select! {
                 _ = fired(&mut life) => return Ok(self.packet(st.cursor, String::new(), true)),
                 _ = fired(&mut closed_rx) => return Ok(self.packet(st.cursor, String::new(), true)),
@@ -897,32 +935,18 @@ impl Viewer {
         if self.exited() || *self.life.borrow() {
             return Ok(self.packet(st.cursor, String::new(), true));
         }
-        while st.rx.try_recv().is_ok() {}
         st.staged.clear();
         st.more.clear();
-        let Some(text) = capture(self.target.as_ref(), &self.redactor, true).await else {
+        let mut g = self.stdin.lock().await;
+        let Some(w) = g.as_mut() else {
+            return Ok(self.packet(st.cursor, String::new(), true));
+        };
+        if w.write_all(redraw_command().as_bytes()).await.is_err() || w.flush().await.is_err() {
+            return Err(StatusCode::BAD_GATEWAY);
+        }
+        let Some(first) = redrawn(&mut st.rx).await else {
             return Err(StatusCode::BAD_GATEWAY);
         };
-        let at = facts(self.target.as_ref()).await.map(|f| {
-            format!(
-                "\x1b[{};{}H{}",
-                f.cursor.1 + 1,
-                f.cursor.0 + 1,
-                if f.cursor_visible {
-                    "\x1b[?25h"
-                } else {
-                    "\x1b[?25l"
-                }
-            )
-        });
-        let mut chunks = frames(&format!(
-            "\x1b[H\x1b[2J\x1b[3J{}{}",
-            text.strip_suffix("\r\n").unwrap_or(&text),
-            at.unwrap_or_default()
-        ))
-        .into_iter();
-        let first = chunks.next().unwrap_or_default();
-        st.more.extend(chunks);
         st.seen_visible = true;
         st.cursor += 1;
         st.previous = first.clone();
@@ -1218,5 +1242,23 @@ mod tests {
             assert!(part.len() <= FRAME);
         }
         assert_eq!(parts.concat(), big);
+    }
+
+    /// The picture of the screen takes its place in the stream: nothing printed before it is drawn after it.
+    #[tokio::test]
+    async fn a_redraw_is_told_in_the_stream_between_the_output_before_it_and_after() {
+        let said = "%output %0 before\\015\\012\n%begin 1 2 1\nhh-cursor 2 4 1\n%end 1 2 1\n\
+                    %begin 1 3 1\nМостик\n%end 9 9 9\n\n%end 1 3 1\n%output %0 after\n";
+        let (tx, mut rx) = mpsc::channel(8);
+        let (_life, life) = watch::channel(false);
+        let (_closed, closed) = watch::channel(false);
+        let ended = Arc::new(AtomicBool::new(false));
+        pump(said.as_bytes(), tx, Redactor::new(&[]), life, closed, ended).await;
+        let mut told = Vec::new();
+        while let Some(chunk) = rx.recv().await {
+            told.push(chunk);
+        }
+        let redraw = format!("{REDRAW}Мостик\r\n%end 9 9 9\r\n\x1b[3;5H\x1b[?25h");
+        assert_eq!(told, ["before\r\n".to_owned(), redraw, "after".to_owned()]);
     }
 }

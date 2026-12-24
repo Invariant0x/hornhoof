@@ -567,6 +567,21 @@ async fn claude_lane(
         }
         _ => native::lane_spec(cli, body)?,
     };
+    let work = (
+        target.id.clone(),
+        turn.agent.clone(),
+        cli,
+        task.as_ref().map(|t| t.task.clone()),
+    );
+    // "auto" is named too; a turn that says nothing keeps what runs.
+    let named = |key: &str| body[key].as_str().is_some_and(|v| !v.is_empty());
+    lanes
+        .end_other(
+            &work,
+            named("model").then_some(spec.model.as_deref()),
+            named("effort").then_some(spec.effort.as_deref()),
+        )
+        .await;
     let (found, fresh) = lanes.ensure_in(target, &turn.agent, spec, task).await?;
     if fresh {
         turn.reset_completed();

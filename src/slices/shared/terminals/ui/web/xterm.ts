@@ -64,6 +64,9 @@ export function mount(
   // Without typing the wheel and the selection stay with the viewer, whatever the CLI asks of the mouse.
   const free = mouseFree();
   let typing = true;
+  // The console takes the keys as soon as it may, on opening and after a reload: once, never from a field
+  // the person went to later.
+  let focused = false;
   function allowTyping(on: boolean) {
     if (on === typing) return;
     typing = on;
@@ -73,6 +76,10 @@ export function mount(
     if (term.textarea) {
       term.textarea.readOnly = !on;
       term.textarea.tabIndex = on ? 0 : -1;
+    }
+    if (on && !focused) {
+      focused = true;
+      term.focus();
     }
   }
   allowTyping(false);

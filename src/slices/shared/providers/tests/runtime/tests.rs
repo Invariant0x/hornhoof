@@ -88,9 +88,12 @@ case "${1-}" in
       refresh-client\ -C\ *) ;;
       *) exit 9 ;;
     esac
-    printf '%%output %%0 \\033[36mfrom pty\\033[0m pass=%s\n' "${OPENCODE_SERVER_PASSWORD-}"
     while IFS= read -r line; do
       case "$line" in
+        *capture-pane*)
+          printf '%%begin 1 2 1\nhh-cursor 0 0 1\n%%end 1 2 1\n%%begin 1 3 1\n\033[36mМостик · pane\033[0m secret=%s\n%%end 1 3 1\n' "${OPENCODE_SERVER_PASSWORD-}"
+          printf '%%output %%0 \\033[36mfrom pty\\033[0m pass=%s\n' "${OPENCODE_SERVER_PASSWORD-}"
+          ;;
         refresh-client\ -C\ *) printf '%s\n' "$line" >> "$HOME/tmux.resizes" ;;
       esac
     done
@@ -1723,6 +1726,8 @@ case "${1-}" in
       refresh-client\ -C\ *) ;;
       *) exit 9 ;;
     esac
+    IFS= read -r _asked || exit 0
+    printf '%%begin 1 2 1\nhh-cursor 0 0 1\n%%end 1 2 1\n%%begin 1 3 1\n\n%%end 1 3 1\n'
     # Emit an invisible cursor-hide sequence first (must not satisfy visible first frame),
     # then emit Cyrillic "Мостик" split across two %output lines with interleaved control lines.
     printf '%%output %%0 \\033[?25l\n'
@@ -2170,6 +2175,8 @@ case "${{1-}}" in
     ;;
   -C)
     IFS= read -r first || exit 0
+    IFS= read -r _asked || exit 0
+    printf '%%begin 1 2 1\nhh-cursor 0 0 1\n%%end 1 2 1\n%%begin 1 3 1\n\033[36mМостик · live\033[0m\n%%end 1 3 1\n'
     printf '%%output %%0 \\033[36mlive\\033[0m\n'
     while IFS= read -r _line; do :; done
     exit 0

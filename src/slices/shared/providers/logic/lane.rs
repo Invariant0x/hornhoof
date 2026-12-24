@@ -2446,8 +2446,7 @@ impl Lanes {
     }
 
     /// The live lane for this work, started if there is none. A lane that runs with another
-    /// model or effort than the request names keeps running as it is: a lane never restarts for
-    /// a different setting while it lives, only when it has ended.
+    /// model or effort is joined as it is: only a turn changes it ([`Lanes::end_other`]).
     pub(super) async fn ensure(
         &self,
         target: &Target,
@@ -2590,6 +2589,28 @@ impl Lanes {
     pub(super) async fn end_finished(&self, finished: &std::collections::HashSet<String>) {
         self.end_where(|(_, _, _, task), lane| {
             task.as_ref().is_some_and(|task| finished.contains(task)) && !lane.unfinished()
+        })
+        .await;
+    }
+
+    /// Before a turn that names another model or effort than its line runs with: the line ends as an idle one
+    /// does, and the turn starts a new one. `None` is a setting the turn does not name; `Some(None)` is the
+    /// CLI's own choice. A line at a turn is left as it is until the next.
+    pub(super) async fn end_other(
+        &self,
+        work: &Key,
+        model: Option<Option<&str>>,
+        effort: Option<Option<&str>>,
+    ) {
+        // An OpenCode line runs the model its gateway lets through, whatever a turn names.
+        if work.2 == Cli::OpenCode {
+            return;
+        }
+        self.end_where(|key, lane| {
+            key == work
+                && !lane.unfinished()
+                && (model.is_some_and(|m| m != lane.model())
+                    || effort.is_some_and(|e| e != lane.effort()))
         })
         .await;
     }

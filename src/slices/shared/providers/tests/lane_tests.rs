@@ -457,7 +457,8 @@ async fn a_line_a_person_is_looking_at_is_not_idle() {
         lanes.look(false).await.1.is_some(),
         "nobody looks: it is idle"
     );
-    let (_, life) = tokio::sync::watch::channel(false);
+    // Held while the view is open: a dropped one reads as the lane's end.
+    let (_held, life) = tokio::sync::watch::channel(false);
     let viewer = Viewer::attach(lane.clone(), 100, 30, lane.redactor(), life)
         .await
         .unwrap();
@@ -476,7 +477,8 @@ async fn viewing_never_asks_the_model_and_closing_the_view_keeps_the_work() {
     let (lane, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
     assert_eq!(lane.ask("первый").await.unwrap(), "ответ #1: первый");
     let pid = lane.pid().await.unwrap();
-    let (_, life) = tokio::sync::watch::channel(false);
+    // Held while the view is open: a dropped one reads as the lane's end.
+    let (_held, life) = tokio::sync::watch::channel(false);
     for _ in 0..3 {
         let viewer = Viewer::attach(lane.clone(), 100, 30, lane.redactor(), life.clone())
             .await
@@ -4034,11 +4036,14 @@ async fn a_view_that_may_not_type_neither_types_nor_leaves_a_mode() {
     let lines = said();
     assert!(!lines.is_empty(), "the view's client was heard");
     for line in lines.lines() {
+        if line == terminal::redraw_command().trim_end() {
+            continue;
+        }
         let size = line.strip_prefix("refresh-client -C ");
         assert!(
             size.and_then(|s| s.split_once('x'))
                 .is_some_and(|(c, r)| { c.parse::<u16>().is_ok() && r.parse::<u16>().is_ok() }),
-            "the view's client was sent {line:?}, not only its size"
+            "the view's client was sent {line:?}, not only its size and the asking for a picture"
         );
     }
     assert_eq!(
@@ -4972,6 +4977,33 @@ async fn a_line_of_an_agent_lent_by_the_ship_works_in_full() {
         assert!(!fresh && Arc::ptr_eq(&own, &again), "{kind}: unassigned");
         lanes.revoke_profile(&rig.target.id).await;
     }
+}
+
+/// The captain chose another model in the member's card: the next turn gets a line that runs with it.
+#[tokio::test]
+async fn a_turn_that_names_another_model_or_effort_ends_the_idle_line_and_no_other() {
+    let rig = Rig::new("renamed");
+    let lanes = Lanes::default();
+    let work = (rig.target.id.clone(), "mira".to_owned(), Cli::Claude, None);
+    let line = || async { lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap() };
+    let (first, _) = line().await;
+    // The same settings, or none named (a terminal opened): the same line.
+    lanes
+        .end_other(&work, Some(Some("sonnet")), Some(Some("high")))
+        .await;
+    lanes.end_other(&work, None, None).await;
+    assert!(Arc::ptr_eq(&first, &line().await.0));
+    // At a turn: untouched.
+    first.busy.store(true, Ordering::SeqCst);
+    lanes.end_other(&work, Some(Some("opus")), None).await;
+    assert!(Arc::ptr_eq(&first, &line().await.0));
+    first.busy.store(false, Ordering::SeqCst);
+    lanes.end_other(&work, Some(Some("opus")), None).await;
+    let (second, fresh) = line().await;
+    assert!(fresh && !Arc::ptr_eq(&first, &second));
+    lanes.end_other(&work, None, Some(None)).await;
+    assert!(line().await.1, "the CLI's own effort is a change too");
+    lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// The trust of a task's copy is written, and the skip-permissions warning is answered too.

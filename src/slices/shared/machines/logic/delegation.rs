@@ -426,6 +426,21 @@ pub(super) fn lent_body(body: &Value, alias: &str) -> Value {
 /// The grant under which a machine of the fleet runs what its server asks on its own profiles.
 pub(super) const FLEET: &str = "fleet";
 
+/// The agent's subscription, when the crew has it enabled.
+pub(super) fn subscription_of<'a>(
+    crew: &'a app_platform::documents::CrewSnapshot,
+    agent: &str,
+) -> Option<&'a Value> {
+    let member = crew
+        .members
+        .iter()
+        .find(|m| m["kind"] == "agent" && m["id"].as_str().map(str::trim) == Some(agent))?;
+    let assigned = member["subscriptionId"].as_str()?.trim();
+    crew.subscriptions
+        .iter()
+        .find(|s| s["enabled"] == true && s["id"].as_str().map(str::trim) == Some(assigned))
+}
+
 pub(super) fn local_id(from: &str, grant: &str, profile: &str, agent: &str) -> String {
     let key = serde_json::to_vec(&("machine/1/session", from, grant, profile, agent))
         .expect("string tuple");

@@ -1455,9 +1455,10 @@ impl Fleet {
             }
         }
     }
-    /// F64: may this machine take from the vault for the agent it names: while it has a turn of that agent from this server, and the agent
-    /// sits on it. Returns the server's id of the agent and, for the log, the task of the call. A turn on the machine's own profile runs
-    /// there under the machine's name for the agent (`fleet_provider`), made of this server's id `server`, the profile and the agent.
+    /// F64: may this machine take from the vault for the agent it names: any agent the crew binds to it, whether the ship
+    /// ordered the turn or it was typed by hand in the agent's terminal. Returns the server's id of the agent and, for the
+    /// log, the task of its call if one is given now. A line on the machine's own profile runs there under the machine's
+    /// name for the agent (`fleet_provider`), made of this server's id `server`, the profile and the agent.
     pub fn vault_ask(
         &self,
         crew: &CrewSnapshot,
@@ -1465,37 +1466,36 @@ impl Fleet {
         machine: &str,
         named: &str,
     ) -> Result<(String, Option<String>)> {
-        let (agent, task) = self
-            .given
-            .values()
-            .filter(|order| order.machine_id() == machine)
-            .find_map(|order| match order {
-                WireOrder::Call { agent, task, .. } if agent == named => {
-                    Some((agent.clone(), task.clone()))
-                }
-                WireOrder::Provider { path, body, .. } if path == "chat" => {
-                    let agent = body["agentId"].as_str()?;
-                    let profile = body["expectedProfile"].as_str()?;
-                    let there = super::delegation::local_id(
-                        server,
-                        super::delegation::FLEET,
-                        profile,
-                        agent,
-                    );
-                    (there == named).then(|| (agent.to_owned(), None))
-                }
-                _ => None,
+        let found = self.machines.get(machine).ok_or(Error::DENIED)?;
+        let there = MachineOfMember::Machine(machine.to_owned());
+        let goes_by = |agent: &str| {
+            agent == named
+                || super::delegation::subscription_of(crew, agent)
+                    .and_then(|s| s["profileId"].as_str())
+                    .is_some_and(|profile| {
+                        let fleet = super::delegation::FLEET;
+                        super::delegation::local_id(server, fleet, profile.trim(), agent) == named
+                    })
+        };
+        let agent = crew
+            .members
+            .iter()
+            .filter(|member| member["kind"] == "agent")
+            .filter_map(|member| member["id"].as_str().map(str::trim))
+            .find(|agent| {
+                goes_by(agent) && run_allowed(crew, agent, &there, |_| liveness(found)).is_ok()
             })
             .ok_or(Error::DENIED)?;
-        let found = self.machines.get(machine).ok_or(Error::DENIED)?;
-        run_allowed(
-            crew,
-            &agent,
-            &MachineOfMember::Machine(machine.to_owned()),
-            |_| liveness(found),
-        )
-        .map_err(|_| Error::DENIED)?;
-        Ok((agent, task))
+        let task = self.given.values().find_map(|order| match order {
+            WireOrder::Call {
+                machine_id,
+                agent: of,
+                task,
+                ..
+            } if machine_id == machine && of == agent => task.clone(),
+            _ => None,
+        });
+        Ok((agent.to_owned(), task))
     }
     /// The agent and the task of the call that was given to this machine under this session id, while it lives.
     fn find_call(&self, machine: &str, session: &str) -> Option<(String, Option<String>)> {
