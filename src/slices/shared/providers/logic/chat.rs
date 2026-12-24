@@ -445,11 +445,12 @@ pub(super) async fn reply(
     // unseen public suffix after the latest already-successful pair on this
     // lane (or bounded public context from the caller when there is no match).
     // A Claude lane is one live TUI session: it already holds the earlier conversation.
+    let mut rewritten = false;
     let native = match cli {
         Some(cli) => {
             if standing.len() > 1 && matches!(cli, lane::Cli::Claude | lane::Cli::OpenCode) {
                 let work = task.as_ref().map(|work| work.task.as_str());
-                lane::stand(&target.id, &turn.agent, cli, work, &standing.join("\n\n"));
+                rewritten = lane::stand(&target.id, &turn.agent, cli, work, &standing.join("\n\n"));
             }
             Some(claude_lane(target, &body, cli, lanes, turn, task).await?)
         }
@@ -467,8 +468,11 @@ pub(super) async fn reply(
         Some((line, _)) => matches!(line.cli(), lane::Cli::Claude | lane::Cli::OpenCode),
         None => runtime::handles(&target.kind),
     };
+    // An OpenCode line reads that file for every request, so it has all that was just written into it.
     let knows = |part: &str| match &native {
-        Some((line, _)) => line.knows(part),
+        Some((line, _)) => {
+            (rewritten && line.cli() == lane::Cli::OpenCode && line.stood()) || line.knows(part)
+        }
         None => true,
     };
     let message = if system_place {

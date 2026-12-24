@@ -113,7 +113,6 @@ pub(in super::super) async fn context(
         notes = doc.recall(&batch.scope, &first.text);
     }
     let mut groups = Vec::new();
-    let lounge = batch.scope == super::LOUNGE;
     let active = batch.scope.strip_prefix("group:");
     let sources = super::roster::for_agent(state, &who, &crew, active).await;
     for source in sources.into_iter().take(8) {

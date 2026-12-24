@@ -3021,7 +3021,7 @@ async fn oc1b_a_session_whose_opencode_exited_calls_nothing() {
             write_http_json(&mut stream, 200, &json!({}));
         }
     });
-    assert!(session.prompt("msg_oc1b", "Второй").await.is_err());
+    assert!(session.prompt("msg_oc1b", "Второй", None).await.is_err());
     assert!(session.export().await.is_err());
     assert_eq!(
         *reached.lock().unwrap(),
