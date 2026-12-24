@@ -63,6 +63,16 @@ fn kimi(credentials: &Value) -> Option<Found> {
     })
 }
 
+/// Antigravity keeps no id of the account beside its token, only its mail.
+fn antigravity(kept: &Value) -> Option<Found> {
+    let mail = text(&kept["id_token_email"]).map(str::trim)?;
+    (!mail.is_empty()).then(|| Found {
+        id: mail.to_lowercase(),
+        mail: Some(mail.to_owned()),
+        plan: None,
+    })
+}
+
 fn hashed(kind: &str, id: &str) -> String {
     let mut hash = Sha256::new();
     for part in ["hornhoof-account", kind, id] {
@@ -80,6 +90,8 @@ pub(super) fn describe(t: &Target, row: &mut Map<String, Value>) {
             .zip(read(t, ".claude.json"))
             .and_then(|(credentials, config)| claude(&credentials, &config)),
         "kimi" => read(t, "credentials/kimi-code.json").and_then(|c| kimi(&c)),
+        "antigravity" => read(t, ".gemini/antigravity-cli/antigravity-oauth-token")
+            .and_then(|kept| antigravity(&kept)),
         _ => None,
     };
     let Some(found) = found else {

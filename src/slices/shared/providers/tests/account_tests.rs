@@ -1,4 +1,4 @@
-use super::{Found, claude, codex, hashed, kimi};
+use super::{Found, antigravity, claude, codex, hashed, kimi};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::{Value, json};
 
@@ -37,4 +37,8 @@ fn each_sign_in_is_read_for_what_it_tells() {
     let access = json!({"access_token": token(json!({"sub": "k1"}))});
     assert_eq!(kimi(&access), found("k1", None, None));
     assert_eq!(codex(&json!({"OPENAI_API_KEY": "x"})), None);
+    let kept = json!({"token": {}, "auth_method": "consumer", "id_token_email": " A@B.c "});
+    assert_eq!(antigravity(&kept), found("a@b.c", Some("A@B.c"), None));
+    assert_eq!(antigravity(&json!({"token": {}})), None);
+    assert_eq!(antigravity(&json!({"id_token_email": " "})), None);
 }
