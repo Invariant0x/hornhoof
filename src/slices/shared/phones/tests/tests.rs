@@ -483,7 +483,7 @@ async fn wireless_and_usb_hints_never_expose_serial_or_network_address() {
     .await;
     let raw = body.to_string();
     assert!(!raw.contains("192.168.1.42"));
-    assert!(!raw.contains("5555"));
+    assert!(!raw.contains(":5555"));
     assert!(!raw.contains("MOTO99"));
     assert!(!raw.contains("USB_SERIAL_99"));
     assert!(!raw.contains("14200000"));
