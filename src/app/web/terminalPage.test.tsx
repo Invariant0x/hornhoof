@@ -62,9 +62,9 @@ describe("U4: the terminal is a page of the host", () => {
     expect(previewSrc).toContain('useLife(!!server && world === true && (!panel || panel === "crew"));');
   });
 
-  it("is the only way to the console: chat, Bridge, card and setup all open the page", () => {
+  it("is the owner's only way to the console: chat, Bridge, card and setup all open the page", () => {
     expect(previewSrc.match(/<Terminal\s/g)).toHaveLength(1);
-    const ways = previewSrc.match(/onTerminal=\{\(id\) => openAgentTerminal\(id, "(chat|messenger|profile)"\)\}/g) ?? [];
+    const ways = previewSrc.match(/onTerminal=\{owner \? \(id\) => openAgentTerminal\(id, "(chat|messenger|profile)"\) : undefined\}/g) ?? [];
     expect(ways).toHaveLength(3);
     expect(previewSrc).toMatch(/useSetupTerminal\(\{[\s\S]*?open: openAgentTerminal,/);
     expect(pageSrc).toMatch(/s\.open\(id, "setup"\)/);
