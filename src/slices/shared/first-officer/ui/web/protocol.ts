@@ -1,3 +1,4 @@
+import { standing } from "#api";
 import type { Language } from "#locale";
 
 export type Line = { role: "user" | "assistant"; text: string };
@@ -29,23 +30,25 @@ function background(profile: string): string[] {
 export const GOAL_CONTINUATION_RULE =
   "Infinite voyage rule: when the captain explicitly confirms that the global goal is achieved, acknowledge the achieved result, keep everything already accomplished intact, and ask what direction the captain wants next. A new goal and its tasks come from their answer.";
 
+/** What the officer is told the same with every turn. */
+function standingOrder(profile: string, language: Language, discovery: boolean): string[] {
+  const rules = [...(discovery ? [GOAL_CONTINUATION_RULE] : []), tongue(language), ...background(profile)];
+  return [standing(rules.join("\n"))];
+}
+
 /** The officer speaks first, before the captain has written anything. */
 export function openingPrompt(profile: string, language: Language, discovery = false): string {
   return [
     "You are the first officer. The captain has just come aboard and has written nothing yet.",
     "Open the conversation: one short question about the goal they want to reach.",
-    ...(discovery ? [GOAL_CONTINUATION_RULE] : []),
-    tongue(language),
-    ...background(profile),
+    ...standingOrder(profile, language, discovery),
   ].join("\n");
 }
 
 export function dialoguePrompt(raw: string, profile: string, language: Language, discovery = false): string {
   return [
     "You are the first officer talking with the captain.",
-    ...(discovery ? [GOAL_CONTINUATION_RULE] : []),
-    tongue(language),
-    ...background(profile),
+    ...standingOrder(profile, language, discovery),
     "Captain's message:",
     raw.trim(),
   ].join("\n");

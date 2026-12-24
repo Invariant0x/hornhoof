@@ -1646,11 +1646,15 @@ async fn fleet_chat(state: &Shared, delegated: bool, request: Value) -> Response
             "no_copy",
         );
     }
-    let (prompt, whole) = match chat::fleet_prompts(&asked) {
+    let (prompt, whole, system) = match chat::fleet_prompts(&asked) {
         Ok(prompts) => prompts,
         Err(message) => return fail(StatusCode::BAD_REQUEST, message),
     };
-    let answer = match state.fleet.chat(&point, agent, &prompt, &whole).await {
+    let answer = match state
+        .fleet
+        .chat(&point, agent, &prompt, &whole, &system)
+        .await
+    {
         Ok(answer) => answer,
         Err(StatusCode::PAYLOAD_TOO_LARGE) => return upstream(chat::REPLY_TOO_LARGE.into()),
         Err(status) => return fail(status, "Линия машины парка недоступна"),

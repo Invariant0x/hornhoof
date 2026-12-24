@@ -584,6 +584,8 @@ pub(super) struct NativeLane {
     session: String,
     model: Option<String>,
     effort: Option<String>,
+    /// What [`STANDING`] held at the start, in the line's system place.
+    standing: String,
     redactor: Redactor,
     started: AtomicBool,
     revoked: AtomicBool,
@@ -611,6 +613,18 @@ pub(super) struct NativeLane {
     since: std::time::SystemTime,
     /// Turns true when the lane ends, so every viewer of it stops.
     life: tokio::sync::watch::Sender<bool>,
+}
+
+/// The constant part of a line's letters, in the line's own folder: a start of the line puts it into the
+/// system place of its client, so it does not pile up in the conversation.
+pub(super) const STANDING: &str = "standing.md";
+
+/// Keeps `text` for the next start of the line of `agent`; a line that is up is left as it is. A write that
+/// fails costs nothing but the room: the letter carries what the line was not started with.
+pub(super) fn stand(profile: &str, agent: &str, cli: Cli, task: Option<&str>, text: &str) {
+    if let Ok(own) = temp_dir(&lane_dir(profile, agent, cli, task)) {
+        let _ = own.write(STANDING, text.as_bytes(), 0o600);
+    }
 }
 
 fn owned(args: &[&str]) -> impl Iterator<Item = String> {
@@ -790,6 +804,17 @@ impl PaneTarget for NativeLane {
                 }
                 if let Some(e) = &self.effort {
                     a.extend(["--effort".into(), e.clone()]);
+                }
+                // A file, so the text is not in the list of processes.
+                if !self.standing.is_empty() {
+                    let file = self.own.path().join(STANDING);
+                    // The snapshot is what a resumed conversation would be given instead of the file.
+                    a.extend([
+                        "--append-system-prompt-file".into(),
+                        file.to_string_lossy().into_owned(),
+                        "--system-prompt-snapshot".into(),
+                        "off".into(),
+                    ]);
                 }
             }
         }
@@ -997,6 +1022,14 @@ impl NativeLane {
         }
         v.into_iter().map(|(k, x)| (k.to_owned(), x)).collect()
     }
+    /// The line was started with `part`, so no letter repeats it. A part that changed and went back is left out:
+    /// the start has it, and the next start is right.
+    pub(super) fn knows(&self, part: &str) -> bool {
+        self.standing.contains(part)
+    }
+    pub(super) fn cli(&self) -> Cli {
+        self.cli
+    }
     pub(super) fn model(&self) -> Option<&str> {
         self.model.as_deref()
     }
@@ -1185,6 +1218,15 @@ impl NativeLane {
             .as_ref()
             .map(|c| c.path().to_string_lossy().into_owned())
             .unwrap_or_default();
+        // Only Claude and OpenCode have a place for it that a start reads.
+        let standing = match spec.cli {
+            Cli::Claude | Cli::OpenCode => own
+                .read(STANDING)
+                .ok()
+                .and_then(|bytes| String::from_utf8(bytes).ok())
+                .unwrap_or_default(),
+            Cli::Kimi | Cli::Antigravity => String::new(),
+        };
         let redactor = Redactor::with_token_scrub(&[
             &sockets.path().to_string_lossy(),
             &work_dir.path().to_string_lossy(),
@@ -1220,6 +1262,7 @@ impl NativeLane {
             session: uuid(),
             model,
             effort: spec.effort,
+            standing,
             redactor,
             started: AtomicBool::new(false),
             revoked: AtomicBool::new(false),

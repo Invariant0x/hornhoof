@@ -595,12 +595,15 @@ fn extract_turn_fallback(turn: &Value) -> Option<String> {
 }
 
 /// What one turn says to the Codex thread: the hidden developer context (injected once per turn),
-/// the public message, and the letter's images (`localImage` items after the message).
+/// the public message, and the letter's images (`localImage` items after the message). `standing` is the
+/// constant part of the letter, the rules of every chat first: a new thread is started with it, and the
+/// marked parts it already has are left out of the turn.
 #[derive(Clone, Copy)]
 pub(super) struct Said<'a> {
     pub(super) developer_context: &'a str,
     pub(super) public_message: &'a str,
     pub(super) images: &'a [Image],
+    pub(super) standing: &'a [String],
 }
 
 /// The input of `turn/start`: the public message, then each image of the letter as a
@@ -652,6 +655,8 @@ struct Server {
     sock_path: PathBuf,
     listen_uri: String,
     thread_id: String,
+    /// What the thread was started with: Codex takes no new instructions on a thread it has.
+    standing: String,
     /// The model and effort Codex said it took for the thread (F46); empty when it did not say.
     started: super::lane::RuntimeFacts,
     /// The model and effort the thread was started with; `started` speaks only for these.
@@ -886,13 +891,14 @@ impl Server {
         task: Option<&TaskLine>,
         gate: Option<&Gate>,
         vault: Option<super::vault_line::VaultLine>,
+        standing: &[String],
     ) -> Result<Self, String> {
         let bin = session::codex_bin_path()?;
         if task.is_none() && gate.is_none() {
             session::private_dir(&target.home)?;
         }
         let server = Self::connect(bin, target, prefs, lane_life, task, gate, vault).await?;
-        server.open_thread(prefs, task).await
+        server.open_thread(prefs, task, standing).await
     }
 
     /// The app-server of the file `bin`, started and past `initialize`; no thread and no turn yet.
@@ -997,6 +1003,7 @@ impl Server {
             sock_path: sock_path.clone(),
             listen_uri,
             thread_id: String::new(),
+            standing: String::new(),
             started: super::lane::RuntimeFacts::default(),
             launched: prefs.clone(),
             child: StdMutex::new(Some(child)),
@@ -1188,7 +1195,12 @@ impl Server {
     }
 
     /// Opens the line's thread on a server just connected, and for a task makes its TUI's line.
-    async fn open_thread(mut self, prefs: &Prefs, task: Option<&TaskLine>) -> Result<Self, String> {
+    async fn open_thread(
+        mut self,
+        prefs: &Prefs,
+        task: Option<&TaskLine>,
+        standing: &[String],
+    ) -> Result<Self, String> {
         let server = &mut self;
         let work_dir = server.work_dir.clone();
         let mut cfg = thread_config();
@@ -1203,6 +1215,10 @@ impl Server {
         });
         if let Some(model) = prefs.model.as_deref() {
             start_params["model"] = json!(model);
+        }
+        if !standing.is_empty() {
+            server.standing = standing.join("\n\n");
+            start_params["developerInstructions"] = json!(server.standing);
         }
         let started = server
             .rpc_call("thread/start", start_params, RPC_TIMEOUT)
@@ -1256,6 +1272,7 @@ impl Server {
             developer_context,
             public_message,
             images,
+            standing,
         } = said;
         let _rpc = self.rpc_lock.lock().await;
         if self.exited() || *lane_life.borrow() {
@@ -1267,6 +1284,16 @@ impl Server {
         {
             let mut ev_rx = self.ev_rx.lock().await;
             while ev_rx.try_recv().is_ok() {}
+        }
+
+        let knows = |part: &str| self.standing.contains(part);
+        let public_message = app_core::standing::sift(public_message, |part| !knows(part));
+        let mut developer_context =
+            app_core::standing::sift(developer_context, |part| !knows(part));
+        if let Some(rules) = standing.first().filter(|rules| knows(rules))
+            && let Some(rest) = developer_context.strip_prefix(rules.as_str())
+        {
+            developer_context = rest.trim_start().to_owned();
         }
 
         // 1. Inject isolated hidden developer context once per turn before turn/start.
@@ -1329,7 +1356,7 @@ impl Server {
         let req_id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let mut turn_params = json!({
             "threadId": self.thread_id,
-            "input": turn_input(public_message, images),
+            "input": turn_input(&public_message, images),
             "approvalPolicy": "never",
             "sandboxPolicy": turn_policy()
         });
@@ -1545,7 +1572,8 @@ impl Lane {
         }
     }
 
-    async fn open(&self, target: &Target) -> Result<Arc<Server>, StatusCode> {
+    /// `standing` is for a thread this call starts.
+    async fn open(&self, target: &Target, standing: &[String]) -> Result<Arc<Server>, StatusCode> {
         let mut live = self.live.lock().await;
         if *self.life.borrow() {
             return Err(StatusCode::CONFLICT);
@@ -1571,7 +1599,7 @@ impl Lane {
         let task = self.copy.as_ref().map(|line| line.task.as_str());
         let vault = super::vault_line::VaultLine::open(&self.agent, task);
         let (copy, gate) = (self.copy.as_ref(), self.gate.as_ref());
-        let server = Server::launch(target, &prefs, &lane_life, copy, gate, vault)
+        let server = Server::launch(target, &prefs, &lane_life, copy, gate, vault, standing)
             .await
             .map_err(|e| {
                 if e == COPY_MOVED {
@@ -1772,13 +1800,14 @@ pub(super) async fn turn(
             None,
         )
         .await?;
-        server.open_thread(&prefs, None).await
+        server.open_thread(&prefs, None, &[]).await
     };
     let server = timeout(patience, started).await.ok()?.ok()?;
     let said = Said {
         developer_context: "",
         public_message: text,
         images: &[],
+        standing: &[],
     };
     let reply = timeout(patience, server.chat_turn(said, &prefs, &lane_life)).await;
     server.stop().await;
@@ -2122,7 +2151,7 @@ impl Manager {
             old_lane.stop().await;
         }
         lane.touch();
-        let opened = lane.open(target).await.map(|_| ());
+        let opened = lane.open(target, &[]).await.map(|_| ());
         opened.map_err(super::capacity::for_view)
     }
 
@@ -2185,7 +2214,8 @@ impl Manager {
         let effective = lane.prefs().merged(&model, &effort);
         lane.update_prefs(effective.clone());
 
-        let server = lane.open(target).await.map_err(|status| match status {
+        let opening = lane.open(target, said.standing).await;
+        let server = opening.map_err(|status| match status {
             StatusCode::CONFLICT => MSG_CANCELLED.to_string(),
             MOVED => COPY_MOVED.to_string(),
             super::capacity::FULL => super::lane::BUSY.to_string(),
@@ -2350,7 +2380,7 @@ pub(super) async fn matrix_pane(
         home: home.to_path_buf(),
     };
     let lane = Arc::new(Lane::new("mira".into(), Prefs::default()));
-    let server = lane.open(&target).await.ok()?;
+    let server = lane.open(&target, &[]).await.ok()?;
     Some((server, Box::new(lane)))
 }
 
@@ -2407,7 +2437,7 @@ mod tests {
             home: home.clone(),
         };
         let lane = Lane::new("mira".into(), Prefs::default());
-        let opened = lane.open(&target).await;
+        let opened = lane.open(&target, &[]).await;
         let server = match opened {
             Ok(s) => s,
             // Without a login the real CLI may refuse to start a thread: that is "unavailable".

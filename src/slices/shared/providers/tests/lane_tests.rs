@@ -5434,3 +5434,50 @@ async fn a_lanes_temporary_folder_takes_a_build_and_runs_what_is_put_there() {
     assert_eq!(String::from_utf8_lossy(&ran.stdout), "ran\n");
     lanes.revoke_profile(&rig.target.id).await;
 }
+
+/// The constant part of the letters is a start's own: in a file, in the system place; what it did not have
+/// goes with the letters, and the start after has what was kept last.
+#[tokio::test]
+async fn a_line_is_started_with_the_constant_block_and_leaves_only_that_out_of_letters() {
+    let rig = Rig::new("standing");
+    let lanes = Lanes::default();
+    let given = |lane: &NativeLane| {
+        let (_, line) = lane.command();
+        let at = line
+            .iter()
+            .position(|a| a == "--append-system-prompt-file")?;
+        fs::read_to_string(&line[at + 1]).ok()
+    };
+    super::stand(
+        &rig.target.id,
+        "mira",
+        Cli::Claude,
+        None,
+        "rules\n\nold block",
+    );
+    let (lane, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
+    assert_eq!(given(&lane).as_deref(), Some("rules\n\nold block"));
+    assert!(
+        lane.command()
+            .1
+            .windows(2)
+            .any(|a| a == ["--system-prompt-snapshot", "off"])
+    );
+    assert!(lane.knows("rules") && lane.knows("old block") && !lane.knows("new block"));
+    // Changed while the line is up: it stands as it is, the new part goes with the letters.
+    super::stand(
+        &rig.target.id,
+        "mira",
+        Cli::Claude,
+        None,
+        "rules\n\nnew block",
+    );
+    assert!(!lane.knows("new block"));
+    lanes.revoke_profile(&rig.target.id).await;
+    // A start that brings no letter (a terminal opened) has what was kept.
+    let (again, fresh) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
+    assert!(fresh);
+    assert_eq!(given(&again).as_deref(), Some("rules\n\nnew block"));
+    assert!(again.knows("new block") && !again.knows("old block"));
+    lanes.revoke_profile(&rig.target.id).await;
+}

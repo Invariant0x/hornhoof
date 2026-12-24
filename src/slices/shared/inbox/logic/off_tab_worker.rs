@@ -426,7 +426,10 @@ async fn process_agent(state: InboxState, runner: Arc<dyn OffTabRunner>, agent_i
         .await;
     if outcome.as_ref().is_ok_and(|reply| {
         private.is_some_and(|s| reply.text.contains(s))
-            || (!context.is_empty() && reply.text.contains(&context))
+            || (!context.is_empty()
+                && reply
+                    .text
+                    .contains(&app_core::standing::sift(&context, |_| true)))
     }) {
         ctx.fail("Ответ повторяет служебную инструкцию", None, true)
             .await;

@@ -137,6 +137,11 @@ fn unseen_history<'a>(history: &'a [(Role, String)], turn: &Turn) -> &'a [(Role,
     &history[turn.unseen_offset(pairs)..]
 }
 
+/// The rules a chat's prompt opens with: constant, so a client with a system place gets them there.
+fn rules() -> String {
+    format!("{RULES}\n\n{SYSTEM}")
+}
+
 fn build_prompt(
     history: &[(Role, String)],
     message: &str,
@@ -287,17 +292,38 @@ fn build_codex_turn(
     }
 }
 
+/// What stands from letter to letter ([`app_core::standing`]): the rules of every chat, then the letter's
+/// marked parts.
+fn standing_of(message: &str) -> Vec<String> {
+    let mut standing = vec![rules()];
+    app_core::standing::sift(message, |part| {
+        standing.push(part.to_owned());
+        false
+    });
+    standing
+}
+
+/// The prompt for a client that holds the rules of every chat already.
+fn without_rules(prompt: String) -> String {
+    match prompt.strip_prefix(&rules()) {
+        Some(rest) => rest.trim_start().to_owned(),
+        None => prompt,
+    }
+}
+
 /// F69 P3: the prompts of a turn on a fleet machine's line, which keeps no marks of what its session has seen:
 /// `prompt` is the message alone (the line's session holds the earlier turns) and `whole` the history and the
 /// message, which a session opened with none of them takes instead (the runtime picks).
-pub(super) fn fleet_prompts(body: &Value) -> Result<(String, String), String> {
+pub(super) fn fleet_prompts(body: &Value) -> Result<(String, String, String), String> {
     let (history, message) = parse(body)?;
     let shown = body["displayMessage"].as_str();
     let language = body["language"].as_str().unwrap_or("en");
-    Ok((
-        build_prompt(&[], &message, shown, language),
-        build_prompt(&history, &message, shown, language),
-    ))
+    let standing = standing_of(&message);
+    let message = app_core::standing::sift(&message, |_| false);
+    let asked = |history: &[(Role, String)]| {
+        without_rules(build_prompt(history, &message, shown, language))
+    };
+    Ok((asked(&[]), asked(&history), standing.join("\n\n")))
 }
 
 /// What a chat asks of an OpenCode line. The model only when the member chose one (API profiles
@@ -364,6 +390,7 @@ pub(super) async fn reply(
         Some(_) => lane::Cli::for_task(&target.kind),
         None => lane::Cli::of(&target.kind),
     };
+    let standing = standing_of(&message);
     // Turns before this one are counted before their program tidies its old journals away.
     super::tokens::later(&target.home, &target.kind);
     if codex::takes_copy(&target.kind) {
@@ -398,6 +425,7 @@ pub(super) async fn reply(
                     developer_context: &input.developer_context,
                     public_message: &input.public_message,
                     images: &files.images,
+                    standing: &standing,
                 },
                 model,
                 effort,
@@ -418,7 +446,13 @@ pub(super) async fn reply(
     // lane (or bounded public context from the caller when there is no match).
     // A Claude lane is one live TUI session: it already holds the earlier conversation.
     let native = match cli {
-        Some(cli) => Some(claude_lane(target, &body, cli, lanes, turn, task).await?),
+        Some(cli) => {
+            if standing.len() > 1 && matches!(cli, lane::Cli::Claude | lane::Cli::OpenCode) {
+                let work = task.as_ref().map(|work| work.task.as_str());
+                lane::stand(&target.id, &turn.agent, cli, work, &standing.join("\n\n"));
+            }
+            Some(claude_lane(target, &body, cli, lanes, turn, task).await?)
+        }
         None => None,
     };
     // MEDIA: a lane gets a letter's files copied into its work folder; OpenCode's chat, which has no lane,
@@ -426,6 +460,34 @@ pub(super) async fn reply(
     let place = match &native {
         Some((line, _)) => Place::Lane(line.work_dir()),
         None => Place::Own,
+    };
+    // The letter is what the client has not been given in its system place: a line says what it was started
+    // with, OpenCode's chat takes the block beside every message; any other gets the letter whole.
+    let system_place = match &native {
+        Some((line, _)) => matches!(line.cli(), lane::Cli::Claude | lane::Cli::OpenCode),
+        None => runtime::handles(&target.kind),
+    };
+    let knows = |part: &str| match &native {
+        Some((line, _)) => line.knows(part),
+        None => true,
+    };
+    let message = if system_place {
+        app_core::standing::sift(&message, |part| !knows(part))
+    } else {
+        app_core::standing::sift(&message, |_| true)
+    };
+    let holds_rules = system_place && knows(&standing[0]);
+    let asked = |history: &[(Role, String)], message: &str| {
+        let prompt = build_prompt(
+            history,
+            message,
+            body["displayMessage"].as_str(),
+            body["language"].as_str().unwrap_or("en"),
+        );
+        match holds_rules {
+            true => without_rules(prompt),
+            false => prompt,
+        }
     };
     let cli = cli
         .map(lane::Cli::name)
@@ -441,12 +503,7 @@ pub(super) async fn reply(
     } else {
         &history
     };
-    let prompt = build_prompt(
-        context,
-        &message,
-        body["displayMessage"].as_str(),
-        body["language"].as_str().unwrap_or("en"),
-    );
+    let prompt = asked(context, &message);
     let answer = if let Some((line, _)) = native {
         // F72: the line that holds this letter's turn is known to whoever asks how it ended.
         let key = body["requestId"]
@@ -480,12 +537,8 @@ pub(super) async fn reply(
     } else if runtime::handles(&target.kind) {
         let mut call = opencode_call(&target.kind, &body, &prompt);
         // A session the runtime opens with no checkpoint has seen none of it: it takes the whole history.
-        call["whole"] = json!(build_prompt(
-            &history,
-            &message,
-            body["displayMessage"].as_str(),
-            body["language"].as_str().unwrap_or("en"),
-        ));
+        call["whole"] = json!(asked(&history, &message));
+        call["system"] = json!(standing.join("\n\n"));
         sent(None)?;
         let out = runtime
             .call(target, &turn.agent, "chat", call)
@@ -587,6 +640,25 @@ mod tests {
                 .get("model")
                 .is_none()
         );
+    }
+
+    #[test]
+    fn the_constant_block_goes_to_the_system_place_and_not_into_the_letter() {
+        let letter = format!(
+            "{}\nnews of today\n\nПривет",
+            app_core::standing::mark("how to use the vault")
+        );
+        let body = json!({"message": letter, "history": [], "language": "ru"});
+        let (prompt, whole, system) = fleet_prompts(&body).unwrap();
+        assert_eq!(system, format!("{}\n\nhow to use the vault", rules()));
+        for asked in [prompt, whole] {
+            assert!(
+                asked.contains("news of today") && asked.contains("Привет"),
+                "{asked}"
+            );
+            assert!(!asked.contains("how to use the vault"), "{asked}");
+            assert!(!asked.contains(RULES), "{asked}");
+        }
     }
 
     #[test]

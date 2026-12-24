@@ -21,6 +21,7 @@ pub mod protocol;
 pub mod relay;
 pub mod ship_crew;
 pub mod slug;
+pub mod standing;
 pub mod storage_pressure;
 pub mod tree;
 pub mod vault_words;

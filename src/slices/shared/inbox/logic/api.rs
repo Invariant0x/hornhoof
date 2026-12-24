@@ -1887,11 +1887,16 @@ async fn claim(
                     .find(|m| m["id"] == recipient.as_str())
             });
             let own = member.map_or_else(Vec::new, |m| (state.tab_blocks)(&m));
+            let own: Vec<String> = own
+                .iter()
+                .filter(|b| !b.is_empty())
+                .map(|b| app_core::standing::mark(b))
+                .collect();
             let context: Vec<&str> = batch
                 .note
                 .into_iter()
                 .chain(crew.as_deref())
-                .chain(own.iter().map(String::as_str).filter(|b| !b.is_empty()))
+                .chain(own.iter().map(String::as_str))
                 .collect();
             if !context.is_empty() {
                 result["crewContext"] = json!(context.join("\n\n"));

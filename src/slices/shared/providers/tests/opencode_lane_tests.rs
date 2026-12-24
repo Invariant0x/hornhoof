@@ -253,6 +253,26 @@ fn a_swapped_copy_starts_nothing() {
 /// the lane's config is the variable that wins over the copy's own. No other `OPENCODE_*`: not a config folder, not
 /// a TUI config, not a server password, not a permission.
 #[test]
+fn a_lane_with_a_kept_block_reads_it_into_the_system_text() {
+    let lane = std::env::temp_dir().join(format!("hornhoof-standing-{}", std::process::id()));
+    fs::create_dir_all(&lane).unwrap();
+    let file = lane.join(super::super::STANDING);
+    fs::write(&file, "block").unwrap();
+    let gateway = Gateway {
+        url: "http://127.0.0.1:41234/v1".into(),
+        token: "lane-token".into(),
+        model: "kimi-k2".into(),
+        anthropic: false,
+        limits: Default::default(),
+    };
+    let env: BTreeMap<String, String> = env(&lane, &gateway).into_iter().collect();
+    let content: Value = serde_json::from_str(&env["OPENCODE_CONFIG_CONTENT"]).unwrap();
+    assert_eq!(content["instructions"], json!([file]));
+    assert_eq!(content["agent"]["task"]["prompt"], AGENT_PROMPT);
+    fs::remove_dir_all(&lane).unwrap();
+}
+
+#[test]
 fn the_environment_is_exactly_the_lanes_own() {
     let lane = Path::new("/lanes/0123456789ab");
     let gateway = Gateway {
