@@ -96,15 +96,21 @@ impl Drop for Fake {
 }
 
 #[test]
-fn install_keeps_the_found_adb_running_from_login_and_remove_takes_it_away() {
+fn install_keeps_the_found_adb_running_and_remove_takes_it_away() {
     let fake = Fake::new("round", "none");
-    assert_eq!(fake.install(), "Phones: ADB starts when you log in.");
+    assert_eq!(
+        fake.install(),
+        "Phones: ADB starts when you log in and again if it stops."
+    );
     let text = fs::read_to_string(fake.agent()).unwrap();
     assert!(text.contains(&format!(
-        "<string>{}</string>\n    <string>start-server</string>\n  </array>",
+        "<string>/bin/sh</string>\n    <string>-c</string>\n    <string>{WHEN_NONE_LISTENS}</string>\n    <string>{}</string>\n  </array>",
         fake.adb
     )));
     assert!(text.contains("<key>RunAtLoad</key>"));
+    // A server that fell is looked for again within half a minute, and adb is not asked while the port is taken.
+    assert!(text.contains("<key>StartInterval</key>\n  <integer>30</integer>"));
+    assert!(WHEN_NONE_LISTENS.starts_with("/usr/bin/nc -z 127.0.0.1 5037 || "));
     // The server `start-server` leaves behind outlives the job, and a taken port is not tried again.
     assert!(text.contains("<key>AbandonProcessGroup</key>") && !text.contains("KeepAlive"));
     // Only this computer: no `-a`, nothing told to listen elsewhere.
@@ -144,7 +150,10 @@ fn a_refusing_launchd_leaves_the_agent_for_the_next_login() {
 fn a_computer_without_adb_gets_the_checked_platform_tools_and_remove_takes_them() {
     let fake = Fake::new("tools", "none").with_archive();
     let said = fake.run(&["/nonexistent/adb"], |c| install(c, "one"));
-    assert_eq!(said, "Phones: ADB starts when you log in.");
+    assert_eq!(
+        said,
+        "Phones: ADB starts when you log in and again if it stops."
+    );
     let adb = fake.own().join("platform-tools/adb");
     assert_eq!(fs::read_to_string(&adb).unwrap(), "made-up adb");
     assert!(
@@ -158,7 +167,7 @@ fn a_computer_without_adb_gets_the_checked_platform_tools_and_remove_takes_them(
     fs::remove_file(fake.root.join("tools.zip")).unwrap();
     assert_eq!(
         fake.run(&["/nonexistent/adb"], |c| install(c, "one")),
-        "Phones: ADB starts when you log in."
+        "Phones: ADB starts when you log in and again if it stops."
     );
 
     fake.run(&[], |c| remove(c, "one")).unwrap();

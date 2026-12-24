@@ -30,6 +30,7 @@ const errors = [
   "photo",
   "share",
   "phone_key_unavailable",
+  "phone_adb_down",
   "phone_busy",
   "phone_not_allowed",
   "code",

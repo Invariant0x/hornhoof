@@ -143,7 +143,7 @@ async fn pair(bridge: &Bridge, asked: Pairing, until: Instant) -> Result<Reached
         }
         Err(Error::Code) => "code".to_owned(),
         Err(Error::PairedUnseen) => "paired_unseen".to_owned(),
-        Err(Error::Unavailable) => "cannot".to_owned(),
+        Err(Error::Unavailable | Error::NotThere(_)) => "cannot".to_owned(),
         Err(_) => return Err("not_connected"),
     };
     Ok(Reached::Output(said))

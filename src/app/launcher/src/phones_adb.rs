@@ -1,6 +1,7 @@
 //! F70: phones on a Mac. The ship only borrows the ADB server of the computer and never starts one
-//! (shared/phones), so the installation asks launchd to run `adb start-server` at each login: it leaves a server
-//! listening on 127.0.0.1 alone, and does nothing when one already runs. A Mac with no adb gets Google's
+//! (shared/phones), so the installation asks launchd to look at login and every half a minute whether a server
+//! listens on 127.0.0.1:5037, and to run `adb start-server` when none does. adb is not asked while something
+//! listens: `start-server` of another version would kill that server. A Mac with no adb gets Google's
 //! platform-tools in Hornhoof's own folder (the owner's permission of 22 December, decisions/FEATURES.md).
 
 use sha2::{Digest, Sha256};
@@ -27,6 +28,8 @@ const TOOLS: (&str, &str) = (
     "https://dl.google.com/android/repository/platform-tools_r37.0.3-darwin.zip",
     "df21339b9371fef9b19264404338dc686f59a88a1dce634b963da344909001d6",
 );
+/// `$0` is the adb.
+const WHEN_NONE_LISTENS: &str = r#"/usr/bin/nc -z 127.0.0.1 5037 || exec "$0" start-server"#;
 const LICENCE: &str = "https://developer.android.com/studio/terms";
 
 /// After an installation on a Mac: says in one line how it is with phones. Never fails it.
@@ -137,11 +140,15 @@ fn plist(instance: &str, adb: &str) -> String {
   <string>{label}</string>
   <key>ProgramArguments</key>
   <array>
+    <string>/bin/sh</string>
+    <string>-c</string>
+    <string>{WHEN_NONE_LISTENS}</string>
     <string>{adb}</string>
-    <string>start-server</string>
   </array>
   <key>RunAtLoad</key>
   <true/>
+  <key>StartInterval</key>
+  <integer>30</integer>
   <key>AbandonProcessGroup</key>
   <true/>
 </dict>
@@ -186,7 +193,7 @@ pub fn install(computer: &Computer, instance: &str) -> String {
         ))
     });
     match started {
-        Ok(true) => "Phones: ADB starts when you log in.".into(),
+        Ok(true) => "Phones: ADB starts when you log in and again if it stops.".into(),
         Ok(false) => {
             "Phones: ADB could not be started now; it will start at your next login.".into()
         }
