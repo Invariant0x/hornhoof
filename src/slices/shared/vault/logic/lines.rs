@@ -240,13 +240,7 @@ pub(super) fn taken(
 
 /// The member's name as the crew has it now, so the log still reads after they are gone.
 fn member(id: &str) -> String {
-    app_platform::documents::read_records(&["shared/crew"])
-        .and_then(|records| {
-            let members = records.values.get("shared/crew")?["members"].as_array()?;
-            let member = members.iter().find(|m| m["id"] == id)?;
-            member["name"].as_str().map(str::to_owned)
-        })
-        .unwrap_or_else(|| id.to_owned())
+    app_platform::documents::stored_member_name("shared/crew", id)
 }
 
 #[cfg(test)]

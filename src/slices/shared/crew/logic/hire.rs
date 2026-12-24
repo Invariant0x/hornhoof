@@ -447,32 +447,10 @@ fn said(answer: &str, owners: bool, locale: &str) -> Value {
     out
 }
 
-/// The plan goes to the card and to a messenger, so a real key in it is masked here, by its known form.
+/// The plan goes to the card and to a messenger, so a real key in it is masked here.
 fn mask_keys(value: &mut Value) {
-    const FORMS: [&str; 8] = [
-        "sk-",
-        "ghp_",
-        "github_pat_",
-        "xoxa-",
-        "xoxb-",
-        "xoxp-",
-        "xoxr-",
-        "xoxs-",
-    ];
-    let part = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
-    let key = |word: &str| {
-        let mut forms = FORMS.iter();
-        forms.any(|form| word.strip_prefix(form).is_some_and(|rest| rest.len() >= 10))
-    };
     match value {
-        Value::String(text) => {
-            let pieces = text.split_inclusive(|c| !part(c)).map(|piece| {
-                let end = piece.find(|c| !part(c)).unwrap_or(piece.len());
-                let (word, after) = piece.split_at(end);
-                format!("{}{after}", if key(word) { "…" } else { word })
-            });
-            *text = pieces.collect();
-        }
+        Value::String(text) => *text = app_core::secrets::hide(text, "…"),
         Value::Array(items) => items.iter_mut().for_each(mask_keys),
         Value::Object(fields) => fields.values_mut().for_each(mask_keys),
         _ => {}

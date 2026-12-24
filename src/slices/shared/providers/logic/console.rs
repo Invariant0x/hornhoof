@@ -159,23 +159,13 @@ fn public_digest(text: &str) -> Option<[u8; 32]> {
     out.copy_from_slice(hash.as_ref());
     Some(out)
 }
-fn has_sk_token(lower: &str) -> bool {
-    let bytes = lower.as_bytes();
-    let mut offset = 0;
-    while let Some(pos) = lower[offset..].find("sk-") {
-        let idx = offset + pos;
-        if idx == 0 || !bytes[idx - 1].is_ascii_alphanumeric() {
-            return true;
-        }
-        offset = idx + 3;
-    }
-    false
-}
+
 pub(super) fn visible(text: &str) -> String {
     text.lines()
         .map(|line| {
             let lower = line.to_ascii_lowercase();
-            if has_sk_token(&lower)
+            // A line of a sign-in goes whole, as does one that holds a secret.
+            if app_core::secrets::hide(line, "") != line
                 || [
                     "bearer ",
                     "access_token",

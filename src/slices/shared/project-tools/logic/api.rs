@@ -136,15 +136,13 @@ fn require_member(access: Option<Extension<Access>>) -> Result<String, ApiErr> {
 }
 
 fn require_owner(access: Option<Extension<Access>>) -> Result<String, ApiErr> {
-    let user = access
-        .and_then(|Extension(a)| (!a.outsider()).then_some(a.user).flatten())
-        .filter(|u| u.owner)
-        .ok_or_else(|| ApiErr {
+    app_platform::access::captain(access)
+        .map(|user| user.id)
+        .map_err(|_| ApiErr {
             status: StatusCode::FORBIDDEN,
             code: "forbidden",
             message: "Управление инструментами проекта доступно только капитану".into(),
-        })?;
-    Ok(user.id)
+        })
 }
 
 fn check_paused(deps: &Deps) -> Result<(), ApiErr> {

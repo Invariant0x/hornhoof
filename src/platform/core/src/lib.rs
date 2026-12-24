@@ -19,6 +19,7 @@ pub mod pause;
 pub mod phone_words;
 pub mod protocol;
 pub mod relay;
+pub mod secrets;
 pub mod ship_crew;
 pub mod slug;
 pub mod standing;

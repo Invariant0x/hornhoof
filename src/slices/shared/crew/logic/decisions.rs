@@ -83,11 +83,8 @@ pub(super) async fn reset(
     Extension(access): Extension<Access>,
     Json(body): Json<Reset>,
 ) -> Result<Json<Value>, Failure> {
-    let user = access
-        .user
-        .as_ref()
-        .filter(|u| u.owner)
-        .ok_or_else(|| fail(StatusCode::FORBIDDEN, "Forbidden"))?;
+    let user = &app_platform::access::captain(Some(Extension(access.clone())))
+        .map_err(|_| fail(StatusCode::FORBIDDEN, "Forbidden"))?;
     if !sound(&body.member_id) {
         return Err(fail(StatusCode::BAD_REQUEST, "Invalid member"));
     }

@@ -1,7 +1,7 @@
 import type { Directory, Member } from "@contract";
+import { OFFICER_ID } from "./aboard";
 import { uid } from "./catalog";
 
-const officer = "mira";
 const tag = (s: string) => s.normalize("NFKC").trim().toLowerCase();
 
 /** Whether an agent, or one still being hired, has this name; `id` is the one who asks. */
@@ -11,7 +11,7 @@ export const nameTaken = (team: Directory, name: string, id?: string) =>
 export function stageHire(team: Directory, person: Member, id: string = uid()): Directory {
   const sub = team.subscriptions.find(s => s.id === person.subscriptionId);
   const pending = team.hiring ?? [];
-  if (person.kind !== "agent" || person.id === officer || person.excluded || !sub?.profileId ||
+  if (person.kind !== "agent" || person.id === OFFICER_ID || person.excluded || !sub?.profileId ||
       pending.some(q => q.person.id === person.id) || nameTaken(team, person.name, person.id)) return team;
   return { ...team, hiring: [...pending, { id, person, profileId: sub.profileId }] };
 }
@@ -23,7 +23,7 @@ export function dropHire(team: Directory, id: string): Directory {
 
 /** Stage only new hires. Neither a transfer nor an ordinary card edit starts a paid turn. */
 export function queueNewMembers(before: Directory, next: Directory) {
-  const added = next.members.filter(m => m.kind === "agent" && m.id !== officer &&
+  const added = next.members.filter(m => m.kind === "agent" && m.id !== OFFICER_ID &&
     !!m.subscriptionId && !before.members.some(old => old.id === m.id));
   if (!added.length) return next;
   let team = { ...next, members: next.members.filter(m => !added.includes(m)) };

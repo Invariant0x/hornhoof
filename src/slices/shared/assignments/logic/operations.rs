@@ -238,12 +238,7 @@ fn pass_files(agent: &str, files: Vec<(String, Vec<String>)>) {
 /// is nobody: the tasks then stay in the queue until someone reassigns them (F76).
 pub(super) fn first_officer(crew: &Value) -> Option<(String, String)> {
     let id = documents::officer_of(crew)?;
-    let name = crew["members"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|m| m["id"] == id)
-        .and_then(|m| m["name"].as_str());
+    let name = documents::member_name(crew, id);
     Some((id.to_owned(), name.unwrap_or(id).to_owned()))
 }
 

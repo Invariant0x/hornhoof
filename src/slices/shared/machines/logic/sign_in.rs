@@ -41,18 +41,11 @@ pub(super) struct Place {
 }
 
 /// The captain, from their computer, a phone or the published address alike; no agent and no paired machine.
-fn the_captain<'a>(
-    access: &'a Access,
-    delegated: &Option<Extension<Delegated>>,
-) -> Result<&'a Principal> {
+fn the_captain(access: &Access, delegated: &Option<Extension<Delegated>>) -> Result<Principal> {
     if delegated.is_some() {
         return Err(Error::DENIED);
     }
-    access
-        .user
-        .as_ref()
-        .filter(|u| u.owner)
-        .ok_or(Error::DENIED)
+    app_platform::access::captain(Some(Extension(access.clone()))).map_err(|_| Error::DENIED)
 }
 
 /// An order to the profiles of one computer. A refusal of another computer is its own answer, passed on as it is.

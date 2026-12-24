@@ -589,13 +589,7 @@ async fn ask(state: &InboxState, dept: &str, file: &mut GroupFile, id: &str, hea
 
 /// An agent as the sender of a letter to a colleague.
 fn colleague(crew: &Value, id: &str) -> Party {
-    let name = crew["members"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|m| m["id"] == id)
-        .and_then(|m| m["name"].as_str())
-        .unwrap_or(id);
+    let name = app_platform::documents::member_name(crew, id).unwrap_or(id);
     Party {
         kind: "agent".into(),
         id: id.into(),

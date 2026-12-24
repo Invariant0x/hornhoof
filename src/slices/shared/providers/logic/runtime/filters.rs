@@ -134,65 +134,6 @@ impl fmt::Debug for Redactor {
     }
 }
 
-fn is_token_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'+' | b'/' | b'=' | b':' | b'~')
-}
-
-fn token_span_len(s: &str) -> usize {
-    s.bytes().take_while(|&b| is_token_byte(b)).count()
-}
-
-fn scrub_inline_tokens(input: &str) -> String {
-    let lower = input.to_ascii_lowercase();
-    let bytes = input.as_bytes();
-    let mut out = String::with_capacity(input.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        let rest_lower = &lower[i..];
-        let mut matched: Option<(usize, usize)> = None;
-        for prefix in [
-            "authorization: bearer ",
-            "bearer ",
-            "access_token=",
-            "refresh_token=",
-            "api_key=",
-            "api-key: ",
-            "api-key:",
-            "authorization: ",
-            "authorization:",
-            "user_code=",
-        ] {
-            if rest_lower.starts_with(prefix) {
-                let val_start = i + prefix.len();
-                let val_len = token_span_len(&input[val_start..]);
-                if val_len >= MIN_SECRET {
-                    matched = Some((prefix.len(), val_len));
-                    break;
-                }
-            }
-        }
-        if let Some((prefix_len, val_len)) = matched {
-            out.push_str(&input[i..i + prefix_len]);
-            out.push_str(MASK);
-            i += prefix_len + val_len;
-            continue;
-        }
-        if rest_lower.starts_with("sk-") && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric()) {
-            let tail_len = token_span_len(&input[i + 3..]);
-            if tail_len >= 8 {
-                out.push_str(MASK);
-                i += 3 + tail_len;
-                continue;
-            }
-        }
-        if let Some(c) = input[i..].chars().next() {
-            out.push(c);
-            i += c.len_utf8();
-        }
-    }
-    out
-}
-
 impl Redactor {
     pub(in super::super) fn new(inputs: &[&str]) -> Self {
         let mut v: Vec<String> = inputs
@@ -245,7 +186,7 @@ impl Redactor {
             }
         }
         if self.scrub_tokens {
-            scrub_inline_tokens(&out)
+            app_core::secrets::hide(&out, MASK)
         } else {
             out
         }

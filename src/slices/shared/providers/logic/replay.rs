@@ -21,11 +21,11 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::{Arc, LazyLock, Mutex},
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 use super::super::{Dir, Kind};
 
+use app_core::clock::now_ms;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -138,12 +138,6 @@ impl Default for Replays {
     fn default() -> Self {
         Self(PROCESS.clone())
     }
-}
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64)
 }
 
 pub(super) enum Begin {

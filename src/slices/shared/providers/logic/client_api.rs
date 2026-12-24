@@ -199,8 +199,7 @@ fn captain(
     delegated: Option<Extension<app_core::access::Delegated>>,
     access: Option<Extension<app_core::access::Access>>,
 ) -> Result<(), Response> {
-    let owner =
-        delegated.is_none() && access.is_some_and(|Extension(a)| a.user.is_some_and(|u| u.owner));
+    let owner = delegated.is_none() && app_platform::access::captain(access).is_ok();
     match owner {
         true => Ok(()),
         false => Err(fail(

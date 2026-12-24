@@ -86,10 +86,9 @@ fn require_member(access: Option<Extension<Access>>) -> Result<(), ApiErr> {
 }
 
 fn require_owner(access: Option<Extension<Access>>) -> Result<(), ApiErr> {
-    local_user(access)
-        .filter(|u| u.owner)
+    app_platform::access::captain(access)
         .map(drop)
-        .ok_or_else(|| forbidden("Управление отделами доступно только капитану"))
+        .map_err(|_| forbidden("Управление отделами доступно только капитану"))
 }
 
 fn load_store(store: &SliceStore) -> Result<DepartmentsStore, ApiErr> {

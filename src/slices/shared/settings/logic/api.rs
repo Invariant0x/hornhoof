@@ -61,11 +61,9 @@ fn installation(get: impl Fn(&str) -> Option<String>) -> Installation {
 }
 
 fn captain(access: Access) -> Result<(), StatusCode> {
-    let actor = access.user.ok_or(StatusCode::UNAUTHORIZED)?;
-    if !actor.owner {
-        return Err(StatusCode::FORBIDDEN);
-    }
-    Ok(())
+    app_platform::access::captain(Some(Extension(access)))
+        .map(drop)
+        .map_err(|(status, _)| status)
 }
 
 /// F96: the version that is offered and the owner's checkbox; `null` where the image takes no versions.
