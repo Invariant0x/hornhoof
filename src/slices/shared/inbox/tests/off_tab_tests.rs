@@ -659,7 +659,7 @@ async fn a_request_too_long_to_send_loses_no_turn() {
         body["batch"]["crewContext"]
             .as_str()
             .unwrap_or_default()
-            .find("дважды"),
+            .find("twice"),
         None
     );
 }

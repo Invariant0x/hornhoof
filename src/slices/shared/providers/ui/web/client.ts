@@ -80,14 +80,15 @@ export function problem(error: unknown, words: Wording = wording()) {
       case 409:
         // A repeat of a letter whose earlier turn gave no reply: waiting does not help, so not "busy".
         if (error.code === "outcome_unknown") return words.outcomeUnknown;
-        return error.code === "profile_changed" || error.message === words.changed ? words.changed : words.busy;
+        // A joined computer of an older version sends no code: its words still say it.
+        return error.code === "profile_changed" || /профил/i.test(error.message) || error.message === words.changed ? words.changed : words.busy;
       case 413:
         return words.size;
       case 429:
         return words.limit;
       case 503:
         // The server's one answer to work asked for during a company pause.
-        return error.code === "paused" ? words.paused : words.unavailable;
+        return error.code === "paused" || error.message === "Работа на паузе" ? words.paused : words.unavailable;
       default:
         return words.unavailable;
     }
