@@ -1,6 +1,6 @@
 //! S6 and S10: channels and threads, for each person alone; and the live client against a Slack on 127.0.0.1.
 
-use super::super::{engine::Verdict, web::WebError};
+use super::super::web::WebError;
 use super::helpers::{loopback, queue_line, reach_of};
 use super::stand::*;
 use serde_json::{Value, json};
@@ -12,7 +12,7 @@ async fn a_bound_channel_carries_a_line_into_the_group_and_an_unbound_one_nothin
     let stand = Stand::new();
     stand.anna_with_mira();
     stand.in_thread(&[]);
-    stand.people.may_join("anna", "group:ops", Verdict::Allowed);
+    stand.people.may_join("anna", "group:ops", Some(true));
     let _ = stand.engine.change(|s| {
         for (id, bound) in [("C1", true), ("C2", false)] {
             let c = s.channels.entry(id.into()).or_default();
@@ -61,7 +61,7 @@ async fn a_line_written_from_slack_is_not_carried_back_and_the_others_go_out_onc
     stand.anna_with_mira();
     stand.in_thread(&[]);
     stand.consent(true);
-    stand.people.may_join("anna", "group:ops", Verdict::Allowed);
+    stand.people.may_join("anna", "group:ops", Some(true));
     let _ = stand.engine.change(|s| {
         let c = s.channels.entry("C1".into()).or_default();
         c.conversation = Some("group:ops".into());
@@ -113,10 +113,8 @@ fn two_departments() -> Stand {
         ("group:design", "Design & Art", "bob", "anna"),
     ] {
         lock(&stand.people.groups).push((key.into(), name.into()));
-        stand.people.may_join(member, key, Verdict::Allowed);
-        stand
-            .people
-            .may_join(other, key, Verdict::Denied("not_in_department".into()));
+        stand.people.may_join(member, key, Some(true));
+        stand.people.may_join(other, key, Some(false));
     }
     stand
         .people
@@ -311,9 +309,7 @@ async fn a_refused_invitation_holds_up_nothing_and_is_named_at_the_button() {
 async fn a_right_lost_while_the_ship_is_silent_removes_before_anything_is_taken_in() {
     let stand = two_departments();
     assert_eq!(press(&stand).await.0, 200);
-    stand
-        .people
-        .may_join("anna", "group:ops", Verdict::Denied("left".into()));
+    stand.people.may_join("anna", "group:ops", Some(false));
     stand.fake.set(
         "conversations.members",
         Ok(json!({ "ok": true, "members": ["U0BOT", "U1"] })),
@@ -648,9 +644,7 @@ async fn after_the_move_a_new_group_appears_by_itself_with_its_last_lines() {
         Ok(json!({ "ok": true, "channel": { "id": "C3" } })),
     );
     lock(&stand.people.groups).push(("group:room-1".into(), "Plans".into()));
-    stand
-        .people
-        .may_join("anna", "group:room-1", Verdict::Allowed);
+    stand.people.may_join("anna", "group:room-1", Some(true));
     stand.fake.set(
         "conversations.members",
         Ok(json!({ "ok": true, "members": ["U0BOT"] })),

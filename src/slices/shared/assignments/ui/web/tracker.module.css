@@ -404,17 +404,6 @@
   width: 16px;
   height: 16px;
 }
-.tracker .action {
-  --edge: #5685a580;
-  --face: #153146;
-  color: var(--ice);
-  min-height: 40px;
-}
-.card .action {
-  width: calc(100% - 28px);
-  margin: 0 14px 12px;
-  justify-content: space-between;
-}
 .head,
 .tracker .line {
   display: grid;
@@ -616,17 +605,11 @@
   padding: 10px 11px;
   resize: vertical;
 }
-.pair {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
-}
 .trio {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
 }
-.form .pair label,
 .form .trio label {
   margin: 0;
   min-width: 0;
@@ -842,12 +825,6 @@
   }
   .busy {
     gap: 4px;
-  }
-  .pair {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .pair label {
-    min-width: 0;
   }
 }
 @container tasks (max-height:290px) {
@@ -1140,10 +1117,6 @@
   }
   .column .card .who {
     margin-inline: 12px;
-  }
-  .column .card .action {
-    width: calc(100% - 24px);
-    margin: 0 12px 12px;
   }
   .tracker .line .who {
     max-width: 100%;

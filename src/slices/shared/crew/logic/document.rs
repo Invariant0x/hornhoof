@@ -633,7 +633,7 @@ mod tests {
 
     #[test]
     fn contract_member_with_every_stored_field_is_accepted() {
-        // The same fields as `crew/contract.test.ts` (typed by `Member` in shared/contract.ts).
+        // Every field the contract gives a `Member` (platform/web/contract.ts).
         let mut crew = directory();
         crew["members"].as_array_mut().unwrap().push(json!({
             "id":"ada","name":"Ada","role":"Analyst","kind":"agent","subscriptionId":"primary",

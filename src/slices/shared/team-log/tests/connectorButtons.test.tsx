@@ -3,7 +3,7 @@
 import type { SVGProps } from "react";
 import { expect, test, vi } from "vitest";
 import type { Language } from "#locale";
-import type { Connector } from "../ui/web";
+import type { Connector } from "#controls";
 import { workChatHtml as html, workChatProps as props } from "./workChatRender";
 
 const logo = (testid: string) => (svg: SVGProps<SVGSVGElement>) => <svg data-testid={testid} aria-hidden={svg["aria-hidden"]} focusable={svg.focusable} />;

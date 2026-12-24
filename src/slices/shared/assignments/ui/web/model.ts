@@ -176,7 +176,7 @@ export type Row = { item: WorkItem; no: string; owners: Member[] };
 // The subscription owns the provider profile and the installation that can run it.
 // An agent's display preferences cannot turn an offline connection into a live one.
 export function availableAgents(item: WorkItem, index: Index): Member[] {
-  if (item.action || (item.status !== "pending" && item.status !== "active")) return [];
+  if (item.status !== "pending" && item.status !== "active") return [];
   return [...new Set(item.ownerIds)].flatMap((id) => {
     const person = index.people.get(id);
     if (person?.kind !== "agent") return [];
@@ -264,12 +264,12 @@ const throwTaskError = (key: TaskError["key"]): never => {
 export function replaceItem(
   items: readonly WorkItem[],
   draft: WorkItem,
-  guided: boolean,
+  assignOnly: boolean,
 ) {
   const original = items.find((t) => t.id === draft.id);
   const ownerIds = [...new Set(draft.ownerIds.filter(Boolean))];
-  if (!original && guided) throw new TaskError("locked");
-  if (original && (guided || original.action)) {
+  if (!original && assignOnly) throw new TaskError("locked");
+  if (original && assignOnly) {
     return items.map((t) => (t === original ? { ...t, ownerIds } : t));
   }
   const title = draft.title.trim();

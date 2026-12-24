@@ -18,12 +18,12 @@ mod tests;
 use super::Lent;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{SystemTime, UNIX_EPOCH};
 // The tests of this module time their waits with these.
 #[cfg(test)]
 use std::time::{Duration, Instant};
 
 use app_core::access::Principal;
+use app_core::clock::now_ms;
 use app_platform::operations::OperationError;
 use app_platform::storage::{SliceStore, Store, StoreError};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -165,15 +165,7 @@ fn member_of(who: &Principal) -> String {
 #[serde(rename_all = "camelCase")]
 struct Copies {
     #[serde(default)]
-    revision: u64,
-    #[serde(default)]
     copies: BTreeMap<String, Entry>,
-}
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
 fn load(store: &SliceStore) -> Result<Copies, Refusal> {
@@ -183,8 +175,7 @@ fn load(store: &SliceStore) -> Result<Copies, Refusal> {
         .map_err(|_| copies::refuse("storage", "the record of the copies cannot be read"))
 }
 
-fn save(store: &SliceStore, data: &mut Copies) -> Result<(), Refusal> {
-    data.revision += 1;
+fn save(store: &SliceStore, data: &Copies) -> Result<(), Refusal> {
     store
         .write_json(STORE_PATH, data)
         .map_err(|err| copies::refuse("storage", err.to_string()))
@@ -197,12 +188,31 @@ pub(super) fn router() -> axum::Router {
 /// `room::follow` over the configured data and the storage monitor's signal, for `boot.rs`.
 pub(super) async fn follow_the_limit() {
     let paused = Arc::new(app_core::pause::is_paused);
-    room::follow(
-        Deps::production(),
-        paused,
-        app_platform::storage::over_limit(),
-    )
-    .await;
+    let deps = Deps::production();
+    let at_start = deps.clone();
+    let _ = tokio::task::spawn_blocking(move || settle(&at_start)).await;
+    room::follow(deps, paused, app_platform::storage::over_limit()).await;
+}
+
+/// A removal the last stop of the server cut short is put right: [`Place::settle_removals`]. A copy that is gone
+/// with no word of it in the record was let go: its task takes one again.
+fn settle(deps: &Deps) -> Result<(), OperationError> {
+    let store = (deps.store)().map_err(|_| OperationError::Internal)?;
+    let place = (deps.place)().map_err(|_| OperationError::Internal)?;
+    record_step(&store, &place, |data| {
+        place
+            .settle_removals()
+            .map_err(|r| OperationError::Invalid(r.code))?;
+        let mut changed = false;
+        for (task, entry) in &mut data.copies {
+            if entry.removed_at.is_none() && place.no_copy(task) {
+                entry.removed_at = Some((deps.clock)());
+                entry.removed_why = Some(Why::Space);
+                changed = true;
+            }
+        }
+        Ok(((), changed))
+    })
 }
 
 /// An address named after the ship worked in its own repository is taken up by itself: the mirror, the
@@ -401,15 +411,12 @@ fn turn_answer(
 }
 
 /// What a turn on a task works with, for the local owner or a crew member the task is assigned to: the
-/// copy's branch and base, never a path.
+/// copy's branch, never a path.
 fn path_answer(place: &Place, data: &Copies, task: &str, who: &Principal, turn: &Turn) -> Value {
     match copy_answer(place, data, task, who, turn) {
         Ok((_, entry)) => json!({
             "outcome": "ready",
             "branch": entry.branch,
-            "base": entry.target.base,
-            "repositoryId": entry.target.repository_id,
-            "departmentId": entry.target.department_id,
         }),
         Err(reason) => json!({ "outcome": "refused", "reason": reason }),
     }
@@ -543,7 +550,7 @@ fn record_step<T>(
     let mut data = load(store).map_err(|_| OperationError::Internal)?;
     let (out, changed) = change(&mut data)?;
     if changed {
-        save(store, &mut data).map_err(|_| OperationError::Internal)?;
+        save(store, &data).map_err(|_| OperationError::Internal)?;
     }
     Ok(out)
 }
@@ -563,6 +570,13 @@ fn open_turn_in(
     record_step(store, place, |data| {
         let lent = lend_answer(place, data, task, who, turn)?;
         let entry = data.copies.get_mut(task).ok_or(OperationError::Internal)?;
+        // Too large does not pass by itself: said as it is, never asked again as `storage` is.
+        place.refresh_origin(&entry.target).map_err(|r| {
+            OperationError::Invalid(match r.code {
+                "too_large" => "too_large",
+                _ => "storage",
+            })
+        })?;
         entry
             .turns
             .retain(|mark| mark.boot == boot() && mark.token != token);
@@ -982,6 +996,7 @@ fn sweep(
                 || entry.removed_at.is_some()
                 || !entry.turns.is_empty()
                 || !room::finished_in(board, task)
+                || !matches!(place.kept_of(task), Ok((0, _)))
                 || !place.merged(&entry.target)
                 || place.remove_as(&entry.target, |_| {}).is_err()
             {

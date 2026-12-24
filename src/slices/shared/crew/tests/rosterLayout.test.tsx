@@ -66,6 +66,10 @@ test("pending hires appear once under their subscription, without controls, unti
   expect(unfit).toContain("The first officer chose no model");
   expect(unfit).not.toContain("Choosing a model");
   expect(unfit).toMatch(/role="status"[^>]*data-unfit="true"/);
+  // Nor is one asked for once the subscription is gone, or stands on another computer.
+  const hiring = [{ id: "h", person: sofia, profileId: "p" }];
+  for (const subscriptions of [[], [{ ...team.subscriptions[0]!, machineId: "tablet" }]])
+    expect(render({ ...team, subscriptions, hiring })).toMatch(/<button[^>]*>[\s\S]{0,200}?Remove<\/button>/);
   // Only such a card can be taken away.
   expect(unfit).toMatch(/<button[^>]*>[\s\S]{0,200}?Remove<\/button>/);
   const approved = render({ ...team, members: [owner, { ...sofia, model: "approved" }] });

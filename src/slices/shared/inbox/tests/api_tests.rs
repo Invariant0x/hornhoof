@@ -251,7 +251,7 @@ async fn a_parked_answer_is_confirmed_by_the_next_claim_after_resume() {
     let other = json!({ "subscriptionId": "sub-2", "profileId": "prof-2", "machineId": "local" });
     let (_, body) = post(
         "/mira/complete",
-        json!({ "claimId": claim_id, "responseText": "x", "binding": other }),
+        json!({ "claimId": claim_id, "responseText": "x", "binding": other.clone() }),
     )
     .await;
     assert_eq!(body["parked"].as_bool(), Some(false), "{body}");
@@ -262,8 +262,11 @@ async fn a_parked_answer_is_confirmed_by_the_next_claim_after_resume() {
     .await;
     assert_eq!(body["parked"].as_bool(), Some(true));
     paused.store(2, Ordering::SeqCst);
-    post("/mira/send", letter("q2")).await;
-    let (_, next) = post("/mira/claim", json!({ "binding": binding_a() })).await;
+    let mut later = letter("q2");
+    later["binding"] = other.clone();
+    post("/mira/send", later).await;
+    // The agent got another subscription during the pause: its answer counts, and the box goes on.
+    let (_, next) = post("/mira/claim", json!({ "binding": other })).await;
     assert_eq!(next["claimed"], json!(true), "{next}");
     let (_, letter_q1) = h
         .call(Method::GET, "/mira/page", Some(owner_access()), None)

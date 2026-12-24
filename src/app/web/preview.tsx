@@ -541,11 +541,13 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     team(data);
     return saveTeam(server, data);
   }
+  /** The crew to show once it is written: as the server stored it, which may differ from what was sent. */
+  const stored = (sent: Directory) => (server ? namedCrew(server.crew(), server.session, language) : sent);
   async function commitDirectory(next: Directory) {
     if (paused || !canLink) return false;
     const data = keepHidden(server?.crew(), withNoTelemetry(next));
     const kept = await saveTeam(server, data);
-    if (kept) team(data);
+    if (kept) team(stored(data));
     return kept;
   }
   const hiringTeam = useRef(directory);
@@ -615,7 +617,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
       }
       const crew = keepHidden(server.crew(), namedCrew(server.crew(), server.session, language));
       await server.start({ goal: goalRecord(currentPurpose(server, purpose.title), value.ship), crew });
-      team(crew);
+      team(stored(crew));
     } else
       updateTeam(renameCaptain(directory, value.name));
     configure((old) => ({ ...old, name: value.ship }));
@@ -640,7 +642,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
         save("directory", crew);
         save("started", true);
       }
-      team(crew);
+      team(stored(crew));
       markStarted(true);
       close();
       if (next === "officer") {
@@ -1347,7 +1349,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
                 goal: goalRecord(purpose, nextName, false),
                 work: server.assignments(purpose),
               });
-              team(crew);
+              team(stored(crew));
               if (nextName !== settings.name) {
                 configure((old) => ({ ...old, name: nextName }));
                 save("settings", { ...settings, name: nextName });
@@ -1711,7 +1713,6 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
                     ? (selected?: Subgoal) => beginConversation(purpose.title || undefined, selected)
                     : undefined
                 }
-                guided={false}
                 paused={paused}
                 onRun={canLink ? execution.run : undefined}
                 onReturn={canLink ? execution.run : undefined}

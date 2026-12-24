@@ -240,6 +240,18 @@ it.each([
   expect(owner.read("b")).toBe(held);
 });
 
+it("what the server stored differently is told to the screen, unless another write waits", async () => {
+  const owner = new ProjectClient<R>(session(true), () => undefined, wiring);
+  const told: string[][] = [];
+  vi.stubGlobal("window", { setInterval: () => 0 });
+  vi.stubGlobal("document", { hidden: true, addEventListener: () => {}, removeEventListener: () => {} });
+  owner.listen((keys) => told.push([...keys]));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ credits: 0, revision: 1, value: 7 })));
+  await Promise.all([owner.put("b", 2), owner.put("b", 3)]);
+  vi.unstubAllGlobals();
+  expect(told).toEqual([["b"]]);
+});
+
 it("a batch receipt names only the records the server stored differently", async () => {
   const owner = new ProjectClient<R>(session(true), () => undefined, wiring);
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ credits: 0, revisions: { a: 1, b: 1 }, values: { a: 9 } })));

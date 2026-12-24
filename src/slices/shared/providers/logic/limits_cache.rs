@@ -167,7 +167,12 @@ impl LimitsCache {
             .unwrap_or_else(|e| e.into_inner())
             .get(profile)
             .is_some_and(|s| Arc::ptr_eq(s, slot));
-        if !current || value["status"] == "signed_out" {
+        if !current {
+            return value;
+        }
+        // The figures of an ended sign-in are not shown again while it is asked anew.
+        if value["status"] == "signed_out" {
+            self.figures(|map| ((), map.remove(profile).is_some()));
             return value;
         }
         if value["available"] == true {

@@ -233,11 +233,9 @@ struct CopyGit {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Status {
-    pub(super) present: bool,
     pub(super) head: String,
     pub(super) tip: String,
     pub(super) base_head: String,
-    pub(super) ahead: u64,
     pub(super) uncommitted: Vec<String>,
 }
 
@@ -422,14 +420,7 @@ impl Place {
                 _ => "storage",
             })?;
         match self.copy_kind(target).map_err(|_| "unsafe_path")? {
-            CopyKind::Clone => {
-                // Too large does not pass by itself: said as it is, never asked again as `storage` is.
-                self.refresh_origin(target).map_err(|r| match r.code {
-                    "too_large" => "too_large",
-                    _ => "storage",
-                })?;
-                self.root.lend(&rel).map_err(|_| "unsafe_path")
-            }
+            CopyKind::Clone => self.root.lend(&rel).map_err(|_| "unsafe_path"),
             CopyKind::None => Err("no_copy"),
             CopyKind::Worktree => Err("unsafe_path"),
         }
@@ -1010,32 +1001,19 @@ impl Place {
         let tip = self.commit_of(&mirror, &branch_ref)?.unwrap_or_default();
         let head = self.work_head(target, &mirror, tip.clone())?;
         let base_head = self.commit_of(&mirror, &base_ref)?.unwrap_or_default();
-        let ahead = if head.is_empty() || base_head.is_empty() {
-            0
-        } else {
-            self.must(
-                &mirror,
-                &["rev-list", "--count", &format!("{base_head}..{head}")],
-            )?
-            .parse()
-            .unwrap_or(0)
-        };
         // Whatever stands in the copy's place is looked at without Git. The agent's clone is never read:
         // its work counts once taken from a bundle. Only a copy made by an earlier version is looked into,
         // through the server's git dir for it (F65 G1).
         let kind = self.copy_kind(target)?;
-        let present = kind != CopyKind::None;
         let uncommitted = if kind == CopyKind::Worktree {
             self.changes(&self.copy_git(target)?)?
         } else {
             Vec::new()
         };
         Ok(Status {
-            present,
             head,
             tip,
             base_head,
-            ahead,
             uncommitted,
         })
     }

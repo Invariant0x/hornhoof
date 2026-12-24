@@ -1,4 +1,4 @@
-import { api } from "#api";
+import { api, isRecord, listOf } from "#api";
 import type { Language } from "#locale";
 
 export type LinkState =
@@ -27,35 +27,26 @@ export type Overview = {
 
 export type Code = { instruction: string };
 
-const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const text = (v: unknown): v is string => typeof v === "string";
 const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 
 function link(v: unknown): LinkState {
-  if (!record(v)) throw new Error("bad_response");
+  if (!isRecord(v)) throw new Error("bad_response");
   if (v.state === "none") return { state: "none" };
   if (v.state === "pending" && text(v.slackId)) return { state: "pending", slackId: v.slackId };
   if (v.state === "linked") return { state: "linked" };
   throw new Error("bad_response");
 }
 
-function list<T>(v: unknown, item: (x: Record<string, unknown>) => T | null): T[] {
-  if (!Array.isArray(v)) throw new Error("bad_response");
-  return v.flatMap((x) => {
-    const out = record(x) ? item(x) : null;
-    return out === null ? [] : [out];
-  });
-}
-
 function admin(v: unknown): Admin | undefined {
   if (v === undefined) return undefined;
-  if (!record(v) || !record(v.stuck)) throw new Error("bad_response");
+  if (!isRecord(v) || !isRecord(v.stuck)) throw new Error("bad_response");
   const w = v.stuck;
   return {
     tokenStored: v.tokenStored === true,
     privateStorage: v.privateStorage === true,
-    links: list(v.links, (x) => (text(x.memberId) ? { memberId: x.memberId, name: text(x.name) ? x.name : x.memberId } : null)),
-    channels: list(v.channels, (x) =>
+    links: listOf(v.links, (x) => (text(x.memberId) ? { memberId: x.memberId, name: text(x.name) ? x.name : x.memberId } : null)),
+    channels: listOf(v.channels, (x) =>
       text(x.channelId)
         ? {
             channelId: x.channelId,
@@ -68,20 +59,20 @@ function admin(v: unknown): Admin | undefined {
       incoming: num(w.incoming) ? w.incoming : 0,
       outgoing: num(w.outgoing) ? w.outgoing : 0,
     },
-    unknown: list(v.unknown, (x) => (text(x.id) && text(x.to) && num(x.at) ? { id: x.id, to: x.to, at: x.at, text: text(x.text) ? x.text : null } : null)),
-    refused: list(v.refused, (x) => (text(x.name) && text(x.reason) ? { name: x.name, reason: x.reason } : null)),
+    unknown: listOf(v.unknown, (x) => (text(x.id) && text(x.to) && num(x.at) ? { id: x.id, to: x.to, at: x.at, text: text(x.text) ? x.text : null } : null)),
+    refused: listOf(v.refused, (x) => (text(x.name) && text(x.reason) ? { name: x.name, reason: x.reason } : null)),
   };
 }
 
 /** Checks the answer of `GET /` before anything is shown. */
 export function parseOverview(v: unknown): Overview {
-  if (!record(v) || typeof v.ready !== "boolean" || !text(v.status)) throw new Error("bad_response");
-  const app = record(v.app) && text(v.app.team) && text(v.app.botName) ? { team: v.app.team, botName: v.app.botName, url: text(v.app.url) ? v.app.url : "" } : null;
+  if (!isRecord(v) || typeof v.ready !== "boolean" || !text(v.status)) throw new Error("bad_response");
+  const app = isRecord(v.app) && text(v.app.team) && text(v.app.botName) ? { team: v.app.team, botName: v.app.botName, url: text(v.app.url) ? v.app.url : "" } : null;
   return { ready: v.ready, status: v.status, sending: v.sending === true, app, link: link(v.link), admin: admin(v.admin) };
 }
 
 export function parseCode(v: unknown): Code {
-  if (!record(v) || !text(v.instruction)) throw new Error("bad_response");
+  if (!isRecord(v) || !text(v.instruction)) throw new Error("bad_response");
   return { instruction: v.instruction };
 }
 

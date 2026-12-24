@@ -6,8 +6,12 @@ use super::model;
 use super::outflow::UNKNOWN;
 use super::structure::admit_all;
 use super::web::token_shape;
-use super::{Answer, body, fail, ok, owner, slack_failure, storage};
+use super::{Answer, slack_failure, storage};
 use app_core::access::Access;
+use app_platform::{
+    access::local_owner,
+    errors::{body, coded},
+};
 use axum::{
     Extension, Json,
     extract::{Path, State, rejection::JsonRejection},
@@ -87,13 +91,13 @@ pub(super) async fn connect(
     access: Option<Extension<Access>>,
     input: Result<Json<Connect>, JsonRejection>,
 ) -> Answer {
-    owner(access)?;
+    local_owner(access)?;
     let token = body(input)?.token.trim().to_owned();
     if !token_shape(&token) {
-        return Err(fail(StatusCode::BAD_REQUEST, "token_invalid"));
+        return Err(coded(StatusCode::BAD_REQUEST, "token_invalid"));
     }
     if !engine.keep().can_hold_secret() {
-        return Err(fail(
+        return Err(coded(
             StatusCode::SERVICE_UNAVAILABLE,
             "slack_private_storage_missing",
         ));
@@ -104,7 +108,7 @@ pub(super) async fn connect(
         .map_err(|e| slack_failure(&e))?;
     let before = engine.keep().token();
     engine.keep().set_token(Some(&token)).map_err(|_| {
-        fail(
+        coded(
             StatusCode::SERVICE_UNAVAILABLE,
             "slack_private_storage_missing",
         )
@@ -119,14 +123,14 @@ pub(super) async fn connect(
         }
     };
     engine.set_status("idle");
-    ok(json!({ "app": shown, "replaced": replaced }))
+    Ok(Json(json!({ "app": shown, "replaced": replaced })))
 }
 
 pub(super) async fn disconnect(
     State(engine): State<Arc<Engine>>,
     access: Option<Extension<Access>>,
 ) -> Answer {
-    owner(access)?;
+    local_owner(access)?;
     let _ = engine.keep().set_token(None);
     engine
         .change(|s| {
@@ -134,7 +138,7 @@ pub(super) async fn disconnect(
             s.forget_workspace();
         })
         .map_err(|_| storage())?;
-    ok(json!({ "app": null }))
+    Ok(Json(json!({ "app": null })))
 }
 
 pub(super) async fn revoke(
@@ -142,13 +146,13 @@ pub(super) async fn revoke(
     access: Option<Extension<Access>>,
     Path(member): Path<String>,
 ) -> Answer {
-    owner(access)?;
+    local_owner(access)?;
     if !engine
         .change(|s| s.unlink(&member))
         .map_err(|_| storage())?
     {
-        return Err(fail(StatusCode::NOT_FOUND, "not_found"));
+        return Err(coded(StatusCode::NOT_FOUND, "not_found"));
     }
     admit_all(&engine).await;
-    ok(json!({ "state": "none" }))
+    Ok(Json(json!({ "state": "none" })))
 }

@@ -1,18 +1,8 @@
-import { useEffect, useState, type ComponentType, type SVGProps } from "react";
+import { useMessengerOverview, type Connector } from "#controls";
 import { client, type Overview } from "./client";
 import { useTelegramText, words } from "./copy";
 import { Logo } from "./logo";
 import { ENDPOINT } from "./view";
-
-/** What the messenger draws for a service of communication: a button with the mark, the name and a state. */
-export type Connector = Readonly<{
-  id: "telegram";
-  label: string;
-  Logo: ComponentType<SVGProps<SVGSVGElement>>;
-  /** `setup`: the bot does not work yet and only the owner sees it, to open the setup. */
-  state: "ready" | "linked" | "error" | "setup";
-  open: () => void;
-}>;
 
 /** Faults of the bot that the viewer can only wait out: the connector stays and shows them. */
 const FAULTS: ReadonlySet<string> = new Set(["telegram_unreachable", "bot_taken"]);
@@ -40,33 +30,10 @@ export function connectorFor(
   return state && { id: "telegram", label: state === "setup" ? copy.connectSetup : copy.title, Logo, state, open };
 }
 
-/** Reads `GET /` once; a viewer the server refuses (signed out, no rights) gets nothing. */
-export async function readOverview(endpoint: string): Promise<Overview | undefined> {
-  try {
-    return await client(endpoint).overview();
-  } catch {
-    return undefined;
-  }
-}
-
-const REFRESH_MS = 30_000;
+const readOverview = () => client(ENDPOINT).overview();
 
 /** For the host: reads `GET /` itself and gives the connector, or nothing while the integration does not work. */
 export function useConnector({ paused = false, open }: { paused?: boolean; open: () => void }): Connector | undefined {
-  const [overview, setOverview] = useState<Overview>();
-  const t = useTelegramText();
-  useEffect(() => {
-    let alive = true;
-    const read = () =>
-      readOverview(ENDPOINT).then((next) => {
-        if (alive) setOverview(next);
-      });
-    void read();
-    const timer = window.setInterval(read, REFRESH_MS);
-    return () => {
-      alive = false;
-      window.clearInterval(timer);
-    };
-  }, [paused]);
-  return connectorFor(overview, open, t);
+  const overview = useMessengerOverview(readOverview, paused);
+  return connectorFor(overview, open, useTelegramText());
 }

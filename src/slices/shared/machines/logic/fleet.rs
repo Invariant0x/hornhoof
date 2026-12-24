@@ -448,18 +448,19 @@ impl Fleet {
         let code = self.codes.get(&viewer.id)?;
         (code.expires > now()).then_some(code.expires)
     }
+    /// Whose code it is, while it can be used at this address.
+    pub fn issuer(&self, code: &str, origin: &str) -> Result<String> {
+        let (wanted, now) = (digest(code.as_bytes()), now());
+        let mut codes = self.codes.iter();
+        codes
+            .find(|(_, held)| held.digest == wanted && held.expires > now && held.origin == origin)
+            .map(|(person, _)| person.clone())
+            .ok_or(Error::DENIED)
+    }
     /// A code is used once; the machine it gives is the machine of the person who issued it.
     pub fn redeem(&mut self, code: &str, join: Join) -> Result<FleetMachine> {
-        let wanted = digest(code.as_bytes());
+        let person = self.issuer(code, &join.origin)?;
         let now = now();
-        let person = self
-            .codes
-            .iter()
-            .find(|(_, held)| {
-                held.digest == wanted && held.expires > now && held.origin == join.origin
-            })
-            .map(|(person, _)| person.clone())
-            .ok_or(Error::DENIED)?;
         let shares = SHARE_MIN..=SHARE_MAX;
         if !valid_id(&join.machine)
             || !valid_name(&join.name)
@@ -470,8 +471,11 @@ impl Fleet {
         {
             return Err(Error::INVALID);
         }
-        // A computer removed before comes back as new with a new code.
-        if self.machines.get(&join.machine).is_some_and(|m| !m.revoked) {
+        // A computer removed before comes back as new with a new code. So does the person's own that is not there: the
+        // answer to its join was lost, and it does not know that it is in the fleet.
+        if self.machines.get(&join.machine).is_some_and(|m| {
+            !m.revoked && (m.owner_id != person || super::directory::online(m.seen))
+        }) {
             return Err(Error::CONFLICT);
         }
         let machine = FleetMachine {
@@ -718,11 +722,10 @@ impl Fleet {
         Ok(order)
     }
     /// A reply that carries more than a reply may (MAX_BYTES) ends its call at once: the caller is told 502 with `word`, the order is no
-    /// longer given, and the machine is refused by the caller of this. Only for a call that was given to this machine, of an agent that is
-    /// still its own; any other order is not the business of this and stays as it was.
+    /// longer given, and the machine is refused by the caller of this. Only for a call that was given to this machine;
+    /// any other order is not the business of this and stays as it was.
     pub fn refuse_call(
         &mut self,
-        crew: &CrewSnapshot,
         machine: &str,
         order: &str,
         status: u16,
@@ -734,16 +737,9 @@ impl Fleet {
             .get(order)
             .filter(|given| given.machine_id() == machine)
             .ok_or(Error::DENIED)?;
-        let WireOrder::Call { agent, .. } = given else {
+        if !matches!(given, WireOrder::Call { .. }) {
             return Err(Error::INVALID);
-        };
-        run_allowed(
-            crew,
-            agent,
-            &MachineOfMember::Machine(machine.to_owned()),
-            |_| Liveness::Online,
-        )
-        .map_err(|_| Error::DENIED)?;
+        }
         self.given.remove(order);
         self.fill_call(
             order,
@@ -1335,7 +1331,8 @@ impl Fleet {
         Ok(order)
     }
     /// The answer of a machine to an order it was given. A box that is not booked on this machine for an agent the crew binds to it
-    /// is refused before anything is done; an order is answered once, by the machine it was given to.
+    /// is refused before anything is done; an order is answered once, by the machine it was given to. F98: the answer of a turn is taken
+    /// from that machine also when the agent was moved off it meanwhile: the turn is paid for.
     pub fn reply(
         &mut self,
         crew: &CrewSnapshot,
@@ -1361,7 +1358,7 @@ impl Fleet {
             return Ok(());
         }
         if let WireOrder::Provider { path, body, .. } = given {
-            if matches!(path.as_str(), "chat" | "session") {
+            if path == "session" {
                 let agent = super::delegation::field(body, "agentId")?;
                 if !super::uses_node_profile(crew, machine, agent, body, Liveness::Online)? {
                     return Err(Error::DENIED);
@@ -1378,24 +1375,10 @@ impl Fleet {
         }
         let stops = matches!(given, WireOrder::BoxStop { .. });
         let box_id = given.box_id().to_owned();
-        // A call has no box: its agent must still be the machine's own, and its answer goes to the slot the proxy waits on.
-        let call_of = match given {
-            WireOrder::Call { agent, .. } => Some(agent.clone()),
-            _ => None,
-        };
-        match &call_of {
-            Some(agent) => {
-                run_allowed(
-                    crew,
-                    agent,
-                    &MachineOfMember::Machine(machine.to_owned()),
-                    |_| Liveness::Online,
-                )
-                .map_err(|_| Error::DENIED)?;
-            }
-            None => {
-                self.bound(crew, machine, &box_id)?;
-            }
+        // A call has no box: its answer goes to the slot the proxy waits on.
+        let call = matches!(given, WireOrder::Call { .. });
+        if !call {
+            self.bound(crew, machine, &box_id)?;
         }
         let word = !status.is_empty()
             && status.len() <= 24
@@ -1404,7 +1387,7 @@ impl Fleet {
             return Err(Error::INVALID);
         }
         self.given.remove(order);
-        if call_of.is_some() {
+        if call {
             self.fill_call(order, status, data.clone());
             return Ok(());
         }

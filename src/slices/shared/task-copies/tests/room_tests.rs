@@ -66,7 +66,7 @@ impl Room {
             record.prepared_at = *at;
             data.copies.insert((*id).to_owned(), record);
         }
-        assert!(save(&store, &mut data).is_ok());
+        assert!(save(&store, &data).is_ok());
         Self { rig, deps, board }
     }
 
@@ -100,7 +100,7 @@ impl Room {
         let store = (self.deps.store)().unwrap();
         let mut data = load(&store).ok().unwrap();
         change(data.copies.get_mut(id).unwrap());
-        assert!(save(&store, &mut data).is_ok());
+        assert!(save(&store, &data).is_ok());
     }
 
     async fn make(&self, need: u64) -> u64 {
@@ -123,6 +123,28 @@ fn mark(commit: &str, at: u64) -> Mark {
     Mark {
         commit: commit.to_owned(),
         at,
+    }
+}
+
+/// The server stopped in the middle of removals: the clone that was being looked at is back with its work, the
+/// one let go is deleted and recorded, deleted before the stop or after it, so its task takes a copy again.
+#[tokio::test]
+async fn a_removal_cut_short_by_a_stop_is_put_right_at_the_start() {
+    let room = Room::new("room-cut-short", &[("t1", 1), ("t2", 2), ("t3", 3)]);
+    std::fs::remove_dir_all(room.copy("t3")).unwrap();
+    let root = room.rig.world.place.root().to_path_buf();
+    write(&room.copy("t1").join("draft.txt"), "half done\n");
+    for (task, folder) in [("t1", "removing"), ("t2", "gone")] {
+        std::fs::create_dir_all(root.join(folder)).unwrap();
+        std::fs::rename(room.copy(task), root.join(folder).join(task)).unwrap();
+    }
+    settle(&room.deps).unwrap();
+    assert!(room.copy("t1").join("draft.txt").is_file());
+    assert_eq!(room.record("t1").removed_at, None);
+    assert!(!root.join("gone/t2").exists());
+    for task in ["t2", "t3"] {
+        assert_eq!(room.record(task).removed_at, Some(NOW));
+        assert_eq!(room.record(task).removed_why, Some(Why::Space));
     }
 }
 
@@ -267,7 +289,7 @@ async fn a_new_copy_waits_over_the_limit_only_while_a_turn_runs_in_another() {
                 token: "a".repeat(32),
             });
         }
-        assert!(save(&store, &mut record).is_ok());
+        assert!(save(&store, &record).is_ok());
     };
     mark(true);
     assert_eq!(ask(), Err(OperationError::Invalid("busy")));

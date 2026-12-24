@@ -136,7 +136,7 @@ export { Tabs } from "./Tabs";
 export { Markdown } from "./Markdown";
 export { Files, byteSize, clock, fileRefused, kindOf, type ShownFile } from "./Files";
 export { Modal } from "./Modal";
-export { MessengerCard, messengerWords, type MessengerCardProps } from "./Messenger";
+export { MessengerCard, messengerError, messengerWords, useMessengerOverview, type Connector, type MessengerCardProps } from "./Messenger";
 
 /**
  * One row of an agent's card (Расписание, Входящие, Рабочие инструкции): a framed section whose header button

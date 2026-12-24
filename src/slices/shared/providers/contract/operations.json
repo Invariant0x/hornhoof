@@ -28,7 +28,7 @@
       "provider": "the subscription's provider, as the crew record names it"
     },
     "output": {
-      "percent": "of the fullest window that counts; null when nothing is known",
+      "percent": "of the fullest window that counts, 100 when that computer says the provider refuses by limit; null when nothing is known",
       "figures": "whether such a provider tells usage at all",
       "error": "the words of a turn refused at the threshold",
       "code": "the code beside them"
@@ -45,7 +45,7 @@
       "profiles": "at most 150 profile ids"
     },
     "output": {
-      "usage": "per id {confirmed: the sign-in is confirmed, figures: its kind tells usage at all, percent: the fullest running window of its primary group, or null when not known}"
+      "usage": "per id {confirmed: the sign-in is confirmed, figures: its kind tells usage at all, percent: the fullest running window of its primary group, 100 while the provider refuses by limit, or null when not known}"
     },
     "rule": "figures are the last read ones; stale figures of a confirmed profile are read behind the answer by the profile's own CLI, within the cache's times; no name, account, reset or key is in the answer"
   },

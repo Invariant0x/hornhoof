@@ -1,5 +1,4 @@
 import type { TaskAcceptance, TaskContribution, WorkItem } from "@contract";
-import { copy } from "./copy";
 import { handedIn } from "./handIn";
 
 export const MIN_DIFFICULTY = 1;
@@ -117,21 +116,17 @@ export function validateDraftMeta(
 export function acceptItem(
   items: readonly WorkItem[],
   original: WorkItem,
-  contributions?: readonly TaskContribution[],
-  fail?: (key: "invalidStatus" | "invalidShares") => never,
+  contributions: readonly TaskContribution[] | undefined,
+  fail: (key: "invalidStatus" | "invalidShares") => never,
 ): WorkItem[] {
-  const throwErr = (key: "invalidStatus" | "invalidShares"): never => {
-    if (fail) fail(key);
-    throw new Error(copy.en[key]);
-  };
   const stored = items.find((t) => t.id === original.id);
   const output = stored?.output;
-  if (!stored || !output || stored.acceptance) return throwErr("invalidStatus");
+  if (!stored || !output || stored.acceptance) return fail("invalidStatus");
   const allowed = eligibleContributors(stored);
   const chosen = contributions?.length
     ? contributions.map((c) => ({ memberId: c.memberId, share: c.share }))
     : equalContributions(stored.ownerIds, output.agentId);
-  if (!validateContributions(chosen, allowed)) return throwErr("invalidShares");
+  if (!validateContributions(chosen, allowed)) return fail("invalidShares");
   const acceptance: TaskAcceptance = {
     id: "",
     acceptedBy: "",

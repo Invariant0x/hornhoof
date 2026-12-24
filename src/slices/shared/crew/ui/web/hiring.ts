@@ -8,12 +8,15 @@ import { throughBusy } from "./busy";
 const officer = "mira";
 const tag = (s: string) => s.normalize("NFKC").trim().toLowerCase();
 
+/** Whether an agent, or one still being hired, has this name; `id` is the one who asks. */
+export const nameTaken = (team: Directory, name: string, id?: string) =>
+  [...team.members, ...(team.hiring ?? []).map((hire) => hire.person)].some((m) => m.id !== id && tag(m.name) === tag(name));
+
 export function stageHire(team: Directory, person: Member, id: string = uid()): Directory {
   const sub = team.subscriptions.find(s => s.id === person.subscriptionId);
   const pending = team.hiring ?? [];
   if (person.kind !== "agent" || person.id === officer || person.excluded || !sub?.profileId ||
-      pending.some(q => q.person.id === person.id || tag(q.person.name) === tag(person.name)) ||
-      team.members.some(m => m.id !== person.id && tag(m.name) === tag(person.name))) return team;
+      pending.some(q => q.person.id === person.id) || nameTaken(team, person.name, person.id)) return team;
   return { ...team, hiring: [...pending, { id, person, profileId: sub.profileId }] };
 }
 

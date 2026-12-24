@@ -263,7 +263,8 @@ fn reset(value: &str, now: DateTime<Utc>) -> Option<i64> {
 
 fn parse(text: &str, now: DateTime<Utc>) -> Option<Value> {
     let mut windows = Vec::new();
-    let mut lines = text.lines().map(str::trim).filter(|s| !s.is_empty());
+    let lines = text.lines().map(str::trim).filter(|s| !s.is_empty());
+    let mut lines = lines.peekable();
     while let Some(label) = lines.next() {
         let minutes = match label {
             "Current session" | "Current session (all models)" => 300,
@@ -280,20 +281,13 @@ fn parse(text: &str, now: DateTime<Utc>) -> Option<Value> {
         else {
             continue;
         };
-        let Some(reset) = reset(lines.next()?, now) else {
+        // A window nobody has used since its reset has no such line: what follows is the next window.
+        let Some(reset) = reset(lines.peek()?, now) else {
             continue;
         };
         windows.extend(window(minutes, percent, reset, now.timestamp()));
     }
-    if windows.is_empty() {
-        return None;
-    }
-    let mut answer = json!({"available":true,"windows":windows});
-    // A year-long token is told its week alone: the screen says so, and the web can say why.
-    if text.contains("Other limits and usage credits aren't shown for this sign-in") {
-        answer["partial"] = json!(true);
-    }
-    Some(answer)
+    (!windows.is_empty()).then(|| json!({"available":true,"windows":windows}))
 }
 
 /// A figure the CLI gave for a window of `minutes`; one that cannot be true of such a window is none.

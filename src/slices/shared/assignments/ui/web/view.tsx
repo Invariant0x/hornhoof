@@ -2,7 +2,6 @@ import { useEffect, useId, useState, useRef, type FormEvent } from "react";
 import {
   AlertTriangle,
   Bot,
-  ArrowUpRight,
   ChevronRight,
   ChevronsUp,
   Maximize2,
@@ -79,7 +78,7 @@ const modes = [
   ["goals", Network],
 ] as const;
 type Mode = (typeof modes)[number][0];
-type Jump = (item: WorkItem) => void;
+type Open = (item: WorkItem) => void;
 function useLocalToday() {
   const [today, setToday] = useState(() => localToday());
   useEffect(() => {
@@ -133,29 +132,16 @@ function TaskTitle({ row, today, index }: { row: Row; today: string; index?: Ind
     </span>
   );
 }
-type RowsProps = { rows: Row[]; open: Jump; assign?: Jump; index: Index; today: string };
-function Action({ item, jump, paused }: { item: WorkItem; jump?: Jump; paused?: boolean }) {
-  if (!item.action || !jump) return null;
-  return (
-    <Button variant="secondary" disabled={paused} className={s.action} onClick={() => jump(item)}>
-      {item.action.label}
-      <ArrowUpRight />
-    </Button>
-  );
-}
+type RowsProps = { rows: Row[]; open: Open; assign?: Open; index: Index; today: string };
 function Board({
   rows,
   assign,
   index,
   open,
-  paused,
-  jump,
   status,
   today,
   onSelectStatus,
 }: {
-  paused?: boolean;
-  jump?: Jump;
   status: Filters["status"];
   onSelectStatus: (status: Status) => void;
 } & RowsProps) {
@@ -185,7 +171,6 @@ function Board({
                     <ChevronRight className={s.chevron} />
                   </button>
                   <Who row={row} assign={assign} />
-                  <Action item={row.item} jump={jump} paused={paused} />
                 </CutFrame>
               ))}
               {!group.length && <p className={s.quiet}>{t.noTasks}</p>}
@@ -281,7 +266,7 @@ function Person({ person, index }: { person?: Member; index: Index }) {
     </div>
   );
 }
-type Actions = { open: Jump; assign?: Jump };
+type Actions = { open: Open; assign?: Open };
 function WorkCell({ rows, label, open, assign }: { rows: Row[]; label: string } & Actions) {
   const t = useCopy(copy);
   function task({ item }: Row) {
@@ -393,11 +378,9 @@ type PanelProps = Execution & {
   owner: boolean;
   /** The server takes this viewer's files. */
   canAttach?: boolean;
-  guided: boolean;
   close: () => void;
   save: (draft: WorkItem, statusSeen?: Status) => void | Promise<boolean>;
   accept: (item: WorkItem, contributions?: readonly TaskContribution[]) => void;
-  jump?: Jump;
   /** F91: retrying the hand-in of the task's prepared work, when the host offers it. */
   handIn?: HandInRetry;
 };
@@ -447,7 +430,7 @@ export function statusSeenAfter(item: WorkItem, seen: Status | undefined, next: 
 export function writeForm(
   now: BoardNow,
   draft: WorkItem,
-  guided: boolean,
+  assignOnly: boolean,
   done: () => void,
   statusSeen?: Status,
 ) {
@@ -456,7 +439,7 @@ export function writeForm(
   const status = items.find((item) => item.id === draft.id)?.status;
   if (statusSeen && status && status !== statusSeen && status !== draft.status)
     throw new TaskError("statusChanged");
-  return whenSaved(write(replaceItem(items, draft, guided)), done);
+  return whenSaved(write(replaceItem(items, draft, assignOnly)), done);
 }
 /** F91: writes a retried hand-in over the tasks as they are when its answer comes. */
 export function writeHandIn(now: BoardNow, task: WorkItem, answer: HandIn): boolean | Promise<boolean> {
@@ -472,12 +455,10 @@ export function Panel({
   canWrite,
   owner,
   canAttach,
-  guided,
   paused,
   close,
   save,
   accept,
-  jump,
   draft,
   assignOnly,
   run,
@@ -501,9 +482,8 @@ export function Panel({
   const ref = useRef<HTMLElement>(null);
   // What had the focus when a save began.
   const focused = useRef<HTMLElement | null>(null);
-  const locked = guided || Boolean(item.action) || assignOnly;
   const statusOptions = allowedStatuses(draft ? undefined : item, owner);
-  const canAccept = canAcceptTask(item, { owner, locked, draft, canWrite });
+  const canAccept = canAcceptTask(item, { owner, locked: assignOnly, draft, canWrite });
   const people = [...index.people.values()];
   // One save per press; closing the form cancels the request still under way.
   const [submitter] = useState(taskSubmitter);
@@ -594,8 +574,8 @@ export function Panel({
         {editing ? (
           <form onSubmit={(e) => void submit(e)} className={s.form} noValidate>
             <div className={s.scroll} inert={saving}>
-              <h2>{draft ? t.newTask : locked ? item.title : t.editTask}</h2>
-              {!locked && (
+              <h2>{draft ? t.newTask : assignOnly ? item.title : t.editTask}</h2>
+              {!assignOnly && (
                 <>
                   <label>
                     {t.title}
@@ -732,7 +712,7 @@ export function Panel({
                   {!people.length && !draft && <p className={s.quiet}>{t.noTeam}</p>}
                 </fieldset>
               )}
-              {run && !locked && availableAgents(form, index).length > 0 && (
+              {run && !assignOnly && availableAgents(form, index).length > 0 && (
                 <p className={s.runNote}>{t.saveFirst}</p>
               )}
             </div>
@@ -778,7 +758,7 @@ export function Panel({
               <TaskRun
                 item={item}
                 index={index}
-                run={locked || draft ? undefined : run}
+                run={assignOnly || draft ? undefined : run}
                 onMeeting={draft ? undefined : onMeeting}
                 onSendToPhone={draft ? undefined : onSendToPhone}
                 paused={paused}
@@ -799,23 +779,21 @@ export function Panel({
                 {t[error]}
               </p>
             )}
-            {(canWrite || (item.action && jump)) && (
+            {canWrite && (
               <footer>
-                {canWrite && (
-                  <Button
-                    type="button"
-                    onClick={() => {
-                      change({});
-                      mark({});
-                      see(undefined);
-                      fail(null);
-                      edit(true);
-                    }}
-                  >
-                    <Pencil />
-                    {locked ? t.assign : t.edit}
-                  </Button>
-                )}
+                <Button
+                  type="button"
+                  onClick={() => {
+                    change({});
+                    mark({});
+                    see(undefined);
+                    fail(null);
+                    edit(true);
+                  }}
+                >
+                  <Pencil />
+                  {assignOnly ? t.assign : t.edit}
+                </Button>
                 {canAccept && (
                   <AcceptControls
                     item={item}
@@ -831,7 +809,6 @@ export function Panel({
                     onError={(key) => fail(key)}
                   />
                 )}
-                <Action item={item} jump={jump} paused={paused} />
               </footer>
             )}
           </>
@@ -847,13 +824,11 @@ export default function View({
   goal,
   subgoals = [],
   onGoal,
-  guided = false,
   paused,
   owner,
   canAttach,
   onChange: localChange,
   onSave,
-  onAction,
   onTalk,
   onRun,
   onReturn,
@@ -909,13 +884,6 @@ export default function View({
     pick(false);
     select({ id: item.id });
   };
-  const jump = onAction
-    ? (item: WorkItem) => {
-        if (paused || !item.action) return;
-        select(null);
-        onAction(item.action.id, item);
-      }
-    : undefined;
   const meet = onMeeting
     ? (item: WorkItem) => {
         if (paused || selected?.draft || !items.some((t) => t.id === item.id)) return;
@@ -936,7 +904,6 @@ export default function View({
       selected?.draft ||
       !onRun ||
       paused ||
-      guided ||
       running ||
       requesting.current ||
       !availableAgents(chosen, index).some((a) => a.id === agentId)
@@ -962,10 +929,11 @@ export default function View({
     // A refused save keeps the panel and its draft open; one that went through closes it as before.
     const done = () => {
       if (isNew) clear();
-      const showDetails = onRun && !guided && !assignOnly && availableAgents(draft, index).length > 0;
-      select(showDetails ? { id: draft.id } : null);
+      const showDetails = onRun && !assignOnly && availableAgents(draft, index).length > 0;
+      // Answered late, with another card open by then: that one stays, with what is typed in it.
+      select((now) => (now?.id !== draft.id ? now : showDetails ? { id: draft.id } : null));
     };
-    return writeForm(latest, draft, guided || !!assignOnly, done, statusSeen);
+    return writeForm(latest, draft, !!assignOnly, done, statusSeen);
   };
   const ownerCanAccept = owner === true;
   const accept = (target: WorkItem, contributions?: readonly TaskContribution[]) => {
@@ -976,7 +944,7 @@ export default function View({
     select(null);
   };
   function add(goalId?: string) {
-    if (guided || !canWrite) return;
+    if (!canWrite) return;
     const id =
       crypto.randomUUID?.() ??
       Array.from(crypto.getRandomValues(new Uint32Array(4)), (n) =>
@@ -1014,7 +982,7 @@ export default function View({
   const list = { rows, open, index, assign, today };
   const groups = mode === "people" ? workloads(rows, index, filters) : [];
   const emptyList = mode === "people" ? !groups.length : !rows.length;
-  const createTask = !guided && write && (
+  const createTask = write && (
     <Button
       variant="primary"
       className={s.newTask}
@@ -1092,7 +1060,7 @@ export default function View({
             onGoal={onGoal}
             open={open}
             paused={paused}
-            add={!guided && write ? add : undefined}
+            add={write ? add : undefined}
           />
         ) : !items.length ? (
           <section className={s.welcome}>
@@ -1194,8 +1162,6 @@ export default function View({
                 <Board
                   {...list}
                   status={filters.status}
-                  jump={jump}
-                  paused={paused}
                   onSelectStatus={(status) => filter({ ...filters, status })}
                 />
               ) : mode === "list" ? (
@@ -1225,9 +1191,7 @@ export default function View({
           index={index}
           draft={!!selected?.draft}
           assignOnly={!!selected?.assignOnly}
-          guided={guided}
           close={() => select(null)}
-          jump={jump}
           save={save}
           accept={accept}
           handIn={handIn}

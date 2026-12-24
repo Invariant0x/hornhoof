@@ -1,7 +1,7 @@
 //! R7: one line of a group conversation goes to Slack once, and one line of Slack goes to the company under
 //! one id, however often the same portion comes and whatever fails in between.
 
-use super::super::{engine::Verdict, model::Inflight, web::WebError};
+use super::super::{model::Inflight, web::WebError};
 use super::stand::*;
 use serde_json::{Value, json};
 use std::sync::atomic::Ordering;
@@ -11,7 +11,7 @@ fn a_feed_that_repeats_one_line(stand: &Stand) {
     stand.anna_with_mira();
     stand.in_thread(&[]);
     stand.consent(true);
-    stand.people.may_join("anna", "group:ops", Verdict::Allowed);
+    stand.people.may_join("anna", "group:ops", Some(true));
     let _ = stand.engine.change(|s| {
         let c = s.channels.entry("C1".into()).or_default();
         c.conversation = Some("group:ops".into());
@@ -42,6 +42,20 @@ fn lines_posted(stand: &Stand) -> usize {
         .iter()
         .filter(|p| p["text"] == "Mira: from Mira")
         .count()
+}
+
+/// The name stands in the line itself: while the crew cannot be read the line waits instead of going out nameless.
+#[tokio::test]
+async fn a_line_of_an_agent_waits_while_the_crew_cannot_be_read() {
+    let stand = Stand::new();
+    a_feed_that_repeats_one_line(&stand);
+    stand.people.unread.store(true, Ordering::Relaxed);
+    round(&stand).await;
+    let texts = stand.posted();
+    assert!(texts.iter().all(|p| p["text"] != "from Mira"), "{texts:?}");
+    stand.people.unread.store(false, Ordering::Relaxed);
+    round(&stand).await;
+    assert_eq!(lines_posted(&stand), 1);
 }
 
 #[tokio::test]

@@ -2,7 +2,7 @@
 //! from the server's records at the moment of each step; a question the server cannot answer keeps the message
 //! waiting. It is neither delivered nor lost.
 
-use super::engine::{Agent, Company, Engine, INBOX, Verdict};
+use super::engine::{Agent, Company, Engine, INBOX};
 use super::model::{Awaiting, Incoming, Link, Person, State};
 use super::queue::request_id;
 use super::web::WebApi;
@@ -268,7 +268,7 @@ impl Engine {
     /// The sender as the company has them: linked, and what the company says, or why they are not served.
     fn served(&self, slack: &str) -> Result<(String, Link, Person), Gate> {
         let linked = self.linked(slack);
-        let person = linked.as_ref().and_then(|(m, l)| self.person(m, l));
+        let person = linked.as_ref().and_then(|(m, _)| self.person(m));
         match (relay::gate(linked.is_some(), person), linked) {
             (Gate::Pass(person), Some((member, link))) => Ok((member, link, person)),
             (gate, _) => Err(gate),
@@ -331,29 +331,14 @@ impl Engine {
             Err(Gate::Revoked) => return Step::Refuse("link_revoked"),
             Err(_) => return Step::Wait,
         };
-        let agent_id = match item
-            .thread_ts
-            .as_deref()
+        let root = item.thread_ts.as_deref();
+        let chosen = root
             .and_then(|t| link.threads.iter().find(|(_, root)| root.as_str() == t))
-        {
-            Some((agent, _)) => agent.clone(),
-            None => match self.directory.reachable(&member) {
-                None => return Step::Wait,
-                Some(reach) => match reach.orchestrator {
-                    Some(id) => id,
-                    None => return Step::Refuse("no_agent"),
-                },
-            },
-        };
-        match self.directory.may_reach(&member, &agent_id) {
-            Verdict::Allowed => {}
-            Verdict::Denied(_) => return Step::Refuse("not_allowed"),
-            Verdict::Unavailable => return Step::Wait,
-        }
-        let agent = match self.directory.agent(&agent_id) {
-            Ok(Some(agent)) => agent,
-            Ok(None) => return Step::Refuse("no_agent"),
-            Err(()) => return Step::Wait,
+            .map(|(agent, _)| agent.clone());
+        let agent = match self.directory.addressee(&member, chosen) {
+            Ok(agent) => agent,
+            Err(None) => return Step::Wait,
+            Err(Some(code)) => return Step::Refuse(code),
         };
         Step::Letter {
             principal: principal(&member, &link.name, person.owner),

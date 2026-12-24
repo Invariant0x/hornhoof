@@ -77,11 +77,9 @@ fn question(recipient: &str, doc: &MailboxFile, letter_ids: &[String]) -> Option
     });
     // A letter claimed by an older version has no claim time: it was written before that claim, which is as
     // safe. Without any time providers can only answer `unknown`.
-    let since = meta.first_claimed_at_ms.or_else(|| {
-        chrono::DateTime::parse_from_rfc3339(&letter.received_at)
-            .ok()
-            .and_then(|at| u64::try_from(at.timestamp_millis()).ok())
-    });
+    let since = meta
+        .first_claimed_at_ms
+        .or_else(|| super::read::received_ms(&letter.received_at));
     if let Some(since) = since {
         input["since"] = json!(since);
     }

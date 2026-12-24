@@ -286,14 +286,20 @@ function MemberCard({ data, item, go, moves, selected, drop }: Listing<Member> &
   const isAgent = item.kind === "agent";
   const hire = isAgent ? data.hiring?.find(({ person }) => person.id === item.id) : undefined;
   if (hire) {
+    // The first officer is asked only for the sign-in the hire was ordered on: once that is gone, nothing is chosen.
+    const unfit =
+      hire.unfit ||
+      !data.subscriptions.some(
+        (s) => s.id === hire.person.subscriptionId && s.profileId === hire.profileId && s.machineId === hire.person.machineId,
+      );
     return (
       <CutFrame as="div" className={css.member} data-agent="true" data-pending="true">
         <Portrait member={item} />
         <div className={css.bio}>
           <span className={css.name}><strong>{item.name}</strong></span>
           <span className={css.role}>{item.role || words.agent}</span>
-          <span className={css.approval} role="status" data-unfit={hire.unfit}>{hire.unfit ? words.unfit : words.selecting}</span>
-          {hire.unfit && drop && (
+          <span className={css.approval} role="status" data-unfit={unfit || undefined}>{unfit ? words.unfit : words.selecting}</span>
+          {unfit && drop && (
             <Button variant="ghost" className={css.drop} onClick={() => drop(dropHire(data, hire.id))}>{words.drop}</Button>
           )}
         </div>

@@ -3,7 +3,6 @@
   --soft: #a5bbce;
   --ice: var(--ui-accent, #9ae7ff);
   --border: #2a4054;
-  --wash: #112233;
   --good: #79e0c0;
   --warn: #efb983;
   color-scheme: dark;
@@ -301,8 +300,7 @@
 .link > span:last-child,
 .state,
 .identity p,
-.info,
-.tip {
+.info {
   color: var(--soft);
   font:
     430 13px/1.36 Onest,
@@ -369,9 +367,6 @@
   height: 33px;
   width: 33px;
 }
-.head[data-profile="true"] {
-  --portrait: clamp(107px, 12cqi, 155px);
-}
 .duty,
 .usage {
   display: flex;
@@ -396,11 +391,6 @@
 .duty p {
   margin-top: 4px;
   font-size: 15px;
-}
-.contact {
-  display: flex;
-  gap: 9px;
-  flex-wrap: wrap;
 }
 .usage {
   border-block: 1px solid var(--border);
@@ -480,8 +470,7 @@
   height: 23px;
   --cut: polygon(0 4px, 4px 0, 100% 0, 100% calc(100% - 4px), calc(100% - 4px) 100%, 0 100%);
 }
-.inline svg,
-.tip svg {
+.inline svg {
   width: 14px;
   height: 14px;
 }
@@ -512,12 +501,6 @@
 .grid .info {
   padding: 15px 0;
   border-block: 1px solid var(--border);
-}
-.detail .tip {
-  margin: 20px 0 8px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
 }
 .detail .back {
   display: inline-flex;
@@ -566,8 +549,7 @@
 .catalog > .feedback {
   margin-bottom: 0;
 }
-.feedback button,
-.editor .dismiss {
+.feedback button {
   color: var(--soft);
   width: 34px;
   justify-content: center;
@@ -579,64 +561,6 @@
 }
 .editor header {
   margin: 0;
-}
-.editor .tip {
-  margin: 8px 0 21px;
-}
-.editor fieldset {
-  flex: 1;
-  display: block;
-}
-.type {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 18px;
-}
-.type button {
-  justify-content: center;
-  gap: 7px;
-  flex: 1;
-  color: var(--soft);
-  min-height: 41px;
-  border: 1px solid var(--border);
-}
-.type button[aria-pressed="true"] {
-  background: #16344b;
-  color: var(--ice);
-  border-color: #76afcf;
-}
-.fields {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px 13px;
-}
-.fields label {
-  display: flex;
-  flex-direction: column;
-  position: relative;
-  font-size: 13px;
-  color: var(--soft);
-  gap: 6px;
-}
-.fields label svg {
-  position: absolute;
-  right: 10px;
-  bottom: 13px;
-  pointer-events: none;
-  width: 16px;
-  height: 16px;
-}
-.fields :is(input, select) {
-  color: var(--ink);
-  font-size: 15px;
-}
-.editor .error {
-  color: var(--warn);
-}
-.detail .back {
-  font-size: 14px;
-  color: var(--ice);
 }
 .editor footer {
   display: flex;
@@ -712,9 +636,6 @@
     margin-top: 12px;
     padding-block: 10px;
   }
-  .head[data-profile="true"] {
-    --portrait: 106px;
-  }
   .head .identity p {
     font-size: 13px;
   }
@@ -772,7 +693,6 @@
   .panel .primary {
     min-height: 42px;
   }
-  .fields :is(input, select),
   .tools input {
     font-size: 16px;
   }
@@ -792,31 +712,9 @@
     --portrait: 54px;
     --initial: 19px;
   }
-  .head[data-profile="true"] .identity {
-    min-width: 130px;
-  }
-  .contact {
-    width: 100%;
-    gap: 6px;
-  }
-  .contact button {
-    flex: 1;
-  }
-  .panel .contact button {
-    padding-inline: 8px;
-    gap: 6px;
-  }
-  .contact button svg {
-    width: 15px;
-    height: 15px;
-  }
-  .duo,
-  .fields {
+  .duo {
     grid-template-columns: 1fr;
     gap: 8px;
-  }
-  .fields {
-    gap: 12px;
   }
   .panel .link {
     padding: 10px 12px;
@@ -857,24 +755,13 @@
     justify-content: space-between;
     font-size: clamp(12px, 3.7cqi, 14px);
   }
-
-  .editor .dismiss {
-    width: 38px;
-    height: 38px;
-  }
   .panel :where(h4:not([data-embedded] *)) {
     font-size: 15px;
   }
 }
 @container crew (max-width:326px) {
-  .contact button {
-    min-width: 100%;
-  }
   .tools .groupBy {
     flex-basis: 130px;
-  }
-  .head[data-profile="true"] {
-    --portrait: 91px;
   }
   .tabs {
     --tab-pad: 1px;

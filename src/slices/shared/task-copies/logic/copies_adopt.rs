@@ -59,7 +59,8 @@ impl Place {
         Ok(())
     }
 
-    /// The own mirror's branches into the mirror the address already has: the base is joined with the one
+    /// The own mirror's branches, and which commits on them are results, into the mirror the address already
+    /// has: the base is joined with the one
     /// there, a task's branch takes its name, and one that would be lost under it stays as
     /// `<name>-was-<commit>`. The own mirror goes when all is moved.
     fn move_into(&self, own: &Target, target: &Target) -> Result<(), Refusal> {
@@ -73,7 +74,14 @@ impl Place {
             .into_owned();
         self.must(
             &self.abs(&own_rel)?,
-            &["bundle", "create", "-q", &bundle, "--branches"],
+            &[
+                "bundle",
+                "create",
+                "-q",
+                &bundle,
+                "--branches",
+                "--glob=refs/results/*",
+            ],
         )?;
         self.mark_pending(&new_rel)?;
         let moved = self.run(&mirror, Reach::Local, &["bundle", "unbundle", &bundle])?;
@@ -171,9 +179,13 @@ impl Place {
             }
         }
         let spec = format!("{base}:{base}");
-        let apart = !self
-            .remote(&mirror, target, &["push", "origin", &spec])?
-            .ok();
+        let sent = self.remote(&mirror, target, &["push", "--porcelain", "origin", &spec])?;
+        // Only a refusal of the base itself sends it aside. A failure on the way, or a push of somebody else's
+        // since the fetch, is tried again.
+        let apart = sent.out.contains("rejected]") && !sent.out.contains("(fetch first)");
+        if !sent.ok() && !apart {
+            return Err(refuse("git", first_line(&sent.err)));
+        }
         if apart {
             let spec = format!("{base}:refs/heads/hornhoof-{}", target.base);
             let aside = self.remote(&mirror, target, &["push", "origin", &spec])?;

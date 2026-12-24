@@ -1,6 +1,6 @@
 import { expect, test, vi } from "vitest";
 import type { Directory, Member } from "@contract";
-import { configureHire, dropHire, queueNewMembers, stageHire } from "../ui/web/hiring";
+import { configureHire, dropHire, nameTaken, queueNewMembers, stageHire } from "../ui/web/hiring";
 const officer: Member={ id:"mira",kind:"agent",role:"Coordinator",name:"Lara",subscriptionId:"main"};
 const team: Directory={
   machines:[{id:"local",name:"Office",platform:"Docker",online:true}],
@@ -18,6 +18,9 @@ const ports=(answer:unknown)=>({
 test("a candidate is not a member until the first officer answers from the selected catalog",async()=>{
   expect(staged.members).toEqual(team.members);
   expect(stageHire(staged,person)).toBe(staged);
+  // The card refuses the name: such a hire would be dropped without a word.
+  expect(nameTaken(staged," sofia ")).toBe(true);
+  expect(nameTaken(staged,"Sofia","watch")).toBe(false);
   const calls=ports(valid);
   const configured=await configureHire(staged,request,[],calls,new AbortController().signal);
   expect(calls.decide).toHaveBeenCalledTimes(1);

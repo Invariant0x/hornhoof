@@ -37,7 +37,7 @@ impl relay::Answers for Waiting<'_> {
             .filter(|l| l.dm == item.channel);
         let person = link
             .as_ref()
-            .and_then(|l| self.engine.person(&item.member_id, l));
+            .and_then(|_| self.engine.person(&item.member_id));
         match (relay::gate(link.is_some(), person), link) {
             (Gate::Pass(person), Some(link)) => {
                 Ok(principal(&item.member_id, &link.name, person.owner))
@@ -61,9 +61,8 @@ impl relay::Answers for Waiting<'_> {
     fn agent_name(&self, item: &Awaiting) -> String {
         self.engine
             .directory
-            .agent(&item.agent_id)
-            .ok()
-            .flatten()
+            .agents()
+            .and_then(|all| all.into_iter().find(|a| a.id == item.agent_id))
             .map_or_else(|| item.agent_id.clone(), |a| a.name)
     }
 
@@ -109,7 +108,7 @@ impl Engine {
             return;
         }
         for (member, link) in links {
-            let Some(person) = self.person(&member, &link).filter(|p| p.active) else {
+            let Some(person) = self.person(&member).filter(|p| p.active) else {
                 continue;
             };
             let reach = self.directory.reachable(&member);
@@ -175,7 +174,7 @@ impl Engine {
             };
             let held = self.held(&id);
             let Some((member, link, person)) = links.into_iter().find_map(|(m, l)| {
-                let p: Person = self.person(&m, &l)?;
+                let p: Person = self.person(&m)?;
                 (p.active && held.contains(&l.slack_id)).then_some((m, l, p))
             }) else {
                 continue;
@@ -215,6 +214,10 @@ impl Engine {
     fn carry_lines(&self, id: &str, conversation: &str, feed: &Value) {
         let cursor = feed["cursor"].as_str().map(str::to_owned);
         let lines: Vec<Value> = feed["messages"].as_array().cloned().unwrap_or_default();
+        // Without the crew a line would go out with nobody's name: it is read again the next time.
+        let Some(agents) = self.directory.agents() else {
+            return;
+        };
         let _ = self.change(|s| {
             let Some(c) = s.channels.get_mut(id) else {
                 return;
@@ -248,8 +251,8 @@ impl Engine {
                     .map(str::to_owned)
                     .or_else(|| {
                         line.agent
-                            .and_then(|a| self.directory.agent(a).ok().flatten())
-                            .map(|a| a.name)
+                            .and_then(|id| agents.iter().find(|a| a.id == id))
+                            .map(|a| a.name.clone())
                     })
                     .unwrap_or_default();
                 s.outgoing.push(Outgoing {

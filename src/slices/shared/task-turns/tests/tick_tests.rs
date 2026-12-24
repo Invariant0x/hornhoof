@@ -214,6 +214,8 @@ fn the_button_puts_the_due_letter_once_and_nothing_while_paused() {
     run_now(&ship, false, json!({})).unwrap();
     // Pressed again, or after the tick was first: the letter is there, which is what was asked.
     run_now(&ship, false, json!({})).unwrap();
+    // A remark is not in the letter that waits: it must not be lost without a word.
+    assert!(run_now(&ship, false, json!({ "remark": "Fix it" })).is_err());
     assert_eq!(ship.sent_ids(), ["a"]);
     assert!(run_now(&Ship::default(), false, json!({})).is_err());
 }

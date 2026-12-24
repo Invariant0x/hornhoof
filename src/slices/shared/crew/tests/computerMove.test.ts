@@ -20,7 +20,7 @@ const record = (provider: string, agents: string[]) =>
     ],
   }) as unknown as Directory;
 
-async function move(data: Directory, kept = true, plus = false) {
+async function move(data: Directory, kept = true, plus = false, open = true) {
   const change = vi.fn<(next: Directory, notice: string) => Promise<boolean>>(async () => kept);
   const say = vi.fn<(notice: string) => void>();
   const onLive = vi.fn();
@@ -30,7 +30,7 @@ async function move(data: Directory, kept = true, plus = false) {
     words: crewCopyFor("en"),
     modelReset: "model reset",
     mark: () => {},
-    open: () => true,
+    open: () => open,
   };
   await (plus ? addComputer(io, data.subscriptions[0]!, "tablet") : moveAgent(io, data.members[0]!, "tablet"));
   return { change, say, stay, onLive };
@@ -123,6 +123,13 @@ describe("a move to another computer", () => {
   it("keeps the old copy when the record was not written", async () => {
     await move(record("Claude", ["mira"]), false);
     expect(asked()).toEqual(["/api/shared/machines/sign-in"]);
+  });
+
+  it("writes nothing once the screen is closed: what it knows of the crew is old by then", async () => {
+    for (const plus of [false, true]) {
+      const { change } = await move(record("Claude", ["mira"]), true, plus, false);
+      expect(change).not.toHaveBeenCalled();
+    }
   });
 
   it("says that the sign-in stayed when the old computer does not answer", async () => {

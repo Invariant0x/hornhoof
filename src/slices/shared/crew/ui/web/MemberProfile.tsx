@@ -35,6 +35,7 @@ import { cardActions, localPhoto } from "./profile";
 import { availableConnections, canStart, linkIssue, operational, unavailable } from "./connectionFlow";
 import { profileCopy } from "./profileCopy";
 import { useCrewCopy } from "./crewCopy";
+import { nameTaken } from "./hiring";
 import { dutyFields, dutyOf, vacantDuties, type Duty } from "./duties";
 import { ProviderMark } from "./ProviderMark";
 import { skillIds, agentPrompt, maxAgentPrompt } from "./skills";
@@ -229,16 +230,11 @@ export default function Profile(props: Props) {
     );
   }
   function validName() {
-    const name = draft.name.trim().normalize("NFKC").toLowerCase();
-    if (!name) {
+    if (!draft.name.trim()) {
       fail(text.missingName);
       return false;
     }
-    if (
-      agent &&
-      draft.name.trim() !== member?.name &&
-      data.members.some((m) => m.id !== member?.id && m.name.trim().normalize("NFKC").toLowerCase() === name)
-    ) {
+    if (agent && draft.name.trim() !== member?.name && nameTaken(data, draft.name, member?.id)) {
       fail(text.duplicateName);
       return false;
     }

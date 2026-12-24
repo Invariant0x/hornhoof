@@ -1,11 +1,7 @@
 //! The first round of the review: a pause stops what goes to Slack, a pause in the company keeps the message
 //! waiting, a long run of messages is read in full, and a failed connect gives the old token back.
 
-use super::super::{
-    engine::{Keep, Verdict},
-    queue::request_id,
-    web::WebError,
-};
+use super::super::{engine::Keep, queue::request_id, web::WebError};
 use super::helpers::reach_of;
 use super::stand::*;
 use serde_json::{Value, json};
@@ -66,10 +62,8 @@ async fn a_pause_makes_no_channel_or_thread_by_itself_and_still_removes_who_may_
             link.threads.clear();
         }
     });
-    stand
-        .people
-        .may_join("anna", "group:ops", Verdict::Denied("out".into()));
-    stand.people.may_join("anna", "group:dev", Verdict::Allowed);
+    stand.people.may_join("anna", "group:ops", Some(false));
+    stand.people.may_join("anna", "group:dev", Some(true));
     stand
         .people
         .can_reach("anna", reach_of(&[("mira", "Mira")], None));
@@ -199,7 +193,7 @@ fn a_bound_channel_with_a_line(stand: &Stand) {
     stand.anna_with_mira();
     stand.in_thread(&[]);
     stand.consent(true);
-    stand.people.may_join("anna", "group:ops", Verdict::Allowed);
+    stand.people.may_join("anna", "group:ops", Some(true));
     let _ = stand.engine.change(|s| {
         let c = s.channels.entry("C1".into()).or_default();
         c.conversation = Some("group:ops".into());

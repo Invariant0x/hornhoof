@@ -740,6 +740,7 @@ async fn a_joined_machine_serves_its_server_the_subscriptions_window_and_keeps_i
         request("rates", "main", None).await.1["windows"][0]["percent"],
         20
     );
+    assert_eq!(request("rates", "main", None).await.1["spent"], true);
     assert_eq!(
         request("models", "main", None).await.1["models"][0]["id"],
         "m1"
@@ -749,10 +750,17 @@ async fn a_joined_machine_serves_its_server_the_subscriptions_window_and_keeps_i
         request("chat", "", Some(chat("main"))).await.1,
         json!({"reply":"test reply"})
     );
+    // A long talk goes over there as it does here: 32 000 letters of Russian are 64 000 bytes.
+    let mut long = chat("main");
+    long["history"] = json!([{"role":"user","text":"я".repeat(32_000)}]);
+    long["message"] = json!("я".repeat(100_000));
+    long["displayMessage"] = json!("Hi");
+    let (status, told) = request("chat", "", Some(long)).await;
+    assert_eq!((status, told), (200, json!({"reply":"test reply"})));
     let (_, history) = request("session", "", Some(session_body("history", "a1"))).await;
     assert_eq!(history["agentId"], "a1");
     assert_eq!(history["entries"][0]["text"], "Hi");
-    assert_eq!(node_calls.lock().unwrap().chat, 1);
+    assert_eq!(node_calls.lock().unwrap().chat, 2);
     assert_eq!(host_calls.lock().unwrap().chat, 0);
     assert_eq!(host_calls.lock().unwrap().rates, 0);
 }
@@ -854,4 +862,62 @@ async fn a_removed_computer_given_a_new_line_is_connected_again() {
             .read(|book| book.fleet.machines[&id].revoked)
             .unwrap()
     );
+}
+
+/// The answer to a join was lost: the server has the computer, the computer does not know. A new line connects it once the
+/// server no longer sees it, and one of another person never takes it over.
+#[tokio::test]
+async fn a_computer_whose_join_was_not_answered_is_connected_by_a_new_line() {
+    let (_root, server) = fleet_server();
+    let own = Fixture::new();
+    let computer = joining_computer(&own, &server, &Kept::default());
+    let id = computer.identity.id.clone();
+    let old = code_for(&server, "alice");
+    let (status, _) = ask(&server, &computer, join_as(&old, gives(50, 50))).await;
+    assert_eq!(status, 200);
+    assert!(computer.client().unwrap().is_none());
+    let join = |person: &str| {
+        let line = line_for(&server, &code_for(&server, person));
+        let computer = computer.clone();
+        async move { client::begin(&computer, &source_of(Some(line), &reads())).await }
+    };
+    assert_eq!(join("alice").await, client::Begun::Refused, "it is there");
+    let gone = |book: &mut directory::Book| {
+        book.fleet.machines.get_mut(&id).unwrap().seen = 1;
+        Ok(())
+    };
+    server.update(gone).unwrap();
+    assert_eq!(join("bob").await, client::Begun::Refused, "not theirs");
+    assert_eq!(join("alice").await, client::Begun::Joined);
+    computer.client_round().await.unwrap();
+}
+
+/// F101: a command taken before the person was removed from the project connects nothing.
+#[tokio::test]
+async fn the_code_of_a_person_who_left_the_project_connects_no_computer() {
+    let (_root, server) = fleet_server();
+    let (_own, computer) = computer();
+    let code = code_for(&server, "alice");
+    server.set_members(|person| person != "alice");
+    let (status, _) = ask(&server, &computer, join_as(&code, gives(50, 50))).await;
+    assert_eq!(status, 403);
+    assert!(server.read(|book| book.fleet.machines.is_empty()).unwrap());
+}
+
+/// The launcher makes the container anew with other shares: the server is told those, not the ones of the join.
+#[tokio::test]
+async fn a_round_tells_the_shares_the_host_gives_now() {
+    let (_root, server) = fleet_server();
+    let own = Fixture::new();
+    let computer = joining_computer(&own, &server, &Kept::default());
+    let line = line_for(&server, &code_for(&server, "alice"));
+    client::begin(&computer, &source_of(Some(line), &reads())).await;
+    computer.set_host_env(env_of(&host_env()));
+    computer.client_round().await.unwrap();
+    let id = &computer.identity.id;
+    let told = |book: &directory::Book| {
+        let m = &book.fleet.machines[id];
+        (m.cpu_percent, m.ram_percent, m.cores, m.memory_mb)
+    };
+    assert_eq!(server.read(told).unwrap(), (40, 30, 6, 8192));
 }

@@ -669,6 +669,11 @@ impl Directory {
                 ram_percent: share.ram_percent,
                 origin: origin.to_owned(),
             };
+            // F101: the code of a person who is no longer of the project connects nothing.
+            let issuer = self.read(|book| book.fleet.issuer(code, origin))??;
+            if !self.belongs(&issuer) {
+                return Err(Error::DENIED);
+            }
             let joined = self.update(|book| book.fleet.join(code, join))?;
             self.push_state_behind();
             return Ok((
@@ -755,8 +760,7 @@ impl Directory {
                     // More than a reply may carry: a call ends at once, 502 for its caller, and the machine is refused. (Any other
                     // order is refused as it was, with no change.)
                     self.update(|book| {
-                        book.fleet
-                            .refuse_call(&crew, from, order, 502, "reply-too-large")
+                        book.fleet.refuse_call(from, order, 502, "reply-too-large")
                     })?;
                     return Err(Error::REPLY_TOO_LARGE);
                 }

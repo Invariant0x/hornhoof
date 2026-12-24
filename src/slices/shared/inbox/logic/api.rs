@@ -2016,14 +2016,7 @@ async fn claim_inner(
     if let Some(lease) = doc.lease.as_ref()
         && let Some(parked) = lease.parked_response.clone()
     {
-        if !off_tab_worker::bindings_match(&lease.binding, &binding) {
-            return Err(fail_code(
-                StatusCode::CONFLICT,
-                "binding_mismatch",
-                "Привязка агента изменилась. Ответ остаётся в очереди.",
-                Value::Null,
-            ));
-        }
+        // Also when the agent was moved during the pause: the answer is paid for, and unconfirmed it would lock the box.
         settle_complete(state, recipient, doc, &parked, now).await?;
         doc = state.load_doc(recipient).await?;
     }

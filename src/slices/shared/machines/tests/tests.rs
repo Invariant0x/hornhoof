@@ -38,11 +38,14 @@ impl Fixture {
         self.0.sub_create("machines", 0o700).unwrap()
     }
     fn source(&self) -> Shared {
-        Directory::open(
+        let dir = Directory::open(
             &self.own(),
             Arc::new(|_, _, _| Box::pin(async { panic!("unexpected network call") })),
         )
-        .unwrap()
+        .unwrap();
+        // Everybody is of the project unless a test says who is not.
+        dir.set_members(|_| true);
+        dir
     }
 }
 #[derive(Default)]
@@ -72,7 +75,7 @@ fn providers() -> (Port, Arc<Mutex<Calls>>) {
         async move {
             let (parts, data) = request.into_parts();
             assert!(parts.extensions.get::<app_core::access::Delegated>().is_some());
-            let payload = to_bytes(data, 65536).await.unwrap();
+            let payload = to_bytes(data, app_platform::BODY_BYTES).await.unwrap();
             let input: Value = serde_json::from_slice(&payload).unwrap_or(Value::Null);
             let mut current = state.lock().unwrap();
             let alias=input["agentId"].as_str().unwrap_or_default().to_owned();
@@ -148,7 +151,7 @@ fn providers() -> (Port, Arc<Mutex<Calls>>) {
                     // The port of the full application turns this field into a header (see `providers/logic/facts.rs`).
                     assert_eq!(input["expectedProfile"], "main");
                     current.rates += 1;
-                    json!({"windows":[{"minutes":300,"percent":20,"reset":1000,"extra":"never-export"}],"groups":[{"name":"Pro","windows":[{"minutes":60,"percent":5,"reset":9,"extra":"never-export"}],"extra":"never-export"},{"windows":[]}]})
+                    json!({"spent":true,"windows":[{"minutes":300,"percent":20,"reset":1000,"extra":"never-export"}],"groups":[{"name":"Pro","windows":[{"minutes":60,"percent":5,"reset":9,"extra":"never-export"}],"extra":"never-export"},{"windows":[]}]})
                 }
                 "tokens" => {
                     assert_eq!(input["expectedProfile"], "main");

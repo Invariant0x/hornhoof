@@ -36,6 +36,8 @@ pub struct Directory {
     pub(super) held: Mutex<BTreeMap<String, (String, tokio::task::AbortHandle)>>,
     /// F96: whether the server leaves now for a new version.
     leaves: Mutex<fn() -> bool>,
+    /// F101: whether a person is still of the project.
+    members: Mutex<fn(&str) -> bool>,
     /// F96: whether the ship's last answer to a hello named its version.
     pub(super) ship_named: std::sync::atomic::AtomicBool,
     /// Where the crew is read from when an order or an answer of a machine must agree with it.
@@ -134,6 +136,7 @@ impl Directory {
             held: Mutex::default(),
             leaves: Mutex::new(app_platform::ports::update::leave),
             ship_named: Default::default(),
+            members: Mutex::new(super::received::belongs),
             crew: Mutex::new(super::CrewSource::platform()),
             own: own.try_clone().map_err(|_| Error::STORAGE)?,
             door: tokio::sync::Mutex::new(None),
@@ -317,6 +320,13 @@ impl Directory {
     #[cfg(test)]
     pub(super) fn set_host_env(&self, env: super::client::HostEnv) {
         *self.host_env.lock().unwrap() = env;
+    }
+    pub(super) fn belongs(&self, person: &str) -> bool {
+        self.members.lock().is_ok_and(|belongs| belongs(person))
+    }
+    #[cfg(test)]
+    pub fn set_members(&self, belongs: fn(&str) -> bool) {
+        *self.members.lock().unwrap() = belongs;
     }
     pub(super) fn leaves(&self) -> bool {
         self.leaves.lock().is_ok_and(|leaves| leaves())

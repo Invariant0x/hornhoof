@@ -531,31 +531,10 @@ async fn write_json(state: &InboxState, rel: &str, value: &impl Serialize) -> Re
         .map_err(map_store_error)
 }
 
-/// Milliseconds of a mailbox time (`2026-12-20T22:47:45.961396408Z`); `None` when it is not one.
+/// Milliseconds of a mailbox time; `None` when it is not one.
 pub(super) fn received_ms(at: &str) -> Option<u64> {
-    let (date, time) = at.strip_suffix('Z')?.split_once('T')?;
-    let number = |part: Option<&str>| part.and_then(|p| p.parse::<i64>().ok());
-    let mut d = date.splitn(3, '-');
-    let (year, month, day) = (number(d.next())?, number(d.next())?, number(d.next())?);
-    let (clock, fraction) = time.split_once('.').unwrap_or((time, ""));
-    let mut t = clock.splitn(3, ':');
-    let (hour, minute, second) = (number(t.next())?, number(t.next())?, number(t.next())?);
-    let millis = if fraction.is_empty() {
-        0
-    } else if fraction.bytes().all(|b| b.is_ascii_digit()) {
-        format!("{:0<3}", &fraction[..fraction.len().min(3)])
-            .parse::<i64>()
-            .ok()?
-    } else {
-        return None;
-    };
-    // Days from the civil date (H. Hinnant), 1970-01-01 is day 0.
-    let y = if month <= 2 { year - 1 } else { year };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let doy = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
-    let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468;
-    u64::try_from((days * 86_400 + hour * 3_600 + minute * 60 + second) * 1_000 + millis).ok()
+    let at = chrono::DateTime::parse_from_rfc3339(at).ok()?;
+    u64::try_from(at.timestamp_millis()).ok()
 }
 
 fn refusal(status: StatusCode, code: &str, message: &str) -> Failure {

@@ -2,6 +2,7 @@
 //! incoming and outgoing queues and who may read what. Every function takes `now` (ms) so tests drive time.
 
 use app_core::relay;
+pub(crate) use app_core::relay::Person;
 use app_platform::ports::incoming::{File, MAX_EXCERPT};
 use app_platform::ports::linking::{self, hex};
 use serde::{Deserialize, Serialize};
@@ -248,37 +249,6 @@ pub(crate) struct State {
     /// MAX_CARRIED): the key of one message per line is (chat, line id).
     #[serde(default)]
     pub carried: BTreeMap<String, Vec<String>>,
-}
-
-/// What one person is by the server's records of this company (M1): the shared `relay::Person`.
-pub(crate) use relay::Person;
-
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Agent {
-    pub id: String,
-    pub name: String,
-    pub role: String,
-    pub binding: serde_json::Value,
-}
-
-/// What membership `reachable` answers: the agents the person may write to, in crew order, and the
-/// orchestrator, the one who takes a message addressed to nobody.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct Reach {
-    pub agents: Vec<String>,
-    pub orchestrator: Option<String>,
-}
-
-/// The company as the server has it right now. Every right is what membership answers (`person`,
-/// `may_reach`, `reachable`, R6): Telegram keeps no copy of the rule. `None` is no answer,
-/// and the step waits.
-pub(crate) trait Directory: Send + Sync {
-    fn agents(&self) -> Option<Vec<Agent>>;
-    fn person(&self, member_id: &str, link: &Link) -> Option<Person>;
-    /// The name of an account of the project and whether it is the owner's; `Some(None)`: there is none.
-    fn account(&self, member_id: &str) -> Option<Option<(String, bool)>>;
-    fn may_reach(&self, member_id: &str, link: &Link, agent_id: &str) -> Option<bool>;
-    fn reachable(&self, member_id: &str, link: &Link) -> Option<Reach>;
 }
 
 impl State {

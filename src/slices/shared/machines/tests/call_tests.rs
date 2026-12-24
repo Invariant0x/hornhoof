@@ -308,6 +308,27 @@ async fn a_reply_to_a_call_is_taken_only_from_the_machine_it_was_given_to_and_on
     assert_eq!((status, told), (StatusCode::OK, json!({"reply": "mine"})));
 }
 
+/// F98: the turn was paid for where it began; moving the agent meanwhile does not lose its answer.
+#[tokio::test]
+async fn the_answer_of_a_turn_is_taken_when_its_agent_was_moved_to_another_computer_meanwhile() {
+    let _pause_guard = app_platform::work::pause_test_guard().await;
+    let work = work(lane_of(Ok(Some(lane())))).await;
+    let moved = crew_source(&[("a1", Some(work.other.identity.id.as_str()))]);
+    for app in [work.app.clone(), own_profile_app(&work)] {
+        let path = format!("/{}/providers/chat", work.id);
+        let asked = send(&app, access(true, false), &path, Some(chat_body()));
+        let machine_side = async {
+            let order = next_order(&work.server, &work.machine).await;
+            let id = order["order"].as_str().unwrap().to_owned();
+            work.server.set_crew(moved.clone());
+            reply_to(&work.server, &work.machine, &id, "ok", ok_reply("done")).await
+        };
+        let ((status, told), (taken, _)) = tokio::join!(asked, machine_side);
+        assert_eq!((taken, status), (200, StatusCode::OK), "{told}");
+        assert_eq!(told["reply"], "done");
+    }
+}
+
 #[tokio::test]
 async fn a_call_nobody_answers_is_504_and_leaves_nothing_behind_not_even_the_order_the_machine_took()
  {

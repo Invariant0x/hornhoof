@@ -3,6 +3,11 @@
 
 use super::*;
 
+/// Where a clone stands while it is looked at.
+const REMOVING: &str = "removing";
+/// Where a clone found to hold nothing more waits to be deleted.
+const GONE: &str = "gone";
+
 impl Place {
     /// [`Place::remove_as`] without a record (the tests call the place alone).
     #[cfg(test)]
@@ -187,6 +192,34 @@ impl Place {
             && &head == CACHE_TAG
     }
 
+    /// What a stop of the server in the middle of a removal left: a clone that was being looked at goes back to
+    /// its place, one that was let go is deleted. In a step.
+    pub(in super::super) fn settle_removals(&self) -> Result<(), Refusal> {
+        let left = |folder: &str| {
+            let entries = self.root.list(Path::new(folder)).unwrap_or_default();
+            entries
+                .into_iter()
+                .filter_map(|entry| entry.name.into_string().ok())
+        };
+        for task in left(REMOVING) {
+            let copy_rel = self.copy_rel(&task)?;
+            if !self.root.exists(&copy_rel) {
+                self.root
+                    .rename(self.under(&[REMOVING, &task])?, copy_rel)
+                    .map_err(|_| refuse("storage", "a copy cannot be put back in its place"))?;
+            }
+        }
+        for task in left(GONE) {
+            let _ = self.clear(&self.under(&[GONE, &task])?);
+        }
+        Ok(())
+    }
+
+    /// Whether nothing stands in the place of the task's copy.
+    pub(in super::super) fn no_copy(&self, task: &str) -> bool {
+        self.copy_rel(task).is_ok_and(|rel| !self.root.exists(rel))
+    }
+
     /// The agent's clone moved aside to `removing/<task>` (one rename inside the root), proven to hold
     /// nothing beyond `commit` twice, the second pass finding every file as the first did, then removed as
     /// a folder. Anything else puts it back in its place, and says why. Its build output let go is named
@@ -201,11 +234,12 @@ impl Place {
         between: impl FnOnce(&Path),
     ) -> Result<Vec<Skipped>, Refusal> {
         let copy_rel = self.copy_rel(&target.task_id)?;
-        let aside_rel = self.under(&["removing", target.task_id.as_str()])?;
-        self.make_dir(
-            Path::new("removing"),
-            "the folder for removals cannot be made",
-        )?;
+        let aside_rel = self.under(&[REMOVING, &target.task_id])?;
+        let gone_rel = self.under(&[GONE, &target.task_id])?;
+        for folder in [REMOVING, GONE] {
+            self.make_dir(Path::new(folder), "the folder for removals cannot be made")?;
+        }
+        self.clear(&gone_rel)?;
         if self.root.stat(&aside_rel).is_ok() {
             return Err(refuse(
                 "storage",
@@ -251,9 +285,11 @@ impl Place {
                 return Err(refusal);
             }
         };
+        // The one rename lets it go: whatever stops the deletion, the next start ends it.
         self.root
-            .remove_dir_all(&aside_rel)
+            .rename(&aside_rel, &gone_rel)
             .map_err(|_| refuse("storage", "the copy cannot be removed"))?;
+        let _ = self.root.remove_dir_all(&gone_rel);
         if !proof.skipped.is_empty() {
             let named: Vec<String> = proof
                 .skipped

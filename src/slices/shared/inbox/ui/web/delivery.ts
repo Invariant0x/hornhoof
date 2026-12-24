@@ -3,8 +3,6 @@ import type { Connection, Directory, Member } from "@contract";
 
 export {
   resolveRecipient,
-  validateHierarchy,
-  type HierarchyCheck,
   type RouteResult,
 } from "./routing";
 

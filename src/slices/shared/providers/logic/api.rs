@@ -791,12 +791,14 @@ async fn rates_read(State(state): State<Shared>, headers: HeaderMap) -> Response
     drop(provider);
     // Figures of an earlier read are shown at once, and the CLI is read behind them.
     if let Some(stored) = state.limits.stored(requested) {
+        let stored = threshold::told(&state.limits, requested, stored);
         let (state, id) = (state.clone(), requested.to_owned());
         tokio::spawn(async move { state.limits.of(&id, &target, &state.runtime).await });
         return Json(stored).into_response();
     }
     // One CLI read per profile at a time, kept for a while, two profiles at once at most (limits_cache).
-    Json(state.limits.of(requested, &target, &state.runtime).await).into_response()
+    let read = state.limits.of(requested, &target, &state.runtime).await;
+    Json(threshold::told(&state.limits, requested, read)).into_response()
 }
 
 fn no_models() -> Value {

@@ -3,7 +3,7 @@
 //! it is zero.
 
 use super::super::{
-    engine::{Engine, Keep, Parts, Reach, Verdict},
+    engine::{Engine, Keep, Parts, Reach},
     model::{App, Link},
     routes,
     web::WebError,
@@ -227,12 +227,11 @@ impl Stand {
         self.connect_app();
         self.link("anna", "U1", "D1", false);
         self.people.agent("mira", "Mira");
-        self.people.may_reach("anna", "mira", Verdict::Allowed);
+        self.people.may_reach("anna", "mira", Some(true));
         self.people.can_reach(
             "anna",
             Reach {
                 agents: vec![("mira".into(), "Mira".into())],
-                groups: vec![],
                 orchestrator: Some("mira".into()),
             },
         );

@@ -206,18 +206,26 @@ fn the_status_line_of_a_lane_tells_the_limits_after_an_answer() {
 }
 
 #[test]
-fn a_sign_in_that_is_told_its_week_alone_says_so() {
+fn a_window_with_no_reset_does_not_take_the_next_one_with_it() {
+    let now = "2026-12-22T11:00:00Z".parse().unwrap();
+    let screen = "Current session\n 0% used\n Current week (all models)\n 100% used\n Resets Dec 27, 7am (UTC)";
+    let data = answer(screen, now).unwrap();
+    assert_eq!(
+        super::super::threshold::used(&data, false, now.timestamp()),
+        Some(100.0)
+    );
+}
+
+#[test]
+fn a_sign_in_that_is_told_its_week_alone_gives_it() {
     let now = "2026-12-22T11:00:00Z".parse().unwrap();
     let screen = "  Current week (all models)\n  ████████▌                 33% used\n  Resets Dec 27, 7am (UTC)\n\n  Other limits and usage credits aren't shown for this sign-in.";
     let data = answer(screen, now).unwrap();
-    assert_eq!(data["partial"], true);
     let rows = data["windows"].as_array().unwrap();
     assert_eq!((rows.len(), &rows[0]["minutes"]), (1, &json!(10080)));
     // The threshold has the week to compare with, and nothing else.
     let at = now.timestamp();
     assert_eq!(super::super::threshold::used(&data, false, at), Some(33.0));
-    let full = "Current week (all models)\n 33% used\n Resets Dec 27, 7am (UTC)";
-    assert!(answer(full, now).unwrap().get("partial").is_none());
 }
 
 /// F45: a year-long token tells no figures on the usage page, and nobody may be on the subscription to get an

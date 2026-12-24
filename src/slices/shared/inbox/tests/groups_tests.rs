@@ -750,6 +750,25 @@ fn lounge_mentions_are_unambiguous_and_a_plain_message_is_for_every_agent() {
 }
 
 #[tokio::test]
+async fn an_answer_to_a_colleague_wakes_only_the_asker_even_with_everyone_named() {
+    let h = Harness::custom("colleague-all", |state| {
+        let mut people = crew();
+        let eva = json!({ "id": "eva", "kind": "agent", "name": "Eva", "subscriptionId": "sub-1" });
+        people["members"].as_array_mut().unwrap().push(eva);
+        let mut dept = ops();
+        dept.agent_ids.push("eva".into());
+        state.with_groups(Sources::fixed(vec![dept], people))
+    });
+    h.say("anna", "@Mira проверь маршрут", "c-1").await;
+    h.answer("mira", "@Zed, посчитай топливо").await;
+    h.history("anna").await;
+    h.answer("zed", "@все, топлива хватит").await;
+    h.history("anna").await;
+    assert_eq!(h.letters("mira").await.len(), 2);
+    assert!(h.letters("eva").await.is_empty());
+}
+
+#[tokio::test]
 async fn an_agent_asks_a_colleague_by_name_and_the_answer_comes_back_only_to_the_asker() {
     let h = Harness::new("colleague");
     h.say("anna", "@Mira проверь маршрут", "c-1").await;

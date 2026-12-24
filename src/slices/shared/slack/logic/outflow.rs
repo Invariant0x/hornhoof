@@ -100,9 +100,10 @@ impl Engine {
     fn still_wanted(&self, item: &Outgoing) -> Option<bool> {
         match (&item.member_id, item.kind.as_str()) {
             (Some(member), _) => {
-                let link = self.read(|s| s.links.get(member).cloned()).ok().flatten();
-                let Some(link) = link else { return Some(false) };
-                Some(self.person(member, &link)?.active)
+                if !self.read(|s| s.links.contains_key(member)).unwrap_or(false) {
+                    return Some(false);
+                }
+                Some(self.person(member)?.active)
             }
             (None, "line") => Some(
                 self.read(|s| {

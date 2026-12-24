@@ -1,10 +1,33 @@
 //! The local-owner check of a slice's HTTP handler: one rule for every slice, the texts are the
 //! slice's own (the platform adds no text of its own).
+use crate::{
+    documents::CREW_PREFIX,
+    errors::{Refusal, coded},
+};
 use app_core::access::{Access, Principal};
 use axum::{Extension, http::StatusCode};
 
 /// A running line of an agent asks too: its token, its door.
 pub mod lines;
+
+/// The signed-in person and whether they came through a public link. An agent is not a person.
+pub fn person(access: Option<Extension<Access>>) -> Result<(Principal, bool), Refusal> {
+    let unauthorized = || coded(StatusCode::UNAUTHORIZED, "unauthorized");
+    let Extension(access) = access.ok_or_else(unauthorized)?;
+    let user = access.user.ok_or_else(unauthorized)?;
+    if user.id.starts_with(CREW_PREFIX) || user.id.trim().is_empty() {
+        return Err(coded(StatusCode::FORBIDDEN, "forbidden"));
+    }
+    Ok((user, access.external))
+}
+
+/// The owner, on the local address only.
+pub fn local_owner(access: Option<Extension<Access>>) -> Result<Principal, Refusal> {
+    match person(access)? {
+        (user, false) if user.owner => Ok(user),
+        _ => Err(coded(StatusCode::FORBIDDEN, "forbidden")),
+    }
+}
 
 /// What a slice answers a request that is not its local owner's: one text per case.
 #[derive(Clone, Copy, Debug)]

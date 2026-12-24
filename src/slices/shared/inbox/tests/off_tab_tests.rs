@@ -296,6 +296,35 @@ async fn off_tab_delivers_real_request_id_and_public_history_once() {
     );
 }
 
+/// F98: the turn is paid for, so its answer counts when the agent got another subscription meanwhile.
+#[tokio::test]
+async fn the_answer_of_a_turn_counts_when_the_agent_was_moved_meanwhile() {
+    let fx = TestFixture::new("moved-meanwhile");
+    let letter = fx.send_plain("mira", "r1", "First", binding_a()).await;
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let opened = gate.clone();
+    let runner = MockRunner::new(&[("mira", binding_a())], move |_, _| {
+        let opened = opened.clone();
+        Box::pin(async move {
+            opened.notified().await;
+            Ok("Done".to_owned())
+        })
+    });
+    let turns = off_tab_worker::tick_once(&fx.state, runner.clone()).await;
+    while runner.count() == 0 {
+        tokio::task::yield_now().await;
+    }
+    runner.set("mira", binding_b());
+    gate.notify_one();
+    for turn in turns {
+        turn.await.unwrap();
+    }
+    assert_eq!(
+        fx.letter("mira", &letter).await["deliveryState"],
+        "completed"
+    );
+}
+
 #[tokio::test]
 async fn off_tab_system_letter_gets_empty_history() {
     let fx = TestFixture::new("sys-hist");

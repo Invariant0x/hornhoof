@@ -1,4 +1,4 @@
-import { messengerWords } from "#controls";
+import { messengerError, messengerWords } from "#controls";
 import { useCopy, type Copy } from "#locale";
 
 const shared = messengerWords("Slack");
@@ -197,6 +197,5 @@ export function useSlackText() {
 }
 
 export function errorText(t: Words, code: string | null): string | null {
-  if (!code) return null;
-  return t.errors[code] ?? t.errors.failed ?? code;
+  return messengerError(t.errors, code);
 }

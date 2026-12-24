@@ -40,7 +40,7 @@ function room(reserve: Connection): "free" | "full" | "unknown" {
 /** Whether every agent of the subscription already sits on the reserve: the server leaves them there. */
 function movedOver(data: Directory, subscription: Connection, reserve: Connection) {
   const theirs = data.members.filter(
-    (m) => m.subscriptionId === subscription.id || m.homeSubscriptionId === subscription.id,
+    (m) => !m.excluded && (m.subscriptionId === subscription.id || m.homeSubscriptionId === subscription.id),
   );
   return theirs.length > 0 && theirs.every((m) => m.subscriptionId === reserve.id);
 }

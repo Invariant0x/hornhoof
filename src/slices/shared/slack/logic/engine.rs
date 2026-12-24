@@ -2,7 +2,7 @@
 //! company. State changes are made on a copy, saved, and only then kept in memory, so a failed save changes
 //! nothing. The loops that move messages are in `flow.rs` and `outflow.rs`.
 
-use super::model::{App, Link, Person, State};
+use super::model::{App, Person, State};
 use super::web::{Clients, WebApi};
 use app_core::relay::Journal;
 use app_platform::ports::incoming::Receive;
@@ -16,9 +16,9 @@ use std::{
     time::Duration,
 };
 
-pub(crate) use app_platform::ports::company::Company;
+pub(crate) use app_platform::ports::company::{Agent, Company, Directory};
 #[cfg(test)]
-pub(crate) use app_platform::ports::company::Fut;
+pub(crate) use app_platform::ports::company::{Fut, Reach};
 
 /// Where the state and the token are kept. The token is never in the state.
 pub(crate) trait Keep: Send + Sync {
@@ -28,41 +28,6 @@ pub(crate) trait Keep: Send + Sync {
     fn can_hold_secret(&self) -> bool;
     fn token(&self) -> Option<String>;
     fn set_token(&self, token: Option<&str>) -> Result<(), ()>;
-}
-
-/// The company's answer to a question of access: nothing is decided here, so an unanswered question is
-/// neither a yes nor a no. The message waits.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Verdict {
-    Allowed,
-    Denied(String),
-    Unavailable,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Agent {
-    pub id: String,
-    pub name: String,
-    pub binding: Value,
-}
-
-/// What one person may reach, as the server answers it: agents and group conversations, by id and name.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct Reach {
-    pub agents: Vec<(String, String)>,
-    pub groups: Vec<(String, String)>,
-    /// The agent that takes a message not addressed to anyone, when the server names one.
-    pub orchestrator: Option<String>,
-}
-
-/// The company as the server has it right now. The rules of access (`may_reach`, `reachable`)
-/// are the membership operations; this slice has no copy of them.
-pub(crate) trait Directory: Send + Sync {
-    fn person(&self, member: &str, link: &Link) -> Option<Person>;
-    fn may_reach(&self, member: &str, agent: &str) -> Verdict;
-    fn reachable(&self, member: &str) -> Option<Reach>;
-    /// `Err` when the records of the crew cannot be read right now: that is no «no such agent».
-    fn agent(&self, id: &str) -> Result<Option<Agent>, ()>;
 }
 
 pub(crate) struct Engine {
@@ -242,8 +207,8 @@ impl Engine {
     }
 
     /// The person behind a link, by the server's records right now.
-    pub fn person(&self, member: &str, link: &Link) -> Option<Person> {
-        self.directory.person(member, link)
+    pub fn person(&self, member: &str) -> Option<Person> {
+        self.directory.person(member)
     }
 
     /// `auth.test` for a token: the workspace and the bot, or why not.

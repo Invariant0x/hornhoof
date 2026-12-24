@@ -1,8 +1,6 @@
+import type { Connector } from "#controls";
 import type { Copy } from "#locale";
 import type { Via } from "./workChatState";
-
-/** A messaging service's button: `setup` is not connected yet; `ready`, `linked` and `error` as the service says. */
-export type ServiceState = "setup" | "ready" | "linked" | "error";
 
 type Words = {
   chat: string;
@@ -45,7 +43,7 @@ type Words = {
   /** The label of a group line from a linked messenger. */
   via: Readonly<Record<Via, string>>;
   services: string;
-  serviceState: (state: Exclude<ServiceState, "setup">) => string;
+  serviceState: (state: Exclude<Connector["state"], "setup">) => string;
   unread: (count: number) => string;
 };
 

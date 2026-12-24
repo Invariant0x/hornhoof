@@ -258,7 +258,10 @@ export class ProjectClient<R extends Record<string, unknown>> {
             ...this.data.records,
             [key]: { revision: revisions[key], value: stored[key] ?? values[key] },
           };
-        if (!this.stopped && (previous !== credits || this.milestones !== oldCount)) this.subscriber?.(new Set());
+        // What the server stored differently is shown as it is, or the next write from the screen would take it back.
+        // A write still waiting carries the screen as it is now and brings its own answer.
+        const differs = new Set(this.writes > 1 ? [] : keys.filter((key) => stored[key] !== undefined));
+        if (!this.stopped && (differs.size || previous !== credits || this.milestones !== oldCount)) this.subscriber?.(differs);
         return true;
       } catch (error) {
         // Never apply a queued stale payload against a newer revision.

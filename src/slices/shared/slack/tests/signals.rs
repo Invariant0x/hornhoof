@@ -2,7 +2,6 @@
 //! reactions, each with what it is. Nothing is lost silently, and nothing of a stranger is kept.
 
 use super::super::{
-    engine::Verdict,
     model::State,
     web::{Live, WebApi, WebError, refused_file},
 };
@@ -88,7 +87,7 @@ async fn a_file_with_a_caption_arrives_with_its_content_and_metadata() {
 #[tokio::test]
 async fn a_file_in_a_department_channel_arrives_in_the_group() {
     let stand = anna();
-    stand.people.may_join("anna", "group:ops", Verdict::Allowed);
+    stand.people.may_join("anna", "group:ops", Some(true));
     let _ = stand.engine.change(|s| {
         let c = s.channels.entry("C1".into()).or_default();
         c.conversation = Some("group:ops".into());
@@ -486,7 +485,7 @@ async fn replies_from_before_the_connection_are_not_raised() {
 /// Anna's channel C1 carries the department `ops`; nothing was said there yet.
 fn quiet_department() -> Stand {
     let stand = anna_without_roots();
-    stand.people.may_join("anna", "group:ops", Verdict::Allowed);
+    stand.people.may_join("anna", "group:ops", Some(true));
     let _ = stand.engine.change(|s| {
         let c = s.channels.entry("C1".into()).or_default();
         c.conversation = Some("group:ops".into());

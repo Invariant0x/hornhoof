@@ -12,7 +12,6 @@ pub fn reach_of(agents: &[(&str, &str)], orchestrator: Option<&str>) -> Reach {
             .iter()
             .map(|(id, name)| ((*id).into(), (*name).into()))
             .collect(),
-        groups: vec![],
         orchestrator: orchestrator.map(str::to_owned),
     }
 }

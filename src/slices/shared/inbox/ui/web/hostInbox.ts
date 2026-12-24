@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { cleanText } from "#api";
-import { useLocale, type Language } from "#locale";
+import type { Language } from "#locale";
 import type { Connection, Directory, Member } from "@contract";
 import { createInbox, type HistoryEntry, type InboxController } from "./delivery";
 import { joinPrompts } from "./prompts";
@@ -158,11 +158,10 @@ export function useInboxDelivery({
   execution: ExecutionBridge;
   ports: HostInboxPorts;
 }) {
-  const { language } = useLocale();
   const t = ports.messages;
   const { activeAccount, agentContext, meetingToolPrompt, parseMeetingTurnReply } = ports;
-  const stateRef = useRef({ enabled, paused, directory, execution, language, t, onOwnerAction });
-  stateRef.current = { enabled, paused, directory, execution, language, t, onOwnerAction };
+  const stateRef = useRef({ enabled, paused, directory, execution, t, onOwnerAction });
+  stateRef.current = { enabled, paused, directory, execution, t, onOwnerAction };
 
   const inflightRef = useRef(new Set<AbortController>());
   const overridesRef = useRef(new Map<string, PromptOverride>());

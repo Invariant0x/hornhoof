@@ -43,7 +43,7 @@ export type Move = {
   modelReset: string;
   /** What the card shows while the move is under way; nothing when it is over. */
   mark: (id: string, value?: Moving[string]) => void;
-  /** Whether the screen is still open: a move waits for a turn only while it is. */
+  /** Whether the screen is still open: a move goes on only while it is. */
   open: () => boolean;
 };
 
@@ -61,12 +61,13 @@ async function whenFree<T>(move: Move, path: string, body: string, waiting?: () 
   }
 }
 
-/** The copy of the sign-in on the other computer. A turn in progress is waited for. */
+/** The copy of the sign-in on the other computer. A turn in progress is waited for. Nothing is answered once the screen
+ * is closed: what it knows of the crew is old by then, and written it would take newer changes back. */
 async function copy(move: Move, sub: Connection, to: string, person?: Member) {
   const body = JSON.stringify({ from: sub.machineId, to, profileId: sub.profileId });
   const waiting = () => move.mark(person?.id ?? sub.id, { to, waiting: true });
   const answer = await whenFree<{ profileId: string }>(move, "/api/shared/machines/sign-in", body, waiting);
-  return answer?.profileId;
+  return move.open() ? answer?.profileId : undefined;
 }
 
 /** F100: `sub` as part of `group`, so that the record written beside it is the same subscription. */

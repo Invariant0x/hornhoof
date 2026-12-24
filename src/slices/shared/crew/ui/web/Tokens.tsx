@@ -16,8 +16,6 @@ export function TokenReport({ tokens }: { tokens: TokenPeriods }) {
   const exact = new Intl.NumberFormat(language);
   const short = new Intl.NumberFormat(language, { notation: "compact", maximumFractionDigits: 1 });
   const spent = tokens.available && !!sum(tokens.all.input, tokens.all.output, tokens.all.cacheRead, tokens.all.cacheWrite);
-  // A first reading of a long history is not "nothing spent".
-  if (!spent && "counting" in tokens) return null;
   const names = [words.tokensIn, words.tokensOut, words.tokensCache];
   const tile = (label: string, { input, output, cacheRead, cacheWrite }: TokenSum) => {
     const parts = [input, output, sum(cacheRead, cacheWrite)];
