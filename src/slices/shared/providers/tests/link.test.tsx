@@ -109,6 +109,10 @@ test("model setup masks key inputs, keeps the typed key, and scrubs upstream err
   expect(shown).not.toContain("Bearer");
   // A check that ran out of time is not a wrong key or address: the model was slow, and may be tried again.
   expect(setupError(new ApiError(504, ""), setupCopy.ru)).toBe(setupCopy.ru.slow);
+  // A program on the ship's own computer that was not reached may listen there only.
+  const unreached = new ApiError(502, "");
+  expect(setupError(unreached, setupCopy.en, "http://localhost:11434/v1")).toContain(setupCopy.en.listen);
+  expect(setupError(unreached, setupCopy.en, "https://openrouter.ai/api/v1")).toBe(setupCopy.en.failed);
 });
 
 test("remote catalogs gate profile creation by allowNew while preserving existing profiles, a machine of the fleet, and local setup", () => {

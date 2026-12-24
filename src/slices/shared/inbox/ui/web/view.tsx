@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "#api";
-import { Button, Notice, Select, Loading } from "#controls";
+import { Button, Notice, Select, Loading, clockTime } from "#controls";
 import { useCopy, useLocale } from "#locale";
 import type { Directory, Feature } from "@contract";
 import type { InboxController, InboxLetter, InboxPage } from "./delivery";
@@ -58,7 +58,7 @@ function mergeUniqueLetters(
 export function formatTime(iso: string, language: string): string {
   const parsed = Date.parse(iso);
   if (Number.isNaN(parsed)) return iso;
-  return new Date(parsed).toLocaleTimeString(language, { hour: "2-digit", minute: "2-digit" });
+  return clockTime(parsed, language);
 }
 
 /** Where a letter comes from: the chat with a person, the lounge, a group; otherwise the source's own name. */

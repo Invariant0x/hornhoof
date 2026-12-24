@@ -18,7 +18,7 @@ import {
 import { availableConnections, operational } from "../ui/web/connectionFlow";
 import { candidate, female } from "../ui/web/avatars";
 import { suggestedName } from "../ui/web/catalog";
-import { canReportTo, confirmSubscription, localizeTeam, restoredCrew } from "../ui/web/staffing";
+import { canReportTo, confirmSubscription, leaders, localizeTeam, restoredCrew } from "../ui/web/staffing";
 import { connectionCopy } from "../ui/web/connectCopy";
 import { useCrewCopy } from "../ui/web/crewCopy";
 import View from "../ui/web/view";
@@ -235,12 +235,12 @@ test("hierarchy prevents cycles and supports optional absence of supervisor with
     { id: "lead", kind: "agent", name: "Sol", role: "Lead", subscriptionId: "s1", managerId: "mira" },
     { id: "spec", kind: "agent", name: "Uma", role: "Analyst", subscriptionId: "s1", managerId: "lead" },
   ];
-  expect(canReportTo(members, "mira", "lead")).toBe(false);
-  expect(canReportTo(members, "lead", "lead")).toBe(false);
-  expect(canReportTo(members, "lead", "spec")).toBe(false);
-  expect(canReportTo(members, "spec", "captain")).toBe(false);
-  expect(canReportTo(members, "spec", "mira")).toBe(true);
-  expect(canReportTo(members, "spec", "lead")).toBe(true);
+  expect(canReportTo({ members, subscriptions: [], machines: [] }, "mira", "lead")).toBe(false);
+  expect(canReportTo({ members, subscriptions: [], machines: [] }, "lead", "lead")).toBe(false);
+  expect(canReportTo({ members, subscriptions: [], machines: [] }, "lead", "spec")).toBe(false);
+  expect(canReportTo({ members, subscriptions: [], machines: [] }, "spec", "captain")).toBe(false);
+  expect(canReportTo({ members, subscriptions: [], machines: [] }, "spec", "mira")).toBe(true);
+  expect(canReportTo({ members, subscriptions: [], machines: [] }, "spec", "lead")).toBe(true);
 
   const sub: Connection = {
     id: "s1",
@@ -260,8 +260,16 @@ test("hierarchy prevents cycles and supports optional absence of supervisor with
     subscriptions: [sub],
     machines: [{ id: "pc", name: "Host", platform: "Linux", online: true }],
   };
-  expect(canReportTo(withoutMira.members, "spec", "lead")).toBe(true);
-  expect(canReportTo(withoutMira.members, "lead", "spec")).toBe(false);
+  expect(canReportTo(withoutMira, "spec", "lead")).toBe(true);
+  expect(canReportTo(withoutMira, "lead", "spec")).toBe(false);
+
+  const succeeded: Directory = { ...withoutMira, members: [...withoutMira.members, members[1]!], firstOfficer: "spec" };
+  expect(canReportTo(succeeded, "spec", "lead")).toBe(false);
+  expect(canReportTo(succeeded, "mira", "spec")).toBe(true);
+  expect(leaders(succeeded)).toContain("spec");
+  expect(leaders(succeeded)).not.toContain("mira");
+  const bare: Directory = { ...succeeded, members: [{ ...members[3]!, managerId: undefined }] };
+  expect(localizeTeam(bare, "en").members[0]!.skills).toContain("ops-meeting");
 
   const profileHtml = renderToStaticMarkup(
     <LocaleProvider initial="en">

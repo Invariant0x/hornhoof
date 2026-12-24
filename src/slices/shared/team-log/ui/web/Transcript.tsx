@@ -1,5 +1,5 @@
 import { useCopy } from "#locale";
-import { Button, DayLabel, MessageFoot, Select, Typing, dayStarts } from "#controls";
+import { Button, DayLabel, MessageFoot, ReceiptMark, Select, Typing, dayStarts } from "#controls";
 import { CornerDownRight, RotateCcw } from "lucide-react";
 import { Fragment, useState } from "react";
 import { useAtEnd } from "./atEnd";
@@ -8,7 +8,6 @@ import { lineState } from "./lineState";
 import { Avatar } from "./People";
 import { meetingKey } from "./meetingFiles";
 import { FileBody } from "./VoiceReply";
-import { ReceiptMark } from "./ReceiptMark";
 import type { Line, Runtime, Change } from "./meeting";
 import type { Snapshot } from "./engine";
 import s from "./meeting.module.css";

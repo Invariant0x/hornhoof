@@ -14,7 +14,7 @@ const en={
  bad:"Check the API format, base URL, model ID and key.",denied:"The provider rejected the key. Check your access.",
  funds:"The available balance is too low for this request.",budget:"The request cost cannot be bounded.",unknown:"Budget details are unavailable.",
  missing:"The selected model was not found.",busy:"A connection is already in progress.",limit:"The provider’s limit has been reached.",save:"Could not save the connection.",
- failed:"The model did not respond. Check the server address and try again.",slow:"The model did not answer in time. Try again: a large model may still be loading.",
+ failed:"The model did not respond. Check the server address and try again.",listen:"On Linux Ollama listens only on 127.0.0.1 by default. Set OLLAMA_HOST=172.17.0.1: the ship sees that address, the internet does not.",slow:"The model did not answer in time. Try again: a large model may still be loading.",
  device:"Enter this code on the Kimi sign-in page.",ag:"Paste only the authorization code from Google below.",
  code:"Authorization code",signIn:"Sign in to Antigravity",expired:"Sign-in timed out. Try again.",
  kimi:"Sign-in with a one-time code.",antigravity:"Sign-in with a Google account.",
@@ -30,7 +30,7 @@ export const setupCopy:Copy<typeof en>={
  bad:"Проверьте формат API, базовый адрес, модель и ключ.",denied:"Провайдер отклонил ключ. Проверьте доступ.",
  funds:"Недостаточно средств для запроса.",budget:"Нельзя ограничить стоимость запроса.",unknown:"Данные бюджета недоступны.",
  missing:"Не удалось найти выбранную модель.",busy:"Подключение уже выполняется.",limit:"Достигнут лимит провайдера.",save:"Не удалось сохранить подключение.",
- failed:"Модель не ответила. Проверьте адрес сервера и повторите попытку.",slow:"Модель не успела ответить. Повторите попытку: большая модель может ещё загружаться.",
+ failed:"Модель не ответила. Проверьте адрес сервера и повторите попытку.",listen:"На Linux Ollama по умолчанию слушает только 127.0.0.1. Задайте OLLAMA_HOST=172.17.0.1: этот адрес видит корабль, а интернет нет.",slow:"Модель не успела ответить. Повторите попытку: большая модель может ещё загружаться.",
  device:"Введите этот код на странице входа Kimi.",ag:"Вставьте ниже только код авторизации из Google.",
  code:"Код авторизации",signIn:"Войти в Antigravity",expired:"Время входа истекло. Повторите.",
  kimi:"Вход по одноразовому коду.",antigravity:"Вход через аккаунт Google.",
@@ -44,7 +44,7 @@ export const setupCopy:Copy<typeof en>={
  bad:"Confira o formato, o URL base, o modelo e a chave de API.",denied:"O provedor recusou a chave. Verifique seu acesso.",
  funds:"Saldo insuficiente para esta solicitação.",budget:"Não foi possível limitar o custo da solicitação.",unknown:"Os dados do orçamento estão indisponíveis.",
  missing:"Modelo não encontrado.",busy:"Já existe uma conexão em andamento.",limit:"O limite do provedor foi atingido.",save:"Não foi possível salvar a conexão.",
- failed:"O modelo não respondeu. Confira o endereço do servidor e tente novamente.",slow:"O modelo não respondeu a tempo. Tente novamente: um modelo grande pode ainda estar carregando.",
+ failed:"O modelo não respondeu. Confira o endereço do servidor e tente novamente.",listen:"No Linux o Ollama escuta só em 127.0.0.1 por padrão. Defina OLLAMA_HOST=172.17.0.1: a nave vê esse endereço, a internet não.",slow:"O modelo não respondeu a tempo. Tente novamente: um modelo grande pode ainda estar carregando.",
  device:"Informe este código na página de acesso do Kimi.",ag:"Cole abaixo só o código de autorização do Google.",
  code:"Código de autorização",signIn:"Entrar no Antigravity",expired:"O prazo de acesso expirou. Tente de novo.",
  kimi:"Acesso com código de uso único.",antigravity:"Acesso com a conta do Google.",
@@ -101,7 +101,10 @@ export function modelValues(form:HTMLFormElement,kind:ConfiguredKind){
  return {key,protocol:value("protocol"),baseUrl:value("baseUrl"),model:value("model")};
 }
 
-export function setupError(error:unknown,t:typeof en){
+/** `address` is what was typed: a program on the ship's own computer that was not reached may listen on its loopback only. */
+export function setupError(error:unknown,t:typeof en,address=""){
  const messages:Record<number,string>={400:t.bad,401:t.denied,402:t.funds,403:t.denied,404:t.missing,409:t.busy,422:t.budget,424:t.unknown,429:t.limit,500:t.save,504:t.slow};
- return error instanceof ApiError?(messages[error.status]??t.failed):t.failed;
+ const said=error instanceof ApiError?(messages[error.status]??t.failed):t.failed;
+ const own=/^https?:\/\/(127\.0\.0\.1|localhost)(?=[:/]|$)/i.test(address);
+ return own&&error instanceof ApiError&&error.status===502?said+" "+t.listen:said;
 }

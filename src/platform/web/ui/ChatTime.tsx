@@ -1,9 +1,32 @@
 import type { ReactNode } from "react";
-import { useLocale } from "#locale";
+import { Check, CheckCheck, Clock3 } from "lucide-react";
+import type { Receipt } from "@contract";
+import { useCopy, useLocale, type Copy } from "#locale";
 import { CutFrame } from "./controls";
 import s from "./chatTime.module.css";
 
 const known = (at: number | undefined): at is number => at !== undefined && Number.isFinite(at);
+
+export const clockTime = (at: number, language: string) =>
+  new Date(at).toLocaleTimeString(language, { hour: "2-digit", minute: "2-digit" });
+
+const receipts: Copy<Record<Receipt, string>> = {
+  en: { deferred: "In the queue", delivered: "Delivered", read: "Read" },
+  ru: { deferred: "В очереди", delivered: "Доставлено", read: "Прочитано" },
+  "pt-BR": { deferred: "Na fila", delivered: "Entregue", read: "Lida" },
+};
+
+/** One mark for delivered, two for read; the words are for a screen reader and the tooltip. */
+export function ReceiptMark({ receipt }: { receipt: Receipt }) {
+  const words = useCopy(receipts)[receipt];
+  const Icon = receipt === "deferred" ? Clock3 : receipt === "read" ? CheckCheck : Check;
+  return (
+    <span className={s.receipt} data-receipt={receipt} title={words}>
+      <Icon aria-hidden />
+      <span className={s.sr}>{words}</span>
+    </span>
+  );
+}
 
 /** The foot of a chat bubble: when the line was said, then what else is told of it. A line whose time is not known
     shows none. */
@@ -15,7 +38,7 @@ export function MessageFoot({ at, children }: { at?: number; children?: ReactNod
     <span className={s.foot}>
       {said && (
         <time dateTime={said.toISOString()} title={said.toLocaleString(language)}>
-          {said.toLocaleTimeString(language, { hour: "2-digit", minute: "2-digit" })}
+          {clockTime(said.getTime(), language)}
         </time>
       )}
       {children}

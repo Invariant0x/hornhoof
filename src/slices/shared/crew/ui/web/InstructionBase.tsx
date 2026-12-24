@@ -19,13 +19,13 @@ const page = 12;
  * a skill rewritten as the agent's own and a new one written. A profile is one id (its short instruction goes into the
  * prompt); it copies no skills. It edits the card's draft, saved with the card.
  */
-export function InstructionBase({ member, patch, rulesOpen = false }: Props & { rulesOpen?: boolean }) {
+export function InstructionBase({ member, patch, rulesOpen = false, officerId }: Props & { rulesOpen?: boolean; officerId?: string }) {
   const text = useCopy(profileCopy);
   const { language } = useLocale();
   const [query, search] = useState("");
   const [draft, edit] = useState<Draft>();
   const [problem, fail] = useState("");
-  const found = choiceOf(member, language, query);
+  const found = choiceOf(member, language, query, officerId);
   function save() {
     if (!draft) return;
     const outcome = editSkill(member, draft, "custom-" + uid(), text.own);
@@ -52,16 +52,16 @@ export function InstructionBase({ member, patch, rulesOpen = false }: Props & { 
           onKeyDown={(e) => e.key === "Enter" && e.preventDefault()}
         />
       </div>
-      <Profiles member={member} patch={patch} profiles={found.profiles} language={language} />
+      <Profiles member={member} patch={patch} profiles={found.profiles} language={language} officerId={officerId} />
       <Skills member={member} patch={patch} skills={found.skills} start={start} searching={!!query.trim()} initiallyOpen={rulesOpen} />
       {!found.profiles.length && !found.skills.length && <p className={s.hint}>{text.noResults}</p>}
     </div>
   );
 }
 
-function Profiles({ member, patch, profiles, language }: Props & { profiles: Profile[]; language: Language }) {
+function Profiles({ member, patch, profiles, language, officerId }: Props & { profiles: Profile[]; language: Language; officerId?: string }) {
   const text = useCopy(profileCopy);
-  const held = chosenProfiles(member);
+  const held = chosenProfiles(member, officerId);
   if (!profiles.length) return null;
   return (
     <section className={s.choices} aria-label={text.profiles}>
@@ -211,14 +211,14 @@ function SkillEditor({ draft, problem, edit, save }: { draft: Draft; problem: st
 }
 
 /** A removed or paused agent's profiles and skills, as words: nothing to switch. */
-export function HeldList({ member }: { member: Member }) {
+export function HeldList({ member, officerId }: { member: Member; officerId?: string }) {
   const text = useCopy(profileCopy);
   const { language } = useLocale();
   const skills = listedSkills(member, language);
   const names = (ids: string[], name: (id: string) => string | undefined) =>
     ids.map(name).filter((x): x is string => !!x);
   const groups: [string, string[]][] = [
-    [text.profiles, names(chosenProfiles(member), (id) => profileOf(id)?.[language][0])],
+    [text.profiles, names(chosenProfiles(member, officerId), (id) => profileOf(id)?.[language][0])],
     [text.rules, names(skillIds(member), (id) => skills.find((skill) => skill.id === id)?.label)],
   ];
   return groups

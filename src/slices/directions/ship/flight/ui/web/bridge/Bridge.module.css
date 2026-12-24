@@ -664,19 +664,6 @@
 .log > div[data-who="me"]:has(audio) {
   width: min(300px, 89%);
 }
-.receipt {
-  display: flex;
-  justify-content: flex-end;
-  color: #89a5bf;
-}
-.receipt[data-receipt="deferred"] { color: #f1c58a; }
-.receipt[data-receipt="read"] {
-  color: #9ae7ff;
-}
-.receipt svg {
-  width: 16px;
-  height: 16px;
-}
 /* The system's statuses stand under the log: no bubble, nobody's side. A long one scrolls in its own few lines so
    the log and the field keep their room; an empty region leaves the flow, so it adds no gap. */
 .thread .connection,

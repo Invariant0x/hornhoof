@@ -1,6 +1,5 @@
 import { labels } from "#locale";
 export const tr = labels({
-  "Ждёт": ["Waiting", "Na fila"],
   "Без подписки": ["No subscription", "Sem assinatura"],
   "Процессы остановлены, капитан.": ["Processes halted, Captain.", "Processos interrompidos, capitão."],
   "Такого отсека нет в проекте.": [
@@ -136,8 +135,6 @@ export const tr = labels({
   "Личный чат · ": ["Private chat · ", "Chat privado · "],
   "В сети": ["Online", "Online"],
   "Не в сети": ["Offline", "Offline"],
-  Доставлено: ["Delivered", "Entregue"],
-  Прочитано: ["Read", "Lida"],
   "Файл слишком большой.": ["The file is too large.", "O arquivo é grande demais."],
   "Для файла не осталось места.": ["No space left for the file.", "Não há espaço para o arquivo."],
   "На борту": ["Aboard", "A bordo"],

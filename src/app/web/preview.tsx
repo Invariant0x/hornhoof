@@ -419,7 +419,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     setPosts(next);
   };
   const rosterIds = useMemo(() => rosterOf(directory, gone), [directory, gone]);
-  const leaderIds = useMemo(() => leaders(directory.members), [directory.members]);
+  const leaderIds = useMemo(() => leaders(directory), [directory]);
   const { contacts, bridgeContacts, workingIds } = buildHostContacts({
     directory,
     roster,

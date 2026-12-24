@@ -59,8 +59,8 @@ test("the bridge marks your lines and says Offline as the Communications centre 
     }),
   );
   expect(out.match(/data-receipt="/g)).toHaveLength(2);
-  expect(out).toContain(tr("Доставлено"));
-  expect(out).toContain(tr("Прочитано"));
+  expect(out).toContain("Delivered");
+  expect(out).toContain("Read");
   expect(out).toContain(tr("Не в сети"));
 });
 

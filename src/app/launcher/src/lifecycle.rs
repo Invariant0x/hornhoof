@@ -819,6 +819,10 @@ pub fn open(d: &dyn Docker, after_start: &mut dyn FnMut()) -> crate::Result<()> 
     }
     if !browser(&url) {
         eprintln!("Could not open your browser. Open {url} manually.");
+        // The ship listens on this computer only: from another one the way in is an SSH tunnel.
+        eprintln!(
+            "From another computer: run `ssh -L {port}:127.0.0.1:{port} user@this-server` there, then open it."
+        );
     }
     Ok(())
 }

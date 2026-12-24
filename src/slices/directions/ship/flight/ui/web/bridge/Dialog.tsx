@@ -1,13 +1,12 @@
 import { tr } from "./labels";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ArrowUpRight } from "lucide-react";
-import { DayLabel, Markdown, MessageFoot, Notice, Typing, dayStarts } from "#controls";
+import { DayLabel, Markdown, MessageFoot, Notice, ReceiptMark, Typing, dayStarts } from "#controls";
 import type { BridgeVoice, Receipt } from "@contract";
 import panel from "../assets/bridge/panel.svg";
 import type { Contact, Transcript } from "./communications";
 import { latestReply, readThrough, useReadThrough } from "./radioPreview";
 import { fileRefusal, outgoing, wasSaved, type Log } from "./outgoing";
-import { ReceiptMark } from "./ReceiptMark";
 import styles from "./Bridge.module.css";
 
 export type Mode = "note" | "chat" | "hidden";

@@ -20,6 +20,7 @@ export function Persona({
   locked = false,
   initiallyOpen = false,
   rulesOpen = false,
+  officerId,
 }: {
   member: Member;
   patch: (next: Partial<Member>) => void;
@@ -28,6 +29,7 @@ export function Persona({
   initiallyOpen?: boolean;
   /** The specific rules' own row, folded by default. */
   rulesOpen?: boolean;
+  officerId?: string;
 }) {
   const text = useCopy(profileCopy);
   const [open, show] = useState(initiallyOpen);
@@ -36,7 +38,7 @@ export function Persona({
       {readOnly || locked ? (
         <div className={s.persona}>
           <p className={s.preview}>{member.prompt || text.noPrompt}</p>
-          <HeldList member={member} />
+          <HeldList member={member} officerId={officerId} />
         </div>
       ) : (
         <div className={s.persona}>
@@ -49,7 +51,7 @@ export function Persona({
             placeholder={text.promptHint}
             onChange={(e) => patch({ prompt: e.target.value })}
           />
-          <InstructionBase member={member} patch={patch} rulesOpen={rulesOpen} />
+          <InstructionBase member={member} patch={patch} rulesOpen={rulesOpen} officerId={officerId} />
         </div>
       )}
     </ToolRow>
