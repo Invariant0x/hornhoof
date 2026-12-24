@@ -26,6 +26,7 @@ pub(super) mod tests;
 /// The slice's one way to the disk and the environment; the files below reach it as `super::resources`.
 use super::super::{Dir, resources};
 use super::profiles::Target;
+use super::tags::Tags;
 use app_core::{
     activity::{self, State},
     pause,
@@ -230,10 +231,19 @@ impl Room {
         model.limits = gw.limits().await;
         let life_check = self.life.subscribe();
         let mut life_rx = self.life.subscribe();
+        let tag = rt.tags.line((self.profile.clone(), self.agent.clone()));
         let open_res = tokio::select! {
             res = timeout(
                 super::lane::CLIENT_START,
-                Session::open(&bin, self.archive.id(), model, &self.archive, work, &life_check),
+                Session::open(
+                    &bin,
+                    self.archive.id(),
+                    model,
+                    &self.archive,
+                    work,
+                    &life_check,
+                    &tag,
+                ),
             ) => Some(res),
             _ = fired(&mut life_rx) => None,
         };
@@ -320,11 +330,13 @@ impl Room {
             .then_some(schema)
             .flatten();
         gw.begin(turn_rx, response_schema);
+        let since = app_platform::processes::now();
         let mut guard = TurnGuard {
             cancel: turn_cancel.clone(),
             life: self.life.clone(),
             gateway: gw.clone(),
             session: session.clone(),
+            since,
             active: true,
         };
 
@@ -344,6 +356,7 @@ impl Room {
             // failing every prompt after. Killed here, so that no tool it started goes on.
             self.life.send_replace(true);
             session.stop().await;
+            session.end_started(since);
             cancel_activity.active = false;
             activity::report(&self.agent, State::Cancelled);
             return Err(StatusCode::CONFLICT);
@@ -497,6 +510,8 @@ struct TurnGuard {
     life: watch::Sender<bool>,
     gateway: Arc<Gateway>,
     session: Arc<Session>,
+    /// When the turn began: a drop of it ends what was started since.
+    since: u64,
     active: bool,
 }
 
@@ -506,9 +521,12 @@ impl Drop for TurnGuard {
             self.cancel.send_replace(true);
             let _ = self.gateway.end();
             self.life.send_replace(true);
-            let session = self.session.clone();
+            let (session, since) = (self.session.clone(), self.since);
             if let Ok(handle) = tokio::runtime::Handle::try_current() {
-                handle.spawn(async move { session.stop().await });
+                handle.spawn(async move {
+                    session.stop().await;
+                    session.end_started(since);
+                });
             }
         }
     }
@@ -586,6 +604,8 @@ pub(super) struct Runtime {
     custom_roots: Option<Dir>,
     /// How this runtime reads the addresses of its points; `None`: as the process does.
     host: Option<endpoint::HostMode>,
+    /// What the rooms' servers start is marked with.
+    tags: Tags<(String, String)>,
     #[cfg(test)]
     mock_upstream: Option<gateway::MockHandler>,
 }
@@ -868,6 +888,7 @@ impl Default for Runtime {
     fn default() -> Self {
         Self {
             profiles: StdMutex::new(HashMap::new()),
+            tags: Tags::default(),
             custom_roots: None,
             host: None,
             #[cfg(test)]
@@ -930,6 +951,7 @@ impl Runtime {
     pub(super) fn with_test_mock(handler: gateway::MockHandler) -> Self {
         Self {
             profiles: StdMutex::new(HashMap::new()),
+            tags: Tags::default(),
             custom_roots: None,
             host: None,
             mock_upstream: Some(handler),
@@ -942,6 +964,7 @@ impl Runtime {
         super::super::ensure_catalog();
         Self {
             profiles: StdMutex::new(HashMap::new()),
+            tags: Tags::default(),
             custom_roots: Some(base.try_clone().expect("test roots")),
             host: None,
             mock_upstream,
@@ -955,6 +978,7 @@ impl Runtime {
     pub(super) fn over(root: &Dir) -> std::io::Result<Self> {
         Ok(Self {
             profiles: StdMutex::new(HashMap::new()),
+            tags: Tags::default(),
             custom_roots: Some(root.try_clone()?),
             host: Some(endpoint::HostMode::Native),
             #[cfg(test)]
@@ -1199,6 +1223,8 @@ impl Runtime {
                 ctx.store
                     .forget(ctx.loc)
                     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                let profile = ctx.loc.profile();
+                self.tags.end(|(p, _)| p == profile);
                 Ok(json!({ "closed": true }))
             }
             "configure" => {
@@ -1619,6 +1645,11 @@ impl Runtime {
                 room.stop().await;
             }
         }
+    }
+
+    /// The agent is removed: what its rooms left running goes too.
+    pub(super) fn end_left(&self, agent: &str) {
+        self.tags.end(|(_, a)| a == agent);
     }
 
     /// The agent's room; held by the caller, so a replaced room is never mistaken for a kept one.

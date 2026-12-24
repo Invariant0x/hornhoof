@@ -61,3 +61,17 @@ test("why a waiting letter gets no answer is said in the status region, and only
   expect(statusOf(dialog("deferred"))?.[1]).toBe(`<p>${WHY}</p>`);
   expect(dialog("read")).not.toContain(WHY);
 });
+
+test("who does not write to the agent reads the history and gets no message field", () => {
+  const dialog = (closed: boolean) =>
+    renderToStaticMarkup(
+      createElement(Dialog, {
+        mode: "chat", change: () => undefined, notice: "", closed, reply: () => "", portrait: "/p.png",
+        person: { name: "Мира", role: "Координатор", subscription: "Claude", online: true }, floating: false, greeting: false,
+        messages: [{ who: "mira", body: "An answer of the agent." }], add: () => undefined,
+      }),
+    );
+  expect(dialog(true)).toContain("An answer of the agent.");
+  expect(dialog(true)).not.toMatch(/<form|<input/);
+  expect(dialog(false)).toContain("<input");
+});

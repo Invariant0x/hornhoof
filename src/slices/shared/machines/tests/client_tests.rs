@@ -925,3 +925,41 @@ async fn a_round_tells_the_shares_the_host_gives_now() {
     };
     assert_eq!(server.read(told).unwrap(), (40, 30, 6, 8192));
 }
+
+#[tokio::test]
+async fn the_command_waits_for_the_first_try_and_leaves_with_its_reason() {
+    let (_server_root, server) = fleet_server();
+    let (root, sent) = (Fixture::new(), Kept::default());
+    let machine = joining_computer(&root, &server, &sent);
+    let source = client::JoinSource::host(root.own(), env_of(&host_env()));
+    let waited = |machine: &Shared| {
+        let mut err = Vec::new();
+        let code = owner_cli::outcome(machine, std::time::Duration::ZERO, &mut err);
+        (code, String::from_utf8(err).unwrap())
+    };
+
+    // A code the server does not know.
+    let unknown = "A".repeat(43);
+    kept_by_the_owner(&machine, &server, &unknown);
+    assert_eq!(
+        client::begin(&machine, &source).await,
+        client::Begun::Refused
+    );
+    let (code, err) = waited(&machine);
+    assert_eq!(code, 65);
+    assert!(err.contains("the server did not take the join"), "{err}");
+    assert!(!err.contains(&unknown), "{err}");
+
+    // A new line forgets the old reason, and is done once the installation has joined.
+    let good = code_for(&server, "alice");
+    kept_by_the_owner(&machine, &server, &good);
+    assert_eq!(
+        client::begin(&machine, &source).await,
+        client::Begun::Joined
+    );
+    // What an earlier try was told does not count against a computer that has joined.
+    root.own()
+        .write(owner_cli::JOIN_WHY, b"an old reason", 0o600)
+        .unwrap();
+    assert_eq!(waited(&machine), (0, String::new()));
+}

@@ -60,7 +60,8 @@ export function MachineCapacity({ resources, detail = false }: { resources: Mach
     const Icon = memory ? MemoryStick : Cpu;
     const name = memory ? words.memory : "CPU";
     const capacity = (value: number) => format(value) + " " + (memory ? words.gib : cores(value));
-    const total = host || docker;
+    // Docker may report more processors than the hardware: the share is of the larger of the two.
+    const total = Math.max(host ?? 0, docker);
     const allocated = docker * share / 100;
     const fraction = total ? Math.min(100, allocated / total * 100) : 0;
     const percent = Math.round(fraction);

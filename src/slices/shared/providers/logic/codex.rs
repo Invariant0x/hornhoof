@@ -5,6 +5,7 @@
 //! inside `runtime::terminal::Viewer`. The Docker node is the execution boundary for subscription agents.
 use super::super::{Dir, Kind, Lent, TempDir, resources};
 use super::lane::hand_in;
+use super::tags::Tags;
 use super::{
     attachments::Image,
     console::Turn,
@@ -17,6 +18,7 @@ use super::{
     session,
 };
 use app_core::pause;
+use app_platform::processes::{MARK, end_marked, now};
 use axum::http::StatusCode;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
@@ -675,6 +677,8 @@ struct Server {
     task: StdMutex<Option<JoinHandle<()>>>,
     /// A2: what this line takes keys with, until the server goes.
     vault: Option<super::vault_line::VaultLine>,
+    /// The line's mark, which its app-server and TUI are started with.
+    tag: String,
 }
 
 impl Drop for Server {
@@ -684,6 +688,10 @@ impl Drop for Server {
 }
 
 impl PaneTarget for Server {
+    fn tag(&self) -> Option<&str> {
+        (!self.tag.is_empty()).then_some(&self.tag)
+    }
+
     fn dir(&self) -> &Dir {
         &self.socket
     }
@@ -892,12 +900,13 @@ impl Server {
         gate: Option<&Gate>,
         vault: Option<super::vault_line::VaultLine>,
         standing: &[String],
+        tag: &str,
     ) -> Result<Self, String> {
         let bin = session::codex_bin_path()?;
         if task.is_none() && gate.is_none() {
             session::private_dir(&target.home)?;
         }
-        let server = Self::connect(bin, target, prefs, lane_life, task, gate, vault).await?;
+        let server = Self::connect(bin, target, prefs, lane_life, task, gate, vault, tag).await?;
         server.open_thread(prefs, task, standing).await
     }
 
@@ -910,6 +919,7 @@ impl Server {
         task: Option<&TaskLine>,
         gate: Option<&Gate>,
         vault: Option<super::vault_line::VaultLine>,
+        tag: &str,
     ) -> Result<Self, String> {
         if *lane_life.borrow() {
             return Err(MSG_CANCELLED.to_string());
@@ -975,6 +985,9 @@ impl Server {
             Some(_) => socket_dir.clone(),
             None => work_dir.clone(),
         };
+        if !tag.is_empty() {
+            cmd.env(MARK, tag);
+        }
         cmd.envs(vault.iter().flat_map(|line| line.env()))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -1018,6 +1031,7 @@ impl Server {
             life: life_tx,
             task: StdMutex::new(None),
             vault,
+            tag: tag.to_owned(),
         };
 
         let deadline = Instant::now() + super::lane::CLIENT_START;
@@ -1334,6 +1348,7 @@ impl Server {
         struct ActiveTurnGuard<'a> {
             server: &'a Server,
             clean: bool,
+            since: u64,
         }
         impl Drop for ActiveTurnGuard<'_> {
             fn drop(&mut self) {
@@ -1342,6 +1357,8 @@ impl Server {
                     // Abort socket on cancelled/timed-out in-flight turn so next turn never reads stale events.
                     self.server.dead.store(true, Ordering::SeqCst);
                     self.server.life.send_replace(true);
+                    // The turn was stopped: its server is not used again, and what the turn started goes too.
+                    end_marked(self.since, None, |mark| mark == self.server.tag);
                 }
             }
         }
@@ -1350,6 +1367,7 @@ impl Server {
         let mut guard = ActiveTurnGuard {
             server: self,
             clean: false,
+            since: now(),
         };
 
         // 2. Send public displayMessage ONLY to turn/start. Never retry after sending.
@@ -1493,6 +1511,8 @@ struct Live {
 
 struct Lane {
     agent: String,
+    /// The mark of what the line's servers start; empty for a line of no manager.
+    tag: String,
     /// F91: the task's copy, lent; the line's server is entered into it (`Lent::enter`).
     /// `None`: the line without a task, in its own empty folder.
     copy: Option<TaskLine>,
@@ -1514,6 +1534,7 @@ impl Lane {
         let (life, _) = watch::channel(false);
         Self {
             agent,
+            tag: String::new(),
             copy,
             gate,
             prefs: StdMutex::new(prefs),
@@ -1599,7 +1620,8 @@ impl Lane {
         let task = self.copy.as_ref().map(|line| line.task.as_str());
         let vault = super::vault_line::VaultLine::open(&self.agent, task);
         let (copy, gate) = (self.copy.as_ref(), self.gate.as_ref());
-        let server = Server::launch(target, &prefs, &lane_life, copy, gate, vault, standing)
+        let tag = &self.tag;
+        let server = Server::launch(target, &prefs, &lane_life, copy, gate, vault, standing, tag)
             .await
             .map_err(|e| {
                 if e == COPY_MOVED {
@@ -1798,6 +1820,7 @@ pub(super) async fn turn(
             None,
             None,
             None,
+            "",
         )
         .await?;
         server.open_thread(&prefs, None, &[]).await
@@ -1865,6 +1888,8 @@ pub(super) struct Manager {
     access: Access,
     /// How a task's line ends its copy's mark (task-copies' `end_turn`; tests give theirs).
     marks: super::task_copy::Call,
+    /// What these lines' servers start is marked with.
+    tags: Tags<(String, String, Option<String>)>,
 }
 
 impl Default for Manager {
@@ -1883,6 +1908,7 @@ impl Manager {
             lanes,
             access,
             marks: super::task_copy::copies_op,
+            tags: Tags::default(),
         }
     }
 
@@ -1962,6 +1988,16 @@ impl Manager {
         end_lines(self.take(|(p, a, _)| a == agent && Some(p.as_str()) != keep));
     }
 
+    /// The agent is removed: what its lines left running goes too.
+    pub(super) fn end_left(&self, agent: &str) {
+        self.tags.end(|(_, a, _)| a == agent);
+    }
+
+    /// The sign-in is taken away: what the lines of the profile left running goes too.
+    pub(super) fn end_left_profile(&self, profile: &str) {
+        self.tags.end(|(p, _, _)| p == profile);
+    }
+
     /// Decision B: the hand-in of `agent`'s line on `task`, by the very function a CLI's lane calls. Never
     /// beside a turn of the line (`busy`); `None` when no Codex line works in the task's copy.
     pub(super) async fn hand_in(
@@ -2005,6 +2041,8 @@ impl Manager {
         for (_, lane) in gone {
             lane.stop().await;
         }
+        self.tags
+            .end(|(_, a, t)| a == agent && t.as_deref() == Some(task));
     }
 
     fn lane_of(&self, profile: &str, agent: &str, task: Option<&str>) -> Option<Arc<Lane>> {
@@ -2089,17 +2127,16 @@ impl Manager {
                 ),
             };
             let copy = task.map(|(_, line)| line);
-            let fresh = Arc::new(Lane::with_copy(agent.to_owned(), new_prefs, copy, gate));
+            let mut fresh = Lane::with_copy(agent.to_owned(), new_prefs, copy, gate);
+            fresh.tag = self.tags.line(key.clone());
+            let fresh = Arc::new(fresh);
             map.insert(key, fresh.clone());
             return Ok((fresh, old, true));
         }
 
-        let fresh = Arc::new(Lane::with_copy(
-            agent.to_owned(),
-            prefs,
-            task.map(|(_, line)| line),
-            gate,
-        ));
+        let mut fresh = Lane::with_copy(agent.to_owned(), prefs, task.map(|(_, line)| line), gate);
+        fresh.tag = self.tags.line(key.clone());
+        let fresh = Arc::new(fresh);
         map.insert(key, fresh.clone());
         Ok((fresh, None, true))
     }

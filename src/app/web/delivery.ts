@@ -79,6 +79,8 @@ export function useCommsHost(p: {
     : officerId && contacts[officerId] ? officerId : Object.keys(contacts)[0];
   const open = p.groups.id;
   const paused = p.paused || !p.canLink;
+  // Who does not write to agents directly has no message field, on the bridge and in the centre alike.
+  const closed = !!p.server && !p.canLink;
   const services = useServices(paused, p.connect);
   // Never the auto-picked contact: a narrow screen opens a conversation only when the address names it.
   const selected: Thread | undefined = open ? { kind: "group", id: open } : p.workId ? { kind: "direct", id: p.workId } : undefined;
@@ -123,12 +125,12 @@ export function useCommsHost(p: {
     actions: workContact === officerId ? p.actions : undefined,
     paused,
     groupPaused: p.paused,
-    closed: !!p.server && !p.canLink,
+    closed,
     connectors: services.connectors,
     servicePanel: services.panel,
     // To conversations: the address goes back to the conversation under the panel (one step back in history).
     onServiceBack: () => p.connect.open(undefined),
   };
-  const bridge = { inboxSummary: summary, onReadConversation: read };
+  const bridge = { inboxSummary: summary, onReadConversation: read, closed };
   return { key: userId ?? "local", unread: summary?.unread, plan: summary?.plan, why: summary?.why, reply, officerReply, bridge, workChat };
 }

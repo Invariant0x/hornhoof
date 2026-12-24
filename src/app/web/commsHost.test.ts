@@ -212,6 +212,8 @@ describe("useCommsHost: the groups of the Communications centre", () => {
     const member = hostOf({ ...deps, canLink: false }).workChat;
     expect(member.groupPaused).toBe(false);
     expect(member.paused).toBe(true);
+    // The bridge and the centre close the message field by one rule.
+    expect([member.closed, hostOf({ ...deps, canLink: false }).bridge.closed, hostOf(deps).bridge.closed]).toEqual([true, true, false]);
     const owner = hostOf(deps).workChat;
     expect([owner.paused, owner.groupPaused]).toEqual([false, false]);
     const pausedHost = hostOf({ ...deps, paused: true, canLink: false }).workChat;

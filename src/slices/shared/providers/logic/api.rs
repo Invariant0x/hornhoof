@@ -61,6 +61,8 @@ mod setup;
 mod setup_token;
 #[path = "staging.rs"]
 mod staging;
+#[path = "tags.rs"]
+mod tags;
 #[path = "task_copy.rs"]
 mod task_copy;
 #[path = "threshold.rs"]
@@ -205,7 +207,9 @@ impl Bridge {
     async fn stop_excluded(&self) {
         for agent in app_core::exclusion::excluded() {
             self.codex.forget_agent(&agent);
+            self.codex.end_left(&agent);
             self.runtime.forget_agent(&agent).await;
+            self.runtime.end_left(&agent);
         }
         self.lanes.revoke_excluded().await;
     }
@@ -229,6 +233,13 @@ impl Bridge {
         self.hub.forget(id);
         self.lanes.revoke_profile_later(id);
         self.codex.forget(id);
+    }
+    /// The subscription goes (deleted, signed out, moved away): unlike a new sign-in, it takes along what its
+    /// agents left running.
+    fn take_away(&self, id: &str) {
+        self.clear(id);
+        self.lanes.end_left(id);
+        self.codex.end_left_profile(id);
     }
 }
 type Shared = Arc<Bridge>;
@@ -907,7 +918,7 @@ async fn profiles_change(
         Err(error) => return upstream(error),
     };
     if let Some(id) = left {
-        state.clear(id)
+        state.take_away(id)
     }
     if value["action"] == "add" && value["kind"].as_str().is_some_and(runtime::keeps) {
         let mut draft = provider.draft.take();
@@ -993,8 +1004,12 @@ async fn move_sign_in(state: &Shared, delegated: bool, value: &Value) -> Respons
             .await
             .map(|()| json!({"id": id})),
     };
-    if value["action"] != "take" && done.is_ok() {
-        state.clear(id);
+    if done.is_ok() {
+        match value["action"].as_str() {
+            Some("take") => {}
+            Some("put") => state.clear(id),
+            _ => state.take_away(id),
+        }
     }
     match done {
         Ok(answer) => Json(answer).into_response(),

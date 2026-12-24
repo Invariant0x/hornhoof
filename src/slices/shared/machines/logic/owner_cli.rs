@@ -5,15 +5,20 @@
 //!   it (the book), or `{"door":null}` while the door is off. Nothing else of the choice (the network, the key) is told.
 //! - `join` takes one JSON object on stdin, `{"origin","server","code","fingerprint"?}`, checks it as the join line's grammar, and keeps it in
 //!   a file of the private folder (mode 0600) that the installation reads once, at its start, to join (step 2). The code is a secret: it is
-//!   in that file and in nothing else, never in an answer, a line of stderr or the journal.
+//!   in that file and in nothing else, never in an answer, a line of stderr or the journal. The command then waits for what the running
+//!   server made of its first try: it is done only when the installation has joined, and leaves with the server's reason otherwise.
 //!
-//! The codes: 0 done, 64 a usage error (the platform's), 65 refused (the input is not a join line, or this installation is in another fleet:
+//! The codes: 0 done, 64 a usage error (the platform's), 65 refused (the input is not a join line, the join failed, or this installation is
+//! in another fleet:
 //! the same fleet is done, nothing more is written), 73 the folder cannot be written. The first line of stderr says why in a fixed phrase.
 use super::{client::spelled, directory::Directory};
 use app_platform::facts::{OwnerCommand, ReadOwner};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::io::{Read, Write};
+use std::{
+    io::{Read, Write},
+    time::{Duration, Instant},
+};
 
 pub const COMMAND: OwnerCommand = OwnerCommand {
     name: "machines",
@@ -30,6 +35,10 @@ pub const REFUSED: i32 = 65;
 pub const STORAGE: i32 = 73;
 /// The file of the private folder that holds the join the owner asked for, until the installation has used it.
 pub const JOIN_FILE: &str = "join.json";
+/// Why the last try to join did not come through, in the words of the journal; the command reads it.
+pub const JOIN_WHY: &str = "join.why";
+/// How long the command waits for the first try: the server looks for the line every few seconds, and a door may be slow.
+const FIRST_TRY: Duration = Duration::from_secs(90);
 
 /// `app-server machines <sub> <rest…>` over the private folder of this installation.
 fn run(
@@ -44,7 +53,10 @@ fn run(
         .ok()
         .and_then(|own| Directory::open(&own, super::transport::https()).ok());
     match opened {
-        Some(dir) => run_on(&dir, sub, rest, stdin, stdout, &mut std::io::stderr()),
+        Some(dir) => match run_on(&dir, sub, rest, stdin, stdout, &mut std::io::stderr()) {
+            DONE if sub == "join" => outcome(&dir, FIRST_TRY, &mut std::io::stderr()),
+            code => code,
+        },
         None => {
             let _ = writeln!(
                 std::io::stderr(),
@@ -155,10 +167,33 @@ fn join(
         let _ = writeln!(stderr, "machines join: the line cannot be kept");
         return STORAGE;
     };
+    // The reason of an earlier try is not this line's.
+    let _ = dir.own.remove_file(JOIN_WHY);
     if dir.own.write(JOIN_FILE, &kept, 0o600).is_err() {
         let _ = writeln!(stderr, "machines join: the line cannot be kept");
         return STORAGE;
     }
     let _ = writeln!(stdout, "{}", json!({"join": "kept"}));
     DONE
+}
+
+/// What the server made of the kept line: done once the installation has joined, its reason if the first try failed.
+pub fn outcome(dir: &Directory, wait: Duration, stderr: &mut dyn Write) -> i32 {
+    let until = Instant::now() + wait;
+    loop {
+        // Joined, also by a later try: what an earlier one was told does not matter.
+        if matches!(dir.kept_client(), Ok(Some(_))) {
+            return DONE;
+        }
+        if let Ok(why) = dir.own.read(JOIN_WHY) {
+            return refused(stderr, &String::from_utf8_lossy(&why));
+        }
+        if Instant::now() >= until {
+            return refused(
+                stderr,
+                "the installation has not joined yet: see its journal",
+            );
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
 }

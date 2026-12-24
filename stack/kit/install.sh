@@ -21,7 +21,8 @@ kit=$(mktemp "${TMPDIR:-/tmp}/hornhoof.XXXXXXXX")
 trap 'rm -f "$kit"' EXIT
 echo "Hornhoof · Downloading the installer for ${os}-${arch}…" >&2
 zip=""
-status=$(curl --proto '=https' -fS --progress-bar "$site/kits/${os}-${arch}/hornhoof.sh" -o "$kit" -w '%{http_code}') || {
+# Silent: this small script may not be on the site, and GitHub is asked next without curl's error.
+status=$(curl --proto '=https' -fs "$site/kits/${os}-${arch}/hornhoof.sh" -o "$kit" -w '%{http_code}') || {
   if [ "$status" != 404 ]; then
     echo "Hornhoof · Could not download the installer for ${os}-${arch}." >&2
     exit 1

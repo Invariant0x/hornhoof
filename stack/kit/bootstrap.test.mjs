@@ -697,11 +697,11 @@ test("F69: the terminal command fetches the native kit and keeps the join code o
     const args = ["join", "https://ship.example", "ab".repeat(32), "C".repeat(43), "50", "100"];
     const script = readFileSync(join(KIT_DIR, "install.sh"), "utf8");
     writeFileSync(join(dir, "curl"), `#!/bin/sh
-[ "$4" = "--progress-bar" ] || exit 21
-[ "$5" = "${site}/kits/$EXPECTED/hornhoof.sh" ] || exit 22
-[ "$6" = "-o" ] || exit 23
+[ "$3" = "-fs" ] || exit 21
+[ "$4" = "${site}/kits/$EXPECTED/hornhoof.sh" ] || exit 22
+[ "$5" = "-o" ] || exit 23
 [ "$FAIL" != 1 ] || exit 22
-echo 'echo "$HORNHOOF_INSTANCE $*"' > "$7"
+echo 'echo "$HORNHOOF_INSTANCE $*"' > "$6"
 `, { mode: 0o755 });
     writeFileSync(join(dir, "uname"), '#!/bin/sh\nif [ "$1" = "-s" ]; then echo "$OS"; else echo "$CPU"; fi\n', { mode: 0o755 });
     // A shell under Rosetta calls an Apple Silicon Mac x86_64.

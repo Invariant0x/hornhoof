@@ -7,7 +7,7 @@ use super::{
     directory::{Directory, Remote},
     fleet::{SHARE_MAX, SHARE_MIN},
     machine,
-    owner_cli::{JOIN_FILE, Offer},
+    owner_cli::{JOIN_FILE, JOIN_WHY, Offer},
     protocol::{Command, Held, Host, Receipt, Share, valid_id, valid_name},
 };
 use serde::{Deserialize, Serialize};
@@ -233,12 +233,12 @@ pub async fn begin(dir: &Directory, source: &JoinSource) -> Begun {
     let (line, described) = ((source.line)(), (source.machine)());
     let (Some(line), Some(described)) = (line.as_ref(), described) else {
         if line.is_some() {
-            dir.client_note("the host did not say what this computer is: the join waits");
+            dir.join_failed("the host did not say what this computer is: the join waits");
         }
         return Begun::NoLine;
     };
     let Ok(parsed) = JoinLine::parse(line) else {
-        dir.client_note("the join line is not as the command spells it: nothing was done");
+        dir.join_failed("the join line is not as the command spells it: nothing was done");
         (source.used)();
         return Begun::Refused;
     };
@@ -252,15 +252,20 @@ pub async fn begin(dir: &Directory, source: &JoinSource) -> Begun {
             Begun::Joined
         }
         Err(refusal) => {
-            dir.client_note(&if refusal == Error::DOOR_KEY {
-                format!("ключ входа не тот, возьмите новую команду ({})", refusal.1)
-            } else {
-                format!("the server did not take the join ({})", refusal.1)
-            });
             // What did not reach the server is tried again with the same line; anything the server or this installation said no to is final.
             // A door that did not answer in time is one of the first: should it have taken the code, the next try is refused and ends it.
             let again = refusal == Error::UNREACHABLE
                 || (refusal == Error::TIMEOUT && parsed.fingerprint.is_some());
+            dir.join_failed(&if refusal == Error::DOOR_KEY {
+                format!("ключ входа не тот, возьмите новую команду ({})", refusal.1)
+            } else if again {
+                format!(
+                    "the server cannot be reached, the line is kept and will be tried again ({})",
+                    refusal.1
+                )
+            } else {
+                format!("the server did not take the join ({})", refusal.1)
+            });
             if !again {
                 (source.used)();
             }
@@ -301,9 +306,15 @@ pub async fn keep(
             continue;
         };
         dir.set_port(port.clone());
-        begin(&dir, &source).await;
+        let begun = begin(&dir, &source).await;
         if !matches!(dir.client(), Ok(Some(_))) {
-            tokio::time::sleep(PAUSE * 3).await;
+            // With no line the owner's `join` may be about to give one, and waits for what comes of it.
+            let pause = if begun == Begun::NoLine {
+                REPLY_PAUSE
+            } else {
+                PAUSE * 3
+            };
+            tokio::time::sleep(pause).await;
             continue;
         }
         match dir.client_round().await {
@@ -675,6 +686,11 @@ impl Directory {
                 _ => tokio::time::sleep(REPLY_PAUSE).await,
             }
         }
+    }
+    /// A join that did not come through: told to the journal, and to the command that waits for it.
+    fn join_failed(&self, why: &str) {
+        self.client_note(why);
+        let _ = self.own.write(JOIN_WHY, why.as_bytes(), 0o600);
     }
     /// A line of the journal of the client. Never a code, a key or a token. The line the client wrote last is not written again: a line
     /// that is refused every 30 s says so once, and a different line (the join went through, the server answers again) is written.

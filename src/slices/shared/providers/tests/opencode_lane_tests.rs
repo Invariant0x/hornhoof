@@ -755,6 +755,8 @@ async fn opencode_runs_in_the_lane_pane_in_the_copy_and_ends_with_it() {
     // The lane's folder, exactly OpenCode's variables.
     let mut want: BTreeSet<String> = lane.client_env().into_iter().map(|(k, _)| k).collect();
     want.extend(vault_names(&lane));
+    // The line's mark, given to the pane's program.
+    want.insert(app_platform::processes::MARK.to_owned());
     // What tmux adds is never OpenCode's own, so leaving it out above hides nothing the lane set.
     for added in TMUX_ADDS.iter().chain(SHELL_ADDS.iter()) {
         assert!(!want.contains(*added), "{added} is OpenCode's own");

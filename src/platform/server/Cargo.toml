@@ -22,7 +22,7 @@ base64 = "0.22"
 futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
 sha2 = "0.10"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
-rustix = { version = "1", features = ["fs"] }
+rustix = { version = "1", features = ["fs", "process"] }
 rquickjs = { version = "0.15", default-features = false, features = ["std"] }
 # The door of the machines (machine_door.rs): TLS 1.3 with a raw public key (RFC 7250) on the ring provider, the versions the lock already has.
 rustls = { version = "0.23", default-features = false, features = ["std", "ring", "tls12"] }

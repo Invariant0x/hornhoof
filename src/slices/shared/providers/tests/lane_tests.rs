@@ -9,7 +9,7 @@ use std::{fs, os::unix::fs::PermissionsExt};
 const HOUR: Duration = Duration::from_secs(3600);
 
 const STAND_IN: &str = r#"#!/usr/bin/python3
-import os, sys, json, time, tty, hashlib
+import os, sys, json, time, tty, hashlib, subprocess
 args = sys.argv[1:]
 def opt(name):
     return args[args.index(name) + 1] if name in args else None
@@ -81,6 +81,10 @@ while True:
             f.write(json.dumps(prompt, ensure_ascii=False) + "\n")
         write({"type": "user", "message": {"role": "user", "content": prompt}, "uuid": "u%d" % count})
         put("\r\n\x1b[32m> \x1b[0m" + prompt.split("\n")[0][:60] + "\r\n")
+        if "LEAVE" in prompt:
+            # A program left running in a session of its own, as a CLI's shell starts its commands.
+            left = subprocess.Popen(["sleep", "300"], start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            open(home + "/left", "w").write(str(left.pid))
         if "SLOW" in prompt:
             time.sleep(2)
         if "LIMIT" in prompt:
@@ -752,6 +756,70 @@ async fn a_turn_dropped_before_its_end_stops_the_cli_and_a_turn_that_returned_se
         keys(&rig).ends_with(b"\x1b") || keys(&rig)[before..].contains(&0x1b),
         "no Esc reached the CLI"
     );
+    lanes.revoke_profile(&rig.target.id).await;
+}
+
+/// The process runs still (a killed one that nobody has waited for yet does not).
+#[cfg(target_os = "linux")]
+fn running(pid: &str) -> bool {
+    fs::read_to_string(format!("/proc/{pid}/stat"))
+        .is_ok_and(|stat| !stat.rsplit_once(')').is_some_and(|s| s.1.starts_with(" Z")))
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_program_left_by_a_finished_turn_outlives_the_line_and_goes_with_its_removal() {
+    let rig = Rig::new("left");
+    let lanes = Lanes::default();
+    let (lane, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
+    lane.ask("LEAVE сервер").await.unwrap();
+    let left = rig.file_text("left").unwrap();
+    // An ordinary end of the line: idle, or another model.
+    lane.stop().await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(running(&left), "an ordinary end took the program");
+    // A new sign-in renews the lines; only the sign-in taken away takes what they left.
+    lanes.revoke_profile(&rig.target.id).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(running(&left), "a new sign-in took the program");
+    lanes.end_left(&rig.target.id);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!running(&left), "the removal left the program running");
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_stopped_turn_ends_what_it_started_and_keeps_the_cli() {
+    let rig = Rig::new("stopped");
+    let lanes = Lanes::default();
+    let (lane, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
+    let pid = lane.pid().await.expect("pane pid");
+    // What an earlier, finished turn left running is not this turn's.
+    lane.ask("LEAVE сервер").await.unwrap();
+    let earlier = rig.file_text("left").unwrap();
+    let asked = async {
+        let cut = Cut::new(&lane);
+        let _ = lane.ask("LEAVE SLOW долгая команда").await;
+        cut.over();
+    };
+    let started = async {
+        while rig
+            .file_text("left")
+            .is_none_or(|left| left.is_empty() || left == earlier)
+        {
+            tokio::time::sleep(POLL).await;
+        }
+    };
+    // The turn is dropped while the program runs, as a broken-off order drops it.
+    tokio::select! {
+        _ = asked => panic!("the turn ended before it was stopped"),
+        _ = started => {}
+    }
+    let left = rig.file_text("left").unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(!running(&left), "the stop left the program running");
+    assert!(running(&earlier), "the stop took an earlier turn's program");
+    assert_eq!(lane.pid().await, Some(pid), "the CLI itself stays");
     lanes.revoke_profile(&rig.target.id).await;
 }
 
