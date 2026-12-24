@@ -27,8 +27,8 @@ function phaseAfter(row: ClientVersion | undefined, line: ClientLine | null) {
 
 /**
  * Keeps the versions fresh and follows one press of the update button to its end: the line restarted, or the
- * update failed. The command is sent once per press, its end is only read. An update nobody pressed only changes
- * what is shown.
+ * update failed. The command is sent once per press, its end is only read. An update nobody pressed changes what
+ * is shown, and opens the line anew once the one seen on an older version is gone or runs the new one.
  */
 export function followClients(ports: ClientPorts, show: (view: ClientView) => void) {
   let view: ClientView = { clients: [], line: null, restarts: 0 };
@@ -61,12 +61,14 @@ export function followClients(ports: ClientPorts, show: (view: ClientView) => vo
       const clients = rows(answer.clients);
       const line = running(answer.line);
       let { pressed, restarts } = view;
+      const was = view.line;
+      const older = was && clients.find((c) => c.client === was.client && c.inUse !== was.version);
       if (pressed && pressed.phase !== "failed") {
         const { client } = pressed;
         const phase = phaseAfter(clients.find((c) => c.client === client), line);
         pressed = phase && { client, phase };
         if (!phase) restarts += 1;
-      }
+      } else if (older && !phaseAfter(older, line)) restarts += 1;
       set({ clients, line, pressed, restarts });
     }
     wait();

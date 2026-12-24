@@ -1,7 +1,7 @@
 //! F94: taking a newer client, against a registry and archives of the test's own.
 use super::*;
 use axum::{Router, extract::State, http::Uri};
-use std::{fs, sync::Mutex};
+use std::{fs, sync::Mutex, time::Duration};
 
 type Published = Arc<Mutex<(String, Vec<u8>, String)>>;
 
@@ -134,6 +134,12 @@ async fn a_newer_client_is_taken_only_whole_fit_and_fitting() {
     );
     assert_eq!(used(&updater).as_deref(), Some("1.0.3"));
     assert_eq!(shelf.record(Client::Claude).error.as_deref(), Some(UNFIT));
+    // A check that fails in between does not stay over the unfit version.
+    let registry = std::mem::replace(&mut updater.registry, "http://127.0.0.1:1".into());
+    assert!(updater.latest(Client::Claude).await.is_none());
+    updater.registry = registry;
+    assert!(updater.latest(Client::Claude).await.is_some());
+    assert_eq!(shelf.record(Client::Claude).error.as_deref(), Some(UNFIT));
     publish(&published, &work, "1.0.6", "1.0.6");
     assert_eq!(take(&updater).await, Ok(true), "the next version is tried");
 
@@ -154,7 +160,7 @@ async fn no_answer_is_tried_again(updater: &mut Updater, published: &Published, 
     publish(published, work, "1.0.7", "1.0.7");
     updater.trial = silent;
     for _ in 0..2 {
-        assert_eq!(take(updater).await, Err(UNFIT));
+        assert_eq!(take(updater).await, Err(SILENT));
         assert_eq!(
             updater.shelf.record(Client::Claude).unfit.as_deref(),
             Some("1.0.5")
@@ -165,8 +171,8 @@ async fn no_answer_is_tried_again(updater: &mut Updater, published: &Published, 
 
     publish(published, work, "1.0.8", "1.0.8");
     updater.trial = silent;
-    for _ in 0..3 {
-        assert_eq!(take(updater).await, Err(UNFIT));
+    for told in [SILENT, SILENT, UNFIT] {
+        assert_eq!(take(updater).await, Err(told));
     }
     updater.trial = passes;
     assert_eq!(
@@ -287,6 +293,62 @@ async fn an_unread_record_removes_no_version() {
         node: "/bin/sh".into(),
     };
     updater.sweep(Client::Claude, None);
+    assert_eq!(shelf.dir.list("claude").unwrap().len(), 1);
+}
+
+/// A load would remove the folder a download is filling: it waits for the client's turn.
+#[tokio::test]
+async fn nothing_is_loaded_while_a_download_runs() {
+    let temp = super::super::super::resources()
+        .temp_short("up-turn")
+        .unwrap();
+    let shelf = Arc::new(Shelf::new(temp.sub_create("shelf", 0o700).unwrap()));
+    shelf.dir.create_dir_all("claude/1.0.1", 0o700).unwrap();
+    let updater = Updater {
+        shelf: shelf.clone(),
+        registry: String::new(),
+        room: |_| true,
+        trial: passes,
+        image,
+        node: "/bin/sh".into(),
+    };
+    let download = shelf.fetching[Client::Claude as usize].lock().await;
+    let load = updater.load(Client::Claude, None, None);
+    let waited = tokio::time::timeout(Duration::from_millis(50), load).await;
+    assert!(waited.is_err());
+    assert_eq!(shelf.dir.list("claude").unwrap().len(), 1);
+    drop(download);
+    drop(updater.load(Client::Claude, None, None).await);
+    assert!(shelf.dir.list("claude").unwrap().is_empty());
+}
+
+/// A version whose record cannot be written is not put in use and does not stay on the disk.
+#[tokio::test]
+async fn a_version_that_cannot_be_written_down_is_removed() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = super::super::super::resources()
+        .temp_short("up-ro")
+        .unwrap();
+    let work = temp.join("work").unwrap();
+    let published = Published::default();
+    let shelf = Arc::new(Shelf::new(temp.sub_create("shelf", 0o700).unwrap()));
+    let updater = Updater {
+        shelf: shelf.clone(),
+        registry: registry(published.clone()).await,
+        room: |_| true,
+        trial: passes,
+        image,
+        node: "/bin/sh".into(),
+    };
+    publish(&published, &work, "1.0.1", "1.0.1");
+    assert_eq!(take(&updater).await, Ok(true));
+    publish(&published, &work, "1.0.2", "1.0.2");
+    let root = temp.join("shelf").unwrap();
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o500)).unwrap();
+    let ended = take(&updater).await;
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(ended, Err(DOWNLOAD));
+    assert_eq!(used(&updater).as_deref(), Some("1.0.1"));
     assert_eq!(shelf.dir.list("claude").unwrap().len(), 1);
 }
 

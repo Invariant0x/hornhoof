@@ -287,7 +287,7 @@ export type ClientVersion = {
   error: string | null;
 };
 /** The agent's running CLI line: the version it was started with. */
-export type ClientLine = { client: ClientName; version: string; busy: boolean };
+export type ClientLine = { client: ClientName; version: string };
 export type ClientUpdates = {
   clients: readonly ClientVersion[];
   /** `null`: the agent has no line running. */

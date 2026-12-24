@@ -483,12 +483,13 @@ export function createLiveChannel(request: LiveRequest, options?: LiveOptions): 
             }
             const next = take();
             if (next) {
+              // Known at once: a connection lost meanwhile is attached again with this size.
+              sentSize = next;
               const result = await exchange(
                 { action: "resize", connection, cols: next.cols, rows: next.rows },
                 cursor,
               );
               if (typeof result === "string") return result;
-              sentSize = next;
               cursor = result.cursor;
               if (result.final) return "final";
               empty = 0;

@@ -333,19 +333,10 @@ export function LinkForm({
     });
   }
 
+  // Leaving the form ends its attempt at the server, with or without a connection to wait for.
   function cancel() {
-    if (!pending) {
-      action.current?.abort();
-      onCancel();
-      return;
-    }
-    void run(async (signal) => {
-      await request(endpoint + "/cancel", pending.ticket, signal);
-      if (signal.aborted) return;
-      ticket.current = undefined;
-      show(undefined);
-      onCancel();
-    });
+    action.current?.abort();
+    onCancel();
   }
 
   function remove() {

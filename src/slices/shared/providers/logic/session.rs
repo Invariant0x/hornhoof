@@ -75,7 +75,7 @@ fn rig_of(path: &Path) -> Option<(Dir, PathBuf)> {
 }
 
 /// `HORNHOOF_CODEX_BIN` when the host grants and sets it, else the installed place.
-fn codex_bin() -> PathBuf {
+pub(super) fn codex_bin() -> PathBuf {
     super::super::resources()
         .env_path("HORNHOOF_CODEX_BIN")
         .ok()
@@ -191,30 +191,4 @@ pub(super) async fn signed_in(target: &Target, runtime: &Runtime) -> Result<bool
         return Ok(false);
     }
     Err(MSG_RUN.to_string())
-}
-
-pub(super) async fn disconnect(target: &Target, runtime: &Runtime) -> Result<(), String> {
-    if runtime::keeps(&target.kind) {
-        runtime
-            .call(target, "setup", "forget", serde_json::json!({}))
-            .await
-            .map_err(|_| "OpenCode unavailable")?;
-        return super::staging::disconnect(&target.home);
-    }
-    if native::handles(&target.kind) {
-        return super::staging::disconnect(&target.home);
-    }
-    if target.kind == "claude" {
-        return super::staging::disconnect(&target.home);
-    }
-    let out = run(target, &["logout"]).await?;
-    if out.status.success() {
-        return Ok(());
-    }
-    // Выход из уже неавторизованной сессии не считается ошибкой.
-    if signed_in(target, runtime).await? {
-        Err("Не удалось отключить подписку".to_string())
-    } else {
-        Ok(())
-    }
 }

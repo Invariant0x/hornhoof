@@ -202,6 +202,7 @@ esac
     let tmux_bin = temp.join("tmux");
     fs::write(&tmux_bin, tmux).unwrap();
     fs::set_permissions(&tmux_bin, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(codex_bin.with_file_name("codex-code-mode-host"), []).unwrap();
     let out = std::process::Command::new(&exe)
         .arg("--exact")
         .arg(&test)

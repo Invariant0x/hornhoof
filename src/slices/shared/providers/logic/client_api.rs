@@ -3,7 +3,7 @@
 use super::super::resources;
 use super::client_trial;
 use super::client_update::{DOWNLOAD, Trial, Updater, Verdict};
-use super::clients::{self, Client, triple};
+use super::clients::{self, Client, Downloading, triple};
 use super::lane::Cli;
 use super::{Shared, fail, lane, profiles, read_object};
 use app_platform::documents;
@@ -69,7 +69,7 @@ fn lane_of(client: Client) -> Option<Cli> {
         Client::Kimi => Some(Cli::Kimi),
         Client::OpenCode => Some(Cli::OpenCode),
         Client::Antigravity => Some(Cli::Antigravity),
-        // A task's Codex line ends by its idle time and the next one takes the new version.
+        // A Codex line on another file is ended by its own reaper once it is at no turn.
         Client::Codex => None,
     }
 }
@@ -125,18 +125,14 @@ async fn renew(state: &Shared, client: Client) {
     }
 }
 
-/// One client: its newest release asked, taken when newer, and the lanes on the old one replaced.
-async fn take_newest(state: &Shared, updater: &Updater, client: Client) {
-    let Some(_downloading) = updater.shelf.start(client) else {
-        return;
-    };
-    let Some(release) = updater.latest(client).await else {
-        return;
-    };
-    // The record keeps why it was not taken.
-    if updater.take(client, release).await == Ok(true) {
-        renew(state, client).await;
+/// One client, under the `Downloading` the caller took: its newest release asked, taken when newer, and the
+/// lanes on an older file replaced.
+async fn take_newest(state: &Shared, updater: &Updater, client: Client, _downloading: Downloading) {
+    if let Some(release) = updater.latest(client).await {
+        // The record keeps why it was not taken.
+        let _ = updater.take(client, release).await;
     }
+    renew(state, client).await;
 }
 
 /// Which clients a connected subscription runs: only those are downloaded by themselves.
@@ -160,14 +156,8 @@ pub(super) fn keep_current(state: &Shared) {
         let Some(updater) = updater() else { return };
         for client in Client::ALL {
             let image = updater.image_version(client).await;
-            let shelf = updater.shelf.clone();
-            let _ = tokio::task::spawn_blocking(move || {
-                shelf.load(client, image.as_deref());
-                if let (None, Some(pin)) = (image, clients::pin(client)) {
-                    shelf.drop_older(client, &pin.version);
-                }
-            })
-            .await;
+            let pinned = clients::pin(client).filter(|_| image.is_none());
+            drop(updater.load(client, image, pinned.map(|p| p.version)).await);
         }
         // The clients of the subscriptions here that the image does not hold, before anyone asks for a line.
         for kind in profiles::kinds_in_use() {
@@ -175,7 +165,9 @@ pub(super) fn keep_current(state: &Shared) {
         }
         while let Some(state) = weak.upgrade() {
             for client in wanted() {
-                take_newest(&state, &updater, client).await;
+                if let Some(downloading) = updater.shelf.start(client) {
+                    take_newest(&state, &updater, client, downloading).await;
+                }
             }
             drop(state);
             tokio::time::sleep(AGAIN).await;
@@ -185,16 +177,13 @@ pub(super) fn keep_current(state: &Shared) {
 
 async fn row(updater: &Updater, client: Client) -> Value {
     let record = updater.shelf.record(client);
-    // One look at the shelf: a download put in use meanwhile must not give the source without its version.
-    let (in_use, source) = match updater.shelf.placed(client) {
-        Some(kept) => (Some(kept.version), "downloaded"),
-        None => (updater.image_version(client).await, "image"),
-    };
+    let in_use = updater.in_use(client).await;
     let newer = record.available.as_deref().and_then(triple) > in_use.as_deref().and_then(triple);
     let state = match () {
         // Also the first download of a client the image does not hold, which is no update.
         _ if updater.shelf.busy(client) => "downloading",
-        _ if record.error.is_some() => "failed",
+        // With nothing newer and a version in use, there is nothing an old error stands for.
+        _ if record.error.is_some() && (newer || in_use.is_none()) => "failed",
         _ if !updatable(client) => "unsupported",
         _ if newer => "available",
         _ => "current",
@@ -202,11 +191,9 @@ async fn row(updater: &Updater, client: Client) -> Value {
     json!({
         "client": client.name(),
         "inUse": in_use,
-        "source": source,
         "available": record.available,
         "state": state,
         "error": record.error.filter(|_| state == "failed"),
-        "checkedAt": record.checked,
     })
 }
 
@@ -246,14 +233,14 @@ async fn line(state: &Shared, updater: &Updater, agent: &str) -> Value {
         Some(cli) => state.lanes.line(agent, cli, Some(&current)).await,
         None => state.codex.line(agent, &current),
     };
-    let Some((file, busy)) = running else {
+    let Some(file) = running else {
         return Value::Null;
     };
     let version = match updater.shelf.version_at(&file) {
         Some(version) => Some(version),
         None => updater.image_version(client).await,
     };
-    json!({ "client": client.name(), "version": version, "busy": busy })
+    json!({ "client": client.name(), "version": version })
 }
 
 pub(super) async fn versions(
@@ -309,23 +296,22 @@ pub(super) async fn update(
         );
     };
     match updater() {
-        Some(updater) => answer(state, updater, client, &agent).await,
+        Some(updater) => answer(state, updater, client).await,
         None => unavailable(),
     }
 }
 
-/// The publisher is asked at once; a newer version is taken behind the answer.
-async fn answer(state: Shared, updater: Updater, client: Client, agent: &str) -> Response {
-    let mut lane = "none";
-    // The one button to try again: the download goes on behind the answer.
-    if missing(client) {
-        tokio::spawn(ready(client));
-        let mut row = row(&updater, client).await;
-        row["state"] = "downloading".into();
-        row["lane"] = lane.into();
-        return Json(row).into_response();
-    }
-    if updatable(client) {
+/// The publisher is asked behind the answer: what became of it is read by `client-versions`, which shows
+/// `downloading` from this answer on.
+async fn answer(state: Shared, updater: Updater, client: Client) -> Response {
+    // The one button to try again.
+    if resources().in_container() && !updater.present(client) {
+        let shown = updater.shelf.start(client);
+        tokio::spawn(async move {
+            let _shown = shown;
+            let _ = ready(client).await;
+        });
+    } else if updatable(client) {
         let Some(downloading) = updater.shelf.start(client) else {
             return refused(
                 StatusCode::CONFLICT,
@@ -333,42 +319,9 @@ async fn answer(state: Shared, updater: Updater, client: Client, agent: &str) ->
                 "Этот клиент уже скачивается",
             );
         };
-        let release = updater.latest(client).await;
-        let in_use = updater.in_use(client).await;
-        let unfit = updater.shelf.record(client).unfit;
-        let newer = release.filter(|r| {
-            triple(&r.version) > in_use.as_deref().and_then(triple)
-                && unfit.as_ref() != Some(&r.version)
-        });
-        let cli = lane_of(client);
-        if let Some(release) = newer {
-            let has = match cli {
-                Some(cli) => state.lanes.has(agent, cli).await,
-                None => false,
-            };
-            let mut row = row(&updater, client).await;
-            row["lane"] = if has { "pending" } else { "none" }.into();
-            tokio::spawn(async move {
-                let _downloading = downloading;
-                if updater.take(client, release).await == Ok(true) {
-                    renew(&state, client).await;
-                }
-            });
-            return Json(row).into_response();
-        }
-        drop(downloading);
-        if let (Some(cli), Some(file)) = (cli, clients::downloaded(client)) {
-            lane = match state.lanes.behind(agent, cli, &file).await {
-                Some(true) => "after_turn",
-                Some(false) => "restarted",
-                None => "none",
-            };
-            renew(&state, client).await;
-        }
+        tokio::spawn(async move { take_newest(&state, &updater, client, downloading).await });
     }
-    let mut row = row(&updater, client).await;
-    row["lane"] = lane.into();
-    Json(row).into_response()
+    Json(json!({})).into_response()
 }
 
 #[cfg(test)]

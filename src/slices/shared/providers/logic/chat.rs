@@ -310,9 +310,6 @@ pub(super) fn opencode_call(kind: &str, body: &Value, prompt: &str) -> Value {
     {
         call["model"] = json!(model)
     }
-    if let Some(level) = body["effort"].as_str() {
-        call["effort"] = json!(level)
-    }
     if kind == "local_model"
         && let Some(schema) = body.get("responseSchema")
     {
@@ -582,7 +579,7 @@ mod tests {
         let chosen = json!({"model": "gpt-5-mini", "effort": "low"});
         assert_eq!(
             opencode_call("api", &chosen, "Привет"),
-            json!({"prompt": "Привет", "model": "gpt-5-mini", "effort": "low"})
+            json!({"prompt": "Привет", "model": "gpt-5-mini"})
         );
         // Other OpenCode profiles take no model from a chat at all.
         assert!(

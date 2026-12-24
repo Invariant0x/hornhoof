@@ -44,7 +44,7 @@ import {
   type Item,
   type Tab,
 } from "./directory";
-import { entries } from "./entries";
+import { entries, withItsOthers } from "./entries";
 import { PHONES } from "./aboard";
 import { connectionStatus, signsIn } from "./catalog";
 import Editor from "./Editor";
@@ -333,7 +333,7 @@ export function Detail({ data, item, go, edit, change, locked, machineResources,
         </div>
       )}
       {"provider" in item && <Usage key={item.id} {...{ data, item, change, locked, onSignIn }} />}
-      {"provider" in item && loadTokens && <Tokens key={"tokens " + item.id} account={item} load={loadTokens} />}
+      {"provider" in item && loadTokens && <Tokens key={"tokens " + item.id} accounts={withItsOthers(data.subscriptions, item)} load={loadTokens} />}
       {resources && <MachineCapacity resources={resources} detail />}
       {"online" in item ? (
         <Section title={words.deviceSubscriptions} count={owned.length}>
@@ -480,8 +480,8 @@ export default function View({
   );
   const choosing = tab === "subscriptions" && screen === "add";
   const editing = screen === "add" || screen === "edit";
-  /** Writes the crew and answers what became of it: `true` kept, `false` refused, nothing when unknown. */
-  async function change(next: Directory, message: string) {
+  /** The host answers with the write it started; the shared contract types that answer as nothing. */
+  function write(next: Directory): unknown {
     if (locked) return undefined;
     const synced = {
       ...next,
@@ -491,11 +491,14 @@ export default function View({
           : member,
       ),
     };
-
-    // The host answers with the write it started; the shared contract types that answer as nothing.
-    return saves.report(onChange?.(synced), { saved: message, refused: words.notSaved });
+    return onChange?.(synced);
   }
-  const computers = useComputerMove({ data, change, say: refuse, stay: (text) => lastAction(text, false, true), onLive, canLink });
+  /** Writes the crew and answers what became of it: `true` kept, `false` refused, nothing when unknown. */
+  const change = async (next: Directory, message: string) =>
+    locked ? undefined : saves.report(write(next), { saved: message, refused: words.notSaved });
+  const changeMoved = (next: Directory, message: string) =>
+    saves.follow(write(next), { saved: message, refused: words.notSaved });
+  const computers = useComputerMove({ data, change: changeMoved, say: refuse, stay: (text) => lastAction(text, false, true), onLive, canLink });
   const openCard = cardOf(tab, screen, selected);
   const otherCard = tab !== "members" && (screen === "detail" || screen === "edit") ? selected : undefined;
   const tree = screen === "list" || tab === "members"; // the members' tree stays beside an open card

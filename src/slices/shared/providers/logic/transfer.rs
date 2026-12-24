@@ -5,8 +5,8 @@
 use super::super::runtime::endpoint::own_computer;
 use super::super::setup;
 use super::{
-    MAX_PROFILES, Profile, Runtime, Target, granted, load, now_week, runtime, safe_id, save,
-    target_for, writing,
+    Profile, Runtime, Target, granted, load, now_week, room, runtime, safe_id, save, target_for,
+    writing,
 };
 use axum::http::StatusCode;
 use serde_json::{Map, Value, json};
@@ -140,12 +140,10 @@ pub(in super::super) async fn put(body: &Value, runtime: &Runtime) -> Result<(),
     if !safe_id(&id) || id == "main" || name.is_empty() || name.chars().count() > 40 {
         return Err(FAILED.into());
     }
-    let (there, count) = {
-        let m = load()?;
-        (m.profiles.iter().any(|p| p.id == id), m.profiles.len())
-    };
-    if !there && count >= MAX_PROFILES {
-        return Err("Можно создать не более 10 профилей".into());
+    let before = load()?;
+    let there = before.profiles.iter().any(|p| p.id == id);
+    if !there {
+        room(&before)?;
     }
     let profile = Profile {
         id,
@@ -178,27 +176,24 @@ pub(in super::super) async fn put(body: &Value, runtime: &Runtime) -> Result<(),
     save(&m)
 }
 
-/// Takes the sign-in off this computer once it is at work on another: the profile goes whole; the main one stays in the
-/// list, without its files, to be signed in again.
+/// Takes the sign-in off this computer once it is at work on another, as a deletion does.
 pub(in super::super) async fn drop_sign_in(id: &str, runtime: &Runtime) -> Result<(), String> {
-    if id != "main" {
-        let delete = json!({"action": "delete", "id": id});
-        return super::change(&delete, &mut None, runtime, true)
-            .await
-            .map(|_| ());
-    }
+    let delete = json!({"action": "delete", "id": id});
+    super::change(&delete, &mut None, runtime, true)
+        .await
+        .map(|_| ())
+}
+
+/// The main profile without the files of its sign-in.
+pub(super) fn sign_out_main() -> Result<(), String> {
     let m = load()?;
-    let profile = m
-        .profiles
-        .iter()
-        .find(|p| p.id == id)
-        .ok_or("Профиль не найден")?;
-    let t = target_for(profile)?;
+    let main = m.profiles.iter().find(|p| p.id == "main");
+    let t = target_for(main.ok_or("Профиль не найден")?)?;
     let (dir, rel) = granted(&t.home).ok_or(FAILED)?;
     for name in read_files(&t)?.keys() {
         dir.remove_file(rel.join(name)).map_err(|_| FAILED)?;
     }
-    super::set_connected(id, false)
+    super::set_connected("main", false)
 }
 
 #[cfg(test)]

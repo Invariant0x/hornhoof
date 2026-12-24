@@ -16,4 +16,8 @@ it("finds the record of the same account, whose profile on another computer has 
   } as unknown as Directory;
   const item = record("b", "local", "main");
   expect(await twinOf(team, item, "main", (machine) => "/api/" + machine)).toBe(far);
+  // The computer itself has the account too: its own record comes first, whatever stands before it.
+  const here = record("c", "local", "p1");
+  vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ profiles: ["main", "p1"].map((id) => ({ id, account: "one" })) })));
+  expect(await twinOf({ ...team, subscriptions: [far, here] }, item, "main", (machine) => "/api/" + machine)).toBe(here);
 });

@@ -8,6 +8,13 @@ export type Entry = { id: string; records: [Connection, ...Connection[]] };
 export const sameSubscription = (a: Connection, b: Connection) =>
   a.id === b.id || (!!a.group && a.group === b.group && a.ownerId === b.ownerId && a.provider === b.provider);
 
+/** Every record of the subscription `item` is of, itself last: while the others are taken off, its card stays open and
+ * a refusal is read on it. */
+export const withItsOthers = (list: Connection[], item: Connection) => [
+  ...list.filter((s) => s.id !== item.id && sameSubscription(s, item)),
+  item,
+];
+
 /** The rows of `list`, in the order their first records stand, each with its records by computer. */
 export function entries(data: Directory, list: Connection[]): Entry[] {
   const rows: Entry[] = [];

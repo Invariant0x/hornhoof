@@ -4,7 +4,7 @@ import { Trash2 } from "lucide-react";
 import type { Connection, CrewPanelProps, Directory } from "@contract";
 import { useCrewCopy } from "./crewCopy";
 import { assignedTo, itemName, withoutSubscriptions } from "./directory";
-import { sameSubscription } from "./entries";
+import { withItsOthers } from "./entries";
 import styles from "./crew.module.css";
 
 type Props = {
@@ -21,9 +21,9 @@ export async function takeOff(data: Directory, records: Connection[], remove: Pr
   const gone: string[] = [];
   try {
     for (const record of records) {
-      // The main profile of a computer cannot be deleted there, and a computer that is no longer listed has none.
+      // A computer that is no longer listed has none.
       const there = data.machines.some((m) => m.id === record.machineId);
-      if (there && record.profileId && record.profileId !== "main") await remove(record);
+      if (there && record.profileId) await remove(record);
       gone.push(record.id);
     }
   } catch (failure) {
@@ -40,7 +40,7 @@ export function RemoveSubscription({ data, item, change, locked, remove, done }:
   const [error, setError] = useState("");
   const latest = useRef(data);
   latest.current = data;
-  const records = data.subscriptions.filter((s) => sameSubscription(s, item));
+  const records = withItsOthers(data.subscriptions, item);
   const left = records.reduce((sum, s) => sum + assignedTo(data, s.id).length, 0);
   async function confirm() {
     setBusy(true);

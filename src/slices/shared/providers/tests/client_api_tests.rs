@@ -1,4 +1,5 @@
 //! F94: the versions and the update button are the local owner's only.
+use super::super::client_update::UNFIT;
 use super::*;
 use app_core::access::{Access, Delegated, Principal};
 use std::sync::Arc;
@@ -31,6 +32,36 @@ async fn only_the_local_owner_reads_versions_and_asks_for_an_update() {
     }
 }
 
+/// F94: an error stands only while there is something it failed for.
+#[tokio::test]
+async fn a_row_has_failed_only_when_something_is_left_to_fail() {
+    let temp = resources().temp_short("row").unwrap();
+    let shelf = temp.sub_create("shelf", 0o700).unwrap();
+    let updater = Updater {
+        shelf: Arc::new(clients::Shelf::new(shelf)),
+        registry: String::new(),
+        room: |_| true,
+        trial: |_, _| Box::pin(async { Verdict::Fit }),
+        image: |_| "/nonexistent/client".into(),
+        node: "/nonexistent/node".into(),
+    };
+    updater.shelf.keep_image_version(Client::Claude, "1.0.0");
+    for (error, available, unfit, state) in [
+        (DOWNLOAD, None, None, "current"),
+        (DOWNLOAD, Some("2.0.0"), None, "failed"),
+        (UNFIT, Some("1.0.0"), Some("1.0.0"), "current"),
+    ] {
+        let record = clients::Record {
+            error: Some(error.into()),
+            available: available.map(str::to_owned),
+            unfit: unfit.map(str::to_owned),
+            ..Default::default()
+        };
+        updater.shelf.save(Client::Claude, &record).unwrap();
+        assert_eq!(row(&updater, Client::Claude).await["state"], state);
+    }
+}
+
 /// F94: Antigravity's publisher gives no checksums: the button asks it for nothing.
 #[tokio::test]
 async fn antigravity_is_never_asked_for_a_newer_version() {
@@ -43,19 +74,14 @@ async fn antigravity_is_never_asked_for_a_newer_version() {
         registry: format!("http://{}", listener.local_addr().unwrap()),
         room: |_| true,
         trial: |_, _| Box::pin(async { Verdict::Fit }),
-        image: |_| "/nonexistent/client".into(),
+        image: |_| "/bin/true".into(),
         node: "/nonexistent/node".into(),
     };
 
-    let response = answer(Shared::default(), updater, Client::Antigravity, "mira").await;
-    let body = axum::body::to_bytes(response.into_body(), 4096)
-        .await
-        .unwrap();
-    let row: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(
-        (&row["state"], &row["lane"]),
-        (&json!("unsupported"), &json!("none"))
-    );
+    let response = answer(Shared::default(), updater.clone(), Client::Antigravity).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    // Nothing runs behind the answer either.
+    assert!(!updater.shelf.busy(Client::Antigravity));
     let asked = listener.accept().unwrap_err();
     assert_eq!(asked.kind(), std::io::ErrorKind::WouldBlock);
 }

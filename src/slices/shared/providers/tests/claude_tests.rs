@@ -1,6 +1,5 @@
 // Only the temporary fixture executable below is launched. No user home,
 // real command, account or network is required.
-use super::super::staging::disconnect;
 use super::*;
 use serde_json::json;
 use std::os::unix::fs::PermissionsExt;
@@ -158,8 +157,6 @@ async fn private_login_can_be_cancelled_retried_and_used_without_tools() {
     assert!(!link.contains(TOKEN));
     drop(cancelled);
     assert!(client.signed_in(&home).await.unwrap());
-    disconnect(&home).unwrap();
-    assert!(!home.exists());
     fs::write(root.join("tested"), []).unwrap();
 }
 
@@ -224,6 +221,7 @@ echo 'Logged in using ChatGPT'
         )
         .unwrap();
         fs::set_permissions(&codex, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::write(root.0.join("codex-code-mode-host"), []).unwrap();
         let execution = std::process::Command::new(env::current_exe().unwrap())
             .arg("--exact")
             .arg(std::thread::current().name().unwrap())
@@ -273,16 +271,9 @@ echo 'Logged in using ChatGPT'
     assert_eq!(profiles::target(None).unwrap().id, "main");
     for attempt in 0..13 {
         let body = json!({"action":"add","kind":"claude","name":"Lee"});
-        let added = read(
-            profiles_change(
-                State(state.clone()),
-                None,
-                None,
-                Body::from(body.to_string()),
-            )
-            .await,
-        )
-        .await;
+        let added =
+            read(profiles_change(State(state.clone()), None, Body::from(body.to_string())).await)
+                .await;
         let id = added["active"].as_str().unwrap();
         assert_eq!(profiles::list(&state.runtime).await.unwrap(), empty);
         let ticket = json!({"expectedProfile":id,"attempt":format!("local-attempt-{attempt:04}")});
@@ -371,16 +362,7 @@ echo 'Logged in using ChatGPT'
         "checked"
     );
     let body = json!({"action":"add","kind":"plan","name":"Unfinished"});
-    read(
-        profiles_change(
-            State(state.clone()),
-            None,
-            None,
-            Body::from(body.to_string()),
-        )
-        .await,
-    )
-    .await;
+    read(profiles_change(State(state.clone()), None, Body::from(body.to_string())).await).await;
     let standalone = read(operate(state, json!({}), Operation::Start, false).await).await;
     assert_eq!(standalone["status"], "connected");
     fs::write(root.join("tested"), []).unwrap();

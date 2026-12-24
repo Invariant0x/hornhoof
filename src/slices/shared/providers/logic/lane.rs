@@ -257,7 +257,17 @@ pub(super) fn claude_record(line: &str) -> Option<Record> {
     };
     match v["type"].as_str()? {
         "user" | "attachment" => {
-            let (_, tool) = blocks(claude_said(&v)?);
+            let (said, tool) = blocks(claude_said(&v)?);
+            // Written by the CLI itself at an Esc, "… for tool use" too: the turn is over, with no answer.
+            if said.starts_with("[Request interrupted by user") {
+                return Some(Record::Assistant {
+                    text: String::new(),
+                    message: None,
+                    stop: None,
+                    error: true,
+                    split: false,
+                });
+            }
             (!tool).then_some(Record::User)
         }
         "assistant" => {
@@ -375,6 +385,10 @@ pub(super) fn fold(records: &[Record]) -> Progress {
         };
         answering = true;
         if error {
+            // An Esc after a message that ended with its words takes nothing from the reply.
+            if text.is_empty() && matches!(tail, Tail::Stopped { texted: true }) {
+                return Progress::Done(reply_of(joined(&parts)));
+            }
             let lower = text.to_lowercase();
             let limit = ["limit", "429", "overloaded", "quota"]
                 .iter()
@@ -1585,49 +1599,29 @@ impl NativeLane {
 
     /// Puts `text` into the CLI's input as one bracketed paste, with no Enter.
     async fn insert(&self, text: &str) -> Result<(), String> {
-        let buffer = format!("hh-{}", &self.session[..8]);
-        let ok = terminal::run(
-            self,
-            &["load-buffer", "-b", &buffer, "-"],
-            Some(text.as_bytes()),
-        )
-        .await
-        .is_some();
-        // -p: bracketed paste, so the TUI takes newlines as text; -r: keep them as line feeds (tmux
-        // would turn them into carriage returns); -d: drop the buffer afterwards. First the pane
-        // leaves any mode of tmux: tmux 3.6a held a paste in a mode (F66).
-        let ok = ok
-            && terminal::run(
-                self,
-                &[
-                    "copy-mode",
-                    "-q",
-                    "-t",
-                    terminal::SESSION,
-                    ";",
-                    "paste-buffer",
-                    "-p",
-                    "-r",
-                    "-d",
-                    "-b",
-                    &buffer,
-                    "-t",
-                    terminal::SESSION,
-                ],
-                None,
-            )
+        // Bracketed, so the TUI takes newlines as text.
+        terminal::put_in(self, text.as_bytes(), true)
             .await
-            .is_some();
-        if !ok {
-            return Err(self.failed("the message was not pasted"));
+            .map_err(|why| self.failed(&why))
+    }
+
+    /// [`NativeLane::submit`]; a line that failed at it ends: the words may stand in its input, and the next letter
+    /// would go after them.
+    async fn paste(&self, text: &str) -> Result<(), String> {
+        let done = self.submit(text).await;
+        if done
+            .as_ref()
+            .is_err_and(|e| super::consent::refused(e).is_none())
+        {
+            self.stop().await;
         }
-        Ok(())
+        done
     }
 
     /// The text and its Enter. A CLI at its input draws the paste; a menu somebody left open ignores it, and the
     /// Enter would choose its marked line. So no Enter goes until the screen is another one: with the same
     /// screen the line waits for the owner (`other`).
-    async fn paste(&self, text: &str) -> Result<(), String> {
+    async fn submit(&self, text: &str) -> Result<(), String> {
         let size = super::consent::size(self).await;
         let before = super::consent::picture(self).await;
         self.insert(text).await?;
@@ -1751,7 +1745,7 @@ impl NativeLane {
         }
         if let Err(error) = self.paste(text).await {
             // Without its Enter nothing was submitted: no reply is to be waited for.
-            abandon.armed = super::consent::refused(&error).is_none();
+            abandon.armed = false;
             return Err(error);
         }
         let reply = self.read_reply(start, &mut abandon).await;
@@ -2658,9 +2652,14 @@ impl Lanes {
         }
     }
 
-    /// Ends lanes nobody has used for a long time, except those with a reply running.
+    /// Ends lanes nobody has used for a long time, except those with a reply running or an open terminal, and
+    /// the ones that serve no further turn as soon as theirs is over, watched or not.
     pub(super) async fn reap(&self) {
-        self.end_where(|_, lane| lane.idle_for() >= IDLE).await;
+        self.end_where(|_, lane| {
+            (lane.spent.load(Ordering::SeqCst) && !lane.unfinished())
+                || (lane.idle_for() >= IDLE && !terminal::watched(lane))
+        })
+        .await;
     }
 
     /// The lines of finished tasks end at once: nobody speaks in them again, and each would keep its memory
@@ -2734,15 +2733,15 @@ impl Lanes {
         }
     }
 
-    /// The picked lanes serve no further turn. An idle one ends now; one in the middle of a turn finishes it
-    /// and is replaced at its next.
+    /// The picked lanes serve no further turn. An idle one ends now; one in the middle of a turn, also one its
+    /// request left behind, finishes it and ends after ([`Lanes::reap`], or the next turn).
     async fn retire(&self, pick: impl Fn(&Key, &NativeLane) -> bool) {
         self.revoke_where(|key, lane| {
             if !pick(key, lane) {
                 return false;
             }
             lane.spent.store(true, Ordering::SeqCst);
-            !lane.busy()
+            !lane.unfinished()
         })
         .await;
     }
@@ -2760,21 +2759,14 @@ impl Lanes {
             .await;
     }
 
-    /// Whether the agent has a lane of this client.
-    pub(super) async fn has(&self, agent: &str, cli: Cli) -> bool {
-        let map = self.map.lock().await;
-        map.iter()
-            .any(|((_, of, ..), lane)| of == agent && lane.cli == cli)
-    }
-
-    /// The agent's running lane of this client, one on another file than `current` before the others:
-    /// its file and whether a turn is in progress.
+    /// The file of the agent's running lane of this client, one on another file than `current` before the
+    /// others.
     pub(super) async fn line(
         &self,
         agent: &str,
         cli: Cli,
         current: Option<&Path>,
-    ) -> Option<(PathBuf, bool)> {
+    ) -> Option<PathBuf> {
         let found: Vec<_> = {
             let map = self.map.lock().await;
             map.iter()
@@ -2786,19 +2778,10 @@ impl Lanes {
         for lane in found {
             let behind = Some(lane.program()) != current;
             if (running.is_none() || behind) && lane.alive().await {
-                running = Some((lane.program().to_owned(), lane.busy()));
+                running = Some(lane.program().to_owned());
             }
         }
         running
-    }
-
-    /// Whether the agent's lane of this client runs another file than `file`: `Some(true)` in the middle of
-    /// a turn.
-    pub(super) async fn behind(&self, agent: &str, cli: Cli, file: &Path) -> Option<bool> {
-        let map = self.map.lock().await;
-        map.iter()
-            .find(|((_, of, ..), l)| of == agent && l.cli == cli && l.program() != file)
-            .map(|(_, lane)| lane.busy())
     }
 
     /// Every lane of a profile ends (profile changed, removed, signed in again, forgotten).

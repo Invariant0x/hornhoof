@@ -263,15 +263,7 @@ fn parameters(v: &Value) -> Result<Request, StatusCode> {
         "read" => !typing && open && req.cursor.is_some_and(|c| c >= 0),
         "resize" => !typing && open && req.cols.is_some() && req.rows.is_some(),
         "detach" => !typing && open,
-        "facts" => {
-            !typing
-                && !open
-                && req.cursor.is_none()
-                && req.cols.is_none()
-                && req.rows.is_none()
-                && !req.takeover
-        }
-        "screen" => {
+        "facts" | "screen" => {
             !typing
                 && !open
                 && req.cursor.is_none()
@@ -366,11 +358,6 @@ fn stamp(mut reply: Value, caller: Caller) -> Value {
     reply
 }
 
-/// The contract name of a profile's kind.
-fn kind_name(t: &Target) -> &str {
-    &t.kind
-}
-
 async fn lookup(state: &Shared, t: &Target, agent: &str) -> Found {
     if let Some(cli) = lane::Cli::of(&t.kind) {
         return match state.lanes.status(&t.id, agent, cli).await {
@@ -451,7 +438,7 @@ fn answer(t: &Target, agent: &str, s: Shown) -> Value {
         "state": s.state,
         "profileId": t.id,
         "agentId": agent,
-        "kind": kind_name(t),
+        "kind": t.kind,
         "cols": s.cols,
         "rows": s.rows,
         "historyLines": s.history,
@@ -1049,7 +1036,7 @@ impl View<'_> {
             }
             _ => out["cursor"] = json!(0),
         }
-        let kind = kind_name(self.t).to_owned();
+        let kind = self.t.kind.clone();
         slots.lock().await.insert(
             self.key.clone(),
             Slot {

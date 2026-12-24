@@ -159,7 +159,6 @@ pub(super) struct Record {
     /// A version whose trial gave no answer, and how many times: the next run tries it again.
     pub unanswered: Option<(String, u8)>,
     pub available: Option<String>,
-    pub checked: Option<u64>,
     pub error: Option<String>,
 }
 

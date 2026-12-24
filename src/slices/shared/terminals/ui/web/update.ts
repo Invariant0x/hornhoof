@@ -21,6 +21,7 @@ const failures: Record<string, keyof Words> = {
   client_update_integrity: "updateIntegrity",
   client_update_no_space: "updateNoSpace",
   client_update_unfit: "updateUnfit",
+  client_update_silent: "updateUnfit",
 };
 
 export type CliVersion = {

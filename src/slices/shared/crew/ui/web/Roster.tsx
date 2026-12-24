@@ -364,11 +364,13 @@ const textOf = (node: ReactNode) => (typeof node === "string" ? node : undefined
 /** F100: the row of a subscription and of a computer: what it is, how it is, what runs together with it and the
  * agents of that, listed under the row by a press on their badge. `children` is the rest of the row. */
 function Row({
-  data, moves, target, icon, title, subtitle, onTitle, status, lines, opened, toggle, after, children,
+  data, moves, target, row, icon, title, subtitle, onTitle, status, lines, opened, toggle, after, children,
 }: {
   data: Directory;
   moves?: Transfers;
   target: string;
+  /** The records the row stands for, when it stands for several. */
+  row?: readonly string[];
   icon: ReactNode;
   title: string;
   subtitle: ReactNode;
@@ -391,7 +393,7 @@ function Row({
     </span>
   );
   return (
-    <CutFrame as="article" className={css.account} {...moves?.target(target)}>
+    <CutFrame as="article" className={css.account} {...moves?.target(target, row)}>
       <div className={css.record}>
         {onTitle ? <button type="button" className={css.openMachine} onClick={onTitle}>{name}</button> : name}
         <span className={css.state} data-on={status.ok} data-warn={status.warn}>
@@ -463,6 +465,7 @@ export function ConnectionRow({
       data={data}
       moves={moves}
       target={item.id}
+      row={records.map((s) => s.id)}
       icon={<ProviderMark provider={item.provider} />}
       title={displayName(item)}
       subtitle={providerSubtitle(item, words.localModel)}

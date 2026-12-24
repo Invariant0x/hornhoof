@@ -39,10 +39,8 @@ export function displayName(account: Pick<Connection, "name" | "provider">) {
 }
 
 const fold = (value: string) => value.normalize("NFKC").trim().toLowerCase();
-export function hasName(data: Directory, name: string, except?: string) {
-  return data.subscriptions.some(
-    (account) => account.id !== except && fold(displayName(account)) === fold(name),
-  );
+export function hasName({ subscriptions }: Pick<Directory, "subscriptions">, name: string) {
+  return subscriptions.some((account) => fold(displayName(account)) === fold(name));
 }
 
 export function draftFor(data: Directory, provider: string) {

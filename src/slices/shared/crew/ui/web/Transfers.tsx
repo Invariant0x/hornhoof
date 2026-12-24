@@ -101,8 +101,10 @@ export function useTransfers({ data, field, targets, source, locked, change, say
       onDragEnd: clear,
     };
   }
-  function target(id: string) {
-    const eligible = member && canMove(member, id);
+  /** `row`: the records a row stands for. An agent of one of them is at home there, whichever `id` is. */
+  function target(id: string, row?: readonly string[]) {
+    const home = !!member && !!row?.includes(source(member));
+    const eligible = member && !home && canMove(member, id);
     return {
       "data-target": eligible ? (hover === id ? "ready" : "available") : undefined,
       onDragOver(event: DragEvent) {
@@ -133,7 +135,7 @@ export function useTransfers({ data, field, targets, source, locked, change, say
         event.stopPropagation();
         clear();
         if (eligible) move(member, id);
-        else if (field === "subscriptionId" && !locked) {
+        else if (field === "subscriptionId" && !locked && !home) {
           const why = refusedDrop(targets, id, member.name, words, carry && words.moveOffline);
           if (why) say?.(why);
         }

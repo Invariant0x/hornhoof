@@ -14,7 +14,7 @@ use super::super::{Dir, Kind};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-const FILE: &str = "tokens.json";
+pub(super) const FILE: &str = "tokens.json";
 const HOUR: u64 = 3600;
 const DAY: u64 = 24 * HOUR;
 /// Older hours go into `old`: the longest period is 30 days back from a midnight up to a day ago.

@@ -71,6 +71,13 @@ pub(in super::super) fn watched(t: &dyn PaneTarget) -> bool {
     at.is_some_and(|at| at.elapsed() < VIEWER_IDLE_TTL)
 }
 
+/// As if the person had left this pane longer than [`VIEWER_IDLE_TTL`] ago.
+#[cfg(test)]
+pub(in super::super) fn look_away_for_test(t: &dyn PaneTarget) {
+    let mut looked = LOOKED.lock().unwrap_or_else(|e| e.into_inner());
+    looked.remove(t.dir().path());
+}
+
 /// tmux session name inside every private socket.
 pub(in super::super) const SESSION: &str = NAME;
 /// Scrollback lines kept for every pane.

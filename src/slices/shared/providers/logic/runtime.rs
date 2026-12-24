@@ -45,7 +45,6 @@ use std::{
     time::{Duration, Instant},
 };
 use store::{Checkpoints, Location, Roots, Store};
-use terminal::Viewer;
 use tokio::{
     sync::{Mutex, watch},
     time::timeout,
@@ -109,7 +108,6 @@ async fn fired(rx: &mut watch::Receiver<bool>) {
 struct Live {
     gateway: Option<Arc<Gateway>>,
     session: Option<Arc<Session>>,
-    pane: Option<Arc<Viewer>>,
     place: Option<super::capacity::Place>,
     /// The client's file this room was opened with.
     client: Option<PathBuf>,
@@ -152,7 +150,6 @@ impl Room {
             live: Mutex::new(Live {
                 gateway: None,
                 session: None,
-                pane: None,
                 place: None,
                 client: None,
             }),
@@ -435,132 +432,6 @@ impl Room {
         Ok(json!({ "reply": clean, "unprimed": unprimed, "model": model }))
     }
 
-    /// The old attach/read/resize/detach protocol, kept for the tests of the viewer itself.
-    #[cfg(test)]
-    async fn terminal(&self, rt: &Runtime, work: &Dir, op: &str, data: &Value) -> Response {
-        self.touch();
-        if op == "attach" {
-            let (gw, session) = match self.open(rt, work).await {
-                Ok(pair) => pair,
-                Err(status) => {
-                    activity::report(Source::Terminal, &self.agent, State::Failure);
-                    return Err(status);
-                }
-            };
-            let takeover = data["takeover"].as_bool().unwrap_or(false);
-            let cols = data["cols"]
-                .as_u64()
-                .and_then(|n| u16::try_from(n).ok())
-                .unwrap_or(0);
-            let rows = data["rows"]
-                .as_u64()
-                .and_then(|n| u16::try_from(n).ok())
-                .unwrap_or(0);
-            let mut live = self.live.lock().await;
-            if *self.life.borrow() {
-                activity::report(Source::Terminal, &self.agent, State::Failure);
-                return Err(StatusCode::NOT_FOUND);
-            }
-            if let Some(existing) = &live.pane {
-                if !takeover && !existing.stale(Instant::now()) {
-                    return Err(StatusCode::CONFLICT);
-                }
-                if let Some(old) = live.pane.take() {
-                    old.close().await;
-                }
-            }
-            let redactor = self.redactor(&gw, &session);
-            let viewer =
-                match Viewer::attach(session.clone(), cols, rows, redactor, self.life.subscribe())
-                    .await
-                {
-                    Ok(v) => Arc::new(v),
-                    Err(status) => {
-                        activity::report(Source::Terminal, &self.agent, State::Failure);
-                        return Err(status);
-                    }
-                };
-            let id = viewer.id().to_string();
-            let (c, r) = viewer.dimensions();
-            live.pane = Some(viewer);
-            activity::report(Source::Terminal, &self.agent, State::Working);
-            return Ok(json!({
-                "connectionId": id,
-                "cursor": 0,
-                "data": "",
-                "write": false,
-                "closed": false,
-                "cols": c,
-                "rows": r,
-            }));
-        }
-
-        let conn_id = data["connectionId"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .ok_or(StatusCode::BAD_REQUEST)?;
-        let viewer = {
-            let mut live = self.live.lock().await;
-            if *self.life.borrow() || live.session.is_none() {
-                return Err(StatusCode::NOT_FOUND);
-            }
-            if op == "detach" {
-                let Some(existing) = live.pane.as_ref().filter(|v| v.id() == conn_id) else {
-                    return Err(StatusCode::NOT_FOUND);
-                };
-                let id = existing.id().to_string();
-                let taken = live.pane.take();
-                drop(live);
-                if let Some(v) = taken {
-                    v.close().await;
-                }
-                activity::report(Source::Terminal, &self.agent, State::Finished);
-                return Ok(json!({ "closed": true, "connectionId": id, "write": false }));
-            }
-            live.pane
-                .as_ref()
-                .filter(|v| v.id() == conn_id)
-                .cloned()
-                .ok_or(StatusCode::NOT_FOUND)?
-        };
-
-        if op == "read" {
-            let cursor = data["cursor"].as_i64().ok_or(StatusCode::BAD_REQUEST)?;
-            let packet = viewer.read(cursor).await?;
-            self.touch();
-            if packet.closed {
-                let mut live = self.live.lock().await;
-                if live.pane.as_ref().is_some_and(|v| v.id() == viewer.id()) {
-                    live.pane = None;
-                }
-                activity::report(Source::Terminal, &self.agent, State::Offline);
-            }
-            return serde_json::to_value(&packet).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR);
-        }
-
-        if op == "resize" {
-            let cols = data["cols"]
-                .as_u64()
-                .and_then(|n| u16::try_from(n).ok())
-                .ok_or(StatusCode::BAD_REQUEST)?;
-            let rows = data["rows"]
-                .as_u64()
-                .and_then(|n| u16::try_from(n).ok())
-                .ok_or(StatusCode::BAD_REQUEST)?;
-            let (c, r) = viewer.resize(cols, rows).await?;
-            self.touch();
-            return Ok(json!({
-                "connectionId": viewer.id(),
-                "cols": c,
-                "rows": r,
-                "write": false,
-                "closed": false,
-            }));
-        }
-
-        Err(StatusCode::BAD_REQUEST)
-    }
-
     async fn stop(&self) {
         self.life.send_replace(true);
         let _busy = self.busy.lock().await;
@@ -569,9 +440,6 @@ impl Room {
 
     /// What runs in the room ends; the room stays.
     async fn end(live: &mut Live) {
-        if let Some(pane) = live.pane.take() {
-            pane.close().await;
-        }
         if let Some(gw) = live.gateway.take() {
             gw.stop();
         }
@@ -594,7 +462,6 @@ impl Room {
     }
 
     fn stop_sync_live(live: &mut Live) {
-        live.pane = None;
         if let Some(gw) = live.gateway.take() {
             gw.stop();
         }
@@ -735,17 +602,6 @@ fn granted_roots() -> Option<Roots> {
         private: granted.dir("private").ok()?,
         legacy: granted.dir("data").ok(),
     })
-}
-
-/// Why the owner's `test` of a `codex_api` profile asked nothing and charged nothing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Untested {
-    /// No sealed endpoint of this profile (or not a `codex_api` one).
-    Unavailable,
-    /// No client for its address.
-    Upstream,
-    /// Its limit is reached (the charge refused).
-    Limit,
 }
 
 /// In a test, the runtime's stand-in provider answers the Responses requests too.
@@ -1255,7 +1111,6 @@ impl Runtime {
         let seconds = match op {
             // Above the check of the model inside it.
             "configure" => responses::PROBE_TIME.as_secs() + 40,
-            "attach" => 45,
             "open" => 60,
             _ => 12,
         };
@@ -1272,11 +1127,6 @@ impl Runtime {
         let work_fut = async {
             match op {
                 "configure" | "status" | "forget" | "close" | "export" => self.manage(&ctx).await,
-                #[cfg(test)]
-                "attach" | "read" | "resize" | "detach" => {
-                    let room = self.bind(&ctx).await?;
-                    room.terminal(self, &work, op, &data).await
-                }
                 // Opening the terminal: the lane, and no prompt.
                 "open" => {
                     let room = self.bind(&ctx).await?;
@@ -1361,7 +1211,7 @@ impl Runtime {
                     .ensure_profile_dir(ctx.loc)
                     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
                 // Codex seam (Liza 3a): a `codex_api` endpoint is sealed without OpenCode's check, so no
-                // request reaches its provider without the owner's action (its `test`).
+                // request reaches its provider before a turn.
                 let bin = if handles(&ctx.target.kind) {
                     Some(opencode_bin()?)
                 } else {
@@ -1421,7 +1271,7 @@ impl Runtime {
     async fn bind(&self, ctx: &OpCtx<'_>) -> Result<Arc<Room>, StatusCode> {
         let mut rooms = ctx.entry.rooms.lock().await;
         let previous = rooms.get(ctx.agent).cloned();
-        if !matches!(ctx.op, "chat" | "attach" | "open") {
+        if !matches!(ctx.op, "chat" | "open") {
             let Some(prev) = previous else {
                 return Err(StatusCode::NOT_FOUND);
             };
@@ -1515,41 +1365,14 @@ impl Runtime {
         })
     }
 
-    /// Codex seam (Liza 3a): the owner's `test` of a `codex_api` profile, over its sealed endpoint
-    /// ([`responses::probe`]). `charge` is asked once, after the endpoint and its client are had and before
-    /// the one request; nothing is written here, whatever the provider answers.
-    pub(super) async fn test_codex_api(
-        &self,
-        t: &Target,
-        charge: impl FnOnce() -> bool,
-    ) -> Result<Result<String, responses::Probe>, Untested> {
-        if t.kind != "codex_api" {
-            return Err(Untested::Unavailable);
-        }
-        let roots = self.roots().map_err(|_| Untested::Unavailable)?;
-        if !roots.runtime.stat("machine.key").is_ok_and(|s| s.is_file()) {
-            return Err(Untested::Unavailable);
-        }
-        let store = Store::open(roots).map_err(|_| Untested::Unavailable)?;
-        let loc = store
-            .location(t, "standalone")
-            .ok_or(Untested::Unavailable)?;
-        let ep = store.read(&loc, false).map_err(|_| Untested::Unavailable)?;
-        let upstream = self.responses_upstream(&ep).await?;
-        if !charge() {
-            return Err(Untested::Limit);
-        }
-        Ok(responses::probe(&upstream, &ep).await)
-    }
-
-    async fn responses_upstream(&self, ep: &Endpoint) -> Result<responses::Upstream, Untested> {
+    async fn responses_upstream(&self, ep: &Endpoint) -> Result<responses::Upstream, StatusCode> {
         #[cfg(test)]
         if let Some(ref handler) = self.mock_upstream {
             return Ok(responses::Upstream::Mock(responses_mock(handler.clone())));
         }
         let client = endpoint::client(ep, false)
             .await
-            .map_err(|_| Untested::Upstream)?;
+            .map_err(|_| StatusCode::BAD_GATEWAY)?;
         Ok(responses::Upstream::Http(client))
     }
 
@@ -1854,37 +1677,11 @@ impl Runtime {
             .collect();
         reap_entries(entries, now).await;
     }
-
-    #[cfg(test)]
-    pub(super) async fn age_viewer_for_test(
-        &self,
-        target: &Target,
-        agent: &str,
-        age: Duration,
-    ) -> bool {
-        let Ok((store, _)) = self.open_store() else {
-            return false;
-        };
-        let Some(loc) = store.location(target, agent) else {
-            return false;
-        };
-        let entry = self.profile_entry(loc.profile());
-        let rooms = entry.rooms.lock().await;
-        let Some(room) = rooms.get(agent) else {
-            return false;
-        };
-        let live = room.live.lock().await;
-        let Some(pane) = live.pane.as_ref() else {
-            return false;
-        };
-        pane.set_last_active_for_test(Instant::now().checked_sub(age).unwrap_or_else(Instant::now));
-        true
-    }
 }
 
 async fn reap_entries(entries: Vec<Arc<ProfileRooms>>, now: Instant) {
     for entry in entries {
-        let (expired_rooms, stale_panes) = {
+        let expired_rooms = {
             let Ok(mut rooms) = entry.rooms.try_lock() else {
                 continue;
             };
@@ -1894,7 +1691,13 @@ async fn reap_entries(entries: Vec<Arc<ProfileRooms>>, now: Instant) {
                     if now.saturating_duration_since(room.last_used()) < IDLE_TTL {
                         return None;
                     }
-                    room.busy.try_lock().ok().map(|_| id.clone())
+                    let _idle = room.busy.try_lock().ok()?;
+                    let live = room.live.try_lock().ok()?;
+                    let session = live.session.as_ref();
+                    if session.is_some_and(|s| terminal::watched(s.as_ref())) {
+                        return None;
+                    }
+                    Some(id.clone())
                 })
                 .collect();
             let mut expired_rooms = Vec::with_capacity(expired_ids.len());
@@ -1903,21 +1706,8 @@ async fn reap_entries(entries: Vec<Arc<ProfileRooms>>, now: Instant) {
                     expired_rooms.push(room);
                 }
             }
-            let mut stale_panes = Vec::new();
-            for room in rooms.values() {
-                if let Ok(mut live) = room.live.try_lock()
-                    && live.pane.as_ref().is_some_and(|p| p.stale(now))
-                    && let Some(pane) = live.pane.take()
-                {
-                    stale_panes.push((room.agent.clone(), pane));
-                }
-            }
-            (expired_rooms, stale_panes)
+            expired_rooms
         };
-        for (agent, pane) in stale_panes {
-            pane.close().await;
-            activity::report(Source::Terminal, &agent, State::Offline);
-        }
         for room in expired_rooms {
             room.stop().await;
         }

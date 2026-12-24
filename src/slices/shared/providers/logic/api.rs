@@ -186,7 +186,9 @@ impl Bridge {
     /// Lines and terminals nobody has used for long end; one with a reply running never does.
     async fn reap_lines(&self) {
         self.lanes.reap().await;
-        self.codex.reap(std::time::Instant::now()).await;
+        self.codex
+            .reap(std::time::Instant::now(), &session::codex_bin())
+            .await;
         self.runtime.reap(std::time::Instant::now()).await;
     }
     /// The server stops: every line ends here, all at once.
@@ -293,6 +295,7 @@ pub(super) fn router() -> Router {
         if tokio::runtime::Handle::try_current().is_ok() {
             // Before any line of this server: what an earlier one left goes.
             state.runtime.sweep_left();
+            staging::sweep();
             // F72: the time since which this installation marks its turns is written at its first start.
             state.replays.marking_since();
             let weak = Arc::downgrade(&state);
@@ -361,7 +364,6 @@ fn routes(state: Shared) -> Router {
         .route("/login/check", post(check_login))
         .route("/login/code", post(confirm_login))
         .route("/cancel", post(cancel))
-        .route("/disconnect", post(disconnect))
         .route("/chat", post(chat_route))
         .route("/hand-in-again", post(hand_in_again))
         .route("/session", post(session_info))
@@ -530,15 +532,6 @@ async fn read_object_within(body: Body, most: usize) -> Result<Value, Response> 
     Ok(value)
 }
 
-async fn read_empty(body: Body) -> Result<(), Response> {
-    let value = read_object(body).await?;
-    if value.as_object().is_some_and(|o| o.is_empty()) {
-        Ok(())
-    } else {
-        Err(fail(StatusCode::BAD_REQUEST, "Ожидается пустой объект {}"))
-    }
-}
-
 async fn status(State(state): State<Shared>) -> Response {
     let Some(_lock) = change_state(&state) else {
         return busy();
@@ -600,7 +593,10 @@ async fn operate(state: Shared, mut value: Value, mut task: Operation, named: bo
     }
     let staged = provider.staged(expected);
     if !provider.login.pending() && matches!(task, Operation::Check) && scope.is_some() {
-        return Json(json!({"status":"failed"})).into_response();
+        // The attempt is over. One that ended connected may be asked again: its answer was lost on the way.
+        let connected = expected.is_some_and(|id| profiles::confirmed(id).is_ok());
+        let status = if connected { "connected" } else { "failed" };
+        return Json(json!({"status":status})).into_response();
     }
     let selected = if staged && (provider.login.pending() || matches!(task, Operation::Start)) {
         provider.draft.as_mut().expect("scoped draft").target()
@@ -730,36 +726,6 @@ async fn confirm_login(State(state): State<Shared>, lent: Lent, body: Body) -> R
 }
 async fn cancel(State(state): State<Shared>, lent: Lent, body: Body) -> Response {
     login_action(state, lent, body, Operation::Cancel).await
-}
-
-async fn disconnect(State(state): State<Shared>, body: Body) -> Response {
-    if let Err(response) = read_empty(body).await {
-        return response;
-    }
-    let Some(provider) = change_state(&state) else {
-        return busy();
-    };
-    if provider.login.pending() {
-        return busy();
-    }
-    let Ok(target) = profiles::target(None) else {
-        return upstream("Профиль недоступен".into());
-    };
-    let _turns = state.removal.write().await;
-    if state.hub.busy(&target.id) {
-        return busy();
-    }
-    match session::disconnect(&target, &state.runtime).await {
-        Ok(()) => {
-            state.clear(&target.id);
-            activity::report(Source::Subscription, &target.id, ActivityState::Offline);
-            match profiles::set_connected(&target.id, false) {
-                Ok(()) => offline(),
-                Err(e) => upstream(e),
-            }
-        }
-        Err(e) => upstream(e),
-    }
 }
 
 fn rate_profile(headers: &HeaderMap) -> Option<&str> {
@@ -898,7 +864,6 @@ async fn profiles_list(State(state): State<Shared>) -> Response {
 async fn profiles_change(
     State(state): State<Shared>,
     delegated: Option<axum::Extension<app_core::access::Delegated>>,
-    access: Option<axum::Extension<app_core::access::Access>>,
     body: Body,
 ) -> Response {
     let value = match read_object(body).await {
@@ -910,9 +875,6 @@ async fn profiles_change(
     }
     if let Err(message) = validate_profile(&value) {
         return fail(StatusCode::BAD_REQUEST, message);
-    }
-    if value["action"] == "test" {
-        return profile_test(&state, delegated.is_some(), access, &value).await;
     }
     let Some(mut provider) = change_state(&state) else {
         return busy();
@@ -1018,67 +980,6 @@ async fn move_sign_in(state: &Shared, delegated: bool, value: &Value) -> Respons
     }
 }
 
-/// Codex seam (Liza 3a): the owner's `test` of a `codex_api` profile: one request to its provider
-/// ([`runtime::Runtime::test_codex_api`]), one call charged before it. Only the local owner asks it (a
-/// paired machine, a member, an agent, a caller from outside: 403); another kind is 409
-/// `profile_not_supported`. The actual model is answered (`{model}`) and written nowhere; the probe's
-/// refusal is its own status and words, and nothing is written either.
-async fn profile_test(
-    state: &Shared,
-    delegated: bool,
-    access: Option<axum::Extension<app_core::access::Access>>,
-    value: &Value,
-) -> Response {
-    let owner = !delegated
-        && access.is_some_and(|axum::Extension(a)| {
-            !a.external && a.user.as_ref().is_some_and(|u| u.owner)
-        });
-    if !owner {
-        return fail(
-            StatusCode::FORBIDDEN,
-            "Проверку подключения запускает только владелец",
-        );
-    }
-    let target = {
-        let Ok(provider) = state.auth.try_read() else {
-            return busy();
-        };
-        if provider.login.pending() {
-            return busy();
-        }
-        match profiles::confirmed(value["id"].as_str().unwrap_or_default()) {
-            Ok(target) => target,
-            Err(_) => return fail(StatusCode::CONFLICT, "Профиль недоступен"),
-        }
-    };
-    if target.kind != "codex_api" {
-        return refused_as(chat::PROFILE_NOT_SUPPORTED, "profile_not_supported");
-    }
-    if pause::is_paused() {
-        return paused_response();
-    }
-    if at_threshold(state, &target).await {
-        return threshold_response();
-    }
-    let tested = state
-        .runtime
-        .test_codex_api(&target, || counted(&target).is_ok())
-        .await;
-    match tested {
-        Ok(Ok(model)) => Json(json!({ "model": model })).into_response(),
-        Ok(Err(refused)) => (
-            StatusCode::from_u16(refused.status()).unwrap_or(StatusCode::BAD_GATEWAY),
-            Json(refused.body()),
-        )
-            .into_response(),
-        Err(runtime::Untested::Limit) => {
-            fail(StatusCode::TOO_MANY_REQUESTS, "Лимит запросов исчерпан")
-        }
-        Err(runtime::Untested::Upstream) => fail(StatusCode::BAD_GATEWAY, "Ошибка провайдера"),
-        Err(runtime::Untested::Unavailable) => fail(StatusCode::CONFLICT, "Профиль не подключён"),
-    }
-}
-
 async fn session_info(
     State(state): State<Shared>,
     delegated: Option<axum::Extension<app_core::access::Delegated>>,
@@ -1120,7 +1021,7 @@ fn validate_profile(value: &Value) -> Result<(), &'static str> {
         "add" => &[
             "action", "kind", "name", "key", "protocol", "baseUrl", "model",
         ],
-        "select" | "delete" | "test" => &["action", "id"],
+        "select" | "delete" => &["action", "id"],
         "rename" => &["action", "id", "name"],
         "limit" => &["action", "id", "limit"],
         _ => return Err("Неизвестное действие"),
@@ -1138,17 +1039,7 @@ fn validate_profile(value: &Value) -> Result<(), &'static str> {
         }
     }
     if action == "add" || action == "rename" {
-        let name = object
-            .get("name")
-            .and_then(Value::as_str)
-            .ok_or("Поле name должно быть строкой")?
-            .trim();
-        if name.is_empty() {
-            return Err("Название пустое");
-        }
-        if name.chars().count() > 40 {
-            return Err("Название слишком длинное");
-        }
+        profiles::name_of(value)?;
     }
     match action {
         "add" => setup::validate(value)?,

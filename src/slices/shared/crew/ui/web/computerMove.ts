@@ -74,6 +74,10 @@ async function copy(move: Move, sub: Connection, to: string, person?: Member) {
 const joined = (list: Connection[], sub: Connection, group?: string) =>
   list.map((s) => (group && s.id === sub.id ? { ...s, group } : s));
 
+/** The record as it is now: it may have been changed, or taken away, while the computer was waited for. */
+const current = (data: Directory, sub: Connection) =>
+  data.subscriptions.find((s) => s.id === sub.id && s.machineId === sub.machineId);
+
 /** A sign-in that rotates is not carried while it stays where it is: the ordinary sign-in window, on that computer. */
 function signInThere(move: Move, sub: Connection, to: string, computer: string, targetMemberId?: string) {
   const { words } = move;
@@ -87,8 +91,11 @@ function signInThere(move: Move, sub: Connection, to: string, computer: string, 
 }
 
 function refused(move: Move, error: unknown, sub: Connection, computer: string) {
-  const source = move.latest().data.machines.find((m) => m.id === sub.machineId)?.name ?? sub.machineId!;
-  move.latest().say(refusal(error, move.words, computer, source));
+  const from = move.latest().data.machines.find((m) => m.id === sub.machineId);
+  const source = from?.name ?? sub.machineId!;
+  // Either of the two may be the one that does not answer.
+  const away = from?.online === false && apiCode(error) === "machine-offline";
+  move.latest().say(refusal(error, move.words, away ? source : computer, source));
 }
 
 /** The agent is bound to the record that will serve it, and the sentence that says who works where now. */
@@ -104,14 +111,17 @@ function bind(move: Move, data: Directory, person: Member, sub: Connection, next
 }
 
 /** The record: the agent is bound over there; the copy nobody works on any more is taken off. */
-async function settle(move: Move, memberId: string, sub: Connection, to: string, profileId: string, computer: string) {
+async function settle(move: Move, memberId: string, from: Connection, to: string, profileId: string, computer: string) {
   const { data, change, say, stay } = move.latest();
   const person = data.members.find((m) => m.id === memberId);
-  if (!person || person.subscriptionId !== sub.id) return;
+  const sub = current(data, from);
+  if (!person || !sub || person.subscriptionId !== sub.id) return;
   const alone = assignedTo(data, sub.id).length === 1;
   const twin = data.subscriptions.find((s) => s.machineId === to && s.profileId === profileId);
   const own = { name: sub.name, provider: sub.provider, ownerId: sub.ownerId, enabled: sub.enabled };
-  const found: Connection = twin ?? { ...(alone ? sub : own), id: alone ? sub.id : uid(), machineId: to, profileId };
+  const found: Connection = twin
+    ? { ...twin, enabled: twin.enabled || sub.enabled }
+    : { ...(alone ? sub : own), id: alone ? sub.id : uid(), machineId: to, profileId };
   // F100: a sign-in that stays on both computers is one subscription.
   const group = alone ? undefined : (sub.group ?? sub.id);
   const next = group ? { ...found, group } : found;
@@ -168,29 +178,31 @@ export async function moveAgent(move: Move, person: Member, to: string) {
 }
 
 /** F100: the «+» of a subscription: it is to work on `to` as well. The same rules as a move that leaves it where it is. */
-export async function addComputer(move: Move, sub: Connection, to: string) {
+export async function addComputer(move: Move, from: Connection, to: string) {
   const { words } = move;
   const { data, stay } = move.latest();
   const computer = data.machines.find((m) => m.id === to)?.name;
-  if (!computer || !sub.profileId || !sub.machineId) return;
-  if (ROTATES.includes(sub.provider)) return signInThere(move, sub, to, computer);
-  move.mark(sub.id, { to, waiting: false });
+  if (!computer || !from.profileId || !from.machineId) return;
+  if (ROTATES.includes(from.provider)) return signInThere(move, from, to, computer);
+  move.mark(from.id, { to, waiting: false });
   stay(fill(words.connecting, computer));
   try {
-    const profileId = await copy(move, sub, to);
-    if (!profileId) return;
+    const profileId = await copy(move, from, to);
     const { data, change, stay } = move.latest();
+    const sub = current(data, from);
+    if (!profileId || !sub) return stay("");
     const group = sub.group ?? sub.id;
     const own = { name: sub.name, provider: sub.provider, ownerId: sub.ownerId, enabled: sub.enabled };
     const there = data.subscriptions.find((s) => s.machineId === to && s.profileId === profileId);
     const next = { ...(there ?? { ...own, id: uid(), machineId: to, profileId }), group };
+    next.enabled ||= sub.enabled;
     const said = words.added + " · " + computer;
     const subscriptions = put(joined(data.subscriptions, sub, group), next);
     if (await change({ ...data, subscriptions }, said)) stay(said);
   } catch (error) {
-    refused(move, error, sub, computer);
+    refused(move, error, from, computer);
   } finally {
-    move.mark(sub.id);
+    move.mark(from.id);
   }
 }
 

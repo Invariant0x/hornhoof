@@ -153,7 +153,6 @@ impl Run {
             profiles_change(
                 State(self.state.clone()),
                 None,
-                None,
                 Body::from(body.to_string()),
             )
             .await,
@@ -358,6 +357,11 @@ async fn matrix(root: &Path, kind: &'static str) -> Vec<String> {
         .await;
     }
     assert_eq!(run.settle(&done).await["status"], "connected", "{kind}");
+    // The answer was lost on the way and is asked for again.
+    let again = run
+        .send(Operation::Check, done.clone(), StatusCode::OK)
+        .await;
+    assert_eq!(again["status"], "connected", "{kind}");
     run.clean("connected");
     assert_eq!(run.profile_count().await, 1, "{kind}");
     assert!(leftovers(root, kind).contains(&fourth));
@@ -380,7 +384,6 @@ async fn matrix(root: &Path, kind: &'static str) -> Vec<String> {
         profiles_change(
             State(run.state.clone()),
             None,
-            None,
             Body::from(removed.to_string()),
         )
         .await,
@@ -390,8 +393,7 @@ async fn matrix(root: &Path, kind: &'static str) -> Vec<String> {
     assert!(!leftovers(root, kind).contains(&fourth));
     // Asked again, with nothing left to take off: deleted all the same.
     let again = Body::from(removed.to_string());
-    let (status, _, _) =
-        call(profiles_change(State(run.state.clone()), None, None, again).await).await;
+    let (status, _, _) = call(profiles_change(State(run.state.clone()), None, again).await).await;
     assert_eq!(status, StatusCode::OK);
     run.quiet
 }
@@ -465,6 +467,7 @@ fn child(name: &str, root: &Path, wires: bool) -> std::process::Output {
         .env("APP_DATA_DIR", root)
         .env("HORNHOOF_PRIVATE_DIR", root);
     if wires {
+        fs::write(root.join("codex-code-mode-host"), []).unwrap();
         cmd.env("HORNHOOF_CLAUDE_BIN", root.join("claude"))
             .env("HORNHOOF_NODE_BIN", root.join("node"))
             .env("HORNHOOF_KIMI_JS", root.join("main.mjs"))
@@ -530,7 +533,7 @@ async fn a_delegated_machine_cannot_rename_or_limit_a_profile() {
         let state = state.clone();
         async move {
             let who = delegated.then_some(axum::Extension(app_core::access::Delegated));
-            call(profiles_change(State(state), who, None, Body::from(body.to_string())).await).await
+            call(profiles_change(State(state), who, Body::from(body.to_string())).await).await
         }
     };
     let (status, added, _) = send(json!({"action":"add","kind":"plan","name":"Lee"}), false).await;

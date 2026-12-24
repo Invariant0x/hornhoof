@@ -7,12 +7,41 @@ use std::{
     io::ErrorKind,
     path::{Path, PathBuf},
 };
+const SCRATCH: &str = ".hh-claude-";
+/// The home a new sign-in takes the place of, while it does.
+const PRIOR: &str = "prior";
 const DIRECTORY: &str = "Provider storage unavailable";
 /// A folder outside the provider grants is refused, never replaced by another place.
 pub(super) const NOT_GRANTED: &str = "Provider storage not granted";
 /// The provider grants a profile home or a staging folder lives in (`resources.json`); `clients`: the shelf,
 /// where the trial of a downloaded client has its home.
 const GRANTS: [&str; 3] = ["data", "private", "clients"];
+
+/// What stays of a profile's home when a new sign-in takes its place.
+const KEPT: [&str; 4] = [
+    super::tokens::FILE,
+    "projects",
+    "sessions",
+    ".gemini/antigravity-cli/brain",
+];
+
+/// The folders of sign-ins that a killed server left beside the profiles; there may be a token in one. One that
+/// holds the home it was replacing stays: it may be the only copy of the profile.
+pub(super) fn sweep() {
+    let Ok(private) = super::super::resources().dir("private") else {
+        return;
+    };
+    for kind in ["claude", "kimi", "antigravity"] {
+        for entry in private.list(kind).unwrap_or_default() {
+            let left = Path::new(kind).join(&entry.name);
+            if entry.name.to_string_lossy().starts_with(SCRATCH)
+                && !private.exists(left.join(PRIOR))
+            {
+                let _ = private.remove_dir_all(left);
+            }
+        }
+    }
+}
 
 fn random() -> Result<String, String> {
     let mut bytes = [0u8; 16];
@@ -37,7 +66,7 @@ pub(super) struct Scratch(pub(super) PathBuf, Dir, String);
 impl Scratch {
     /// A new folder inside `parent`; a test passes the slice's own `resources().temp(…)`.
     pub(super) fn within(parent: &Dir) -> Result<Self, String> {
-        Self::make(parent, format!(".hh-claude-{}", random()?))
+        Self::make(parent, format!("{SCRATCH}{}", random()?))
     }
 
     /// A folder of a fixed name in `parent`, emptied first: what a killed server left in it goes, and there is
@@ -82,15 +111,6 @@ impl Drop for Scratch {
     }
 }
 
-pub(super) fn disconnect(home: &Path) -> Result<(), String> {
-    let (dir, rel) = granted(home).ok_or(DIRECTORY)?;
-    match dir.remove_dir_all(&rel) {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
-        Err(_) => Err(DIRECTORY.into()),
-    }
-}
-
 // Rename only a verified candidate. Failed or cancelled sessions leave
 // the original home untouched and the temporary directory is removed.
 pub(super) struct Verified {
@@ -108,7 +128,7 @@ impl Verified {
             .strip_prefix(dir.path())
             .map_err(|_| DIRECTORY)?
             .to_path_buf();
-        let backup = fresh.join("prior");
+        let backup = fresh.join(PRIOR);
         let old = match dir.rename(&target, &backup) {
             Ok(()) => true,
             Err(e) if e.kind() == ErrorKind::NotFound => false,
@@ -120,6 +140,12 @@ impl Verified {
                 std::mem::forget(self.fresh);
             }
             return Err(DIRECTORY.into());
+        }
+        if old {
+            // What the subscription spent and the journals it is counted from: no part of a sign-in.
+            for kept in KEPT {
+                let _ = dir.rename(backup.join(kept), target.join(kept));
+            }
         }
         Ok(())
     }

@@ -296,6 +296,29 @@ fn journal_lines_become_records_and_replies_fold_from_them() {
     assert_eq!(ripe(&fold(&steps), HOUR), None);
     steps.push(hidden("thinking", "end_turn"));
     assert_eq!(ripe(&fold(&steps), END_SETTLE), None);
+    // An Esc ends the turn: what a person types after it is not the answer to the letter.
+    for note in [
+        "[Request interrupted by user]",
+        "[Request interrupted by user for tool use]",
+    ] {
+        let cut = rec(
+            serde_json::json!({"type":"user","message":{"role":"user","content":[{"type":"text","text":note}]}}),
+        );
+        let after = vec![
+            Record::User,
+            text("шаг", Some("tool_use")),
+            cut.unwrap(),
+            Record::User,
+            text("другое", Some("end_turn")),
+            Record::End,
+        ];
+        assert_eq!(fold(&after), Progress::Done(Err(Said::Failed)));
+        assert!(over(&after[..3], Duration::ZERO), "the line is free again");
+        // One that came after the whole answer takes nothing from it.
+        let late = rec(serde_json::json!({"type":"user","message":{"role":"user","content":note}}));
+        let whole = [Record::User, text("ответ", Some("end_turn")), late.unwrap()];
+        assert_eq!(fold(&whole), Progress::Done(Ok("ответ".into())));
+    }
     let limit = vec![
         Record::User,
         Record::Assistant {
@@ -5172,6 +5195,14 @@ async fn a_busy_lane_finishes_its_turn_before_a_new_sign_in_replaces_it() {
     first.busy.store(false, Ordering::SeqCst);
     let (next, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
     assert!(!Arc::ptr_eq(&first, &next) && !first.alive().await);
+    // A turn its request left behind is not cut either.
+    let left = tokio::time::timeout(Duration::from_millis(900), next.ask("SLOW первое")).await;
+    assert!(left.is_err());
+    lanes.renew_profile(&rig.target.id).await;
+    assert!(next.alive().await, "a turn left behind was cut");
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    lanes.reap().await;
+    assert!(!next.alive().await);
     lanes.revoke_profile(&rig.target.id).await;
 }
 
@@ -5185,22 +5216,21 @@ async fn a_new_client_version_replaces_the_lanes_that_run_another_file() {
     let (lane, _) = lanes.ensure(&rig.target, "mira", spec).await.unwrap();
     lanes.renew_client(cli, &bin).await;
     assert!(lane.alive().await, "the same file");
-    assert_eq!(lanes.behind("mira", cli, &bin).await, None);
     let newer = Path::new("/newer");
     let running = lanes.line("mira", cli, Some(&bin)).await;
-    assert_eq!(running, Some((bin.clone(), false)));
+    assert_eq!(running, Some(bin.clone()));
     assert_eq!(lanes.line("other", cli, Some(&bin)).await, None);
     lane.busy.store(true, Ordering::SeqCst);
     assert_eq!(
         lanes.line("mira", cli, Some(newer)).await,
-        Some((bin.clone(), true))
+        Some(bin.clone())
     );
-    assert_eq!(lanes.behind("mira", cli, newer).await, Some(true));
     lanes.renew_client(cli, newer).await;
     assert!(lane.alive().await, "a turn was cut");
     lane.busy.store(false, Ordering::SeqCst);
-    lanes.renew_client(cli, newer).await;
-    assert!(!lane.alive().await && !lanes.has("mira", cli).await);
+    lanes.reap().await;
+    assert!(!lane.alive().await);
+    assert_eq!(lanes.line("mira", cli, Some(newer)).await, None);
 }
 
 /// A turn left behind that wrote more than one read of the journal takes is still seen to have ended.

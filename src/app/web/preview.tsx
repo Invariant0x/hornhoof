@@ -444,7 +444,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
       if (panel === "terminal" && terminalId === id) back();
     },
     person: canLink
-      ? { working: workingIds, signOut: (account) => deleteSignIn(account), disconnect: revokeMachine, save: commitDirectory, remove: removePerson }
+      ? { working: workingIds, signOut: (account) => deleteSignIn(account), disconnect: revokeMachine, save: rewriteCrew, remove: removePerson }
       : undefined,
   });
   const project: Goal = goalOf(purpose, confirmed, directory.members);
@@ -546,6 +546,15 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
   async function commitDirectory(next: Directory) {
     if (paused || !canLink) return false;
     const data = keepHidden(server?.crew(), withNoTelemetry(next));
+    const kept = await saveTeam(server, data);
+    if (kept) team(stored(data));
+    return kept;
+  }
+  /** F101: what leaves the stored crew itself, where nothing is hidden: `keepHidden` would bring it back. */
+  async function rewriteCrew(change: (crew: Directory) => Directory) {
+    const crew = server?.crew();
+    if (!crew || paused || !canLink) return false;
+    const data = change(crew);
     const kept = await saveTeam(server, data);
     if (kept) team(stored(data));
     return kept;

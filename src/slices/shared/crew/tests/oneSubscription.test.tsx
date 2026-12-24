@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
 import { useCrewCopy } from "../ui/web/crewCopy";
 import { AddComputer } from "../ui/web/AddComputer";
-import { entries, freshest } from "../ui/web/entries";
+import { withItsOthers, entries, freshest } from "../ui/web/entries";
 import { withoutSubscriptions } from "../ui/web/directory";
 import { takeOff } from "../ui/web/RemoveSubscription";
 import { confirmSubscription } from "../ui/web/staffing";
@@ -169,4 +169,12 @@ test("F100: deleting takes every sign-in off its computer and leaves its agents 
   const busy = new Error("busy");
   remove.mockReset().mockResolvedValueOnce(undefined).mockRejectedValueOnce(busy);
   expect(await takeOff(data, all, remove)).toEqual({ gone: ["s1"], failure: busy });
+});
+
+test("F100: the open record of a subscription is taken off last, so that a refusal has a card to be read on", async () => {
+  const data = team([record("s1", "a"), record("s2", "b"), record("s3", "a", { group: undefined })]);
+  const order = withItsOthers(data.subscriptions, data.subscriptions[0]!);
+  expect(order.map((s) => s.id)).toEqual(["s2", "s1"]);
+  const remove = vi.fn().mockRejectedValue(new Error("offline"));
+  expect((await takeOff(data, order, remove)).gone).toEqual([]);
 });

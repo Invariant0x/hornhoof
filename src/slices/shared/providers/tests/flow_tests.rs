@@ -73,16 +73,9 @@ async fn decoded(res: Response) -> Value {
     result
 }
 async fn add(state: &Shared, body: Value) -> String {
-    let data = decoded(
-        profiles_change(
-            State(state.clone()),
-            None,
-            None,
-            Body::from(body.to_string()),
-        )
-        .await,
-    )
-    .await;
+    let data =
+        decoded(profiles_change(State(state.clone()), None, Body::from(body.to_string())).await)
+            .await;
     data["active"].as_str().unwrap().into()
 }
 async fn ask(state: &Shared, id: &str, agent: &str) -> String {
@@ -302,14 +295,9 @@ async fn isolated_clients_and_attached_sessions() {
     linked(&app, "antigravity").await;
     let denied = json!({"action":"add","kind":"glm","key":"reject","name":"No"});
     assert_eq!(
-        profiles_change(
-            State(app.clone()),
-            None,
-            None,
-            Body::from(denied.to_string())
-        )
-        .await
-        .status(),
+        profiles_change(State(app.clone()), None, Body::from(denied.to_string()))
+            .await
+            .status(),
         401
     );
     assert_eq!(
@@ -366,22 +354,20 @@ async fn isolated_clients_and_attached_sessions() {
             .unwrap()["calls"],
         2
     );
-    // Deleting a confirmed runtime profile erases it without touching siblings; main is protected.
-    assert!(
-        profiles_change(
-            State(app.clone()),
-            None,
-            None,
-            Body::from(json!({"action":"delete","id":"main"}).to_string())
-        )
-        .await
-        .status()
-        .is_server_error()
-    );
+    // Deleting a confirmed runtime profile erases it without touching siblings. Main is signed out: its place
+    // stays, the files of its sign-in go and what it spent is kept.
+    let main = profiles::target(Some("main")).unwrap().home;
+    fs::create_dir_all(&main).unwrap();
+    for file in ["auth.json", "tokens.json"] {
+        fs::write(main.join(file), "{}").unwrap();
+    }
+    let sign_out = Body::from(json!({"action":"delete","id":"main"}).to_string());
+    decoded(profiles_change(State(app.clone()), None, sign_out).await).await;
+    assert!(!main.join("auth.json").exists() && main.join("tokens.json").exists());
+    assert!(profiles::signed_out("main"));
     let after_del = decoded(
         profiles_change(
             State(app.clone()),
-            None,
             None,
             Body::from(json!({"action":"delete","id":last}).to_string()),
         )
@@ -424,7 +410,6 @@ async fn isolated_clients_and_attached_sessions() {
         profiles_change(
             State(app.clone()),
             delegated.then_some(axum::Extension(app_core::access::Delegated)),
-            None,
             Body::from(body.to_string()),
         )
     };
@@ -472,7 +457,6 @@ async fn isolated_clients_and_attached_sessions() {
     let answered = profiles_change(
         State(app.clone()),
         Some(axum::Extension(app_core::access::Delegated)),
-        None,
         Body::from(removed.to_string()),
     )
     .await;
@@ -516,7 +500,6 @@ async fn isolated_clients_and_attached_sessions() {
         profiles_change(
             State(app.clone()),
             remote(),
-            None,
             Body::from(json!({"action":"select","id":kimi}).to_string()),
         )
         .await,
@@ -528,7 +511,6 @@ async fn isolated_clients_and_attached_sessions() {
         profiles_change(
             State(app.clone()),
             remote(),
-            None,
             Body::from(
                 json!({"action":"add","kind":"api","key":"test","name":"Remote"}).to_string(),
             ),
@@ -912,221 +894,6 @@ async fn the_runtime_runs_no_opencode_for_a_codex_api_profile() {
             "{op}"
         );
     }
-    fs::write(root.join("passed"), []).unwrap();
-}
-
-/// Codex seam (Liza 3, (a)): the owner's `test` of a `codex_api` profile (`{action: "test", id}` on the
-/// profiles route) is one request to its provider (`responses::probe`). Only the owner asks it: a paired
-/// machine, a member, an agent, a caller from outside and one unknown are 403, with nothing charged and
-/// nothing asked; so is any other field. Of another kind it is 409 `profile_not_supported` (api is as it
-/// was). One call is charged before the request; past the limit 429, and in a pause 503, with nothing
-/// asked. The profile's model, or its dated snapshot, answers `{model}` with the actual name, written
-/// nowhere; another is the probe's refusal (409 `model_mismatch`, 400 `upstream_rejected`), and nothing is
-/// written either: the profile's endpoint and model stay what they were and it stays listed.
-#[tokio::test]
-async fn the_owners_test_of_a_codex_api_profile_asks_its_provider_once() {
-    let Some(root) = own_process("HORNHOOF_MOCK_CODEX_API_TEST") else {
-        return;
-    };
-    use std::sync::{
-        Mutex as StdMutex,
-        atomic::{AtomicUsize, Ordering::SeqCst},
-    };
-    let asked = Arc::new(AtomicUsize::new(0));
-    let urls = Arc::new(StdMutex::new(Vec::<String>::new()));
-    // What the stand-in provider answers next: its status and the model it names.
-    let answer = Arc::new(StdMutex::new((200u16, String::from("gpt-5-2026-01-01"))));
-    let (counted, seen, next) = (asked.clone(), urls.clone(), answer.clone());
-    let app: Shared = Arc::new(Bridge::with_runtime(runtime::Runtime::with_test_mock(
-        Arc::new(move |req| {
-            // The api profile's OpenCode check (its chat completions) is not the test's request.
-            let res = if req.url.ends_with("/responses") {
-                counted.fetch_add(1, SeqCst);
-                seen.lock().unwrap().push(req.url.clone());
-                let (status, model) = next.lock().unwrap().clone();
-                let completed = json!({
-                    "type": "response.completed",
-                    "response": {"id": "resp_1", "model": model, "output": []},
-                });
-                runtime::gateway::MockRes {
-                    status,
-                    content_type: "text/event-stream".into(),
-                    chunks: vec![
-                        format!("event: response.completed\ndata: {completed}\n\n").into_bytes(),
-                    ],
-                }
-            } else {
-                runtime::gateway::MockRes {
-                    status: 200,
-                    content_type: "application/json".into(),
-                    chunks: vec![
-                        json!({"choices":[{"message":{"content": "OK"}}]})
-                            .to_string()
-                            .into_bytes(),
-                    ],
-                }
-            };
-            Box::pin(async move { Some(res) })
-        }),
-    )));
-    let id = add(
-        &app,
-        json!({"action":"add","kind":"codex_api","key":"test","name":"Codex"}),
-    )
-    .await;
-    let api = add(
-        &app,
-        json!({"action":"add","kind":"api","key":"test","name":"Api"}),
-    )
-    .await;
-    let target = profiles::target(Some(&id)).unwrap();
-    let model = || app.runtime.profile_model(&target, "standalone");
-    assert_eq!(model().as_deref(), Some("gpt-5"));
-    let principal = |id: &str, owner: bool| app_core::access::Principal {
-        id: id.into(),
-        name: "Someone".into(),
-        email: format!("{id}@example.test"),
-        owner,
-    };
-    let access = |user: Option<app_core::access::Principal>, external: bool| {
-        Some(axum::Extension(app_core::access::Access {
-            user,
-            external,
-            begin: Arc::new(|_| None),
-            end: Arc::new(String::new),
-        }))
-    };
-    let owner = || access(Some(principal("cap", true)), false);
-    let test =
-        |delegated: bool, who: Option<axum::Extension<app_core::access::Access>>, body: Value| {
-            let app = app.clone();
-            async move {
-                let delegated = delegated.then_some(axum::Extension(app_core::access::Delegated));
-                let res =
-                    profiles_change(State(app), delegated, who, Body::from(body.to_string())).await;
-                let status = res.status();
-                let bytes = to_bytes(res.into_body(), MAX_BODY).await.unwrap();
-                (status, serde_json::from_slice::<Value>(&bytes).unwrap())
-            }
-        };
-    let asked_of = |profile: &str| json!({"action": "test", "id": profile});
-    let before = asked.load(SeqCst);
-    assert_eq!(before, 0, "saving a codex_api profile asked its provider");
-    let calls = charged_to(&app, &id).await;
-    // Anyone but the owner: 403, nothing charged, nothing asked.
-    for (case, delegated, who) in [
-        ("a paired machine", true, owner()),
-        (
-            "a member",
-            false,
-            access(Some(principal("lee", false)), false),
-        ),
-        (
-            "an agent",
-            false,
-            access(
-                Some(app_platform::documents::crew_principal("mira", "Mira")),
-                false,
-            ),
-        ),
-        (
-            "from outside",
-            false,
-            access(Some(principal("cap", true)), true),
-        ),
-        ("unknown", false, access(None, false)),
-        ("no access", false, None),
-    ] {
-        let (status, body) = test(delegated, who, asked_of(&id)).await;
-        assert_eq!(status, StatusCode::FORBIDDEN, "{case}: {body}");
-    }
-    let (status, _) = test(
-        false,
-        owner(),
-        json!({"action": "test", "id": id, "model": "x"}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "another field");
-    assert_eq!(
-        charged_to(&app, &id).await,
-        calls,
-        "a refused test was charged"
-    );
-    assert_eq!(
-        asked.load(SeqCst),
-        before,
-        "a refused test asked the provider"
-    );
-    // Another kind: not this test.
-    let api_calls = charged_to(&app, &api).await;
-    let (status, body) = test(false, owner(), asked_of(&api)).await;
-    assert_eq!(status, StatusCode::CONFLICT, "{body}");
-    assert_eq!(body["reason"], "profile_not_supported", "{body}");
-    assert_eq!(charged_to(&app, &api).await, api_calls);
-    assert_eq!(asked.load(SeqCst), before);
-    // The profile's model, as a dated snapshot: `{model}`, charged once, one request, nothing written.
-    let (status, body) = test(false, owner(), asked_of(&id)).await;
-    assert_eq!(
-        (status, body),
-        (StatusCode::OK, json!({"model": "gpt-5-2026-01-01"}))
-    );
-    assert_eq!(
-        charged_to(&app, &id).await,
-        json!(calls.as_u64().unwrap() + 1)
-    );
-    assert_eq!(asked.load(SeqCst), before + 1);
-    assert!(
-        urls.lock()
-            .unwrap()
-            .last()
-            .unwrap()
-            .ends_with("/v1/responses"),
-        "{:?}",
-        urls.lock().unwrap()
-    );
-    assert_eq!(model().as_deref(), Some("gpt-5"), "the profile was changed");
-    // Another model, then a refusal: charged before the request, and nothing written.
-    *answer.lock().unwrap() = (200, "gpt-4o".into());
-    let (status, body) = test(false, owner(), asked_of(&id)).await;
-    assert_eq!(status, StatusCode::CONFLICT, "{body}");
-    assert_eq!(body["code"], "model_mismatch", "{body}");
-    assert_eq!(
-        (&body["expected"], &body["actual"]),
-        (&json!("gpt-5"), &json!("gpt-4o"))
-    );
-    *answer.lock().unwrap() = (401, "gpt-5".into());
-    let (status, body) = test(false, owner(), asked_of(&id)).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    assert_eq!(body["code"], "upstream_rejected", "{body}");
-    assert_eq!(
-        charged_to(&app, &id).await,
-        json!(calls.as_u64().unwrap() + 3)
-    );
-    assert_eq!(asked.load(SeqCst), before + 3);
-    assert_eq!(
-        model().as_deref(),
-        Some("gpt-5"),
-        "a refused test changed the profile"
-    );
-    assert!(
-        profiles::confirmed(&id).is_ok(),
-        "a refused test unlisted the profile"
-    );
-    // In a pause, and past the limit: nothing charged, nothing asked.
-    pause::set(true);
-    let (status, _) = test(false, owner(), asked_of(&id)).await;
-    pause::set(false);
-    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-    let limit = json!({"action": "limit", "id": id, "limit": calls.as_u64().unwrap() + 3});
-    let (status, _) = test(false, None, limit).await;
-    assert_eq!(status, StatusCode::OK);
-    let (status, _) = test(false, owner(), asked_of(&id)).await;
-    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
-    assert_eq!(
-        charged_to(&app, &id).await,
-        json!(calls.as_u64().unwrap() + 3)
-    );
-    assert_eq!(asked.load(SeqCst), before + 3);
     fs::write(root.join("passed"), []).unwrap();
 }
 

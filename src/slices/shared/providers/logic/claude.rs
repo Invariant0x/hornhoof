@@ -11,12 +11,7 @@ use std::{
     process::Stdio,
     time::Duration,
 };
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    process::Command,
-    sync::mpsc,
-    time::timeout,
-};
+use tokio::{io::AsyncReadExt, process::Command, sync::mpsc, time::timeout};
 
 const MISSING: &str = "Claude Code CLI недоступен";
 const DIRECTORY: &str = "Не удалось подготовить профиль Claude";
@@ -108,7 +103,7 @@ impl Client {
         let work = Scratch::temporary()?;
         let mut cmd = self.command(home, &work.0)?;
         cmd.args(["auth", "status", "--json"]);
-        let (ok, output) = timeout(STATUS, execute(cmd, None))
+        let (ok, output) = timeout(STATUS, execute(cmd))
             .await
             .map_err(|_| SIGNIN)?
             .map_err(|_| SIGNIN)?;
@@ -204,10 +199,7 @@ fn keep(home: &Path, token: &str) -> Option<()> {
         .ok()
 }
 
-async fn execute(mut cmd: Command, input: Option<&str>) -> std::io::Result<(bool, Vec<u8>)> {
-    if input.is_some() {
-        cmd.stdin(Stdio::piped());
-    }
+async fn execute(mut cmd: Command) -> std::io::Result<(bool, Vec<u8>)> {
     let mut child = cmd.spawn()?;
     let mut out = child
         .stdout
@@ -215,15 +207,7 @@ async fn execute(mut cmd: Command, input: Option<&str>) -> std::io::Result<(bool
         .ok_or(ErrorKind::BrokenPipe)?
         .take(CAP + 1);
     let mut result = Vec::new();
-    let mut stdin = child.stdin.take();
-    let send = async move {
-        if let (Some(data), Some(mut writer)) = (input, stdin.take()) {
-            writer.write_all(data.as_bytes()).await?;
-            writer.shutdown().await?;
-        }
-        Ok::<_, std::io::Error>(())
-    };
-    tokio::try_join!(send, out.read_to_end(&mut result))?;
+    out.read_to_end(&mut result).await?;
     if result.len() as u64 > CAP {
         return Err(ErrorKind::InvalidData.into());
     }
