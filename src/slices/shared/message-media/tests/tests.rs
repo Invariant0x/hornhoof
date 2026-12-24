@@ -345,7 +345,7 @@ async fn the_type_comes_from_the_bytes_and_markup_is_never_shown_inline() {
     )
     .await;
     assert_eq!(res.status(), StatusCode::CREATED);
-    assert_eq!(json_of(res).await["mime"], "application/octet-stream");
+    assert_eq!(json_of(res).await["type"], "application/octet-stream");
     // HTML and SVG declared as such are text, downloaded, never rendered.
     for (body, name, mime) in [
         (
