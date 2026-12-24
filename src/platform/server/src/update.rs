@@ -636,15 +636,26 @@ async fn install(asked: bool) {
     });
 }
 
-async fn ask(folder: &Folder) {
+/// Whether the releases could be had.
+async fn ask(folder: &Folder, releases: &str) -> bool {
     let ship = live(|live| live.ship.clone()).flatten();
     if ship.as_deref() == Some(CURRENT) {
         live(|live| live.found = None);
-        return;
+        return true;
     }
     // A release list that cannot be had changes nothing.
-    if let Some(found) = folder.latest(&releases(), ship.as_deref()).await {
-        live(|live| listed(live, found));
+    let Some(found) = folder.latest(releases, ship.as_deref()).await else {
+        return false;
+    };
+    live(|live| listed(live, found));
+    true
+}
+
+/// "Check for updates": a person asks the releases now. False: they could not be had.
+pub async fn check() -> bool {
+    match folder() {
+        Some(folder) => ask(&folder, &releases()).await,
+        None => false,
     }
 }
 
@@ -660,7 +671,7 @@ pub fn run() {
         loop {
             let asked = live(|live| std::mem::replace(&mut live.asked, true)).unwrap_or(true);
             if !asked || since >= ASK_EVERY {
-                ask(&folder).await;
+                ask(&folder, &releases()).await;
                 since = 0;
             }
             if folder.record().is_ok_and(|r| r.auto) || live(|l| l.ship.is_some()).unwrap_or(false)

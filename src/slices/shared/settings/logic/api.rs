@@ -78,6 +78,9 @@ struct Choice {
     auto: Option<bool>,
     #[serde(default)]
     install: bool,
+    /// Ask the releases now; the answer comes when they have answered.
+    #[serde(default)]
+    check: bool,
 }
 
 async fn choose(
@@ -85,6 +88,9 @@ async fn choose(
     Json(choice): Json<Choice>,
 ) -> Result<StatusCode, StatusCode> {
     captain(access)?;
+    if choice.check && !app_platform::ports::update::check().await {
+        return Err(StatusCode::BAD_GATEWAY);
+    }
     if let Some(auto) = choice.auto {
         app_platform::ports::update::set_auto(auto).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     }
@@ -251,6 +257,17 @@ mod tests {
                 "POST /update for {owner:?}, external {external}"
             );
         }
+        // A list of releases that cannot be had is refused, never answered as checked.
+        let request = Request::post("/update")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(r#"{"check":true}"#))
+            .unwrap();
+        let reply = router()
+            .layer(Extension(access(Some(true), false)))
+            .oneshot(request)
+            .await
+            .unwrap();
+        assert_eq!(reply.status(), StatusCode::BAD_GATEWAY);
         // The installation is read without touching the data directory, so the owner is asked over HTTP.
         let response = get_as("/", Some(true), false).await;
         assert_eq!(response.status(), StatusCode::OK);

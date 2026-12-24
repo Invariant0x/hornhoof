@@ -17,7 +17,7 @@ export type Update = {
   waiting: boolean;
   error: string | null;
 };
-type Choice = { auto?: boolean; install?: boolean };
+type Choice = { auto?: boolean; install?: boolean; check?: boolean };
 const address = "/api/shared/settings/update";
 
 /** Asked again every half minute while the page is seen: a restart into another version shows here, and the page loads that version's own. */
@@ -43,18 +43,55 @@ function useUpdate() {
   }, []);
   useEffect(() => pollVisible(30_000, ask), [ask]);
   const choose = async (choice: Choice) => {
+    let taken = true;
     try {
       await api(address, { method: "POST", body: JSON.stringify(choice) });
       refuse(undefined);
     } catch {
+      taken = false;
       refuse(choice);
     }
     await ask();
+    return taken;
   };
   // A refused install reads as any install that failed, so both places say it through the offer. One whose
   // answer was lost but which began is not refused.
   const shown = update && refused?.install && !update.installing && !update.waiting ? { ...update, error: "install_refused" } : update;
   return { update: shown, autoRefused: refused?.auto !== undefined, choose };
+}
+
+/** "Check for updates": nothing for whoever may not read the state, else the state and what the last press got. */
+export function useCheck(): { update: Update; outcome?: "asking" | "asked" | "failed"; check: () => void; install: () => void } | null {
+  const { update, choose } = useUpdate();
+  const [outcome, set] = useState<"asking" | "asked" | "failed">();
+  const check = async () => {
+    set("asking");
+    set((await choose({ check: true })) ? "asked" : "failed");
+  };
+  return update && { update, outcome, check: () => void check(), install: () => void choose({ install: true }) };
+}
+export type Check = NonNullable<ReturnType<typeof useCheck>>;
+
+function NewVersion({ version, ...shown }: { version: string; role?: string; className?: string }) {
+  const t = useCopy(copy);
+  return (
+    <p {...shown}>
+      {t.newVersion} {version}
+    </p>
+  );
+}
+
+export function CheckResult({ update, outcome, install }: Check) {
+  const t = useCopy(copy);
+  if (outcome === "failed") return <Notice error>{t.checkFailed}</Notice>;
+  if (outcome !== "asked") return null;
+  if (!update.available) return <p role="status">{t.latest}</p>;
+  return (
+    <>
+      <NewVersion version={update.available} role="status" />
+      <UpdateOffer update={update} install={install} />
+    </>
+  );
 }
 
 /** What can be done about an offered version. `later` stands beside the button while there is one to press. */
@@ -122,9 +159,7 @@ export function UpdateWindow() {
   return (
     <Window title={t.updateTitle} onClose={() => putOff(version)} size="note">
       <div className={dialogStyles.consent}>
-        <p className={dialogStyles.consentMeta}>
-          {t.newVersion} {version}
-        </p>
+        <NewVersion version={version} className={dialogStyles.consentMeta} />
         <UpdateOffer
           update={update}
           install={() => void choose({ install: true })}

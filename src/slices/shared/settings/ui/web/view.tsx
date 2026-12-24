@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import { copy } from "./labels";
 import { SettingSwitch } from "./SettingSwitch";
-import { UpdateSettings } from "./update";
+import { CheckResult, UpdateSettings, useCheck, type Check } from "./update";
 import { autosave, type SaveSettings, type SettingsError } from "./autosave";
 import {
   defaults,
@@ -75,7 +75,7 @@ function useDetails<T>(path: string) {
 }
 
 /** The version page for a given state; «Try again» is offered only when the version could not be had. */
-export function AboutSheet({ state, onRetry }: { state: AboutState; onRetry: () => void }) {
+export function AboutSheet({ state, onRetry, check }: { state: AboutState; onRetry: () => void; check?: Check | null }) {
   const t = useCopy(copy);
   return (
     <section className={s.sheet}>
@@ -88,7 +88,13 @@ export function AboutSheet({ state, onRetry }: { state: AboutState; onRetry: () 
           </p>
         </div>
         {state.kind === "error" && <Button onClick={onRetry}>{t.retry}</Button>}
+        {check && (
+          <Button disabled={check.outcome === "asking"} onClick={check.check}>
+            {check.outcome === "asking" ? t.checking : t.checkUpdates}
+          </Button>
+        )}
       </div>
+      {check && <CheckResult {...check} />}
       <a href={repo} target="_blank" rel="noopener noreferrer">
         {t.github}
         <ArrowUpRight />
@@ -99,7 +105,8 @@ export function AboutSheet({ state, onRetry }: { state: AboutState; onRetry: () 
 
 function About() {
   const { result, retry } = useDetails<{ version: string }>(address + "/version");
-  return <AboutSheet state={aboutState(result)} onRetry={retry} />;
+  const check = useCheck();
+  return <AboutSheet state={aboutState(result)} onRetry={retry} check={check} />;
 }
 
 function Docker() {
