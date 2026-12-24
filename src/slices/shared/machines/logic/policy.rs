@@ -102,20 +102,22 @@ pub(super) async fn invoke(port: &Port, path: &str, body: Option<Value>) -> Resu
         {
             return Err(refused);
         }
-        return Err(match data["code"].as_str() {
-            Some("busy") => Error::LETTER_RUNNING,
-            Some("outcome_unknown") => Error::OUTCOME_UNKNOWN,
-            Some("local-address") => Error::LOCAL_ADDRESS,
-            Some("no-connection") => Error::NO_CONNECTION,
-            Some("key-refused") => Error::KEY_REFUSED,
-            Some(code) if code.starts_with("client_update_") => Error::NOT_FETCHED,
-            _ if data["error"] == "owner_action_required" => {
-                Error::owner_action(data["kind"].as_str())
-            }
-            _ => Error::provider(status),
-        });
+        return Err(refusal(status, &data));
     }
     Ok(data)
+}
+/// Providers' refusal in the words a server passes on: what passes by itself or is the owner's to do stays told.
+fn refusal(status: u16, data: &Value) -> Error {
+    match data["code"].as_str() {
+        Some("busy") => Error::LETTER_RUNNING,
+        Some("outcome_unknown") => Error::OUTCOME_UNKNOWN,
+        Some("local-address") => Error::LOCAL_ADDRESS,
+        Some("no-connection") => Error::NO_CONNECTION,
+        Some("key-refused") => Error::KEY_REFUSED,
+        Some(code) if code.starts_with("client_update_") => Error::NOT_FETCHED,
+        _ if data["error"] == "owner_action_required" => Error::owner_action(data["kind"].as_str()),
+        _ => Error::provider(status),
+    }
 }
 pub async fn catalog(port: &Port) -> Result<Value> {
     let catalog = invoke(port, "profiles", None).await?;
@@ -241,6 +243,15 @@ async fn profile_request(
     })
 }
 
+/// What the ship is told of a task's turn that did not run: providers' code, and its `reason`.
+fn turn_refusal(status: u16, data: &Value) -> Value {
+    let mut told = refusal(status, data).message();
+    if let Some(reason) = data["reason"].as_str().filter(|r| r.len() <= 64) {
+        told["reason"] = json!(reason);
+    }
+    told
+}
+
 impl Directory {
     /// F91: the turn of an order with a task. A refusal keeps providers' own word (`reason`), so the ship
     /// can say why the turn did not run.
@@ -265,9 +276,16 @@ impl Directory {
                 Err(error) => (error.0.as_u16(), error.message()),
             },
             Ok((status, data)) => {
-                let mut told = Error::provider(status.as_u16()).message();
-                if let Some(reason) = data["reason"].as_str().filter(|r| r.len() <= 64) {
-                    told["reason"] = json!(reason);
+                let told = turn_refusal(status.as_u16(), &data);
+                // Nothing to tell the person by: the cause stays in this computer's log.
+                if told == json!({"error": "provider"}) {
+                    // Hidden first: a cut could leave the tail of a key.
+                    let said = data["error"].as_str().unwrap_or_default();
+                    let said: String = app_core::secrets::hide(said, "***")
+                        .chars()
+                        .take(200)
+                        .collect();
+                    self.client_note(&format!("providers refused a turn: {status} {said}"));
                 }
                 (status.as_u16(), told)
             }
@@ -338,3 +356,7 @@ impl Directory {
         profile_request(&port, server, delegation::FLEET, path, body).await
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/refusal_tests.rs"]
+mod refusal_tests;
