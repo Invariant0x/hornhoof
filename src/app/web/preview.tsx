@@ -30,7 +30,7 @@ import Repository, { readRepository } from "../../slices/shared/repository/ui/we
 import { PlanCard, useMission, goalContinuationRule, mayOpenOfficer, officerReadiness, officerSeat, officerWords, withOfficer, conversationOf, withoutOpeningLabel, type QueueState, attemptAnswered, attemptTurnKey, forgetAttempt, heldChances, openingRequestId, redeliver, releasedOpening, heldDelivery, heldKey, holdMore, nextLetter, opensOfficerChat, releaseHeld, resumesOfficerThread, withFiles } from "../../slices/shared/first-officer/ui/web";
 import { useCompanyClock } from "../../slices/shared/control/ui/web";
 import { proposeScheduleIntent } from "../../slices/shared/schedules/ui/web";
-import { directScope, historyFromLog, joinPrompts, ownBox, writeToOwnAgent, createTurnKeyGenerator, stableRequestId, deliverLetter, savedError, wasSavedError } from "../../slices/shared/inbox/ui/web";
+import { directScope, historyFromLog, joinPrompts, ownBox, writeToOwnAgent, resolveBinding, createTurnKeyGenerator, stableRequestId, deliverLetter, savedError, wasSavedError } from "../../slices/shared/inbox/ui/web";
 import TeamLog, { WorkChat, keepParticipants, consentWords, type MeetingSession, meetingSession, refusalText, meetingToolPrompt, chatAnswer } from "../../slices/shared/team-log/ui/web";
 import type {
   Connection,
@@ -738,11 +738,18 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     }
   }
 
+  /** The agent has its subscription and its computer is off or asleep. */
+  const away = (id: string) => {
+    const agent = resolveBinding(directory, id);
+    return !agent.available && agent.code === "machine_offline";
+  };
+
   const missionReply =
     mission.thread && mira && seat === "present"
       ? async (input: string, told?: (receipt: Receipt) => void) => {
           if (paused) throw Error(t.paused);
           if (officerBusyRef.current && !confirmed) chances.renew();
+          if (confirmed && canLink && away(mira.id)) return sendChat(mira.id, input, [], undefined, told);
           // A held answer goes only before the goal is approved, so after that it is refused, not held.
           if (confirmed && canLink && !mira.subscriptionId) throw Object.assign(Error(t.noSubscription), { code: "noSubscription" });
           if (confirmed && (!canLink || !subscription)) throw Error(t.unavailable);
@@ -1024,7 +1031,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
   // Why the captain's letter waits: the crew's limit first, else what the server saw of the last turn.
   const waitNote = (id: string) => {
     const why = { busy: t.atWork, no_answer: t.noAnswer, empty_reply: t.noAnswer, too_long: t.tooLong, limit: t.limitReached };
-    return capWait(directory, id, language) ?? why[comms.why?.[id] as keyof typeof why];
+    return capWait(directory, id, language) ?? (away(id) ? t.computerAway : why[comms.why?.[id] as keyof typeof why]);
   };
   // The officer's chat holds only what was said; its first turn is the model's own (`open`).
   const loadConversation = useCallback((id: string) => loadChatOf(id, () => restoreRef.current), []);
@@ -1102,8 +1109,11 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     told?: (receipt: Receipt) => void,
   ): Promise<string> {
     const gate = chatGate(directory, uid, { paused, canLink });
+    // A computer that is off or asleep refuses nothing: the letter waits in the agent's queue, plain like a
+    // group's, so that the agent takes the whole queue in one turn when it is back.
+    const waits = !gate.ok && gate.reason === "unavailable" && away(uid);
     // The code is what the composer of the Communications centre has words for.
-    if (!gate.ok) return Promise.reject(Object.assign(Error(t[gate.reason]), { code: gate.reason }));
+    if (!gate.ok && !waits) return Promise.reject(Object.assign(Error(t[gate.reason]), { code: gate.reason }));
     const history = historyFromLog(log);
     const scope = directScope(server?.session.user?.id);
     const attempt = { kind: "chat" as const, recipient: uid, scope };
@@ -1114,16 +1124,18 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
       isOfficer && confirmedTitle(purpose, confirmed) && canLink && !paused,
     );
     const moduleTurn = Boolean(canUseProjectTools && projectToolChat.isModuleRequest(body));
-    const toolsPrompt = moduleTurn
-      ? projectToolChat.promptBlock
-      : confirmedTitle(purpose, confirmed)
-        ? joinPrompts(
-            meetingToolPrompt(directory, uid),
-            scheduleToolPrompt(),
-            canUseProjectTools ? projectToolChat.initiativePromptBlock : "",
-            isOfficer ? goalContinuationRule(directory) : "",
-          )
-        : "";
+    const toolsPrompt = waits
+      ? ""
+      : moduleTurn
+        ? projectToolChat.promptBlock
+        : confirmedTitle(purpose, confirmed)
+          ? joinPrompts(
+              meetingToolPrompt(directory, uid),
+              scheduleToolPrompt(),
+              canUseProjectTools ? projectToolChat.initiativePromptBlock : "",
+              isOfficer ? goalContinuationRule(directory) : "",
+            )
+          : "";
     // The attempt closes once, so a late answer never closes the attempt of the next letter.
     let closed = false;
     const close = () => {
@@ -1132,7 +1144,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
     };
     // The officer's chat waits for the answer; with anyone else the field is free once the letter is in the box,
     // where it shows the clock: "delivered" is said only when it has reached the agent.
-    const onTaken = isOfficer ? undefined : () => {
+    const onTaken = isOfficer && !waits ? undefined : () => {
       close();
       told?.("deferred");
     };
@@ -1155,7 +1167,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
       inbox,
       told,
       onSaved: close,
-      run: () => (!moduleTurn && isOfficer && confirmed ? board.discuss(send, t.invalidBoard) : send("")),
+      run: () => (!waits && !moduleTurn && isOfficer && confirmed ? board.discuss(send, t.invalidBoard) : send("")),
     }).then((answer) => {
       close();
       return answer;
@@ -1351,6 +1363,7 @@ export default function Preview({ server, logout }: { server?: Project; logout?:
         reply={(value) => {
           if (paused) return Promise.reject(Error(t.paused));
           if (!owner) return Promise.reject(Error(t.noAccess));
+          if (mira && canLink && away(mira.id)) return sendChat(mira.id, value, []);
           if (!mira || !subscription || !canLink) return Promise.reject(Error(t.noSubscription));
           const scope = directScope(server?.session.user?.id);
           const attempt = { kind: "direct" as const, recipient: mira.id, scope };

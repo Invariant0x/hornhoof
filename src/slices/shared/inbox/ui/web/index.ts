@@ -1,4 +1,4 @@
-export { createInbox, ownBox, type HistoryEntry, type InboxController, type InboxPage } from "./delivery";
+export { createInbox, ownBox, resolveBinding, type HistoryEntry, type InboxController, type InboxPage } from "./delivery";
 export { resolveRecipient, type CrewReads, type RouteIntent } from "./routing";
 export { default } from "./view";
 export { createTurnKeyGenerator, stableRequestId } from "./requestId";

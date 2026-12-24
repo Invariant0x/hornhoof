@@ -1587,3 +1587,34 @@ async fn a_start_failing_without_a_reason_is_told_after_ten_minutes() {
     }
     assert_eq!(told(&runner), 1);
 }
+
+#[tokio::test]
+async fn letters_written_while_the_computer_is_away_go_in_one_turn_when_it_is_back() {
+    let fx = TestFixture::new("away");
+    let back = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let online = back.clone();
+    let runner = MockRunner::new(&[("mira", binding_a())], move |_, t| {
+        let up = online.load(Ordering::SeqCst);
+        Box::pin(async move {
+            if up {
+                Ok(format!("ACK:{t}"))
+            } else {
+                Err(DeliveryError::Away)
+            }
+        })
+    });
+    let first = fx.send_plain("mira", "r1", "First", binding_a()).await;
+    run_tick(&fx, runner.clone()).await;
+    let second = fx.send_plain("mira", "r2", "Second", binding_a()).await;
+    // Asked a moment ago: the computer is left alone for now.
+    run_tick(&fx, runner.clone()).await;
+    assert_eq!(runner.count(), 1);
+    back.store(true, Ordering::SeqCst);
+    fx.state.off_tab.forget_cooldown("mira");
+    run_tick(&fx, runner.clone()).await;
+    run_tick(&fx, runner.clone()).await;
+    assert_eq!(runner.count(), 2);
+    assert!(runner.request(1).starts_with("batch-"));
+    assert_eq!(fx.letter("mira", &first).await["agentReceipt"], true);
+    assert_eq!(fx.letter("mira", &second).await["agentReceipt"], true);
+}

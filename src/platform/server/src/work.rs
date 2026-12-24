@@ -121,6 +121,8 @@ pub enum DeliveryError {
     Refused(String),
     /// The line is at another turn (409 `busy`): no model was asked, and it frees by itself.
     Busy,
+    /// The agent's computer is off or asleep (`machine-offline`): it never had the turn.
+    Away,
     /// Dispatch had begun. Retrying automatically could repeat a paid request.
     Interrupted,
     /// Whoever ran the turn says it was broken off and what came of it is not known (409 `outcome_unknown`).
@@ -134,7 +136,7 @@ impl DeliveryError {
             Self::OwnerAction(_) | Self::Refused(_) | Self::Busy | Self::Lost => {
                 StatusCode::CONFLICT
             }
-            Self::Interrupted => StatusCode::SERVICE_UNAVAILABLE,
+            Self::Interrupted | Self::Away => StatusCode::SERVICE_UNAVAILABLE,
         }
     }
 }
@@ -490,12 +492,13 @@ impl Dispatch {
                     {
                         return Err(DeliveryError::Refused(why));
                     }
-                    // Only an explicit refusal before model execution is safe to repeat: a pause, or a
-                    // computer that never took the order.
+                    if status == StatusCode::SERVICE_UNAVAILABLE && coded(&bytes, "machine-offline")
+                    {
+                        return Err(DeliveryError::Away);
+                    }
+                    // Only an explicit refusal before model execution is safe to repeat: a pause.
                     if status == StatusCode::SERVICE_UNAVAILABLE
-                        && !serde_json::from_slice::<Value>(&bytes).is_ok_and(|v| {
-                            v["code"] == pause::REFUSED_CODE || v["code"] == "machine-offline"
-                        })
+                        && !coded(&bytes, pause::REFUSED_CODE)
                     {
                         return Err(DeliveryError::Interrupted);
                     }
@@ -2384,10 +2387,7 @@ mod tests {
         );
         // A computer that is offline never had the turn: nothing of it can be running.
         status.lock().unwrap().1 = json!({"error":"machine-offline","code":"machine-offline"});
-        assert_eq!(
-            call("offline").await.unwrap_err(),
-            DeliveryError::Status(StatusCode::SERVICE_UNAVAILABLE)
-        );
+        assert_eq!(call("offline").await.unwrap_err(), DeliveryError::Away);
         // A line at another turn is told apart from every other conflict.
         *status.lock().unwrap() = (StatusCode::CONFLICT, json!({"code":"busy"}));
         assert_eq!(call("busy").await.unwrap_err(), DeliveryError::Busy);

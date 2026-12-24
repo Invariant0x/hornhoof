@@ -2876,8 +2876,9 @@ pub(super) async fn fail_inner(
         }
     }
     // F96: a letter that met the closed door of a server leaving for a new version has not failed: the next
-    // start takes it at once, before the ones that came after it.
-    if reason_code.as_deref() == Some("restarting") {
+    // start takes it at once, before the ones that came after it. Nor has one whose computer is away: it keeps
+    // no time of its own, so it leaves together with those written after it.
+    if matches!(reason_code.as_deref(), Some("restarting" | "away")) {
         for id in &lease.letter_ids {
             if let Some(m) = doc.meta.get_mut(id) {
                 m.retry.at_ms = None;
