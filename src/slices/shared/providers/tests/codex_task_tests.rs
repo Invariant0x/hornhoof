@@ -884,6 +884,14 @@ async fn a_task_line_holds_its_copys_mark_while_its_server_lives() {
     state.codex.forget_agent("mira");
     assert!(ended().contains(&fourth), "forget_agent left the mark");
     assert_eq!(ended().len(), 4, "a mark ended twice: {:?}", ended());
+
+    // A task that waits for room ends the line at rest, and its mark goes with it.
+    let fifth = "e".repeat(32);
+    turn(&state.codex, &stage, Some(work_under(&scene, "t1", &fifth)))
+        .await
+        .unwrap();
+    super::super::capacity::end_task_line(&[state.codex.lines()]).await;
+    assert_eq!(ended().last(), Some(&fifth));
     stage.passed();
 }
 

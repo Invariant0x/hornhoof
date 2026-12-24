@@ -1,3 +1,3 @@
-# Проверка Hornhoof
+# Hornhoof verification
 
-Журнал проверок в открытый репозиторий не входит.
+The verification log is not part of the public repository.

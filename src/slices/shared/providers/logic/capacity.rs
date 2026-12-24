@@ -28,12 +28,12 @@ const GROWING: Duration = Duration::from_secs(120);
 
 pub(super) type Step<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
-/// The lines of one kind.
+/// The lines of one kind. With `task`, only those that hold a task's copy are idle ones.
 pub(super) trait Lines: Send + Sync {
     /// Whether any runs, and how long the longest idle one has stood.
-    fn look(&self) -> Step<'_, (bool, Option<Duration>)>;
+    fn look(&self, task: bool) -> Step<'_, (bool, Option<Duration>)>;
     /// The longest idle one ends; `false`: there was none to end.
-    fn end_idlest(&self) -> Step<'_, bool>;
+    fn end_idlest(&self, task: bool) -> Step<'_, bool>;
 }
 
 /// Of lines of one kind: whether any runs, and the longest idle one with its time. Each line says `None`: no
@@ -95,10 +95,19 @@ pub(super) async fn make_room(
     if fits() {
         return true;
     }
-    let mut running = starting;
+    let (runs, idlest) = longest(lines, false).await;
+    match idlest {
+        Some(of_a_kind) if of_a_kind.end_idlest(false).await => true,
+        _ => !runs && !starting,
+    }
+}
+
+/// Whether any line runs, and the kind that holds the longest idle one.
+async fn longest(lines: &[Arc<dyn Lines>], task: bool) -> (bool, Option<&Arc<dyn Lines>>) {
+    let mut running = false;
     let mut idlest: Option<(Duration, &Arc<dyn Lines>)> = None;
     for of_a_kind in lines {
-        let (runs, idle) = of_a_kind.look().await;
+        let (runs, idle) = of_a_kind.look(task).await;
         running |= runs;
         if let Some(idle) = idle
             && idlest.is_none_or(|(longest, _)| idle > longest)
@@ -106,9 +115,14 @@ pub(super) async fn make_room(
             idlest = Some((idle, of_a_kind));
         }
     }
-    match idlest {
-        Some((_, of_a_kind)) if of_a_kind.end_idlest().await => true,
-        _ => !running,
+    (running, idlest.map(|(_, of_a_kind)| of_a_kind))
+}
+
+/// A task that waits for room waits for the lines at rest too: each keeps its copy until it ends. The longest
+/// idle one that holds a task ends.
+pub(super) async fn end_task_line(lines: &[Arc<dyn Lines>]) {
+    if let (_, Some(of_a_kind)) = longest(lines, true).await {
+        of_a_kind.end_idlest(true).await;
     }
 }
 

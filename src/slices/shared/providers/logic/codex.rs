@@ -1802,22 +1802,24 @@ impl Lane {
 }
 
 impl super::capacity::Lines for StdMutex<HashMap<Key, Arc<Lane>>> {
-    fn look(&self) -> super::capacity::Step<'_, (bool, Option<Duration>)> {
+    fn look(&self, task: bool) -> super::capacity::Step<'_, (bool, Option<Duration>)> {
         Box::pin(async move {
             let map = self.lock().unwrap_or_else(|e| e.into_inner());
             let lines = map.iter().map(|(key, lane)| (lane.open_idle(), key));
+            let lines = lines.filter(|(_, key)| !task || key.2.is_some());
             let (runs, idlest) = super::capacity::idlest(lines);
             (runs, idlest.map(|(idle, _)| idle))
         })
     }
 
-    fn end_idlest(&self) -> super::capacity::Step<'_, bool> {
+    fn end_idlest(&self, task: bool) -> super::capacity::Step<'_, bool> {
         Box::pin(async move {
             let found = {
                 let mut map = self.lock().unwrap_or_else(|e| e.into_inner());
                 let lines = map
                     .iter()
-                    .map(|(key, lane)| (lane.open_idle(), key.clone()));
+                    .map(|(key, lane)| (lane.open_idle(), key.clone()))
+                    .filter(|(_, key)| !task || key.2.is_some());
                 let (_, idlest) = super::capacity::idlest(lines);
                 idlest.and_then(|(_, key)| map.remove(&key))
             };
@@ -1970,6 +1972,11 @@ impl Manager {
 
     /// F91: the lines of `agent` on `task` end, with their servers, folders and homes, before this returns:
     /// task-copies said the agent has no copy of the task any more.
+    /// The lines of this manager, for [`super::capacity`].
+    pub(super) fn lines(&self) -> Arc<dyn super::capacity::Lines> {
+        self.lanes.clone()
+    }
+
     pub(super) async fn close_task(&self, agent: &str, task: &str) {
         let gone = self.take(|(_, a, t)| a == agent && t.as_deref() == Some(task));
         for (_, lane) in gone {

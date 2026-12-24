@@ -1451,6 +1451,11 @@ async fn task_work(state: &Shared, request: &Value) -> Result<Option<task_copy::
         .await
         .unwrap_or(Err("copies_unavailable"));
     let transient = matches!(answer, Err("busy" | "copies_unavailable" | "storage"));
+    if answer == Err("busy") {
+        let lines: [Arc<dyn capacity::Lines>; 2] =
+            [Arc::new(state.lanes.clone()), state.codex.lines()];
+        capacity::end_task_line(&lines).await;
+    }
     if answer.is_err() && !transient {
         state.lanes.close_task(agent, task).await;
         // Seam 2: the task's Codex line ends with them (server, folder, home) before the answer.

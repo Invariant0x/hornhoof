@@ -2172,18 +2172,19 @@ pub(super) struct Lanes {
 }
 
 impl capacity::Lines for Lanes {
-    fn look(&self) -> capacity::Step<'_, (bool, Option<Duration>)> {
+    fn look(&self, task: bool) -> capacity::Step<'_, (bool, Option<Duration>)> {
         Box::pin(async move {
             let map = self.map.lock().await;
-            (!map.is_empty(), self.idlest(&map).map(|(idle, ..)| idle))
+            let idlest = self.idlest(&map, task);
+            (!map.is_empty(), idlest.map(|(idle, ..)| idle))
         })
     }
 
-    fn end_idlest(&self) -> capacity::Step<'_, bool> {
+    fn end_idlest(&self, task: bool) -> capacity::Step<'_, bool> {
         Box::pin(async move {
             let found = {
                 let mut map = self.map.lock().await;
-                let idlest = self.idlest(&map);
+                let idlest = self.idlest(&map, task);
                 idlest.and_then(|(_, k, held)| map.remove(&k).map(|l| (k, l, held)))
             };
             let Some((k, lane, _held)) = found else {
@@ -2312,9 +2313,12 @@ impl Lanes {
     fn idlest(
         &self,
         map: &HashMap<Key, Arc<NativeLane>>,
+        task: bool,
     ) -> Option<(Duration, Key, tokio::sync::OwnedMutexGuard<()>)> {
         map.iter()
-            .filter(|(_, l)| !l.busy() && !terminal::watched(l.as_ref()))
+            .filter(|(k, l)| {
+                (!task || k.3.is_some()) && !l.busy() && !terminal::watched(l.as_ref())
+            })
             .filter_map(|(k, l)| Some((l.idle_for(), k.clone(), self.hold(k)?)))
             .max_by_key(|(idle, ..)| *idle)
     }
