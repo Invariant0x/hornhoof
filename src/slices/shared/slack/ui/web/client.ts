@@ -8,6 +8,7 @@ export type LinkState =
 
 export type Admin = {
   tokenStored: boolean;
+  noFiles: boolean;
   privateStorage: boolean;
   links: { memberId: string; name: string }[];
   channels: { channelId: string; name: string; reason: string }[];
@@ -44,6 +45,7 @@ function admin(v: unknown): Admin | undefined {
   const w = v.stuck;
   return {
     tokenStored: v.tokenStored === true,
+    noFiles: v.noFiles === true,
     privateStorage: v.privateStorage === true,
     links: listOf(v.links, (x) => (text(x.memberId) ? { memberId: x.memberId, name: text(x.name) ? x.name : x.memberId } : null)),
     channels: listOf(v.channels, (x) =>

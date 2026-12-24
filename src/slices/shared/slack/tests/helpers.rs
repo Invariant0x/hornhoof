@@ -30,6 +30,7 @@ pub fn queue_answer(stand: &Stand, id: &str, text: &str) {
             channel: "D1".into(),
             thread_ts: None,
             text: text.into(),
+            conversation: "direct:mira".into(),
             kind: "answer".into(),
             sent_parts: 0,
             attempts: 0,

@@ -29,6 +29,9 @@ pub(crate) struct App {
     /// of the place of keeping is noticed.
     #[serde(default)]
     pub connections: u32,
+    /// Slack refused a file for want of the scope: the owner is told until one goes.
+    #[serde(default)]
+    pub no_files: bool,
 }
 
 /// Nothing leaves for Slack until the owner has pressed «Move to Slack»: that press is the consent.
@@ -143,6 +146,9 @@ pub(crate) struct Outgoing {
     #[serde(default)]
     pub thread_ts: Option<String>,
     pub text: String,
+    /// Where the files of an answer stand on the ship (`direct:<agent>`); a channel's own are known by it.
+    #[serde(default)]
+    pub conversation: String,
     /// What the line is: `answer`, `line` (of a channel conversation) or `notice`.
     pub kind: String,
     #[serde(default)]
@@ -158,11 +164,14 @@ pub(crate) struct Outgoing {
 }
 
 /// A part of a message that was handed to Slack and not yet marked as sent.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Inflight {
     pub part: usize,
     /// When it was kept (ms): the history is read from there.
     pub at: u64,
+    /// The id Slack gave the file, when the part is a file: it has no mark of ours to be found by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

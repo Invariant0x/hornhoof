@@ -4,6 +4,8 @@
 #[path = "fakes.rs"]
 pub(super) mod fakes;
 use serde_json::{Value, json};
+#[path = "files.rs"]
+mod files;
 #[path = "helpers.rs"]
 mod helpers;
 #[path = "links.rs"]

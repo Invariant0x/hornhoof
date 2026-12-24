@@ -5,7 +5,7 @@
 use super::model::{App, Person, State};
 use super::web::{Clients, WebApi};
 use app_core::relay::Journal;
-use app_platform::ports::incoming::Receive;
+use app_platform::ports::incoming::{Carry, Receive};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -41,6 +41,8 @@ pub(crate) struct Engine {
     pub(super) paused: Arc<dyn Fn() -> bool + Send + Sync>,
     /// Where the files of a message go.
     pub(super) receive: Receive,
+    /// The bytes of a file of a conversation.
+    pub(super) carry: Carry,
     status: Mutex<&'static str>,
     /// Held through a whole structure transfer or binding, Slack calls included, so two never interleave.
     pub setup: tokio::sync::Mutex<()>,
@@ -84,6 +86,7 @@ pub(crate) struct Parts {
     pub random: Arc<dyn Fn() -> [u8; 16] + Send + Sync>,
     pub paused: Arc<dyn Fn() -> bool + Send + Sync>,
     pub receive: Receive,
+    pub carry: Carry,
 }
 
 pub(crate) const INBOX: &str = "shared/inbox";
@@ -101,6 +104,7 @@ impl Engine {
             random: parts.random,
             paused: parts.paused,
             receive: parts.receive,
+            carry: parts.carry,
             react_after: AtomicU64::new(0),
             react_turn: AtomicUsize::new(0),
             status: Mutex::new("idle"),
@@ -224,6 +228,7 @@ impl Engine {
                 bot_user_id,
                 connected_at: 0,
                 connections: 0,
+                no_files: false,
             }),
             _ => Err(super::web::WebError {
                 error: Some("invalid_auth".into()),

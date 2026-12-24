@@ -65,16 +65,11 @@ fn shared() -> Option<Arc<Engine>> {
                     "shared/message-media",
                     super::resources(),
                 ),
-                carry: Arc::new(|input| {
-                    let service = app_platform::documents::crew_principal("telegram", "Service");
-                    app_platform::operations::call(
-                        "shared/message-media",
-                        &service,
-                        "carry",
-                        input,
-                        super::resources(),
-                    )
-                }),
+                carry: app_platform::ports::incoming::carrier(
+                    "shared/message-media",
+                    "telegram",
+                    super::resources(),
+                ),
                 clock: Arc::new(now_ms),
                 paused: Arc::new(app_core::pause::is_paused),
             })
@@ -152,6 +147,7 @@ async fn overview(State(engine): State<Arc<Engine>>, access: Option<Extension<Ac
             out["admin"] = json!({
                 "tokenStored": token,
                 "lacking": engine.lacking.lock().ok().and_then(|l| *l),
+                "stillInGroup": engine.still_in.lock().map(|s| s.clone()).unwrap_or_default(),
                 "people": s.nicks.keys().chain(s.links.keys()).map(|m| (m.clone(), json!({
                     "nick": s.nicks.get(m).map(|n| n.nick.as_str()).unwrap_or_default(),
                     "linked": s.links.contains_key(m),

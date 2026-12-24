@@ -1581,7 +1581,10 @@ async fn send(
         read::own_talk(&state, &owner, &recipient)?;
         // A member's letter is their own word in their own conversation: nothing else of it is the caller's.
         (body.sender, body.scope, body.instruction) = (None, None, None);
-        (body.source, body.delivery_kind) = (Some("direct".into()), None);
+        // The messenger it came through stays, or its handler sends the member's own words back to them.
+        body.source = body.source.filter(|source| is_service_source(source));
+        body.source.get_or_insert_with(|| "direct".into());
+        body.delivery_kind = None;
         body.has_override = false;
     }
     let binding = body.binding.normalized()?;

@@ -21,6 +21,7 @@ type Words = {
   addBot: string;
   open: string;
   notReady: string;
+  stillInGroup: string;
   errors: Record<string, string>;
 };
 
@@ -39,6 +40,7 @@ const en: Words = {
   makeGroup: "Create a group in Telegram and turn on topics in it.",
   addBot: "Add the bot to that group",
   notReady: "The server is still starting.",
+  stillInGroup: "{name} is still in the Telegram group. Give the bot the right to remove members, or remove them yourself.",
   errors: {
     ...shared.en.errors,
     no_bot: "No bot is connected.",
@@ -82,6 +84,7 @@ const ru: Words = {
   makeGroup: "Создайте в Telegram группу и включите в ней темы.",
   addBot: "Добавить бота в эту группу",
   notReady: "Сервер ещё запускается.",
+  stillInGroup: "{name} всё ещё в группе Telegram. Дайте боту право удалять участников или уберите этого человека сами.",
   errors: {
     ...shared.ru.errors,
     no_bot: "Бот не подключён.",
@@ -125,6 +128,7 @@ const pt: Words = {
   makeGroup: "Crie um grupo no Telegram e ative os tópicos nele.",
   addBot: "Adicionar o bot a esse grupo",
   notReady: "O servidor ainda está iniciando.",
+  stillInGroup: "{name} continua no grupo do Telegram. Dê ao bot o direito de remover membros ou remova essa pessoa.",
   errors: {
     ...shared["pt-BR"].errors,
     no_bot: "Nenhum bot conectado.",

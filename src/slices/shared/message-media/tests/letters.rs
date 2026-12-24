@@ -529,9 +529,12 @@ async fn only_a_sent_file_of_the_conversation_is_carried_outside_and_telegram_ma
     assert_eq!(large["data"], Value::Null);
     let contract: Value =
         serde_json::from_str(include_str!("../contract/operations.json")).unwrap();
-    assert_eq!(contract["carry"]["callers"], json!(["shared/telegram"]));
     assert_eq!(
-        contract["carry"]["serviceActors"]["shared/telegram"],
-        "telegram"
+        contract["carry"]["callers"],
+        json!(["shared/telegram", "shared/slack"])
+    );
+    assert_eq!(
+        contract["carry"]["serviceActors"],
+        json!({"shared/telegram": "telegram", "shared/slack": "slack"})
     );
 }

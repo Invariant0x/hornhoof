@@ -101,6 +101,11 @@ fn shared() -> Option<Arc<Engine>> {
                     "shared/message-media",
                     super::resources(),
                 ),
+                carry: app_platform::ports::incoming::carrier(
+                    "shared/message-media",
+                    "slack",
+                    super::resources(),
+                ),
             })
             .ok()
         })

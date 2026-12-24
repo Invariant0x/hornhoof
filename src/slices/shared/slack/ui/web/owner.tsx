@@ -14,7 +14,7 @@ const MANIFEST = {
   },
   oauth_config: {
     scopes: {
-      bot: ["chat:write", "im:history", "im:read", "im:write", "groups:history", "groups:read", "groups:write", "groups:write.invites", "files:read", "reactions:read"],
+      bot: ["chat:write", "im:history", "im:read", "im:write", "groups:history", "groups:read", "groups:write", "groups:write.invites", "files:read", "files:write", "reactions:read"],
     },
   },
 };
@@ -87,6 +87,7 @@ export function OwnerPanel({ endpoint, paused }: { endpoint: string; paused: boo
       {data.status !== "running" && data.status !== "idle" && <p className={messengerStyles.warn}>{messengerError(t.errors, data.status)}</p>}
       {!data.ready && <p className={messengerStyles.muted}>{t.notReady}</p>}
       {moving && <p role="status">{t.moving}</p>}
+      {admin.noFiles && <p className={messengerStyles.warn}>{t.noFiles}</p>}
       {moved && (
         <>
           {admin.links.length === 0 && <p className={messengerStyles.warn}>{t.nobody}</p>}

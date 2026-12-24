@@ -21,6 +21,7 @@ const owner = {
     people: { eve: { nick: "eve_a", linked: true } },
     groups: [{ chatId: "-100", title: "Eng", topics: 2, blocked: "topic_gone" }],
     lacking: null,
+    stillInGroup: ["Eve"],
     stuck: { incoming: 1, outgoing: 2 },
   },
 };
@@ -30,6 +31,7 @@ test("the overview is checked before anything is shown", () => {
   expect(view).toMatchObject({ me: "captain", nick: "mira", linked: false });
   expect(view.admin?.people.eve).toEqual({ nick: "eve_a", linked: true });
   expect(view.admin?.groups[0]).toMatchObject({ topics: 2, blocked: "topic_gone" });
+  expect(view.admin?.stillInGroup).toEqual(["Eve"]);
   expect(parseOverview({ ready: false, status: "idle", bot: null }).admin).toBeUndefined();
   expect(() => parseOverview({ ready: "yes", status: "idle" })).toThrow();
 });

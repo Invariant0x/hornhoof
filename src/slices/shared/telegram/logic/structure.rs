@@ -3,7 +3,7 @@
 //! here by itself, and what appears later is added by the worker.
 
 use super::bot::{BotApi, BotError};
-use super::engine::{Engine, INBOX, signed};
+use super::engine::{Engine, INBOX, in_chat, signed};
 use super::model::{Link, Outgoing};
 use app_core::relay;
 use app_platform::ports::company::principal;
@@ -175,6 +175,7 @@ pub(super) async fn bring(engine: &Engine) -> Result<(), &'static str> {
         .read(|s| (s.bot.as_ref().map(|b| b.id), s.links.clone()))
         .map_err(|_| "storage_unavailable")?;
     let bot_id = bot_id.ok_or("no_bot")?;
+    turn_out(engine, api.as_ref(), &links).await;
     let common = common_chat(engine, api.as_ref(), bot_id, &links).await;
     // A private chat needs no group: its topics are made whatever the group lacks.
     if !links.is_empty() {
@@ -193,6 +194,74 @@ pub(super) async fn bring(engine: &Engine) -> Result<(), &'static str> {
         }
     }
     common
+}
+
+/// Takes who left the project out of the groups with our topics, as Slack's channels do. Who could not be
+/// taken out is kept by name for the owner and tried again the next time.
+async fn turn_out(engine: &Engine, api: &dyn BotApi, links: &BTreeMap<String, Link>) {
+    let Ok(chats) = engine.read(|s| {
+        let ours = s.groups.iter().filter(|(_, g)| !g.topics.is_empty());
+        ours.filter_map(|(c, g)| Some((c.parse::<i64>().ok()?, g.added_by)))
+            .collect::<Vec<_>>()
+    }) else {
+        return;
+    };
+    let mut stay = Vec::new();
+    let mark = |member: &str, out: bool| {
+        let _ = engine.change(|s| {
+            if let Some(l) = s.links.get_mut(member) {
+                l.out = out;
+            }
+        });
+    };
+    for (member, link) in links {
+        let Some(person) = engine.person(member) else {
+            continue;
+        };
+        if person.active {
+            // Back in the project: leaving again takes them out again.
+            if link.out {
+                mark(member, false);
+            }
+            continue;
+        }
+        if link.owner || link.out || chats.is_empty() {
+            continue;
+        }
+        let (mut out, mut refused) = (true, false);
+        for (chat, added_by) in &chats {
+            if *added_by == Some(link.telegram_id) {
+                continue;
+            }
+            if let Err(error) = remove(api, *chat, link.telegram_id).await {
+                out = false;
+                refused |= error.permanent();
+            }
+        }
+        if refused {
+            stay.push(link.name.clone());
+        }
+        if out {
+            mark(member, true);
+        }
+    }
+    if let Ok(mut still_in) = engine.still_in.lock() {
+        *still_in = stay;
+    }
+}
+
+/// Removes without a lasting ban: unbanned at once, so that they can be invited again.
+async fn remove(api: &dyn BotApi, chat: i64, user: i64) -> Result<(), BotError> {
+    let who = json!({ "chat_id": chat, "user_id": user });
+    let member = api.call("getChatMember", who.clone()).await?;
+    if in_chat(&member) {
+        api.call("banChatMember", who).await?;
+    } else if member["status"] != "kicked" {
+        return Ok(());
+    }
+    let params = json!({ "chat_id": chat, "user_id": user, "only_if_banned": true });
+    api.call("unbanChatMember", params).await?;
+    Ok(())
 }
 
 /// A topic per group in the supergroup of the owner.

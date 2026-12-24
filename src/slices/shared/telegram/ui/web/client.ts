@@ -11,6 +11,8 @@ export type Admin = {
   groups: Group[];
   /** What the owner still has to do before the topics can be made. */
   lacking: string | null;
+  /** Who left the project and is still in the Telegram group, by name. */
+  stillInGroup: string[];
   stuck: { incoming: number; outgoing: number };
 };
 
@@ -50,6 +52,7 @@ function admin(v: unknown): Admin | undefined {
         : null,
     ),
     lacking: text(v.lacking) ? v.lacking : null,
+    stillInGroup: Array.isArray(v.stillInGroup) ? v.stillInGroup.filter(text) : [],
     stuck: {
       incoming: num(w.incoming) ? w.incoming : 0,
       outgoing: num(w.outgoing) ? w.outgoing : 0,

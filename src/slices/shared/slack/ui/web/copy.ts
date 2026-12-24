@@ -26,6 +26,7 @@ export type Words = {
   repeated: string;
   open: string;
   moving: string;
+  noFiles: string;
   nobody: string;
   refused: (name: string, why: string) => string;
   why: (code: string) => string;
@@ -57,6 +58,7 @@ const en: Words = {
   connected: (team, bot) => `${bot} in ${team}`,
   repeatHint: "The groups of the communication centre and the private talks with the agents go to Slack: the last six lines and everything written after.",
   moving: "Moving…",
+  noFiles: "Files go to Slack by their names only: add files:write to the app in Slack and install it again.",
   nobody: "Nobody has linked their Slack yet: each person does it in their settings.",
   refused: (name, why) => `${name ? `«${name}» did not move` : "Not moved"}: ${why}. We try again every minute by ourselves.`,
   why: (code) =>
@@ -107,6 +109,7 @@ const ru: Words = {
   connected: (team, bot) => `${bot} в ${team}`,
   repeatHint: "В Slack уйдут группы Центра связи и личные разговоры с агентами: последние шесть строк и всё, что будет написано дальше.",
   moving: "Переносим…",
+  noFiles: "Файлы уходят в Slack только названиями: добавьте приложению в Slack право files:write и установите его заново.",
   nobody: "Ещё никто не привязал свой Slack: каждый делает это в своих настройках.",
   refused: (name, why) => `${name ? `«${name}» не перенесено` : "Не перенесено"}: ${why}. Пробуем снова сами раз в минуту.`,
   why: (code) =>
@@ -157,6 +160,7 @@ const pt: Words = {
   connected: (team, bot) => `${bot} em ${team}`,
   repeatHint: "Os grupos da central de comunicação e as conversas particulares com os agentes vão para o Slack: as últimas seis linhas e tudo o que for escrito depois.",
   moving: "Movendo…",
+  noFiles: "Os arquivos vão para o Slack só pelo nome: adicione files:write ao app no Slack e instale-o de novo.",
   nobody: "Ninguém vinculou o Slack ainda: cada pessoa faz isso nas próprias configurações.",
   refused: (name, why) => `${name ? `«${name}» não foi movido` : "Não foi movido"}: ${why}. Tentamos de novo sozinhos a cada minuto.`,
   why: (code) =>

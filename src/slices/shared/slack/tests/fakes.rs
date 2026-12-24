@@ -36,6 +36,7 @@ pub struct Fake {
     /// What Slack answers for a file at this address, as (status, is it HTML); 200 with bytes otherwise.
     files: Mutex<BTreeMap<String, (u16, bool)>>,
     downloads: Mutex<Vec<String>>,
+    uploads: Mutex<Vec<(String, Vec<u8>)>>,
 }
 
 impl Fake {
@@ -81,6 +82,11 @@ impl Fake {
         lock(&self.downloads).clone()
     }
 
+    /// The bytes put to Slack's upload addresses.
+    pub fn uploads(&self) -> Vec<(String, Vec<u8>)> {
+        lock(&self.uploads).clone()
+    }
+
     pub fn tokens(&self) -> Vec<String> {
         lock(&self.tokens).clone()
     }
@@ -115,6 +121,13 @@ impl WebApi for Fake {
                 error: Some("unexpected_call".into()),
                 retry_after: None,
             })
+        })
+    }
+
+    fn upload<'a>(&'a self, url: &'a str, bytes: Vec<u8>) -> Reply<'a> {
+        Box::pin(async move {
+            lock(&self.uploads).push((url.to_owned(), bytes));
+            Ok(Value::Null)
         })
     }
 
@@ -356,5 +369,18 @@ pub fn attachments(brought: &Brought) -> app_platform::ports::incoming::Receive 
             "outcome": "received", "id": format!("{:032x}", all.len()), "name": input["name"],
             "type": "image/png", "size": 3,
         }))
+    })
+}
+
+/// The files of the ship: `0…01` is a report of three bytes, `0…02` is larger than what goes, others are not
+/// there.
+pub fn carried() -> app_platform::ports::incoming::Carry {
+    Arc::new(|input: Value| {
+        let id = input["id"].as_str().unwrap_or_default();
+        Ok(match id.trim_start_matches('0') {
+            "1" => json!({ "outcome": "carried", "name": "report.pdf", "data": "YWJj" }),
+            "2" => json!({ "outcome": "carried", "name": "film.mp4", "data": null }),
+            _ => json!({ "outcome": "refused", "reason": "media_not_found" }),
+        })
     })
 }

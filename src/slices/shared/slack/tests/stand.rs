@@ -66,6 +66,7 @@ impl Stand {
             random: Arc::new(move || [(count.fetch_add(1, Ordering::Relaxed) % 200) as u8 + 1; 16]),
             paused: Arc::new(move || flag.load(Ordering::Relaxed)),
             receive: attachments(&brought),
+            carry: carried(),
         })
         .unwrap_or_else(|_| panic!("the stand's memory always loads"));
         engine.attach(inbox.clone());
@@ -103,6 +104,7 @@ impl Stand {
                 bot_name: "hornhoof".into(),
                 connected_at: START,
                 connections: 1,
+                no_files: false,
             });
         });
     }
@@ -216,6 +218,7 @@ impl Stand {
             random: Arc::new(|| [7; 16]),
             paused: Arc::new(move || flag.load(Ordering::Relaxed)),
             receive: attachments(&self.brought),
+            carry: carried(),
         })
         .unwrap_or_else(|_| panic!("the stand's memory always loads"));
         engine.attach(self.inbox.clone());
