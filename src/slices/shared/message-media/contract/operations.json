@@ -148,6 +148,14 @@
     "output": { "files": "the files agents made that are there for good: { name, size, sha256, data: base64, absent over `most` }" },
     "rule": "read only"
   },
+  "carry": {
+    "callers": ["shared/telegram"],
+    "serviceActors": { "shared/telegram": "telegram" },
+    "caller": "shared/telegram, as its service account, when it sends a line with a file to Telegram; who may read the line it has checked itself",
+    "input": { "thread": "direct:<agentId> or group:<id>: where the line stands", "id": "32 lowercase hex", "most": "the largest file whose bytes are asked for" },
+    "output": { "outcome": "carried | refused", "name": "when carried, with type and size", "data": "base64, absent over `most`", "reason": "when refused: media_not_found" },
+    "rule": "read only; only a file that was sent in this conversation"
+  },
   "line": {
     "callers": ["shared/providers"],
     "serviceActors": { "shared/providers": "providers" },

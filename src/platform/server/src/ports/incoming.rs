@@ -16,6 +16,51 @@ const MAX_BYTES: usize = 50 * 1024 * 1024;
 pub const MAX_EXCERPT: usize = 200;
 /// What the line of a file in a letter begins with.
 pub const LINE: &str = "[[hh-file:";
+/// A file line taken apart: the id, size, type and name as they stand in it.
+pub fn file_of(line: &str) -> Option<(&str, u64, &str, &str)> {
+    let inner = line.strip_prefix(LINE)?.strip_suffix("]]")?;
+    let mut parts = inner.splitn(4, ':');
+    let (id, size, mime, name) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
+    let hex = id.len() == 32 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    if !hex {
+        return None;
+    }
+    Some((id, size.parse().ok()?, mime, name))
+}
+
+/// The file lines at the end of a message (at most four, as inbox allows) and the text before them.
+/// Only lines that parse count; the first line that does not ends the block. A text with no such line comes back
+/// untouched.
+pub fn trailing(text: &str) -> (&str, Vec<&str>) {
+    let mut lines = Vec::new();
+    let mut rest = text.trim_end();
+    while lines.len() < 4 {
+        let (before, last) = rest.rsplit_once('\n').unwrap_or(("", rest));
+        if file_of(last.trim()).is_none() {
+            break;
+        }
+        lines.push(last.trim());
+        rest = before.trim_end();
+        if before.is_empty() {
+            break;
+        }
+    }
+    if lines.is_empty() {
+        return (text, lines);
+    }
+    lines.reverse();
+    (rest, lines)
+}
+
+/// A message for where its files cannot go: each file line is the file's name.
+pub fn named(text: &str) -> String {
+    let (words, lines) = trailing(text);
+    let names = lines.into_iter().filter_map(file_of);
+    let names = names.map(|(.., name)| name.replace("%5D", "]").replace("%25", "%"));
+    let all = std::iter::once(words.to_owned()).chain(names);
+    all.filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n")
+}
+
 /// After this many tries of a letter a file that still does not come is given up.
 const TRIES: u32 = 5;
 const MAX_META: usize = 4000;

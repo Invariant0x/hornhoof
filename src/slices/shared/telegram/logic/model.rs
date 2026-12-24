@@ -168,6 +168,9 @@ pub(crate) struct Outgoing {
     /// writes.
     #[serde(default)]
     pub bold: usize,
+    /// The id of the conversation's file this item is; the text is then its caption.
+    #[serde(default)]
+    pub file: Option<String>,
     /// Pieces of a long text already sent, so a retry goes on where it stopped.
     #[serde(default)]
     pub sent_parts: usize,

@@ -35,6 +35,7 @@ pub(super) fn handle(who: &Principal, op: &str, input: Value) -> Result<Value, O
         "hand" => hand(&store, &input),
         "names" => names(&store, &input),
         "made" => made(&store, &input),
+        "carry" => carry(&store, &input),
         "line" => input["agent"]
             .as_str()
             .and_then(|agent| lines::open(agent, input["task"].as_str()))
@@ -110,13 +111,8 @@ fn made(store: &SliceStore, input: &Value) -> Result<Value, OperationError> {
         if of != thread || !a.is_sent() || !by_agent {
             continue;
         }
-        let blob = super::api::blob_of(&a, &of).ok_or(OperationError::Internal)?;
-        let Ok(Some((mut file, size))) = store.open_blob(&blob) else {
-            return Err(OperationError::Internal);
-        };
-        let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes)
-            .map_err(|_| OperationError::Internal)?;
+        let bytes = whole(store, &a, &of)?;
+        let size = bytes.len() as u64;
         let sha256: String = Sha256::digest(&bytes)
             .iter()
             .map(|b| format!("{b:02x}"))
@@ -125,6 +121,43 @@ fn made(store: &SliceStore, input: &Value) -> Result<Value, OperationError> {
         files.push(json!({ "name": a.name, "size": size, "sha256": sha256, "data": data }));
     }
     Ok(json!({ "files": files }))
+}
+
+/// The bytes of a file.
+fn whole(store: &SliceStore, a: &Attachment, of: &Thread) -> Result<Vec<u8>, OperationError> {
+    let blob = super::api::blob_of(a, of).ok_or(OperationError::Internal)?;
+    let Ok(Some((mut file, _))) = store.open_blob(&blob) else {
+        return Err(OperationError::Internal);
+    };
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)
+        .map_err(|_| OperationError::Internal)?;
+    Ok(bytes)
+}
+
+/// `{thread, id, most}`: a sent file of a conversation, for who carries its line outside, with its bytes up
+/// to `most`.
+pub(super) fn carry(store: &SliceStore, input: &Value) -> Result<Value, OperationError> {
+    let thread = input["thread"]
+        .as_str()
+        .and_then(Thread::parse)
+        .ok_or(OperationError::Invalid("thread"))?;
+    let id = input["id"]
+        .as_str()
+        .filter(|id| media::valid_id(id))
+        .ok_or(OperationError::Invalid("id"))?;
+    let most = input["most"]
+        .as_u64()
+        .ok_or(OperationError::Invalid("most"))?;
+    let Some(a) = record(store, &thread, id)?.filter(Attachment::is_sent) else {
+        return Ok(refused("media_not_found", Some(id)));
+    };
+    let data = (a.size <= most)
+        .then(|| whole(store, &a, &thread).map(|bytes| STANDARD.encode(bytes)))
+        .transpose()?;
+    Ok(
+        json!({ "outcome": "carried", "name": a.name, "type": a.mime, "size": a.size, "data": data }),
+    )
 }
 
 /// The captain's files of a talk that stand on no task yet go with these tasks, as references to the same bytes.
