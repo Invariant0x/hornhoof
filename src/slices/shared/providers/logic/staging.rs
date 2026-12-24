@@ -26,7 +26,7 @@ const KEPT: [&str; 4] = [
 ];
 
 /// The folders of sign-ins that a killed server left beside the profiles; there may be a token in one. One that
-/// holds the home it was replacing stays: it may be the only copy of the profile.
+/// holds both the home being replaced and the one to take its place stays: it may be the only copy of the profile.
 pub(super) fn sweep() {
     let Ok(private) = super::super::resources().dir("private") else {
         return;
@@ -34,8 +34,9 @@ pub(super) fn sweep() {
     for kind in ["claude", "kimi", "antigravity"] {
         for entry in private.list(kind).unwrap_or_default() {
             let left = Path::new(kind).join(&entry.name);
+            // With no new home left to move, the old one has been replaced: only the old sign-in is in it.
             if entry.name.to_string_lossy().starts_with(SCRATCH)
-                && !private.exists(left.join(PRIOR))
+                && !(private.exists(left.join(PRIOR)) && private.exists(left.join("home")))
             {
                 let _ = private.remove_dir_all(left);
             }
@@ -134,18 +135,26 @@ impl Verified {
             Err(e) if e.kind() == ErrorKind::NotFound => false,
             Err(_) => return Err(DIRECTORY.into()),
         };
-        if dir.rename(fresh.join("home"), &target).is_err() {
-            if old && dir.rename(&backup, &target).is_err() {
-                // Do not delete the only copy of the previous profile.
-                std::mem::forget(self.fresh);
+        let home = fresh.join("home");
+        // What the subscription spent and the journals it is counted from are no part of a sign-in. They move
+        // before the new home does, so that once it is in place `prior` holds the old sign-in alone ([`sweep`]).
+        let carry = |from: &Path, to: &Path| {
+            for kept in KEPT {
+                let _ = dir.rename(from.join(kept), to.join(kept));
+            }
+        };
+        if old {
+            carry(&backup, &home);
+        }
+        if dir.rename(&home, &target).is_err() {
+            if old {
+                carry(&home, &backup);
+                if dir.rename(&backup, &target).is_err() {
+                    // Do not delete the only copy of the previous profile.
+                    std::mem::forget(self.fresh);
+                }
             }
             return Err(DIRECTORY.into());
-        }
-        if old {
-            // What the subscription spent and the journals it is counted from: no part of a sign-in.
-            for kept in KEPT {
-                let _ = dir.rename(backup.join(kept), target.join(kept));
-            }
         }
         Ok(())
     }

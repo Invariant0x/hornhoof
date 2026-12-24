@@ -593,8 +593,10 @@ async fn operate(state: Shared, mut value: Value, mut task: Operation, named: bo
     }
     let staged = provider.staged(expected);
     if !provider.login.pending() && matches!(task, Operation::Check) && scope.is_some() {
-        // The attempt is over. One that ended connected may be asked again: its answer was lost on the way.
-        let connected = expected.is_some_and(|id| profiles::confirmed(id).is_ok());
+        // The attempt is over and may be asked again: its answer was lost on the way. A profile that was there
+        // before stays confirmed through a failed attempt, and a sign-in can end well and not be saved.
+        let connected = expected.is_some_and(|id| profiles::confirmed(id).is_ok())
+            && provider.login.connected(scope.as_ref());
         let status = if connected { "connected" } else { "failed" };
         return Json(json!({"status":status})).into_response();
     }
@@ -1391,7 +1393,8 @@ fn task_refused(reason: &'static str) -> Response {
     let error = "Задача работает в своей копии репозитория, а копия недоступна";
     // What passes by itself is answered as a busy line is, with no `reason`: waited for, never counted.
     if reason == "busy" {
-        return (StatusCode::CONFLICT, Json(json!({ "error": error }))).into_response();
+        let body = json!({ "error": error, "code": BUSY_CODE });
+        return (StatusCode::CONFLICT, Json(body)).into_response();
     }
     refused_as(error, reason)
 }
