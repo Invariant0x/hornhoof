@@ -657,3 +657,9 @@ test("tasks that follow each other round are all still shown", () => {
   expect(html).toContain("Дело 1");
   expect(html).toContain("Дело 2");
 });
+
+test("a long chain, each task after the two before it, is laid out at once", () => {
+  const chain = Array.from({ length: 60 }, (_, i) => node(`t${i}`, { after: [`t${i - 2}`, `t${i - 1}`] }));
+  // One line to the task before and one more to the task before that.
+  expect(graph(["g1"], chain).match(/<polygon/g)).toHaveLength(59 + 58);
+});

@@ -13,16 +13,16 @@ type Item = { id: string; title: string; kids: Item[]; row?: Row; done?: number;
 type Node = Item & { depth: number; y: number; from?: Node; follows: boolean };
 type Edge = { key: string; d: string; lit?: boolean; busy?: boolean; head?: [number, number] };
 
-/** The task of its own branch that this one stands right of: the furthest of those it follows.
+/** For each task of a branch, the one it stands right of: the furthest of those it follows.
  *  Only an earlier one counts, so links cannot go round. */
-function before(item: Item, among: readonly Item[]): Item | undefined {
-  const after = item.row?.item.after;
-  return among.slice(0, among.indexOf(item)).filter((x) => after?.includes(x.id))
-    .sort((a, b) => column(a, among) - column(b, among)).at(-1);
-}
-function column(item: Item, among: readonly Item[]): number {
-  const last = before(item, among);
-  return last ? column(last, among) + 1 : 0;
+function befores(among: readonly Item[]) {
+  const column = new Map<string, number>(), before = new Map<string, string>();
+  for (const { id, row } of among) {
+    const last = row?.item.after?.filter((x) => column.has(x)).sort((a, b) => column.get(a)! - column.get(b)!).at(-1);
+    if (last) before.set(id, last);
+    column.set(id, last ? column.get(last)! + 1 : 0);
+  }
+  return before;
 }
 
 /** Between two rows, between two columns, and from a node's top to where its lines meet it. */
@@ -33,17 +33,18 @@ const GAP = 10, PORT = 24, LEAST = 48;
 function layout(root: Item, open: ReadonlySet<string>, tall: (id: string) => number) {
   const nodes: Node[] = [];
   let y = 0;
-  function place(item: Item, among: readonly Item[], depth: number, from?: Node, follows = false) {
+  function place(item: Item, among: readonly Item[], before: Map<string, string>, depth: number, from?: Node, follows = false) {
     const node: Node = { ...item, depth, y, from, follows };
     nodes.push(node);
-    const next = among.filter((x) => before(x, among)?.id === item.id);
-    const kids = !from || open.has(item.id) ? item.kids.filter((x) => !before(x, item.kids)) : [];
-    for (const x of next) place(x, among, depth + 1, node, true);
-    for (const x of kids) place(x, item.kids, depth + 1, node);
+    const inner = befores(item.kids);
+    const next = among.filter((x) => before.get(x.id) === item.id);
+    const kids = !from || open.has(item.id) ? item.kids.filter((x) => !inner.has(x.id)) : [];
+    for (const x of next) place(x, among, before, depth + 1, node, true);
+    for (const x of kids) place(x, item.kids, inner, depth + 1, node);
     // The goal has a column to itself, so its height pushes no row down.
     if (!next.length && !kids.length) y += Math.max(...nodes.filter((n) => n.y === y && n.from).map((n) => tall(n.id)), LEAST) + GAP;
   }
-  place(root, [], 0);
+  place(root, [], new Map(), 0);
   return { nodes, height: Math.max(y, tall(root.id)) };
 }
 
@@ -77,7 +78,8 @@ export default function Graph({ goal, subgoals, rows, open: show, toGoals }: {
   const [tall, setTall] = useState<Record<string, number>>({});
   useLayoutEffect(() => {
     const read = () => {
-      const next = Object.fromEntries([...world.current!.querySelectorAll<HTMLElement>("[data-id]")].map((e) => [e.dataset.id!, e.offsetHeight]));
+      if (!world.current) return;
+      const next = Object.fromEntries([...world.current.querySelectorAll<HTMLElement>("[data-id]")].map((e) => [e.dataset.id!, e.offsetHeight]));
       setTall((old) => (Object.keys(next).every((id) => old[id] === next[id]) ? old : next));
     };
     read();
