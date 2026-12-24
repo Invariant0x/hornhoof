@@ -59,8 +59,8 @@ pub(super) fn router() -> axum::Router {
     axum::Router::new()
 }
 
-/// One round over the running server.
-pub(super) fn round(port: &Port) {
+/// One round over the running server; not `full`, only the look for the answer to an open letter.
+pub(super) fn round(port: &Port, full: bool) {
     if app_core::pause::is_paused() {
         return;
     }
@@ -77,6 +77,9 @@ pub(super) fn round(port: &Port) {
         return;
     };
     let mut duty = saved.unwrap_or_default();
+    if !full && duty.open.is_none() {
+        return;
+    }
     let who = Principal {
         id: "duty".into(),
         name: "Дежурный инженер".into(),
@@ -101,7 +104,14 @@ pub(super) fn round(port: &Port) {
         signals: &signals,
         now: app_core::clock::now_ms(),
     };
-    patrol(&seen, &ask, &mut duty);
+    if full {
+        patrol(&seen, &ask, &mut duty);
+    } else {
+        heed(&seen, &ask, &mut duty);
+        if duty.open.is_some() {
+            return;
+        }
+    }
     if let Err(error) = store.write_json(PATH, &duty) {
         eprintln!("duty engineer: the record is not written: {error}");
     }
@@ -292,11 +302,36 @@ fn troubles(seen: &Seen, ask: &Ask) -> Option<Vec<(String, String)>> {
     Some(found)
 }
 
-fn patrol(seen: &Seen, ask: &Ask, duty: &mut Duty) {
-    let Some(engineer) = agents(seen.crew)
+fn engineer_of(crew: &Value) -> Option<String> {
+    agents(crew)
         .find(|a| list(a, "skills").any(|s| s == SKILL))
         .map(|a| str_of(a, "id").to_owned())
-    else {
+}
+
+/// Obeys the engineer's answer to the open letter, once it is there.
+fn heed(seen: &Seen, ask: &Ask, duty: &mut Duty) {
+    let (Some(engineer), Some(open)) = (engineer_of(seen.crew), &duty.open) else {
+        return;
+    };
+    let asked = json!({ "agent": engineer, "requestIds": [open.id] });
+    let Some(asked) = ask("answer", asked) else {
+        return;
+    };
+    let answer = &asked["answers"][0];
+    if answer["state"] == "waiting" {
+        return;
+    }
+    if answer["state"] == "completed" {
+        obey(seen, ask, &engineer, open, str_of(answer, "text"));
+    } else {
+        // Taken off unanswered: nobody heard it, so what still stands is told again.
+        duty.told.clear();
+    }
+    duty.open = None;
+}
+
+fn patrol(seen: &Seen, ask: &Ask, duty: &mut Duty) {
+    let Some(engineer) = engineer_of(seen.crew) else {
         return;
     };
     // Everything is read before anything is written: a round that could not read ends here.
@@ -304,21 +339,7 @@ fn patrol(seen: &Seen, ask: &Ask, duty: &mut Duty) {
         return;
     };
 
-    if let Some(open) = &duty.open {
-        let asked = json!({ "agent": engineer, "requestIds": [open.id] });
-        if let Some(asked) = ask("answer", asked) {
-            let answer = &asked["answers"][0];
-            if answer["state"] != "waiting" {
-                if answer["state"] == "completed" {
-                    obey(seen, ask, &engineer, open, str_of(answer, "text"));
-                } else {
-                    // Taken off unanswered: nobody heard it, so what still stands is told again.
-                    duty.told.clear();
-                }
-                duty.open = None;
-            }
-        }
-    }
+    heed(seen, ask, duty);
 
     // What the lines of the others show now. One that cannot be looked at is left out.
     let screens: Vec<(&Value, Value)> = agents(seen.crew)

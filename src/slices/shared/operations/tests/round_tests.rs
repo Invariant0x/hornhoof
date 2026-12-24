@@ -28,6 +28,17 @@ fn crew() -> Value {
 
 impl Ship {
     fn round(&self, crew: &Value, now: u64, duty: &mut Duty) -> Vec<(String, Value)> {
+        self.run(patrol, crew, now, duty)
+    }
+
+    /// What `step` did: the operations it asked that change something.
+    fn run(
+        &self,
+        step: fn(&Seen, &Ask, &mut Duty),
+        crew: &Value,
+        now: u64,
+        duty: &mut Duty,
+    ) -> Vec<(String, Value)> {
         let call = |op: &str, input: Value| {
             self.asked.borrow_mut().push((op.to_owned(), input.clone()));
             if op == self.refused {
@@ -42,7 +53,7 @@ impl Ship {
                 _ => json!({ "state": "pending" }),
             })
         };
-        patrol(
+        step(
             &Seen {
                 crew,
                 signals: &self.signals,
@@ -148,6 +159,27 @@ fn the_answer_takes_a_letter_off_and_writes_to_somebody() {
     );
     assert_eq!(acts.len(), 2);
     assert!(duty.open.is_none());
+}
+
+#[test]
+fn the_answer_is_obeyed_between_rounds_and_the_short_look_tells_nothing_of_its_own() {
+    let mut ship = Ship {
+        waiting: json!({ "letters": [letter("lev", "l1", 1)] }),
+        answer: json!({ "state": "waiting" }),
+        ..Ship::default()
+    };
+    let mut duty = Duty::default();
+    assert_eq!(ship.round(&crew(), NOW, &mut duty).len(), 1);
+    ship.signals = vec![signal("lev", State::Failure)];
+    assert!(ship.run(heed, &crew(), NOW + 1, &mut duty).is_empty());
+    assert!(duty.open.is_some());
+    ship.answer = json!({ "state": "completed", "text": "написать Лев: проверь почту" });
+    let acts = ship.run(heed, &crew(), NOW + 2, &mut duty);
+    assert_eq!(acts.len(), 1, "{acts:?}");
+    assert_eq!(acts[0].1["agent"], "lev");
+    assert!(duty.open.is_none());
+    // Nothing is open: the new trouble waits for the round.
+    assert!(ship.run(heed, &crew(), NOW + 3, &mut duty).is_empty());
 }
 
 #[test]

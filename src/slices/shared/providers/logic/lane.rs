@@ -1603,6 +1603,7 @@ impl NativeLane {
     /// Enter would choose its marked line. So no Enter goes until the screen is another one: with the same
     /// screen the line waits for the owner (`other`).
     async fn paste(&self, text: &str) -> Result<(), String> {
+        let size = super::consent::size(self).await;
         let before = super::consent::picture(self).await;
         self.insert(text).await?;
         let deadline = Instant::now() + SHOWN;
@@ -1612,7 +1613,7 @@ impl NativeLane {
                 break;
             }
             if Instant::now() >= deadline {
-                super::consent::ignored(self.dir().path(), &before);
+                super::consent::ignored(self.dir().path(), size, &before);
                 return Err(super::consent::refusal("other"));
             }
         }
