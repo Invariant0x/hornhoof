@@ -8,7 +8,7 @@ use std::time::Duration;
 struct Fake(Mutex<Vec<Option<u64>>>);
 
 impl Lines for Fake {
-    fn look(&self) -> Step<'_, (bool, Option<Duration>)> {
+    fn look(&self, _task: bool) -> Step<'_, (bool, Option<Duration>)> {
         Box::pin(async move {
             let lines = self.0.lock().unwrap();
             let idle = lines.iter().flatten().max().copied();
@@ -16,7 +16,7 @@ impl Lines for Fake {
         })
     }
 
-    fn end_idlest(&self) -> Step<'_, bool> {
+    fn end_idlest(&self, _task: bool) -> Step<'_, bool> {
         Box::pin(async move {
             let mut lines = self.0.lock().unwrap();
             let idlest = (0..lines.len()).max_by_key(|&i| lines[i]);

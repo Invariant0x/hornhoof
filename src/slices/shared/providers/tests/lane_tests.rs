@@ -453,14 +453,17 @@ async fn a_line_a_person_is_looking_at_is_not_idle() {
     let lanes = Lanes::default();
     let (lane, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
     assert_eq!(lane.ask("первый").await.unwrap(), "ответ #1: первый");
-    assert!(lanes.look().await.1.is_some(), "nobody looks: it is idle");
+    assert!(
+        lanes.look(false).await.1.is_some(),
+        "nobody looks: it is idle"
+    );
     let (_, life) = tokio::sync::watch::channel(false);
     let viewer = Viewer::attach(lane.clone(), 100, 30, lane.redactor(), life)
         .await
         .unwrap();
     viewer.read(0).await.unwrap();
-    assert_eq!(lanes.look().await, (true, None));
-    assert!(!lanes.end_idlest().await);
+    assert_eq!(lanes.look(false).await, (true, None));
+    assert!(!lanes.end_idlest(false).await);
     assert!(lane.alive().await);
     viewer.close().await;
     lanes.revoke_profile(&rig.target.id).await;
@@ -2545,6 +2548,62 @@ async fn a_task_lane_works_in_its_copy_apart_from_the_ordinary_lane() {
     assert_ne!(plain.pid().await, lane.pid().await);
     assert_ne!(rig.standin()["cwd"].as_str(), Some(cwd.as_str()));
     lanes.revoke_profile(&rig.target.id).await;
+}
+
+static LET_GO: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// A new task waits for room while a line at rest holds its copy: that line ends, so the copy's mark goes.
+#[tokio::test]
+async fn a_task_that_waits_for_room_lets_an_idle_task_line_go() {
+    use super::super::task_copy::Copies;
+    use super::super::{Bridge, Shared, chat_reply};
+    use app_core::access::Principal;
+    use app_platform::operations::OperationError;
+    use axum::{body::Body, extract::State};
+    fn copies(_: &Principal, op: &str, input: Value) -> Result<Value, OperationError> {
+        if op == "end_turn" {
+            LET_GO
+                .lock()
+                .unwrap()
+                .push(input["taskId"].as_str().unwrap().to_owned());
+        }
+        Ok(json!({ "outcome": "refused", "reason": "busy" }))
+    }
+    let way = Copies {
+        path_of: copies,
+        call: copies,
+        ..Copies::default()
+    };
+    let rig = Rig::new("task-let-go");
+    let app: Shared = std::sync::Arc::new(Bridge {
+        copies: way,
+        lanes: Lanes::over_copies(way),
+        ..Bridge::default()
+    });
+    let (scene, _copy) = lent_copy();
+    let work = TaskWork {
+        task: "t1".into(),
+        dir: scene.lend("copy").unwrap(),
+        token: "0".repeat(32),
+    };
+    let (held, _) = app
+        .lanes
+        .ensure_in(&rig.target, "mira", rig.spec(), Some(work))
+        .await
+        .unwrap();
+    let (plain, _) = app
+        .lanes
+        .ensure(&rig.target, "mira", rig.spec())
+        .await
+        .unwrap();
+    let body =
+        json!({ "expectedProfile": "p", "agentId": "lev", "message": "m", "taskId": "t-new" });
+    let answer = chat_reply(State(app.clone()), Body::from(body.to_string())).await;
+    assert_eq!(answer.status(), axum::http::StatusCode::CONFLICT);
+    assert!(held.pid().await.is_none(), "the task's line still runs");
+    assert_eq!(*LET_GO.lock().unwrap(), ["t1"]);
+    assert!(plain.pid().await.is_some(), "a line with no task stays");
+    app.lanes.revoke_profile(&rig.target.id).await;
 }
 
 /// The CLI looks up its trust entry by the real path of the folder it runs in. A work folder reached

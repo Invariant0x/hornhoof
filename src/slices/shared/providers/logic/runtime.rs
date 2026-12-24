@@ -652,9 +652,13 @@ impl ProfileRooms {
     }
 }
 
+// A room works on no task's copy.
 impl super::capacity::Lines for ProfileRooms {
-    fn look(&self) -> super::capacity::Step<'_, (bool, Option<Duration>)> {
+    fn look(&self, task: bool) -> super::capacity::Step<'_, (bool, Option<Duration>)> {
         Box::pin(async move {
+            if task {
+                return (false, None);
+            }
             // Rooms held by someone else right now are taken as running and not idle.
             let Ok(rooms) = self.rooms.try_lock() else {
                 return (true, None);
@@ -665,8 +669,11 @@ impl super::capacity::Lines for ProfileRooms {
         })
     }
 
-    fn end_idlest(&self) -> super::capacity::Step<'_, bool> {
+    fn end_idlest(&self, task: bool) -> super::capacity::Step<'_, bool> {
         Box::pin(async move {
+            if task {
+                return false;
+            }
             let found = {
                 let Ok(mut rooms) = self.rooms.try_lock() else {
                     return false;
