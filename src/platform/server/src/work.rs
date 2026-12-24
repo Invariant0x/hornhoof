@@ -469,7 +469,7 @@ impl Dispatch {
                         .chars()
                         .take(200)
                         .collect();
-                    eprintln!("turn of {agent_id} failed: {status} {said}");
+                    eprintln!("turn of {} failed: {status} {said}", bound.worker.id);
                     guard.finish(state_for_error(status, remote_machine));
                     if status == StatusCode::CONFLICT && coded(&bytes, "outcome_unknown") {
                         return Err(DeliveryError::Lost);

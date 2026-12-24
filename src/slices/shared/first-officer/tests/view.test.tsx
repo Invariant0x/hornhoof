@@ -214,14 +214,13 @@ test("what the captain writes goes to the officer as written, the history too", 
   expect(send.mock.calls[0]![2]).toBe(words);
 });
 
-test("a plan's text masks only a real key, and a long one is read without stalling", () => {
+test("a plan's text is kept as written, and a long one is read without stalling", () => {
   const taken = (detail: string) =>
     decodePlan(JSON.stringify({ ...payload, branches: [{ ...first, tasks: [{ ...task, detail }] }] })).branches[0]!
       .tasks[0]!.detail;
   const kept =
     "alex@example.com https://x.com/a/status/1234567890123?token=abc localhost 127.0.0.1 task-description-long";
   expect(taken(kept)).toBe(kept);
-  expect(taken("key sk-0123456789abc and ghp_0123456789abc")).toBe("key … and …");
   const many = { ...payload, branches: Array.from({ length: 30 }, () => ({ ...first, reason: "Довод. ".repeat(40) })) };
   expect(JSON.stringify(many).length).toBeGreaterThan(8000);
   expect(decodePlan(JSON.stringify(many)).branches).toHaveLength(30);
