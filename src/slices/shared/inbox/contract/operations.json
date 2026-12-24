@@ -1,0 +1,55 @@
+{
+  "send": {
+    "callers": ["shared/schedules", "shared/task-turns", "shared/operations"],
+    "serviceActors": { "shared/schedules": "schedules", "shared/task-turns": "task-turns" },
+    "caller": "shared/schedules and shared/task-turns as their service accounts; shared/operations for the duty engineer",
+    "input": { "agent": "the recipient", "id": "the caller's own id of the letter: up to 80 letters, digits, - or _", "text": "the letter", "task": "optional {id, turn: work}: a turn on that task; the letter goes alone" },
+    "output": "as answer",
+    "rule": "puts one letter on the agent's current subscription; the same id again puts none. An agent who is not in the crew or is excluded is Invalid"
+  },
+  "waiting": {
+    "callers": ["shared/operations"],
+    "caller": "shared/operations for the duty engineer",
+    "input": {},
+    "output": { "letters": "[{ agent, id, sender, sinceMs, busy }]" },
+    "rule": "read only, no texts: every letter not done yet, except in a mailbox that waits for the owner's consent; id is the letter in the box, busy: it is with the agent now"
+  },
+  "answer": {
+    "callers": ["shared/schedules", "shared/task-turns", "shared/operations"],
+    "serviceActors": { "shared/schedules": "schedules", "shared/task-turns": "task-turns" },
+    "caller": "the sender of the letter",
+    "input": { "agent": "the recipient", "requestIds": "the ids given to send" },
+    "output": { "answers": "one for each id, in their order: {state: waiting | completed | gone | absent (no such letter of the sender's), text with completed, handIn with completed of a work turn, reason with gone: turns_lost after the third lost turn of a task}; send answers with one such object" },
+    "rule": "read only; only the caller's own letters"
+  },
+  "drop": {
+    "callers": ["shared/operations"],
+    "caller": "shared/operations for the duty engineer",
+    "input": { "agent": "the recipient", "id": "a letter's id from waiting" },
+    "output": { "dropped": "bool" },
+    "rule": "takes a waiting letter out unanswered; one that is with the agent, done, or waits for the owner's consent stays"
+  },
+  "withdraw": {
+    "callers": ["shared/task-turns"],
+    "serviceActors": { "shared/task-turns": "task-turns" },
+    "caller": "the sender of the letters",
+    "input": { "agent": "the recipient", "ids": "ids given to send" },
+    "output": { "withdrawn": "how many were taken back" },
+    "rule": "takes the caller's own waiting letters out of the box whole, so the same id may be sent again; one that is with the agent or done stays, and so does all while the box waits for the owner's consent"
+  },
+  "taken": {
+    "callers": ["shared/task-turns"],
+    "serviceActors": { "shared/task-turns": "task-turns" },
+    "caller": "the sender of the letter, once it has kept the answer",
+    "input": { "agent": "the recipient", "id": "the id given to send" },
+    "output": { "taken": "bool" },
+    "rule": "erases the answer and handIn of the caller's own answered letter; its receipt stays, so the same id puts no second letter"
+  },
+  "note": {
+    "callers": ["shared/operations"],
+    "caller": "shared/operations for the duty engineer",
+    "input": { "id": "the caller's own id of the line: up to 80 letters, digits, - or _", "text": "the line" },
+    "output": {},
+    "rule": "one line in the crew lounge under the duty engineer's name; nobody is woken and no model is called; the same id again adds none"
+  }
+}

@@ -1,0 +1,153 @@
+// The window of connecting a phone: a QR the phone scans and, beside it, the six digits it shows instead. Whichever
+// the phone gets first, it is paired, added and the window closes.
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { renderSVG } from "uqr";
+import { ApiError } from "#api";
+import { Button, Field, Notice } from "#controls";
+import { useCopy } from "#locale";
+import { pair, problem, type Pairing, type Problem } from "./client";
+import { copy } from "./copy";
+import s from "./addPhone.module.css";
+
+/** How often the computer is asked whether the phone that scanned the QR is there. */
+const LOOK_MS = 2000;
+
+function random() {
+  const bytes = crypto.getRandomValues(new Uint8Array(8));
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** The QR of Android's "Pair device with QR code": the phone announces itself under this name, with this password. */
+function useQr(onDone: () => void, failed: (why: Problem) => void) {
+  const [secret] = useState(() => ({ service: "hornhoof-" + random(), code: random() }));
+  const [off, setOff] = useState(false);
+  const image = useMemo(() => {
+    const svg = renderSVG(`WIFI:T:ADB;S:${secret.service};P:${secret.code};;`, { border: 3 });
+    return "data:image/svg+xml," + encodeURIComponent(svg);
+  }, [secret]);
+  useEffect(() => {
+    let timer = 0;
+    let gone = false;
+    const look = async () => {
+      try {
+        if (!document.hidden) {
+          await pair(secret);
+          if (!gone) onDone();
+          return;
+        }
+      } catch (error) {
+        // No computer here would hear the phone: the window keeps to the digits.
+        if (error instanceof ApiError && error.message === "no_qr") {
+          if (!gone) setOff(true);
+          return;
+        }
+        // Not scanned yet is not seen; anything else the person is told.
+        const why = problem(error);
+        if (!gone && why !== "not_seen") failed(why);
+      }
+      if (!gone) timer = window.setTimeout(look, LOOK_MS);
+    };
+    // At once the first time, so that a QR that cannot work is gone before it is read.
+    timer = window.setTimeout(look, 0);
+    return () => {
+      gone = true;
+      window.clearTimeout(timer);
+    };
+  }, [secret, onDone, failed]);
+  return off ? undefined : image;
+}
+
+function useCode(onDone: () => void) {
+  const [code, setCode] = useState("");
+  const [address, setAddress] = useState("");
+  const [waiting, setWaiting] = useState(false);
+  const [issue, setIssue] = useState<Problem>();
+  // What the person is asked for beside the code: the address under it, or, once paired, the address of the page.
+  const [ask, setAsk] = useState<"pairing" | "connect">();
+  const failed = useCallback((why: Problem) => {
+    if (why === "not_seen") setAsk("pairing");
+    else if (why === "paired_unseen") {
+      setAsk("connect");
+      setAddress("");
+    } else {
+      setIssue(why);
+      if (why === "code") setCode("");
+    }
+  }, []);
+  async function send(body: Pairing) {
+    setWaiting(true);
+    setIssue(undefined);
+    try {
+      await pair(body);
+      onDone();
+    } catch (error) {
+      failed(problem(error));
+    } finally {
+      setWaiting(false);
+    }
+  }
+  function typed(value: string) {
+    const digits = value.replace(/\D/g, "").slice(0, 6);
+    setCode(digits);
+    if (digits.length === 6 && digits !== code) void send({ code: digits, address: address.trim() || undefined });
+  }
+  function submit() {
+    if (waiting || !address.trim()) return;
+    if (ask === "connect") void send({ address: address.trim() });
+    else if (code.length === 6) void send({ code, address: address.trim() });
+  }
+  return { code, address, setAddress, waiting, issue, ask, typed, submit, failed };
+}
+
+export function AddPhone({ onDone }: { onDone: () => void }) {
+  const t = useCopy(copy);
+  const by = useCode(onDone);
+  const qr = useQr(onDone, by.failed);
+  return (
+    <section className={s.addPanel} aria-label={t.addPhoneTitle} data-no-qr={!qr || undefined}>
+      <h4>{t.addPhoneTitle}</h4>
+      {qr && <img className={s.qr} src={qr} alt="QR" />}
+      <ol className={s.steps}>
+        <li>{t.stepBuild}</li>
+        <li>{t.stepWireless}</li>
+        {qr && <li>{t.stepScan}</li>}
+      </ol>
+      <form
+        className={s.addForm}
+        onSubmit={(e) => {
+          e.preventDefault();
+          by.submit();
+        }}
+      >
+        {by.ask !== "connect" && (
+          <Field
+            className={s.code}
+            label={t.codeLabel}
+            inputMode="numeric"
+            autoComplete="off"
+            value={by.code}
+            disabled={by.waiting}
+            onChange={(e) => by.typed(e.target.value)}
+          />
+        )}
+        {by.ask && (
+          <>
+            <Field
+              label={by.ask === "connect" ? t.connectAddress : t.pairAddress}
+              placeholder="192.168.1.5:37099"
+              autoComplete="off"
+              value={by.address}
+              disabled={by.waiting}
+              onChange={(e) => by.setAddress(e.target.value)}
+            />
+            <Button type="submit" variant="primary" disabled={by.waiting || !by.address.trim()}>
+              {t.connect}
+            </Button>
+          </>
+        )}
+        {by.waiting && <Notice>{t.pairing}</Notice>}
+        <Notice error>{by.issue && t[by.issue]}</Notice>
+      </form>
+    </section>
+  );
+}

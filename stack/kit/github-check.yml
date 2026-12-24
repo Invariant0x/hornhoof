@@ -1,0 +1,194 @@
+# The checks of a branch on GitHub's own machines. `release.sh check COMMIT NAME` puts this file into
+# .github/workflows of the commit it pushes to check/<name>. A cache is seen only by the branch of the same name, so
+# names repeat.
+name: Check
+on:
+  push:
+    branches: ['check/**']
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+jobs:
+  rust:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # The server's tests in four shares of about equal size; the last takes every slice the others do not name.
+        include:
+          - name: clippy
+            cache: clippy
+          - name: server-1
+            cache: server
+            tests: shared_in_providers
+          - name: server-2
+            cache: server
+            tests: shared_in_machines shared_in_task_dash_copies
+          - name: server-3
+            cache: server
+            tests: shared_in_phones shared_in_assignments shared_in_inbox
+          - name: server-4
+            cache: server
+            tests: >-
+              --skip shared_in_providers --skip shared_in_machines --skip shared_in_task_dash_copies
+              --skip shared_in_phones --skip shared_in_assignments --skip shared_in_inbox
+          - name: rest
+            cache: rest
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      # The compiler of stack/docker/Dockerfile, and what the tests start: tmux, adb and git in a person's name.
+      - run: |
+          rustup toolchain install 1.92 --profile minimal -c clippy,rustfmt
+          rustup default 1.92
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends tmux adb
+          git config --global user.name Hornhoof
+          git config --global user.email noreply@hornhoof.org
+      - id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: ${{ matrix.cache }}-${{ hashFiles('Cargo.lock') }}
+      - run: |
+          case ${{ matrix.cache }} in
+            clippy) ;;
+            server) cargo test --locked -p app-server --no-run && cargo build --locked -p app-server ;;
+            # The platform's tests of scripts start the built server.
+            rest) cargo test --locked --workspace --exclude app-server --no-run && cargo build --locked -p app-server ;;
+          esac
+      - if: matrix.cache != 'clippy' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+      - if: matrix.cache == 'server'
+        run: |
+          cargo test --locked -p app-server --no-fail-fast -- ${{ matrix.tests }} --skip balance_sweep --skip heavy_
+      - if: matrix.cache == 'rest'
+        run: cargo test --locked --workspace --exclude app-server --no-fail-fast -- --skip balance_sweep --skip heavy_
+      - if: matrix.cache == 'clippy'
+        run: |
+          failed=0
+          cargo fmt --all -- --check || failed=1
+          # `cargo fmt` does not enter the files of slices.
+          git ls-files 'src/slices/*.rs' | xargs rustfmt --edition 2024 --check || failed=1
+          cargo clippy --workspace --all-targets --locked -- -D warnings || failed=1
+          exit $failed
+      - if: matrix.cache == 'clippy' && steps.cache.outputs.cache-hit != 'true' && !cancelled()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+  # F94: the trial of the real clients against the model the test holds itself; no sign-in of anybody. Only for
+  # check/clients*, beside the usual checks: the pinned files, then the newest a publisher has.
+  clients:
+    name: clients-${{ matrix.source }}
+    if: startsWith(github.ref, 'refs/heads/check/clients')
+    strategy:
+      fail-fast: false
+      matrix:
+        source: [pinned, newest]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Kimi's script runs on the node the image holds.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.15.0
+          package-manager-cache: false
+      - run: |
+          rustup toolchain install 1.92 --profile minimal
+          rustup default 1.92
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends tmux
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: server-${{ hashFiles('Cargo.lock') }}
+      - name: The trial
+        env:
+          HORNHOOF_F94_SOURCE: ${{ matrix.source }}
+        run: HORNHOOF_F94_NODE="$(command -v node)" cargo test --locked -p app-server f94_the_real -- --ignored --nocapture
+
+  web:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: |
+          export PATH="$PWD/node_modules/.bin:$PATH" failed=0
+          # The workflow and the licence are of the sent commit, not of the project: the canon names no such places.
+          rm -r .github LICENSE
+          tsc --noEmit || failed=1
+          npm run lint || failed=1
+          npm run check -- canon || failed=1
+          vitest run --config stack/vite.config.mjs --maxWorkers=4 --exclude '**/*.{balance,heavy,slow,long}.test.*' --exclude '**/balance/**' || failed=1
+          vite build --config stack/vite.config.mjs || failed=1
+          exit $failed
+
+  # The reference builds: the project without the ship and other optional parts still builds and passes its tests.
+  configs:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: |
+          rustup toolchain install 1.92 --profile minimal
+          rustup default 1.92
+      - id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: configs-${{ hashFiles('Cargo.lock') }}
+      - run: npm ci --no-audit --no-fund
+      # The check gives every cargo step three minutes: the libraries are compiled before it, in the folder it builds in.
+      - run: CARGO_TARGET_DIR="$PWD/target/isolated-cargo" cargo test --locked -p app-server --no-run
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+      - run: npm run check -- configs
