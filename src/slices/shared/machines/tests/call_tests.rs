@@ -771,6 +771,7 @@ async fn a_turn_on_a_machines_own_subscription_is_held_at_its_threshold_by_what_
         let body = json!({"expectedProfile":"main","agentId":"a1","message":"hello"});
         let call = FleetCall {
             lane: Some(lane_of(Ok(Some(lane())))),
+            files: None,
             user: access(true, false).user,
             judge: Some(judge.clone()),
             officer: None,
@@ -869,6 +870,7 @@ async fn a_turn_of_the_first_officer_reaches_the_computer_at_its_level() {
     let w = work(lane_of(Ok(Some(lane())))).await;
     let call = FleetCall {
         lane: Some(lane_of(Ok(Some(lane())))),
+        files: None,
         user: access(true, false).user,
         judge: None,
         officer: Some("a1".into()),
@@ -976,6 +978,7 @@ async fn keystrokes_for_a_joined_computer_go_with_the_ships_pause_and_threshold(
             "connection":"c","seq":1,"data":data,"atThreshold":false});
         let call = FleetCall {
             lane: None,
+            files: None,
             user: access(true, false).user,
             judge: Some(judge.clone()),
             officer: None,
@@ -1024,4 +1027,73 @@ async fn keystrokes_for_a_joined_computer_go_with_the_ships_pause_and_threshold(
     app_core::pause::set(false);
     assert!(refused.is_err_and(|e| e.0 == StatusCode::LOCKED));
     assert_eq!(held(&w.server), (0, 0, 0));
+}
+
+const NOTE_LINE: &str =
+    "[[hh-file:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:12:text/markdown:crew-note.md]]";
+
+/// The server's routes for a crew whose subscription for `a1` is the joined computer's own.
+fn own_profile_app(work: &Work) -> Router {
+    let mut snapshot = crew_source(&[("a1", Some(work.id.as_str()))])
+        .read()
+        .unwrap();
+    snapshot.subscriptions[0]["machineId"] = json!(work.id);
+    let crew = CrewSource(Arc::new(move || Some(snapshot.clone())));
+    work.server.set_crew(crew.clone());
+    routes(Some(work.server.clone()))
+        .layer(Extension(providers().0))
+        .layer(Extension(Publication::new(443, Some(ORIGIN.into()))))
+        .layer(Extension(crew))
+}
+
+#[tokio::test]
+async fn a_letter_for_the_computers_own_profile_does_not_name_files_the_computer_cannot_open() {
+    let _pause_guard = app_platform::work::pause_test_guard().await;
+    let work = work(lane_of(Ok(None))).await;
+    let put = fleet::LetterFiles(Arc::new(|_, input| {
+        assert_eq!(input["agent"], "a1");
+        assert_eq!(input["message"], input["displayMessage"]);
+        Ok(json!({"message": "Look\n\nthe file", "displayMessage": "Look"}))
+    }));
+    let app = own_profile_app(&work).layer(Extension(put));
+    let letter = format!("Look\n\n{NOTE_LINE}");
+    let body =
+        json!({"expectedProfile":"prof-1","agentId":"a1","message":letter,"displayMessage":letter});
+    let machine_side = async {
+        let order = next_order(&work.server, &work.machine).await;
+        let request = order["body"].clone();
+        reply_to(
+            &work.server,
+            &work.machine,
+            order["order"].as_str().unwrap(),
+            "ok",
+            ok_reply("done"),
+        )
+        .await;
+        request
+    };
+    let path = format!("/{}/providers/chat", work.id);
+    let asked = send(&app, access(true, false), &path, Some(body));
+    let ((status, told), request) = tokio::join!(asked, machine_side);
+    assert_eq!(status, 200, "{told}");
+    assert_eq!(request["message"], "Look\n\nthe file");
+    assert_eq!(request["displayMessage"], "Look");
+    assert_eq!(request["expectedProfile"], "prof-1");
+
+    // A file the agent may not have: the person is told, and nothing goes to the computer.
+    let refused = fleet::LetterFiles(Arc::new(|_, _| Ok(json!({"refused": {"error": "no"}}))));
+    let app = own_profile_app(&work).layer(Extension(refused));
+    let (status, told) = send(
+        &app,
+        access(true, false),
+        &path,
+        Some(json!({"expectedProfile":"prof-1","agentId":"a1","message":letter})),
+    )
+    .await;
+    assert_eq!(status, 409, "{told}");
+    assert_eq!(
+        told,
+        json!({"error": "no", "reason": "attachments_unsupported"})
+    );
+    assert_eq!(held(&work.server), (0, 0, 0));
 }

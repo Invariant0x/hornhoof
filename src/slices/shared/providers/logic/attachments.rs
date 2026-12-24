@@ -503,6 +503,22 @@ fn end_of_file(id: &str) -> String {
 pub(super) fn inlined(agent: &str, text: &str) -> Result<Option<Inlined>, &'static str> {
     inlined_with(media_call(), agent, text)
 }
+/// [`inlined`] for a letter to a fleet machine that runs its own profile: `{}` without files, `{refused: {error}}` for a file
+/// the agent may not have, else `{message}` and the shown text without its file lines, when any text is left of it.
+pub(super) fn for_machine(agent: &str, message: &str, shown: Option<&str>) -> Value {
+    match inlined(agent, message) {
+        Ok(None) => json!({}),
+        Ok(Some(put)) => {
+            let mut told = json!({ "message": put.message });
+            let shown = shown.map(|shown| trailing(shown).0);
+            if let Some(shown) = shown.filter(|shown| !shown.trim().is_empty()) {
+                told["displayMessage"] = json!(shown);
+            }
+            told
+        }
+        Err(words) => json!({ "refused": { "error": words } }),
+    }
+}
 
 fn inlined_with(call: Call, agent: &str, text: &str) -> Result<Option<Inlined>, &'static str> {
     let (body, lines) = trailing(text);

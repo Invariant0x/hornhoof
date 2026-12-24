@@ -197,6 +197,10 @@ pub struct ModelRelay(pub std::sync::Arc<AskGateway>);
 /// The question itself: who asks and what is asked of the gateway.
 pub type AskGateway =
     dyn Fn(&Principal, Value) -> std::result::Result<Value, NoRuntime> + Send + Sync;
+/// The files of a letter put into its text (`letter_files` of `shared/providers`), for a computer that runs its own profile:
+/// `{agent, message, displayMessage?}`, answered `{}`, `{message, displayMessage?}` or `{refused: {error}}`.
+#[derive(Clone)]
+pub struct LetterFiles(pub std::sync::Arc<AskGateway>);
 /// The ship's vault (`agent` of `shared/vault`): the status and the body it answers an agent with.
 #[derive(Clone)]
 pub struct ShipVault(pub std::sync::Arc<dyn Fn(Value) -> Value + Send + Sync>);

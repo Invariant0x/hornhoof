@@ -718,6 +718,7 @@ async fn the_lane_is_asked_for_with_the_text_of_the_letter_and_nothing_else_of_i
             crew: Some(crew_source(&[("a1", Some(work.id.as_str()))])),
             call: FleetCall {
                 lane: Some(lanes.clone()),
+                files: None,
                 user: access(true, false).user,
                 judge: None,
                 officer: None,
@@ -763,6 +764,7 @@ async fn a_call_without_a_body_is_400_and_takes_no_turn() {
         crew: Some(crew_source(&[("a1", Some(work.id.as_str()))])),
         call: FleetCall {
             lane: Some(lanes),
+            files: None,
             user: access(true, false).user,
             judge: None,
             officer: None,

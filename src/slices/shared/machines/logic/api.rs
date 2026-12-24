@@ -317,6 +317,19 @@ fn lane_from_the_work_slice() -> fleet::LaneOf {
         lane_of_answer(&answer)
     }))
 }
+/// The files of a letter put into its text, asked of the work slice (`letter_files` of `shared/providers`).
+fn files_from_the_work_slice() -> fleet::LetterFiles {
+    fleet::LetterFiles(std::sync::Arc::new(|who, input| {
+        app_platform::operations::call(
+            "shared/providers",
+            who,
+            "letter_files",
+            input,
+            super::resources(),
+        )
+        .map_err(|_| fleet::NoRuntime)
+    }))
+}
 /// The input of `fleet_lane`: the agent, the text of the letter and its number only when there is one.
 fn lane_input(agent: &str, message: Option<&str>, letter: Option<&fleet::LetterId>) -> Value {
     let mut input = json!({ "agent": agent });
@@ -466,6 +479,35 @@ fn put_letter(request: &mut Value, letter: Option<fleet::Letter>) -> Result<Opti
     delegation::validate_for("chat", request, true).map_err(|_| Error::RUNTIME_NOT_READY)?;
     Ok(Some(files))
 }
+/// The files a letter names stay on this server, so a joined computer running its own profile is given them in the text, as a
+/// line without a sign-in is (see `put_letter`). Nothing is queued for a file the agent may not have.
+fn put_files(
+    files: &fleet::LetterFiles,
+    agent: &str,
+    request: &mut Value,
+) -> std::result::Result<(), DataResult> {
+    let who = app_platform::documents::crew_principal(agent, agent);
+    let mut input = json!({"agent": agent, "message": request["message"]});
+    if let Some(shown) = request.get("displayMessage") {
+        input["displayMessage"] = shown.clone();
+    }
+    let told = (files.0)(&who, input).map_err(|_| Err(Error::RUNTIME_NOT_READY))?;
+    if let Some(words) = told["refused"]["error"].as_str() {
+        return Err(without_lane(fleet::NoLane::Attachments(words.to_owned())));
+    }
+    let Some(message) = told["message"].as_str() else {
+        return Ok(());
+    };
+    request["message"] = json!(message);
+    // No shown text is left of a letter that was files only: the whole message is shown then.
+    if let Some(object) = request.as_object_mut() {
+        match told.get("displayMessage") {
+            Some(shown) => object.insert("displayMessage".into(), shown.clone()),
+            None => object.remove("displayMessage"),
+        };
+    }
+    delegation::validate_for("chat", request, true).map_err(Err)
+}
 /// Where the end of a numbered letter is told (`fleet_done` of `shared/providers`): nowhere when it is not connected.
 fn work_slice_done() -> fleet::LetterDone {
     fleet::LetterDone(std::sync::Arc::new(|who, input| {
@@ -576,6 +618,7 @@ pub(super) fn router() -> Router {
     routes(dir)
         .layer(Extension(CrewSource::platform()))
         .layer(Extension(lane_from_the_work_slice()))
+        .layer(Extension(files_from_the_work_slice()))
         .layer(Extension(caps::Judge::platform()))
 }
 /// F64: once this installation has joined a ship, the lines of its agents take from the ship's vault.
@@ -1006,6 +1049,7 @@ async fn proxy_post(
     Path((id, path)): Path<(String, String)>,
     crew: Option<Extension<CrewSource>>,
     lane: Option<Extension<fleet::LaneOf>>,
+    files: Option<Extension<fleet::LetterFiles>>,
     judge: Option<Extension<caps::Judge>>,
     Json(body): Json<Value>,
 ) -> DataResult {
@@ -1018,6 +1062,7 @@ async fn proxy_post(
     let crew = crew.map(|Extension(source)| source);
     let call = FleetCall {
         lane: lane.map(|Extension(lane)| lane),
+        files: files.map(|Extension(files)| files),
         user: access.user.clone(),
         judge: judge.map(|Extension(judge)| judge),
         officer: app_platform::documents::first_officer("shared/crew"),
@@ -1080,6 +1125,7 @@ fn has_reply(data: &Value) -> bool {
 /// What a call through a machine of the fleet needs besides the crew: how the lane of an agent is asked, and for whom.
 struct FleetCall {
     lane: Option<fleet::LaneOf>,
+    files: Option<fleet::LetterFiles>,
     user: Option<Principal>,
     judge: Option<caps::Judge>,
     /// The first officer of this server's crew: the computer keeps no crew record to ask.
@@ -1089,6 +1135,7 @@ impl FleetCall {
     fn none() -> Self {
         Self {
             lane: None,
+            files: None,
             user: None,
             judge: None,
             officer: None,
@@ -1258,6 +1305,7 @@ async fn through_the_fleet(dir: &Shared, call: FleetThrough<'_>) -> DataResult {
         call:
             FleetCall {
                 lane,
+                files,
                 user,
                 officer,
                 ..
@@ -1289,6 +1337,11 @@ async fn through_the_fleet(dir: &Shared, call: FleetThrough<'_>) -> DataResult {
     }
     if node_profile {
         delegation::validate_for(path, &request, true)?;
+        if let (true, Some(files)) = (path == "chat", files)
+            && let Err(answer) = put_files(&files, agent, &mut request)
+        {
+            return answer;
+        }
         let send = |body| ask_node(dir, id, path, body);
         return newer(
             dir,
