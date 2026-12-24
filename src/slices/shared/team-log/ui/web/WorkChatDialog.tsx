@@ -29,7 +29,7 @@ type DialogProps = {
   closed?: boolean;
   actions?: ReactNode;
   onBack: () => void;
-  onTerminal: (id: string) => void;
+  onTerminal?: (id: string) => void;
   onProfile: (id: string) => void;
   /** F76: the card's own "remove from crew", with its dialog; without it (no right) there is no button. */
   onExclude?: (id: string) => void;
@@ -132,9 +132,11 @@ function Head(p: HeadProps) {
         {contact.task && <small>{t.task + ": " + contact.task}</small>}
       </span>
       <span className={s.tools}>
-        <Button variant="ghost" className={s.icon} aria-label={t.terminal} title={t.terminal} onClick={() => onTerminal(id)}>
-          <SquareTerminal aria-hidden />
-        </Button>
+        {onTerminal && (
+          <Button variant="ghost" className={s.icon} aria-label={t.terminal} title={t.terminal} onClick={() => onTerminal(id)}>
+            <SquareTerminal aria-hidden />
+          </Button>
+        )}
         <Button variant="ghost" className={s.icon} aria-label={t.profile} title={t.profile} onClick={() => onProfile(id)}>
           <MemberSettingsIcon />
         </Button>

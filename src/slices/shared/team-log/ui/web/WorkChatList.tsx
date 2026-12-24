@@ -21,7 +21,7 @@ type ListProps = {
   groups?: Readonly<Record<string, Group>>;
   open?: ThreadKey;
   onPick: (key: ThreadKey) => void;
-  onConnect: () => void;
+  onConnect?: () => void;
   connectors?: readonly Connector[];
   unread?: number;
 };
@@ -46,7 +46,7 @@ export function ContactList(p: ListProps) {
       </div>
       <div className={s.listFoot}>
         {p.onCreateGroup && <Button onClick={() => create(true)}><Users />{t.newGroup}</Button>}
-        <Button onClick={p.onConnect}><Plus />{t.connect}</Button>
+        {p.onConnect && <Button onClick={p.onConnect}><Plus />{t.connect}</Button>}
       </div>
     </aside>
   );

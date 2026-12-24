@@ -37,11 +37,11 @@ export type WorkChatProps = {
   groupPaused?: boolean;
   /** This person does not write to agents directly (a member): the direct dialog has no message field. */
   closed?: boolean;
-  onTerminal: (id: string) => void;
+  onTerminal?: (id: string) => void;
   onProfile: (id: string) => void;
   /** F76: remove the agent of the open chat from the crew, as its card does. */
   onExclude?: (id: string) => void;
-  onConnect: () => void;
+  onConnect?: () => void;
   loadConversation: (id: string) => Promise<Messages>;
   /** `told` takes what becomes of this letter; without a call the line has no mark. */
   onSend: (id: string, text: string, history: Messages, told?: (r: Receipt) => void) => Promise<string>;

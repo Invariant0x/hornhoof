@@ -146,7 +146,7 @@ type Props = TeamSource & {
   workingIds: ReadonlySet<string>;
   contacts: Record<string, Contact>;
   deckContacts?: Record<string, Contact>;
-  onTerminal: (id: string) => void;
+  onTerminal?: (id: string) => void;
   onProfile: (id: string) => void;
   rosterIds: ReadonlySet<string>;
   onRoster: (rows: readonly Sailor[]) => void;
@@ -160,7 +160,7 @@ type Props = TeamSource & {
   crew: CrewFactory;
   duty: Duty;
   paused: boolean;
-  setPaused: (paused: boolean) => void;
+  setPaused?: (paused: boolean) => void;
   /** The company's seconds, read by the clock alone so that a tick draws nothing else; absent, the bridge counts its own. */
   useElapsedSeconds?: () => number;
   flightStarted?: boolean;
@@ -760,14 +760,16 @@ export default function Bridge({
               ? (id) => onReadConversation(activeId, id) : undefined}
             tools={
               <div className={styles.personTools}>
-                <button
-                  type="button"
-                  onClick={() => onTerminal(activeId)}
-                  aria-label={tr("Открыть терминал")}
-                  title={tr("Терминал · ") + sender.subscription}
-                >
-                  <SquareTerminal size={17} />
-                </button>
+                {onTerminal && (
+                  <button
+                    type="button"
+                    onClick={() => onTerminal(activeId)}
+                    aria-label={tr("Открыть терминал")}
+                    title={tr("Терминал · ") + sender.subscription}
+                  >
+                    <SquareTerminal size={17} />
+                  </button>
+                )}
                 <button
                   type="button"
                   aria-label={tr("Настройки сотрудника")}
@@ -838,7 +840,7 @@ export default function Bridge({
         <img className={styles.lower} alt="" src={frame} />
         <CompactFrame />
         <div className={styles.radio}>{radio(paused)}</div>
-        <Clock state={state} paused={paused} useElapsedSeconds={useElapsedSeconds} canPause={canPause} toggle={() => setPaused(!paused)} />
+        <Clock state={state} paused={paused} useElapsedSeconds={useElapsedSeconds} canPause={canPause} toggle={setPaused && (() => setPaused(!paused))} />
         <div className={styles.summary}>{summary(paused)}</div>
         <BridgeControls
           mapOpen={mapVisible}

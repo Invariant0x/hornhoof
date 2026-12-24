@@ -114,7 +114,6 @@ export const tr = labels({
     "Halt flight and crew work",
     "Interromper voo e trabalho da tripulação",
   ],
-  "Паузой управляет владелец": ["Only the owner can pause", "Somente o proprietário pode pausar"],
   "Команда не набрана": ["No team yet", "Ainda sem equipe"],
   "Добавьте первого участника или агента на борт.": [
     "Add your first crew member or agent aboard.",
