@@ -1,0 +1,46 @@
+.root {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-12);
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  box-sizing: border-box;
+  padding: var(--ui-space-16);
+  overflow: auto;
+  pointer-events: auto;
+  user-select: text;
+  color: var(--text, var(--ui-text));
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.root :is(h2, h3, p) {
+  margin: 0;
+}
+.form,
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-10);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.entry {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-4);
+  padding: var(--ui-space-10) 0;
+  border-bottom: var(--ui-border) solid color-mix(in srgb, var(--ui-glint) 15%, transparent);
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-8);
+}
+.form textarea {
+  resize: vertical;
+  max-height: 40vh;
+  font-family: ui-monospace, monospace;
+}

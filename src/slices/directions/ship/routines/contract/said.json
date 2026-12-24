@@ -1,0 +1,20 @@
+{
+  "Access denied": { "ru": "Доступ закрыт", "pt-BR": "Acesso negado" },
+  "The crew life state is unavailable": { "ru": "Состояние быта недоступно", "pt-BR": "O estado da vida a bordo está indisponível" },
+  "Give existing rooms; the safe one cannot be on the evacuation list": { "ru": "Укажите существующие помещения; безопасное не может быть в списке эвакуации", "pt-BR": "Indique compartimentos existentes; o seguro não pode estar na lista de evacuação" },
+  "Nowhere to gather: there is no other room": { "ru": "Собраться некуда: нет другого помещения", "pt-BR": "Não há onde reunir: não existe outro compartimento" },
+  "Only the owner may run the crew's daily life": { "ru": "Распоряжаться бытом экипажа может только владелец", "pt-BR": "Só o dono pode conduzir a rotina da tripulação" },
+  "The character is visible to the owner and the member themselves": { "ru": "Характер виден владельцу и самому участнику", "pt-BR": "A personalidade é visível ao dono e ao próprio membro" },
+  "The furniture was moved again after the crew rearranged it": { "ru": "Мебель уже сдвинули после перестановки экипажа", "pt-BR": "Os móveis já foram movidos depois da rearrumação da tripulação" },
+  "The game is paused: a general muster cannot be called": { "ru": "Игра на паузе: общий сбор объявить нельзя", "pt-BR": "O jogo está em pausa: não é possível convocar a reunião geral" },
+  "The game is paused: the all-clear cannot be given": { "ru": "Игра на паузе: отбой дать нельзя", "pt-BR": "O jogo está em pausa: não é possível encerrar o alarme" },
+  "The general muster is not accepted": { "ru": "Общий сбор не принят", "pt-BR": "A reunião geral não foi aceita" },
+  "The rearrangement changed nothing": { "ru": "Перестановка ничего не изменила", "pt-BR": "A rearrumação não mudou nada" },
+  "There is no alarm": { "ru": "Тревоги нет", "pt-BR": "Não há alarme" },
+  "There is no such crew member": { "ru": "Такого члена экипажа нет", "pt-BR": "Não existe esse membro da tripulação" },
+  "No right to change the arrangement": { "ru": "Нет права менять расстановку", "pt-BR": "Sem direito de mudar a disposição" },
+  "Invalid rearrangement": { "ru": "Некорректная перестановка", "pt-BR": "Rearrumação inválida" },
+  "The furniture arrangement is unavailable": { "ru": "Расстановка мебели недоступна", "pt-BR": "A disposição dos móveis está indisponível" },
+  "The rearrangement is refused": { "ru": "Перестановка отклонена", "pt-BR": "A rearrumação foi recusada" },
+  "The game is paused": { "ru": "Игра на паузе", "pt-BR": "O jogo está em pausa" }
+}

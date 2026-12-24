@@ -1,0 +1,420 @@
+/* PlanPicker's V2 radio, glyph, name and detail grid. The outer frame is
+   supplied by the host in both the introduction and the crew panel. */
+.picker {
+  --ice: var(--ui-accent);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ui-space-16);
+  width: 100%;
+  max-width: 950px;
+  margin: 0 auto;
+  min-width: 0;
+  container: choice / inline-size;
+  color: var(--ui-text);
+  color-scheme: dark;
+  text-align: left;
+  font:
+    var(--ui-regular) var(--ui-size-body)/var(--ui-leading-text) var(--ui-font);
+}
+.picker * {
+  box-sizing: border-box;
+  min-width: 0;
+}
+.picker .note {
+  font:
+    var(--ui-regular) var(--ui-size-large)/var(--ui-leading-row) var(--ui-font);
+  text-wrap: pretty;
+  color: var(--ui-text);
+  margin: 0;
+}
+.picker h3 {
+  color: var(--ui-text);
+  font:
+    var(--ui-medium) var(--ui-size-heading)/var(--ui-leading-title) var(--ui-display);
+  margin: 0;
+}
+.picker .plans {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  border: 0;
+  padding: 0;
+  margin: 0;
+  gap: var(--ui-space-10);
+}
+.picker .plans[data-group="models"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.plans legend {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-12);
+  width: 100%;
+  margin: 0 0 var(--ui-space-8);
+  padding: 0;
+  color: var(--ui-muted);
+  font:
+    var(--ui-medium) var(--ui-size-note)/var(--ui-leading-title) var(--ui-display);
+  letter-spacing: var(--ui-tracking);
+}
+.plans legend::after {
+  content: "";
+  height: 1px;
+  background: linear-gradient(90deg, var(--ui-line-strong), color-mix(in srgb, var(--ui-line-strong) 20%, transparent));
+  flex: 1;
+}
+.picker .plan {
+  --edge: var(--ui-deep);
+  --face: linear-gradient(112deg, var(--ui-surface), var(--ui-elevated));
+  --frame-cut: 8px;
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--ui-space-4) var(--ui-space-10);
+  padding: var(--ui-space-12);
+  min-height: 68px;
+  color: var(--ui-text);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.picker .plan:hover {
+  --edge: var(--ui-line-strong);
+}
+.picker .plan[data-selected="true"] {
+  --edge: var(--ui-accent);
+  --face: linear-gradient(111deg, var(--ui-line), var(--ui-surface));
+  color: var(--ui-accent);
+}
+.picker .plan:focus-within {
+  --edge: var(--ui-text);
+}
+.picker .plan:has(:focus-visible) {
+  --frame-rim: 2px;
+}
+.picker .plan input[type="radio"] {
+  margin: 0;
+  padding: 0;
+  grid-row: span 2;
+  width: 15px;
+  height: 15px;
+  min-height: 0;
+  appearance: none;
+  border: var(--ui-border) solid var(--ui-muted);
+  background: var(--ui-bg);
+  border-radius: 50%;
+  cursor: pointer;
+  outline: none;
+  accent-color: var(--ice);
+}
+.picker .plan input[type="radio"]:checked {
+  background: radial-gradient(circle, var(--ui-accent) 0 41%, var(--ui-elevated) 45%);
+  border-color: var(--ui-accent);
+}
+.plans:disabled .plan {
+  cursor: default;
+  opacity: 0.65;
+}
+.picker .plan b {
+  font:
+    var(--ui-bold) var(--ui-size-large)/var(--ui-leading-title) var(--ui-font);
+  align-self: end;
+  overflow-wrap: anywhere;
+}
+.hint {
+  color: var(--ui-muted);
+  font:
+    var(--ui-regular) var(--ui-size-small)/var(--ui-leading-title) var(--ui-font);
+  align-self: start;
+  overflow-wrap: anywhere;
+}
+.plan[data-selected="true"] .hint {
+  color: var(--ui-text);
+}
+
+.mark {
+  color: var(--ice, var(--ui-accent));
+  display: grid;
+  flex: none;
+  place-items: center;
+  background: color-mix(in srgb, currentColor 11%, var(--ui-bg));
+  clip-path: polygon(0 6px, 6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%);
+  width: var(--provider-size, 40px);
+  aspect-ratio: 1;
+}
+.mark :is(img, svg) {
+  width: 58%;
+  height: 58%;
+}
+.picker .plan .mark {
+  grid-row: span 2;
+  width: 23px;
+  background: none;
+  clip-path: none;
+}
+.picker .mark :is(img, svg) {
+  width: 100%;
+  height: 100%;
+}
+.mark .symbol {
+  width: 65%;
+  height: 65%;
+  background: currentColor;
+  mask: var(--mark) center / contain no-repeat;
+}
+.mark[data-mark="claude"] {
+  color: #f29b73;
+}
+.mark[data-mark="codex"] {
+  color: var(--ui-glint);
+}
+.mark[data-mark="codex"] .symbol {
+  width: 100%;
+  height: 100%;
+  mask-size: 126%;
+}
+.picker .mark .symbol {
+  width: 100%;
+  height: 100%;
+}
+.picker .mark[data-mark="codex"] .symbol {
+  mask-size: 190%;
+}
+.mark[data-mark="kimi"] {
+  color: #91bfff;
+}
+.mark[data-mark="glm"] {
+  color: #b2acff;
+}
+.mark[data-mark="antigravity"] {
+  color: #8ce7a4;
+}
+
+.details {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ui-space-10);
+}
+.details[data-machines="true"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.picker .details label {
+  position: relative;
+  display: grid;
+  gap: var(--ui-space-6);
+  align-content: start;
+  color: var(--ui-text);
+  font:
+    var(--ui-medium) var(--ui-size-body)/var(--ui-leading-row) var(--ui-font);
+}
+.picker .details input {
+  appearance: none;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 44px;
+  padding: var(--ui-space-10) var(--ui-space-12);
+  border: var(--ui-border) solid var(--ui-deep);
+  background: var(--ui-bg);
+  font:
+    var(--ui-regular) var(--ui-size-large)/var(--ui-leading-row) var(--ui-font);
+  color: var(--ui-text);
+  outline: none;
+}
+.picker .details input:focus-visible {
+  border-color: var(--ice);
+}
+.picker .details input:disabled {
+  opacity: 0.65;
+}
+.picker .machine button[aria-haspopup] {
+  min-height: 44px;
+  font-size: var(--ui-size-large);
+}
+.machine small {
+  font-size: var(--ui-size-small);
+  color: var(--ui-muted);
+  overflow-wrap: anywhere;
+}
+.actions {
+  border-top: var(--ui-border) solid var(--ui-line);
+  display: flex;
+  gap: var(--ui-space-10);
+  justify-content: flex-end;
+  align-items: center;
+  padding-top: var(--ui-space-16);
+  margin-top: var(--ui-space-2);
+}
+.actions[data-skip="true"] {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.2fr;
+}
+.actions[data-skip="true"][data-blocked="true"] {
+  grid-template-columns: 1fr 1fr;
+}
+.picker .actions button {
+  border: var(--ui-border) solid transparent;
+  background: var(--edge);
+  justify-content: center;
+  font:
+    var(--ui-medium) var(--ui-size-body)/var(--ui-leading-title) var(--ui-font);
+  min-height: 44px;
+  text-align: center;
+  padding: var(--ui-space-10) var(--ui-space-16);
+  gap: var(--ui-space-8);
+  color: var(--ui-text);
+}
+.picker .actions button[data-tone="primary"] {
+  color: var(--ui-bg);
+  font-weight: var(--ui-bold);
+}
+.picker .actions button svg {
+  height: 16px;
+  width: 16px;
+  flex: none;
+}
+.picker .actions button:focus-visible {
+  outline: none;
+}
+@container choice (max-width:815px) {
+  .picker .plans[data-group="personal"] {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .plans[data-group="personal"] .plan {
+    grid-column: span 2;
+  }
+  .plans[data-group="personal"] .plan:nth-last-child(-n + 2) {
+    grid-column: span 3;
+  }
+  .picker .plan {
+    min-height: 63px;
+    padding: var(--ui-space-10) var(--ui-space-12);
+    gap: var(--ui-space-4) var(--ui-space-8);
+  }
+  .picker .plan b {
+    font-size: var(--ui-size-body);
+  }
+}
+@container choice (max-width:530px) {
+  .picker .plan {
+    gap: var(--ui-space-2) var(--ui-space-8);
+    padding: var(--ui-space-10);
+  }
+  .picker .plan .mark {
+    width: 21px;
+  }
+  .picker .actions button {
+    padding-inline: var(--ui-space-10);
+  }
+}
+@container choice (max-width:455px) {
+  .picker .plans[data-group="personal"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .plans[data-group="personal"] .plan:nth-child(n) {
+    grid-column: span 1;
+  }
+  .plans[data-group="personal"] .plan:last-child {
+    grid-column: 1/-1;
+  }
+  .picker .plans {
+    gap: var(--ui-space-8);
+  }
+  .picker .plan {
+    gap: var(--ui-space-2) var(--ui-space-8);
+    padding: var(--ui-space-8) var(--ui-space-10);
+    min-height: 55px;
+  }
+  .picker .plan .mark {
+    width: 19px;
+  }
+  .picker .plan input[type="radio"] {
+    width: 14px;
+    height: 14px;
+  }
+  .picker .details[data-machines="true"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .picker .actions {
+    gap: var(--ui-space-6);
+    padding-top: var(--ui-space-12);
+  }
+  .picker .actions[data-skip="true"] {
+    grid-template-columns: 0.85fr 1fr 1.23fr;
+  }
+  .picker .actions[data-blocked="true"] {
+    grid-template-columns: 1fr 1fr;
+  }
+  .picker .actions button {
+    font-size: var(--ui-size-note);
+    padding: var(--ui-space-8) var(--ui-space-6);
+    gap: var(--ui-space-6);
+  }
+  .picker .actions button[data-tone="primary"] svg {
+    display: none;
+  }
+  .picker .note {
+    font-size: var(--ui-size-body);
+  }
+}
+@container choice (max-width:350px) {
+  .picker .plan b {
+    font-size: var(--ui-size-note);
+  }
+  .picker .plan .mark {
+    width: 17px;
+  }
+  .picker .plan input[type="radio"] {
+    width: 13px;
+    height: 13px;
+  }
+  .picker .plan {
+    gap: var(--ui-space-4) var(--ui-space-6);
+    min-height: 53px;
+    padding-inline: var(--ui-space-8);
+  }
+  .plans legend {
+    margin-bottom: var(--ui-space-6);
+  }
+  .picker .actions button svg {
+    display: none;
+  }
+  .hint {
+    font-size: var(--ui-size-small);
+  }
+}
+@container choice (max-width:305px) {
+  .picker .plan {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: var(--ui-space-4) var(--ui-space-4);
+    padding-inline: var(--ui-space-6);
+  }
+  .picker .plan .mark {
+    width: 16px;
+    grid-row: 1;
+    grid-column: 1;
+  }
+  .picker .plan input[type="radio"] {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .picker .plan b {
+    grid-row: 1;
+    grid-column: 2;
+    font-size: var(--ui-size-small);
+  }
+  .picker .hint {
+    grid-row: 2;
+    grid-column: 1/-1;
+  }
+  .picker .actions button {
+    font-size: var(--ui-size-small);
+    padding-inline: var(--ui-space-4);
+  }
+}
+@media (forced-colors: active) {
+  .picker .plan input[type="radio"] {
+    appearance: auto;
+  }
+  .picker .plan {
+    border: var(--ui-border) solid currentColor;
+    clip-path: none;
+  }
+}

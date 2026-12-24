@@ -1,0 +1,9 @@
+{
+  "id": "shared/notes",
+  "title": "Notes",
+  "acceptance": [
+    "The add command saves the note text and confirms it in the reply.",
+    "The list command with no notes says there are none yet.",
+    "An unknown command is named in the reply."
+  ]
+}

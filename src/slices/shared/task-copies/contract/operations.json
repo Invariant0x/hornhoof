@@ -1,0 +1,234 @@
+{
+  "path_of": {
+    "callers": ["shared/providers", "shared/machines"],
+    "caller": "the code that starts one turn of an agent on a task (providers, machines), as the local owner or as the crew member the task is assigned to; never a conversation, a meeting or a private chat",
+    "input": { "taskId": "the task the turn works on" },
+    "output": {
+      "outcome": "ready | refused",
+      "branch": "when ready: task-<taskId>",
+      "reason": "when refused: forbidden | no_task | storage | no_copy | removed | unsafe_path | busy | copy_key | copy_not_found | copy_branch | copy_silent"
+    },
+    "rule": "a copy that was never made, or was removed for room, is prepared at this first use, from the ship's repository: the one the owner named, or, with none named, the ship's own, which is the mirror itself (made with an empty first commit on main); one removed for another reason than room (an earlier version's removal by the owner) is not; ready only for a prepared, not removed copy whose folder exists under the slice's own root and is not a link; the answer holds no path: the folder itself is handed over held (F91, decision A, through the platform), the copy and nothing above it; the copy is the agent's own clone (decision B: its .git a folder; origin is the repository itself, or for the ship's own repository a bare repository inside its .git with every branch, written anew at every open_copy; no alternates, no worktree of the mirror) and the server never runs Git in it once it stands in its place; the agent's work reaches the mirror only as a bundle of task-<taskId>, taken through a quarantine (only that branch, at the commit named, every object checked, on the base); a copy made by an earlier version (a worktree of the mirror) is never lent (unsafe_path); the copy is on the task's own branch task-<taskId> (else unsafe_path) with a head there (else no_copy); a refused turn does not fall back to another folder. The agent commits on the task branch only, and hands it in as a bundle: how the branch is merged is the team's to decide. F91: a turn waits for nothing else: neither readiness criteria nor a manager."
+  },
+  "head": {
+    "callers": ["shared/providers"],
+    "caller": "the owner or a crew member the task is assigned to (providers, to hand in only what the mirror does not have)",
+    "input": { "taskId": "the task" },
+    "output": {
+      "outcome": "ready | refused",
+      "commit": "when ready: the head commit of branch task-<taskId>",
+      "base": "when ready and the task works in the ship's own repository: the base branch, handed in beside the task's",
+      "reason": "when refused: forbidden | storage | no_copy | removed | unsafe_path"
+    },
+    "rule": "read only"
+  },
+  "open_copy": {
+    "callers": ["shared/providers"],
+    "returns": "dir",
+    "caller": "providers, when the executor's turn on a task starts its lane (F91, decision A): through the platform's call that hands a folder over (F65, operations::open), as the crew member the task is assigned to; never a conversation, a meeting or a private chat",
+    "input": { "taskId": "the task the turn works on", "taskTurn": "required: work (the caller names the turn; without it nothing is lent)", "turnToken": "open_copy only, required: the turn's own token, 32 lowercase hex (H2); its end names it again" },
+    "output": "the folder of the task's prepared copy, lent (a Lent of the platform, Dir::lend): a sub-folder of this slice's grant `git`, writable, the copy and nothing above it, with the identity (device, inode) its turn's CLI is checked against on entry (Lent::enter); never a path",
+    "refusals": {
+      "Invalid(\"invalid_input\")": "taskId is missing, empty or longer than 100 characters, or taskTurn is missing or not work, or (open_copy) turnToken is missing or not 32 lowercase hex",
+      "Invalid(\"no_copy\")": "the task has no prepared copy, its folder is gone, or its branch has no head",
+      "Invalid(\"storage\")": "the copy could not be looked at just now; ask again",
+      "Invalid(\"removed\")": "the task's copy was removed",
+      "Invalid(\"too_large\")": "what the copy of the ship's own repository lacks is past 256 MiB",
+      "Invalid(\"unsafe_path\")": "what stands in the copy's place is not the agent's own clone (a link, a file, a `.git` that is not a folder, or a worktree of the mirror made by an earlier version), or the repository's shared Git config changed outside the server (G1b: every task of the repository is refused until the owner looks), or the copy is not on the task's own branch task-<taskId>",
+      "Invalid(\"no_task\")": "the board has no such task",
+      "Forbidden": "the caller is neither the local owner nor a crew member the task is assigned to",
+      "Internal": "the copies or the board cannot be read"
+    },
+    "rule": "every opening is checked anew, with the same checks as path_of (who may work, the ready copy, the task's own branch with a head); no folder goes over before those checks pass, and no other folder is ever handed over in the copy's place; an opening marks the turn as running in the copy, one mark per turnToken ({startedAt, by, boot, token}: boot is this start of the server, so a mark of an earlier start is stale by itself; the same turn opening again keeps one mark; past 16 marks of this start the opening is Invalid(\"busy\") and no mark is dropped); while it runs the owner cannot remove the copy (turn_running); only end_turn takes a mark away, that turn's own (the lane stopping or closed, a turn that left no lane, or the owner): a hand-in leaves it, since the CLI may still stand in the clone (B1)"
+  },
+  "open_outbox": {
+    "callers": ["shared/providers"],
+    "returns": "dir",
+    "caller": "providers, for the executor's work turn on a task (decision B), as open_copy; the lane makes the bundle of its clone inside the same proven boundary and leaves it here",
+    "input": {
+      "taskId": "the task",
+      "taskTurn": "required: work"
+    },
+    "output": "the task's outbox, lent (Dir::lend): a folder of this slice's grant `git` beside the copies, writable, made if missing; it is not the clone, so the clone never holds the hand-in",
+    "refusals": {
+      "Invalid(\"invalid_input\")": "as open_copy",
+      "Forbidden": "as open_copy: anyone the task is not assigned to",
+      "Invalid(<reason>)": "every refusal of open_copy: the outbox is lent only when the copy would be"
+    },
+    "rule": "held to the same checks as open_copy, every time; never lends the copy, the mirror or a quarantine"
+  },
+  "accept_work": {
+    "callers": ["shared/providers"],
+    "caller": "providers, after the executor's work turn, when the lane left task-<taskId>.bundle in the outbox (decision B)",
+    "input": {
+      "taskId": "the task",
+      "taskTurn": "required: work",
+      "commit": "the head of task-<taskId> in the clone, in full"
+    },
+    "output": {
+      "outcome": "taken | unchanged",
+      "commit": "the commit named"
+    },
+    "refusals": {
+      "Invalid(\"invalid_input\")": "taskId, taskTurn or commit missing or malformed",
+      "Forbidden": "anyone the task is not assigned to",
+      "Invalid(\"repository_changed\")": "the task's repository or base is not the one its copy was made from",
+      "Invalid(\"busy\")": "another hand-in of the task is being taken (A5)",
+      "Invalid(\"no_room\")": "less room on the file system of the copies' own root than the bundle and twice its size (A3, B2)",
+      "Invalid(\"no_bundle\"|\"unsafe_path\"|\"wrong_commit\"|\"invalid_bundle\"|\"not_on_base\")": "as Place::accept_from and accept: nothing of the bundle reaches the mirror; `base_moved` (the ship's own repository: the bundle's base went apart from the mirror's): the branch is taken and the base is not, accept_kept the same",
+      "Invalid(<gate>)": "every refusal of open_copy (no_copy, removed, unsafe_path)",
+      "Internal": "the record or the board cannot be read or written"
+    },
+    "rule": "one step with the record: the work turn of whom may work; only task-<taskId> at exactly the commit named, through the quarantine (index-pack --strict, whole history, on the base, the bundle at most 256 MiB, one value of the branch, only packs moved); a commit already the branch's head is unchanged; in the ship's own repository the bundle's refs/heads/<base> is taken too when it continues the mirror's base (fast-forward only, whole history; any other is left alone), also when the branch is unchanged; a branch of a done or cancelled task that the base holds is then removed with its copy, never the turn's own; the bundle is removed and the turn's mark taken away"
+  },
+  "end_turn": {
+    "callers": ["shared/providers"],
+    "caller": "providers, when the task's lane stops or the task is closed",
+    "input": {
+      "taskId": "the task",
+      "turnToken": "the token the turn opened the copy with; required for a member; the owner without it ends every mark"
+    },
+    "output": {
+      "outcome": "ended | none (no mark of that token)"
+    },
+    "refusals": {
+      "Invalid(\"invalid_input\")": "taskId missing or malformed, turnToken not 32 lowercase hex, or a member names no token",
+      "Forbidden": "the turn is marked by another member (the owner may end any)",
+      "Internal": "the record cannot be read or written"
+    },
+    "rule": "takes that turn's mark away, never another turn's (H2); nothing else changes"
+  },
+  "export_bundle": {
+    "callers": ["shared/providers", "shared/machines"],
+    "serviceActors": {"shared/machines": "machines"},
+    "returns": "dir",
+    "caller": "the local owner only (Liza, F66 D): the process `work` calls as the local owner from ReadOwner (the local command's input), never as the agent; for this operation also a machine of the fleet (F69): the machines slice, as its service account crew:machines, never a person who is not the owner and never another service; through the platform's call that hands a folder over (operations::open). `app-server work` calls it as the owner, and the server process calls it for the machines slice: the mark of what it lends is held by the process that made it (HELD) until its next export of the task or its end; the server holds at most one export per task (the next export of the task takes the previous one away; there is no separate release), and machines allows one live session of a machine per task",
+    "input": {
+      "taskId": "the task",
+      "agentId": "the session's agent, who may work on the task",
+      "have": "optional, a computer of the fleet (F91): the commit it already has, or empty; then the file is not a bundle: the head on the first line, then a pack of what the head holds and `have` does not (empty or unknown: the head alone, without history); in the ship's own repository, between them `base <name>`, `<commit> <ref>` of every branch and an empty line, and the pack holds what they hold and `have` does not (empty or unknown: whole history)"
+    },
+    "output": "exports/<taskId>/<nonce>/ of this slice's grant `git`, lent for one read: holds task-<taskId>.bundle, the task's branch of the mirror alone, at its head; never a path",
+    "refusals": {
+      "Forbidden": "the caller is neither the owner nor the machines service account, or the agent is not one the task is assigned to",
+      "Invalid(\"invalid_input\")": "taskId or agentId missing or malformed",
+      "Invalid(<gate>)": "every refusal of open_copy for the agent (no_copy, removed, unsafe_path)",
+      "Invalid(\"too_large\")": "the bundle is past 256 MiB; nothing stays",
+      "Invalid(\"busy\")": "T3: the task has 4 exports held by live processes",
+      "Invalid(\"git\")": "Git could not bundle the branch on the mirror",
+      "Internal": "the record, the board or the copies' folder cannot be read or written"
+    },
+    "rule": "Git on the mirror only, under its guard (G1b), never in the agent's clone, under the step's lock between processes (step.lock of the grant, flock, before the process's own Mutex); KP4, T3: each export is exports/<taskId>/<nonce>/ with a fresh 32-hex nonce and is held by the live process that made it (flock on exports/<taskId>/<nonce>.open, not lent) until that process exports the task again or ends; an export removes every earlier export of the task no live process holds, never one still being read; past 4 held exports of the task: Invalid(\"busy\"); exports/ is never lent to an agent or a lane"
+  },
+  "open_kept_slot": {
+    "callers": ["shared/providers", "shared/machines"],
+    "serviceActors": {"shared/machines": "machines"},
+    "returns": "dir",
+    "caller": "the local owner only (Liza, F66 D): the process `work` calls as the local owner from ReadOwner (the local command's input), never as the agent; for this operation also a machine of the fleet (F69): the machines slice, as its service account crew:machines, never a person who is not the owner and never another service; through operations::open. `app-server work` calls it as the owner, and the server process calls it for the machines slice: the mark of what it lends is held by the process that opened the slot (for machines, the server) until its keep of the session, its next export or its end",
+    "input": {
+      "taskId": "a task with a copy record (removed counts)",
+      "sessionId": "the session, 32 lowercase hex"
+    },
+    "output": "incoming/<taskId>/<sessionId>/ of this slice's grant `git`, empty and lent, for providers to write task-<taskId>.bundle into before keep_session",
+    "refusals": {
+      "Forbidden": "the caller is neither the owner nor the machines service account",
+      "Invalid(\"invalid_input\")": "taskId or sessionId missing or malformed",
+      "Invalid(\"no_copy\")": "the task has no copy record",
+      "Invalid(\"busy\")": "KP2, T1: a live process holds the session's slot (its opening not yet ended by keep_session or by the end of that process), however long its writer takes",
+      "Invalid(\"unsafe_path\")": "a folder on the way is a link",
+      "Internal": "the record or the folder cannot be read or written"
+    },
+    "rule": "KP1: no gate of the agent (a revoked or removed session's work is kept too); KP2, T1: one slot per session, held by the live process that opened it through a flock on incoming/<taskId>/<sessionId>.open (beside the slot, not lent), never by age; once no process holds it, what a writer that is gone left is removed at the next opening; T2: keep_session, whatever its end, lets the slot go; incoming/ is never lent to an agent"
+  },
+  "keep_session": {
+    "callers": ["shared/providers", "shared/machines"],
+    "serviceActors": {"shared/machines": "machines"},
+    "caller": "the local owner only (Liza, F66 D): the process `work` calls as the local owner from ReadOwner (the local command's input), never as the agent; for this operation also a machine of the fleet (F69): the machines slice, as its service account crew:machines, never a person who is not the owner and never another service",
+    "input": {
+      "taskId": "the task",
+      "sessionId": "the session whose slot holds its bundle"
+    },
+    "output": {
+      "outcome": "kept",
+      "bytes": "the bundle's size"
+    },
+    "refusals": {
+      "Forbidden": "the caller is neither the owner nor the machines service account",
+      "Invalid(\"invalid_input\")": "taskId or sessionId missing or malformed",
+      "Invalid(\"no_copy\")": "the task has no copy record",
+      "Invalid(\"no_bundle\")": "the slot holds no bundle, or the slot is not held by this process (what a writer that is gone left is never kept); the slot goes either way",
+      "Invalid(\"busy\")": "T1: another live process holds the session's slot",
+      "Invalid(\"unsafe_path\")": "the slot's file is not a plain file (a link, a folder), looked at without following it; the slot goes",
+      "Invalid(\"invalid_bundle\")": "KB1 (F65): the bundle fails check B, the one accept runs (a quarantine reading the mirror's objects; one value of task-<task>; every prerequisite in the mirror, its base in it; no loose objects; index-pack --strict; its head a commit whose history is whole and shares a commit with the base, which may have moved on since the session began (accept's is on the base's head now); not_on_base is invalid_bundle here), with no commit to compare; what is kept is the checked copy, never the slot's file. The slot goes, and what is kept stays as it was",
+      "Invalid(\"too_large\")": "the bundle is past 256 MiB; the slot goes",
+      "Invalid(\"exists\")": "another bundle of the session is kept (a repeat with the same length and sha-256 is kept again); the slot goes",
+      "Invalid(\"kept_full\")": "the task keeps 4 bundles or the new one would take it past 1 GiB; the slot goes and every kept bundle stays as it is",
+      "Internal": "the record or the folders cannot be read or written"
+    },
+    "rule": "KP1: no gate of the agent; the slot's file is moved (rename, never copied through a link) into kept/<taskId>/<sessionId>/task-<taskId>.bundle; kept/ is never lent to an agent or a lane"
+  },
+  "accept_kept": {
+    "callers": ["shared/providers", "shared/machines"],
+    "serviceActors": {"shared/machines": "machines"},
+    "caller": "the local owner only (Liza, F66 D): the process `work` calls as the local owner from ReadOwner (the local command's input), never as the agent; for this operation also a machine of the fleet (F69): the machines slice, as its service account crew:machines, never a person who is not the owner and never another service",
+    "input": {
+      "taskId": "the task",
+      "sessionId": "the session whose bundle is kept",
+      "agentId": "the session's agent, who may work on the task",
+      "commit": "the head of task-<taskId> in the bundle, in full"
+    },
+    "output": {
+      "outcome": "taken | unchanged",
+      "commit": "the commit named"
+    },
+    "refusals": {
+      "Forbidden": "the caller is neither the owner nor the machines service account, or the agent is not one the task is assigned to",
+      "Invalid(\"invalid_input\")": "an input missing or malformed",
+      "Invalid(<gate>)": "every refusal of open_copy for the agent; the bundle stays",
+      "Invalid(\"repository_changed\")": "as accept_work",
+      "Invalid(\"no_kept\")": "no bundle of the session is kept",
+      "Invalid(\"no_room\")": "as accept_work; the bundle stays",
+      "Invalid(\"busy\"|\"unsafe_path\"|\"wrong_commit\"|\"invalid_bundle\")": "as Place::accept_from and accept: nothing reaches the mirror, and the bundle stays",
+      "Invalid(\"not_on_base\")": "the work shares no commit with the task's base: nothing reaches the mirror, and the bundle stays",
+      "Invalid(\"branch_moved\")": "the task's branch has work that the commit does not continue, or it moved while the bundle was looked at: nothing of the branch changes, and the bundle stays",
+      "Internal": "the record, the board or the folders cannot be read or written"
+    },
+    "rule": "as accept_work's taking (decision B): through the same quarantine, only task-<taskId> at exactly the commit named moves (D5.17: whatever else the bundle holds, every other ref of the mirror and its HEAD stay byte for byte), and only forward, by the branch's head read once before the bundle is looked at. In this order: the bundle's one value of task-<taskId> is the commit named (wrong_commit) and its objects are sound; a commit the head is or holds is unchanged and nothing moves, wherever the base is now; one that does not continue the head is branch_moved; then the commit's history is whole down to the base it is checked from: for work that goes on from the head, the commit it shares with the base, which may have moved on meanwhile, as keep_session checks it; for a task with no branch head, the base's head now, as accept_work. In the ship's own repository the bundle's refs/heads/<base> is taken as at accept_work, fast-forward only, also when the branch is unchanged; otherwise nothing is merged into the base. The bundle is looked into in every case; taken or unchanged, it goes"
+  },
+  "open_received": {
+    "callers": ["shared/providers", "shared/machines"],
+    "returns": "dir",
+    "caller": "a computer of the fleet (F91): machines puts the ship's package of a task in `mail` and takes the work's bundle from it; providers runs the turn in `copy`",
+    "input": {"taskId": "the ship's task", "part": "copy | mail"},
+    "output": "received/<taskId>/<part>/ of this slice's grant `git`, made if missing, lent; no record of the task is kept",
+    "refusals": {"Invalid(\"invalid_input\")": "taskId or part missing or malformed", "Invalid(\"unsafe_path\"|\"storage\")": "the folder cannot be made or lent"},
+    "rule": "the task's gates are the ship's: here there is no board"
+  },
+  "drop_received": {
+    "callers": ["shared/machines"],
+    "caller": "machines, when the ship has taken the work and the copy holds nothing uncommitted",
+    "input": {"taskId": "the ship's task"},
+    "output": {"outcome": "dropped"},
+    "refusals": {"Invalid(\"invalid_input\")": "taskId missing or malformed"},
+    "rule": "removes received/<taskId> whole; nothing else"
+  },
+  "keep_result": {
+    "callers": ["shared/assignments"],
+    "caller": "shared/assignments, when a performer's answer to a task is taken, before the board is written",
+    "input": { "taskId": "the task", "answer": "the answer's words" },
+    "output": { "outcome": "kept | unchanged | none (the task has no copy)" },
+    "refusals": {
+      "Invalid(\"invalid_input\")": "taskId or answer missing or malformed",
+      "Invalid(<reason>)": "as Place::keep_results: nothing of the branch changes",
+      "Internal": "the files, the record or the copies cannot be read"
+    },
+    "rule": "runs/<taskId>/ on branch task-<taskId>: answer.md, the files made for the task (shared/message-media made) up to 10 MiB each, and large-files.md naming the larger ones with size and sha256 (they stay on the task's card); committed in the mirror only, on top of the branch's work, each such commit keeping the one before as a parent; head and every hand-in go by the work below it, which the agent's clone holds; the branch is then sent to the repository's remote like a hand-in"
+  },
+  "forget_ship": {
+    "callers": ["shared/machines"],
+    "caller": "machines of a computer the ship has put out (F101), on the ship's signed answer `revoked`, and only where the installation has no captain of its own",
+    "input": {},
+    "output": {"outcome": "forgotten"},
+    "rule": "everything in the folder of copies goes"
+  }
+}

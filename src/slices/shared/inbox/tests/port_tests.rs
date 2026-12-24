@@ -1,0 +1,379 @@
+//! The operations other slices call (`contract/operations.json`).
+
+use super::off_tab_tests::{TestFixture, binding_b};
+use super::port::on_own_thread;
+use super::tests::binding_a;
+use super::*;
+use app_platform::work::DeliveryError;
+use app_platform::{documents::crew_principal, operations::OperationError};
+
+fn fixture(tag: &str) -> TestFixture {
+    let mut fx = TestFixture::new(tag);
+    fx.set_crew(
+        vec![json!({ "id": "mira", "subscriptionId": "sub-1", "machineId": "local" })],
+        vec![json!({ "id": "sub-1", "profileId": "prof-1" })],
+    );
+    fx
+}
+
+/// As a caller does it: synchronously, here inside a runtime of one thread.
+async fn op(fx: &TestFixture, who: &str, op: &str, input: Value) -> Result<Value, OperationError> {
+    on_own_thread(&fx.state, &crew_principal(who, who), op, &input)
+}
+
+/// The claimed `batch` of mira is answered with `text`.
+async fn complete(fx: &TestFixture, batch: &Value, text: &str) {
+    let done = json!({ "claimId": batch["claimId"], "responseText": text, "binding": binding_a() });
+    let access = Some(super::tests::owner_access());
+    let (status, body) = fx
+        .call(
+            axum::http::Method::POST,
+            "/mira/complete",
+            access,
+            Some(done),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+#[tokio::test]
+async fn a_sent_letter_lies_once_and_its_answer_is_read_back() {
+    let fx = fixture("port-send");
+    let letter = json!({ "agent": "mira", "id": "slot-1", "text": "Report" });
+    for _ in 0..2 {
+        let sent = op(&fx, "schedules", "send", letter.clone()).await;
+        assert_eq!(sent, Ok(json!({ "state": "waiting" })));
+    }
+
+    let (_, body) = fx.claim("mira", binding_a(), "tab").await;
+    let batch = &body["batch"];
+    assert_eq!(batch["letters"].as_array().map(Vec::len), Some(1), "{body}");
+    assert_eq!(batch["requestId"], "slot-1");
+    let by_request = json!({ "agent": "mira", "requestIds": ["slot-1"] });
+    assert_eq!(
+        op(&fx, "schedules", "answer", by_request.clone()).await,
+        Ok(json!({ "answers": [{ "state": "waiting" }] }))
+    );
+
+    complete(&fx, batch, "Ready").await;
+    assert_eq!(
+        op(&fx, "schedules", "answer", by_request.clone()).await,
+        Ok(json!({ "answers": [{ "state": "completed", "text": "Ready" }] }))
+    );
+    let two = json!({ "agent": "mira", "requestIds": ["never-put", "slot-1"] });
+    assert_eq!(
+        op(&fx, "schedules", "answer", two).await,
+        Ok(
+            json!({ "answers": [{ "state": "absent" }, { "state": "completed", "text": "Ready" }] })
+        )
+    );
+    // Another sender's letter is not to be read.
+    assert_eq!(
+        op(&fx, "operations", "answer", by_request).await,
+        Ok(json!({ "answers": [{ "state": "absent" }] }))
+    );
+}
+
+/// F05: "forget memory" keeps the receipts of the board's letters. The board offers the letter of a task handed
+/// over again at every tick, after a restart too, and it is not put a second time.
+#[tokio::test]
+async fn a_handover_letter_is_not_put_again_after_a_memory_reset() {
+    let mut fx = fixture("port-handover");
+    let letter = json!({ "agent": "mira", "id": "handoff-lev-t1-0-0", "text": "Handed over" });
+    op(&fx, "task-turns", "send", letter.clone()).await.unwrap();
+    let (_, body) = fx.claim("mira", binding_a(), "tab").await;
+    complete(&fx, &body["batch"], "Taken").await;
+
+    let reset = fx
+        .state
+        .load_doc("mira")
+        .await
+        .unwrap()
+        .for_generation(u64::MAX);
+    fx.state
+        .store
+        .write_json("inbox/mira.json", &reset)
+        .unwrap();
+    fx.restart();
+
+    assert_eq!(
+        op(&fx, "task-turns", "send", letter).await,
+        Ok(json!({ "state": "completed", "text": "Taken" }))
+    );
+    let (_, body) = fx.claim("mira", binding_a(), "tab").await;
+    assert!(body["batch"].is_null(), "a second letter: {body}");
+}
+
+#[tokio::test]
+async fn an_old_pin_beside_a_subscription_of_this_installation_binds_no_machine() {
+    let mut fx = TestFixture::new("port-pin");
+    fx.set_crew(
+        vec![json!({ "id": "mira", "subscriptionId": "sub-1", "machineId": "a".repeat(64) })],
+        vec![json!({ "id": "sub-1", "profileId": "prof-1", "machineId": "local" })],
+    );
+    let letter = json!({ "agent": "mira", "id": "slot-1", "text": "Report" });
+    op(&fx, "schedules", "send", letter).await.unwrap();
+    let (_, body) = fx.claim("mira", binding_a(), "tab").await;
+    assert_eq!(body["batch"]["requestId"], "slot-1", "{body}");
+}
+
+#[tokio::test]
+async fn nobody_is_sent_to_who_is_not_there() {
+    let fx = fixture("port-nobody");
+    let letter = json!({ "agent": "noone", "id": "a", "text": "Hi" });
+    assert_eq!(
+        op(&fx, "schedules", "send", letter).await,
+        Err(OperationError::Invalid("agent"))
+    );
+}
+
+#[tokio::test]
+async fn only_a_waiting_letter_is_listed_and_dropped() {
+    let fx = fixture("port-drop");
+    let first = fx.send_plain("mira", "a", "One", binding_a()).await;
+    let listed = op(&fx, "operations", "waiting", json!({})).await.unwrap();
+    assert_eq!(listed["letters"][0]["id"], json!(first), "{listed}");
+    assert_eq!(listed["letters"][0]["agent"], "mira");
+    assert!(
+        listed["letters"][0]["sinceMs"].as_u64() > Some(0),
+        "{listed}"
+    );
+
+    let (_, body) = fx.claim("mira", binding_a(), "tab").await;
+    assert!(body["batch"].is_object(), "{body}");
+    let second = fx.send_plain("mira", "b", "Two", binding_b()).await;
+    let listed = op(&fx, "operations", "waiting", json!({})).await.unwrap();
+    assert_eq!(listed["letters"][0]["busy"], true, "{listed}");
+    assert_eq!(listed["letters"][1]["busy"], false, "{listed}");
+    let drop = |id: &str| json!({ "agent": "mira", "id": id });
+    assert_eq!(
+        op(&fx, "operations", "drop", drop(&first)).await,
+        Ok(json!({ "dropped": false }))
+    );
+    assert_eq!(
+        op(&fx, "operations", "drop", drop(&second)).await,
+        Ok(json!({ "dropped": true }))
+    );
+    let listed = op(&fx, "operations", "waiting", json!({})).await.unwrap();
+    assert_eq!(
+        listed["letters"].as_array().map(Vec::len),
+        Some(1),
+        "{listed}"
+    );
+}
+
+#[tokio::test]
+async fn a_sender_takes_back_only_its_own_waiting_letter_and_may_send_it_again() {
+    let fx = fixture("port-withdraw");
+    let letter = |id: &str| json!({ "agent": "mira", "id": id, "text": "Do it" });
+    op(&fx, "task-turns", "send", letter("a")).await.unwrap();
+    op(&fx, "schedules", "send", letter("b")).await.unwrap();
+    let both = json!({ "agent": "mira", "ids": ["a", "b"] });
+    assert_eq!(
+        op(&fx, "task-turns", "withdraw", both).await,
+        Ok(json!({ "withdrawn": 1 }))
+    );
+    let asked = json!({ "agent": "mira", "requestIds": ["a"] });
+    let told = op(&fx, "task-turns", "answer", asked).await.unwrap();
+    assert_eq!(told["answers"][0]["state"], "absent", "{told}");
+    let again = op(&fx, "task-turns", "send", letter("a")).await.unwrap();
+    assert_eq!(again["state"], "waiting", "{again}");
+}
+
+#[tokio::test]
+async fn a_note_lies_once_in_the_lounge_and_wakes_nobody() {
+    let fx = fixture("port-note");
+    let line = json!({ "id": "n-1", "text": "Disk is full" });
+    for _ in 0..2 {
+        assert_eq!(
+            op(&fx, "operations", "note", line.clone()).await,
+            Ok(json!({}))
+        );
+    }
+    let access = Some(super::tests::owner_access());
+    let uri = "/groups/crew/messages";
+    let (status, body) = fx.call(axum::http::Method::GET, uri, access, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["messages"].as_array().map(Vec::len), Some(1), "{body}");
+    assert_eq!(body["messages"][0]["body"], "Disk is full");
+    let listed = op(&fx, "operations", "waiting", json!({})).await.unwrap();
+    assert_eq!(listed, json!({ "letters": [] }));
+}
+
+#[tokio::test]
+async fn a_turn_on_a_task_goes_alone_and_is_given_up_after_three_lost_turns() {
+    let mut fx = fixture("port-task");
+    fx.state.outcomes = std::sync::Arc::new(|_, _| Some(json!({ "outcome": "unknown" })));
+    fx.restart();
+    let task = json!({ "id": "t-1", "turn": "work" });
+    let letter = json!({ "agent": "mira", "id": "w-1", "text": "Do it", "task": task });
+    op(&fx, "task-turns", "send", letter).await.unwrap();
+    let stop = json!({ "agent": "mira", "id": "w-1-stop", "text": "It stands" });
+    op(&fx, "task-turns", "send", stop).await.unwrap();
+
+    let asked = json!({ "agent": "mira", "requestIds": ["w-1"] });
+    let mut turns = 0;
+    for _ in 0..12 {
+        let (status, body) = fx.claim("mira", binding_a(), "tab").await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let batch = &body["batch"];
+        if batch.is_object() {
+            assert_eq!(batch["letters"].as_array().map(Vec::len), Some(1), "{body}");
+            let lost = json!({ "claimId": batch["claimId"], "ambiguous": batch["letters"][0]["requestId"] == "w-1" });
+            let access = Some(super::tests::owner_access());
+            let uri = "/mira/fail";
+            fx.call(axum::http::Method::POST, uri, access, Some(lost))
+                .await;
+            turns += usize::from(batch["letters"][0]["requestId"] == "w-1");
+        }
+        fx.advance(3_600_000);
+    }
+    assert_eq!(turns, 3);
+    assert_eq!(
+        op(&fx, "task-turns", "answer", asked).await,
+        Ok(json!({ "answers": [{ "state": "gone", "reason": "turns_lost" }] }))
+    );
+}
+
+/// A task's turn that says why it did not start gives the letter up with that code; a busy agent is waited for
+/// without count, and a letter of no task waits whatever is said.
+#[tokio::test]
+async fn a_task_turn_that_says_why_it_did_not_start_is_no_busy_agent() {
+    let refused = |why: &str| DeliveryError::Refused(why.into());
+    let busy = DeliveryError::Status(axum::http::StatusCode::CONFLICT);
+    let task = json!({ "id": "t-1", "turn": "work" });
+    for (answer, of_task, given_up) in [
+        (refused("copy_key"), true, Some("copy_key")),
+        (refused("no_criteria"), true, Some("no_criteria")),
+        (busy, true, None),
+        (refused("attachments_unsupported"), false, None),
+    ] {
+        let mut fx = fixture("port-refused");
+        let mut letter = json!({ "agent": "mira", "id": "w-1", "text": "Do it" });
+        if of_task {
+            letter["task"] = task.clone();
+        }
+        op(&fx, "task-turns", "send", letter).await.unwrap();
+        let said = answer.clone();
+        let runner =
+            super::off_tab_tests::MockRunner::new(&[("mira", binding_a())], move |_, _| {
+                let said = said.clone();
+                Box::pin(async move { Err(said) })
+            });
+        for _ in 0..5 {
+            super::off_tab_tests::run_tick(&fx, runner.clone()).await;
+            fx.advance(60_000);
+            fx.restart();
+        }
+        assert_eq!(runner.count(), if given_up.is_some() { 1 } else { 5 });
+        let asked = json!({ "agent": "mira", "requestIds": ["w-1"] });
+        let told = op(&fx, "task-turns", "answer", asked).await.unwrap();
+        let told = &told["answers"][0];
+        match given_up {
+            Some(why) => assert_eq!(told, &json!({ "state": "gone", "reason": why })),
+            None => assert_eq!(told["state"], "waiting", "{told}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_work_turn_answers_with_what_it_handed_in() {
+    let fx = fixture("port-hand-in");
+    let task = json!({ "id": "t-1", "turn": "work" });
+    let letter = json!({ "agent": "mira", "id": "w-1", "text": "Do it", "task": task });
+    op(&fx, "task-turns", "send", letter).await.unwrap();
+    let runner = super::off_tab_tests::answering_runner(binding_a());
+    super::off_tab_tests::run_tick(&fx, runner).await;
+
+    let asked = json!({ "agent": "mira", "requestIds": ["w-1"] });
+    let answered = op(&fx, "task-turns", "answer", asked).await.unwrap();
+    let answered = &answered["answers"][0];
+    assert_eq!(answered["state"], "completed", "{answered}");
+    assert_eq!(answered["handIn"], json!({ "task": "t-1" }));
+
+    let kept = json!({ "agent": "mira", "id": "w-1" });
+    let taken = op(&fx, "task-turns", "taken", kept).await;
+    assert_eq!(taken, Ok(json!({ "taken": true })));
+    let asked = json!({ "agent": "mira", "requestIds": ["w-1"] });
+    let receipt = op(&fx, "task-turns", "answer", asked).await;
+    assert_eq!(
+        receipt,
+        Ok(json!({ "answers": [{ "state": "completed" }] }))
+    );
+    let letter = json!({ "agent": "mira", "id": "w-1", "text": "Do it", "task": task });
+    let repeated = op(&fx, "task-turns", "send", letter).await;
+    assert_eq!(repeated, Ok(json!({ "state": "completed" })));
+}
+
+/// A task's work and the talk are held apart: the captain is answered while the work runs, and the talk's
+/// worker leaves the work's lease alone.
+#[tokio::test]
+async fn the_talk_goes_on_beside_a_running_work_turn() {
+    let fx = fixture("port-beside");
+    let task = json!({ "id": "t-1", "turn": "work" });
+    let letter = json!({ "agent": "mira", "id": "w-1", "text": "Do it", "task": task });
+    op(&fx, "task-turns", "send", letter).await.unwrap();
+    let gate = std::sync::Arc::new(tokio::sync::Semaphore::new(0));
+    let wait = gate.clone();
+    let runner = super::off_tab_tests::MockRunner::new(&[("mira", binding_a())], move |_, text| {
+        let wait = wait.clone();
+        Box::pin(async move {
+            if text == "Do it" {
+                let _permit = wait.acquire().await;
+            }
+            Ok("Done".to_owned())
+        })
+    });
+    let work = super::off_tab_worker::tick_once(&fx.state, runner.clone()).await;
+    while runner.count() == 0 {
+        tokio::task::yield_now().await;
+    }
+    let asked = fx
+        .send_plain("mira", "m-1", "Where are you?", binding_a())
+        .await;
+    super::off_tab_tests::run_tick(&fx, runner.clone()).await;
+    let talk = fx.letter("mira", &asked).await;
+    assert_eq!(talk["deliveryState"], "completed", "{talk}");
+    let doc = fx.state.load_doc("mira").await.unwrap();
+    assert!(doc.work.is_some() && doc.lease.is_none());
+    gate.add_permits(1);
+    for handle in work {
+        handle.await.unwrap();
+    }
+    let asked = json!({ "agent": "mira", "requestIds": ["w-1"] });
+    let told = op(&fx, "task-turns", "answer", asked).await.unwrap();
+    assert_eq!(told["answers"][0]["state"], "completed", "{told}");
+    assert_eq!(runner.count(), 2);
+}
+
+/// Each place holds one turn: a second talk letter waits, and a pause parks both answers.
+#[tokio::test]
+async fn each_place_holds_one_turn_and_a_pause_parks_both() {
+    let fx = fixture("port-places");
+    let task = json!({ "id": "t-1", "turn": "work" });
+    let letter = json!({ "agent": "mira", "id": "w-1", "text": "Do it", "task": task });
+    op(&fx, "task-turns", "send", letter).await.unwrap();
+    let (_, work) = fx.claim("mira", binding_a(), "tab").await;
+    fx.send_plain("mira", "m-1", "One", binding_a()).await;
+    let (_, talk) = fx.claim("mira", binding_a(), "tab").await;
+    assert_eq!(talk["batch"]["letters"][0]["requestId"], "m-1", "{talk}");
+    fx.send_plain("mira", "m-2", "Two", binding_a()).await;
+    let (status, body) = fx.claim("mira", binding_a(), "tab").await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+
+    fx.set_pause(1);
+    for batch in [&work["batch"], &talk["batch"]] {
+        let done =
+            json!({ "claimId": batch["claimId"], "responseText": "Done", "binding": binding_a() });
+        let access = Some(super::tests::owner_access());
+        let uri = "/mira/complete";
+        let (status, body) = fx
+            .call(axum::http::Method::POST, uri, access, Some(done))
+            .await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    }
+    let doc = fx.state.load_doc("mira").await.unwrap();
+    for held in [&doc.lease, &doc.work] {
+        assert!(held.as_ref().is_some_and(|l| l.parked_response.is_some()));
+    }
+}

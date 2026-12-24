@@ -1,0 +1,287 @@
+use super::*;
+use axum::{Json, Router, routing::get};
+use serde_json::json;
+
+struct Temp(PathBuf);
+impl Temp {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("update-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+}
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn write(path: &Path, text: &str) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+}
+
+fn installation(temp: &Temp) -> Folder {
+    write(&temp.0.join("data/state/board.json"), "old board");
+    write(&temp.0.join("private/machines/links.json"), "old links");
+    Folder::new(temp.0.join("private"), temp.0.join("data"))
+}
+
+/// A release list of one version whose archive holds a script for `app-server`; `bad`: the list names another
+/// digest than the archive's.
+async fn releases(temp: &Temp, version: &str, script: &str, bad: bool) -> String {
+    let pack = temp.0.join("pack");
+    write(&pack.join("app-server"), script);
+    write(&pack.join("dist/index.html"), "new");
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(pack.join("app-server"), fs::Permissions::from_mode(0o755)).unwrap();
+    let archive = temp.0.join("new.tar.gz");
+    let packed = Command::new("tar")
+        .arg("-czf")
+        .arg(&archive)
+        .arg("-C")
+        .arg(&pack)
+        .args(["app-server", "dist"])
+        .status()
+        .unwrap();
+    assert!(packed.success());
+    let bytes = fs::read(&archive).unwrap();
+    let mut sha: String = Sha256::digest(&bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    if bad {
+        sha = "0".repeat(64);
+    }
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let list = json!([
+        {"tag_name": "v0.47.0", "assets": []},
+        {"tag_name": format!("v{version}"), "assets": [
+            {"name": "release.json", "browser_download_url": format!("{base}/release.json")},
+            {"name": "new.tar.gz", "browser_download_url": format!("{base}/new.tar.gz")},
+        ]},
+    ]);
+    let manifest = json!({"version": version, "commit": "c", "image": 1,
+        "files": {arch(): {"name": "new.tar.gz", "size": bytes.len(), "sha256": sha}}});
+    let app = Router::new()
+        .route("/", get(move || async move { Json(list) }))
+        .route("/release.json", get(move || async move { Json(manifest) }))
+        .route("/new.tar.gz", get(move || async move { bytes }));
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    base
+}
+
+#[tokio::test]
+async fn a_press_asks_the_releases_now_and_a_list_that_cannot_be_had_is_told() {
+    let temp = Temp::new("check");
+    let folder = installation(&temp);
+    let at = releases(&temp, "2.999.0", "#!/bin/sh\n", false).await;
+    assert!(ask(&folder, &at).await);
+    let found = live(|l| l.found.as_ref().map(|r| r.version.clone())).flatten();
+    assert_eq!(found.as_deref(), Some("2.999.0"));
+    assert!(!ask(&folder, "http://127.0.0.1:1/").await);
+}
+
+#[tokio::test]
+async fn a_good_version_is_taken_tried_and_kept() {
+    let temp = Temp::new("good");
+    let folder = installation(&temp);
+    let at = releases(&temp, "2.1.0", "#!/bin/sh\nexit 0\n", false).await;
+    let release = folder.latest(&at, None).await.unwrap();
+    assert_eq!((release.version.as_str(), release.image), ("2.1.0", 1));
+    folder.take(&at, &release).await.unwrap();
+    // A download of the next version, cut off by the end of the process.
+    write(
+        &temp.0.join("private/update/versions/part/package.tar.gz"),
+        "half",
+    );
+    let dir = folder.start("2.0.0").unwrap().unwrap();
+    assert!(!temp.0.join("private/update/versions/part").exists());
+    assert!(dir.join("app-server").is_file() && dir.join("dist/index.html").is_file());
+    folder.ready().unwrap();
+    assert!(!folder.on_trial());
+    assert_eq!(
+        folder.start("2.0.0").unwrap(),
+        Some(dir.clone()),
+        "also at the next start"
+    );
+    assert_eq!(
+        folder.start("2.1.0").unwrap(),
+        None,
+        "an image as new runs itself"
+    );
+}
+
+/// The version that dies before ready and the one that hangs and leaves come to the same: the next start finds
+/// the trial begun. So does power cut in the trial.
+#[tokio::test]
+async fn a_version_that_is_not_ready_is_dropped_with_the_state_as_it_was() {
+    let temp = Temp::new("dies");
+    let folder = installation(&temp);
+    let at = releases(&temp, "2.1.0", "#!/bin/sh\nexit 0\n", false).await;
+    let release = folder.latest(&at, None).await.unwrap();
+    folder.take(&at, &release).await.unwrap();
+    assert_eq!(folder.settled("2.0.0").unwrap(), None, "not tried yet");
+    assert!(folder.start("2.0.0").unwrap().is_some() && folder.on_trial());
+    // The new version migrates and dies.
+    write(&temp.0.join("data/state/board.json"), "new board");
+    write(&temp.0.join("private/machines/links.json"), "new links");
+    // Power cut in the return: a half of it done, the mark and the copy still there.
+    write(&temp.0.join("data/state/board.json"), "old board");
+    assert_eq!(
+        folder.start("2.0.0").unwrap(),
+        None,
+        "the image's own again"
+    );
+    let read = |p: &str| fs::read_to_string(temp.0.join(p)).unwrap();
+    assert_eq!(read("data/state/board.json"), "old board");
+    assert_eq!(read("private/machines/links.json"), "old links");
+    assert_eq!(folder.record().unwrap().unfit.as_deref(), Some("2.1.0"));
+    assert!(!folder.on_trial() && !folder.version("2.1.0").exists());
+    assert!(!temp.0.join("private/update/state").exists());
+}
+
+#[tokio::test]
+async fn an_image_of_the_same_number_runs_itself_and_the_installers_are_lent() {
+    let temp = Temp::new("equal");
+    let folder = installation(&temp);
+    let at = releases(&temp, "2.1.0", "#!/bin/sh\nexit 0\n", false).await;
+    let release = folder.latest(&at, None).await.unwrap();
+    folder.take(&at, &release).await.unwrap();
+    let dir = folder.start("2.0.9").unwrap().unwrap();
+    let image = temp.0.join("image-dist");
+    write(&image.join("install.sh"), "sh");
+    write(&image.join("kits/a.tgz"), "kit");
+    lend_installers(&image, &dir.join("dist"));
+    assert_eq!(
+        fs::read_to_string(dir.join("dist/install.sh")).unwrap(),
+        "sh"
+    );
+    assert_eq!(
+        fs::read_to_string(dir.join("dist/kits/a.tgz")).unwrap(),
+        "kit"
+    );
+    assert_eq!(folder.start("2.1.0").unwrap(), None);
+    assert!(!dir.exists(), "an image as new leaves no download behind");
+}
+
+#[tokio::test]
+async fn a_broken_download_or_a_program_that_does_not_start_changes_nothing() {
+    for (name, script, bad, why) in [
+        ("broken", "#!/bin/sh\nexit 0\n", true, "update_integrity"),
+        ("unfit", "#!/bin/sh\nexit 1\n", false, "update_unfit"),
+    ] {
+        let temp = Temp::new(name);
+        let folder = installation(&temp);
+        let at = releases(&temp, "2.1.0", script, bad).await;
+        let release = folder.latest(&at, None).await.unwrap();
+        assert_eq!(folder.take(&at, &release).await, Err(why));
+        assert_eq!(folder.record().unwrap(), Record::default());
+        assert_eq!(folder.start("2.0.0").unwrap(), None);
+        assert!(!folder.version("2.1.0").exists());
+    }
+}
+
+#[test]
+fn a_record_that_cannot_be_read_is_not_an_empty_one() {
+    let temp = Temp::new("unreadable");
+    let folder = installation(&temp);
+    let record = temp.0.join("private/update/record.json");
+    write(&record, "{half");
+    assert!(folder.start("2.0.0").is_err());
+    assert!(folder.set_auto(true).is_err());
+    assert_eq!(fs::read_to_string(record).unwrap(), "{half");
+}
+
+#[test]
+fn the_copy_leaves_out_the_homes_of_the_programs_and_checkouts() {
+    let temp = Temp::new("homes");
+    let folder = installation(&temp);
+    write(&temp.0.join("private/provider/profiles.json"), "{}");
+    write(
+        &temp.0.join("private/provider/claude/p/projects/a.jsonl"),
+        "{}",
+    );
+    write(&temp.0.join("data/copy/.git"), "gitdir: x");
+    write(&temp.0.join("data/copy/package.json"), "{}");
+    folder.keep_state().unwrap();
+    let kept = temp.0.join("private/update/state");
+    assert!(kept.join("private/provider/profiles.json").exists());
+    assert!(!kept.join("private/provider/claude").exists());
+    assert!(!kept.join("data/copy").exists());
+}
+
+// The beats of a turn stop after an hour; the turn does not. And a server that leaves takes no new one.
+#[tokio::test(start_paused = true)]
+async fn a_turn_of_two_hours_keeps_the_server_from_leaving_and_none_begins_after() {
+    live(|live| live.waiting = true);
+    let turn = crate::activity::turn().unwrap();
+    tokio::time::sleep(Duration::from_secs(2 * 3600)).await;
+    assert!(!leave());
+    drop(turn);
+    assert!(leave());
+    assert!(crate::activity::turn().is_none());
+    // A stop closes the door over a turn that runs, and its end opens nothing. One test: the counter is one.
+    crate::activity::open_turns();
+    let turn = crate::activity::turn().unwrap();
+    crate::activity::stop_turns();
+    assert!(crate::activity::leaving() && crate::activity::turn().is_none());
+    drop(turn);
+    assert!(crate::activity::leaving() && crate::activity::turn().is_none());
+    crate::activity::open_turns();
+    live(|live| live.waiting = false);
+}
+
+#[tokio::test]
+async fn a_copy_that_fails_keeps_the_former_download_and_the_version_is_not_taken_again() {
+    let temp = Temp::new("nocopy");
+    let folder = installation(&temp);
+    let script = "#!/bin/sh\nexit 0\n";
+    let at = releases(&temp, "2.1.0", script, false).await;
+    folder
+        .take(&at, &folder.latest(&at, None).await.unwrap())
+        .await
+        .unwrap();
+    folder.start("2.0.0").unwrap();
+    folder.ready().unwrap();
+    let at = releases(&temp, "2.2.0", script, false).await;
+    folder
+        .take(&at, &folder.latest(&at, None).await.unwrap())
+        .await
+        .unwrap();
+    // Until its trial the commands run on the version before.
+    assert_eq!(
+        folder.settled("2.0.0").unwrap(),
+        Some(folder.version("2.1.0"))
+    );
+    let board = temp.0.join("data/state/board.json");
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(&board, fs::Permissions::from_mode(0o000)).unwrap();
+    assert_eq!(
+        folder.start("2.0.0").unwrap(),
+        Some(folder.version("2.1.0"))
+    );
+    assert_eq!(folder.record().unwrap().unfit.as_deref(), Some("2.2.0"));
+    assert!(!temp.0.join("private/update/state").exists());
+}
+
+#[test]
+fn after_a_failure_it_is_not_taken_by_itself_until_the_releases_were_asked_again() {
+    let release = Release {
+        version: "9.0.0".into(),
+        image: 1,
+        url: String::new(),
+        size: 0,
+        sha256: String::new(),
+    };
+    let mut live = Live::default();
+    listed(&mut live, release.clone());
+    assert!(due(&live, false, None, 1).is_some());
+    live.error = Some("update_download");
+    assert_eq!(due(&live, false, None, 1), None);
+    assert!(due(&live, true, None, 1).is_some(), "a press tries at once");
+    listed(&mut live, release);
+    assert!(due(&live, false, None, 1).is_some());
+}

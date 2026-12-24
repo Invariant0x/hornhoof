@@ -1,0 +1,12 @@
+{
+  "id": "directions/ship/shipyard",
+  "screen": true,
+  "title": "Shipyard · Compartment choice",
+  "acceptance": [
+    "The captain sees the department's purpose, the available place or the reason it is blocked, and which equipment will move.",
+    "Any attachable compartment can be built. An active order blocks a second one; cancelling a preview does not change the composition.",
+    "The shipyard shows 26 shots of the compartments themselves and layouts with moved furniture. Trying on spends no materials. An approved order stores port, orientation and passage length.",
+    "The owner confirms the order. The server counts the cost only once, keeps the same joint and progress and lets only the paid compartment be installed after a minute.",
+    "A built compartment's show button points the camera at it without changing the ship."
+  ]
+}

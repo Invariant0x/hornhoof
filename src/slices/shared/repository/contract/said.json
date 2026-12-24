@@ -1,0 +1,15 @@
+{
+  "commit author {}": { "ru": "автор коммитов {}", "pt-BR": "autor dos commits {}" },
+  "Could not read the repository": { "ru": "Не удалось прочитать репозиторий", "pt-BR": "Não foi possível ler o repositório" },
+  "The repository does not answer: check the link and the network": { "ru": "Репозиторий не отвечает: проверьте ссылку и сеть", "pt-BR": "O repositório não responde: verifique o link e a rede" },
+  "Repository not found: check the link and the key's permissions": { "ru": "Репозиторий не найден: проверьте ссылку и права ключа", "pt-BR": "Repositório não encontrado: verifique o link e as permissões da chave" },
+  "The repository has moved: give the new link": { "ru": "Репозиторий переехал: укажите новую ссылку", "pt-BR": "O repositório mudou de lugar: informe o novo link" },
+  "There is no git repository at this link": { "ru": "По этой ссылке нет git-репозитория", "pt-BR": "Não há repositório git neste link" },
+  "The repository has too many branches": { "ru": "В репозитории слишком много веток", "pt-BR": "O repositório tem ramos demais" },
+  "The repository has no such branch": { "ru": "Такой ветки в репозитории нет", "pt-BR": "O repositório não tem esse ramo" },
+  "A link like https://… is needed": { "ru": "Нужна ссылка вида https://…", "pt-BR": "É preciso um link no formato https://…" },
+  "Give the branch": { "ru": "Укажите ветку", "pt-BR": "Informe o ramo" },
+  "checking repository {}": { "ru": "проверка репозитория {}", "pt-BR": "verificação do repositório {}" },
+  "Choose a vault entry with the key": { "ru": "Выберите запись хранилища с ключом", "pt-BR": "Escolha um registro do cofre com a chave" },
+  "Could not save the repository": { "ru": "Не удалось сохранить репозиторий", "pt-BR": "Não foi possível salvar o repositório" }
+}

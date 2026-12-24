@@ -1,0 +1,16 @@
+{
+  "id": "shared/assignments",
+  "screen": true,
+  "title": "Team tasks",
+  "acceptance": [
+    "The «Люди» tab shows busy members first, with their current and next tasks. Finished tasks stay on the board and in the list.",
+    "On the board and in a task row one or several performers can be chosen. The member filter counts joint work.",
+    "From the card one can learn why a task waits, change its performers and go to the action. When there are no changes or the scenario is paused, the card is read-only.",
+    "In a free project an assignment can be added and a status set. Waiting cannot be saved without an explanation.",
+    "An invited member can change the status of a shared task. The first closing gives three materials. Closing again gives no reward. A version conflict returns 409.",
+    "The «Цели» tab shows the main goal, subgoal assignment, progress and tasks with performers. A task can be shared. Only the owner changes the set of subgoals.",
+    "The user starts a saved task with the chosen agent with a connected profile on an available machine. The result is saved with author and time. Finishing the task requires separate confirmation.",
+    "A finished task keeps its reward key on first goal approval, project rename and move to another subgoal.",
+    "The architecture reviewer stays advice: the program does not assign one or hold work without one; the agent team decides how to merge."
+  ]
+}
