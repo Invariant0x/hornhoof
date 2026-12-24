@@ -178,5 +178,10 @@ async fn a_file_that_cannot_be_asked_for_is_said_by_its_name_and_holds_nothing()
     let _ = stand.engine.change(|s| s.outgoing[0].conversation.clear());
     stand.engine.work_once().await;
     assert_eq!(said(&stand), ["report.pdf"]);
-    assert!(stand.engine.read(|s| s.outgoing.is_empty()).unwrap_or(false));
+    assert!(
+        stand
+            .engine
+            .read(|s| s.outgoing.is_empty())
+            .unwrap_or(false)
+    );
 }

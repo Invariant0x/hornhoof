@@ -21,9 +21,9 @@ test("the field of a secret takes several lines and is never filled", () => {
 
 test("the log says who took an entry, for which task and why", () => {
   const html = shown(
-    <Log name="Ключ GitHub" lines={[{ at: 1, kind: "taken", agent: "Лара", task: "T7", reason: "выложить ветку" }]} />,
+    <Log lines={[{ at: 1, kind: "taken", agent: "Лара", task: "T7", reason: "выложить ветку" }]} />,
   );
-  expect(html).toContain("Лара · «Ключ GitHub» · выложить ветку · задача T7");
+  expect(html).toContain("<strong>Лара</strong><span>выложить ветку · задача T7</span>");
 });
 
 test("the screen opens on its own words", () => {
