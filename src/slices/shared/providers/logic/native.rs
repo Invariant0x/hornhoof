@@ -2,7 +2,7 @@
 //! No legacy bridge, no custom IPC, and no diagnostics leave this module.
 use super::{
     profiles::Target,
-    session::private_dir,
+    session::{grant_of, private_dir},
     staging::{Scratch, Verified},
 };
 use reqwest::Url;
@@ -103,6 +103,10 @@ await import(pathToFileURL(process.argv[1]).href);"#;
 
 fn command(kind: &str, home: &Path, work: &Path, chat: bool) -> Result<Command, String> {
     private_dir(home)?;
+    if kind == "antigravity" {
+        let (dir, rel) = grant_of(home).ok_or(MISSING)?;
+        super::lane::prepare_antigravity_home(&dir, &rel)?;
+    }
     let mut cmd = match kind {
         "kimi" => {
             let mut node = Command::new(binary("HORNHOOF_NODE_BIN", "/usr/local/bin/node")?);

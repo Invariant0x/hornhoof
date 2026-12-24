@@ -859,20 +859,32 @@ pub(super) fn prepare_usage(profile: &Path, dir: &Dir, work: &Dir) -> Option<Pat
     dir.join(HOME).ok()
 }
 
-/// Antigravity's own mark of its passed first run (1.5.28). A home new to this computer has none, and
-/// the client opens on its colour and terms screens, where a pasted letter goes nowhere. The terms are
-/// accepted by connecting, as our connect window says; the choice to give data for improvement is never
-/// made for a person. Test: antigravity_is_started_past_its_first_run_screens.
-fn prepare_antigravity_home(home: &Dir, rel: &Path) -> Result<(), String> {
+/// Antigravity's own mark of its passed first run (1.5.28). Without it the client opens on its colour and terms
+/// screens, where a pasted letter goes nowhere, so it is there before any start of the client in a home: a
+/// lane's or a command's (`native::command`). The terms are accepted by connecting, as our connect window says;
+/// the choice to give data for improvement is never made for a person. Other keys of the file are kept.
+/// Test: antigravity_is_started_past_its_first_run_screens.
+pub(super) fn prepare_antigravity_home(home: &Dir, rel: &Path) -> Result<(), String> {
     let cache = rel.join(".gemini/antigravity-cli/cache");
-    let mark = br#"{"consumerOnboardingComplete":true,"enterpriseOnboardingComplete":false,"onboardingComplete":true}"#;
     let file = cache.join("onboarding.json");
-    // The client's own file is never written over.
-    if home.stat(&file).is_ok() {
+    // The client's cache, not the owner's data: one that cannot be understood is written anew.
+    let mut doc = match home.read(&file) {
+        Ok(bytes) => serde_json::from_slice(&bytes).ok().filter(Value::is_object),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(_) => return Err(BROKEN.into()),
+    }
+    .unwrap_or_else(|| serde_json::json!({ "enterpriseOnboardingComplete": false }));
+    let obj = doc.as_object_mut().ok_or(BROKEN)?;
+    let passed = ["consumerOnboardingComplete", "onboardingComplete"];
+    if passed.iter().all(|key| obj.get(*key) == Some(&true.into())) {
         return Ok(());
     }
+    for key in passed {
+        obj.insert(key.into(), true.into());
+    }
+    let bytes = serde_json::to_vec(&doc).map_err(|_| BROKEN)?;
     home.create_dir_all(&cache, 0o700)
-        .and_then(|()| home.write(&file, mark, 0o600))
+        .and_then(|()| home.write(&file, &bytes, 0o600))
         .map_err(|_| BROKEN.to_owned())
 }
 
