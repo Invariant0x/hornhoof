@@ -760,7 +760,9 @@ export class Watch {
       p.yieldFor = undefined;
     }
     p.target = target;
-    if (!sleeping(target) && p.wakeBy > now + EPSILON) p.wakeBy = Infinity;
+    // A waking time holds for who is in bed or heading there. Kept there past it (the server says so),
+    // the next one is counted anew: a moment left in the past would be stepped towards for ever.
+    if (sleeping(target) ? p.wakeBy <= now + EPSILON : p.wakeBy > now + EPSILON) p.wakeBy = Infinity;
     if (first) {
       if (!p.order && !p.meeting && !p.tour) {
         let origin = target;
