@@ -14,19 +14,19 @@ src/                   Application source code
 
 The path below `src/slices/` is the full `id` from `feature.json`. Each slice owns its logic, optional public contracts, screens and tests. Shared slices stay independent of every direction. A direction can use declared public interfaces in shared slices and its own direction.
 
-В Hornhoof команда, задачи и переписка доступны без корабля. Мостик использует данные общего приложения через его публичные контракты.
+In Hornhoof the team, tasks and chat work without a ship. The bridge uses the common app data through its public contracts.
 
-## Установка
+## Installation
 
-Нужен Docker (в Windows установщик ставит его сам). Скачайте из [выпуска](https://github.com/Invariant0x/hornhoof/releases/latest) файл своей системы и запустите его одной строкой, подставив версию:
+Needs Docker (the Windows installer adds it). Download your system's file from the [release](https://github.com/Invariant0x/hornhoof/releases/latest) and run it with the version:
 
-- macOS: `sh ~/Downloads/hornhoof-<версия>-macos-arm64.sh` (на Intel `macos-amd64`)
-- Linux: `sh ~/Downloads/hornhoof-<версия>-linux-amd64.sh` (на ARM `linux-arm64`)
-- Windows: `powershell -ExecutionPolicy Bypass -File $HOME\Downloads\hornhoof-<версия>-windows-amd64.ps1` (на ARM `windows-arm64`)
+- macOS: `sh ~/Downloads/hornhoof-<version>-macos-arm64.sh` (Intel: `macos-amd64`)
+- Linux: `sh ~/Downloads/hornhoof-<version>-linux-amd64.sh` (ARM: `linux-arm64`)
+- Windows: `powershell -ExecutionPolicy Bypass -File $HOME\Downloads\hornhoof-<version>-windows-amd64.ps1` (ARM: `windows-arm64`)
 
-С 2.0.0 на Debian 13 и свежей Ubuntu запустите установщик ещё раз: обновление из приложения настроек контейнера не меняет.
+On Debian 13 and fresh Ubuntu, from 2.0.0 run the installer again: an in-app update keeps container settings.
 
-## Работа со срезами
+## Working with slices
 
 ```sh
 npm run feature -- list
@@ -35,15 +35,15 @@ npm run check -- directions/ship/flight
 npm run check -- canon
 ```
 
-Передавайте массив задач через stdin в `npm run feature -- plan -`. Для реализации передайте тот же массив в `npm run feature -- apply -`.
+Pass a task array through stdin to `npm run feature -- plan -`, and to implement it, to `npm run feature -- apply -`.
 
 ```json
 [
-  {"id":"shared/reports","title":"Отчёты","acceptance":["Участник открывает отчёт своей команды."]},
-  {"id":"directions/ship/briefing","title":"Сводка","screen":false,"after":["shared/reports"],"acceptance":["Сервер возвращает сводку по доступным отчётам."]}
+  {"id":"shared/reports","title":"Reports","acceptance":["A member opens their team's report."]},
+  {"id":"directions/ship/briefing","title":"Briefing","screen":false,"after":["shared/reports"],"acceptance":["The server returns a summary of available reports."]}
 ]
 ```
 
-Каждый элемент задаёт полный ID, заголовок и критерии. В `after` укажите только необходимые зависимости внутри этой партии. Поле `screen: false` оставляет серверную точку входа и её проверку. Для одного такого среза доступна команда `npm run feature -- add shared/reports --no-screen`.
+Each item sets a full ID, title and criteria. List in `after` only needed dependencies within this batch. `screen: false` keeps a server entry point and its check. For one such slice use `npm run feature -- add shared/reports --no-screen`.
 
-Подробнее о проверках и расположении кода см. в [стандарте проекта](standard/README.md) и [памятке исполнителя](AGENTS.md).
+More on checks and code layout: the [project standard](standard/README.md) and [contributor notes](AGENTS.md).

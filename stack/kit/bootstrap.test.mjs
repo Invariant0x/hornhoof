@@ -22,6 +22,8 @@ import { fileURLToPath } from "node:url";
 
 const KIT_DIR = dirname(fileURLToPath(import.meta.url));
 const VERSION = readFileSync(join(KIT_DIR, "../../Cargo.toml"), "utf8").match(/^version = "([0-9.]+)"$/m)[1];
+// The owner of the public repository.
+const OWNER = "Invariant0x";
 const INSTALL_SH_IN = join(KIT_DIR, "install.sh.in");
 const INSTALL_PS1_IN = join(KIT_DIR, "install.ps1.in");
 const LAUNCH_BASH = join(KIT_DIR, "launch.bash");
@@ -1015,7 +1017,7 @@ printf 'echo "from %s zip=$HORNHOOF_KIT_URL"\\n' "$url" > "$out"
     assert.equal(zip, from.replace(/sh$/, "zip"));
     const gone = run({});
     assert.notEqual(gone.status, 0);
-    assert.match(gone.stderr, /Для этой системы \((macos|linux)-(arm64|amd64)\) комплекта пока нет или GitHub не отвечает\./);
+    assert.match(gone.stderr, /There is no kit for this system \((macos|linux)-(arm64|amd64)\) yet, or GitHub does not answer\./);
     const pwsh = spawnSync("sh", ["-c", "command -v pwsh"], { encoding: "utf8" }).stdout.trim();
     if (!pwsh) return;
     const script = join(dir, "run.ps1");
@@ -1028,7 +1030,7 @@ printf 'echo "from %s zip=$HORNHOOF_KIT_URL"\\n' "$url" > "$out"
     assert.ok(windows.stdout.includes(`asked ${release}windows-amd64.ps1`), windows.stdout);
     // PowerShell colours an error and wraps it to the width of the window.
     const said = (windows.stderr + windows.stdout).replace(/\x1b\[[0-9;]*m/g, "").replace(/\s*\n\s*\|\s*/g, " ");
-    assert.match(said, /для этой системы \(windows-amd64\) комплекта пока нет или GitHub не отвечает\./);
+    assert.match(said, /there is no kit for this system \(windows-amd64\) yet, or GitHub does not answer\./);
 
     // An emulated PowerShell on an ARM Windows calls itself AMD64. The registry names the machine.
     writeFileSync(script, `function Get-ItemProperty { [pscustomobject]@{ PROCESSOR_ARCHITECTURE = 'ARM64' } }\n` + readFileSync(script, "utf8"));
@@ -1144,7 +1146,7 @@ test("kits-all: the pushed commit has no parent, no person, no records, and carr
     spawnSync("sleep", ["1"]);
     assert.equal(release(["publish", commit], env).status, 0);
     assert.equal(there("rev-parse", "refs/heads/release/v2.0.0"), head);
-    assert.equal(there("log", "--format=%P|%an|%ae", head), "|Hornhoof|noreply@hornhoof.org");
+    assert.equal(there("log", "--format=%P|%an|%ae", head), `|${OWNER}|117004236+${OWNER}@users.noreply.github.com`);
     assert.deepEqual(there("ls-tree", "-r", "--name-only", head).split("\n"), [".github/workflows/release.yml",
       "Cargo.toml", "LICENSE", "decisions/app-web/verification.md", "stack/kit/LICENSE", "stack/kit/github-release.yml", "stack/kit/release.sh"]);
     assert.equal(git("status", "--porcelain"), "");

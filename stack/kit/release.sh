@@ -41,7 +41,7 @@ clean_of_secrets() {
 }
 
 # The commit GitHub gets: the source of $asked without the project's records, with the licence and the workflow
-# whose blob is $2 as .github/workflows/$1, without a parent and in no person's name, dated $3. Its subject is $4.
+# whose blob is $2 as .github/workflows/$1, without a parent and by the owner's public account, dated $3. Its subject is $4.
 cleaned() {
   # A command substitution does not inherit it, and a step that failed must not be followed by a send.
   set -e
@@ -52,7 +52,7 @@ cleaned() {
   # Of decisions/ only what the checks of the canon read stays; of the web app's proof only its place.
   git ls-files -z decisions ':!decisions/canon-for-projects.md' ':!decisions/p4-finite-iterations.md' | git update-index --force-remove -z --stdin
   # The canon takes no empty file, and canon-for-projects.md links to this one.
-  place=$(printf '# Проверка Hornhoof\n\nЖурнал проверок в открытый репозиторий не входит.\n' | git hash-object -w --stdin)
+  place=$(printf '# Hornhoof verification\n\nThe verification log is not part of the public repository.\n' | git hash-object -w --stdin)
   git update-index --add --cacheinfo "100644,$place,decisions/app-web/verification.md"
   git update-index --add --cacheinfo "100644,$2,.github/workflows/$1" \
     --cacheinfo "100644,$(git rev-parse "$asked:stack/kit/LICENSE"),LICENSE"
@@ -60,8 +60,11 @@ cleaned() {
   rm -rf -- "$scratch"
   unset GIT_INDEX_FILE
   clean_of_secrets "$tree"
-  GIT_AUTHOR_NAME=Hornhoof GIT_AUTHOR_EMAIL=noreply@hornhoof.org GIT_AUTHOR_DATE="$3" \
-    GIT_COMMITTER_NAME=Hornhoof GIT_COMMITTER_EMAIL=noreply@hornhoof.org GIT_COMMITTER_DATE="$3" \
+  # The owner of the public repository, under the address GitHub gives the account.
+  local name=${repo%%/*}
+  local email=117004236+$name@users.noreply.github.com
+  GIT_AUTHOR_NAME=$name GIT_AUTHOR_EMAIL=$email GIT_AUTHOR_DATE="$3" \
+    GIT_COMMITTER_NAME=$name GIT_COMMITTER_EMAIL=$email GIT_COMMITTER_DATE="$3" \
     git commit-tree "$tree" -m "$4"
 }
 
@@ -101,7 +104,7 @@ if [ "${1-}" = draft ]; then
   case $(gh release view "v$version" --repo "$repo" --json isDraft --jq .isDraft 2>/dev/null || true) in
     "") gh release create "v$version" --repo "$repo" --target "$built" --draft --latest=false \
           --title "Hornhoof $version" \
-          --notes "$(sed -n '/^## Установка$/,/^## Работа/{/^## Работа/!p;}' "$root/README.md" | sed "s/<версия>/$version/g")" "${made[@]}" ;;
+          --notes "$(sed -n '/^## Installation$/,/^## Working/{/^## Working/!p;}' "$root/README.md" | sed "s/<version>/$version/g")" "${made[@]}" ;;
     true) gh release upload "v$version" --repo "$repo" --clobber "${made[@]}" ;;
     *) die "v$version is published already." ;;
   esac
