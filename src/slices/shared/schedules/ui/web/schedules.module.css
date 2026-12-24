@@ -1,0 +1,135 @@
+.panel {
+  display: grid;
+  gap: 12px;
+  padding: 14px 16px;
+  color: #d4eafa;
+  font:
+    460 14px/1.4 Onest,
+    sans-serif;
+  text-align: left;
+  --edge: #395469;
+  --face: #0d1e2e;
+}
+
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.titleGroup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.title {
+  margin: 0;
+  font:
+    600 15px/1.25 Tektur,
+    sans-serif;
+  letter-spacing: 0.02em;
+  color: #e8f6ff;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.plan {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid #2c465c;
+  background: #102436;
+}
+
+.planHeld {
+  border-color: #8f5662;
+  background: #231824;
+}
+
+.planTop {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.scheduleLabel {
+  font-weight: 600;
+  color: #eef8ff;
+}
+
+.orderText {
+  margin: 0;
+  font-size: 13px;
+  color: #bfd7e8;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 12px;
+  color: #8fb0c7;
+}
+
+.warning {
+  margin: 0;
+  font-size: 12px;
+  color: #ffb1a6;
+}
+
+.empty {
+  margin: 0;
+  color: #9ab5ca;
+  font-size: 13px;
+}
+
+.form {
+  display: grid;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid #243b4e;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: end;
+}
+
+.selectField {
+  display: grid;
+  gap: 6px;
+  min-width: 140px;
+  color: #c9dae8;
+  font:
+    480 14px/1.4 Onest,
+    sans-serif;
+}

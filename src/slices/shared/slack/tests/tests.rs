@@ -1,0 +1,223 @@
+//! S1–S2: the owner connects the app and the token stays in the private place. The rest of the scenarios are
+//! in the modules below; all run over the stand of `stand.rs` and `fakes.rs`, with no network.
+
+#[path = "fakes.rs"]
+pub(super) mod fakes;
+use serde_json::{Value, json};
+#[path = "helpers.rs"]
+mod helpers;
+#[path = "links.rs"]
+mod links;
+#[path = "once.rs"]
+mod once;
+#[path = "outgoing.rs"]
+mod outgoing;
+use super::engine::Keep;
+use stand::*;
+#[path = "records.rs"]
+mod records;
+#[path = "review.rs"]
+mod review;
+#[path = "scenarios.rs"]
+mod scenarios;
+#[path = "signals.rs"]
+mod signals;
+#[path = "stand.rs"]
+pub(super) mod stand;
+#[path = "structure.rs"]
+mod structure;
+
+const GOOD: &str = "xoxb-1-1-test-token-value";
+
+fn app_body(token: &str) -> Value {
+    json!({ "token": token })
+}
+
+// ---------- S1: the owner connects the app ----------
+
+#[tokio::test]
+async fn the_owner_connects_the_app_and_the_token_is_nowhere_but_the_private_file() {
+    let stand = Stand::new();
+    let (code, body) = connect_with(&stand, GOOD).await;
+    assert_eq!(code, 200, "{body}");
+    assert_eq!(body["app"]["team"], "Crew");
+    assert_eq!(body["app"]["botName"], "hornhoof");
+    assert_eq!(stand.memory.token().as_deref(), Some(GOOD));
+    assert!(
+        !stand.memory.saved_text().contains(GOOD),
+        "the token is not in the state"
+    );
+    let (_, shown) = call(&stand, "GET", "/", Value::Null, captain()).await;
+    assert_eq!(shown["app"]["team"], "Crew");
+    assert_eq!(shown["admin"]["tokenStored"], true);
+    assert!(
+        !shown.to_string().contains("xoxb"),
+        "no token in the overview"
+    );
+    // Only `auth.test` was asked of Slack, with the token the owner typed; nothing unexpected.
+    assert_eq!(
+        stand
+            .fake
+            .calls()
+            .iter()
+            .map(|(m, _)| m.as_str())
+            .collect::<Vec<_>>(),
+        ["auth.test"]
+    );
+    assert_eq!(stand.fake.tokens(), [GOOD]);
+    assert_eq!(stand.fake.unexpected(), 0);
+}
+
+#[tokio::test]
+async fn a_token_slack_refuses_is_not_kept() {
+    let stand = Stand::new();
+    stand.fake.set("auth.test", refused("invalid_auth"));
+    let (code, body) = call(&stand, "PUT", "/app", app_body(GOOD), captain()).await;
+    assert_eq!(
+        (code, &body["error"]),
+        (400, &json!("app_refused")),
+        "{body}"
+    );
+    assert!(stand.memory.token().is_none());
+    assert!(stand.engine.app().is_none());
+    assert_eq!(
+        stand
+            .memory
+            .saves
+            .load(std::sync::atomic::Ordering::Relaxed),
+        0
+    );
+    // Slack that does not answer is another thing: the owner may try again, nothing is kept either.
+    stand
+        .fake
+        .set("auth.test", Err(super::web::WebError::unreachable()));
+    let (code, body) = call(&stand, "PUT", "/app", app_body(GOOD), captain()).await;
+    assert_eq!(
+        (code, &body["error"]),
+        (503, &json!("service_unavailable")),
+        "{body}"
+    );
+    assert!(stand.memory.token().is_none());
+    // A text that is no bot token is refused before anything leaves.
+    let before = stand.fake.calls().len();
+    let (code, body) = call(&stand, "PUT", "/app", app_body("not a token"), captain()).await;
+    assert_eq!((code, &body["error"]), (400, &json!("token_invalid")));
+    assert_eq!(stand.fake.calls().len(), before);
+}
+
+#[tokio::test]
+async fn only_the_local_owner_manages_the_app_and_repeats_the_chats() {
+    let stand = Stand::new();
+    stand.fake.set("auth.test", auth_ok());
+    stand.link("anna", "U1", "D1", false);
+    let routes = [
+        ("PUT", "/app", app_body(GOOD)),
+        ("DELETE", "/app", Value::Null),
+        ("DELETE", "/links/anna", Value::Null),
+        ("POST", "/repeat", json!({ "language": "en" })),
+    ];
+    for (who_, actor) in [
+        ("a member", who("anna", false, false)),
+        ("the owner from outside", who("captain", true, true)),
+    ] {
+        for (method, path, body) in &routes {
+            let (code, _) = call(&stand, method, path, body.clone(), actor.clone()).await;
+            assert_eq!(code, 403, "{who_}: {method} {path}");
+        }
+    }
+    let (code, _) = call(&stand, "GET", "/", Value::Null, nobody()).await;
+    assert_eq!(code, 401);
+    assert!(stand.fake.calls().is_empty(), "nothing reached Slack");
+    assert!(stand.memory.token().is_none());
+    assert!(
+        stand
+            .engine
+            .read(|s| s.links.contains_key("anna") && s.channels.is_empty() && !s.consent.send)
+            .unwrap_or(false)
+    );
+}
+
+// ---------- S2: the token only in the private place ----------
+
+#[tokio::test]
+async fn without_a_private_place_nothing_is_asked_and_nothing_is_written() {
+    let stand = Stand::with(false);
+    stand.fake.set("auth.test", auth_ok());
+    let (code, body) = call(&stand, "PUT", "/app", app_body(GOOD), captain()).await;
+    assert_eq!(
+        (code, &body["error"]),
+        (503, &json!("slack_private_storage_missing")),
+        "{body}"
+    );
+    assert!(stand.fake.calls().is_empty(), "the token is not even tried");
+    assert!(stand.memory.token().is_none());
+    assert!(stand.engine.app().is_none());
+    assert_eq!(
+        stand
+            .memory
+            .saves
+            .load(std::sync::atomic::Ordering::Relaxed),
+        0
+    );
+    let (_, shown) = call(&stand, "GET", "/", Value::Null, captain()).await;
+    assert_eq!(shown["admin"]["privateStorage"], false);
+}
+
+#[tokio::test]
+async fn a_failed_save_leaves_neither_the_app_nor_the_token() {
+    let stand = Stand::new();
+    stand.fake.set("auth.test", auth_ok());
+    stand
+        .memory
+        .fail_save
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    let (code, _) = call(&stand, "PUT", "/app", app_body(GOOD), captain()).await;
+    assert_eq!(code, 503);
+    assert!(
+        stand.memory.token().is_none(),
+        "no token for an app that was not kept"
+    );
+    assert!(stand.engine.app().is_none());
+}
+
+#[tokio::test]
+async fn disconnecting_forgets_the_token_and_what_belongs_to_the_workspace() {
+    let stand = Stand::new();
+    stand.connect_app();
+    stand.link("anna", "U1", "D1", false);
+    let _ = stand.engine.change(|s| {
+        s.incoming.push(incoming("D1", "1.1", "U1", "x"));
+    });
+    let (code, _) = call(&stand, "DELETE", "/app", Value::Null, captain()).await;
+    assert_eq!(code, 200);
+    assert!(stand.memory.token().is_none());
+    assert!(
+        stand
+            .engine
+            .read(|s| s.app.is_none() && s.incoming.is_empty())
+            .unwrap_or(false)
+    );
+    assert!(
+        stand
+            .engine
+            .read(|s| s.links.contains_key("anna"))
+            .unwrap_or(false),
+        "people stay linked, they are people"
+    );
+}
+
+/// The linking records as the file of today's code holds them: read, and written back byte for byte.
+#[test]
+fn the_kept_file_is_read_and_written_byte_for_byte() {
+    let kept = concat!(
+        r#"{"app":null,"consent":{"send":true},"#,
+        r#""codes":[{"digest":"ab12","memberId":"eve","name":"Eve","owner":false,"expiresAt":5}],"#,
+        r#""pending":{"oz":{"slackId":"U2","slackName":"oz","dm":"D2","owner":false,"name":"Oz","expiresAt":6}},"#,
+        r#""links":{"cap":{"slackId":"U1","dm":"D1","name":"Cap","owner":true,"linkedAt":7,"#,
+        r#""threads":{"mira":"1.2"},"heard":{"mira":["a"]}}},"#,
+        r#""channels":{},"cursors":{},"seen":[],"incoming":[],"awaiting":[],"outgoing":[],"failed":[],"#,
+        r#""badTries":{"U3":[8]},"noticed":{"U3":9},"dropped":1}"#,
+    );
+    let state: super::model::State = serde_json::from_str(kept).unwrap();
+    assert_eq!(serde_json::to_string(&state).unwrap(), kept);
+}

@@ -1,0 +1,67 @@
+{
+  "told": {
+    "callers": [
+      "shared/machines"
+    ],
+    "serviceActors": {
+      "shared/machines": "machines"
+    },
+    "caller": "shared/machines, as its service account, on a computer that joined a ship, when the ship sends a turn",
+    "input": {
+      "name": "who the ship signs commits as",
+      "email": "its address"
+    },
+    "output": {},
+    "rule": "kept until the ship tells another"
+  },
+  "line": {
+    "callers": [
+      "shared/providers",
+      "shared/task-copies",
+      "shared/machines"
+    ],
+    "serviceActors": {
+      "shared/providers": "providers",
+      "shared/task-copies": "task-copies",
+      "shared/machines": "machines"
+    },
+    "caller": "shared/providers, as its service account, when a line of an agent is about to start",
+    "input": {},
+    "output": {
+      "env": "variables of the line: who its commits are made by (GIT_AUTHOR_*, GIT_COMMITTER_*) and, with a repository, its link and branch and git told to take the key from the vault"
+    },
+    "rule": "no key is in the answer"
+  },
+  "source": {
+    "callers": [
+      "shared/task-copies"
+    ],
+    "serviceActors": {
+      "shared/task-copies": "task-copies"
+    },
+    "caller": "shared/task-copies, as its service account, when it asks where a task with code works",
+    "input": {},
+    "output": {
+      "url": "the link of the ship's repository",
+      "branch": "its branch",
+      "entry": "the vault's entry that holds its key"
+    },
+    "rule": "no key is in the answer; {} when the ship has no repository; Internal when the record cannot be read"
+  },
+  "pushed": {
+    "callers": [
+      "shared/task-copies"
+    ],
+    "serviceActors": {
+      "shared/task-copies": "task-copies"
+    },
+    "caller": "shared/task-copies, as its service account, after sending to an address what the ship had kept before it was named",
+    "input": {
+      "url": "the address it was sent to",
+      "aside": "the branch the own base went to when the base would not take it, or null",
+      "refused": "what the repository said when it would not take it, or null"
+    },
+    "output": {},
+    "rule": "kept beside the record of the same url, for the page to say; the next save clears it"
+  }
+}

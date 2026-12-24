@@ -1,0 +1,88 @@
+.markdown {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  user-select: text;
+  font-size: 15px;
+  line-height: 1.56;
+}
+/* Named twice, as below: a screen that clears the margins of its paragraphs does not clear those of a text. */
+.markdown.markdown > * {
+  margin: 0 0 10px;
+}
+.markdown.markdown > :last-child {
+  margin-bottom: 0;
+}
+.markdown p {
+  white-space: pre-line;
+}
+/* Named twice: what a card says of its own headings does not reach the headings of the text. */
+.markdown.markdown :is(h3, h4, h5, h6) {
+  font: 550 16px/1.35 Tektur, sans-serif;
+  margin: 16px 0 5px;
+  padding: 0;
+  border: none;
+  color: #f0f8ff;
+}
+.markdown.markdown h3 {
+  font-size: 18px;
+}
+/* A list and a table stand off the line above them as a heading does. */
+.markdown.markdown > :is(ul, ol, .table) {
+  margin-top: 16px;
+}
+.markdown.markdown > :first-child {
+  margin-top: 0;
+}
+.markdown :is(ul, ol) {
+  padding-left: 22px;
+}
+.markdown li > :is(p, ul, ol, pre) {
+  margin: 4px 0;
+}
+.markdown a {
+  color: #9ae7ff;
+}
+.markdown :is(code, pre) {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+  background: #020c14;
+}
+.markdown code {
+  padding: 1px 4px;
+}
+.markdown pre {
+  padding: 10px 12px;
+  overflow-x: auto;
+  white-space: pre;
+  overflow-wrap: normal;
+}
+.markdown pre code {
+  padding: 0;
+}
+.markdown blockquote {
+  padding-left: 12px;
+  border-left: 2px solid #32495c;
+  color: #b9cbdb;
+}
+.markdown hr {
+  border: none;
+  border-top: 1px solid #32495c;
+}
+/* A wide table scrolls sideways on its own; its words are not broken letter by letter. */
+.table {
+  overflow-x: auto;
+}
+.table table {
+  border-collapse: collapse;
+  font-size: 14px;
+  overflow-wrap: break-word;
+}
+.table :is(th, td) {
+  /* Seen on a light bubble as on a dark card. */
+  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+  padding: 5px 9px;
+  text-align: left;
+  vertical-align: top;
+  /* A narrow card scrolls the table sideways before it squeezes a column to a letter or two. */
+  min-width: 6.5em;
+}
