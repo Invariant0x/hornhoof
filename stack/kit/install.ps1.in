@@ -1,0 +1,520 @@
+#Requires -Version 5.1
+# Hornhoof installer for Windows (PowerShell 5.1+ / PowerShell 7+).
+# Usage: powershell -NoProfile -ExecutionPolicy Bypass -File "$HOME\Downloads\hornhoof.ps1" [install|list|start|open|login|stop|restart|resources|storage|backup|restore|remove|status|doctor|install-command|join]
+# Verifies platform, archive SHA-256 and launcher SHA-256 strictly BEFORE execution.
+# Installs and starts Docker Desktop for Windows with WSL 2 (Linux containers) when it is missing.
+# Note: Do not add [CmdletBinding()] or param(...) here so PowerShell never intercepts launcher flags such as --once, --url, --delete-data, or --confirm.
+
+$LauncherArgs = @($args)
+
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+# Windows PowerShell 5.1 of an older Windows does not offer TLS 1.2 by itself.
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+
+$HH_INSTANCE_DEFAULT = '@INSTANCE@'
+if (-not $env:HORNHOOF_INSTANCE) {
+    if ($HH_INSTANCE_DEFAULT -eq '@' + 'INSTANCE' + '@') {
+        [Console]::Error.WriteLine('Hornhoof error: Unbuilt installer template (@INSTANCE@ is not substituted).')
+        exit 1
+    }
+    $env:HORNHOOF_INSTANCE = $HH_INSTANCE_DEFAULT
+}
+
+$HH_VERSION = '@VERSION@'
+$HH_SHA256 = '@SHA256@'
+$HH_ARCH = '@ARCH@'
+if ($HH_ARCH -eq '@' + 'ARCH' + '@') { $HH_ARCH = 'amd64' }
+$HH_TOP = "HornhoofTrading-$HH_VERSION-windows-$HH_ARCH"
+$RunOnce = 'HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce'
+
+$AllowedCommands = @(
+    'install', 'list', 'start', 'open', 'login', 'stop', 'restart',
+    'resources', 'storage', 'backup', 'restore', 'remove', 'status',
+    'doctor', 'install-command', 'join'
+)
+
+$Quiet = (@($LauncherArgs).Count -gt 0 -and $LauncherArgs[0] -eq 'login' -and $env:HORNHOOF_NO_OPEN -eq '1')
+
+function Write-Say {
+    param([string]$Message)
+    if (-not $Quiet) {
+        [Console]::Error.WriteLine("Hornhoof: $Message")
+    }
+}
+
+function Fail-Installer {
+    param([string]$Message, [int]$Code = 1)
+    [Console]::Error.WriteLine("Hornhoof error: $Message")
+    exit $Code
+}
+
+function Get-HostArch {
+    # The registry names the machine's CPU. A process's own variables name the emulated one on an ARM Windows.
+    $raw = Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment' -Name PROCESSOR_ARCHITECTURE -ErrorAction SilentlyContinue | ForEach-Object PROCESSOR_ARCHITECTURE
+    if (-not $raw) { $raw = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE } }
+    switch -Regex ($raw) {
+        '^(AMD64|x86_64)$' { return 'amd64' }
+        '^(ARM64|aarch64)$' { return 'arm64' }
+        default { Fail-Installer "Unsupported Windows architecture: $raw. Use 64-bit Windows (amd64 or arm64)." }
+    }
+}
+
+function Test-LocalAbsolutePath {
+    param([string]$Path)
+    return [bool]($Path -and $Path -match '^[A-Za-z]:[\\/]' -and $Path -notmatch '[\x00-\x1f\x7f]')
+}
+
+function Assert-NotReparsePoint {
+    param([string]$Path, [string]$Label)
+    $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    if ($null -ne $item -and (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0)) {
+        Fail-Installer "Refusing to follow symlink or junction at $Label ($Path)."
+    }
+}
+
+function Assert-NoNestedReparsePoints {
+    param([string]$Dir, [string]$Label)
+    Assert-NotReparsePoint -Path $Dir -Label $Label
+    $nested = Get-ChildItem -LiteralPath $Dir -Recurse -Force -ErrorAction SilentlyContinue |
+        Where-Object { ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 } |
+        Select-Object -First 1
+    if ($null -ne $nested) {
+        Fail-Installer "Refusing to remove $Label containing symlink or junction ($($nested.FullName))."
+    }
+}
+
+function Test-LocalDockerEndpoint {
+    param([string]$Endpoint)
+    if (-not $Endpoint) { return $false }
+    $trimmed = $Endpoint.Trim()
+    if ($trimmed -match '[\x00-\x1f\x7f]') { return $false }
+    if ($trimmed -match '^unix:///.+') { return $true }
+    $norm = $trimmed.Replace('\', '/')
+    if ($norm -match '^npipe:////\./pipe/([^/\s]+)$') {
+        $pipeName = $Matches[1]
+        if ($pipeName -ne '.' -and -not $pipeName.Contains('..')) {
+            return $true
+        }
+    }
+    return $false
+}
+
+function Sanitize-DockerEnv {
+    param([string]$DockerExe)
+    Remove-Item Env:DOCKER_TLS_VERIFY -ErrorAction SilentlyContinue
+    Remove-Item Env:DOCKER_CERT_PATH -ErrorAction SilentlyContinue
+    if ($env:DOCKER_HOST) {
+        if (-not (Test-LocalDockerEndpoint -Endpoint $env:DOCKER_HOST)) {
+            Remove-Item Env:DOCKER_HOST -ErrorAction SilentlyContinue
+        }
+    }
+    if ($env:DOCKER_CONTEXT) {
+        $ctx = $env:DOCKER_CONTEXT.Trim()
+        if ($ctx -notmatch '^[A-Za-z0-9._][A-Za-z0-9._-]*$') {
+            Remove-Item Env:DOCKER_CONTEXT -ErrorAction SilentlyContinue
+        } elseif ($DockerExe) {
+            try {
+                $global:LASTEXITCODE = 0
+                $ctxHost = (& $DockerExe context inspect $ctx --format '{{.Endpoints.docker.Host}}' 2>$null) -join ''
+                if ($LASTEXITCODE -ne 0 -or -not (Test-LocalDockerEndpoint -Endpoint $ctxHost)) {
+                    Remove-Item Env:DOCKER_CONTEXT -ErrorAction SilentlyContinue
+                }
+            } catch {
+                Remove-Item Env:DOCKER_CONTEXT -ErrorAction SilentlyContinue
+            }
+        }
+    }
+}
+
+function Get-KitRootDir {
+    if (Test-LocalAbsolutePath $env:LOCALAPPDATA) {
+        return Join-Path $env:LOCALAPPDATA 'Hornhoof Trading\kits'
+    }
+    if (Test-LocalAbsolutePath $env:USERPROFILE) {
+        return Join-Path $env:USERPROFILE 'AppData\Local\Hornhoof Trading\kits'
+    }
+    Fail-Installer 'Set LOCALAPPDATA or USERPROFILE to a local absolute path before running this installer.'
+}
+
+function Save-KitArchive {
+    param([string]$Path)
+    # A kit the ship does not have itself comes from the release; install.ps1 names it.
+    # Downloaded from the release page, it is given neither address: the ZIP stands beside it there.
+    $url = if ($env:HORNHOOF_KIT_URL) { $env:HORNHOOF_KIT_URL }
+        elseif ($env:HORNHOOF_KIT_ORIGIN) { "$($env:HORNHOOF_KIT_ORIGIN)/kits/windows-$HH_ARCH/hornhoof.zip" }
+        else { "https://github.com/Invariant0x/hornhoof/releases/download/v$HH_VERSION/hornhoof-$HH_VERSION-windows-$HH_ARCH.zip" }
+    if ($url -notmatch '^https://') {
+        Fail-Installer 'Use the PowerShell command from Hornhoof to download this kit.'
+    }
+    Write-Say 'Downloading the Hornhoof kit. This can take a few minutes.'
+    # Windows PowerShell draws the progress of a download so often that it slows the download itself.
+    $ProgressPreference = 'SilentlyContinue'
+    try {
+        Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $Path
+    } catch {
+        Fail-Installer 'Cannot download the kit. Try again.'
+    }
+}
+
+function Find-DockerExe {
+    if ((Test-LocalAbsolutePath $env:HORNHOOF_DOCKER_BIN) -and (Test-Path -LiteralPath $env:HORNHOOF_DOCKER_BIN -PathType Leaf)) {
+        return $env:HORNHOOF_DOCKER_BIN
+    }
+    $cmd = Get-Command docker.exe -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    $candidates = @()
+    foreach ($base in @($env:ProgramFiles, $env:ProgramW6432)) {
+        if ($base) {
+            $candidates += (Join-Path $base 'Docker\Docker\resources\bin\docker.exe')
+        }
+    }
+    if ($env:LOCALAPPDATA) {
+        $candidates += (Join-Path $env:LOCALAPPDATA 'Docker\resources\bin\docker.exe')
+    }
+    foreach ($candidate in $candidates) {
+        if ($candidate -and (Test-Path -LiteralPath $candidate -PathType Leaf)) {
+            return $candidate
+        }
+    }
+    return $null
+}
+
+# The kind of containers Docker runs now, or nothing when it does not answer.
+function Get-DockerType {
+    param([string]$DockerExe)
+    if (-not $DockerExe) { return }
+    $ErrorActionPreference = 'Continue'
+    $global:LASTEXITCODE = 0
+    $type = (& $DockerExe info --format '{{.OSType}}' 2>$null) -join ''
+    if ($LASTEXITCODE -eq 0) { return $type.Trim() }
+}
+
+# reg.exe reads and writes the registry. What it says is dropped; only whether it succeeded counts.
+function Invoke-Reg {
+    $ErrorActionPreference = 'Continue'
+    $global:LASTEXITCODE = 0
+    & reg @args *> $null
+    $LASTEXITCODE -eq 0
+}
+
+# What WSL 2 needs for Docker Desktop, which runs on it from version 2.1.5: installing when Windows has none of its own
+# yet, as then wsl.exe says no to --version, or an update. Nothing when it is ready, or when there is no wsl.exe to ask.
+function Get-WslStep {
+    if (-not (Get-Command wsl -ErrorAction SilentlyContinue)) { return }
+    $ErrorActionPreference = 'Continue'
+    # wsl.exe writes UTF-16 unless told otherwise, which PowerShell would not read as text.
+    $before = $env:WSL_UTF8
+    $env:WSL_UTF8 = '1'
+    $global:LASTEXITCODE = 0
+    $text = (& wsl --version 2> $null | Out-String)
+    $ready = $LASTEXITCODE -eq 0
+    $env:WSL_UTF8 = $before
+    if (-not $ready) { return 'wsl --install --no-distribution' }
+    if ($text -match '\d+\.\d+\.\d+' -and [version]$Matches[0] -lt [version]'2.1.5') { return 'wsl --update' }
+}
+
+# How Docker Desktop installs, as Docker documents it: quietly, with its terms accepted now rather than at its first start,
+# on WSL 2. winget checks what it downloads. Without winget the installer comes from docker.com and runs only when Docker
+# signed it.
+function Get-DockerStep {
+    param([string]$Installer)
+    $options = 'install --quiet --accept-license --backend=wsl-2'
+    if (Get-Command winget -ErrorAction SilentlyContinue) {
+        return "winget install -e --id Docker.DockerDesktop --source winget --accept-package-agreements --accept-source-agreements --silent --override '$options'"
+    }
+    $arch = Get-HostArch
+    $url = "https://desktop.docker.com/win/main/$arch/Docker%20Desktop%20Installer.exe"
+    Write-Say 'Downloading Docker Desktop from docker.com. This can take a few minutes.'
+    $ProgressPreference = 'SilentlyContinue'
+    try {
+        Invoke-WebRequest -Uri $url -OutFile $Installer -UseBasicParsing
+    } catch {
+        Remove-Item -LiteralPath $Installer -Force -ErrorAction SilentlyContinue
+        Fail-Installer "Could not download Docker Desktop from $url. Check the internet connection, then run this command again."
+    }
+    $signed = Get-AuthenticodeSignature -FilePath $Installer
+    if ($signed.Status -ne 'Valid' -or $signed.SignerCertificate.Subject -notmatch '(^|, )O="?Docker,? Inc') {
+        Remove-Item -LiteralPath $Installer -Force
+        Fail-Installer 'The Docker Desktop installer that came from docker.com is not signed by Docker, so it did not run. Run this command again.'
+    }
+    $quoted = $Installer -replace "'", "''"
+    $arguments = ($options.Split(' ') | ForEach-Object { "'$_'" }) -join ', '
+    # The installer is a window program, which PowerShell does not wait for unless told to.
+    "`$LASTEXITCODE = (Start-Process -FilePath '$quoted' -Wait -PassThru -ArgumentList $arguments).ExitCode"
+}
+
+# What needs an administrator runs in one more Windows PowerShell, which Windows asks the person about once. Its steps run
+# in turn, and it ends with the number of the step that failed, a program that is not there failing too, or with 100 when
+# a step said a restart finishes its work, as Windows installers say with 3010.
+function Invoke-AsAdmin {
+    param([string[]]$Steps)
+    $lines = @('$restart = $false')
+    $n = 0
+    foreach ($step in $Steps) {
+        $n++
+        $lines += "`$LASTEXITCODE = 1; $step; if (`$LASTEXITCODE -eq 3010) { `$restart = `$true } elseif (`$LASTEXITCODE -ne 0) { exit $n }"
+    }
+    $lines += 'if ($restart) { exit 100 }', 'exit 0'
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($lines -join "`n"))
+    try {
+        $done = Start-Process -FilePath powershell.exe -Verb RunAs -Wait -PassThru -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', $encoded
+    } catch {
+        Fail-Installer 'Windows did not get a Yes to allow the changes, so nothing was installed. Run this command again and choose Yes when Windows asks.'
+    }
+    $done.ExitCode
+}
+
+function Get-ResumeFile { Join-Path $env:LOCALAPPDATA 'hornhoof-resume.ps1' }
+
+# After a restart Windows runs the command again once the person signs in, from RunOnce in their own part of the registry.
+# The line of the page is too long for it, so it stands in a file of the person's own, and RunOnce runs that file. The code
+# in it works once and for a day. Words that would not come back the same are not written.
+function Set-RunOnce {
+    param([string[]]$Words)
+    $site = $env:HORNHOOF_KIT_ORIGIN
+    if ($site -notmatch '^https://[A-Za-z0-9.:/_-]+$' -or ($Words | Where-Object { $_ -notmatch '^[A-Za-z0-9_=.:/\[\]-]+$' })) { return $false }
+    $quoted = (@($site) + @($Words) | ForEach-Object { "'$_'" }) -join ' '
+    $resume = "for(;;){try{`$s=irm '$site/install.ps1';break}catch{'Waiting for the network.';sleep 2}};&([scriptblock]::Create(`$s)) $quoted"
+    Set-Content -LiteralPath (Get-ResumeFile) -Value $resume -Encoding ASCII
+    Invoke-Reg add $RunOnce /v Hornhoof /t REG_SZ /d "powershell -NoExit -ExecutionPolicy Bypass -c & (Join-Path `$env:LOCALAPPDATA 'hornhoof-resume.ps1')" /f
+}
+
+# Docker Desktop that is installed but not running starts like any app. The wait has no end of its own: the first start
+# can ask things in its window.
+function Start-Docker {
+    $app = $null
+    if ($env:ProgramFiles) { $app = [IO.Path]::Combine($env:ProgramFiles, 'Docker', 'Docker', 'Docker Desktop.exe') }
+    if ($app -and (Test-Path -LiteralPath $app)) {
+        Write-Say 'Starting Docker Desktop. The first start can take a few minutes. If it shows its terms, accept them; Hornhoof needs no Docker account.'
+        Write-Say 'So Hornhoof comes back after a restart, turn on Start Docker Desktop when you sign in to your computer, under Settings, General.'
+        Start-Process -FilePath $app
+    } else {
+        Write-Say 'Docker is installed but not running. Start Docker Desktop from the Start menu.'
+    }
+    Write-Say 'Waiting for Docker to start. To stop waiting, press Ctrl+C.'
+    $looks = 0
+    while (-not (Get-DockerType -DockerExe (Find-DockerExe))) {
+        Start-Sleep -Seconds 2
+        $looks++
+        if ($looks % 30 -eq 0) { Write-Say 'Still waiting for Docker to start. If Docker Desktop shows a window or a message, answer it there.' }
+    }
+}
+
+# Docker Desktop that runs, or the way to it: it installs when it is missing, after WSL 2 it runs on when that is not
+# ready, and Windows asks the person once for all of it. Returns the docker command.
+function Ensure-DockerReady {
+    param([string]$FirstCmd, [string[]]$Words)
+    $found = Find-DockerExe
+    Sanitize-DockerEnv -DockerExe $found
+    if (-not (Get-DockerType -DockerExe $found)) {
+        if ($FirstCmd -eq 'login') {
+            Fail-Installer 'Sign-in requires a running instance. Start Docker Desktop and run open first.'
+        }
+        $steps = @()
+        $wsl = Get-WslStep
+        if ($wsl) {
+            Write-Say 'Turning on WSL 2 of Windows, which Docker Desktop runs on.'
+            $steps += $wsl
+        }
+        $installer = [IO.Path]::Combine([IO.Path]::GetTempPath(), 'Docker Desktop Installer.exe')
+        if (-not $found) {
+            Write-Say 'Installing Docker Desktop. Docker Desktop has its own terms: free for personal use and small companies, see https://docs.docker.com/subscription/desktop-license/'
+            $steps += Get-DockerStep -Installer $installer
+        }
+        if ($steps) {
+            Write-Say 'Windows asks once to allow the changes: choose Yes.'
+            try {
+                $ended = Invoke-AsAdmin -Steps $steps
+            } finally {
+                if (-not $found) { Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue }
+            }
+            if ($ended -eq 100 -or (Invoke-Reg query 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending' /reg:64)) {
+                if (Set-RunOnce -Words $Words) {
+                    Write-Say 'Restart needed. Windows must restart to finish installing. Save your work and restart; after you sign in, Hornhoof goes on by itself.'
+                } else {
+                    Write-Say 'Restart needed. Windows must restart to finish installing. Restart the computer, then run this command again.'
+                }
+                exit 0
+            }
+            if ($wsl -and $ended -eq 1) { Fail-Installer 'Windows could not turn on WSL 2, which Docker Desktop needs. Check the internet connection, then run this command again.' }
+            # Docker documents no ends of its installer, so whether it installed is what is there now.
+            if (-not (Find-DockerExe)) { Fail-Installer 'Docker Desktop did not install. Check the internet connection, then run this command again.' }
+        }
+        Start-Docker
+    }
+    $docker = Find-DockerExe
+    Sanitize-DockerEnv -DockerExe $docker
+    if ((Get-DockerType -DockerExe $docker) -eq 'windows') {
+        Fail-Installer 'Docker Desktop runs Windows containers now, and Hornhoof needs Linux containers. Right-click the Docker icon next to the clock, choose Switch to Linux containers, then run this command again.'
+    }
+    # Docker Desktop installed by this run is not on the PATH of this window yet.
+    $env:PATH = (Split-Path -Parent $docker) + [IO.Path]::PathSeparator + $env:PATH
+    Write-Say 'Docker Desktop (Linux containers) is ready.'
+    return $docker
+}
+
+function Remove-StaleWorkDirs {
+    param([string]$KitsRoot)
+    # A run killed before its finally block (process killed, power loss) leaves its .tmp. folder with a
+    # full archive copy. Remove only real folders of exactly that shape, untouched for over an hour; a live run
+    # writes into its folder within minutes. Mirrors hh_clean_stale_work in install.sh.in.
+    # Not run on Windows yet: no PowerShell where this was written; checked by structure only.
+    if (-not (Test-Path -LiteralPath $KitsRoot -PathType Container)) { return }
+    $cutoff = (Get-Date).ToUniversalTime().AddMinutes(-60)
+    Get-ChildItem -LiteralPath $KitsRoot -Directory -Force -ErrorAction SilentlyContinue |
+        Where-Object {
+            ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0 -and
+            $_.Name -cmatch '^\.tmp\.[0-9a-f]{32}$' -and
+            $_.LastWriteTimeUtc -lt $cutoff
+        } |
+        ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
+function Install-VerifiedKit {
+    param([string]$DestDir)
+    $parent = Split-Path -Parent $DestDir
+    $dataRoot = Split-Path -Parent $parent
+    Assert-NotReparsePoint -Path $dataRoot -Label 'app data root'
+    Assert-NotReparsePoint -Path $parent -Label 'kits root'
+    Assert-NotReparsePoint -Path $DestDir -Label 'kit destination'
+    Remove-StaleWorkDirs -KitsRoot $parent
+    $completeMarker = Join-Path $DestDir '.complete'
+    $topDir = Join-Path $DestDir $HH_TOP
+    $binDir = Join-Path $topDir 'bin'
+    $launcherPath = Join-Path $binDir 'hornhoof-launcher.exe'
+    $manifestPath = Join-Path $topDir 'manifest.json'
+    if ((Test-Path -LiteralPath $completeMarker -PathType Leaf) -and (Test-Path -LiteralPath $launcherPath -PathType Leaf) -and (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
+        Assert-NotReparsePoint -Path $topDir -Label 'installed kit directory'
+        Assert-NotReparsePoint -Path $binDir -Label 'installed bin directory'
+        Assert-NotReparsePoint -Path $manifestPath -Label 'installed manifest'
+        Assert-NotReparsePoint -Path $launcherPath -Label 'installed launcher'
+        Write-Say "Version $HH_VERSION is already installed."
+        return $launcherPath
+    }
+
+    New-Item -ItemType Directory -Path $parent -Force | Out-Null
+    $work = Join-Path $parent ('.tmp.' + [Guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $work -Force | Out-Null
+
+    try {
+        $zipPath = Join-Path $work 'kit.zip'
+        Save-KitArchive -Path $zipPath
+        $actualHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($actualHash -ne $HH_SHA256.ToLowerInvariant()) {
+            Fail-Installer "SHA-256 mismatch. Expected $HH_SHA256, got $actualHash. Stopping before unpack."
+        }
+        Write-Say 'Archive SHA-256 verified. Unpacking...'
+        $kitStage = Join-Path $work 'kit'
+        # Its progress bar makes Windows PowerShell many times slower on an archive this large.
+        $ProgressPreference = 'SilentlyContinue'
+        Expand-Archive -LiteralPath $zipPath -DestinationPath $kitStage -Force
+
+        $stageManifest = Join-Path $kitStage "$HH_TOP\manifest.json"
+        $stageLauncher = Join-Path $kitStage "$HH_TOP\bin\hornhoof-launcher.exe"
+        if (-not (Test-Path -LiteralPath $stageManifest -PathType Leaf) -or -not (Test-Path -LiteralPath $stageLauncher -PathType Leaf)) {
+            Fail-Installer "The archive is missing required files in $HH_TOP."
+        }
+        Assert-NotReparsePoint -Path $stageManifest -Label 'staged manifest'
+        Assert-NotReparsePoint -Path $stageLauncher -Label 'staged launcher'
+
+        $manifest = Get-Content -LiteralPath $stageManifest -Raw | ConvertFrom-Json
+        $expectedLauncherSha = ([string]$manifest.launcher_sha256).Trim().ToLowerInvariant()
+        if ($expectedLauncherSha -notmatch '^[0-9a-f]{64}$') {
+            Fail-Installer 'Invalid launcher_sha256 in manifest.json.'
+        }
+        $actualLauncherSha = (Get-FileHash -LiteralPath $stageLauncher -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($actualLauncherSha -ne $expectedLauncherSha) {
+            Fail-Installer "Launcher SHA-256 mismatch. Expected $expectedLauncherSha, got $actualLauncherSha. Execution blocked."
+        }
+
+        Set-Content -LiteralPath (Join-Path $kitStage '.complete') -Value '' -Encoding ASCII
+        if (Test-Path -LiteralPath $DestDir) {
+            Assert-NoNestedReparsePoints -Dir $DestDir -Label 'incomplete kit copy'
+            Write-Say 'Replacing an incomplete copy.'
+            Remove-Item -LiteralPath $DestDir -Recurse -Force
+        }
+        Move-Item -LiteralPath $kitStage -Destination $DestDir
+        # Keep active kit plus at most one previous 64-hex kit directory; never follow reparse points.
+        $kitsParent = Split-Path -Parent $DestDir
+        $activeHex = Split-Path -Leaf $DestDir
+        if ($kitsParent -and (Test-Path -LiteralPath $kitsParent -PathType Container)) {
+            $oldKits = @(Get-ChildItem -LiteralPath $kitsParent -Directory -ErrorAction SilentlyContinue |
+                Where-Object {
+                    ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0 -and
+                    $_.Name -match '^[0-9a-f]{64}$' -and
+                    $_.Name -ne $activeHex
+                } | Sort-Object LastWriteTimeUtc -Descending)
+            if ($oldKits.Count -gt 1) {
+                foreach ($stale in $oldKits[1..($oldKits.Count - 1)]) {
+                    Remove-Item -LiteralPath $stale.FullName -Recurse -Force -ErrorAction SilentlyContinue
+                }
+            }
+        }
+        Write-Say 'Installation complete.'
+        return $launcherPath
+    } finally {
+        if (Test-Path -LiteralPath $work) {
+            Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+# --- Entrypoint ---
+if (@($LauncherArgs).Count -gt 0 -and ($AllowedCommands -notcontains $LauncherArgs[0])) {
+    Fail-Installer ("Unknown command '{0}'. Choose one of: {1}" -f $LauncherArgs[0], ($AllowedCommands -join ', '))
+}
+
+if ($HH_SHA256 -notmatch '^[0-9a-fA-F]{64}$') {
+    Fail-Installer 'The installer SHA-256 checksum is missing or invalid.'
+}
+
+$hostArch = Get-HostArch
+if ($hostArch -ne $HH_ARCH) {
+    Fail-Installer "This installer is built for Windows $HH_ARCH, but this machine is $hostArch."
+}
+
+$kitsRoot = Get-KitRootDir
+$destDir = Join-Path $kitsRoot $HH_SHA256.ToLowerInvariant()
+$launcherExe = Install-VerifiedKit -DestDir $destDir
+
+# Always re-verify the installed launcher binary against manifest.json before running it.
+$installedManifestPath = Join-Path $destDir "$HH_TOP\manifest.json"
+Assert-NotReparsePoint -Path $installedManifestPath -Label 'installed manifest'
+Assert-NotReparsePoint -Path $launcherExe -Label 'installed launcher'
+try {
+    $installedManifest = Get-Content -LiteralPath $installedManifestPath -Raw | ConvertFrom-Json
+    $expectedSha = ([string]$installedManifest.launcher_sha256).Trim().ToLowerInvariant()
+} catch {
+    Fail-Installer "Installed manifest.json is corrupt. Re-run installer after removing $destDir."
+}
+if ($expectedSha -notmatch '^[0-9a-f]{64}$') {
+    Fail-Installer "Invalid launcher_sha256 in installed manifest.json. Re-run installer after removing $destDir."
+}
+$actualSha = (Get-FileHash -LiteralPath $launcherExe -Algorithm SHA256).Hash.ToLowerInvariant()
+if ($actualSha -ne $expectedSha) {
+    Fail-Installer "Installed launcher checksum mismatch ($actualSha). Re-run installer after removing $destDir."
+}
+
+$firstCmd = if (@($LauncherArgs).Count -gt 0) { $LauncherArgs[0] } else { '' }
+if ($firstCmd -notin @('install-command', 'doctor')) {
+    $docker = Ensure-DockerReady -FirstCmd $firstCmd -Words $LauncherArgs
+    # A command left for after a restart would only do again what this run does now.
+    $null = Invoke-Reg delete $RunOnce /v Hornhoof /f
+    Remove-Item -LiteralPath (Get-ResumeFile) -Force -ErrorAction SilentlyContinue
+}
+
+Write-Say "Starting Hornhoof $HH_VERSION..."
+# What the launcher tells the person to run again.
+$self = "powershell -ExecutionPolicy Bypass -File `"$PSCommandPath`""
+if ($env:HORNHOOF_INSTANCE -ne $HH_INSTANCE_DEFAULT) { $self = "`$env:HORNHOOF_INSTANCE='$env:HORNHOOF_INSTANCE'; $self" }
+# Run from the text of the ship's command there is no file to name.
+if ($PSCommandPath) { $env:HORNHOOF_INSTALLER = $self }
+& $launcherExe @LauncherArgs
+$code = $LASTEXITCODE
+# A running program cannot remove its own folder here: the kit goes after the launcher, with the last installation.
+if ($code -eq 0 -and $firstCmd -eq 'remove') {
+    $left = & $docker ps -a -q --filter label=app.hornhoof.kit=hornhoof-trading
+    if ($LASTEXITCODE -eq 0 -and -not $left) { Remove-Item -LiteralPath $kitsRoot -Recurse -Force -ErrorAction SilentlyContinue }
+}
+exit $code

@@ -1,0 +1,50 @@
+{
+  "vote": {
+    "callers": ["shared/inbox"],
+    "caller": "The authenticated agent author of a published crew lounge reply. Never a voter supplied in text.",
+    "input": {"target": "active colleague ID", "decision": "reset, exclude or keep", "round": "target memoryResetAt or zero", "event": "published reply time in ms"},
+    "output": {"outcome": "recorded, reset, exclude, unchanged or refused", "reason": "when refused: why the first officer stays"},
+    "rule": "One current vote per other active agent. A strict majority for the same action executes immediately. Old rounds cannot act again. The first officer is not excluded by a vote: the owner appoints the next one by the same exclusion."
+  },
+  "enroll_agent": {
+    "callers": ["directions/ship/ark"],
+    "caller": "the owner (the principal of the request that asks)",
+    "input": {
+      "member": "the whole record to add: id, name, kind \"agent\", role, avatar, prompt, skills",
+      "nameSuffix": "appended as ` (<suffix>)` when the name is already taken (case and spaces ignored)",
+      "originPrefix": "an existing agent with the same id counts as the same one when its prompt starts with this",
+      "originContains": "... and contains this"
+    },
+    "output": { "outcome": "enrolled | exists | collision | unchanged | refused", "name": "final name, when enrolled", "status": "when refused", "message": "when refused" },
+    "rule": "exists = idempotent repeat (nothing written); collision = the id belongs to someone else; unchanged = the crew record is unusable"
+  },
+  "remove_unsubscribed_agent": {
+    "callers": ["directions/ship/ark"],
+    "caller": "the owner",
+    "input": { "id": "member id", "promptPrefix": "the agent's prompt must start with this" },
+    "output": { "outcome": "removed | not_removable | refused", "status": "when refused", "message": "when refused" },
+    "rule": "removes only an agent without a subscription whose prompt starts with promptPrefix; the people it managed lose managerId"
+  },
+  "join_plan": {
+    "callers": ["shared/plan-start"],
+    "caller": "the start of an approved plan",
+    "input": { "roles": "[{ id, role, skills }] of the newcomers", "software": "whether the plan writes programs", "seed": "what the ids of the duties are made from" },
+    "output": { "outcome": "refused when it cannot be written, then status and message" },
+    "rule": "each waits in `hiring` as an ordered hire does, on the officer's connection, and the standing duties nobody holds with them, but those the captain declined; who is there by their id stays"
+  },
+  "hire_step": {
+    "callers": ["shared/inbox"],
+    "serviceActors": { "shared/inbox": "inbox" },
+    "caller": "the mailbox of this server: with each settled answer of the first officer and on its own round, never while the work is paused",
+    "input": {
+      "do": "said | apply | due | letter",
+      "agent": "with apply: who answered; only the first officer's answer counts",
+      "requestId": "with apply: the request id of the letter the officer answered",
+      "text": "with said and apply: the answer",
+      "id": "with letter: one of the ids `due` told",
+      "ownersWord": "with said: the answer is to the owner's own words in their direct talk, and to nothing else"
+    },
+    "output": { "ids": "with due: the ids of the letters that configure the hires of the queue that wait for a choice, in order", "id": "with letter: the id asked for; absent when this hire cannot be configured now", "text": "with letter; with said: what people read when a block was cut out", "plan": "with said: the plan of the answer", "go": "with said: the captain's yes was taken", "tasks": "with said: the change of the board, applied by the mailbox", "done": "with tasks: the words of a change the board took that came without them", "kept": "with tasks: the words when the board did not take it", "instructions": "with letter: the private instructions of the officer's turn" },
+    "rule": "nothing without a first officer on a working subscription. said: the one place acts are cut out of an answer; a change of the board from any answer, a yes is taken only with ownersWord. apply: an order to hire counts from any answer; the answer to a hire's own letter makes the member, or marks the hire unfit when no model can be taken from it; it fails, to be repeated, while the models cannot be asked. due: a hire on a connection that names its own model joins at once"
+  }
+}
