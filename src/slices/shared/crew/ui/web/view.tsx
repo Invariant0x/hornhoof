@@ -1,5 +1,5 @@
 import { useComputerMove } from "./computerMove";
-import { Button, CutFrame, Notice, Select, Tabs } from "#controls";
+import { Button, CutFrame, Notice, SearchField, Select, Tabs } from "#controls";
 import { useCopy } from "#locale";
 import { connectionCopy } from "./connectCopy";
 import { skillIds } from "./skills";
@@ -675,16 +675,7 @@ export default function View({
                   !!onInvite && tab === "members" && screen === "list" && canAdd && !emptyCrew
                 }
               >
-                <label>
-                  <Search />
-                  <input
-                    aria-label={words.search}
-                    placeholder={words.search}
-                    type="search"
-                    value={query}
-                    onChange={(e) => search(e.target.value)}
-                  />
-                </label>
+                <SearchField label={words.search} value={query} onChange={search} />
                 {screen === "list" && (
                   <div className={styles.groupBy}>
                     <Select

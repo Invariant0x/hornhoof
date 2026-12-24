@@ -1,8 +1,8 @@
-import { Button, CutFrame, Modal } from "#controls";
+import { CloseButton, CutFrame, Modal } from "#controls";
 import { useCrewCopy } from "./crewCopy";
 import { useState, type DragEvent } from "react";
 import type { Directory, Member } from "@contract";
-import { Check, X } from "lucide-react";
+import { Check } from "lucide-react";
 import { moveMember, resetSettings, type Destination } from "./directory";
 import { useCopy } from "#locale";
 import { profileCopy } from "./profileCopy";
@@ -190,9 +190,7 @@ export function Chooser({
             <small>{title}</small>
             <strong>{name}</strong>
           </span>
-          <Button variant="ghost" aria-label={words.closeChooser} onClick={cancel}>
-            <X />
-          </Button>
+          <CloseButton label={words.closeChooser} onClick={cancel} />
         </header>
         <div className={css.options}>
           {targets.map((target) => (

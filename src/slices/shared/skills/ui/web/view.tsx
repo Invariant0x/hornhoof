@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { Blocks, Play, Plus, RefreshCw, Search, ShieldCheck, Trash2 } from "lucide-react";
+import { Blocks, Play, Plus, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
 import type { Directory, Feature } from "@contract";
-import { Badge, Button, CutFrame, Field, Notice, Select, useInitialLoad, type SelectOption, Loading } from "#controls";
+import { Badge, Button, CutFrame, Field, Notice, SearchField, Select, Tabs, useInitialLoad, type SelectOption, Loading } from "#controls";
 import { useCopy, useLocale, type Language } from "#locale";
 import {
   DEFAULT_ENDPOINT,
@@ -624,17 +624,7 @@ export default function Skills({
       )}
 
       <div className={styles.toolbar}>
-        <div className={styles.searchWrap}>
-          <Search aria-hidden />
-          <input
-            type="search"
-            className={styles.searchInput}
-            value={search}
-            onChange={(e) => setSearch(e.currentTarget.value)}
-            placeholder={t.searchPlaceholder}
-            aria-label={t.searchPlaceholder}
-          />
-        </div>
+        <SearchField label={t.searchPlaceholder} value={search} onChange={setSearch} />
         <Select
           value={agentFilter}
           onChange={setAgentFilter}
@@ -652,7 +642,7 @@ export default function Skills({
 
       <div className={styles.workspace}>
         <div className={styles.pane}>
-          <div className={styles.tabs} role="tablist" aria-label={t.heading}>
+          <Tabs aria-label={t.heading}>
             {(
               [
                 ["skills", `${t.tabSkills} (${filteredSkills.length})`],
@@ -660,18 +650,11 @@ export default function Skills({
                 ["prompt", t.tabPrompt],
               ] as const
             ).map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                role="tab"
-                className={styles.tab}
-                aria-selected={tab === id}
-                onClick={() => setTab(id)}
-              >
+              <button key={id} type="button" aria-pressed={tab === id} onClick={() => setTab(id)}>
                 {label}
               </button>
             ))}
-          </div>
+          </Tabs>
 
           {tab === "skills" && (
             <div className={styles.list}>

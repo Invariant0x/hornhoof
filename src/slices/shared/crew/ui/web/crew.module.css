@@ -207,20 +207,6 @@
   flex: 1;
   position: relative;
 }
-.tools label svg {
-  position: absolute;
-  top: 50%;
-  left: 12px;
-  color: var(--soft);
-  transform: translateY(-50%);
-  pointer-events: none;
-}
-.tools input {
-  padding-left: 38px;
-}
-.tools input::-webkit-search-cancel-button {
-  cursor: pointer;
-}
 .list,
 .detail {
   overflow: auto;
@@ -552,6 +538,8 @@
 .feedback button {
   color: var(--soft);
   width: 34px;
+  min-height: 0;
+  padding: 0;
   justify-content: center;
 }
 .editor {
@@ -615,12 +603,6 @@
   }
   .panel[data-active="false"] .columns {
     padding-top: 10px;
-  }
-  .panel[data-active="false"] .tools input {
-    padding-left: 31px;
-  }
-  .panel[data-active="false"] .tools label:first-child svg {
-    left: 8px;
   }
   .duty,
   .usage {
@@ -692,9 +674,6 @@
   .panel .button,
   .panel .primary {
     min-height: 42px;
-  }
-  .tools input {
-    font-size: 16px;
   }
   .head h3,
   .editor h3 {

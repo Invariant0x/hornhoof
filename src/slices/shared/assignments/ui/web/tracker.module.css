@@ -147,7 +147,6 @@
   justify-content: space-between;
   z-index: 2;
 }
-.search,
 .form input:not([type="checkbox"]),
 .form textarea {
   background: #0a1522;
@@ -157,35 +156,11 @@
   min-width: 0;
   width: 100%;
 }
-.search {
-  color: var(--soft);
-  padding: 0 0 0 12px;
+.tools .search {
+  min-height: 38px;
   min-width: 100px;
   flex: 1;
   max-width: 415px;
-}
-.search input {
-  border: 0;
-  background: none;
-  appearance: none;
-  outline: none;
-  min-width: 0;
-  display: block;
-  width: 100%;
-  height: 36px;
-  color: var(--ink);
-}
-.search input::placeholder {
-  color: #829db2;
-}
-.search input::-webkit-search-cancel-button {
-  appearance: none;
-}
-.search:focus-within {
-  border-color: var(--ice);
-}
-.search input:focus-visible {
-  outline: none;
 }
 .filters {
   gap: 8px;
@@ -673,7 +648,7 @@
     --edge: #568bb0;
     --face: #23506b;
   }
-  .search {
+  .tools .search {
     max-width: none;
   }
   .filters {
@@ -801,8 +776,7 @@
   .panel h2 {
     font-size: 19px;
   }
-  .form :is(input, textarea),
-  .search input {
+  .form :is(input, textarea) {
     font-size: 16px;
   }
   .filters[data-open="true"] {

@@ -4,7 +4,7 @@ export { Typing } from "./Typing";
 export { useInitialLoad, useViewState } from "./viewState";
 export { useViewActions, viewActions, type ActionState, type Revisioned, type ViewRead } from "./viewActions";
 import { Children, createElement, isValidElement, useState, type ComponentPropsWithRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type TextareaHTMLAttributes } from "react";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronRight, X } from "lucide-react";
 import styles from "./controls.module.css";
 import { useCopy } from "#locale";
 import { submitSecret } from "./secret";
@@ -28,6 +28,10 @@ export function Button({ variant = "secondary", type = "button", className = "",
   const parts = Children.toArray(props.children);
   const worded = parts.some((part) => typeof part === "string") && parts.some(isValidElement);
   return <CutFrame as="button" type={type} className={styles.button + " " + className} data-tone={variant} data-worded={worded || undefined} {...props} />;
+}
+/** The cross that closes a panel, a line or a choice; `label` is what it closes in words. */
+export function CloseButton({ label, ...props }: Omit<ButtonProps, "children" | "variant"> & { label: string }) {
+  return <Button variant="ghost" aria-label={label} {...props}><X aria-hidden /></Button>;
 }
 type FieldProps = { label: string; hint?: ReactNode; className?: string } & (
   | ({ multiline?: false } & Omit<InputHTMLAttributes<HTMLInputElement>, "className">)

@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
-import { Check, ChevronDown, PencilLine, Plus, Search } from "lucide-react";
-import { Button, Field, Notice, Select, Checkbox } from "#controls";
+import { Check, ChevronDown, PencilLine, Plus } from "lucide-react";
+import { Button, Field, Notice, Select, Checkbox, SearchField } from "#controls";
 import { useCopy, useLocale, type Language } from "#locale";
 import type { Member } from "@contract";
 import { uid } from "./catalog";
@@ -41,17 +41,7 @@ export function InstructionBase({ member, patch, rulesOpen = false, officerId }:
   if (draft) return <SkillEditor draft={draft} problem={problem} edit={edit} save={save} />;
   return (
     <div className={s.base}>
-      <div className={s.find}>
-        <Search aria-hidden />
-        <input
-          type="search"
-          placeholder={text.search}
-          aria-label={text.search}
-          value={query}
-          onChange={(e) => search(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && e.preventDefault()}
-        />
-      </div>
+      <SearchField label={text.search} value={query} onChange={search} onKeyDown={(e) => e.key === "Enter" && e.preventDefault()} />
       <Profiles member={member} patch={patch} profiles={found.profiles} language={language} officerId={officerId} />
       <Skills member={member} patch={patch} skills={found.skills} start={start} searching={!!query.trim()} initiallyOpen={rulesOpen} />
       {!found.profiles.length && !found.skills.length && <p className={s.hint}>{text.noResults}</p>}

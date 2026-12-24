@@ -51,14 +51,12 @@
     sans-serif;
   color: #d7efff;
 }
-.close {
-  background: transparent;
+button.close {
+  min-height: 0;
   display: grid;
   place-items: center;
   color: #abd2e5;
-  border: none;
   padding: 7px;
-  cursor: pointer;
 }
 .progress {
   display: grid;

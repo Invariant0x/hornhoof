@@ -1,15 +1,9 @@
-.photo {
-  display: grid;
-  place-items: center;
-  flex: none;
+/* The platform's portrait in this list's size, weight and corner. */
+span.photo {
   width: var(--portrait, 44px);
   height: var(--portrait, 44px);
-  background: linear-gradient(135deg, #265362, #122e40);
-  color: #b7eeff;
-  font:
-    550 var(--initial, 17px)/1 Tektur,
-    sans-serif;
-  clip-path: var(--cut);
+  font: 550 var(--initial, 17px)/1 Tektur, sans-serif;
+  --ui-cut: var(--cut, none);
 }
 .roster {
   --columns: 1.25fr 0.82fr 0.8fr 0.94fr 1.7fr;
@@ -82,7 +76,9 @@
 }
 .member[data-agent="true"] .photo {
   --initial: 32px;
-  background-color: #0c1823;
+}
+.member[data-agent="true"] .photo > span,
+.member[data-agent="true"] .photo::before {
   box-shadow: inset 0 -9px 22px #08132244;
 }
 .member[data-agent="true"] .photo svg {
@@ -626,7 +622,7 @@
   text-overflow: ellipsis;
 }
 .chips .chip .photo {
-  clip-path: polygon(0 5px, 5px 0, 100% 0, 100% calc(100% - 5px), calc(100% - 5px) 100%, 0 100%);
+  --ui-cut: polygon(0 5px, 5px 0, 100% 0, 100% calc(100% - 5px), calc(100% - 5px) 100%, 0 100%);
 }
 .chips .chip:disabled {
   opacity: 1;

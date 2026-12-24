@@ -1,8 +1,8 @@
-import { Fragment, useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { Fragment, useEffect, useRef, useState, type DragEvent, type ReactNode, type RefObject } from "react";
 import { mayMark, type ReadMarks } from "./readMarks";
 import { answered, type DeliveryNotes } from "./deliveryNotes";
-import { MessagesSquare, RotateCw, SendHorizontal, SquareTerminal, UserMinus } from "lucide-react";
-import { Button, CutFrame, DayLabel, MemberSettingsIcon, MessageFoot, ReceiptMark, Typing, Markdown, dayStarts } from "#controls";
+import { MessagesSquare, SendHorizontal, SquareTerminal, UserMinus } from "lucide-react";
+import { Button, CutFrame, DayLabel, MemberSettingsIcon, MessageFoot, ReceiptMark, Typing, Portrait, Loading, Markdown, dayStarts } from "#controls";
 import { useCopy } from "#locale";
 import { LETTER_CODES, split, type MediaPorts } from "./attachments";
 import { author, keyOf, type ChatStore, type Contact, type Group, type Line, type ThreadKey } from "./workChatState";
@@ -10,6 +10,7 @@ import { BackButton, Face } from "./WorkChatList";
 import { Files, Tray, pasteLink } from "./WorkChatMedia";
 import { VoiceReply } from "./VoiceReply";
 import { micInstead } from "./voicePress";
+import { Entry } from "./Entry";
 import { useAtEnd } from "./atEnd";
 import { workChatCopy } from "./workChatCopy";
 import { mediaCopy } from "./mediaCopy";
@@ -93,9 +94,7 @@ function GroupHead(p: DialogProps & { group: Group; mention?: (name: string) => 
   return (
     <header className={s.head} tabIndex={-1}>
       <BackButton onBack={p.onBack} />
-      <span className={s.face} aria-hidden>
-        <MessagesSquare />
-      </span>
+      <Portrait name="" className={s.face}><MessagesSquare /></Portrait>
       <span className={s.who}>
         <strong>{p.group.name}</strong>
         {p.mention && names.length ? (
@@ -202,15 +201,8 @@ function Feed({ id, store, whose, contacts, media, marks, notes, waiting, writin
   const days = dayStarts(thread.messages ?? []);
   return (
     <div {...box} className={s.feed} role="log" aria-live="polite">
-      {!thread.messages && (thread.loading || !thread.error) && <p className={s.placeholder}>{t.loading}</p>}
-      {thread.error === "load" && (
-        <p className={s.placeholder} role="alert">
-          {t.loadError}{" "}
-          <button type="button" className={s.link} onClick={() => void store.load(id)}>
-            <RotateCw aria-hidden />
-            {t.retry}
-          </button>
-        </p>
+      {(thread.error === "load" || (!thread.messages && (thread.loading || !thread.error))) && (
+        <Loading text={t.loading} error={thread.error === "load" && t.loadError} onRetry={() => void store.load(id)} />
       )}
       {thread.messages?.length === 0 && !thread.loading && !thread.error && (
         <figure className={s.welcome}>
@@ -274,7 +266,7 @@ function Bubble({ line, whose, contacts, thread, media, notes, hasAnswer, owned 
   }, [hasAnswer, ids, asked, thread]);
   return (
     <div className={s.row} data-who={line.who} data-owned={owned}>
-      {by.kind !== "me" && <Portrait line={line} whose={whose} contacts={contacts} outsider={by.kind === "outsider"} />}
+      {by.kind !== "me" && <LineFace line={line} whose={whose} contacts={contacts} outsider={by.kind === "outsider"} />}
       <CutFrame as="div" className={s.bubble} data-who={line.who} data-outsider={by.kind === "outsider" || undefined}>
         {by.kind === "me" ? (
           <span className={s.sr}>{t.you + ": "}</span>
@@ -298,7 +290,7 @@ function Bubble({ line, whose, contacts, thread, media, notes, hasAnswer, owned 
 }
 
 /** The agent's own picture, or initials for a person and for a line from outside the group. */
-function Portrait({ line, whose, contacts, outsider }: { line: Line; whose: Whose; contacts: Contacts; outsider: boolean }) {
+function LineFace({ line, whose, contacts, outsider }: { line: Line; whose: Whose; contacts: Contacts; outsider: boolean }) {
   const id = line.who === "agent" ? line.agentId : line.who === "mira" ? whose.direct : undefined;
   const contact = !outsider && id ? contacts[id] : undefined;
   const name = outsider ? "?" : line.who === "person" ? line.name : (contact?.name ?? id ?? "?");
@@ -326,31 +318,21 @@ function Composer({ input, id, store, paused, actions, hidden }: ComposerProps) 
   const mic = micInstead({ held, draft: thread.draft, files: thread.files.length, can: can && !thread.sending });
   const refused = thread.error === "send" ? fileRefusal(thread.code, m) : undefined;
   const send = () => void store.send(id);
-  const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-      e.preventDefault();
-      send();
-    }
-  };
   return (
     <footer className={s.composer}>
       {paused && <p className={s.notice} role="status">{t.paused}</p>}
       {refused && <p className={s.notice} role="alert">{refused}</p>}
       {actions && <div className={s.actions}>{actions}</div>}
-      <div className={s.entry}>
-        <Tray id={id} store={store} />
-        <textarea
-          ref={input}
-          rows={1}
-          value={thread.draft}
-          disabled={paused}
-          placeholder={t.input}
-          aria-label={t.input}
-          onChange={(e) => store.draft(id, e.target.value)}
-          onKeyDown={onKey}
-          onPaste={pasteLink(store, id)}
-        />
-        {mic && !hidden ? (
+      <Entry
+        className={s.entry}
+        ref={input}
+        value={thread.draft}
+        disabled={paused}
+        placeholder={t.input}
+        onChange={(e) => store.draft(id, e.target.value)}
+        onPaste={pasteLink(store, id)}
+        send={send}
+        voice={mic && !hidden && (
           <VoiceReply
             key={id}
             disabled={!thread.messages || thread.loading || paused}
@@ -358,12 +340,15 @@ function Composer({ input, id, store, paused, actions, hidden }: ComposerProps) 
             onSend={(file) => store.sendVoice(id, file)}
             onLost={(file) => store.keepRecording(id, file)}
           />
-        ) : (
+        )}
+        button={
           <Button variant="primary" className={s.send} aria-label={t.send} disabled={!store.canSend(id)} onClick={send}>
             <SendHorizontal aria-hidden />
           </Button>
-        )}
-      </div>
+        }
+      >
+        <Tray id={id} store={store} />
+      </Entry>
     </footer>
   );
 }

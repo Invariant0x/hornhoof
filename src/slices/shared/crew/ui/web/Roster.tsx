@@ -1,4 +1,4 @@
-import { Button, CutFrame } from "#controls";
+import { Button, CutFrame, Portrait as Face } from "#controls";
 import { rowStatus, displayName, displayProvider, signsIn } from "./catalog";
 import { avatarFor } from "./avatars";
 import { useCrewCopy, type CrewWords } from "./crewCopy";
@@ -16,7 +16,6 @@ import {
   Layers3,
   Monitor,
   Server,
-  UserRound,
 } from "lucide-react";
 import {
   agentsOnMachine,
@@ -67,35 +66,11 @@ export function Portrait({
       ? (avatar?.image ?? (ignoreFallback ? undefined : profile?.image))
       : undefined);
   const position = custom ? undefined : (avatar?.position ?? profile?.position);
-  const initials = member.name
-    .trim()
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((s) => s[0])
-    .join("")
-    .toLocaleUpperCase("ru");
-  const face = (
-    <span
-      className={css.photo}
-      aria-hidden
-      style={
-        image
-          ? {
-              backgroundImage: "url(" + JSON.stringify(image) + ")",
-              backgroundSize: position
-                ? member.avatar !== undefined
-                  ? "500% 500%"
-                  : "300% 300%"
-                : "cover",
-              backgroundPosition: position ?? "50% 50%",
-            }
-          : undefined
-      }
-    >
-      {!image && (member.kind === "agent" ? <Bot /> : initials || <UserRound />)}
-    </span>
+  return (
+    <Face name={member.name} image={image} position={position} sheet={member.avatar === undefined ? "300%" : "500%"} className={css.photo}>
+      {member.kind === "agent" ? <Bot /> : undefined}
+    </Face>
   );
-  return face;
 }
 
 /** A limit bar with the project's threshold on it: a mark, or the handle that drags it. */
