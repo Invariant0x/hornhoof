@@ -135,7 +135,7 @@ fn check_name_free(store: &DepartmentsStore, name: &str) -> Result<(), ModelErro
     if store.departments.iter().any(|d| fold_name(&d.name) == key) {
         return Err(ModelError::Conflict(
             "duplicate_name",
-            "Отдел с таким названием уже существует".into(),
+            "A department with this name already exists".into(),
         ));
     }
     Ok(())
@@ -149,7 +149,7 @@ pub(super) fn create_department(
     if store.departments.len() >= MAX_DEPARTMENTS {
         return Err(ModelError::Conflict(
             "limit_reached",
-            "Достигнут предел числа отделов".into(),
+            "The limit of departments is reached".into(),
         ));
     }
     let name = department_name(&draft.name)?;

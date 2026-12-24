@@ -30,35 +30,35 @@ struct Failure(StatusCode, &'static str);
 impl Failure {
     const NAME: Self = Self(
         StatusCode::BAD_REQUEST,
-        "Укажите имя из 1–63 строчных латинских букв, цифр и одиночных дефисов внутри имени.",
+        "Enter a name of 1–63 lowercase Latin letters, digits and single hyphens inside the name.",
     );
     const LOCKED: Self = Self(
         StatusCode::SERVICE_UNAVAILABLE,
-        "Не удалось прочитать адрес. Проверьте исходный ключ защиты установки.",
+        "Couldn't read the address. Check the installation's original protection key.",
     );
     const MISSING_KEY: Self = Self(
         StatusCode::SERVICE_UNAVAILABLE,
-        "Не настроен ключ защиты внешнего адреса. Проверьте установку сервера.",
+        "The external address protection key is not set. Check the server installation.",
     );
     const LOCAL: Self = Self(
         StatusCode::SERVICE_UNAVAILABLE,
-        "Не удалось подготовить защищённое подключение.",
+        "Couldn't prepare the protected connection.",
     );
     const SAVE: Self = Self(
         StatusCode::INSUFFICIENT_STORAGE,
-        "Не удалось сохранить состояние внешнего доступа.",
+        "Couldn't save the external access state.",
     );
     const CLIENT: Self = Self(
         StatusCode::SERVICE_UNAVAILABLE,
-        "Недоступен компонент frpc или хранилище доверенных сертификатов.",
+        "The frpc component or the trusted certificate store is unavailable.",
     );
     const REMOTE: Self = Self(
         StatusCode::BAD_GATEWAY,
-        "Сервис адресов Hornhoof недоступен. Повторите попытку позже.",
+        "The Hornhoof address service is unavailable. Try again later.",
     );
     const START: Self = Self(
         StatusCode::SERVICE_UNAVAILABLE,
-        "Не удалось подключиться к адресу проекта. Повторяем подключение.",
+        "Could not connect to the project address. Reconnecting.",
     );
 }
 
@@ -138,7 +138,7 @@ impl<G: Gateway> Controller<G> {
             if matches!(action, Action::Enable(_)) {
                 return Err(Failure(
                     StatusCode::CONFLICT,
-                    "Адрес назначен администратором.",
+                    "The address was assigned by the administrator.",
                 ));
             }
             return Ok(Status {
@@ -238,7 +238,7 @@ async fn run<G: Gateway>(
     action: Action,
 ) -> Result<Json<Status>> {
     if access.user.is_none() {
-        return Err(Failure(StatusCode::UNAUTHORIZED, "Войдите в проект."));
+        return Err(Failure(StatusCode::UNAUTHORIZED, "Sign in to the project"));
     }
     // Closing a tab during a reservation must not drop its key or leave
     // a partially completed release. Each transaction has bounded I/O.

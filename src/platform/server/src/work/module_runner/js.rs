@@ -18,8 +18,8 @@ use std::{
 
 const ACCEPT_TEXT: &str = "text/*, application/json, application/xml, */*;q=0.5";
 const ACCEPT_JSON: &str = "application/json, text/plain;q=0.5, */*;q=0.1";
-const URL_TYPE_ERROR: &str = "URL должен быть строкой";
-const INVALID_JSON_ERROR: &str = "Ответ не является корректным JSON";
+const URL_TYPE_ERROR: &str = "The URL must be a string";
+const INVALID_JSON_ERROR: &str = "The response is not valid JSON";
 
 type SafeIntrinsics = (
     intrinsic::Date,
@@ -62,8 +62,7 @@ fn run_script_inner(
     let timed_out = Rc::new(Cell::new(false));
     let interrupt_flag = timed_out.clone();
 
-    let runtime =
-        Runtime::new().map_err(|_| "Не удалось инициализировать среду выполнения JS".to_owned())?;
+    let runtime = Runtime::new().map_err(|_| "Could not start the JS runtime".to_owned())?;
     runtime.set_memory_limit(JS_MEMORY_LIMIT_BYTES);
     runtime.set_max_stack_size(JS_MAX_STACK_BYTES);
     runtime.set_gc_threshold(JS_GC_THRESHOLD_BYTES);
@@ -79,7 +78,7 @@ fn run_script_inner(
     let context = Context::builder()
         .with::<SafeIntrinsics>()
         .build(&runtime)
-        .map_err(|_| "Не удалось создать контекст выполнения JS".to_owned())?;
+        .map_err(|_| "Could not create the JS execution context".to_owned())?;
 
     let fetcher = Rc::new(RefCell::new(fetcher));
     let result = context
@@ -134,7 +133,7 @@ fn await_promise<'js>(
                 timed_out.set(true);
                 Err(TIMEOUT_MESSAGE.into())
             } else {
-                Err("Скрипт завершился с незавершённым Promise".into())
+                Err("The script ended with a pending Promise".into())
             }
         }
         Err(err) => Err(format_js_error(ctx, err, deadline, timed_out)),
@@ -237,16 +236,15 @@ fn stringify_output<'js>(
         .map_err(|err| format_js_error(ctx, err, deadline, timed_out))?;
 
     let Some(js_str) = encoded else {
-        return Err("Результат скрипта не сериализуется в JSON".into());
+        return Err("The script result cannot be serialized to JSON".into());
     };
     let text = js_str
         .to_string()
-        .map_err(|_| "Результат скрипта содержит некорректную строку UTF-8".to_owned())?;
+        .map_err(|_| "The script result contains an invalid UTF-8 string".to_owned())?;
     if text.len() > MAX_OUTPUT_BYTES {
-        return Err("Результат скрипта превышает допустимый размер (128 КиБ)".into());
+        return Err("The script result is larger than allowed (128 KiB)".into());
     }
-    serde_json::from_str(&text)
-        .map_err(|_| "Результат скрипта не является корректным JSON".to_owned())
+    serde_json::from_str(&text).map_err(|_| "The script result is not valid JSON".to_owned())
 }
 
 fn format_js_error(
@@ -260,7 +258,7 @@ fn format_js_error(
         return TIMEOUT_MESSAGE.into();
     }
     if !matches!(err, JsError::Exception) {
-        return sanitize_error(&format!("Ошибка выполнения скрипта: {err}"));
+        return sanitize_error(&format!("The script failed: {err}"));
     }
     let caught = ctx.catch();
     extract_exception_message(&caught)
@@ -284,7 +282,7 @@ fn extract_exception_message(value: &JsValue<'_>) -> String {
             }
             (Some(n), _) if !n.is_empty() => sanitize_error(&n),
             (_, Some(m)) if !m.is_empty() => sanitize_error(&m),
-            _ => "Ошибка выполнения скрипта".into(),
+            _ => "The script failed".into(),
         };
     }
     if let Some(s) = value.as_string() {
@@ -296,5 +294,5 @@ fn extract_exception_message(value: &JsValue<'_>) -> String {
     } else if let Some(b) = value.as_bool() {
         return b.to_string();
     }
-    "Ошибка выполнения скрипта".into()
+    "The script failed".into()
 }

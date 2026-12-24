@@ -14,10 +14,10 @@ use tokio::time::timeout;
 const DEFAULT_BIN: &str = "/usr/local/bin/codex";
 const CLI_TIMEOUT: Duration = Duration::from_secs(25);
 
-const MSG_NOT_INSTALLED: &str = "Codex CLI не установлен";
-const MSG_PREPARE: &str = "Не удалось подготовить каталог провайдера";
-const MSG_TIMEOUT: &str = "Codex CLI не ответил вовремя";
-const MSG_RUN: &str = "Не удалось запустить Codex CLI";
+const MSG_NOT_INSTALLED: &str = "Codex CLI is not installed";
+const MSG_PREPARE: &str = "Could not prepare the provider's folder";
+const MSG_TIMEOUT: &str = "Codex CLI did not answer in time";
+const MSG_RUN: &str = "Could not start Codex CLI";
 /// A private folder (mode 0700) at `path`, made when it is missing. `path` is built from a provider grant
 /// ([`grant_of`]); any other path is refused, and so is a link or a file standing there.
 pub(super) fn private_dir(path: &Path) -> Result<(), String> {

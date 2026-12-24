@@ -12,7 +12,7 @@ static ROLES: LazyLock<Vec<String>> = LazyLock::new(|| {
 const DEFAULT: &str = "mira";
 
 /// What an exclusion of the first officer answers when nobody takes the place.
-pub(crate) const NO_SUCCESSOR: &str = "Старпома исключают только вместе с назначением нового";
+pub(crate) const NO_SUCCESSOR: &str = "The first officer is removed only when a new one is named";
 
 pub(crate) fn officers_role(role: &Value) -> bool {
     role.as_str()
@@ -135,7 +135,9 @@ pub(crate) fn succeed(
                 .and_then(|m| m["name"].as_str())
                 .or(next)
                 .unwrap_or_default();
-            Err(format!("Старпомом станет {name}: выберите этого агента"))
+            Err(format!(
+                "{name} will become the first officer: choose that agent"
+            ))
         }
     }
 }

@@ -91,7 +91,7 @@ struct HandIn {
     commit: Option<String>,
 }
 
-const HAND_IN_FORMAT: &str = "Проверьте сведения о сдаче работы";
+const HAND_IN_FORMAT: &str = "Check the hand-in details";
 
 /// A hand-in's shape: one of the three outcomes, a reason that is a short code, a commit that is a short
 /// name without spaces.
@@ -326,7 +326,7 @@ pub(super) fn save(
                 .is_some_and(|rows| rows.iter().any(|row| !row.is_object()))
         })
     {
-        return Err("Проверьте формат задач и подцелей");
+        return Err("Check the format of tasks and subgoals");
     }
     // The count of given-up letters is the server's own: whatever another writer sends is not taken.
     if actor.id != TICK_ACTOR {
@@ -343,8 +343,8 @@ pub(super) fn save(
             }
         }
     }
-    let record: Record =
-        serde_json::from_value(value.clone()).map_err(|_| "Проверьте список задач и подцелей")?;
+    let record: Record = serde_json::from_value(value.clone())
+        .map_err(|_| "Check the list of tasks and subgoals")?;
     let previous = outputs(old);
     let results = outputs(&value);
     let statuses = states(old);
@@ -355,7 +355,7 @@ pub(super) fn save(
         .filter_map(|item| Some((item["id"].as_str()?, item["reason"].as_str().unwrap_or(""))))
         .collect();
     if !actor.owner && !same_outputs(&previous, &results) {
-        return Err("Результат работы агента меняет владелец");
+        return Err("Only the owner changes an agent's work result");
     }
     if !actor.owner {
         // Only the project owner removes a task: it would take its work with it.
@@ -366,15 +366,15 @@ pub(super) fn save(
             .filter_map(|item| item["id"].as_str())
             .collect();
         if statuses.keys().any(|id| !kept.contains(id)) {
-            return Err("Задачу удаляет владелец проекта");
+            return Err("Only the project owner deletes a task");
         }
     }
     if record.scope.trim().is_empty() || record.scope.len() > 640 {
-        return Err("Не указан проект");
+        return Err("The project is missing");
     }
     if !actor.owner {
         if old.get("scope") != value.get("scope") {
-            return Err("Цель задаёт владелец");
+            return Err("Only the owner sets the goal");
         }
         // A legacy document and an explicit empty list both mean no subgoals.
         let empty = Vec::new();
@@ -387,7 +387,7 @@ pub(super) fn save(
             .and_then(Value::as_array)
             .unwrap_or(&empty);
         if before != after {
-            return Err("Подцели меняет владелец");
+            return Err("Only the owner changes subgoals");
         }
     }
     // Older clients used the mutable objective title as a reward namespace.
@@ -409,11 +409,11 @@ pub(super) fn save(
             || goal.reason.trim().is_empty()
             || goal.reason.chars().count() > 1200
         {
-            return Err("Проверьте код, название и назначение подцели");
+            return Err("Check the subgoal's code, name and purpose");
         }
     }
     if record.items.len() > 500 {
-        return Err("Слишком много задач");
+        return Err("Too many tasks");
     }
     let stamp = now_ms().max(1);
     let mut pass = acceptance::BoardPass::begin(old, &value);
@@ -425,7 +425,7 @@ pub(super) fn save(
             .as_deref()
             .is_some_and(|id| !goals.contains(id))
         {
-            return Err("Подцель для задачи не найдена");
+            return Err("The task's subgoal is not found");
         }
         if task.id.trim().is_empty()
             || task.id.len() > 100
@@ -452,7 +452,7 @@ pub(super) fn save(
                     || m.at == 0
             })
         {
-            return Err("Проверьте название, статус и исполнителей");
+            return Err("Check the name, status and assignees");
         }
         let _ = (task.difficulty, task.tries);
         if task.hand_in.as_ref().is_some_and(|h| !hand_in_ok(h)) {
@@ -467,7 +467,7 @@ pub(super) fn save(
                     .get(task.id.as_str())
                     .is_none_or(|r| r.trim().is_empty()))
         {
-            return Err("Укажите причину ожидания");
+            return Err("Give the reason for waiting");
         }
         if (task.status == "cancelled" || was == Some("cancelled"))
             && !cancel_ok(
@@ -479,11 +479,11 @@ pub(super) fn save(
             )
         {
             return Err(
-                "Отменить можно только ожидающую задачу без результата. Сначала верните отменённую задачу в очередь.",
+                "Only a waiting task without a result can be cancelled. Return a cancelled task to the queue first.",
             );
         }
         if let Some(raw) = results.get(task.id.as_str()) {
-            let output = task.output.ok_or("Не указан результат работы")?;
+            let output = task.output.ok_or("The work result is missing")?;
             let changed = previous
                 .get(task.id.as_str())
                 .is_none_or(|p| core(p) != core(raw));
@@ -497,7 +497,7 @@ pub(super) fn save(
                 || !(1..=8_640_000_000_000_000).contains(&output.at)
                 || (changed && !task.owner_ids.contains(&output.agent_id))
             {
-                return Err("Проверьте результат работы, автора и время");
+                return Err("Check the work result, author and time");
             }
         }
         pass.validate_and_stamp(acceptance::StampInput {
@@ -1120,7 +1120,7 @@ mod tests {
         for bad in [None, Some(""), Some("   ")] {
             assert_eq!(
                 save(&owner, &project(), blocked(bad)).err(),
-                Some("Укажите причину ожидания"),
+                Some("Give the reason for waiting"),
                 "{bad:?}"
             );
         }
@@ -1187,7 +1187,7 @@ mod tests {
         without["items"].as_array_mut().unwrap().remove(1);
         assert_eq!(
             save(&me, &board, without.clone()).err(),
-            Some("Задачу удаляет владелец проекта")
+            Some("Only the project owner deletes a task")
         );
         assert!(save(&user(true), &board, without).is_ok());
         // Cancelling and returning are any member's, whoever's task it is.

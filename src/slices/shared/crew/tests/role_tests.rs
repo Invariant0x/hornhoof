@@ -2,7 +2,7 @@
 use super::*;
 use serde_json::json;
 
-const WORD: &str = "Укажите роль сотрудника";
+const WORD: &str = "Give the member a role";
 
 fn owner() -> Principal {
     Principal {

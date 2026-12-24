@@ -12,7 +12,7 @@ use serde_json::Value;
 
 /// The answer of a refused turn (409 `other_machine`, the reason F07 gives for its checks).
 pub(super) const WORKS_ELSEWHERE: &str =
-    "Этот сотрудник работает на другой машине: здесь его ход не выполняется";
+    "This member works on another machine: their turn is not run here";
 
 /// Is a turn or a terminal of `agent` to be refused here, by `crew` (the record `shared/crew`)? Yes for an agent
 /// bound to another machine, and for one the crew binds to none (no name or role, a subscription that is off, two

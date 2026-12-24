@@ -257,7 +257,7 @@ pub async fn begin(dir: &Directory, source: &JoinSource) -> Begun {
             let again = refusal == Error::UNREACHABLE
                 || (refusal == Error::TIMEOUT && parsed.fingerprint.is_some());
             dir.join_failed(&if refusal == Error::DOOR_KEY {
-                format!("ключ входа не тот, возьмите новую команду ({})", refusal.1)
+                format!("the join key is wrong, get a new command ({})", refusal.1)
             } else if again {
                 format!(
                     "the server cannot be reached, the line is kept and will be tried again ({})",

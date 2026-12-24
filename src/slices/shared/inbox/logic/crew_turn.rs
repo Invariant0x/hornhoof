@@ -36,7 +36,7 @@ const VOTE: &str = r#"
 To vote on a colleague's work: {"action":"crew_vote","target":"peer id","round":0,"decision":"reset","text":"brief public decision and reason"}, with the peer's id and round from "peers"; decision is reset, exclude or keep. A strict majority of all other active agents takes effect at once."#;
 
 const SHARE: &str = r#"
-Crew lounge (Курилка). To share a useful result with the crew, you can answer with a JSON object {"action":"crew","reply":"private answer","text":"separate public note"}: the note is public, the rest of this chat stays between you; "files":["ID or name"] beside "text" adds files meant for the whole crew."#;
+Crew lounge. To share a useful result with the crew, you can answer with a JSON object {"action":"crew","reply":"private answer","text":"separate public note"}: the note is public, the rest of this chat stays between you; "files":["ID or name"] beside "text" adds files meant for the whole crew."#;
 
 /// How every agent writes to people, whatever the chat came by; `voice` puts the name and role before it.
 const WRITING: &str = "Write to people as that living person in a messenger, in that voice, noticing first what your role answers for.
@@ -469,7 +469,7 @@ pub(in super::super) fn split(
         failure(
             StatusCode::BAD_REQUEST,
             "invalid",
-            "Для публикации нужны отдельный текст и ответ",
+            "Publishing needs a separate text and an answer",
         )
     };
     let files = files(&value);

@@ -1,3 +1,4 @@
+import { told } from "#api";
 import type { Directory, Member } from "@contract";
 
 export type RouteResult =
@@ -101,7 +102,7 @@ export function resolveRecipient(
       return {
         ok: false,
         reason: "self",
-        error: "Нельзя отправить сообщение самому себе",
+        error: told("You cannot send a message to yourself"),
       };
     }
     const target = byId.get(direct);
@@ -109,14 +110,14 @@ export function resolveRecipient(
       return {
         ok: false,
         reason: "recipient_not_found",
-        error: "Адресат не найден в составе команды",
+        error: told("The addressee is not in the team"),
       };
     }
     if (gone.has(target.id)) {
       return {
         ok: false,
         reason: "recipient_gone",
-        error: "Адресат исключён из команды",
+        error: told("The addressee was removed from the team"),
       };
     }
     return {
@@ -131,7 +132,7 @@ export function resolveRecipient(
     return {
       ok: false,
       reason: "no_intent",
-      error: "Не указано, решение это или уточнение",
+      error: told("It is not said whether this is a decision or a clarification"),
     };
   }
 
@@ -140,7 +141,7 @@ export function resolveRecipient(
     return {
       ok: false,
       reason: "sender_not_found",
-      error: "Отправитель не найден в составе команды",
+      error: told("The sender is not in the team"),
     };
   }
 
@@ -150,14 +151,14 @@ export function resolveRecipient(
       ok: false,
       reason: "cycle",
       cycle,
-      error: `Обнаружен цикл в иерархии руководства: ${cycle.join(" → ")}`,
+      error: told(`A loop in the chain of command: ${cycle.join(" → ")}`),
     };
   }
 
   const noRoute: RouteResult = {
     ok: false,
     reason: "no_route",
-    error: "Нет подтверждённого руководителя и действующего старпома",
+    error: told("There is no confirmed manager or acting first officer"),
   };
   if (!crew) return noRoute;
 

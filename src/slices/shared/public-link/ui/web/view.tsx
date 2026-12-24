@@ -86,8 +86,8 @@ export function Panel({ link, busy, issue, submit, refresh }: {
         </form>
       ) : link ? (
         <Address key={link.url} url={link.url} />
-      ) : <Loading text={tr("Проверяем адрес…")} error={issue && tr(issue)} onRetry={refresh} />}
-      {link && issue && <Notice error>{tr(issue)}</Notice>}
+      ) : <Loading text={tr("Проверяем адрес…")} error={issue} onRetry={refresh} />}
+      {link && issue && <Notice error>{issue}</Notice>}
     </Card>
   );
 }

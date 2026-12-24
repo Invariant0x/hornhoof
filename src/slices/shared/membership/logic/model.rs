@@ -14,17 +14,16 @@ const INVITE_SECONDS: u64 = 24 * 60 * 60;
 const MAX_PENDING: usize = 128;
 pub const BAD_LINK: Failure = Failure(
     StatusCode::FORBIDDEN,
-    "Проверьте адрес и ссылку. Если они верны, попросите новое приглашение.",
+    "Check the address and the link. If they are right, ask for a new invitation.",
 );
 pub const WRONG_ADDRESS: Failure = Failure(
     StatusCode::MISDIRECTED_REQUEST,
-    "Откройте приглашение по публичному адресу корабля.",
+    "Open the invitation at the ship's public address.",
 );
-pub const NO_ACCESS: Failure =
-    Failure(StatusCode::FORBIDDEN, "Действие доступно только владельцу.");
+pub const NO_ACCESS: Failure = Failure(StatusCode::FORBIDDEN, "Only the owner can do this.");
 pub const BUSY: Failure = Failure(
     StatusCode::TOO_MANY_REQUESTS,
-    "Слишком много попыток. Попробуйте через минуту.",
+    "Too many attempts. Try again in a minute.",
 );
 
 #[derive(Default)]
@@ -57,10 +56,7 @@ fn random<const N: usize>() -> Result<[u8; N]> {
 }
 
 pub fn email(input: &str) -> Result<String> {
-    let invalid = Failure(
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "Укажите адрес электронной почты.",
-    );
+    let invalid = Failure(StatusCode::UNPROCESSABLE_ENTITY, "Give an email address.");
     let value = input.trim().to_ascii_lowercase();
     let (local, domain) = value.split_once('@').ok_or(invalid)?;
     if value.len() > 254
@@ -90,7 +86,7 @@ pub fn profile(name: &str) -> Result<String> {
     if !(1..=64).contains(&name.chars().count()) || name.chars().any(char::is_control) {
         return Err(Failure(
             StatusCode::UNPROCESSABLE_ENTITY,
-            "Укажите имя до 64 символов.",
+            "Give a name of up to 64 characters.",
         ));
     }
     Ok(name.to_owned())
@@ -220,7 +216,7 @@ impl Membership {
         if user.email != email {
             return Err(Failure(
                 StatusCode::CONFLICT,
-                "Подтвердите новую почту по ссылке.",
+                "Confirm the new email with the link.",
             ));
         }
         let account = self
@@ -242,7 +238,7 @@ impl Membership {
         {
             return Err(Failure(
                 StatusCode::CONFLICT,
-                "Этот адрес уже используется.",
+                "This address is already in use.",
             ));
         }
         Ok(())
@@ -273,7 +269,7 @@ impl Membership {
         if self.accounts.iter().any(|a| a.email == email) {
             return Err(Failure(
                 StatusCode::CONFLICT,
-                "Сотрудник с этим адресом уже в команде.",
+                "A member with this address is already in the team.",
             ));
         }
         if self
@@ -283,13 +279,13 @@ impl Membership {
         {
             return Err(Failure(
                 StatusCode::CONFLICT,
-                "Ссылка уже выдана. Чтобы создать новую, отзовите действующую.",
+                "A link is already issued. To create a new one, revoke the current one.",
             ));
         }
         if self.invitations.len() >= MAX_PENDING {
             return Err(Failure(
                 StatusCode::CONFLICT,
-                "Слишком много приглашений. Отзовите ненужные ссылки.",
+                "Too many invitations. Revoke the links you do not need.",
             ));
         }
         let token = URL_SAFE_NO_PAD.encode(random::<32>()?);
@@ -327,7 +323,7 @@ impl Membership {
             None if self.new_installation() => Ok(()),
             None => Err(Failure(
                 StatusCode::CONFLICT,
-                "Владелец уже зарегистрирован. Войдите в профиль.",
+                "The owner is already registered. Sign in to the profile.",
             )),
             Some(token) => {
                 let digest = token_digest(token);
@@ -421,7 +417,7 @@ impl Links {
             if purpose == Purpose::Manual {
                 return Err(Failure(
                     StatusCode::CONFLICT,
-                    "Ссылка уже выдана. Отзовите её перед созданием новой.",
+                    "A link is already issued. Revoke it before creating a new one.",
                 ));
             }
             if purpose == Purpose::Login && previous.info.expires_at > now + LOGIN_SECONDS - 30 {

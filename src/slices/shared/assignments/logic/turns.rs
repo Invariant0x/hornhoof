@@ -6,7 +6,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
-const GONE: &str = "Ход по задаче не удался: письмо снято после трёх неудач или убрано из входящих";
+const GONE: &str = "The turn on the task failed: the letter was taken off after three failures or removed from the inbox";
 
 fn rows<'a>(record: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
     record[key].as_array().into_iter().flatten()
@@ -25,53 +25,38 @@ fn returns(task: &Value) -> u64 {
     task["returns"].as_u64().unwrap_or(0)
 }
 
-const REFUSED: &str = "Ответ агента не принят";
+const REFUSED: &str = "The agent's answer was not accepted";
 /// To the agent whose push of the own repository's base came after another's: said as git says it.
 const BASE_MOVED: &str = "Another task was merged into main before your push, so main did not take it; your task's branch is kept. Run `git fetch origin`, then `git checkout main && git merge origin/main`, and `git push origin main`, and return to your task with `git checkout task-";
-const UNKEPT: &str = "Результат не записан в репозиторий";
-/// Why a task's copy was not prepared (`path_of`), in the owner's words.
+const UNKEPT: &str = "The result was not written to the repository";
+/// Why a task's copy was not prepared (`path_of`), in words for the card.
 const NO_COPY: [(&str, &str); 5] = [
-    ("copy_key", "Ключ не подходит к репозиторию"),
-    ("copy_not_found", "Репозиторий не найден"),
-    ("copy_branch", "Такой ветки нет"),
-    ("copy_silent", "Репозиторий не отвечает"),
-    ("too_large", "Репозиторий корабля больше 256 МБ"),
+    ("copy_key", "The key does not fit the repository"),
+    ("copy_not_found", "Repository not found"),
+    ("copy_branch", "There is no such branch"),
+    ("copy_silent", "The repository does not answer"),
+    ("too_large", "The ship's repository is over 256 MB"),
 ];
 /// Any other reason a task's turn did not start.
-const UNREADY: &str = "Рабочая копия задачи недоступна";
-/// The reasons above in Portuguese and English. The turn writes them in Russian, `in_language` says them in the
-/// crew's language, and `due` knows a stopped task by any of the three.
+const UNREADY: &str = "The task's working copy is unavailable";
+/// How the reasons above began on boards stored before the server spoke English only.
 #[rustfmt::skip]
-const SAID: [(&str, &str, &str); 9] = [
-    (GONE, "O turno da tarefa falhou: a carta foi retirada após três falhas ou removida da caixa de entrada", "The turn on the task failed: the letter was taken off after three failures or removed from the inbox"),
-    (REFUSED, "A resposta do agente não foi aceita", "The agent's answer was not accepted"),
-    (UNKEPT, "O resultado não foi gravado no repositório", "The result was not written to the repository"),
-    (NO_COPY[0].1, "A chave não abre o repositório", "The key does not fit the repository"),
-    (NO_COPY[1].1, "Repositório não encontrado", "Repository not found"),
-    (NO_COPY[2].1, "Esse ramo não existe", "There is no such branch"),
-    (NO_COPY[3].1, "O repositório não responde", "The repository does not answer"),
-    (NO_COPY[4].1, "O repositório da nave passa de 256 MB", "The ship's repository is over 256 MB"),
-    (UNREADY, "A cópia de trabalho da tarefa não está disponível", "The task's working copy is unavailable"),
+const OLD: [&str; 18] = [
+    "Ход по задаче не удался", "Ответ агента не принят", "Результат не записан в репозиторий",
+    "Ключ не подходит к репозиторию", "Репозиторий не найден", "Такой ветки нет", "Репозиторий не отвечает",
+    "Репозиторий корабля больше", "Рабочая копия задачи недоступна",
+    "O turno da tarefa falhou", "A resposta do agente não foi aceita", "O resultado não foi gravado",
+    "A chave não abre o repositório", "Repositório não encontrado", "Esse ramo não existe",
+    "O repositório não responde", "O repositório da nave passa", "A cópia de trabalho da tarefa",
 ];
 
-/// The board with the reason of `task` in the language of `locale`; what follows the reason stays as it is.
-pub(super) fn in_language(mut board: Value, task: &str, locale: &str) -> Value {
-    let rows = board["items"].as_array_mut().into_iter().flatten();
-    if let Some(row) = rows.into_iter().find(|row| row["id"] == task)
-        && !locale.starts_with("ru")
-        && let Some(reason) = row["reason"].as_str()
-        && let Some((words, rest)) = SAID
-            .iter()
-            .find_map(|words| Some((words, reason.strip_prefix(words.0)?)))
-    {
-        let said = if locale.starts_with("pt") {
-            words.1
-        } else {
-            words.2
-        };
-        row["reason"] = json!(format!("{said}{rest}"));
-    }
-    board
+/// Whether the turns themselves stopped a task with `why`, and not a person.
+fn stopped_by_turns(why: &str) -> bool {
+    [GONE, REFUSED, UNKEPT, UNREADY]
+        .into_iter()
+        .chain(NO_COPY.map(|(_, words)| words))
+        .chain(OLD)
+        .any(|said| why.starts_with(said))
 }
 
 fn open(task: &Value) -> bool {
@@ -326,10 +311,7 @@ pub(super) fn due(
             continue;
         };
         letters.extend(handoff_letter(task, crew));
-        let stop = task["reason"].as_str().filter(|why| {
-            SAID.iter()
-                .any(|(ru, pt, en)| [ru, pt, en].iter().any(|said| why.starts_with(*said)))
-        });
+        let stop = task["reason"].as_str().filter(|why| stopped_by_turns(why));
         if open(task) {
             if let Some(agent) = worker(task, crew, excluded) {
                 let letter = work_letter(board, task, agent, None);
@@ -410,11 +392,11 @@ pub(super) enum End<'a> {
     Answered(&'a str, Option<&'a Value>),
     /// The mailbox gave it up: three turns failed, or the owner took it out.
     Gone,
-    /// The turn did not start, and why in the owner's words.
+    /// The turn did not start, and why in words for the card.
     NoCopy(&'a str),
 }
 
-/// The owner's words for a code of why a task's turn did not start.
+/// The words for a code of why a task's turn did not start.
 pub(super) fn no_copy(code: &str) -> &'static str {
     NO_COPY
         .iter()

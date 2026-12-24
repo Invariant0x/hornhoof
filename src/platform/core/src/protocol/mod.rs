@@ -122,13 +122,13 @@ pub enum VersionError {
 impl fmt::Display for VersionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::InvalidFormat(raw) => write!(f, "некорректный формат версии: {raw}"),
+            Self::InvalidFormat(raw) => write!(f, "invalid version format: {raw}"),
             Self::UnknownMajor {
                 incoming,
                 supported,
             } => write!(
                 f,
-                "неподдерживаемая основная версия {incoming} (ожидается {}.x)",
+                "unsupported major version {incoming} (expected {}.x)",
                 supported.major()
             ),
             Self::UnsupportedMinor {
@@ -137,7 +137,7 @@ impl fmt::Display for VersionError {
                 max_minor,
             } => write!(
                 f,
-                "неподдерживаемая минорная версия {incoming} (допустимо {}.{}..={}.{})",
+                "unsupported minor version {incoming} (allowed {}.{}..={}.{})",
                 incoming.major(),
                 min_minor,
                 incoming.major(),

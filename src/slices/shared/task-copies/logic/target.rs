@@ -41,7 +41,7 @@ fn ship() -> Result<Option<Ship>, Refusal> {
     ) {
         Ok(answer) => answer,
         Err(OperationError::UnknownOwner) => return Ok(None),
-        Err(_) => return Err(refuse("storage", "Репозиторий корабля не читается")),
+        Err(_) => return Err(refuse("storage", "The ship's repository cannot be read")),
     };
     let word = |name: &str| answer[name].as_str().map(str::to_owned);
     Ok(word("url").and_then(|url| {
@@ -88,7 +88,7 @@ pub(super) fn key(target: &Target) -> Option<(String, String)> {
         return None;
     }
     let ship = ship().ok()?.filter(|ship| ship.url == target.url)?;
-    let reason = format!("git: копия задачи {}", target.task_id);
+    let reason = format!("git: working copy of task {}", target.task_id);
     let got = app_platform::operations::call(
         VAULT,
         &service(),
@@ -109,7 +109,7 @@ pub(super) fn task_of<'a>(board: &'a Value, task_id: &str) -> Result<&'a Value, 
         .into_iter()
         .flatten()
         .find(|t| t["id"].as_str() == Some(task_id))
-        .ok_or_else(|| refuse("no_task", "Такой задачи нет"))
+        .ok_or_else(|| refuse("no_task", "There is no such task"))
 }
 
 /// The ship's target for a task of the board.
@@ -161,7 +161,7 @@ pub(super) fn named_later() -> Option<(Target, Target)> {
 
 pub(super) fn resolve(_: &Principal, task_id: &str) -> Result<Target, Refusal> {
     let records = app_platform::documents::read_records(&[TASKS])
-        .ok_or_else(|| refuse("storage", "Задачи не читаются"))?;
+        .ok_or_else(|| refuse("storage", "The tasks cannot be read"))?;
     let board = records.values.get(TASKS).cloned().unwrap_or(Value::Null);
     choose(&board, task_id, ship()?)
 }

@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { say } from "./said";
+/** For what was stored and for a slice's own requests: `api` already says its refusals. */
+export { say };
 /**
  * A refused request. `message` is the server's text (kept as the fallback); `code` is the server's optional stable
  * machine id of the refusal (NEED §29), which a client translates with its own dictionary.
@@ -49,54 +52,20 @@ export function errorText(error: unknown, words: Readonly<Record<string, string>
 
 /** What is said when the server gives no words of its own: many screens print an error's message as it is,
  * so it has to be in the language of the interface, which `LocaleProvider` writes on the page. */
-function unsaid(key: "refused" | "silent" | "foreign" | "address"): string {
+function unsaid(key: "refused" | "silent" | "address"): string {
   const words = {
-    en: { refused: "The request was refused. Check your access.", silent: "No answer from the app.", foreign: "The request was refused.", address: "Unknown request address" },
-    ru: { refused: "Запрос отклонён. Проверьте доступ.", silent: "Нет ответа от приложения.", foreign: "Запрос отклонён.", address: "Неизвестный адрес запроса" },
-    "pt-BR": { refused: "O pedido foi recusado. Verifique o acesso.", silent: "O aplicativo não respondeu.", foreign: "O pedido foi recusado.", address: "Endereço de pedido desconhecido" },
+    en: { refused: "The request was refused. Check your access.", silent: "No answer from the app.", address: "Unknown request address" },
+    ru: { refused: "Запрос отклонён. Проверьте доступ.", silent: "Нет ответа от приложения.", address: "Неизвестный адрес запроса" },
+    "pt-BR": { refused: "O pedido foi recusado. Verifique o acesso.", silent: "O aplicativo não respondeu.", address: "Endereço de pedido desconhecido" },
   };
   const language = typeof document === "undefined" ? "" : document.documentElement.lang;
   return words[language === "ru" || language === "pt-BR" ? language : "en"][key];
 }
 
-/** The refusals people meet, for those who read no Russian: by the server's code, else by the status. */
-const met: Readonly<Record<"en" | "pt-BR", Readonly<Record<string, string>>>> = {
-  en: {
-    "401": "Sign in to the project.",
-    "403": "Access denied.",
-    paused: "Work is paused.",
-    busy: "Another operation is running. Try again shortly.",
-    limit: "The limit is reached.",
-    subscription_cap: "The subscription threshold set for the project is reached.",
-    profile_changed: "The active profile has changed.",
-    outcome_unknown: "It is not known whether the previous request went through.",
-    not_connected: "Not connected.",
-    "machine-offline": "That computer is offline.",
-    unavailable: "Not available right now. Try again.",
-    upstream_rejected: "The model provider refused the request.",
-  },
-  "pt-BR": {
-    "401": "Entre no projeto.",
-    "403": "Acesso negado.",
-    paused: "O trabalho está em pausa.",
-    busy: "Outra operação está em andamento. Tente novamente em instantes.",
-    limit: "O limite foi atingido.",
-    subscription_cap: "O limite de uso da assinatura definido para o projeto foi atingido.",
-    profile_changed: "O perfil ativo mudou.",
-    outcome_unknown: "Não se sabe se o pedido anterior foi concluído.",
-    not_connected: "Não conectado.",
-    "machine-offline": "Esse computador está desconectado.",
-    unavailable: "Indisponível no momento. Tente novamente.",
-    upstream_rejected: "O provedor do modelo recusou o pedido.",
-  },
-};
-
-/** The server's text of a refusal as the page shows it: a Russian one never reaches an English or Portuguese page. */
-function readable(text: string, status: number, code?: string): string {
+/** The server speaks English; the page says it in the person's language. */
+export function told(text: string): string {
   const language = typeof document === "undefined" ? "" : document.documentElement?.lang;
-  if ((language !== "en" && language !== "pt-BR") || !/[А-Яа-яЁё]/.test(text)) return text;
-  const words = met[language];
-  return words[code ?? ""] ?? words[status] ?? `${unsaid("foreign")}${code ? ` (${code})` : ""}`;
+  return language === "ru" || language === "pt-BR" ? say(text, language) : text;
 }
 
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -119,7 +88,7 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
     const code = typeof value?.code === "string" ? value.code : undefined;
     throw new ApiError(
       res.status,
-      typeof value?.error === "string" ? readable(value.error, res.status, code) : unsaid("refused"),
+      typeof value?.error === "string" ? told(value.error) : unsaid("refused"),
       code,
       value?.files,
       value?.reason,

@@ -75,11 +75,11 @@ impl Switch {
 static GLOBAL: Switch = Switch::new(false);
 
 /// What every slice answers (503) to work asked for or cut short by a pause: one text, one code.
-pub const REFUSED_MESSAGE: &str = "Работа на паузе";
+pub const REFUSED_MESSAGE: &str = "Work is paused";
 pub const REFUSED_CODE: &str = "paused";
 /// The same refusal for a call that had already begun when the pause came: its result is unknown
 /// or paid for.
-pub const REFUSED_STARTED_MESSAGE: &str = "Работа на паузе. Ход прерван";
+pub const REFUSED_STARTED_MESSAGE: &str = "Work is paused. The turn was interrupted";
 
 /// Returns `true` when company work is currently paused.
 pub fn is_paused() -> bool {

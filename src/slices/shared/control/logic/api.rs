@@ -186,7 +186,7 @@ impl Service {
                     Ok(()) => true,
                     Err(error) => {
                         eprintln!(
-                            "Часы компании: запись рождения не сохранена ({:?})",
+                            "Company clock: the birth record was not saved ({:?})",
                             error.code()
                         );
                         false
@@ -237,9 +237,9 @@ impl Service {
         }
         if state.paused == target_paused {
             let msg = if target_paused {
-                "Работа компании уже приостановлена"
+                "The company's work is already paused"
             } else {
-                "Работа компании уже идёт"
+                "The company's work is already running"
             };
             return Err(conflict(msg, state));
         }
@@ -271,7 +271,7 @@ impl Service {
                 Ok(()) => true,
                 Err(error) => {
                     eprintln!(
-                        "Часы компании: пауза не сохранена ({:?}); после перезапуска работа продолжится",
+                        "Company clock: the pause was not saved ({:?}); work will continue after a restart",
                         error.code()
                     );
                     false
@@ -462,7 +462,7 @@ fn conflict(message: &str, state: &Persisted) -> Failure {
 
 fn stale_generation(state: &Persisted) -> Failure {
     conflict(
-        "Состояние устарело. Обновите данные и повторите действие.",
+        "The state is out of date. Refresh and repeat the action.",
         state,
     )
 }
@@ -470,7 +470,7 @@ fn stale_generation(state: &Persisted) -> Failure {
 fn storage_corrupted() -> Failure {
     error_json(
         StatusCode::INTERNAL_SERVER_ERROR,
-        "Не удалось прочитать состояние управления компанией",
+        "Could not read the company control state",
     )
 }
 
@@ -479,11 +479,11 @@ fn save_to_storage(storage: &Storage, value: &Persisted) -> Result<(), Failure> 
         Ok(()) => Ok(()),
         Err(StoreError::Quota) => Err(error_json(
             StatusCode::INSUFFICIENT_STORAGE,
-            "Недостаточно места для сохранения состояния компании",
+            "Not enough space to save the company state",
         )),
         Err(StoreError::OwnershipDenied(_) | StoreError::Io(_)) => Err(error_json(
             StatusCode::INTERNAL_SERVER_ERROR,
-            "Не удалось сохранить состояние управления компанией",
+            "Could not save the company control state",
         )),
     }
 }
@@ -515,38 +515,44 @@ fn authorize(
     mutate: bool,
 ) -> Result<bool, Failure> {
     let Some(Extension(access)) = access else {
-        return Err(error_json(StatusCode::UNAUTHORIZED, "Войдите в проект"));
+        return Err(error_json(
+            StatusCode::UNAUTHORIZED,
+            "Sign in to the project",
+        ));
     };
     let Some(user) = &access.user else {
-        return Err(error_json(StatusCode::UNAUTHORIZED, "Войдите в проект"));
+        return Err(error_json(
+            StatusCode::UNAUTHORIZED,
+            "Sign in to the project",
+        ));
     };
 
     if origin::cross_site(headers) {
-        return Err(error_json(StatusCode::FORBIDDEN, "Доступ закрыт"));
+        return Err(error_json(StatusCode::FORBIDDEN, "No access"));
     }
 
     let host_count = headers.get_all(header::HOST).iter().count();
     if host_count > 1 {
         return Err(error_json(
             StatusCode::FORBIDDEN,
-            "Запрос отклонён: требуется один заголовок Host",
+            "Request refused: exactly one Host header is required",
         ));
     }
     let host = match headers.get(header::HOST) {
         Some(raw) => {
             let text = raw
                 .to_str()
-                .map_err(|_| error_json(StatusCode::FORBIDDEN, "Некорректный заголовок Host"))?;
+                .map_err(|_| error_json(StatusCode::FORBIDDEN, "Request refused: invalid Host"))?;
             if !valid_authority(text) {
                 return Err(error_json(
                     StatusCode::FORBIDDEN,
-                    "Некорректный заголовок Host",
+                    "Request refused: invalid Host",
                 ));
             }
             if !access.external && !local_authority(text) {
                 return Err(error_json(
                     StatusCode::FORBIDDEN,
-                    "Допустим только локальный адрес",
+                    "Request refused: only a local address is allowed",
                 ));
             }
             Some(text)
@@ -556,8 +562,8 @@ fn authorize(
 
     let origin = origin::single(headers).map_err(|bad| {
         let text = match bad {
-            BadOrigin::Several => "Несколько заголовков Origin",
-            BadOrigin::Unreadable => "Некорректный заголовок Origin",
+            BadOrigin::Several => "Request refused: several Origin headers",
+            BadOrigin::Unreadable => "Request refused: invalid Origin",
         };
         error_json(StatusCode::FORBIDDEN, text)
     })?;
@@ -571,37 +577,37 @@ fn authorize(
         if !user.owner {
             return Err(error_json(
                 StatusCode::FORBIDDEN,
-                "Только владелец может управлять работой компании",
+                "Only the owner can control the company's work",
             ));
         }
         if headers.get("x-hornhoof").and_then(|v| v.to_str().ok()) != Some("bridge") {
             return Err(error_json(
                 StatusCode::FORBIDDEN,
-                "Запрос отклонён: нет заголовка X-Hornhoof",
+                "Request refused: no X-Hornhoof header",
             ));
         }
         let Some(host) = host else {
             return Err(error_json(
                 StatusCode::FORBIDDEN,
-                "Запрос отклонён: требуется заголовок Host",
+                "Request refused: a Host header is required",
             ));
         };
         let Some(origin) = origin else {
             return Err(error_json(
                 StatusCode::FORBIDDEN,
-                "Запрос отклонён: требуется заголовок Origin",
+                "Request refused: an Origin header is required",
             ));
         };
         let Some(origin_host) = origin.strip_prefix(expected_scheme) else {
             return Err(error_json(
                 StatusCode::FORBIDDEN,
-                "Некорректный заголовок Origin",
+                "Request refused: invalid Origin",
             ));
         };
         if !origin_host.eq_ignore_ascii_case(host) {
             return Err(error_json(
                 StatusCode::FORBIDDEN,
-                "Origin не совпадает с Host",
+                "Request refused: Origin does not match Host",
             ));
         }
         return Ok(true);
@@ -611,19 +617,19 @@ fn authorize(
         let Some(host) = host else {
             return Err(error_json(
                 StatusCode::FORBIDDEN,
-                "Origin не совпадает с Host",
+                "Request refused: Origin does not match Host",
             ));
         };
         let Some(origin_host) = origin.strip_prefix(expected_scheme) else {
             return Err(error_json(
                 StatusCode::FORBIDDEN,
-                "Некорректный заголовок Origin",
+                "Request refused: invalid Origin",
             ));
         };
         if !origin_host.eq_ignore_ascii_case(host) {
             return Err(error_json(
                 StatusCode::FORBIDDEN,
-                "Origin не совпадает с Host",
+                "Request refused: Origin does not match Host",
             ));
         }
     }
@@ -680,7 +686,7 @@ fn handle_transition(
     let Ok(Json(req)) = body else {
         return fail(error_json(
             StatusCode::UNPROCESSABLE_ENTITY,
-            "Ожидается JSON вида {generation}",
+            "Expected JSON like {generation}",
         ));
     };
     let Ok(mut guard) = service.lock() else {

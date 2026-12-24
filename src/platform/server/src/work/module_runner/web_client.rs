@@ -25,7 +25,7 @@ impl Resolve for PinnedResolver {
             Box::pin(std::future::ready(Ok(iter)))
         } else {
             Box::pin(std::future::ready(Err(
-                "DNS-запрос к незакреплённому хосту заблокирован".into(),
+                "DNS lookup of an unpinned host blocked".into(),
             )))
         }
     }
@@ -35,9 +35,7 @@ struct RejectDnsResolver;
 
 impl Resolve for RejectDnsResolver {
     fn resolve(&self, _name: Name) -> Resolving {
-        Box::pin(std::future::ready(Err(
-            "Системный DNS-запрос заблокирован".into()
-        )))
+        Box::pin(std::future::ready(Err("System DNS lookup blocked".into())))
     }
 }
 
@@ -54,7 +52,7 @@ impl DnsLookup for SystemDns {
             let addrs = tokio::time::timeout(timeout, tokio::net::lookup_host((host, port)))
                 .await
                 .map_err(|_| WEB_TIMEOUT_MESSAGE.to_owned())?
-                .map_err(|_| "Не удалось разрешить имя хоста".to_owned())?;
+                .map_err(|_| "Could not resolve the host name".to_owned())?;
             Ok(addrs.collect())
         })
     }
@@ -73,7 +71,7 @@ impl BodyChunks for ReqwestBody {
                     if err.is_timeout() {
                         WEB_TIMEOUT_MESSAGE.to_owned()
                     } else {
-                        "Ошибка чтения ответа сети".to_owned()
+                        "Could not read the network response".to_owned()
                     }
                 })
         })
@@ -106,7 +104,7 @@ impl HttpTransport for ReqwestTransport {
             };
             let client = builder
                 .build()
-                .map_err(|_| "Не удалось создать HTTP-клиент".to_owned())?;
+                .map_err(|_| "Could not create the HTTP client".to_owned())?;
             let response = client
                 .get(target.url.clone())
                 .header(USER_AGENT, RUNNER_USER_AGENT)
@@ -117,7 +115,7 @@ impl HttpTransport for ReqwestTransport {
                     if err.is_timeout() {
                         WEB_TIMEOUT_MESSAGE.to_owned()
                     } else {
-                        "Ошибка сетевого запроса".to_owned()
+                        "The network request failed".to_owned()
                     }
                 })?;
             let status = response.status();

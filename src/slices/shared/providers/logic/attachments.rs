@@ -398,7 +398,7 @@ pub(super) async fn for_turn<R: Send + 'static>(
             outcomes,
         });
     }
-    let failed = |_| "Не удалось подготовить вложения письма.".to_owned();
+    let failed = |_| "Could not prepare the letter's attachments.".to_owned();
     let (work, takes) = match place {
         Place::Lane(dir) => (dir.try_clone().map_err(failed)?, Takes::Files),
         Place::Codex => (own_place(agent).map_err(failed)?, Takes::Codex),
@@ -418,7 +418,7 @@ pub(super) async fn for_turn<R: Send + 'static>(
         )
     });
     turn.await
-        .map_err(|_| "Не удалось подготовить вложения письма.".to_owned())
+        .map_err(|_| "Could not prepare the letter's attachments.".to_owned())
 }
 
 /// What the turn made of each file is kept with the file (message-media `delivered`), as the
@@ -450,7 +450,8 @@ pub(super) async fn report(agent: &str, cli: &'static str, outcomes: Vec<(String
 }
 
 /// Why a letter cannot carry its files to a fleet machine, in the words its sender reads.
-pub(super) const UNAVAILABLE: &str = "Файл из письма недоступен агенту, письмо не отправлено";
+pub(super) const UNAVAILABLE: &str =
+    "A file of the letter is not available to the agent, the letter was not sent";
 
 /// The letter of `agent` as a fleet machine gets it: the text, then each file it names with the command that takes
 /// it (`HORNHOOF_FILES`, the agent's own line, on any computer). A file's text is never put into the letter: it can

@@ -15,37 +15,33 @@ fn every_client_of_a_lane_has_its_own_name() {
 #[test]
 fn a_failure_is_said_in_the_name_of_its_own_client_and_of_no_other() {
     let table = [
-        (Cli::Claude, Said::Missing, "Claude Code CLI недоступен"),
-        (Cli::Claude, Said::Failed, "Claude Code не вернул ответ"),
+        (Cli::Claude, Said::Missing, "Claude Code CLI is unavailable"),
+        (Cli::Claude, Said::Failed, "Claude Code gave no answer"),
         (
             Cli::Claude,
             Said::Limit,
-            "Временно исчерпан лимит Claude Code",
+            "The Claude Code limit is used up for now",
         ),
-        (Cli::Kimi, Said::Missing, "Kimi CLI недоступен"),
-        (Cli::Kimi, Said::Failed, "Kimi не вернул ответ"),
-        (Cli::Kimi, Said::Limit, "Временно исчерпан лимит Kimi"),
+        (Cli::Kimi, Said::Missing, "Kimi CLI is unavailable"),
+        (Cli::Kimi, Said::Failed, "Kimi gave no answer"),
+        (Cli::Kimi, Said::Limit, "The Kimi limit is used up for now"),
         (
             Cli::Antigravity,
             Said::Missing,
-            "Antigravity CLI недоступен",
+            "Antigravity CLI is unavailable",
         ),
-        (
-            Cli::Antigravity,
-            Said::Failed,
-            "Antigravity не вернул ответ",
-        ),
+        (Cli::Antigravity, Said::Failed, "Antigravity gave no answer"),
         (
             Cli::Antigravity,
             Said::Limit,
-            "Временно исчерпан лимит Antigravity",
+            "The Antigravity limit is used up for now",
         ),
-        (Cli::OpenCode, Said::Missing, "OpenCode CLI недоступен"),
-        (Cli::OpenCode, Said::Failed, "OpenCode не вернул ответ"),
+        (Cli::OpenCode, Said::Missing, "OpenCode CLI is unavailable"),
+        (Cli::OpenCode, Said::Failed, "OpenCode gave no answer"),
         (
             Cli::OpenCode,
             Said::Limit,
-            "Временно исчерпан лимит OpenCode",
+            "The OpenCode limit is used up for now",
         ),
     ];
     for (cli, what, words) in table {

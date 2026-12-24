@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Badge, Button, CutFrame, Field, Notice, Loading } from "#controls";
-import { ApiError } from "#api";
-import { useCopy } from "#locale";
+import { ApiError, say } from "#api";
+import { useCopy, useLocale } from "#locale";
 import {
   approve,
   decline,
@@ -51,13 +51,14 @@ export type ScreenProps = {
 /** The screen itself, without any loading: the exact edition, what it changes, and the one way to confirm it. */
 export function ApprovalScreen({ overview, diff, typed, busy = false, result, onPick, onType, onApprove, onDecline }: ScreenProps) {
   const t = useCopy(copy);
+  const { language } = useLocale();
   const { integrity, active, candidates } = overview;
   const added = diff?.rules.added ?? [];
   const removed = diff?.rules.removed ?? [];
   const changed = diff?.rules.changed ?? [];
   return (
     <div>
-      {!integrity.ok && <Notice error>{fill(t.broken, { line: integrity.line, reason: integrity.reason })}</Notice>}
+      {!integrity.ok && <Notice error>{fill(t.broken, { line: integrity.line, reason: say(integrity.reason, language) })}</Notice>}
       <p>
         {active ? (
           <>

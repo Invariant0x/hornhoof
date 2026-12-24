@@ -380,7 +380,7 @@ async fn scenario() {
         let reply = send(&public, true, "GET", SLICE, None, None, &[]).await;
         assert_eq!(
             (reply.status, reply.body["error"].as_str()),
-            (StatusCode::FORBIDDEN, Some("Доступ закрыт")),
+            (StatusCode::FORBIDDEN, Some("No access")),
             "{}",
             reply.body
         );
@@ -397,7 +397,7 @@ async fn scenario() {
         .await;
         assert_eq!(
             (reply.status, reply.body["error"].as_str()),
-            (StatusCode::FORBIDDEN, Some("Доступ закрыт")),
+            (StatusCode::FORBIDDEN, Some("No access")),
             "{}",
             reply.body
         );
@@ -561,7 +561,7 @@ async fn scenario() {
     // The slice declares itself closed on the published address: the guard of the listener refuses before the slice.
     assert_eq!(
         (reply.status, reply.body["error"].as_str()),
-        (StatusCode::FORBIDDEN, Some("Доступ закрыт")),
+        (StatusCode::FORBIDDEN, Some("No access")),
         "{}",
         reply.body
     );
@@ -579,7 +579,7 @@ async fn scenario() {
     // The slice declares itself closed on the published address: the guard of the listener refuses before the slice.
     assert_eq!(
         (reply.status, reply.body["error"].as_str()),
-        (StatusCode::FORBIDDEN, Some("Доступ закрыт")),
+        (StatusCode::FORBIDDEN, Some("No access")),
         "{}",
         reply.body
     );

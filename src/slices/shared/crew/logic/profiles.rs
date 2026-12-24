@@ -51,7 +51,7 @@ pub(crate) fn check(member: &Value, officer: bool) -> Result<(), &'static str> {
         .get("skillsetFrom")
         .is_some_and(|v| v.as_u64().is_none_or(|n| n > 2))
     {
-        return Err("Неверная версия набора навыков до миграции");
+        return Err("The skill set version before the migration is invalid");
     }
     let Some(list) = member.get("profiles").filter(|v| !v.is_null()) else {
         return Ok(());
@@ -59,19 +59,19 @@ pub(crate) fn check(member: &Value, officer: bool) -> Result<(), &'static str> {
     let ids = list
         .as_array()
         .filter(|rows| rows.len() <= catalog().len())
-        .ok_or("Профили агента — список из каталога")?;
+        .ok_or("The agent's profiles must be a list from the catalog")?;
     if !ids.is_empty() && member["kind"] != "agent" {
-        return Err("Профиль бывает только у агента");
+        return Err("Only an agent has a profile");
     }
     let mut seen = HashSet::new();
     for id in ids {
-        let id = id.as_str().ok_or("Неизвестный профиль")?;
-        let profile = catalog().get(id).ok_or("Неизвестный профиль")?;
+        let id = id.as_str().ok_or("Unknown profile")?;
+        let profile = catalog().get(id).ok_or("Unknown profile")?;
         if !seen.insert(id) {
-            return Err("Профиль выбран несколько раз");
+            return Err("A profile is selected more than once");
         }
         if profile.officer_only && !officer {
-            return Err("Координация команды — только у старпома");
+            return Err("Only the first officer coordinates the team");
         }
     }
     Ok(())

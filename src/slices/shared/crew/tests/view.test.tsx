@@ -748,12 +748,12 @@ test("the host command posts the member and a request id to the server route", a
   });
   fetchMock.mockResolvedValueOnce(
     new Response(
-      JSON.stringify({ error: "Исключить из команды может только владелец" }),
+      JSON.stringify({ error: "Only the owner can remove from the crew" }),
       { status: 403 },
     ),
   );
   await expect(exclude("ada", "req-2")).rejects.toThrow(
-    "Исключить из команды может только владелец",
+    "Only the owner can remove from the crew",
   );
   vi.unstubAllGlobals();
 });

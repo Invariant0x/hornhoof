@@ -171,27 +171,27 @@ pub(super) fn tick(calls: &dyn Calls, paused: bool) {
 /// The owner's button "Start" (and "Return", with its remark).
 pub(super) fn run_now(calls: &dyn Calls, paused: bool, asked: Value) -> Result<(), &'static str> {
     if paused {
-        return Err("Компания на паузе");
+        return Err("Work is paused");
     }
     let remarked = asked["remark"].is_string();
     let due = calls
         .call("shared/assignments", "due", asked)
-        .ok_or("Задачи сейчас недоступны")?;
+        .ok_or("Tasks are unavailable now")?;
     let letter = due["letters"]
         .get(0)
-        .ok_or("Эту задачу сейчас нельзя запустить")?;
+        .ok_or("This task cannot be started now")?;
     let (held, told) = found(calls, std::slice::from_ref(letter)).remove(0);
     match told["state"].as_str() {
         Some("absent") => {}
         // The letter is already there: the tick was first. It carries no remark written now, so that one is not told as taken.
         Some("waiting") if held["agent"] == letter["agent"] && !remarked => return Ok(()),
-        Some(_) => return Err("Агент уже выполняет эту задачу"),
-        None => return Err("Ящик агента недоступен"),
+        Some(_) => return Err("The agent is already doing this task"),
+        None => return Err("The agent's mailbox is unavailable"),
     }
     if send(calls, letter) {
         Ok(())
     } else {
-        Err("Не удалось положить письмо")
+        Err("Could not put the letter in the mailbox")
     }
 }
 

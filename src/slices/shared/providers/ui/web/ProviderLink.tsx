@@ -431,7 +431,7 @@ export function LinkForm({
                   report("");
                 }}
                 options={[
-                  ...options.map((p) => ({ value: p.id, label: (p.id === "main" && p.name === "Основной" ? t.primary : p.name) + (p.id === catalog.active ? " · " + t.current : "") })),
+                  ...options.map((p) => ({ value: p.id, label: (p.id === "main" && (p.name === "Main profile" || p.name === "Основной") ? t.primary : p.name) + (p.id === catalog.active ? " · " + t.current : "") })),
                   ...(canCreate ? [{ value: "", label: t.create }] : []),
                 ]}
               />

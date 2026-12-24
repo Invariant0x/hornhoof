@@ -1,0 +1,12 @@
+{
+  "The company's work is already paused": { "ru": "Работа компании уже приостановлена", "pt-BR": "O trabalho da empresa já está pausado" },
+  "The company's work is already running": { "ru": "Работа компании уже идёт", "pt-BR": "O trabalho da empresa já está em andamento" },
+  "The state is out of date. Refresh and repeat the action.": { "ru": "Состояние устарело. Обновите данные и повторите действие.", "pt-BR": "O estado está desatualizado. Atualize os dados e repita a ação." },
+  "Could not read the company control state": { "ru": "Не удалось прочитать состояние управления компанией", "pt-BR": "Não foi possível ler o estado de controle da empresa" },
+  "Not enough space to save the company state": { "ru": "Недостаточно места для сохранения состояния компании", "pt-BR": "Espaço insuficiente para salvar o estado da empresa" },
+  "Could not save the company control state": { "ru": "Не удалось сохранить состояние управления компанией", "pt-BR": "Não foi possível salvar o estado de controle da empresa" },
+  "Only the owner can control the company's work": { "ru": "Только владелец может управлять работой компании", "pt-BR": "Somente o proprietário pode controlar o trabalho da empresa" },
+  "Request refused: a Host header is required": { "ru": "Запрос отклонён: требуется заголовок Host", "pt-BR": "Pedido recusado: é necessário o cabeçalho Host" },
+  "Request refused: an Origin header is required": { "ru": "Запрос отклонён: требуется заголовок Origin", "pt-BR": "Pedido recusado: é necessário o cabeçalho Origin" },
+  "Expected JSON like {generation}": { "ru": "Ожидается JSON вида {generation}", "pt-BR": "Esperado JSON no formato {generation}" }
+}

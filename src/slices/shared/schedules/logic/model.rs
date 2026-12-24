@@ -202,7 +202,7 @@ pub fn validate_order(raw: &str) -> Result<String, ModelError> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.chars().count() > MAX_ORDER_CHARS {
         return Err(ModelError::Invalid(
-            "Укажите текст поручения (до 2000 символов)",
+            "Give the order text (up to 2000 characters)",
         ));
     }
     Ok(trimmed.to_owned())
@@ -219,14 +219,14 @@ pub fn parse_hh_mm(raw: &str) -> Result<(u32, u32), ModelError> {
         || !bytes[4].is_ascii_digit()
     {
         return Err(ModelError::Invalid(
-            "Укажите время дня в формате ЧЧ:ММ (00:00–23:59)",
+            "Give the time of day as HH:MM (00:00–23:59)",
         ));
     }
     let hour = ((bytes[0] - b'0') as u32) * 10 + (bytes[1] - b'0') as u32;
     let minute = ((bytes[3] - b'0') as u32) * 10 + (bytes[4] - b'0') as u32;
     if hour > 23 || minute > 59 {
         return Err(ModelError::Invalid(
-            "Укажите время дня в формате ЧЧ:ММ (00:00–23:59)",
+            "Give the time of day as HH:MM (00:00–23:59)",
         ));
     }
     Ok((hour, minute))
@@ -235,11 +235,11 @@ pub fn parse_hh_mm(raw: &str) -> Result<(u32, u32), ModelError> {
 pub fn parse_timezone(raw: &str) -> Result<Tz, ModelError> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.len() > 64 {
-        return Err(ModelError::Invalid("Укажите корректный часовой пояс IANA"));
+        return Err(ModelError::Invalid("Give a valid IANA time zone"));
     }
     trimmed
         .parse::<Tz>()
-        .map_err(|_| ModelError::Invalid("Укажите корректный часовой пояс IANA"))
+        .map_err(|_| ModelError::Invalid("Give a valid IANA time zone"))
 }
 
 pub fn build_schedule_spec(
@@ -249,24 +249,24 @@ pub fn build_schedule_spec(
 ) -> Result<ScheduleSpec, ModelError> {
     match (minutes, at) {
         (Some(_), Some(_)) => Err(ModelError::Invalid(
-            "Выберите либо интервал в минутах, либо ежедневное время дня",
+            "Choose either an interval in minutes or a daily time",
         )),
         (None, None) => Err(ModelError::Invalid(
-            "Задайте интервал (от 1 минуты) или ежедневное время ЧЧ:ММ",
+            "Set an interval (from 1 minute) or a daily time HH:MM",
         )),
         (Some(m), None) => {
             if !(MIN_INTERVAL_MINUTES..=MAX_INTERVAL_MINUTES).contains(&m) {
                 return Err(ModelError::Invalid(
-                    "Интервал должен быть от 1 до 43200 минут",
+                    "The interval must be from 1 to 43200 minutes",
                 ));
             }
             Ok(ScheduleSpec::Interval { minutes: m })
         }
         (None, Some(at_raw)) => {
             let (hour, minute) = parse_hh_mm(&at_raw)?;
-            let tz_raw = time_zone.as_deref().ok_or(ModelError::Invalid(
-                "Для времени дня требуется часовой пояс IANA",
-            ))?;
+            let tz_raw = time_zone
+                .as_deref()
+                .ok_or(ModelError::Invalid("A time of day needs an IANA time zone"))?;
             let tz = parse_timezone(tz_raw)?;
             Ok(ScheduleSpec::Daily {
                 at: format!("{hour:02}:{minute:02}"),
@@ -308,7 +308,7 @@ pub fn next_due_after(spec: &ScheduleSpec, now_ms: i64) -> Result<i64, ModelErro
             let (hour, minute) = parse_hh_mm(at)?;
             let tz = parse_timezone(time_zone)?;
             let now_utc = DateTime::<Utc>::from_timestamp_millis(now_ms)
-                .ok_or(ModelError::Invalid("Некорректная метка времени"))?;
+                .ok_or(ModelError::Invalid("Invalid timestamp"))?;
             let local_today = now_utc.with_timezone(&tz).date_naive();
             for day_offset in 0..=3 {
                 let Some(date) = local_today.checked_add_days(chrono::Days::new(day_offset)) else {
@@ -321,9 +321,7 @@ pub fn next_due_after(spec: &ScheduleSpec, now_ms: i64) -> Result<i64, ModelErro
                     }
                 }
             }
-            Err(ModelError::Invalid(
-                "Не удалось вычислить следующее время запуска",
-            ))
+            Err(ModelError::Invalid("Could not compute the next run time"))
         }
     }
 }
@@ -444,11 +442,11 @@ pub fn create_task_plan(
     input: CreatePlanInput,
     now_ms: i64,
 ) -> Result<(Plan, bool), ModelError> {
-    let agent_id = validate_id(&input.agent_id, "Некорректный идентификатор сотрудника")?;
+    let agent_id = validate_id(&input.agent_id, "Invalid member id")?;
     let order = validate_order(&input.order)?;
     let schedule = build_schedule_spec(input.minutes, input.at, input.time_zone)?;
     let request_id = match input.request_id.as_deref() {
-        Some(raw) => Some(validate_id(raw, "Некорректный идентификатор запроса")?.to_owned()),
+        Some(raw) => Some(validate_id(raw, "The request id is not valid")?.to_owned()),
         None => None,
     };
 
@@ -464,14 +462,14 @@ pub fn create_task_plan(
     {
         if existing.fingerprint != fingerprint {
             return Err(ModelError::Conflict(
-                "Идентификатор запроса уже использован для другого поручения",
+                "The request id is already used for another order",
             ));
         }
         if let Some(plan) = store.plans.iter().find(|p| p.id == existing.plan_id) {
             return Ok((plan.clone(), true));
         }
         return Err(ModelError::Conflict(
-            "Запрос с этим идентификатором уже был обработан",
+            "A request with this id was already handled",
         ));
     }
 
@@ -479,11 +477,11 @@ pub fn create_task_plan(
         .iter()
         .find(|w| w.id == agent_id)
         .ok_or(ModelError::NotFound(
-            "Сотрудник не найден или не привязан к активному профилю",
+            "The member is not found or not bound to the active profile",
         ))?;
 
     if store.plans.len() >= MAX_TOTAL_PLANS {
-        return Err(ModelError::Conflict("Достигнут предел числа расписаний"));
+        return Err(ModelError::Conflict("The limit of schedules is reached"));
     }
     let next_due_at_ms = next_due_after(&schedule, now_ms)?;
     let id = store.next_id("sched");
@@ -522,12 +520,12 @@ pub fn apply_schedule_intent(
     intent: IntentInput,
     now_ms: i64,
 ) -> Result<(Plan, bool), ModelError> {
-    let request_id = validate_id(&intent.request_id, "Требуется корректный requestId")?;
-    let actor_id = validate_id(&intent.actor_id, "Некорректный идентификатор инициатора")?;
+    let request_id = validate_id(&intent.request_id, "A valid requestId is required")?;
+    let actor_id = validate_id(&intent.actor_id, "Invalid initiator id")?;
     let instruction = intent.user_instruction.trim();
     if instruction.is_empty() || instruction.chars().count() > MAX_INSTRUCTION_CHARS {
         return Err(ModelError::Invalid(
-            "Автосоздание таймера возможно только после явной инструкции пользователя",
+            "A timer is created automatically only after an explicit instruction from the user",
         ));
     }
 
@@ -535,11 +533,11 @@ pub fn apply_schedule_intent(
         .iter()
         .find(|w| w.id == actor_id)
         .ok_or(ModelError::NotFound(
-            "Инициатор не найден среди активных сотрудников",
+            "The initiator is not among the active members",
         ))?;
 
     let target_id = match intent.target_agent_id.as_deref() {
-        Some(raw) => validate_id(raw, "Некорректный идентификатор целевого сотрудника")?,
+        Some(raw) => validate_id(raw, "Invalid target member id")?,
         None => actor_id,
     };
 
@@ -566,12 +564,12 @@ pub fn update_plan(
     patch: UpdatePlanInput,
     now_ms: i64,
 ) -> Result<Plan, ModelError> {
-    let id = validate_id(plan_id, "Некорректный идентификатор расписания")?;
+    let id = validate_id(plan_id, "Invalid schedule id")?;
     let idx = store
         .plans
         .iter()
         .position(|p| p.id == id)
-        .ok_or(ModelError::NotFound("Расписание не найдено"))?;
+        .ok_or(ModelError::NotFound("Schedule not found"))?;
 
     let agent_id = store.plans[idx].agent_id.clone();
 
@@ -580,7 +578,7 @@ pub fn update_plan(
             .iter()
             .find(|w| w.id == agent_id)
             .ok_or(ModelError::NotFound(
-                "Сотрудник не привязан к активному профилю",
+                "The member is not bound to the active profile",
             ))?;
         let plan = &mut store.plans[idx];
         plan.binding = worker.binding.clone();
@@ -606,12 +604,12 @@ pub fn update_plan(
 }
 
 pub fn delete_plan(store: &mut SchedulesStore, plan_id: &str) -> Result<(), ModelError> {
-    let id = validate_id(plan_id, "Некорректный идентификатор расписания")?;
+    let id = validate_id(plan_id, "Invalid schedule id")?;
     let idx = store
         .plans
         .iter()
         .position(|p| p.id == id)
-        .ok_or(ModelError::NotFound("Расписание не найдено"))?;
+        .ok_or(ModelError::NotFound("Schedule not found"))?;
     store.plans.remove(idx);
     Ok(())
 }

@@ -13,9 +13,9 @@ use std::{
 };
 use tokio::{io::AsyncReadExt, process::Command, sync::mpsc, time::timeout};
 
-const MISSING: &str = "Claude Code CLI недоступен";
-const DIRECTORY: &str = "Не удалось подготовить профиль Claude";
-const SIGNIN: &str = "Не удалось подтвердить вход в Claude";
+const MISSING: &str = "Claude Code CLI is unavailable";
+const DIRECTORY: &str = "Could not prepare the Claude profile";
+const SIGNIN: &str = "Could not confirm the sign-in to Claude";
 const CAP: u64 = 2 * 1024 * 1024;
 const START: Duration = Duration::from_secs(28);
 const STATUS: Duration = Duration::from_secs(15);
@@ -223,7 +223,7 @@ pub(super) fn options(body: &Value) -> Result<(Option<&str>, Option<&str>), Stri
             assignment::CLAUDE_MODELS
                 .into_iter()
                 .find(|id| *id == assignment::claude_id(name))
-                .ok_or("Недопустимая модель профиля Claude")?,
+                .ok_or("The Claude profile's model is not allowed")?,
         ),
     };
     let effort = match body.get("effort").and_then(Value::as_str) {
@@ -234,7 +234,7 @@ pub(super) fn options(body: &Value) -> Result<(Option<&str>, Option<&str>), Stri
             assignment::CLAUDE_EFFORTS
                 .into_iter()
                 .find(|known| *known == level)
-                .ok_or("Уровень рассуждения недоступен для этой модели Claude")?,
+                .ok_or("The reasoning effort is not available for this Claude model")?,
         ),
     };
     Ok((model, effort))

@@ -11,7 +11,7 @@ The architecture lets several performers change finished scenarios independently
 
 | Directory | Responsibility | Dependencies |
 | --- | --- | --- |
-| src/platform/core | Rust types and invariants shared by several scenarios | Standard library |
+| src/platform/core | Rust types and invariants shared by several scenarios; data of words that both the server and the client build read (`said.json`) | Standard library |
 | src/platform/server | Crate app-platform: documents, sessions, storage, background work, calling owners' operations by `Catalog`. Names no slices | core, third-party server libraries |
 | src/platform/web | React shell, screen contract, application-wide elements | Own code, core on the server |
 | src/slices | Slices: application scenarios (`shared/<name>`) and pluggable directions (`directions/<direction>/<name>`) | Own code, core and screen contract |

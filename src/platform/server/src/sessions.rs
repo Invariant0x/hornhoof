@@ -343,7 +343,7 @@ fn paused_rejection() -> Response {
 }
 
 fn unauthorized() -> Response {
-    reject(StatusCode::UNAUTHORIZED, "Войдите в проект")
+    reject(StatusCode::UNAUTHORIZED, "Sign in to the project")
 }
 
 async fn run_while_unpaused(req: Request, next: Next) -> Response {
@@ -506,7 +506,7 @@ pub async fn guard(State(gate): State<Gate>, mut req: Request, next: Next) -> Re
     if !remote && (!api || matches!(path, "/api/features" | "/api/health")) {
         return next.run(req).await;
     }
-    let fail = || reject(StatusCode::FORBIDDEN, "Доступ закрыт");
+    let fail = || reject(StatusCode::FORBIDDEN, "No access");
     // Only signed machine traffic can keep using the permanent host after a web rename.
     let gate = if remote && policy.who == Who::Machine {
         Gate {

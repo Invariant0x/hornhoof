@@ -65,22 +65,22 @@ pub(super) use runtime_facts::{RuntimeFacts, Source as FactSource};
 pub(super) const COLS: u16 = 120;
 pub(super) const ROWS: u16 = 36;
 /// F07/F66: an OpenCode lane without its gateway or its copy takes no turn (a lane always has both).
-const OPENCODE_NOT_WIRED: &str = "Ход OpenCode в копии задачи ещё не подключён";
+const OPENCODE_NOT_WIRED: &str = "An OpenCode turn in a task's copy is not connected yet";
 /// F07/F66: OpenCode runs as a lane only in a task's lent copy.
-const OPENCODE_ONLY_IN_COPY: &str = "OpenCode работает только в копии задачи";
+const OPENCODE_ONLY_IN_COPY: &str = "OpenCode works only in a task's copy";
 /// O5: an OpenCode lane starts only with a gateway of its own, so only on a connected profile.
-pub(super) const OPENCODE_NO_GATEWAY: &str = "OpenCode: профиль не подключён";
+pub(super) const OPENCODE_NO_GATEWAY: &str = "OpenCode: the profile is not connected";
 /// F66: a step inside Hornhoof failed (a file of the lane, a lock): no client is to blame, none is named.
-const BROKEN: &str = "Сбой линии, ход не выполнен";
+const BROKEN: &str = "The line failed, the turn was not run";
 /// F94: the downloaded client is not the file that was checked: the next line takes another.
-const CHANGED_CLIENT: &str = "Клиент изменён или обновлён. Повторите ход";
-pub(super) const BUSY: &str = "Операция уже выполняется, повторите позже";
-const PAUSED: &str = "Операция приостановлена";
+const CHANGED_CLIENT: &str = "The client was changed or updated. Repeat the turn";
+pub(super) const BUSY: &str = "An operation is already running, try again later";
+const PAUSED: &str = "The operation is paused";
 /// The tmux of the line before (a restart left it running) did not end when asked.
-const OLD_TMUX: &str = "Прежний сеанс линии не завершился, повторите позже";
-const PREPARE: &str = "Не удалось подготовить каталог линии";
+const OLD_TMUX: &str = "The line's previous session has not ended, try again later";
+const PREPARE: &str = "Could not prepare the line's folder";
 /// F91 A: the task's copy is not at its path any more as the folder that was lent: the turn does not start.
-pub(super) const COPY_MOVED: &str = "Копия задачи не на своём месте: ход не начат";
+pub(super) const COPY_MOVED: &str = "The task's copy is not in its place: the turn was not started";
 /// The CLI must show the pasted message in its journal within this time, or the paste was not taken.
 const ACCEPT: Duration = Duration::from_secs(45);
 /// With no final marker in the journal, a text block that stays last this long ends the reply.
@@ -159,9 +159,9 @@ impl Cli {
     pub(super) fn says(self, what: Said) -> String {
         let who = self.title();
         match what {
-            Said::Missing => format!("{who} CLI недоступен"),
-            Said::Failed => format!("{who} не вернул ответ"),
-            Said::Limit => format!("Временно исчерпан лимит {who}"),
+            Said::Missing => format!("{who} CLI is unavailable"),
+            Said::Failed => format!("{who} gave no answer"),
+            Said::Limit => format!("The {who} limit is used up for now"),
         }
     }
 }

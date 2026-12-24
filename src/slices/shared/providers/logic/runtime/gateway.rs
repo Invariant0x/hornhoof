@@ -227,7 +227,7 @@ pub(super) async fn within_limit(charge: &Charge, first: &AtomicBool) -> bool {
 }
 
 /// What the client and the person read when the limit stops a turn.
-pub(super) const LIMIT_WORDS: &str = "Недельный лимит запросов профиля исчерпан";
+pub(super) const LIMIT_WORDS: &str = "The profile's weekly request limit is used up";
 
 struct Turn {
     first: AtomicBool,

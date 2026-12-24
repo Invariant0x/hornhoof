@@ -419,7 +419,7 @@ async fn process_agent(
     let text = batch.message();
     if state.paused_since(generation) || state.is_excluded(&agent_id) {
         ctx.fail(
-            "Работа прервана до отправки",
+            "The work was interrupted before sending",
             Some("cancelled_before_send"),
             false,
         )
@@ -444,7 +444,7 @@ async fn process_agent(
                     .text
                     .contains(&app_core::standing::sift(&context, |_| true)))
     }) {
-        ctx.fail("Ответ повторяет служебную инструкцию", None, true)
+        ctx.fail("The answer repeats a service instruction", None, true)
             .await;
         return;
     }
@@ -486,7 +486,7 @@ impl BatchCtx<'_> {
             Ok(reply) => self.settle_reply(reply).await,
             Err(DeliveryError::Interrupted) => {
                 self.fail(
-                    "Ход прерван после отправки. Результат неизвестен.",
+                    "The turn was interrupted after sending. The result is unknown.",
                     Some("interrupted"),
                     true,
                 )
@@ -494,7 +494,7 @@ impl BatchCtx<'_> {
             }
             Err(DeliveryError::Lost) => {
                 self.fail(
-                    "Ход оборван перезапуском. Результат неизвестен.",
+                    "The turn was cut off by a restart. The result is unknown.",
                     Some("outcome_unknown"),
                     true,
                 )
@@ -515,7 +515,7 @@ impl BatchCtx<'_> {
             }
             Err(DeliveryError::Status(StatusCode::SERVICE_UNAVAILABLE | StatusCode::LOCKED)) => {
                 self.fail(
-                    "Работа на паузе. Сообщение остаётся в очереди.",
+                    "Work is paused. The message stays in the queue.",
                     Some("paused"),
                     false,
                 )
@@ -532,7 +532,7 @@ impl BatchCtx<'_> {
             Err(DeliveryError::Refused(_) | DeliveryError::Status(StatusCode::CONFLICT)) => {
                 self.cool();
                 self.fail(
-                    "Агент ещё занят. Сообщение остаётся в очереди.",
+                    "The agent is still busy. The message stays in the queue.",
                     app_platform::activity::leaving().then_some("restarting"),
                     false,
                 )
@@ -542,7 +542,7 @@ impl BatchCtx<'_> {
             Err(DeliveryError::Status(StatusCode::TOO_MANY_REQUESTS)) => {
                 self.cool();
                 self.fail(
-                    "Достигнут лимит подписки. Сообщение остаётся в очереди.",
+                    "The subscription limit is reached. The message stays in the queue.",
                     Some("limit"),
                     false,
                 )
@@ -552,14 +552,14 @@ impl BatchCtx<'_> {
             Err(DeliveryError::Status(StatusCode::PAYLOAD_TOO_LARGE)) => {
                 self.cool();
                 self.fail(
-                    "Сообщение слишком длинное для запроса",
+                    "The message is too long for a request",
                     Some("too_long"),
                     false,
                 )
                 .await;
             }
             Err(DeliveryError::Status(status)) => {
-                let msg = format!("Сбой фоновой обработки агента ({})", status.as_u16());
+                let msg = format!("The agent's background turn failed ({})", status.as_u16());
                 self.fail(&msg, Some("no_answer"), true).await;
             }
         }
@@ -568,8 +568,12 @@ impl BatchCtx<'_> {
     async fn settle_reply(&self, reply: TaskReply) {
         let trimmed = reply.text.trim();
         if trimmed.is_empty() {
-            self.fail("Агент вернул пустой ответ", Some("empty_reply"), true)
-                .await;
+            self.fail(
+                "The agent returned an empty answer",
+                Some("empty_reply"),
+                true,
+            )
+            .await;
             return;
         }
         if let Some(hand_in) = reply.hand_in {
@@ -590,7 +594,7 @@ impl BatchCtx<'_> {
             let msg = err
                 .get("error")
                 .and_then(Value::as_str)
-                .unwrap_or("Не удалось подтвердить фоновый ответ");
+                .unwrap_or("Could not confirm the background answer");
             self.fail(msg, err.get("code").and_then(Value::as_str), true)
                 .await;
         }

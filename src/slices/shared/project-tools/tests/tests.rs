@@ -1864,7 +1864,7 @@ async fn lock_free_runner_post_checks_pause_revision_preserves_last_good() {
         big["tool"]["lastRunError"]
             .as_str()
             .unwrap()
-            .contains("128 КиБ")
+            .contains("128 KiB")
     );
 }
 

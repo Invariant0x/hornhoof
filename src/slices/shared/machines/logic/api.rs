@@ -556,7 +556,7 @@ fn vault_slice() -> fleet::ShipVault {
                 super::resources(),
             )
             .unwrap_or_else(
-                |_| json!({"status": 503, "body": {"error": "Файлы корабля не отвечают"}}),
+                |_| json!({"status": 503, "body": {"error": "The ship's files do not answer"}}),
             );
         }
         match input.get("phone") {
@@ -576,7 +576,7 @@ fn vault_slice() -> fleet::ShipVault {
             ),
         }
         .unwrap_or_else(
-            |_| json!({"status": 503, "body": {"error": "Хранилище корабля не отвечает"}}),
+            |_| json!({"status": 503, "body": {"error": "The ship's vault does not answer"}}),
         )
     }))
 }
@@ -1138,7 +1138,7 @@ struct FleetThrough<'a> {
 /// its sign-in: it goes as a failed turn whose reason is that, in this server's words.
 fn answer_of(data: &Value) -> DataResult {
     if data["status"] == 401 {
-        let told = json!({"error": "Требуется вход", "reason": "sign_in"});
+        let told = json!({"error": "Sign-in required", "reason": "sign_in"});
         return Ok((StatusCode::BAD_GATEWAY, Json(told)));
     }
     let code = data["status"]

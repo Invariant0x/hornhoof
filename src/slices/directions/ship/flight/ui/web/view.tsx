@@ -54,17 +54,17 @@ export default function View({
     <div
       ref={ref}
       className={entered ? `${s["flight-canvas"]} ${s["flight-open"]}` : s["flight-canvas"]}
-      aria-label="Киль — объёмная модель корабля"
+      aria-label="Keel: a 3D model of the ship"
     >
       <button
         ref={anchor}
         type="button"
         className={s["flight-officer"]}
-        aria-label="Поговорить с Мирой"
+        aria-label="Talk to Mira"
         onClick={onTalk}
         style={{ visibility: "hidden" }}
       >
-        <span aria-hidden="true" /> Мира
+        <span aria-hidden="true" /> Mira
       </button>
       {entered && (
         <div className={s["flight-tools"]}>
@@ -73,11 +73,11 @@ export default function View({
             type="button"
             onClick={() => setExterior((v) => !v)}
           >
-            {exterior ? "Каюта" : "Корпус"}
+            {exterior ? "Cabin" : "Hull"}
           </button>
           <button
             type="button"
-            aria-label="Отдалить"
+            aria-label="Zoom out"
             onClick={() =>
               (settings.current.zoom = Math.max(
                 0.76,
@@ -89,7 +89,7 @@ export default function View({
           </button>
           <button
             type="button"
-            aria-label="Сбросить камеру"
+            aria-label="Reset the camera"
             onClick={() =>
               Object.assign(settings.current, { angle: 0, zoom: 1 })
             }
@@ -98,7 +98,7 @@ export default function View({
           </button>
           <button
             type="button"
-            aria-label="Приблизить"
+            aria-label="Zoom in"
             onClick={() =>
               (settings.current.zoom = Math.min(
                 1.65,

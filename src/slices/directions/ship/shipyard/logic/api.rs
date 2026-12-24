@@ -11,8 +11,8 @@ use std::{
 
 const RECORD: &str = "directions/ship/shipyard";
 const CLOCK_SLACK_MS: u64 = 1_000;
-const INVALID: &str = "Проверьте состав корабля и заказ.";
-const SOCKET: &str = "Проверьте длину перехода и свободные порты.";
+const INVALID: &str = "Check the ship's modules and the order.";
+const SOCKET: &str = "Check the passage length and the free ports.";
 
 #[derive(Deserialize)]
 struct Rules {
@@ -167,14 +167,14 @@ impl Ship {
 fn rule(user: &Principal, old: &Value, value: Value) -> Result<Change, &'static str> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_err(|_| "Не удалось проверить время сборки.")?
+        .map_err(|_| "Could not check the assembly time.")?
         .as_millis() as u64;
     update(user, old, value, now)
 }
 
 fn update(user: &Principal, old: &Value, value: Value, now: u64) -> Result<Change, &'static str> {
     if !user.owner {
-        return Err("Управлять верфью может только владелец проекта.");
+        return Err("Only the project owner can run the shipyard.");
     }
     let mut previous: Ship = if old.is_null() {
         Ship {
@@ -194,7 +194,7 @@ fn update(user: &Principal, old: &Value, value: Value, now: u64) -> Result<Chang
     match (previous.job, next.job.as_mut()) {
         (None, Some(order)) => {
             if order.elapsed != 0.0 {
-                return Err("Новый заказ должен начинаться с нуля.");
+                return Err("A new order must start from zero.");
             }
             order.started_at = now;
             change.cost = cost(order.id)?;
@@ -209,16 +209,16 @@ fn update(user: &Principal, old: &Value, value: Value, now: u64) -> Result<Chang
             if let Some(job) = pending {
                 if order.id != job.id || order.joint != job.joint || order.duration != job.duration
                 {
-                    return Err("Нельзя изменить действующий заказ.");
+                    return Err("The current order cannot be changed.");
                 }
                 if job.elapsed + 1e-6 < order.elapsed || job.elapsed > limit as f64 {
-                    return Err("Неверное время сборки.");
+                    return Err("Wrong assembly time.");
                 }
                 job.started_at = order.started_at;
                 job.elapsed = job.elapsed.max(order.elapsed);
             } else {
                 if limit < RULES.duration {
-                    return Err("Сборка ещё не завершена.");
+                    return Err("The assembly is not finished yet.");
                 }
                 previous.ids.push(order.id);
                 previous.joints.push(order.joint);
@@ -227,7 +227,7 @@ fn update(user: &Principal, old: &Value, value: Value, now: u64) -> Result<Chang
         (None, None) => {}
     }
     if previous.ids != next.ids || previous.joints != next.joints {
-        return Err("Менять состав корабля можно только завершением текущего заказа.");
+        return Err("The ship's modules change only when the current order is finished.");
     }
     change.value = serde_json::to_value(next).map_err(|_| INVALID)?;
     Ok(change)

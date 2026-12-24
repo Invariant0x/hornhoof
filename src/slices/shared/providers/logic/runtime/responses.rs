@@ -83,9 +83,9 @@ impl Refusal {
     /// the gateway's words, its 429 told apart.
     fn rejected(status: Option<u16>) -> Self {
         let message = if status == Some(429) {
-            "Поставщик ограничил запросы"
+            "The provider limited the requests"
         } else {
-            "Поставщик отклонил запрос"
+            "The provider refused the request"
         };
         Self {
             message: Some(message),

@@ -74,11 +74,11 @@ fn base() -> Result<PathBuf, String> {
 
 /// Whether a profile home (a path built from a granted folder) is there; a link counts, as a name that is taken.
 fn present(path: &Path) -> Result<bool, String> {
-    let (dir, rel) = granted(path).ok_or("Profile unavailable")?;
+    let (dir, rel) = granted(path).ok_or("The profile is unavailable")?;
     match dir.stat(&rel) {
         Ok(_) => Ok(true),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
-        Err(_) => Err("Profile unavailable".into()),
+        Err(_) => Err("The profile is unavailable".into()),
     }
 }
 
@@ -92,7 +92,7 @@ pub(super) fn safe_id(id: &str) -> bool {
 
 fn dir_of(id: &str) -> Result<PathBuf, String> {
     if !safe_id(id) {
-        return Err("Недопустимый идентификатор профиля".into());
+        return Err("The profile identifier is not allowed".into());
     }
     let b = base()?;
     Ok(if id == "main" {
@@ -117,12 +117,12 @@ fn writing() -> MutexGuard<'static, ()> {
 fn load() -> Result<Meta, String> {
     let w = now_week();
     let mut m: Meta = match data()?.read(META) {
-        Ok(b) => serde_json::from_slice(&b).map_err(|_| "Файл профилей повреждён")?,
+        Ok(b) => serde_json::from_slice(&b).map_err(|_| "The profiles file is damaged")?,
         Err(e) if e.kind() == ErrorKind::NotFound => Meta {
             active: "main".into(),
             profiles: vec![],
         },
-        Err(_) => return Err("Не удалось прочитать файл профилей".into()),
+        Err(_) => return Err("Could not read the profiles file".into()),
     };
     m.profiles.retain(|p| safe_id(&p.id) && supported(&p.kind));
     if !m.profiles.iter().any(|p| p.id == "main") {
@@ -130,7 +130,7 @@ fn load() -> Result<Meta, String> {
             0,
             Profile {
                 id: "main".into(),
-                name: "Основной".into(),
+                name: "Main profile".into(),
                 kind: "plan".into(),
                 calls: 0,
                 limit: 0,
@@ -157,10 +157,10 @@ fn load() -> Result<Meta, String> {
 fn save(m: &Meta) -> Result<(), String> {
     let dir = data()?;
     super::session::private_dir(dir.path())?;
-    let bytes = serde_json::to_vec_pretty(m).map_err(|_| "Не удалось сериализовать профили")?;
+    let bytes = serde_json::to_vec_pretty(m).map_err(|_| "Could not serialize the profiles")?;
     // Written whole beside the old file and renamed into place, as before.
     dir.write(META, &bytes, 0o600)
-        .map_err(|_| "Не удалось сохранить файл профилей".into())
+        .map_err(|_| "Could not save the profiles file".into())
 }
 
 /// The profile has a home, and its program is not on this computer yet: nobody can be asked whether its sign-in holds.
@@ -209,7 +209,7 @@ pub(super) fn name_of(body: &Value) -> Result<String, &'static str> {
         .trim()
         .to_string();
     if n.is_empty() || n.chars().count() > 40 || n.chars().any(char::is_control) {
-        return Err("Имя профиля: от 1 до 40 символов");
+        return Err("Profile name: 1 to 40 characters");
     }
     Ok(n)
 }
@@ -219,7 +219,7 @@ fn find<'a>(m: &'a mut Meta, body: &Value) -> Result<&'a mut Profile, String> {
     m.profiles
         .iter_mut()
         .find(|p| p.id == id)
-        .ok_or_else(|| "Профиль не найден".to_string())
+        .ok_or_else(|| "Profile not found".to_string())
 }
 
 /// One more subscription fits: a profile that is signed out takes no place.
@@ -227,7 +227,7 @@ fn room(m: &Meta) -> Result<(), String> {
     let kept = m.profiles.iter().filter(|p| p.confirmed != Some(false));
     match kept.count() < MAX_PROFILES {
         true => Ok(()),
-        false => Err("Можно создать не более 10 профилей".into()),
+        false => Err("No more than 10 profiles can be created".into()),
     }
 }
 
@@ -291,7 +291,7 @@ pub(super) fn target(id: Option<&str>) -> Result<Target, String> {
         .profiles
         .iter()
         .find(|p| p.id == selected)
-        .ok_or("Профиль не найден")?;
+        .ok_or("Profile not found")?;
     target_for(profile)
 }
 
@@ -327,7 +327,7 @@ pub(super) fn confirmed(id: &str) -> Result<Target, String> {
         .profiles
         .iter()
         .find(|p| p.id == id && p.confirmed == Some(true))
-        .ok_or("Profile unavailable")?;
+        .ok_or("The profile is unavailable")?;
     target_for(profile)
 }
 
@@ -461,14 +461,14 @@ impl Draft {
     pub(super) fn target(&mut self) -> Result<Target, String> {
         let t = target_for(&self.profile)?;
         if self.owned.is_none() {
-            super::session::private_dir(t.home.parent().ok_or("Папка недоступна")?)?;
+            super::session::private_dir(t.home.parent().ok_or("The folder is unavailable")?)?;
             // A new folder only: a home that is already there is not taken over.
-            let (dir, rel) = granted(&t.home).ok_or("Не удалось создать профиль")?;
+            let (dir, rel) = granted(&t.home).ok_or("Could not create the profile")?;
             if dir.exists(&rel) {
-                return Err("Не удалось создать профиль".into());
+                return Err("Could not create the profile".into());
             }
             dir.create_dir_all(&rel, 0o700)
-                .map_err(|_| "Не удалось создать профиль")?;
+                .map_err(|_| "Could not create the profile")?;
             self.owned = Some(t.home.clone());
         }
         Ok(t)
@@ -488,7 +488,7 @@ pub(super) fn confirm(id: &str, draft: &mut Option<Draft>) -> Result<(), String>
         let _held = writing();
         let mut m = load()?;
         if m.profiles.iter().any(|p| p.id == id) {
-            return Err("Профиль уже существует".into());
+            return Err("The profile already exists".into());
         }
         staged.profile.confirmed = Some(true);
         if !staged.keep_active {
@@ -510,7 +510,7 @@ pub(super) fn set_connected(id: &str, connected: bool) -> Result<(), String> {
         .profiles
         .iter_mut()
         .find(|p| p.id == id)
-        .ok_or("Профиль не найден")?;
+        .ok_or("Profile not found")?;
     if p.confirmed == Some(connected) {
         return Ok(());
     }
@@ -543,11 +543,11 @@ async fn remove_home(m: &mut Meta, body: &Value, runtime: &Runtime) -> Result<St
             .map_err(|_| "OpenCode profile unavailable")?;
     }
     let Target { id, home, .. } = t;
-    let (dir, rel) = granted(&home).ok_or("Не удалось удалить папку профиля")?;
+    let (dir, rel) = granted(&home).ok_or("Could not delete the profile's folder")?;
     match dir.remove_dir_all(&rel) {
         Ok(_) => {}
         Err(e) if e.kind() == ErrorKind::NotFound => {}
-        Err(_) => return Err("Не удалось удалить папку профиля".into()),
+        Err(_) => return Err("Could not delete the profile's folder".into()),
     }
     Ok(id)
 }
@@ -618,7 +618,7 @@ pub(super) async fn change(
                 .get("limit")
                 .and_then(Value::as_u64)
                 .filter(|l| *l <= MAX_LIMIT)
-                .ok_or_else(|| "Лимит: целое число от 0 до 10000".to_string())?;
+                .ok_or_else(|| "Limit: a whole number from 0 to 10000".to_string())?;
             find(&mut m, body)?.limit = l;
         }
         "delete" => {
@@ -630,7 +630,7 @@ pub(super) async fn change(
         }
         // Done above: it takes the lock itself.
         "sign-out" => {}
-        _ => return Err("Неизвестное действие".into()),
+        _ => return Err("Unknown action".into()),
     }
     save(&m)?;
     *draft = None;
@@ -644,10 +644,10 @@ pub(super) fn charge(id: &str) -> Result<(), String> {
         .profiles
         .iter_mut()
         .find(|p| p.id == id)
-        .ok_or("Профиль не найден")?;
+        .ok_or("Profile not found")?;
     if p.limit > 0 && p.calls >= p.limit {
         return Err(format!(
-            "Недельный лимит профиля «{}» исчерпан ({}/{})",
+            "The weekly limit of the profile \"{}\" is used up ({}/{})",
             p.name, p.calls, p.limit
         ));
     }

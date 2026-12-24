@@ -225,7 +225,7 @@ fn a_result_not_written_to_the_repository_stops_the_task_and_is_told() {
         told.iter().any(|l| l["agent"] == "mira"
             && l["text"]
                 .as_str()
-                .is_some_and(|t| t.contains("не записан в репозиторий: git"))),
+                .is_some_and(|t| t.contains("was not written to the repository: git"))),
         "{told:?}"
     );
 }
@@ -283,12 +283,9 @@ fn an_answer_the_board_refuses_is_a_failed_turn_and_the_third_stops_with_the_rea
     assert_eq!(now["items"][0]["status"], "blocked");
     let why = now["items"][0]["reason"].as_str().unwrap();
     assert!(why.ends_with("busy"));
-    // In another language the reason is said in it, what follows stays, and the officer still hears of it.
-    now = in_language(now, "t-1", "en");
-    assert_eq!(
-        now["items"][0]["reason"],
-        "The agent's answer was not accepted: busy"
-    );
+    assert_eq!(why, "The agent's answer was not accepted: busy");
+    // A reason stored in Russian by an earlier release is still known to the officer.
+    now["items"][0]["reason"] = json!("Ответ агента не принят: busy");
     let letters = due(&now, &crew(), &BTreeSet::new(), Some("mira"));
     assert!(
         letters
@@ -366,7 +363,7 @@ fn a_copy_not_prepared_three_times_stops_the_task_with_why_and_one_letter_to_the
     }
     // A reason with no words of its own stops the task the same way, and the officer hears of it.
     let why = no_copy("no_criteria");
-    assert_eq!(why, "Рабочая копия задачи недоступна");
+    assert_eq!(why, "The task's working copy is unavailable");
     let mut now = board(vec![task("t-1", "dev", "pending")]);
     for tried in 1..=3 {
         let id = first_id(&now);

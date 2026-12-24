@@ -1,3 +1,5 @@
+import { say } from "#api";
+import { useLocale } from "#locale";
 import type { TrialReport } from "./client";
 import type { ProjectToolsWords } from "./copy";
 import { formatSources } from "./labels";
@@ -14,8 +16,9 @@ export function TrialSummary({
   t: ProjectToolsWords;
   withSources?: boolean;
 }) {
+  const { language } = useLocale();
   const formatted = formatModuleOutput(trial);
-  const heading = formatted.summary || (formatted.passed ? t.jsonResultSummary : t.trialCodeError);
+  const heading = say(formatted.summary, language) || (formatted.passed ? t.jsonResultSummary : t.trialCodeError);
   return (
     <div className={s.trial}>
       <strong>{heading}</strong>
@@ -33,7 +36,7 @@ export function TrialSummary({
         <ul>
           {formatted.rows.map((r, idx) => (
             <li key={idx}>
-              {r.label}: {r.value}
+              {say(r.label, language)}: {say(r.value, language)}
             </li>
           ))}
         </ul>

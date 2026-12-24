@@ -312,9 +312,9 @@ async fn subprocess_blocks_local_and_metadata_urls_and_recovers() {
             let script = format!("return {method}({target:?});");
             let err = execute(&script, &json!({})).await.unwrap_err();
             assert!(
-                err.contains("запрещён")
-                    || err.contains("HTTP и HTTPS")
-                    || err.contains("Некорректный формат IP-адреса"),
+                err.contains("forbidden")
+                    || err.contains("Only HTTP and HTTPS")
+                    || err.contains("Invalid IP address format"),
                 "expected policy refusal for {method}({target}), got: {err}"
             );
         }
@@ -375,5 +375,5 @@ async fn subprocess_executes_await_and_blocks_await_web_policy_urls() {
     )
     .await
     .unwrap_err();
-    assert!(err.contains("запрещён"), "{err}");
+    assert!(err.contains("forbidden"), "{err}");
 }

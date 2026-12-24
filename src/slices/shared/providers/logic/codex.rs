@@ -53,10 +53,10 @@ const RPC_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_WS_FRAME: usize = 2 * 1024 * 1024;
 const MAX_BUFFERED_ITEMS: usize = 32;
 
-const MSG_UNAVAILABLE: &str = "Codex CLI недоступен";
-const MSG_START_FAILED: &str = "Не удалось запустить сессию Codex";
+const MSG_UNAVAILABLE: &str = "Codex CLI is unavailable";
+const MSG_START_FAILED: &str = "Could not start the Codex session";
 const MSG_NO_REPLY: &str = "Codex did not return a reply";
-const MSG_CANCELLED: &str = "Операция приостановлена";
+const MSG_CANCELLED: &str = "The operation is paused";
 /// A task line's copy is no longer the lent folder at its path: the line did not start (`COPY_MOVED`).
 const MOVED: StatusCode = StatusCode::PRECONDITION_FAILED;
 /// The home of a line with a gateway, in its own folder: empty at the start (no sign-in), and nothing comes back.
@@ -2251,7 +2251,7 @@ impl Manager {
             .await;
         }
         let Ok(_busy) = lane.busy.try_lock() else {
-            return Err("Операция уже выполняется, повторите позже".into());
+            return Err("An operation is already running, try again later".into());
         };
         lane.touch();
         let effective = lane.prefs().merged(&model, &effort);

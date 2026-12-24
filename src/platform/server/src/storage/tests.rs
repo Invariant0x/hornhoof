@@ -155,7 +155,7 @@ fn corrupted_json_is_invalid_data() {
     let r: io::Result<Option<Value>> = store.read_json("state/ship.json");
     let e = r.unwrap_err();
     assert_eq!(e.kind(), ErrorKind::InvalidData);
-    assert!(e.to_string().contains("Повреждённый"));
+    assert!(e.to_string().contains("Damaged"));
 }
 
 #[test]
@@ -231,11 +231,11 @@ fn symlinks_are_rejected() {
 
 #[test]
 fn errors_are_russian() {
-    assert!(StoreError::Quota.to_string().contains("квота"));
+    assert!(StoreError::Quota.to_string().contains("storage space"));
     assert_eq!(StoreError::Quota.code(), StoreErrorCode::QuotaExceeded);
     assert!(StoreError::Quota.is_quota());
     let e = StoreError::from(io::Error::other("сбой"));
-    assert!(e.to_string().contains("Ошибка хранилища игры"));
+    assert!(e.to_string().contains("Storage error"));
     assert_eq!(e.code(), StoreErrorCode::Io);
 }
 
@@ -530,7 +530,7 @@ fn claim_server_refuses_second_owner_and_allows_reclaim_after_drop() {
     assert!(root.is_dir());
     let err = Store::new(root.clone(), 1024).claim_server().unwrap_err();
     assert_eq!(err.kind(), ErrorKind::WouldBlock);
-    assert!(err.to_string().contains("другим сервером"));
+    assert!(err.to_string().contains("another server"));
     drop(held);
     let _again = store.claim_server().unwrap();
 }
@@ -838,7 +838,7 @@ fn maintenance_info_reports_stats_and_explicit_docker_limitation() {
     assert!(!info.private_dir_configured);
     assert!(info.available_headroom_bytes > 0);
     assert!(info.limitation.contains("Docker"));
-    assert!(info.limitation.contains("квот"));
+    assert!(info.limitation.contains("quota"));
 }
 
 // ---------------------------------------------------------------------------

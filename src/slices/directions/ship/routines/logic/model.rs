@@ -778,10 +778,10 @@ pub fn revert_target(
     id: &str,
 ) -> Result<(u32, Option<Placement>, Placement), (u16, &'static str)> {
     let Some(i) = st.initiatives.iter().find(|i| i.id == id) else {
-        return Err((404, "Такой перестановки нет"));
+        return Err((404, "There is no such rearrangement"));
     };
     if i.state != "done" {
-        return Err((409, "Перестановка уже возвращена"));
+        return Err((409, "The rearrangement is already undone"));
     }
     Ok((i.code, i.from.clone(), i.to.clone()))
 }

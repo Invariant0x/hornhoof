@@ -66,17 +66,17 @@ fn validate_difficulty_raw(raw: Option<&Value>) -> Result<Option<u8>, &'static s
         return Ok(None);
     };
     let Some(n) = v.as_u64() else {
-        return Err("Сложность должна быть целым числом от 1 до 10");
+        return Err("Difficulty must be a whole number from 1 to 10");
     };
     if !(1..=10).contains(&n) {
-        return Err("Сложность должна быть целым числом от 1 до 10");
+        return Err("Difficulty must be a whole number from 1 to 10");
     }
     Ok(Some(n as u8))
 }
 
 fn validate_criteria(raw: Option<&str>, raw_val: Option<&Value>) -> Result<(), &'static str> {
     if raw_val.is_some_and(Value::is_null) {
-        return Err("Критерий готовности должен быть текстом до 2000 символов");
+        return Err("The done criterion must be text of up to 2000 characters");
     }
     let Some(text) = raw else {
         return Ok(());
@@ -86,7 +86,7 @@ fn validate_criteria(raw: Option<&str>, raw_val: Option<&Value>) -> Result<(), &
             .chars()
             .any(|c| c.is_control() && c != '\n' && c != '\t')
     {
-        return Err("Критерий готовности должен быть текстом до 2000 символов");
+        return Err("The done criterion must be text of up to 2000 characters");
     }
     Ok(())
 }
@@ -121,7 +121,7 @@ fn validate_contributions(
         }
     }
     if allowed.is_empty() || allowed.len() > 100 {
-        return Err("Проверьте участников приёмки");
+        return Err("Check the participants of the acceptance");
     }
     if req.is_empty() {
         return Ok(equal_contributions(&allowed));
@@ -135,13 +135,13 @@ fn validate_contributions(
             || !allowed.contains(&entry.member_id)
             || !seen.insert(entry.member_id.as_str())
         {
-            return Err("Проверьте доли вклада участников");
+            return Err("Check the participants' contribution shares");
         }
         sum += u32::from(entry.share);
         out.push(json!({ "memberId": entry.member_id, "share": entry.share }));
     }
     if sum != 100 {
-        return Err("Сумма долей вклада должна быть равна 100%");
+        return Err("The contribution shares must add up to 100%");
     }
     Ok(out)
 }
@@ -155,10 +155,10 @@ fn verify_stored_output<'a>(
 ) -> Result<(&'a str, u64, String), &'static str> {
     let prev_out = prev_output
         .filter(|o| o.is_object())
-        .ok_or("Принять можно только заранее сохранённый результат")?;
+        .ok_or("Only a result saved beforehand can be accepted")?;
     let new_out = new_output
         .filter(|o| o.is_object())
-        .ok_or("Не указан результат работы")?;
+        .ok_or("The work result is missing")?;
     let (prev_text, prev_agent) = (
         prev_out["text"].as_str().unwrap_or(""),
         prev_out["agentId"].as_str().unwrap_or(""),
@@ -172,11 +172,11 @@ fn verify_stored_output<'a>(
         || req_agent != prev_agent
         || req_at != prev_at
     {
-        return Err("Подтверждение не совпадает с сохранённым результатом");
+        return Err("The confirmation does not match the saved result");
     }
     let computed_hash = normalize_and_hash(prev_text);
     if !req_hash.is_empty() && req_hash != computed_hash {
-        return Err("Хэш результата не совпадает с сохранённым текстом");
+        return Err("The result hash does not match the saved text");
     }
     Ok((prev_agent, prev_at, computed_hash))
 }
@@ -268,7 +268,7 @@ impl<'a> BoardPass<'a> {
         let new_raw = raw_item.and_then(|r| r.get("acceptance"));
         if let Some(old_acc) = self.old_acceptances.get(input.task_id).copied() {
             if new_raw != Some(old_acc) {
-                return Err("Подтверждённую приёмку изменить или удалить нельзя");
+                return Err("A confirmed acceptance cannot be changed or deleted");
             }
             self.stamped
                 .insert(input.task_id.to_owned(), old_acc.clone());
@@ -278,10 +278,10 @@ impl<'a> BoardPass<'a> {
             return Ok(());
         };
         if !new_raw.is_object() {
-            return Err("Проверьте формат подтверждения приёмки");
+            return Err("Check the format of the acceptance confirmation");
         }
         if self.retired_task_ids.contains(input.task_id) {
-            return Err("По этой задаче результат уже был принят ранее");
+            return Err("A result of this task was already accepted");
         }
         let Acceptance {
             id,
@@ -294,13 +294,15 @@ impl<'a> BoardPass<'a> {
             goal_id: req_goal,
             contributions: req_contributions,
             ..
-        } = input.req.ok_or("Проверьте формат подтверждения приёмки")?;
+        } = input
+            .req
+            .ok_or("Check the format of the acceptance confirmation")?;
         let _ = (id, accepted_by, accepted_at, req_diff, req_goal);
         if !input.is_owner {
-            return Err("Принять результат может только владелец проекта");
+            return Err("Only the project owner can accept the result");
         }
         if input.task_status != "done" {
-            return Err("Для приёмки статус задачи должен быть «Готово»");
+            return Err("To be accepted, the task must have the status “Done”");
         }
         let (prev_agent, prev_at, computed_hash) = verify_stored_output(
             input.prev_output,
@@ -310,7 +312,7 @@ impl<'a> BoardPass<'a> {
             req_hash,
         )?;
         if !self.seen_hashes.insert(computed_hash.clone()) {
-            return Err("Этот результат уже принят в другой задаче");
+            return Err("This result is already accepted in another task");
         }
         let contributions =
             validate_contributions(req_contributions, input.task_owner_ids, prev_agent)?;

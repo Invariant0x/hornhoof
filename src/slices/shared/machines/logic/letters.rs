@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 /// The answer to a letter that is under way already: the words and the code of a busy chat of `shared/providers`.
 pub(super) fn busy() -> DataResult {
-    let told = json!({"error": "Операция уже выполняется, повторите позже", "code": "busy"});
+    let told = json!({"error": "An operation is already running, try again later", "code": "busy"});
     Ok((StatusCode::CONFLICT, Json(told)))
 }
 

@@ -75,7 +75,7 @@ impl Store {
             Ok(m) if m.file_type().is_symlink() => return Err(symlink_error(rel).into()),
             Ok(m) if !m.is_file() => {
                 return Err(StoreError::Io(io::Error::other(format!(
-                    "Путь «{rel}» не является файлом данных"
+                    "Path '{rel}' is not a data file"
                 ))));
             }
             Ok(_) => {}
@@ -169,7 +169,7 @@ impl SliceStore {
             _ => {
                 return Err(io::Error::new(
                     ErrorKind::Interrupted,
-                    format!("Папка «{rel_dir}» изменилась во время чтения, повторите попытку"),
+                    format!("Folder '{rel_dir}' changed while being read, try again"),
                 ));
             }
         }
@@ -185,19 +185,19 @@ impl SliceStore {
             io::Error::new(
                 ErrorKind::PermissionDenied,
                 format!(
-                    "срез «{}» не может читать папку «{rel}»: {why}",
+                    "slice '{}' cannot read folder '{rel}': {why}",
                     self.owner.as_str()
                 ),
             )
         };
         if self.private {
-            return Err(denied("в приватном хранилище нет папок"));
+            return Err(denied("a private store has no folders"));
         }
         let parts = validate_rel(rel).map_err(|e| denied(&e.to_string()))?;
         if parts[0] != slice_storage_prefix(&self.owner)
             || RESERVED_TOP_DIRS.contains(&parts[0].as_str())
         {
-            return Err(denied("читать можно только папку своего среза"));
+            return Err(denied("only the slice's own folder can be read"));
         }
         Ok(parts)
     }
@@ -205,17 +205,17 @@ impl SliceStore {
     fn check_blob(&self, rel: &str) -> Result<(), StoreError> {
         let denied = |why: &str| {
             StoreError::OwnershipDenied(format!(
-                "срез «{}» не может хранить файл «{rel}»: {why}",
+                "slice '{}' cannot keep file '{rel}': {why}",
                 self.owner.as_str()
             ))
         };
         if self.private {
-            return Err(denied("приватное хранилище допускает только записи .json"));
+            return Err(denied("a private store takes only .json records"));
         }
         let parts = validate_rel(rel).map_err(|e| denied(&e.to_string()))?;
         let prefix = slice_storage_prefix(&self.owner);
         if parts.len() < 2 || parts[0] != prefix || RESERVED_TOP_DIRS.contains(&parts[0].as_str()) {
-            return Err(denied("файл лежит только в папке своего среза"));
+            return Err(denied("a file lies only in the slice's own folder"));
         }
         let leaf = &parts[parts.len() - 1];
         let ok = leaf.strip_suffix(".bin").is_some_and(|stem| {
@@ -225,7 +225,7 @@ impl SliceStore {
                     .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
         });
         if !ok {
-            return Err(denied("имя файла — <буквы и цифры>.bin"));
+            return Err(denied("the file name is <letters and digits>.bin"));
         }
         Ok(())
     }

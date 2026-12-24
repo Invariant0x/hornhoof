@@ -69,7 +69,7 @@ pub(super) fn check(old: &Value, value: &mut Value) -> Result<(), &'static str> 
             .get("cap")
             .is_some_and(|v| !v.as_u64().is_some_and(|n| (1..=100).contains(&n)))
         {
-            return Err("Порог подписки задаётся целым числом от 1 до 100");
+            return Err("The subscription threshold is a whole number from 1 to 100");
         }
         let Some(reserve) = sub.get("reserveId") else {
             continue;
@@ -78,7 +78,7 @@ pub(super) fn check(old: &Value, value: &mut Value) -> Result<(), &'static str> 
             || !row(value, "subscriptions", reserve)
                 .is_some_and(|r| r["machineId"] == sub["machineId"])
         {
-            return Err("Резервом может быть другая подписка того же компьютера");
+            return Err("The reserve must be another subscription of the same computer");
         }
     }
     if moving() {
@@ -121,7 +121,7 @@ fn keep_homes(old: &Value, value: &mut Value) -> Result<(), &'static str> {
                 .get(mark)
                 .is_some_and(|now| before.and_then(|m| m.get(mark)) != Some(now))
         }) {
-            return Err("Возврат с резервной подписки назначает только сервер");
+            return Err("Only the server sets the return from the reserve subscription");
         }
         let kept = member["kind"] == "agent"
             && before.is_some_and(|m| m["subscriptionId"] == member["subscriptionId"])

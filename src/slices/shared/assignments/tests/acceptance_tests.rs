@@ -231,7 +231,7 @@ fn owner_can_delete_accepted_task_without_allowing_reacceptance_or_hash_reuse() 
     deleted["items"] = json!([]);
     assert_eq!(
         save(&actor("a", false), &accepted, deleted.clone()).err(),
-        Some("Результат работы агента меняет владелец")
+        Some("Only the owner changes an agent's work result")
     );
 
     // Owner deleting accepted task succeeds and records server-owned retiredAcceptances.
@@ -361,7 +361,7 @@ fn an_order_goes_from_assignment_to_accepted_report_and_stays_settled_after_remo
     waiting["items"][0]["status"] = json!("blocked");
     assert_eq!(
         save(&anna, &assigned, waiting.clone()).err(),
-        Some("Укажите причину ожидания")
+        Some("Give the reason for waiting")
     );
     waiting["items"][0]["reason"] = json!("Waiting for the drift log");
     let waited = save(&anna, &assigned, waiting).unwrap().value;
@@ -411,7 +411,7 @@ fn an_order_goes_from_assignment_to_accepted_report_and_stays_settled_after_remo
     let again = save(&owner, &removed, again).unwrap().value;
     assert_eq!(
         save(&owner, &again, accept_task(&again, 0, "a", json!([]))).err(),
-        Some("По этой задаче результат уже был принят ранее")
+        Some("A result of this task was already accepted")
     );
 }
 

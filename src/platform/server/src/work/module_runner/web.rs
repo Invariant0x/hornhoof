@@ -50,7 +50,7 @@ impl WebBudget {
 
     pub(crate) fn claim_request(&mut self) -> Result<(), String> {
         if self.requests_used >= MAX_WEB_REQUESTS {
-            return Err("Превышен лимит сетевых запросов (8)".into());
+            return Err("Network request limit exceeded (8)".into());
         }
         self.requests_used += 1;
         Ok(())
@@ -63,7 +63,7 @@ impl WebBudget {
     pub(crate) fn add_bytes(&mut self, count: usize) -> Result<(), String> {
         let next = self.total_bytes.saturating_add(count);
         if next > MAX_WEB_TOTAL_BYTES {
-            return Err("Превышен общий лимит объёма ответов (1 МиБ)".into());
+            return Err("Total response size limit exceeded (1 MiB)".into());
         }
         self.total_bytes = next;
         Ok(())
@@ -123,7 +123,7 @@ impl WebSession {
             let rt = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
-                .map_err(|_| "Не удалось инициализировать сетевую подсистему".to_owned())?;
+                .map_err(|_| "Could not start the network subsystem".to_owned())?;
             *slot = Some(rt);
         }
         Ok(slot.as_ref().expect("runtime initialized"))
@@ -181,27 +181,27 @@ pub(crate) async fn fetch_with_deadline(
 
         if is_redirect(response.status) {
             if redirects_used >= MAX_WEB_REDIRECTS {
-                return Err("Превышено число перенаправлений (5)".into());
+                return Err("Too many redirects (5)".into());
             }
             let location = response
                 .location
                 .as_deref()
                 .filter(|s| !s.is_empty())
-                .ok_or_else(|| "Ответ перенаправления без заголовка Location".to_owned())?;
+                .ok_or_else(|| "Redirect response has no Location header".to_owned())?;
             current_url = resolve_redirect_url(&target.url, location)?;
             continue;
         }
         if !response.status.is_success() {
-            return Err(format!("HTTP-ошибка {}", response.status.as_u16()));
+            return Err(format!("HTTP error {}", response.status.as_u16()));
         }
         check_content_length(response.content_length, budget)?;
         let bytes = read_body_bounded(response.body, budget, call_deadline)
             .await
             .map_err(|e| normalize_timeout(e, overall_deadline))?;
         return String::from_utf8(bytes)
-            .map_err(|_| "Ответ не является корректным UTF-8 текстом".to_owned());
+            .map_err(|_| "The response is not valid UTF-8 text".to_owned());
     }
-    Err("Превышено число перенаправлений (5)".into())
+    Err("Too many redirects (5)".into())
 }
 
 fn normalize_timeout(err: String, overall_deadline: Instant) -> String {
@@ -225,11 +225,11 @@ fn is_redirect(status: StatusCode) -> bool {
 
 fn resolve_redirect_url(base: &Url, location: &str) -> Result<String, String> {
     if location.bytes().any(|b| b.is_ascii_control()) {
-        return Err("Заголовок Location содержит недопустимые символы".into());
+        return Err("The Location header contains invalid characters".into());
     }
     base.join(location)
         .map(|u| u.to_string())
-        .map_err(|_| "Некорректный URL перенаправления".to_owned())
+        .map_err(|_| "Invalid redirect URL".to_owned())
 }
 
 async fn resolve_and_validate(
@@ -240,7 +240,7 @@ async fn resolve_and_validate(
     match &target.host {
         TargetHost::Ip(ip) => {
             if !is_public_ip(*ip) {
-                return Err("Доступ к локальному или служебному IP-адресу запрещён".into());
+                return Err("Access to a local or reserved IP address is forbidden".into());
             }
             Ok(vec![SocketAddr::new(*ip, target.port)])
         }
@@ -249,12 +249,12 @@ async fn resolve_and_validate(
                 .await
                 .map_err(|_| WEB_TIMEOUT_MESSAGE.to_owned())??;
             if resolved.is_empty() {
-                return Err("Не удалось разрешить адрес хоста".into());
+                return Err("Could not resolve the host address".into());
             }
             let mut deduped = Vec::with_capacity(resolved.len());
             for addr in resolved {
                 if !is_public_ip(addr.ip()) {
-                    return Err("Хост разрешился в локальный или служебный адрес".into());
+                    return Err("The host resolved to a local or reserved address".into());
                 }
                 let normalized = SocketAddr::new(addr.ip(), target.port);
                 if !deduped.contains(&normalized) {
@@ -271,10 +271,10 @@ fn check_content_length(content_length: Option<u64>, budget: &WebBudget) -> Resu
         return Ok(());
     };
     if len > MAX_WEB_RESPONSE_BYTES as u64 {
-        return Err("Размер ответа превышает допустимый предел (256 КиБ)".into());
+        return Err("The response is larger than allowed (256 KiB)".into());
     }
     if len > budget.remaining_total_bytes() as u64 {
-        return Err("Превышен общий лимит объёма ответов (1 МиБ)".into());
+        return Err("Total response size limit exceeded (1 MiB)".into());
     }
     Ok(())
 }
@@ -294,7 +294,7 @@ async fn read_body_bounded(
             return Ok(out);
         };
         if out.len().saturating_add(chunk.len()) > MAX_WEB_RESPONSE_BYTES {
-            return Err("Размер ответа превышает допустимый предел (256 КиБ)".into());
+            return Err("The response is larger than allowed (256 KiB)".into());
         }
         budget.add_bytes(chunk.len())?;
         out.extend_from_slice(&chunk);

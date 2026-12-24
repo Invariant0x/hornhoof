@@ -80,10 +80,10 @@ export function localPhoto(src?: string) {
 // A small thumbnail in the proportion of the picture is the only representation persisted by the host.
 export async function thumbnail(file: File) {
   if (!["image/png", "image/jpeg", "image/webp"].includes(file.type))
-    throw Error("Выберите PNG, JPEG или WebP.");
-  if (file.size > 8 * 1024 * 1024) throw Error("Выберите изображение до 8 МБ.");
+    throw Error("Choose PNG, JPEG or WebP.");
+  if (file.size > 8 * 1024 * 1024) throw Error("Choose an image of up to 8 MB.");
   const image = await createImageBitmap(file).catch(() => {
-    throw Error("Не удалось открыть изображение.");
+    throw Error("Could not open the image.");
   });
   try {
     const canvas = document.createElement("canvas");
@@ -92,7 +92,7 @@ export async function thumbnail(file: File) {
     canvas.width = Math.max(1, Math.round(image.width * scale));
     canvas.height = Math.max(1, Math.round(image.height * scale));
     const ctx = canvas.getContext("2d");
-    if (!ctx || !side) throw Error("Не удалось обработать фотографию.");
+    if (!ctx || !side) throw Error("Could not process the photo.");
     ctx.fillStyle = "#102335";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.imageSmoothingQuality = "high";
@@ -101,7 +101,7 @@ export async function thumbnail(file: File) {
       const result = localPhoto(canvas.toDataURL("image/jpeg", quality));
       if (result) return result;
     }
-    throw Error("Выберите фотографию меньшего размера.");
+    throw Error("Choose a smaller photo.");
   } finally {
     image.close();
   }
