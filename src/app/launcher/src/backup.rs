@@ -663,7 +663,6 @@ fn create_auto_snapshot_in<F>(
     base: &Path,
     instance: &str,
     prefix: &str,
-    spare: Option<&Path>,
     write_snapshot: F,
 ) -> crate::Result<PathBuf>
 where
@@ -672,16 +671,22 @@ where
     // Verify base, backups, and backups/<instance> are NOT symlinks BEFORE any read_dir / pruning.
     let root = ensure_backup_root_in(base, instance)?;
     let match_prefix = format!("{prefix}-");
-    // Prune excess old automatic snapshots BEFORE allocating a new archive so peak disk
-    // usage stays bounded at KEEP_AUTO_BACKUPS instead of spiking to KEEP_AUTO_BACKUPS + 1.
-    let before = KEEP_AUTO_BACKUPS.saturating_sub(1);
-    prune_auto_backups(&root, &match_prefix, before, spare);
+    // Pre-update snapshots are pruned here, the old ones BEFORE the new one is written, so the peak stays at
+    // KEEP_AUTO_BACKUPS. Pre-restore ones only after a restore has succeeded: the tries cut off before it must
+    // not push out the first good copy.
+    let prunes = prefix == "pre-update";
+    if prunes {
+        let before = KEEP_AUTO_BACKUPS.saturating_sub(1);
+        prune_auto_backups(&root, &match_prefix, before, None);
+    }
     let dir = allocate_in_root(&root, prefix)?;
     if let Err(e) = write_snapshot(&dir) {
         let _ = fs::remove_dir_all(&dir);
         return Err(e);
     }
-    prune_auto_backups(&root, &match_prefix, KEEP_AUTO_BACKUPS, spare);
+    if prunes {
+        prune_auto_backups(&root, &match_prefix, KEEP_AUTO_BACKUPS, None);
+    }
     Ok(dir)
 }
 
@@ -691,7 +696,7 @@ pub fn create_auto_pre_update(
     instance: &str,
 ) -> crate::Result<PathBuf> {
     let base = crate::host_os::app_data_dir()?;
-    create_auto_snapshot_in(&base, instance, "pre-update", None, |dir| {
+    create_auto_snapshot_in(&base, instance, "pre-update", |dir| {
         create_in_dir(d, image_id, instance, dir).map(|_| ())
     })
 }
@@ -700,10 +705,9 @@ pub fn create_auto_pre_restore(
     d: &dyn Docker,
     image_id: &str,
     instance: &str,
-    source: &Path,
 ) -> crate::Result<PathBuf> {
     let base = crate::host_os::app_data_dir()?;
-    create_auto_snapshot_in(&base, instance, "pre-restore", Some(source), |dir| {
+    create_auto_snapshot_in(&base, instance, "pre-restore", |dir| {
         create_in_dir(d, image_id, instance, dir).map(|_| ())
     })
 }
@@ -712,10 +716,9 @@ pub fn create_auto_pre_restore_private(
     d: &dyn Docker,
     image_id: &str,
     instance: &str,
-    source: &Path,
 ) -> crate::Result<PathBuf> {
     let base = crate::host_os::app_data_dir()?;
-    create_auto_snapshot_in(&base, instance, "pre-restore", Some(source), |dir| {
+    create_auto_snapshot_in(&base, instance, "pre-restore", |dir| {
         create_private_safety_in_dir(d, image_id, instance, dir)
     })
 }
@@ -1140,19 +1143,15 @@ mod tests {
     fn create_auto_snapshot_bounds_peak_count_before_writing() {
         let t = TempDir::new();
         let root = ensure_backup_root_in(&t.0, "hornhoof-keel").unwrap();
-        for name in [
-            "pre-restore-100-0",
-            "pre-restore-200-0",
-            "pre-restore-300-0",
-        ] {
+        for name in ["pre-update-100-0", "pre-update-200-0", "pre-update-300-0"] {
             fs::create_dir_all(root.join(name)).unwrap();
         }
         let mut observed_during_write = 0usize;
-        let created = create_auto_snapshot_in(&t.0, "hornhoof-keel", "pre-restore", None, |dir| {
+        let created = create_auto_snapshot_in(&t.0, "hornhoof-keel", "pre-update", |dir| {
             observed_during_write = fs::read_dir(&root)
                 .unwrap()
                 .filter_map(Result::ok)
-                .filter(|e| e.file_name().to_string_lossy().starts_with("pre-restore-"))
+                .filter(|e| e.file_name().to_string_lossy().starts_with("pre-update-"))
                 .count();
             fs::write(dir.join("marker"), "ok").unwrap();
             Ok(())
@@ -1160,9 +1159,21 @@ mod tests {
         .unwrap();
         assert_eq!(observed_during_write, KEEP_AUTO_BACKUPS);
         assert!(created.join("marker").is_file());
-        assert!(!root.join("pre-restore-100-0").exists());
-        assert!(root.join("pre-restore-200-0").exists());
-        assert!(root.join("pre-restore-300-0").exists());
+        assert!(!root.join("pre-update-100-0").exists());
+        assert!(root.join("pre-update-200-0").exists());
+        assert!(root.join("pre-update-300-0").exists());
+    }
+
+    /// A restore cut off again and again leaves one safety snapshot per try, the first good one among them.
+    #[test]
+    fn the_tries_of_a_restore_do_not_push_out_the_first_safety_snapshot() {
+        let t = TempDir::new();
+        let taken: Vec<PathBuf> = (0..=KEEP_AUTO_BACKUPS)
+            .map(|_| {
+                create_auto_snapshot_in(&t.0, "hornhoof-keel", "pre-restore", |_| Ok(())).unwrap()
+            })
+            .collect();
+        assert!(taken.iter().all(|dir| dir.is_dir()));
     }
 
     #[cfg(unix)]

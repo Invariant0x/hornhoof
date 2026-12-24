@@ -560,6 +560,10 @@ fn install_with(
         &host,
         cfg!(target_os = "linux"),
     ));
+    // A model on this machine is reached as host.docker.internal: Docker Desktop knows the name, Linux does not.
+    if cfg!(target_os = "linux") && docker::knows_host_gateway(d) {
+        flags.extend(["--add-host", "host.docker.internal:host-gateway"].map(str::to_owned));
+    }
 
     // Check ownership of every existing resource before changing anything.
     let old_id = match container_info(d, container)? {
@@ -720,8 +724,7 @@ fn install_with(
                 }
                 Err(r) => Err(format!(
                     "{e}. Recovery failed: {r}. \
-                     The previous container (ID {old}) was set aside as {backup_container}; \
-                     the data backup is at {}.",
+                     The previous container (ID {old}) is kept; the data backup is at {}.",
                     pre_update_dir.display()
                 )),
             }
@@ -1199,21 +1202,19 @@ fn create_pre_restore_safety(
     had_existing_data: bool,
     had_existing_private: bool,
     restores_private: bool,
-    source: &Path,
 ) -> crate::Result<Option<backup::SafetySnapshot>> {
     if had_existing_data {
-        let path =
-            backup::create_auto_pre_restore(d, image_id, container, source).map_err(|e| {
-                format!("Could not create pre-restore safety snapshot; restore aborted: {e}")
-            })?;
+        let path = backup::create_auto_pre_restore(d, image_id, container).map_err(|e| {
+            format!("Could not create pre-restore safety snapshot; restore aborted: {e}")
+        })?;
         println!(
             "Saved safety snapshot before restore at {}.",
             path.display()
         );
         Ok(Some(backup::SafetySnapshot::Full(path)))
     } else if had_existing_private && restores_private {
-        let path = backup::create_auto_pre_restore_private(d, image_id, container, source)
-            .map_err(|e| {
+        let path =
+            backup::create_auto_pre_restore_private(d, image_id, container).map_err(|e| {
                 format!(
                     "Could not create pre-restore private safety snapshot; restore aborted: {e}"
                 )
@@ -1254,7 +1255,6 @@ pub fn restore_instance(d: &dyn Docker, root: &Path, dir: &Path) -> crate::Resul
         had_existing_data,
         had_existing_private,
         manifest.private_sha256.is_some(),
-        dir,
     ) {
         Ok(s) => s,
         Err(e) => {
@@ -1270,8 +1270,6 @@ pub fn restore_instance(d: &dyn Docker, root: &Path, dir: &Path) -> crate::Resul
         if let Some(ref snap) = safety {
             eprintln!("Restore failed ({e}). Rolling back to pre-restore snapshot...");
             let rb = backup::restore_safety_snapshot(d, &image_id, container, snap);
-            // Keep the newest safety snapshot while bounding repeated failure growth.
-            backup::prune_pre_restore_backups(container, dir);
             if let Err(rb_err) = rb {
                 return Err(format!(
                     "{e}. Rollback to safety snapshot {} also failed: {rb_err}. \

@@ -289,7 +289,10 @@ case "$1" in
     exit 0
     ;;
   info)
-    echo "8 17179869184 linux @ARCH@"
+    case "$3" in
+      *ServerVersion*) echo "24.0.7" ;;
+      *) echo "8 17179869184 linux @ARCH@" ;;
+    esac
     exit 0
     ;;
   exec)
@@ -564,7 +567,7 @@ case "$1" in
             HORNHOOF_RAM_PERCENT=*) ram_share="${2#HORNHOOF_RAM_PERCENT=}" ;;
           esac
           shift 2 ;;
-        --pull|--network|--tmpfs|--cap-drop|--security-opt|--pids-limit|--log-opt|--label|--restart|--cpus|--memory|--memory-swap)
+        --pull|--network|--tmpfs|--cap-drop|--security-opt|--pids-limit|--log-opt|--label|--restart|--cpus|--memory|--memory-swap|--add-host)
           shift 2 ;;
         -d|--rm|-i|--read-only|--init) shift ;;
         *) break ;;
@@ -1042,6 +1045,23 @@ fn i6_failed_update_rolls_back_both_container_and_volume_data() {
     );
 }
 
+/// The seeded container is one an earlier version made: its update is where it gets the name of this machine.
+#[test]
+fn an_update_names_this_machine_to_the_container_on_linux() {
+    let h = Harness::new();
+    let port = a_node_of_another_kit(&h, None);
+    let env = [("STUB_HEALTH_PORT", port.as_str())];
+    let out = h.run_with_env(&["resources", "50", "50", "40"], "keel", false, None, &env);
+    assert!(out.status.success(), "{}", text(&out));
+    assert_eq!(
+        h.calls()
+            .contains("--add-host host.docker.internal:host-gateway"),
+        cfg!(target_os = "linux"),
+        "{}",
+        h.calls()
+    );
+}
+
 #[test]
 fn i6_tampered_backup_and_foreign_resources_are_rejected_without_mutation() {
     let h = Harness::new();
@@ -1423,6 +1443,19 @@ fn a_ship_that_does_not_start_again_is_said_to_be_stopped() {
     let out = h.run_with_env(&args, "keel", false, None, &refused);
     said(&out);
     assert!(text(&out).contains("update aborted"), "{}", text(&out));
+}
+
+/// The rollback has given the previous container its own name back before it fails to start it.
+#[test]
+fn a_recovery_that_fails_does_not_call_the_previous_container_set_aside() {
+    let h = Harness::new();
+    h.seed_instance("keel", true);
+    let args = ["resources", "50", "50", "30"];
+    let out = h.run_with_env(&args, "keel", true, None, &[("STUB_FAIL_START", "1")]);
+    assert!(!out.status.success(), "{}", text(&out));
+    assert!(text(&out).contains("is kept"), "{}", text(&out));
+    assert!(!text(&out).contains("set aside as"), "{}", text(&out));
+    assert!(h.state.join("containers/hornhoof-keel.meta").is_file());
 }
 
 #[test]

@@ -296,6 +296,16 @@ pub fn host(d: &dyn Docker) -> crate::Result<HostInfo> {
     parse_host(&s)
 }
 
+/// `--add-host name:host-gateway` came with Docker 20.10; an older one refuses the whole `docker run`.
+pub fn knows_host_gateway(d: &dyn Docker) -> bool {
+    exec(d, &["info", "--format", "{{.ServerVersion}}"]).is_ok_and(|v| gateway_version(&v))
+}
+
+fn gateway_version(version: &str) -> bool {
+    let mut parts = version.trim().split('.').map(str::parse::<u32>);
+    matches!((parts.next(), parts.next()), (Some(Ok(major)), Some(Ok(minor))) if (major, minor) >= (20, 10))
+}
+
 fn check_name(name: &str) -> crate::Result<()> {
     if name.is_empty()
         || name.starts_with('-')
@@ -459,6 +469,16 @@ mod tests {
     use super::*;
     use std::os::unix::process::ExitStatusExt;
     use std::process::ExitStatus;
+
+    #[test]
+    fn the_host_gateway_is_asked_for_from_docker_20_10_on() {
+        for version in ["20.10.0", "24.0.7\n", "28.5.1-rd"] {
+            assert!(gateway_version(version), "{version}");
+        }
+        for version in ["19.03.13", "18.09.1", "4.9.3", "", "8 1024 linux x86_64"] {
+            assert!(!gateway_version(version), "{version}");
+        }
+    }
 
     struct Fake {
         code: i32,
