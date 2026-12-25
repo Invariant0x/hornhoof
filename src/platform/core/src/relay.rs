@@ -239,6 +239,8 @@ pub enum Reply {
     Send(String),
     /// Finished with nothing to send.
     Done,
+    /// It waits at a limit of the subscription: the person is told, once, and the answer is still waited for.
+    Held,
 }
 
 /// What to do with a letter in the state the inbox reports, for a person who is served. The answer is bare:
@@ -252,8 +254,8 @@ pub fn letter_reply(state: &str, text: Option<&str>) -> Reply {
     }
 }
 
-/// Takes the letter's entry off the list of those waited for, as the reply says. `Wait` leaves the list as it
-/// is; `Drop` and `Done` take the entry off; `Send` takes it off and gives it back with the text to send.
+/// Takes the letter's entry off the list of those waited for, as the reply says. `Wait` and `Held` leave the
+/// list as it is; `Drop` and `Done` take the entry off; `Send` takes it off and gives it back with the text to send.
 /// An entry that is not there any more (taken off before) gives nothing and changes nothing.
 pub fn settle<T>(
     awaiting: &mut Vec<T>,
@@ -262,7 +264,7 @@ pub fn settle<T>(
 ) -> Option<(T, String)> {
     let at = awaiting.iter().position(is)?;
     match reply {
-        Reply::Wait => None,
+        Reply::Wait | Reply::Held => None,
         Reply::Drop | Reply::Done => {
             awaiting.remove(at);
             None
@@ -275,6 +277,8 @@ pub fn settle<T>(
 pub struct Letter {
     pub state: String,
     pub text: Option<String>,
+    /// It waits at a limit of the subscription.
+    pub held: bool,
 }
 
 /// The letters a service waits answers for. The slice knows its own entries, its people and its inbox calls;
@@ -311,7 +315,10 @@ pub async fn answers_once(a: &impl Answers) {
         let Some(letter) = a.letter(&item, &served).await else {
             continue;
         };
-        let said = letter_reply(&letter.state, letter.text.as_deref());
+        let said = match letter_reply(&letter.state, letter.text.as_deref()) {
+            Reply::Wait if letter.held => Reply::Held,
+            said => said,
+        };
         a.settle(&item, said);
     }
 }

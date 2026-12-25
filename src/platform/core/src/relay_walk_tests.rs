@@ -169,6 +169,7 @@ impl Answers for Walk {
             found.map(|(state, text)| Letter {
                 state: state.to_owned(),
                 text: text.map(str::to_owned),
+                held: state == "held",
             })
         }
     }
@@ -189,12 +190,14 @@ fn each_letter_is_settled_once_by_what_the_person_and_the_inbox_say() {
             (5, Err(Gate::Wait)),
             (6, Ok(())),
             (7, Ok(())),
+            (8, Ok(())),
         ],
         letters: vec![
             (1, Some(("completed", Some("Done.")))),
             (2, Some(("completed", Some("Done.")))),
             (6, None),
             (7, Some(("queued", None))),
+            (8, Some(("held", None))),
         ],
         settled: RefCell::new(Vec::new()),
     };
@@ -207,6 +210,7 @@ fn each_letter_is_settled_once_by_what_the_person_and_the_inbox_say() {
             (3, Reply::Drop),
             (4, Reply::Drop),
             (7, Reply::Wait),
+            (8, Reply::Held),
         ],
         "5 waits for the company and 6 for the inbox: neither is settled"
     );

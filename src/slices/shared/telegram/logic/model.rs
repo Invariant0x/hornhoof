@@ -148,6 +148,9 @@ pub(crate) struct Awaiting {
     pub chat_id: i64,
     #[serde(default)]
     pub thread_id: Option<i64>,
+    /// The person was told that the answer waits at a limit.
+    #[serde(default)]
+    pub told: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

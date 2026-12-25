@@ -354,6 +354,12 @@ impl Engine {
         self.say(s, to, None, lang, key);
     }
 
+    /// The ship's language is the captain's; anybody else has the one their Telegram says.
+    fn persons_tongue(&self, captain: bool, own: &str) -> String {
+        let ship = self.directory.locale().filter(|_| captain);
+        ship.unwrap_or_else(|| own.to_owned())
+    }
+
     /// The answer to «Start»: a greeting and, for a captain without a group, the button that chooses one.
     fn greet(&self, s: &mut State, item: &Incoming) {
         let captain = s
@@ -364,9 +370,7 @@ impl Engine {
             link.lang.clone_from(&item.lang);
         }
         let captain = captain.is_some();
-        // The ship's language is the captain's; anybody else is greeted in the one their Telegram says.
-        let ship = self.directory.locale().filter(|_| captain);
-        let lang = ship.unwrap_or_else(|| item.lang.clone());
+        let lang = self.persons_tongue(captain, &item.lang);
         let choose = captain && s.groups.values().all(|g| g.topics.is_empty());
         let key = if choose { "greeting_group" } else { "greeting" };
         self.say(s, item.chat_id, item.thread_id, &lang, key);
@@ -497,6 +501,7 @@ impl Engine {
                         conversation: format!("direct:{}", agent.id),
                         chat_id: item.chat_id,
                         thread_id: item.thread_id,
+                        told: false,
                     });
                 });
             }
@@ -1245,6 +1250,19 @@ impl relay::Answers for Waiting<'_> {
             |a| (a.name, a.role),
         );
         let _ = self.engine.change(|s| {
+            if reply == relay::Reply::Held {
+                let mut waited = s.awaiting.iter_mut();
+                if let Some(a) = waited.find(|a| a.request_id == item.request_id && !a.told) {
+                    a.told = true;
+                    let link = s.links.get(&item.member_id);
+                    if let Some((owner, own)) = link.map(|l| (l.owner, l.lang.clone())) {
+                        let lang = self.engine.persons_tongue(owner, &own);
+                        self.engine
+                            .say(s, item.chat_id, item.thread_id, &lang, "limit");
+                    }
+                }
+                return;
+            }
             let gone = relay::settle(&mut s.awaiting, |a| a.request_id == item.request_id, reply);
             if let Some((entry, text)) = gone {
                 let item = Outgoing {

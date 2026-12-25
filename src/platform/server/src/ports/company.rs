@@ -86,6 +86,7 @@ pub fn letter(answer: Result<(u16, Value), ()>) -> Option<Letter> {
             .unwrap_or_default()
             .to_owned(),
         text: letter["responseText"].as_str().map(str::to_owned),
+        held: letter["errorCode"] == "limit",
     })
 }
 

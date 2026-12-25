@@ -194,6 +194,7 @@ impl Engine {
                         member_id: member.clone(),
                         channel: item.channel.clone(),
                         thread_ts: item.thread_ts.clone(),
+                        told: false,
                     });
                 });
             }

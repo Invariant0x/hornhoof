@@ -101,7 +101,6 @@
   "The agent is still busy. The message stays in the queue.": { "ru": "Агент ещё занят. Сообщение остаётся в очереди.", "pt-BR": "O agente ainda está ocupado. A mensagem fica na fila." },
   "The answer repeats a service instruction": { "ru": "Ответ повторяет служебную инструкцию", "pt-BR": "A resposta repete uma instrução de serviço" },
   "The message is too long for a request": { "ru": "Сообщение слишком длинное для запроса", "pt-BR": "A mensagem é longa demais para um pedido" },
-  "The subscription limit is reached. The message stays in the queue.": { "ru": "Достигнут лимит подписки. Сообщение остаётся в очереди.", "pt-BR": "O limite da assinatura foi atingido. A mensagem fica na fila." },
   "The turn was cut off by a restart. The result is unknown.": { "ru": "Ход оборван перезапуском. Результат неизвестен.", "pt-BR": "O turno foi cortado por um reinício. O resultado é desconhecido." },
   "The turn was interrupted after sending. The result is unknown.": { "ru": "Ход прерван после отправки. Результат неизвестен.", "pt-BR": "O turno foi interrompido após o envio. O resultado é desconhecido." },
   "The work was interrupted before sending": { "ru": "Работа прервана до отправки", "pt-BR": "O trabalho foi interrompido antes do envio" },

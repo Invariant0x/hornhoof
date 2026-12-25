@@ -137,6 +137,7 @@ async fn a_file_without_words_goes_as_a_file_under_the_name_outside_a_thread_and
             member_id: "anna".into(),
             channel: "D1".into(),
             thread_ts: None,
+            told: false,
         });
     });
     let answered = json!({ "deliveryState": "completed", "responseText": line(1, "report.pdf") });
