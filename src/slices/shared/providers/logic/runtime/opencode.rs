@@ -517,10 +517,15 @@ impl Session {
         Ok(out)
     }
 
+    /// The program as it is now; `None` once the server has stopped it.
+    fn state(&self) -> Option<std::io::Result<Option<std::process::ExitStatus>>> {
+        let mut child = self.child.lock().unwrap_or_else(|e| e.into_inner());
+        child.as_mut().map(|c| c.try_wait())
+    }
+
     /// For the log: how the program ended, its signal or exit code, and that it is not the server that ended it.
     fn ending(&self) -> String {
-        let mut child = self.child.lock().unwrap_or_else(|e| e.into_inner());
-        match child.as_mut().map(|c| c.try_wait()) {
+        match self.state() {
             Some(Ok(Some(status))) => format!("ended, {status}"),
             Some(Ok(None)) => "still runs".into(),
             Some(Err(e)) => format!("unknown, {e}"),
@@ -529,15 +534,7 @@ impl Session {
     }
 
     pub(super) fn exited(&self) -> bool {
-        match self
-            .child
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_mut()
-        {
-            Some(c) => !matches!(c.try_wait(), Ok(None)),
-            None => true,
-        }
+        !matches!(self.state(), Some(Ok(None)))
     }
 
     /// Values that must be scrubbed from any text shown to a user.
