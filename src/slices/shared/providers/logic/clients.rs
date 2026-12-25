@@ -6,6 +6,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet},
     io::Read,
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::{Arc, LazyLock, Mutex},
 };
@@ -162,10 +163,20 @@ pub(super) struct Record {
     pub error: Option<String>,
 }
 
+/// What a file was when it was read: device, inode, length and the times of its content and of its record. The
+/// last one nobody can set back.
+type Stamp = (u64, u64, u64, i64, i64, i64, i64);
+/// The digest of a file and its length.
+type Sum = ([u8; 32], u64);
+
 /// The downloaded clients: `<client>/<version>/<file>` and a record beside each client's folder.
 pub(super) struct Shelf {
     pub(super) dir: Dir,
     placed: Mutex<HashMap<Client, Kept>>,
+    /// The digest of each file as last read. Held while one is read: starts that come together share it.
+    sums: Mutex<HashMap<PathBuf, (Stamp, Sum)>>,
+    #[cfg(test)]
+    pub(super) reads: std::sync::atomic::AtomicUsize,
     busy: Mutex<HashSet<Client>>,
     images: Mutex<HashMap<Client, String>>,
     /// Held while a missing client is fetched: whoever else needs it waits here.
@@ -192,6 +203,9 @@ impl Shelf {
         Self {
             dir,
             placed: Mutex::default(),
+            sums: Mutex::default(),
+            #[cfg(test)]
+            reads: Default::default(),
             busy: Mutex::default(),
             images: Mutex::default(),
             fetching: Default::default(),
@@ -247,11 +261,36 @@ impl Shelf {
     /// Whether the files of this version are still the ones that were checked when it was taken.
     pub(super) fn intact(&self, client: Client, kept: &Kept) -> bool {
         let file = Self::rel(client, &kept.version);
-        let now = |path: &Path| digest(self.dir.open_read(path).ok()?).ok();
+        let now = |path: &Path| self.digest_of(path);
         now(&file) == Some((kept.sha256, kept.bytes))
             && client.helper().is_none_or(|helper| {
                 kept.helper.is_some() && now(&file.with_file_name(helper)) == kept.helper
             })
+    }
+
+    /// The digest of a file of the shelf; its content is read again only when the file is not what it was.
+    fn digest_of(&self, rel: &Path) -> Option<Sum> {
+        let file = self.dir.open_read(rel).ok()?;
+        let at = file.metadata().ok()?;
+        let stamp = (
+            at.dev(),
+            at.ino(),
+            at.len(),
+            at.mtime(),
+            at.mtime_nsec(),
+            at.ctime(),
+            at.ctime_nsec(),
+        );
+        let mut sums = self.sums.lock().ok()?;
+        if let Some((_, found)) = sums.get(rel).filter(|(was, _)| *was == stamp) {
+            return Some(*found);
+        }
+        #[cfg(test)]
+        self.reads
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let found = digest(file).ok()?;
+        sums.insert(rel.to_owned(), (stamp, found));
+        Some(found)
     }
 
     pub(super) fn place(&self, client: Client, kept: Option<Kept>) {

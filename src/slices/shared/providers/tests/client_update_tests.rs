@@ -194,6 +194,11 @@ fn changed_files_are_not_given_out(shelf: &Arc<Shelf>) {
     shelf.load(Client::Claude, Some("1.0.0"));
     let path = shelf.path(Client::Claude).unwrap();
     assert!(shelf.usable(&path) && shelf.usable(Path::new("/bin/sh")));
+    // What did not change is not read again, however many lines start.
+    let read = || shelf.reads.load(std::sync::atomic::Ordering::Relaxed);
+    let before = read();
+    assert!(shelf.usable(&path) && shelf.usable(&path));
+    assert_eq!(read(), before);
     spoil();
     assert!(!shelf.usable(&path));
     assert!(shelf.placed(Client::Claude).is_none());
