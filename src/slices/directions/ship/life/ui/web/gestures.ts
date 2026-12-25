@@ -3,7 +3,7 @@ import { weightShift } from "./gait";
 import type { Actor } from "./crew";
 import type { Motion } from "./motion";
 import type { Seat } from "./seats";
-import { blend, turn, ease, chairPose, bedPose, sleeping } from "./posture";
+import { blend, turn, ease, chairPose, bedPose } from "./posture";
 
 const { PI, sin, cos } = Math;
 const sides = [-1, 1] as const;
@@ -38,7 +38,7 @@ export function idlePose(p: Actor, s: Motion, t: number) {
     still = (1 - walk) * s.settled;
   const seed = p.look.seed;
   const phase = (t + (seed % 29)) % 67;
-  const idle = s.carry || s.working || s.finishing || sleeping(s.site) ? 0 : still;
+  const idle = s.carry || s.working || s.bed ? 0 : still;
   const wrist = hold(phase, 4, 9) * idle,
     stretch = hold(phase, 21, 25.2) * idle;
   const neck = hold(phase, 36, 39.6) * idle,
@@ -246,7 +246,7 @@ export function sitDown(p: Actor, s: Motion, chair: Seat, t: number, perform: (m
         0.55 * side,
       );
     }
-  } else if ((chair.kind === "bench" || chair.kind === "desk") && !s.assigned && !s.desk) {
+  } else if ((chair.kind === "bench" || chair.kind === "desk") && !s.working && !s.carry) {
     const bench = chair.kind === "bench";
     const glance = hold(t % 33, 14, 19, 1.47);
     const scan = 0.241 * sin(t * 0.42 + chair.x) + 0.365 * glance;
@@ -291,10 +291,10 @@ export function sitDown(p: Actor, s: Motion, chair: Seat, t: number, perform: (m
 }
 
 export function restInBed(p: Actor, s: Motion, t: number) {
-  if (!sleeping(s.site)) return;
+  if (!s.bed) return;
   const k = s.settled;
-  const { x, z, lie, tuck, descent, anchor, mat, upper } = bedPose(s, s.site, k);
-  const rack = s.site === "starterBunk";
+  const { x, z, lie, tuck, descent, anchor, mat, upper } = bedPose(s, s.bed, k);
+  const rack = s.bed.rack;
   const seated = turn(s.yaw, -PI / 2, ease(k, 0, 0.27));
   const yaw = rack ? turn(seated, PI, ease(k, 0.505, 0.84)) : turn(s.yaw, PI, ease(k, 0, 0.328));
   const tilt = lie * PI * 0.5,
@@ -305,16 +305,15 @@ export function restInBed(p: Actor, s: Motion, t: number) {
   p.base.rotation.set(0, yaw, tilt, "YXZ");
   p.stance(level);
   const breathe = sin(1.117 * t + anchor.x);
-  const waking = s.awake ? lie : 0;
   const roll = sin(t * 0.172 + anchor.z) * lie;
   p.pose(
     t,
-    0.043 - (mat || rack ? 0.054 : 0.096) * lie + 0.23 * tuck + 0.012 * breathe + 0.089 * waking,
-    0.061 + 0.21 * tuck + 0.145 * waking,
+    0.043 - (mat || rack ? 0.054 : 0.096) * lie + 0.23 * tuck + 0.012 * breathe,
+    0.061 + 0.21 * tuck,
     0.284 * lie + 0.027 * breathe + 0.101 * roll,
     0.037 * lie + 0.017 * roll,
   );
-  if (!s.awake) p.lids.scale.y = Math.max(0.02, p.lids.scale.y * (1 - ease(k, 0.75, 0.912)));
+  p.lids.scale.y = Math.max(0.02, p.lids.scale.y * (1 - ease(k, 0.75, 0.912)));
   const near = s.z > anchor.z ? 1 : -1;
   for (const side of sides) {
     // Bring the near knee up first. Until each boot leaves the deck keep
@@ -357,8 +356,7 @@ export function restInBed(p: Actor, s: Motion, t: number) {
       side,
       blend(
         blend(0.091, chest ? 0.17 : -0.048, rest) +
-          (chest ? support * (1 - rest) : -0.136) * tuck +
-          0.047 * waking,
+          (chest ? support * (1 - rest) : -0.136) * tuck,
         palmX,
         brace,
       ),
@@ -379,4 +377,45 @@ export function restInBed(p: Actor, s: Motion, t: number) {
     );
   }
   p.contact.visible = k < 0.2;
+}
+
+// The poses today's rig has no scene of its own for. Rough, with the feet on the deck.
+export function sitFloor(p: Actor, t: number) {
+  p.stance(0.2);
+  p.pose(t, -0.04 + 0.01 * sin(t * 0.9), 0.08, 0.2 * sin(t * 0.4));
+  for (const side of sides) {
+    p.plant(side, 0.62, 0.1, side * 0.15);
+    p.grip(side, 0.24, 0.34, side * 0.23, -1.0, side * 0.1, side * 0.6);
+  }
+}
+export function lieFloor(p: Actor, t: number) {
+  const level = 0.918;
+  // Tip the whole figure back about the hips, as in a berth, down to the deck.
+  p.base.rotation.z = PI / 2;
+  p.base.position.x += level * p.scale;
+  p.base.position.y = 0.13 - 0.02 * p.scale;
+  p.stance(level);
+  p.pose(t, -0.01 + 0.012 * sin(1.1 * t), 0.06, 0.1 * sin(t * 0.17));
+  for (const side of sides) {
+    p.plant(side, 0.065 * side, 0.1, side * 0.13);
+    p.grip(side, 0.09, 0.77, side * 0.24, -1.3, side * 0.13, side * 0.6);
+  }
+  p.lids.scale.y = 0.02;
+  p.contact.visible = false;
+}
+export function crouch(p: Actor, t: number) {
+  p.stance(0.52);
+  p.pose(t, 0.42 + 0.02 * sin(t), 0.2, 0.15 * sin(t * 0.6));
+  for (const side of sides) {
+    p.plant(side, 0.09 + 0.07 * side, 0.1, side * 0.14);
+    p.grip(side, 0.37, 0.56, side * 0.15, -0.5, side * 0.12, side * 0.7);
+  }
+}
+export function lean(p: Actor, t: number) {
+  p.stance(0.9);
+  p.pose(t, -0.13 + 0.008 * sin(t * 1.3), 0.14, 0.25 * sin(t * 0.3));
+  for (const side of sides) {
+    p.plant(side, 0.12 + 0.05 * side, 0.1, side * 0.11);
+    p.grip(side, 0.2 + 0.02 * side, 1.17 + 0.03 * side, -0.09 * side, 0.18, side * 1.1, side * 1.4);
+  }
 }

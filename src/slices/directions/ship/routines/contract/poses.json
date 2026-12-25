@@ -1,0 +1,9 @@
+{
+  "stand": { "on": "floor" },
+  "lean": { "on": "wall" },
+  "crouch": { "on": "floor" },
+  "sit": { "on": "seat" },
+  "sit-floor": { "on": "floor" },
+  "lie": { "on": "bed" },
+  "lie-floor": { "on": "floor" }
+}

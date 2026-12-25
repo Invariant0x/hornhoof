@@ -1,6 +1,4 @@
 import * as T from "three";
-import type { LifeItemKind } from "@contract";
-import { atCounter } from "./counter";
 import type { Actor } from "./crew";
 import type { Motion } from "./motion";
 import type { Seat } from "./seats";
@@ -21,7 +19,6 @@ export const readerSize = {
 };
 
 export function handling(p: Actor, slate: T.Mesh) {
-  const counter = atCounter(p);
   const load: Load = {
     grips: ["support", "support"],
     origin: new T.Vector3(),
@@ -41,25 +38,24 @@ export function handling(p: Actor, slate: T.Mesh) {
   }
   // Support the bottom with the left palm. The other hand cups the
   // sloping outer wall and works along the rim as the dish tips to drain.
-  function dish(bowl: boolean, pitch: number, wipe: number) {
+  function dish(bowl: boolean, pitch: number) {
     const depth = p.look.fine ? 0 : bowl ? -0.006 : -0.009;
     grip(-1, -0.003, depth, -(bowl ? 0.042 : 0.055) / p.scale, pitch, "support");
     grip(
       1,
-      0.011 * wipe,
+      0,
       (bowl ? 0.03 : 0.01) / p.scale,
       (bowl ? 0.091 : 0.112) / p.scale,
-      pitch - 0.02 * wipe,
+      pitch,
       "rim",
     );
   }
   function prepare(s: Motion, time: number, chair?: Seat): Load | undefined {
-    const target = counter(s, time);
     const kind = s.carry;
     if (!kind && !slate.visible) return;
     if (kind) slate.visible = false;
-    // Seated meals and drinks already have contact poses for the spoon and rim.
-    if (p.bowl.scale.x > 0.3 || p.tea.scale.x > 0.3) return;
+    // A seated drink already has a contact pose for the rim.
+    if (p.tea.scale.x > 0.3) return;
     const reader = kind === "book" || kind === "tablet" || !kind;
     const stride = s.walk * Math.sin(Math.PI * s.stride);
     // Bent elbows absorb part of the vertical motion to keep the drink level.
@@ -76,15 +72,9 @@ export function handling(p: Actor, slate: T.Mesh) {
     );
     const x = (cup ? 0.42 - 0.012 * s.walk : 0.397 - 0.035 * s.walk) + sway * Math.sin(phase);
     load.origin.set(x, y, 0.012 * stride + (cup ? p.hips.position.z * 0.42 : 0));
-    const pitch = target ? target.pitch * target.weight : 0;
-    if (target) {
-      load.origin.x = T.MathUtils.lerp(x, target.x, target.weight);
-      load.origin.y = T.MathUtils.lerp(y, target.y, target.weight);
-      load.origin.z = T.MathUtils.lerp(load.origin.z, target.z, target.weight);
-    }
-    load.spin.setFromAxisAngle(up, angle + pitch);
+    load.spin.setFromAxisAngle(up, angle);
     if (reader) {
-      const size = readerSize[kind ?? "work"];
+      const size = readerSize[(kind ?? "work") as keyof typeof readerSize];
       const scale = kind ? 1 / p.scale : slate.scale.x;
       const edge = size.width * scale * 0.5;
       const palm = Math.max(0.068, edge - 0.034);
@@ -106,24 +96,24 @@ export function handling(p: Actor, slate: T.Mesh) {
           cup ? (p.look.fine ? 0.004 : -0.006) : -0.007,
           (cup ? 0.043 + 0.005 * s : 0.094) / p.scale,
           s * (radius + (cup ? 0.004 : 0.026)),
-          (cup ? 0.097 : 0.06) + pitch,
+          cup ? 0.097 : 0.06,
           cup ? "cup" : "handle",
-          cup ? s * (p.look.fine ? 0.188 : 0.107) * (1 - (target?.weight ?? 0)) : 0,
+          cup ? s * (p.look.fine ? 0.188 : 0.107) : 0,
         );
     } else if (kind === "bowl" || kind === "plate") {
-      dish(kind === "bowl", pitch, target?.wipe ?? 0);
+      dish(kind === "bowl", 0);
     } else {
       const span = supportWidth(kind) / p.scale;
       const depth = p.look.fine ? 0.012 : 0.017;
-      grip(-1, -0.004, -depth, -span, pitch, "support");
-      grip(1, -0.004, -depth, span, pitch, "support");
+      grip(-1, -0.004, -depth, -span, 0, "support");
+      grip(1, -0.004, -depth, span, 0, "support");
     }
     return load;
   }
   return prepare;
 }
 
-function supportWidth(kind: LifeItemKind) {
+function supportWidth(kind: string) {
   if (kind === "blanket") return 0.108;
   if (kind === "kettle") return 0.081;
   return 0.067;

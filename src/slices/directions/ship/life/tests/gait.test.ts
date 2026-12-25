@@ -1,7 +1,7 @@
 import { template } from "../ui/web/rig";
 import * as T from "three";
 import { expect, test, vi } from "vitest";
-import { people } from "../ui/web/crew";
+import { crew, go, person, world } from "./world";
 
 vi.mock("#graphics", async (original) => ({
   ...(await original<typeof import("#graphics")>()),
@@ -9,18 +9,12 @@ vi.mock("#graphics", async (original) => ({
 }));
 
 function aisle(portrait: number, gender?: "male" | "female") {
-  const team = people(new T.Group(), { lamp: () => new T.PointLight(), glow: () => new T.Sprite() });
-  team.configure(new Set([1]), {
-    starter01: true,
-    rooms: [{ id: 1, x: 4.2045, y: -2.37, w: 12, d: 4.8 }],
-    links: [],
-  });
+  const team = crew();
   const roster = new Set(["operator"]);
-  const advance = (time: number) =>
-    team.advance(time, false, "idle", undefined, roster, { operator: { gender, portrait } });
+  const snapshot = world([person("operator", 6.6, 2.37, { facing: Math.PI, step: go(0.6, 2.37, 6.2) })]);
+  const advance = (time: number) => team.advance(time, roster, { operator: { gender, portrait } }, snapshot);
   advance(0);
   const actor = team.actors.get("operator")!;
-  expect(team.command("operator", { type: "move", x: 0.6, z: 2.37 })).toBe(true);
   return { advance, actor };
 }
 

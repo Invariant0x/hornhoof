@@ -1,11 +1,11 @@
 {
   "send": {
-    "callers": ["shared/schedules", "shared/task-turns", "shared/operations"],
-    "serviceActors": { "shared/schedules": "schedules", "shared/task-turns": "task-turns" },
-    "caller": "shared/schedules and shared/task-turns as their service accounts; shared/operations for the duty engineer",
+    "callers": ["shared/schedules", "shared/task-turns", "shared/operations", "directions/ship/routines"],
+    "serviceActors": { "shared/schedules": "schedules", "shared/task-turns": "task-turns", "directions/ship/routines": "world" },
+    "caller": "shared/schedules, shared/task-turns and directions/ship/routines as their service accounts; shared/operations for the duty engineer",
     "input": { "agent": "the recipient", "id": "the caller's own id of the letter: up to 80 letters, digits, - or _", "text": "the letter", "task": "optional {id, turn: work}: a turn on that task; the letter goes alone" },
     "output": "as answer",
-    "rule": "puts one letter on the agent's current subscription; the same id again puts none. An agent who is not in the crew or is excluded is Invalid"
+    "rule": "puts one letter on the agent's current subscription; the same id again puts none. An agent who is not in the crew or is excluded is Invalid. A letter of world is a moment of one's own: it goes after every other letter, its answer does nothing but decide aboard, it is shown on no screen and in no messenger, and a lost turn of it is not sent again (gone)"
   },
   "waiting": {
     "callers": ["shared/operations"],
@@ -15,8 +15,8 @@
     "rule": "read only, no texts: every letter not done yet, except in a mailbox that waits for the owner's consent; id is the letter in the box, busy: it is with the agent now"
   },
   "answer": {
-    "callers": ["shared/schedules", "shared/task-turns", "shared/operations"],
-    "serviceActors": { "shared/schedules": "schedules", "shared/task-turns": "task-turns" },
+    "callers": ["shared/schedules", "shared/task-turns", "shared/operations", "directions/ship/routines"],
+    "serviceActors": { "shared/schedules": "schedules", "shared/task-turns": "task-turns", "directions/ship/routines": "world" },
     "caller": "the sender of the letter",
     "input": { "agent": "the recipient", "requestIds": "the ids given to send" },
     "output": { "answers": "one for each id, in their order: {state: waiting | completed | gone | absent (no such letter of the sender's), text with completed, handIn with completed of a work turn, reason with gone: turns_lost after the third lost turn of a task}; send answers with one such object" },

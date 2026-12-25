@@ -13,7 +13,6 @@ export type Profile = {
   level?: number;
   wardrobeStyle?: WardrobeStyle;
   tidiness?: number;
-  sociability?: number;
 };
 export type Cast = Readonly<Record<string, Profile>>;
 
@@ -160,7 +159,8 @@ export function appearance(id: string, p?: Profile) {
   const tier: 1 | 2 | 3 | 4 = level <= 2 ? 1 : level <= 5 ? 2 : level <= 8 ? 3 : 4;
   const wardrobeStyle = p?.wardrobeStyle;
   const styleSet: Record<WardrobeStyle, number> = { tailored: 0, field: 1, minimal: 2, accent: 3 };
-  const set = wardrobeStyle ? styleSet[wardrobeStyle] : Math.floor(portrait / 25);
+  // A wardrobe unknown to these figures leaves the person in the colours of their portrait.
+  const set = styleSet[wardrobeStyle!] ?? Math.floor(portrait / 25);
   const cuffRolled =
     wardrobeStyle === "field" ||
     (p?.tidiness !== undefined && p.tidiness <= 2 && wardrobeStyle !== "tailored");

@@ -1,27 +1,17 @@
-// The scenes the crew act out at their stations: the helm, meals, the workshop, the garden and repairs.
+// The scenes a seated figure acts out, and the cloth of the berths.
 import type { Seat } from "./seats";
 import * as T from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
-import { group, texture, type V } from "#graphics";
-import type { Tools } from "./parts";
+import { texture } from "#graphics";
 import { bunks } from "./posture";
-import { hatch } from "./crew-stations";
 import type { Actor } from "./crew";
 
 const sides = [-1, 1] as const;
+const vec = () => new T.Vector3();
 const { sin, cos, PI } = Math;
-const vec = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z);
 const clamp = T.MathUtils.clamp;
 const blend = T.MathUtils.lerp;
 const smooth = T.MathUtils.smoothstep;
-
-export function anchor(p: Actor, point: V) {
-  const root = p.base;
-  return vec(...point)
-    .sub(root.position)
-    .applyQuaternion(root.quaternion.clone().invert())
-    .divideScalar(p.scale);
-}
 
 export function helm(p: Actor) {
   let turn = 0,
@@ -101,214 +91,6 @@ export function breakfast(p: Actor) {
         s * 1.34,
       );
     }
-  };
-}
-
-export function eat(p: Actor) {
-  const mouth = vec();
-  return (time: number, seat: Seat, base = 0.044 * p.scale) => {
-    const cycle = (time + 0.22 * sin(time * 0.53)) % 8.7;
-    const lift = smooth(cycle, 0.36, 1.97) * (1 - smooth(cycle, 2.43, 3.85));
-    const service = seat.service!;
-    const far = service.tray !== undefined;
-    const back = service.setback;
-    const tray = service.tray ?? 0.304 * p.scale - back;
-    const lateral = far ? 0 : -0.027;
-    p.pose(
-      time,
-      (far ? 0.285 : 0.049) + (far ? 0.028 : -0.03) * lift,
-      0.311 - 0.14 * lift,
-      0.052 * cos(time * 0.63) * (1 - lift),
-      0,
-      0,
-      0,
-      back / p.scale,
-    );
-    mouth.set(0.134, -0.067, 0.004).applyQuaternion(p.head.quaternion).add(p.head.position);
-    const height =
-      ((far ? service.top + base : seat.hip + 0.443 + 0.006 * sin(time * 1.4)) -
-        p.base.position.y) /
-      p.scale;
-    if (!far) p.bowl.scale.multiplyScalar(0.736);
-    p.bowl.position.set(tray / p.scale, height, lateral / p.scale);
-    const scoop = height + 0.044 + 0.029 * Math.sin(lift * Math.PI);
-    p.spoon.position
-      .set((tray - 0.046 + 0.009 * cos(2 * time)) / p.scale, scoop, (lateral + 0.004) / p.scale)
-      .lerp(mouth, lift);
-    p.spoon.position.y += (far ? 0.087 : 0.057) * Math.sin(lift * Math.PI);
-    // The bowl rests on the measured table. The support hand is always
-    // outside its rim; the spoon handle approaches from the opposite side.
-    p.grip(
-      -1,
-      (tray - (far ? 0.074 : 0.025)) / p.scale,
-      height + (far ? 0.023 : -0.053),
-      (lateral - (far ? 0.156 : 0.046)) / p.scale,
-      far ? -0.08 : 0.425,
-      -0.122,
-      far ? -0.476 : -1.83,
-    );
-    p.grip(
-      1,
-      p.spoon.position.x - 0.004 + 0.031 * lift,
-      p.spoon.position.y + (far ? 0.057 : 0.001),
-      p.spoon.position.z + (far ? 0.163 : 0.157),
-      far ? 0.094 + 0.044 * lift : 0.917 + 0.178 * lift,
-      0.401 + 0.756 * lift,
-      0.496,
-    );
-    for (const side of sides) p.plant(side, 0.357 + 0.038 * side, 0.1, side * 0.122);
-  };
-}
-
-export function galley(p: Actor) {
-  // Both stoves face -Z. The cook checks the lid or reaches towards a
-  // switch on the counter instead of stirring through a closed vessel.
-  return (t: number, atRange: boolean) => {
-    const phase = (t + 0.54 * cos(t * 0.723)) % 14;
-    const check = smooth(phase, 0.27, 1.78) * (1 - smooth(phase, 3.83, 5.63));
-    const side = sin(t * 0.65);
-    p.pose(
-      t,
-      0.278 + 0.091 * check + 0.017 * side,
-      0.416 - 0.14 * check,
-      0.22 * side * (1 - check),
-      -0.077 * check,
-    );
-    const height = (atRange ? 1.419 : 1.523) / p.scale;
-    const reach = (atRange ? 0.797 : 0.734) / p.scale;
-    p.grip(
-      1,
-      blend(0.474, reach, check),
-      blend(1.039 + 0.047 * side, height, check),
-      blend(0.219 + 0.077 * side, 0.048, check),
-      -0.25,
-      0.2,
-      0.37,
-    );
-    p.grip(-1, 0.476 - 0.043 * side, 0.984 + 0.019 * side, -0.21, -0.139, -0.127, -0.56);
-    p.plant(1, -0.078, 0.1, 0.13);
-    p.plant(-1, 0.075, 0.1, -0.134);
-  };
-}
-
-export function workshop(p: Actor) {
-  return (t: number) => {
-    const turn = 0.81 * sin(1.77 * t);
-    p.pose(
-      t,
-      0.296 + 0.03 * cos(t * 1.33),
-      0.46 + 0.028 * sin(t * 1.26),
-      0.09 + 0.14 * cos(t * 0.74),
-      0.029 * turn,
-    );
-    for (const s of sides) p.plant(s, 0.121 * s, 0.1, 0.152 * s);
-    p.item.position.set(0.469, 1.018, 0.119);
-    p.item.rotation.x = turn;
-    p.grip(1, 0.47, 1.016 - 0.043 * cos(turn), 0.12 - 0.043 * sin(turn), -0.34, 0.24, 0.82);
-    p.grip(-1, 0.546, 1.16 + 0.025 * sin(t), -0.097, -0.033, -0.13, -0.93);
-  };
-}
-
-export function gardening(p: Actor) {
-  return (t: number, low: boolean) => {
-    const wave = sin(t * 1.722);
-    const lean = low ? 0.438 : 0.209;
-    p.pose(
-      t,
-      lean + 0.026 * wave,
-      lean + 0.12 + 0.07 * cos(t * 0.91),
-      -0.19 * sin(t * 0.71),
-      0.08 * wave,
-    );
-    for (const s of sides) {
-      p.plant(s, s * 0.074, 0.1, s * 0.122);
-      const range = 0.579 + 0.041 * cos(t * 1.562 + s);
-      const height = (low ? 0.89 : 1.21) / p.scale + 0.043 * sin(t * 2 + s);
-      const depth = s * 0.147 + 0.089 * cos(t * 0.729);
-      p.grip(s, range, height, depth, -0.08, s * 0.36, s * 1.07);
-      if (s > 0) p.item.position.set(range, height - 0.025, depth - 0.019);
-    }
-  };
-}
-
-export function repair(p: Actor, t: Tools) {
-  const target = anchor(p, hatch);
-
-  const flare = t.glow(p.item, 0xc4e2ff, [0, 0.023, 0], 0.52, 0);
-  const arc = t.lamp(p.item, [0, 0.056, 0], 0x8acbff, 0, 1.24);
-  const points = new T.BufferGeometry();
-  const sparks = new T.BufferAttribute(new Float32Array(24 * 3), 3);
-  sparks.setUsage(T.DynamicDrawUsage);
-  points.setAttribute("position", sparks);
-  points.boundingSphere = new T.Sphere(vec(), 0.7);
-  const light = new T.PointsMaterial({
-    color: 0xffba66,
-    size: 0.135,
-    transparent: true,
-    depthWrite: false,
-    blending: T.AdditiveBlending,
-  });
-  p.item.add(new T.Points(points, light));
-  return (time: number) => {
-    p.pose(
-      time,
-      0.885 + 0.032 * sin(time * 1.5),
-      0.882 + 0.067 * cos(time * 2.1),
-      0.068 * sin(time),
-      -0.05,
-    );
-    for (const s of sides) p.plant(s, -0.084, 0.216, s * 0.143, -1.36, 0, true);
-    const pulse = Math.max(0, sin(1.52 * time)) ** 4;
-    const x = target.x + 0.042 * cos(time * 0.68),
-      z = target.z + 0.009 * sin(time);
-    const y = target.y + 0.012;
-    p.item.position.set(x, y, z);
-    p.grip(1, x - 0.164, y + 0.16, z + 0.052, -0.66, 0.19, 0.56);
-    p.grip(-1, 0.584, 0.165, -0.202, -0.47, -0.09, -0.16);
-    arc.intensity = pulse * (0.75 + 0.35 * sin(time * 37));
-    flare.material.opacity = 0.89 * pulse;
-    light.opacity = 0.91 * pulse;
-    if (pulse > 0.005) {
-      for (let i = 0; i < sparks.count; i++) {
-        const age = (time * 2.31 + 0.293 * i) % 1;
-        const h = Math.max(0, age * (0.86 + 0.29 * cos(i) - 1.46 * age));
-        sparks.setXYZ(i, h > 0 ? 0.34 * sin(i * 7) * age : 0, h, h > 0 ? 0.42 * cos(i * 7) * age : 0);
-      }
-      sparks.needsUpdate = true;
-    }
-  };
-}
-
-export function steam(parent: T.Group) {
-  const cluster = group(parent);
-  const mist = texture(64, 64, (c) => {
-    const grad = c.createRadialGradient(32, 32, 0, 32, 32, 32);
-    grad.addColorStop(0, "#ffffffe6");
-    grad.addColorStop(0.53, "#ffffff68");
-    grad.addColorStop(1, "#ffffff00");
-    c.fillStyle = grad;
-    c.fillRect(0, 0, 64, 64);
-  });
-  const puffs = Array.from({ length: 6 }, () => {
-    const puff = new T.Sprite(
-      new T.SpriteMaterial({
-        map: mist,
-        color: 0xffe0bc,
-        transparent: true,
-        depthWrite: false,
-      }),
-    );
-    cluster.add(puff);
-    return puff;
-  });
-  return (time: number) => {
-    puffs.forEach((puff, i) => {
-      const life = (time * 0.39 + i / puffs.length) % 1;
-      const x = sin(i * 16.45 + life * 7.1) * 0.051;
-      puff.position.set(x - 0.057 * life, 0.516 * life, 0.047 * cos(life * 6.4 + i));
-      puff.scale.set(0.11 + 0.25 * life, 0.18 + 0.22 * life, 1);
-      puff.material.opacity = (1 - life) * 0.215 * smooth(life, 0, 0.18);
-    });
   };
 }
 

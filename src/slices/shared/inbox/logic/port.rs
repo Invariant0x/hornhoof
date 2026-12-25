@@ -296,12 +296,16 @@ impl InboxState {
     }
 }
 
+/// The scope of the letters `directions/ship/routines` sends for a moment of one's own, as `world`.
+pub(super) const WORLD: &str = "system:world";
+
 pub(super) const SAID: &str = include_str!("../contract/said.json");
 
 /// The sender's name in the owner's language.
 fn name_of(sender: &str, locale: Option<&str>) -> String {
     let name = match sender {
         "schedules" => "Schedule",
+        "world" => "World",
         "task-turns" => "Task",
         _ => "Duty engineer",
     };
@@ -390,7 +394,9 @@ async fn waiting(state: &InboxState) -> Result<Value, OperationError> {
                 continue;
             };
             let shown = doc.shown_state(&letter.id, meta, now);
-            if matches!(shown, DeliveryState::Completed | DeliveryState::Abandoned) {
+            if doc.of_the_world(&letter.id)
+                || matches!(shown, DeliveryState::Completed | DeliveryState::Abandoned)
+            {
                 continue;
             }
             letters.push(json!({

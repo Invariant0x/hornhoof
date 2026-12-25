@@ -22,7 +22,6 @@ export const mats = {
   spareBow: { x: 5.7, y: 0.127, z: 3.724 },
   ...starterMats,
 } as const;
-export const matIds = Object.keys(mats) as (keyof typeof mats)[];
 const { PI, cos, sin } = Math;
 const councilStations = [0, 2, 5, 6, 8, 10, 3, 9, 11];
 

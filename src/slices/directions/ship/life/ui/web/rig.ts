@@ -10,7 +10,7 @@ import keys from "./motions.json";
 import type { Figure } from "./crew";
 import type { Motion } from "./motion";
 import { cupAngle, type Load } from "./handling";
-import { ease, sleeping } from "./posture";
+import { ease } from "./posture";
 import type { Seat } from "./seats";
 
 type Clip = keyof typeof keys.clips;
@@ -163,10 +163,10 @@ export function skinSuit(f: Figure, body: T.Bone, hips: T.Bone, limbs: Limb[], s
     b.quaternion.setFromRotationMatrix(axes.makeBasis(rotFront, rotUp, rotAcross));
     b.position.copy(start);
   }
-  return (state: Motion, clock: number, talking: boolean, seat?: Seat, load?: Load) => {
+  return (state: Motion, clock: number, seat?: Seat, load?: Load) => {
     const t = clock + (seed % 113);
     const cycle = (key: Clip) => (t / clips[key].duration) % 1;
-    const inBed = sleeping(state.site);
+    const inBed = !!state.bed;
     const mix = state.settled;
     const foldTime = (t + (seed % 12)) % 38;
     const folded = mix * ease(foldTime, 5, 6.35) * (1 - ease(foldTime, 12.6, 13.75));
@@ -176,12 +176,9 @@ export function skinSuit(f: Figure, body: T.Bone, hips: T.Bone, limbs: Limb[], s
     if (inBed) {
       keyframe("riseBed", 1 - mix);
     } else if (seat) {
-      keyframe(
-        state.destination && state.destination !== state.site ? "rise" : "sit",
-        state.destination && state.destination !== state.site ? 1 - mix : mix,
-      );
+      keyframe("sit", mix);
       const end = ease(mix, 0.68, 1);
-      if (seat.kind === "table") keyframe(state.meal ? "pickup" : "drink", cycle("drink"), end);
+      if (seat.kind === "table") keyframe("drink", cycle("drink"), end);
       else
         keyframe(
           seat.kind === "pilot" ? "helm" : seat.kind === "council" ? "discuss" : "chair",
@@ -189,18 +186,15 @@ export function skinSuit(f: Figure, body: T.Bone, hips: T.Bone, limbs: Limb[], s
           end,
         );
       reach = seat.starter01 ? 0 : 4 * mix * (1 - mix) * 0.76;
-      if (!state.onDuty && seat.kind === "bench") reach += end * 0.85;
+      if (!state.working && seat.kind === "bench") reach += end * 0.85;
       finger = seat.kind === "table" ? 0.64 : 0.28;
     } else if (state.chore) {
       // Surface IK already placed the wrists. Only inherit finger articulation.
       finger = 0.33;
-    } else if (state.working || state.assigned || state.finishing) {
-      if (state.site === "tech") keyframe("fix", cycle("fix"));
-      else if (state.site === "garden") keyframe("water", cycle("water"));
-      else keyframe("pickup", cycle("pickup"));
+    } else if (state.working) {
+      keyframe("pickup", cycle("pickup"));
       finger = 0.62;
     } else {
-      keyframe("speak", cycle("speak"), talking || state.meeting ? 0.81 : 0);
       keyframe("fold", cycle("fold"), folded);
       reach = 1;
       finger = 0.141 + 0.547 * folded;
@@ -211,7 +205,7 @@ export function skinSuit(f: Figure, body: T.Bone, hips: T.Bone, limbs: Limb[], s
       finger = T.MathUtils.lerp(finger, 0.237, state.walk);
     }
     if (load) reach = 0;
-    const idle = !load && !state.chore && !seat && !inBed && !state.working && !state.assigned && !state.finishing;
+    const idle = !load && !state.chore && !seat && !inBed && !state.working;
     const soft = idle ? 1 - folded : 0;
     positionsFromKeys();
     skin(hip, hips.quaternion, hips.position);
@@ -234,7 +228,7 @@ export function skinSuit(f: Figure, body: T.Bone, hips: T.Bone, limbs: Limb[], s
       // Use the source clip's timing. Place the support arm just below
       // the opposite forearm so the palms rest on the outside of the folds.
       const cradle = idle ? folded : 0;
-      const relaxArm = idle && !talking && !state.meeting
+      const relaxArm = idle
         ? 1 - cradle
         : !load && (inBed || seat) ? 1 - ease(mix, 0, 0.19) : 0;
       if (relaxArm > 0) {
@@ -339,9 +333,7 @@ export function skinSuit(f: Figure, body: T.Bone, hips: T.Bone, limbs: Limb[], s
                 : 0;
           const curl =
             seat?.kind === "table"
-              ? state.meal
-                ? 0.938
-                : 1.17
+              ? 1.17
               : seat?.keyboard || seat?.kind === "pilot"
                 ? 0.34
                 : 0.874 + finger * 0.38;

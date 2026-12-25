@@ -15,12 +15,11 @@ import {
   seedSimulationTime,
   startingCamera,
   stepSimulationClock,
-  syncCrewEvents,
   type CrewFactory,
   type SimulationClock,
   type Yard,
 } from "../../ui/web/bridge/orbit";
-import { targeting, type Instruction } from "../../ui/web/bridge/targeting";
+import { targeting } from "../../ui/web/bridge/targeting";
 
 const stubYard = (): Yard => ({
   plan: resolvePlan(1),
@@ -34,15 +33,12 @@ const stubYard = (): Yard => ({
 });
 
 const stubCrew: CrewFactory = () => ({
-  mira: {} as never,
   advance: () => {},
   configure: () => {},
   report: () => [],
-  command: () => false,
+  locate: () => undefined,
   actors: new Map(),
   seats: () => [],
-  exitPoint: () => ({ x: 0, z: 0 }),
-  remove: () => {},
 });
 
 describe("flight clock and pause contract", () => {
@@ -118,57 +114,6 @@ describe("orbit simulation clock and crew events", () => {
     stepSimulationClock(clock, 660_000, false, true);
     expect(clock.time).toBeCloseTo(10.3, 5);
     expect(clock.skySeconds).toBeCloseTo(4.3, 5);
-  });
-
-  test("syncCrewEvents calls gather only on changes and freezes on pause", () => {
-    const gather = vi.fn((ids: readonly string[]) => ({ joined: [...ids], waiting: [] }));
-    const tracker = { meetingKey: "[]" };
-
-    // Initial empty state does not invoke gather.
-    expect(syncCrewEvents({ gather }, { paused: false }, tracker)).toBe(false);
-    expect(gather).not.toHaveBeenCalled();
-
-    // Paused state blocks gather until resumed.
-    expect(
-      syncCrewEvents(
-        { gather },
-        { paused: true, meetingIds: ["mira", "alex"] },
-        tracker,
-      ),
-    ).toBe(false);
-    expect(gather).not.toHaveBeenCalled();
-
-    // Unpaused dispatches once.
-    expect(
-      syncCrewEvents(
-        { gather },
-        { paused: false, meetingIds: ["mira", "alex"] },
-        tracker,
-      ),
-    ).toBe(true);
-    expect(gather).toHaveBeenCalledTimes(1);
-    expect(gather).toHaveBeenLastCalledWith(["mira", "alex"]);
-
-    // Repeated frames with same values (new array/object refs) preserve personal movement.
-    expect(
-      syncCrewEvents(
-        { gather },
-        { paused: false, meetingIds: ["mira", "alex"] },
-        tracker,
-      ),
-    ).toBe(false);
-    expect(gather).toHaveBeenCalledTimes(1);
-
-    // Clearing meetingIds notifies gather([]).
-    expect(
-      syncCrewEvents(
-        { gather },
-        { paused: false, meetingIds: [] },
-        tracker,
-      ),
-    ).toBe(true);
-    expect(gather).toHaveBeenCalledTimes(2);
-    expect(gather).toHaveBeenLastCalledWith([]);
   });
 });
 
@@ -368,11 +313,10 @@ describe("contacts, portraits, no-Mira assumptions and real-model chat routing",
 
   test("dispatchChatReply always uses real model when connected in any language and never returns canned reply", async () => {
     const agentReply = vi.fn(() => Promise.resolve("real-model-answer"));
-    const order = vi.fn(() => "canned-order");
     const reply = vi.fn(() => "canned-reply");
     const onlineContact = { name: "Alex", role: "Ops", subscription: "Claude", online: true };
 
-    // Even Russian deck-order phrasing goes to real model when connected.
+    // Even words that sound like an order go to real model when connected.
     const answer = await dispatchChatReply({
       activeId: "alex",
       leadId: "mira",
@@ -380,12 +324,10 @@ describe("contacts, portraits, no-Mira assumptions and real-model chat routing",
       text: "иди в машинное отделение",
       logs: [],
       agentReply,
-      order,
       reply,
     });
     expect(answer).toBe("real-model-answer");
     expect(agentReply).toHaveBeenCalledTimes(1);
-    expect(order).not.toHaveBeenCalled();
     expect(reply).not.toHaveBeenCalled();
 
     // If connected agentReply returns undefined, do not fall back to fake canned reply.
@@ -396,25 +338,10 @@ describe("contacts, portraits, no-Mira assumptions and real-model chat routing",
       text: "hello",
       logs: [],
       agentReply: () => undefined,
-      order,
       reply,
     });
     await expect(noCanned).rejects.toThrow(tr("Нет ответа от сервиса."));
     expect(reply).not.toHaveBeenCalled();
-
-    // Offline contact may still run local deck order, but regular chat never gets canned reply when agentReply is wired.
-    const offline = dispatchChatReply({
-      activeId: "alex",
-      leadId: "mira",
-      sender: { ...onlineContact, online: false },
-      text: "отдохни",
-      logs: [],
-      agentReply: () => undefined,
-      order,
-      reply,
-    });
-    expect(offline).toBe("canned-order");
-    expect(order).toHaveBeenCalledTimes(1);
 
     const offlineRegularChat = dispatchChatReply({
       activeId: "alex",
@@ -423,29 +350,26 @@ describe("contacts, portraits, no-Mira assumptions and real-model chat routing",
       text: "what is our plan?",
       logs: [],
       agentReply: () => undefined,
-      order,
       reply,
     });
     await expect(offlineRegularChat).rejects.toThrow(tr("Нет ответа от сервиса."));
     expect(reply).not.toHaveBeenCalled();
 
-    // Human contacts never dispatch to model, deck order, or canned reply.
+    // Human contacts never dispatch to a model or a canned reply.
     const firstOfficerReply = vi.fn(() => Promise.resolve("should-not-run"));
     const humanBlocked = dispatchChatReply({
       activeId: "captain",
       leadId: "captain",
       sender: { name: "Rowan", role: "Captain", subscription: "No subscription", online: true },
-      text: "отдохни",
+      text: "иди в отсек 1",
       logs: [],
       firstOfficerReply,
       agentReply,
-      order,
       reply,
     });
     await expect(humanBlocked).rejects.toThrow(tr("Нет ответа от сервиса."));
     expect(firstOfficerReply).not.toHaveBeenCalled();
     expect(agentReply).toHaveBeenCalledTimes(1);
-    expect(order).toHaveBeenCalledTimes(1);
     expect(reply).not.toHaveBeenCalled();
   });
 
@@ -455,13 +379,9 @@ describe("contacts, portraits, no-Mira assumptions and real-model chat routing",
     navigate: () => {},
     leave: () => {},
     motion: true,
-    workingIds: new Set<string>(),
     onTerminal: () => {},
     onProfile: () => {},
     onRoster: () => {},
-    onExit: () => {},
-    posts: {},
-    assign: () => {},
     notice: "",
     crew: stubCrew,
   });
@@ -472,7 +392,6 @@ describe("contacts, portraits, no-Mira assumptions and real-model chat routing",
         ...deckProps(),
         contacts: {},
         rosterIds: new Set<string>(),
-        duty: "idle",
         paused: false,
         setPaused: () => {},
         useElapsedSeconds: () => 120,
@@ -509,12 +428,10 @@ describe("contacts, portraits, no-Mira assumptions and real-model chat routing",
           },
         },
         rosterIds: new Set<string>(["mira"]),
-        duty: "work",
         paused: false,
         setPaused: () => {},
         useElapsedSeconds: () => 45,
         canPause: true,
-        meetingIds: ["mira"],
         radio: () => null,
         summary: () => null,
         reply: () => "",
@@ -538,20 +455,15 @@ describe("contacts, portraits, no-Mira assumptions and real-model chat routing",
       navigate: () => {},
       leave: () => {},
       motion: true,
-      workingIds: new Set<string>(),
-      contacts: {
+        contacts: {
         captain: { name: "Rowan", role: "Captain", subscription: "No subscription", online: false },
       },
       onTerminal: () => {},
       onProfile: () => {},
       rosterIds: new Set<string>(["captain"]),
       onRoster: () => {},
-      onExit: () => {},
-      posts: {},
-      assign: () => {},
-      notice: "No active subscription. Connect a service in Crew to continue.",
+          notice: "No active subscription. Connect a service in Crew to continue.",
       crew: stubCrew,
-      duty: "idle" as const,
       paused: false,
       setPaused: () => {},
       useElapsedSeconds: () => 207,
@@ -606,7 +518,6 @@ describe("contacts, portraits, no-Mira assumptions and real-model chat routing",
           sam: { name: "Sam", role: "Guest", subscription: "Human", online: true, kind: "human" },
         },
         rosterIds: new Set<string>(["captain", "sam"]),
-        duty: "idle",
         paused: false,
         setPaused: () => {},
         useElapsedSeconds: () => 60,
@@ -640,7 +551,6 @@ describe("contacts, portraits, no-Mira assumptions and real-model chat routing",
           },
         },
         rosterIds: new Set<string>(["captain", "officer-1"]),
-        duty: "work",
         paused: false,
         setPaused: () => {},
         useElapsedSeconds: () => 60,
@@ -725,39 +635,39 @@ describe("life clock seeding and soft correction", () => {
   });
 });
 
-describe("crew hold callback", () => {
-  const order = (instruction: Instruction, ok = true) => {
-    const calls: [string, boolean][] = [];
+describe("the captain's order", () => {
+  const click = (seats: ReturnType<CrewFactory>["seats"], inside = true) => {
+    const calls: unknown[] = [];
     const team = {
-      command: () => ok,
-      report: () => [],
+      locate: () => (inside ? { room: 1, at: [1, -2] } : undefined),
+      seats,
       actors: new Map(),
     } as unknown as ReturnType<CrewFactory>;
-    const canvas = { addEventListener: () => {}, removeEventListener: () => {} } as unknown as HTMLCanvasElement;
-    const state = { ...startingCamera(), paused: false };
-    const focus = targeting(
-      team,
-      new THREE.Group(),
-      new THREE.PerspectiveCamera(),
-      canvas,
-      state,
-      { select: () => {}, place: () => {}, exit: () => {}, hold: (id, hold) => calls.push([id, hold]) },
-      () => {},
-    );
-    focus.controls.command("ana", instruction);
+    const canvas = {
+      style: {},
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600 }),
+    } as unknown as HTMLCanvasElement;
+    const camera = new THREE.PerspectiveCamera(50, 800 / 600);
+    camera.position.set(0, 10, 0.01);
+    camera.lookAt(0, 0, 0);
+    const events = {
+      select: () => {},
+      place: () => {},
+      order: async (id: string, steps: unknown) => calls.push([id, steps]),
+    };
+    const state = { ...startingCamera(), pinRoof: true, paused: false };
+    const focus = targeting(team, new THREE.Group(), camera, canvas, state, events, () => {});
+    focus.aim({ clientX: 400, clientY: 300, pointerType: "mouse" } as PointerEvent, "ana", true);
     return calls;
   };
 
-  test("explicit 3D orders hold the person and resume releases them", () => {
-    expect(order({ type: "move", x: 1, z: 2 })).toEqual([["ana", true]]);
-    expect(order({ type: "sit", seat: "s1" })).toEqual([["ana", true]]);
-    expect(order({ type: "post", roomId: 1 })).toEqual([["ana", true]]);
-    expect(order({ type: "rest" })).toEqual([["ana", true]]);
-    expect(order({ type: "resume" })).toEqual([["ana", false]]);
+  test("a click on a free spot or a seat is sent to the world as steps", () => {
+    expect(click(() => [])).toEqual([["ana", [{ go: { room: 1, at: [1, -2] } }]]]);
+    expect(click(() => [{ id: "s1", x: 0, y: 0.5, z: 0 }])).toEqual([["ana", [{ go: "s1" }, { pose: "sit" }]]]);
   });
 
-  test("refused orders do not hold", () => {
-    expect(order({ type: "move", x: 1, z: 2 }, false)).toEqual([]);
+  test("a point outside every compartment sends nothing", () => {
+    expect(click(() => [], false)).toEqual([]);
   });
 });
 
@@ -765,7 +675,6 @@ test("the scene mounted once still acts on agents hired, dismissed or reconnecte
   const agent = (name: string, online = true): Contact => ({ name, role: "Crew", subscription: "Local", online, kind: "agent" });
   const lead = { captain: { name: "Rowan", role: "Captain", subscription: "", online: false }, mira: agent("Nova") };
   const picks: Array<ReturnType<typeof resolveDeckPick>> = [];
-  const exits: string[] = [];
   let selected: string | undefined;
   // Each render builds handlers over its own contacts, as Bridge does.
   const render = (contacts: Record<string, Contact>) => ({
@@ -775,9 +684,6 @@ test("the scene mounted once still acts on agents hired, dismissed or reconnecte
       picks.push(next);
     },
     onPlace: () => {},
-    onExit: (id: string) => {
-      if (contacts[id]) exits.push(id);
-    },
     onRoster: () => {},
   });
   const handlers = { current: render(lead) };
@@ -794,13 +700,10 @@ test("the scene mounted once still acts on agents hired, dismissed or reconnecte
   // The very first render's handlers would have hidden the hired agent.
   expect(resolveDeckPick(lead, "bo", "bo").mode).toBe("hidden");
 
-  // A subscription change keeps the same id selectable; a dismissed agent no longer exits twice.
+  // A subscription change keeps the same id selectable; the scene keeps selecting it.
   handlers.current = render({ ...lead, ana: agent("Ana", false), cy: agent("Cy") });
   scene.onTalk("ana");
   expect(picks.at(-1)).toEqual({ controlled: "ana", chatId: "ana", openChat: false, mode: "note" });
-  scene.onExit("bo");
-  scene.onExit("cy");
-  expect(exits).toEqual(["cy"]);
 });
 
 test("a tick of the server never turns the kilometres back; no time at all starts them over", () => {

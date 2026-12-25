@@ -1,4 +1,3 @@
-import type { LifeSurface } from "@contract";
 import type { Seat } from "./seats";
 
 // Measured from stack/art/keel/starter. Along the keel is +X in the flight
@@ -48,19 +47,6 @@ export const starterPaths: (keyof typeof starterStops)[][] = [
   ["mid", "spare01Mid"],
   ["forward", "spare01Bow"],
 ];
-export const starterPosts: (keyof typeof starterStops)[] = [
-  "helm",
-  "suit",
-  "tea",
-  "wash",
-  "archive",
-  "cargo",
-  "lookout",
-  "idle",
-  "vest",
-  "bridge",
-];
-
 export const starterBunk = { ...deck(-1.547, -4.22), y: 0.646 };
 // The three rolls share the starboard strip. At their widest the blankets
 // stop 2 cm short of the archive and 13 cm short of the cross-passage.
@@ -69,12 +55,6 @@ export const starterMats = {
   spare01Bow: { ...deck(0.663, 2.145), y: 0.067 },
   spare01Mid: { ...deck(0.754, -2.2), y: 0.067 },
 };
-export const starterBeds = ["starterBunk", ...Object.keys(starterMats)];
-
-export function overlapsRoll(bed: { x: number; z: number }, point: { x: number; z: number }) {
-  // Include the blanket and room for a walking shoulder beside it.
-  return Math.abs(bed.x - point.x) < 1.16 && Math.abs(bed.z - point.z) < 0.61;
-}
 export const starterSeats: Seat[] = [
   {
     id: "helm",
@@ -123,36 +103,4 @@ export function starterClear(x: number, z: number) {
       dy = Math.max(start - along, along - end, 0);
     return dx * dx + dy * dy < 0.33 ** 2;
   });
-}
-
-// F31 continues to own its surfaces, item identities and slot numbers.
-// Convert the new support planes back into the existing life coordinate format.
-function approach(side: number, along: number): [number, number] {
-  const { x, z } = deck(side, along);
-  return [x, -z];
-}
-function slot(side: number, along: number, top: number): [number, number, number] {
-  return [...approach(side, along), top];
-}
-const supports: Record<string, Pick<LifeSurface, "approach" | "slots">> = {
-  "01-pilot-table": {
-    approach: approach(-0.52, -1.14),
-    // Leave the middle free for the reader's hands and the dish being used.
-    slots: [-1.55, -1.24].flatMap((side) => [slot(side, -2.16, 0.74), slot(side, -1.56, 0.74)]),
-  },
-  "01-counter": {
-    approach: approach(-0.79, 2.48),
-    slots: [-1.85, -1.54].flatMap((side) => [slot(side, 2.49, 0.899), slot(side, 3.28, 0.899)]),
-  },
-  "01-stove": { approach: approach(-0.78, 2.82), slots: [slot(-1.89, 2.82, 0.899)] },
-  "01-sink": { approach: approach(-0.79, 2.01), slots: [slot(-1.66, 1.97, 0.727)] },
-  "01-locker": { approach: approach(-1.07, -2.77), slots: [slot(-1.57, -2.73, 0.45)] },
-  "01-shelf": { approach: approach(-0.8, 3.06), slots: [] },
-  "01-helm": { approach: approach(-0.83, 3.8), slots: [] },
-  "01-mat": { approach: approach(-0.53, -4.21), slots: [] },
-};
-
-export function starterSurface(source: LifeSurface): LifeSurface {
-  const support = source.room === 1 && supports[source.id];
-  return support ? { ...source, ...support } : source;
 }

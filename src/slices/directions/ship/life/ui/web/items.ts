@@ -1,12 +1,11 @@
 import * as T from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
-import type { LifeItem, LifeItemKind, LifeItemState } from "@contract";
-import type { ItemPlace } from "./watch";
+import type { ItemPlace } from "./director";
 
 // Every household item is a small mesh of its own. Origin: centre of the
 // base, +Y up, handles towards +X. Dimensions are in metres.
 const { PI } = Math;
-const palette: Record<LifeItemKind, number> = {
+const palette = {
   mug: 0xe5d6bf,
   plate: 0xd9d4c8,
   bowl: 0xaca79e,
@@ -19,26 +18,12 @@ const palette: Record<LifeItemKind, number> = {
   flask: 0x6f8fa0,
 };
 const materials = new Map<string, T.MeshStandardMaterial>();
-function paint(color: number, state: LifeItemState, roughness = 0.6, metalness = 0) {
-  // A dirty piece is dulled and greyed; one in use glows faintly warm.
-  const key = [color, state, roughness, metalness].join("/");
+function paint(color: number, roughness = 0.6, metalness = 0) {
+  const key = [color, roughness, metalness].join("/");
   let m = materials.get(key);
-  if (!m) {
-    const c = new T.Color(color);
-    if (state === "dirty") c.lerp(new T.Color(0x5a5146), 0.38);
-    m = new T.MeshStandardMaterial({
-      color: c,
-      roughness: state === "dirty" ? Math.min(1, roughness + 0.3) : roughness,
-      metalness: state === "dirty" ? metalness * 0.5 : metalness,
-      emissive: state === "in-use" ? 0x3a2410 : 0x000000,
-    });
-    materials.set(key, m);
-  }
+  if (!m) materials.set(key, (m = new T.MeshStandardMaterial({ color, roughness, metalness })));
   return m;
 }
-const drink = new T.MeshStandardMaterial({ color: 0x24140c, roughness: 0.15 });
-const stain = new T.MeshStandardMaterial({ color: 0x4a3524, roughness: 0.9 });
-const food = new T.MeshStandardMaterial({ color: 0x9d5426, roughness: 0.8 });
 const geometries = new Map<string, T.BufferGeometry>();
 function geometry(key: string, make: () => T.BufferGeometry) {
   let g = geometries.get(key);
@@ -88,31 +73,22 @@ function put(parent: T.Object3D, g: T.BufferGeometry, m: T.Material, x = 0, y = 
   return mesh;
 }
 
-export function build(kind: LifeItemKind, state: LifeItemState, display?: T.Texture) {
+export function build(kind: string) {
   const g = new T.Group();
-  const body = (color: number, roughness = 0.6, metalness = 0) => paint(color, state, roughness, metalness);
+  const body = paint;
   switch (kind) {
     case "mug": {
       put(g, lathe("mug", [[0, 0], [0.036, 0], [0.043, 0.006], [0.046, 0.09], [0.042, 0.09], [0.038, 0.008], [0, 0.008]]), body(palette.mug, 0.4));
       const handle = put(g, geometry("mug-handle", () => new T.TorusGeometry(0.024, 0.0055, 8, 16, PI)), body(palette.mug, 0.4), 0.045, 0.048, 0);
       handle.rotation.z = -PI / 2;
-      // A full cup shows dark liquid; a dirty one shows a ring of residue.
-      if (state === "full" || state === "in-use")
-        put(g, geometry("mug-fill", () => new T.CircleGeometry(0.039, 20).rotateX(-PI / 2)), drink, 0, 0.078, 0);
-      else if (state === "dirty")
-        put(g, geometry("mug-stain", () => new T.CircleGeometry(0.036, 20).rotateX(-PI / 2)), stain, 0, 0.012, 0);
       break;
     }
     case "plate": {
       put(g, lathe("plate", [[0, 0], [0.07, 0], [0.11, 0.016], [0.105, 0.02], [0.065, 0.006], [0, 0.006]], 28), body(palette.plate, 0.35));
-      if (state === "full") put(g, cylinder(0.06, 0.012), food, 0, 0.008, 0);
-      else if (state === "dirty") put(g, cylinder(0.05, 0.003), stain, 0.01, 0.008, 0);
       break;
     }
     case "bowl": {
       put(g, lathe("bowl", [[0, 0], [0.04, 0], [0.085, 0.032], [0.09, 0.056], [0.084, 0.056], [0.078, 0.034], [0.038, 0.008], [0, 0.008]], 28), body(palette.bowl, 0.5));
-      if (state === "full") put(g, cylinder(0.078, 0.004), food, 0, 0.046, 0);
-      else if (state === "dirty") put(g, cylinder(0.04, 0.003), stain, 0, 0.01, 0);
       break;
     }
     case "kettle": {
@@ -121,7 +97,6 @@ export function build(kind: LifeItemKind, state: LifeItemState, display?: T.Text
       put(g, box(0.1, 0.02, 0.02), body(palette.kettle, 0.35, 0.2), 0.13, 0.09, 0).rotation.z = 0.45;
       const handle = put(g, geometry("kettle-handle", () => new T.TorusGeometry(0.07, 0.008, 8, 20, PI)), body(0x2a2623), 0, 0.12, 0);
       handle.rotation.y = PI / 2;
-      if (state === "full" || state === "in-use") put(g, cylinder(0.012, 0.012), body(0xff9a4a), -0.04, 0.16, 0);
       break;
     }
     case "book": {
@@ -141,10 +116,7 @@ export function build(kind: LifeItemKind, state: LifeItemState, display?: T.Text
         new RoundedBoxGeometry(0.17, 0.01, 0.24, 2, 0.004).translate(0, 0.005, 0),
       );
       put(g, casework, body(palette.tablet, 0.3));
-      const screen = put(g, box(0.15, 0.002, 0.22), new T.MeshBasicMaterial({
-        color: state === "in-use" ? 0xc9e6ff : 0x10181c,
-        map: state === "in-use" && display ? display : null,
-      }), 0, 0.01, 0);
+      const screen = put(g, box(0.15, 0.002, 0.22), new T.MeshBasicMaterial({ color: 0x10181c }), 0, 0.01, 0);
       screen.castShadow = false;
       break;
     }
@@ -170,17 +142,18 @@ export function build(kind: LifeItemKind, state: LifeItemState, display?: T.Text
     case "flask": {
       put(g, cylinder(0.04, 0.19), body(palette.flask, 0.35, 0.2));
       put(g, cylinder(0.034, 0.04), body(0xba8650, 0.5), 0, 0.19, 0);
-      if (state === "dirty") put(g, cylinder(0.041, 0.01), stain, 0, 0.04, 0);
       break;
     }
+    default:
+      put(g, box(0.09, 0.07, 0.09), body(0x8a7f70));
   }
   return g;
 }
 /** Origin of the carried item relative to the bone it hangs on. */
-export const gripOffset: Partial<Record<LifeItemKind, number>> = { mug: -0.064, plate: -0.02, bowl: -0.044 };
+const gripOffset: Partial<Record<string, number>> = { mug: -0.064, plate: -0.02, bowl: -0.044 };
 
-export type Held = { mode: "tea" | "bowl" | "support" | "hand"; matrix: T.Matrix4 };
-type Entry = { group: T.Group; state: LifeItemState; kind: LifeItemKind };
+export type Held = { mode: "tea" | "support" | "hand"; matrix: T.Matrix4 };
+type Entry = { group: T.Group; kind: string };
 
 export class Items {
   private readonly entries = new Map<string, Entry>();
@@ -188,23 +161,23 @@ export class Items {
   private readonly point = new T.Vector3();
   private readonly turn = new T.Quaternion();
   private readonly unit = new T.Vector3(1, 1, 1);
-  constructor(parent: T.Object3D, private readonly display?: T.Texture) {
+  constructor(parent: T.Object3D) {
     this.root.name = "life-items";
     this.root.visible = false;
     parent.add(this.root);
   }
-  private entry(item: LifeItem) {
+  private entry(item: { id: string; kind: string }) {
     let e = this.entries.get(item.id);
-    if (e && (e.state !== item.state || e.kind !== item.kind)) {
+    if (e && e.kind !== item.kind) {
       this.root.remove(e.group);
       e = undefined;
     }
     if (!e) {
       const group = new T.Group();
       group.name = "item:" + item.id;
-      group.add(build(item.kind, item.state, this.display));
+      group.add(build(item.kind));
       this.root.add(group);
-      e = { group, state: item.state, kind: item.kind };
+      e = { group, kind: item.kind };
       this.entries.set(item.id, e);
     }
     return e;

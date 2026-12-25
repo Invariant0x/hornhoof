@@ -1,42 +1,9 @@
 import { labels } from "#locale";
 export const tr = labels({
   "Без подписки": ["No subscription", "Sem assinatura"],
-  "Процессы остановлены, капитан.": ["Processes halted, Captain.", "Processos interrompidos, capitão."],
-  "Такого отсека нет в проекте.": [
-    "There's no such compartment in the project.",
-    "Não existe esse compartimento no projeto.",
-  ],
-  "Назначение сохранено. Пока отсек «": [
-    "Assignment saved. Until the compartment “",
-    "Atribuição salva. Enquanto o compartimento “",
-  ],
-  "» не построен, работаю на общем месте.": [
-    "” is built, I'll work in the common area.",
-    "” não for construído, trabalharei na área comum.",
-  ],
-  "Эта точка сейчас недоступна. Выберите свободное место на палубе.": [
-    "This spot is unavailable right now. Pick a free spot on the deck.",
-    "Este ponto está indisponível no momento. Escolha um lugar livre no convés.",
-  ],
-  "Мой пост — «": ["My post is “", "Meu posto é “"],
-  "». Займу пост на вахте.": ["”. I'll take my post on watch.", "”. Assumirei meu posto de serviço."],
-  "Иду к шлюзу. Дождусь подтверждения на месте.": [
-    "Heading to the airlock. I'll wait for confirmation there.",
-    "Indo para a eclusa. Aguardarei a confirmação no local.",
-  ],
-  "Ухожу на перерыв.": ["Going on break.", "Saindo para o intervalo."],
-  "Возвращаюсь к распорядку смены.": ["Back to the shift schedule.", "Voltando à rotina do turno."],
   "Сейчас без задания.": ["No task right now.", "Sem tarefa no momento."],
-  " Можно сказать, за какой отсек я отвечаю.": [
-    " You can tell me which compartment I'm in charge of.",
-    " Você pode me dizer por qual compartimento sou responsável.",
-  ],
   "Место занято": ["Spot taken", "Lugar ocupado"],
   "Здесь нет прохода": ["No passage here", "Não há passagem aqui"],
-  "Шлюз закрыт. Член экипажа потерян.": [
-    "Airlock closed. Crew member lost.",
-    "Eclusa fechada. Tripulante perdido.",
-  ],
   "Стыковка завершена. Проход открыт.": [
     "Docking complete. Passage open.",
     "Acoplagem concluída. Passagem aberta.",

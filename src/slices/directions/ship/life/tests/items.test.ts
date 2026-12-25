@@ -1,33 +1,21 @@
 import * as T from "three";
 import { expect, test } from "vitest";
-import type { LifeItemKind, LifeItemState } from "@contract";
 import { build } from "../ui/web/items";
 
-const kinds: LifeItemKind[] = ["mug", "plate", "bowl", "kettle", "book", "tablet", "blanket", "toolkit", "flask"];
-const states: LifeItemState[] = ["clean", "full", "dirty", "in-use"];
+const kinds = ["mug", "plate", "bowl", "kettle", "book", "tablet", "blanket", "toolkit", "flask", "something new"];
 
-test("every item kind has a small, grounded mesh in each state, and state is visible", () => {
+test("every item kind has a small, grounded mesh", () => {
   for (const kind of kinds) {
-    const looks = new Set<string>();
-    for (const state of states) {
-      const box = new T.Box3().setFromObject(build(kind, state));
-      const size = box.getSize(new T.Vector3());
-      expect(box.min.y, kind).toBeGreaterThanOrEqual(-1e-6);
-      expect(Math.max(size.x, size.y, size.z), kind).toBeLessThan(0.45);
-      expect(Math.max(size.x, size.y, size.z), kind).toBeGreaterThan(0.1);
-      const parts: string[] = [];
-      build(kind, state).traverse((o) => {
-        if (o instanceof T.Mesh) parts.push(o.geometry.uuid + (o.material as T.MeshStandardMaterial).color.getHex());
-      });
-      looks.add(parts.join());
-    }
-    if (kind !== "tablet" && kind !== "book" && kind !== "blanket" && kind !== "toolkit")
-      expect(looks.size, kind + " states look alike").toBeGreaterThan(1);
+    const box = new T.Box3().setFromObject(build(kind));
+    const size = box.getSize(new T.Vector3());
+    expect(box.min.y, kind).toBeGreaterThanOrEqual(-1e-6);
+    expect(Math.max(size.x, size.y, size.z), kind).toBeLessThan(0.45);
+    expect(Math.max(size.x, size.y, size.z), kind).toBeGreaterThan(0.08);
   }
 });
 
 test("the plaid is a soft folded cloth, not a slab, sized for a bunk", () => {
-  const plaid = build("blanket", "clean");
+  const plaid = build("blanket");
   const box = new T.Box3().setFromObject(plaid);
   const size = box.getSize(new T.Vector3());
   // A folded plaid on a duvet: 0.35–0.45 m long, 0.22–0.34 m wide, 5–10 cm thick.

@@ -63,7 +63,7 @@ export class Routes {
     this.neighbours.set(n, []);
     return n;
   }
-  get(id: string) {
+  private get(id: string) {
     const node = this.nodes.get(id);
     if (!node) throw new Error("Unknown waypoint " + id);
     return node;
@@ -340,31 +340,11 @@ export class Routes {
     }
     for (const room of this.rooms.values())
       if (this.fittings.hasNewPositions(room.id)) this.aroundFurniture(room);
-    for (const source of layout.rooms) {
+    for (const source of layout.rooms)
       for (const fixture of furniture(source, ids)) {
         const seat = this.fittings.place(fixture);
-        if (!seat) continue;
-        const target = this.rooms.get(seat.room);
-        if (!target) continue;
-        if (!this.has(seat.id) && seat.approach) {
-          const approach = seat.approach;
-          this.onFloor(
-            target,
-            approach,
-            seat.id,
-            seat.relocated
-              ? (p) => {
-                  const q = this.frame(target.id).local(p.x, p.z);
-                  return (
-                    length(q, approach) < 0.73 && length(q, seat) > 0.4 && length(q, seat) < 1.045
-                  );
-                }
-              : undefined,
-          );
-        }
-        if (this.has(seat.id)) this.seats.set(seat.id, seat);
+        if (seat && this.rooms.has(seat.room)) this.seats.set(seat.id, seat);
       }
-    }
   }
 
   // Only rebuild edges touched by a moved item. Restoring old floor cells
@@ -377,7 +357,7 @@ export class Routes {
     for (const n of nodes) {
       const from = local(n);
       if (!this.fittings.obstructs(room.id, from, from)) continue;
-      const open = grid.route(from)?.path.at(-1);
+      const open = grid.open(from);
       if (open) Object.assign(n, frame.deck(open.x, open.z));
     }
     let serial = 0;
@@ -396,7 +376,7 @@ export class Routes {
           b,
           this.neighbours.get(b)!.filter((p) => p !== a),
         );
-        const path = grid.bypass(start, end, [], 0);
+        const path = grid.bypass(start, end);
         if (!path) continue;
         let prev = a;
         for (const point of path) {
@@ -419,57 +399,24 @@ export class Routes {
     this.floors.delete(room.id);
   }
 
-  private readonly direct = new Map<string, Floor>();
-  private floor(room: Room, occupied = 0) {
-    const key = room.id + occupied * 100;
-    let grid = this.floors.get(key);
+  private floor(room: Room) {
+    let grid = this.floors.get(room.id);
     if (!grid) {
       const frame = this.frame(room.id);
       const nodes = [...this.nodes.values()]
-        .filter((p) => p.room === room.id && !p.id.startsWith("lane") && !this.projected.has(p.id))
+        .filter((p) => p.room === room.id)
         .map((p) => ({ id: p.id, ...frame.local(p.x, p.z) }));
-      grid = new Floor(room, this.active, nodes, occupied, this.fittings, this.starter01);
-      this.floors.set(key, grid);
+      grid = new Floor(room, this.active, nodes, this.fittings, this.starter01);
+      this.floors.set(room.id, grid);
     }
     return grid;
   }
-  // Walk across clear cells of this room only. Keep the few turning points
-  // shared by paths, but remove a manual destination when the order ends.
-  private onFloor(
-    room: Room,
-    goal: Point,
-    fixedId?: string,
-    allowed?: (p: Point) => boolean,
-    occupied = 0,
-  ) {
-    const frame = this.frame(room.id);
-    const grid = this.floor(room, occupied);
-    const route = grid.route(goal, allowed ? (p) => allowed(frame.deck(p.x, p.z)) : undefined);
-    if (!route) return;
-    let prev = route.origin;
-    for (const [i, cell] of route.path.entries()) {
-      const last = i === route.path.length - 1;
-      const id = last
-        ? (fixedId ?? "spot" + ++this.serial)
-        : "lane" + room.id + "." + occupied + "." + cell.cell;
-      if (!this.has(id)) {
-        const p = frame.deck(cell.x, cell.z);
-        const height =
-          room.id === 3 && Math.hypot(p.x - room.x, p.z + room.y) < 2.95
-            ? 0.176
-            : room.id === 1
-              ? 0.052
-              : 0.068;
-        this.add(id, room.id, p.x, p.z, this.starter01 ? 0 : height);
-        this.join(prev, id);
-      }
-      prev = id;
-    }
-    if (!fixedId) {
-      this.projected.add(prev);
-      this.direct.set(prev, grid);
-    }
-    return prev;
+  roomAt(x: number, z: number) {
+    for (const r of this.rooms.values())
+      if (Math.abs(x - r.x) <= r.w / 2 && Math.abs(z + r.y) <= r.d / 2) return r.id;
+  }
+  private height(room: number) {
+    return this.starter01 ? 0 : room === 1 ? 0.052 : 0.068;
   }
 
   // A room can be the first or second endpoint, rotated in any direction,
@@ -524,205 +471,69 @@ export class Routes {
     return key;
   }
 
-  // A free move snaps to the nearest point of an unobstructed aisle.
-  // Terminal nodes never create shortcuts between two unconnected rooms.
-  private serial = 0;
-  private projected = new Set<string>();
-  private place(from: Waypoint, to: Waypoint, room: number, k: number) {
-    const id = "spot" + ++this.serial;
-    const point = this.add(
-      id,
-      room,
-      from.x + (to.x - from.x) * k,
-      from.z + (to.z - from.z) * k,
-      from.floor + (to.floor - from.floor) * k,
-    );
-    this.projected.add(id);
-    this.join(from.id, id);
-    if (from !== to) this.join(id, to.id);
-    return point.id;
+  // A clear straight line or a way round the furniture inside one compartment.
+  private within(a: Waypoint, b: Waypoint) {
+    const room = this.rooms.get(a.room);
+    if (!room) return;
+    const frame = this.frame(a.room),
+      grid = this.floor(room);
+    const from = frame.local(a.x, a.z),
+      to = frame.local(b.x, b.z);
+    if (grid.clear(from, to)) return [a, b];
+    const detour = grid.bypass(from, to);
+    if (!detour) return;
+    const bends = detour.slice(1, -1).map((p) => ({
+      id: "bend",
+      room: a.room,
+      floor: a.floor,
+      ...frame.deck(p.x, p.z),
+    }));
+    return [a, ...bends, b];
   }
-  discard(id: string) {
-    if (!this.projected.delete(id)) return;
-    this.direct.delete(id);
-    const point = this.get(id);
-    for (const neighbour of this.neighbours.get(point)!) {
-      const edges = this.neighbours.get(neighbour)!;
-      edges.splice(edges.indexOf(point), 1);
-    }
-    this.nodes.delete(id);
-    this.neighbours.delete(point);
+  // Where the way leaves this end: every node in sight of it, else the nearest one.
+  private entries(end: Waypoint) {
+    const nodes = [...this.nodes.values()].filter((n) => n.room === end.room);
+    const room = this.rooms.get(end.room);
+    const frame = this.frame(end.room);
+    const seen = room
+      ? nodes.filter((n) => this.floor(room).clear(frame.local(end.x, end.z), frame.local(n.x, n.z)))
+      : [];
+    if (seen.length) return seen;
+    return nodes.sort((a, b) => length(a, end) - length(b, end)).slice(0, 1);
   }
-  closest(x: number, z: number, allowed?: (p: Point) => boolean, occupied = 0) {
-    if (!Number.isFinite(x) || !Number.isFinite(z)) return;
-    // The forward cabin tapers to the observation glass. A point outside
-    // the sill must not snap into a habitable part of the rectangular bounds.
-    if (!this.starter01 && x > 6.22 && x <= 10.15 && z >= 0.05 && z <= 4.646) {
-      const radius =
-        x <= 8.41 ? 2.2975 - ((x - 6.22) * 0.331) / 2.19 : 1.9665 - ((x - 8.41) * 1.2925) / 1.74;
-      if (Math.abs(z - 2.3485) > radius - 0.18) return;
-    }
-    const floor = [...this.rooms.values()].find(
-      (r) => Math.abs(x - r.x) <= r.w / 2 && Math.abs(z + r.y) <= r.d / 2,
-    );
-    if (this.starter01 && !floor) return;
-    if (floor) {
-      const point = this.onFloor(
-        floor,
-        this.frame(floor.id).local(x, z),
-        undefined,
-        allowed,
-        floor.id === 1 ? occupied : 0,
-      );
-      if (point || this.starter01) return point;
-    }
-    const spine = this.has("west") && x >= -0.819 && x <= 1.33 && z >= -5.11 && z < 1;
-    const owner = floor?.id ?? (spine ? 27 : undefined);
-    let best = Infinity,
-      chosen: { a: Waypoint; b: Waypoint; k: number; room: number } | undefined;
-    for (const [a, adjacent] of this.neighbours) {
-      if (this.projected.has(a.id)) continue;
-      for (const b of adjacent) {
-        if (this.projected.has(b.id) || a.id >= b.id) continue;
-        if (owner !== undefined && a.room !== owner && b.room !== owner) continue;
-        const ux = b.x - a.x,
-          uz = b.z - a.z;
-        const squared = ux * ux + uz * uz;
-        if (squared < 1e-12) continue;
-        const k = Math.min(1, Math.max(0, ((x - a.x) * ux + (z - a.z) * uz) / squared));
-        const d = Math.hypot(x - (a.x + ux * k), z - (a.z + uz * k));
-        if (d >= best || (allowed && !allowed({ x: a.x + ux * k, z: a.z + uz * k }))) continue;
-        best = d;
-        chosen = { a, b, k, room: k < 0.5 ? a.room : b.room };
+  // Shortest way over the authored aisles and doorways.
+  private aisles(a: Waypoint, b: Waypoint) {
+    const goals = new Set(this.entries(b));
+    const parents = new Map<Waypoint, Waypoint>();
+    const costs = new Map(this.entries(a).map((n) => [n, length(a, n)]));
+    const pending = new Set(costs.keys());
+    let best: Waypoint | undefined,
+      total = Infinity;
+    while (pending.size) {
+      let n = pending.values().next().value!;
+      for (const option of pending) if (costs.get(option)! < costs.get(n)!) n = option;
+      pending.delete(n);
+      const whole = costs.get(n)! + length(n, b);
+      if (goals.has(n) && whole < total) {
+        best = n;
+        total = whole;
+      }
+      for (const next of this.neighbours.get(n)!) {
+        const cost = costs.get(n)! + length(n, next);
+        if (cost >= (costs.get(next) ?? Infinity)) continue;
+        pending.add(next);
+        parents.set(next, n);
+        costs.set(next, cost);
       }
     }
-    if (!chosen || best > (owner === undefined ? 0.66 : 4.9)) return;
-    const { a, b, k, room } = chosen;
-    return this.place(a, b, room, k);
+    if (!best) return;
+    const trail = [best];
+    while (parents.has(trail[0]!)) trail.unshift(parents.get(trail[0]!)!);
+    return [a, ...trail, b];
   }
-  // Deck position of a point on a life surface: Blender XY metres in the
-  // source room, carried by the pose of its furniture and the room frame.
-  locate(room: number, code: number | undefined, x: number, y: number) {
-    const carried = this.fittings.carry(code, room, { x, z: -y });
-    if (!carried || !this.rooms.has(carried.room)) return;
-    const frame = this.frame(carried.room);
-    return {
-      room: carried.room,
-      ...frame.deck(carried.x, carried.z),
-      angle: carried.angle + frame.angle,
-    };
-  }
-  stopAt(point: Point) {
-    const site = this.closest(point.x, point.z);
-    if (!site) return;
-    const node = this.get(site);
-    if (length(node, point) > 0.09) {
-      this.discard(site);
-      return;
-    }
-    node.x = point.x;
-    node.z = point.z;
-    return site;
-  }
-  standing(id: string) {
-    const node = this.get(id);
-    return this.place(node, node, node.room, 0);
-  }
-  post(room: number, slot = 0, busy?: readonly Point[]) {
-    if (!busy) {
-      if (room === 3 && this.has("council" + slot)) return "council" + slot;
-      const fixed: Record<number, string> = {
-        1: "bridge",
-        10: "galley",
-        13: "water",
-        17: "drive",
-        27: "pause",
-      };
-      const site = fixed[room] ?? "room" + room;
-      return this.has(site) ? this.standing(site) : undefined;
-    }
-    const quarters = this.rooms.get(room);
-    if (!quarters) return;
-    const box = quarters.source ?? quarters;
-    const angle = (slot * Math.PI) / 3 + 0.32;
-    const goal = {
-      x: box.x + 0.31 * box.w * Math.cos(angle),
-      z: -box.y + 0.26 * box.d * Math.sin(angle),
-    };
-    const approaches = [...this.nodes.values()].filter(
-      (n) => n.room === room && !this.projected.has(n.id) && !n.id.startsWith("lane"),
-    );
-    for (const gap of [0.82, 0.65, 0.56]) {
-      const point = this.onFloor(
-        quarters,
-        goal,
-        undefined,
-        (p) =>
-          busy.every((q) => length(p, q) >= gap) &&
-          (gap < 0.6 || approaches.every((q) => length(p, q) > 0.48)),
-      );
-      if (point) return point;
-    }
-  }
-  // Search only the selected room's walkable floor. In the galley and the
-  // council hall the room centre lies on the island or the circular table.
-  meetingSpot(roomId: number, at: Point, slot: number, busy: readonly Point[], occupied: number) {
-    const room = this.rooms.get(roomId);
-    if (!room) return;
-    const center = roomId === 3 || roomId === 11 ? { x: room.x, z: -room.y } : at;
-    const angle = slot * 2.39996;
-    const radius = roomId === 3 ? 3.64 : 1.45;
-    const goal = this.frame(roomId).local(
-      center.x + radius * Math.cos(angle),
-      center.z + radius * Math.sin(angle),
-    );
-    const site = this.onFloor(
-      room,
-      goal,
-      undefined,
-      (p) => length(p, center) < radius + 1.35 && busy.every((q) => length(p, q) > 0.665),
-      roomId === 1 ? occupied : 0,
-    );
-    if (site) {
-      const point = this.get(site);
-      point.facing = Math.atan2(point.z - center.z, center.x - point.x);
-    }
-    return site;
-  }
-
-  clearOfMats(site: string, occupied: number) {
-    if (!this.starter01 || !occupied) return true;
-    const node = this.get(site);
-    const room = this.rooms.get(node.room);
-    if (!room) return false;
-    const p = this.frame(node.room).local(node.x, node.z);
-    return this.floor(room, occupied).clear(p, p);
-  }
-
   // Resolve line of sight against the baked floor in its original frame.
   // A doorway or a change in floor height always remains a fixed waypoint.
-  walkPath(path: Waypoint[], occupied: number) {
-    // A deployed mat can cover a daytime waypoint as well as the straight
-    // shortcut. Rebuild the affected single-room route through open cells.
-    if (this.starter01 && occupied && path.length > 1) {
-      const room = this.rooms.get(1)!;
-      const frame = this.frame(1);
-      const first = path[0]!,
-        last = path.at(-1)!;
-      const a = frame.local(first.x, first.z),
-        b = frame.local(last.x, last.z);
-      const grid = this.floor(room, occupied);
-      if (grid.clear(a, b)) return [first, last];
-      const detour = grid.bypass(a, b, [], 0);
-      if (!detour) return [];
-      const bends = detour.slice(1, -1).map(({ x, z }) => ({
-        id: "pass",
-        room: 1,
-        floor: 0,
-        ...frame.deck(x, z),
-      }));
-      return [first, ...bends, last];
-    }
+  private straighten(path: Waypoint[]) {
     const out: Waypoint[] = [];
     for (let i = 0; i < path.length; ) {
       const a = path[i]!;
@@ -731,7 +542,7 @@ export class Routes {
       const room = this.rooms.get(a.room);
       if (!room || i === path.length) continue;
       const frame = this.frame(a.room);
-      const grid = this.floor(room, a.room === 1 ? occupied : 0);
+      const grid = this.floor(room);
       const local = frame.local(a.x, a.z);
       for (let j = i + 1; j < path.length; j++) {
         const b = path[j]!,
@@ -748,96 +559,22 @@ export class Routes {
     }
     return out;
   }
-
-  bypass(path: Waypoint[], blocked: readonly Point[], radius: number, occupied = 0) {
-    const result: Waypoint[] = [];
-    for (let i = 0; i < path.length; ) {
-      const first = path[i]!;
-      let j = i;
-      while (j + 1 < path.length && path[j + 1]!.room === first.room) j++;
-      const end = path[j]!,
-        room = this.rooms.get(first.room);
-      const intersects =
-        room &&
-        j > i &&
-        blocked.some((c) => {
-          for (let k = i; k < j; k++) {
-            const a = path[k]!,
-              b = path[k + 1]!,
-              x = b.x - a.x,
-              z = b.z - a.z;
-            const t = Math.max(
-              0,
-              Math.min(1, ((c.x - a.x) * x + (c.z - a.z) * z) / (x * x + z * z || 1)),
-            );
-            if ((c.x - a.x - x * t) ** 2 + (c.z - a.z - z * t) ** 2 < radius ** 2) return true;
-          }
-          return false;
-        });
-      if (intersects && room) {
-        const f = this.frame(first.room);
-        const detour = this.floor(room, first.room === 1 ? occupied : 0).bypass(
-          f.local(first.x, first.z),
-          f.local(end.x, end.z),
-          blocked.map((p) => f.local(p.x, p.z)),
-          radius,
-        );
-        if (detour) {
-          result.push(first);
-          for (const p of detour) {
-            const point = f.deck(p.x, p.z);
-            if (length(point, first) < 0.06 || length(point, end) < 0.06) continue;
-            result.push({
-              id: "pass",
-              room: first.room,
-              ...point,
-              floor: this.starter01 ? 0 : first.room === 1 ? 0.052 : 0.068,
-            });
-          }
-          result.push(end);
-        } else result.push(...path.slice(i, j + 1));
-      } else result.push(...path.slice(i, j + 1));
-      i = j + 1;
+  /** The way between two points of the deck. The same ends give the same way on every screen. */
+  way(from: Point & { room: number }, to: Point & { room: number }): Waypoint[] {
+    const end = (p: Point & { room: number }, id: string) => ({
+      id,
+      room: p.room,
+      x: p.x,
+      z: p.z,
+      floor: this.height(p.room),
+    });
+    const a = end(from, "from"),
+      b = end(to, "to");
+    if (a.room === b.room) {
+      const near = this.within(a, b);
+      if (near) return near;
     }
-    return result;
-  }
-  // Paths are built when an assignment changes, never in the animation loop.
-  path(origin: string, destination: string): Waypoint[] {
-    if (!this.has(origin) || !this.has(destination)) return [];
-    const start = this.get(origin),
-      end = this.get(destination);
-    if (start !== end && start.room === end.room && this.projected.has(destination)) {
-      const frame = this.frame(start.room);
-      if (
-        this.direct
-          .get(destination)
-          ?.clear(frame.local(start.x, start.z), frame.local(end.x, end.z))
-      )
-        return [start, end];
-    }
-    const parents = new Map<Waypoint, Waypoint>();
-    const costs = new Map([[start, 0]]);
-    const pending = new Set([start]);
-    while (pending.size) {
-      let n = pending.values().next().value!;
-      for (const option of pending) if (costs.get(option)! < costs.get(n)!) n = option;
-      if (n === end) {
-        const trail = [n];
-        while (n !== start) {
-          n = parents.get(n)!;
-          trail.unshift(n);
-        }
-        return trail;
-      }
-      pending.delete(n);
-      for (const next of this.neighbours.get(n)!) {
-        const cost = costs.get(n)! + length(n, next);
-        if (cost >= (costs.get(next) ?? Infinity)) continue;
-        pending.add(next);
-        parents.set(next, n);
-        costs.set(next, cost);
-      }
-    }
-    return [];
+    const far = this.aisles(a, b);
+    return far ? this.straighten(far) : [a, b];
   }
 }

@@ -110,6 +110,8 @@
   "The work was interrupted before sending": { "ru": "Работа прервана до отправки", "pt-BR": "O trabalho foi interrompido antes do envio" },
   "The delivery failed for an unknown reason": { "ru": "Доставка не удалась по неизвестной причине", "pt-BR": "A entrega falhou por um motivo desconhecido" },
   "Schedule": { "ru": "Расписание", "pt-BR": "Agenda" },
+  "World": { "ru": "Мир", "pt-BR": "Mundo" },
+  "No words.": { "ru": "Без слов.", "pt-BR": "Sem palavras." },
   "Task": { "ru": "Задача", "pt-BR": "Tarefa" },
   "Duty engineer": { "ru": "Дежурный инженер", "pt-BR": "Engenheiro de plantão" },
   "Readiness criteria": { "ru": "Критерий готовности", "pt-BR": "Critério de prontidão" },

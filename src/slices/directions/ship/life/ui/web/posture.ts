@@ -23,7 +23,15 @@ export function ease(t: number, lo = 0, hi = 1) {
 }
 export const turn = (a: number, b: number, t: number) =>
   a + t * Math.atan2(Math.sin(b - a), Math.cos(b - a));
-export const sleeping = (site: string): site is keyof typeof bunks => Object.hasOwn(bunks, site);
+/** A berth or a mat: where the head end of the mattress is, and how one gets onto it. */
+export type Bed = { id: string; x: number; y: number; z: number; mat: boolean; upper: boolean; rack: boolean };
+export const beds: readonly Bed[] = Object.entries(bunks).map(([id, at]) => ({
+  id,
+  ...at,
+  mat: id.startsWith("spare"),
+  upper: at.y > 1,
+  rack: id === "starterBunk",
+}));
 
 // The rig and the traffic planner follow the same hip paths. In particular
 // the position of someone in a chair is not their approach point in the aisle.
@@ -53,11 +61,9 @@ export function chairPose(from: Point, seat: Seat, phase: number) {
   return { x, z, sit, slide, pivot, lower, weight };
 }
 
-export function bedPose(from: Point, site: keyof typeof bunks, phase: number) {
-  const anchor = bunks[site];
-  const mat = site.startsWith("spare"),
-    upper = anchor.y > 1;
-  if (site === "starterBunk") {
+export function bedPose(from: Point, anchor: Bed, phase: number) {
+  const { mat, upper } = anchor;
+  if (anchor.rack) {
     // The rack is 86 cm wide. Sit inside its rounded edge, then move
     // to the centre as the boots clear the lip and the head tips back.
     const board = ease(phase, 0.07, 0.42);

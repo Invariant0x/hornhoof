@@ -15,6 +15,7 @@ pub mod deadlines;
 pub mod exclusion;
 pub mod file_words;
 pub mod git_ref;
+pub mod living;
 pub mod pause;
 pub mod phone_words;
 pub mod protocol;

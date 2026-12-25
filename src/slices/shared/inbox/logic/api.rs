@@ -1,3 +1,5 @@
+#[path = "aboard.rs"]
+mod aboard;
 #[path = "attachments.rs"]
 mod attachments;
 #[path = "groups.rs"]
@@ -28,6 +30,7 @@ use app_core::access::Access;
 use app_core::clock::now_ms;
 use app_platform::documents::{CrewSnapshot, agent_owner};
 use app_platform::storage::{SliceStore, Store, StoreError};
+use app_platform::words::said_from;
 use axum::{
     Extension, Json, Router,
     extract::{DefaultBodyLimit, Path, Query, Request, State},
@@ -974,6 +977,13 @@ impl MailboxFile {
         self.entries = mailbox.to_state();
     }
 
+    /// The world's letter for a moment of one's own: no talk and no work.
+    fn of_the_world(&self, letter_id: &str) -> bool {
+        self.meta
+            .get(letter_id)
+            .is_some_and(|m| m.scope == port::WORLD)
+    }
+
     fn waits(&self, letter_id: &str, now: u64) -> bool {
         self.meta
             .get(letter_id)
@@ -1298,7 +1308,6 @@ impl MailboxFile {
             let user_text = letter.text.trim();
             let reply_text = raw_reply.trim();
             if user_text.is_empty()
-                || reply_text.is_empty()
                 || has_disallowed_control(user_text)
                 || has_disallowed_control(reply_text)
             {
@@ -1348,6 +1357,10 @@ impl MailboxFile {
                         .position(|t| t.role == "assistant" && t.letter_id == *under)
                 });
             turns.push(user_turn);
+            // An answer that was only a decision is no message.
+            if reply_text.is_empty() {
+                continue;
+            }
             match shown {
                 Some(at) => {
                     let reply = turns.remove(at);
@@ -2203,6 +2216,10 @@ async fn claim_inner(
                 "Could not get the letter queue",
             )
         })?;
+        // A moment of one's own stands before nothing: while another letter is due, it waits.
+        if pending_letters.iter().any(|l| !doc.of_the_world(&l.id)) {
+            pending_letters.retain(|l| !doc.of_the_world(&l.id));
+        }
         // A letter only a tab can deliver keeps its place and stands in nobody's way.
         // Each place takes its own letters, and only when it is free.
         let free = [doc.lease.is_none(), doc.work.is_none()];
@@ -2288,6 +2305,7 @@ async fn claim_inner(
             // A turn on a task, or on a colleague's question, is tried three times.
             let spent = (work_task(head).is_some() || meta.step % 2 == 1)
                 && meta.retry.failures >= TASK_TRIES;
+            let moment = doc.of_the_world(&head.id);
             match recover::ask(state, recipient, &doc, &ids).await {
                 recover::Turn::Answered(reply) => {
                     recover::answer(state, recipient, doc, &ids, &reply).await?;
@@ -2302,7 +2320,8 @@ async fn claim_inner(
                     state.save_doc(recipient, doc).await?;
                     return Ok(None);
                 }
-                _ if lost || spent => {
+                // A lost moment has passed.
+                turn if lost || spent || (moment && !matches!(turn, recover::Turn::NotSent)) => {
                     let scope = meta.scope.clone();
                     let mut mailbox = mailbox;
                     close(&mut doc, &mut mailbox, &ids, now)?;
@@ -2615,7 +2634,33 @@ async fn settle_complete(
     text: &str,
     now: u64,
 ) -> Result<Value, Failure> {
+    // What a person decided aboard leaves the answer here, whoever reads it next.
+    let (mut words, acts) = aboard::take(text);
+    // A work turn's result is read from its words; with none the board would take the reply for a lost one.
+    let work = doc.work.as_ref().is_some_and(|l| l.claim_id == claim_id);
+    if words.is_empty() && work {
+        let locale = (state.seats)().and_then(|crew| crew.locale);
+        words = said_from(
+            port::SAID,
+            "No words.",
+            locale.as_deref().unwrap_or_default(),
+            &[],
+        );
+    }
+    let text = words.as_str();
     let held = doc.held(claim_id);
+    // A moment of one's own is answered by the decision alone: nothing else in it wakes anybody.
+    if held.is_some_and(|l| l.scope == port::WORLD) {
+        let (_, lease) = doc.settle_lease(claim_id, text, now)?;
+        state.save_doc(recipient, doc).await?;
+        decided(recipient, acts);
+        return Ok(json!({
+            "status": "open",
+            "letterIds": lease.letter_ids,
+            "responseText": text,
+            "completedAtMs": now,
+        }));
+    }
     let leased = held.map_or(&[][..], |l| &l.letter_ids);
     let scope = held.map_or("", |l| l.scope.as_str()).to_owned();
     // A member's own talk changes no board; their word to the officer hires on their own subscription alone.
@@ -2761,6 +2806,7 @@ async fn settle_complete(
     let unread = unread.or(board).filter(|_| again);
     let told = format!("{REPAIR}{}", lease.claim_id);
     state.save_doc(recipient, doc).await?;
+    decided(recipient, acts);
     groups::settled(state, &lease.scope);
     // A started plan is closed: it is offered by no card, and a later yes does not start it again. A plan
     // finished after it stays open.
@@ -2801,6 +2847,13 @@ async fn settle_complete(
         tokio::spawn(async move { post.publish(&state, &agent, &lease.letter_ids).await });
     }
     Ok(result)
+}
+
+/// The world hears a decision once: with the answer it came in, when that is saved.
+fn decided(agent: &str, acts: Vec<String>) {
+    for act in acts {
+        app_core::living::decide(agent, act);
+    }
 }
 
 /// Notes what a work turn handed in beside the letters of its claim, before they are answered.
@@ -3078,8 +3131,17 @@ async fn page(
     let only = only.as_deref();
 
     let _guard = state.locks.lock(&recipient).await?;
-    let doc = state.load_doc(&recipient).await?;
-    let mailbox = doc.load_mailbox()?;
+    let mut doc = state.load_doc(&recipient).await?;
+    let mut mailbox = doc.load_mailbox()?;
+    // The screen is of talks and work: the world's letters are neither.
+    let moments: HashSet<String> = doc
+        .meta
+        .keys()
+        .filter(|id| doc.of_the_world(id))
+        .cloned()
+        .collect();
+    mailbox.remove(&moments);
+    doc.meta.retain(|id, _| !moments.contains(id));
     let now = state.now();
     let mailbox_page = load_page_selection(&doc, &mailbox, query.queue, before, limit, now, only)
         .map_err(|code| {
@@ -3273,6 +3335,7 @@ async fn letter_by_request(
     let mut out = json!({ "letterId": letter_id, "deliveryState": delivery_state });
     if delivery_state == DeliveryState::Completed
         && let Some(text) = &meta.response_text
+        && !text.is_empty()
     {
         let locale = (state.seats)().and_then(|crew| crew.locale);
         let whole = read::with_plan(text, meta.shown_plan(), locale.as_deref());
