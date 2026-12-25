@@ -2816,6 +2816,7 @@ async fn settle_complete(
         .collect();
     let mut post = groups::turn::split(&doc, leased, told.as_deref().unwrap_or(text), &people);
     if let Some(post) = post.as_mut() {
+        post.reach(state, recipient).await;
         post.attach(state.media, recipient, &scope);
     }
     let text = post.as_ref().map_or(text, |p| p.reply.trim());
