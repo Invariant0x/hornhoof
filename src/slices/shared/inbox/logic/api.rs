@@ -421,9 +421,12 @@ fn refuse_foreign_conversation(letter: &Delivery) -> Result<(), Failure> {
     ))
 }
 
+fn disallowed(c: char) -> bool {
+    c.is_control() && !matches!(c, '\n' | '\r' | '\t')
+}
+
 fn has_disallowed_control(text: &str) -> bool {
-    text.chars()
-        .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+    text.chars().any(disallowed)
 }
 
 fn sanitize_label(input: &str, max_len: usize, fallback: &str) -> String {
@@ -2202,6 +2205,15 @@ async fn claim_inner(
                     .wait_until(&key, at, state.stamp(recipient, &binding));
             }
         }
+        // A person does not wait behind the agents' talk: a conversation they wrote into goes first, its lines and
+        // everything else in the order they came.
+        let scope = |id: &str| doc.meta.get(id).map(|m| m.scope.as_str());
+        let spoken: HashSet<_> = pending_letters
+            .iter()
+            .filter(|l| l.sender.kind == "person")
+            .filter_map(|l| scope(&l.id))
+            .collect();
+        pending_letters.sort_by_key(|l| !scope(&l.id).is_some_and(|s| spoken.contains(s)));
         // A tab with an ephemeral prompt still owns that turn. New clients leave durable
         // letters to the server and wait for the receipt, so closing the tab cannot cut the call.
         let Some(head) = pending_letters.first() else {
@@ -2414,11 +2426,11 @@ async fn complete(
     .map(Json)
 }
 
-/// The answer as a letter keeps it; `None` when it cannot be kept.
-fn usable_reply(raw: &str) -> Option<&str> {
-    let text = raw.trim();
-    (!text.is_empty() && text.len() <= app_platform::TEXT_BYTES && !has_disallowed_control(text))
-        .then_some(text)
+/// The answer as a letter keeps it, stray control characters left out; `None` when it cannot be kept.
+fn usable_reply(raw: &str) -> Option<String> {
+    let kept = raw.replace(disallowed, "");
+    let text = kept.trim();
+    (!text.is_empty() && text.len() <= app_platform::TEXT_BYTES).then(|| text.to_owned())
 }
 
 pub(super) async fn complete_inner(
@@ -2467,7 +2479,7 @@ pub(super) async fn complete_inner(
         return settle_complete(state, recipient, doc, claim_id, &parked, now).await;
     }
     if state.is_paused() || lease.pause_epoch.is_some_and(|g| state.paused_since(g)) {
-        return park_on_pause(state, recipient, doc, &lease, response_text, &binding).await;
+        return park_on_pause(state, recipient, doc, &lease, &response_text, &binding).await;
     }
     if lease.binding != binding {
         return Err(fail_code(
@@ -2477,7 +2489,7 @@ pub(super) async fn complete_inner(
             json!({ "expected": lease.binding, "actual": binding }),
         ));
     }
-    settle_complete(state, recipient, doc, claim_id, response_text, now).await
+    settle_complete(state, recipient, doc, claim_id, &response_text, now).await
 }
 
 /// The officer's change of the board: whether it was written, and what the board refused, empty when it
@@ -2717,7 +2729,7 @@ async fn settle_complete(
         && command_of(text).is_none()
         && leased.iter().any(|id| doc.of_the_world(id));
     let told = moment.then(|| json!({ "action": "captain", "text": text }).to_string());
-    let post = groups::turn::split(&doc, leased, told.as_deref().unwrap_or(text))?;
+    let post = groups::turn::split(&doc, leased, told.as_deref().unwrap_or(text));
     let text = post.as_ref().map_or(text, |p| p.reply.trim());
     let (mailbox, lease) = doc.settle_lease(claim_id, text, now)?;
     doc.remember(&mailbox, &lease, text, now);

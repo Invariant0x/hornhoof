@@ -7,8 +7,8 @@ use app_platform::work::{MachineOfMember, machine_of_member};
 use serde_json::{Value, json};
 
 use super::{
-    ActiveLease, Failure, InboxState, MailboxFile, StatusCode, fail, groups, new_claim_id,
-    off_tab_worker, settle_complete, usable_reply, work_task,
+    ActiveLease, Failure, InboxState, MailboxFile, StatusCode, fail, new_claim_id, off_tab_worker,
+    settle_complete, usable_reply, work_task,
 };
 
 /// The `turn_outcome` operation of `shared/providers`; `None` when it could not be asked.
@@ -112,7 +112,7 @@ pub(super) async fn ask(
             .as_str()
             .and_then(usable_reply)
             .filter(|reply| acceptable(doc, letter_ids, reply))
-            .map_or(Turn::Unknown, |reply| Turn::Answered(reply.to_owned())),
+            .map_or(Turn::Unknown, Turn::Answered),
         Some(lost @ ("not_sent" | "unknown")) => {
             if runs_away(state, recipient, doc, letter_ids).await {
                 Turn::Wait
@@ -161,15 +161,14 @@ async fn runs_away(
         .is_none_or(|found| found["holds"] != false)
 }
 
-/// An answer the turn would have been refused with is no answer: one that cannot be published, or that
-/// repeats the instruction. Taken as unknown, the letter is given again after its pause.
+/// An answer the turn would have been refused with is no answer: one that repeats the instruction. Taken as unknown, the letter is given again after its pause.
 fn acceptable(doc: &MailboxFile, letter_ids: &[String], reply: &str) -> bool {
     let echoes = letter_ids
         .iter()
         .filter_map(|id| doc.meta.get(id)?.instruction.as_ref()?["instructions"].as_str())
         .map(str::trim)
         .any(|private| !private.is_empty() && reply.contains(private));
-    !echoes && groups::turn::split(doc, letter_ids, reply).is_ok()
+    !echoes
 }
 
 /// The found answer, confirmed for the letters as an answer of their own claim.

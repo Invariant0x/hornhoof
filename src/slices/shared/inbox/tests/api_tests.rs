@@ -841,6 +841,56 @@ async fn idempotent_send_fifo_aggregation_and_conversation_isolation() {
 }
 
 #[tokio::test]
+async fn a_persons_letter_is_taken_before_the_agents_who_wrote_earlier() {
+    let h = Harness::new("person-first");
+    let agent = |id: &str| json!({ "kind": "agent", "id": id, "name": id });
+    let room = "group:deck";
+    for (id, sender, scope) in [
+        ("a1", Some("eng"), None),
+        ("g1", Some("ops"), Some(room)),
+        ("g2", None, Some(room)),
+    ] {
+        let mut body = json!({ "id": id, "text": id, "binding": binding_a() });
+        if let Some(scope) = scope {
+            body["scope"] = json!(scope);
+        }
+        if let Some(sender) = sender {
+            body["sender"] = agent(sender);
+        }
+        let (status, sent) = h
+            .call(Method::POST, "/nav/send", Some(owner_access()), Some(body))
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{sent}");
+    }
+    for expected in [vec!["g1", "g2"], vec!["a1"]] {
+        let claim = json!({ "binding": binding_a(), "holder": "tab" });
+        let (_, claimed) = h
+            .call(
+                Method::POST,
+                "/nav/claim",
+                Some(owner_access()),
+                Some(claim),
+            )
+            .await;
+        let taken: Vec<&str> = claimed["batch"]["letters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|l| l["requestId"].as_str())
+            .collect();
+        assert_eq!(taken, expected, "{claimed}");
+        let done = json!({ "claimId": claimed["batch"]["claimId"], "responseText": "Ok", "binding": binding_a() });
+        h.call(
+            Method::POST,
+            "/nav/complete",
+            Some(owner_access()),
+            Some(done),
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
 async fn profile_or_machine_shift_refuses_claim_and_complete() {
     let h = Harness::new("binding");
     let a = owner_access();

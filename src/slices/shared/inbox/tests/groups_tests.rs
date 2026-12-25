@@ -712,6 +712,76 @@ async fn a_direct_turn_can_share_one_separate_public_result_without_another_mode
 }
 
 #[tokio::test]
+async fn a_crew_answer_without_one_of_its_fields_is_used_as_it_is_and_not_asked_again() {
+    let h = Harness::new("crew-fields");
+    let owner = || who("captain", true);
+    let act = |field: &str, said: &str| json!({"action":"crew", field: said}).to_string();
+    let cases = [
+        (act("text", "Only the line"), "Only the line"),
+        (format!("Words.\n{}", act("text", "A line")), "Words."),
+        (
+            format!("Words.\n{}", act("reply", "A reply")),
+            "Words.\n\nA reply",
+        ),
+        (act("reply", "Only a reply"), "Only a reply"),
+        ("A stray \u{1b}sign".to_owned(), "A stray sign"),
+    ];
+    for (at, (answer, kept)) in cases.iter().enumerate() {
+        let post = json!({"id":format!("t{at}"),"text":"Question","binding":binding()});
+        h.call(Method::POST, "/mira/send", owner(), Some(post))
+            .await;
+        let claim = json!({"binding":binding()});
+        let (_, turn) = h
+            .call(Method::POST, "/mira/claim", owner(), Some(claim))
+            .await;
+        let done =
+            json!({"claimId":turn["batch"]["claimId"],"binding":binding(),"responseText":answer});
+        let (status, result) = h
+            .call(Method::POST, "/mira/complete", owner(), Some(done))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{answer}: {result}");
+        let said = result["responseText"].as_str().unwrap();
+        assert!(said.starts_with(kept), "{answer}: {said}");
+    }
+}
+
+#[tokio::test]
+async fn every_block_an_answer_ends_with_is_carried_out_and_none_is_shown() {
+    let h = Harness::new("two-blocks");
+    let owner = || who("captain", true);
+    let post = json!({"id":"t","text":"Question","binding":binding()});
+    h.call(Method::POST, "/mira/send", owner(), Some(post))
+        .await;
+    let claim = json!({"binding":binding()});
+    let (_, turn) = h
+        .call(Method::POST, "/mira/claim", owner(), Some(claim))
+        .await;
+    let ask = json!({"action":"direct","to":"zed","text":"Ready?"});
+    let note = json!({"action":"crew","text":"A note"});
+    let answer = format!("Words.\n\n```json\n{ask}\n```\n```json\n{note}\n```");
+    let done =
+        json!({"claimId":turn["batch"]["claimId"],"binding":binding(),"responseText":answer});
+    let (status, result) = h
+        .call(Method::POST, "/mira/complete", owner(), Some(done))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert_eq!(result["responseText"], "Words.\n\n@zed: Ready?");
+    let (mut lounge, mut asked) = (Value::Null, false);
+    for _ in 0..500 {
+        lounge = h
+            .call(Method::GET, "/groups/crew/messages", owner(), None)
+            .await
+            .1;
+        asked = !h.state.load_doc("zed").await.unwrap().meta.is_empty();
+        if asked && lounge.to_string().contains("A note") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    assert!(asked && lounge.to_string().contains("A note"), "{lounge}");
+}
+
+#[tokio::test]
 async fn lounge_members_can_address_one_agent_and_see_only_the_public_answer() {
     let h = Harness::new("crew-mention");
     let path = "/groups/crew/messages";
