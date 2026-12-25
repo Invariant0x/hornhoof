@@ -136,7 +136,7 @@ pub(super) fn cli_of(bin: &Path, home: &Path) -> Result<Command, String> {
         .env("NO_COLOR", "1")
         .env("RUST_LOG", "error")
         .env("TMPDIR", temp)
-        .env("PATH", "/usr/local/bin:/usr/bin:/bin")
+        .env("PATH", app_platform::processes::search_path())
         .current_dir(work)
         .kill_on_drop(true);
     Ok(cmd)

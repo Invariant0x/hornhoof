@@ -350,7 +350,16 @@ async fn the_talk_goes_on_beside_a_running_work_turn() {
 /// and the captain's turn is told what the other line is at.
 #[tokio::test]
 async fn a_person_is_answered_while_a_colleagues_letter_is_worked_on() {
-    let fx = fixture("port-people-first");
+    let mut fx = fixture("port-people-first");
+    // A turn is briefed only with a crew to be of.
+    let agent = |id: &str, name: &str| json!({ "id": id, "kind": "agent", "name": name, "subscriptionId": "sub-1" });
+    let crew = json!({
+        "members": [agent("mira", "Mira"), agent("lev", "Lev")],
+        "subscriptions": [{ "id": "sub-1", "profileId": "prof-1" }]
+    });
+    let sources = super::groups::Sources::fixed(Vec::new(), crew);
+    fx.state = fx.state.clone().with_groups(sources);
+    fx.restart_app();
     let gate = std::sync::Arc::new(tokio::sync::Semaphore::new(0));
     let wait = gate.clone();
     let told = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));

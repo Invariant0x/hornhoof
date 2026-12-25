@@ -272,3 +272,22 @@ fn left_work_the_branch_does_not_take_gets_a_branch_of_its_own() {
     assert_eq!(d.w.mirror_ref(&aside), late);
     assert!(!d.kept_file(&hex32(1)).exists());
 }
+
+/// Work of no recorded agent never moves the task's branch, though it would go forward.
+#[test]
+fn left_work_of_no_agent_gets_a_branch_of_its_own() {
+    let d = desk("late-nobody");
+    let (late, _) = keep_work(&d, 1);
+    let refs = refs_of(&mirror(&d));
+    let input = json!({ "taskId": "t1", "sessionId": hex32(1), "commit": late, "agentId": "", "left": true });
+    let answer = d.accept_kept(&owner(), &ready_turn(), input).unwrap();
+    assert_eq!(answer["outcome"], "aside", "{answer}");
+    assert_eq!(
+        d.w.mirror_ref(&format!("refs/heads/left-task-t1-{}", &late[..8])),
+        late
+    );
+    assert_eq!(
+        refs_of(&mirror(&d)).lines().count(),
+        refs.lines().count() + 1
+    );
+}

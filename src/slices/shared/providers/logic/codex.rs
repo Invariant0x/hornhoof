@@ -691,10 +691,7 @@ impl PaneTarget for Server {
                     .to_string_lossy()
                     .into_owned(),
             ),
-            (
-                "PATH".to_string(),
-                "/usr/local/bin:/usr/bin:/bin".to_string(),
-            ),
+            ("PATH".to_string(), app_platform::processes::search_path()),
             ("TERM".to_string(), "xterm-256color".to_string()),
             ("LANG".to_string(), "C.UTF-8".to_string()),
             ("COLORTERM".to_string(), "truecolor".to_string()),

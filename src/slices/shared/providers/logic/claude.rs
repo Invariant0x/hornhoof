@@ -78,7 +78,7 @@ impl Client {
             .env("HOME", home)
             .env("CLAUDE_CONFIG_DIR", home)
             .env("TMPDIR", work)
-            .env("PATH", "/usr/bin:/bin")
+            .env("PATH", app_platform::processes::search_path())
             .env("LANG", "C.UTF-8")
             .env("TERM", "dumb")
             .env("NO_COLOR", "1")

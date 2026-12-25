@@ -5721,3 +5721,17 @@ async fn a_line_is_started_with_the_constant_block_and_leaves_only_that_out_of_l
     assert!(again.knows("new block") && !again.knows("old block"));
     lanes.revoke_profile(&rig.target.id).await;
 }
+
+/// A line's shell looks where the server does, so it finds what the ship's image puts in /usr/local/bin.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_lines_shell_searches_where_the_server_does() {
+    let rig = Rig::new("search-path");
+    let lanes = Lanes::default();
+    let (lane, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
+    let pid = lane.pid().await.expect("pane pid");
+    let environ = fs::read(format!("/proc/{pid}/environ")).unwrap();
+    let path = format!("PATH={}", std::env::var("PATH").unwrap());
+    assert!(environ.split(|b| *b == 0).any(|v| v == path.as_bytes()));
+    lanes.revoke_profile(&rig.target.id).await;
+}

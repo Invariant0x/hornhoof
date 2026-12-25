@@ -53,14 +53,30 @@ pub fn arm(data: &Path) {
     }
 }
 
-/// The installation is no longer only a computer of a ship, or is removed by hand.
-pub fn disarm(data: &Path) {
-    if folder(data).exists() {
+/// The node's own word, and nothing else: no answer is no.
+fn gone(d: &dyn Docker) -> bool {
+    d.run(&["exec", docker::instance(), APP, "machines", "gone"])
+        .is_ok_and(|out| out.status.success())
+}
+
+/// After a manual install on a computer that had an entry: it gets one again, unless the ship has put it out
+/// already. That one is being made into something else by the person, and nothing of it is cleared.
+pub fn rearm(d: &dyn Docker, data: &Path) {
+    if !gone(d) {
+        arm(data);
+    }
+}
+
+/// Before a manual install or removal; whether there was an entry.
+pub fn disarm(data: &Path) -> bool {
+    let armed = folder(data).exists();
+    if armed {
         if let Err(why) = schedule::never(&label()) {
             eprintln!("Warning: {why}");
         }
         let _ = std::fs::remove_dir_all(folder(data));
     }
+    armed
 }
 
 /// The scheduled run. Without the node's word nothing is touched: a node that is off or does not answer stays.
@@ -73,8 +89,7 @@ pub fn run(
     let going = going(data);
     let container = docker::instance();
     if !going.exists() {
-        let gone = d.run(&["exec", container, APP, "machines", "gone"]);
-        if !gone.is_ok_and(|out| out.status.success()) {
+        if !gone(d) {
             return Ok(());
         }
         let image = ["container", "inspect", "--format", "{{.Image}}", container];

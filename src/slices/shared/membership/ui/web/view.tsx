@@ -188,12 +188,14 @@ function Login({ session, token, onSession }: Ready) {
   );
 }
 
-export default function View(props: MembershipProps & { session: Session }) {
-  if (props.mode === "invite") return <Invitations {...props} />;
+export default function View({ session, ...props }: MembershipProps) {
+  if (!session) return null;
+  if (props.mode === "invite") return <Invitations {...props} session={session} />;
   return (
     <Login
       {...props}
-      key={(props.token ? "join" : "login") + ":" + (props.session.user?.id ?? "")}
+      session={session}
+      key={(props.token ? "join" : "login") + ":" + (session.user?.id ?? "")}
       onSession={(value) => props.onSession?.(value)}
     />
   );

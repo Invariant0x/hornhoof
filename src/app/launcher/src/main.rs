@@ -124,10 +124,14 @@ fn restart_locked(d: &dyn Docker, root: &Path) -> Result<()> {
 
 fn deploy(d: &dyn Docker, root: &Path, limits: &Limits) -> Result<()> {
     let _lock = lock()?;
-    // Installed by hand: the installation may get a captain, and nothing clears it on its own. First, so that
-    // a clearing that had begun takes nothing of an installation that breaks half way.
-    tidy::disarm(&host_os::app_data_dir()?);
-    lifecycle::install(d, root, limits)?;
+    // A clearing that had begun takes nothing of an installation made by hand: it is taken off first.
+    let data = host_os::app_data_dir()?;
+    let cleared_itself = tidy::disarm(&data);
+    let installed = lifecycle::install(d, root, limits);
+    if cleared_itself {
+        tidy::rearm(d, &data);
+    }
+    installed?;
     keep_one_kit(root);
     #[cfg(unix)]
     phones_adb::after_install(docker::instance());
