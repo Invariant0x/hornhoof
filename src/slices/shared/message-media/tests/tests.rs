@@ -864,3 +864,60 @@ async fn the_words_of_a_voice_message_are_read_beside_it_and_go_when_it_goes() {
     store::sweep_now(&rig.store, 1_000_000 + store::DRAFT_TTL_MS);
     assert!(speech::words(&rig.store, &blob).is_none());
 }
+
+#[tokio::test]
+async fn a_recording_that_waited_is_in_the_queue_again_after_a_start() {
+    let rig = rig();
+    let blob = |id: &str| paths(&Thread::parse("direct:mira").unwrap(), &id.repeat(32)).0;
+    let [waited, heard, deleted, fatal] = ["a", "b", "c", "d"].map(blob);
+    for blob in [&waited, &heard, &deleted, &fatal] {
+        rig.store.write_blob(blob, b"OggS voice").unwrap();
+    }
+    // Dropped without its turn: the memory of a server that stopped.
+    drop(speech::enter(&rig.store, &waited, true));
+    speech::take(&rig.store, speech::enter(&rig.store, &heard, true), |_| {
+        Err("not heard".to_owned())
+    });
+    drop(speech::enter(&rig.store, &deleted, true));
+    rig.store.remove(&deleted).unwrap();
+    assert!(!speech::holds(&waited));
+
+    let back = speech::restore(&rig.store, || true);
+    assert_eq!(back.len(), 1);
+    assert!(speech::holds(&waited));
+    for voice in back {
+        speech::take(&rig.store, voice, |_| Ok(()));
+    }
+
+    // The server stops in the middle of one: it is heard once more, and after a second stop no more.
+    let mut voice = speech::enter(&rig.store, &fatal, true);
+    for again in [1, 0] {
+        let mut left = serde_json::Value::Null;
+        speech::take(&rig.store, voice, |_| {
+            let written = rig.store.read_json("message-media/voices.json");
+            left = written.unwrap().unwrap();
+            Ok(())
+        });
+        // What a stop at that moment leaves on the disk.
+        rig.store
+            .write_json("message-media/voices.json", &left)
+            .unwrap();
+        let mut back = speech::restore(&rig.store, || true);
+        assert_eq!(back.len(), again);
+        match back.pop() {
+            Some(next) => voice = next,
+            None => break,
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_recognition_that_panics_leaves_the_queue_and_the_thread_goes_on() {
+    let rig = rig();
+    let blob = paths(&Thread::parse("direct:mira").unwrap(), &"e".repeat(32)).0;
+    rig.store.write_blob(&blob, b"OggS voice").unwrap();
+    let voice = speech::enter(&rig.store, &blob, true);
+    speech::take(&rig.store, voice, |_| panic!("broken recording"));
+    assert!(!speech::busy(&blob));
+    assert!(speech::restore(&rig.store, || true).is_empty());
+}

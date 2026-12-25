@@ -255,7 +255,7 @@ pub(crate) fn write_new(
     })?;
     // Every voice message is born here, whichever way it came in.
     if attachment.mime.starts_with("audio/") {
-        super::speech::hear(&blob);
+        super::speech::hear(store, &blob);
     }
     Ok(())
 }

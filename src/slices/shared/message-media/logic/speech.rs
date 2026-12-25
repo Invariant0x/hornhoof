@@ -1,11 +1,13 @@
 //! Voice messages become text by themselves. One thread takes them in turn and has the platform hear each on this
 //! machine; the words lie beside the bytes, so every record of the same bytes reads them. A recording that could not
-//! be heard stays what it was.
+//! be heard stays what it was. Those still waiting are named in one record of the slice, so that a server that
+//! started again hears them too.
 
 use app_platform::storage::SliceStore;
 use std::{
     collections::BTreeMap,
     io::Read,
+    panic::{AssertUnwindSafe, catch_unwind},
     path::PathBuf,
     sync::{
         Mutex, MutexGuard, OnceLock,
@@ -19,9 +21,14 @@ const MODEL: &str = "ggml-small-q5_1.bin";
 const URL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin";
 const SHA256: &str = "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb";
 
+/// The recordings waiting, each with how often a server began to hear it.
+const WAITING: &str = "message-media/voices.json";
+/// A recording the server stopped on this many times is not heard again.
+const TRIES: u32 = 2;
+
 /// A recording in the queue: it stands in [`QUEUED`] as long as this lives, so one the thread never finished
 /// leaves it too.
-pub(super) struct Voice {
+pub(crate) struct Voice {
     blob: String,
 }
 
@@ -43,22 +50,85 @@ fn queued() -> MutexGuard<'static, BTreeMap<String, bool>> {
 
 pub(crate) fn start(store: SliceStore) {
     let (queue, voices) = channel::<Voice>();
+    for voice in std::mem::take(&mut *recall(&store)) {
+        let _ = queue.send(voice);
+    }
     if QUEUE.set(queue).is_err() {
         return;
     }
     std::thread::spawn(move || {
         for voice in voices {
-            if let Err(why) = work(&store, &voice.blob) {
-                eprintln!("[message-media] a voice message was not recognized: {why}");
-            }
+            take(&store, voice, |blob| work(&store, blob));
         }
     });
 }
 
+/// The recordings that waited when the server stopped are in the queue again, once, for [`start`] to take. A
+/// letter asks too: the mailbox starts before this slice does.
+pub(crate) fn recall(store: &SliceStore) -> MutexGuard<'static, Vec<Voice>> {
+    static RECALLED: OnceLock<Mutex<Vec<Voice>>> = OnceLock::new();
+    RECALLED
+        .get_or_init(|| Mutex::new(restore(store, || model().is_some())))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
+/// Lines up what the record names; a recording that is gone, or that the server stopped on too often, leaves it.
+pub(super) fn restore(store: &SliceStore, held: impl Fn() -> bool) -> Vec<Voice> {
+    let mut voices = Vec::new();
+    note(store, |waiting| {
+        waiting
+            .retain(|blob, begun| *begun < TRIES && matches!(store.open_blob(blob), Ok(Some(_))));
+        voices.extend(waiting.keys().map(|blob| line_up(blob, held())));
+    });
+    voices
+}
+
+/// Changes the record of the recordings waiting.
+fn note(store: &SliceStore, change: impl FnOnce(&mut BTreeMap<String, u32>)) {
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let was: BTreeMap<String, u32> = store.read_json(WAITING).ok().flatten().unwrap_or_default();
+    let mut waiting = was.clone();
+    change(&mut waiting);
+    if waiting != was && store.write_json(WAITING, &waiting).is_err() {
+        eprintln!("[message-media] the waiting voice messages were not written down");
+    }
+}
+
 /// A new recording lies at `blob`.
-pub(super) fn hear(blob: &str) {
+pub(super) fn hear(store: &SliceStore, blob: &str) {
     let Some(queue) = QUEUE.get() else { return };
-    let _ = queue.send(line_up(blob, model().is_some()));
+    let _ = queue.send(enter(store, blob, model().is_some()));
+}
+
+/// Into the queue and into its record.
+pub(super) fn enter(store: &SliceStore, blob: &str, held: bool) -> Voice {
+    note(store, |waiting| {
+        waiting.insert(blob.to_owned(), 0);
+    });
+    line_up(blob, held)
+}
+
+/// One recording's turn. However it ends, the recording leaves the queue and the thread goes on.
+pub(super) fn take(
+    store: &SliceStore,
+    voice: Voice,
+    heard: impl FnOnce(&str) -> Result<(), String>,
+) {
+    note(store, |waiting| {
+        if let Some(begun) = waiting.get_mut(&voice.blob) {
+            *begun += 1;
+        }
+    });
+    match catch_unwind(AssertUnwindSafe(|| heard(&voice.blob))) {
+        Ok(Ok(())) => {}
+        Ok(Err(why)) => eprintln!("[message-media] a voice message was not recognized: {why}"),
+        Err(_) => eprintln!("[message-media] the recognition of a voice message broke"),
+    }
+    note(store, |waiting| {
+        waiting.remove(&voice.blob);
+    });
 }
 
 pub(super) fn line_up(blob: &str, held: bool) -> Voice {
