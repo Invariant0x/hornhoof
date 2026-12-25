@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use super::{
     DECOR, Failure, authorize, body, fail, failure, lock,
-    model::{decision, steps},
+    model::{Alarm, decision, steps},
     service::Shared,
 };
 
@@ -194,9 +194,11 @@ pub(super) async fn muster(
             ));
         }
         // Somebody has to be able to go somewhere: a built room that is not being evacuated (the safe one, if named).
-        let somewhere = std::iter::once(1u8)
-            .chain(guard.ctx.modules.iter().copied())
-            .any(|r| !rooms.contains(&r) && req.safe.is_none_or(|s| s == r));
+        let somewhere = guard
+            .ctx
+            .modules
+            .iter()
+            .any(|r| !rooms.contains(r) && req.safe.is_none_or(|s| s == *r));
         if !somewhere {
             return Err(failure(
                 StatusCode::UNPROCESSABLE_ENTITY,
@@ -213,12 +215,14 @@ pub(super) async fn muster(
         guard.state.revision += 1;
         // The answer shows the muster that was called (the crew walks on the next tick).
         let mut snapshot = guard.snapshot();
-        snapshot["alarm"] = json!({
-            "id": id, "rooms": rooms, "safe": req.safe, "reason": "muster", "by": by,
-        });
-        if req.safe.is_none() {
-            snapshot["alarm"].as_object_mut().map(|o| o.remove("safe"));
-        }
+        let called = Alarm {
+            id,
+            rooms,
+            safe: req.safe,
+            reason: "muster".into(),
+            by,
+        };
+        snapshot["alarm"] = json!(called);
         Ok(snapshot)
     };
     run().map(|v| Json(v).into_response()).unwrap_or_else(fail)

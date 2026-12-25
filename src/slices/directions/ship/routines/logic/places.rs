@@ -104,10 +104,9 @@ impl Catalog {
     }
     /// The places that are there now, carried along with their furniture.
     pub fn there(&self, modules: &BTreeSet<u8>, layout: &[Placement]) -> Vec<Place> {
-        let built = |room: u8| room == 1 || modules.contains(&room);
         let mut list = vec![];
         for place in self.places.iter().filter(|p| {
-            built(p.room)
+            modules.contains(&p.room)
                 && p.with_module.is_none_or(|m| modules.contains(&m))
                 && p.without_module.is_none_or(|m| !modules.contains(&m))
                 && p.alone.is_none_or(|a| a == modules.iter().all(|&m| m == 1))

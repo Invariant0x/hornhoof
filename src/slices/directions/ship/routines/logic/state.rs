@@ -161,6 +161,7 @@ pub struct Undo {
 pub struct Alarm {
     pub id: u64,
     pub rooms: BTreeSet<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub safe: Option<u8>,
     pub reason: String,
     pub by: String,
@@ -175,8 +176,6 @@ pub struct State {
     pub alive: bool,
     pub people: Vec<Person>,
     pub things: Vec<Thing>,
-    /// Compartments whose things were brought aboard.
-    pub installed: BTreeSet<u8>,
     pub events: Vec<Event>,
     /// Kept so that the muster is raised again after a restart.
     #[serde(default)]
@@ -195,7 +194,6 @@ impl State {
             alive: true,
             people: vec![],
             things: vec![],
-            installed: BTreeSet::new(),
             events: vec![],
             alarm: None,
             next_id: 1,

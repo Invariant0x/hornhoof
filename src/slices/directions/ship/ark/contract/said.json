@@ -13,8 +13,5 @@
   "This awakening request was already processed.": { "ru": "Этот запрос на пробуждение уже выполнен.", "pt-BR": "Este pedido de despertar já foi processado." },
   "Cryo pod «{}» was not found in the archive.": { "ru": "Капсулы «{}» нет в архиве.", "pt-BR": "A cápsula «{}» não está no arquivo." },
   "Confirmation pod code does not match the selected cryo pod.": { "ru": "Код подтверждения не совпадает с выбранной капсулой.", "pt-BR": "O código de confirmação não corresponde à cápsula escolhida." },
-  "No free berth available ({}/{} occupied). Build Living Quarters (10) or Crew Quarters (25) first.": { "ru": "Свободных мест нет (занято {}/{}). Сначала постройте жилой отсек (10) или кубрик экипажа (25).", "pt-BR": "Não há vaga ({}/{} ocupadas). Construa antes os Aposentos (10) ou o Alojamento da tripulação (25)." },
-  "This person is already recorded as lost.": { "ru": "Этот человек уже записан погибшим.", "pt-BR": "Esta pessoa já consta como perdida." },
-  "Active crew member «{}» was not found on board.": { "ru": "Члена экипажа «{}» на борту нет.", "pt-BR": "O membro «{}» não está a bordo." },
-  "Valid slice, kind, and summary are required.": { "ru": "Нужны срез, вид и краткое описание.", "pt-BR": "São necessários fatia, tipo e resumo válidos." }
+  "No free berth available ({}/{} occupied). Build Living Quarters (10) or Crew Quarters (25) first.": { "ru": "Свободных мест нет (занято {}/{}). Сначала постройте жилой отсек (10) или кубрик экипажа (25).", "pt-BR": "Não há vaga ({}/{} ocupadas). Construa antes os Aposentos (10) ou o Alojamento da tripulação (25)." }
 }

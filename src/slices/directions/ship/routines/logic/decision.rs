@@ -4,7 +4,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-const MAX_STEPS: usize = 40;
 const MAX_WORDS: usize = 160;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -125,7 +124,7 @@ pub fn read(json: &str) -> Option<Decided> {
     let value: Value = serde_json::from_str(json).ok()?;
     value.as_object()?;
     let steps = match &value["steps"] {
-        Value::Array(list) => list.iter().take(MAX_STEPS).map(act).collect(),
+        Value::Array(list) => list.iter().map(act).collect(),
         one @ Value::Object(_) => vec![act(one)],
         _ => vec![],
     };

@@ -30,6 +30,9 @@ pub enum Effect {
     },
 }
 
+/// Seconds of the ship's time until the next moment of somebody who did not say when.
+pub const LATER: f64 = 30.0 * 60.0;
+
 /// Who gets a letter now, and whose letter to look after. A moment comes when there is no work, the time they
 /// asked for has passed or something happened to them.
 pub fn moments(st: &mut State, cx: &Context, ask: bool) -> Vec<Effect> {

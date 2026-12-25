@@ -1,5 +1,7 @@
 //! What a person means by a word: an id, a name or a kind, the nearest one first.
 
+use std::collections::BTreeSet;
+
 use super::{Context, Person, State, crew, places, places::Place, state::Spot};
 
 /// Where a walk ends and what is used there.
@@ -10,8 +12,15 @@ pub struct Goal {
     pub place: Option<String>,
 }
 
-fn plain(text: &str) -> String {
+/// A word as it is looked up. An id in brackets, as `now` writes some, counts alone.
+pub(super) fn plain(text: &str) -> String {
     let text = text.trim().to_lowercase();
+    let bracketed = text
+        .split_once('[')
+        .and_then(|(_, rest)| rest.split_once(']'));
+    if let Some((id, _)) = bracketed {
+        return id.trim().to_owned();
+    }
     text.strip_prefix("the ")
         .or_else(|| text.strip_prefix("a "))
         .or_else(|| text.strip_prefix("an "))
@@ -57,7 +66,11 @@ pub fn place<'a>(st: &State, cx: &'a Context, me: &Person, text: &str) -> Option
             || p.name.ends_with(&format!(" {text}"))
             || p.name.starts_with(&format!("{text} at "))
     };
-    cx.places.iter().filter(fits).min_by(|a, b| {
+    let mut found: Vec<&Place> = cx.places.iter().filter(fits).collect();
+    if found.is_empty() {
+        found = described(cx, &text);
+    }
+    found.into_iter().min_by(|a, b| {
         let rank = |p: &Place| {
             (
                 p.name != text,
@@ -68,6 +81,31 @@ pub fn place<'a>(st: &State, cx: &'a Context, me: &Person, text: &str) -> Option
         let (a, b) = (rank(a), rank(b));
         a.0.cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.total_cmp(&b.2))
     })
+}
+
+/// The places a description speaks of ("a quiet corner at the pilot table"), if it names exactly one.
+fn described<'a>(cx: &'a Context, text: &str) -> Vec<&'a Place> {
+    let words: Vec<&str> = text
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let said = format!(" {} ", words.join(" "));
+    let named: BTreeSet<&str> = cx
+        .places
+        .iter()
+        .map(|p| p.name.as_str())
+        .filter(|n| said.contains(&format!(" {n} ")))
+        .collect();
+    // "table" inside "pilot table" is the same words, not a second place.
+    let whole: Vec<&str> = named
+        .iter()
+        .filter(|n| !named.iter().any(|m| m != *n && m.contains(**n)))
+        .copied()
+        .collect();
+    match whole[..] {
+        [one] => cx.places.iter().filter(|p| p.name == one).collect(),
+        _ => vec![],
+    }
 }
 
 /// A thing by id, else one of that kind: in my hands, else the nearest, free ones before held ones.

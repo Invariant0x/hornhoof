@@ -71,32 +71,3 @@ fn an_unusable_record_is_left_alone() {
     assert_eq!(run(&Value::Null, &member), (None, None));
     assert_eq!(run(&json!({"members": "junk"}), &member), (None, None));
 }
-
-#[test]
-fn only_an_unsubscribed_agent_of_that_origin_leaves_and_its_reports_lose_the_manager() {
-    let mut report = json!({"id": "r", "name": "R", "kind": "agent", "managerId": "cryo-01"});
-    report["prompt"] = "x".into();
-    let old = json!({"members": [
-        agent("cryo-01", "Nadia", "POD-01"),
-        report,
-        {"id": "cryo-02", "name": "Bo", "kind": "agent", "prompt": format!("{PREFIX}level 1, pod POD-02)"), "subscriptionId": "sub-1"},
-        {"id": "h", "name": "Ada", "kind": "human", "prompt": format!("{PREFIX}x")},
-        {"id": "hired", "name": "H", "kind": "agent", "prompt": "Hired"}
-    ]});
-    let next = remove_agent(&old, "cryo-01", PREFIX).unwrap();
-    let ids: Vec<&str> = next["members"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|m| m["id"].as_str().unwrap())
-        .collect();
-    assert_eq!(ids, ["r", "cryo-02", "h", "hired"]);
-    assert!(next["members"][0].get("managerId").is_none());
-    for keep in ["cryo-02", "h", "hired", "nobody"] {
-        assert!(
-            remove_agent(&old, keep, PREFIX).is_none(),
-            "{keep} must not be removable"
-        );
-    }
-    assert!(remove_agent(&Value::Null, "cryo-01", PREFIX).is_none());
-}

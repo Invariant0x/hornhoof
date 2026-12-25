@@ -462,6 +462,20 @@ async fn a_person_aboard_decides_in_any_turn_and_in_a_moment_of_their_own() {
         "{talk}"
     );
 
+    // The officer's plan has no card on a hidden letter: it comes to the captain's talk.
+    fx.state.hiring = std::sync::Arc::new(|input| match input["do"].as_str() {
+        Some("said") => json!({ "text": "Here is the plan.", "plan": "PLAN" }),
+        _ => Value::Null,
+    });
+    fx.restart_app();
+    let moment = json!({ "agent": "mira", "id": "m-p", "text": "A moment of your own." });
+    op(&fx, "world", "send", moment).await.unwrap();
+    let (_, body) = fx.claim("mira", binding_a(), "tab").await;
+    complete(&fx, &body["batch"], "Here is the plan.").await;
+    let doc = fx.state.load_doc("mira").await.unwrap();
+    let carded = |m: &&super::LetterMeta| m.scope == "direct:captain" && m.plan.is_some();
+    assert_eq!(doc.meta.values().filter(carded).count(), 1);
+
     // A turn that may have been sent and left no answer: the moment has passed.
     fx.state.outcomes = std::sync::Arc::new(|_, _| Some(json!({ "outcome": "unknown" })));
     fx.restart_app();

@@ -16,7 +16,7 @@ fn how(p: &Person) -> String {
     format!(
         "Aboard the ship you have a body and a life of your own beside your work. Who you are: someone who {voice}. \
 {chrono}; {habits}. From a {origin}; what matters to you: {goal}. Be yourself there, as in how you speak.\n\
-When you want to do something aboard, end your answer with one line of JSON; the world carries it out and tells you what came of it:\n\
+Saying you do something aboard does not make it happen: only this line of JSON at the end of your answer does, and you are told what came of it:\n\
 {{\"action\":\"aboard\",\"steps\":[{{\"go\":\"<place>\"}},{{\"take\":\"<thing>\",\"now\":\"<how it is afterwards>\"}},{{\"pose\":\"<pose>\"}}],\"doing\":\"...\",\"manner\":\"...\",\"with\":[\"<name>\"],\"for\":<minutes>}}\n\
 steps, any number, done in order: go (a place, person, thing or compartment), take, put (a place or \"floor\"), give (a person), \
 pose ({poses}), wear (an outfit: {outfits}), move (furniture, with x, y, turn 0-3), build (a compartment, with a joint). now: a short word about the thing afterwards. \

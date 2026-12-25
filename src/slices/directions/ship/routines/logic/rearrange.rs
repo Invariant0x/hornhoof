@@ -29,7 +29,7 @@ impl Run<'_> {
         to: (Option<f64>, Option<f64>, Option<i64>),
     ) -> Refused {
         let me = self.st.people[self.i].clone();
-        let named = what
+        let named = find::plain(what)
             .parse::<u32>()
             .ok()
             .filter(|code| self.cx.catalog.furniture.contains_key(code));

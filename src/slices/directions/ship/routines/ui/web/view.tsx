@@ -10,7 +10,7 @@ import { BiographySection, ProgressSection } from "./profile";
 import styles from "./routines.module.css";
 
 type Language = ReturnType<typeof useLocale>["language"];
-type Props = Omit<LifeProps, "life" | "onChange"> & { life?: WorldSnapshot; onChange?: (next: WorldSnapshot) => void };
+type Props = LifeProps & { life?: WorldSnapshot; onChange?: (next: WorldSnapshot) => void };
 type Actions = {
   owner: boolean;
   alive: (enabled: boolean) => void;
@@ -300,7 +300,7 @@ export default function View(props: Props) {
     const timer = setInterval(() => setTick((n) => n + 1), 1000);
     return () => clearInterval(timer);
   }, [life?.paused, life === undefined]);
-  const clockSeconds = life ? anchor.current.seconds + (life.paused || !tick ? 0 : (Date.now() - anchor.current.at) / 1000) : undefined;
+  const clockSeconds = life && !life.paused && tick ? anchor.current.seconds + (Date.now() - anchor.current.at) / 1000 : life?.seconds;
 
   const post = useCallback(
     async (path: string, body: object) => {

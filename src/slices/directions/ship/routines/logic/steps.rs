@@ -8,7 +8,7 @@ use super::{
     crew::{self, occupied},
     decision::{Act, Decided},
     find::{self, Goal},
-    places,
+    moments, places,
     places::Place,
     state::{End, Step},
 };
@@ -52,10 +52,9 @@ pub fn decide(st: &mut State, who: &str, d: Decided) {
     if acts {
         p.halt(t);
     }
-    p.until = d.minutes.map(|m| t + m * 60.0);
+    p.until = Some(t + d.minutes.map_or(moments::LATER, |m| m * 60.0));
     p.steps = d.steps.into();
     p.told = String::new();
-    p.letter = None;
     p.nudged = false;
     if let Some(doing) = d.doing {
         st.event(who, "did", &[], Some(&doing));
