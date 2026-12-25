@@ -228,7 +228,7 @@ async fn refusals_carry_their_codes() {
             "group:deck",
             id.as_str(),
             StatusCode::NOT_FOUND,
-            "unknown_conversation",
+            "not_found",
         ),
         (
             "direct:",

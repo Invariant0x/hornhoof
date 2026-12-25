@@ -1,8 +1,8 @@
 // Read marks of the work chat (READ, F08). Only a dialog really on screen is read: the page is
-// visible and the end of its feed is in view. It is read up to the last shown agent reply that carries
-// an id (the id of the letter it answers, as inbox gives it); your own letters, a greeting or a held
-// answer never mark anything, and the server takes only a reply's id. The mark only moves forward and
-// only for the dialog shown. Groups are not counted yet (server contract).
+// visible and the end of its feed is in view. It is read up to the last shown line of another that carries
+// an id (in a direct dialog the id of the letter it answers, in a group the line's own, as inbox gives them);
+// your own letters, a greeting or a held answer never mark anything. The mark only moves forward and
+// only for the dialog shown.
 
 type Shown = Readonly<{ who: string; id?: string }>;
 
@@ -22,16 +22,16 @@ export class ReadMarks {
   /** Per dialog, every agent reply id at or before the reported mark: none of them is sent again. */
   private readonly read = new Map<string, Set<string>>();
 
-  constructor(private readonly report: (agentId: string, throughId: string) => void) {}
+  /** `report` takes an agent for a direct dialog, a group's `group:<id>` for a group. */
+  constructor(private readonly report: (of: string, throughId: string) => void) {}
 
   /** The dialog `key` is on screen with these lines. */
   shown(key: string, lines: readonly Shown[]) {
-    if (!key.startsWith("direct:")) return;
     const last = lastId(lines);
     const read = this.read.get(key) ?? new Set<string>();
     if (!last || read.has(last.id)) return;
     for (const line of lines.slice(0, last.at + 1)) if (line.id && line.who !== "me") read.add(line.id);
     this.read.set(key, read);
-    this.report(key.slice("direct:".length), last.id);
+    this.report(key.startsWith("direct:") ? key.slice("direct:".length) : key, last.id);
   }
 }

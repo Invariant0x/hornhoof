@@ -57,14 +57,17 @@ function Groups(p: ListProps & { groups: Readonly<Record<string, Group>>; query:
       <ul className={s.rows}>
         {ids.map((id) => {
           const current = p.open?.kind === "group" && p.open.id === id;
+          const waiting = p.unread?.["group:" + id];
           return (
             <li key={id} className={s.person} data-current={current || undefined}>
-              <button type="button" className={s.pick} aria-current={current || undefined} onClick={() => p.onPick({ kind: "group", id })}>
+              <button type="button" className={s.pick} aria-current={current || undefined} aria-description={waiting ? t.unread(waiting) : undefined}
+                onClick={() => p.onPick({ kind: "group", id })}>
                 <Portrait name="" className={s.face}><MessagesSquare /></Portrait>
                 <span className={s.who}>
                   <strong>{p.groups[id]?.name}</strong>
                   <small>{t.members(p.groups[id]?.members.length ?? 0)}</small>
                 </span>
+                {!!waiting && <Count value={waiting} />}
               </button>
             </li>
           );

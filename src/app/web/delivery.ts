@@ -91,8 +91,9 @@ export function useCommsHost(p: {
     publicLine(body, agentId === officerId, p.officerText),
   );
   useEffect(() => p.inbox?.subscribe(refresh), [p.inbox, refresh]);
-  // The tab counts what a person can find: an agent no longer in the list has no row to carry a mark.
-  const unread = summary && unreadOf(summary, Object.keys(contacts));
+  // The tab counts what a person can find: what is no longer in the lists has no row to carry a mark.
+  const rows = [...Object.keys(contacts), ...Object.keys(p.groups.list ?? {}).map((id) => "group:" + id)];
+  const unread = summary && unreadOf(summary, rows);
   const withRefresh = (run: Promise<string>) => {
     run.then(refresh, refresh);
     return run;

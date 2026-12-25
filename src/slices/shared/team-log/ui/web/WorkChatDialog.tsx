@@ -83,7 +83,7 @@ export function Dialog(p: DialogProps) {
       onDrop={drop}>
       {contact && <Head {...p} id={p.open.id} contact={contact} />}
       {group && <GroupHead {...p} group={group} mention={key === "group:crew" && !paused ? mention : undefined} />}
-      <Feed id={key} store={p.store} whose={whose} contacts={p.contacts} media={p.media} marks={p.marks} notes={p.notes} waiting={contact && p.waitNote?.(p.open.id)} writing={contact && p.writing?.includes(p.open.id)} unread={contact ? (p.unread?.[p.open.id] ?? 0) : 0} />
+      <Feed id={key} store={p.store} whose={whose} contacts={p.contacts} media={p.media} marks={p.marks} notes={p.notes} waiting={contact && p.waitNote?.(p.open.id)} writing={contact && p.writing?.includes(p.open.id)} unread={p.unread?.[contact ? p.open.id : key] ?? 0} />
       {(group || !p.closed) && <Composer input={input} id={key} store={p.store} paused={paused} actions={group ? undefined : p.actions} hidden={p.visible === false} />}
     </div>
   );
@@ -165,7 +165,7 @@ type FeedProps = {
   waiting?: string;
   /** The agent of a direct dialog is at an answer; a group tells its own. */
   writing?: boolean;
-  /** The agent's answers the person has not seen. */
+  /** The lines of others the person has not seen. */
   unread?: number;
 };
 

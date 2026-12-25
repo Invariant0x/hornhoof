@@ -73,9 +73,10 @@ export type WorkChatProps = {
   filesIn?: (key: ThreadKey) => boolean;
   /** The open dialog, for the address bar: a thread when one opens, undefined when Back closes it. */
   onDialog?: (key: ThreadKey | undefined) => void;
-  /** READ: the open direct dialog was shown up to this letter id (only on screen, never backwards). */
-  onReadConversation?: (agentId: string, throughId: string) => void;
-  /** READ: the unread answers of each agent, from the host's one summary. */
+  /** READ: the open conversation was shown up to this line id (only on screen, never backwards): `of` is the agent
+   *  of a direct dialog, or a group's `group:<id>`. */
+  onReadConversation?: (of: string, throughId: string) => void;
+  /** READ: the unread answers of each agent, and lines of each group by `group:<id>`, from the host's one summary. */
   unread?: Readonly<Record<string, number>>;
   /** READ: the newest line id of the open direct dialog, from the host's one summary. A new id that is
       not shown yet loads the dialog once; ids are passed through unchanged. */
@@ -101,7 +102,7 @@ function useChatStore(p: WorkChatProps) {
     latest.current = p;
   });
   const [store] = useState(() => new ChatStore(hostPorts(() => latest.current)));
-  const [marks] = useState(() => new ReadMarks((agentId, through) => latest.current.onReadConversation?.(agentId, through)));
+  const [marks] = useState(() => new ReadMarks((of, through) => latest.current.onReadConversation?.(of, through)));
   const [notes] = useState(() => new DeliveryNotes((thread, id) => latest.current.media?.delivery?.(thread, id) ?? Promise.resolve(null)));
   useSyncExternalStore(store.subscribe, store.snapshot, store.snapshot);
   const open = current(p);

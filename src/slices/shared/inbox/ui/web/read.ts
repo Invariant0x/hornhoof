@@ -4,7 +4,7 @@ import { sanitizePublicHistory } from "./hostInbox";
 
 /** READ: the signed-in person's unread lines and the last line an agent said to them; one summary for every screen. */
 /** `why`: by agent, why the person's letter still waits. `plan`: the newest plan the officer showed in the person's talk and nobody started yet, as its JSON block. */
-/** `unreadBy`: the unread answers of each agent that has some. */
+/** `unreadBy`: the unread answers of each agent that has some, and the unread lines of each group, by `group:<id>`. */
 export type InboxSummary = { unreadBy?: Readonly<Record<string, number>>; plan?: { id: string; block: string }; why?: Readonly<Record<string, string>>; writing?: readonly string[]; latest?: { agentId: string; id: string; body: string; unread: boolean } };
 
 export type SummaryPorts = {
@@ -28,10 +28,10 @@ export function freshFor(summary: InboxSummary | undefined, agentId: string | un
   return agentId && summary?.latest?.agentId === agentId ? summary.latest.id : undefined;
 }
 
-/** The number a screen shows for the whole of Communications: the marks of the agents it lists, added up. An agent
- *  no longer listed has no row to carry its mark, so it is not counted either. */
+/** The number a screen shows for the whole of Communications: the marks of the rows it lists (agents, and groups as
+ *  `group:<id>`), added up. What has no row to carry its mark is not counted either. */
 export const unreadOf = (summary: InboxSummary, listed: readonly string[]) =>
-  listed.reduce((sum, id) => sum + (summary.unreadBy?.[id] ?? 0), 0);
+  listed.reduce((sum, key) => sum + (summary.unreadBy?.[key] ?? 0), 0);
 
 /** The conversation key of a direct chat with an agent, from the person's side. */
 export const directConversation = (agentId: string) => `direct:${agentId}`;
@@ -70,10 +70,11 @@ export function summarySource(ports: SummaryPorts, clean: (agentId: string, body
       // the last summary stays on a transient failure
     }
   };
-  const read = async (agentId: string, through: string) => {
+  /** `of`: an agent, for the direct chat with them, or a group's `group:<id>`. */
+  const read = async (of: string, through: string) => {
     if (controller.signal.aborted) return;
     try {
-      await ports.post(directConversation(agentId), through);
+      await ports.post(of.startsWith("group:") ? of : directConversation(of), through);
     } catch {
       // the server keeps its cursor; the next summary tells the truth
     }
@@ -101,6 +102,6 @@ export function useInboxSummary(enabled: boolean, userId: string | undefined, cl
     };
   }, [enabled, userId]);
   const refresh = useCallback(() => void source.current?.refresh(), []);
-  const read = useCallback((agentId: string, through: string) => void source.current?.read(agentId, through), []);
+  const read = useCallback((of: string, through: string) => void source.current?.read(of, through), []);
   return { summary, refresh, read };
 }
