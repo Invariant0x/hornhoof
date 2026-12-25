@@ -246,6 +246,15 @@ fn rec(v: Value) -> Option<Record> {
     claude_record(&v.to_string())
 }
 
+/// The lines stand below the ship's private folder, not in `/tmp`: their sockets still fit there.
+#[test]
+fn a_ships_private_folder_leaves_room_for_a_lines_socket() {
+    for below in ["lanes/0123456789ab/tmux.sock", "lane-cx01234567/app.sock"] {
+        let whole = format!("/var/lib/hornhoof-private/agent-runtime/run/{below}");
+        assert!(whole.len() <= terminal::SOCKET_PATH_MAX, "{whole}");
+    }
+}
+
 #[test]
 fn journal_lines_become_records_and_replies_fold_from_them() {
     let user = rec(serde_json::json!({"type":"user","message":{"role":"user","content":"hi"}}));
@@ -2956,6 +2965,27 @@ async fn a_task_that_waits_for_room_lets_an_idle_task_line_go() {
     app.lanes.revoke_profile(&rig.target.id).await;
 }
 
+/// Lines of one profile start side by side over one `.claude.json`: each keeps the others' trust entries.
+#[test]
+fn starts_side_by_side_keep_each_others_trust_entries() {
+    let rig = Rig::new("trust-together");
+    let home = rig.root.join("trust-home");
+    fs::create_dir_all(&home).unwrap();
+    let (held, rel) = super::super::session::grant_of(&home).unwrap();
+    let folders: Vec<PathBuf> = (0..24).map(|i| rig.root.join(format!("w{i}"))).collect();
+    let go = std::sync::Barrier::new(folders.len());
+    std::thread::scope(|threads| {
+        for folder in &folders {
+            threads.spawn(|| {
+                go.wait();
+                prepare_claude_config(&held, &rel, folder).unwrap();
+            });
+        }
+    });
+    let doc: Value = serde_json::from_slice(&fs::read(home.join(".claude.json")).unwrap()).unwrap();
+    assert_eq!(doc["projects"].as_object().unwrap().len(), folders.len());
+}
+
 /// The CLI looks up its trust entry by the real path of the folder it runs in. A work folder reached
 /// through a symlink (macOS keeps temporary folders under /var, a link to /private/var) must be trusted
 /// under its real path, or the CLI stops at the trust dialog (Neon M01 stream 1 and 3, providers lane).
@@ -5305,7 +5335,7 @@ async fn a_line_told_an_address_that_moved_is_started_anew() {
             .insert(agent.to_owned(), url.to_owned())
     };
     let line = || async { lanes.ensure(&rig.target, agent, rig.spec()).await.unwrap() };
-    let told = |lane: &super::super::NativeLane| {
+    let told = |lane: &NativeLane| {
         let env = lane.vault.iter().flat_map(|line| line.env());
         env.filter(|(key, _)| key == "HORNHOOF_REPOSITORY")
             .map(|(_, url)| url)
@@ -5530,7 +5560,8 @@ async fn a_lanes_client_is_told_a_shell_that_runs_commands() {
     lanes.revoke_profile(&rig.target.id).await;
 }
 
-/// `/tmp` of a ship is 16 MB and runs nothing: what a lane's commands put aside is on the private volume.
+/// `/tmp` of a ship is small and runs nothing: what a lane's commands put aside is in the lanes' own place,
+/// which in a ship is on the private volume.
 #[tokio::test]
 async fn a_lanes_temporary_folder_takes_a_build_and_runs_what_is_put_there() {
     let rig = rig_for("temp", STAND_IN, "claude");
@@ -5538,7 +5569,8 @@ async fn a_lanes_temporary_folder_takes_a_build_and_runs_what_is_put_there() {
     let (lane, _) = lanes.ensure(&rig.target, "mira", rig.spec()).await.unwrap();
     let env = lane.env();
     let temp = &env.iter().find(|(k, _)| k == "TMPDIR").unwrap().1;
-    assert!(temp.contains("/agent-runtime/run/lane-"), "{temp}");
+    let run = super::run_dir().unwrap();
+    assert!(std::path::Path::new(temp).starts_with(run.path()), "{temp}");
     let build = "head -c 20000000 /dev/zero > \"$TMPDIR/big\" && \
         printf '#!/bin/sh\\necho ran' > \"$TMPDIR/tool\" && chmod 700 \"$TMPDIR/tool\" && \"$TMPDIR/tool\"";
     let ran = std::process::Command::new("/bin/sh")

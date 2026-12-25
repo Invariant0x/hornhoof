@@ -6,7 +6,6 @@ use rand_core::{OsRng, RngCore};
 use serde::Serialize;
 use std::{
     collections::{HashMap, VecDeque},
-    io,
     path::PathBuf,
     process::Stdio,
     sync::{
@@ -149,24 +148,6 @@ pub(in super::super) const SOCKET_PATH_MAX: usize = 103;
 /// [`SOCKET_PATH_MAX`] as a whole path.
 pub(in super::super) fn socket_fits(dir: &super::Dir, tail: usize) -> bool {
     dir.path().as_os_str().len() + tail <= SOCKET_PATH_MAX
-}
-
-/// The slice's persistent folder `name` of private sockets up to `tail` bytes below it: the
-/// scratch folder of the temp directory while the whole socket path fits [`SOCKET_PATH_MAX`], else
-/// the short one of `/tmp` (`name` up to 16). A macOS `$TMPDIR` alone is 49 bytes. Either is this
-/// user's own 0700 folder and never a link: the platform refuses any other.
-pub(in super::super) fn socket_dir(name: &str, tail: usize) -> io::Result<super::Dir> {
-    let granted = super::resources();
-    let long = granted.scratch(name)?;
-    if socket_fits(&long, tail) {
-        return Ok(long);
-    }
-    let short = granted.scratch_short(name)?;
-    if socket_fits(&short, tail) {
-        Ok(short)
-    } else {
-        Err(io::ErrorKind::InvalidFilename.into())
-    }
 }
 
 /// `HORNHOOF_TMUX_BIN` when it is set (and then only that: not executable is a refusal, no fallback), else
@@ -474,7 +455,10 @@ pub(in super::super) async fn start(t: &dyn PaneTarget, cols: u16, rows: u16) ->
     // Whole or not at all, 0600; a link in the config's place is refused.
     t.dir()
         .write("tmux.conf", conf.as_bytes(), 0o600)
-        .map_err(|_| StatusCode::BAD_GATEWAY)?;
+        .map_err(|e| {
+            eprintln!("lane: tmux.conf: {e}");
+            StatusCode::BAD_GATEWAY
+        })?;
     t.mark_tmux_started();
     let (cs, rs) = (cols.to_string(), rows.to_string());
     let (program, args) = t.command();
@@ -1189,27 +1173,6 @@ mod tests {
                 assert!(bound.is_err(), "{whole}");
             }
         }
-    }
-
-    /// The scratch folder while the socket fits there, else the short one, else a refusal. Each is
-    /// this user's own 0700 folder.
-    #[test]
-    fn a_socket_folder_is_the_scratch_one_while_the_socket_fits_else_the_short_one() {
-        let name = format!("k{}", std::process::id());
-        let long = socket_dir(&name, "/tmux.sock".len()).unwrap();
-        let room = SOCKET_PATH_MAX - long.path().as_os_str().len();
-        assert_eq!(socket_dir(&name, room).unwrap().path(), long.path());
-        let short = socket_dir(&name, room + 1).unwrap();
-        assert_ne!(short.path(), long.path());
-        let past = SOCKET_PATH_MAX - short.path().as_os_str().len() + 1;
-        assert!(socket_dir(&name, past).is_err());
-        for dir in [&long, &short] {
-            let own = dir.stat("").unwrap();
-            assert!(own.is_dir());
-            assert_eq!(own.mode & 0o777, 0o700);
-        }
-        std::fs::remove_dir(long.path()).unwrap();
-        std::fs::remove_dir(short.path()).unwrap();
     }
 
     #[test]

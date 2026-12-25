@@ -143,6 +143,13 @@ fn wanted() -> Vec<Client> {
         .collect()
 }
 
+/// [`Updater::drop_former`] of the installed server's clients.
+pub(super) fn drop_former() {
+    if let Some(updater) = updater() {
+        updater.drop_former();
+    }
+}
+
 /// In the installed server: what was downloaded before is checked and put in use, then every day the
 /// publisher is asked and newer versions of the clients in use are taken.
 pub(super) fn keep_current(state: &Shared) {

@@ -52,6 +52,22 @@ pub fn end_marked(since: u64, spare: Option<i32>, pick: impl Fn(&str) -> bool) {
     }
 }
 
+/// Every path a process of this user stands on: its folder, its program and its open files.
+pub fn held() -> Vec<std::path::PathBuf> {
+    let mut held = Vec::new();
+    for process in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
+        let at = process.path();
+        let links = ["cwd", "exe"].map(|name| at.join(name)).into_iter();
+        let open = std::fs::read_dir(at.join("fd"))
+            .into_iter()
+            .flatten()
+            .flatten();
+        let links = links.chain(open.map(|file| file.path()));
+        held.extend(links.filter_map(|link| std::fs::read_link(link).ok()));
+    }
+    held
+}
+
 /// The terminal session of a process and when it started: the 4th and the 20th field after its name in `stat`.
 fn stat(pid: i32) -> Option<(i32, u64)> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;

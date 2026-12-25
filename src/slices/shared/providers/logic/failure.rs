@@ -80,6 +80,12 @@ pub(super) fn nothing_done(error: &str, task: bool) -> bool {
         || !task && of(error).is_some()
 }
 
+/// The client said its sign-in is gone: in its own screen, or by the turn it failed.
+pub(super) fn signed_out(error: &str) -> bool {
+    super::consent::refused(error) == Some("login")
+        || of(error).is_some_and(|(reason, _)| reason == Reason::SignIn.code())
+}
+
 /// The reason's code and the words of a marked failure; `None` for any other error.
 pub(super) fn of(error: &str) -> Option<(&'static str, &str)> {
     let rest = error.strip_prefix(MARK)?;

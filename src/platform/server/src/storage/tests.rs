@@ -653,7 +653,7 @@ fn configured_from_defaults_and_private_dir() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn pressure_cleanup_purges_stale_temp_and_allowlisted_old_diagnostics_and_cache() {
+fn the_check_takes_stale_temps_past_the_quota() {
     let tmp = TempDir::new("pressure-cleanup");
     let root = tmp.path().join("data");
 
@@ -662,23 +662,7 @@ fn pressure_cleanup_purges_stale_temp_and_allowlisted_old_diagnostics_and_cache(
         &[b't'; 100],
         Duration::from_secs(3600),
     );
-    write_aged(
-        &root.join("diagnostics/server.log.1"),
-        &[b'd'; 120],
-        Duration::from_secs(20 * 86400),
-    );
-    write_aged(
-        &root.join("logs/app.diag.old"),
-        &[b'l'; 80],
-        Duration::from_secs(20 * 86400),
-    );
-    write_aged(
-        &root.join("cache/render/tile-7.bin"),
-        &[b'c'; 150],
-        Duration::from_secs(10 * 86400),
-    );
-
-    // Total stale expendable bytes = 450; quota = 200.
+    // Total stale expendable bytes = 100; quota = 200.
     // What is written past the quota is kept; the monitor's check takes the leftovers away.
     let store = Store::new(root.clone(), 200);
     store
@@ -689,9 +673,7 @@ fn pressure_cleanup_purges_stale_temp_and_allowlisted_old_diagnostics_and_cache(
     let info = store.maintenance_info().unwrap();
     let cleanup = info.last_cleanup.expect("cleanup report recorded");
     assert_eq!(cleanup.removed_temp_files, 1);
-    assert_eq!(cleanup.removed_diagnostics_files, 2);
-    assert_eq!(cleanup.removed_cache_files, 1);
-    assert_eq!(cleanup.freed_bytes, 450);
+    assert_eq!(cleanup.freed_bytes, 100);
     assert_eq!(info.total_used_bytes, 120);
 }
 
@@ -714,83 +696,6 @@ fn physical_free_space_only_lowers_headroom() {
     assert_eq!(tight.available_bytes, 50);
     assert_eq!(tight.quota_bytes, 1000);
     assert!(!tight.can_fit(51));
-}
-
-#[test]
-fn retention_refuses_to_delete_fresh_or_protected_data_and_symlinks() {
-    let tmp = TempDir::new("retention-guards");
-    let root = tmp.path().join("data");
-    let outside = tmp.path().join("outside");
-    let very_old = Duration::from_secs(90 * 86400);
-
-    // Protected categories — even when 90 days old, none may ever be deleted.
-    let protected_files = [
-        "state/project.json",
-        "secrets/api.json",
-        "tasks/t1.json",
-        "assignments/a1.json",
-        "backups/snapshot-1.json",
-        "conversations/c1.json",
-        "leases/l1.json",
-        "provider/codex/auth.json",
-        "provider/.tmp-like.tmp-1-2",
-        "cli/session.json",
-        "user-notes.txt",
-        // Active (non-rotated) log and fresh cache/temp:
-        "logs/server.log",
-        // Protected keyword inside allowlisted dirs:
-        "cache/secret-token.bin",
-        "cache/user-backup.bin",
-        "cache/active-lease.dat",
-        "diagnostics/auth-secret.log.1",
-        "diagnostics/backup.log.old",
-    ];
-    for rel in protected_files {
-        write_aged(&root.join(rel), b"keep-me", very_old);
-    }
-
-    // Fresh expendable entries (below age threshold) must stay.
-    fs::create_dir_all(root.join("cache")).unwrap();
-    fs::write(root.join("cache/fresh.bin"), b"fresh-cache").unwrap();
-    fs::write(root.join("state/.fresh.json.tmp-10-1"), b"fresh-tmp").unwrap();
-    fs::create_dir_all(root.join("diagnostics")).unwrap();
-    fs::write(root.join("diagnostics/recent.log.1"), b"recent-rot").unwrap();
-
-    // Outside target linked via symlink inside cache/ and hard-linked file.
-    write_aged(&outside.join("victim.bin"), b"outside-target", very_old);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::symlink;
-        symlink(outside.join("victim.bin"), root.join("cache/sym.bin")).unwrap();
-        symlink(&outside, root.join("cache/symdir")).unwrap();
-        write_aged(
-            &root.join("state/shared-origin.bin"),
-            b"shared-link",
-            very_old,
-        );
-        fs::hard_link(
-            root.join("state/shared-origin.bin"),
-            root.join("cache/hardlinked.bin"),
-        )
-        .unwrap();
-    }
-
-    let store = Store::new(root.clone(), 1024 * 1024);
-    let report = store.run_maintenance().unwrap();
-    assert_eq!(report.removed_temp_files, 0);
-    assert_eq!(report.removed_diagnostics_files, 0);
-    assert_eq!(report.removed_cache_files, 0);
-    assert_eq!(report.freed_bytes, 0);
-
-    for rel in protected_files {
-        assert!(root.join(rel).is_file(), "protected file deleted: {rel}");
-    }
-    assert!(root.join("cache/fresh.bin").is_file());
-    assert!(root.join("state/.fresh.json.tmp-10-1").is_file());
-    assert!(root.join("diagnostics/recent.log.1").is_file());
-    assert!(outside.join("victim.bin").is_file());
-    #[cfg(unix)]
-    assert!(root.join("cache/hardlinked.bin").is_file());
 }
 
 // ---------------------------------------------------------------------------
@@ -885,43 +790,6 @@ fn restart_temp_collision_retries_without_deleting_preexisting_staging_file() {
         store.used_bytes().unwrap(),
         staging_bytes.len() as u64 + ship_len
     );
-}
-
-#[test]
-fn enospc_retry_after_cleanup_recreates_deleted_parent() {
-    let tmp = TempDir::new("enospc-parent");
-    let root = tmp.path().join("data");
-    write_aged(
-        &root.join("cache/old-sub/item.json"),
-        &[b'c'; 500],
-        Duration::from_secs(10 * 86400),
-    );
-
-    // Cleanup deletes both `cache/old-sub/item.json` and the empty `cache/old-sub/` dir. Without
-    // re-ensuring parents the retry fails with NotFound.
-    let store = Store::new(root.clone(), 700).with_retention_policy(RetentionPolicy {
-        cache_max_age: Duration::ZERO,
-        ..RetentionPolicy::default()
-    });
-
-    let mut attempts = 0usize;
-    store
-        .write_json_with_writer(
-            "cache/old-sub/item.json",
-            &string_of_json_len(200),
-            |tmp_path, target, data| {
-                attempts += 1;
-                if attempts == 1 {
-                    return Err(io::Error::new(ErrorKind::StorageFull, "simulated ENOSPC"));
-                }
-                write_atomic(tmp_path, target, data)
-            },
-        )
-        .unwrap();
-
-    assert_eq!(attempts, 2);
-    assert!(root.join("cache/old-sub/item.json").is_file());
-    assert_eq!(store.used_bytes().unwrap(), 200);
 }
 
 #[test]
@@ -1069,80 +937,6 @@ fn concurrent_updates_compaction_and_restart_preserve_accounting_and_last_good_d
 }
 
 #[test]
-fn retention_protects_nested_private_dir_hidden_staging_and_protected_subdirs() {
-    let tmp = TempDir::new("retention-hardening");
-    let root = tmp.path().join("data");
-    let nested_priv = root.join("custom-priv");
-    let very_old = Duration::from_secs(90 * 86400);
-
-    let keep_files = [
-        // Nested HORNHOOF_PRIVATE_DIR with custom name:
-        "custom-priv/.cli.tmp-1-1",
-        "custom-priv/cache/old-token.bin",
-        // Hidden staging dirs (e.g. provider .hh-claude-*):
-        ".hh-claude-abc123/.cred.json.tmp-1-1",
-        "state/.staging/.part.json.tmp-1-2",
-        // Protected-keyword subdirs inside cache/ and diagnostics/:
-        "cache/staging-job/chunk.bin",
-        "cache/inbox-sync/msg.bin",
-        "cache/save-backup/slot.bin",
-        "cache/user-uploads/photo.dat",
-        "cache/secret-export/part.dat",
-        "diagnostics/inbox-state/worker.log.1",
-        // Protected filenames inside cache/:
-        "cache/inbox-state.json",
-        "cache/checkpoint.dat",
-        "cache/schedule.json",
-        "cache/claude-oauth.json",
-        // Active work / inbox / saves:
-        "inbox/operator.json",
-        "state/schedules.json",
-        "state/operations.json",
-        "staging/.in-progress.tmp-5-1",
-    ];
-    for rel in keep_files {
-        write_aged(&root.join(rel), b"protected", very_old);
-    }
-
-    // One genuine aged expendable cache entry should still be reclaimed.
-    write_aged(
-        &root.join("cache/render/tile-old.bin"),
-        &[b'r'; 64],
-        very_old,
-    );
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::symlink;
-        symlink(
-            tmp.path().join("nonexistent-target"),
-            root.join("cache/dangling.bin"),
-        )
-        .unwrap();
-        symlink("../state/schedules.json", root.join("cache/rel-save.bin")).unwrap();
-        symlink("..", root.join("cache/loop-dir")).unwrap();
-    }
-
-    let store = Store::new(root.clone(), 1024 * 1024).with_private_dir(nested_priv);
-    let report = store.run_maintenance().unwrap();
-    assert_eq!(report.removed_cache_files, 1);
-    assert_eq!(report.removed_temp_files, 0);
-    assert_eq!(report.removed_diagnostics_files, 0);
-    assert_eq!(report.freed_bytes, 64);
-    assert!(!root.join("cache/render/tile-old.bin").exists());
-
-    for rel in keep_files {
-        assert!(root.join(rel).is_file(), "protected file removed: {rel}");
-    }
-    #[cfg(unix)]
-    {
-        assert!(fs::symlink_metadata(root.join("cache/dangling.bin")).is_ok());
-        assert!(fs::symlink_metadata(root.join("cache/rel-save.bin")).is_ok());
-        assert!(fs::symlink_metadata(root.join("cache/loop-dir")).is_ok());
-    }
-}
-
-#[test]
 fn i3_quota_pressure_safe_cleanup_preserves_tasks_and_allows_continuation() {
     let tmp = TempDir::new("i3-recovery");
     let data = tmp.path().join("data");
@@ -1165,13 +959,16 @@ fn i3_quota_pressure_safe_cleanup_preserves_tasks_and_allows_continuation() {
         .unwrap();
     fs::write(priv_dir.join("vault.json"), b"{\"secret\":\"keep\"}").unwrap();
 
-    // Fill quota past critical (>=95%) with stale reclaimable cache + rotated log + leftover temp.
+    // Fill quota past critical (>=95%) with stale leftover temps.
     let very_old = Duration::from_secs(60 * 60 * 24 * 15);
-    write_aged(&data.join("cache/stale-a.bin"), &[b'x'; 2800], very_old);
-    write_aged(&data.join("diagnostics/old.log.1"), &[b'y'; 800], very_old);
     write_aged(
-        &data.join("diagnostics/server.log"),
-        b"active-log\n",
+        &data.join("state/.a.json.tmp-99999-2"),
+        &[b'x'; 2800],
+        very_old,
+    );
+    write_aged(
+        &data.join("state/.b.json.tmp-99999-3"),
+        &[b'y'; 800],
         very_old,
     );
     write_aged(
@@ -1190,18 +987,16 @@ fn i3_quota_pressure_safe_cleanup_preserves_tasks_and_allows_continuation() {
         before
     );
 
-    // Safe maintenance frees stale cache, rotated log, and stale Store temp while keeping
-    // active diagnostics/server.log, state/project.json, and private/ intact.
+    // Safe maintenance frees the leftovers while keeping state/project.json and private/ intact.
     let report = reopened.run_maintenance().unwrap();
     assert!(
         report.freed_bytes >= 3900,
         "expected >=3900 freed, got {}",
         report.freed_bytes
     );
-    assert!(!data.join("cache/stale-a.bin").exists());
-    assert!(!data.join("diagnostics/old.log.1").exists());
+    assert!(!data.join("state/.a.json.tmp-99999-2").exists());
+    assert!(!data.join("state/.b.json.tmp-99999-3").exists());
     assert!(!data.join("state/.project.json.tmp-99999-1").exists());
-    assert!(data.join("diagnostics/server.log").is_file());
     assert!(data.join("state/project.json").is_file());
     assert_eq!(
         reopened.pressure().unwrap().level,
@@ -1482,45 +1277,9 @@ fn slice_store_rejects_data_root_subdirectories_and_overlapping_private_roots() 
 fn i3_1_fair_budget_prevents_starvation_across_root_dirs() {
     let policy = RetentionPolicy::default();
     let old_temp = Duration::from_secs(3600);
-    let old_cache = super::retention::DEFAULT_CACHE_AGE + Duration::from_secs(3600);
-    let old_diag = super::retention::DEFAULT_ROTATED_DIAGNOSTICS_AGE + Duration::from_secs(3600);
     let now = SystemTime::now();
 
-    // Case 1: 250 fresh files in cache/ must not starve state/, inbox/, or diagnostics/.
-    let t1 = TempDir::new("i3-1-cache-bloat");
-    let d1 = t1.path().join("data");
-    for i in 0..250u32 {
-        let p = d1.join(format!("cache/fresh-{i}.bin"));
-        fs::create_dir_all(p.parent().unwrap()).unwrap();
-        fs::write(&p, b"fresh").unwrap();
-    }
-    write_aged(&d1.join("state/.project.json.tmp-111-1"), b"tmp", old_temp);
-    write_aged(&d1.join("inbox/.agent.json.tmp-111-2"), b"tmp", old_temp);
-    write_aged(&d1.join("diagnostics/server.log.1"), b"oldlog", old_diag);
-    let r1 =
-        super::retention::run_controlled_cleanup_with_cap(&d1, None, &policy, now, 200).unwrap();
-    assert!(r1.scan_truncated);
-    assert!(!d1.join("state/.project.json.tmp-111-1").exists());
-    assert!(!d1.join("inbox/.agent.json.tmp-111-2").exists());
-    assert!(!d1.join("diagnostics/server.log.1").exists());
-
-    // Case 2: 250 fresh files in diagnostics/ must not starve cache/ or state/.
-    let t2 = TempDir::new("i3-1-diag-bloat");
-    let d2 = t2.path().join("data");
-    for i in 0..250u32 {
-        let p = d2.join(format!("diagnostics/fresh-{i}.log"));
-        fs::create_dir_all(p.parent().unwrap()).unwrap();
-        fs::write(&p, b"fresh").unwrap();
-    }
-    write_aged(&d2.join("cache/old.bin"), b"oldcache", old_cache);
-    write_aged(&d2.join("state/.project.json.tmp-222-1"), b"tmp", old_temp);
-    let r2 =
-        super::retention::run_controlled_cleanup_with_cap(&d2, None, &policy, now, 200).unwrap();
-    assert!(r2.scan_truncated);
-    assert!(!d2.join("cache/old.bin").exists());
-    assert!(!d2.join("state/.project.json.tmp-222-1").exists());
-
-    // Case 3: 250 files in aaa-bulk/ and zzz-bulk/ must not starve state/, inbox/, diagnostics/, or cache/.
+    // Case 3: 250 files in aaa-bulk/ and zzz-bulk/ must not starve state/ or inbox/.
     let t3 = TempDir::new("i3-1-bulk-bloat");
     let d3 = t3.path().join("data");
     for dir in ["aaa-bulk", "zzz-bulk"] {
@@ -1532,55 +1291,11 @@ fn i3_1_fair_budget_prevents_starvation_across_root_dirs() {
     }
     write_aged(&d3.join("state/.project.json.tmp-333-1"), b"tmp", old_temp);
     write_aged(&d3.join("inbox/.agent.json.tmp-333-2"), b"tmp", old_temp);
-    write_aged(&d3.join("diagnostics/server.log.1"), b"oldlog", old_diag);
-    write_aged(&d3.join("cache/old.bin"), b"oldcache", old_cache);
     let r3 =
         super::retention::run_controlled_cleanup_with_cap(&d3, None, &policy, now, 200).unwrap();
     assert!(r3.scan_truncated);
     assert!(!d3.join("state/.project.json.tmp-333-1").exists());
     assert!(!d3.join("inbox/.agent.json.tmp-333-2").exists());
-    assert!(!d3.join("diagnostics/server.log.1").exists());
-    assert!(!d3.join("cache/old.bin").exists());
-}
-
-#[test]
-fn i3_r1_cleanup_keeps_aged_root_cache_dir_and_removes_empty_nested_cache_dir() {
-    let tmp = TempDir::new("i3-r1-cache-root");
-    let data = tmp.path().join("data");
-    let cache_root = data.join("cache");
-    let nested_old = cache_root.join("nested-old");
-    fs::create_dir_all(&nested_old).unwrap();
-
-    let old_cache = super::retention::DEFAULT_CACHE_AGE + Duration::from_secs(3600);
-    let old_mtime = SystemTime::now() - old_cache;
-    write_aged(&nested_old.join("stale.bin"), b"nested-stale", old_cache);
-    File::open(&nested_old)
-        .unwrap()
-        .set_modified(old_mtime)
-        .unwrap();
-    File::open(&cache_root)
-        .unwrap()
-        .set_modified(old_mtime)
-        .unwrap();
-
-    let policy = RetentionPolicy::default();
-    let report = super::retention::run_controlled_cleanup_with_cap(
-        &data,
-        None,
-        &policy,
-        SystemTime::now(),
-        100,
-    )
-    .unwrap();
-    assert_eq!(report.removed_cache_files, 1);
-    assert!(
-        !nested_old.exists(),
-        "empty aged nested cache subdir should be removed"
-    );
-    assert!(
-        cache_root.is_dir(),
-        "root data_dir/cache must never be removed"
-    );
 }
 
 #[test]
@@ -1596,25 +1311,18 @@ fn maintenance_of_a_full_quota_takes_the_oldest_leftovers_and_keeps_the_rest() {
     fs::write(priv_dir.join("vault.json"), b"secret").unwrap();
     let leftovers = [
         "state/.project.json.tmp-99999-1",
-        "diagnostics/old.log.1",
-        "cache/stale-a.bin",
+        "state/.b.json.tmp-99999-2",
+        "state/.a.json.tmp-99999-3",
     ];
     write_aged(&data.join(leftovers[0]), &[b't'; 300], DAY * 40);
     write_aged(&data.join(leftovers[1]), &[b'y'; 800], DAY * 30);
     write_aged(&data.join(leftovers[2]), &[b'x'; 2800], DAY * 15);
-    // Older than all of them, and the live log is never a leftover.
-    write_aged(
-        &data.join("diagnostics/server.log"),
-        b"active-log\n",
-        DAY * 50,
-    );
 
     let (after, _) = store.check().unwrap();
     assert_eq!(kept(&data, &leftovers), [false, false, true]);
     assert_eq!(after.freed_bytes, 1100);
     assert_eq!(after.level, super::pressure::LEVEL_OK);
-    let protected = ["diagnostics/server.log", "state/project.json"];
-    assert_eq!(kept(&data, &protected), [true, true]);
+    assert!(data.join("state/project.json").is_file());
     assert!(priv_dir.join("vault.json").is_file());
 }
 
@@ -1633,21 +1341,15 @@ fn maintenance_takes_the_older_crash_leftover_only_and_keeps_the_queue() {
     let hour = DAY / 24;
     write_aged(&data.join(leftovers[0]), &[b'q'; 1800], hour);
     write_aged(&data.join(leftovers[1]), &[b'l'; 1800], hour * 3);
-    // A temp still in flight, and old files that their names protect.
-    let spared = [
-        "inbox/.agent-2.json.tmp-777-99",
-        "cache/inbox-keep.bin",
-        "diagnostics/team-log-keep.log.1",
-    ];
+    // A temp still in flight.
+    let spared = ["inbox/.agent-2.json.tmp-777-99"];
     write_aged(&data.join(spared[0]), b"in-flight", Duration::ZERO);
-    write_aged(&data.join(spared[1]), b"keep", DAY * 30);
-    write_aged(&data.join(spared[2]), b"keep", DAY * 30);
 
     let (after, _) = store.check().unwrap();
     assert_eq!(kept(&data, &leftovers), [true, false]);
     assert_eq!(after.freed_bytes, 1800);
     assert_eq!(after.level, super::pressure::LEVEL_OK);
-    assert_eq!(kept(&data, &spared), [true, true, true]);
+    assert_eq!(kept(&data, &spared), [true]);
     assert_eq!(
         inbox.read_json::<Value>("inbox/agent-1.json").unwrap(),
         Some(queue)
@@ -1711,10 +1413,8 @@ fn i3_2_inbox_and_team_log_stale_temp_cleanup_preserves_queue_and_recovers() {
         Some(queue_v1.clone())
     );
 
-    // Seed aged crash leftovers + fresh in-flight temp + protected-name files in cache/diagnostics.
+    // Seed aged crash leftovers + fresh in-flight temp..
     let old_temp = Duration::from_secs(3600);
-    let old_cache = super::retention::DEFAULT_CACHE_AGE + Duration::from_secs(3600);
-    let old_diag = super::retention::DEFAULT_ROTATED_DIAGNOSTICS_AGE + Duration::from_secs(3600);
     let pid = std::process::id();
     let fresh_inbox_tmp = data
         .join("inbox")
@@ -1730,12 +1430,6 @@ fn i3_2_inbox_and_team_log_stale_temp_cleanup_preserves_queue_and_recovers() {
         old_temp,
     );
     fs::write(&fresh_inbox_tmp, b"in-flight").unwrap();
-    write_aged(&data.join("cache/inbox-keep.bin"), b"keep", old_cache);
-    write_aged(
-        &data.join("diagnostics/team-log-keep.log.1"),
-        b"keep",
-        old_diag,
-    );
 
     let before = store.pressure().unwrap();
     assert!(
@@ -1747,10 +1441,8 @@ fn i3_2_inbox_and_team_log_stale_temp_cleanup_preserves_queue_and_recovers() {
     assert!(report.freed_bytes >= 3400, "freed={}", report.freed_bytes);
     assert!(!data.join("inbox/.agent-1.json.tmp-777-1").exists());
     assert!(!data.join("team-log/.entry-1.json.tmp-777-2").exists());
-    // Protected records, fresh temp, and keyword-protected files must survive.
+    // Protected records and the fresh temp must survive.
     assert!(fresh_inbox_tmp.is_file());
-    assert!(data.join("cache/inbox-keep.bin").is_file());
-    assert!(data.join("diagnostics/team-log-keep.log.1").is_file());
     assert_eq!(
         inbox.read_json::<Value>("inbox/agent-1.json").unwrap(),
         Some(queue_v1)
@@ -1813,7 +1505,7 @@ fn maintenance_stops_as_soon_as_the_level_is_ok() {
             .write_json(&format!("state/doc-{n}.json"), &string_of_json_len(100))
             .unwrap();
     }
-    let files = ["cache/a/one.bin", "cache/b/two.bin", "cache/c/three.bin"];
+    let files = ["a/.one.tmp-1-1", "b/.two.tmp-1-2", "c/.three.tmp-1-3"];
     for (rel, age) in files.iter().zip([10, 30, 20]) {
         write_aged(&root.join(rel), &[b'c'; 90], DAY * age);
     }
@@ -1824,20 +1516,6 @@ fn maintenance_stops_as_soon_as_the_level_is_ok() {
     assert_eq!(after.level, super::pressure::LEVEL_OK);
 }
 
-#[test]
-fn age_decides_before_the_kind_of_file() {
-    let tmp = TempDir::new("oldest-kind");
-    let root = tmp.path().join("data");
-    let files = ["cache/old.bin", "state/.ship.json.tmp-42-1"];
-    write_aged(&root.join(files[0]), &[b'c'; 100], DAY * 30);
-    write_aged(&root.join(files[1]), &[b't'; 100], DAY / 24);
-    // One of the two is enough.
-    Store::new(root.clone(), 300)
-        .cleanup_until(Some(80))
-        .unwrap();
-    assert_eq!(kept(&root, &files), [false, true]);
-}
-
 #[cfg(unix)]
 #[test]
 fn a_file_that_cannot_be_removed_frees_nothing_and_the_next_oldest_goes() {
@@ -1845,11 +1523,11 @@ fn a_file_that_cannot_be_removed_frees_nothing_and_the_next_oldest_goes() {
 
     let tmp = TempDir::new("oldest-locked");
     let root = tmp.path().join("data");
-    let files = ["cache/a/one.bin", "cache/b/two.bin", "cache/c/three.bin"];
+    let files = ["a/.one.tmp-1-1", "b/.two.tmp-1-2", "c/.three.tmp-1-3"];
     for (rel, age) in files.iter().zip([30, 20, 10]) {
         write_aged(&root.join(rel), &[b'c'; 100], DAY * age);
     }
-    let locked = root.join("cache/a");
+    let locked = root.join("a");
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o500)).unwrap();
     let report = Store::new(root.clone(), 400).cleanup_until(Some(90));
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();

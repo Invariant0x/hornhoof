@@ -1034,6 +1034,17 @@ impl Runtime {
         let Ok((_, work)) = self.open_store() else {
             return;
         };
+        // The lines' own folders ([`super::lane::lanes_root`]): their talk's files go with the server.
+        if let Ok(lanes) = work.sub(super::lane::LANES) {
+            for line in lanes.list("").unwrap_or_default() {
+                if let Ok(folder) = lanes.sub(&line.name)
+                    && folder.stat("tmux.sock").is_ok()
+                {
+                    terminal::kill_left(&folder);
+                }
+            }
+            let _ = work.remove_dir_all(super::lane::LANES);
+        }
         for entry in work.list("").unwrap_or_default() {
             let name = entry.name.to_string_lossy();
             if !name.starts_with("oc-") && !name.starts_with("lane-") {
@@ -1061,6 +1072,7 @@ impl Runtime {
     }
 
     /// The private folder where the lines' temporary folders stand, each `lane-*` ([`Runtime::sweep_left`]).
+    #[cfg(not(test))]
     pub(super) fn work_dir(&self) -> std::io::Result<Dir> {
         let (_, work) = self
             .open_store()

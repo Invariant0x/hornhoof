@@ -3,7 +3,7 @@
 //! Exposes no paths or file names. The monitor runs on real server time, not game time.
 
 use std::io;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use tokio::sync::watch;
@@ -49,6 +49,14 @@ impl OverLimit {
 fn signal() -> &'static watch::Sender<OverLimit> {
     static SIGNAL: OnceLock<watch::Sender<OverLimit>> = OnceLock::new();
     SIGNAL.get_or_init(|| watch::channel(OverLimit::UNKNOWN).0)
+}
+
+static FULL: Mutex<Option<(u64, u64)>> = Mutex::new(None);
+
+/// `(quota, used)` while the last check left more used than the level allows: said to the agents, who decide
+/// what of theirs goes.
+pub fn full() -> Option<(u64, u64)> {
+    *FULL.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Receiver of this number. The monitor publishes after every check, unchanged or not. It starts before the
@@ -153,6 +161,7 @@ impl Store {
     /// Measures first; only at warning or critical runs one existing safe maintenance pass, which removes the
     /// oldest files until the level is `ok`, and measures again. The second value is what remains over.
     pub(super) fn check(&self) -> io::Result<(Pressure, OverLimit)> {
+        super::room::tmp();
         let info = self.maintenance_info()?;
         let before = pressure_from_info(&info, 0);
         // Until a walk has finished nobody knows how much is too much: nothing goes.
@@ -160,12 +169,17 @@ impl Store {
         if before.level == LEVEL_OK || unmeasured {
             return Ok((before, over_of(&info)));
         }
-        let report = self.cleanup_until(needed_for_ok(&info))?;
-        if !report.removed_any() {
+        let need = needed_for_ok(&info);
+        let report = self.cleanup_until(need)?;
+        let left = need.unwrap_or(0).saturating_sub(report.freed_bytes);
+        let roots = [Some(self.dir.as_path()), self.private_dir.as_deref()];
+        let roots: Vec<_> = roots.into_iter().flatten().collect();
+        let fetched = super::room::make(&roots, left);
+        if !report.removed_any() && fetched == 0 {
             return Ok((before, over_of(&info)));
         }
         let left = self.maintenance_info()?;
-        let after = pressure_from_info(&left, report.freed_bytes);
+        let after = pressure_from_info(&left, report.freed_bytes.saturating_add(fetched));
         Ok((after, over_of(&left)))
     }
 }
@@ -188,6 +202,12 @@ pub fn start_pressure_monitor() -> tokio::task::JoinHandle<()> {
                 _ => None,
             };
             publish(signal(), checked);
+            *FULL.lock().unwrap_or_else(|e| e.into_inner()) = match &outcome {
+                Ok(Ok((p, over))) if over.complete && over.bytes > 0 => {
+                    Some((p.quota_bytes, p.used_bytes))
+                }
+                _ => None,
+            };
             let (state, steady_unreclaimable): (&'static str, bool) = match &outcome {
                 Ok(Ok((p, _))) => (p.level, p.level != LEVEL_OK && p.freed_bytes == 0),
                 Ok(Err(_)) => ("error", true),

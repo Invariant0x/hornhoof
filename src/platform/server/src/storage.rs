@@ -16,10 +16,11 @@ mod coord;
 mod lock;
 mod pressure;
 mod retention;
+mod room;
 pub mod seal;
 pub(crate) use blobs::FileStamp;
 pub use lock::StoreLock;
-pub use pressure::{OverLimit, over_limit, start_pressure_monitor};
+pub use pressure::{OverLimit, full, over_limit, start_pressure_monitor};
 #[cfg(test)]
 mod drain;
 #[cfg(test)]
@@ -49,6 +50,7 @@ use coord::{MeasuredTotals, coordinator_for, is_space_error};
 pub(crate) use retention::store_temp_target;
 #[allow(unused_imports)]
 pub use retention::{CleanupReport, RetentionPolicy};
+pub use room::CACHE_TAG;
 
 static TMP_COUNTER: OnceLock<AtomicU64> = OnceLock::new();
 thread_local! {
@@ -407,7 +409,7 @@ impl Store {
     }
 
     /// Runs one controlled retention pass strictly inside `self.dir` (stale
-    /// `Store` temp files and allowlisted old rotated diagnostics/cache).
+    /// `Store` temp files).
     #[cfg(test)]
     pub fn run_maintenance(&self) -> io::Result<CleanupReport> {
         self.cleanup_until(None)

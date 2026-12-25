@@ -447,6 +447,32 @@ impl Updater {
         ended
     }
 
+    /// F08: at the limit of space a former version goes at once, unless a process still runs from it.
+    pub(super) fn drop_former(&self) {
+        let held = app_platform::processes::held();
+        for client in Client::ALL {
+            // Not beside a download: it writes under the client's folder.
+            let Ok(_turn) = self.shelf.fetching[client as usize].try_lock() else {
+                continue;
+            };
+            let (Some(record), Ok(root)) =
+                (self.shelf.read(client), self.shelf.dir.join(client.name()))
+            else {
+                continue;
+            };
+            let versions = self.shelf.dir.list(client.name()).unwrap_or_default();
+            let running = versions
+                .iter()
+                .filter_map(|entry| entry.name.to_str())
+                .filter(|v| held.iter().any(|at| at.starts_with(root.join(v))));
+            let keep: Vec<_> = running
+                .map(str::to_owned)
+                .chain(record.current.map(|k| k.version))
+                .collect();
+            self.shelf.keep_only(client, &keep);
+        }
+    }
+
     /// The version in use stays, and the one that was in use until now: a turn that runs may work from its
     /// folder. That one goes at the next start of the server or the next update.
     fn sweep(&self, client: Client, former: Option<Kept>) {

@@ -662,20 +662,26 @@ pub(super) fn uuid() -> String {
     )
 }
 
-/// The folder of every lane's socket and work folder. A test binary may run in several processes at
-/// once (two trees, the captain's check beside a fork's run, a re-run after a crash), and its profiles
-/// are fixed names: each test process has its own folder, so starting a lane never closes the tmux
-/// server of the same lane in another process.
-fn lanes_root() -> std::io::Result<Dir> {
-    // Below the root: `/<12 hex>/tmux.sock`, and in a test `/<profile>` before it (`p` + 39 hex).
-    const LANE: usize = "/0123456789ab/tmux.sock".len();
+/// Where everything of the lines stands: the runtime's `run` on the private volume. `/tmp` of a ship is small
+/// and held in memory, agents fill it, and a full one must not stop a line. A test's data folder is too long
+/// for a socket path, and each test process needs a folder of its own: its profiles are fixed names, and
+/// starting a lane closes the tmux server of the same lane.
+fn run_dir() -> std::io::Result<Dir> {
     #[cfg(not(test))]
-    return terminal::socket_dir("lanes", LANE);
+    return Runtime::default().work_dir();
     #[cfg(test)]
-    {
-        const PROFILE: usize = 1 + 40;
-        terminal::socket_dir(&format!("t{}", std::process::id()), PROFILE + LANE)
-    }
+    return super::super::resources().scratch_short(&format!("t{}", std::process::id()));
+}
+
+/// The folder of the lanes' own folders in [`run_dir`]: what an earlier server left in it is removed at
+/// start ([`Runtime::sweep_left`]).
+pub(super) const LANES: &str = "lanes";
+
+/// The folder of every lane's socket and work folder.
+pub(super) fn lanes_root() -> std::io::Result<Dir> {
+    let run = run_dir()?;
+    run.create_dir_all(LANES, 0o700)?;
+    run.sub(LANES)
 }
 
 /// One lane's folder, named inside the root. In tests each profile has a folder of its own, so a test removes
@@ -691,15 +697,10 @@ fn lane_dir(profile: &str, agent: &str, cli: Cli, task: Option<&str>) -> PathBuf
 }
 
 /// A line's own folder for temporary files, `lane-<the line's name>` beside the folders of the runtime's
-/// sessions on the private volume, so the sweep at start takes it too. `/tmp` of a ship is 16 MB and runs
-/// nothing: a build ends there, and OpenCode unpacks a library it loads there.
+/// sessions on the private volume, so the sweep at start takes it too.
 fn temp_place(line: &Path) -> std::io::Result<(Dir, String)> {
     let name = line.file_name().unwrap_or_default().to_string_lossy();
-    // A test binary's runs share one data folder and a line's name is the same in each: an OpenCode lane
-    // would find the files of an earlier run in its own folder.
-    #[cfg(test)]
-    let name = format!("{}-{name}", std::process::id());
-    Ok((Runtime::default().work_dir()?, format!("lane-{name}")))
+    Ok((run_dir()?, format!("lane-{name}")))
 }
 
 /// [`temp_place`] of `line`, made (0700) and held.
@@ -943,6 +944,9 @@ pub(super) fn prepare_antigravity_home(home: &Dir, rel: &Path) -> Result<(), Str
 /// `home` is the home's held folder and `rel` its name there. `folder` is the CLI's working folder by
 /// its real path (the platform resolves `/var` to `/private/var` on macOS, and no link is ever on the way).
 pub(super) fn prepare_claude_config(home: &Dir, rel: &Path, folder: &Path) -> Result<(), String> {
+    // Lines of one profile start side by side: a write made from an older read would drop their entries.
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let path = rel.join(".claude.json");
     // The account and the projects are in it: only «not there» is empty.
     let mut doc = match home.read(&path) {
@@ -2683,6 +2687,8 @@ impl Lanes {
                 Ok((lane, fresh))
             }
             Err(e) => {
+                // A fixed phrase, never a path or a secret.
+                eprintln!("lane: start: {e}");
                 self.mark(key, End::Unavailable);
                 Err(e)
             }

@@ -4,11 +4,8 @@
 //! - Never follows symlinks during measurement or cleanup.
 //! - Never reads file contents, logs file paths, or deletes anything inside
 //!   `HORNHOOF_PRIVATE_DIR`.
-//! - Only deletes identified expendable stale temp files created by `Store`
-//!   itself (`.<name>.tmp-<pid>-<counter>`) and explicitly allowlisted old
-//!   rotated diagnostics/cache under `APP_DATA_DIR` after an age threshold.
-//! - Never deletes secrets, tasks, assignments, user content, backups,
-//!   conversations, leases, or active CLI data.
+//! - Only deletes stale temp files created by `Store` itself
+//!   (`.<name>.tmp-<pid>-<counter>`) under `APP_DATA_DIR`.
 
 use std::collections::HashSet;
 use std::fs::{self, Metadata};
@@ -53,75 +50,6 @@ const MAX_WALK_DEPTH: usize = 64;
 /// Default age after which a `Store` temp file (`.<name>.tmp-<pid>-<n>`) is
 /// treated as stale and eligible for retention cleanup (10 minutes).
 pub(super) const DEFAULT_STALE_TEMP_AGE: Duration = crate::resources::STALE_TEMP_AGE;
-
-/// Default age after which rotated diagnostic files in `diagnostics/` or
-/// `logs/` become eligible for retention cleanup (14 days).
-pub(super) const DEFAULT_ROTATED_DIAGNOSTICS_AGE: Duration = Duration::from_secs(14 * 24 * 3600);
-
-/// Default age after which expendable cache files in `cache/` become eligible
-/// for retention cleanup (7 days).
-pub(super) const DEFAULT_CACHE_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
-
-/// Top-level or nested directory names whose contents must never be purged.
-const PROTECTED_DIRS: &[&str] = &[
-    "state",
-    "provider",
-    "providers",
-    "secrets",
-    "secret",
-    "keys",
-    "key",
-    "vault",
-    "tasks",
-    "task",
-    "assignments",
-    "assignment",
-    "backups",
-    "backup",
-    "saves",
-    "save",
-    "snapshots",
-    "snapshot",
-    "checkpoints",
-    "checkpoint",
-    "conversations",
-    "conversation",
-    "leases",
-    "lease",
-    "cli",
-    "codex",
-    "claude",
-    "opencode",
-    "kimi",
-    "antigravity",
-    "profiles",
-    "users",
-    "user",
-    "membership",
-    "machines",
-    "inbox",
-    "mailbox",
-    "documents",
-    "uploads",
-    "attachments",
-    "staging",
-    "work",
-    "active",
-    "schedules",
-    "schedule",
-    "operations",
-    "operation",
-    "goals",
-    "goal",
-    "team-log",
-    "credentials",
-    "credential",
-    "auth",
-    "tokens",
-    "token",
-    "sessions",
-    "session",
-];
 
 /// Top-level or nested directory names where even Store `.tmp-*` cleanup
 /// refuses to descend, protecting arbitrary CLI/user/secret/staging trees
@@ -179,71 +107,15 @@ const TEMP_CLEANUP_EXCLUDED_DIRS: &[&str] = &[
     "session",
 ];
 
-/// Substrings that disqualify any filename or subdirectory from
-/// diagnostics/cache deletion even if placed inside an allowlisted directory.
-const PROTECTED_NAME_KEYWORDS: &[&str] = &[
-    "secret",
-    "key",
-    "token",
-    "credential",
-    "password",
-    "passwd",
-    "oauth",
-    "cookie",
-    "sealed",
-    "backup",
-    "restore",
-    "save",
-    "state",
-    "snapshot",
-    "checkpoint",
-    "task",
-    "assignment",
-    "schedule",
-    "operation",
-    "conversation",
-    "lease",
-    "vault",
-    "session",
-    "profile",
-    "codex",
-    "claude",
-    "opencode",
-    "auth",
-    "private",
-    "ship",
-    "project",
-    "owner",
-    "membership",
-    "machine",
-    "inbox",
-    "team-log",
-    "mailbox",
-    "staging",
-    "user",
-    "document",
-    "upload",
-    "attachment",
-];
-
-/// File extensions that must never be deleted by diagnostics/cache retention.
-const PROTECTED_EXTENSIONS: &[&str] = &[
-    ".pem", ".key", ".p12", ".pfx", ".env", ".db", ".sqlite", ".sqlite3", ".sql",
-];
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RetentionPolicy {
     pub stale_temp_max_age: Duration,
-    pub rotated_diagnostics_max_age: Duration,
-    pub cache_max_age: Duration,
 }
 
 impl Default for RetentionPolicy {
     fn default() -> Self {
         Self {
             stale_temp_max_age: DEFAULT_STALE_TEMP_AGE,
-            rotated_diagnostics_max_age: DEFAULT_ROTATED_DIAGNOSTICS_AGE,
-            cache_max_age: DEFAULT_CACHE_AGE,
         }
     }
 }
@@ -251,8 +123,6 @@ impl Default for RetentionPolicy {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CleanupReport {
     pub removed_temp_files: u64,
-    pub removed_diagnostics_files: u64,
-    pub removed_cache_files: u64,
     pub freed_bytes: u64,
     pub skipped_entries: u64,
     pub scan_truncated: bool,
@@ -261,8 +131,6 @@ pub struct CleanupReport {
 impl CleanupReport {
     pub(super) fn removed_any(&self) -> bool {
         self.removed_temp_files > 0
-            || self.removed_diagnostics_files > 0
-            || self.removed_cache_files > 0
     }
 }
 
@@ -486,14 +354,6 @@ pub(super) fn measure_private_usage(
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum WalkZone {
-    Root,
-    StoreSubdir,
-    Diagnostics,
-    Cache,
-}
-
 /// The pass with `MAX_WALK_ENTRIES` that removes everything eligible.
 #[cfg(test)]
 pub(super) fn run_controlled_cleanup(
@@ -512,7 +372,6 @@ struct CleanupCtx<'a> {
     policy: &'a RetentionPolicy,
     now: SystemTime,
     entries_seen: usize,
-    maybe_empty_cache_dirs: Vec<(PathBuf, InodeId)>,
     /// The eligible files, removed once the whole walk is over, so that age alone decides which go first.
     eligible: Vec<Eligible>,
     report: CleanupReport,
@@ -521,95 +380,25 @@ struct CleanupCtx<'a> {
 struct Eligible {
     path: PathBuf,
     meta: Metadata,
-    bucket: CleanupBucket,
 }
 
-type RootCandidate = (u8, String, PathBuf, usize, WalkZone, Option<InodeId>);
+/// A folder of the data root, walked by itself: whether it is one of the Store's queues and documents, its
+/// name, path, depth and identity.
+type RootCandidate = (bool, String, PathBuf, usize, Option<InodeId>);
 
-fn classify_child_zone(zone: WalkZone, name: &str, lower: &str) -> Option<WalkZone> {
-    match zone {
-        WalkZone::Root => {
-            if lower == "diagnostics" || lower == "logs" {
-                Some(WalkZone::Diagnostics)
-            } else if lower == "cache" {
-                Some(WalkZone::Cache)
-            } else if name.starts_with('.') || TEMP_CLEANUP_EXCLUDED_DIRS.contains(&lower) {
-                None
-            } else {
-                Some(WalkZone::StoreSubdir)
-            }
-        }
-        WalkZone::StoreSubdir => {
-            if name.starts_with('.') || TEMP_CLEANUP_EXCLUDED_DIRS.contains(&lower) {
-                None
-            } else {
-                Some(WalkZone::StoreSubdir)
-            }
-        }
-        WalkZone::Diagnostics => {
-            if name.starts_with('.') || PROTECTED_DIRS.contains(&lower) || has_protected_name(name)
-            {
-                None
-            } else {
-                Some(WalkZone::Diagnostics)
-            }
-        }
-        WalkZone::Cache => {
-            if name.starts_with('.') || PROTECTED_DIRS.contains(&lower) || has_protected_name(name)
-            {
-                None
-            } else {
-                Some(WalkZone::Cache)
-            }
-        }
-    }
-}
-
-fn root_dir_priority(zone: WalkZone, lower: &str) -> u8 {
-    // Visit compact critical Store dirs (stale .tmp-*) first, then diagnostics/logs,
-    // then cache, then all remaining StoreSubdir/bulk trees.
-    match zone {
-        WalkZone::StoreSubdir if matches!(lower, "state" | "inbox" | "team-log") => 3,
-        WalkZone::Diagnostics => 2,
-        WalkZone::Cache => 1,
-        WalkZone::Root | WalkZone::StoreSubdir => 0,
-    }
-}
-
-fn classify_cleanup_file(
-    zone: WalkZone,
-    name: &str,
-    meta: &Metadata,
-    policy: &RetentionPolicy,
-    now: SystemTime,
-) -> Option<CleanupBucket> {
-    if is_store_temp_name(name) {
-        return is_old_enough(meta, now, policy.stale_temp_max_age).then_some(CleanupBucket::Temp);
-    }
-    match zone {
-        WalkZone::Diagnostics
-            if is_rotated_diagnostic_name(name)
-                && is_old_enough(meta, now, policy.rotated_diagnostics_max_age) =>
-        {
-            Some(CleanupBucket::Diagnostics)
-        }
-        WalkZone::Cache
-            if is_expendable_cache_name(name) && is_old_enough(meta, now, policy.cache_max_age) =>
-        {
-            Some(CleanupBucket::Cache)
-        }
-        _ => None,
-    }
+/// Git working copies, keys and the like belong to who holds them: not even a temporary file goes there.
+fn is_walked(name: &str, lower: &str) -> bool {
+    !name.starts_with('.') && !TEMP_CLEANUP_EXCLUDED_DIRS.contains(&lower)
 }
 
 fn scan_cleanup_subtree(
     ctx: &mut CleanupCtx<'_>,
-    start: (PathBuf, usize, WalkZone, Option<InodeId>),
+    start: (PathBuf, usize, Option<InodeId>),
     subtree_cap: usize,
     mut root_prioritized: Option<&mut Vec<RootCandidate>>,
 ) {
     let mut stack = vec![start];
-    while let Some((dir, depth, zone, expected_id)) = stack.pop() {
+    while let Some((dir, depth, expected_id)) = stack.pop() {
         if !verify_dir_identity(&dir, expected_id) {
             ctx.report.skipped_entries += 1;
             continue;
@@ -666,23 +455,16 @@ fn scan_cleanup_subtree(
                     continue;
                 }
                 let lower = name.to_ascii_lowercase();
-                let Some(nz) = classify_child_zone(zone, &name, &lower) else {
+                if !is_walked(&name, &lower) {
                     ctx.report.skipped_entries += 1;
                     continue;
-                };
-                if zone == WalkZone::Cache
-                    && nz == WalkZone::Cache
-                    && is_old_enough(&meta, ctx.now, ctx.policy.cache_max_age)
-                {
-                    ctx.maybe_empty_cache_dirs.push((path.clone(), dir_id));
                 }
-                if let Some(ref mut roots) = root_prioritized
-                    && zone == WalkZone::Root
-                {
-                    let priority = root_dir_priority(nz, &lower);
-                    roots.push((priority, lower, path, depth + 1, nz, Some(dir_id)));
-                } else {
-                    stack.push((path, depth + 1, nz, Some(dir_id)));
+                match root_prioritized {
+                    Some(ref mut roots) if depth == 0 => {
+                        let first = matches!(lower.as_str(), "state" | "inbox" | "team-log");
+                        roots.push((first, lower, path, depth + 1, Some(dir_id)));
+                    }
+                    _ => stack.push((path, depth + 1, Some(dir_id))),
                 }
                 continue;
             }
@@ -691,11 +473,11 @@ fn scan_cleanup_subtree(
                 ctx.report.skipped_entries += 1;
                 continue;
             }
-            let Some(bucket) = classify_cleanup_file(zone, &name, &meta, ctx.policy, ctx.now)
-            else {
-                continue;
-            };
-            ctx.eligible.push(Eligible { path, meta, bucket });
+            if is_store_temp_name(&name)
+                && is_old_enough(&meta, ctx.now, ctx.policy.stale_temp_max_age)
+            {
+                ctx.eligible.push(Eligible { path, meta });
+            }
         }
     }
 }
@@ -706,17 +488,13 @@ fn remove_oldest(ctx: &mut CleanupCtx<'_>, need: Option<u64>) {
     let mut eligible = std::mem::take(&mut ctx.eligible);
     eligible
         .sort_by(|a, b| (a.meta.modified().ok(), &a.path).cmp(&(b.meta.modified().ok(), &b.path)));
-    for Eligible { path, meta, bucket } in eligible {
+    for Eligible { path, meta } in eligible {
         if need.is_some_and(|need| ctx.report.freed_bytes >= need) {
             break;
         }
         if has_no_symlink_under(ctx.data_dir, &path) && safe_unlink_regular(&path, &meta) {
             ctx.report.freed_bytes = ctx.report.freed_bytes.saturating_add(meta.len());
-            match bucket {
-                CleanupBucket::Temp => ctx.report.removed_temp_files += 1,
-                CleanupBucket::Diagnostics => ctx.report.removed_diagnostics_files += 1,
-                CleanupBucket::Cache => ctx.report.removed_cache_files += 1,
-            }
+            ctx.report.removed_temp_files += 1;
         } else {
             ctx.report.skipped_entries += 1;
         }
@@ -737,9 +515,8 @@ pub(super) fn run_controlled_cleanup_with_cap(
 
 /// Runs a controlled retention pass strictly inside `data_dir`, enforcing a total
 /// entry budget `max_entries` split fairly across prioritized top-level subtrees so
-/// one bloated directory cannot starve cleanup of `state/`, `inbox/`, `diagnostics/`,
-/// or `cache/`. Of what the walk finds, the oldest files go first until `need` bytes
-/// are free; `None` removes all of it.
+/// one bloated directory cannot starve cleanup of `state/`, `inbox/` or `team-log/`. Of what the walk finds,
+/// the oldest files go first until `need` bytes are free; `None` removes all of it.
 pub(super) fn run_bounded_cleanup(
     data_dir: &Path,
     exclude_private: Option<&Path>,
@@ -776,14 +553,13 @@ pub(super) fn run_bounded_cleanup(
         policy,
         now,
         entries_seen: 0,
-        maybe_empty_cache_dirs: Vec::new(),
         eligible: Vec::new(),
         report: CleanupReport::default(),
     };
     let mut root_prioritized: Vec<RootCandidate> = Vec::new();
     scan_cleanup_subtree(
         &mut ctx,
-        (data_dir.to_path_buf(), 0, WalkZone::Root, Some(root_id)),
+        (data_dir.to_path_buf(), 0, Some(root_id)),
         max_entries,
         Some(&mut root_prioritized),
     );
@@ -791,7 +567,7 @@ pub(super) fn run_bounded_cleanup(
     // Highest priority first; deterministic tie-break by lowercase name.
     root_prioritized.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
     let mut remaining_dirs = root_prioritized.len();
-    for (_, _, path, depth, nz, id) in root_prioritized {
+    for (_, _, path, depth, id) in root_prioritized {
         if ctx.entries_seen >= max_entries {
             ctx.report.scan_truncated = true;
             break;
@@ -800,26 +576,12 @@ pub(super) fn run_bounded_cleanup(
         let share = (remaining_budget / remaining_dirs).max(1);
         let subtree_cap = ctx.entries_seen.saturating_add(share).min(max_entries);
         remaining_dirs -= 1;
-        scan_cleanup_subtree(&mut ctx, (path, depth, nz, id), subtree_cap, None);
+        scan_cleanup_subtree(&mut ctx, (path, depth, id), subtree_cap, None);
     }
 
     remove_oldest(&mut ctx, need);
 
-    // Remove nested cache subdirectories only if still real non-symlink dirs and completely empty.
-    for (dir, expected_id) in ctx.maybe_empty_cache_dirs.into_iter().rev() {
-        if has_no_symlink_under(data_dir, &dir) && verify_dir_identity(&dir, Some(expected_id)) {
-            let _ = fs::remove_dir(&dir);
-        }
-    }
-
     Ok(ctx.report)
-}
-
-#[derive(Debug, Clone, Copy)]
-enum CleanupBucket {
-    Temp,
-    Diagnostics,
-    Cache,
 }
 
 /// Verifies `path` still refers to the exact same regular, non-symlink,
@@ -983,46 +745,6 @@ fn is_store_temp_name(file: &str) -> bool {
     store_temp_target(file).is_some_and(|name| {
         !name.starts_with('.') && !name.contains(['/', '\\']) && !name.chars().any(char::is_control)
     })
-}
-
-fn has_protected_name(name: &str) -> bool {
-    if name.is_empty() || name.starts_with('.') {
-        return true;
-    }
-    let lower = name.to_ascii_lowercase();
-    if PROTECTED_EXTENSIONS.iter().any(|ext| lower.ends_with(ext)) {
-        return true;
-    }
-    PROTECTED_NAME_KEYWORDS.iter().any(|kw| lower.contains(kw))
-}
-
-/// Allowlist for old rotated diagnostic logs inside `diagnostics/` or `logs/`.
-/// Active logs (`server.log`, `app.diag`) are intentionally excluded.
-fn is_rotated_diagnostic_name(name: &str) -> bool {
-    if has_protected_name(name) {
-        return false;
-    }
-    let lower = name.to_ascii_lowercase();
-    for marker in [".log.", ".diag."] {
-        if let Some((prefix, tail)) = lower.rsplit_once(marker) {
-            if prefix.is_empty() || tail.is_empty() {
-                continue;
-            }
-            if tail == "old" || tail == "gz" {
-                return true;
-            }
-            let digits = tail.strip_suffix(".gz").unwrap_or(tail);
-            if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
-                return true;
-            }
-        }
-    }
-    false
-}
-
-/// Allowlist for expendable cache entries inside `cache/`.
-fn is_expendable_cache_name(name: &str) -> bool {
-    !has_protected_name(name)
 }
 
 #[cfg(test)]
