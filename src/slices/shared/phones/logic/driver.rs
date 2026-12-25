@@ -105,12 +105,16 @@ pub(super) async fn serve(
     };
     // What a phone that was stopped meanwhile answered is not given; a command that has gone is not said undone.
     if !bridge.lending.has(id, agent) {
-        let gone = changes && matches!(done, Ok(_) | Err(Error::Delivered));
-        return Err(if gone {
-            "outcome_unknown"
+        if changes && matches!(done, Ok(_) | Err(Error::Delivered)) {
+            return Err("outcome_unknown");
+        }
+        // The person's Stop is on the record; else another line of the agent released it, or the agent was removed.
+        let stopped = bridge.lending.registry.get(id).is_ok_and(|p| !p.lending);
+        return Err(code(if stopped {
+            Error::Stopped
         } else {
-            "phone_stopped"
-        });
+            Error::SessionGone
+        }));
     }
     done.map_err(code)
 }

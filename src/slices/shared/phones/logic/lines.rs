@@ -23,9 +23,12 @@ use std::{
     collections::HashMap,
     sync::{Arc, Mutex, MutexGuard},
 };
+use tokio::time::{Duration, Instant};
 
 /// The picture crosses to a joined computer in pieces of at most so many bytes: a reply of the door holds no more.
 pub(super) const PIECE: usize = 192 * 1024;
+/// How long a picture not taken to the end is kept: its line may have gone.
+const KEEP: Duration = Duration::from_secs(5 * 60);
 const APK_MAX: usize = 512 * 1024 * 1024;
 pub(super) const COMMAND_MAX: usize = 32 * 1024;
 
@@ -99,13 +102,14 @@ struct Kept {
     /// The running lines and the agent of each.
     open: agent_lines::Lines<String>,
     /// The picture a joined computer is taking in pieces, by agent and line.
-    shots: Mutex<HashMap<(String, String), Vec<u8>>>,
+    shots: Mutex<Shots>,
 }
+type Shots = HashMap<(String, String), (Instant, Vec<u8>)>;
 #[derive(Clone, Default)]
 pub(super) struct Lines(Arc<Kept>);
 
 impl Lines {
-    fn shots(&self) -> MutexGuard<'_, HashMap<(String, String), Vec<u8>>> {
+    fn shots(&self) -> MutexGuard<'_, Shots> {
         self.0.shots.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
@@ -309,7 +313,8 @@ pub(super) async fn of_machine(bridge: &Bridge, input: Value) -> Option<Value> {
     let from = ask["from"].as_u64().unwrap_or(0) as usize;
     if from > 0 {
         let mut shots = bridge.lines.shots();
-        let png = shots.get(&key).cloned().unwrap_or_default();
+        let png = shots.get(&key).map(|(_, png)| png.clone());
+        let png = png.unwrap_or_default();
         if from.saturating_add(PIECE) >= png.len() {
             shots.remove(&key);
         }
@@ -319,10 +324,11 @@ pub(super) async fn of_machine(bridge: &Bridge, input: Value) -> Option<Value> {
         Ok(Said::Json(body)) => json!({ "status": 200, "body": body }),
         Ok(Said::Png(png)) => {
             let first = piece(&png, 0);
-            // What a computer that went away never took to the end goes with the agent's next picture.
-            bridge.lines.shots().retain(|(agent, _), _| *agent != key.0);
+            let mut shots = bridge.lines.shots();
+            // What a computer that went away never took to the end goes with a later picture.
+            shots.retain(|_, (taken, _)| taken.elapsed() < KEEP);
             if png.len() > PIECE {
-                bridge.lines.shots().insert(key, png);
+                shots.insert(key, (Instant::now(), png));
             }
             first
         }

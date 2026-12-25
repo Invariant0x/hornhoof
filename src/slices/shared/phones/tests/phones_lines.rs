@@ -94,3 +94,62 @@ async fn a_phone_that_was_away_at_the_last_look_is_taken_when_it_is_back() {
     let (status, answer) = post(&bridge, &chat, of_phone("take")).await;
     assert_eq!((status, words(&answer).as_str()), (200, ""));
 }
+
+/// The same stand-in, with something done while the screen is pictured.
+fn pictured(bridge: &mut Bridge, then: impl Fn(&mut Vec<u8>) + Send + Sync + 'static) {
+    let stand = bridge.adb.mock.take().unwrap();
+    bridge.adb.mock = Some(std::sync::Arc::new(move |args: &[&str], stdin: &[u8]| {
+        let mut said = stand(args, stdin)?;
+        if args.contains(&"screencap") {
+            then(&mut said);
+        }
+        Ok(said)
+    }));
+}
+/// A picture that does not fit one piece.
+fn large(png: &mut Vec<u8>) {
+    let end = png.len() - 12;
+    png.splice(end..end, vec![0; lines::PIECE]);
+}
+/// What a joined computer is answered for a line of it: the size of the picture it is taking.
+async fn size_of(bridge: &Bridge, agent: &str, line: &str, from: usize) -> u64 {
+    let ask = json!({ "do": "screen", "phone": "Kitchen", "from": from });
+    let input = json!({ "agent": agent, "line": line, "ask": ask });
+    let said = lines::of_machine(bridge, input).await.unwrap();
+    said["body"]["size"].as_u64().unwrap()
+}
+
+#[tokio::test]
+async fn another_line_of_the_agent_leaves_the_picture_taken_in_pieces() {
+    let (_rig, mut bridge, _) = lines_of();
+    pictured(&mut bridge, large);
+    let whole = size_of(&bridge, "a1", "one", 0).await;
+    assert!(whole > lines::PIECE as u64);
+    size_of(&bridge, "a1", "two", 0).await;
+    assert_eq!(size_of(&bridge, "a1", "one", lines::PIECE).await, whole);
+}
+
+#[tokio::test]
+async fn a_picture_never_taken_to_the_end_is_not_kept_for_ever() {
+    let (_rig, mut bridge, [chat, _, _]) = lines_of();
+    pictured(&mut bridge, large);
+    size_of(&bridge, "a1", "one", 0).await;
+    assert_eq!(post(&bridge, &chat, of_phone("release")).await.0, 200);
+    tokio::time::pause();
+    tokio::time::advance(std::time::Duration::from_secs(600)).await;
+    tokio::time::resume();
+    size_of(&bridge, "a2", "other", 0).await;
+    assert_eq!(size_of(&bridge, "a1", "one", lines::PIECE).await, 0);
+}
+
+#[tokio::test]
+async fn a_release_by_another_line_is_not_said_to_be_the_persons_stop() {
+    let (_rig, mut bridge, [chat, _, _]) = lines_of();
+    assert_eq!(post(&bridge, &chat, of_phone("take")).await.0, 200);
+    let lending = bridge.lending.clone();
+    let phone = lending.registry.list().unwrap()[0].id.clone();
+    pictured(&mut bridge, move |_| lending.release(&phone, "a1"));
+    let (status, answer) = post(&bridge, &chat, of_phone("screen")).await;
+    let lost = "The phone is not yours any more. Take it again.";
+    assert_eq!((status, words(&answer).as_str()), (409, lost));
+}

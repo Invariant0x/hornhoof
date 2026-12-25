@@ -99,6 +99,8 @@ pub(super) struct Rig {
     names: Arc<registry::Names>,
 }
 pub(super) fn rig() -> Rig {
+    // A refusal names the member who holds the phone, and reading the name asks the catalog.
+    super::super::ensure_catalog();
     let rig = Rig {
         folder: super::super::resources().temp("phones-registry").unwrap(),
         stand: Stand::default(),

@@ -366,6 +366,7 @@ async fn a_command_that_is_running_is_cut_short_by_stop_release_and_pause() {
         ("shell", "release", "outcome_unknown"),
         ("shell", "pause", "outcome_unknown"),
         ("screen", "stop", "phone_stopped"),
+        ("screen", "release", "phone_session_gone"),
         ("screen", "pause", "unavailable"),
     ] {
         let rig = rig(HANGS);
@@ -378,7 +379,11 @@ async fn a_command_that_is_running_is_cut_short_by_stop_release_and_pause() {
         let then = async {
             until("the command to reach the phone", || rig.at("hung").exists()).await;
             match ends {
-                "stop" => lending.stop(&phone),
+                // As the person's Stop does: the record first, then nobody holds it.
+                "stop" => {
+                    lending.registry.set_lending(&phone, false).unwrap();
+                    lending.stop(&phone);
+                }
                 "release" => lending.release(&phone, "a1"),
                 _ => bridge.pause.set(true),
             }
