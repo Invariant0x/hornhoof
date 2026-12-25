@@ -13,7 +13,7 @@ const BOARD: &str = "task-turns";
 
 const BOARD_ACTS: &str = r#"
 An answer may carry several JSON blocks, one for each thing you do (a hire, another hire, a change of the board); each is taken by itself. Do everything asked in this very answer: another turn comes only with a new letter. What you say to people stands around the blocks, never inside them.
-You change the board as the captain does: answer with a JSON block {"action":"tasks","change":[{"id":"task id","remark":"what to redo and what came","reason":"where it stands, in plain words","files":["ID or name"]}],"add":[{"goalId":"sub-goal id","title":"…","detail":"…","acceptanceCriteria":"…","ownerIds":["member id"],"responsible":"person who answers for it, if not the usual one","after":["id of a task, or the number of one added here"],"code":false,"files":["ID or name"]}],"goals":[{"id":"…","title":"…","reason":"…"}],"lookInHours":24}. "lookInHours" brings the board back to its keeper then; goals are the first officer's. The ids are in "team"; each added task has at least one of them in ownerIds, and code is true when it changes the project's code."#;
+You change the board as the captain does: answer with a JSON block {"action":"tasks","change":[{"id":"task id","status":"done or cancelled, only when it is so","remark":"what to redo and what came","reason":"where it stands, in plain words","files":["ID or name"]}],"add":[{"goalId":"sub-goal id","title":"…","detail":"…","acceptanceCriteria":"…","ownerIds":["member id"],"responsible":"person who answers for it, if not the usual one","after":["id of a task, or the number of one added here"],"code":false,"files":["ID or name"]}],"goals":[{"id":"…","title":"…","reason":"…"}],"lookInHours":24}. "lookInHours" brings the board back to its keeper then; goals are the first officer's. The ids are in "team"; each added task has at least one of them in ownerIds, and code is true when it changes the project's code. A person's word that their task is done is enough: set its status to done."#;
 
 const LONG_LETTER: &str = "\n[The rest did not fit: a letter holds 16 KB, hand a long one over as a file (HORNHOOF_FILES).]";
 
@@ -79,6 +79,7 @@ pub(in super::super) async fn context(
     let who = crew_principal(agent, agent);
     let (_, crew) = group(state, CREW_ID, &who).await.ok()?;
     let agent_id = agent.to_owned();
+    let people: Vec<String> = humans(&crew).map(|(id, _)| id.to_owned()).collect();
     let officer = state.officer().as_deref() == Some(agent);
     let boards = officer || state.keeper().as_deref() == Some(agent);
     let officers = boards.then(|| crew.clone());
@@ -100,15 +101,20 @@ pub(in super::super) async fn context(
             get("shared/assignments"),
             at_work.as_deref(),
         );
+        let people = match officers {
+            Some(_) => Vec::new(),
+            None => super::super::memory::of_people(&people, get("shared/assignments")),
+        };
         let team = officers
             .map(|crew| super::super::memory::team(&crew, get("shared/assignments"), &waits));
-        Some((project, team))
+        Some(((project, people), team))
     })
     .await
     .ok()
     .flatten()
     .unzip();
     let team = team.flatten();
+    let (project, people) = project.unzip();
     let private = batch
         .one_person()
         .is_some_and(|person| batch.scope == format!("direct:{person}"));
@@ -153,6 +159,9 @@ pub(in super::super) async fn context(
     }
     if let Some(team) = team {
         data["team"] = team;
+    }
+    if let Some(people) = people.filter(|p| !p.is_empty()) {
+        data["peopleTasks"] = Value::Array(people);
     }
     data["peers"]=Value::Array(crew["members"].as_array().into_iter().flatten()
        .filter(|m|m["kind"]=="agent" && m["id"]!=agent && m["excluded"].is_null())
@@ -1209,6 +1218,7 @@ fn acts() -> String {
     "Your answer ends the turn: nothing you write after it reaches anyone, not even when a command you left running ends.
 To say something to the captain from any turn: {\"action\":\"captain\",\"text\":\"…\"}.
 To write to anybody privately, a colleague or a person: {\"action\":\"direct\",\"to\":\"name, several names or @all\",\"text\":\"…\"}; a colleague's answer comes back to you, a person writes when they do.
+What only a person can do goes on the board as their task: {\"action\":\"tasks\",\"add\":[{\"title\":\"…\",\"detail\":\"…\",\"ownerIds\":[\"the person's name\"]}]}, and their word that it is done closes it: {\"action\":\"tasks\",\"change\":[{\"id\":\"id from peopleTasks\",\"status\":\"done\"}]}; both go beside your words.
 Where nothing needs saying (a reaction, a thanks, a line others have answered), answer with only {\"action\":\"silent\"} and nobody gets a message."
         .to_owned()
 }

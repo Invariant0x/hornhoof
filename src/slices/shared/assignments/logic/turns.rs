@@ -165,7 +165,11 @@ fn with_facts(mut letter: Value, board: &Value, task: &Value, crew: &Value) -> V
     letter
 }
 
-fn aboard<'a>(crew: &'a Value, id: &str, excluded: &BTreeSet<String>) -> Option<&'a Value> {
+pub(super) fn aboard<'a>(
+    crew: &'a Value,
+    id: &str,
+    excluded: &BTreeSet<String>,
+) -> Option<&'a Value> {
     rows(crew, "members")
         .find(|m| m["id"] == id && m["kind"] == "agent" && m["subscriptionId"].is_string())
         .filter(|_| !excluded.contains(id))

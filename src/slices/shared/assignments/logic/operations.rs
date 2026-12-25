@@ -202,7 +202,7 @@ fn keep_result(task: &str, answer: &Value) -> Result<Option<String>, OperationEr
     }
 }
 
-/// A change of the board from an answer of its keeper or of the first officer, which the mailbox has cut out.
+/// A change of the board from an agent's answer, which the mailbox has cut out.
 fn officer_says(input: &Value) -> Result<Value, OperationError> {
     let agent = text(&input["agent"], "agent")?;
     let answer = text(&input["answer"], "answer")?;
@@ -213,11 +213,9 @@ fn officer_says(input: &Value) -> Result<Value, OperationError> {
         .cloned()
         .unwrap_or_default();
     let excluded = app_core::exclusion::excluded();
-    let officer = documents::officer_of(&crew);
-    let members = crew["members"].as_array().into_iter().flatten();
-    let keeper = documents::keeper_of(members, |id| excluded.contains(id), officer);
-    let goals = officer == Some(agent);
-    if !goals && keeper != Some(agent) {
+    let goals = documents::officer_of(&crew) == Some(agent);
+    // Every agent aboard changes the board; its goals stay the first officer's.
+    if !goals && turns::aboard(&crew, agent, &excluded).is_none() {
         return Err(OperationError::Forbidden);
     }
     let now = app_core::clock::now_ms().max(1);

@@ -2551,7 +2551,7 @@ pub(super) async fn complete_inner(
     settle_complete(state, recipient, doc, claim_id, &response_text, now).await
 }
 
-/// The officer's or the keeper's change of the board: whether it was written, and what the board refused, empty when it
+/// An agent's change of the board: whether it was written, and what the board refused, empty when it
 /// took all.
 async fn change_board(agent: &str, act: &str) -> (bool, String) {
     let who = app_platform::documents::crew_principal(agent, agent);
@@ -2697,9 +2697,13 @@ async fn settle_complete(
         let step = json!({ "do": "said", "text": text, "ownersWord": owners });
         said = hire_step(state, step).await;
     }
-    // A task manager who is not the officer changes the board too: that is all of their answer that is taken.
+    let work = letters
+        .iter()
+        .any(|l| leased.contains(&l.id) && work_task(l).is_some());
+    // Anybody who is not the officer changes the board too; on the turn of a task what they add is the task's own,
+    // and only the board's keeper changes it from there.
     if !officer
-        && state.keeper().as_deref() == Some(recipient)
+        && (!work || state.keeper().as_deref() == Some(recipient))
         && let Some((words, _)) =
             app_platform::blocks::cut(text, |v| v["action"] == "tasks", &["\"tasks\""])
     {
@@ -2770,9 +2774,6 @@ async fn settle_complete(
     }
     let mut refused = String::new();
     // On the turn of a task what it asks others to do is the task's own.
-    let work = letters
-        .iter()
-        .any(|l| leased.contains(&l.id) && work_task(l).is_some());
     let (act, adds) = match said["tasks"].as_str() {
         Some(act) if work => groups::turn::apart(act),
         act => (act.map(str::to_owned), None),
@@ -2801,7 +2802,8 @@ async fn settle_complete(
     }
     // Blocks alone that nothing above could tell of still answer.
     let silent;
-    if text.is_empty() && said["text"] == "" && !words.is_empty() {
+    // To a letter of the machinery itself nobody waits for a word.
+    if text.is_empty() && said["text"] == "" && !words.is_empty() && !scope.starts_with("system:") {
         silent = no_words();
         text = &silent;
     }
