@@ -245,6 +245,14 @@ pub enum Command {
         data: String,
         done: Option<String>,
     },
+    /// From a computer the ship has disconnected: a chunk of the work its copy of `task` still has, as in
+    /// `Package`.
+    Farewell {
+        task: String,
+        offset: u64,
+        data: String,
+        done: Option<String>,
+    },
     /// A chunk of the picture a machine took for its order `order` (a capture): base64, in order from offset 0, at most `UP_CHUNK` bytes each; the order is
     /// answered after the last one, by a Reply that names the picture.
     Frame {
@@ -268,6 +276,7 @@ impl Command {
             Self::Answer { .. } => "answer",
             Self::Fetch { .. } => "fetch",
             Self::Package { .. } => "package",
+            Self::Farewell { .. } => "farewell",
             Self::Frame { .. } => "frame",
             Self::Leave => "leave",
         }

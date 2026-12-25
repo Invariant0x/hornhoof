@@ -23,7 +23,7 @@ fn joined_file(root: &Fixture) -> Option<String> {
 #[test]
 fn the_declared_command_is_machines_with_door_and_join() {
     assert_eq!(owner_cli::COMMAND.name, "machines");
-    assert_eq!(owner_cli::COMMAND.subcommands, ["door", "join"]);
+    assert_eq!(owner_cli::COMMAND.subcommands, ["door", "gone", "join"]);
     assert_eq!(
         facts::FACTS.owner_command.map(|command| command.name),
         Some("machines")

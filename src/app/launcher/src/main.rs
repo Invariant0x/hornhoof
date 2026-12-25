@@ -8,7 +8,9 @@ mod join;
 mod lifecycle;
 #[cfg(unix)]
 mod phones_adb;
+mod schedule;
 mod storage_cmd;
+mod tidy;
 
 use hornhoof_resources::{limits, wizard};
 
@@ -122,6 +124,9 @@ fn restart_locked(d: &dyn Docker, root: &Path) -> Result<()> {
 
 fn deploy(d: &dyn Docker, root: &Path, limits: &Limits) -> Result<()> {
     let _lock = lock()?;
+    // Installed by hand: the installation may get a captain, and nothing clears it on its own. First, so that
+    // a clearing that had begun takes nothing of an installation that breaks half way.
+    tidy::disarm(&host_os::app_data_dir()?);
     lifecycle::install(d, root, limits)?;
     keep_one_kit(root);
     #[cfg(unix)]
@@ -174,6 +179,7 @@ fn join_locked(d: &dyn Docker, root: &Path, words: &[&str]) -> Result<()> {
     if let Ok(lifecycle::Standing::SameImage) = lifecycle::standing(d, root) {
         keep_one_kit(root);
     }
+    tidy::arm(&host_os::app_data_dir()?);
     // A colleague's computer is set up this way, and its phones are the ones they bring.
     #[cfg(unix)]
     phones_adb::after_install(container);
@@ -198,6 +204,7 @@ fn remove_locked(
 ) -> Result<()> {
     let _lock = lock()?;
     lifecycle::remove(d, delete_data, confirm)?;
+    tidy::disarm(&host_os::app_data_dir()?);
     // The last installation takes the image with it.
     if !lifecycle::any_installed(d)? {
         lifecycle::forget_kit(root);
@@ -206,10 +213,16 @@ fn remove_locked(
     phones_adb::after_remove(docker::instance());
     // The launcher runs from this folder: Unix lets it go, Windows does not, so there its installer removes it.
     #[cfg(unix)]
-    if !lifecycle::any_installed(d)?
-        && std::fs::remove_dir_all(host_os::app_data_dir()?.join("kits")).is_ok()
-    {
-        println!("Removed the downloaded kit.");
+    if !lifecycle::any_installed(d)? {
+        let kits = host_os::app_data_dir()?.join("kits");
+        let kits = kits.canonicalize().unwrap_or(kits);
+        storage_cmd::drop_kits(&kits, root.parent());
+        let own = root.parent().filter(|kit| kit.starts_with(&kits));
+        if own.is_some_and(|kit| std::fs::remove_dir_all(kit).is_ok()) {
+            println!("Removed the downloaded kit.");
+        }
+        // Only when nothing is in it.
+        let _ = std::fs::remove_dir(&kits);
     }
     Ok(())
 }
@@ -409,11 +422,26 @@ fn run(args: &[String]) -> Result<()> {
         return Ok(());
     }
 
+    // The scheduled run names its instance, and runs from a copy of its own, not from a kit.
+    if let ["tidy", instance] = args.as_slice() {
+        docker::select_full(instance)?;
+        let real = RealDocker::find()?;
+        ensure_local_endpoint(&real)?;
+        let _lock = lock()?;
+        let phones = || {
+            #[cfg(unix)]
+            phones_adb::after_remove(docker::instance());
+        };
+        return tidy::run(&real, &host_os::app_data_dir()?, &phones, &|label| {
+            schedule::never(label)
+        });
+    }
     docker::select_instance()?;
     let root = kit_root()?;
     let real = RealDocker::find()?;
     let d: &dyn Docker = &real;
     ensure_local_endpoint(d)?;
+    let _kit = storage_cmd::hold_kit(&root);
     match args.as_slice() {
         [] => interactive(d, &root),
         ["install", rest @ ..] => {

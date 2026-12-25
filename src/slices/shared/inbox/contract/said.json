@@ -112,8 +112,7 @@
   "Task": { "ru": "Задача", "pt-BR": "Tarefa" },
   "Duty engineer": { "ru": "Дежурный инженер", "pt-BR": "Engenheiro de plantão" },
   "tasks: {}": { "ru": "задач: {}", "pt-BR": "tarefas: {}" },
-  "Joining: {} (subscription {})": { "ru": "Присоединятся: {} (подписка {})", "pt-BR": "Entram: {} (assinatura {})" },
-  "Joining: {}": { "ru": "Присоединятся: {}", "pt-BR": "Entram: {}" },
+  "Roles: {}": { "ru": "Роли: {}", "pt-BR": "Funções: {}" },
   "To start, answer yes.": { "ru": "Чтобы начать, ответьте: да.", "pt-BR": "Para começar, responda: sim." },
   "The agent's background turn failed ({})": { "ru": "Сбой фоновой обработки агента ({})", "pt-BR": "Falha no trabalho em segundo plano do agente ({})" },
   "Could not confirm the background answer": { "ru": "Не удалось подтвердить фоновый ответ", "pt-BR": "Não foi possível confirmar a resposta em segundo plano" }

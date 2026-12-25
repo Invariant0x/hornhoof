@@ -5,7 +5,6 @@
 //! platform-tools in Hornhoof's own folder (the owner's permission of 22 December, decisions/FEATURES.md).
 
 use sha2::{Digest, Sha256};
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -73,13 +72,6 @@ fn label(instance: &str) -> String {
     format!("app.hornhoof.{instance}.adb")
 }
 
-fn plist_path(computer: &Computer, instance: &str) -> PathBuf {
-    computer
-        .home
-        .join("Library/LaunchAgents")
-        .join(format!("{}.plist", label(instance)))
-}
-
 /// Where this installation keeps the platform-tools it downloaded.
 fn own_folder(computer: &Computer, instance: &str) -> PathBuf {
     computer
@@ -133,47 +125,6 @@ fn fetch((url, sha256): (&str, &str), into: &Path) -> Option<()> {
     .then_some(())
 }
 
-fn plist(instance: &str, adb: &str) -> String {
-    let adb = adb.replace('&', "&amp;").replace('<', "&lt;");
-    let label = label(instance);
-    format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key>
-  <string>{label}</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>/bin/sh</string>
-    <string>-c</string>
-    <string>{WHEN_NONE_LISTENS}</string>
-    <string>{adb}</string>
-  </array>
-  <key>RunAtLoad</key>
-  <true/>
-  <key>StartInterval</key>
-  <integer>30</integer>
-  <key>AbandonProcessGroup</key>
-  <true/>
-</dict>
-</plist>
-"#
-    )
-}
-
-/// The user's own launchd domain: the owner of the home folder.
-fn domain(computer: &Computer) -> std::io::Result<String> {
-    Ok(format!("gui/{}", std::fs::metadata(computer.home)?.uid()))
-}
-
-fn launchctl(computer: &Computer, args: &[&str]) -> bool {
-    Command::new(computer.launchctl)
-        .args(args)
-        .output()
-        .is_ok_and(|out| out.status.success())
-}
-
 pub fn install(computer: &Computer, instance: &str) -> String {
     let found = computer.adb.iter().find(|path| Path::new(path).is_file());
     let Some(adb) = found
@@ -183,20 +134,13 @@ pub fn install(computer: &Computer, instance: &str) -> String {
         return "Phones are not available on this computer: no ADB was found. Everything else is installed."
             .into();
     };
-    let path = plist_path(computer, instance);
-    let started = domain(computer).and_then(|domain| {
-        std::fs::create_dir_all(computer.home.join("Library/LaunchAgents"))?;
-        std::fs::write(&path, plist(instance, &adb))?;
-        // What an earlier installation loaded goes first; there may be nothing to unload.
-        launchctl(
-            computer,
-            &["bootout", &format!("{domain}/{}", label(instance))],
-        );
-        Ok(launchctl(
-            computer,
-            &["bootstrap", &domain, &path.to_string_lossy()],
-        ))
-    });
+    let started = crate::schedule::launchd_load(
+        computer.home,
+        computer.launchctl,
+        &label(instance),
+        &["/bin/sh", "-c", WHEN_NONE_LISTENS, &adb],
+        30,
+    );
     match started {
         Ok(true) => "Phones: ADB starts when you log in and again if it stops.".into(),
         Ok(false) => {
@@ -214,18 +158,8 @@ pub fn remove(computer: &Computer, instance: &str) -> Result<(), String> {
         std::fs::remove_dir_all(&tools)
             .map_err(|e| format!("Cannot remove {}: {e}", tools.display()))?;
     }
-    let path = plist_path(computer, instance);
-    if !path.exists() {
-        return Ok(());
-    }
-    let cannot = |e: std::io::Error| format!("Cannot remove {}: {e}", path.display());
-    let domain = domain(computer).map_err(cannot)?;
-    // Not loaded is as good as unloaded.
-    launchctl(
-        computer,
-        &["bootout", &format!("{domain}/{}", label(instance))],
-    );
-    std::fs::remove_file(&path).map_err(cannot)
+    crate::schedule::launchd_unload(computer.home, computer.launchctl, &label(instance))
+        .map_err(|e| format!("Cannot stop looking after ADB: {e}"))
 }
 
 #[cfg(test)]

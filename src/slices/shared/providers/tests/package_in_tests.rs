@@ -234,3 +234,32 @@ async fn the_reading_of_a_chat_keeps_the_word_that_the_task_is_the_ships() {
         (&true.into(), &"t1".into())
     );
 }
+
+/// A computer the ship put out sends the task's branch: what the copy holds off it is not put on the task.
+#[tokio::test]
+async fn the_copy_stands_on_main() {
+    let (scene, ship, copy, lent) = scene("package-left");
+    let home = scene.path().join("home");
+    scene.sub_create("mail", 0o700).unwrap();
+    let mail = scene.lend("mail").unwrap();
+    git(&ship, &["branch", "main"]);
+    apply(&lent, &home, "t1", &own_package(&ship))
+        .await
+        .unwrap();
+    let work = commit(&copy, "b.txt");
+    git(&copy, &["switch", "-q", "main"]);
+    leave_in(&lent, &mail, &home, "t1").await.unwrap();
+    assert_eq!(mail.read_to_string("head").unwrap(), work);
+    assert!(mail.exists("clean"));
+
+    std::fs::write(copy.join("draft.txt"), "not committed\n").unwrap();
+    leave_in(&lent, &mail, &home, "t1").await.unwrap();
+    assert!(!mail.exists("clean"), "the copy stays");
+    assert_eq!(git(&copy, &["rev-parse", "task-t1"]), work);
+
+    git(&copy, &["switch", "-q", "task-t1"]);
+    leave_in(&lent, &mail, &home, "t1").await.unwrap();
+    assert!(mail.exists("clean"));
+    let sent = mail.read_to_string("head").unwrap();
+    assert_eq!(git(&copy, &["rev-parse", &format!("{sent}^")]), work);
+}

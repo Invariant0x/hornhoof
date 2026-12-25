@@ -46,6 +46,9 @@ mod options;
 #[path = "profiles.rs"]
 mod profiles;
 pub(super) use profiles::forget_ship;
+pub(super) async fn leave_task(task: &str) -> Result<(), &'static str> {
+    lane::package_in::leave(task).await
+}
 #[path = "rates.rs"]
 mod rates;
 mod replay;

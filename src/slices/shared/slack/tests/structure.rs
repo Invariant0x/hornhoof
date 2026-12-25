@@ -208,10 +208,13 @@ async fn one_press_makes_a_private_channel_per_department_and_the_threads_of_eac
 #[tokio::test]
 async fn the_channel_of_the_lounge_starts_empty_and_a_department_brings_its_last_lines() {
     let stand = two_departments();
-    lock(&stand.people.groups).retain(|(key, _)| key != "group:design");
     lock(&stand.people.groups).push(("group:crew".into(), "Crew lounge".into()));
     stand.people.may_join("anna", "group:crew", Some(true));
-    assert_eq!(press(&stand).await, (200, json!({ "created": 2 })));
+    stand.fake.then(
+        "conversations.create",
+        Ok(json!({ "ok": true, "channel": { "id": "C3" } })),
+    );
+    assert_eq!(press(&stand).await, (200, json!({ "created": 3 })));
     let started = stand.engine.read(|s| {
         let channels = s.channels.values();
         let mut all: Vec<_> = channels
@@ -224,6 +227,7 @@ async fn the_channel_of_the_lounge_starts_empty_and_a_department_brings_its_last
         started.ok(),
         Some(vec![
             ("group:crew".into(), false),
+            ("group:design".into(), true),
             ("group:ops".into(), true)
         ])
     );

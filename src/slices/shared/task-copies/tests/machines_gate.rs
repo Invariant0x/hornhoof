@@ -41,7 +41,10 @@ fn the_contract_lets_machines_call_the_four_operations_as_its_service_account_an
         if op == "path_of" {
             // F91: asked as the crew member whose turn goes to a computer of the fleet.
             assert!(named && rule.get("serviceActors").is_none(), "{op}");
-        } else if matches!(op.as_str(), "open_received" | "drop_received") {
+        } else if matches!(
+            op.as_str(),
+            "open_received" | "received_tasks" | "drop_received"
+        ) {
             assert!(named && rule.get("serviceActors").is_none(), "{op}");
         } else if op == "forget_ship" {
             // F101: a computer the ship has put out forgets the ship's copies.

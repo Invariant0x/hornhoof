@@ -747,7 +747,11 @@ async fn the_first_word_under_the_nick_binds_the_id_and_from_then_on_the_id_coun
     w.feed(vec![from(1, 501, "Eve_A", "/start")]).await;
     assert_eq!(w.state().links["eve"].telegram_id, 501);
     w.run().await;
-    assert!(w.bot.sent().is_empty(), "start is not a letter");
+    assert!(
+        w.company.calls_to("/send").is_empty(),
+        "start is not a letter"
+    );
+    assert_eq!(w.bot.sent().len(), 1, "it is greeted");
     // Renamed: still theirs. The old nick taken by somebody else: a stranger.
     w.feed(vec![
         from(2, 501, "eve_new", "hello"),

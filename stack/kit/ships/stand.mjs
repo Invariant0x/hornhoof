@@ -133,7 +133,7 @@ function work(token) {
   const ctl = (() => { try { return JSON.parse(fs.readFileSync("/io/ctl.json", "utf8")); } catch { return {}; } })();
   const id = token.replace("#", "");
   const lines = [`mkdir -p "$HOME/work" && head -c ${ctl.bytes ?? 200000} /dev/urandom > "$HOME/work/${id}.bin"`];
-  if (ctl.hog) lines.push(`node -e 'const held=[];for(let i=0;i<${ctl.hog};i++)held.push(Buffer.alloc(1048576,1));setTimeout(()=>{},${(ctl.hold ?? 20) * 1000})'`);
+  if (ctl.hog) lines.push(`/usr/local/bin/node -e 'const held=[];for(let i=0;i<${ctl.hog};i++)held.push(Buffer.alloc(1048576,1));setTimeout(()=>{},${(ctl.hold ?? 20) * 1000})'`);
   return lines.join(" && ");
 }
 
@@ -157,7 +157,9 @@ function model() {
       const ran = messages.slice(last + 1).some((m) => m.role === "tool");
       const call = asked.tools?.length && token && !ran;
       const content = call ? null : token ? `Done ${tokens.join(" ")}.` : "OK";
-      if (asked.tools?.length) for (const one of tokens) note("turns.jsonl", { ship: +request.url.split("/")[1], token: one, phase: call ? "asked" : "answered", full: /\[The (ship|computer)'s disk is [^\]]*\]/.exec(said)?.[0] });
+      // What the command said, when it said something: a turn whose program did not run proves nothing.
+      const result = ran ? text(messages.findLast((m) => m.role === "tool").content).slice(-300) : "";
+      if (asked.tools?.length) for (const one of tokens) note("turns.jsonl", { ...(result ? { result } : {}), ship: +request.url.split("/")[1], token: one, phase: call ? "asked" : "answered", full: /\[The (ship|computer)'s disk is [^\]]*\]/.exec(said)?.[0] });
       const tools = call && [{ index: 0, id: `call_${Date.now()}`, type: "function", function: { name: "bash", arguments: JSON.stringify({ command: work(token), description: "work" }) } }];
       const finish = tools ? "tool_calls" : "stop";
       const base = { id: `c${Date.now()}`, created: Math.floor(Date.now() / 1000), model: "stub-1" };

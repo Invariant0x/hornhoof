@@ -441,7 +441,7 @@ fn an_unfit_answer_is_written_at_the_hire_and_not_asked_again() {
 fn the_officer_is_told_how_to_order_a_hire_on_the_listed_subscriptions() {
     let told = instruction(&crew());
     assert!(told.starts_with("You are here to find out what the captain wants"));
-    assert!(told.contains("somebody is needed"));
+    assert!(told.contains("A wish for people is hires"));
     assert!(told.contains(r#"{"action":"hire","role":"job title"#));
     let now = news(&crew());
     let listed: Value = serde_json::from_str(now.lines().last().unwrap()).unwrap();

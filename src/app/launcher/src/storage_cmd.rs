@@ -36,7 +36,19 @@ pub fn drop_other_kits(kits: &Path, root: &Path) {
         return;
     }
     let _ = std::fs::remove_file(root.join(crate::integrity::IMAGE_FILE));
-    let Ok(entries) = std::fs::read_dir(&kits) else {
+    drop_kits(&kits, Some(&own));
+}
+
+/// The mark of a kit, held shared by a launcher for as long as it runs from it: nothing takes that kit away.
+pub fn hold_kit(root: &Path) -> Option<std::fs::File> {
+    let mark = std::fs::File::open(root.parent()?.join(".complete")).ok()?;
+    mark.try_lock_shared().ok()?;
+    Some(mark)
+}
+
+/// Every unpacked kit but `keep` that no launcher holds: up to several installations share the folder.
+pub fn drop_kits(kits: &Path, keep: Option<&Path>) {
+    let Ok(entries) = std::fs::read_dir(kits) else {
         return;
     };
     for entry in entries.flatten() {
@@ -44,7 +56,11 @@ pub fn drop_other_kits(kits: &Path, root: &Path) {
         let unpacked = name
             .to_str()
             .is_some_and(|n| n.len() == 64 && n.bytes().all(|b| b.is_ascii_hexdigit()));
-        if unpacked && kit != own && entry.file_type().is_ok_and(|t| t.is_dir()) {
+        if unpacked && Some(kit.as_path()) != keep && entry.file_type().is_ok_and(|t| t.is_dir()) {
+            let mark = std::fs::File::open(kit.join(".complete")).ok();
+            if mark.as_ref().is_some_and(|mark| mark.try_lock().is_err()) {
+                continue;
+            }
             // The mark first: a copy that goes only in part is unpacked anew.
             let _ = std::fs::remove_file(kit.join(".complete"));
             let _ = std::fs::remove_dir_all(&kit);
@@ -308,6 +324,13 @@ mod tests {
         let archive = own.join("top").join(crate::integrity::IMAGE_FILE);
         std::fs::create_dir_all(archive.parent().unwrap()).unwrap();
         std::fs::write(&archive, "loaded").unwrap();
+        // Another installation's launcher runs from the old one: it stays.
+        std::fs::write(old.join(".complete"), "").unwrap();
+        let held = hold_kit(&old.join("top"));
+        assert!(held.is_some());
+        drop_other_kits(&kits, &own.join("top"));
+        assert!(old.exists());
+        drop(held);
         drop_other_kits(&kits, &own.join("top"));
         assert!(own.exists() && other.exists() && !old.exists());
         assert!(!archive.exists(), "Docker has it");

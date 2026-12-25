@@ -10,7 +10,7 @@ use super::hand_in::{GIT, MAX_BUNDLE, bundled, head_of, line_of};
 use super::{Lanes, lanes_root};
 use app_platform::operations::OperationError;
 use serde_json::{Value, json};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// What stands in the task's `mail` folder: the ship's package, the work's bundle for the ship with its
 /// head's name, and the mark that nothing in the copy is left uncommitted.
@@ -110,6 +110,91 @@ pub(in super::super) async fn give(
     Ok(())
 }
 
+/// The ship put this computer out: what the copy of `task` has and the ship has not, uncommitted changes
+/// too, is committed to the task's branch and put into `mail` as after a turn. No [`CLEAN`] mark: the copy
+/// holds more than that, and stays.
+pub(in super::super) async fn leave(task: &str) -> Result<(), &'static str> {
+    let part = |part| lend(&json!({ "taskId": task }), part).map_err(|_| "copies_unavailable");
+    let (copy, mail) = (part("copy")?, part("mail")?);
+    for stale in [BUNDLE, HEAD, CLEAN] {
+        if mail.exists(stale) {
+            mail.remove_file(stale).map_err(|_| "storage")?;
+        }
+    }
+    // Never made: nothing of anybody's is in it.
+    if have(&copy).is_none() {
+        return mail.write(CLEAN, b"", 0o600).map_err(|_| "storage");
+    }
+    let home = Home::new()?;
+    leave_in(&copy, &mail, &home.path, task).await
+}
+
+pub(in super::super) async fn leave_in(
+    copy: &Lent,
+    mail: &Lent,
+    home: &Path,
+    task: &str,
+) -> Result<(), &'static str> {
+    commit_left(copy, home, task).await?;
+    give(copy, mail, home, task).await
+}
+
+/// Everything uncommitted, onto the task's branch when the copy stands on it. A copy that stands elsewhere
+/// (the base, after a merge) has a tree that is not the task's: nothing of it is put on the task.
+async fn commit_left(copy: &Lent, home: &Path, task: &str) -> Result<(), &'static str> {
+    let head = git(
+        copy,
+        home,
+        &["rev-parse", "--symbolic-full-name", "HEAD"],
+        Vec::new(),
+    )
+    .await?;
+    let on_task = head.trim_ascii_end() == format!("refs/heads/task-{task}").as_bytes();
+    if !on_task {
+        return Ok(());
+    }
+    git(copy, home, &["add", "-A"], Vec::new()).await?;
+    if clean(copy, home).await? {
+        return Ok(());
+    }
+    let commit = [
+        "-c",
+        "user.name=Hornhoof",
+        "-c",
+        "user.email=hornhoof@localhost",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-q",
+        "-m",
+        "Unfinished work of a disconnected computer",
+    ];
+    git(copy, home, &commit, Vec::new()).await.map(drop)
+}
+
+/// A home of Git's own, gone with its holder.
+struct Home {
+    root: super::super::super::Dir,
+    name: String,
+    path: PathBuf,
+}
+
+impl Home {
+    fn new() -> Result<Self, &'static str> {
+        let root = lanes_root().map_err(|_| "storage")?;
+        let name = format!("{}-{}", super::hand_in::HOME, task_copy::new_token());
+        root.create_dir_all(&name, 0o700).map_err(|_| "storage")?;
+        let path = root.path().join(&name);
+        Ok(Self { root, name, path })
+    }
+}
+
+impl Drop for Home {
+    fn drop(&mut self) {
+        let _ = self.root.remove_dir_all(&self.name);
+    }
+}
+
 impl Lanes {
     /// [`take`] or (`after` the turn) [`give`] for a turn on a received task, with a home of Git's own.
     pub(in super::super) async fn received(
@@ -119,17 +204,12 @@ impl Lanes {
         after: bool,
     ) -> Result<(), &'static str> {
         let mail = lend(&json!({ "taskId": task }), "mail").map_err(|_| "copies_unavailable")?;
-        let root = lanes_root().map_err(|_| "storage")?;
-        let name = format!("{}-{}", super::hand_in::HOME, task_copy::new_token());
-        root.create_dir_all(&name, 0o700).map_err(|_| "storage")?;
-        let home = root.path().join(&name);
-        let done = if after {
-            give(copy, &mail, &home, task).await
+        let home = Home::new()?;
+        if after {
+            give(copy, &mail, &home.path, task).await
         } else {
-            take(copy, &mail, &home, task).await
-        };
-        let _ = root.remove_dir_all(&name);
-        done
+            take(copy, &mail, &home.path, task).await
+        }
     }
 }
 

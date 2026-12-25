@@ -2,7 +2,10 @@
 //! ship's package comes down into the task's `mail` here, after it the work goes up, both by the session of
 //! the order; the copy and Git are providers' and task-copies'. What the ship has not taken, or what is not
 //! committed, stays here; no record of the task is kept.
-use super::{super::Lent, Error, client::Client, copies::service_account, directory::Directory};
+use super::{
+    super::Lent, Error, client::Client, copies::service_account, directory::Directory,
+    protocol::Command,
+};
 use app_platform::operations::OperationError;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -18,10 +21,16 @@ pub(super) struct Tasks {
     pub(super) folder: fn(&str, &str) -> Result<Lent, OperationError>,
     /// `drop_received`.
     pub(super) drop: fn(&str),
+    /// The tasks with a copy here (`received_tasks`); `Err`: it cannot be said.
+    pub(super) held: fn() -> Result<Vec<String>, ()>,
+    /// Puts what the copy of the task has and the ship has not, uncommitted changes too, into its `mail`
+    /// (`leave_task`); `false`: it could not.
+    pub(super) leave: fn(&str) -> bool,
     /// F101: whether this installation has a captain of its own; what cannot be asked is taken as yes.
     pub(super) captain: fn() -> bool,
-    /// F101: everything the ship put here goes (`forget_ship` of the slices that hold it); `false`: not all.
-    pub(super) clear: fn() -> bool,
+    /// F101: what the ship put here goes (`forget_ship` of the slices that hold it), its sign-ins always, the
+    /// copies when all their work has got through (`true`); `false`: not all went.
+    pub(super) clear: fn(bool) -> bool,
 }
 
 impl Default for Tasks {
@@ -64,9 +73,29 @@ impl Default for Tasks {
                     super::super::resources(),
                 );
             },
+            held: || {
+                let told = app_platform::operations::call(
+                    COPIES,
+                    &service_account(),
+                    "received_tasks",
+                    json!({}),
+                    super::super::resources(),
+                )
+                .map_err(drop)?;
+                serde_json::from_value(told["tasks"].clone()).map_err(drop)
+            },
+            leave: |task| {
+                app_platform::operations::call(
+                    "shared/providers",
+                    &service_account(),
+                    "leave_task",
+                    json!({ "taskId": task }),
+                    super::super::resources(),
+                )
+                .is_ok()
+            },
             captain: || belongs("captain"),
-            clear: || {
-                // Both are asked, whatever the first answers.
+            clear: |copies| {
                 let providers = app_platform::operations::call(
                     "shared/providers",
                     &service_account(),
@@ -74,14 +103,16 @@ impl Default for Tasks {
                     json!({}),
                     super::super::resources(),
                 );
-                let copies = app_platform::operations::call(
-                    COPIES,
-                    &service_account(),
-                    "forget_ship",
-                    json!({}),
-                    super::super::resources(),
-                );
-                providers.is_ok() && copies.is_ok()
+                let copies = !copies
+                    || app_platform::operations::call(
+                        COPIES,
+                        &service_account(),
+                        "forget_ship",
+                        json!({}),
+                        super::super::resources(),
+                    )
+                    .is_ok();
+                providers.is_ok() && copies
             },
         }
     }
@@ -110,6 +141,55 @@ fn failed(status: u16, word: &str) -> (u16, Value) {
 }
 
 impl Directory {
+    /// The ship put this computer out: what each copy still has goes to its task's branch, and a copy goes
+    /// only when the ship has said it has it. `false`: one stays, and is tried again at the next contact.
+    pub(super) async fn farewell(self: &Arc<Self>, client: &Client) -> bool {
+        let tasks = self.tasks();
+        let Ok(held) = (tasks.held)() else {
+            return false;
+        };
+        let mut all = true;
+        for task in held {
+            match self.send_left(client, &task).await {
+                Ok(()) => (tasks.drop)(&task),
+                Err(word) => {
+                    self.client_note(&format!("the work of task {task} stays here: {word}"));
+                    all = false;
+                }
+            }
+        }
+        all
+    }
+
+    async fn send_left(self: &Arc<Self>, client: &Client, task: &str) -> Result<(), String> {
+        let tasks = self.tasks();
+        let (leave, id) = (tasks.leave, task.to_owned());
+        let left = tokio::task::spawn_blocking(move || leave(&id)).await;
+        if !left.unwrap_or(false) {
+            return Err("workspace-failed".into());
+        }
+        let mail = (tasks.folder)(task, "mail").map_err(|_| "workspace-failed")?;
+        if mail.exists("bundle") {
+            let (Ok(bundle), Ok(head)) = (mail.read("bundle"), mail.read_to_string("head")) else {
+                return Err("workspace-failed".into());
+            };
+            self.send_up(client, &bundle, head.trim(), |offset, data, done| {
+                Command::Farewell {
+                    task: task.to_owned(),
+                    offset,
+                    data,
+                    done,
+                }
+            })
+            .await
+            .map_err(|(_, word)| word)?;
+        }
+        // Changes that are not the task's are not sent: the copy that holds them stays.
+        mail.exists("clean")
+            .then_some(())
+            .ok_or_else(|| "uncommitted-off-the-task".into())
+    }
+
     /// The turn of an order with a task: the status and the body of its answer.
     pub(super) async fn provider_task(
         self: &Arc<Self>,
