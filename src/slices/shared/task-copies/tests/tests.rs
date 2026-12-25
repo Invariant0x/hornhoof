@@ -1744,6 +1744,7 @@ fn a_turn_is_answered_for_to_whom_may_work_on_the_task_alone() {
             url: "https://example.test/team/ship.git".into(),
             branch: "main".into(),
             entry: "e1".into(),
+            department: None,
         };
         target::choose(&board, task, Some(ship))
             .map(drop)
@@ -1921,6 +1922,97 @@ fn an_address_named_later_gets_the_base_and_every_task_branch() {
     assert_eq!(sh(&copy, &["remote", "get-url", "origin"]), w.address);
     w.place.adopt(&own, &named).unwrap();
     assert!(!w.place.pending(&named));
+}
+
+/// A task begun in the common repository stays there when its department gets its own; a department's own
+/// that receives an address moves there with its copies, and the common one's copies stay.
+#[test]
+fn a_departments_repository_takes_new_tasks_and_moves_with_its_own_copies() {
+    let w = World::new("department-named");
+    let board = json!({ "items": [
+        { "id": "begun", "ownerIds": ["anna", "mira"] },
+        { "id": "new", "ownerIds": ["anna", "mira"] },
+    ] });
+    let crew = json!({ "members": [
+        { "id": "anna", "kind": "human" },
+        { "id": "mira", "kind": "agent" },
+    ] });
+    let own = |url: &str| target::Ship {
+        url: url.into(),
+        branch: "main".into(),
+        entry: "e1".into(),
+        department: Some("d-1".into()),
+    };
+    // The department of the first agent has its own, kept on the ship; the ship names none.
+    let source = |input: Value| -> Result<Option<target::Ship>, Refusal> {
+        let its = input["agent"] == "mira" || input["department"] == "d-1";
+        Ok(its.then(|| own("")))
+    };
+    let common = target::choose(&board, "begun", None).unwrap();
+    let of = |task: &str, begun| target::resolve_in(&board, &crew, task, begun, &source).unwrap();
+    assert_eq!(of("begun", Some(common.clone())), common);
+    let kept = of("new", None);
+    assert_eq!(kept.department_id, "d-1");
+
+    w.place.prepare(&common).unwrap();
+    w.place.prepare(&kept).unwrap();
+    let store = Store::new(w.dir.join("data"), DEFAULT_QUOTA_BYTES)
+        .for_slice(SLICE_ID)
+        .unwrap();
+    record_step(&store, &w.place, |data| {
+        for target in [&common, &kept] {
+            let entry = Entry::new(target.clone(), 1);
+            data.copies.insert(target.task_id.clone(), entry);
+        }
+        Ok(((), true))
+    })
+    .unwrap();
+    let named = target::choose(&board, "new", Some(own(&w.address))).unwrap();
+    adopted(&store, &w.place, &kept, &named).unwrap();
+    let copies = load(&store).unwrap().copies;
+    assert_eq!(copies["new"].target.url, w.address);
+    assert_eq!(copies["begun"].target, common);
+    let origin = sh(
+        &w.place.root().join("copies/new"),
+        &["remote", "get-url", "origin"],
+    );
+    assert_eq!(origin, w.address);
+}
+
+/// The empty first commit of a repository on the ship is carried to the address named later only when a branch
+/// began on it: else the base of the address stays as it was.
+#[test]
+fn an_empty_start_reaches_the_address_only_when_a_task_began_on_it() {
+    for begun in [false, true] {
+        let w = World::new(if begun { "named-begun" } else { "named-unused" });
+        let own = Target {
+            url: String::new(),
+            folder: "own".into(),
+            ..w.target("one")
+        };
+        let named = Target {
+            folder: "r1".into(),
+            ..w.target("one")
+        };
+        w.place.fetch(&own).unwrap();
+        let start = sh(
+            &w.place.root().join("mirrors/dept-1/own.git"),
+            &["rev-parse", "main"],
+        );
+        if begun {
+            w.place.prepare(&own).unwrap();
+        }
+        let theirs = w.remote_main();
+        w.place.adopt(&own, &named).unwrap();
+        w.place.publish(&named).unwrap();
+        if begun {
+            // The task's branch and the base of the address now share a history.
+            sh(&w.remote, &["merge-base", "--is-ancestor", &start, "main"]);
+            sh(&w.remote, &["merge-base", "--is-ancestor", &theirs, "main"]);
+        } else {
+            assert_eq!(w.remote_main(), theirs);
+        }
+    }
 }
 
 /// A push of the base that broke on the way says nothing of the base: it is tried again under its own name, and
@@ -4494,6 +4586,7 @@ fn a_task_of_the_board_gets_a_copy_with_the_ships_origin() {
         url: w.address.clone(),
         branch: "main".into(),
         entry: "e1".into(),
+        department: None,
     };
     let target = super::target::choose(&board, "t1", Some(ship)).unwrap();
     let (copy, _) = w.place.prepare(&target).unwrap();

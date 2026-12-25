@@ -617,3 +617,31 @@ fn a_long_letter_keeps_the_remark_and_the_choice() {
     assert!(work.contains("Поправь итог"), "{work}");
     assert!(work.len() < 16 * 1024, "{}", work.len());
 }
+
+/// F103: a department does not wait for the whole board.
+#[test]
+fn an_idle_department_is_asked_of_its_head_once_while_another_works() {
+    let mut busy = board(vec![task("a", "dev", "active")]);
+    busy["subgoals"] = json!([{ "id": "g", "title": "Data" }]);
+    let departments = |head: Value| {
+        json!([
+            { "id": "d-1", "name": "Development", "agentIds": ["dev"] },
+            { "id": "d-2", "name": "Marketing", "leadId": head, "agentIds": ["qa"] },
+        ])
+    };
+    let asked = |board: &Value, head: Value| {
+        let all = departments(head);
+        department_letters(board, &crew(), &BTreeSet::new(), Some("dev"), &all)
+    };
+    let first = asked(&busy, json!("qa"));
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0]["agent"], "qa");
+    assert_eq!(asked(&busy, Value::Null)[0]["agent"], "dev");
+    let mut more = busy.clone();
+    let items = more["items"].as_array_mut().unwrap();
+    items.push(task("b", "dev", "pending"));
+    assert_eq!(asked(&more, json!("qa"))[0]["id"], first[0]["id"]);
+    // With the whole board idle the officer's own letter covers it.
+    busy["items"][0]["status"] = json!("done");
+    assert!(asked(&busy, json!("qa")).is_empty());
+}

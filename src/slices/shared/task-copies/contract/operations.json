@@ -22,11 +22,11 @@
     "rule": "read only"
   },
   "own": {
-    "callers": ["shared/providers"],
-    "caller": "a new line of an agent on the ship's computer",
-    "input": {},
+    "callers": ["shared/providers", "shared/inbox"],
+    "caller": "a new line of an agent on the ship's computer; shared/inbox for the list of a letter, and to make a department's when it is named",
+    "input": { "agent": "optional: of this agent's department, else the ship's", "department": "optional: that department's", "pathOnly": "optional, true: name the address and make nothing" },
     "output": {
-      "url": "the ship's own repository; absent once an outside address is named",
+      "url": "the repository kept on the ship; absent when it has an outside address",
       "branch": "its main branch"
     },
     "rule": "makes the empty repository when there is none"

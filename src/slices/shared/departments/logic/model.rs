@@ -1,5 +1,5 @@
 //! Domain model and invariants for shared/departments (F55): the departments the first officer organises,
-//! and their groups. Repositories stored by earlier versions are kept as they are.
+//! and their groups. What earlier versions stored is kept as it is.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -21,12 +21,9 @@ pub(super) struct Department {
     /// D1: the people of the department's group (membership ids), without repeats.
     #[serde(default)]
     pub(super) person_ids: Vec<String>,
-    /// Written by earlier versions: the department's Git repositories, kept as they are.
-    #[serde(default)]
-    pub(super) repositories: Vec<Value>,
     pub(super) created_at: u64,
     pub(super) updated_at: u64,
-    /// What an earlier version stored beside these (queue, history, permissions): kept as it is.
+    /// What an earlier version stored beside these (queue, history, permissions, repositories): kept as it is.
     #[serde(flatten)]
     pub(super) rest: Map<String, Value>,
 }
@@ -160,7 +157,6 @@ pub(super) fn create_department(
         purpose,
         lead_id,
         person_ids,
-        repositories: Vec::new(),
         created_at: now,
         updated_at: now,
         rest: Map::new(),
@@ -171,7 +167,7 @@ pub(super) fn create_department(
 }
 
 /// The department of this name when `draft.reuse` and it exists, untouched: nothing of the repeat is applied
-/// (not the lead, group or repositories), so the revision stays. Otherwise the department is created, and an existing name without `reuse`
+/// (not the lead or group), so the revision stays. Otherwise the department is created, and an existing name without `reuse`
 /// is refused (`duplicate_name`). The flag says whether it was created now.
 pub(super) fn ensure_department(
     store: &mut DepartmentsStore,

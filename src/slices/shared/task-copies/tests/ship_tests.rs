@@ -17,6 +17,7 @@ fn ship() -> Ship {
         url: "https://example.test/team/ship.git".into(),
         branch: "main".into(),
         entry: "e1".into(),
+        department: None,
     }
 }
 
@@ -41,6 +42,24 @@ fn without_an_address_the_ships_own_repository_is_the_mirror() {
     assert!(target.is_own());
     assert_eq!(target.base, "main");
     assert_eq!(target.department_id, SHIP);
+}
+
+#[test]
+fn a_departments_repository_is_its_own_folder_on_the_ship_and_one_mirror_per_address() {
+    let of = |url: &str| {
+        let own = Ship {
+            url: url.into(),
+            department: Some("d-1".into()),
+            ..ship()
+        };
+        choose(&board(), "marked", Some(own)).unwrap()
+    };
+    let kept = of("");
+    assert!(kept.is_own());
+    assert_eq!(kept.department_id, "d-1");
+    // At the ship's own address it is the ship's mirror, not a second one.
+    let shared = of(&ship().url);
+    assert_eq!(shared, choose(&board(), "marked", Some(ship())).unwrap());
 }
 
 #[test]

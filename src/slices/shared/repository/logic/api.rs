@@ -5,10 +5,14 @@ use app_platform::storage::{SliceStore, Store};
 use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{sync::Arc, time::Duration};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 const SLICE_ID: &str = "shared/repository";
 const RECORD: &str = "repository/record.json";
+/// The departments that have a repository of their own, by department id. One with no address is kept on the ship.
+const DEPARTMENTS: &str = "repository/departments.json";
+/// Two namings at once lose neither.
+static NAMING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 const ASK: Duration = Duration::from_secs(30);
 /// The most an advertisement of refs may weigh.
 const MAX_REFS: usize = 4 << 20;
@@ -196,9 +200,14 @@ fn load(store: &SliceStore) -> Option<Record> {
     store.read_json::<Record>(RECORD).ok().flatten()
 }
 
+/// An address as it is kept and compared.
+fn trimmed(url: &str) -> &str {
+    url.trim().trim_end_matches('/')
+}
+
 /// `https`, or plain `http` to this very computer; no name or password in the link.
 fn link(url: &str) -> Option<reqwest::Url> {
-    let parsed = reqwest::Url::parse(url.trim().trim_end_matches('/')).ok()?;
+    let parsed = reqwest::Url::parse(trimmed(url)).ok()?;
     let local = matches!(parsed.host_str(), Some("127.0.0.1" | "localhost"));
     let fits = (parsed.scheme() == "https" || parsed.scheme() == "http" && local)
         && parsed.host_str().is_some()
@@ -276,10 +285,26 @@ async fn asked(url: &str, branch: &str, login: &str, key: &str) -> Result<(), &'
     }
 }
 
-async fn save(ship: &Ship, record: Record) -> Result<Json<Value>, Failure> {
+/// The record as it is kept, its link and the key it was asked with, when the repository answers that key.
+async fn checked(ship: &Ship, record: Record) -> Result<(Record, reqwest::Url, String), Failure> {
+    let (record, parsed) = formed(record)?;
+    let reason = format!(
+        "checking repository {}",
+        parsed.host_str().unwrap_or_default()
+    );
+    let (login, key) = (ship.keys)(&record.entry, &reason)
+        .ok_or_else(|| refused("Choose a vault entry with the key"))?;
+    asked(&record.url, &record.branch, &login, &key)
+        .await
+        .map_err(refused)?;
+    Ok((record, parsed, key))
+}
+
+/// The link and the branch as they are kept, and nothing asked of the repository.
+fn formed(record: Record) -> Result<(Record, reqwest::Url), Failure> {
     let parsed = link(&record.url).ok_or_else(|| refused("A link like https://… is needed"))?;
     let record = Record {
-        url: record.url.trim().trim_end_matches('/').to_owned(),
+        url: trimmed(&record.url).to_owned(),
         branch: record.branch.trim().to_owned(),
         entry: record.entry,
         aside: None,
@@ -290,40 +315,135 @@ async fn save(ship: &Ship, record: Record) -> Result<Json<Value>, Failure> {
     {
         return Err(refused("Give the branch"));
     }
-    let reason = format!(
-        "checking repository {}",
-        parsed.host_str().unwrap_or_default()
-    );
-    let (login, key) = (ship.keys)(&record.entry, &reason)
-        .ok_or_else(|| refused("Choose a vault entry with the key"))?;
-    asked(&record.url, branch, &login, &key)
-        .await
-        .map_err(refused)?;
-    ship.store.write_json(RECORD, &record).map_err(|_| {
-        fail(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Could not save the repository",
-        )
-    })?;
+    Ok((record, parsed))
+}
+
+fn unsaved() -> Failure {
+    fail(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "Could not save the repository",
+    )
+}
+
+async fn save(ship: &Ship, record: Record) -> Result<Json<Value>, Failure> {
+    let (record, parsed, key) = checked(ship, record).await?;
+    ship.store
+        .write_json(RECORD, &record)
+        .map_err(|_| unsaved())?;
     // The account of a key that was here before signs nothing more.
     let _ = ship.store.remove(AUTHOR);
     ask_account(ship, &parsed, &record.url, &key).await;
     Ok(Json(json!(record)))
 }
 
-/// What the address made of what the ship had kept before it was named, for `operations.rs`; the page says
-/// it until the next save.
+/// The repository of a department: at an address, asked as the ship's own is; with none, kept on the ship.
+/// Without a vault entry none is put in, save the one the same address already had. An address with no key is
+/// not kept, `true`: what the department has stays, and one with nothing gets a repository on the ship.
+async fn name(ship: &Ship, department: &str, mut record: Record) -> Result<bool, Failure> {
+    let _one = NAMING.lock().await;
+    let mut all = departments(&ship.store).ok_or_else(unsaved)?;
+    record.url = trimmed(&record.url).to_owned();
+    if record.url.is_empty() {
+        record.entry.clear();
+    } else if record.entry.is_empty()
+        && let Some(had) = all.get(department).filter(|had| had.url == record.url)
+    {
+        record.entry.clone_from(&had.entry);
+    }
+    let keyless = !record.url.is_empty() && record.entry.is_empty();
+    if keyless {
+        record = formed(record)?.0;
+        if all.contains_key(department) {
+            return Ok(true);
+        }
+        record.url.clear();
+    } else if !record.url.is_empty() {
+        record = checked(ship, record).await?.0;
+    }
+    all.insert(department.to_owned(), record);
+    ship.store
+        .write_json(DEPARTMENTS, &all)
+        .map_err(|_| unsaved())?;
+    Ok(keyless)
+}
+
+/// `None`: the record cannot be read now.
+fn departments(store: &SliceStore) -> Option<BTreeMap<String, Record>> {
+    let all = store.read_json(DEPARTMENTS).ok()?;
+    Some(all.unwrap_or_default())
+}
+
+/// Operation `name`, on a thread that may wait: `{}`, that it has no key, or why it was not taken.
+pub(super) fn named(input: &Value) -> Option<Value> {
+    let word = |key: &str| input[key].as_str().unwrap_or_default().trim().to_owned();
+    let department = word("department");
+    if department.is_empty() {
+        return None;
+    }
+    let branch = word("branch");
+    let record = Record {
+        url: word("url"),
+        branch: if branch.is_empty() {
+            "main".to_owned()
+        } else {
+            branch
+        },
+        entry: word("entry"),
+        aside: None,
+        refused: None,
+    };
+    let ship = configured();
+    let done =
+        tokio::runtime::Handle::try_current()
+            .ok()?
+            .block_on(name(&ship, &department, record));
+    Some(match done {
+        Ok(false) => json!({}),
+        Ok(true) => json!({ "outcome": "keyless" }),
+        Err((_, Json(why))) => json!({ "outcome": "refused", "message": why["error"] }),
+    })
+}
+
+/// The departments as `shared/departments` tells them; `None` when it cannot be asked.
+fn roster() -> Option<Value> {
+    let who = app_platform::documents::crew_principal("repository", "Service");
+    let asked = app_platform::operations::call(
+        "shared/departments",
+        &who,
+        "roster",
+        json!({}),
+        super::resources(),
+    );
+    match asked {
+        Ok(rows) => Some(rows),
+        Err(app_platform::operations::OperationError::UnknownOwner) => Some(json!([])),
+        Err(_) => None,
+    }
+}
+
+/// What the address made of what the ship had kept before it was named, for `operations.rs`: the ship's page
+/// says it, or the letters do for a department's, until the next naming.
 pub(super) fn pushed(said: &Value) -> Option<()> {
     let store = store();
-    let Some(mut record) = store.read_json::<Record>(RECORD).ok()? else {
+    let Some(url) = said["url"].as_str() else {
         return Some(());
     };
-    if said["url"].as_str() != Some(&record.url) {
+    let note = |record: &mut Record| {
+        record.aside = said["aside"].as_str().map(str::to_owned);
+        record.refused = said["refused"].as_str().map(str::to_owned);
+    };
+    let ship = store.read_json::<Record>(RECORD).ok()?;
+    if let Some(mut record) = ship.filter(|record| record.url == url) {
+        note(&mut record);
+        return store.write_json(RECORD, &record).ok();
+    }
+    let _one = NAMING.blocking_lock();
+    let mut all = departments(&store)?;
+    if !all.values().any(|r| r.url == url) {
         return Some(());
     }
-    record.aside = said["aside"].as_str().map(str::to_owned);
-    record.refused = said["refused"].as_str().map(str::to_owned);
-    store.write_json(RECORD, &record).ok()
+    all.values_mut().filter(|r| r.url == url).for_each(note);
+    store.write_json(DEPARTMENTS, &all).ok()
 }
 
 /// The record, or `{}` when the ship has no repository; nothing when the record cannot be read.
@@ -332,42 +452,125 @@ fn kept(store: &SliceStore) -> Option<Value> {
     Some(record.map_or_else(|| json!({}), |record| json!(record)))
 }
 
-/// Where the ship's repository is, for `operations.rs`.
-pub(super) fn source() -> Option<Value> {
-    kept(&store())
+/// Where a task works, for `operations.rs`. With `department`, that department's own repository or `{}`; with
+/// `agent`, the one of their department, named beside it, or else the ship's; with `url`, the one at that
+/// address or `{}`; with `all`, every department's and the ship's; with none of these, the ship's.
+pub(super) fn source(input: &Value) -> Option<Value> {
+    source_in(&store(), input, roster)
 }
 
-/// What an agent's line is given, for `operations.rs`: who its commits are made by, and for the ship's
-/// repository its link and branch, and git told to ask the vault for the key of that one host.
-pub(super) fn line_env() -> Value {
+fn source_in(
+    store: &SliceStore,
+    input: &Value,
+    roster: impl Fn() -> Option<Value>,
+) -> Option<Value> {
+    let own = departments(store)?;
+    let told = |id: &str| {
+        let record = own.get(id)?;
+        let mut told = json!(record);
+        told["department"] = json!(id);
+        Some(told)
+    };
+    if input["all"] == true {
+        // A roster that cannot be asked leaves them without names.
+        let rows = (!own.is_empty()).then(&roster).flatten();
+        let rows = rows.as_ref().and_then(Value::as_array);
+        let mut all = serde_json::Map::new();
+        for (id, record) in &own {
+            let mut told = json!(record);
+            if let Some(row) = rows.into_iter().flatten().find(|r| r["id"] == id.as_str()) {
+                told["name"] = row["name"].clone();
+            }
+            all.insert(id.clone(), told);
+        }
+        return Some(json!({ "departments": all, "ship": kept(store)? }));
+    }
+    if let Some(url) = input["url"].as_str() {
+        let at = |record: &Value| record["url"] == url;
+        let ship = kept(store).filter(at);
+        let found = ship.or_else(|| own.values().map(|r| json!(r)).find(at));
+        return Some(found.unwrap_or_else(|| json!({})));
+    }
+    if let Some(id) = input["department"].as_str() {
+        return Some(told(id).unwrap_or_else(|| json!({})));
+    }
+    if let Some(agent) = input["agent"].as_str().filter(|_| !own.is_empty()) {
+        let rows = roster()?;
+        let in_it = |row: &&Value| {
+            let agents = row["agentIds"].as_array();
+            agents.is_some_and(|a| a.iter().any(|id| id == agent))
+        };
+        let mine = rows.as_array().into_iter().flatten().find(in_it);
+        if let Some(found) = mine.and_then(|row| told(row["id"].as_str()?)) {
+            return Some(found);
+        }
+    }
+    kept(store)
+}
+
+/// What an agent's line is given, for `operations.rs`: who its commits are made by, the link and branch of
+/// the repository of `agent`'s department or else of the ship's, and git told to ask the vault for the key of
+/// each address the ship knows.
+pub(super) fn line_env(input: &Value) -> Value {
     let store = store();
-    let env = load(&store).map_or_else(|| json!({}), |record| env_of(&record));
+    let env = lines_in(&store, input, roster);
     with_author(env, account_of(&store))
 }
 
-fn env_of(record: &Record) -> Value {
-    let Some(url) = link(&record.url) else {
-        return json!({});
-    };
-    let origin = url.origin().ascii_serialization();
-    let host = url.host_str().unwrap_or_default();
+fn lines_in(store: &SliceStore, input: &Value, roster: impl Fn() -> Option<Value>) -> Value {
+    let mine = source_in(store, input, roster).unwrap_or_default();
+    let ship = load(store);
+    let own = departments(store).unwrap_or_default();
+    env_of(&mine, ship.iter().chain(own.values()))
+}
+
+/// git's variables for the addresses, and the link and branch of `mine` when it has a link. A helper stands
+/// for each address, with and without `.git`, so two repositories of one host may have two keys; and for each
+/// host, the first record's key, for what else is there. git takes the last one that matches: the order of
+/// the map puts a host before its addresses.
+fn env_of<'a>(mine: &Value, records: impl Iterator<Item = &'a Record>) -> Value {
+    let mut helpers = BTreeMap::new();
+    for record in records {
+        if let Some(url) = link(&record.url) {
+            let helper = helper(record, url.host_str().unwrap_or_default());
+            // As git compares it: the host in small letters however it was typed.
+            let base = url.as_str().trim_end_matches('/').trim_end_matches(".git");
+            let origin = url.origin().ascii_serialization();
+            for at in [origin, base.to_owned(), format!("{base}.git")] {
+                helpers.entry(at).or_insert_with(|| helper.clone());
+            }
+        }
+    }
+    let mut env = json!({});
+    if let Some(url) = mine["url"].as_str().filter(|url| !url.is_empty()) {
+        env["HORNHOOF_REPOSITORY"] = json!(url);
+        env["HORNHOOF_REPOSITORY_BRANCH"] = mine["branch"].clone();
+    }
+    // GIT_CONFIG_PARAMETERS and not GIT_CONFIG_KEY_n: Codex hides variables named *KEY* from its commands.
+    // The empty helper first: the computer's own helpers are not asked about this address.
+    let params: Vec<String> = helpers
+        .into_iter()
+        .map(|(url, helper)| {
+            let key = format!("credential.{url}.helper");
+            format!("'{key}=' '{key}={helper}'")
+        })
+        .collect();
+    if !params.is_empty() {
+        env["GIT_CONFIG_PARAMETERS"] = json!(params.join(" "));
+    }
+    env
+}
+
+fn helper(record: &Record, host: &str) -> String {
     // The entry is named by its id: it stays when the entry is renamed, and has no character a shell reads.
     let entry: String = record
         .entry
         .chars()
         .filter(char::is_ascii_alphanumeric)
         .collect();
-    let helper = format!(
+    format!(
         r#"!f() {{ test "$1" = get && curl -fsS -H "Authorization: Bearer $HORNHOOF_VAULT_LINE" -H "Content-Type: application/json" -d "{{\"name\":\"{entry}\",\"reason\":\"git: {host}\",\"git\":true}}" "$HORNHOOF_VAULT/take"; }}; f"#
-    );
-    let key = format!("credential.{origin}.helper");
-    // GIT_CONFIG_PARAMETERS and not GIT_CONFIG_KEY_n: Codex hides variables named *KEY* from its commands.
-    // The empty helper first: the computer's own helpers are not asked about this host.
-    json!({
-        "HORNHOOF_REPOSITORY": record.url,
-        "HORNHOOF_REPOSITORY_BRANCH": record.branch,
-        "GIT_CONFIG_PARAMETERS": format!("'{key}=' '{key}={helper}'"),
-    })
+    )
 }
 
 #[cfg(test)]
