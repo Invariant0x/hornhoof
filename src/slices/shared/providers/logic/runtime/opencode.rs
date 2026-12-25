@@ -230,6 +230,7 @@ impl Session {
     /// Allowlisted environment for `opencode serve` and `opencode import`.
     pub(super) fn serve_context(&self) -> Vec<(String, String)> {
         let mut v = self.terminal_context();
+        v.push(("SHELL".into(), super::terminal::shell().into()));
         v.push((
             "OPENCODE_CONFIG_CONTENT".into(),
             self.config.as_str().to_owned(),
