@@ -205,6 +205,29 @@ fn cleanup_candidate(d: &dyn Docker, old_id: Option<&str>) -> crate::Result<()> 
     Ok(())
 }
 
+const MAIL: [&str; 3] = [
+    "HORNHOOF_MAIL_KEY",
+    "HORNHOOF_MAIL_FROM",
+    "HORNHOOF_MAIL_CLOUDFLARE_ACCOUNT",
+];
+
+/// The mail settings of the former container that the shell does not give, so that a plain reinstall keeps them.
+/// Nothing else of its environment is used.
+fn former_mail(
+    d: &dyn Docker,
+    container: &str,
+    provided: impl Fn(&str) -> bool,
+) -> crate::Result<Vec<(String, String)>> {
+    const FMT: &str = "{{range .Config.Env}}{{println .}}{{end}}";
+    let env = docker::exec(d, &["container", "inspect", "--format", FMT, container])?;
+    Ok(env
+        .lines()
+        .filter_map(|line| line.split_once('='))
+        .filter(|(name, _)| MAIL.contains(name) && !provided(name))
+        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        .collect())
+}
+
 fn instance_environment(container: &str, provided: impl Fn(&str) -> bool) -> Vec<String> {
     // Docker resolves an option with no '=' from its own environment.
     // Do not pass secrets in arguments or forward unrelated variables.
@@ -212,11 +235,7 @@ fn instance_environment(container: &str, provided: impl Fn(&str) -> bool) -> Vec
         .strip_prefix("hornhoof-")
         .expect("validated instance");
     let mut args = vec!["-e".into(), format!("HORNHOOF_INSTANCE={name}")];
-    for variable in [
-        "HORNHOOF_MAIL_KEY",
-        "HORNHOOF_MAIL_FROM",
-        "HORNHOOF_MAIL_CLOUDFLARE_ACCOUNT",
-    ] {
+    for variable in MAIL {
         if provided(variable) {
             args.extend(["-e".to_string(), variable.to_string()]);
         }
@@ -419,10 +438,11 @@ fn run_candidate(
     flags: &[String],
     image_id: &str,
     host_port: u16,
+    env: &[(String, String)],
 ) -> crate::Result<String> {
     let args = run_args(limits, flags, image_id, host_port);
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-    docker::exec(d, &refs)
+    docker::exec_with_env(d, &refs, env)
 }
 
 fn launch_candidate(
@@ -432,15 +452,16 @@ fn launch_candidate(
     image_id: &str,
     previous_port: Option<u16>,
     old_id: Option<&str>,
+    env: &[(String, String)],
 ) -> crate::Result<String> {
     if let Some(port) = previous_port {
-        return run_candidate(d, limits, flags, image_id, port);
+        return run_candidate(d, limits, flags, image_id, port, env);
     }
     let mut reserved = reserved_ports(d)?;
     let mut last_err = None;
     for _ in 0..PORT_BIND_ATTEMPTS {
         let port = pick_host_port_with(docker::instance(), &reserved, is_local_port_available)?;
-        match run_candidate(d, limits, flags, image_id, port) {
+        match run_candidate(d, limits, flags, image_id, port, env) {
             Ok(cid) => return Ok(cid),
             Err(e) if is_port_conflict_error(&e) => {
                 // Real Docker Desktop may leave a Created container when port binding fails.
@@ -581,6 +602,13 @@ fn install_with(
         }
         None => None,
     };
+    let mail = match &old_id {
+        Some(id) => former_mail(d, id, |key| std::env::var_os(key).is_some())?,
+        None => Vec::new(),
+    };
+    for (name, _) in &mail {
+        flags.extend(["-e".to_owned(), name.clone()]);
+    }
     let has_network = docker::owned(d, "network", network)?;
     let vol_exists = docker::owned(d, "volume", volume)?;
     let private = format!("{volume}-private");
@@ -610,7 +638,7 @@ fn install_with(
 
     let Some(old) = old_id else {
         // On first install, a failed start leaves both volumes intact.
-        let started = launch_candidate(d, limits, &flags, &image_id, None, None)
+        let started = launch_candidate(d, limits, &flags, &image_id, None, None, &[])
             .and_then(|_| wait_healthy_with(d, probe));
         return match started {
             Ok(_) => {
@@ -670,7 +698,15 @@ fn install_with(
     }
 
     let replaced = docker::exec(d, &["container", "inspect", "--format", "{{.Image}}", &old]);
-    let candidate = launch_candidate(d, limits, &flags, &image_id, previous_port, Some(&old));
+    let candidate = launch_candidate(
+        d,
+        limits,
+        &flags,
+        &image_id,
+        previous_port,
+        Some(&old),
+        &mail,
+    );
     let candidate_started = candidate.is_ok();
     let started = candidate.and_then(|_| wait_healthy_with(d, probe));
     match started {
@@ -1483,12 +1519,14 @@ pub fn remove(d: &dyn Docker, delete_data: bool, confirm: Option<&str>) -> crate
 #[cfg(test)]
 mod tests {
     use super::{
-        PORT_RANGE_LEN, PORT_RANGE_START, confirm_matches, format_port_change_notice,
-        host_port_base, instance_environment, is_port_conflict_error, is_rollback_container,
-        pick_host_port_with,
+        Limits, PORT_RANGE_LEN, PORT_RANGE_START, confirm_matches, format_port_change_notice,
+        former_mail, host_port_base, instance_environment, is_port_conflict_error,
+        is_rollback_container, launch_candidate, pick_host_port_with,
     };
     use crate::backup;
+    use crate::docker::Docker;
     use std::collections::BTreeSet;
+    use std::process::{ExitStatus, Output};
 
     #[cfg(unix)]
     #[test]
@@ -1787,7 +1825,7 @@ mod tests {
             fail_other: None,
             neighbor_port: Some(base),
         };
-        let cid = launch_candidate(&d, &limits, &[], "sha256:img", None, None).unwrap();
+        let cid = launch_candidate(&d, &limits, &[], "sha256:img", None, None, &[]).unwrap();
         assert!(cid.starts_with("cid-ok-"), "{cid}");
         assert_eq!(d.removed.lock().unwrap().len(), 1);
         assert_eq!(d.removed.lock().unwrap()[0], format!("cid-created-{next}"));
@@ -1805,7 +1843,7 @@ mod tests {
             fail_other: Some("Error response from daemon: No such image"),
             neighbor_port: None,
         };
-        assert!(launch_candidate(&d_err, &limits, &[], "sha256:img", None, None).is_err());
+        assert!(launch_candidate(&d_err, &limits, &[], "sha256:img", None, None, &[]).is_err());
         assert_eq!(d_err.run_ports.lock().unwrap().len(), 1);
     }
 
@@ -1959,6 +1997,63 @@ mod tests {
                 "-e",
                 "HORNHOOF_MAIL_CLOUDFLARE_ACCOUNT"
             ]
+        );
+    }
+
+    type Run = (Vec<String>, Vec<(String, String)>);
+
+    /// A former container with made-up mail settings; keeps what `docker run` is given.
+    struct MailDocker(std::sync::Mutex<Vec<Run>>);
+
+    impl Docker for MailDocker {
+        fn run(&self, _args: &[&str]) -> std::io::Result<Output> {
+            Ok(Output {
+                status: ExitStatus::default(),
+                stdout: b"HORNHOOF_MAIL_KEY=made=up\nHORNHOOF_MAIL_FROM=ship@example.com\n"
+                    .to_vec(),
+                stderr: Vec::new(),
+            })
+        }
+        fn run_with_env(&self, args: &[&str], env: &[(String, String)]) -> std::io::Result<Output> {
+            if args[0] == "run" {
+                let args = args.iter().map(|a| a.to_string()).collect();
+                self.0.lock().unwrap().push((args, env.to_vec()));
+            }
+            self.run(args)
+        }
+    }
+
+    #[test]
+    fn mail_of_the_former_container_is_kept_and_never_in_arguments() {
+        let d = MailDocker(Default::default());
+        let mail = former_mail(&d, "old", |_| false).unwrap();
+        let flags: Vec<String> = mail
+            .iter()
+            .flat_map(|(name, _)| ["-e".to_owned(), name.clone()])
+            .collect();
+        let limits = Limits {
+            cpu_pct: 50,
+            ram_pct: 50,
+            disk_gib: 20,
+        };
+        launch_candidate(&d, &limits, &flags, "sha256:img", Some(20123), None, &mail).unwrap();
+        let runs = d.0.lock().unwrap();
+        let (args, env) = &runs[0];
+        assert!(args.windows(2).any(|w| w == ["-e", "HORNHOOF_MAIL_KEY"]));
+        assert!(args.iter().all(|a| !a.contains("made=up")));
+        assert!(env.contains(&("HORNHOOF_MAIL_KEY".to_owned(), "made=up".to_owned())));
+    }
+
+    #[test]
+    fn mail_the_shell_gives_wins_over_the_former_container() {
+        let d = MailDocker(Default::default());
+        let mail = former_mail(&d, "old", |name| name == "HORNHOOF_MAIL_KEY").unwrap();
+        assert_eq!(
+            mail,
+            [(
+                "HORNHOOF_MAIL_FROM".to_owned(),
+                "ship@example.com".to_owned()
+            )]
         );
     }
 

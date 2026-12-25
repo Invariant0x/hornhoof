@@ -50,6 +50,11 @@ const STDERR_LINES: usize = 12;
 pub trait Docker {
     fn run(&self, args: &[&str]) -> std::io::Result<Output>;
 
+    /// `run`, with more in the environment of the docker process: a value that the arguments only name.
+    fn run_with_env(&self, args: &[&str], _env: &[(String, String)]) -> std::io::Result<Output> {
+        self.run(args)
+    }
+
     fn run_to_file(&self, args: &[&str], mut out: std::fs::File) -> std::io::Result<Output> {
         use std::io::Write;
         let mut res = self.run(args)?;
@@ -121,7 +126,12 @@ impl RealDocker {
 
 impl Docker for RealDocker {
     fn run(&self, args: &[&str]) -> std::io::Result<Output> {
+        self.run_with_env(args, &[])
+    }
+
+    fn run_with_env(&self, args: &[&str], env: &[(String, String)]) -> std::io::Result<Output> {
         self.command(args)
+            .envs(env.iter().map(|(name, value)| (name, value)))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -198,12 +208,21 @@ fn cmd_name(args: &[&str]) -> String {
         .join(" ")
 }
 
-fn call(d: &dyn Docker, args: &[&str]) -> crate::Result<Output> {
-    d.run(args).map_err(|e| format!("Cannot run Docker: {e}"))
+fn call(d: &dyn Docker, args: &[&str], env: &[(String, String)]) -> crate::Result<Output> {
+    d.run_with_env(args, env)
+        .map_err(|e| format!("Cannot run Docker: {e}"))
 }
 
 pub fn exec(d: &dyn Docker, args: &[&str]) -> crate::Result<String> {
-    let out = call(d, args)?;
+    exec_with_env(d, args, &[])
+}
+
+pub fn exec_with_env(
+    d: &dyn Docker,
+    args: &[&str],
+    env: &[(String, String)],
+) -> crate::Result<String> {
+    let out = call(d, args, env)?;
     if !out.status.success() {
         return Err(format!(
             "Docker command '{}' failed: {}",
@@ -353,7 +372,7 @@ pub fn owned(d: &dyn Docker, kind: &str, name: &str) -> crate::Result<bool> {
         _ => return Err("Unknown Docker resource type.".into()),
     };
     check_name(name)?;
-    let out = call(d, &[kind, "inspect", "--format", format, name])?;
+    let out = call(d, &[kind, "inspect", "--format", format, name], &[])?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr).to_lowercase();
         if err.contains("no such") || (kind == "network" && err.contains("not found")) {
